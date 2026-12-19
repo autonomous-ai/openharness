@@ -71,6 +71,9 @@ class SwarmSearchDraft {
   final SwarmGroupScope? groupScope;
 }
 
+/// What tells which account an agent runs on.
+typedef _AgentPlace = ({String? home, String? session});
+
 /// One search session, shared by the native/Flutter input and its results.
 /// Keystrokes only filter the cached catalog; they never query a machine.
 class SwarmSearchController extends ChangeNotifier {
@@ -319,44 +322,49 @@ class SwarmSearchController extends ChangeNotifier {
       .where(_isPaneOwn)
       .firstOrNull;
 
-  /// The home [modelsPane]'s agent had when its computer was asked which account it runs on, and what it said. A folder
+  /// What [modelsPane]'s agent was on when its computer was asked which account it runs on, and what that said. A folder
   /// alone doesn't always tell: it can be a link, and Codex's own is written out where System default's id has none.
-  ({String? home, ({String? id})? said})? _paneAccount;
+  ({_AgentPlace place, ({String? id})? said})? _paneAccount;
 
-  /// Asked as the picker opens, and again when the agent has moved to another home meanwhile.
+  /// It was asked again, so the row that is selected has been seen: the answer moves the mark alone.
+  bool _askedAgain = false;
+
+  /// Asked as the picker opens, and again when the agent has another home or conversation meanwhile.
   void _readPaneAccount() {
     final agent = _paneAgent;
     if (agent == null) return;
-    final home = agent.claudeHome ?? agent.codexHome;
-    if (_paneAccount case final asked? when asked.home == home) return;
-    _paneAccount = (home: home, said: null);
+    final place = _placeOf(agent);
+    if (_paneAccount case final asked?) {
+      if (asked.place == place) return;
+      _askedAgain = true;
+    }
+    _paneAccount = (place: place, said: null);
     app.accounts.accountOf(modelsPane!.machineId, agent.id).then((said) {
-      if (_disposed || _paneAccount?.home != home) return;
-      _paneAccount = (home: home, said: said);
+      if (_disposed || _paneAccount?.place != place) return;
+      _paneAccount = (place: place, said: said);
       _modelsChanged();
     });
   }
+
+  static _AgentPlace _placeOf(Agent agent) =>
+      (home: agent.claudeHome ?? agent.codexHome, session: agent.sessionId);
 
   /// Whether [account] is the one [modelsPane]'s agent is signed in with, also while it runs on another model.
   bool _isPaneOwn(EngineAccount account) {
     final agent = _paneAgent;
     if (agent == null || agent.engine != account.engine.name) return false;
     if (account.id.isEmpty) return true;
-    final home = switch (account.engine) {
-      AccountEngine.claude => agent.claudeHome,
-      AccountEngine.codex => agent.codexHome,
-    };
-    // A new agent with no home of its own is on none yet, and will be on System default.
-    if (_paneAccount case (home: final asked, said: (:final id))
-        when asked == home && (id ?? home) != null) {
+    final place = _placeOf(agent);
+    if (_paneAccount case (place: final asked, said: (:final id))
+        when asked == place) {
       return account.id == id;
     }
-    return account.id ==
-        swarmProfileId(
-          modelsPane!.machineId,
-          account.engine.name,
-          home ?? 'default',
-        );
+    // With no home it isn't System default's for sure: one started by hand in another account's folder has none either,
+    // until its conversation is found.
+    final home = place.home;
+    return home != null &&
+        account.id ==
+            swarmProfileId(modelsPane!.machineId, account.engine.name, home);
   }
 
   /// Whether [row] is left out: the way back to the pane's own account, which is that account's row where it can be told.
@@ -1829,6 +1837,7 @@ class SwarmSearchController extends ChangeNotifier {
     if (isAccountRow(selected) &&
         (selected!.id != before ||
             !_chosen &&
+                !_askedAgain &&
                 matchQuery.trim().isEmpty &&
                 _paneAgent?.gridModel == null)) {
       final own = rows.indexWhere(isFocusedLogin);

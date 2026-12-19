@@ -827,7 +827,7 @@ class AccountsController extends ChangeNotifier {
   }
 
   /// The id of the account [agentId] runs on there, null for one on none. Null itself where its computer doesn't say: it
-  /// can't tell, or a Harness from before this answers with its list.
+  /// can't tell yet, or a Harness from before this answers with its list.
   Future<({String? id})?> accountOf(String machineId, String agentId) async {
     final answer = await _ask(machineId, 'accounts_list', {'agentId': agentId});
     return switch (answer) {

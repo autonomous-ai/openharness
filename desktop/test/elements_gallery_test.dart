@@ -1810,6 +1810,7 @@ class _AccountsDaemon extends WsConn {
     Map<String, dynamic> payload = const {},
     Duration timeout = const Duration(seconds: 20),
   }) async => {
+    if (payload.containsKey('agentId')) 'account': _ownAccount,
     // Codex has room, for the one agent with no account of its own left.
     if (type == 'accounts_choices')
       'choices': [

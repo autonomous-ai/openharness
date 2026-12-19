@@ -179,6 +179,8 @@ class _Computer extends WsConn {
               },
           ],
         };
+      case 'accounts_list' when payload.containsKey('agentId'):
+        return {'agentId': payload['agentId'], 'account': claude.first['id']};
       case 'accounts_add':
         added++;
         final account = _empty('new-$engine');
@@ -1031,6 +1033,13 @@ void main() {
         find.byKey(const ValueKey(('pane-model', 'studio', 'a1'))),
       );
       expect(find.text('pane: Fix the login · Claude Code'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(ValueKey('model:account:claude:$own')),
+          matching: find.text('●'),
+        ),
+        findsOneWidget,
+      );
       await window.tap(row);
       await window.tap(button('Switch this pane'));
       expect(row, findsNothing);
