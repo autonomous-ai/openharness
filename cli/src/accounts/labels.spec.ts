@@ -255,7 +255,7 @@ describe('the next account by label', () => {
     const { its, answer } = world({ rows: [agent('one', 'work', { transcriptPath, model: 'claude-opus-5-5' })] })
     await answer({ next: 'claude', agentId: 'one' })
     // A conversation that isn't there yet says nothing of it.
-    its.rows = [agent('one', 'work', { transcriptPath: join(home, 'none.jsonl'), model: 'claude-opus-5-5' })]
+    its.rows = [agent('one', 'work', { transcriptPath: join(home, 'work', 'projects', 'p', 'none.jsonl'), model: 'claude-opus-5-5' })]
     await answer({ next: 'claude', agentId: 'one' })
     expect(its.asked.filter((each) => each.startsWith('next'))).toEqual(['next key-work claude-sonnet-5-5', 'next key-work claude-opus-5-5'])
     expect(its.logged).toEqual(['claude turn not read · ENOENT'])
