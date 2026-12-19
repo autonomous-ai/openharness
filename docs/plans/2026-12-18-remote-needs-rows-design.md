@@ -62,15 +62,17 @@ This was surveyed at eafa5a3970 and probed end to end on Linux with a round dial
 
 ## Anti-goals
 
-- **A second path.** Every kind crosses by `notice_*` (PM). No new `DEVICES_REQUESTS` entry, no core change, no second
-  lane.
+- **A second path.** Every kind crosses by `notice_*` (PM). No new `DEVICES_REQUESTS` entry, no core change but the
+  one in Constraints, no second lane.
 - **A double.** A need that rings twice on A, or shows twice as a row. A pane question already crosses as a fleet
   question frame, and it must stay one need on A.
 - **A cost on an account with no dial anywhere.** Nothing new runs there.
 
 ## Constraints
 
-- **The core** (`cli/AGENTS.md`, Protect the core): nothing new in it. Every new piece runs in the devices process.
+- **The core** (`cli/AGENTS.md`, Protect the core): nothing new in it, with one exception. It says its open questions to
+  the devices as they connect: a plain fact of its own, the same cards a dial's attach gets. A devices process started
+  again knows of none otherwise, so B's rows of them would go on A. Every other new piece runs in the devices process.
 - **The answer rule (#5640).** A dial answers only a one-session allow or a decline. Any other row says
   `answer on the computer`. Locally, the wait, pane, dialog and stopped rows have no button (P19), so on A they have
   none either.
@@ -131,6 +133,13 @@ This was surveyed at eafa5a3970 and probed end to end on Linux with a round dial
    - An owed row whose need ended is dropped. Its close goes only if the host took it, or may have.
    - One ring a need, however often it is sent: A remembers what it rang until the row closes.
 
+   The first post waits for the core's first view. Before it B's devices know neither B's id nor what is open: A refuses
+   a post under no id, and is then not asked again until something changes.
+
+   B reads its core's view for a row only while its rows have somewhere to go (a dial on B or elsewhere), never for a
+   cloud agent: once for an agent the view does not list yet, and with each open scan while a stopped row is posted, as
+   an engine may run again in that shell.
+
    A row card carries:
    - the row's id;
    - its kind (`wait`, `question`, `dialog`, `menu`, `quota`, `stopped`);
@@ -184,7 +193,17 @@ This was surveyed at eafa5a3970 and probed end to end on Linux with a round dial
 2. **One need, once.** A pane question of B's is both the fleet's question frame and B's posted row. On A they are one
    need, as a local pane question and its frame are: the row does not ring over a frame that rang, and closing one
    closes the other. The parity test checks this against the local pair. A ✕ on the row leaves the frame open, as it does
-   here. A quota stop's row and its failed turn's card are one need too, whichever comes first: the row stands for the
+   here.
+   - The rows and the fleet's words come by two ways, each in its own order. So A holds what B posted and has not closed,
+     and the fleet's word only takes a question's row off the dials or puts it back, with no ring.
+   - A's fleet may not know the id of B's row: B keeps one question row an agent, under its turn's first queued question.
+     A finds the row by its agent.
+   - B's own close of a row is its question's end too. The fleet's next word of that question is older than what came
+     since, so it takes nothing.
+   - What came before A's fleet knew where the agent runs moves to that agent at the fleet's first word of it.
+   - A card of B's agent waits behind that agent's question, dialog or wait on A, as a card here does.
+
+   A quota stop's row and its failed turn's card are one need too, whichever comes first: the row stands for the
    card on a dial that says `needs`, with one ring.
 3. **Presses on A:**
    - Reply, pick and ✕ go back to B as `notice_answer`;

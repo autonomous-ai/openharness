@@ -4946,8 +4946,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   }
   /** The core's word that [agentId]'s engine left its pane mid-turn, the shell [stoppedIn] keeping the pane (#5545):
    *  Claude Code's and Codex's alone. The core may no longer list the agent (the devices' own process reads its live
-   *  ones), so its engine is the one its turn start read, else the dial's list's then. The shell is noted as this computer's, so a tap on its row before the
-   *  next list read reaches the window. */
+   *  ones), so its engine is the one its turn start read, else the dial's list's then. The shell is noted as this
+   *  computer's, so a tap on its row before the next list read reaches the window. */
   const paneStopped = (agentId: string, stoppedIn: unknown): void => {
     if (typeof stoppedIn !== 'string') return
     const read = turnEngines.get(agentId)

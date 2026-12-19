@@ -14,7 +14,7 @@ row it would be had the agent run on A. Only its place differs. It rings by the 
   source and the #5624 dialog look run.
 - **On A,** `RemoteNotices` keeps B's rows beside its cards, under limits of their own. `Needs` draws each row as the kind
   B named. A Reply, a pick or a ✕ goes back as `notice_answer`, which B routes to what that press does on a dial at B.
-- No core change, no new request, no second lane.
+- No core change but the one the design's Constraints names, no new request, no second lane.
 
 **Tech Stack:** TypeScript, vitest (fake timers), the CLI e2e harness (`startFleet`, `FakeDial`, the fake engines).
 
@@ -103,7 +103,8 @@ row it would be had the agent run on A. Only its place differs. It rings by the 
 ## Global Constraints
 
 - **One path:** every kind crosses by `notice_post`, `notice_answer` and `notice_close`.
-  - No new `DEVICES_REQUESTS` entry, nothing in `cli/src/core/`, and no second lane.
+  - No new `DEVICES_REQUESTS` entry, nothing in `cli/src/core/` but the open questions said to
+    the devices as they connect (the design's Constraints), and no second lane.
   - `cli/src/architecture.coreFiles.txt` stays unchanged.
 - **No double:** one ring per need on A, and one row per need. B's pane question is one need with the fleet's question
   frame.
