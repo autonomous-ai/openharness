@@ -9,7 +9,7 @@ const kSignIn = 'Sign in';
 const kDismiss = 'Dismiss';
 const kTryAgain = 'Try again';
 const kOtherMachines = 'Other machines';
-const kRefreshAccount = 'Refresh';
+const kSearchAccounts = 'Search';
 const kNoAccountsMatch = 'No accounts match';
 
 const _systemDefault = 'System default';
@@ -84,6 +84,8 @@ String _percent(double used) {
 
 String signInOnLine(AccountElsewhere account, String computer) =>
     'Sign in to ${_name(account.name, account.number)} on $computer';
+
+String refreshLabel(EngineAccount account) => 'Refresh ${accountName(account)}';
 
 String sameAccountLine(EngineAccount other) =>
     'Same account as ${accountName(other)}';

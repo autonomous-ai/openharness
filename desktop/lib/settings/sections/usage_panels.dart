@@ -543,6 +543,39 @@ String _shortDate(DateTime day) {
 
 String _two(int value) => value.toString().padLeft(2, '0');
 
+/// How much of something is used, as a bar: [share] from 0 to 1.
+class UsageBar extends StatelessWidget {
+  const UsageBar({super.key, required this.share});
+
+  final double share;
+
+  @override
+  Widget build(BuildContext context) {
+    AppTheme.watch(context);
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(3),
+      child: SizedBox(
+        height: 5,
+        child: Row(
+          // A box of colour alone is as tall as it must be, so it is told to fill the bar.
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (share > 0)
+              Expanded(
+                flex: (share * 1000).round(),
+                child: ColoredBox(color: AppPalette.accent),
+              ),
+            Expanded(
+              flex: (1000 - share * 1000).round().clamp(0, 1000),
+              child: ColoredBox(color: AppSurface.recess),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 /// One provider's row: what it is, whether it is on, and what it has spent.
 class ProviderUsageRow extends StatelessWidget {
   const ProviderUsageRow({
@@ -630,25 +663,7 @@ class ProviderUsageRow extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 8),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(3),
-              child: SizedBox(
-                height: 5,
-                child: Row(
-                  children: [
-                    if (share > 0)
-                      Expanded(
-                        flex: (share * 1000).round(),
-                        child: ColoredBox(color: AppPalette.accent),
-                      ),
-                    Expanded(
-                      flex: (1000 - share * 1000).round().clamp(0, 1000),
-                      child: ColoredBox(color: AppSurface.recess),
-                    ),
-                  ],
-                ),
-              ),
-            ),
+            UsageBar(share: share),
           ],
         ],
       ),

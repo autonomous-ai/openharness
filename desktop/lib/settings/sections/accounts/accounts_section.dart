@@ -1,0 +1,117 @@
+/// Settings ▸ Agents ▸ Accounts: the Claude Code and Codex accounts of the person's computers, what is used of each, and
+/// the order agents take them in.
+library;
+
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+
+import '../../../accounts/accounts_controller.dart';
+import '../../../shared/widgets/section_scaffold.dart';
+import '../../../state/app_state.dart';
+import '../../../widgets/laid_out_list.dart';
+import '../../../widgets/pane_list.dart';
+import 'computer_accounts.dart';
+import 'other_machines.dart';
+
+export 'computer_accounts.dart'
+    show AccountMenuSlot, AccountSignInSlot, AddAccountSlot;
+
+class AccountsSection extends StatefulWidget {
+  const AccountsSection({
+    super.key,
+    required this.notifier,
+    this.addAccount,
+    this.menu,
+    this.onSignIn,
+    this.clock,
+  });
+
+  final AppNotifier notifier;
+
+  /// Beside each engine's name.
+  final AddAccountSlot? addAccount;
+
+  /// At the end of each account's row.
+  final AccountMenuSlot? menu;
+
+  /// What `Sign in` does, on a row that is signed out or on another computer only.
+  final AccountSignInSlot? onSignIn;
+
+  /// What the resets are counted by; [paneListClock] unless a test gives one.
+  final MinuteClock? clock;
+
+  @override
+  State<AccountsSection> createState() => _AccountsSectionState();
+}
+
+class _AccountsSectionState extends State<AccountsSection> {
+  late final AccountsController _accounts = widget.notifier.accounts;
+  late final MinuteClock _clock = widget.clock ?? paneListClock;
+  late List<AccountsComputer> _computers = _accounts.computers;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.notifier.addListener(_appChanged);
+    unawaited(_accounts.refreshAll());
+  }
+
+  @override
+  void dispose() {
+    widget.notifier.removeListener(_appChanged);
+    super.dispose();
+  }
+
+  /// The app says every event of every agent: only a computer that came, went or was renamed is drawn.
+  void _appChanged() {
+    final computers = _accounts.computers;
+    if (listEquals(computers, _computers)) return;
+    setState(() => _computers = computers);
+  }
+
+  @override
+  Widget build(BuildContext context) => SectionScaffold(
+    title: 'Accounts',
+    child: ListenableBuilder(
+      listenable: Listenable.merge([_accounts, _clock]),
+      builder: (context, _) {
+        final now = _clock.now();
+        final slots = (
+          addAccount: widget.addAccount,
+          menu: widget.menu,
+          onSignIn: widget.onSignIn,
+        );
+        final here = _computers.where((each) => each.here);
+        final others = [
+          for (final each in _computers)
+            if (!each.here &&
+                _accounts.statusOf(each.id) != AccountsStatus.unsupported)
+              each,
+        ];
+        return LaidOutListView(
+          padding: EdgeInsets.zero,
+          children: [
+            for (final computer in here)
+              ComputerAccounts(
+                key: ValueKey('accounts-of:${computer.id}'),
+                accounts: _accounts,
+                computer: computer,
+                now: now,
+                slots: slots,
+              ),
+            if (others.isNotEmpty)
+              OtherMachines(
+                accounts: _accounts,
+                computers: others,
+                now: now,
+                slots: slots,
+                startsOpen: here.isEmpty,
+              ),
+          ],
+        );
+      },
+    ),
+  );
+}

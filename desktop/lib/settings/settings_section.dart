@@ -37,6 +37,11 @@ enum SettingsSection {
   privacy(AppIcons.shieldCheck, 'Privacy'),
   shortcuts(AppIcons.keyboard, 'Keyboard shortcuts'),
   connectors(AppIcons.plug, 'Connectors'),
+  accounts(
+    AppIcons.gauge,
+    'Accounts',
+    keywords: ['claude code', 'codex', 'subscription', 'limit', 'sign in'],
+  ),
   usage(AppIcons.chartNoAxesColumn, 'Usage'),
   tabInvites(
     AppIcons.users,
@@ -102,8 +107,10 @@ List<SettingsGroup> get settingsGroups =>
 @visibleForTesting
 List<SettingsGroup> settingsGroupsFor({required bool debugSurface}) {
   bool visible(SettingsSection section) =>
-      // This computer's own: the services its agents use.
-      (!kIsWeb || section != SettingsSection.connectors) &&
+      // This computer's own: the services its agents use, and the accounts they run on.
+      (!kIsWeb ||
+          section != SettingsSection.connectors &&
+              section != SettingsSection.accounts) &&
       (kIsWeb || section != SettingsSection.privacy) &&
       (debugSurface || !_kDeveloperSections.contains(section));
   return [
@@ -136,6 +143,8 @@ const _kSettingsGroups = [
   SettingsGroup('Agents', [
     // The services this computer's agents use (Linear, Notion, GitHub…), connected once for all of them.
     SettingsSection.connectors,
+    // The Claude Code and Codex accounts they run on, on each of the person's computers.
+    SettingsSection.accounts,
     // What the agents on this machine have spent. It carries the switches that decide which logs
     // are read at all — the pane is off until somebody sets it.
     SettingsSection.usage,
