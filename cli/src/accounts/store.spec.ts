@@ -100,7 +100,7 @@ describe('the folders', () => {
       expect(store.list(engine)).toEqual([
         { id: defaultId(engine), engine, home: null, name: null, made: false, key: null, number: null },
       ])
-      expect(store.inUse(engine)).toEqual(store.list(engine)[0])
+      expect(store.picked(engine).account).toEqual(store.list(engine)[0])
     }
     expect(written()).toBeNull()
   })
@@ -241,7 +241,7 @@ describe('the folders', () => {
     writeFileSync(CLAUDE_LINKED, list, { mode: 0o600 })
     await store.look()
     expect(store.list('claude')).toEqual(before)
-    expect(store.inUse('claude')).toEqual(before[1])
+    expect(store.picked('claude').account).toEqual(before[1])
   })
 
   it('one that does not answer counts as gone after its time, and is not asked again until it has', async () => {
@@ -254,7 +254,6 @@ describe('the folders', () => {
     await vi.waitFor(() => expect([silent.looks, vi.getTimerCount()]).toEqual([1, 1]))
     await vi.advanceTimersByTimeAsync(LOOK_MS)
     await look
-    expect(store.inUse('claude').home).toBeNull()
     expect(store.picked('claude')).toEqual({ account: store.list('claude')[1], there: false })
     expect(names(store)).toEqual(['default', 'a', 'b'])
     await store.look()
@@ -263,7 +262,7 @@ describe('the folders', () => {
     silent.answer()
     await vi.waitFor(async () => {
       await store.look()
-      expect(store.inUse('claude').home).toBe(join(home, 'a'))
+      expect(store.picked('claude').account.home).toBe(join(home, 'a'))
     })
   })
 
@@ -276,7 +275,7 @@ describe('the folders', () => {
     const other = opened('machine-2')
     await other.look()
     expect(rows(other)).toEqual([['default', null, null], ['a', 'Work', 1], ['b', null, 2]])
-    expect(basename(other.inUse('claude').home!)).toBe('b')
+    expect(basename(other.picked('claude').account.home!)).toBe('b')
     expect(other.list('claude')[1].id).toBe(profileId('machine-2', 'claude', join(home, 'a')))
     expect(readAccountKeys(data)).toEqual({ [profileId('machine-2', 'claude', 'default')]: { key: X } })
   })
@@ -293,25 +292,25 @@ describe('the folders', () => {
 describe('the account in use', () => {
   it('is System default until one is picked, and the pick survives a restart', async () => {
     const store = await started('a', 'b')
-    expect(store.inUse('claude').home).toBeNull()
+    expect(store.picked('claude').account.home).toBeNull()
     expect(await store.use('claude', id(store, 'b'))).toBe(true)
-    expect(store.inUse('claude')).toEqual(store.list('claude')[2])
-    expect(store.inUse('codex').home).toBeNull()
-    expect(opened().inUse('claude')).toEqual(store.list('claude')[2])
+    expect(store.picked('claude').account).toEqual(store.list('claude')[2])
+    expect(store.picked('codex').account.home).toBeNull()
+    expect(opened().picked('claude').account).toEqual(store.list('claude')[2])
     expect(await store.use('claude', defaultId())).toBe(true)
-    expect(store.inUse('claude').home).toBeNull()
+    expect(store.picked('claude').account.home).toBeNull()
   })
 
-  it('whose folder is deleted is System default, until the folder is back', async () => {
+  it('whose folder is deleted stays the one in use, gone until the folder is back', async () => {
     const store = await started('a')
     await store.use('claude', id(store, 'a'))
     rmSync(join(home, 'a'), { recursive: true })
     await store.look()
-    expect(store.inUse('claude').home).toBeNull()
+    expect(store.picked('claude')).toEqual({ account: store.list('claude')[1], there: false })
     expect(names(store)).toEqual(['default', 'a'])
     folder('a')
     await store.look()
-    expect(store.inUse('claude').home).toBe(join(home, 'a'))
+    expect(store.picked('claude')).toEqual({ account: store.list('claude')[1], there: true })
   })
 
   it('that is removed is System default, also once it is linked again', async () => {
@@ -319,9 +318,9 @@ describe('the account in use', () => {
     const a = id(store, 'a')
     await store.use('claude', a)
     await store.remove(a)
-    expect(store.inUse('claude').home).toBeNull()
+    expect(store.picked('claude').account.home).toBeNull()
     await store.add('claude', join(home, 'a'))
-    expect(store.inUse('claude').home).toBeNull()
+    expect(store.picked('claude').account.home).toBeNull()
   })
 
   it("is not set to one that is gone, removed, another engine's or nobody's", async () => {
@@ -334,7 +333,7 @@ describe('the account in use', () => {
     await store.look()
     const before = written()
     for (const none of [b, c, x, 'nobody']) expect(await store.use('claude', none)).toBe(false)
-    expect(store.inUse('claude').id).toBe(a)
+    expect(store.picked('claude').account.id).toBe(a)
     expect(written()).toBe(before)
   })
 })
@@ -917,7 +916,7 @@ describe('the two files', () => {
     ])
     const again = opened()
     expect(rows(again)).toEqual([['default', null, null], ['a', 'Work', 1], ['b', 'Home', 2]])
-    expect([again.inUse('claude').id, again.list('claude')[1].key, again.limits(now)]).toEqual([b, W, [cooldown(X)]])
+    expect([again.picked('claude').account.id, again.list('claude')[1].key, again.limits(now)]).toEqual([b, W, [cooldown(X)]])
   })
 
   it('a write that fails rejects that change alone', async () => {
@@ -932,7 +931,7 @@ describe('the two files', () => {
     rmSync(file(), { recursive: true })
     await store.use('claude', b)
     expect(rows(opened())).toEqual(rows(store))
-    expect(opened().inUse('claude').id).toBe(b)
+    expect(opened().picked('claude').account.id).toBe(b)
   })
 
   // Windows flushes no folder.

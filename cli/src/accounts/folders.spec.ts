@@ -378,7 +378,7 @@ describe('an account removed', () => {
     const account = await made()
     await store.use('claude', account.id)
     expect(await folders().remove(account.id, [])).toEqual({ ok: true })
-    expect(store.inUse('claude').home).toBeNull()
+    expect(store.picked('claude').account.home).toBeNull()
   }, SLOW)
 
   it('whose folder is gone: with no logout', async () => {

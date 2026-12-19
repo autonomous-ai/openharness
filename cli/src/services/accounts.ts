@@ -147,7 +147,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   }
 
   function engineShown(engine: AccountEngine, offered: Offered[]): Record<string, unknown> {
-    const accounts = store.list(engine), keys = accounts.map(whose), inUse = store.inUse(engine).id
+    const accounts = store.list(engine), keys = accounts.map(whose), inUse = store.picked(engine).account.id
     const heard = store.elsewhere().flatMap(({ machineId, accounts: said }) =>
       said.filter((each) => each.engine === engine).map((each) => ({ ...each, machineId })))
     const read = [...signedIn(engine), ...heard]
