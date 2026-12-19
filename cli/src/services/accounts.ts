@@ -467,7 +467,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
       const from = was?.why === 'lab_refused' && was.stop === stop && row && store.list(row.engine as AccountEngine).find(({ id }) => id === was.from)
       return from ? ask({ row, stop: null, to: from, mayEnd, named: true }) : { error: 'STALE_STOP' }
     }
-    if (!row || !choice || choice.stop.id !== stop || choice.state.show !== 'choice' || choice.state.why) return { error: 'STALE_STOP' }
+    if (!row || !choice || choice.stop.id !== stop || choice.state.show !== 'choice' || choice.state.why || !choice.state.to) return { error: 'STALE_STOP' }
     if (!await canMove()) return { error: 'UNSUPPORTED' }
     return ask({ row, stop: choice.stop, to: null, mayEnd })
   }

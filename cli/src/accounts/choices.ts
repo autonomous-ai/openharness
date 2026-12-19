@@ -4,7 +4,8 @@
  * `handled` in the store.
  *
  * A stop is worked in this order: whether it counts, whose account it is by the agent's home, that account's limit, and
- * then the choice. Whatever can't be told leaves no choice, and the agent rings as it does today: never another account's.
+ * then the choice. Whose account it is can't always be told: then there is no choice, or the stop alone, never another
+ * account's.
  * It is worked again when something new comes, as a reading or a list, and not by a timer. The one timer is for the first
  * reset that ends a choice or brings an account back, and without a choice there is none.
  *
@@ -24,7 +25,8 @@ import type { Account, AccountEngine, AccountState, Cooldown, Identity, Stop, Us
  *  agent's own engine is left.
  *
  *  `state` is for a frame that a guest may see, so it holds ids and codes only. `choice` with `to` is a switch to it, and
- *  `none` has there whose reset is first. `choice` with `why: 'signed_out'` is a sign-in: in the folder `to`, or of the
+ *  `none` has there whose reset is first. `choice` with neither `to` nor `why` is the stop alone, with nothing known to go
+ *  to, so that its person hears of it once. `choice` with `why: 'signed_out'` is a sign-in: in the folder `to`, or of the
  *  account `elsewhere`, by its key, which is signed in on another computer and on no folder here. */
 export interface Choice { agentId: string; stop: Stop; model: string | null; state: AccountState; codex: boolean; elsewhere?: string }
 
@@ -74,7 +76,7 @@ interface Open {
   readonly model: string | null
   /** Whose limit it is, once that is known. */
   of?: { account: Account; key: string }
-  /** Null: not known yet, so nobody is told. */
+  /** Null: not worked yet, so nobody is told. */
   shown: Choice | null
   /** When the first account comes back from its limit, for an agent that has none to go to. */
   again: number
@@ -131,8 +133,11 @@ export function createChoices(deps: ChoiceDeps): Choices {
       if (kept.since !== undefined && kept.since > stop.at && kept.since <= now()) return end(its)
       its.of = { account, key: identity.key }
     }
+    const base = { stop: stop.id, from: account.id }, resetsAt = stop.resetsAt === null ? {} : { resetsAt: stop.resetsAt }
+    const chosen = { agentId: stop.agentId, stop, model, codex: false }
+    const alone: Choice = { ...chosen, state: { show: 'choice', ...base, ...resetsAt } }
     // Known once, it stays whose it was while nobody can tell.
-    if (!its.of) return
+    if (!its.of) return show(its, alone)
     const { key } = its.of, limit = cooldownOf(stop, key)
     const cooled = await round.of('limit not kept', () => store.cool([limit], now()))
     if (cooled?.length) tell(() => deps.cooled(cooled))
@@ -145,8 +150,6 @@ export function createChoices(deps: ChoiceDeps): Choices {
     const next = nextAccount({ key, model }, candidates, limits, at)
     its.again = next.to === null ? next.firstReset?.until ?? Infinity : Infinity
     const isOut = (other: string): boolean => other === key || blocked(other, model, limits, at) !== null
-    const base = { stop: stop.id, from: account.id }, resetsAt = stop.resetsAt === null ? {} : { resetsAt: stop.resetsAt }
-    const chosen = { agentId: stop.agentId, stop, model, codex: false }
     if (next.to) {
       const commands = await round.of('commands not counted', () => deps.commands(row))
       return show(its, { ...chosen, state: { show: 'choice', ...base, to: next.to.id, ...resetsAt, ...(commands ? { commands } : {}) } })
@@ -163,11 +166,11 @@ export function createChoices(deps: ChoiceDeps): Choices {
       && (each.account.key === null || !isOut(each.account.key)))
     if (unknown.length) {
       const offered = its.shown?.state.show === 'choice' && its.shown.state.to
-      return unknown.some((each) => each.account.id === offered) ? undefined : show(its, null)
+      return unknown.some((each) => each.account.id === offered) ? undefined : show(its, alone)
     }
-    // With no other account anywhere there is nothing to say that the engine's own words don't.
+    // No other account anywhere.
     const keys = [...store.list(engine).map((each) => each.key), ...store.elsewhere().flatMap(({ accounts }) => accounts.flatMap((each) => each.engine === engine ? each.key : []))]
-    if (keys.every((each) => each === null || each === key)) return show(its, null)
+    if (keys.every((each) => each === null || each === key)) return show(its, alone)
     const codex = engine === 'claude' && hasRoom(await round.candidates('codex'), store.cooldowns(at), at)
     if (!isOpen(its)) return
     show(its, { ...chosen, codex, state: { show: 'none', ...base, ...(next.firstReset ? { to: next.firstReset.account.id, resetsAt: next.firstReset.until } : {}) } })
@@ -190,7 +193,7 @@ export function createChoices(deps: ChoiceDeps): Choices {
     return first ? { elsewhere: first.key } : null
   }
 
-  function show(its: Open, choice: Choice | null): void {
+  function show(its: Open, choice: Choice): void {
     if (!isOpen(its)) return
     const before = its.shown
     its.shown = choice
