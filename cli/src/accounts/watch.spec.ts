@@ -248,11 +248,12 @@ describe('a stop that comes while its agent is followed', () => {
     appendFileSync(path, turn)
     watches[0].tell()
     await quiet()
-    expect(disk.reads).toEqual([{ path, at: BEFORE.length, bytes: turn.length }])
+    // With the line end before it.
+    expect(disk.reads).toEqual([{ path, at: BEFORE.length - 1, bytes: turn.length + 1 }])
     appendFileSync(path, REFUSED)
     watches[0].tell()
     await quiet()
-    expect(disk.reads.slice(1).map(({ at }) => at)).toEqual([BEFORE.length + turn.length, 0])
+    expect(disk.reads.slice(1).map(({ at }) => at)).toEqual([BEFORE.length + turn.length - 1, 0])
   })
 
   it('one no switch answers is told with no stop, though it names no reset', async () => {
@@ -437,6 +438,23 @@ describe('a file that is another one now', () => {
     }
     expect(ats()).toEqual([AT, NEXT])
     expect(watches.map((each) => each.open)).toEqual([true])
+  })
+
+  it('cut, and longer than it was within one quiet: the line that begins before where it was read to is read whole', async () => {
+    const before = statSync(path).size
+    truncateSync(path, 0)
+    appendFileSync(path, text(['x'.repeat(before - 400)]) + refusedAt(NEXT))
+    const { size } = statSync(path)
+    expect(size).toBeGreaterThan(before)
+    watches[0].tell()
+    await quiet()
+    expect(ats()).toEqual([AT, NEXT])
+    // And what comes after it is read from there on.
+    disk.reads.length = 0
+    appendFileSync(path, AFTER)
+    watches[0].tell()
+    await quiet()
+    expect(disk.reads.map(({ at }) => at)).toEqual([size - 1])
   })
 
   it('cut as it is about to be read: what is there then is read', async () => {
