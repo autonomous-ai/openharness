@@ -14,6 +14,7 @@ import 'package:harness/state/app_state.dart';
 import 'package:harness/state/swarm_catalog.dart';
 import 'package:harness/ws/ws_conn.dart';
 
+import 'support/no_accounts.dart';
 import 'swarm_state_test.dart' show createApp, MemoryStore;
 
 class _PendingConnection extends WsConn {
@@ -36,6 +37,7 @@ class _PendingConnection extends WsConn {
     Map<String, dynamic> payload = const {},
     Duration timeout = const Duration(seconds: 20),
   }) {
+    if (type == 'accounts_list') noAccounts();
     calls.add(type);
     payloads.add(payload);
     return reply.future;
@@ -197,6 +199,7 @@ void main() {
           engine: 'claude',
           folder: '/work/missing',
         );
+        await pumpEventQueue();
         connection.reply.completeError(
           WsRequestFailure(
             responseType: 'agent_create_result',
@@ -256,6 +259,7 @@ void main() {
       final app = createApp(connectionForTest: (_) => connection);
       addTearDown(app.dispose);
       final creation = app.createAgent('m', engine: 'claude', folder: '/work');
+      await pumpEventQueue();
       connection.reply.completeError(const WsRequestTimeout('agent_create'));
       expect(
         await creation,
@@ -380,6 +384,7 @@ void main() {
         final app = createApp(connectionForTest: (_) => connection);
         final destination = app.activeSwarm;
         final launch = app.createAgent('m', engine: 'claude', folder: '/work');
+        await pumpEventQueue();
         expect(connection.calls, ['agent_create']);
         app.newSwarm(name: 'Elsewhere');
         if (change == 'close') await app.closeSwarm(destination.id);

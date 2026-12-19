@@ -1327,9 +1327,16 @@ describe('the hold', () => {
         const agent = await running(engine, { starts: ['engine', second] })
         await endsWithAHookLate(agent, engine, 'refused')
         const { refused } = agent.during
-        agent.during.refused = async () => { await refused!(); disk.wait = async () => { throw Error('ENOSPC') } }
-        agent.during.back = () => { expect(agent.row()).toMatchObject(agent.inHome(agent.b)); disk.wait = undefined }
+        let between: RegisteredSession | undefined
+        agent.during.refused = async () => {
+          await refused!()
+          // The hook's answer doesn't wait for a slow write: the disk fails only once the row is in the new home.
+          await until(() => agent.row()?.transcriptPath === join(agent.b, PLACE[engine]))
+          disk.wait = async () => { throw Error('ENOSPC') }
+        }
+        agent.during.back = () => { between = { ...agent.row()! }; disk.wait = undefined }
         expect(await agent.run()).toMatchObject({ error: 'RESTART_FAILED', reason: 'none' })
+        expect(between).toMatchObject(agent.inHome(agent.b))
         await registry.flush()
         const kept = second === 'held' ? [agent.row()!, saved()] : [stoppedAgents.get(agent.agentId)!]
         for (const row of kept) expect(row).toMatchObject({ sessionId: ID, resumeOnly: true, ...agent.inHome(agent.a), launch: { state: second === 'held' ? 'held' : 'ready' } })

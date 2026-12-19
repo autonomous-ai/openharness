@@ -10,7 +10,6 @@ import 'package:harness/core/config.dart';
 import 'package:harness/core/home_dir.dart';
 import 'package:harness/e2ee/envelope.dart';
 import 'package:harness/core/first_task.dart';
-import 'package:harness/core/harness_home.dart';
 import 'package:harness/state/agent_handoff_file.dart';
 import 'package:harness/state/agent_switch_handoff.dart';
 import 'package:harness/ws/ws_conn.dart'
@@ -139,6 +138,10 @@ class ProfileConnection extends SwitchConnection {
   final usageReads = <Map<String, dynamic>>[];
   var plainUsage = false;
   Map<String, dynamic> linkReply = {'error': 'NOT_FOUND'};
+
+  /// The Claude account new agents use, where the machine has accounts.
+  String? newClaudeAgents;
+  var claudeAgentsGone = false;
   List<Map<String, dynamic>>? codexRows;
   var claudeRows = <Map<String, dynamic>>[
     {
@@ -165,6 +168,35 @@ class ProfileConnection extends SwitchConnection {
   }) async {
     requests.add(type);
     switch (type) {
+      case 'accounts_list' when newClaudeAgents != null:
+        if (payload['newAgents'] == true) {
+          final row = claudeRows.firstWhere((r) => r['id'] == newClaudeAgents);
+          return {
+            'engines': [
+              {
+                'engine': 'claude',
+                'newAgents': newClaudeAgents,
+                if (claudeAgentsGone) ...{
+                  'missing': true,
+                  'name': 'Work',
+                  'number': 1,
+                } else
+                  'newAgentsHome': row['default'] == true ? null : row['path'],
+              },
+            ],
+          };
+        }
+        return {
+          'engines': [
+            {
+              'engine': 'claude',
+              'accounts': [
+                for (final row in claudeRows) {'id': row['id'], 'state': 'in'},
+              ],
+              'newAgents': newClaudeAgents,
+            },
+          ],
+        };
       case 'claude_profiles_list':
         return {'profiles': claudeRows};
       case 'claude_profile_link':
@@ -261,23 +293,13 @@ AppNotifier fixture(
   String sourceEngine = 'codex',
   String? claudeHome,
   String? codexHome,
-  HomeLook? homeLook,
   MemoryStore? store,
 }) {
-  final app =
-      createApp(
-          store: store,
-          connectionForTest: (_) => connection,
-          connected: true,
-        )
-        // macOS unless a test says otherwise: the folders it pins are ~/.harness's.
-        ..homeLook =
-            homeLook ??
-            HomeLook(
-              linux: false,
-              environment: const {},
-              exists: (path) => throw StateError('looked at $path off Linux'),
-            );
+  final app = createApp(
+    store: store,
+    connectionForTest: (_) => connection,
+    connected: true,
+  );
   connection.app = app;
   final source = Agent(
     id: 'a0',
@@ -1874,79 +1896,49 @@ void main() {
       expect(claudeReads(), 12);
     });
 
-    const profiles = '/home/me/.harness/claude-profiles';
-
-    test('Add Claude account… skips folders that are listed or used by an agent, and a double click adds one', () async {
-      final connection = ProfileConnection();
-      connection.claudeRows.add({
-        'id': '39f7292d285c38ed',
-        'path': '$profiles/1',
-        'label': 'One',
-      });
-      final app = fixture(
-        connection,
-        sourceEngine: 'codex',
-        claudeHome: '$profiles/2',
-      );
-      app.stateOf('m')!.localOnly = true;
-      addTearDown(app.dispose);
-      final results = await Future.wait([
-        app.addClaudeAccount('m', 'a0'),
-        app.addClaudeAccount('m', 'a0'),
-      ]);
-      expect(results.where((r) => r == null), hasLength(1));
-      expect(connection.creations, hasLength(1));
-      expect(
-        connection.creations.single,
-        containsPair('claudeHome', '$profiles/3'),
-      );
-      // Settled: the next one may go.
-      expect(await app.addClaudeAccount('m', 'a0'), isNull);
-    });
-
-    test(
-      'Add Claude account… links the next free folder and opens Claude in it',
-      () async {
-        final connection = ProfileConnection();
+    test('a change that names no account takes the one in use, and System default when that is picked', () async {
+      for (final (profile, home) in [
+        (null, '/home/me/.claude-work'),
+        ('default', null),
+      ]) {
+        final connection = ProfileConnection()
+          ..newClaudeAgents = '5629f1d572da7cc4';
         final app = fixture(connection, sourceEngine: 'codex');
         app.stateOf('m')!.localOnly = true;
         addTearDown(app.dispose);
-        String? notice;
-        app.agentChangeNotice = (m) => notice = m;
-        expect(await app.addClaudeAccount('m', 'a0'), isNull);
-        // The folder does not exist yet, so there is nothing to link.
-        expect(connection.links, isEmpty);
-        expect(connection.creations.single, containsPair('engine', 'claude'));
+        await app.addAgentToSwarm('m', 'a0');
         expect(
-          connection.creations.single,
-          containsPair('claudeHome', '$profiles/1'),
+          await app.changeAgent('m', 'a0', 'claude', profile: profile),
+          isNull,
         );
-        expect(notice, 'Run /login, then pick it again');
-      },
-    );
+        expect(connection.creations.single['claudeHome'], home);
+      }
+    });
 
-    test('on Linux, Add Claude account… opens Claude in the data root\'s claude-profiles', () async {
-      final connection = ProfileConnection();
-      final app = fixture(
-        connection,
-        sourceEngine: 'codex',
-        homeLook: HomeLook(
-          linux: true,
-          environment: const {},
-          exists: (path) => false,
-        ),
-      );
+    test('a change whose account has no folder stops nothing, and goes on once it has', () async {
+      final connection = ProfileConnection()
+        ..newClaudeAgents = '5629f1d572da7cc4'
+        ..claudeAgentsGone = true;
+      final app = fixture(connection, sourceEngine: 'codex');
       app.stateOf('m')!.localOnly = true;
       addTearDown(app.dispose);
-      expect(await app.addClaudeAccount('m', 'a0'), isNull);
+      await app.addAgentToSwarm('m', 'a0');
       expect(
-        connection.creations.single,
-        containsPair(
-          'claudeHome',
-          '/home/me/.local/share/harness/claude-profiles/1',
-        ),
+        await app.changeAgent('m', 'a0', 'claude'),
+        "Work's folder is gone. Choose another account.",
+      );
+      expect(connection.requests, isNot(contains('agent_handoff_prepare')));
+      expect(connection.requests, isNot(contains('agent_close')));
+      expect(connection.creations, isEmpty);
+      expect(app.panes.single.agentId, 'a0');
+      connection.claudeAgentsGone = false;
+      expect(await app.changeAgent('m', 'a0', 'claude'), isNull);
+      expect(
+        connection.creations.single['claudeHome'],
+        '/home/me/.claude-work',
       );
     });
+
     test(
       'a remote machine is never asked for accounts and offers none',
       () async {
@@ -1966,7 +1958,6 @@ void main() {
           search.rows.any((r) => r.agentProfile != null || r.addsClaudeAccount),
           isFalse,
         );
-        expect(await app.addClaudeAccount('m', 'a0'), isNotNull);
       },
     );
   });

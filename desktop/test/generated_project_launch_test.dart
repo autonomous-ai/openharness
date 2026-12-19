@@ -11,6 +11,8 @@ import 'package:harness/state/new_harness.dart';
 import 'package:harness/ws/ws_conn.dart';
 import 'package:path/path.dart' as p;
 
+import 'support/no_accounts.dart';
+
 class _Connection extends WsConn {
   _Connection(String id)
     : super(
@@ -34,6 +36,7 @@ class _Connection extends WsConn {
     Map<String, dynamic> payload = const {},
     Duration timeout = const Duration(seconds: 20),
   }) async {
+    if (type == 'accounts_list') noAccounts();
     if (type == 'engines_probe') {
       return {
         'engines': [

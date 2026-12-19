@@ -588,7 +588,7 @@ add a kind there, not at the call site.
   Chrome widgets call `grid.AppTheme.watch(context)` at the top of `build` so `const` subtrees still
   repaint on a theme flip.
 - The [workspace status bar](design/workspace-status-bar.md) places system-font tabs and global actions at the top,
-  with harness, machine and installed local model counts plus subscription allowance remaining at the bottom left and focused machine/repo/branch/PR at the bottom right.
+  with harness, machine and installed local model counts plus subscription usage at the bottom left and focused machine/repo/branch/PR at the bottom right.
   Tabs center their name/status group. Holding Command shows their current shortcut in the status
   slot using the original small labels; release or window deactivation restores the status.
   Hovering a tab shows only its ×. Agent Messages has nothing on a tab: no 💬 (it was
@@ -653,8 +653,9 @@ add a kind there, not at the call site.
   cached Codex answer (`codexCached`), so it arms one settle read for once that cache has gone, 3
   minutes after the read before; a read that starts sooner re-arms it rather than cancelling it.
   The footer uses these same deduplicated accounts
-  and freshness rules, displaying one provider icon and remaining percentage per account.
-  Values are neutral above 20%, muted amber at 6–20%, and red at 5% or less; tooltips identify
+  and freshness rules, displaying one provider icon and the percent used of the account in use here
+  (`WorkspaceSubscriptionUsage.fromAccounts`); a click opens that engine's accounts.
+  Values are neutral below 80%, muted amber at 80–94%, and red from 95%; tooltips identify
   the account, machines, limiting window and resets. Models counts distinct installed local
   model variants across linked owned machines, sharing the picker's cached inventories.
   **Each machine's accounts arrive through `usage_read`** (`AppNotifier.readMachineUsage`, asked

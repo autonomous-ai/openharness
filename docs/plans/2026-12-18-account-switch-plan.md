@@ -68,13 +68,14 @@ verbs (part 6). The core is changed by part 1 alone; one file here talks to it.
   | `unsure` | `Switched to <B>. Check that it went on.` |
   | `stopped` | None: today's row of a stopped agent, which can be resumed |
   | To the agent; a shared pane; outside a pane | `Continue where you left off. Use the same models as before, subagents too.`; `Switched accounts`; `<B> has room` |
-  | The screen, beyond the spec | `Missing` (a folder that is gone); `3 left to move`; `Same account as <A>` |
+  | The screen, beyond the spec | `Folder not found` (a folder that is gone); `3 left to move`; `Same account as <A>` |
   | `Remove…`: `IN_USE`; `SIGN_OUT_FAILED` | `<A> is in use by <agent> and 2 more.`; `<A> is still signed in, so it stays. Try again.` |
-  | `Use a folder…`: `NOT_FOUND`; `INVALID_PATH` | `That isn't a folder.`; `Harness can't use that folder.` |
+  | `Use a folder…`: `NOT_FOUND`; `INVALID_PATH`; `NOT_ANSWERING` | `That isn't a folder.`; `Harness can't use that folder.`; `Couldn't reach that folder. Try again.` |
   | `TOO_MANY` | `Claude Code has 32 accounts already.` |
+  | A new agent is held: the folder is gone; no answer | `<A>'s folder is gone. Choose another account.`; `Couldn't read the accounts on Mac Studio. Try again.` |
   | The phone's Accounts page | `Add, sign in or remove on a computer.` |
   | The sign-in panel, beyond the spec's sketch | `Opening the sign-in page…`; `Finishing…`; `Could not open the browser. Copy the link.`; for `Sign in again`, the title `Sign in to <A> · Mac Studio` |
-  | It failed, with `Try again` · `Close` | What the engine's refusal says today (`detail`); `Claude Code isn't installed on Mac Studio.`; `Harness can't start Claude Code on Mac Studio.`; `The sign-in ended on Mac Studio.`; `Too many sign-ins. Wait a minute.`; `Mac Studio isn't reachable.`; `Update Harness on Mac Studio.` |
+  | It failed, with `Try again` · `Close` | What the engine's refusal says today (`detail`); `Claude Code isn't installed on Mac Studio.`; `Harness can't start Claude Code on Mac Studio.`; `Couldn't reach <A>'s folder. Try again.`; `Couldn't read your shell's setup. Try again.`, with `on Mac Studio` for another computer; `The sign-in ended on Mac Studio.`; `Too many sign-ins. Wait a minute.`; `Mac Studio isn't reachable.`; `Update Harness on Mac Studio.` |
   | The browser, once caught | `Signed in.` `Return to Tim to finish.`, the phone's; refused on the page: `Not signed in.` `Return to Tim.` |
 
 - **Never name another app** as a source of this design, in code, tests, docs or GitHub text.
@@ -104,7 +105,7 @@ Input the spec does not name and that is most likely to bite. Each is a test in 
 2. **Skills and agents that are links**, as people who keep dotfiles have them: the link comes, to the same place; a
    link loop or a dead link is skipped, and the rest still comes (2.10).
 3. **An account folder moved or deleted by hand** while it is the account in use: shown as missing, skipped, and a new
-   agent starts on System default (2.2, 4.7).
+   agent on the Desktop is held with a line, never started on System default by itself (2.2, 4.7).
 4. **The disk fills during the copy:** no half file under the real name, nothing closed, the row says why (2.24, 2.8).
 5. **One folder reached by two paths** (`~/.claude` a link, `/tmp` against `/private/tmp`, another letter case on macOS
    or Windows): one account, and never a "switch" from a folder to itself (2.2).
@@ -331,7 +332,8 @@ interface AccountStore {
   look(): Promise<void>
   /** System default first, then linked folders in order, without the removed. */
   list(engine: AccountEngine): Account[]
-  inUse(engine: AccountEngine): Account                        // System default when none, gone or missing
+  /** The one picked, also once its folder is gone (`there: false`), or System default. */
+  picked(engine: AccountEngine): { account: Account; there: boolean }
   use(engine: AccountEngine, id: string, at: number): Promise<boolean>   // also sets that key's cooldowns aside here
   /** These two and `setKey` answer the records they changed, to be sent (2.14). Null: no such account, or System
    *  default, which takes no name and no place. */
@@ -369,8 +371,8 @@ export function readAccountKeys(dataDir: string): Readonly<Record<string, string
 - **Red** (`createAccountStore is not a function`): `order(['b','a'])` with `c` linked lists `default, b, a, c`, and an
   unknown id changes nothing · a removed folder no longer lists, though it is still linked; linked again and signed in
   as the same account, it has its name, place and number again · two paths to one real folder are one account, also by
-  another letter case where the file system ignores it · `inUse` of a deleted folder is System default, and the folder
-  still lists · 65 cooldowns keep the 64 that end last; `until` 32 days ahead is dropped · for one key and window the
+  another letter case where the file system ignores it · one picked whose folder is deleted stays picked, not `there`,
+  and still lists · 65 cooldowns keep the 64 that end last; `until` 32 days ahead is dropped · for one key and window the
   later `until` wins, an `ended` at or after its `hitAt` beats it, whichever comes first, and a later stop beats that ·
   `use(b)` hides `b`'s cooldown here until its `until`, also after the same one is heard again, and `limits` still has
   it · a switch 25 h old is gone · a file that cannot be parsed is set aside by `readState` and lists System default ·
@@ -930,6 +932,7 @@ export function createChoices(deps: ChoiceDeps): {
 | Request | Takes | Answers |
 |---|---|---|
 | `accounts_list` | `{ refresh?: id }` | `{ engines: [{ engine, accounts: [{ id, key, number, name, email, organization, plan, state, inUse, limitedUntil, usage, sameAs?: id }], newAgents: id, offered: [{ path, label }], sameAsDefault?: id, left? }] }`; with `labels: true`, 6.1's and 6.10's, and nothing of this one |
+| `accounts_list`, for an app about to start an agent | `{ newAgents: true }` | `{ engines: [{ engine, newAgents: id, newAgentsHome: path \| null }] }`, null for System default, from the store alone; a picked folder that is gone: `{ engine, newAgents: id, missing: true, name, number }` |
 | `accounts_update` | `{ engine, action: 'order' \| 'rename' \| 'use' \| 'dismiss', … }` | the list |
 | `accounts_add` | `{ engine, creationId }` for a new folder, `{ engine, path }` for one that is there | `{ account }` or 2.15's errors |
 | `accounts_remove` | `{ id }` | `{ ok }` or 2.15's errors |
@@ -1254,11 +1257,11 @@ exact" with it.
   `settings_compact.dart`; `desktop/lib/settings/sections/accounts/accounts_section.dart`, `account_row.dart`,
   `other_machines.dart`; `desktop/test/accounts_section_test.dart`, `settings_section_test.dart`.
 - **Red:** per engine, System default first, not draggable and with no `Rename`; when its account has a name, `System
-  default · Work`, then the count and search, then the rows; a drag sends `order` · a row's name, `This device`,
+  default · Work`, then the count and search, then the rows; a drag sends `order` · a row's name, `This machine`,
   `Active`, organization and plan, percent used, `resets in 3h 11m`, refresh · one with no name of the person's, or a
   name with an `@`, also says `Account 2`, which is what agents call it · signed out `Sign in to see usage`, at its
-  limit `Limited`, a folder that is gone `Missing` · the same account twice said once and dismissed for good, and on the
-  row of any other `Same account as <A>` · `Other machines ›` has the same rows and menus, add, sign in and remove too ·
+  limit `Limited`, a folder that is gone `Folder not found` · the same account twice said once and dismissed for good, and
+  on the row of any other `Same account as <A>` · `Other machines ›` has the same rows and menus, add, sign in and remove too ·
   one account on two computers: the same name, place and percent on both, and a rename or a drag on either shows on the
   other · a machine with no accounts service: the section says nothing for it · 200% text and a narrow window lay out.
 - **Depends on:** 4.1. **Effort:** high.
@@ -1351,7 +1354,8 @@ class AccountSignIn extends ChangeNotifier {
 - **Red**, each on this computer and on another: `Add account` offers `Sign in`, `Use a folder…` and the folders found ·
   `Sign in` asks `accounts_add` once, then opens the panel with that account; pressed twice, one account · `Use a
   folder…` is this computer's own folder picker, and on another computer the list of the folders found there · ⋯ has
-  `Rename`, `Sign in again` and red `Remove…`, which confirms · `Sign in again` on a Codex account that is signed in
+  `Use`, first, where the status bar's menu would offer it, `Rename`, `Sign in again` and red `Remove…`, which confirms ·
+  System default's has `Use` alone, also while it is signed out · `Sign in again` on a Codex account that is signed in
   asks first, `This signs <A> out until you finish.`; on one that is signed out, and on Claude Code, it does not · at
   `done` the list is read with `refresh` for that account, and the row shows its name and usage, or `Same account as
   <A>` · cancelled: the row stays, `Sign in to see usage` · `IN_USE`, `SIGN_OUT_FAILED`, `NOT_FOUND`, `INVALID_PATH` and
@@ -1389,8 +1393,9 @@ class AccountSignIn extends ChangeNotifier {
   the Accounts screen), `desktop/lib/state/new_harness.dart`, `desktop/lib/widgets/new_agent_dialog.dart`;
   `desktop/test/agent_change_test.dart`, `new_agent_codex_profile_test.dart`, `claude_account_folder_test.dart`.
 - **Red:** a create with no account picked carries `newAgents`' folder, System default's carries none · one picked by
-  hand wins · the list slow, failing, `UNSUPPORTED` or naming a folder that is gone: no folder, and the create is not
-  held for it.
+  hand wins · the folder gone, or no answer after a few tries in 10 s: held with its line of "Copy, exact", and nothing
+  is created, a tab neither; a task from ⌘B or a dial is then in New Harness · `UNSUPPORTED`: no folder, and it starts ·
+  Retry on a clone tile asks for the account again.
 - **Depends on:** 4.1, 4.5 (both edit `swarm_search.dart`). **Effort:** high.
 
 ### Task 4.8: `harness new` and `harness ensure` use it too

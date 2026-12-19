@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 
+import '../accounts/accounts_controller.dart';
 import '../shared/theme/app_theme.dart' as grid;
 import '../shortcuts/app_keymap.dart';
 import '../shortcuts/keymap.dart';
@@ -32,6 +33,10 @@ Future<void> showSettingsScreen(
   AppNotifier notifier, {
   SettingsSection? initialSection,
   ExperimentalFeaturesStore? experimentalFeatures,
+  // The computer whose accounts the Accounts page opens on, by its id.
+  String? accountsOn,
+  // The sign-in that the Accounts page begins as it opens.
+  SignInAsked? signInTo,
   Future<void> Function()? onCustomize,
   // Which door opened Settings. No longer read since analytics was removed;
   // kept so the callers need not change.
@@ -55,6 +60,8 @@ Future<void> showSettingsScreen(
           notifier: notifier,
           initialSection: initialSection,
           experimentalFeatures: experimentalFeatures,
+          accountsOn: accountsOn,
+          signInTo: signInTo,
           source: source,
           compactBelow: compactBelow,
         ),
@@ -119,6 +126,8 @@ class SettingsScreen extends StatefulWidget {
     required this.notifier,
     this.initialSection,
     this.experimentalFeatures,
+    this.accountsOn,
+    this.signInTo,
     this.source = 'unknown',
     this.compactBelow = 0,
   }) : assert(
@@ -128,6 +137,12 @@ class SettingsScreen extends StatefulWidget {
 
   final AppNotifier notifier;
   final ExperimentalFeaturesStore? experimentalFeatures;
+
+  /// The computer whose accounts the Accounts page opens on, by its id.
+  final String? accountsOn;
+
+  /// The sign-in that the Accounts page begins as it opens.
+  final SignInAsked? signInTo;
 
   /// The door that opened this screen. Unread since analytics was removed.
   /// Defaulted only for tests that build the screen directly; every app door
@@ -156,6 +171,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
   /// Narrow screens only: a section is open over the list. Opening Settings on
   /// a named section starts there; otherwise the list comes first.
   late bool _sectionOpen = widget.initialSection != null;
+
+  /// Until another page is picked: the Accounts page opened again begins nothing.
+  late SignInAsked? _signInTo = widget.signInTo;
 
   bool get _compact => MediaQuery.sizeOf(context).width < widget.compactBelow;
 
@@ -212,6 +230,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       Navigator.of(context).pop(target);
       return;
     }
+    _signInTo = null;
     if (_compact) setState(() => _sectionOpen = true);
     if (target == _section) return;
     setState(() => _section = target);
@@ -226,6 +245,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
       section: _section,
       notifier: widget.notifier,
       experimentalFeatures: widget.experimentalFeatures,
+      accountsOn: widget.accountsOn,
+      signInTo: _signInTo,
     );
     if (_compact) {
       return SettingsCompactScreen(

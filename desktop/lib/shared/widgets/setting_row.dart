@@ -21,6 +21,9 @@ class SettingRow extends StatelessWidget {
     this.alignTop = false,
     this.inlineControl = false,
     this.badge,
+    this.badgeColor,
+    this.controlSpace = controlWidth,
+    this.raised,
   });
 
   final String title;
@@ -46,12 +49,21 @@ class SettingRow extends StatelessWidget {
   /// A small tag after the title, such as `New`. Null draws the title alone.
   final String? badge;
 
+  /// The tag's ink. Null: the amber of something new.
+  final Color? badgeColor;
+
+  /// How wide [control] is beside the text. A wider one drops under it sooner.
+  final double controlSpace;
+
+  /// Whether the row is a block of its own. Null: it is when it has a [detail].
+  final bool? raised;
+
   /// Fixed, so every control on this screen lines up on one right edge.
   static const double controlWidth = 188;
 
   /// Below this the control drops under the text and takes the full width.
   /// Squeezing it instead is what used to push it out past the row's own edge.
-  static const double _stackBelow = controlWidth + 20 + 130;
+  double get _stackBelow => controlSpace + 20 + 130;
 
   @override
   Widget build(BuildContext context) {
@@ -70,7 +82,7 @@ class SettingRow extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 6),
-              _Badge(badge),
+              _Badge(badge, badgeColor ?? AppPalette.warn),
             ],
           )
         else
@@ -85,18 +97,19 @@ class SettingRow extends StatelessWidget {
         ? control
         : Semantics(label: controlSemanticLabel, child: control);
 
+    final raised = this.raised ?? detail != null;
     return Container(
       // A raised block: fill plus a soft lift, no rim. The same recipe the rest
       // of the app gives a row you can act on, so a setting here sits at the
       // same height as a row anywhere else.
-      decoration: detail == null
+      decoration: !raised
           ? null
           : BoxDecoration(
               color: AppGlass.surfaceFill,
               borderRadius: BorderRadius.circular(14),
               boxShadow: AppGlass.cardShadow,
             ),
-      padding: detail == null
+      padding: !raised
           ? const EdgeInsets.symmetric(vertical: 8)
           : const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       child: Column(
@@ -135,19 +148,20 @@ class SettingRow extends StatelessWidget {
 }
 
 class _Badge extends StatelessWidget {
-  const _Badge(this.text);
+  const _Badge(this.text, this.color);
 
   final String text;
+  final Color color;
 
   @override
   Widget build(BuildContext context) => DecoratedBox(
     decoration: BoxDecoration(
-      color: AppPalette.warn.withValues(alpha: 0.12),
+      color: color.withValues(alpha: 0.12),
       borderRadius: BorderRadius.circular(4),
     ),
     child: Padding(
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-      child: Text(text, style: AppType.caption(color: AppPalette.warn)),
+      child: Text(text, style: AppType.caption(color: color)),
     ),
   );
 }
