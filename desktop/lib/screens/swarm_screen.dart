@@ -850,7 +850,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
     app.modelManager.addListener(_modelManagerChanged);
     _modelsRequests = app.modelsRequests.listen((_) {
       if (mounted && !_modelsVisible) {
-        _toggleModels(ModelSearchSection.local);
+        _toggleModels(section: ModelSearchSection.local);
       }
     });
     if (!kUnderTest) {
@@ -2535,7 +2535,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
       return;
     }
     if (call.method == 'models') {
-      _togglePaneModels();
+      _toggleModels();
       await WidgetsBinding.instance.endOfFrame;
       return;
     }
@@ -2709,7 +2709,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
           app.toggleComposer(app.focusedPaneId!);
         }
       case 'runLocalModel':
-        _toggleModels(ModelSearchSection.local);
+        _toggleModels(section: ModelSearchSection.local);
       case 'splitRight':
         unawaited(_splitAgent(PaneResizeAxis.x));
       case 'splitDown':
@@ -3755,7 +3755,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
     },
   );
 
-  void _openResourcePicker(String prefix) {
+  void _openResourcePicker(String prefix, {WorkspacePaneContext? modelsPane}) {
     dismissTransientMenus();
     if (_search?.scopePrefix == prefix) {
       _dismissSearch();
@@ -3765,7 +3765,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
       _search!.setQuery(prefix);
       _focusSearch();
     } else {
-      _openSearch(adding: true, query: prefix);
+      _openSearch(adding: true, query: prefix, modelsPane: modelsPane);
     }
   }
 
@@ -6070,11 +6070,15 @@ class _SwarmScreenState extends State<SwarmScreen> {
     }
   }
 
-  void _toggleModels([ModelSearchSection? section]) {
+  /// [pane]: the one whose model chip was clicked.
+  void _toggleModels({
+    ModelSearchSection? section,
+    WorkspacePaneContext? pane,
+  }) {
     _modelSelectionTarget = null;
     _search?.setModelSelection(null, null);
     _onboarding.acknowledge(OnboardingStep.models);
-    _openResourcePicker(':');
+    _openResourcePicker(':', modelsPane: pane);
     // A tab opens on its section with nothing typed: a `:local` filter was
     // text the person had to delete before searching every model.
     if (section != null && _search?.isModelMode == true) {
@@ -6132,8 +6136,6 @@ class _SwarmScreenState extends State<SwarmScreen> {
     await _settings(SettingsSection.accounts, null, opens.signInTo);
   }
 
-  void _togglePaneModels() => _toggleModels();
-
   void _openPaneAgents(String machineId, String agentId) {
     final pane = app.panes
         .where((p) => p.machineId == machineId && p.agentId == agentId)
@@ -6163,7 +6165,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
     app.focusPane(pane.id);
     final focused = WorkspacePaneContext.focused(app);
     if (focused != null && _canSwitchFocusedModel(focused)) {
-      _togglePaneModels();
+      _toggleModels(pane: focused);
     }
   }
 
@@ -6251,6 +6253,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
     PaneSplitRequest? split,
     String query = '',
     HarnessPlacement? placement,
+    WorkspacePaneContext? modelsPane,
   }) {
     if (_search != null ||
         !mounted ||
@@ -6295,6 +6298,12 @@ class _SwarmScreenState extends State<SwarmScreen> {
       selectOnEmptyQuery: split != null,
       // Results read downward from the input.
       resultsFromBottom: false,
+      modelsPane: modelsPane == null
+          ? null
+          : (
+              machineId: modelsPane.pane.machineId,
+              agentId: modelsPane.agentId!,
+            ),
       noteFor: _easterNote,
       split: split,
       placement:
@@ -6461,7 +6470,13 @@ class _SwarmScreenState extends State<SwarmScreen> {
       _modelSearchVisible = search.isModelMode;
       app.modelManager.setPanelVisible(_modelSearchVisible);
       _pickerModels?.setVisible(_modelSearchVisible);
-      if (_modelSearchVisible) _bindModelSelection();
+      if (_modelSearchVisible) {
+        _bindModelSelection();
+        // What is listed may be from before a sign-in made outside Harness.
+        if (_pickerModels?.accountsMachineId case final machineId?) {
+          unawaited(app.accounts.refresh(machineId));
+        }
+      }
       if (_modelSearchVisible && !kUnderTest) {
         unawaited(app.modelManager.refresh());
         unawaited(app.modelManager.apis.refresh());
@@ -7522,7 +7537,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
     'machine.link': _openMachines,
     'machines.manage': _manageMachines,
     'machines.list': _openMachines,
-    'models.list': _togglePaneModels,
+    'models.list': _toggleModels,
     'harnesses.list': _toggleSessions,
     'harnesses.manage': _toggleHarnessControls,
     'machines.connections': _openMachines,
@@ -8440,7 +8455,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
           title: _footerModelLabel,
           detail: _footerModelDetail,
           onPressed: _shortcutsEnabled
-              ? () => _toggleModels(ModelSearchSection.local)
+              ? () => _toggleModels(section: ModelSearchSection.local)
               : null,
         ),
         if (subscriptions) ...[
@@ -8667,7 +8682,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
                   'workspace-models',
                   _footerModelLabel,
                   _footerModelDetail,
-                  () => _toggleModels(ModelSearchSection.local),
+                  () => _toggleModels(section: ModelSearchSection.local),
                   countWidths[2] * countScale,
                 ),
                 if (usage.accounts.isNotEmpty && usageWidth > 0)

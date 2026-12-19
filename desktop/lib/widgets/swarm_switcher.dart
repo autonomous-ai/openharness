@@ -665,11 +665,15 @@ class _SwarmSearchResultsState extends State<SwarmSearchResults>
   /// The list is drawn in titled runs rather than as one list of rows.
   bool get _sectioned => search.isModelMode || _machineRows.isNotEmpty;
 
+  static String _headingKey(ModelSearchSection section) =>
+      'model-section:${section.label}';
+
   List<({int? index, String? heading, String? key})> get _modelRows {
     if (search.isMachineMode) return _machineRows;
     if (!search.isModelMode) return const [];
     final items = <({int? index, String? heading, String? key})>[];
     for (final section in ModelSearchSection.values) {
+      if (search.modelSectionHidden(section)) continue;
       final indices = [
         for (final (index, row) in search.rows.indexed)
           if (search.modelSection(row) == section) index,
@@ -688,7 +692,7 @@ class _SwarmSearchResultsState extends State<SwarmSearchResults>
       items.add((
         index: null,
         heading: search.modelSectionLabel(section),
-        key: 'model-section:${section.label}',
+        key: _headingKey(section),
       ));
       items.addAll(
         indices.map((index) => (index: index, heading: null, key: null)),
@@ -1071,6 +1075,7 @@ class _SwarmSearchResultsState extends State<SwarmSearchResults>
             activityAge,
             activity,
             row.isModel ? search.modelRowAction(row) : null,
+            row.isModel ? search.modelRowInUse(row) : null,
             row.isModel ? search.canSelectModel(row) : null,
             row.isModel ? search.canGetModel(row) : null,
             details,
@@ -1489,6 +1494,28 @@ class _SwarmSearchResultsState extends State<SwarmSearchResults>
                                 if (item.heading == null) {
                                   return const SizedBox();
                                 }
+                                final note =
+                                    item.key ==
+                                        _headingKey(
+                                          ModelSearchSection.subscriptions,
+                                        )
+                                    ? search.accountsNote
+                                    : null;
+                                Widget words(String text) => Text(
+                                  text,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: desktop
+                                      ? DesktopChrome.text(
+                                          size: 12,
+                                          color: DesktopChrome.muted,
+                                        )
+                                      : widget.bios
+                                      ? terminalContentStyle(color: theme.muted)
+                                      : grid.AppType.monoLabel(
+                                          color: boxText(.60),
+                                        ),
+                                );
                                 return Semantics(
                                   header: true,
                                   child: Padding(
@@ -1504,22 +1531,21 @@ class _SwarmSearchResultsState extends State<SwarmSearchResults>
                                       alignment: desktop
                                           ? Alignment.centerLeft
                                           : Alignment.topLeft,
-                                      child: Text(
-                                        item.heading!,
-                                        maxLines: 1,
-                                        style: desktop
-                                            ? DesktopChrome.text(
-                                                size: 12,
-                                                color: DesktopChrome.muted,
-                                              )
-                                            : widget.bios
-                                            ? terminalContentStyle(
-                                                color: theme.muted,
-                                              )
-                                            : grid.AppType.monoLabel(
-                                                color: boxText(.60),
-                                              ),
-                                      ),
+                                      child: note == null
+                                          ? words(item.heading!)
+                                          : Row(
+                                              children: [
+                                                words(item.heading!),
+                                                const SizedBox(width: 12),
+                                                Expanded(
+                                                  child: Align(
+                                                    alignment:
+                                                        Alignment.centerRight,
+                                                    child: words(note),
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
                                     ),
                                   ),
                                 );
@@ -1947,19 +1973,24 @@ class _SearchRowContentState extends State<_SearchRowContent> {
                 .replaceAll(RegExp(r' {2,}'), ' · ')
           : null;
       final modelFacts = facts?.isNotEmpty == true ? facts : null;
-      final subscription = row.isModel
-          ? widget.search.models?.entries[row.modelId]?.subscription
+      final entry = row.isModel
+          ? widget.search.models?.entries[row.modelId]
           : null;
+      final account = entry?.account;
+      final inUse = account != null && widget.search.modelRowInUse(row);
       // A shared model's machine goes on a second line under its name, where it cannot be read as
       // part of the name: "DeepSeek-V4-Flash · zeus" on one line read as one long model name.
       final nameEnd = row.isModel && title == row.title
           ? widget.search.modelRowNameEnd(row)
           : null;
-      final account = '${subscription?['account'] ?? ''}'.trim();
-      final subscriptionAccount = subscription != null && account.isNotEmpty
+      // An account's name and its lab's, or before accounts the lab's and an email.
+      final email = '${entry?.subscription?['account'] ?? ''}'.trim();
+      final pair = account != null
+          ? (first: title, second: entry!.source)
+          : email.isNotEmpty
           ? (
-              provider: '${subscription['title'] ?? 'Subscription'}',
-              account: account,
+              first: '${entry!.subscription!['title'] ?? 'Subscription'}',
+              second: email,
             )
           : null;
       final activity = widget.activity.at;
@@ -1989,7 +2020,12 @@ class _SearchRowContentState extends State<_SearchRowContent> {
       );
       return Semantics(
         label:
-            '$title\n$detail${spokenStatus == null ? '' : ', $spokenStatus'}'
+            '$title\n$detail'
+            '${account != null
+                ? (inUse ? ', In use' : '')
+                : spokenStatus == null
+                ? ''
+                : ', $spokenStatus'}'
             '${activity != null ? ', ${harnessActivityTooltip(activity)}' : ''}'
             '${snippet == null ? '' : ', Found in conversation: ${snippet.plainSnippet}'}',
         excludeSemantics: true,
@@ -2000,6 +2036,21 @@ class _SearchRowContentState extends State<_SearchRowContent> {
             Row(
               children: [
                 if (underApi) const SizedBox(width: 32),
+                if (account != null)
+                  SizedBox(
+                    width: _apiMarkerSize + _apiMarkerGap,
+                    child: inUse
+                        ? Text(
+                            '●',
+                            maxLines: 1,
+                            style: DesktopChrome.text(
+                              color: widget.highlighted
+                                  ? ink
+                                  : grid.AppPalette.accent,
+                            ),
+                          )
+                        : null,
+                  ),
                 if (api != null) ...[
                   Icon(
                     key: ValueKey('api-row-marker:${row.id}'),
@@ -2010,14 +2061,14 @@ class _SearchRowContentState extends State<_SearchRowContent> {
                   const SizedBox(width: _apiMarkerGap),
                 ],
                 Expanded(
-                  child: subscriptionAccount != null
+                  child: pair != null
                       // Keep the provider distinct from its email. Both must fit the available
                       // width: an email can be much longer than the old short account key.
                       ? Row(
                           children: [
                             Flexible(
                               child: SearchResultText(
-                                subscriptionAccount.provider,
+                                pair.first,
                                 matches: matches.where((match) => match.title),
                                 style: DesktopChrome.text(
                                   color: unavailable == null ? ink : muted,
@@ -2028,9 +2079,11 @@ class _SearchRowContentState extends State<_SearchRowContent> {
                             Flexible(
                               flex: 2,
                               child: SearchResultText(
-                                subscriptionAccount.account,
+                                pair.second,
                                 key: ValueKey('model-row-account:${row.id}'),
-                                matches: matches.where((match) => match.title),
+                                matches: account != null
+                                    ? const []
+                                    : matches.where((match) => match.title),
                                 style: DesktopChrome.text(color: muted),
                               ),
                             ),
@@ -2071,7 +2124,7 @@ class _SearchRowContentState extends State<_SearchRowContent> {
                   ),
                 ] else if (status ?? age case final trailing?) ...[
                   const SizedBox(width: 12),
-                  if (row.isModel && api == null)
+                  if (row.isModel && api == null && account == null)
                     SizedBox(
                       width: MediaQuery.textScalerOf(context).scale(96),
                       child: trailingLabel(trailing),

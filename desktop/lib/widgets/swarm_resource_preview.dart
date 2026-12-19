@@ -755,6 +755,8 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview>
         catalog.refresh(force: true),
         catalog.manager.apis.refresh(),
         catalog.subscriptions.refresh(),
+        if (model?.account case final account?)
+          app.accounts.refresh(catalog.accountsMachineId!, id: account.id),
       ]);
       return model?.controller?.error ??
           catalog.manager.error ??
@@ -1115,7 +1117,7 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview>
           ),
         ];
       }
-      if (model?.subscription != null) {
+      if (model?.subscription != null || model?.account != null) {
         return [
           _ResourceAction(
             'Refresh',
@@ -1565,7 +1567,13 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview>
         ),
         SizedBox(height: cell.height),
         Text(
-          inUse ? '$statusWord · this harness is on it' : statusWord,
+          [
+            if (statusWord.isNotEmpty) statusWord,
+            if (inUse)
+              entry.account != null && widget.search.modelsPane == null
+                  ? 'new agents start on it'
+                  : 'this harness is on it',
+          ].join(' · '),
           style: desktop
               ? DesktopChrome.text(size: 12, color: DesktopChrome.muted)
               : terminalContentStyle(color: theme.foreground),
@@ -1661,6 +1669,9 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview>
               entry.node ??
                   (entry.source == 'Local' ? machineTitle : entry.source),
             ),
+          if (entry.account case final account?)
+            for (final limit in catalog.limitsOf(account))
+              labelValue('Detail', limit),
           if (entry.subscription case final subscription?) ...[
             ...((subscription['details'] as List?) ?? const [])
                 .map((d) => '$d')

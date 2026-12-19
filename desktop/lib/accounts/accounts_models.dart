@@ -10,12 +10,12 @@ import 'package:flutter/foundation.dart' show immutable;
 import '../usage/usage_window.dart';
 
 enum AccountEngine {
-  claude('Claude Code'),
-  codex('Codex');
+  claude('Claude Code', lab: 'Anthropic'),
+  codex('Codex', lab: 'OpenAI');
 
-  const AccountEngine(this.label);
+  const AccountEngine(this.label, {required this.lab});
 
-  final String label;
+  final String label, lab;
 
   /// Whether a switch of its agents is offered. Not for Codex yet: nobody has checked that it resumes a real conversation
   /// from another account's folder. What its computer says of a switch asked for elsewhere is shown all the same.

@@ -5,6 +5,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:collection/collection.dart' show compareNatural;
 
+import '../accounts/accounts_models.dart';
 import '../models/api_connections_controller.dart'
     show ApiConnection, ApiModel, agentOnApiModel;
 import '../models/local_model.dart';
@@ -85,6 +86,7 @@ class SwarmSearchController extends ChangeNotifier {
     this.offersCreate = false,
     this.offersHarnessCreate = true,
     this.resultsFromBottom = false,
+    this.modelsPane,
     this.noteFor,
     this._placement,
     this._split,
@@ -103,6 +105,7 @@ class SwarmSearchController extends ChangeNotifier {
             app.searchSessions(machineId, words, when: when),
       )..addListener(_contentChanged);
     }
+    models?.showAccountsOf(modelsPane?.machineId);
     _refresh();
     app.addListener(_refresh);
     app.experimentalFeatures.addListener(_refresh);
@@ -120,6 +123,10 @@ class SwarmSearchController extends ChangeNotifier {
   final String? Function(String query)? noteFor;
   final SwarmProjectStore? projects;
   final ModelSearchCatalog? models;
+
+  /// The pane whose model chip opened this picker: its accounts are for that agent, until the picker closes, whichever pane
+  /// has the focus then. Null from anywhere else, where an account is for new agents and no pane changes.
+  final ({String machineId, String agentId})? modelsPane;
   bool modelDownloadsVisible = false;
   bool isModelDownloadsRow(SwarmDestination? row) =>
       isModelMode && row?.id == 'model:downloads';
@@ -258,11 +265,59 @@ class SwarmSearchController extends ChangeNotifier {
     ].any((word) => word.contains(words) || words.contains(word));
   }
 
-  /// A section's heading in the list. The downloads name the machine they are for.
+  /// A section's heading in the list. The downloads name the machine they are for, and the accounts new agents start on
+  /// theirs.
   String modelSectionLabel(ModelSearchSection section) =>
       section == ModelSearchSection.catalog && models != null
       ? models!.catalogHeading
+      : section == ModelSearchSection.subscriptions &&
+            modelsPane == null &&
+            _listsAccounts
+      ? 'New agents · ${app.stateOf(models!.accountsMachineId!)?.machine.displayName}'
       : section.label;
+
+  /// The agent the listed accounts are for, beside their heading: the one of [modelsPane].
+  String? get accountsNote {
+    final agent = _paneAgent;
+    if (agent == null || !_listsAccounts) return null;
+    final engine =
+        AccountEngine.values.asNameMap()[agent.engine]?.label ??
+        engineIdentity(agent.engine).label;
+    return 'pane: ${agent.displayName} · $engine';
+  }
+
+  bool get _listsAccounts =>
+      rows.any((row) => models?.entries[row.modelId]?.account != null);
+
+  /// Nothing is said of the accounts of someone else's computer.
+  bool modelSectionHidden(ModelSearchSection section) =>
+      section == ModelSearchSection.subscriptions &&
+      modelsPane != null &&
+      app.stateOf(modelsPane!.machineId)?.isOwnComputer != true;
+
+  Agent? _agentOf(String? machineId, String? agentId) => app
+      .stateOf(machineId ?? '')
+      ?.agents
+      .where((agent) => agent.id == agentId)
+      .firstOrNull;
+
+  Agent? get _paneAgent => _agentOf(modelsPane?.machineId, modelsPane?.agentId);
+
+  /// Whether [account] is the one [modelsPane]'s agent is signed in with, also while it runs on another model.
+  bool _isPaneOwn(EngineAccount account) {
+    final agent = _paneAgent;
+    if (agent == null || agent.engine != account.engine.name) return false;
+    final home = switch (account.engine) {
+      AccountEngine.claude => agent.claudeHome,
+      AccountEngine.codex => agent.codexHome,
+    };
+    return account.id ==
+        swarmProfileId(
+          modelsPane!.machineId,
+          account.engine.name,
+          home ?? 'default',
+        );
+  }
 
   String? modelRowAction(SwarmDestination row) {
     final entry = models?.entries[row.modelId];
@@ -290,6 +345,10 @@ class SwarmSearchController extends ChangeNotifier {
     final catalog = models;
     final entry = catalog?.entries[row.modelId];
     if (entry == null || catalog == null) return null;
+    // What is used of it, also of the one in use, which its mark says.
+    if (entry.account != null) {
+      return entry.status.isEmpty ? null : entry.status;
+    }
     if (modelRowInUse(row)) return inUseWord;
     // An API's model says what Enter does on it — Use, when this pane can run on it, else nothing.
     // Its entry's status is only the API's name, which the row it sits under already shows.
@@ -346,9 +405,15 @@ class SwarmSearchController extends ChangeNotifier {
   }
 
   /// Whether the harness this picker chooses for is on [row]'s model now: the grid model the
-  /// daemon read off its process, or a saved API's model at that API's address.
+  /// daemon read off its process, or a saved API's model at that API's address. Of an account, whether [modelsPane]'s agent
+  /// runs on it, or with none whether new agents start on it.
   bool modelRowInUse(SwarmDestination row) {
     final entry = models?.entries[row.modelId];
+    if (entry?.account case final account?) {
+      return modelsPane == null
+          ? account.inUse
+          : _isPaneOwn(account) && _paneAgent!.gridModel == null;
+    }
     final agent = _modelSelectionAgent;
     if (entry == null || agent == null) return false;
     if (entry.apiModel case final model?) {
@@ -369,7 +434,9 @@ class SwarmSearchController extends ChangeNotifier {
     }
     final catalog = models;
     final entry = catalog?.entries[row.modelId];
-    if (entry == null || catalog == null) return false;
+    if (entry == null || catalog == null || entry.account != null) {
+      return false;
+    }
     if (modelRowInUse(row)) return true;
     final local = entry.local;
     if (local == null) return false;
@@ -514,15 +581,8 @@ class SwarmSearchController extends ChangeNotifier {
   GridModels? _modelChoices;
 
   /// The harness this picker chooses a model for, as the app knows it now.
-  Agent? get _modelSelectionAgent {
-    final id = _modelSelectionAgentId;
-    if (id == null) return null;
-    return app
-        .stateOf(_modelSelectionMachineId ?? '')
-        ?.agents
-        .where((agent) => agent.id == id)
-        .firstOrNull;
-  }
+  Agent? get _modelSelectionAgent =>
+      _agentOf(_modelSelectionMachineId, _modelSelectionAgentId);
 
   String? usingModelId;
   String? modelUseErrorId, modelUseError;
