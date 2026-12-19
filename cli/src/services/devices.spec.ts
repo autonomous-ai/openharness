@@ -12644,8 +12644,8 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       })
     })
 
-    // Only this computer's pane questions have a row (P22).
-    it('another machine\'s question has no row', () => {
+    // Its row is the one its computer posts (#5683).
+    it('another machine\'s question makes no row of its own', () => {
       start()
       cable().needs = true
       seen.fleet!.events!({ kind: 'question', agentId: 'far', requestId: 'r1', questions: QUESTIONS } as FleetEvent)
@@ -18416,7 +18416,8 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         })
       })
 
-      // Another computer's agent: no row here (P22), but its dials ring once a turn's queued questions as this one's do.
+      // Another computer's agent: its row is the one that computer posts (#5683), and the dials ring once a turn's queued
+      // questions as this one's do.
       describe('of an agent on another computer', () => {
         const far = (requestId: string, q = FIRST, queued = true, agentId = 'b1'): FleetEvent =>
           ({ machineId: 'm2', kind: 'question', agentId, requestId, questions: [q], ...(queued && { queued: true as const }) })

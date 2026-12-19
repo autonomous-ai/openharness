@@ -159,7 +159,7 @@ export class Needs {
   /** What each outside agent's hook says it waits on, its row kept through a window's tab that covers it. */
   private readonly open = new Map<string, Wait>()
   private shown = false
-  /** Each agent's newest pane question: this computer's alone, as another's takes no row (P22). */
+  /** Each agent's newest pane question: this computer's alone, as another's row is the one it posts (remoteRows). */
   private readonly panes = new Map<string, Pane>()
   /** Each agent's quota stop, by the devices' agent id. Not in [panes]: a pane question's close and its agent's next
    *  question replace that map's entry, and a quota stop stays beside them until its agent's next turn (#5343). */

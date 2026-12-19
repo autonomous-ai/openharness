@@ -335,12 +335,11 @@ function rowOutcome(answer: NoticePostAnswer | string, id: string): string {
   return answer.dial ? 'missed' : 'no dial'
 }
 
-/** The wire kind of one of this computer's own rows; none for any other row (a card, another computer's). Each kind is
- *  added as its parity test passes (#5683). */
+/** The wire kind of one of this computer's own rows; none for any other row (a card, another computer's). */
 export function rowKindOf({ id, act }: NeedRow): RowKind | undefined {
   if (STOPPED_ROW_ID.test(id)) return 'stopped'
   if (QUOTA_ROW_ID.test(id)) return 'quota'
-  if (QUESTION_ROW_ID.test(id) && act === 'm') return 'menu'
+  if (QUESTION_ROW_ID.test(id)) return act === 'm' ? 'menu' : 'question'
   if (WAIT_ROW_ID.test(id)) return 'wait'
   return DIALOG_ROW_ID.test(id) ? 'dialog' : undefined
 }

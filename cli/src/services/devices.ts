@@ -2474,8 +2474,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
    *  queued one is held in its place, as this computer's are (toCable), until a question not queued, its close, which
    *  that computer's watcher sends, or a turn's start it was not said again for. [said]: said again, the same or the
    *  next in its place, since its turn last started, as that watcher does when a turn takes the row over: what keeps it
-   *  through the start, so a close lost on the way outlives one turn at most (core review M1). No row: Needs you is this
-   *  computer's (P22). */
+   *  through the start, so a close lost on the way outlives one turn at most (core review M1). Its row is the one that
+   *  computer posts (#5683). */
   const farQueued = new Map<string, { requestId: string; said: boolean }>()
   /** Another computer's agents' open questions here, by agent, from the fleet's `question` to its `questionClosed`: a card
    *  of that agent from there waits behind it (#5597), as a card here waits behind its agent's question (notices.ts held). */
@@ -3245,11 +3245,12 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     for (const card of rang) remoteTaken(card, !remoteRings.has(card.row))
     for (const card of shown) remoteTaken(card, false)
   }
-  /** Another computer's row rings here: counted, and as its turn's failure where [card], that turn's card, rang. */
+  /** Another computer's row rings here: counted, and as its turn's failure where [card], that turn's card, rang. A pane
+   *  question's is one need with its frame, whose ring is counted as the fleet tells it, before the row or after (Decision 8). */
   const remoteRowRang = (row: RemoteRow, card = false): void => {
     count((usage) => usage.remoteRow(row.kind, 'rang'))
     if (ofStop(row)) remoteStopRang(row.agent.id, row.agentId, card)
-    else rung((rings) => rings.waitRang(remoteWait(row), row.agentId, 'remote', alreadyOnScreen(row.agentId)))
+    else if (row.kind !== 'question') rung((rings) => rings.waitRang(remoteWait(row), row.agentId, 'remote', alreadyOnScreen(row.agentId)))
   }
   /** A wait of theirs that came under a window's tab here rings as the tab goes, as this computer's own does (showWaits),
    *  and never once the dials that say `needs` went meanwhile: one that comes later is told it quiet. */
