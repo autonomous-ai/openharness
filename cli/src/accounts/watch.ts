@@ -6,13 +6,13 @@
  * A look that fails may be the last one anything brings, as the core tells no row after a refused turn. So it is made
  * again by itself, after 1.2 s and then four times later each time, six times in 27 minutes; an event or a row may bring it
  * sooner. Once all six have failed, only the file's next change or a row brings one. A file that isn't there waits for a
- * row, which comes when its agent goes on. An agent whose last look was fine has no timer.
+ * row, which comes when its agent goes on. An agent whose last look was fine, and whose watch stands, has no timer.
  *
  * Each has one watch, on the file: closing a folder's can hold the event loop for seconds on macOS (lib/pathToWatch.ts).
  * 200 of them are 200 file descriptors on macOS, and on Linux 200 watches of the process's one inotify, of which a user has
- * 8192 or more. Where the system has no more to give, or one ends by an error, one line says so and it is
- * started again at such a look, within the same six. After them the rows' looks go on without it: one that finds no change
- * takes 0.1 ms (200 rows: 22 ms, on macOS and Linux, 2026-12-19) and opens nothing.
+ * 8192 or more. Where the system has no more to give, or one ends by an error, one line says so and it is started again by
+ * such a look, within the same six. After them the rows' looks go on without it: one that finds no change takes 0.1 ms
+ * (200 rows: 22 ms, on macOS and Linux, 2026-12-19) and opens nothing.
  *
  * An error that nothing catches would end the fifteen services beside this one, on Windows the core too: every look and
  * every watch catches its own, and says its kind.
@@ -31,7 +31,7 @@ import type { AccountEngine } from './types.js'
 export const QUIET_MS = 300
 /** The most one read takes, from the file's end. */
 export const TAIL_BYTES = 256 * 1024
-/** How often a look that failed is made again by itself. */
+/** How often a look that failed is made again by itself: 1.2 s later, then 4.8 s, and at last 20 minutes. */
 const TRIES_MAX = 6
 /** How many stops of an agent are remembered as told: its transcript can be put back to before the last one. */
 const TOLD_MAX = 8

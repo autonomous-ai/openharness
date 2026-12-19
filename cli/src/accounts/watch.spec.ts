@@ -878,19 +878,19 @@ describe('a look that fails', () => {
     expect(stops).toHaveLength(1)
   })
 
-  it('while its file changes: the quiet\'s own look comes, and no other', async () => {
-    const slow = holding('stat', path)
+  it.each([['its quiet passes meanwhile', QUIET_MS], ['its quiet is not over', 0]])('while its file changes, and %s: the look that brings comes, and no other', async (_, meanwhile) => {
+    let fails = (): void => {}
+    const under = new Promise<void>((_resolve, reject) => { fails = () => { disk.hold = null; reject(coded('EMFILE')) } })
+    disk.hold = (ask, at) => ask === 'stat' && at === path ? under : undefined
     watches[0].tell()
-    await quiet()
-    await passed(LOOK_MS - 1)
+    await passed(QUIET_MS)
     appendFileSync(path, REFUSED)
     watches[0].tell()
-    slow.answer()
-    disk.hold = (ask) => { if (ask === 'open') { disk.hold = null; return Promise.reject(coded('EMFILE')) } return undefined }
+    await passed(meanwhile)
+    fails()
     await looked()
-    expect(vi.getTimerCount()).toBe(1)
-    await quiet()
-    expect([stops.length, vi.getTimerCount()]).toEqual([1, 0])
+    await passed(QUIET_MS - meanwhile)
+    expect([stops.length, vi.getTimerCount(), lines]).toEqual([1, 0, ['transcript look failed · EMFILE']])
   })
 })
 
