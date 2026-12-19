@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto'
 import { NOTICE_FULL_MAX_BYTES } from '../lib/dialNotice.js'
 import { dialText, noticeSummary } from './dialText.js'
 import { isMenuKey, MENU_LINES, type MenuKey, type MenuOpt } from './limitMenu.js'
+import type { NeedsFile } from './needsFile.js'
 import { clarifies, type NoticeRules } from './noticeRules.js'
 import { REPLY_SESSION, type NeedCard, type PinAnswer, type ReplyPin } from './notices.js'
 import type { ReviewQuestion } from './questionInbox.js'
@@ -69,6 +70,9 @@ export interface NeedsDeps {
   clock(): number                  // wall-clock ms: a card's age is told by it
   uuid(): string
   rules: NoticeRules
+  /** The first time of each row that is not a card, kept across a restart of the daemon (needsFile.ts, #5735): asked as
+   *  each such row is made, told as its words change and as it closes. A card keeps its own (noticeFile.ts). */
+  times: Pick<NeedsFile, 'opened' | 'moved' | 'closed'>
 }
 
 /** A quota stop's row id (#5343): `u` and 8 hex, apart from a card's, a wait's (`w`), a pane question's (`q`) and a pane
@@ -172,9 +176,17 @@ export class Needs {
    *  person cleared comes back with its agent's next prompt ([prompt], the count of its hook's), as it was: neither
    *  ringing nor opening, as any new prompt of a wait still open. */
   waits(open: ReadonlyMap<string, { text: string; prompt: number }>, shown: boolean, unheard: boolean, quiet: ReadonlySet<string>): void {
-    for (const agentId of this.open.keys()) if (!open.has(agentId)) this.open.delete(agentId)
+    for (const agentId of this.open.keys()) {
+      if (open.has(agentId)) continue
+      this.open.delete(agentId)
+      this.deps.times.closed(`w:${agentId}`)
+    }
     for (const [agentId, { text, prompt }] of open) {
-      const wait = this.open.get(agentId) ?? { id: `w${this.deps.uuid().slice(0, 8)}`, text, prompt, at: this.deps.clock() }
+      const key = `w:${agentId}`
+      const held = this.open.get(agentId)
+      const wait = held ?? { id: `w${this.deps.uuid().slice(0, 8)}`, text, prompt, at: this.deps.times.opened(key, text, this.deps.clock()) }
+      // Its words are told again at each look, its time kept: a restart knows it by the newest.
+      if (held && held.text !== text) this.deps.times.moved(key, text)
       if (wait.prompt !== prompt) delete wait.hidden
       wait.text = text
       wait.prompt = prompt
@@ -208,6 +220,7 @@ export class Needs {
     if (follows && held) {
       Object.assign(held, { request: requestId, text })
       delete held.hidden
+      this.deps.times.moved(`q:${agentId}`, requestId)
       return 'kept'
     }
     const id = `${kind === 'dialog' ? 'd' : 'q'}${createHash('sha256').update(requestId).digest('hex').slice(0, 8)}`
@@ -215,8 +228,11 @@ export class Needs {
     const quota = menu && this.quotas.get(agentId)
     if (quota) quota.menu = true
     const newAt = quota ? quota.newAt : this.attachedAt !== undefined && now - this.attachedAt >= PANE_SETTLE_MS ? now : undefined
-    this.panes.set(agentId, { request: requestId, id, text, at: this.deps.clock(), newAt, ...(menu && { menu }),
-      ...(quota && { replaces: quota.id }) })
+    // Known after a restart by its request's id, which the core makes of the session and what the pane asks
+    // (lib/questionController.ts questionRequestId, dialogRequestId), not by its text: a dialog's line is fixed, so two
+    // dialogs of one agent read the same.
+    const at = this.deps.times.opened(`q:${agentId}`, requestId, this.deps.clock())
+    this.panes.set(agentId, { request: requestId, id, text, at, newAt, ...(menu && { menu }), ...(quota && { replaces: quota.id }) })
     if (quota) return 'same'
     return newAt === undefined ? 'quiet' : 'rang'
   }
@@ -250,7 +266,8 @@ export class Needs {
 
   /** That request closed, or with none, whatever its agent asks: the close of an older one leaves the newer one's row. */
   paneClosed(agentId: string, requestId?: string): void {
-    if (requestId === undefined || this.panes.get(agentId)?.request === requestId) this.panes.delete(agentId)
+    if (requestId !== undefined && this.panes.get(agentId)?.request !== requestId) return
+    if (this.panes.delete(agentId)) this.deps.times.closed(`q:${agentId}`)
   }
 
   /** That agent stopped on its usage quota. The same line again is the row already open: no ring, as Claude Code fires
@@ -263,7 +280,8 @@ export class Needs {
     const now = this.deps.now()
     const newAt = this.attachedAt !== undefined && ask.rings() ? now : undefined
     this.quotas.set(agentId, {
-      id: `u${this.deps.uuid().slice(0, 8)}`, text: ask.line, at: this.deps.clock(), newAt, host: ask.host, made: now,
+      id: `u${this.deps.uuid().slice(0, 8)}`, text: ask.line, at: this.deps.times.opened(`u:${agentId}`, ask.line, this.deps.clock()),
+      newAt, host: ask.host, made: now,
       ...(ask.session !== undefined && { session: ask.session }),
       ...(this.panes.get(agentId)?.menu && { menu: true as const }),
     })
@@ -281,7 +299,9 @@ export class Needs {
   quotaClosed(agentId: string, id?: string): boolean {
     const quota = this.quotas.get(agentId)
     if (!quota || (id !== undefined && quota.id !== id)) return false
-    return this.quotas.delete(agentId)
+    this.quotas.delete(agentId)
+    this.deps.times.closed(`u:${agentId}`)
+    return true
   }
 
   /** A turn stopped with no end at [key]. While that key's row is open it is the same stop: no second ring. It rings only
@@ -291,12 +311,13 @@ export class Needs {
     if (this.stops.has(key)) return 'same'
     const newAt = this.attachedAt !== undefined && ask.rings() ? this.deps.now() : undefined
     this.stops.set(key, {
-      id: `s${this.deps.uuid().slice(0, 8)}`, at: this.deps.clock(), newAt, engine: ask.engine,
-      where: dialText(ask.where, WHERE_MAX), agent: ask.agent,
+      id: `s${this.deps.uuid().slice(0, 8)}`, at: this.deps.times.opened(`s:${key}`, STOPPED_LINE, this.deps.clock()), newAt,
+      engine: ask.engine, where: dialText(ask.where, WHERE_MAX), agent: ask.agent,
     })
     for (const old of this.stops.keys()) {
       if (this.stops.size <= STOPPED_KEPT) break
       this.stops.delete(old)
+      this.deps.times.closed(`s:${old}`)
       ask.dropped()
     }
     return newAt === undefined ? 'quiet' : 'rang'
@@ -306,7 +327,9 @@ export class Needs {
   stoppedClosed(key: string, id?: string): boolean {
     const stop = this.stops.get(key)
     if (!stop || (id !== undefined && stop.id !== id)) return false
-    return this.stops.delete(key)
+    this.stops.delete(key)
+    this.deps.times.closed(`s:${key}`)
+    return true
   }
 
   /** The key of the stopped row [id], if it is one. */
@@ -345,7 +368,7 @@ export class Needs {
   ignore(id: string, kind: 'wait' | 'pane'): boolean {
     // A quota row goes for good: nothing is left open where it was asked, and the agent's next stop is a row again.
     if (kind === 'pane') {
-      for (const [agentId, quota] of this.quotas) if (quota.id === id) return this.quotas.delete(agentId)
+      for (const [agentId, quota] of this.quotas) if (quota.id === id) return this.quotaClosed(agentId)
     }
     for (const entry of (kind === 'wait' ? this.open : this.panes).values()) {
       if (entry.id !== id || entry.hidden) continue

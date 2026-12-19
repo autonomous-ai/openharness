@@ -8,10 +8,11 @@ import { errorKind } from '../lib/log.js'
 import { atomicWriteFile, jsonObject, readState } from '../lib/secureState.js'
 
 export const NEEDS_FILE = 'dial-needs.json'
-/** NEEDS_KEPT entries at their widest (needsFile.spec.ts) are under 14 KB: anything larger is not ours. */
+/** NEEDS_KEPT entries at their widest (a key of 49 characters, a time of 13 digits) are 13,713 B: anything larger is not
+ *  ours. */
 export const NEEDS_FILE_MAX_BYTES = 16 * 1024
-/** Past them the oldest by its first time goes: twice the stopped rows kept (STOPPED_KEPT), and the waits, the pane
- *  questions and the quota stops of as many agents beside them. */
+/** Past them the oldest by its first time goes: twice the stopped rows kept (STOPPED_KEPT, 64), room for them all and as
+ *  many waits, pane questions and quota stops. */
 const NEEDS_KEPT = 128
 /** An entry older at the start is dropped: the file keeps the rows of the last days. */
 const KEPT_MS = 7 * 24 * 3_600_000
