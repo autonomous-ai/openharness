@@ -122,7 +122,8 @@ function daemon(answer: (type: string, payload: Record<string, unknown>, line: L
       breaks: () => { socket.emit('close', 1006) },
     }
     lines.push(line)
-    queueMicrotask(() => socket.emit(...(state.down ? ['error', new Error('refused')] as const : ['open'] as const)))
+    // Once openDaemon listens: it waits for the socket first.
+    process.nextTick(() => { if (state.down) socket.emit('error', new Error('refused')); else socket.emit('open') })
     return Object.assign(socket, {
       close: () => { line.ended = true; queueMicrotask(() => socket.emit('close', 1000)) },
       send: (text: string) => {
@@ -205,13 +206,16 @@ describe('an agent followed until it no longer works', () => {
 
   it('looks again at each change the daemon pushes', async () => {
     const { core, lines, doing } = working()
-    const settled = core.settled(ROW, never())
+    const signal = never(), on = vi.spyOn(signal, 'addEventListener'), off = vi.spyOn(signal, 'removeEventListener')
+    const settled = core.settled(ROW, signal)
     await tick()
     lines[0].push('agent_activity')
     await tick()
     doing.now = 'needs_input'
     lines[0].push('commander_question')
     expect(await settled).toMatchObject({ state: 'asks' })
+    // A switch that waits holds its signal for long: nothing is left on it.
+    expect(off.mock.calls.map(([, listener]) => listener)).toEqual(on.mock.calls.map(([, listener]) => listener))
   })
 
   it('hears a change pushed during a look', async () => {
@@ -301,18 +305,25 @@ describe('an agent followed until it no longer works', () => {
     await tick()
     expect(lines).toHaveLength(WATCHES)
     // The first in line is called off as a place comes free: the place goes to the next.
-    offs[0].abort()
     offs[WATCHES].abort()
+    offs[0].abort()
     await tick()
     expect(lines).toHaveLength(WATCHES + 1)
-    // One called off as its place is given gives it on.
+    // Called off once it has its place, it gives it on to the last one, still in line.
     offs[WATCHES + 1].abort()
     await tick()
     expect(lines).toHaveLength(WATCHES + 2)
     doing.now = 'idle'
     for (const line of lines) line.push('turn_ended')
-    expect((await Promise.all(all)).filter((state) => state === 'off')).toHaveLength(3)
-    expect(await core.settled(ROW, never())).toMatchObject({ state: 'idle' })
+    expect(await Promise.all(all)).toEqual(['off', ...Array(WATCHES - 1).fill('idle'), 'off', 'off', 'idle'])
+    // Every place is free again.
+    doing.now = 'working'
+    const off = new AbortController()
+    const again = Array.from({ length: WATCHES + 1 }, () => core.settled(ROW, off.signal).catch(() => 'off'))
+    await tick()
+    expect(lines).toHaveLength(2 * WATCHES + 2)
+    off.abort()
+    await Promise.all(again)
   })
 })
 
@@ -416,9 +427,12 @@ describe('a restart into another home', () => {
   })
 
   it('asks a daemon that comes back', async () => {
-    const made = daemon((type) => type === 'agent_restart' ? 'broken' : { state: 'unconfirmed', reason: 'none' })
+    const made = daemon((type) => {
+      if (type !== 'agent_restart') return { state: 'unconfirmed', reason: 'none' }
+      made.state.down = true
+      return 'broken'
+    })
     const restarted = made.core.restart(ask)
-    made.state.down = true
     await tick(5_000)
     expect(made.types()).toEqual(['agent_restart'])
     made.state.down = false

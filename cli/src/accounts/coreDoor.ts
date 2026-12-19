@@ -3,10 +3,39 @@
  * (agentClient/daemon.ts), opened for one request and closed after it.
  */
 import { AgentClientError, openDaemon, whereFor, type Daemon } from '../agentClient/daemon.js'
+import { LIMIT_MENU_STOP } from '../cable/limitMenu.js'
+import type { AgentView } from '../core/api.js'
 import type { AccountEngine, UsageWindow } from './types.js'
+
+/** What an agent does now. `asks`: it waits on the person, at the dialog of that code when it has one. `unknown`: it can't
+ *  be read, or is no longer the agent of that row. `commands`: how many background commands an idle one runs. */
+export interface Look { state: 'idle' | 'working' | 'asks' | 'draft' | 'unknown'; dialog: string | null; commands: number }
+
+/** What runs after a restart was asked for. `none`: no engine, as last seen; the core may start the old one again by itself.
+ *  `refused`: nothing was closed. `changed`: the conversation is not the one that was copied, or the agent was used or
+ *  couldn't be read just then, so it is looked at and copied again. `unsupported`: this daemon can't. */
+export type Restarted =
+  | { ran: 'new' | 'old'; sessionId: string | null } | { ran: 'none' }
+  | { refused: 'working' | 'asks' | 'draft' | 'commands' | 'changed' | 'unsupported' | 'other' }
 
 /** Each rejects when the daemon can't be asked. */
 export interface CoreDoor {
+  look(row: AgentView): Promise<Look>
+  /** The first look that is not `working`. It ends with [signal]. WATCHES at once: one more waits its turn. */
+  settled(row: AgentView, signal: AbortSignal): Promise<Look>
+  /** Closes Claude Code's usage-limit menu. False when it wasn't there, or is still. */
+  closeLimitMenu(row: AgentView): Promise<boolean>
+  /** Brings the agent back in [home] (null: the machine's default) with the conversation [sessionId], whose transcript was
+   *  [bytes] long as it was copied there. It is sent once: with no answer, its end is asked for by its [creationId], a new one
+   *  for each try, as the core answers one it knows with that one's end. Rejects with RESTART_UNCONFIRMED when the end is
+   *  not known either: the agent's row then says where it runs. */
+  restart(ask: { row: AgentView; sessionId: string; home: string | null; bytes: number; commandsMayEnd: boolean
+    creationId: string }): Promise<Restarted>
+  /** [inputId]: `program:` and a UUID. `rejected`: the agent has none of it. `unsure`: it may have, so it is never sent
+   *  again. Rejects only when nothing was sent. */
+  say(agentId: string, text: string, inputId: string): Promise<'taken' | 'rejected' | 'unsure'>
+  /** Whether a message to the agent waits for its engine to start. */
+  queued(agentId: string): Promise<boolean>
   /** `path`: as it is linked now. */
   link(engine: AccountEngine, path: string): Promise<{ path: string } | { error: 'INVALID_PATH' | 'NOT_FOUND' }>
   /** The last report's windows, and whose they are: null when there is none, or nobody is known. It starts no Claude Code. */
@@ -17,25 +46,204 @@ export interface CoreDoor {
 
 /** How long after it was not up yet the usage service is asked again: at a start it is up a moment after this one. */
 export const AGAIN_MS = 1_000
+/** How many agents are followed at once: each is a line of its own to the core. */
+export const WATCHES = 8
+/** What ends by itself on the screen is pushed by nothing: the pane still draws the work while the person's own Stop hooks
+ *  run. So a change is followed by these looks, and then by none until the next one. */
+const LOOK_AGAIN_MS = [1_000, 5_000, 25_000]
+/** The core checks first, then has 85 s for both homes (core/agents/restartHome.ts). */
+export const RESTART_MS = 120_000
+/** When a restart that gave no answer is asked about. A daemon that went down takes seconds to be back. */
+const STATUS_MS = [0, 1_000, 2_000, 4_000, 8_000, 16_000, 32_000, 60_000]
+/** How long the core waits for the words to be typed, and again for their turn to begin (core/deliveries.ts). An engine that
+ *  just started takes its time. */
+const SAY_MS = 60_000
+
+const STATES = new Map<unknown, Look['state']>([['idle', 'idle'], ['working', 'working'], ['needs_input', 'asks'], ['draft', 'draft']])
+type Refused = Extract<Restarted, { refused: string }>['refused']
+const REFUSALS = new Map<unknown, Refused>([['AGENT_CHANGED', 'changed'], ['CONVERSATION_NOT_COPIED', 'changed']])
+const NOT_IDLE = new Map<unknown, Refused>([
+  ['working', 'working'], ['needs_input', 'asks'], ['draft', 'draft'], ['background', 'commands'], ['used', 'changed'], ['unknown', 'changed'],
+])
+/** Rejected, and yet the words may be in the agent's box. */
+const IN_ITS_BOX = new Set<unknown>(['enter_withheld', 'paste_failed'])
+/** The core's refusals of an input before it looks at the agent. */
+const NOT_TAKEN = new Set<unknown>(['INVALID_INPUT', 'LOCAL_ONLY', 'UNSUPPORTED'])
+
+const wait = (ms: number): Promise<void> => new Promise((resolve) => { setTimeout(resolve, ms) })
+const refusal = (error: unknown, message: string) => new AgentClientError(typeof error === 'string' ? error : 'INVALID_REPLY', message)
+
+/** [work], or the end of [signal] if that comes first. Nothing is left on the signal. */
+async function until<T>(signal: AbortSignal, work: Promise<T>): Promise<T> {
+  let stop!: () => void
+  const ended = new Promise<never>((_, reject) => {
+    stop = () => { reject(signal.reason) }
+    signal.addEventListener('abort', stop, { once: true })
+    if (signal.aborted) stop()
+  })
+  try { return await Promise.race([ended, work]) } finally { signal.removeEventListener('abort', stop) }
+}
+
+async function lookOn(line: Daemon, { agentId, sessionId, registeredAt }: AgentView): Promise<Look> {
+  const { activity, dialog, backgroundCommands } = await line.request('agent_close', {
+    agentId, sessionId, createdAt: new Date(registeredAt).toISOString(), mode: 'inspect',
+  })
+  const state = STATES.get(activity) ?? 'unknown'
+  return {
+    state, dialog: state === 'asks' && typeof dialog === 'string' ? dialog : null,
+    // Null: the engine can't say. The restart then goes ahead too.
+    commands: typeof backgroundCommands === 'number' ? backgroundCommands : 0,
+  }
+}
+
+function unconfirmed(): never {
+  throw new AgentClientError('RESTART_UNCONFIRMED', 'It is not known how the restart ended.')
+}
+
+/** What a restart's [answer] says of its end. Null: none yet, or none that is known here. */
+function endOf(answer: Record<string, unknown>, sessionId: string): Restarted | null {
+  switch (answer.state) {
+    case 'created': {
+      const bound = (answer.agent as { sessionId?: unknown } | undefined)?.sessionId
+      return { ran: 'new', sessionId: typeof bound === 'string' && bound ? bound : null }
+    }
+    // It came back, and has been closed since.
+    case 'unavailable': return { ran: 'none' }
+    case 'unconfirmed': return answer.reason === 'none' ? { ran: 'none' } : unconfirmed()
+    case 'missing': case 'cancelled': return { refused: 'other' }
+    case 'failed': {
+      const { code, reason } = (answer.failure ?? {}) as { code?: unknown; reason?: unknown }
+      // The core starts the old home with this conversation or not at all.
+      if (code === 'RESTART_FAILED') return reason === 'old_home' ? { ran: 'old', sessionId } : unconfirmed()
+      return { refused: (code === 'SESSION_NOT_IDLE' ? NOT_IDLE : REFUSALS).get(code === 'SESSION_NOT_IDLE' ? reason : code) ?? 'other' }
+    }
+    default: return null
+  }
+}
 
 export function createCoreDoor(open: () => Promise<Daemon> = () => openDaemon(whereFor(undefined))): CoreDoor {
   async function ask(type: string, payload: Record<string, unknown>): Promise<Record<string, unknown>> {
     const line = await open()
     try { return await line.request(type, payload) } finally { line.close() }
   }
+
+  let places = WATCHES
+  const queue: (() => void)[] = []
+  function leave(): void {
+    const next = queue.shift()
+    if (next) next()
+    else places++
+  }
+  async function enter(signal: AbortSignal): Promise<void> {
+    signal.throwIfAborted()
+    if (places > 0) { places--; return }
+    await new Promise<void>((resolve, reject) => {
+      const go = () => { signal.removeEventListener('abort', off); resolve() }
+      // Out of the line at once, so that no place is given to one that has gone.
+      const off = () => { queue.splice(queue.indexOf(go), 1); reject(signal.reason) }
+      signal.addEventListener('abort', off, { once: true })
+      queue.push(go)
+    })
+  }
+
+  async function follow(line: Daemon, row: AgentView, signal: AbortSignal): Promise<Look> {
+    let changed = false, broken: AgentClientError | null = null, wake = () => {}
+    const heard = (agentId: string) => { if (agentId === row.agentId) { changed = true; wake() } }
+    const lost = (error: AgentClientError) => { broken = error; wake() }
+    /** The next change, or [ms] gone by. */
+    const next = async (ms: number | undefined): Promise<void> => {
+      let timer: NodeJS.Timeout | undefined
+      try {
+        await until(signal, new Promise<void>((resolve) => {
+          wake = resolve
+          if (changed || broken) resolve()
+          else if (ms !== undefined) timer = setTimeout(resolve, ms)
+        }))
+      } finally { clearTimeout(timer) }
+      if (broken) throw broken
+    }
+    // Followed before the first look, so that no change falls between the two.
+    if (!await until(signal, line.watch?.([row.agentId], heard, lost) ?? Promise.resolve(false))) {
+      throw new AgentClientError('WATCH_REFUSED', 'Harness did not follow the agent.')
+    }
+    for (let again = 0; ; again++) {
+      if (changed) again = 0
+      changed = false
+      const seen = await until(signal, lookOn(line, row))
+      if (seen.state !== 'working') return seen
+      await next(LOOK_AGAIN_MS[again])
+    }
+  }
+
   return {
+    async look(row) {
+      const line = await open()
+      try { return await lookOn(line, row) } finally { line.close() }
+    },
+    async settled(row, signal) {
+      await enter(signal)
+      try {
+        const opening = open()
+        let line: Daemon
+        try { line = await until(signal, opening) } catch (error) {
+          // It may open yet, with nobody left to close it.
+          opening.then((late) => { late.close() }, () => {})
+          throw error
+        }
+        try { return await follow(line, row, signal) } finally { line.close() }
+      } finally { leave() }
+    },
+    async closeLimitMenu({ agentId, engine }) {
+      // Another engine's question of the same words would be an agent's own.
+      if (engine !== 'claude') return false
+      return (await ask('question_response', { agentId, answers: LIMIT_MENU_STOP, requestId: '' })).ok === true
+    },
+    async restart({ row: { agentId }, sessionId, home, bytes, commandsMayEnd, creationId }) {
+      const line = await open()
+      let answer: Record<string, unknown> | null
+      try {
+        // An older one takes no notice of `home`: it would restart the agent where it is, and say that it did.
+        if (!line.features?.includes('restart-home')) return { refused: 'unsupported' }
+        answer = await line.request('agent_restart', {
+          agentId, home, sessionId, transcriptBytes: bytes, creationId, ...(commandsMayEnd ? { endBackground: true } : {}),
+        }, RESTART_MS).catch(() => null)
+      } finally { line.close() }
+      // INTERNAL can come after the restart ran. Any other code comes before it.
+      if (typeof answer?.error === 'string' && answer.error !== 'INTERNAL') return { refused: REFUSALS.get(answer.error) ?? 'other' }
+      let end = answer && endOf(answer, sessionId)
+      for (const ms of STATUS_MS) {
+        if (end) break
+        await wait(ms)
+        const status = await ask('agent_create_status', { creationId }).catch(() => null)
+        end = status && endOf(status, sessionId)
+      }
+      return end ?? unconfirmed()
+    },
+    async say(agentId, text, inputId) {
+      const line = await open()
+      try {
+        const { state, reason, error } = await line.request('input_ack', { agentId, text, inputId, ackMs: SAY_MS, takenMs: SAY_MS }, 2 * SAY_MS + 10_000)
+        if (state === 'taken') return 'taken'
+        return NOT_TAKEN.has(error) || (state === 'rejected' && !IN_ITS_BOX.has(reason)) ? 'rejected' : 'unsure'
+      } catch { return 'unsure' } finally { line.close() }
+    },
+    async queued(agentId) {
+      const { error, agents } = await ask('agents_list', {})
+      if (!Array.isArray(agents)) throw refusal(error, 'Harness did not list its agents.')
+      return (agents as { id?: unknown; waitingFor?: unknown }[]).some(({ id, waitingFor }) => id === agentId && waitingFor === 'engine')
+    },
     async link(engine, path) {
       const { error, profile } = await ask(`${engine}_profile_link`, { path })
       if (error === 'INVALID_PATH' || error === 'NOT_FOUND') return { error }
       const linked = (profile as { path?: unknown } | undefined)?.path
-      if (typeof linked !== 'string') throw new AgentClientError(typeof error === 'string' ? error : 'INVALID_REPLY', `Harness did not link the ${engine} folder.`)
+      if (typeof linked !== 'string') throw refusal(error, `Harness did not link the ${engine} folder.`)
       return { path: linked }
     },
     async usage(engine, id) {
       const askUsage = () => ask('usage_read', { profile: { engine, id } })
       let answer = await askUsage()
       if (answer.error === 'SERVICE_UNAVAILABLE') {
-        await new Promise((resolve) => { setTimeout(resolve, AGAIN_MS) })
+        await wait(AGAIN_MS)
         answer = await askUsage()
       }
       const { error, providers } = answer
@@ -45,7 +253,7 @@ export function createCoreDoor(open: () => Promise<Daemon> = () => openDaemon(wh
     },
     async endSignIn(id) {
       const { error, state } = await ask('engine_sign_in', { account: id, cancel: true })
-      if (state !== 'cancelled') throw new AgentClientError(typeof error === 'string' ? error : 'INVALID_REPLY', 'Harness did not end the sign-in.')
+      if (state !== 'cancelled') throw refusal(error, 'Harness did not end the sign-in.')
     },
   }
 }
