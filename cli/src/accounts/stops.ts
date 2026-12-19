@@ -5,9 +5,10 @@
  * does today, and a false one would move an agent.
  */
 import { createHash } from 'node:crypto'
-import { quotaStop, type QuotaStop } from '../cable/quotaStop.js'
+import { QUOTA_LIMIT, quotaStop, type QuotaStop } from '../cable/quotaStop.js'
 import { startsClaudeTurn } from '../engines/claude/normalize.js'
 import { codexTaskBoundary, startsCodexTurn } from '../engines/codex/normalizer.js'
+import { isName } from './shared.js'
 import type { AccountEngine, LimitWindow, Stop } from './types.js'
 
 type Json = Record<string, unknown>
@@ -26,6 +27,8 @@ const CLAUDE_LIMITS = new Map<unknown, QuotaStop>([
 ])
 /** Codex's windows, by their minutes. */
 const CODEX_WINDOWS = new Map<unknown, LimitWindow>([[300, 'five_hour'], [10_080, 'seven_day']])
+/** What Codex calls the account's own limit beside its windows, if anything: its words for these name no model. */
+const CODEX_OWN = /^(?:codex|gpt-reserve)?$/i
 const FIVE_HOURS_MS = 5 * 60 * 60_000
 
 /** The last turn's stop in [lines], oldest first. The first may be cut: a line that cannot be read is skipped. */
@@ -37,7 +40,7 @@ export function stopIn(engine: AccountEngine, agentId: string, lines: readonly s
     quota, at, model,
     stop: window && {
       id: createHash('sha256').update(`${agentId}\n${at}`).digest('hex').slice(0, 16),
-      agentId, engine, window, model: quota.limit ?? null, resetsAt: quota.resets ?? null, at,
+      agentId, engine, window, model: quota.limit ?? read.named ?? null, resetsAt: quota.resets ?? null, at,
     },
   }
 }
@@ -62,8 +65,9 @@ function nameOf(name: string): { words: string; version: string } {
   }
 }
 
-/** A stop as its engine wrote it. `usage`: the window of a limit that its words call a usage limit and no more. */
-interface Read { quota: QuotaStop; at: number; model: string | null; usage: LimitWindow | null }
+/** A stop as its engine wrote it. `usage`: the window of a limit that its words call a usage limit and no more. `named`: the
+ *  model whose limit that is, under a name a quota can't hold. */
+interface Read { quota: QuotaStop; at: number; model: string | null; usage: LimitWindow | null; named?: string | null }
 
 function windowOf({ kind }: QuotaStop, usage: LimitWindow | null): LimitWindow | null {
   switch (kind) {
@@ -117,8 +121,8 @@ function codexStop(lines: readonly string[]): Read | null {
   // A fork that copies its history writes each line again, with the time of the copy. The turn keeps its own end, in seconds.
   const at = Math.min(timeOf(row), (epochMs(ended?.completed_at) ?? Infinity) + 999)
   if (Number.isNaN(at)) return null
-  const said = quotaStop(String(error.message), at)
-  const limit = said ?? (error.codex_error_info === 'usage_limit_exceeded' ? { kind: 'usage' as const } : null)
+  const words = String(error.message), said = quotaStop(words, at)
+  const limit: QuotaStop | null = said ?? (error.codex_error_info === 'usage_limit_exceeded' ? { kind: 'usage' } : null)
   if (!limit) return null
   const turn = lines.slice(lines.slice(0, end).findLastIndex((line) => codexTaskBoundary(line) !== null) + 1, end).map(record)
   const ran = object(turn.findLast((each) => each?.type === 'turn_context')?.payload)?.model
@@ -126,9 +130,18 @@ function codexStop(lines: readonly string[]): Read | null {
   // Credits and spend are no window's, so a window's reset is not theirs.
   if (limit.kind !== 'usage' && limit.kind !== 'model') return { quota: limit, at, model, usage: null }
   const limits = object(turn.map((each) => object(each?.payload)).findLast((each) => each?.type === 'token_count')?.rate_limits)
-  const spent = spentOf(limits)
-  const quota = until(limit, spent?.resets ?? limit.resets)
+  const spent = spentOf(limits), named = limit.limit ?? modelNamed(limits, words)
+  const quota = until(named && QUOTA_LIMIT.test(named) ? { kind: 'model', limit: named } : limit, spent?.resets ?? limit.resets)
+  if (named !== undefined) return { quota, at, model, usage: named === null ? null : 'model', named }
   return { quota, at, model, usage: spent?.window ?? (spent || said ? byReset(quota, at) : null) }
+}
+
+/** The model whose own limit it was, by its name beside the windows: a quota's words leave out one that the dial can't show,
+ *  and words nobody has seen say none. Null: a model's, whose name isn't given or can't be kept. Undefined: the account's. */
+function modelNamed(limits: Json | null, words: string): string | null | undefined {
+  const name = typeof limits?.limit_name === 'string' ? limits.limit_name.trim() : ''
+  if (!CODEX_OWN.test(name)) return isName(name) ? name : null
+  return /^[^.]*\busage limit for\b/i.test(words) ? null : undefined
 }
 
 /** The spent one of Codex's two windows; of two, the one that resets last, as the account waits for both. */
