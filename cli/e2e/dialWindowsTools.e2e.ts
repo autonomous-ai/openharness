@@ -5,14 +5,15 @@
  */
 import { type ChildProcessByStdio, execFile, spawn } from 'node:child_process'
 import { EventEmitter } from 'node:events'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import type { Readable, Writable } from 'node:stream'
 import { promisify } from 'node:util'
 import { afterAll, describe, expect, it } from 'vitest'
-import { CLI_ROOT } from './harness/daemon.js'
+import { consoleWindowsDuring } from './harness/consoleWindows.js'
+import { CLI_ROOT, until } from './harness/daemon.js'
 import { besideEnvironment, endedWithin, ownHomes, sealedPath } from './harness/windowsDaemon.js'
 
 const DESK = join(CLI_ROOT, 'scripts', 'windows-dial-e2e', 'desk.mts')
@@ -203,5 +204,24 @@ describe('the Windows dial tools', () => {
     expect([cached, input].every((at) => at >= 0 && at < runs)).toBe(true)
     // The setter alone throws with no console, unseen: one way, the one that holds.
     expect(wrapper).not.toContain('[Console]::OutputEncoding =')
+  })
+
+  // Whose a window is by what led to it: src/testing/consoleWindows.spec.ts, on every platform.
+  it.runIf(process.platform === 'win32')('the watch for console windows sees ours, also once the program that started it has gone, and none of a hidden one', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'console windows '))
+    /** cmd.exe with no console of its own: what it runs opens one. */
+    const cmd = (command: string, options: object = { detached: true }): void => {
+      spawn('cmd.exe', ['/d', '/s', '/c', `"${command}"`], { cwd: dir, stdio: 'ignore', windowsVerbatimArguments: true, ...options }).unref()
+    }
+    const shows = (said: string): string => `ping -n 3 127.0.0.1 >nul & echo ${said}> ${said}`
+    const during = (command: string, said: string, options?: object): Promise<string> =>
+      consoleWindowsDuring(dir, async () => { cmd(command, options); await until(`${said}'s end`, () => existsSync(join(dir, said)), 60_000) })
+    try {
+      expect(await during(shows('seen'), 'seen')).toMatch(/^ConsoleWindowClass of ping\.exe < cmd\.exe < node\.exe$/i)
+      expect(await during(`start "" cmd /d /c "${shows('left')}"`, 'left')).toMatch(/^ConsoleWindowClass of cmd\.exe < /i)
+      expect(await during(shows('hidden'), 'hidden', { windowsHide: true })).toBe('')
+    } finally {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
+    }
   })
 })
