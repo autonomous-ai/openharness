@@ -103,6 +103,35 @@ describe('durable restart publication', () => {
     expect(run.deps.refreshGridAssignment).not.toHaveBeenCalled()
   })
 
+  // The relaunched engine's own hook binds its new conversation as soon as it is up, which can be before the restart has
+  // answered: cli-e2e on main refused a restart that had worked (#5716). Another owner's change is refused still.
+  it.each([
+    ['its own hook names a new conversation', { sessionId: 's2', transcriptPath: '/t/s2', evidenceRevision: 9, earlierSessionIds: ['s1'] }, true],
+    ['another process holds the row', { sessionId: 's2', earlierSessionIds: ['s1'], processIdentity: { pid: 3, startMarker: 'another' } }, false],
+    ['a conversation it never left for this one', { sessionId: 's2' }, false],
+    ['another launch began', { sessionId: 's2', earlierSessionIds: ['s1'], launch: { state: 'starting', nativeToken: 'another' } }, false],
+    ['it was stopped', { sessionId: 's2', earlierSessionIds: ['s1'], active: false }, false],
+    ['another agent took its place', { sessionId: 's2', earlierSessionIds: ['s1'], registeredAt: 77 }, false],
+  ])('once published, while the pane is handed back: %s', async (_what, change, answered) => {
+    const row = agent(), run = setup(row)
+    const place = { runtime, backend: run.tmuxBackend } as unknown as RestartTarget
+    vi.mocked(resolvePaneEngineProcess).mockResolvedValue(newProcess)
+    releaseHold.mockImplementationOnce(async (_runtime, current) => {
+      Object.assign(row, change)
+      expect((current as () => boolean)()).toBe(answered)
+    })
+    const result = await commitRelaunchedEngine(run.deps, 'a1', newProcess, null, place, () => true)
+    if (!answered) {
+      expect(result).toBe('changed after commit')
+      expect(run.deps.announceSession).not.toHaveBeenCalled()
+      return
+    }
+    // The row as it is now, never the conversation it left.
+    expect(result).toMatchObject({ sessionId: 's2', processIdentity: newProcess })
+    expect(run.deps.announceSession).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ sessionId: 's2' }))
+    expect(run.deps.refreshGridAssignment).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ sessionId: 's2' }))
+  })
+
   it.each(['same', 'gone', 'replaced', 'executable'] as const)('rechecks native readiness before publication: %s', async proof => {
     const run = setup()
     const publish = vi.mocked(run.deps.registry.confirmLaunch).getMockImplementation()!

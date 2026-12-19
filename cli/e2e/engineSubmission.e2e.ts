@@ -72,23 +72,23 @@ describe('submission verification in the engine workers', () => {
     expect(d.coresStarted()).toBe(1)
   })
 
-  it('codex: a worker whose reading itself fails, its screen read fine, leaves the message unconfirmed and presses no Enter', async () => {
-    const { d, c, agent, submitted, turn, started, release } = await fresh('codex', { HARNESSD_TEST_FAULTS: 'engine-codex.engine_submission_read' })
+  it.each(['codex', 'claude'] as const)('%s: a worker whose reading itself fails, its screen read fine, leaves the message unconfirmed and presses no Enter; the next one is sent', async (engine) => {
+    const { d, c, agent, submitted, turn, started, release } = await fresh(engine, { HARNESSD_TEST_FAULTS: `engine-${engine}.engine_submission_read` })
     await turn('before the check')
-    const core = d.corePid(), worker = harnessdProcesses(d).get('engine-codex')
+    const core = d.corePid(), worker = harnessdProcesses(d).get(`engine-${engine}`)
     const first = c.frames.length
     c.send('message', { agentId: agent.id, content: '!latestart held' })
     await until('the message reported unconfirmed', () => c.frames.slice(first).some(frame => frame.type === 'error' && frame.agentId === agent.id
       && /could not be confirmed/.test(String(frame.payload?.message))) || null, 20_000, 50)
     expect(d.log()).toContain('engine_submission_read failed · Error')
-    expect(d.log()).not.toMatch(/accepted \(queued\/submitted\) · engine=codex/)
+    expect(d.log()).not.toMatch(new RegExp(`accepted \\(queued/submitted\\) · engine=${engine}`))
     const ended = c.next(frame => frame.type === 'turn_ended' && frame.agentId === agent.id, 30_000, 'the held turn')
     release()
     await ended
     expect(started(first, '!latestart held')).toHaveLength(1)
     expect(submitted()).toEqual(['before the check', '!latestart held'])
     await turn('the next prompt')
-    expect(harnessdProcesses(d).get('engine-codex')).toBe(worker)
+    expect(harnessdProcesses(d).get(`engine-${engine}`)).toBe(worker)
     expect(d.corePid()).toBe(core)
   })
 
