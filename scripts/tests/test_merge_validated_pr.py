@@ -977,9 +977,12 @@ class MergeTests(unittest.TestCase):
         (fake / "gh").write_text('#!/bin/sh\nif [ "$1" = api ]; then [ -n "$FAKE_MAIN" ] || exit 1; echo "$FAKE_MAIN"; '
                                  'else echo "$@" >"$MERGED"; fi\n')
         (fake / "gh").chmod(0o755)
+        # No start-up file of the person's: one that changes PATH would run the real gh, a real merge.
+        startup = Path(self.tmp.name) / "empty-zdotdir"
+        startup.mkdir(exist_ok=True)
         return subprocess.run([shell, "-c", command], capture_output=True, text=True, timeout=30,
                               env=dict(os.environ, PATH=f"{fake}{os.pathsep}{os.environ['PATH']}",
-                                       FAKE_MAIN=live, MERGED=str(merged)))
+                                       ZDOTDIR=str(startup), BASH_ENV="", FAKE_MAIN=live, MERGED=str(merged)))
 
     def test_the_clear_command_checks_main_just_before_it_merges_and_says_why_it_stops(self):
         main = "d" * 40
