@@ -34292,9 +34292,10 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
         reported(p.b, 1)
         asks(p.b)
         await settle()
+        expect(menuOn(p.pro)).toBeDefined()
         closesMenu(p.b)
         await settle()
-        expect(rowsOn(p.pro)).toEqual([expect.objectContaining({ act: 'v', text: LIMIT })])
+        expect([menuOn(p.pro), rowsOn(p.round).map(({ act }) => act)]).toEqual([undefined, ['v']])
       })
 
       it('a pick on another row of B\'s asks B nothing', async () => {

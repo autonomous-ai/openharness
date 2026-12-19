@@ -107,6 +107,9 @@ export interface QuotaNew { id: string; newAt?: number; line: string }
 
 /** A pane question's row id, the usage-limit menu's among them: `q` and 8 hex, apart from the other rows' ids. */
 export const QUESTION_ROW_ID = /^q[0-9a-f]{8}$/
+const requestHex = (requestId: string): string => createHash('sha256').update(requestId).digest('hex').slice(0, 8)
+/** That id, by the question's request alone: the account's other computers, told both, know its row by it (#5683). */
+export const questionRowId = (requestId: string): string => `q${requestHex(requestId)}`
 /** A stopped turn's row id (#5545): `s` and 8 hex, apart from the other rows' ids. */
 export const STOPPED_ROW_ID = /^s[0-9a-f]{8}$/
 /** An outside agent's wait's row (Needs.waits). */
@@ -225,7 +228,7 @@ export class Needs {
       delete held.hidden
       return 'kept'
     }
-    const id = `${kind === 'dialog' ? 'd' : 'q'}${createHash('sha256').update(requestId).digest('hex').slice(0, 8)}`
+    const id = kind === 'dialog' ? `d${requestHex(requestId)}` : questionRowId(requestId)
     const now = this.deps.now()
     const quota = menu && this.quotas.get(agentId)
     if (quota) quota.menu = true

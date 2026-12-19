@@ -197,8 +197,9 @@ export class RemoteNotices {
     return { taken, limited }
   }
 
-  /** [machineId] closed those of its cards and rows; any it is not holding here is remembered, so a restored post that
-   *  crossed the close does not show it. How many it closed. */
+  /** [machineId] closed those of its cards and rows; any card it is not holding here is remembered, and any row, so a
+   *  restored post that crossed the close does not show it: a sync's answer names every row open there, those held here
+   *  too. How many it closed. */
   close(machineId: string, ids: readonly string[]): number {
     const now = this.deps.now()
     const cards = this.cardShelf.machines.get(machineId)
@@ -211,7 +212,8 @@ export class RemoteNotices {
         if (row) {
           this.dropRow(row)
           closedRows.push(row)
-        } else remember(this.rowShelf, machineId, id, now)
+        }
+        remember(this.rowShelf, machineId, id, now)
         continue
       }
       const card = cards?.get(id)

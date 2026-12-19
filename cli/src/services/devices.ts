@@ -99,7 +99,7 @@ import { createZellijAdapter, createZellijOuter, zellijFinder } from '../cable/h
 import { createEngineTally } from '../cable/engineTally.js'
 import { createVscodeExtensionSetup } from '../cable/vscodeExtensionSetup.js'
 import { noticeSummary } from '../cable/dialText.js'
-import { Needs, QUOTA_ROW_ID, QUOTA_TURN_MS, STOPPED_LINE, STOPPED_ROW_ID, type MenuPick, type NeedRow } from '../cable/needs.js'
+import { Needs, questionRowId, QUOTA_ROW_ID, QUOTA_TURN_MS, STOPPED_LINE, STOPPED_ROW_ID, type MenuPick, type NeedRow } from '../cable/needs.js'
 import { paneAgent, PaneDelivery } from '../cable/paneDelivery.js'
 import { NoticeFile, NOTICES_FILE } from '../cable/noticeFile.js'
 import { NoticeReminder, type RemindNo } from '../cable/noticeReminder.js'
@@ -2478,8 +2478,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
    *  computer posts (#5683). */
   const farQueued = new Map<string, { requestId: string; said: boolean }>()
   /** Another computer's agents' open questions here, by agent, from the fleet's `question` to its `questionClosed`: a card
-   *  of that agent from there waits behind it (#5597), as a card here waits behind its agent's question (notices.ts held). */
-  const farOpen = new Map<string, string>()
+   *  of that agent from there waits behind it (#5597), as a card here waits behind its agent's question (notices.ts held).
+   *  [row]: the id there of the question's Needs you row (#5683), which that computer posts, before this or after. */
+  const farOpen = new Map<string, { requestId: string; row: string }>()
   // A remote machine's cards reach the dial through the same calls. The fleet has already noted which
   // machine the agent is on (services/fleet.ts), so a question from it can be named and, tapped, opened.
   fleet?.onEvent((event) => part.call('dial', () => {
@@ -2504,9 +2505,12 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       cableHost.harness.noteCard(event.agentId, 'question.close')
       if (farQueued.get(event.agentId)?.requestId === event.requestId) farQueued.delete(event.agentId)
       inOrder(event.agentId, () => { void cable.questionClose(event.agentId, event.requestId) })
-      // The card it held back comes after it.
-      if (farOpen.get(event.agentId) === event.requestId) {
+      const open = farOpen.get(event.agentId)
+      if (open?.requestId === event.requestId) {
         farOpen.delete(event.agentId)
+        // Its row goes with it, as on one computer: that computer's own close of it may be lost, or come later.
+        remote.close(event.machineId, [open.row])
+        // The card it held back comes after it.
         if (!stopHeld(event.agentId)) remoteStopOver(event.agentId)
         if (remoteFace(event.agentId)) remoteSay([event.agentId])
       }
@@ -2515,14 +2519,16 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     if (event.kind === 'question') {
       const { agentId, requestId, questions } = event
       cableHost.harness.noteCard(agentId, 'question')
-      // Its card from there gives the question its place on the dials, as many as the queued ones above.
-      farOpen.delete(agentId)
-      farOpen.set(agentId, requestId)
-      if (farOpen.size > FAR_QUEUED_MAX) farOpen.delete(farOpen.keys().next().value!)
-      if (remoteFaces.delete(agentId)) needsChanged()
       // One ring per agent's turn of queued questions, as this computer's (toCable): the next takes the first's place.
       const open = farQueued.get(agentId)?.requestId
       const follows = event.queued === true && open !== undefined && open !== requestId
+      // Its card from there gives the question its place on the dials, as many as the queued ones above. One that follows in
+      // place keeps the first's row, as does one told again (Needs.pane).
+      const was = farOpen.get(agentId)
+      farOpen.delete(agentId)
+      farOpen.set(agentId, { requestId, row: was && (follows || was.requestId === requestId) ? was.row : questionRowId(requestId) })
+      if (farOpen.size > FAR_QUEUED_MAX) farOpen.delete(farOpen.keys().next().value!)
+      if (remoteFaces.delete(agentId)) needsChanged()
       // One that follows in place is held, never rung. The usage-limit menu is its quota stop's need, as its row is (#5683).
       if (!follows && cable.isConnected) {
         if (limitMenuAsked(questions, event.queued === true)) remoteMenuAsked(agentId)
