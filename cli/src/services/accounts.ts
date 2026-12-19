@@ -17,6 +17,7 @@ import { createExchange, type ExchangeDeps } from '../accounts/exchange.js'
 import { readSettings } from '../accounts/files.js'
 import { createFolders, type FoldersDeps } from '../accounts/folders.js'
 import { createIdentities } from '../accounts/identity.js'
+import { createLabels } from '../accounts/labels.js'
 import { offeredFolders, type Offered } from '../accounts/offered.js'
 import { newest, untilOf } from '../accounts/rules.js'
 import { isName } from '../accounts/shared.js'
@@ -480,6 +481,17 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     return 'error' in taken ? taken : { state: taken.state }
   }
 
+  /** The accounts as the tools of the person's agents see them. */
+  const labels = createLabels({
+    store, home, env, now, log, identity: identityOf, reading, readNow, leaving: folders.isLeaving, next: switcher.next,
+    rows: async () => eachOnce(await rows()), nameOf: (row) => core.agents.displayName(row),
+    read: async (account) => {
+      const failures = createFailures()
+      exchange.send({ shared: await read(account, false, failures) })
+      failures.log()
+    },
+  })
+
   void (async () => {
     await store.look()
     await connected
@@ -499,7 +511,8 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     [type]: internalOnThrow(type, (payload, asker, closed) => ownAccount(asker) ? answer(payload, asker, closed) : { error: 'OWNER_REQUIRED' }),
   })
   return {
-    ...own('accounts_list', ({ newAgents: only, refresh }) => only === true ? newAgents() : list(refresh)),
+    ...own('accounts_list', (payload) => payload.labels === true ? labels.answer(payload)
+      : payload.newAgents === true ? newAgents() : list(payload.refresh)),
     ...own('accounts_update', update),
     ...own('accounts_add', add),
     ...own('accounts_remove', remove),
