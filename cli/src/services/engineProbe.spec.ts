@@ -24,6 +24,12 @@ vi.mock('../accounts/store.js', async (original) => {
   return { ...real, readAccountFolder: vi.fn(real.readAccountFolder) }
 })
 
+/** What the person's shell sets. */
+const shell = vi.hoisted(() => ({ sets: {} as Record<string, string> }))
+vi.mock('../lib/loginShellEnv.js', async (original) => ({
+  ...await original<typeof import('../lib/loginShellEnv.js')>(), warmLoginShellEnvironment: async () => shell.sets,
+}))
+
 const OWNER = { local: true, owner: true }
 const GUEST = { local: false, owner: false, guest: 'kim@acme.io' }
 
@@ -134,6 +140,7 @@ describe('an added account signed in, named by its id', () => {
     vi.mocked(readAccountFolder).mockClear()
   })
   afterEach(() => {
+    shell.sets = {}
     vi.unstubAllEnvs()
     rmSync(root, { recursive: true, force: true })
     for (const file of [CLAUDE_LINKED, CODEX_LINKED]) rmSync(file, { force: true })
@@ -157,6 +164,14 @@ describe('an added account signed in, named by its id', () => {
       // Nor does an engine beside it sign System default out.
       expect(await asks({ account, engine: 'claude', start: true })).toEqual(NOT_FOUND)
     }
+    expect(read).not.toHaveBeenCalled()
+  })
+
+  // Claude Code and Codex take their folder from the shell: a login there would be in the place of System default's.
+  it("is not found for a folder that is System default's by the shell's environment alone", async () => {
+    const [work, team] = ['work', 'team'].map((name) => join(root, name))
+    shell.sets = { CLAUDE_CONFIG_DIR: work, CODEX_HOME: team }
+    for (const home of [work, team]) expect(await asks({ account: idOf(home), start: true })).toEqual(NOT_FOUND)
     expect(read).not.toHaveBeenCalled()
   })
 

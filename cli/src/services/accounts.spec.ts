@@ -337,6 +337,13 @@ describe('its own parts', () => {
     expect(real.asked).toContain('studio accounts_sync')
   })
 
+  it("take System default's folder from the shell's environment: one linked too is listed once", async () => {
+    link('work'); link('mine')
+    real.shell = { CLAUDE_CONFIG_DIR: join(home, 'work') }
+    const requests = startAccounts(fakeCore({ dataDir: join(root, 'data'), daemon: { machineId: () => '' } }), { home, identities: { read: async () => ({ state: 'out' }) } })
+    expect(rows(claude(await requests.accounts_list!({}, HERE) as Json), 'id')).toEqual([[idOf('claude default')], [idOf('mine')]])
+  })
+
   it('that has settings no one can read is unknown, and no engine is asked', async () => {
     link('broken')
     writeFileSync(join(home, 'broken', 'settings.json'), Buffer.from([0xff, 0xfe, 0x7b]))
