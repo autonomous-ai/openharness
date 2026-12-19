@@ -1,9 +1,13 @@
 import { createHash } from 'node:crypto'
-import { describe, expect, it, vi } from 'vitest'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { dialText } from './dialText.js'
 import {
   cardAct, DIALOG_ROW_ID, Needs, NeedsDial, QUOTA_ROW_ID, STOPPED_KEPT, STOPPED_LINE, STOPPED_ROW_ID, type NeedRow, type RemoteNeed,
 } from './needs.js'
+import { NEEDS_FILE, NeedsFile } from './needsFile.js'
 import { NOTICE_RULES, type NoticeRules } from './noticeRules.js'
 import type { NeedCard } from './notices.js'
 import type { RemoteCard } from './remoteNotices.js'
@@ -22,7 +26,10 @@ const LOUD: ReadonlySet<string> = new Set()
 /** What each agent's hook says it waits on, each its first prompt. */
 const asks = (...open: [string, string][]) => new Map(open.map(([agentId, text]) => [agentId, { text, prompt: 1 }]))
 
-function desk(cards: NeedCard[] = [], rules = OFF) {
+/** The rows' first times, kept nowhere: each row's is when it is made. */
+const NO_TIMES: Pick<NeedsFile, 'opened' | 'moved' | 'closed'> = { opened: (_key, _what, now) => now, moved: () => {}, closed: () => {} }
+
+function desk(cards: NeedCard[] = [], rules = OFF, times = NO_TIMES) {
   const state = {
     now: 1_000, clock: CLOCK, uuids: 0, cards, voice: new Set<string>(['a1', 'a2']), asked: [] as string[],
     clarify: new Set<string>(['a1', 'a2']), askedClarify: [] as string[],
@@ -57,6 +64,7 @@ function desk(cards: NeedCard[] = [], rules = OFF) {
       return `${String(state.uuids).padStart(8, 'e')}-1111-4111-8111-111111111111`
     },
     rules,
+    times,
   })
   return {
     needs, state, row: () => needs.rows()[0],
@@ -1267,6 +1275,178 @@ describe("a stopped turn's row (#5545)", () => {
     expect(marks(needs.rows())).toEqual([`${id} r t`])
     expect(frame(needs.rows(), 61_000)).toBeUndefined()
     expect((frame(needs.rows(), 62_000, true)?.items as Item[]).map(({ id, ring }) => [id, ring])).toEqual([[id, undefined]])
+  })
+})
+
+// A row that is not a card keeps the time it was first seen across a restart of the daemon (#5735): its key, a digest of
+// its words (a pane's, of its request's id) and that time in dial-needs.json (needsFile.ts), never its words.
+describe("a row's first time across a restart (#5735)", () => {
+  const HOUR = 3_600_000
+  const LINE = 'Usage limit reached · Resets 15:40'
+  const quota = (line = LINE) => ({ line, host: 'harness', rings: () => false })
+  const stop = (dropped = () => {}) => ({ engine: 'claude', where: 'Harness', rings: () => false, dropped, agent: 'h1' })
+  /** The devices' process on one data folder: each start reads the file, an hour after the one before, and its `stop`
+   *  writes what waits, as the process does as it stops. `flush` runs the write a change set off. A start that does not
+   *  stop or flush writes nothing, so two such starts read the same file. */
+  const restarts = () => {
+    const folder = mkdtempSync(join(tmpdir(), 'dial-needs-'))
+    onTestFinished(() => rmSync(folder, { recursive: true, force: true }))
+    const file = join(folder, NEEDS_FILE)
+    let starts = 0
+    const start = () => {
+      const clock = CLOCK + HOUR * starts++
+      const writes: Array<() => void> = []
+      const times = new NeedsFile({ file, after: (_ms, run) => { writes.push(run); return () => {} }, clock: () => clock, log: () => {} })
+      times.load()
+      const d = desk([], OFF, times)
+      d.state.clock = clock
+      return { ...d, stop: () => times.close(), flush: () => { for (const run of writes.splice(0)) run() } }
+    }
+    const text = () => readFileSync(file, 'utf8')
+    const keys = () => (JSON.parse(text()) as { rows: Array<{ key: string }> }).rows.map(({ key }) => key)
+    return { start, text, keys }
+  }
+  type Opens = (needs: Needs) => void
+  const ats = (needs: Needs) => needs.rows().map(({ at }) => at)
+
+  it.each<[string, Opens]>([
+    ['a wait', (needs) => needs.waits(asks(['a1', 'Run it?']), true, false, LOUD)],
+    ['a pane question', (needs) => needs.pane('a1', 'q_5a1c0e22', 'Which scope?')],
+    ['a pane dialog', (needs) => needs.pane('a1', 'd_7b2e9f01', 'Choose a Claude account', 'dialog')],
+    ['a quota stop', (needs) => needs.quota('a1', quota())],
+    ['a stopped turn', (needs) => needs.stopped('shell-1', stop())],
+  ])('%s made again after a restart keeps the time it was first made', (_, open) => {
+    const { start } = restarts()
+    const first = start()
+    open(first.needs)
+    expect(ats(first.needs)).toEqual([CLOCK])
+    first.stop()
+    const next = start()
+    open(next.needs)
+    expect(ats(next.needs)).toEqual([CLOCK])
+  })
+
+  // A dialog's line is fixed, so two dialogs of one agent read the same: a pane's row is told by its request's id, which
+  // the core makes of the session and what the pane asks (lib/questionController.ts questionRequestId, dialogRequestId).
+  it.each<[string, Opens, Opens]>([
+    ['a wait in other words', (needs) => needs.waits(asks(['a1', 'Run it?']), true, false, LOUD),
+      (needs) => needs.waits(asks(['a1', 'Deploy it?']), true, false, LOUD)],
+    ["another agent's wait in the same words", (needs) => needs.waits(asks(['a1', 'Run it?']), true, false, LOUD),
+      (needs) => needs.waits(asks(['a2', 'Run it?']), true, false, LOUD)],
+    ['a pane question of another request, in the same words', (needs) => needs.pane('a1', 'q_5a1c0e22', 'Which scope?'),
+      (needs) => needs.pane('a1', 'q_0d4f8b37', 'Which scope?')],
+    ['a pane dialog of another request, with the same line', (needs) => needs.pane('a1', 'd_7b2e9f01', 'Choose a Claude account', 'dialog'),
+      (needs) => needs.pane('a1', 'd_c3a85e14', 'Choose a Claude account', 'dialog')],
+    ['a quota stop with another line', (needs) => needs.quota('a1', quota()),
+      (needs) => needs.quota('a1', quota('Usage limit reached · Resets 18:00'))],
+    ['a stopped turn of another place', (needs) => needs.stopped('shell-1', stop()), (needs) => needs.stopped('shell-2', stop())],
+  ])('%s after a restart is a row of its own, its time now', (_, before, after) => {
+    const { start } = restarts()
+    const first = start()
+    before(first.needs)
+    first.stop()
+    const next = start()
+    after(next.needs)
+    expect(ats(next.needs)).toEqual([CLOCK + HOUR])
+  })
+
+  // A wait's words are told again at each look while its time stays: the file follows the newest.
+  it('a wait whose words changed while it was open keeps its first time, by its newest words alone', () => {
+    const { start } = restarts()
+    const first = start()
+    first.wait('Run it?')
+    first.advance(5_000)
+    first.wait('Run the tests?')
+    expect(first.row().at).toBe(CLOCK)
+    first.stop()
+    const older = start()
+    older.wait('Run it?')
+    expect(older.row().at).toBe(CLOCK + HOUR)
+    const newest = start()
+    newest.wait('Run the tests?')
+    expect(newest.row().at).toBe(CLOCK)
+  })
+
+  // #5520: the row keeps its id, time and ring with the next question's own line.
+  it('a queued question that follows its open one in the same turn keeps the first time, by its own request', () => {
+    const { start } = restarts()
+    const first = start()
+    first.needs.pane('a1', 'qu_1b2c3d4e', 'Which file?')
+    first.advance(5_000)
+    expect(first.needs.pane('a1', 'qu_5f6a7b8c', 'Which scope?', 'question', { follows: true })).toBe('kept')
+    first.stop()
+    const older = start()
+    older.needs.pane('a1', 'qu_1b2c3d4e', 'Which file?')
+    expect(older.row().at).toBe(CLOCK + HOUR)
+    const newest = start()
+    newest.needs.pane('a1', 'qu_5f6a7b8c', 'Which scope?')
+    expect(newest.row().at).toBe(CLOCK)
+  })
+
+  it.each<[string, Opens, Opens, string]>([
+    ['a wait that ended', (needs) => needs.waits(asks(['a1', 'Run it?']), true, false, LOUD),
+      (needs) => needs.waits(new Map(), true, false, LOUD), 'w:a1'],
+    ['a pane question closed', (needs) => needs.pane('a1', 'q_5a1c0e22', 'Which scope?'), (needs) => needs.paneClosed('a1', 'q_5a1c0e22'), 'q:a1'],
+    ['a pane dialog closed with its agent', (needs) => needs.pane('a1', 'd_7b2e9f01', 'Choose a Claude account', 'dialog'),
+      (needs) => needs.paneClosed('a1'), 'q:a1'],
+    ['a quota stop closed', (needs) => needs.quota('a1', quota()), (needs) => { needs.quotaClosed('a1') }, 'u:a1'],
+    ['a quota stop cleared from a dial', (needs) => needs.quota('a1', quota()),
+      (needs) => { needs.ignore(needs.rows()[0].id, 'pane') }, 'u:a1'],
+    ['a stopped turn closed', (needs) => needs.stopped('shell-1', stop()), (needs) => { needs.stoppedClosed('shell-1') }, 's:shell-1'],
+  ])('%s leaves the file, and is a row of its own after a restart', (_, open, close, key) => {
+    const { start, keys } = restarts()
+    const first = start()
+    open(first.needs)
+    first.flush()
+    expect(keys()).toEqual([key])
+    close(first.needs)
+    expect(first.needs.rows()).toEqual([])
+    first.flush()
+    expect(keys()).toEqual([])
+    first.stop()
+    const next = start()
+    open(next.needs)
+    expect(ats(next.needs)).toEqual([CLOCK + HOUR])
+  })
+
+  it('the close of an older request, or of an older quota row, leaves the open row in the file', () => {
+    const { start, keys } = restarts()
+    const first = start()
+    first.needs.pane('a1', 'q_5a1c0e22', 'Which scope?')
+    first.needs.quota('a2', quota())
+    first.flush()
+    first.needs.paneClosed('a1', 'q_0d4f8b37')
+    first.needs.quotaClosed('a2', 'u00000000')
+    first.stop()
+    expect(keys()).toEqual(['q:a1', 'u:a2'])
+  })
+
+  it('the oldest stopped turn, dropped for a new one past those kept, leaves the file', () => {
+    const { start, keys } = restarts()
+    const first = start()
+    for (let n = 0; n <= STOPPED_KEPT; n++) {
+      first.needs.stopped(`shell-${n}`, stop())
+      first.advance(1_000)
+    }
+    first.flush()
+    expect(keys()).toHaveLength(STOPPED_KEPT)
+    expect(keys()).not.toContain('s:shell-0')
+    expect(keys()[0]).toBe('s:shell-1')
+  })
+
+  it('the file holds none of what the rows say, nor a request\'s id', () => {
+    const { start, text, keys } = restarts()
+    const first = start()
+    first.needs.waits(asks(['a1', 'Run the staging tests on the VPN?']), true, false, LOUD)
+    first.needs.pane('a2', 'q_5a1c0e22', 'Which scope of the billing service?')
+    first.needs.pane('a3', 'd_7b2e9f01', 'Choose a Claude account', 'dialog')
+    first.needs.quota('a4', quota())
+    first.needs.stopped('shell-1', stop())
+    first.flush()
+    expect(keys()).toEqual(['w:a1', 'q:a2', 'q:a3', 'u:a4', 's:shell-1'])
+    for (const said of ['VPN', 'staging', 'billing', 'q_5a1c0e22', '5a1c0e22', 'd_7b2e9f01', 'Claude account', 'Usage limit', 'Stopped']) {
+      expect(text()).not.toContain(said)
+    }
   })
 })
 
