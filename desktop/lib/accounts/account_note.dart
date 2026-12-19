@@ -80,7 +80,12 @@ class AccountNote extends StatelessWidget {
       wraps: true,
       actions: [
         for (final (label, act) in _actions(choice))
-          PaneNoteAction(label: label, onPressed: choice.busy ? null : act),
+          // By what it says: a press is never finished by another that took its place meanwhile.
+          PaneNoteAction(
+            key: ValueKey(label),
+            label: label,
+            onPressed: choice.busy ? null : act,
+          ),
       ],
     );
   }

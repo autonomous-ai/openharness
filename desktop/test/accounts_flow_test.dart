@@ -1026,23 +1026,26 @@ void main() {
       );
     });
 
-    testWidgets('is taken as the line only counts anew, for what it said', (
-      tester,
-    ) async {
-      expect(
-        await press(
-          tester,
-          'Switch to Work',
-          on: choice,
-          next: {...choice, 'commands': 2},
-          drawn: false,
-        ),
-        // Not that the commands may end, which it did not say.
-        [
-          {'agentId': 'a1', 'stop': 'a-stop', 'action': 'switch'},
-        ],
+    for (final commands in [0, 1]) {
+      testWidgets(
+        'is taken as the line only counts anew, for the $commands commands it said',
+        (tester) async {
+          expect(
+            await press(
+              tester,
+              'Switch to Work',
+              on: {...choice, 'commands': commands},
+              next: {...choice, 'commands': 2},
+              drawn: false,
+            ),
+            // Not that all of them may end, which it did not say.
+            [
+              {'agentId': 'a1', 'stop': 'a-stop', 'action': 'switch'},
+            ],
+          );
+        },
       );
-    });
+    }
   });
 
   for (final same in [false, true]) {

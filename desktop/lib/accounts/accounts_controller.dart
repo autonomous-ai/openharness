@@ -576,7 +576,9 @@ class AccountsController extends ChangeNotifier {
   Future<void> answer(AccountChoice shown, SwitchTap tap) async {
     final AccountChoice(:machineId, :agentId, :state) = shown;
     final id = (machine: machineId, agent: agentId), agent = _agents[id];
-    if (agent == null || agent.state != state || agent.held) return;
+    if (agent == null || agent.held || !agent.state.isAnsweredAs(state)) {
+      return;
+    }
     if (_isSwitching(id)) return;
     if (tap == SwitchTap.go && !agent.engine.switchesAgents) return;
     final stop = state.stop;
@@ -588,7 +590,11 @@ class AccountsController extends ChangeNotifier {
         SwitchTap.go => {'stop': stop, 'action': 'switch'},
         _ => {'stop': stop, 'action': tap.name},
       },
-      if (tap == SwitchTap.go && state.saysCommands) 'mayEnd': true,
+      // As many as the line said: more are asked about first.
+      if (tap == SwitchTap.go &&
+          state.saysCommands &&
+          agent.state.commands <= state.commands)
+        'mayEnd': true,
     });
     // It went on by itself meanwhile.
     if (!identical(_agents[id], agent)) return;

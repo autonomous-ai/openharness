@@ -115,6 +115,11 @@ class AgentAccountState {
       (why == SwitchWhy.commands ||
           why == null && show == AgentAccountShow.choice);
 
+  /// Whether a tap under [other] answers this too: it is the same but for when the limit ends and how many [commands] run.
+  bool isAnsweredAs(AgentAccountState other) =>
+      (show, stop, why, from, to) ==
+      (other.show, other.stop, other.why, other.from, other.to);
+
   /// The same, about [to] when it names none itself.
   AgentAccountState withTo(String? to) => AgentAccountState(
     show: show,
