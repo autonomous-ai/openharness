@@ -1,0 +1,22 @@
+{
+  "description": "v1",
+  "label": "v1",
+  "target": "skill",
+  "environment": {
+    "commit": "30a82ffbb4e186de964737c0ce8bd143a4904f87",
+    "lockfile": "cli/package-lock.json",
+    "lockfile_sha256": "a34129cd9a7323b3242d8dbcff6e7df5f1791d94bb75c7afeb093068b559f6da",
+    "claude_version": "2.1.351 (Claude Code)",
+    "model": "claude-opus-5-5",
+    "effort": "high",
+    "max_turns": 50,
+    "agent_timeout_s": 1260,
+    "case_timeout_s": 1500,
+    "judge_model": "claude-opus-5-5",
+    "judge_effort": "low",
+    "harness_sha": "46712fc59b8f63c45671e85788f0b566140ade2be0101ef34fa50ad342af530a",
+    "rubric_sha": "9e6d7d4e8be762a401f47fcdbe675e610f15d936bf4ce85c3e5642295565761f",
+    "setting_sources": "project",
+    "date": "2026-12-19"
+  }
+}
