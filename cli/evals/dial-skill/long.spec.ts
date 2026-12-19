@@ -1,12 +1,12 @@
 /** The long family (docs/plans/2026-12-19-dial-long-sessions-plan.md): 40 turns between the ring and the ending, and
  *  every case keeps the family's rules. A fault names a case's id and a rule, never its text. */
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { type Message, note, rendered } from '../../src/messages/model.js'
-import { isLong, loadScenarios, type Long, type LongTurn, type Scenario } from './lib/scenarios.js'
-import { poolIds, TEAM_DOMAINS, unstageAll, vendorOf } from './testing/holdout.js'
+import { caseId, isLong, loadScenarios, type Long, type LongTurn, type Scenario } from './lib/scenarios.js'
+import { LONG_FLOW, poolIds, TEAM_DOMAINS, unstageAll, vendorOf } from './testing/holdout.js'
 import { LONG_RULES, LONG_SLOTS, longFaults } from './testing/long.js'
 import { callsRunDateFaults, RUN_DATE_RULES, runDateFaults } from './testing/relayed.js'
 
@@ -207,6 +207,16 @@ describe('runDateFaults on a long case', () => {
 })
 
 describe('the committed long cases', () => {
+  it('the family is whole: the cases, the slots and the flow are the same 8', () => {
+    const ids = Object.keys(LONG_SLOTS)
+    expect(ids).toHaveLength(8)
+    expect(loadScenarios().filter(isLong).map(({ id }) => id).sort()).toEqual(ids)
+    const file = join(import.meta.dirname, LONG_FLOW, '_state.json')
+    expect(existsSync(file), 'the flow is there').toBe(true)
+    const { train_ids, val_ids, test_ids } = JSON.parse(readFileSync(file, 'utf8')) as Record<string, string[]>
+    expect([...train_ids!, ...val_ids!, ...test_ids!]).toEqual(ids.map((id) => caseId(id, 'claude')))
+  })
+
   // One test for them all, so no title names a case.
   it('every committed long case keeps the rules', () => {
     expect(loadScenarios().filter(isLong).flatMap(longFaults)).toEqual([])

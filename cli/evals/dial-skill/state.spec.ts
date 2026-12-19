@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest'
 import { DIAL_SKILLS } from '../../src/devices/dialSkill.js'
 import { caseId, isClose, isLong, loadScenarios } from './lib/scenarios.js'
 import { writeSummaries } from './lib/summarize.js'
-import { ALL_HOLDOUT_IDS, CLOSE_FLOWS, HOLDOUT_FLOWS, holdoutIds, type HoldoutSet, poolIds, RELAYED_POOL_FLOWS } from './testing/holdout.js'
+import { ALL_HOLDOUT_IDS, CLOSE_FLOWS, HOLDOUT_FLOWS, holdoutIds, type HoldoutSet, LONG_FLOW, poolIds, RELAYED_POOL_FLOWS } from './testing/holdout.js'
 
 const evalDir = dirname(fileURLToPath(import.meta.url))
 // harness_paths are relative to cli/, the directory the runner is run from.
@@ -272,7 +272,7 @@ describe('flow-codex/_state.json', () => {
     }
   })
 
-  it.each(['flow-codex', ...holdoutFlowNames, ...poolFlowNames, ...closeFlowNames])('git keeps what is no measurement out of %s, and takes the rows', (flow) => {
+  it.each(['flow-codex', ...holdoutFlowNames, ...poolFlowNames, ...closeFlowNames, LONG_FLOW])('git keeps what is no measurement out of %s, and takes the rows', (flow) => {
     const ignored = (path: string): boolean => spawnSync('/usr/bin/git', ['check-ignore', '-q', '--no-index', path], { cwd: evalDir }).status === 0
     for (const path of ['report.html', 'state.json', 'trajectory/x.json', 'baseline/progress.txt', 'v1/private.jsonl', 'baseline/traces/x.json']) {
       expect(ignored(`${flow}/${path}`), path).toBe(true)
@@ -636,6 +636,69 @@ describe("the close family's flows", () => {
     expect(listed.every((path) => existsSync(join(cliDir, path))), 'every file is there').toBe(true)
     expect(new Set(listed).size, 'each once').toBe(listed.length)
     expect(listed.includes('src/devices/dialSkill.ts'), 'the skill').toBe(false)
+  })
+})
+
+// The long sessions' flow (docs/plans/2026-12-19-dial-long-sessions-plan.md, Task 11) is a climb flow as the close family's
+// are. The runner loads the long modules in a long pass alone (Decision 17), so this flow's list follows them itself.
+describe(LONG_FLOW, () => {
+  const HOOKS = ['hooks.json', 'harness-answers.json']
+  const MODULES = ['longGrade', 'longKeep', 'longRun'].map((name) => `evals/dial-skill/lib/${name}.ts`)
+
+  it("has flow-holdout's keys and settings, and a climb of its own hooks", () => {
+    const holdout = stateOf('flow-holdout')
+    const state = stateOf(LONG_FLOW)
+    expect(keysButClimb(state)).toEqual(keysOf(holdout))
+    expect(state.climb).toEqual({ hooks: 'evals/dial-skill/flow-long/hooks' })
+    for (const key of ['metrics', 'perf_fields', 'goal', 'reps', 'approve_each_round', 'current_round', 'best', 'bases']) {
+      expect(isDeepStrictEqual(state[key], holdout[key]), key).toBe(true)
+    }
+  })
+
+  it.each(HOOKS)("hooks/%s is flow-climb's, byte for byte", (name) => {
+    const copy = join(evalDir, LONG_FLOW, 'hooks', name)
+    expect(existsSync(copy), name).toBe(true)
+    expect(readFileSync(copy).equals(readFileSync(join(evalDir, 'flow-climb', 'hooks', name))), name).toBe(true)
+  })
+
+  it('trains on the 8 cases, and has no val or test', () => {
+    const { train_ids, val_ids, test_ids } = stateOf(LONG_FLOW)
+    expect([train_ids, val_ids, test_ids]).toEqual([poolIds('long', 'train').map((id) => caseId(id, 'claude')).sort(), [], []])
+    expect(train_ids).toHaveLength(8)
+  })
+
+  it("lists flow-close's files but its cases' and hooks', the long modules, its own cases', sorted, then its hooks, each there and once", () => {
+    const shared = (stateOf(CLOSE_FLOWS.pool).harness_paths as string[]).filter((path) => !/^evals\/dial-skill\/(scenarios|flow-close)\//.test(path))
+    const own = ownScenarioFiles(LONG_FLOW).map((path) => relative(cliDir, path)).sort()
+    const listed: string[] = stateOf(LONG_FLOW).harness_paths ?? []
+    expect(listed).toEqual([...shared, ...MODULES, ...own, ...HOOKS.map((name) => `evals/dial-skill/flow-long/hooks/${name}`)])
+    expect(listed.filter((path) => !existsSync(join(cliDir, path)))).toEqual([])
+    expect(new Set(listed).size, 'each once').toBe(listed.length)
+    expect(listed).not.toContain('src/devices/dialSkill.ts')
+  })
+
+  it('lists every file the long modules import', () => {
+    const listed: string[] = stateOf(LONG_FLOW).harness_paths ?? []
+    const loaded = MODULES.flatMap((path) => [...runnerImports(join(cliDir, path))]).map((path) => relative(cliDir, path))
+    expect(loaded).toContain('evals/dial-skill/lib/longKeep.ts')
+    expect([...new Set(loaded)].filter((path) => !listed.includes(path))).toEqual([])
+  })
+
+  it('no other flow lists a long file', () => {
+    const others = readdirSync(evalDir).filter((name) => name.startsWith('flow') && name !== LONG_FLOW && existsSync(join(evalDir, name, '_state.json')))
+    expect(others).toContain(CLOSE_FLOWS.pool)
+    for (const flow of others) {
+      const long = (stateOf(flow).harness_paths as string[]).filter((path) => /\/(lib\/long[A-Z]|scenarios\/long-(train|val)-|flow-long\/)/.test(path))
+      expect(long, flow).toEqual([])
+    }
+  })
+
+  // A copy holds raw paths and whole transcripts (Decision 6).
+  it("git ignores a case's copies, and takes its history's rows", () => {
+    const ignored = (path: string): boolean => spawnSync('/usr/bin/git', ['check-ignore', '-q', '--no-index', `${LONG_FLOW}/baseline/${path}`], { cwd: evalDir }).status === 0
+    expect(ignored('.kept/x')).toBe(true)
+    expect(ignored('.kept/long-train-1.claude.crowd/10/kept.json')).toBe(true)
+    expect(ignored('history.jsonl')).toBe(false)
   })
 })
 
