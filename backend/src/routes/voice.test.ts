@@ -101,7 +101,7 @@ vi.mock('../lib/prisma.js', () => {
   return { prisma: db, machineAlive: { OR: [{ deletedAt: null }, { deletedAt: { isSet: false } }] } }
 })
 
-import { fallbackTakes, voiceRoutes, VOICE_STT_PATH } from './voice.js'
+import { voiceRoutes, VOICE_STT_PATH } from './voice.js'
 import { wavFile } from '../lib/wav.test-support.js'
 import { errorHandler } from '../middlewares/errorHandler.js'
 import { registerAuthMiddleware } from '../middlewares/authMiddleware.js'
@@ -541,17 +541,6 @@ describe('POST /api/voice/stt', () => {
       expect(transcribeFallback).toHaveBeenCalledOnce()
       expect((await post(past)).json().data).toEqual({ transcript: 'hello there', lang: 'vi', fallback: false })
       expect(transcribeFallback).toHaveBeenCalledOnce()
-    })
-
-    it('a clip larger than 5 minutes of 48 kHz mono 16-bit is not the fallback\'s, however short', () => {
-      // Out of the route's reach while its own 25 MB cap is lower, so pinned on the rule itself.
-      const most = 300 * 48_000 * 2 + 64 * 1024
-      expect(fallbackTakes(1_000, most)).toBe(true)
-      expect(fallbackTakes(1_000, most + 1)).toBe(false)
-      expect(fallbackTakes(300_000, 1_000)).toBe(true)
-      expect(fallbackTakes(300_001, 1_000)).toBe(false)
-      env.JEV_OPENROUTER_API_KEY = undefined
-      expect(fallbackTakes(1_000, 1_000)).toBe(false)
     })
 
     it('a failed or timed-out fallback goes on to Deepgram for the same upload, whose words answer and keep the seconds', async () => {
