@@ -2599,8 +2599,9 @@ class Registry {
         ...(existing?.parentAgentId ? { parentAgentId: existing.parentAgentId } : {}),
         // And what it was forked from, while it is on the conversation that began as that copy: after a `/clear` a Change
         // agent would hand over the history the person cleared, and in an older conversation, or the source's own, the
-        // turns from before the fork would be left out of its count.
-        ...(existing?.forkedFrom && !rebound && existing.forkedFrom.sessionId !== sessionId ? { forkedFrom: existing.forkedFrom } : {}),
+        // turns from before the fork would be left out of its count. A row with no conversation is not `rebound` at a
+        // `/clear`: its hook says so (`clear` alone, as a Codex fork's own first hook may say `startup`).
+        ...(existing?.forkedFrom && !rebound && input.source !== 'clear' && existing.forkedFrom.sessionId !== sessionId ? { forkedFrom: existing.forkedFrom } : {}),
         // Whose guest's it is: dropped at the first hook, the guest would lose its own harness to the owner.
         ...(existing?.guest ? { guest: existing.guest } : {}),
         ...(existing?.bypassPermission ? { bypassPermission: true } : {}),
