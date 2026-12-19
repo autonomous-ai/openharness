@@ -109,19 +109,16 @@ const found = (agentId: string, over: Partial<Stop> = {}, model: string | null =
 }
 const stopped = (agentId: string, over: Partial<Stop> = {}, where: Partial<AgentView> = {}): Promise<void> =>
   choices.stopped(found(agentId, over), row(agentId, where))
-/** What was read is worked once this is. */
-const read = async (name: string, windows: UsageWindow[] = []): Promise<void> => {
-  choices.read(windows, account(name))
+/** Something new was read or heard, and the open choices are made again. */
+const again = async (): Promise<void> => {
+  choices.again()
   await settled()
 }
-/** Once all that was asked before is worked: a stop of an agent on no account, which leaves nothing, has its turn after it.
- *  The second time for what the first turn brought. */
+/** Once all that was asked before is worked: a stop of an agent on no account, which leaves nothing, has its turn after it. */
 const settled = async (): Promise<void> => {
   const nowhere = join(home, 'nowhere')
-  for (let turn = 0; turn < 2; turn++) {
-    await Promise.all((['claude', 'codex'] as const).map((engine) =>
-      stopped(`nobody-${engine}`, { engine, at: now + 1, resetsAt: now + HOUR }, { engine, claudeHome: nowhere, codexHome: nowhere })))
-  }
+  await Promise.all((['claude', 'codex'] as const).map((engine) =>
+    stopped(`nobody-${engine}`, { engine, at: now + 1, resetsAt: now + HOUR }, { engine, claudeHome: nowhere, codexHome: nowhere })))
 }
 const state = (agentId: string) => choices.at(agentId)?.state
 const cooldowns = () => store.cooldowns(now).map(({ key, window }) => [key, window])
@@ -241,7 +238,7 @@ describe('whose account it is', () => {
     await stopped('one')
     nothing()
     people.a = signedIn(A)
-    await read('a')
+    await again()
     nothing()
   })
 
@@ -276,7 +273,7 @@ describe('whose account it is', () => {
     await stopped('one', {}, { claudeHome: join(home, 'link') })
     nothing()
     silent.clear()
-    await read('b')
+    await again()
     expect(state('one')).toMatchObject({ from: idOf('a') })
   })
 
@@ -303,7 +300,7 @@ describe('whose account it is', () => {
     expect(changed).toEqual([])
     expect(timers.mock.results.filter(({ value }) => (value as NodeJS.Timeout).hasRef?.() === false)).toEqual([])
     people.a = signedIn(A)
-    await read('b')
+    await again()
     expect(state('one')).toMatchObject({ show: 'choice', from: idOf('a') })
     expect(cooldowns()).toEqual([[A, 'five_hour']])
   })
@@ -312,7 +309,7 @@ describe('whose account it is', () => {
     await stopped('one')
     people.a = { state: 'unknown' }
     readings[B] = [five(10)]
-    await read('b', readings[B])
+    await again()
     expect(state('one')).toMatchObject({ show: 'choice', from: idOf('a'), to: idOf('b') })
   })
 
@@ -339,7 +336,7 @@ describe('whose account it is', () => {
     await stopped('one')
     now += MINUTE
     await signIn('a', C)
-    await read('a')
+    await again()
     expect(choices.all()).toEqual([])
     expect(changed).toEqual(['one', 'one'])
   })
@@ -351,42 +348,33 @@ describe('whose account it is', () => {
   })
 })
 
-describe('a reading', () => {
+describe('a later reading', () => {
   beforeEach(async () => { await signIn('default', D); await signIn('a', A); await signIn('b', B) })
 
-  it('that is spent is a limit, one with room ends it, and the others hear of both', async () => {
-    await read('b', [five(100)])
-    expect(store.cooldowns(now)).toEqual([cooling(B, { until: NOW + 3 * HOUR })])
-    const hitAt = now
-    now += MINUTE
-    await read('b', [five(4)])
-    expect(store.cooldowns(now)).toEqual([])
-    expect(cooled).toEqual([[cooling(B, { until: NOW + 3 * HOUR, hitAt })], [cooling(B, { until: NOW + 3 * HOUR, hitAt, ended: now })]])
-    await read('b', [five(5)])
-    expect(cooled).toHaveLength(2)
-  })
-
-  it('with room gives an open choice the account that has it now', async () => {
+  it('that ended an account\'s limit gives an open choice that account', async () => {
     await store.cool([cooling(D), cooling(B)], now)
     await stopped('one')
     expect(state('one')).toMatchObject({ show: 'none' })
+    const hitAt = now
     now += MINUTE
-    readings[B] = [five(3)]
-    await read('b', readings[B])
+    await store.cool([cooling(B, { hitAt, ended: now })], now)
+    await again()
     expect(state('one')).toEqual({ show: 'choice', stop: expect.any(String), from: idOf('a'), to: idOf('b'), resetsAt: NOW + 3 * HOUR })
     expect(changed).toEqual(['one', 'one'])
   })
 
-  it('that is spent takes an open choice to the one after', async () => {
+  it('that is spent takes an open choice to the account after', async () => {
     await stopped('one')
     expect(state('one')).toMatchObject({ to: idOf('default') })
-    await read('default', [five(100)])
+    await store.cool([cooling(D)], now)
+    await again()
     expect(state('one')).toMatchObject({ to: idOf('b') })
   })
 
   it('that changes nothing tells nobody', async () => {
     await stopped('one')
-    await read('b', [five(30)])
+    readings[B] = [five(30, { at: now - 2 * HOUR })]
+    await again()
     expect(changed).toEqual(['one'])
   })
 
@@ -396,21 +384,14 @@ describe('a reading', () => {
     expect(state('one')).toMatchObject({ to: idOf('b') })
   })
 
-  it('with room on the agent\'s own account: its limit has reset early, and the choice is gone', async () => {
+  it('that ended the limit of the agent\'s own account: it has reset early, and the choice is gone', async () => {
     await stopped('one')
+    const hitAt = now
     now += MINUTE
-    await read('a', [five(0)])
+    await store.cool([cooling(A, { hitAt, until: NOW + 3 * HOUR, ended: now })], now)
+    await again()
     expect(choices.all()).toEqual([])
     expect(changed).toEqual(['one', 'one'])
-  })
-
-  it('from before the stop says nothing of it', async () => {
-    const before = five(80)
-    now += MINUTE
-    await stopped('one')
-    await read('a', [before])
-    expect(state('one')).toMatchObject({ show: 'choice' })
-    expect(cooldowns()).toEqual([[A, 'five_hour']])
   })
 })
 
@@ -424,7 +405,7 @@ describe('no account is left', () => {
     expect(choices.at('one')).toMatchObject({
       codex: false, state: { show: 'none', stop: `one-${now}`, from: idOf('a'), to: idOf('default'), resetsAt: NOW + 2 * HOUR },
     })
-    await read('a')
+    await again()
     expect(allLimited).toEqual(['claude'])
   })
 
@@ -450,11 +431,11 @@ describe('no account is left', () => {
     expect(choices.at('one')).toMatchObject({ codex: false, state: { show: 'choice' } })
     await defaultLimited()
     readings[C] = [five(100)]
-    await read('codex default', readings[C])
+    await again()
     expect(choices.at('one')).toMatchObject({ codex: false, state: { show: 'none' } })
     now += MINUTE
     readings[C] = [five(1)]
-    await read('codex default', readings[C])
+    await again()
     expect(choices.at('one')).toMatchObject({ codex: true, state: { show: 'none' } })
   })
 
@@ -482,11 +463,11 @@ describe('no account is left', () => {
     expect(choices.all()).toEqual([])
     expect(cooldowns()).toEqual([[A, 'five_hour']])
     people.default = signedIn(D)
-    await read('default')
+    await again()
     expect(state('one')).toMatchObject({ show: 'choice', to: idOf('default') })
     // The next ask fails: what is offered stays.
     people.default = { state: 'unknown' }
-    await read('a')
+    await again()
     expect(state('one')).toMatchObject({ show: 'choice', to: idOf('default') })
   })
 
@@ -512,7 +493,7 @@ describe('an account that is not signed in here', () => {
     expect(choices.at('one')).toMatchObject({ state: { show: 'choice', why: 'signed_out', from: idOf('a'), to: idOf('b'), resetsAt: NOW + 3 * HOUR } })
     expect(allLimited).toEqual([])
     await signIn('b', B)
-    await read('b')
+    await again()
     expect(state('one')).toEqual({ show: 'choice', stop: expect.any(String), from: idOf('a'), to: idOf('b'), resetsAt: NOW + 3 * HOUR })
   })
 
@@ -750,14 +731,12 @@ describe('something given fails: one line by its kind, and the choices go on', (
   })
 
   it('the store, which still has the end of an earlier limit', async () => {
-    await read('a', [five(100)])
-    await read('a', [five(50)])
+    await store.cool([cooling(A, { until: NOW + 3 * HOUR, ended: now })], now)
     now += MINUTE
-    for (const name of ['look', 'cool', 'endCooldown', 'handle'] as const) vi.spyOn(store, name).mockRejectedValue(failure())
+    for (const name of ['look', 'cool', 'handle'] as const) vi.spyOn(store, name).mockRejectedValue(failure())
     await stopped('one')
     expect(state('one')).toMatchObject({ show: 'choice', to: idOf('default') })
-    choices.read([five(10), five(100, { window: 'seven_day' })], account('b'))
-    await vi.waitFor(() => expect(logged.filter((line) => line.startsWith('[accounts] limit not ended'))).toHaveLength(1))
+    expect(logged).toEqual(['[accounts] folders not looked at · EIO', '[accounts] limit not kept · EIO'])
     expect(choices.wait('one', choices.at('one')!.stop.id)).toBe(true)
     await vi.waitFor(() => expect(logged.filter((line) => line.startsWith('[accounts] answer not kept'))).toHaveLength(1))
     expect(choices.at('one')).toBeNull()
@@ -784,7 +763,7 @@ it('many readings at once ask who is signed in a few times, not once for each', 
   opened({ identity: async (its) => { asks++; return given(people[nameOf(its)]) } })
   for (let i = 0; i < 20; i++) await stopped(`agent-${i}`)
   asks = 0
-  for (let i = 0; i < 32; i++) choices.read([], account('a'))
+  for (let i = 0; i < 32; i++) choices.again()
   await settled()
   expect(asks).toBeLessThanOrEqual(4)
 })
