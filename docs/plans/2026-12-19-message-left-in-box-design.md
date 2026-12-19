@@ -39,12 +39,14 @@ tells the core that an unwatched pane changed, so there is no signal to use in p
 something happens: a message is sent to the agent, a turn starts or ends, or a control is let go.
 
 **When the box cannot be read** (added after `cli-e2e` on main, 2026-12-19). A message given up after its Enter is kept as
-maybe still there, and a reader that keeps failing never says otherwise: every later message waited for good. Each way out:
+maybe still there, and a reader that keeps failing never says otherwise: every later message waited for good. Each way out
+(*only for words whose Enter Harness pressed; one held back may be of the same words as a turn queued before it, or typed
+as its conversation was bound):
 
 | What happens | The words left there | The next message |
 |---|---|---|
-| Their own turn begins, as typed or inside the engine's envelope | let go | typed |
-| Another conversation in the same process (`/clear`, `/new`) | let go: such a command is typed into an emptied box | typed |
+| Their own turn begins, as typed or inside the engine's envelope* | let go | typed |
+| Another conversation in the same process (`/clear`, `/new`)* | let go: such a command is typed into an emptied box | typed |
 | The agent restarts, or its process changes | lost with it | typed |
 | The box is read again | sent, or let go, as the box says | typed after them |
 | None of these for 3 minutes, such as an engine that says no turn | kept | refused, untyped, and the person told what to do; so is each one after it, at once, until one of the above |

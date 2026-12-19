@@ -263,6 +263,20 @@ describe.each(['claude', 'codex'] as const)('%s: words left in the box (#5716)',
     expect(await a.write('a1', 'one more')).toEqual(ok)
   })
 
+  // Harness never pressed its Enter, so neither sign says that it left the box (Builder07's review of #5724).
+  it.each([
+    ['a turn with the same words, queued before it', async (a: Awaited<ReturnType<typeof leave>>) => { await a.left.turnStarted('a1', 'go on') }],
+    ['its conversation bound as it was typed', async (a: Awaited<ReturnType<typeof leave>>) => { a.t.session = { ...a.t.session, sessionId: 's2' } as never }],
+  ])('one whose Enter was held back is not let go by %s: it is sent first, alone', async (_what, happens) => {
+    const a = await leave('go on')
+    await happens(a)
+    expect(await a.write('a1', 'the next ask')).toMatchObject({ dispatch: 'not_started', reason: LEFT_UNREAD })
+    a.t.readable = true
+    expect(await a.write('a1', 'the next ask')).toMatchObject({ reason: LEFT_IN_BOX })
+    expect(await a.write('a1', 'the next ask')).toEqual(ok)
+    expect(a.t.sent).toEqual(['go on', 'the next ask'])
+  })
+
   it('a turn says nothing of a box that can be read: the box does', async () => {
     const a = agent(engine)
     a.t.box = 'go on'
@@ -450,6 +464,23 @@ describe('the two routes into one box', () => {
       await pass(2_000)
       expect(r.said).toEqual([refused, refused])
       expect(r.t).toMatchObject({ box: 'the first ask', sent: [] })
+      r.input.forget('a1'); r.deviceInput.forget('a1')
+    })
+
+    it('the dial\'s, let go as the person sent it, is over at once: what comes after it is typed', async () => {
+      const r = build(engine)
+      r.whileTyping(() => { r.t.readable = false })
+      r.deviceInput.submit('a1', 'from the dial', 'd1')
+      await pass(5_000)
+      r.whileTyping()
+      r.t.box = ''
+      vi.spyOn(r.deps.submission, 'read').mockResolvedValueOnce({ draft: false, composer: true, nativeDraft: 'clear', box: 'empty' } as never).mockResolvedValue(null as never)
+      r.t.readable = true
+      await pass(3_000)
+      expect(r.events.at(-1)).toBe('d1 unknown')
+      r.input.submit('a1', 'from the app')
+      await pass(3_000)
+      expect(r.t.sent).toEqual(['from the app'])
       r.input.forget('a1'); r.deviceInput.forget('a1')
     })
 

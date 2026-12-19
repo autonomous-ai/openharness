@@ -96,6 +96,8 @@ function busyMode(policy: SubmissionPolicy | undefined, session: RegisteredSessi
   return version && (Number(version[1]) > major || (Number(version[1]) === major && Number(version[2]) >= minor)) ? 'steering' : busy.mode
 }
 const executed = (result: boolean | TerminalActionResult) => result === true || (typeof result !== 'boolean' && result.dispatch === 'executed')
+/** One typed whose words left the box without Harness's Enter ([AutonomousDeviceInput.finishTyped]). */
+const LEFT_GONE = 'left_gone'
 const draftHeld = (result: boolean | TerminalActionResult) => typeof result !== 'boolean' && result.state === 'failed'
   && result.dispatch === 'not_started' && result.reason === BOX_NOT_EMPTY
 const rejected = (result: boolean | TerminalActionResult) => result === false || (typeof result !== 'boolean' && (result.dispatch === 'not_started' || result.dispatch === 'rejected'))
@@ -303,6 +305,10 @@ export class AutonomousDeviceInput {
         const reason = typeof result !== 'boolean' && result.state === 'failed' && isMessageHold(result.reason) ? result.reason : 'paste_failed'
         this.delivery(id, item, 'rejected', reason); this.finishWrite(id, state, item); return
       }
+      if (item.typed && typeof result !== 'boolean' && result.state !== 'succeeded' && result.reason === LEFT_GONE) {
+        // Its words left the box and no Enter was pressed here: nothing to look for, as on the app's route.
+        this.delivery(id, item, 'unknown', 'dispatch_ambiguous'); this.finishWrite(id, state, item); return
+      }
       item.retry = executed(result)
       this.status(id, item, 'submitted')
       this.delivery(id, item, item.retry ? 'delivered' : 'unknown', item.retry ? undefined : 'dispatch_ambiguous')
@@ -325,7 +331,7 @@ export class AutonomousDeviceInput {
     if (look.end === 'sent') return look.result
     if (look.end === 'waits') return terminalActionNotStarted(look.reason)
     if (look.end === 'unreadable') return terminalActionNotStarted(LEFT_UNREADABLE)
-    return look.end === 'gone' ? terminalActionPossiblyExecuted('left_gone') : terminalEnterWithheld(look.end)
+    return look.end === 'gone' ? terminalActionPossiblyExecuted(LEFT_GONE) : terminalEnterWithheld(look.end)
   }
   /** Back to the queue's head, nothing written, until the person is done with the pane: looked at again `later`. One typed is
    *  looked at so for PANE_WAIT_MAX_MS, then when something happens to the agent ([pump]); behind a box that cannot be read

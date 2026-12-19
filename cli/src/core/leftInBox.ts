@@ -19,6 +19,8 @@ interface Left {
   session: RegisteredSession
   /** The person stopped the agent since: its Enter is never pressed, and what comes next waits for the box to let it go. */
   stopped: boolean
+  /** Harness pressed its Enter, never seen taken ([LeftInBox.keep]): only then can a sign from elsewhere say it left the box. */
+  entered: boolean
   /** Nobody waits for it any more: given up after its Enter ([LeftInBox.keep]). */
   givenUp: boolean
   /** A turn began with these words: they left the box, which only matters while it cannot be read ([LeftInBox.unread]). */
@@ -43,15 +45,15 @@ export class LeftInBox {
   constructor(private readonly deps: LeftInBoxDeps) {}
 
   /** [text] was typed into [session]'s box and its Enter not pressed. [stopped]: the person stopped the agent meanwhile. */
-  typed(session: RegisteredSession, text: string, { stopped = false, givenUp = false } = {}): void {
+  typed(session: RegisteredSession, text: string, { stopped = false, entered = false } = {}): void {
     if (!this.deps.submission.policy(session.engine)) return
-    this.left.set(session.agentId, { text, session: structuredClone(session), stopped, givenUp })
+    this.left.set(session.agentId, { text, session: structuredClone(session), stopped, entered, givenUp: entered })
   }
 
   /** [text] was typed and its Enter pressed, but never seen taken: it may still be in the box. One waiting there stays the one kept. */
   keep(agentId: string, text: string): void {
     const session = this.deps.resolve(agentId)
-    if (session && !this.left.has(agentId)) this.typed(session, text, { givenUp: true })
+    if (session && !this.left.has(agentId)) this.typed(session, text, { entered: true })
   }
 
   /** The person stopped the agent: what is in its box, or being typed there, is never sent by Harness. */
@@ -125,13 +127,15 @@ export class LeftInBox {
   }
 
   /**
-   * The box cannot be read. What else shows its words have left it: their own turn, or another conversation in the same
-   * process, since `/clear` is typed into an emptied box. With neither they may still be there, so nothing is typed behind
-   * them; but nothing may ever say so, so after PANE_WAIT_MAX_MS nobody waits for them any more.
+   * The box cannot be read. What else shows that words whose Enter was pressed have left it: their own turn, or another
+   * conversation in the same process, since `/clear` is typed into an emptied box. Neither says so of words whose Enter was
+   * held back: the turn may be of the same words queued before, the conversation one bound as they were typed. Otherwise they
+   * may still be there, so nothing is typed behind them; but nothing may ever say so, so after PANE_WAIT_MAX_MS nobody waits
+   * for them any more.
    */
   private unread(agentId: string, entry: Left, now: RegisteredSession): LeftEnd {
-    if (entry.taken) return this.ended(agentId, { end: 'gone' }, 'its turn began')
-    if (entry.session.sessionId !== now.sessionId) return this.ended(agentId, { end: 'gone' }, 'another conversation')
+    if (entry.entered && entry.taken) return this.ended(agentId, { end: 'gone' }, 'its turn began')
+    if (entry.entered && entry.session.sessionId !== now.sessionId) return this.ended(agentId, { end: 'gone' }, 'another conversation')
     const since = entry.unreadSince ??= Date.now()
     const waits = this.waits(agentId, entry, LEFT_UNREAD, 'screen_unreadable')
     if (Date.now() - since < PANE_WAIT_MAX_MS) return waits
