@@ -420,6 +420,13 @@ npx tsx evals/dial-skill/summarize.ts read-close evals/dial-skill/flow-close tra
 
 ---
 
+## How it ended (2026-12-19)
+
+The base pilot closed right in 19 of 20 runs, over the stop rule's 18, for 19.08 USD. No candidate was written, so there is
+no pull request 2, and val, held-out and the ringing guard were not run. The numbers are in the README.
+
+---
+
 ## Pull request 2 (only if one wins)
 
 One task, `xhigh` for A and `high` for B or C, from fresh `main` after the last pass. A failing test comes first. Codex's reminder and skill are pinned unchanged in every case.
