@@ -189,18 +189,22 @@ describe('a disk that does not answer', () => {
     await vi.waitFor(async () => expect(await readSettings(settings)).toBe('{}'))
   })
 
-  it.each(['open', 'read'])('a copy whose source stops at its %s is given up, and the late answer is not in the next one', async (at) => {
+  it.each(['open', 'stat', 'read'])('a copy whose source stops at its %s is given up, and the late answer is not in the next one', async (at) => {
     put(10)
     const content = put(MiB, join(dir, 'next'))
     let go = (): void => {}, over = (): void => {}, waits = false
     const stops = () => { waits = true; return until }
     const until = new Promise<void>((resolve) => { go = resolve }), came = new Promise<void>((resolve) => { over = resolve })
-    const slow = handles({ from: (handle) => through(handle, 'read', async (read, ...piece) => {
-      if (at === 'read') await stops()
-      const answer = await read(...piece)
-      over()
-      return answer
-    }) })
+    const slow = handles({ from: (handle) => {
+      through(handle, 'read', async (read, ...piece) => {
+        if (at === 'read') await stops()
+        const answer = await read(...piece)
+        over()
+        return answer
+      })
+      const stat = handle.stat.bind(handle)
+      if (at === 'stat') handle.stat = (async () => { await stops(); over(); return stat() }) as typeof stat
+    } })
     const openFrom = async (path: string) => { if (at === 'open') { await stops(); over() } return slow.io.openFrom!(path) }
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     expect(await afterItsTime(copyFile(from, to, { io: { openFrom } }), () => waits)).toEqual(late)

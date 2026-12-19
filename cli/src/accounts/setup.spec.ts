@@ -695,6 +695,29 @@ describe('on a disk that does not answer', () => {
     expect(there('CLAUDE.md')).toBe('Be very short.')
   })
 
+  it('what a link says is left out by count', ends, async () => {
+    put('CLAUDE.md', 'Be short.')
+    mkdirSync(join(source, 'skills'))
+    put('dotfiles/a/SKILL.md', 'A skill.', person)
+    linkFolder(join(person, 'dotfiles/a'), join(source, 'skills/away'))
+    Object.assign(silentDisk, { path: join(source, 'skills/away'), asks: ['readlink'] })
+    expect(await prepare()).toEqual({ changed: 1, left: 1 })
+  })
+
+  it('a file that may have come, as the call before was cut short, is left out by count', ends, async () => {
+    put('CLAUDE.md', 'Be short.')
+    await prepare()
+    const kept = JSON.parse(readFileSync(recordFile(), 'utf8'))
+    delete kept.files['CLAUDE.md'].hash
+    kept.files['CLAUDE.md'].begun = true
+    writeFileSync(recordFile(), JSON.stringify(kept))
+    Object.assign(silentDisk, { path: join(source, 'CLAUDE.md'), asks: ['open'] })
+    expect(await prepare()).toEqual({ changed: 0, left: 1 })
+    answers()
+    put('CLAUDE.md', 'Be very short.')
+    expect(await prepare()).toEqual({ changed: 0, left: 0 })
+  })
+
   it('one skill is left out by count, and the rest comes, at the next call too', ends, async () => {
     for (const name of ['a', 'b', 'c']) put(`skills/${name}/SKILL.md`, name)
     silentDisk.path = join(source, 'skills/b')
