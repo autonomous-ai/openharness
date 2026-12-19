@@ -21,7 +21,7 @@ import type { CoreDoor, Look, Restarted } from './coreDoor.js'
 import { linesFrom } from './files.js'
 import { blocked, counts, fromReading, newest, nextAccount, type Candidate } from './rules.js'
 import { prepareSetup } from './setup.js'
-import { askedSince, stopIn, type FoundStop } from './stops.js'
+import { askedSince, isOrganizations, stopIn, type FoundStop } from './stops.js'
 import { defaultFolders, type AccountStore } from './store.js'
 import type {
   Account, AccountEngine, AccountState, Cooldown, Identity, Stop, SwitchBy, SwitchEnd, SwitchRecord, SwitchWhy, UsageWindow,
@@ -63,6 +63,9 @@ const SETTLE_MS = 30_000
 const USAGE_MS = 5_000
 /** How long Claude Code has to show its account screen once it was sent a message. */
 const SCREEN_MS = 5_000
+/** How long Claude Code has to say which conversation it came back in, and how often its row is read for that. */
+const STARTS_MS = 5_000
+const STARTS_EVERY_MS = 250
 /** That screen, as a look names it. */
 const ACCOUNT_SCREEN = 'account'
 /** How often a conversation is copied in one switch: a turn may begin after each copy. */
@@ -497,33 +500,50 @@ export function createSwitcher(deps: SwitchDeps): {
     const { agentId, by, stop, at } = job.record
     if (on === way.from) throw refused(job, 'went_back')
     if (!on) throw gone ? refused(job, 'stopped') : unknown(job)
-    const row = await rowOf(agentId)
+    const { row, look } = await started(agentId)
     // The person closed it since.
     if (!row) return new Over('done', null)
     const place = row.transcriptPath && await leadsTo(row.transcriptPath)
-    if (path !== undefined && (row.sessionId !== job.row.sessionId || !place || !await isSameFile(place, path))) {
-      const back = await sendBack(job, row, way, path)
-      if (!back.on && !back.gone) throw unknown(job)
-      throw refused(job, back.on === way.from ? 'went_back' : back.on ? 'unsure' : 'stopped')
-    }
+    if (path !== undefined && (row.sessionId !== job.row.sessionId || !place || !await isSameFile(place, path))) return strayed(job, row, way, path)
     job.row = row
-    const look = await door.look(row)
     job.moved = true
+    // A message of the person's that came as it was asked for can have been refused there too: that is the stop it goes on
+    // from. As of the restart: a limit the new account met since then is a new one.
+    const last = stop === null ? null : (await lastTurn(row))?.stop
+    if (last && last.at <= at) {
+      job.stop = last
+      job.record.stop = last.id
+    }
     await save(job, 'saying')
-    // A record has the id of its stop alone.
-    const last = job.stop ?? (stop === null ? null : (await lastTurn(row))?.stop)
-    if (last?.id === stop) await store.handle(last)
+    if (job.stop) await store.handle(job.stop)
     if (look.dialog === ACCOUNT_SCREEN) return refused(job, 'lab_refused')
-    // As of the restart: a limit the new account met since then is a new one.
     if (by === 'tap') await store.pickFor(agentId, at)
-    return tell(job, look)
+    return tell(job, look, way)
+  }
+
+  /** The agent once its new engine said itself which conversation it is in: until then its row has the one that was asked for.
+   *  Claude Code says it as it starts, unless it draws its account screen; Codex not before its first turn. */
+  async function started(agentId: string): Promise<{ row: null; look: null } | { row: AgentView; look: Look }> {
+    for (let left = STARTS_MS / STARTS_EVERY_MS; ; left--) {
+      const row = await rowOf(agentId)
+      if (!row) return { row, look: null }
+      const look = await door.look(row)
+      if (!left || row.engine !== 'claude' || !row.launch || look.dialog === ACCOUNT_SCREEN) return { row, look }
+      await new Promise((resolve) => { setTimeout(resolve, STARTS_EVERY_MS) })
+    }
+  }
+
+  /** The engine is in another conversation than the one at [path]: the agent goes back to that one. */
+  async function strayed(job: Job, row: AgentView, way: Way, path: string): Promise<Over> {
+    const { on, gone } = await sendBack(job, row, way, path)
+    return on || gone ? refused(job, on === way.from ? 'went_back' : on ? 'unsure' : 'stopped') : unknown(job)
   }
 
   /** Only one that stood at its limit, or that asked for itself, is told to go on. */
   const isTold = ({ record: { stop, self } }: Job): boolean => stop !== null || self
 
   /** The agent is there: what the limit cut off goes on, once. The person's own message carries it on as well. */
-  async function tell(job: Job, look: Look): Promise<Over> {
+  async function tell(job: Job, look: Look, way: Way): Promise<Over> {
     const { record: { agentId, engine, inputId, stop, said: before, at }, row } = job
     const moved = new Over('done', shown(job, 'moved')), unsure = new Over('done', shown(job, 'moved', { why: 'unsure' }))
     if (!isTold(job) || look.state === 'working' || await door.queued(agentId)) return moved
@@ -541,18 +561,28 @@ export function createSwitcher(deps: SwitchDeps): {
       })
       // The core restarts no agent that stands at a question, so it stays there until the person answers it.
       if (after?.dialog === ACCOUNT_SCREEN) return refused(job, 'lab_refused')
+      if (isOrganizations(await tailOf(row.transcriptPath!))) return labRefused(job, way, row.transcriptPath!)
     }
+    const there = await rowOf(agentId)
+    if (there && there.sessionId !== row.sessionId) return strayed(job, there, way, row.transcriptPath!)
     return said === 'taken' ? moved : unsure
   }
 
-  /** Of a Codex agent that was switched, its first turn ended in an error, as it [was] shown then. One that is neither a limit
-   *  nor an overload is its server's: it refuses a conversation that another account began. */
-  async function firstTurn({ agentId, transcriptPath, model }: AgentView, was: Shown): Promise<void> {
+  /** The lab doesn't take the conversation from this account. Where the agent can't be sent back, the row says the same. */
+  async function labRefused(job: Job, way: Way, path: string): Promise<Over> {
+    const { on, gone } = await sendBack(job, job.row, way, path)
+    return on || gone ? refused(job, on ? 'lab_refused' : 'stopped') : unknown(job)
+  }
+
+  /** Of an agent that was switched, its first turn ended in an error, as it [was] shown then. Claude Code names the one that
+   *  refuses a conversation another account began. In Codex it is any that is neither a limit nor an overload. */
+  async function firstTurn({ agentId, engine, transcriptPath, model }: AgentView, was: Shown): Promise<void> {
     const lines = await tailOf(transcriptPath!), { state, by } = was
     if (states.get(agentId) !== was) return
-    if (stopIn('codex', agentId, lines, model) || codexError(lines) === 'server_overloaded') return show({ agentId, by }, null)
+    const isLabs = engine === 'claude' ? isOrganizations(lines) : !stopIn('codex', agentId, lines, model) && codexError(lines) !== 'server_overloaded'
+    if (!isLabs) return show({ agentId, by }, null)
     show({ agentId, by }, { ...state, show: 'refused', why: 'lab_refused' })
-    deps.ended('codex', by, 'server_refused')
+    deps.ended(engine as AccountEngine, by, 'server_refused')
   }
 
   /** The engine started and can't go on: sends the agent back to the account it came from, once, with its conversation as the
@@ -812,8 +842,8 @@ export function createSwitcher(deps: SwitchDeps): {
       }
       if (!was) return
       const { show: what, why } = was.state, moved = what === 'moved'
-      if (moved && error && row.engine === 'codex') {
-        void firstTurn(row, was).catch((failed: unknown) => { log(`[accounts] codex turn not read · ${errorKind(failed)}`) })
+      if (moved && error) {
+        void firstTurn(row, was).catch((failed: unknown) => { log(`[accounts] ${row.engine} turn not read · ${errorKind(failed)}`) })
       } else if (why === 'busy' && !was.turn) was.turn = true
       else if (moved || !error) show({ agentId: row.agentId, by: was.by }, null)
     },

@@ -100,6 +100,9 @@ export function endedInError(engine: AccountEngine, lines: readonly string[]): b
   return object(object(record(lines.findLast((line) => codexTaskBoundary(line) === 'ends') ?? '')?.payload)?.error) !== null
 }
 
+/** Whether Claude Code was refused its last turn as the conversation is of an organization that lets no other account have it. */
+export const isOrganizations = (lines: readonly string[]): boolean => record(lines[claudeEnd(lines)])?.error === 'oauth_org_not_allowed'
+
 /** The line that a turn's end is told by: the last that is the agent's or the person's. */
 const claudeEnd = (lines: readonly string[]): number =>
   lines.findLastIndex((line) => asks('claude', line) || ofAgent(record(line))?.type === 'assistant')

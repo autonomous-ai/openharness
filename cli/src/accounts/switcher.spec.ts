@@ -326,13 +326,15 @@ async function until(is: () => boolean): Promise<void> {
     await new Promise((resolve) => { setImmediate(resolve) })
   }
 }
-/** How a switch ends, with the clock going on meanwhile. */
+/** How a switch ends, with the clock going on once the engine runs again: ten times as fast, so that no disk is too slow. */
 async function passing(ended: Promise<string>): Promise<string> {
   let over = false
   void ended.finally(() => { over = true })
+  await until(() => over || restarts.length > 0)
   while (!over) {
-    await vi.advanceTimersByTimeAsync(10)
-    await new Promise((resolve) => { setImmediate(resolve) })
+    const from = performance.now()
+    await until(() => over || performance.now() - from > 5)
+    await vi.advanceTimersByTimeAsync(50)
   }
   return ended
 }
@@ -1223,7 +1225,7 @@ describe('the first turn after a switch', () => {
     agent()
     await switched()
     switcher.turnEnded(rowOf(), true)
-    expect(switcher.state('agent-1')).toBeNull()
+    await until(() => switcher.state('agent-1') === null)
   })
 
   it('of an agent that was never switched is nothing', async () => {
