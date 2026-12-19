@@ -228,6 +228,13 @@ describe('Codex\'s stop', () => {
       .toMatchObject({ window: 'seven_day', resetsAt: week })
   })
 
+  it('its time is the turn\'s own end, where its line was written again later: a fork may copy its history so', () => {
+    const later = edited(CODEX, ends, (row) => { row.timestamp = iso(CODEX_AT + HOUR) })
+    const at = Math.floor(CODEX_AT / 1000) * 1000 + 999
+    expect(codex(later)).toMatchObject({ at, stop: { at, window: 'five_hour' } })
+    expect(codex(edited(later, ends, (row) => { delete row.payload.completed_at }))?.at).toBe(CODEX_AT + HOUR)
+  })
+
   it('both spent: the one that resets last', () => {
     const soon = CODEX_AT + HOUR + 889, week = CODEX_AT + 4 * DAY + 889
     expect(codex(codexStop(HIT, { primary: spent(300, soon), secondary: spent(10_080, week) }))?.stop).toMatchObject({ window: 'seven_day', resetsAt: week })

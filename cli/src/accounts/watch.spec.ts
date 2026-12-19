@@ -346,6 +346,45 @@ describe('a stop already there as an agent is first followed', () => {
   it('is not when it has no stop and no reset', async () => { expect(await found(saidAt(AT, 'You\'re out of usage credits'), AT + HOUR)).toBe(0) })
 })
 
+describe('a fork, whose file begins with the conversation it was made from', () => {
+  /** What is told of a fork made [after] its source's stop, and then of its own. */
+  const ofFork = async (after: number, over: Partial<AgentView>, written: string, own: string): Promise<number[]> => {
+    clock(AT + after)
+    const watches = fakeWatches()
+    writeFileSync(path, written)
+    follow.row(row({ registeredAt: AT + after, forkedFrom: { agentId: 'source', name: 'Source' }, ...over }))
+    await quiet()
+    const before = stops.length
+    appendFileSync(path, own)
+    watches[0].tell()
+    await quiet()
+    return [before, stops.length]
+  }
+
+  it('is not told its source\'s stop, however near, and is told its own', async () => {
+    expect(await ofFork(MINUTE / 2, {}, BEFORE + REFUSED + AFTER, refusedAt(AT + MINUTE))).toEqual([0, 1])
+    expect(stops[0].found.at).toBe(AT + MINUTE)
+  })
+
+  // Codex writes each line of it again, with the time of the copy: the turn alone says when it ended.
+  it('nor is Codex\'s, where the lines of that conversation have the fork\'s own time', async () => {
+    const codex = fixture('codex-five-hour'), at = Date.parse('2026-12-18T03:51:27.111Z')
+    const again = (time: number, ended?: number): string => text(codex.map((line) => {
+      const copy = JSON.parse(line)
+      copy.timestamp = new Date(time).toISOString()
+      if (ended !== undefined && copy.payload.completed_at !== undefined) copy.payload.completed_at = Math.floor(ended / 1000)
+      return JSON.stringify(copy)
+    }))
+    const made = at + 30_000
+    expect(await ofFork(made - AT, { engine: 'codex' }, again(made + 200), again(made + MINUTE, made + MINUTE))).toEqual([0, 1])
+    expect(stops[0].found.at).toBe(made + MINUTE)
+  })
+
+  it('one that is no fork is told a stop from before it was there: its conversation is its own', async () => {
+    expect(await ofFork(MINUTE / 2, { forkedFrom: null }, BEFORE + REFUSED + AFTER, AFTER)).toEqual([1, 1])
+  })
+})
+
 describe('a file that is another one now', () => {
   let watches: FakeWatch[]
   beforeEach(async () => {
