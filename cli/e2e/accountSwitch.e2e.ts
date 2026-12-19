@@ -4,12 +4,12 @@
  * and conversation on the other account; and each way a switch ends without that, with nothing closed or lost. Every account
  * is made up.
  */
-import { readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, afterEach, beforeEach, describe, expect, it, onTestFailed } from 'vitest'
 import { sid } from '../src/lib/log.js'
 import { AccountAgent, AccountsDaemon, GO_ON, losesConversations, refuses, type Json, type TestAccount } from './harness/accounts.js'
-import { until } from './harness/daemon.js'
+import { IsolatedDaemon, until } from './harness/daemon.js'
 import { copyNow, holdPaste, holdStart, refuseResumes, type HomeEngine } from './harness/movedHomes.js'
 
 const ACCOUNT_SCREEN = 'This session belongs to another account'
@@ -377,16 +377,21 @@ describe('claude: an agent goes on under another account', () => {
     expect(agent.said(b, GO_ON)).toBe(1)
   })
 
-  it('with a background command running: its line asks first, and it ends once that may be', async () => {
+  it('with a background command running: its line asks first, and those it counted end once that may be', async () => {
     const { a, b, agent } = await pair('claude'), before = await agent.row(), running = agent.engines(), release = join(on!.d.root, `${agent.id}.release`)
+    const command = (name: string): string => `!background echo $$ > "${release}.${name}"; while [ ! -e "${release}" ]; do sleep 0.2; done`
+    const pidOf = (name: string): Promise<number> => until(`the ${name} command`, () => existsSync(`${release}.${name}`) && Number(readFileSync(`${release}.${name}`, 'utf8')))
     try {
-      await agent.turn(`!background while [ ! -e "${release}" ]; do sleep 0.2; done`)
+      await agent.turn(command('first'))
+      const first = await pidOf('first')
       const choice = await agent.limit('five_hour'), { stop } = choice
       expect(choice).toMatchObject({ show: 'choice', commands: 1 })
       expect(await agent.switched(stop)).toEqual({ show: 'refused', why: 'commands', commands: 1, stop, from: a.id })
       await untouched(agent, b, running)
-      expect(await agent.switched(stop, { mayEnd: true })).toMatchObject({ show: 'moved', to: b.id })
+      expect(IsolatedDaemon.alive(first)).toBe(true)
+      expect(await agent.switched(stop, { mayEnd: 1 })).toMatchObject({ show: 'moved', to: b.id })
       await runsOn(agent, b, before)
+      expect(IsolatedDaemon.alive(first)).toBe(false)
       expect(agent.said(b, GO_ON)).toBe(1)
     } finally { writeFileSync(release, '') }
   })

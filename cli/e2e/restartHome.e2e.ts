@@ -6,7 +6,7 @@
  * as the real ones do (harness/fakeEngine.mjs).
  */
 import { randomUUID } from 'node:crypto'
-import { mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFailed } from 'vitest'
 import { HOLD_REFUSAL_TEXT } from '../src/lib/hostMove/gate.js'
@@ -307,16 +307,18 @@ describe.each(ENGINES)('%s: a harness brought back in another home', (engine) =>
     await m.untouched(running, 'after the refusal')
   })
 
-  it.runIf(engine === 'claude')('is refused while a background command runs, unless it may end', async () => {
+  it.runIf(engine === 'claude')('is refused while a background command runs, unless it may end, and then it has ended', async () => {
     const m = await Moving.begin(engine, on, 'background')
     const running = enginesOf(m.d, m.sessionId), release = join(m.d.root, 'background.release')
     try {
-      await m.window.turn(m.agentId, `!background while [ ! -e "${release}" ]; do sleep 0.2; done`)
+      await m.window.turn(m.agentId, `!background echo $$ > "${release}.pid"; while [ ! -e "${release}" ]; do sleep 0.2; done`)
+      const command = await until('the command', () => existsSync(`${release}.pid`) && Number(readFileSync(`${release}.pid`, 'utf8')))
       const bytes = await m.copy()
       expect(await m.ask(m.b, bytes)).toMatchObject({ error: 'SESSION_NOT_IDLE', reason: 'background' })
-      expect(enginesOf(m.d, m.sessionId)).toEqual(running)
+      expect([enginesOf(m.d, m.sessionId), IsolatedDaemon.alive(command)]).toEqual([running, true])
       expect((await m.ask(m.b, bytes, { endBackground: true })).error).toBeUndefined()
       await m.runsOn(m.b, 1)
+      expect(IsolatedDaemon.alive(command)).toBe(false)
     } finally { writeFileSync(release, '') }
   })
 

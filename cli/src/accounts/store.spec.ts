@@ -859,7 +859,7 @@ describe('what the switch keeps', () => {
   })
   const switching = (over: Partial<SwitchRecord> = {}): SwitchRecord => ({
     agentId: 'agent-1', engine: 'claude', stop: 'stop-1', from: 'from', to: 'to', by: 'auto', named: false, self: false,
-    mayEnd: false, step: 'waiting', said: false, creationId: 'creation', inputId: 'input', at: NOW, ...over,
+    mayEnd: 0, step: 'waiting', said: false, creationId: 'creation', inputId: 'input', at: NOW, ...over,
   })
   const kept = () => JSON.parse(readFileSync(file('accounts-state.json'), 'utf8'))
 
@@ -924,6 +924,11 @@ describe('what the switch keeps', () => {
   ])('a switch in the file with %s is dropped, its neighbors stay', async (_, over) => {
     writeFileSync(file('accounts-state.json'), JSON.stringify({ switches: [{ ...switching(), ...over }, switching({ agentId: 'agent-2' })] }), { mode: 0o600 })
     expect((await started()).switches(now)).toEqual([switching({ agentId: 'agent-2' })])
+  })
+
+  it.each([true, -1, 'two', undefined])('a switch in the file whose count of commands that may end is %s ends none', async (mayEnd) => {
+    writeFileSync(file('accounts-state.json'), JSON.stringify({ switches: [{ ...switching(), mayEnd }] }), { mode: 0o600 })
+    expect((await started()).switches(now)).toEqual([switching({ mayEnd: 0 })])
   })
 })
 

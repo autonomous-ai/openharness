@@ -327,7 +327,7 @@ it('past 10,000 files and folders in one of its three folders, the rest is left 
 
 describe('what is talk', () => {
   // What Claude Code writes after the last answer, as it ends.
-  const kept = ['last-prompt', 'mode', 'permission-mode', 'session-owner', 'atis-latch', 'api-request-route', 'cost-state']
+  const kept = ['last-prompt', 'mode', 'permission-mode', 'session-owner', 'atis-latch', 'api-request-route', 'cost-state', 'queue-operation']
     .map((type) => ({ type, sessionId: ID, value: 'made-up' }))
   const ours = lines(said('1'), said('2'), kept[0], said('3'))
 

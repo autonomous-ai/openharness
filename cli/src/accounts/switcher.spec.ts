@@ -315,7 +315,7 @@ async function open(): Promise<void> {
 type SwitchWhyOf = NonNullable<Awaited<ReturnType<typeof switcher.check>>>
 type Want = Parameters<typeof switcher.ask>[0]
 const ask = ({ row = rowOf(), ...over }: Partial<Want> = {}): ReturnType<typeof switcher.ask> =>
-  switcher.ask({ row, stop: stopOf(row.agentId), to: null, by: 'tap', mayEnd: false, ...over })
+  switcher.ask({ row, stop: stopOf(row.agentId), to: null, by: 'tap', mayEnd: 0, ...over })
 /** How a switch that was taken ends. */
 const switched = async (over: Partial<Want> = {}): Promise<string> => {
   const asked = ask(over)
@@ -453,8 +453,18 @@ describe('an agent at its limit', () => {
     await start('b')
     agent()
     does({ state: 'idle', dialog: null, commands: 2 })
-    expect(await switched({ mayEnd: true })).toBe('done')
+    expect(await switched({ mayEnd: 2 })).toBe('done')
     expect(restarts).toMatchObject([{ commandsMayEnd: true }])
+  })
+
+  it('with one more command than the person was told of says the new count, and ends none', async () => {
+    await start('b')
+    agent()
+    does({ state: 'idle', dialog: null, commands: 3 })
+    expect(await switched({ mayEnd: 2 })).toBe('refused')
+    untouched()
+    expect(switcher.state('agent-1')).toMatchObject({ show: 'refused', why: 'commands', commands: 3 })
+    expect(await switcher.check(rowOf(), account('b'), 2)).toEqual({ why: 'commands', commands: 3 })
   })
 
   it('still at work 30 s later is busy, and nobody watches it any more', async () => {
@@ -645,7 +655,7 @@ describe('an account picked by name', () => {
   it('takes an idle agent that is at no limit, with no message', async () => {
     await start('b', 'c')
     agent('agent-1', { lines: '' })
-    expect(await switcher.check(rowOf(), account('c'), false)).toBeNull()
+    expect(await switcher.check(rowOf(), account('c'), 0)).toBeNull()
     expect(await switched(pick('c'))).toBe('done')
     expect(rowOf().transcriptPath).toContain(folder('c'))
     expect(said).toEqual([])
@@ -668,7 +678,7 @@ describe('an account picked by name', () => {
     const to = account('b')
     await happens()
     const before = [store.cooldowns(now), store.switches(now)]
-    expect(await switcher.check(rowOf(), to, false)).toEqual(no)
+    expect(await switcher.check(rowOf(), to, 0)).toEqual(no)
     expect([store.cooldowns(now), store.switches(now), saved, changed]).toEqual([...before, [], []])
     expect(await switched({ to, named: true })).toBe('refused')
     untouched()
@@ -681,12 +691,12 @@ describe('an account picked by name', () => {
   it('is asked of the agent too, with nothing changed', async () => {
     await start('b')
     const row = agent()
-    const no = () => switcher.check(row, account('b'), false)
+    const no = () => switcher.check(row, account('b'), 0)
     does({ state: 'draft', dialog: null, commands: 0 })
     expect(await no()).toEqual({ why: 'draft' })
     does({ state: 'idle', dialog: null, commands: 3 })
     expect(await no()).toEqual({ why: 'commands', commands: 3 })
-    expect(await switcher.check(row, account('b'), true)).toBeNull()
+    expect(await switcher.check(row, account('b'), 3)).toBeNull()
     does(UNREADABLE)
     expect(await no()).toEqual({ why: 'busy' })
     // It can wait for these to end.
@@ -703,9 +713,9 @@ describe('an account picked by name', () => {
   it('is asked of an agent on an account that nobody knows, or of a core that is away: it can\'t go now', async () => {
     await start('b')
     const row = agent('agent-1', { on: 'elsewhere' })
-    expect(await switcher.check(row, account('b'), false)).toEqual({ why: 'busy' })
+    expect(await switcher.check(row, account('b'), 0)).toEqual({ why: 'busy' })
     broken = 'rows'
-    expect(await switcher.check(row, account('b'), false)).toEqual({ why: 'busy' })
+    expect(await switcher.check(row, account('b'), 0)).toEqual({ why: 'busy' })
     expect(logged).toEqual(['[accounts] claude switch not checked · DISCONNECTED'])
   })
 })
@@ -1087,7 +1097,7 @@ describe('the copy and the restart', () => {
     writeFileSync(to, readFileSync(row.transcriptPath!))
     agents.get('agent-1')!.row = { ...row, claudeHome: folder('b'), transcriptPath: to }
     await store.saveSwitch({
-      agentId: 'agent-1', engine: 'claude', stop: STOP, from: id('default'), to: id('b'), by: 'tap', named: false, self: false, mayEnd: false,
+      agentId: 'agent-1', engine: 'claude', stop: STOP, from: id('default'), to: id('b'), by: 'tap', named: false, self: false, mayEnd: 0,
       step: 'saying', said: false, creationId: 'made-up', inputId: 'program:made-up', at: NOW,
     })
     await open()
@@ -1782,7 +1792,7 @@ describe('an agent at work that was picked an account for', () => {
     expect(await first.ended).toBe('refused')
     await waits()
     // With its commands allowed to end it is another ask.
-    const third = take(pick('c', { mayEnd: true }))
+    const third = take(pick('c', { mayEnd: 1 }))
     expect(await second.ended).toBe('refused')
     await waits()
     does({ state: 'idle', dialog: null, commands: 1 })
@@ -2003,7 +2013,7 @@ describe('an agent at work that was picked an account for', () => {
     instead = [async (_, as) => { const ran = await as(); does({ state: 'asks', dialog: 'account', commands: 0 }); return ran }]
     expect(await switched()).toBe('server_refused')
     does(IDLE)
-    expect(await switcher.check(rowOf(), account('default'), false)).toBeNull()
+    expect(await switcher.check(rowOf(), account('default'), 0)).toBeNull()
     expect(await switched(pick('default'))).toBe('done')
     expect(rowOf().claudeHome).toBeNull()
     // And to no other account at its limit, and only then.
@@ -2108,7 +2118,7 @@ describe('a service that starts again', () => {
   }
   async function was(step: SwitchRecord['step'], { agentId = 'agent-1', stop = stopOf(agentId).id, to = id('b'), ...over }: Partial<SwitchRecord>): Promise<SwitchRecord> {
     const record: SwitchRecord = {
-      engine: 'claude', from: id('default'), by: 'tap', named: false, self: false, mayEnd: false, step, said: false,
+      engine: 'claude', from: id('default'), by: 'tap', named: false, self: false, mayEnd: 0, step, said: false,
       creationId: 'creation-of-before', inputId: 'program:of-before', at: NOW, ...over, agentId, stop, to,
     }
     await store.saveSwitch(record)
@@ -2137,7 +2147,7 @@ describe('a service that starts again', () => {
     const there = step === 'waiting' ? row : { ...row, claudeHome: folder('b'), transcriptPath: to }
     agents.get('agent-1')!.row = { ...there, active: false }
     await store.saveSwitch({
-      agentId: 'agent-1', engine: 'claude', stop: STOP, from: id('default'), to: id('b'), by: 'tap', named: true, self: false, mayEnd: false,
+      agentId: 'agent-1', engine: 'claude', stop: STOP, from: id('default'), to: id('b'), by: 'tap', named: true, self: false, mayEnd: 0,
       step, said: false, creationId: 'made-up', inputId: 'program:made-up', at: NOW,
     })
     await open()
