@@ -40,6 +40,7 @@ function counter(from = 0xa0000000): () => string {
 function desk(hex8 = counter(), placed: Record<string, string> = { [PANE.id]: M1 }) {
   const changes: RemoteChange[] = []
   const rowChanges: RemoteRowChange[] = []
+  const lost: string[] = []
   const remote = new RemoteNotices({
     now: () => Date.now(),
     clock: () => WALL + Date.now(),
@@ -51,12 +52,13 @@ function desk(hex8 = counter(), placed: Record<string, string> = { [PANE.id]: M1
     },
     changed: (change) => { changes.push(change) },
     rowsChanged: (change) => { rowChanges.push(change) },
+    lost: (machineId) => { lost.push(machineId) },
   })
   const agentOf = (machineId: string, id: string): string | undefined =>
     remote.cards().find((each) => each.machineId === machineId && each.id === id)?.agentId
   const rowAgentOf = (machineId: string, id: string): string | undefined =>
     remote.remoteRows().find((each) => each.machineId === machineId && each.id === id)?.agentId
-  return { remote, changes, rowChanges, agentOf, rowAgentOf }
+  return { remote, changes, rowChanges, lost, agentOf, rowAgentOf }
 }
 
 describe('RemoteNotices', () => {
@@ -235,7 +237,7 @@ describe('RemoteNotices', () => {
   })
 
   it('closes a lost machine\'s cards after 60 s with no ring, unless it is back', () => {
-    const { remote, changes } = desk()
+    const { remote, changes, lost } = desk()
     remote.post(M1, post(M1, [card('0000000a'), card('0000000b')]))
     remote.post(M2, post(M2, [card('0000000c')]))
     remote.lost(M1)
@@ -267,10 +269,18 @@ describe('RemoteNotices', () => {
     vi.advanceTimersByTime(60_000)
     expect(remote.held(M2)).toEqual(['0000000c', '0000000d'])
     expect(vi.getTimerCount()).toBe(0)
+    const told = changes.length
 
-    // A machine with no cards here has nothing to close.
+    // A machine with no cards here has nothing to close, but for a question of it the fleet holds open.
     remote.lost('machine-3')
     expect(vi.getTimerCount()).toBe(0)
+    expect(lost).toEqual([M1])
+    remote.lost('machine-3', true)
+    vi.advanceTimersByTime(59_999)
+    expect(lost).toEqual([M1])
+    vi.advanceTimersByTime(1)
+    expect(lost).toEqual([M1, 'machine-3'])
+    expect(changes).toHaveLength(told)
   })
 
   it('keeps two machines\' same card id apart', () => {

@@ -2524,8 +2524,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
    *  start, so a close lost on the way outlives one turn at most (core review M1).
    *  [early]: that computer closed its row first, so it is over here. Rows and the fleet's word take two ways, each in
    *  order: the fleet's next word of it is older than any row come since, the same prompt asked again among them, whose ids
-   *  are the same, and takes none. */
-  type FarQuestion = { row: string; queued: boolean; said: boolean; early: boolean }
+   *  are the same, and takes none. [machineId]: that computer. */
+  type FarQuestion = { row: string; queued: boolean; said: boolean; early: boolean; machineId: string }
   const farOpen = new Map<string, FarQuestion>()
   const farNoted = (agentId: string, far: FarQuestion): void => {
     farOpen.delete(agentId)
@@ -2534,6 +2534,17 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   }
   /** Whether its question is open, as far as either says. */
   const farAsks = (agentId: string): boolean => farOpen.get(agentId)?.early === false
+  /** The fleet says a question's close once, unheard with no dial here or from a computer out of reach ([machineId]): one
+   *  with no row here, which its computer would close, is forgotten, or it would hold back every later card of its agent.
+   *  Still open there, its row comes back as that computer does, or its core says it again as a dial comes. */
+  const farUnheard = (machineId?: string): void => {
+    const rows = new Set(remote.remoteRows().filter(ofQuestion).map(({ agent }) => agent.id))
+    for (const [agentId, far] of farOpen) {
+      if ((machineId === undefined || far.machineId === machineId) && !rows.has(agentId)) farOpen.delete(agentId)
+    }
+  }
+  const remoteLost = (machineId: string): void =>
+    remote.lost(machineId, [...farOpen.values()].some((far) => far.machineId === machineId))
   // A remote machine's cards reach the dial through the same calls. The fleet has already noted which
   // machine the agent is on (services/fleet.ts), so a question from it can be named and, tapped, opened.
   fleet?.onEvent((event) => part.call('dial', () => {
@@ -2546,9 +2557,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       // A computer shown offline is lost: its cards here close a minute on, unless it is back (#5597). One said ready is not
       // lost by its row, which may be behind. Not back by this word alone either: a change of the live list is said ready
       // under the machine the dial has selected (deviceFleet.ts), whatever that machine's state; its row says that.
-      if (event.state === 'offline') remote.lost(event.machineId)
+      if (event.state === 'offline') remoteLost(event.machineId)
       for (const m of machines.list().machines) {
-        if (m.state === 'offline' && !(event.state === 'ready' && m.machineId === event.machineId)) remote.lost(m.machineId)
+        if (m.state === 'offline' && !(event.state === 'ready' && m.machineId === event.machineId)) remoteLost(m.machineId)
       }
       return
     }
@@ -2584,7 +2595,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       const row = questionRowId(requestId), queued = event.queued === true
       const was = farOpen.get(agentId)
       const follows = queued && was?.queued === true && !was.early && was.row !== row
-      farNoted(agentId, { row, queued, said: was?.queued === true, early: was?.early === true && was.row === row })
+      farNoted(agentId, { row, queued, said: was?.queued === true, early: was?.early === true && was.row === row, machineId: event.machineId })
       // Its own row is right, and any other is of a question it took the place of, whose close the core never says. A queued
       // one's may have another's id: its turn's first queued one's, never heard here.
       if (!was?.early) remote.questionsOver(event.machineId, agentId, (id) => id === row ? false : queued ? undefined : true)
@@ -3133,6 +3144,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     },
     changed: (change) => part.call('dial', () => remoteChanged(change)),
     rowsChanged: (change) => part.call('dial', () => remoteRowsChanged(change)),
+    lost: farUnheard,
   })
   const syncs = new NoticeSyncs({
     machines: () => linkedMachines(machines.list().machines, linked),
@@ -3164,7 +3176,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     if (event.kind === 'open') {
       for (const m of machines.list().machines) if (m.state === 'ready') cameBack(m.machineId)
     } else if (event.kind === 'gone') {
-      remote.lost(event.machineId)
+      remoteLost(event.machineId)
       rowsOut.link(event.machineId, false)
     } else {
       back(event.machineId)
@@ -3374,7 +3386,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       if (here || !ofQuestion(row)) continue
       // Its own computer closed it: so is its question, whose close by the fleet may be lost, or come later.
       questionCloseRung(row.agent.id, row.id)
-      farNoted(row.agent.id, { row: row.id, queued: false, said: false, ...farOpen.get(row.agent.id), early: true })
+      farNoted(row.agent.id, { row: row.id, queued: false, said: false, machineId: row.machineId, ...farOpen.get(row.agent.id), early: true })
     }
     // The card each held back comes after it.
     if (closed.length > 0) remoteSay(closed.map(({ agentId }) => agentId))
@@ -4770,7 +4782,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // The first dial coming, or the last going, can turn the gate (heldOnTab) when it says appFilter: what waits is asked,
     // or closed, again. Closed as the last goes, an older dial that comes next is not asked it. A second dial coming or
     // going does not reach here: the fleet tells `watching` for the first and the last alone.
-    if (!on) part.call('dial', showWaits)
+    if (!on) part.call('dial', () => { showWaits(); farUnheard() })
     // Its questions were in its RAM: each notice still pending is asked again, or held if restored, under its id,
     // whatever source is on.
     // The last one going ends no card (Ken, 2026-12-07): the person's cards wait for the next dial. A Harness agent's

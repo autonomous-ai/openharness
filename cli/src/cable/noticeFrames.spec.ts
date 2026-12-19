@@ -165,7 +165,7 @@ describe("a dial host's frame of another computer's largest rows", () => {
     let made = 0
     const remote = new RemoteNotices({
       now: () => 1, clock: () => 1, hex8: () => (++made).toString(16).padStart(8, '0'), setTimer: () => ({ cancel: () => {} }),
-      machineOf: () => B, changed: () => {}, rowsChanged: () => {},
+      machineOf: () => B, changed: () => {}, rowsChanged: () => {}, lost: () => {},
     })
     expect(remote.post(B, post).taken).toHaveLength(8)
     const needs = new Needs({

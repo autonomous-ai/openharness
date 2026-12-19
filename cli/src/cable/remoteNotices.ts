@@ -72,6 +72,8 @@ export interface RemoteNoticesDeps {
   machineOf(agentId: string): string
   changed(change: RemoteChange): void
   rowsChanged(change: RemoteRowChange): void
+  /** That machine was out of reach for the minute: its cards and rows are closed. */
+  lost(machineId: string): void
 }
 
 /** One kind's held items of each machine and its burst: the cards' and the rows' are apart. */
@@ -339,10 +341,11 @@ export class RemoteNotices {
 
   /** [machineId] is out of reach: its cards and rows close, with no ring, unless it is back within the minute. The
    *  minute counts from the first word of it; the lane and the list may both say so. Not remembered as closes: back, its
-   *  computer posts them again restored, and they show. */
-  lost(machineId: string): void {
+   *  computer posts them again restored, and they show. [asks]: the fleet holds a question of it open, though no card or
+   *  row of it is held here. */
+  lost(machineId: string, asks = false): void {
     if (this.losses.has(machineId)) return
-    if (!this.cardShelf.machines.has(machineId) && !this.rowShelf.machines.has(machineId)) return
+    if (!asks && !this.cardShelf.machines.has(machineId) && !this.rowShelf.machines.has(machineId)) return
     this.losses.set(machineId, this.deps.setTimer(REMOTE_LOSS_MS, () => {
       this.losses.delete(machineId)
       const closed = this.cardsOf(machineId)
@@ -350,6 +353,7 @@ export class RemoteNotices {
       if (closed.length > 0) this.deps.changed({ rang: [], shown: [], closed })
       const closedRows = this.rowsOf(machineId).filter((row) => this.dropRow(row))
       if (closedRows.length > 0) this.deps.rowsChanged({ added: [], rang: [], changed: [], closed: closedRows, here: true })
+      this.deps.lost(machineId)
     }))
   }
 

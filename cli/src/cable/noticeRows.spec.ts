@@ -71,7 +71,7 @@ async function run(profile: Profile, seed: number): Promise<string[]> {
     }
     let row = k * 0x1000
     host.rows = new RemoteNotices({
-      now: () => now, clock: () => now, hex8: () => (0xa0000000 + row++).toString(16), setTimer, machineOf: () => '', changed: () => {},
+      now: () => now, clock: () => now, hex8: () => (0xa0000000 + row++).toString(16), setTimer, machineOf: () => '', changed: () => {}, lost: () => {},
       rowsChanged: ({ rang }) => {
         for (const each of rang) {
           host.rang.set(askedOf(each), (host.rang.get(askedOf(each)) ?? 0) + 1)
