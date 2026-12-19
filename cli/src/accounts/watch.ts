@@ -24,7 +24,7 @@ import { errorKind } from '../lib/log.js'
 import { pathToWatch } from '../lib/pathToWatch.js'
 import { answeredAt, leadsTo } from './answered.js'
 import { counts } from './rules.js'
-import { stopIn, type FoundStop } from './stops.js'
+import { askedSince, stopIn, type FoundStop } from './stops.js'
 import type { AccountEngine } from './types.js'
 
 /** How long a file has been left alone before it is looked at: a turn's end is several writes. */
@@ -66,11 +66,13 @@ interface Followed {
   told: number[]
 }
 
-export function createStopWatch({ onStop, log: write }: {
+export function createStopWatch({ onStop, onAsked, log: write }: {
   /** Each stop once. Of a guest's agent `stop` is null: the account is the owner's to change. Its reset may have passed, as
    *  when the computer slept: the agent is still stopped and rings, and `counts` (rules.ts) says whether more follows. Not
    *  waited for, and one that fails is not told again: how far it got isn't known here. */
   onStop(found: FoundStop, row: AgentView): void | Promise<void>
+  /** The person wrote to an agent after the last stop told of it. */
+  onAsked(agentId: string): void
   log(line: string): void
 }): { row(row: AgentView): void; ended(agentId: string): void; close(): void } {
   const agents = new Map<string, Followed>()
@@ -139,6 +141,7 @@ export function createStopWatch({ onStop, log: write }: {
       transcript.next = read.next
       const found = stopIn(engine, agentId, read.lines)
       if (found) tell(agent, transcript, found)
+      else if (agent.told.length && askedSince(engine, read.lines, agent.told[0])) onAsked(agentId)
     }
     if (!transcript.watcher) later(agent, transcript)
     // Not by the look that started it again: one that ends each time it starts would be started for ever.

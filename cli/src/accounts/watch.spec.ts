@@ -316,7 +316,7 @@ describe('a stop that comes while its agent is followed', () => {
     let told = 0
     const unhandled = vi.fn()
     process.on('unhandledRejection', unhandled)
-    const failing = createStopWatch({ onStop: () => { told++; return fails() }, log: (line) => { lines.push(line) } })
+    const failing = createStopWatch({ onStop: () => { told++; return fails() }, onAsked: () => {}, log: (line) => { lines.push(line) } })
     failing.row(row())
     failing.row(other())
     await quiet()
@@ -918,6 +918,7 @@ describe('a log that throws, or a disk that rejects with anything', () => {
       clock(AT - MINUTE)
       fakeWatches()
       const told: string[] = [], failing = createStopWatch({
+        onAsked: () => {},
         onStop: (_found, { agentId }) => { told.push(agentId) }, log: () => { throw new Error('the log is closed') },
       })
       for (const at of [path, other().transcriptPath!]) writeFileSync(at, BEFORE + REFUSED)
@@ -936,6 +937,7 @@ describe('a log that throws, or a disk that rejects with anything', () => {
     clock(AT - MINUTE)
     const watches = fakeWatches(), told: string[] = []
     const failing = createStopWatch({
+      onAsked: () => {},
       onStop: ({ quota }) => { told.push(quota.kind); throw new Error() }, log: () => { throw new Error('the log is closed') },
     })
     writeFileSync(path, text(fixture('claude-unknown-type')))
