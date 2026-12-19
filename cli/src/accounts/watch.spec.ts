@@ -944,6 +944,21 @@ describe('a watch that ends', () => {
     expect([stops.length, vi.getTimerCount()]).toEqual([1, 0])
   })
 
+  it.each<[string, () => void]>([
+    ['can\'t be read', () => { failing('open') }],
+    ['can\'t be watched', () => { vi.mocked(watch).mockImplementationOnce(() => { throw coded('EMFILE') }) }],
+  ])('and a file that then takes its place and at first %s: its stop is told', async (_, fails) => {
+    await sixthStands()
+    await passed(MINUTE)
+    writeFileSync(`${path}.new`, BEFORE + REFUSED)
+    renameSync(`${path}.new`, path)
+    fails()
+    watches.at(-1)!.tell()
+    await quiet()
+    await passed(wait(1))
+    expect([stops.length, open(watches), vi.getTimerCount(), lines]).toEqual([1, [path], 0, [expect.any(String), expect.stringContaining('EMFILE')]])
+  })
+
   it('before it starts, with no more to be had: the same', async () => {
     vi.mocked(watch).mockImplementation(() => { throw Object.assign(new Error(`ENOSPC, watch '${path}'`), { code: 'ENOSPC' }) })
     follow.row(row())
