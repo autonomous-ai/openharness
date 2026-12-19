@@ -528,7 +528,7 @@ describe('POST /api/voice/stt', () => {
     })
 
     it('a clip larger than 5 minutes of 16 kHz mono goes to Deepgram, even with fallback=1, and its answer says no fallback', async () => {
-      // 2 minutes at 48 kHz mono is 11.5 MB, past the 9.7 MB of the phone's own 5-minute take.
+      // 2 minutes at 48 kHz mono is 11.5 MB, past the 9.8 MB bound of the phone's own take.
       const clip = wavFile({ seconds: 120, rate: 48_000 })
       expect((await post(clip)).json().data).toEqual({ transcript: 'hello there', lang: 'vi', fallback: false })
       expect(transcribeFallback).not.toHaveBeenCalled()
@@ -592,9 +592,20 @@ describe('POST /api/voice/stt', () => {
       expect((await ask(app, 'lang=vi', 'user-1', {}, 30)).json().data.fallback).toBe(true)
     })
 
-    it('the answer and the fallback agree at 5 minutes: 300 000 ms is taken, 300 001 ms is not', async () => {
-      const exactly = wav(300)
-      const past = wav(300 + 1 / 16_000) // one sample more: 300 000.0625 ms, read as 300 001
+    it('a take that runs to the phone\'s 5-minute cap and ends at 300.2 s is offered, and fallback=1 sends it whole (#5723)', async () => {
+      const clip = wav(300.2)
+      expect((await post(clip, 'lang=vi')).json().data.fallback).toBe(true)
+      expect(transcribeFallback).not.toHaveBeenCalled()
+      expect((await post(clip)).json().data).toEqual({ transcript: 'xin chào', lang: 'vi', fallback: true })
+      expect(transcribeWavWithDeepgram).toHaveBeenCalledOnce() // the first upload's, without fallback=1
+      expect(transcribeFallback).toHaveBeenCalledOnce()
+      const sent = transcribeFallback.mock.calls[0]![0] as Buffer
+      expect(Buffer.compare(sent, clip)).toBe(0)
+    })
+
+    it('the answer and the fallback agree at 305 s: 305 000 ms is taken, 305 001 ms is not', async () => {
+      const exactly = wav(305)
+      const past = wav(305 + 1 / 16_000) // one sample more: 305 000.0625 ms, read as 305 001
       expect((await post(exactly, 'lang=vi')).json().data.fallback).toBe(true)
       expect((await post(past, 'lang=vi')).json().data.fallback).toBe(false)
       expect(transcribeFallback).not.toHaveBeenCalled()
@@ -602,6 +613,16 @@ describe('POST /api/voice/stt', () => {
       expect(transcribeFallback).toHaveBeenCalledOnce()
       expect((await post(past)).json().data).toEqual({ transcript: 'hello there', lang: 'vi', fallback: false })
       expect(transcribeFallback).toHaveBeenCalledOnce()
+    })
+
+    it('the byte bound is 305 s of 16 kHz mono plus 64 KiB: a clip that size is taken, one byte more is not', async () => {
+      const bound = 305 * BYTES_PER_SECOND + 64 * 1024
+      // At 48 kHz the clip is short, about 102 s, so only its size decides.
+      const exactly = wav((bound - 44) / BYTES_PER_SECOND, 48_000)
+      const past = wav((bound - 43) / BYTES_PER_SECOND, 48_000)
+      expect([exactly.length, past.length]).toEqual([bound, bound + 1])
+      expect((await post(exactly, 'lang=vi')).json().data.fallback).toBe(true)
+      expect((await post(past, 'lang=vi')).json().data.fallback).toBe(false)
     })
 
     it('a failed or timed-out fallback goes on to Deepgram for the same upload, whose words answer and keep the seconds', async () => {
