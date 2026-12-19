@@ -5,7 +5,8 @@ import { join } from 'node:path'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { dialText } from './dialText.js'
 import {
-  cardAct, DIALOG_ROW_ID, Needs, NeedsDial, QUOTA_ROW_ID, STOPPED_KEPT, STOPPED_LINE, STOPPED_ROW_ID, type NeedRow, type PaneMenu,
+  cardAct, DIALOG_ROW_ID, Needs, NeedsDial, QUESTION_ROW_ID, QUOTA_ROW_ID, STOPPED_KEPT, STOPPED_LINE, STOPPED_ROW_ID,
+  type ChoiceAsk, type ChoiceGo, type NeedRow, type PaneMenu,
   type RemoteNeed, type RemoteRowNeed,
 } from './needs.js'
 import { NEEDS_FILE, NeedsFile } from './needsFile.js'
@@ -1197,6 +1198,240 @@ describe("the usage-limit menu's row (#5326)", () => {
 
 // A turn whose engine died with no end (#5545): one row a key (the shell its pane left, or the outside agent), kind pane,
 // that outlives its agent until it is opened, cleared or its place goes.
+// An agent at its account's limit (#5661): one row for the stop, to switch to the next account or to wait, in the place of
+// its quota row and of Claude Code's own menu, whichever came first.
+describe("the row of an agent at its account's limit (#5661)", () => {
+  const STOP = 'd'.repeat(16), NEXT = 'e'.repeat(16)
+  const LINE = 'Personal hit its limit (resets 3:45 PM)', TILL = 'Wait till 3:45 PM'
+  const QUOTA = 'Usage limit reached · Resets 15:45'
+  const GO = { action: 'switch', to: 'b'.repeat(16), mayEnd: false } as const
+  const MENU_QUESTION = { key: 'What do you want to do?', q: 'What do you want to do?', multi: false,
+    options: ['Stop and wait for limit to reset', 'Wait here, then continue automatically at Dec 14 at 3:45pm', 'Upgrade your plan'] }
+  const MENU: PaneMenu = {
+    question: MENU_QUESTION, resets: CLOCK + 3_600_000, opts: [{ key: 'stop', label: 'Stop and wait' }],
+    labels: { stop: MENU_QUESTION.options[0]!, wait: MENU_QUESTION.options[1]!, upgrade: MENU_QUESTION.options[2]! },
+  }
+  const ask = (over: Partial<ChoiceAsk> = {}): ChoiceAsk => ({
+    stop: STOP, go: GO, host: 'harness', rings: vi.fn(() => true),
+    words: (menu) => ({ line: LINE, opts: [{ key: 'stop', label: 'Switch to Work' }, { key: 'wait', label: menu?.resets ? TILL : 'Wait' }] }),
+    ...over,
+  })
+  /** A desk whose first dial has been there for long: what it hears is new. */
+  const plugged = () => {
+    const d = desk()
+    d.state.now = -60_000
+    d.needs.attached(true)
+    d.state.now = 1_000
+    return { ...d, quota: () => d.needs.quota('a1', { line: QUOTA, host: 'harness', rings: () => true }),
+      menu: () => d.needs.pane('a1', 'r1', QUOTA, 'question', { menu: MENU }) }
+  }
+  /** What a dial that picks shows of it, and one that does not. */
+  const on = (needs: Needs, picks: boolean) => needs.rows().filter(({ pick }) => pick === undefined || pick === picks)
+  const PRESS = { key: 'stop', agentId: 'a1', stop: STOP, go: GO }
+
+  it('is a pane row with its line, act m and its two choices', () => {
+    const { needs } = plugged()
+    expect(needs.choice('a1', ask())).toBe('rang')
+    expect(on(needs, true)).toEqual([{
+      id: expect.stringMatching(QUESTION_ROW_ID), agentId: 'a1', engine: 'claude', text: LINE, at: CLOCK, kind: 'pane', act: 'm',
+      opts: [{ key: 'stop', label: 'Switch to Work' }, { key: 'wait', label: 'Wait' }], pick: true, where: 'Harness', newAt: 1_000,
+      takes: true, replaces: expect.stringMatching(QUOTA_ROW_ID),
+    }])
+  })
+
+  it('on a dial that does not pick is the line alone', () => {
+    const { needs } = plugged()
+    needs.choice('a1', ask())
+    expect(on(needs, false)).toEqual([{
+      id: expect.stringMatching(QUOTA_ROW_ID), agentId: 'a1', engine: 'claude', text: LINE, at: CLOCK, kind: 'pane', act: '',
+      pick: false, where: 'Harness', newAt: 1_000, takes: true,
+    }])
+  })
+
+  type Said = 'quota' | 'menu' | 'choice'
+  it.each<Said[][]>([
+    [['quota', 'choice']], [['choice', 'quota']], [['menu', 'choice']], [['choice', 'menu']],
+    [['quota', 'menu', 'choice']], [['menu', 'quota', 'choice']], [['quota', 'choice', 'menu']],
+    [['menu', 'choice', 'quota']], [['choice', 'quota', 'menu']], [['choice', 'menu', 'quota']],
+  ])('%j are one row for the stop, with one ring', (order) => {
+    const { needs, state, quota, menu } = plugged()
+    const dials = [true, false].map((picks) => ({ picks, dial: new NeedsDial(), rang: 0 }))
+    for (const { dial } of dials) dial.greeted(0)
+    for (const said of order) {
+      state.now += 100
+      if (said === 'choice') needs.choice('a1', ask())
+      else if (said === 'quota') quota()
+      else menu()
+      for (const at of dials) {
+        const frame = at.dial.frame(needs.rows(), () => ({ name: 'One', machine: '' }), state.now, state.clock, false, at.picks)
+        at.rang += (frame?.items as { ring?: true }[] | undefined ?? []).filter(({ ring }) => ring).length
+      }
+    }
+    expect(dials.map(({ rang }) => rang)).toEqual([1, 1])
+    expect(on(needs, true).map(({ text }) => text)).toEqual([LINE])
+    expect(on(needs, false).map(({ text }) => text)).toEqual([LINE])
+  })
+
+  it('the same choice again is the row already open, and asks no ring', () => {
+    const { needs, state } = plugged()
+    needs.choice('a1', ask())
+    const [was] = on(needs, true)
+    state.now += 5_000
+    const again = ask()
+    expect(needs.choice('a1', again)).toBe('same')
+    expect(again.rings).not.toHaveBeenCalled()
+    expect(on(needs, true)).toEqual([was])
+  })
+
+  it('another stop rings again', () => {
+    const { needs, state } = plugged()
+    needs.choice('a1', ask())
+    state.now += 5_000
+    expect(needs.choice('a1', ask({ stop: NEXT }))).toBe('rang')
+    expect(on(needs, true)).toMatchObject([{ newAt: 6_000 }])
+  })
+
+  it('past the notify limits, or with no dial, it is shown quiet', () => {
+    const { needs } = plugged()
+    expect(needs.choice('a1', ask({ rings: () => false }))).toBe('quiet')
+    const alone = desk()
+    expect(alone.needs.choice('a1', ask())).toBe('quiet')
+    for (const of of [needs, alone.needs]) expect(on(of, true)).toMatchObject([{ newAt: undefined, text: LINE }])
+  })
+
+  // The service leaves it out while it starts again, and has the same stop after.
+  it('one that left and came back for the same stop does not ring', () => {
+    const { needs, state } = plugged()
+    needs.choice('a1', ask())
+    needs.choiceClosed('a1', STOP)
+    expect(needs.rows()).toEqual([])
+    state.now += 5_000
+    expect(needs.choice('a1', ask())).toBe('quiet')
+    expect(on(needs, true)).toMatchObject([{ at: CLOCK, newAt: undefined }])
+  })
+
+  describe('a press', () => {
+    it('to switch names the stop, the account and whether commands may end, once', () => {
+      const { needs } = plugged()
+      needs.choice('a1', ask({ go: { ...GO, mayEnd: true } }))
+      const { id } = on(needs, true)[0]!
+      expect(needs.pick(id, 'stop')).toEqual({ ...PRESS, go: { ...GO, mayEnd: true } })
+      expect(needs.pick(id, 'stop')).toBeUndefined()
+      expect(needs.pick(id, 'wait')).toBeUndefined()
+    })
+
+    it('that was not taken may be made again', () => {
+      const { needs } = plugged()
+      needs.choice('a1', ask())
+      const { id } = on(needs, true)[0]!
+      needs.pick(id, 'stop')
+      needs.picked(id, false)
+      expect(needs.pick(id, 'stop')).toEqual(PRESS)
+    })
+
+    it.each<[string, ChoiceGo]>([
+      ['another account', { ...GO, to: 'c'.repeat(16) }],
+      ['commands that end with it', { ...GO, mayEnd: true }],
+      ['the way back', { ...GO, action: 'back' }],
+    ])('on a row from before its choices did %s does nothing', (_, go) => {
+      const { needs } = plugged()
+      needs.choice('a1', ask())
+      const { id } = on(needs, true)[0]!
+      expect(needs.choice('a1', ask({ go }))).toBe('same')
+      const [now] = on(needs, true)
+      expect(now!.id).not.toBe(id)
+      expect(now!.newAt).toBe(1_000)
+      expect(needs.pick(id, 'stop')).toBeUndefined()
+      expect(needs.pick(now!.id, 'stop')).toEqual({ ...PRESS, go })
+    })
+
+    it('to switch where there is nothing to switch to does nothing', () => {
+      const { needs } = plugged()
+      needs.choice('a1', ask({ go: undefined, words: () => ({ line: LINE, opts: [{ key: 'wait', label: 'Wait' }] }) }))
+      const { id } = on(needs, true)[0]!
+      expect(needs.pick(id, 'stop')).toBeUndefined()
+      expect(needs.pick(id, 'upgrade')).toBeUndefined()
+      expect(needs.pick(id, 'wait')).toEqual({ key: 'wait', agentId: 'a1', stop: STOP })
+    })
+  })
+
+  describe("with Claude Code's own menu open", () => {
+    const waitsOn = { requestId: 'r1', question: MENU_QUESTION, label: MENU_QUESTION.options[1] }
+
+    it.each<Said[][]>([[['menu', 'choice']], [['choice', 'menu']]])('%j: Wait says until when, and answers the menu too', (order) => {
+      const { needs, menu } = plugged()
+      for (const said of order) if (said === 'menu') menu(); else needs.choice('a1', ask())
+      const [row] = on(needs, true)
+      expect(row!.opts).toEqual([{ key: 'stop', label: 'Switch to Work' }, { key: 'wait', label: TILL }])
+      expect(needs.pick(row!.id, 'wait')).toEqual({ key: 'wait', agentId: 'a1', stop: STOP, menu: waitsOn })
+    })
+
+    it('a Wait shown before it opened does nothing: it did not say that it answers the menu', () => {
+      const { needs, menu } = plugged()
+      needs.choice('a1', ask())
+      const { id } = on(needs, true)[0]!
+      menu()
+      expect(on(needs, true)[0]!.id).not.toBe(id)
+      expect(needs.pick(id, 'wait')).toBeUndefined()
+    })
+
+    it('closed in the pane, Wait is as before it', () => {
+      const { needs, menu } = plugged()
+      needs.choice('a1', ask())
+      const before = on(needs, true)
+      menu()
+      needs.paneClosed('a1', 'r1')
+      expect(on(needs, true)).toEqual(before)
+    })
+
+    it('the choice answered, neither the menu nor the quota row comes back', () => {
+      const { needs, quota, menu } = plugged()
+      quota(); menu()
+      needs.choice('a1', ask())
+      needs.choiceClosed('a1', STOP, true)
+      expect(needs.rows()).toEqual([])
+    })
+
+    it('the choice gone with no answer, both are as they were, and ring no more', () => {
+      const { needs, quota, menu } = plugged()
+      quota(); menu()
+      const before = needs.rows()
+      needs.choice('a1', ask())
+      needs.choiceClosed('a1', STOP)
+      expect(needs.rows()).toEqual(before)
+    })
+  })
+
+  it('cleared from a dial, it is gone from every dial until the next stop', () => {
+    const { needs } = plugged()
+    needs.choice('a1', ask())
+    const { id } = on(needs, true)[0]!
+    expect(needs.ignore(id, 'pane')).toBe(true)
+    expect(needs.choice('a1', ask())).toBe('same')
+    expect(needs.rows()).toEqual([])
+    expect(needs.choice('a1', ask({ stop: NEXT }))).toBe('rang')
+    expect(on(needs, true)).toHaveLength(1)
+  })
+
+  it('a stale close leaves the newer stop', () => {
+    const { needs } = plugged()
+    needs.choice('a1', ask({ stop: NEXT }))
+    needs.choiceClosed('a1', STOP)
+    expect(on(needs, true)).toHaveLength(1)
+    needs.choiceClosed('a1')
+    expect(needs.rows()).toEqual([])
+  })
+
+  it("another agent's quota row and menu are as today", () => {
+    const { needs } = plugged()
+    needs.choice('a1', ask())
+    needs.quota('a2', { line: QUOTA, host: 'harness', rings: () => true })
+    needs.pane('a2', 'r2', QUOTA, 'question', { menu: MENU })
+    expect(needs.rows().filter(({ agentId }) => agentId === 'a2').map(({ act, text, pick }) => [act, text, pick]))
+      .toEqual([['m', QUOTA, true], ['', QUOTA, false]])
+  })
+})
+
 describe("a stopped turn's row (#5545)", () => {
   /** A desk whose first dial came at its start. */
   const plugged = () => {
@@ -1513,6 +1748,22 @@ describe("a row's first time across a restart (#5735)", () => {
     const next = start()
     open(next.needs)
     expect(ats(next.needs)).toEqual([CLOCK])
+  })
+
+  it("an offer of another account rings once a stop, a restart or not", () => {
+    const { start } = restarts()
+    const offer = (stop: string) => ({ stop: stop.repeat(16), host: 'harness', rings: () => true,
+      words: () => ({ line: LINE, opts: [{ key: 'wait' as const, label: 'Wait' }] }) })
+    const first = start()
+    first.needs.attached(true)
+    expect(first.needs.choice('a1', offer('d'))).toBe('rang')
+    first.stop()
+    const next = start()
+    next.needs.attached(true)
+    next.state.now += 60_000
+    expect(next.needs.choice('a1', offer('d'))).toBe('quiet')
+    expect(new Set(ats(next.needs))).toEqual(new Set([CLOCK]))
+    expect(next.needs.choice('a1', offer('e'))).toBe('rang')
   })
 
   // A wait's words come from its hook's ask alone, and a stopped turn from the core's word that it stopped, each told

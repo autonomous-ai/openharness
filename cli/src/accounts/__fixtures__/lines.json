@@ -1,0 +1,550 @@
+{
+ "now": 1797217200000,
+ "cases": [
+  {
+   "name": "another account to go to",
+   "parts": {
+    "engine": "claude",
+    "show": "choice",
+    "from": "Personal",
+    "to": "Work",
+    "computer": "Mac Studio",
+    "resetsAt": 1797263100000
+   },
+   "line": "Personal hit its limit (resets 3:45 PM)",
+   "opts": [
+    {
+     "key": "stop",
+     "label": "Switch to Work"
+    },
+    {
+     "key": "wait",
+     "label": "Wait"
+    }
+   ]
+  },
+  {
+   "name": "a weekly limit",
+   "parts": {
+    "engine": "claude",
+    "show": "choice",
+    "from": "Personal",
+    "to": "Work",
+    "computer": "Mac Studio",
+    "resetsAt": 1797522600000
+   },
+   "line": "Personal hit its limit (resets Thu 3:50 PM)",
+   "opts": [
+    {
+     "key": "stop",
+     "label": "Switch to Work"
+    },
+    {
+     "key": "wait",
+     "label": "Wait"
+    }
+   ]
+  },
+  {
+   "name": "a limit whose reset nobody read",
+   "parts": {
+    "engine": "claude",
+    "show": "choice",
+    "from": "Personal",
+    "to": "Work",
+    "computer": "Mac Studio"
+   },
+   "line": "Personal hit its limit",
+   "opts": [
+    {
+     "key": "stop",
+     "label": "Switch to Work"
+    },
+    {
+     "key": "wait",
+     "label": "Wait"
+    }
+   ]
+  },
+  {
+   "name": "accounts nobody can name",
+   "parts": {
+    "engine": "claude",
+    "show": "choice",
+    "computer": "Mac Studio",
+    "resetsAt": 1797263100000
+   },
+   "line": "This account hit its limit (resets 3:45 PM)",
+   "opts": [
+    {
+     "key": "stop",
+     "label": "Switch"
+    },
+    {
+     "key": "wait",
+     "label": "Wait"
+    }
+   ]
+  },
+  {
+   "name": "two background commands end with it",
+   "parts": {
+    "engine": "claude",
+    "show": "choice",
+    "from": "Personal",
+    "to": "Work",
+    "computer": "Mac Studio",
+    "resetsAt": 1797263100000,
+    "commands": 2
+   },
+   "line": "Personal hit its limit (resets 3:45 PM) · 2 background commands will stop",
+   "opts": [
+    {
+     "key": "stop",
+     "label": "Switch to Work"
+    },
+    {
+     "key": "wait",
+     "label": "Wait"
+    }
+   ]
+  },
+  {
+   "name": "one background command ends with it",
+   "parts": {
+    "engine": "claude",
+    "show": "choice",
+    "from": "Personal",
+    "to": "Work",
+    "computer": "Mac Studio",
+    "resetsAt": 1797263100000,
+    "commands": 1
+   },
+   "line": "Personal hit its limit (resets 3:45 PM) · 1 background command will stop",
+   "opts": [
+    {
+     "key": "stop",
+     "label": "Switch to Work"
+    },
+    {
+     "key": "wait",
+     "label": "Wait"
+    }
+   ]
+  },
+  {
+   "name": "the next account is signed out",
+   "parts": {
+    "engine": "claude",
+    "show": "choice",
+    "from": "Personal",
+    "to": "Work",
+    "computer": "Mac Studio",
+    "resetsAt": 1797263100000,
+    "why": "signed_out"
+   },
+   "line": "Personal hit its limit (resets 3:45 PM) · Sign in to Work on Mac Studio",
+   "opts": [
+    {
+     "key": "wait",
+     "label": "Wait"
+    }
+   ]
+  },
+  {
+   "name": "Codex, which is offered no switch yet",
+   "parts": {
+    "engine": "codex",
+    "show": "choice",
+    "from": "Personal",
+    "to": "Work",
+    "computer": "Mac Studio",
+    "resetsAt": 1797263100000
+   },
+   "line": "Personal hit its limit (resets 3:45 PM)",
+   "opts": [
+    {
+     "key": "wait",
+     "label": "Wait"
+    }
+   ]
+  },
+  {
+   "name": "every account is at its limit",
+   "parts": {
+    "engine": "claude",
+    "show": "none",
+    "from": "Personal",
+    "to": "Work",
+    "computer": "Mac Studio",
+    "resetsAt": 1797263100000
+   },
+   "line": "Every account hit its limit · Work resets 3:45 PM",
+   "opts": [
+    {
+     "key": "wait",
+     "label": "Wait"
+    }
+   ]
+  },
+  {
+   "name": "every account is, and no reset was read",
+   "parts": {
+    "engine": "claude",
+    "show": "none",
+    "from": "Personal",
+    "computer": "Mac Studio"
+   },
+   "line": "Every account hit its limit",
+   "opts": [
+    {
+     "key": "wait",
+     "label": "Wait"
+    }
+   ]
+  },
+  {
+   "name": "every account is, the first to reset has no name",
+   "parts": {
+    "engine": "claude",
+    "show": "none",
+    "from": "Personal",
+    "computer": "Mac Studio",
+    "resetsAt": 1797263100000
+   },
+   "line": "Every account hit its limit · First resets 3:45 PM",
+   "opts": [
+    {
+     "key": "wait",
+     "label": "Wait"
+    }
+   ]
+  },
+  {
+   "name": "Claude Code's own menu is open",
+   "parts": {
+    "engine": "claude",
+    "show": "choice",
+    "from": "Personal",
+    "to": "Work",
+    "computer": "Mac Studio",
+    "resetsAt": 1797263100000
+   },
+   "menu": {
+    "resets": 1797263100000
+   },
+   "line": "Personal hit its limit (resets 3:45 PM)",
+   "opts": [
+    {
+     "key": "stop",
+     "label": "Switch to Work"
+    },
+    {
+     "key": "wait",
+     "label": "Wait till 3:45 PM"
+    }
+   ]
+  },
+  {
+   "name": "its menu names no time",
+   "parts": {
+    "engine": "claude",
+    "show": "choice",
+    "from": "Personal",
+    "to": "Work",
+    "computer": "Mac Studio",
+    "resetsAt": 1797263100000
+   },
+   "menu": {},
+   "line": "Personal hit its limit (resets 3:45 PM)",
+   "opts": [
+    {
+     "key": "stop",
+     "label": "Switch to Work"
+    },
+    {
+     "key": "wait",
+     "label": "Wait"
+    }
+   ]
+  },
+  {
+   "name": "its menu is open, and every account is at its limit",
+   "parts": {
+    "engine": "claude",
+    "show": "none",
+    "from": "Personal",
+    "to": "Work",
+    "computer": "Mac Studio",
+    "resetsAt": 1797263100000
+   },
+   "menu": {
+    "resets": 1797522600000
+   },
+   "line": "Every account hit its limit · Work resets 3:45 PM",
+   "opts": [
+    {
+     "key": "wait",
+     "label": "Wait till Thu 3:50 PM"
+    }
+   ]
+  },
+  {
+   "name": "words the person typed",
+   "parts": {
+    "engine": "claude",
+    "show": "refused",
+    "from": "Personal",
+    "to": "Work",
+    "computer": "Mac Studio",
+    "resetsAt": 1797263100000,
+    "why": "draft"
+   },
+   "line": "Send or clear your text first",
+   "opts": [
+    {
+     "key": "stop",
+     "label": "Switch to Work"
+    },
+    {
+     "key": "wait",
+     "label": "Wait"
+    }
+   ]
+  },
+  {
+   "name": "commands that began since",
+   "parts": {
+    "engine": "claude",
+    "show": "refused",
+    "from": "Personal",
+    "to": "Work",
+    "computer": "Mac Studio",
+    "resetsAt": 1797263100000,
+    "why": "commands",
+    "commands": 2
+   },
+   "line": "2 background commands will stop",
+   "opts": [
+    {
+     "key": "stop",
+     "label": "Switch to Work"
+    },
+    {
+     "key": "wait",
+     "label": "Wait"
+    }
+   ]
+  },
+  {
+   "name": "another copy there",
+   "parts": {
+    "engine": "claude",
+    "show": "refused",
+    "from": "Personal",
+    "to": "Work",
+    "computer": "Mac Studio",
+    "resetsAt": 1797263100000,
+    "why": "other_copy"
+   },
+   "line": "Work already has another copy of this conversation",
+   "opts": [
+    {
+     "key": "stop",
+     "label": "Switch to Work"
+    },
+    {
+     "key": "wait",
+     "label": "Wait"
+    }
+   ]
+  },
+  {
+   "name": "open in two panes",
+   "parts": {
+    "engine": "claude",
+    "show": "refused",
+    "from": "Personal",
+    "to": "Work",
+    "computer": "Mac Studio",
+    "resetsAt": 1797263100000,
+    "why": "two_panes"
+   },
+   "line": "Open in another pane. Close that one first.",
+   "opts": [
+    {
+     "key": "stop",
+     "label": "Switch to Work"
+    },
+    {
+     "key": "wait",
+     "label": "Wait"
+    }
+   ]
+  },
+  {
+   "name": "signed out since",
+   "parts": {
+    "engine": "claude",
+    "show": "refused",
+    "from": "Personal",
+    "to": "Work",
+    "computer": "Mac Studio",
+    "resetsAt": 1797263100000,
+    "why": "signed_out"
+   },
+   "line": "Sign in to Work on Mac Studio",
+   "opts": [
+    {
+     "key": "wait",
+     "label": "Wait"
+    }
+   ]
+  },
+  {
+   "name": "a turn under way",
+   "parts": {
+    "engine": "claude",
+    "show": "refused",
+    "from": "Personal",
+    "to": "Work",
+    "computer": "Mac Studio",
+    "resetsAt": 1797263100000,
+    "why": "busy"
+   },
+   "line": "Still working. Try again.",
+   "opts": [
+    {
+     "key": "stop",
+     "label": "Switch to Work"
+    },
+    {
+     "key": "wait",
+     "label": "Wait"
+    }
+   ]
+  },
+  {
+   "name": "no space",
+   "parts": {
+    "engine": "claude",
+    "show": "refused",
+    "from": "Personal",
+    "to": "Work",
+    "computer": "Mac Studio",
+    "resetsAt": 1797263100000,
+    "why": "disk"
+   },
+   "line": "Not enough disk space to switch",
+   "opts": [
+    {
+     "key": "stop",
+     "label": "Switch to Work"
+    },
+    {
+     "key": "wait",
+     "label": "Wait"
+    }
+   ]
+  },
+  {
+   "name": "it went back",
+   "parts": {
+    "engine": "claude",
+    "show": "refused",
+    "from": "Personal",
+    "to": "Work",
+    "computer": "Mac Studio",
+    "resetsAt": 1797263100000,
+    "why": "went_back"
+   },
+   "line": "Work did not start. Still on Personal.",
+   "opts": [
+    {
+     "key": "stop",
+     "label": "Switch to Work"
+    },
+    {
+     "key": "wait",
+     "label": "Wait"
+    }
+   ]
+  },
+  {
+   "name": "no room there now",
+   "parts": {
+    "engine": "claude",
+    "show": "refused",
+    "from": "Personal",
+    "to": "Work",
+    "computer": "Mac Studio",
+    "resetsAt": 1797263100000,
+    "why": "no_room"
+   },
+   "line": "Work is at its limit (resets 3:45 PM)",
+   "opts": [
+    {
+     "key": "wait",
+     "label": "Wait"
+    }
+   ]
+  },
+  {
+   "name": "not known where it runs",
+   "parts": {
+    "engine": "claude",
+    "show": "refused",
+    "from": "Personal",
+    "to": "Work",
+    "computer": "Mac Studio",
+    "resetsAt": 1797263100000,
+    "why": "unsure"
+   },
+   "line": "Couldn't switch to Work. Check the agent.",
+   "opts": [
+    {
+     "key": "wait",
+     "label": "Wait"
+    }
+   ]
+  },
+  {
+   "name": "the lab refused it there",
+   "parts": {
+    "engine": "claude",
+    "show": "refused",
+    "from": "Personal",
+    "to": "Work",
+    "computer": "Mac Studio",
+    "resetsAt": 1797263100000,
+    "why": "lab_refused"
+   },
+   "line": "Claude Code can't continue this conversation on Work",
+   "opts": [
+    {
+     "key": "stop",
+     "label": "Go back to Personal"
+    }
+   ]
+  },
+  {
+   "name": "the lab refused it there, in Codex",
+   "parts": {
+    "engine": "codex",
+    "show": "refused",
+    "from": "Personal",
+    "to": "Work",
+    "computer": "Mac Studio",
+    "resetsAt": 1797263100000,
+    "why": "lab_refused"
+   },
+   "line": "Codex can't continue this conversation on Work",
+   "opts": [
+    {
+     "key": "stop",
+     "label": "Go back to Personal"
+    }
+   ]
+  }
+ ]
+}
