@@ -634,13 +634,17 @@ describe('a conversation that moves to another home', () => {
       expect(bytes).toBeGreaterThan(first.length)
     })
 
-    it.each<[string, (a: Row) => Promise<void>]>([
-      ['gone', async (a) => { await rm(a.transcriptPath!) }],
-      ['another by now', async (a) => { await rm(a.transcriptPath!); await writeFile(a.transcriptPath!, first) }],
-    ])('counts the copy from the start when the file it was counted from is %s', async (_, happens) => {
-      const { total, bytes } = await afterMove(first + next, happens)
+    it('counts the copy from the start when the file it was counted from is gone', async () => {
+      const { total, bytes } = await afterMove(first + next, (a) => rm(a.transcriptPath!))
       expect(total).toBe(840)
       expect(bytes).toBeGreaterThan(first.length)
+    })
+
+    it('counts the copy from the start when that file was written over before it was copied', async () => {
+      const other = claude('1', 300) + claude('2', 300) + claude('3', 300) + claude('4', 300)
+      // In place: it is the same file by its id, and both begin alike.
+      const { total } = await afterMove(other, (a) => writeFile(a.transcriptPath!, other))
+      expect(total).toBe(1_640)
     })
   })
 

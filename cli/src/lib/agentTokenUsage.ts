@@ -2,10 +2,12 @@
  * Frames read a tiny in-memory snapshot; a bounded background queue maintains private checkpoints.
  * JSONL is scanned once, then only appended bytes are read. Nothing walks transcript directories. */
 import { createHash } from 'node:crypto'
+import type { BigIntStats } from 'node:fs'
 import { mkdir, readFile, stat, type FileHandle } from 'node:fs/promises'
 import { join } from 'node:path'
 import { env } from '../config/env.js'
 import { loadEngine } from '../engines/inProcess.js'
+import { nativeFileKey } from '../engines/kit/nativePaths.js'
 import { openTranscript } from '../engines/kit/transcriptOpen.js'
 import { openclawSessionDb } from './openclawStore.js'
 import { atomicWriteFileAsync } from './secureState.js'
@@ -391,8 +393,7 @@ export class AgentTokenUsageCache {
       if (target.sessionId !== sessionId || !target.transcriptPath || target.transcriptPath === transcriptPath || keyFor(target) !== key) continue
       const from = await openTranscript(target.transcriptPath).catch(() => null)
       try {
-        const info = await from?.stat()
-        if (from && info && `${info.dev}:${info.ino}` === inode) return await beginAlike(from, file, offset)
+        if (from && nativeFileKey(await from.stat({ bigint: true })) === inode) return await beginAlike(from, file, offset)
       } finally { await from?.close() }
     }
     return false
@@ -401,8 +402,8 @@ export class AgentTokenUsageCache {
     let nextFingerprint: string | undefined
     // Warm, unchanged transcripts need one stat, no checkpoint or transcript reads.
     if (entry.fingerprint && entry.target.transcriptPath) {
-      const info = await stat(entry.target.transcriptPath).catch(() => null)
-      if (info && entry.fingerprint === `${info.dev}:${info.ino}:${info.size}:${info.mtimeMs}:${info.ctimeMs}`) return true
+      const info = await stat(entry.target.transcriptPath, { bigint: true }).catch(() => null)
+      if (info && entry.fingerprint === fingerprintOf(info)) return true
     }
     let state = await this.load(key, earlierKeyFor(entry.target))
     this.publish(entry, state)
@@ -441,8 +442,7 @@ export class AgentTokenUsageCache {
       try {
         const info = await file.stat()
         if (info.size > MAX_TRANSCRIPT_BYTES) return false
-        const inode = `${info.dev}:${info.ino}`
-        const fingerprint = `${inode}:${info.size}:${info.mtimeMs}:${info.ctimeMs}`
+        const exact = await file.stat({ bigint: true }), inode = nativeFileKey(exact), fingerprint = fingerprintOf(exact)
         if (state.inode === inode && state.size === info.size && state.mtime === info.mtimeMs) {
           entry.fingerprint = fingerprint
           return true
@@ -455,8 +455,8 @@ export class AgentTokenUsageCache {
           return hash(buffer.subarray(0, bytesRead))
         }
         const copied = state.inode !== inode && await this.isCopy(key, entry.target, state, file)
-        if (!copied && (state.inode !== inode || info.size < state.size || (info.size === state.size && info.mtimeMs !== state.mtime)
-          || state.offset > 0 && await boundary(state.offset) !== state.boundary)) {
+        if (!copied && (state.inode !== inode || info.size < state.size || (info.size === state.size && info.mtimeMs !== state.mtime))
+          || state.offset > 0 && await boundary(state.offset) !== state.boundary) {
           // A rewritten/compacted transcript can lose old tool receipts. Their recorded locations
           // and PR links still belong to this conversation; only current execution is invalidated.
           const history = state.work
@@ -501,6 +501,8 @@ export class AgentTokenUsageCache {
     return true
   }
 }
+
+const fingerprintOf = (info: BigIntStats): string => `${nativeFileKey(info)}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`
 
 /** Whether the first [bytes] of both are the same. */
 async function beginAlike(one: FileHandle, other: FileHandle, bytes: number): Promise<boolean> {
