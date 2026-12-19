@@ -55,8 +55,9 @@ export interface RemoteRow {
 }
 
 /** What the dials are told of rows: each new one, one held refreshed in place, those of both that ring, and one that
- *  went. */
-export interface RemoteRowChange { added: RemoteRow[]; rang: RemoteRow[]; changed: RemoteRow[]; closed: RemoteRow[] }
+ *  went. [here]: by this computer's own doing, the person's ✕, its fleet's word or that computer's loss, and not by a word
+ *  of the one that posted them. */
+export interface RemoteRowChange { added: RemoteRow[]; rang: RemoteRow[]; changed: RemoteRow[]; closed: RemoteRow[]; here?: true }
 
 export interface RemoteNoticesDeps {
   now(): number                    // monotonic ms
@@ -91,7 +92,8 @@ export class RemoteNotices {
   private readonly rungRows = new Map<string, Set<string>>()
   /** The same for each sending machine's own rows, by their id there. */
   private readonly rowShelf = shelf<RemoteRow>()
-  /** Those rows by their row id here, which no card's row shares. */
+  /** Those rows by their row id here, which no card's row shares, but one over by the fleet's word (`questionsOver`): it is
+   *  off the dials, and its shelf alone holds it. */
   private readonly rowIds = new Map<string, RemoteRow>()
   /** When each machine's rows here last changed but by a sync's answer: by its post or close, or a ✕ here. */
   private readonly rowsAt = new Map<string, number>()
@@ -170,9 +172,7 @@ export class RemoteNotices {
       const named = new Set(post.rows.map(({ id }) => id))
       for (const id of rung) if (!named.has(id)) forgetRung(rung, id)
       for (const row of this.rowsOf(machineId)) {
-        if (named.has(row.id)) continue
-        this.dropRow(row)
-        closed.push(row)
+        if (!named.has(row.id) && this.dropRow(row)) closed.push(row)
       }
     }
     const added: RemoteRow[] = []
@@ -197,10 +197,11 @@ export class RemoteNotices {
         // A held row keeps its row, agent and first showing: the dials hold it there already.
         const fresh = remoteRow(machineId, card, was?.row ?? this.mintRow(), was?.agentId ?? this.agentOf(machineId, card.agent),
           was?.at ?? this.deps.clock(), was && !rings ? was.made : post.restored || (post.all && !card.sound) ? undefined : now)
+        const shown = this.rowIds.has(fresh.row)
         mine.set(card.id, fresh)
         this.rowShelf.machines.set(machineId, mine)
         this.rowIds.set(fresh.row, fresh)
-        ;(was ? changed : added).push(fresh)
+        ;(shown ? changed : added).push(fresh)
         if (rings) {
           rung.add(need)
           if (rung.size > ROWS_RUNG_MAX) rung.delete(rung.values().next().value!)
@@ -240,10 +241,7 @@ export class RemoteNotices {
     for (const id of ids) {
       if (ROW_CARD_ID.test(id)) {
         const row = rows?.get(id)
-        if (row) {
-          this.dropRow(row)
-          closedRows.push(row)
-        }
+        if (row && this.dropRow(row)) closedRows.push(row)
         continue
       }
       const card = cards?.get(id)
@@ -292,6 +290,27 @@ export class RemoteNotices {
     return from
   }
 
+  /** The fleet's word of [agentId]'s question on [machineId]: which of that agent's question rows there are over by it, by
+   *  their ids, as that computer's own close of one may be lost on the way; none said stays as it is. That word takes
+   *  another way here than the rows, so one over is kept, off the dials: said not to be, or posted again, it is back on them
+   *  with no ring. */
+  questionsOver(machineId: string, agentId: string, over: (id: string) => boolean | undefined): void {
+    const added: RemoteRow[] = []
+    const closed: RemoteRow[] = []
+    for (const row of this.rowsOf(machineId)) {
+      if ((row.kind !== 'question' && row.kind !== 'menu') || row.agent.id !== agentId) continue
+      const gone = over(row.id)
+      if (gone === true && this.rowIds.delete(row.row)) closed.push(row)
+      if (gone === false && !this.rowIds.has(row.row)) {
+        this.rowIds.set(row.row, row)
+        added.push(row)
+      }
+    }
+    if (added.length + closed.length === 0) return
+    this.rowsAt.set(machineId, this.deps.now())
+    this.deps.rowsChanged({ added, rang: [], changed: [], closed, here: true })
+  }
+
   /** The person cleared that row on a dial, as `done` for a card: it goes at once and is given back for its ✕ to reach
    *  its computer. */
   remoteRowDone(id: string): RemoteRow | undefined {
@@ -299,7 +318,7 @@ export class RemoteNotices {
     if (!row) return undefined
     this.dropRow(row)
     this.rowsAt.set(row.machineId, this.deps.now())
-    this.deps.rowsChanged({ added: [], rang: [], changed: [], closed: [row] })
+    this.deps.rowsChanged({ added: [], rang: [], changed: [], closed: [row], here: true })
     return row
   }
 
@@ -325,9 +344,8 @@ export class RemoteNotices {
       const closed = this.cardsOf(machineId)
       for (const card of closed) this.drop(card)
       if (closed.length > 0) this.deps.changed({ rang: [], shown: [], closed })
-      const closedRows = this.rowsOf(machineId)
-      for (const row of closedRows) this.dropRow(row)
-      if (closedRows.length > 0) this.deps.rowsChanged({ added: [], rang: [], changed: [], closed: closedRows })
+      const closedRows = this.rowsOf(machineId).filter((row) => this.dropRow(row))
+      if (closedRows.length > 0) this.deps.rowsChanged({ added: [], rang: [], changed: [], closed: closedRows, here: true })
     }))
   }
 
@@ -383,11 +401,12 @@ export class RemoteNotices {
     if (mine?.size === 0) this.cardShelf.machines.delete(card.machineId)
   }
 
-  private dropRow(row: RemoteRow): void {
-    this.rowIds.delete(row.row)
+  /** Whether it was on the dials: one over left them before. */
+  private dropRow(row: RemoteRow): boolean {
     const mine = this.rowShelf.machines.get(row.machineId)
     mine?.delete(row.id)
     if (mine?.size === 0) this.rowShelf.machines.delete(row.machineId)
+    return this.rowIds.delete(row.row)
   }
 
   /** A pane agent of the sending machine is a fleet agent here too, so its card or row hangs on it and waits behind its

@@ -2510,17 +2510,25 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   /** Another machine's agents whose turn runs, from its first `processing` card to its end: no `turn_started` card comes
    *  from there, so that first card is the turn's start a voice to it waits for. */
   const remoteTurns = new Set<string>()
-  /** Another computer's agents whose open question is one they queued while they work, by its id (#5520): their next
-   *  queued one is held in its place, as this computer's are (toCable), until a question not queued, its close, which
-   *  that computer's watcher sends, or a turn's start it was not said again for. [said]: said again, the same or the
-   *  next in its place, since its turn last started, as that watcher does when a turn takes the row over: what keeps it
-   *  through the start, so a close lost on the way outlives one turn at most (core review M1). Its row is the one that
-   *  computer posts (#5683). */
-  const farQueued = new Map<string, { requestId: string; said: boolean }>()
-  /** Another computer's agents' open questions here, by agent, from the fleet's `question` to its `questionClosed`: a card
-   *  of that agent from there waits behind it (#5597), as a card here waits behind its agent's question (notices.ts held).
-   *  [row]: the id there of the question's Needs you row (#5683), which that computer posts, before this or after. */
-  const farOpen = new Map<string, { requestId: string; row: string }>()
+  /** Another computer's agents' questions, the newest of each by the fleet's word, until its `questionClosed`: a card of
+   *  that agent from there waits behind it (#5597), as a card here waits behind its agent's question (notices.ts held).
+   *  [row]: the id its request gives its Needs you row there (#5683).
+   *  [queued]: one its agent queued while it works (#5520): the next queued one is held in its place, as this computer's are
+   *  (toCable), until a turn's start it was not said again for. [said]: said again, the same or the next in its place,
+   *  since its turn last started, as that computer's watcher does when a turn takes the row over: what keeps it through the
+   *  start, so a close lost on the way outlives one turn at most (core review M1).
+   *  [early]: that computer closed its row first, so it is over here. Rows and the fleet's word take two ways, each in
+   *  order: the fleet's next word of it is older than any row come since, the same prompt asked again among them, whose ids
+   *  are the same, and takes none. */
+  type FarQuestion = { row: string; queued: boolean; said: boolean; early: boolean }
+  const farOpen = new Map<string, FarQuestion>()
+  const farNoted = (agentId: string, far: FarQuestion): void => {
+    farOpen.delete(agentId)
+    farOpen.set(agentId, far)
+    if (farOpen.size > FAR_QUEUED_MAX) farOpen.delete(farOpen.keys().next().value!)
+  }
+  /** Whether its question is open, as far as either says. */
+  const farAsks = (agentId: string): boolean => farOpen.get(agentId)?.early === false
   // A remote machine's cards reach the dial through the same calls. The fleet has already noted which
   // machine the agent is on (services/fleet.ts), so a question from it can be named and, tapped, opened.
   fleet?.onEvent((event) => part.call('dial', () => {
@@ -2542,49 +2550,49 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     remotePlaced(event.machineId, event.agentId)
     // Noted as this computer's cards are, so the Pro's library row says the state the card left rather than idle.
     if (event.kind === 'questionClosed') {
-      questionCloseRung(event.agentId, questionRowId(event.requestId))
-      cableHost.harness.noteCard(event.agentId, 'question.close')
-      if (farQueued.get(event.agentId)?.requestId === event.requestId) farQueued.delete(event.agentId)
-      inOrder(event.agentId, () => { void cable.questionClose(event.agentId, event.requestId) })
-      const open = farOpen.get(event.agentId)
-      if (open?.requestId === event.requestId) {
-        farOpen.delete(event.agentId)
-        // Its row goes with it, as on one computer: that computer's own close of it may be lost, or come later.
-        remote.close(event.machineId, [open.row])
-        // The card it held back comes after it.
-        if (!stopHeld(event.agentId)) remoteStopOver(event.agentId)
-        if (remoteFace(event.agentId)) remoteSay([event.agentId])
+      const { agentId, requestId } = event
+      const row = questionRowId(requestId)
+      const far = farOpen.get(agentId)
+      cableHost.harness.noteCard(agentId, 'question.close')
+      inOrder(agentId, () => { void cable.questionClose(agentId, requestId) })
+      if (far?.early) {
+        farOpen.delete(agentId)
+        return
       }
+      questionCloseRung(agentId, row)
+      // The close of an older question leaves the newer one open.
+      if (far && far.row !== row) return
+      farOpen.delete(agentId)
+      // Its row goes with it, as on one computer: that computer's own close of it may be lost, or come later. Any row of that
+      // agent's question is this one's, as its computer keeps one an agent, under its turn's first queued one's id; of one
+      // never heard here, its own alone.
+      remote.questionsOver(event.machineId, agentId, (id) => far || id === row ? true : undefined)
+      // The card it held back comes after it.
+      if (!stopHeld(agentId)) remoteStopOver(agentId)
+      if (remoteFace(agentId)) remoteSay([agentId])
       return
     }
     if (event.kind === 'question') {
       const { agentId, requestId, questions } = event
       cableHost.harness.noteCard(agentId, 'question')
       // One ring per agent's turn of queued questions, as this computer's (toCable): the next takes the first's place.
-      const open = farQueued.get(agentId)?.requestId
-      const follows = event.queued === true && open !== undefined && open !== requestId
-      // Its card from there gives the question its place on the dials, as many as the queued ones above. One that follows in
-      // place keeps the first's row, as does one told again (Needs.pane).
+      const row = questionRowId(requestId), queued = event.queued === true
       const was = farOpen.get(agentId)
-      const again = was?.requestId === requestId
-      const row = was && (follows || again) ? was.row : questionRowId(requestId)
-      farOpen.delete(agentId)
-      farOpen.set(agentId, { requestId, row })
-      if (farOpen.size > FAR_QUEUED_MAX) farOpen.delete(farOpen.keys().next().value!)
+      const follows = queued && was?.queued === true && !was.early && was.row !== row
+      farNoted(agentId, { row, queued, said: was?.queued === true, early: was?.early === true && was.row === row })
+      // Its own row is right, and any other is of a question it took the place of, whose close the core never says. A queued
+      // one's may have another's id: its turn's first queued one's, never heard here.
+      if (!was?.early) remote.questionsOver(event.machineId, agentId, (id) => id === row ? false : queued ? undefined : true)
+      // Its card from there gives the question its place on the dials.
       if (remoteFaces.delete(agentId)) needsChanged()
       // One that follows in place is held, never rung, and one its computer tells again as a dial comes here is counted
       // already, as this computer's (toCable). The usage-limit menu is its quota stop's need, as its row is (#5683).
       if (!follows && cable.isConnected) {
         if (limitMenuAsked(questions, event.queued === true)) remoteMenuAsked(agentId)
-        else questionRang(agentId, questionRowId(requestId), 'remote', false)
+        else questionRang(agentId, row, 'remote', false)
       }
       // The first was answered as the next took its place, its close never to come: its ring ends now.
-      if (follows) questionCloseRung(agentId, questionRowId(open), questionRowId(requestId))
-      farQueued.delete(agentId)
-      if (event.queued) {
-        farQueued.set(agentId, { requestId, said: open !== undefined })
-        if (farQueued.size > FAR_QUEUED_MAX) farQueued.delete(farQueued.keys().next().value!)
-      }
+      if (follows) questionCloseRung(agentId, was.row, row)
       if (follows) { inOrder(agentId, () => { void cable.hold(agentId, requestId, questions, true) }); return }
       tally('alert', 'rule:question', 'question', 0)
       inOrder(agentId, () => { void cable.question(agentId, requestId, questions) })
@@ -2608,10 +2616,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     if (!event.subagent) cableHost.harness.noteCard(event.agentId, event.kind)
     if (starts) {
       remoteTurns.add(event.agentId)
-      // Its queued question's place is kept through this start only when said again for it (farQueued).
-      const far = farQueued.get(event.agentId)
-      if (far?.said) far.said = false
-      else farQueued.delete(event.agentId)
+      // Its queued question's place is kept through this start only when said again for it (farOpen).
+      const far = farOpen.get(event.agentId)
+      if (far) Object.assign(far, { queued: far.said, said: false })
       count((usage) => usage.turnStarted(event.agentId))
       // Whose start it is only its own machine knows: the person's while its tile is on the window in front, as a Harness
       // agent's here (decided question 1).
@@ -2775,7 +2782,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   // The rows of the dials that say `needs` (cable/needs.ts), read for one alone. Typed, as the notices are.
   const needs: Needs = new Needs({
     cards: () => notices.needCards(),
-    remote: () => remote.cards().filter(({ agentId }) => !farOpen.has(agentId))
+    remote: () => remote.cards().filter(({ agentId }) => !farAsks(agentId))
       .map((card) => ({ card, machine: machineName(card.machineId), newAt: remoteNewAt.get(card.row) })),
     remoteRows: () => remote.remoteRows()
       .map((row) => ({ row, machine: machineName(row.machineId), newAt: remoteNewAt.get(row.row) })),
@@ -3205,6 +3212,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
    *  computer, which is the same wherever its rows hang here. */
   const remoteStopWait = (agent: string): string => `remote:quota:${agent}`
   const ofStop = ({ kind }: RemoteCard | RemoteRow): boolean => kind === 'quota' || kind === 'menu'
+  /** A pane question's, the usage-limit menu's too. */
+  const ofQuestion = ({ kind }: RemoteRow): boolean => kind === 'question' || kind === 'menu'
   const stopHeld = (agent: string): boolean => remote.remoteRows().some((row) => ofStop(row) && row.agent.id === agent)
   /** The agents of other computers, by their id there, whose quota stop rang here and is counted, until its rows and its
    *  menu's question are gone: one ring a stop, whichever of them comes first and however long after. */
@@ -3236,7 +3245,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     row.kind === 'quota' && row.agentId === agentId && row.made !== undefined && monotonic() - row.made <= QUOTA_TURN_MS)
   /** That agent's newest card, none while its question from there is open. */
   const remoteFace = (agentId: string): RemoteCard | undefined =>
-    farOpen.has(agentId) ? undefined : remote.cards().filter((card) => card.agentId === agentId).at(-1)
+    farAsks(agentId) ? undefined : remote.cards().filter((card) => card.agentId === agentId).at(-1)
   /** That agent's newest card to every dial, unless it is there as it is ([fresh]: rows posted again, whose words may have
    *  changed): rung when it is to ring, else held, a drawer row with no ring. Whether one was held. */
   const remoteSend = (agentId: string, fresh: ReadonlySet<string>): boolean => {
@@ -3317,7 +3326,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     }
   }
   /** Another computer's own rows here changed (#5683): drawn by the dials that say `needs` alone, so none rings without one. */
-  const remoteRowsChanged = ({ added, rang, changed, closed }: RemoteRowChange): void => {
+  const remoteRowsChanged = ({ added, rang, changed, closed, here }: RemoteRowChange): void => {
     const rings = new Set(cable.wantsNeeds() ? rang : [])
     const covered = heldOnTab()
     for (const row of rings) {
@@ -3346,6 +3355,11 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     for (const row of closed) {
       remoteClosed(row)
       count((usage) => usage.remoteRow(row.kind, 'closed'))
+      if (here || !ofQuestion(row)) continue
+      // Its own computer closed it: so is its question, whose close by the fleet may be lost, or come later.
+      questionCloseRung(row.agent.id, row.id)
+      farNoted(row.agent.id, { row: row.id, queued: false, said: false, ...farOpen.get(row.agent.id), early: true })
+      if (remoteFace(row.agent.id)) remoteSay([row.agent.id])
     }
     for (const row of [...added, ...changed]) remoteTaken(row, rings.has(row))
     needsChanged()

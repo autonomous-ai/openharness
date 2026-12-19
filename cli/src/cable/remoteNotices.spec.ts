@@ -681,7 +681,7 @@ describe('RemoteNotices rows', () => {
     vi.advanceTimersByTime(30_000)
     expect(changes.at(-1)).toEqual({ rang: [], shown: [], closed: [shown({ machineId: M1, id: '0000000a' })] })
     expect(rowChanges.at(-1)).toEqual({
-      added: [], rang: [], changed: [], closed: [held({ machineId: M1, id: 's00000001' }), held({ machineId: M1, id: 's00000002' })],
+      added: [], rang: [], changed: [], closed: [held({ machineId: M1, id: 's00000001' }), held({ machineId: M1, id: 's00000002' })], here: true,
     })
     expect(remote.heldRows(M1)).toEqual([])
     expect(remote.heldRows(M2)).toEqual(['s00000003'])
@@ -693,7 +693,7 @@ describe('RemoteNotices rows', () => {
     // A machine with rows alone and lost: its loss closes its rows and tells no card.
     remote.lost(M2)
     vi.advanceTimersByTime(60_000)
-    expect(rowChanges.at(-1)).toEqual({ added: [], rang: [], changed: [], closed: [held({ machineId: M2, id: 's00000003' })] })
+    expect(rowChanges.at(-1)).toEqual({ added: [], rang: [], changed: [], closed: [held({ machineId: M2, id: 's00000003' })], here: true })
     expect(changes).toHaveLength(2)
     expect(vi.getTimerCount()).toBe(0)
   })
@@ -816,7 +816,7 @@ describe('RemoteNotices rows', () => {
     remote.questionsOver(M1, PANE.id, () => true)
     remote.lost(M1)
     vi.advanceTimersByTime(60_000)
-    expect(rowChanges.at(-1)).toEqual({ added: [], rang: [], changed: [], closed: rest.slice(0, 2) })
+    expect(rowChanges.at(-1)).toEqual({ added: [], rang: [], changed: [], closed: rest.slice(0, 2), here: true })
     expect(remote.heldRows(M1)).toEqual([])
   })
 
