@@ -716,11 +716,14 @@ Gives more work to a harness you started: typed into it once it is free, or give
 works. Then wait for it (harness wait <name>) and read its answer (harness show <name>). Only a harness you started,
 and only while the person allows it (harness settings agents-tell-agents).
 ${ON_MACHINE}`
-const CLOSE_USAGE = `Usage: harness close [--machine <name>] <name> [--now] [--json]
+const CLOSE_USAGE = `Usage: harness close [--machine <name>] <name> [--now] [--with-children | --only] [--json]
 
 Saves the harness's screen and stops it. Its conversation is kept: the person can resume it.
 It is refused while the harness is working or still runs background commands, unless --now. An agent may close only
 harnesses it started: closing another's exits 5.
+When the person closes a harness that started harnesses, it says how many and where first, and asks: close them too,
+keep them as the person's, or cancel. With no terminal to ask on, --with-children closes them too and --only keeps them;
+without either it exits 5 and closes nothing.
 ${ON_MACHINE}`
 
 // src/devices/notice.ts's NOTICE_USAGE, word for word: importing it would load the CLI's config into the runner.
