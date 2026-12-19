@@ -1191,7 +1191,7 @@ export function showCommand(argv: readonly string[], deps: ClientDeps = {}): Pro
         : showNext(s.env, state, t.yours && t.frame.location !== 'cloud', at, tellsHere(o, s.pane), background, named?.sentence)
       const cloud = cloudMeta(t.frame)
       const failure = failureOf(t.frame)
-      const account = accountOf(await accounts, t.frame.id)
+      const known = await accounts
       const result = {
         name: t.frame.name, id: t.frame.id, agent: engineName(t.frame.engine ?? ''), machine: t.machine, state, startedBy,
         folder: t.frame.project?.cwd ?? null, branch: t.frame.project?.branch ?? null,
@@ -1204,12 +1204,12 @@ export function showCommand(argv: readonly string[], deps: ClientDeps = {}): Pro
         ...(failure ? { failure } : {}),
         ...(t.frame.cloud?.links?.length ? { links: t.frame.cloud.links } : {}),
         ...(pendingTell ? { told: { at: new Date(pendingTell.at).toISOString(), taken: false } } : {}),
-        ...account,
+        ...accountOf(known, t.frame.id),
       }
       if (flags.has('--json')) s.out(JSON.stringify(result, null, 1))
       else {
         s.out(`${result.name} on ${result.machine}: ${needsYou ? needsYouSaid(needsYou) : stateSaid(state)} · ${result.agent} · started by ${startedBy}`)
-        for (const line of accountLines(account, s.now())) s.out(line)
+        for (const line of accountLines(known?.get(t.frame.id), s.now())) s.out(line)
         if (named) s.out(named.held ? `held: ${named.sentence}` : named.sentence)
         s.out(`folder: ${tilde(result.folder)}${result.branch ? ` (${result.branch})` : ''}`)
         if (failure) s.out(failedLine(failure))

@@ -18,8 +18,8 @@ const LAST_MS = 8_640_000_000_000_000
 
 type Limit = NonNullable<LabelledAgent['limit']>
 type Switching = NonNullable<LabelledAgent['switching']>
-/** What `ps` and `show` say of an agent. */
-export type AgentAccount = Pick<LabelledAgent, 'account' | 'limit' | 'switching'>
+/** What `ps` and `show` say of an agent, with the reset as they give every time. */
+export interface AgentAccount extends Pick<LabelledAgent, 'account' | 'switching'> { limit?: Omit<Limit, 'resetsAt'> & { resetsAt: string | null } }
 
 /** How the limit of each window is called; a model's by its name, where it has one. */
 const LIMITS: Record<Limit['window'], string> = { '5h': '5-hour limit', week: 'weekly limit', model: 'model limit', other: 'usage limit' }
@@ -59,18 +59,21 @@ const isOneOf = <T extends string>(all: Record<T, unknown>, value: unknown): val
 
 /** What is [known] of one agent. A field that isn't is undefined, which JSON leaves out. */
 export function accountOf(known: ReadonlyMap<string, LabelledAgent> | null, agentId: string): AgentAccount {
-  const its = known?.get(agentId)
-  return { account: its?.account, limit: its?.limit, switching: its?.switching }
+  const its = known?.get(agentId), limit = its?.limit
+  return {
+    account: its?.account,
+    limit: limit && { ...limit, resetsAt: limit.resetsAt === null ? null : new Date(limit.resetsAt).toISOString() },
+    switching: its?.switching,
+  }
 }
 
 /** Whether it runs on an account that only a person with more than one has. */
-export const isOnAnother = ({ account }: AgentAccount): boolean => typeof account === 'string' && account !== SYSTEM_DEFAULT
+export const isOnAnother = ({ account }: Pick<LabelledAgent, 'account'>): boolean => typeof account === 'string' && account !== SYSTEM_DEFAULT
 
 /** `show`'s lines. On System default only at a limit with another account to go to: for a person with one account it says what it
  *  always did. */
-export function accountLines(its: AgentAccount, now: number): string[] {
-  const { account, limit } = its
-  if (!account || !isOnAnother(its) && !limit?.next) return []
+export function accountLines({ account, limit }: Pick<LabelledAgent, 'account' | 'limit'> = {}, now: number): string[] {
+  if (!account || !isOnAnother({ account }) && !limit?.next) return []
   return [`account: ${account}`, ...(limit ? [`limit: ${limitSaid(limit, now)}`] : [])]
 }
 
