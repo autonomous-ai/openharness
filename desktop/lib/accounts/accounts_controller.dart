@@ -20,6 +20,9 @@ typedef SignInAsked = ({
   AccountElsewhere account,
 });
 
+/// The sign-in to begin, or null while the lists that were read don't have its account.
+typedef SignInFinder = SignInAsked? Function();
+
 /// Sends one request to a computer. A refusal is its answer's `error`; it never throws.
 typedef AccountsAsk = Future<Map<String, dynamic>> Function(
   String machineId,
@@ -549,20 +552,25 @@ class AccountsController extends ChangeNotifier {
     );
   }
 
-  /// The sign-in that [shown] asks for, of an account that only other computers have: its choices name it, without an id.
-  /// Null where that isn't one account's name alone, or the account is here already.
-  SignInAsked? signInOffered(AccountChoice shown) {
+  /// Finds the sign-in that [shown] asks for, of an account that only other computers have: its choices name it, without an
+  /// id. Null where the account is here already. It finds none where that isn't one account's name alone, once that limit is
+  /// over, and until a list has the account: one read before its computer told of it doesn't, so that is read again.
+  SignInFinder? signInOffered(AccountChoice shown) {
     final AccountChoice(:machineId, :agentId, :engine, :state) = shown;
-    final said = _agents[(machine: machineId, agent: agentId)]?.to;
-    final computer = computers
-        .where((each) => each.id == machineId)
-        .firstOrNull;
-    final account = state.to != null || said == null
-        ? null
-        : _elsewhere(machineId, engine, said);
-    return computer == null || account == null
-        ? null
-        : (computer: computer, engine: engine, account: account);
+    if (state.to != null) return null;
+    SignInAsked? find() {
+      final said = _agents[(machine: machineId, agent: agentId)]?.to;
+      final computer = computers
+          .where((each) => each.id == machineId)
+          .firstOrNull;
+      final account = said == null ? null : _elsewhere(machineId, engine, said);
+      return computer == null || account == null
+          ? null
+          : (computer: computer, engine: engine, account: account);
+    }
+
+    if (find() == null) _readAfresh(machineId);
+    return find;
   }
 
   /// The person's [tap] under [shown]. One that comes after the agent went on, or while another is on its way, is none.

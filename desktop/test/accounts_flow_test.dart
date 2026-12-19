@@ -1093,6 +1093,12 @@ void main() {
         expect(find.byType(AccountsSection), findsOneWidget);
         expect(panel, findsNothing);
         expect(studio.added, 1);
+
+        // Asked for again from the pane, it is in the folder made for it.
+        await window.leaveSettings();
+        await signIn(window);
+        expect(panel, findsOneWidget);
+        expect(studio.added, 1);
       });
 
       for (final (what, act) in <(String, Future<void> Function(_Window))>[
@@ -1103,7 +1109,11 @@ void main() {
             await window.tap(find.text('Accounts').first);
           },
         ),
-        ('closed Settings', (window) => window.leaveSettings()),
+        // Its page is there still, fading.
+        (
+          'closed Settings',
+          (window) => window.tester.sendKeyEvent(LogicalKeyboardKey.escape),
+        ),
         (
           'pressed something else',
           (window) async {

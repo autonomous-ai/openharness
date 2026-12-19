@@ -3481,7 +3481,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
   Future<void> _settings([
     SettingsSection? section,
     String? accountsOn,
-    SignInAsked? signInTo,
+    SignInFinder? signInTo,
   ]) => _dialog(
     () => showSettingsScreen(
       context,
@@ -3496,7 +3496,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
     ),
   );
 
-  void _openAccounts(String machineId, {SignInAsked? signInTo}) =>
+  void _openAccounts(String machineId, {SignInFinder? signInTo}) =>
       unawaited(_settings(SettingsSection.accounts, machineId, signInTo));
 
   void _titlebarCoverChanged() {
@@ -6138,7 +6138,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
       ),
     );
     if (opens == null || !mounted) return;
-    await _settings(SettingsSection.accounts, null, opens.signInTo);
+    await _settings(SettingsSection.accounts, null, () => opens.signInTo);
   }
 
   void _openPaneAgents(String machineId, String agentId) {

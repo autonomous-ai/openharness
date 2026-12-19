@@ -17939,8 +17939,8 @@ class AppNotifier extends ChangeNotifier {
   bool Function(String machineId, String agentId)? canChangeCompanionAgent;
   void Function(String machineId, String agentId)? openAgentPicker;
 
-  /// Opens Settings on the accounts of that computer, and begins the sign-in [signInTo] there. Null when no screen can.
-  void Function(String machineId, {SignInAsked? signInTo})? openAccounts;
+  /// Opens Settings on the accounts of that computer, and begins the sign-in [signInTo] finds there. Null when no screen can.
+  void Function(String machineId, {SignInFinder? signInTo})? openAccounts;
 
   /// Shows the person a message once a switch is done (the handoff hints). Set by the screen on
   /// top, which shows it as a snack bar; null when no screen is listening.

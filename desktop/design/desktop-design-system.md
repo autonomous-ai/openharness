@@ -1191,8 +1191,9 @@ line is as tall as any pane note. Buttons are accent text with 8 points between
 them. At a limit, with the triangle mark: `Personal hit its limit (resets 3:45
 pm)`, `Switch to Work` and `Wait`, with ` · 2 background commands will stop` when
 the switch ends them, or ` · Sign in to Work on Mac Studio`, the agent's computer,
-with `Sign in` (opens that computer's Accounts page, and begins there for an
-account that only another computer has) and `Wait`; or `Every Claude Code account
+with `Sign in` (opens that computer's Accounts page at once, and begins there for
+an account that only another computer has: once, as soon as the page's list has
+it, and no more after the person did something else there) and `Wait`; or `Every Claude Code account
 is at its limit · first reset 3:45 pm (Work)`, `Wait` and, with room there, `Use
 Codex`. With the arrows mark: `Switches to Work when this turn ends` and `Cancel`,
 `Switching to Work…`, `Switched from Personal (limit) to Work · same
