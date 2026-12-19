@@ -458,16 +458,21 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   /** Whether the core can bring an agent back on another account. One that doesn't say may be able to: the switch asks again. */
   const canMove = (): Promise<boolean> => door.moves().catch(() => true)
 
-  /** One tap on a row: go, wait, go back, or cancel; or an account picked by name for that agent. */
-  async function switchAgent({ agentId, stop, action, to, mayEnd = 0 }: Record<string, unknown>): Promise<Record<string, unknown>> {
+  /** One tap on a row: go, wait, dismiss, go back, or cancel; or an account picked by name for that agent. [menu]: the rows of
+   *  Claude Code's own menu at that limit, where the person saw it open as they chose to wait. */
+  async function switchAgent({ agentId, stop, action, to, mayEnd = 0, menu = [] }: Record<string, unknown>): Promise<Record<string, unknown>> {
     if (!isText(agentId) || !isCount(mayEnd)) return INVALID
     if (action === 'cancel') return switcher.cancel(agentId) || switcher.dismiss(agentId) ? { ok: true } : { error: 'NOT_FOUND' }
     if (isText(to) && stop === undefined && action === undefined) return pick(agentId, to, mayEnd)
     if (!isText(stop)) return INVALID
-    if (action === 'wait') {
+    if (action === 'wait' || action === 'dismiss') {
+      if (!Array.isArray(menu) || !menu.every(isText)) return INVALID
       // Both: what became of the switch, and the choice that is still there.
       const read = switcher.dismiss(agentId, stop)
-      return choices.wait(agentId, stop) || read ? { ok: true } : { error: 'STALE_STOP' }
+      if (!choices.wait(agentId, stop) && !read) return { error: 'STALE_STOP' }
+      // Its line is gone, whatever comes of this.
+      if (action === 'wait') door.waitAtLimitMenu(agentId, menu).catch((error: unknown) => { log(`limit menu not answered · ${errorKind(error)}`) })
+      return { ok: true }
     }
     if (action !== 'switch' && action !== 'back') return INVALID
     const row = running.get(agentId), choice = choices.at(agentId)

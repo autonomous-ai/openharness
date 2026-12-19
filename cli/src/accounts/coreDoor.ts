@@ -3,7 +3,7 @@
  * (agentClient/daemon.ts), opened for one request and closed after it.
  */
 import { AgentClientError, DEFAULT_TIMEOUT_MS, openDaemon, whereFor, type Daemon } from '../agentClient/daemon.js'
-import { LIMIT_MENU_STOP } from '../cable/limitMenu.js'
+import { LIMIT_MENU_STOP, limitMenuWait } from '../cable/limitMenu.js'
 import type { AgentView } from '../core/api.js'
 import type { AccountEngine, UsageWindow } from './types.js'
 
@@ -27,6 +27,9 @@ export interface CoreDoor {
   /** Closes Claude Code's usage-limit menu, and waits until the core has let go of its question, MENU_GONE_MS at most. False
    *  when it wasn't there, or is still. */
   closeLimitMenu(row: AgentView): Promise<boolean>
+  /** Has Claude Code wait at that menu, and go on by itself once the limit resets. [rows]: the menu's, as a client was told them.
+   *  False: the pane doesn't show it, and nothing was pressed. Rejects when the answer wasn't taken. */
+  waitAtLimitMenu(agentId: string, rows: readonly string[]): Promise<boolean>
   /** Brings the agent back in [home] (null: the machine's default) with the conversation [sessionId], whose transcript was
    *  [bytes] long as it was copied there. It is sent once: with no answer, its end is asked for by its [creationId], a new one
    *  for each try, as the core answers one it knows with that one's end. Rejects with RESTART_UNCONFIRMED when the end is
@@ -233,6 +236,14 @@ export function createCoreDoor(connect: () => Promise<Daemon> = () => openDaemon
       // When that can't be seen, the next look says what there is.
       try { await watched(row, over.signal, isGone).catch(() => {}) } finally { clearTimeout(timer) }
       return true
+    },
+    async waitAtLimitMenu(agentId, rows) {
+      const wait = limitMenuWait(rows)
+      if (!wait) return false
+      const { ok, error } = await ask('question_response', { agentId, ...wait, requestId: '' })
+      if (ok === true) return true
+      if (error === 'STALE_QUESTION') return false
+      throw refusal(error, 'Harness did not answer the limit menu.')
     },
     async restart({ row: { agentId }, sessionId, home, bytes, commandsMayEnd, creationId }) {
       const line = await open()

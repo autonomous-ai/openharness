@@ -58,7 +58,7 @@ export interface Choices {
   isIn(agentId: string, sessionId: string): void
   /** It runs again: the stop it ended at is told once more, and counts. */
   back(agentId: string): void
-  /** The person's `Wait`. False: not the stop it shows. */
+  /** The person waits, or dismissed it. False: not the stop it shows. */
   wait(agentId: string, stopId: string): boolean
   /** A switch took it. */
   answered(agentId: string, stopId: string): void
