@@ -7,6 +7,7 @@ import { PaneInbox } from './inbox.js'
 import { ATTEMPT_MS, deliveryKey, FINISHED_KEEP_MS, HOOKLESS_MS, Mailbox, MAX_BACKOFF_MS, PARK_MS, PARKED_MAX_MS, PUMP_MS, type MailboxAgent, type MailboxDeps } from './mailbox.js'
 import { deliveryLine, LIMITS, NOTICE_TEXT, paneNotice, type DeliveryStatus, type Message, type Why } from './model.js'
 import { MessageStore } from './store.js'
+import { LEFT_UNREADABLE } from '../lib/sessionInput.js'
 
 /** The mailbox's words for news, for a working agent no tool call took it from, and for a message typed but not sent. */
 const FYI_REASON = deliveryLine('NEWS_WAITS')
@@ -287,6 +288,8 @@ describe('Agent Messages\' mailbox', () => {
     }
     t.event(t.accept(message('m0000002')).attempt!.id, 'rejected', 'queue_full')
     expect(last()).toEqual({ state: 'queued', reason: 'queue_full', code: undefined })
+    t.event(t.accept(message('m0000007')).attempt!.id, 'rejected', LEFT_UNREADABLE)
+    expect(last()).toEqual({ state: 'queued', reason: LEFT_UNREADABLE, code: undefined })
     t.tick(HOOKLESS_MS)
     t.mailbox.pump()
     expect(t.statuses.filter((s) => s.messageId === 'm0000001').at(-1)).toMatchObject(said('queued', 'NO_TOOL_CALL'))

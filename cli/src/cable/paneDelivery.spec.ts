@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentView, CoreApi, TurnDelivery } from '../core/api.js'
 import type { RegisteredSession } from '../lib/registry.js'
-import { BOX_NOT_EMPTY, SessionInputController, TYPED_MID_TURN } from '../lib/sessionInput.js'
+import { BOX_NOT_EMPTY, LEFT_UNREADABLE, SessionInputController, TYPED_MID_TURN } from '../lib/sessionInput.js'
 import type { TerminalActionResult } from '../lib/terminalTypes.js'
 import { readInlineScreen } from '../testing/inlineScreen.js'
 import { inlineSubmission } from '../testing/inlineSubmission.js'
@@ -203,10 +203,10 @@ describe('PaneDelivery', () => {
 
   // Typed, its Enter withheld: a screen opened between the two (lib/messageHolds.ts `messageWithheldText`), and the words
   // wait in the agent's prompt box, which a press again cannot pass: the core types into no box with words in it (#5324).
-  it('rejected with its Enter withheld says the words wait in its prompt', async () => {
+  it.each(['enter_withheld', LEFT_UNREADABLE])('rejected with words in its prompt, or that may be (%s), says they wait there', async (reason) => {
     const r = rig()
     const answer = r.pane.send('h', 'yes', 'docs')
-    r.tell(r.id(1), 'rejected', 'enter_withheld')
+    r.tell(r.id(1), 'rejected', reason)
     expect(await answered(answer)).toStrictEqual({ ok: false, message: 'Not sent. Words wait in its prompt.' })
   })
 

@@ -1,0 +1,92 @@
+/**
+ * The person's accounts on the real daemon (services/accounts.ts), in the edge host and in the core's process, as on
+ * Windows: System default and an added account of each engine, each signed in as somebody made up, and the same list once
+ * the daemon was restarted. The engines are the fakes: nobody signs in to anything.
+ */
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
+import { claudeReportPath } from '../src/lib/quotaReports.js'
+import { LocalClient } from './harness/client.js'
+import { fakeEngineShim, IsolatedDaemon, until } from './harness/daemon.js'
+
+type Json = Record<string, any>
+const RESETS = Math.floor(Date.now() / 1000) + 3 * 3600
+const FOLDERS = { claude: 'added-claude-folder', codex: 'added-codex-folder' } as const
+
+describe('the accounts', () => {
+  let daemon: IsolatedDaemon | undefined
+  afterEach(async () => { await daemon?.close(); daemon = undefined })
+
+  it.each<[string, Record<string, string>]>([
+    ['in the edge host', {}],
+    ["in the core's process, as on Windows", { HARNESSD_SERVICES: 'none' }],
+  ])('%s: each on the list with its state and usage, under the id usage_read knows, the same after a restart, and in no log', async (_, env) => {
+    const d = daemon = await IsolatedDaemon.create({ env })
+    onTestFailed(() => { console.log(`---- daemon log\n${d.log().split('\n').slice(-80).join('\n')}`) })
+    for (const engine of ['claude', 'codex'] as const) writeFileSync(join(d.binDir, engine), fakeEngineShim(engine, { ...d.engineConfig, accounts: {} }), { mode: 0o755 })
+
+    const home = d.env.HOME!
+    const signIn = (folder: string, account: Json): string => {
+      mkdirSync(folder, { recursive: true })
+      writeFileSync(join(folder, 'fake-account.json'), JSON.stringify(account))
+      return folder
+    }
+    const claude = (name: string, plan: string) => ({ email: `${name}@example.invalid`, orgId: `org-${name}`, orgName: `Organization of ${name}`, subscriptionType: plan })
+    const codex = (name: string, usedPercent: number) => ({ accountId: `account-${name}`, rateLimits: { primary: { usedPercent, windowDurationMins: 300, resetsAt: RESETS } } })
+    signIn(join(home, '.claude'), claude('ada', 'max'))
+    signIn(d.engineConfig.codexHome, codex('ada', 12))
+    const added = {
+      claude: signIn(join(home, FOLDERS.claude), claude('grace', 'pro')), codex: signIn(join(home, FOLDERS.codex), codex('grace', 34)),
+    }
+    const reported = (usedPercent: number, folder?: string): void => {
+      const file = claudeReportPath(d.dataDir, folder)
+      mkdirSync(dirname(file), { recursive: true, mode: 0o700 })
+      writeFileSync(file, JSON.stringify({ v: 1, at: Date.now(), five_hour: { used_percentage: usedPercent, resets_at: RESETS } }), { mode: 0o600 })
+    }
+
+    await d.start()
+    reported(56); reported(78, added.claude)
+    const list = async (client: LocalClient): Promise<Json[]> => {
+      const answer = await client.request('accounts_list', {}, 60_000)
+      expect(answer.error, JSON.stringify(answer)).toBeUndefined()
+      return answer.engines
+    }
+    const shown = (engines: Json[]) => engines.map((each) => each.accounts.map((row: Json) =>
+      [row.email, row.organization, row.plan, row.state, row.number, row.inUse, row.usage.map((read: Json) => [read.window, read.usedPercent, read.resetsAt])]))
+
+    let client = await LocalClient.connect(d)
+    // The edge host connects a moment after the core is up.
+    expect((await until('the accounts service', () => list(client), 60_000)).map((each) => each.accounts.length)).toEqual([1, 1])
+    const ids: Json = {}
+    for (const engine of ['claude', 'codex'] as const) {
+      const answer = await client.request('accounts_add', { engine, path: added[engine] }, 60_000)
+      expect(answer.account, JSON.stringify(answer)).toMatchObject({ engine, home: added[engine], made: false })
+      ids[engine] = answer.account.id
+    }
+    const before = await list(client)
+    const of = (usedPercent: number) => [['five_hour', usedPercent, RESETS * 1000]]
+    expect(shown(before)).toEqual([
+      [['ada@example.invalid', 'Organization of ada', 'max', 'in', null, true, of(56)], ['grace@example.invalid', 'Organization of grace', 'pro', 'in', 1, false, of(78)]],
+      [[null, null, null, 'in', null, true, of(12)], [null, null, null, 'in', 1, false, of(34)]],
+    ])
+    expect(before.map((each) => each.accounts[1].id)).toEqual([ids.claude, ids.codex])
+    for (const { engine, accounts } of before) for (const { id, key } of accounts) {
+      const { providers } = await client.request('usage_read', { profile: { engine, id } }, 60_000)
+      expect(providers).toEqual([expect.objectContaining({ provider: engine, account: key, outcome: 'answered' })])
+    }
+    client.close()
+
+    await d.restart()
+    client = await LocalClient.connect(d)
+    // The usage service connects beside the accounts', a moment after them at times.
+    const after = await until('the accounts and their usage after a restart', async () => {
+      const engines = await list(client)
+      expect(shown(engines)).toEqual(shown(before))
+      return engines
+    }, 60_000)
+    expect(after.map((each) => each.accounts.map((row: Json) => [row.id, row.key]))).toEqual(before.map((each) => each.accounts.map((row: Json) => [row.id, row.key])))
+    client.close()
+    expect(d.log()).not.toMatch(/example\.invalid|Organization of|org-(?:ada|grace)|account-(?:ada|grace)|added-(?:claude|codex)-folder/)
+  })
+})

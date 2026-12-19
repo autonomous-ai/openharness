@@ -135,7 +135,8 @@ message after it. It needs no entry in the core's list of turn deliverers.
   - Claude Code: `claude auth status --json` gives the email, organization and plan. The account key is a hash of the
     email and the stored login's organization, made as `accountKey` makes Codex's. When the two organizations it prints
     differ, the identity is unknown.
-  - Codex: the account its app-server already names.
+  - Codex: its app-server. The id it names is the ChatGPT workspace's, and each user of one has limits of their own, so
+    the key is a hash of the user's email, which it answers too, and that id. With no email the identity is unknown.
 - The key is the same on every machine. The name shown is the person's own (Rename), else what the CLI says. A name, a
   place in the order and the number in `Account 2` belong to the account, so they go to the person's other linked
   machines, as a cooldown does: by its key, each with the time it was changed, and nothing else. System default is a
@@ -425,16 +426,24 @@ account folder would bring the agent back without them, and its subagents on oth
 
 - **A folder Harness made** (by `Add account`) takes them from System default: when it is made, and again before a
   switch into it, if they changed.
-  - `skills`, `agents`, `commands` and `CLAUDE.md` are copied file by file. A file that account changed or deleted
-    itself is left as it is. `plugins` is copied too, with the paths inside its records pointed at the new folder.
+  - `skills`, `agents`, `commands`, `rules`, `output-styles`, `CLAUDE.md` and `keybindings.json` are copied file by
+    file. A file that account changed or deleted itself is left as it is. `plugins` is copied too, with the paths inside
+    its records pointed at the new folder.
+  - A link among them comes as a link to the same place, never as the files behind it: it stays up to date, and another
+    tool's folder, its login too, is not copied. One that leads to a login of these accounts doesn't come. Where a link
+    can't be made (a file's, on Windows without the right), it is left out and counted.
   - Settings are merged by key, and what that account changed itself is kept. Keys, tokens, sign-in helpers, and
     Harness's own hooks and permission rules, which it installs per folder, are left out.
   - MCP servers: those of Harness's connections, as a create adds them today. The person's own, from `.claude.json`, are
-    merged by name; nothing else of that file is kept, logged or used.
+    merged by name, whole, also one that holds a key: it is the same person on the same computer, and without its servers
+    an agent would lose its tools at a switch. They go only into a folder Harness made, whose `.claude.json` is the
+    person's alone to read (0600). No value of a server's `env` or headers is in a log line, an error or an answer to
+    an app. Nothing else of that file is kept, logged or used.
 - **A folder the person made** is used as it is. If Claude Code asks a question of its own there as it starts, such as
   about a project's MCP server approved only in the old account, the start runs out of time and the harness goes back.
   Harness answers no such question for the person, and never writes to the project.
-- Codex: the same for `config.toml`, `AGENTS.md`, `skills` and `prompts`.
+- Codex: the same for `config.toml`, `AGENTS.md`, `AGENTS.override.md`, `rules`, `skills` and `prompts`. Another model
+  provider never comes: it would take the account off its subscription.
 
 ### The accounts screen
 

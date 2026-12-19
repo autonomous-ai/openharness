@@ -1,10 +1,35 @@
-import { describe, expect, it, vi } from 'vitest'
-import { ENGINE_PROBE_REQUESTS } from '../core/api.js'
+import { EventEmitter } from 'node:events'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { PassThrough } from 'node:stream'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createAccountStore, readAccountFolder, type AccountStore } from '../accounts/store.js'
+import { ENGINE_PROBE_REQUESTS, type Asker } from '../core/api.js'
 import { ENGINES } from '../engines/types.js'
+import { LINKED_FILE as CLAUDE_LINKED } from '../lib/claudeHomes.js'
+import { linkClaudeProfile } from '../lib/claudeProfiles.js'
+import { LINKED_FILE as CODEX_LINKED } from '../lib/codexHomes.js'
+import { linkCodexProfile } from '../lib/codexProfiles.js'
 import { supportsFirstPrompt } from '../lib/engineLaunch.js'
 import type { EngineAvailability, probeEngines } from '../lib/engineProbe.js'
+import { EngineSignIns, SIGN_IN_PINS, type EngineLogin } from '../lib/engineSignIn.js'
 import { fakeCore } from '../testing/fakeCore.js'
 import { startEngineProbe } from './engineProbe.js'
+import { processCoreApi } from './processCoreApi.js'
+
+/** The real one, which a test may hold back. */
+vi.mock('../accounts/store.js', async (original) => {
+  const real = await original<typeof import('../accounts/store.js')>()
+  return { ...real, readAccountFolder: vi.fn(real.readAccountFolder) }
+})
+
+/** What the person's shell sets, and whether it says so when it is asked. */
+const shell = vi.hoisted(() => ({ sets: {} as Record<string, string>, answers: true, fails: false }))
+vi.mock('../lib/loginShellEnv.js', async (original) => ({
+  ...await original<typeof import('../lib/loginShellEnv.js')>(), warmLoginShellEnvironment: async () => shell.sets,
+  loginShellAnswers: async () => { if (shell.fails) throw new Error('fixture'); return shell.answers },
+}))
 
 const OWNER = { local: true, owner: true }
 const GUEST = { local: false, owner: false, guest: 'kim@acme.io' }
@@ -87,5 +112,184 @@ describe('which engines this machine has, asked before a create', () => {
     expect(await requests.engine_sign_in!({ operationId: 'op1', engine: 'claude' }, OWNER)).toEqual({ ok: true, state: 'page', asked: 'claude' })
     expect(await requests.engine_sign_in!({ operationId: 'op1', engine: 'claude' }, GUEST)).toEqual({ error: 'OWNER_REQUIRED' })
     expect(read).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('an added account signed in, named by its id', () => {
+  const NOT_FOUND = { error: 'ACCOUNT_NOT_FOUND' }
+  let root = '', data = ''
+  let store: AccountStore
+  let read: ReturnType<typeof vi.fn<EngineSignIns['read']>>
+
+  const folder = (name: string): string => { const path = join(root, name); mkdirSync(path, { recursive: true }); return path }
+  const idOf = (home: string): string => (['claude', 'codex'] as const).flatMap((engine) => store.list(engine)).find((account) => account.home === home)!.id
+  /** The service as the edge host runs it: the core it is given there knows no machine id and no agent. */
+  const requestsWith = (signIns: Pick<EngineSignIns, 'read'>) => startEngineProbe(processCoreApi(data, 'engineProbe'), { signIns })
+  const asks = (payload: Record<string, unknown>, asker: Asker = OWNER) => requestsWith({ read }).engine_sign_in!({ operationId: 'op1', ...payload }, asker)
+
+  beforeEach(async () => {
+    root = realpathSync(mkdtempSync(join(tmpdir(), 'account-sign-in-')))
+    data = folder('data')
+    for (const name of ['HOME', 'USERPROFILE']) vi.stubEnv(name, root)
+    for (const name of ['CLAUDE_CONFIG_DIR', 'CODEX_HOME']) vi.stubEnv(name, undefined)
+    symlinkSync(folder('really'), join(root, 'a link'), 'junction')
+    for (const home of [folder('work'), join(root, 'a link')]) linkClaudeProfile(home, 'machine-1')
+    linkCodexProfile(folder('team'))
+    store = createAccountStore(data, { machineId: 'machine-1', now: Date.now })
+    await store.look()
+    read = vi.fn<EngineSignIns['read']>(async () => ({ ok: true, state: 'starting' }))
+    vi.mocked(readAccountFolder).mockClear()
+  })
+  afterEach(() => {
+    Object.assign(shell, { sets: {}, answers: true })
+    vi.unstubAllEnvs()
+    rmSync(root, { recursive: true, force: true })
+    for (const file of [CLAUDE_LINKED, CODEX_LINKED]) rmSync(file, { force: true })
+  })
+
+  it('signs in under its folder, by the very text it was linked by', async () => {
+    for (const [engine, name] of [['claude', 'work'], ['claude', 'a link'], ['codex', 'team']] as const) {
+      const home = join(root, name), account = idOf(home)
+      expect(await asks({ account, start: true })).toEqual({ ok: true, state: 'starting' })
+      expect(read).toHaveBeenLastCalledWith({ operationId: 'op1', account, start: true }, { engine, home })
+    }
+  })
+
+  it('is not found for System default, one removed, one whose folder is gone, and one nobody has: nothing starts', async () => {
+    const removed = idOf(join(root, 'work')), gone = idOf(join(root, 'team'))
+    await store.remove(removed)
+    rmSync(join(root, 'team'), { recursive: true })
+    const defaults = (['claude', 'codex'] as const).map((engine) => store.list(engine)[0]!.id)
+    for (const account of [...defaults, removed, gone, 'nobody', '', null, 7]) {
+      expect(await asks({ account, start: true })).toEqual(NOT_FOUND)
+      // Nor does an engine beside it sign System default out.
+      expect(await asks({ account, engine: 'claude', start: true })).toEqual(NOT_FOUND)
+    }
+    expect(read).not.toHaveBeenCalled()
+  })
+
+  // Claude Code and Codex take their folder from the shell: a login there would be in the place of System default's.
+  it("is not found for a folder that is System default's by the shell's environment alone", async () => {
+    const [work, team] = ['work', 'team'].map((name) => join(root, name))
+    shell.sets = { CLAUDE_CONFIG_DIR: work, CODEX_HOME: team }
+    for (const home of [work, team]) expect(await asks({ account: idOf(home), start: true })).toEqual(NOT_FOUND)
+    expect(read).not.toHaveBeenCalled()
+  })
+
+  // The shell may set that very folder as System default's, and the login there would take the place of the person's own.
+  it("doesn't start in a folder the person linked while their shell says nothing, and starts in one Harness made", async () => {
+    const made = folder('.harness/claude-profiles/new')
+    linkClaudeProfile(made, 'machine-1')
+    await store.look()
+    shell.answers = false
+    for (const name of ['work', 'team']) {
+      expect(await asks({ account: idOf(join(root, name)), start: true }))
+        .toEqual({ error: 'SHELL_NOT_READ', detail: "Couldn't read your shell's setup. Try again." })
+    }
+    expect(read).not.toHaveBeenCalled()
+    await asks({ account: idOf(made), start: true })
+    // One that runs is followed, and ended, all the same.
+    for (const payload of [{}, { cancel: true }]) await asks({ account: idOf(join(root, 'work')), ...payload })
+    expect(read).toHaveBeenCalledTimes(3)
+    shell.answers = true
+    expect(await asks({ account: idOf(join(root, 'work')), start: true })).toEqual({ ok: true, state: 'starting' })
+  })
+
+  it('says that its folder does not answer, never that there is no such account', async () => {
+    vi.mocked(readAccountFolder).mockRejectedValueOnce(Object.assign(new Error('ETIMEDOUT'), { code: 'ETIMEDOUT' }))
+    expect(await asks({ account: idOf(join(root, 'work')), start: true }))
+      .toEqual({ error: 'NOT_ANSWERING', detail: "That account's folder doesn't answer. Try again." })
+    expect(read).not.toHaveBeenCalled()
+  })
+
+  it('holds up none after it when the look at one fails', async () => {
+    const { engine_sign_in: signIn } = requestsWith({ read }), account = idOf(join(root, 'work'))
+    shell.fails = true
+    const failed = expect(signIn!({ operationId: 'op1', account, start: true }, OWNER)).rejects.toThrow('fixture')
+    const next = signIn!({ operationId: 'op2', account }, OWNER)
+    await failed
+    shell.fails = false
+    expect(await next).toEqual({ ok: true, state: 'starting' })
+    expect(read).toHaveBeenCalledTimes(1)
+  })
+
+  // Who the computer is shared with may control it, and is its `owner` so; the accounts are the person's own.
+  it.each<[string, Asker]>([['a guest', GUEST], ['one the computer is shared with', { local: false, owner: true, accountOwner: false }]])(
+    'is refused for %s', async (_, asker) => {
+      expect(await asks({ account: idOf(join(root, 'work')), start: true }, asker)).toEqual({ error: 'OWNER_REQUIRED' })
+      // Nor may they end whatever sign-in waits there, which a cancel with no operation id does.
+      expect(await asks({ account: idOf(join(root, 'work')), operationId: undefined, cancel: true }, asker)).toEqual({ error: 'OWNER_REQUIRED' })
+      expect(readAccountFolder).not.toHaveBeenCalled()
+      expect(read).not.toHaveBeenCalled()
+    })
+
+  it("is signed in from another computer of the person's", async () => {
+    expect(await asks({ account: idOf(join(root, 'work')), start: true }, { local: false, owner: true, accountOwner: true }))
+      .toEqual({ ok: true, state: 'starting' })
+  })
+
+  it("asks for no account's folder for the phone", async () => {
+    await asks({ engine: 'claude' }, { local: false, owner: true })
+    expect(read.mock.calls).toEqual([[{ operationId: 'op1', engine: 'claude' }]])
+    expect(readAccountFolder).not.toHaveBeenCalled()
+  })
+
+  // Its folder may be slow to answer. A cancel that went first would find nothing to end, and the login would then start
+  // with nobody at its page, its Codex account signed out.
+  it('a cancel never passes the start it was sent after', async () => {
+    const account = { engine: 'codex' as const, home: join(root, 'team') }
+    let answers = (): void => {}
+    vi.mocked(readAccountFolder)
+      .mockImplementationOnce(() => new Promise((resolve) => { answers = () => resolve(account) }))
+      .mockImplementationOnce(async () => account)
+    const { engine_sign_in: signIn } = requestsWith({ read })
+    const start = signIn!({ operationId: 'op1', account: 'a1', start: true }, OWNER)
+    const cancel = signIn!({ operationId: 'op1', account: 'a1', cancel: true }, OWNER)
+    await new Promise((resolve) => { setImmediate(resolve) })
+    expect(read).not.toHaveBeenCalled()
+    answers()
+    await Promise.all([start, cancel])
+    expect(read.mock.calls.map(([{ start: starts, cancel: cancels }]) => [starts, cancels])).toEqual([[true, undefined], [undefined, true]])
+  })
+
+  describe('with the sign-ins themselves', () => {
+    const PAGE = `https://auth.openai.com/oauth/authorize?client_id=${SIGN_IN_PINS.codex.client}`
+      + `&redirect_uri=${encodeURIComponent('http://localhost:1455/auth/callback')}&state=s`
+    const callback = 'http://localhost:1455/auth/callback?code=c&state=s'
+    const child = () => Object.assign(new EventEmitter(), {
+      stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), exitCode: null as number | null, signalCode: null,
+    })
+    let login: ReturnType<typeof child>
+    const start = vi.fn((): EngineLogin => {
+      login = child()
+      return { child: login as never, end: () => { login.exitCode = 1 }, done: () => {} }
+    })
+    const replay = vi.fn(async () => 302)
+    const recorded = vi.fn()
+    let ask: (payload: Record<string, unknown>) => unknown
+
+    beforeEach(() => {
+      for (const mock of [start, replay, recorded]) mock.mockClear()
+      const { engine_sign_in: signIn } = requestsWith(new EngineSignIns(start, replay, undefined, recorded, recorded, recorded))
+      ask = (payload) => signIn!({ operationId: 'op1', ...payload }, OWNER)
+    })
+
+    it('refuses an engine beside an account: nothing starts', async () => {
+      const account = idOf(join(root, 'team'))
+      for (const engine of ['codex', 'claude', null]) expect(await ask({ account, engine, start: true })).toEqual({ error: 'INVALID_REQUEST' })
+      expect(start).not.toHaveBeenCalled()
+    })
+
+    it('one removed while its page is open takes no redirect', async () => {
+      const account = idOf(join(root, 'team'))
+      expect(await ask({ account, start: true })).toEqual({ ok: true, state: 'starting' })
+      login.stderr.write(`navigate to this URL to authenticate:\n\n${PAGE}\n`)
+      await vi.waitFor(async () => expect(await ask({ account })).toEqual({ ok: true, state: 'page', url: PAGE, codeUrl: null }))
+      await store.remove(account)
+      for (const sent of [{ callback }, { code: 'c' }, {}, { start: true }]) expect(await ask({ account, ...sent })).toEqual(NOT_FOUND)
+      expect(replay).not.toHaveBeenCalled()
+      expect(start).toHaveBeenCalledTimes(1)
+      login.emit('close', 1)
+    })
   })
 })

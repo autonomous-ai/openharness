@@ -15071,7 +15071,8 @@ class AppNotifier extends ChangeNotifier {
     String engine,
   ) async {
     if (engine != 'claude' && engine != 'codex') return const [];
-    // Profile requests are not sealed for the relay, so only this computer's own daemon is asked.
+    // Only this computer's own daemon is asked. Profile requests are sealed for the relay, so that is
+    // no longer what keeps another computer's accounts out of here.
     if (stateOf(machineId)?.isLocalMachine != true) return const [];
     final observed = {
       for (final a in stateOf(machineId)?.agents ?? const <Agent>[])

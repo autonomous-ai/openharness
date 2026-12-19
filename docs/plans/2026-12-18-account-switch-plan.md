@@ -101,8 +101,8 @@ Input the spec does not name and that is most likely to bite. Each is a test in 
 
 1. **The laptop slept past the reset.** The choice is gone at the wake, and a tap on a stale row answers `STALE_STOP`
    and closes nothing (2.23, 2.16).
-2. **Skills and agents that are links**, as people who keep dotfiles have them: what they point at is copied; a link
-   loop or a dead link is skipped, and the rest still comes (2.10).
+2. **Skills and agents that are links**, as people who keep dotfiles have them: the link comes, to the same place; a
+   link loop or a dead link is skipped, and the rest still comes (2.10).
 3. **An account folder moved or deleted by hand** while it is the account in use: shown as missing, skipped, and a new
    agent starts on System default (2.2, 4.7).
 4. **The disk fills during the copy:** no half file under the real name, nothing closed, the row says why (2.24, 2.8).
@@ -169,6 +169,44 @@ one, with its own link to the core. Signing in stays where it is, in `src/lib/en
 ## Part 2: the accounts service (CLI)
 
 Nothing offers a switch when this lands: no client asks, and no account is added.
+
+**Two pull requests** ([part 2's spec](2026-12-18-account-switch-service-design.md), which wins where this plan differs):
+
+| Task | 2A: accounts | 2B: the switch |
+|---|---|---|
+| 2.1 | `AccountEngine`, `Account`, `Identity`, `LimitWindow`, `UsageWindow`, `Cooldown`, `SharedAccount`, and `Heard` below | `Stop`, `SwitchWhy`, `SwitchBy`, `AccountState`, `SwitchRecord`, `SwitchEnd` |
+| 2.2 | All but 2B's | `pickedAt` by agent, `cooldowns`, `endCooldown` (with the model, for a model's week), the limits `use` sets aside, `handled`, `handle`, `switches`, `saveSwitch`, `endSwitch` |
+| 2.7 | `fromReading` | `cooldownOf`, `counts`, `blocked`, `nextAccount` |
+| 2.12 | `link` | The rest |
+| 2.14 | All but 2B's, with `Heard` | A limit set aside here stays aside |
+| 2.16 | The service and its place in the edge host; `accounts_list`, `_update`, `_add`, `_remove`, `_sync` | `accounts_choices`, `accounts_switch`, the frame's `accountState` |
+| 2.17 | The seal of 2A's requests | The seal of the other two |
+| 2.18 | Identity, logout, usage, sign-in | Limits, the menu, the account screen, refusals, models |
+| 2.20 | The fleet's cooldown, names and order; the heap during a setup; the footprint | A limit set aside on one computer stays aside there; the kills at each step; the heap during a copy |
+| 2.21 | The account added, signed in and removed | The rest |
+| 2.22 | Its own half | Its own half |
+| Whole | 2.3, 2.4, 2.10, 2.11, 2.15, 2.24 to 2.28, 2.30 | 2.5, 2.6, 2.8, 2.9, 2.13, 2.19, 2.23 |
+
+A type, a method or a request lands with the pull request that uses it, so neither leaves code nothing calls.
+
+**Who is signed in where, and the newest reading** (2.1, 2.2, 2.14, 2.16):
+
+```ts
+/** What a linked computer last said of the accounts signed in there. `windows`: its last reading of each. */
+export interface Heard { machineId: string; at: number; accounts: { engine: AccountEngine; key: string; windows: UsageWindow[] }[] }
+```
+
+- `AccountStore` gains `heard(entry: Heard): Promise<void>`, which replaces that computer's whole entry (of an account it
+  still names, the newest reading of each window stays until its reset), `elsewhere(): Heard[]`, and `unlinked(machineIds)`, which drops the others. `rules.ts` gains `newest(readings: readonly
+  UsageWindow[][]): UsageWindow[]`: for each window, and each model's, the one with the latest `at`.
+- `accounts_sync` answers with the answering computer's own `accounts` beside its `News`. A `put` carries none.
+- `accounts_list`: `usage` is the newest of this computer's reading and the heard ones; each engine gains `notHere: [{
+  key, number, name, computers: [machineId] }]`, the accounts signed in on another computer and on no folder here.
+- **Red:** the rows marked 2A in the spec's "Cases added", each in the task that owns it.
+
+**Part 1's names as built:** the feature is `restart-home`; the request takes `home`, `sessionId`, `transcriptBytes`,
+`endBackground`; the spec's table has its answers. `readLinkedCodexHomes` and `resolveCodexHome` are in
+`lib/codexHomes.ts`, `linkCodexProfile` and `defaultCodexHome` in `lib/codexProfiles.ts`. N10 is done by the core.
 
 ### Task 2.1: The shapes (one commit)
 
@@ -377,8 +415,10 @@ export function readAccountKeys(dataDir: string): Readonly<Record<string, string
   (`readAccountKeys`), so a reading starts no process.
 - **Red:** a Claude report of two hours ago with its week at 100% answers `unreachable`, as today, and `windows: [{
   window: 'seven_day', usedPercent: 100, … }]` · a Claude report with both limits gives `five_hour` and `seven_day`,
-  each with its own `resetsAt`, and the model's week beside them · with no `accounts.json`, `account` is null · with it,
-  the folder's key · Codex's windows map 300 minutes to `five_hour` and 10080 to `seven_day`.
+  each with its own `resetsAt` (Claude Code's status line gives no model's week, so that one is known from a stop alone,
+  2B) · with no `accounts.json`, `account` is null · with it, the folder's key · a Claude report from before another
+  account signed in there is nobody's (the store keeps `keySince`) · a kept Codex answer of the account before is passed
+  by · a Codex window's `at` is when Codex answered, not when it was asked again · Codex's windows map 300 minutes to `five_hour` and 10080 to `seven_day`.
 - **Depends on:** 2.2. **Effort:** high.
 
 ### Task 2.5: The typed stop
@@ -480,8 +520,9 @@ export function linesFrom(path: string, from: number): AsyncIterable<string | nu
 export function removePart(to: string): Promise<void>
 ```
 
-- **Code:** one 1 MiB buffer for the module, and one file at a time through it, whoever asks: the switch, a sign-in and
-  the setup wait for each other. `from` is opened for reading only.
+- **Code:** one 1 MiB buffer for the module. One large file at a time goes through it, whoever asks: the switch, a
+  sign-in and the setup wait for each other. Up to four small ones, of 256 KiB at most, go at once, each through its own
+  quarter. `from` is opened for reading only.
 - **Red:** a 100 MB file made in the test arrives whole, no read asks for more than 1 MiB, all into one buffer, and
   other work queued runs between two reads · two copies asked at once run one after the other · `ENOSPC` at the second
   write, and at the sync, leave neither `<to>` nor its part, and reject with that code · an executable file keeps its
@@ -557,14 +598,15 @@ export function dropParts(files: SessionFiles): Promise<void>
   are `plugins/installed_plugins.json` and `plugins/known_marketplaces.json`. Harness's own connections are left to the
   restart (N10): the person's `.claude.json` has them too, told by their command, Harness's `mcp-shim.mjs`, or their
   bridge address.
-- **Red:** skill, agent, command and `CLAUDE.md` arrive, executable bit kept · changed in System default: arrives at the
+- **Red:** skill, agent, command, rule, output style, `CLAUDE.md` and `keybindings.json` arrive, executable bit kept · changed in System default: arrives at the
   next call · changed or deleted in the account: left · nothing changed: the next call opens no file but the records · a
   linked skill folder arrives as files; a loop and a dead link are skipped · plugin records name the new folder ·
   settings merge by key, `enabledMcpjsonServers`, `disabledMcpjsonServers` and `enableAllProjectMcpServers` with them,
   so that no project asks again; `apiKeyHelper`, `awsAuthRefresh`, `awsCredentialExport`, `gcpAuthRefresh`,
   `otelHeadersHelper`, `forceLogin*`, `env` names of `CLAUDE_ENV` or with KEY, TOKEN, SECRET or PASSWORD, Harness's
   hooks and its permission rules are not there · `.claude.json` gains the person's MCP servers by name, none of
-  Harness's connections, and no other key of that file · a file that was there before the first copy is left · a folder
+  Harness's connections, and no other key of that file; one that holds a key comes whole, into a folder Harness made
+  alone, and no value of it is in a log line, an error or the answer · a file that was there before the first copy is left · a folder
   the person made is not opened · past 10,000 files or 200 MB it stops, and a settings file over 8 MB is left out: the
   log says so by count.
 - **Depends on:** 2.1, 2.24. **Effort:** xhigh (security, data).
@@ -574,7 +616,7 @@ export function dropParts(files: SessionFiles): Promise<void>
 - **Files:** `src/accounts/codexSetup.ts`, `codexSetup.spec.ts`.
 - **Consumes:** `setup.ts`; `withoutReviewRecords`, `headers`, `tomlKey` (`hookReview.ts`).
 - **Produces:** `codexSetup`, the engine part `prepareSetup` calls.
-- **Red:** `AGENTS.md`, `skills`, `prompts` as 2.10's files · `config.toml` merges by top-level key and table;
+- **Red:** `AGENTS.md`, `AGENTS.override.md`, `rules`, `skills`, `prompts` as 2.10's files · `config.toml` merges by top-level key and table;
   `projects` (folder trust), hook review records, Harness's own tables, `experimental_bearer_token` and header tables
   are left out · comments and tables the account wrote itself stay.
 - **Depends on:** 2.10. **Effort:** high.
@@ -715,8 +757,9 @@ export function createSwitcher(deps: SwitchDeps): {
 
 - **Files:** `src/accounts/folders.ts`, `folders.spec.ts`; `src/config/harnessHome.ts` (the [core
   line](#lines-in-core-files)), `harnessHome.spec.ts`.
-- **Consumes:** `CoreDoor.link`; `AccountStore.add` and `remove`; `prepareSetup`; `createIdentities`; `engineRunner`
-  (`lib/engineCommand.ts`) for the logout: it starts an engine hidden, gives up waiting at its time and never ends one.
+- **Consumes:** `CoreDoor.link` and `endSignIn`; `AccountStore.add` and `remove`; `prepareSetup`; `createIdentities`;
+  `engineRunner` (`lib/engineCommand.ts`) for the logout: it starts an engine hidden, gives up waiting at its time and
+  never ends one.
 - **Produces:**
 
 ```ts
@@ -731,8 +774,11 @@ export function createFolders(deps): {
 }
 ```
 
-- **Code:** the logout is the engine's own, `claude auth logout` or `codex logout`, under that folder, 30 s. What it
-  says is not taken: the identity is asked afresh, and only `out` removes the account.
+- **Code:** the logout is the engine's own, `claude auth logout` or `codex logout`, under that folder, 20 s, with no name
+  of `CLAUDE_ENV` in its environment. The whole sign-out has 25 s, as the core waits 30 s for a service's answer. What it says is not taken: the identity is asked afresh, and `out` removes the
+  account. With a key, in the shell or in the folder's settings, it never says `out`: then `apiKey` removes it too, if the
+  logout ended with 0. `in` and `unknown` keep it, whatever the logout said. A folder that is gone needs no logout. Every
+  sign-in into the folder is ended first, and its process is gone, before the logout starts.
 - **Red:** `make` takes the next free folder under `claude-profiles/` (Codex: `codex-profiles/`), links it and prepares
   the setup; no engine is started · the same `creationId` twice, also both at once: one folder, one account · a link
   that fails leaves no folder: `FAILED` · the 33rd account is `TOO_MANY` · a `\\wsl$\` or `\\wsl.localhost\` path is
@@ -740,7 +786,9 @@ export function createFolders(deps): {
   its id · Harness-made: logout under that folder and no other, then marked removed, every file still there and the
   folder offered again under `Add account`; the person's: marked removed, no logout · a logout that hangs, or exits 0
   with the folder still signed in: `SIGN_OUT_FAILED` once its time is over, and the account stays; one that exits 1 with
-  the folder signed out: removed · the account in use removed: System default · no output of the engine's in the log.
+  the folder signed out: removed · a key in the shell, and one in the folder's `settings.json`: removed after a logout that
+  exits 0, `SIGN_OUT_FAILED` after one that exits 1 · a login finished after the remove was asked: nobody is signed in
+  there · the account in use removed: System default · no output of the engine's in the log.
 - **Depends on:** 2.2, 2.3, 2.10, 2.11, 2.12. **Effort:** high.
 
 ### Task 2.26: Cancel a sign-in (before 2.25)
