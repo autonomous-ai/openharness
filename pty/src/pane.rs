@@ -5,7 +5,8 @@
 //! - the *screen* (`Screen`: the `Term` grid and `seq`), which lives as long as the pane, so a
 //!   respawned child draws into the same grid and continues the same sequence;
 //! - the *attachment* (`Attachment`): one child, its tty and the reader thread that owns the tty.
-//!   A respawn replaces it.
+//!   A respawn replaces it: `Pane::prepare` at once, so what is typed from then on waits for the new
+//!   child, and `Pane::start` once its process runs, which takes Windows up to 400 ms.
 //!
 //! The reader thread is the only one touching the tty. Other threads reach it through a channel
 //! and wake it through the poller (`Msg`). It advances the parser and bumps `seq` under the screen
@@ -265,23 +266,65 @@ enum Msg {
 struct Attachment {
     tx: Sender<Msg>,
     poller: Arc<Poller>,
+    /// None until its process has started.
     pid: Option<u32>,
+    /// The pid of the child before it, which the pane is known by until then.
+    last_pid: Option<u32>,
     life: Arc<Life>,
     /// Which of the pane's children this is (`PaneEvent::Exited`).
     generation: u64,
     /// The child's terminal device (`/dev/pts/3`, `/dev/ttys004`); empty where there is none.
     tty: String,
-    /// Windows: the child's own Job Object, which everything it starts belongs to too.
+    /// Windows: the child's own Job Object, which everything it starts belongs to too. None until its
+    /// process has started.
     #[cfg(windows)]
-    job: Arc<crate::job::Job>,
+    job: Option<Arc<crate::job::Job>>,
 }
 
 impl Attachment {
+    /// A child that is yet to start, and what is sent to it meanwhile.
+    fn new(generation: u64, last_pid: Option<u32>) -> io::Result<(Attachment, Receiver<Msg>)> {
+        let (tx, rx) = mpsc::channel();
+        let attachment = Attachment {
+            tx,
+            poller: Arc::new(Poller::new()?),
+            pid: None,
+            last_pid,
+            life: Arc::default(),
+            generation,
+            tty: String::new(),
+            #[cfg(windows)]
+            job: None,
+        };
+        Ok((attachment, rx))
+    }
+
     fn send(&self, msg: Msg) -> io::Result<()> {
         self.tx
             .send(msg)
             .map_err(|_| io::Error::from(io::ErrorKind::BrokenPipe))?;
         self.poller.notify()
+    }
+
+    /// End the child and what it started, and tell nobody.
+    fn end(&self, #[cfg_attr(unix, allow(unused_variables))] id: &str) {
+        let _ = self.send(Msg::Shutdown);
+        // Windows: the reader's close sends the console's processes CTRL_CLOSE_EVENT; whatever is
+        // left in the job after `SHUTDOWN_GRACE` (a descendant outside the console included) is
+        // terminated, at once when the child had already exited. Off the caller's thread, and
+        // not on the reader's, which the close blocks until the console's processes are gone.
+        #[cfg(windows)]
+        if let Some(job) = self.job.clone() {
+            if self.life.has_exited() {
+                job.end_now();
+            } else if std::thread::Builder::new()
+                .name(format!("pty-end {id}"))
+                .spawn(move || job.end(SHUTDOWN_GRACE))
+                .is_err()
+            {
+                self.job.iter().for_each(|job| job.end_now());
+            }
+        }
     }
 }
 
@@ -289,6 +332,31 @@ impl Attachment {
 /// attributes reset, the screen cleared into history, the cursor home.
 #[cfg(any(windows, test))]
 const FRESH_CONSOLE: &[u8] = b"\x1b[m\x1b[2J\x1b[H";
+
+/// The next child of a pane, which `Pane::start` starts.
+pub struct Prepared {
+    spec: PaneSpec,
+    attachment: Attachment,
+    rx: Receiver<Msg>,
+    /// The child before it, for a start that fails.
+    last: Attachment,
+}
+
+impl Prepared {
+    pub fn generation(&self) -> u64 {
+        self.attachment.generation
+    }
+
+    /// What gives the pane back to the child before it, should the start not come to an end.
+    pub fn last(&self) -> Last {
+        let mut attachment = self.last.clone();
+        attachment.generation = self.attachment.generation;
+        Last(attachment)
+    }
+}
+
+/// A pane's child that has exited, under the generation the next one's failed start used up.
+pub struct Last(Attachment);
 
 pub struct Pane {
     id: String,
@@ -363,7 +431,8 @@ impl Pane {
             parser.advance(term, b"\x1b[H");
             *seq += 1;
         }
-        let attachment = attach(&id, 1, &spec, cols, rows, &screen, &shared, sink.clone())?;
+        let (mut attachment, rx) = Attachment::new(1, None)?;
+        attach(&id, &mut attachment, rx, &spec, &screen, &shared, sink.clone())?;
         Ok(Pane {
             id,
             screen,
@@ -379,25 +448,30 @@ impl Pane {
     /// previous child's spawn directory; the size is the pane's. The new child's generation: one
     /// more than the last, used up even when the spawn fails, so a late exit of the last child is
     /// never taken for the pane's current one.
-    pub fn respawn(&self, mut spec: PaneSpec) -> io::Result<u64> {
-        let mut attachment = lock(&self.attachment);
-        if !attachment.life.has_exited() {
+    pub fn respawn(&self, spec: PaneSpec) -> io::Result<u64> {
+        let prepared = self.prepare(spec)?;
+        let generation = prepared.generation();
+        self.start(prepared)?;
+        Ok(generation)
+    }
+
+    /// The first half of `respawn`, which waits for nothing: from here on what is typed is the new
+    /// child's, once `start` has started it.
+    pub fn prepare(&self, mut spec: PaneSpec) -> io::Result<Prepared> {
+        let mut current = lock(&self.attachment);
+        if !current.life.has_exited() {
             return Err(io::Error::other("the pane's process is still running"));
         }
-        let (cols, rows) = {
-            let screen = lock(&self.screen);
-            (
-                screen.term.columns() as u16,
-                screen.term.screen_lines() as u16,
-            )
-        };
+        let (attachment, rx) = Attachment::new(current.generation + 1, current.pid)?;
         if spec.cwd.is_none() {
             spec.cwd = lock(&self.spawn_cwd).as_ref().map(PathBuf::from);
         }
         // Windows: what the last child left running in its job (outside the console, which its
         // close no longer reaches) goes with it; the new child gets a job of its own.
         #[cfg(windows)]
-        attachment.job.end_now();
+        if let Some(job) = &current.job {
+            job.end_now();
+        }
         // Windows: a new pseudoconsole is a blank screen of its own with its cursor at the top left,
         // and draws as if the terminal were too. The inbox conhost said so with its first frame (a
         // clear); OpenConsole, the bundled ConPTY, sends none, so the respawned child's output went on
@@ -406,20 +480,61 @@ impl Pane {
         // every stream sees it too. Under the inbox conhost its own clear then finds nothing to move.
         #[cfg(windows)]
         self.draw_from_host(FRESH_CONSOLE);
-        let generation = attachment.generation + 1;
-        attachment.generation = generation;
-        *attachment = attach(
+        let last = std::mem::replace(&mut *current, attachment.clone());
+        Ok(Prepared {
+            spec,
+            attachment,
+            rx,
+            last,
+        })
+    }
+
+    /// The second half: start the process. No lock is held meanwhile, so the pane can be read, typed
+    /// into and resized. A child that comes after the pane was given up (`give_up`) is ended.
+    pub fn start(&self, prepared: Prepared) -> io::Result<()> {
+        let last = prepared.last();
+        let Prepared {
+            spec,
+            mut attachment,
+            rx,
+            ..
+        } = prepared;
+        let started = attach(
             &self.id,
-            generation,
+            &mut attachment,
+            rx,
             &spec,
-            cols,
-            rows,
             &self.screen,
             &self.shared,
             self.sink.clone(),
-        )?;
-        *lock(&self.spawn_cwd) = spec.cwd.map(|p| p.to_string_lossy().into_owned());
-        Ok(generation)
+        );
+        let mut current = lock(&self.attachment);
+        let is_current = Arc::ptr_eq(&current.life, &attachment.life);
+        match started {
+            Ok(()) if is_current => {
+                *current = attachment;
+                *lock(&self.spawn_cwd) = spec.cwd.map(|p| p.to_string_lossy().into_owned());
+            }
+            // It exited already, and the next one is prepared.
+            Ok(()) if attachment.life.has_exited() => current.last_pid = attachment.pid,
+            Ok(()) => attachment.end(&self.id),
+            Err(_) if is_current => *current = last.0,
+            Err(_) => {}
+        }
+        started
+    }
+
+    /// The start of the next child failed, or takes too long (`why`): the pane is again its last
+    /// child's, and `start` ends the next one should it come. One that came as the wait for it ended is
+    /// the pane's already, and has started.
+    pub fn give_up(&self, last: Last, why: io::Error) -> io::Result<()> {
+        let mut current = lock(&self.attachment);
+        // `start` put it there, under this lock: a next child that is not started yet has no pid.
+        if current.pid.is_some() && !Arc::ptr_eq(&current.life, &last.0.life) {
+            return Ok(());
+        }
+        *current = last.0;
+        Err(why)
     }
 
     /// Draw [bytes] into the grid as if the child had written them: parsed, given the next sequence
@@ -572,7 +687,8 @@ impl Pane {
     /// The pid of the current child, or of the last one once it has exited: what tmux's
     /// `#{pane_pid}` still says of a dead pane.
     pub fn last_pid(&self) -> Option<u32> {
-        self.attachment().pid
+        let attachment = self.attachment();
+        attachment.pid.or(attachment.last_pid)
     }
 
     pub fn title(&self) -> String {
@@ -627,7 +743,9 @@ impl Pane {
     pub fn start_kill(&self) -> Option<Killing> {
         let attachment = self.attachment();
         if attachment.life.has_exited() {
-            attachment.job.end_now();
+            if let Some(job) = &attachment.job {
+                job.end_now();
+            }
             return None;
         }
         let _ = attachment.send(Msg::Hangup);
@@ -648,31 +766,13 @@ impl Pane {
     /// The processes in the current (or last) child's job: the child and what it started.
     #[cfg(windows)]
     pub fn job_pids(&self) -> io::Result<Vec<u32>> {
-        self.attachment().job.pids()
+        self.attachment().job.map_or(Ok(Vec::new()), |job| job.pids())
     }
 }
 
 impl Drop for Pane {
     fn drop(&mut self) {
-        let attachment = self.attachment();
-        let _ = attachment.send(Msg::Shutdown);
-        // Windows: the reader's close sends the console's processes CTRL_CLOSE_EVENT; whatever is
-        // left in the job after `SHUTDOWN_GRACE` (a descendant outside the console included) is
-        // terminated, at once when the child had already exited. Off the caller's thread, and
-        // not on the reader's, which the close blocks until the console's processes are gone.
-        #[cfg(windows)]
-        {
-            let job = attachment.job.clone();
-            if attachment.life.has_exited() {
-                job.end_now();
-            } else if std::thread::Builder::new()
-                .name(format!("pty-end {}", self.id))
-                .spawn(move || job.end(SHUTDOWN_GRACE))
-                .is_err()
-            {
-                attachment.job.end_now();
-            }
-        }
+        self.attachment().end(&self.id);
     }
 }
 
@@ -718,25 +818,26 @@ impl Killing {
     /// `EXIT_REPORT`).
     #[cfg(windows)]
     pub fn finish(self, grace: Duration) {
-        self.attachment.job.end(grace);
+        if let Some(job) = &self.attachment.job {
+            job.end(grace);
+        }
         // Until the reader has seen the exit: a pane dropped before that ends its reader without
         // reporting one.
         self.attachment.life.wait(EXIT_REPORT);
     }
 }
 
-/// Spawn `spec`'s command on a new tty and start its reader thread.
-#[allow(clippy::too_many_arguments)]
+/// Spawn `spec`'s command on a new tty of the grid's size and start its reader thread, which reads
+/// `rx`; what its process is known by goes into `attachment`.
 fn attach(
     id: &str,
-    generation: u64,
+    attachment: &mut Attachment,
+    rx: Receiver<Msg>,
     spec: &PaneSpec,
-    cols: u16,
-    rows: u16,
     screen: &Arc<Mutex<Screen>>,
     shared: &Arc<Shared>,
     sink: Sender<(String, PaneEvent)>,
-) -> io::Result<Attachment> {
+) -> io::Result<()> {
     let (program, args) = spec
         .command
         .split_first()
@@ -788,6 +889,15 @@ fn attach(
         env_remove: spec.clear_env.clone(),
     };
 
+    #[cfg(test)]
+    held_start::wait(&spec.env, held_start::ENV);
+    let (cols, rows) = {
+        let screen = lock(screen);
+        (
+            screen.term.columns() as u16,
+            screen.term.screen_lines() as u16,
+        )
+    };
     let mut pty = tty::new(&options, window_size(cols, rows), 0)?;
     #[cfg(unix)]
     let pid = Some(pty.child().id());
@@ -803,24 +913,22 @@ fn attach(
     #[cfg(windows)]
     let process = duplicate_process_handle(pty.child_watcher().raw_handle() as _)?;
 
-    let poller = Arc::new(Poller::new()?);
+    let poller = attachment.poller.clone();
     let interest = PollEvent::readable(READ_WRITE_TOKEN);
     // SAFETY: the reader thread deregisters before it drops the pty.
     unsafe { pty.register(&poller, interest, PollMode::Level)? };
 
-    let (tx, rx) = mpsc::channel();
-    let life = Arc::new(Life::default());
     *lock(&shared.cwd) = None;
     let reader = Reader {
         id: id.to_owned(),
-        generation,
+        generation: attachment.generation,
         pty,
-        poller: poller.clone(),
+        poller,
         rx,
         screen: screen.clone(),
         shared: shared.clone(),
         sink,
-        life: life.clone(),
+        life: attachment.life.clone(),
         parser: Processor::new(),
         osc7: Osc7Scanner::default(),
         writes: VecDeque::new(),
@@ -833,16 +941,39 @@ fn attach(
     std::thread::Builder::new()
         .name(format!("pty-reader {id}"))
         .spawn(move || reader.run())?;
-    Ok(Attachment {
-        tx,
-        poller,
-        pid,
-        life,
-        generation,
-        tty,
-        #[cfg(windows)]
-        job,
-    })
+    #[cfg(test)]
+    held_start::wait(&spec.env, held_start::AFTER);
+    attachment.pid = pid;
+    attachment.tty = tty;
+    #[cfg(windows)]
+    {
+        attachment.job = Some(job);
+    }
+    Ok(())
+}
+
+/// A start a test holds, as Windows holds one while it looks at a new program: the child's environment names a
+/// folder, the start says there that it has come (`at`), and goes on once the test does (`go`).
+#[cfg(test)]
+pub(crate) mod held_start {
+    use std::collections::HashMap;
+    use std::path::Path;
+    use std::time::{Duration, Instant};
+
+    pub const ENV: &str = "HARNESS_TEST_HELD_START";
+    /// The same once the process runs, before anyone knows it does.
+    pub const AFTER: &str = "HARNESS_TEST_HELD_STARTED";
+
+    pub(super) fn wait(env: &HashMap<String, String>, name: &str) {
+        let Some(dir) = env.get(name).map(Path::new) else {
+            return;
+        };
+        std::fs::write(dir.join("at"), b"").unwrap();
+        let end = Instant::now() + Duration::from_secs(20);
+        while !dir.join("go").exists() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
 }
 
 #[cfg(windows)]
@@ -1774,6 +1905,36 @@ mod tests {
         // What is drawn next starts at the top left, as a new console's first line does.
         pane.draw_from_host(b"second");
         assert!(pane.capture(None, false).0.starts_with("second"));
+    }
+
+    /// Its start ends as the wait for it does: one of the two has the process, never neither.
+    #[test]
+    fn a_process_that_starts_as_its_pane_gives_up_is_the_panes() {
+        let (tx, _rx) = channel();
+        let pane = Pane::spawn("%9".into(), sh("exit 3"), 1000, tx).unwrap();
+        assert!(pane.wait_exit(Duration::from_secs(5)));
+        let late = || io::Error::other("late");
+
+        let prepared = pane.prepare(sh("sleep 30")).unwrap();
+        let (last, next) = (prepared.last(), prepared.generation());
+        pane.start(prepared).unwrap();
+        pane.give_up(last, late()).unwrap();
+        assert_eq!((pane.generation(), pane.exit_status()), (next, None));
+        pane.kill(Duration::ZERO);
+        assert!(pane.wait_exit(Duration::from_secs(5)));
+
+        // One that failed, or never came, leaves the pane its last child's.
+        let ended = pane.exit_status();
+        let prepared = pane.prepare(sh("sleep 30")).unwrap();
+        let last = prepared.last();
+        assert!(pane.give_up(last, late()).is_err());
+        assert_eq!(pane.exit_status(), ended);
+        // An argument no process can be given.
+        let prepared = pane.prepare(sh("a\0b")).unwrap();
+        let last = prepared.last();
+        assert!(pane.start(prepared).is_err());
+        assert!(pane.give_up(last, late()).is_err());
+        assert_eq!(pane.exit_status(), ended);
     }
 
     #[test]
