@@ -628,6 +628,7 @@ void main() {
   });
 
   group('a computer that connects', () {
+    const connectEvery = AccountsController.connectEvery;
     void at(FakeAsync async, Duration later) => async.elapse(later);
 
     test('is read at once, then once a minute however often it does', () {
@@ -659,10 +660,9 @@ void main() {
         );
         // The last of them is read too, though nothing connects after it.
         at(async, const Duration(minutes: 1));
-        expect(f.controller.of('studio'), isEmpty);
-        f.asked.last.answer.complete(_list([_default]));
+        f.asked.last.answer.complete(_list([_default, _work]));
         async.flushMicrotasks();
-        expect(f.controller.statusOf('studio'), AccountsStatus.read);
+        expect(f.controller.of('studio').single.accounts, hasLength(2));
         final before = f.lists.length;
         at(async, const Duration(hours: 1));
         expect(f.lists, hasLength(before));
@@ -719,6 +719,69 @@ void main() {
         expect(f.lists, hasLength(1));
       });
     });
+
+    test('and is back within the minute shows its last list until it is read', () {
+      fakeAsync((async) {
+        final f = _Fixture();
+        f.controller.addListener(() {});
+        f.controller.machineConnected('studio');
+        f.asked.single.answer.complete(_list([_default, _work]));
+        async.flushMicrotasks();
+        int shown() =>
+            f.controller.of('studio').expand((each) => each.accounts).length;
+        unawaited(f.controller.refresh('studio'));
+        for (var i = 0; i < 2; i++) {
+          at(async, const Duration(seconds: 5));
+          f.controller.machineGone('studio');
+          expect(shown(), 0);
+          f.controller.machineConnected('studio');
+          expect(shown(), 2);
+          expect(f.controller.statusOf('studio'), AccountsStatus.read);
+        }
+        // What was asked for before it went says nothing.
+        f.asked.last.answer.complete(const {'error': 'UNREACHABLE'});
+        async.flushMicrotasks();
+        expect(f.controller.statusOf('studio'), AccountsStatus.read);
+        // Taken out where it is, though that was asked for before it went too.
+        unawaited(f.controller.remove('studio', f.account('work')));
+        f.controller.machineGone('studio');
+        f.controller.machineConnected('studio');
+        f.asked.last.answer.complete({'ok': true});
+        async.flushMicrotasks();
+        expect(shown(), 1);
+        f.asked.last.answer.complete(_list([_default]));
+        async.flushMicrotasks();
+        final before = f.lists.length;
+        at(async, const Duration(seconds: 49));
+        expect(f.lists, hasLength(before));
+        at(async, const Duration(seconds: 1));
+        expect(f.lists, hasLength(before + 1));
+        f.asked.last.answer.complete(_list([_default, _work, _lab]));
+        async.flushMicrotasks();
+        expect(shown(), 3);
+        expect(async.pendingTimers, isEmpty);
+      });
+    });
+
+    for (final (how, between) in <(String, void Function(_Fixture, FakeAsync))>[
+      ('its minute has passed', (_, async) => at(async, connectEvery)),
+      ('the person signed out', (f, _) => f.controller.reset()),
+    ]) {
+      test('and is back once $how has no list until it is read', () {
+        fakeAsync((async) {
+          final f = _Fixture();
+          f.controller.addListener(() {});
+          f.controller.machineConnected('studio');
+          f.asked.single.answer.complete(_list([_default, _work]));
+          async.flushMicrotasks();
+          f.controller.machineGone('studio');
+          between(f, async);
+          f.controller.machineConnected('studio');
+          expect(f.controller.of('studio'), isEmpty);
+          expect(f.lists, hasLength(2));
+        });
+      });
+    }
   });
 
   test('the app back in front reads this computer again while somebody looks, unless it just has', () {
@@ -1490,6 +1553,36 @@ void main() {
       expect(f.asked, hasLength(2));
       expect(accounts.statusOf('book'), AccountsStatus.read);
     });
+
+    test('one whose Harness restarts within the minute has its accounts again at once, unless it was deleted', () async {
+      final f = _AppFixture();
+      addTearDown(f.app.dispose);
+      f.add('book');
+      final accounts = f.app.accounts..addListener(() {});
+      // As the backend says it, over a socket that stays.
+      Future<void> says({required bool online}) =>
+          f.app.handleEventForTest('book', {
+            'type': 'node_status',
+            'payload': {'online': online},
+          });
+      f.app.connectionStatusForTest('book', ConnectionStatus.connected);
+      await pumpEventQueue();
+      expect(accounts.of('book'), isNotEmpty);
+      await says(online: false);
+      expect(accounts.of('book'), isEmpty);
+      expect(accounts.statusOf('book'), AccountsStatus.away);
+      await says(online: true);
+      expect(accounts.of('book'), isNotEmpty);
+      expect(f.asked, hasLength(1));
+      // This app's own socket dropping says nothing of the computer.
+      f.app.connectionStatusForTest('book', ConnectionStatus.reconnecting);
+      expect(accounts.of('book'), isNotEmpty);
+      expect(await f.app.deleteMachine('book'), isNull);
+      expect(accounts.of('book'), isEmpty);
+      f.add('book');
+      f.app.connectionStatusForTest('book', ConnectionStatus.connected);
+      expect(accounts.of('book'), isEmpty);
+    });
   });
 }
 
@@ -1551,6 +1644,9 @@ class _AppFixture {
 
 class _Api extends ApiClient {
   _Api() : super(config: AppConfig.dev, session: AuthSession());
+
+  @override
+  Future<void> deleteMachine({required String machineId}) async {}
 }
 
 class _Daemon extends WsConn {
