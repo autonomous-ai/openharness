@@ -15,7 +15,7 @@ import type { AgentView } from '../core/api.js'
 import { accountHome } from '../lib/accountHome.js'
 import { errorKind } from '../lib/log.js'
 import { within } from '../lib/pathContainment.js'
-import { blocked, cooldownOf, counts, fromReading, nextAccount, untilOf, type Candidate } from './rules.js'
+import { blocked, cooldownOf, counts, nextAccount, showsRoom, untilOf, type Candidate } from './rules.js'
 import { byPlace } from './shared.js'
 import type { FoundStop } from './stops.js'
 import { defaultFolders, isOne, launchEnv, see, type AccountStore, type DefaultsDeps, type readAccountKeys } from './store.js'
@@ -35,13 +35,13 @@ export interface ChoiceDeps extends DefaultsDeps {
   keys(): ReturnType<typeof readAccountKeys>
   /** Who is signed in to that folder. The store has been told whose it is by the time this answers. */
   identity(account: Account): Promise<Identity>
-  /** The newest reading of the account [key], wherever it was taken. Null: none. Neither of the two may call `read`. */
+  /** The newest reading of the account [key], wherever it was taken. Null: none. Neither of the two may call `again`. */
   reading(engine: AccountEngine, key: string): Promise<readonly UsageWindow[] | null>
   /** How many background commands that agent runs. */
   commands(row: AgentView): Promise<number>
   /** What `at` answers of that agent is another now. */
   changed(agentId: string): void
-  /** The limits that changed here, for the other computers. */
+  /** The limits that stops made here, for the other computers. */
   cooled(entries: readonly Cooldown[]): void
   /** An agent stopped with no account left to go to: once a stop. */
   allLimited(engine: AccountEngine): void
@@ -57,9 +57,8 @@ export interface Choices {
   wait(agentId: string, stopId: string): boolean
   /** A switch took it. */
   answered(agentId: string, stopId: string): void
-  /** Something new of [account], whose `key` is the one the reading is of: its windows, or none when only who is signed in
-   *  was read. Every open choice is made again. */
-  read(windows: readonly UsageWindow[], account: Account): void
+  /** Something new was read or heard, and the store has it: every open choice is made again. */
+  again(): void
   at(agentId: string): Choice | null
   all(): Choice[]
   close(): void
@@ -132,7 +131,8 @@ export function createChoices(deps: ChoiceDeps): Choices {
     // Known once, it stays whose it was while nobody can tell.
     if (!its.of) return
     const { key } = its.of, limit = cooldownOf(stop, key)
-    tellCooled(await round.of('limit not kept', () => store.cool([limit], now())))
+    const cooled = await round.of('limit not kept', () => store.cool([limit], now()))
+    if (cooled?.length) tell(() => deps.cooled(cooled))
     if (!isOpen(its)) return
     // A later reading showed room: it has reset early.
     if (store.held(now()).some((each) => each.ended !== undefined && each.ended >= stop.at && isSameLimit(each, limit))) return end(its)
@@ -229,10 +229,6 @@ export function createChoices(deps: ChoiceDeps): Choices {
     store.handle(its.stop).catch((error) => log(`answer not kept · ${errorKind(error)}`))
   }
 
-  function tellCooled(entries: readonly Cooldown[] | undefined): void {
-    if (entries?.length) tell(() => deps.cooled(entries))
-  }
-
   return {
     async stopped(found, row) {
       if (closed) return
@@ -262,21 +258,9 @@ export function createChoices(deps: ChoiceDeps): Choices {
       return true
     },
     answered,
-    read(windows, { engine, key }) {
-      if (closed) return
+    again() {
       sweep()
-      void queue(engine, async (round) => {
-        if (key !== null && windows.length) {
-          const { cool, room } = fromReading(engine, key, windows, now())
-          tellCooled(await round.of('limit not kept', () => store.cool(cool, now())))
-          for (const { window, model, at } of room) {
-            const ended = await round.of('limit not ended', () => store.endCooldown(engine, key, window, model, at))
-            if (ended) tellCooled([ended])
-          }
-        }
-        // Both: an agent of Claude Code's with no account left is offered Codex.
-        for (const each of ENGINES) refresh(each)
-      })
+      for (const engine of ENGINES) refresh(engine)
     },
     at(agentId) {
       sweep()
@@ -355,15 +339,11 @@ export async function accountOf(row: AgentView, accounts: readonly Account[], { 
   return null
 }
 
-/** Nobody has read it, so an account that shows room goes before it, and no other does. */
-const UNREAD: Candidate = {
-  account: { id: '', engine: 'codex', home: null, name: null, made: false, key: '', number: null },
-  identity: { state: 'in', key: '', email: null, organization: null, plan: null }, windows: null,
+/** Whether one of [candidates] is signed in and its reading shows room: such a one is the next account before any other. */
+function hasRoom(candidates: readonly Candidate[], cooldowns: readonly Cooldown[], now: number): boolean {
+  const { to } = nextAccount({ key: null, model: null }, candidates, cooldowns, now)
+  return showsRoom(candidates.find(({ account }) => account === to)?.windows ?? [], null, now)
 }
-
-/** Whether one of [candidates] is signed in and its reading shows room. */
-const hasRoom = (candidates: readonly Candidate[], cooldowns: readonly Cooldown[], now: number): boolean =>
-  nextAccount({ key: null, model: null }, [UNREAD, ...candidates], cooldowns, now).to !== UNREAD.account
 
 const isSameLimit = (a: Cooldown, b: Cooldown): boolean =>
   a.engine === b.engine && a.key === b.key && a.window === b.window && a.model === b.model
