@@ -51,6 +51,7 @@ import { OUTER_EVERY_MS } from '../cable/hosts/tmux.js'
 import type { TabProcess } from '../cable/hosts/tabsType.js'
 import { settleMs } from '../cable/hosts/twoStep.js'
 import type { SendKind } from '../cable/hosts/types.js'
+import type { RowKind } from '../cable/noticeFrames.js'
 import { NOTICE_RULES } from '../cable/noticeRules.js'
 import { REMIND_EVERY_MS } from '../cable/noticeReminder.js'
 import { DIALOG_ROW_ID, QUOTA_ROW_ID, QUOTA_TURN_MS, STOPPED_KEPT, STOPPED_LINE, STOPPED_ROW_ID } from '../cable/needs.js'
@@ -33528,9 +33529,26 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
     .map(({ agentId: _agent, name: _name, engine: _engine, machine: _machine, seq: _seq, ...card }) => card)
   /** A dial's last rows after a step, by twin, and what that step told it: its cards, and how many rows it rang. */
   interface Told { rows: Array<ReturnType<typeof twin>>; cards: Payload[]; rings: number }
-  type Seen = Record<'pro' | 'round', Told>
+  /** [opens]: what the round dial is answered as it opens each of its rows after that step. */
+  type Seen = Record<'pro' | 'round', Told> & { opens: Payload[] }
   const rowsOf = (seen: readonly Seen[]) => seen.map(({ pro }) => pro.rows)
   type Step = (p: Pair, on: Side) => unknown
+  let opened = 0
+  /** The round dial opens a pane's row by reading its agent's question, and shows the error of a read with none; a wait's it
+   *  opens by a tap that names the row, as an agent's on none of its lists (firmware ui_habitat.c needs_tap). The answers,
+   *  all but whose they are. */
+  const opensOn = async (round: Dial): Promise<Payload[]> => {
+    const opens: Payload[] = []
+    for (const { agentId } of rowsOn(round).filter(({ kind }) => kind === 'pane')) {
+      const requestId = `open-${++opened}`
+      round.say({ t: 'question.read', agentId, requestId })
+      await vi.advanceTimersByTimeAsync(0)
+      const { agentId: _agent, requestId: _read, name: _name, engine: _engine, machine: _machine, token: _token, ...answer } =
+        round.heard.find((told) => told.requestId === requestId)!
+      opens.push(answer)
+    }
+    return opens
+  }
   /** Runs [steps] on a fresh pair, once with the need made on A and once on B. Gives what A's two dials were told by each
    *  step. */
   const parity = async (steps: readonly Step[], over?: Over): Promise<{ local: Seen[]; remote: Seen[] }> => {
@@ -33545,7 +33563,7 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
           const heard = dial.heard.slice(before[n])
           return { rows: rowsOn(dial).map(twin), cards: cardsOf(heard), rings: ringsOn({ ...dial, heard }) }
         })
-        after.push({ pro, round })
+        after.push({ pro, round, opens: await opensOn(p.round) })
       }
       await p.stop()
       return after
@@ -33572,6 +33590,48 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
     expect(local[0].pro.rows).toEqual([expect.objectContaining({ kind: 'pane', act: '', text: STOPPED_LINE, ring: true })])
     expect(rowsOf(local).map((rows) => rows.length)).toEqual([1, 0, 1, 0])
     expect(remote).toEqual(local)
+  })
+
+  describe('opened on the round dial', () => {
+    const MENU = { key: 'What do you want to do?', q: 'What do you want to do?', multi: false,
+      options: ['Stop and wait for limit to reset', 'Wait here, then continue automatically at Dec 17 at 3:50pm', 'Upgrade your plan'] }
+    const asked: Step = (_p, on) => asks(on)
+    const quota: Step = (_p, on) => on.listener.quota({ engine: 'claude', sessionId: `s-${on.machineId}-1`, kind: 'weekly' })
+    const menu: Step = (_p, on) => asks(on, 'm_1', MENU)
+    const stopped: Step = (_p, on) => stopTurn(on)
+    const dialogOf = (agent: (on: Side) => string): Step => (_p, on) =>
+      on.card({ type: 'commander_question', agentId: agent(on), payload: { requestId: 'd_1', questions: [], dialog: 'trust' } })
+    const waits: Step = (_p, on) => {
+      const hook = { engine: 'claude', sessionId: 'sess-1', cwd: '/work/api' } as const
+      on.started.port.observed({ ...hook, event: 'turn-start', callerPid: 4242, transcriptPath: '/t/sess-1.jsonl', hostHints: {} })
+      on.started.port.observed({ ...hook, event: 'asked', tool: 'Bash', summary: 'npm test' })
+    }
+    const line = (error: string): Payload => ({ t: 'question.state', ok: false, error })
+    const question = (id: string, { q }: { q: string }) =>
+      expect.objectContaining({ t: 'question.state', ok: true, id, questions: [expect.objectContaining({ q })] }) as Payload
+    // Every kind a computer posts, by its name on the wire: a new one has no row here until it says how it opens.
+    const KINDS: Record<RowKind, readonly [readonly Step[], Payload | undefined]> = {
+      question: [[asked], question('r_1', FIRST)],
+      dialog: [[dialogOf((on) => agentOf(on, 1))], line(TRUST)],
+      quota: [[quota], line('Usage limit reached')],
+      // This dial picks none, so it has the quota row the menu stands for, which opens the menu's question.
+      menu: [[quota, menu], question('m_1', MENU)],
+      stopped: [[stopped], line(STOPPED_LINE)],
+      wait: [[waits], undefined],
+    }
+    it.each([
+      ...Object.entries(KINDS).map(([kind, [steps, answer]]) => [`a row of the kind ${kind}`, steps, answer] as const),
+      ['a quota row beside its agent\'s open question, which is read', [quota, asked], question('r_1', FIRST)] as const,
+      // A shell taken again by an engine at a dialog keeps the stop's row until a list reads it (#5545).
+      ['a stopped turn\'s row older than its agent\'s dialog, which is read', [stopped, dialogOf((on) => shellOf(on, 1))], line(TRUST)] as const,
+    ])('%s, as if its agent ran on A', async (_, steps, answer) => {
+      const { local, remote } = await parity(steps)
+      const { round, opens } = local.at(-1)!
+      // Each of its agent's rows opens the one thing.
+      expect(round.rows).not.toEqual([])
+      expect(opens).toEqual(answer ? round.rows.map(() => answer) : [])
+      expect(remote.map((seen) => seen.opens)).toEqual(local.map((seen) => seen.opens))
+    })
   })
 
   // The engine waits on a dialog in its pane (#5479): the core says so with its kind, and says its close.
