@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fakeCore } from '../testing/fakeCore.js'
-import { createAccountStore } from '../accounts/store.js'
+import { createAccountStore, readAccountFolder } from '../accounts/store.js'
 import { startUsage, startUsageInCore, USAGE_REQUESTS, type UsageDeps } from './usage.js'
 import { emptyPorts } from '../core/api.js'
 import { linkClaudeProfile } from '../lib/claudeProfiles.js'
@@ -38,6 +38,11 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   return { ...fs, default: fs }
 })
 
+/** The real one, which a test has fail. */
+vi.mock('../accounts/store.js', async (original) => {
+  const actual = await original<typeof import('../accounts/store.js')>()
+  return { ...actual, readAccountFolder: vi.fn(actual.readAccountFolder) }
+})
 /** Each list made of the linked and the found folders: it looks at every one, and waits for a disk that does not answer. */
 const lists = vi.hoisted(() => ({ made: [] as string[] }))
 vi.mock('../lib/claudeHomes.js', async (original) => {
@@ -545,6 +550,9 @@ describe('the usage service', () => {
     expect(await ask('claude')).toEqual({ providers: [expect.objectContaining({ body: { five_hour: { utilization: 64, resets_at: null } } })] })
     expect(await ask('codex')).toEqual({ providers: [expect.objectContaining({ provider: 'codex', outcome: 'answered' })] })
     expect(codex.mock.calls).toEqual([[{ codexHome: folders.codex }]])
+    // Its disk doesn't answer, which says nothing of whether it is there.
+    vi.mocked(readAccountFolder).mockRejectedValueOnce(Object.assign(new Error('ETIMEDOUT'), { code: 'ETIMEDOUT' }))
+    expect(await ask('claude')).toEqual({ error: 'NOT_ANSWERING' })
     for (const engine of ['claude', 'codex'] as const) {
       rmSync(folders[engine], { recursive: true })
       expect(await ask(engine)).toEqual({ error: 'PROFILE_UNKNOWN' })

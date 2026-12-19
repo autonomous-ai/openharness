@@ -7,7 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { canLinkFiles } from '../testing/canLinkFiles.js'
 import { answers, silentDisk, VOLUME } from '../testing/silentDisk.js'
-import { answered } from './answered.js'
+import { answered, LOOK_MS } from './answered.js'
 
 vi.mock('node:fs/promises', async (real) => (await import('../testing/silentDisk.js')).withSilentDisk(await real()))
 
@@ -21,6 +21,15 @@ afterEach(async () => {
 })
 const folder = (name: string): string => { mkdirSync(join(dir, name)); return join(dir, name) }
 
+/** Lets every open of [pipes] end, and the next ones their threads take, until [over]. */
+async function letGo(pipes: readonly string[], over: () => boolean): Promise<void> {
+  const write = (): void => {
+    for (const pipe of pipes) try { closeSync(openSync(pipe, constants.O_WRONLY | constants.O_NONBLOCK)) } catch { /* nobody opens it now */ }
+  }
+  while (!over()) { write(); await delay(10) }
+  for (let i = 0; i < 20; i++) { write(); await delay(10) }
+}
+
 // The open of a named pipe nobody writes to holds its file thread, as a question to a dead volume does.
 it.skipIf(!posix)('leaves two of the process\'s four file threads to the others, however many questions have no answer', async () => {
   const pipes = Array.from({ length: 8 }, (_, i) => join(dir, `pipe-${i}`))
@@ -33,15 +42,22 @@ it.skipIf(!posix)('leaves two of the process\'s four file threads to the others,
     expect(await asked).toEqual(pipes.map(() => late))
     expect(await Promise.race([stat('/').then(() => 'answers'), delay(1_500, 'no thread is left')])).toBe('answers')
   } finally {
-    const write = (): void => {
-      for (const pipe of pipes) try { closeSync(openSync(pipe, constants.O_WRONLY | constants.O_NONBLOCK)) } catch { /* nobody opens it now */ }
-    }
-    // Each thread that is let go takes the next open.
-    while (!over) { write(); await delay(10) }
-    for (let i = 0; i < 20; i++) { write(); await delay(10) }
+    await letGo(pipes, () => over)
   }
   // Both answered, so there is room again.
   expect(await answered(dir, () => readdir(dir))).toHaveLength(8)
+}, 20_000)
+
+// As right after a start on a busy computer, where every service reads its files at once: a folder that was there read as gone.
+it.skipIf(!posix)('waits on while the process\'s file threads are all taken by others, as that says nothing of the disk', async () => {
+  const pipes = Array.from({ length: 4 }, (_, i) => join(dir, `pipe-${i}`))
+  execFileSync('mkfifo', pipes)
+  let over = false
+  const others = Promise.all(pipes.map(async (pipe) => (await open(pipe)).close())).finally(() => { over = true })
+  const asked = Promise.allSettled([answered(dir, () => readdir(dir))])
+  try { await delay(LOOK_MS + 1_000) } finally { await letGo(pipes, () => over) }
+  await others
+  expect(await asked).toEqual([{ status: 'fulfilled', value: expect.arrayContaining(['pipe-0']) }])
 }, 20_000)
 
 describe('one volume that does not answer', () => {

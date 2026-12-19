@@ -194,6 +194,13 @@ describe('an added account signed in, named by its id', () => {
     expect(await asks({ account: idOf(join(root, 'work')), start: true })).toEqual({ ok: true, state: 'starting' })
   })
 
+  it('says that its folder does not answer, never that there is no such account', async () => {
+    vi.mocked(readAccountFolder).mockRejectedValueOnce(Object.assign(new Error('ETIMEDOUT'), { code: 'ETIMEDOUT' }))
+    expect(await asks({ account: idOf(join(root, 'work')), start: true }))
+      .toEqual({ error: 'NOT_ANSWERING', detail: "That account's folder doesn't answer. Try again." })
+    expect(read).not.toHaveBeenCalled()
+  })
+
   // Who the computer is shared with may control it, and is its `owner` so; the accounts are the person's own.
   it.each<[string, Asker]>([['a guest', GUEST], ['one the computer is shared with', { local: false, owner: true, accountOwner: false }]])(
     'is refused for %s', async (_, asker) => {

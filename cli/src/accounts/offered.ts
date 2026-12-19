@@ -39,15 +39,18 @@ const DISK: DiscoveryFs = {
   },
 }
 
+/** One that doesn't answer is not offered. */
+const seen = (folder: string): ReturnType<typeof see> => see(folder).catch(() => null)
+
 /** [added]: the engine's accounts. Neither one of theirs is offered, by whatever path, nor System default's folder. */
 export async function offeredFolders(
   engine: AccountEngine, added: readonly Account[], { home, environment }: { home: string; environment: NodeJS.ProcessEnv },
 ): Promise<Offered[]> {
-  const taken = await Promise.all([...added.flatMap((account) => account.home ?? []), ...defaultFolders(engine, home, environment)].map(see))
+  const taken = await Promise.all([...added.flatMap((account) => account.home ?? []), ...defaultFolders(engine, home, environment)].map(seen))
   const reals = new Set(taken.flatMap((each) => each?.real ?? []))
   const named = engine === 'claude' ? await claudeFolders(home) : (await discoverCodexProfiles({ home, environment: defined(environment) }, { fs: DISK })).paths
   const offered: Offered[] = []
-  for (const each of await Promise.all([...linkedFolders(engine), ...named].map(see))) {
+  for (const each of await Promise.all([...linkedFolders(engine), ...named].map(seen))) {
     if (!each || reals.has(each.real)) continue
     reals.add(each.real)
     offered.push({ path: each.home, label: engine === 'claude' ? profileFor('', each.home, each.path, home).label : profileLabel(each.home) })
@@ -71,7 +74,7 @@ const entries = async (folder: string): Promise<string[]> => (await answered(fol
 
 /** Looked at first as a folder is, as one on a volume that does not answer would keep the list waiting. */
 async function hasRun(folder: string): Promise<boolean> {
-  if (!await see(folder)) return false
+  if (!await seen(folder)) return false
   const files = await Promise.all(['.claude.json', 'settings.json'].map((name) => join(folder, name))
     .map((file) => answered(file, () => stat(file)).catch(() => null)))
   return files.some((file) => file?.isFile() === true)

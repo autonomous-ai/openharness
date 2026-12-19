@@ -484,7 +484,8 @@ one Harness made, or one the person linked. The daemon answers `accounts_list`, 
 `accounts_remove`, to the computer's owner alone; the Desktop shows them in Settings ▸ Accounts. Removing an account
 signs a folder Harness made out with the engine's own logout. It deletes no folder. While the login shell doesn't say its
 environment, no sign-in starts in a folder the person linked (`SHELL_NOT_READ`): that one may be System default's own, and
-a login there would take the place of the person's.
+a login there would take the place of the person's. A folder whose disk doesn't answer within 2 s is as it was last known,
+never gone: its account reads as unknown, the account in use stays so, and a request for it answers `NOT_ANSWERING`.
 
 | In Harness's data folder | What it holds |
 |---|---|

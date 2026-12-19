@@ -13,6 +13,7 @@ import type { CorePorts } from '../core/api.js'
  */
 import type { CoreApi, ServiceRequests } from '../core/api.js'
 import { readCodexRateLimits, type CodexRateLimits, type CodexWindow } from '../lib/codexRateLimits.js'
+import { isNoAnswer } from '../accounts/answered.js'
 import { isAccount, readAccountFolder, readAccountKeys } from '../accounts/store.js'
 import type { UsageWindow } from '../accounts/types.js'
 import { accountKey, readClaudeReport, type ClaudeReport, type UsageProviderId } from '../lib/quotaReports.js'
@@ -130,7 +131,9 @@ export function startUsage(core: CoreApi, deps: UsageDeps = DEPS): ServiceReques
       let only: Wanted = {}
       if (wanted) {
         if (!asker.owner) return { error: 'OWNER_REQUIRED' }
-        const found = await readerOf(core, wanted.engine, wanted.id, deps)
+        const found = await readerOf(core, wanted.engine, wanted.id, deps).catch((error) => { if (isNoAnswer(error)) return 'silent' as const; throw error })
+        // Still linked, so never "unknown".
+        if (found === 'silent') return { error: 'NOT_ANSWERING' }
         if (!found) return { error: 'PROFILE_UNKNOWN' }
         only = found
       }

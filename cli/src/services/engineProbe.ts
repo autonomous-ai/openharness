@@ -27,6 +27,7 @@ export interface EngineProbeDeps {
 }
 
 const SHELL_NOT_READ = { error: 'SHELL_NOT_READ', detail: "Couldn't read your shell's setup. Try again." }
+const NOT_ANSWERING = { error: 'NOT_ANSWERING', detail: "That account's folder doesn't answer. Try again." }
 
 /** The line Desktop shows before installing an engine here. */
 const installRecipeLine = (engine: AgentEngine): string | undefined => {
@@ -89,7 +90,7 @@ export function startEngineProbe(core: CoreApi, deps: EngineProbeDeps = {}): Ser
         // A linked folder may be System default's own, by what the shell alone sets: a login there takes the place of the
         // person's. One Harness made never is.
         if (payload.start === true && isLinkedAccount(core.dataDir, id) && !await loginShellAnswers()) return SHELL_NOT_READ
-        return readAccountFolder(core.dataDir, id)
+        return readAccountFolder(core.dataDir, id).catch(() => NOT_ANSWERING)
       })
       looked = look.catch(() => {})
       const account = await look
