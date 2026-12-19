@@ -439,6 +439,26 @@ export class AutonomousDeviceInput {
     }
     return this.deps.legacyCancel(deliveryId)
   }
+  /** The agent is in another conversation in the same pane (`/clear`), as [SessionInputController.rebound] has it: what is
+   *  being written and what waits goes on, and what awaited a turn of the old one is over. */
+  rebound(id: string): void {
+    this.deps.onForget?.(id)
+    const state = this.states.get(id)
+    if (!state) return
+    state.busy = false
+    state.userAction = false
+    const { active } = state
+    // One looked at since its Enter is written, though that Enter may be going in again ([verify]).
+    const writing = state.writing && active?.observes === 0 ? active : undefined
+    for (const item of state.pending) if (item !== writing) this.delivery(id, item, 'unknown', 'agent_gone')
+    state.pending = state.pending.filter(item => item === writing)
+    // Told that the old conversation is gone, the device hears that these are not.
+    for (const item of [...(writing ? [writing] : []), ...state.queue]) this.delivery(id, item, 'queued')
+    if (active && !writing) {
+      this.deps.left?.keep(id, active.content)
+      this.finishWrite(id, state, active)
+    } else this.pump(id, state)
+  }
   forget(id: string): void {
     const state = this.states.get(id)
     this.states.delete(id)

@@ -343,7 +343,7 @@ describe('binding a registered session to its agent', () => {
     await registered(run, agent({ sessionId: 's2' }), meta({ rebound: 's1' }))
     expect(run.deps.registry.inheritName).toHaveBeenCalledWith('s1', 's2')
     expect(run.deps.mirror.inheritSummary).toHaveBeenCalledWith('s1', 's2')
-    expect(run.deps.forgetSession).toHaveBeenCalledWith('s1', { force: true, keepAgent: true, agentId: 'a1' })
+    expect(run.deps.forgetSession).toHaveBeenCalledWith('s1', { force: true, keepAgent: true, keepInput: true, agentId: 'a1' })
     expect(run.deps.clients.send).toHaveBeenCalledWith({ type: 'session_reset', payload: { staleSessionId: 's1' } })
   })
 

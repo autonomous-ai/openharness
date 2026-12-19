@@ -175,4 +175,34 @@ describe('messages sent as /clear gives the agent another conversation (#5748)',
     await pass(20_000)
     expect(t.sent).toEqual(['the first ask', 'the second ask'])
   })
+
+  it('nor is a dial\'s, whose message is said to be unsure', async () => {
+    const { t, input, deviceInput, rebound } = build()
+    t.deaf = true
+    deviceInput.submit('a1', 'the first ask', 'd1')
+    await pass(PASTE_MS + 1)
+    t.deaf = false
+    await rebound()
+    expect(t).toMatchObject({ sent: [], box: 'the first ask' })
+    expect(t.dial.at(-1)).toBe('d1 unknown')
+    input.submit('a1', 'the second ask')
+    await pass(20_000)
+    expect(t.sent).toEqual(['the first ask', 'the second ask'])
+  })
+
+  it('a first task not taken yet is let go, for the binding pass to hand over again', async () => {
+    const { t, input, rebound } = build()
+    input.expectFirstTask('a1')
+    await rebound()
+    expect(input.firstTaskWaiting('a1')).toBe(false)
+    input.submit('a1', 'the first ask')
+    await pass(PASTE_MS + 1)
+    expect(t.sent).toEqual(['the first ask'])
+  })
+
+  it('an agent nothing was sent to has nothing to keep', async () => {
+    const { t, rebound } = build()
+    await rebound()
+    expect(t).toMatchObject({ sent: [], box: '', dial: [] })
+  })
 })

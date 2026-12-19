@@ -1253,6 +1253,20 @@ export class SessionInputController {
     state.timer = null
   }
 
+  /**
+   * The agent is in another conversation in the same pane (`/clear`). The old one's turn is over, and so is the wait for one
+   * to confirm what was typed last: its words, if its Enter never took, go before the next message's. What is being typed
+   * and what waits behind it goes on: forgotten with the conversation, the next message was typed beside it (#5748). A first
+   * task is the binding pass's to hand over again, so its agent's input is forgotten.
+   */
+  rebound(sessionId: string): void {
+    const state = this.states.get(sessionId)
+    if (!state) return
+    if (state.firstTask) { this.forget(sessionId); return }
+    this.keepGivenUp(sessionId, state)
+    this.onTurnEnded(sessionId)
+  }
+
   forget(sessionId: string): void {
     const state = this.states.get(sessionId)
     this.deps.left?.forget(this.controlSession(sessionId)?.agentId ?? sessionId)
