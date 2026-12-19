@@ -213,8 +213,9 @@ void ph_view_inbox(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uin
     for (int i = first; i < n && i < first + SHOWN; i++) row(f, m, &it[i], TOP + (i - first) * PITCH);
 }
 
-// Ms to the next change of what Notices shows: a visible entry's age text ("now", then minutes, hours, days) turns over at a whole minute, hour or day.
-// Nothing else on the screen moves, so it is not redrawn (nor its scene rebuilt under the lock) until then, or until the model changes it.
+// Ms to the next change of what Notices shows: a visible row's age text, a Needs you row's or an entry's ("now", then
+// minutes, hours, days), turns over at a whole minute, hour or day. Nothing else on the screen moves, so it is not redrawn
+// (nor its scene rebuilt under the lock) until then, or until the model changes it.
 uint32_t ph_inbox_next_ms(const pod_nav_t *nav, const pod_model_t *m, uint32_t now_ms)
 {
     item_t it[MAX_ITEMS];

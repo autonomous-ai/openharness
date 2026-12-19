@@ -155,8 +155,8 @@ enum { PH_LETTER_OFF = 0xD9D3C9, PH_LETTER_OFF_INK = 0x6D665C };   // the letter
 int ph_need_layout(const char *text, ht_need_line_t *out, int max);
 // The same wrap within `width` px (Talk's words, ph_talk.c).
 int ph_wrap(const char *text, int width, ht_need_line_t *out, int max);
-// The letter at y `top` (100, or 146 under the daemon's line) whose text window is `window` px (HT_NEEDS_WINDOW or
-// HT_NEEDS_WINDOW_LINE), its height min(n * 46, window) + 56, scrolled `scroll` px (clamped here): the rect, the lines
+// The letter at y `top` (100, or 146 under the daemon's line) whose text window is `window` px (HT_NEEDS_WINDOW,
+// HT_NEEDS_WINDOW_LINE or a menu's 2 * 46), its height min(n * 46, window) + 56, scrolled `scroll` px (clamped here): the rect, the lines
 // that meet the window, the cover rects (letter colour over the 28 px padding bands, the scene's ground 18 px beyond the
 // letter's top and bottom, all x 74..646 so the corners stay round), then the fades. Draw it before what sits within
 // 18 px above or below it. Returns its height.
