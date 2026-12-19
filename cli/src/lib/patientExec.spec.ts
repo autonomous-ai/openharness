@@ -188,7 +188,7 @@ describe('the end of a wait whose output another process holds', () => {
     await Promise.all([once(stdout, 'end'), once(stderr, 'end')])
     const held = vi.fn()
     try {
-      endHeldOutput('x', Object.assign(new EventEmitter(), { stdout, stderr, exitCode: 0, signalCode: null }), held)
+      endHeldOutput('x', { stdout, stderr, exitCode: 0, signalCode: null }, held)
       await new Promise((resolve) => setImmediate(resolve))
       expect(held).not.toHaveBeenCalled()
       expect(warn).not.toHaveBeenCalled()

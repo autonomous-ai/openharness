@@ -15,14 +15,12 @@
  * read first. A child that really does not answer is killed after `timeout`, and the error says it
  * timed out, as Node's does (`killed`, `signal`).
  *
- * Node calls back only once every output pipe has closed, and another process holding a pipe's write end
- * keeps it open as long as that process lives: on Windows any child started at the same moment inherits it
- * (#5749). Past the deadline, once the child has exited, its output gets one turn of the loop to reach its
- * end, and a pipe still open then is closed on our side. The call fails as timed out with `outputHeld`, and
- * nothing it printed: what was read may not be all of it.
+ * Past the deadline an output another process holds open is closed ([endHeldOutput]), and the call fails as timed out
+ * with `outputHeld`, and nothing it printed: what was read may not be all of it.
  */
 import type { ChildProcess, ExecFileException } from 'node:child_process'
 import { basename } from 'node:path'
+import type { Readable } from 'node:stream'
 import { execFileOffThread, offThreadExecActive } from './offThreadExec.js'
 
 /** A timer this much later than its due time was held up: the loop did not run meanwhile. */
@@ -85,6 +83,32 @@ export function reportOutputHeld(file: string): void {
   console.warn(`[probe] ${basename(file)}: output held open by another process`)
 }
 
+/** What of a child [endHeldOutput] reads: a ChildProcess, or a test's stand-in. */
+export type ExitingChild = Partial<Pick<ChildProcess, 'stdout' | 'stderr' | 'exitCode' | 'signalCode' | 'once'>>
+
+/**
+ * The end of a wait on a short child past its deadline, the child told to end or already gone (#5749). Node calls an
+ * execFile back, and a spawn emits `close`, only once every output pipe has closed, and another process holding a pipe's
+ * write end keeps it open as long as that process lives: on Windows any child started at the same moment inherits it.
+ * Once the child has exited, its output gets one turn of the loop to reach its end: a child's exit and the end of its
+ * output are read in the same turn, so one still open then is held. It is closed on our side, which ends the wait, after
+ * `held` is told and the command named in the log. An output that ended is whole and left alone. The worker's copy is
+ * in offThreadExec.ts, which cannot import this.
+ */
+export function endHeldOutput(file: string, child: ExitingChild | undefined, held: () => void = () => {}): void {
+  const end = (): void => {
+    setImmediate(() => {
+      const open = [child?.stdout, child?.stderr].filter((output): output is Readable => !!output && !output.readableEnded && !output.destroyed)
+      if (!open.length) return
+      held()
+      reportOutputHeld(file)
+      for (const output of open) output.destroy()
+    })
+  }
+  if (child?.exitCode === null && child.signalCode === null) child.once?.('exit', end)
+  else end()
+}
+
 /**
  * Wrap a module's own `execFile` (passed in, so a test's mock of `child_process` still applies) as one
  * that takes the same arguments and calls back the same way, with the timeout above.
@@ -110,7 +134,6 @@ export function patientExec(execFile: (...args: any[]) => unknown) {
       finished = true
       cancel()
       if (outputHeld) {
-        reportOutputHeld(file)
         done(timedOut(file, args, timeout, killSignal, true), '', '')
         return
       }
@@ -122,21 +145,11 @@ export function patientExec(execFile: (...args: any[]) => unknown) {
       }
       done(error, stdout ?? '', stderr ?? '')
     }) as Partial<ChildProcess> | undefined
-    // A child's exit and the end of its output are read in the same turn, so one turn later an output that has not ended
-    // is held by another process. One that ended is whole: Node calls back with it once its pipe closes.
-    const endHeldOutput = (): void => {
-      setImmediate(() => {
-        for (const output of [child?.stdout, child?.stderr]) {
-          if (output && !output.readableEnded && !output.destroyed) { outputHeld = true; output.destroy() }
-        }
-      })
-    }
     if (timeout > 0 && !finished) {
       cancel = patientDeadline(timeout, () => {
         timedOutHere = true
         child?.kill?.(killSignal)
-        if (child?.exitCode === null && child.signalCode === null) child.once?.('exit', endHeldOutput)
-        else endHeldOutput()
+        endHeldOutput(file, child, () => { outputHeld = true })
       })
     }
   }

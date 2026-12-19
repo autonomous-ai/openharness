@@ -59,8 +59,8 @@ interface Reply {
 // before the child's exit was read and reported an answered child as success with nothing in it (found in
 // review, 2026-10-15). The window runs in slices of at most HELD_MS, as there: a late slice gets the window
 // again; the last one on time kills from the check phase, after an answer that landed in the same instant is read.
-// A pipe another process holds open past the deadline is closed as patientExec.ts closes it (#5749); the main thread
-// logs it, once a call.
+// A pipe another process holds open past the deadline is closed as patientExec.ts `endHeldOutput` closes it (#5749);
+// the main thread logs it, once a call.
 // Built when the worker starts, not at load: patientExec.ts imports this module, so its constants are not
 // initialised yet while this one loads.
 const workerSource = (): string => `
