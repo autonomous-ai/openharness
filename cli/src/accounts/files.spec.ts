@@ -228,7 +228,8 @@ describe('a place that does not answer', () => {
   afterEach(() => go())
   const late = expect.objectContaining({ code: 'ETIMEDOUT' })
 
-  it.each(['open', 'write', 'mode', 'flush', 'close', 'look', 'rename'])('at the %s: the copy is given up, and the next one goes on', async (at) => {
+  // Windows has no mode, and a copy there sets none.
+  it.each(['open', 'write', ...(posix ? ['mode'] : []), 'flush', 'close', 'look', 'rename'])('at the %s: the copy is given up, and the next one goes on', async (at) => {
     put(10)
     const content = put(MiB, join(dir, 'next')), opened: FileHandle[] = []
     const until = new Promise<void>((resolve) => { go = resolve })

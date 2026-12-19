@@ -414,7 +414,7 @@ describe('the copy of one whose earlier prompt was edited twice can stop at each
     ['the one before', own[1], [own[0]]],
     ['its first', own[2], [own[0], own[1]]],
   ])('at %s', async (_, path, there) => {
-    disk.full = path
+    disk.full = join(path) // As the system spells it.
     expect(await copySession(await edited())).toEqual({ ok: false, why: 'disk' })
     const left = Object.keys(tree(into))
     expect(left.filter((each) => each.includes(ID)).sort()).toEqual([...there].sort())
