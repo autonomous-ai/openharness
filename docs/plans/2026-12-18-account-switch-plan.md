@@ -975,7 +975,8 @@ export function createChoices(deps: ChoiceDeps): {
   other account anywhere the stop is told alone, as a `choice` with neither `to` nor `why`: the engine's end of a refused
   turn says no Finished any more (#5766), and an agent that stops at its limit always calls its person once. The same
   while a sign-in can't be told and no other account is left: "every account" could be false. The Desktop tells a turn
-  that the same limit refuses again, by its account and its reset, with no second alert until one has ended well (4.6).
+  that the same limit refuses again, by its account and its reset, with no second alert until one has ended well and the
+  next has begun (4.6): a refused turn ends as a good one does, and its stop is told a moment later.
   With an account that nobody is signed in to, a sign-in is offered: in a folder here, else of an account signed in on another computer alone
   (`elsewhere`, its key). `pickFor`, `onlyAgents` of the store: an agent's own pick, and the agents that are no more.
 - **Depends on:** 2.2, 2.5, 2.7. **Effort:** high.

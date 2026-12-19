@@ -500,9 +500,22 @@ class _AccountStop {
   final String id;
   bool isOpen = true, isRead;
 
-  /// The limit it was last told of, and whether a turn has ended well since: a stop after that is news.
+  /// The limit it was last told of, and whether that is over: a stop after it is news.
   (String?, DateTime?) limit;
   bool isPast = false;
+
+  /// Whether a turn has begun since, and the last one ended well. A turn that this limit refuses ends so as well, and its
+  /// stop is told a moment later: only the next turn's start says that there was none.
+  bool _hasTurn = false, _endedWell = false;
+
+  void turnStarted() {
+    isPast |= _endedWell;
+    _hasTurn = true;
+    _endedWell = false;
+    takesQuestions = false;
+  }
+
+  void turnEnded({required bool well}) => _endedWell = _hasTurn && well;
 
   /// The state under which an answer found it over: told again in another one, it is asked about after all.
   AgentAccountState? overIn;
@@ -23580,7 +23593,7 @@ class AppNotifier extends ChangeNotifier {
         if (agentId != null) {
           if (type == 'turn_started' && event['replay'] != true) {
             machine.liveTurnAgents.add(agentId);
-            machine._accountStops[agentId]?.takesQuestions = false;
+            machine._accountStops[agentId]?.turnStarted();
             productMeasurement.milestone(ProductHealthMeasure.funnelFirstWork);
             productMeasurement.firstRunWork(machineId, agentId);
             _measurementResumes
@@ -23666,12 +23679,10 @@ class AppNotifier extends ChangeNotifier {
           // here. Same predicate now, asked on the daemon: `isSubagentSession`.
           if (event['subagent'] != true) {
             final failed = event['error'] != null || payload['error'] != null;
-            // `limit`: refused at its account's usage limit (#5766).
-            if (!failed &&
-                payload['aborted'] != true &&
-                payload['limit'] != true &&
-                event['replay'] != true) {
-              machine._accountStops[agentId]?.isPast = true;
+            if (event['replay'] != true) {
+              machine._accountStops[agentId]?.turnEnded(
+                well: !failed && payload['aborted'] != true,
+              );
             }
             final agent = machine.agents
                 .where((a) => a.id == agentId)
