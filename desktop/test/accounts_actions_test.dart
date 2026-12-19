@@ -1039,11 +1039,10 @@ void main() {
       }
       await desk.choose('work', 'Work', 'Use');
       desk.has('work', 'Active');
-      // Nobody is signed in to it.
-      expect(
-        desk.within('default', find.byTooltip('More for System default')),
-        findsNothing,
-      );
+      // The way out of one that is gone, also while nobody is signed in to it.
+      await desk.choose('default', 'System default', 'Use');
+      desk.has('default', 'Active');
+      expect(service.of('accounts_update').last, containsPair('id', 'default'));
     });
 
     both('Rename takes a name, an email too, and none', (tester, here) async {

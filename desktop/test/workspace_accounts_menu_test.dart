@@ -426,7 +426,18 @@ void main() {
         EngineAccounts(
           engine: AccountEngine.codex,
           accounts: [
-            account(AccountEngine.codex, state: AccountState.signedOut),
+            const EngineAccount(
+              id: 'codex',
+              engine: AccountEngine.codex,
+              isDefault: true,
+              state: AccountState.signedOut,
+              inUse: true,
+            ),
+            account(
+              AccountEngine.codex,
+              inUse: false,
+              state: AccountState.signedOut,
+            ),
           ],
         ),
       ],
@@ -636,6 +647,30 @@ void main() {
       findsOneWidget,
     );
     await tester.pumpAndSettle();
+  });
+
+  testWidgets('System default can be picked while it is signed out', (
+    tester,
+  ) async {
+    final studio = _Daemon(
+      'studio',
+      claude: [
+        _account('default', state: 'out'),
+        _account(
+          'gone',
+          number: 1,
+          name: 'Work',
+          state: 'missing',
+          inUse: true,
+        ),
+      ],
+    );
+    final f = _Fixture(tester, [studio]);
+    await f.show();
+    await f.tap(f.control('claude'));
+    expect(f.says('Sign in to see usage'), findsOneWidget);
+    await f.tap(f.says('Use System default on this machine'));
+    expect(f.picks(studio).map((each) => each['id']), ['default']);
   });
 
   _Json old(Duration ago) => {
