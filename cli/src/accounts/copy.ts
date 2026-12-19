@@ -49,8 +49,9 @@ export function orNothing<T>(asked: Promise<T>): Promise<T | undefined> {
 
 /** Copies a session. A transcript already there is replaced only when the conversation in it is the beginning of this one,
  *  else nothing is written (`other_copy`). So says the copy too when it changed until that one is whole, which takes seconds
- *  for a large one: the next copy judges it anew. A file beside it is replaced whatever it holds, and one that is only there
- *  stays, but for those that are `done`.
+ *  for a large one: the next copy judges it anew. One that is the same already is not replaced, and not looked at again: what
+ *  comes to it meanwhile is not seen, and the answer is ok, with the size as it was judged. A file beside it is replaced
+ *  whatever it holds, and one that is only there stays, but for those that are `done`.
  *
  *  One copy runs at a time, which is for the caller's queue to see to: two at once that share a file, as two forks do their
  *  parent, write the same half file and fail each other. */
@@ -85,7 +86,9 @@ export async function copySession({ transcript, others, done = [], isTalk }: Ses
     const bytes = ours.stays ? ours.size : await copy({ ...transcript, ...ours })
     for (const file of files) if (file.after) await copy(file)
     let stayed = 0
-    // In one folder of both accounts, what is there is ours. One that can't be removed is no reason to take the copy back.
+    // With one transcript for both accounts, nothing shows that the other was used outside Harness: what is only there can be
+    // newer than ours. So it stays, and a task that is done here shows as open again there.
+    // One that can't be removed is no reason to take the copy back.
     if (!ours.itself) for (const path of done) await drop(path).catch(() => { stayed++ })
     console.log(`[accounts] session copied · ${written} files · ${(total / 1024 / 1024).toFixed(1)} MB · ${took()} ms${stayed ? ` · ${stayed} not removed` : ''}`)
     return { ok: true, bytes, total, ms: took() }

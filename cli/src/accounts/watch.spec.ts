@@ -224,6 +224,24 @@ describe('a stop that comes while its agent is followed', () => {
     expect([wrote, stops.length]).toEqual([['agent-1'], 1])
   })
 
+  it('of Codex, whose stops go by the second: a prompt from before it, written again, is none the person wrote after', async () => {
+    const codex = fixture('codex-five-hour'), file = join(root, 'two', 'codex.jsonl'), its = other({ engine: 'codex', transcriptPath: file })
+    const prompt = JSON.parse(codex.find((line) => line.includes('"UserMessage"'))!), at = Date.parse(prompt.timestamp)
+    const written = (time: number): string => text([JSON.stringify({ ...prompt, timestamp: new Date(time).toISOString() })])
+    clock(at + 1_000)
+    writeFileSync(file, text(codex))
+    follow.row(its)
+    await quiet()
+    appendFileSync(file, written(at - HOUR))
+    follow.row({ ...its, model: 'gpt-5.3-codex' })
+    await quiet()
+    expect([stops.length, wrote]).toEqual([1, []])
+    appendFileSync(file, written(at + MINUTE))
+    follow.row(its)
+    await quiet()
+    expect([stops.length, wrote]).toEqual([1, ['agent-2']])
+  })
+
   it('is looked for once the file has been quiet, and a row puts that off no further', async () => {
     const before = asked().length
     watches[0].tell()
@@ -352,6 +370,32 @@ describe('Codex\'s stop', () => {
   })
 })
 
+describe('a conversation\'s copy, followed in its place', () => {
+  // Codex writes the time of the copy on each line. The turn's own end is in whole seconds.
+  it('Codex\'s: a stop told is not told again, and one of the next second is', async () => {
+    const codex = fixture('codex-five-hour'), at = Date.parse('2026-12-18T03:51:27.111Z')
+    const copied = (time: number, later = 0): string => text(codex.map((line) => {
+      const copy = JSON.parse(line)
+      copy.timestamp = new Date(time).toISOString()
+      if (copy.payload.completed_at !== undefined) copy.payload.completed_at += later
+      return JSON.stringify(copy)
+    }))
+    clock(at)
+    const watches = fakeWatches(), moved = other().transcriptPath!
+    writeFileSync(path, text(codex))
+    follow.row(row({ engine: 'codex' }))
+    await quiet()
+    writeFileSync(moved, copied(at + MINUTE))
+    follow.row(row({ engine: 'codex', transcriptPath: moved }))
+    await quiet()
+    expect(stops.map(({ found }) => found.at)).toEqual([at])
+    appendFileSync(moved, copied(at + 1000, 1))
+    watches[1].tell()
+    await quiet()
+    expect(stops.map(({ found }) => found.at)).toEqual([at, at + 1000])
+  })
+})
+
 describe('what is said of a stop that nobody can place', () => {
   const codex = (change: (payload: Record<string, any>) => void): string => text(fixture('codex-five-hour').map((line) => {
     const its = JSON.parse(line)
@@ -367,7 +411,7 @@ describe('what is said of a stop that nobody can place', () => {
       if (payload.error) payload.error.message = 'You’ve hit your usage limit for GPT-5.3 Codex (Spark). Switch to another model now, or try again later.'
     })],
   ])('Codex\'s %s: that its type isn\'t known, without the words', async (_, written) => {
-    clock(Date.parse('2026-12-18T03:51:27.500Z'))
+    clock(Date.parse('2026-12-18T03:51:27.111Z'))
     fakeWatches()
     writeFileSync(path, written)
     follow.row(row({ engine: 'codex' }))
@@ -379,11 +423,11 @@ describe('what is said of a stop that nobody can place', () => {
 
 describe('a stop already there as an agent is first followed', () => {
   /** How many are told of what is [written] there, looked at at [now]. */
-  const found = async (written: string, now: number) => {
+  const found = async (written: string, now: number, registeredAt = 0) => {
     clock(now - QUIET_MS)
     fakeWatches()
     writeFileSync(path, written)
-    follow.row(row())
+    follow.row(row({ registeredAt }))
     await quiet()
     return stops.length
   }
@@ -399,11 +443,37 @@ describe('a stop already there as an agent is first followed', () => {
     expect(stops[0].found.stop).toBeNull()
   })
   // A new agent's first prompt can be refused before the core says which file is its own.
-  it('is told with no stop and no reset when it is from the last minute', async () => {
-    expect(await found(saidAt(AT, 'You\'re out of usage credits'), AT + MINUTE + QUIET_MS)).toBe(1)
+  const credits = saidAt(AT, 'You\'re out of usage credits')
+  it('is told with no stop and no reset when it and its agent are from the last minute', async () => {
+    expect(await found(credits, AT + MINUTE + QUIET_MS, AT + 1)).toBe(1)
     expect(stops[0].found).toMatchObject({ quota: { kind: 'credits' }, stop: null })
   })
-  it('is not when it is older', async () => { expect(await found(saidAt(AT, 'You\'re out of usage credits'), AT + MINUTE + 1 + QUIET_MS)).toBe(0) })
+  it('is not when it is older', async () => { expect(await found(credits, AT + MINUTE + 1 + QUIET_MS, AT + 2)).toBe(0) })
+  it('is not when its agent is older', async () => { expect(await found(credits, AT + MINUTE + QUIET_MS, AT)).toBe(0) })
+
+  it.each<[string, () => void]>([
+    ['its agent ended and came back', () => { follow.ended('agent-1') }],
+    ['the service started again', () => {
+      follow.close()
+      follow = createStopWatch({ onStop: (found, of) => { stops.push({ found, row: of }) }, onAsked: () => {}, log: () => {} })
+    }],
+  ])('with no reset, told before %s, is not told again', async (_, again) => {
+    clock(AT - MINUTE)
+    const watches = fakeWatches()
+    writeFileSync(path, BEFORE)
+    follow.row(row({ registeredAt: AT - HOUR }))
+    await quiet()
+    vi.setSystemTime(AT)
+    appendFileSync(path, credits)
+    watches[0].tell()
+    await quiet()
+    expect(stops).toHaveLength(1)
+    again()
+    await passed(20_000)
+    follow.row(row({ registeredAt: AT - HOUR }))
+    await quiet()
+    expect(stops).toHaveLength(1)
+  })
 })
 
 describe('a fork, whose file begins with the conversation it was made from', () => {
@@ -696,23 +766,23 @@ describe('a watch that ends', () => {
     writeFileSync(path, BEFORE)
   })
   const starts = (): number => vi.mocked(pathToWatch).mock.calls.length
-  /** The row's look still tells, and starts no other watch. */
-  const rowTells = async (): Promise<void> => {
+  /** The row's look still tells, and starts [more] watches. */
+  const rowTells = async (more = 0): Promise<void> => {
     const started = starts()
     appendFileSync(path, REFUSED)
     follow.row(row())
     await quiet()
     expect(stops).toHaveLength(1)
-    expect(starts()).toBe(started)
+    expect(starts()).toBe(started + more)
   }
-  /** Nothing is started any more, and an agent's row is all that brings a look. */
+  /** Then nothing is started by itself any more, and once by each look of an agent's row. */
   const sixTimes = async (): Promise<void> => {
     for (let nth = 1; nth <= 6; nth++) {
       expect(starts()).toBe(nth)
       await passed(wait(nth))
     }
     expect([starts(), open(watches), vi.getTimerCount()]).toEqual([7, [], 0])
-    await rowTells()
+    await rowTells(1)
     expect(vi.getTimerCount()).toBe(0)
   }
 
@@ -737,7 +807,8 @@ describe('a watch that ends', () => {
     watches[1].tell()
     await quiet()
     expect(stops).toHaveLength(2)
-    // It was found there, so its next end is the first one again.
+    // It stood for a minute, so its next end is the first one again.
+    await passed(MINUTE)
     watches[1].fail('EPERM')
     await passed(wait(1))
     expect([open(watches), lines]).toEqual([[path], Array(2).fill('transcript watch ended · EPERM')])
@@ -756,6 +827,120 @@ describe('a watch that ends', () => {
     expect(lines).toEqual(['transcript watch ended · EPERM'])
   })
 
+  /** Each watch tells [event] ms after its start, and ends by an error [end] ms after it. */
+  const endsAfter = (event: number, end: number): void => {
+    const start = vi.mocked(watch).getMockImplementation()!
+    vi.mocked(watch).mockImplementation(((...args: Parameters<typeof watch>) => {
+      const its = start(...args), each = watches.at(-1)!
+      setTimeout(() => { if (each.open) each.tell() }, event)
+      setTimeout(() => { if (each.open) each.fail('EPERM') }, end)
+      return its
+    }) as typeof watch)
+  }
+  /** Every timer goes off, one after another, for an hour at most. */
+  const anHour = async (): Promise<void> => {
+    const from = Date.now()
+    for (await looked(); vi.getTimerCount() && Date.now() - from < HOUR; await looked()) await vi.advanceTimersToNextTimerAsync()
+  }
+
+  it('each time, after an event that finds it standing: six times as well, said once', async () => {
+    endsAfter(1, 500)
+    follow.row(row())
+    await anHour()
+    expect([starts(), vi.getTimerCount(), lines]).toEqual([7, 0, ['transcript watch ended · EPERM']])
+  })
+
+  /** It ended six times as it was started, and the sixth try's stands. */
+  const sixthStands = async (): Promise<void> => {
+    follow.row(row())
+    await quiet()
+    for (let nth = 1; nth <= 6; nth++) {
+      watches.at(-1)!.fail('EPERM')
+      await passed(wait(nth))
+    }
+  }
+
+  it('each time, and its six are spent: each look of a row starts it once, and an event none', async () => {
+    endsAfter(1, 100)
+    follow.row(row())
+    await anHour()
+    expect([starts(), vi.getTimerCount()]).toEqual([7, 0])
+    for (let nth = 1; nth <= 3; nth++) {
+      follow.row(row())
+      follow.row(row())
+      await anHour()
+      expect([starts(), vi.getTimerCount()]).toEqual([7 + nth, 0])
+    }
+    expect(lines).toHaveLength(1)
+  })
+
+  it('and whose six are spent: it stands again by a row\'s look, and tells', async () => {
+    const start = vi.mocked(watch).getMockImplementation()!
+    vi.mocked(watch).mockImplementation(() => { throw coded('ENOSPC') })
+    follow.row(row())
+    await anHour()
+    vi.mocked(watch).mockImplementation(start)
+    follow.row(row())
+    await quiet()
+    expect(open(watches)).toEqual([path])
+    appendFileSync(path, REFUSED)
+    watches[0].tell()
+    await quiet()
+    expect([stops.length, vi.getTimerCount()]).toEqual([1, 0])
+  })
+
+  it('while rows come all the time: each try comes at its own time', async () => {
+    follow.row(row())
+    await quiet()
+    for (let nth = 1; nth <= 6; nth++) {
+      watches.at(-1)!.fail('EPERM')
+      for (let left = wait(nth); left > 0; left -= 1_200) {
+        expect(open(watches)).toEqual([])
+        follow.row(row())
+        await passed(1_200)
+      }
+      expect([starts(), open(watches)]).toEqual([nth + 1, [path]])
+    }
+  })
+
+  it('and a row comes as its try waits for another file\'s look: the try starts it', async () => {
+    writeFileSync(other().transcriptPath!, BEFORE)
+    follow.row(row())
+    follow.row(other())
+    await quiet()
+    watches[0].fail('EPERM')
+    const stat = holding('stat', other().transcriptPath!)
+    await passed(wait(1) - QUIET_MS - 1)
+    follow.row(other())
+    await vi.advanceTimersByTimeAsync(QUIET_MS)
+    await stat.waits
+    await vi.advanceTimersByTimeAsync(1)
+    follow.row(row())
+    stat.answer()
+    await looked()
+    expect(open(watches)).toEqual([other().transcriptPath, path])
+  })
+
+  it('once it has stood for a minute, though no look came since: it has its six again, and is said again', async () => {
+    await sixthStands()
+    expect([open(watches), vi.getTimerCount(), lines.length]).toEqual([[path], 0, 1])
+    await passed(MINUTE)
+    watches.at(-1)!.fail('EPERM')
+    await passed(wait(1))
+    expect([open(watches), vi.getTimerCount(), lines.length]).toEqual([[path], 0, 2])
+  })
+
+  it('and a look that fails once it has stood so long is made again, though its tries were spent as it was started', async () => {
+    await sixthStands()
+    await passed(MINUTE)
+    failing()
+    appendFileSync(path, REFUSED)
+    watches.at(-1)!.tell()
+    await quiet()
+    await passed(wait(1))
+    expect([stops.length, vi.getTimerCount()]).toEqual([1, 0])
+  })
+
   it('before it starts, with no more to be had: the same', async () => {
     vi.mocked(watch).mockImplementation(() => { throw Object.assign(new Error(`ENOSPC, watch '${path}'`), { code: 'ENOSPC' }) })
     follow.row(row())
@@ -771,6 +956,27 @@ describe('a watch that ends', () => {
     await quiet()
     await sixTimes()
     expect([watches, lines]).toEqual([[], []])
+  })
+
+  /** [written] comes once the file was asked its size, and before the watch that look starts. */
+  const asItStarts = (written: string): void => {
+    vi.mocked(pathToWatch).mockImplementationOnce((at) => { appendFileSync(at, written); return at })
+  }
+  it('what is written as it is started again, before it stands: the stop is told', async () => {
+    follow.row(row())
+    await quiet()
+    watches[0].fail('EPERM')
+    asItStarts(REFUSED)
+    await passed(wait(1))
+    expect([stops.length, vi.getTimerCount()]).toEqual([1, 0])
+  })
+
+  it('what is written so in a new file that was empty: the stop is told', async () => {
+    writeFileSync(path, '')
+    asItStarts(BEFORE + REFUSED)
+    follow.row(row())
+    await quiet()
+    expect([stops.length, vi.getTimerCount()]).toEqual([1, 0])
   })
 
   it('after it was closed: nobody is told', async () => {
@@ -860,7 +1066,7 @@ describe('a look that fails', () => {
     expect(stops).toHaveLength(1)
   })
 
-  it('is made again sooner by a row or an event, which takes none of its six, and one that succeeds begins them again', async () => {
+  it('is made again sooner by a row or an event, which takes none of its six, and one that succeeds begins them again once the watch stood for a minute', async () => {
     const fails = failing()
     fails.left = 4
     await refused()
@@ -873,6 +1079,7 @@ describe('a look that fails', () => {
     expect([looks(), stops]).toEqual([4, []])
     await passed(wait(2))
     expect([looks(), stops.length, vi.getTimerCount()]).toEqual([5, 1, 0])
+    await passed(MINUTE)
     fails.left = 1
     await refused(refusedAt(AT + HOUR))
     await passed(wait(1))
@@ -894,6 +1101,15 @@ describe('a look that fails', () => {
     expect(stops).toEqual([])
     await passed(wait(1))
     expect(stops).toHaveLength(1)
+  })
+
+  it('and a row then finds no file: the look to be made again is not', async () => {
+    failing()
+    await refused()
+    unlinkSync(path)
+    follow.row(row())
+    await quiet()
+    expect([looks(), vi.getTimerCount(), open(watches)]).toEqual([2, 0, []])
   })
 
   it.each([['its quiet passes meanwhile', QUIET_MS], ['its quiet is not over', 0]])('while its file changes, and %s: the look that brings comes, and no other', async (_, meanwhile) => {
@@ -977,7 +1193,8 @@ describe('a disk that doesn\'t answer', () => {
     await quiet()
     expect(stops.map((each) => each.row.agentId)).toEqual(['agent-2', 'agent-1'])
     expect(lines).toHaveLength(1)
-    // A later one is another.
+    // One more than a minute later is another.
+    await passed(MINUTE)
     holding(ask, path)
     appendFileSync(path, AFTER)
     follow.row(row())
@@ -1075,6 +1292,13 @@ describe('an end', () => {
     read.answer()
     await looked()
     expect(asked()).toEqual(name === 'close' ? [first] : [first, third])
+  })
+
+  it('the agent\'s end as its stop is told leaves no watch and no timer', async () => {
+    const ending = createStopWatch({ onStop: (found, of) => { stops.push({ found, row: of }); ending.ended(of.agentId) }, onAsked: () => {}, log: () => {} })
+    ending.row(row())
+    await quiet()
+    expect([stops.length, open(watches), vi.getTimerCount()]).toEqual([1, [], 0])
   })
 
   it('of an agent that is not followed is nothing', () => { expect(() => follow.ended('never')).not.toThrow() })

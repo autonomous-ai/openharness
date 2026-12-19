@@ -245,7 +245,8 @@ One at a time on a machine. For an agent:
    stops here and says `<B> already has another copy of this conversation`. So it does for a copy that changed while the
    files were copied, and for a Codex conversation that goes back to an account it was on before an earlier prompt was
    edited: Codex there would go on in the old one, under the same id. A Claude Code task that is finished here is removed
-   there too.
+   there too, when Claude Code's own record here says it removed it; without that record, or with one transcript shared by
+   both accounts, it stays and shows as open.
 5. **Restart through the core** into the new home, naming the session and the size of the transcript it copied. The core
    holds the agent's input meanwhile, and starts it again on the old account itself if it does not come back. If it
    starts but cannot go on there, in another conversation or refused, the service sends it back the same way. The row
