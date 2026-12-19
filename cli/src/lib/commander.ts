@@ -703,6 +703,8 @@ export class CommanderMirror {
     const running = st.agents.filter(holdsTurn).length
     console.log(`[subagents] ${sessionId.slice(0, 8)} ${running}/${st.agents.length} still running · one done`)
     if (!st.endPending || running > 0) return
+    // The lead is asked again, so a refusal before this is not its turn's end: one after it says so itself.
+    st.limit = false
     this.armSettle(sessionId, st)
   }
 
