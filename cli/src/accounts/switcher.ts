@@ -655,6 +655,8 @@ export function createSwitcher(deps: SwitchDeps): {
       await typed(job)
       look = await doing()
     }
+    // The limit's menu can be drawn after the first try to close it, as when a message met the limit as well.
+    if (look?.state === 'asks' && look.dialog === null && await door.closeLimitMenu(row)) look = await doing()
     job.gone.signal.throwIfAborted()
     const state = look?.state ?? 'working'
     if (named && (state === 'working' || state === 'asks')) {
