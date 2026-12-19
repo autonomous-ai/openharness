@@ -322,6 +322,12 @@ class _Rows extends ModelsMenuController {
   Future<void> refresh() async {}
 }
 
+const _menu = [
+  'Stop and wait for limit to reset',
+  'Wait here, then continue automatically at 3:45pm',
+  'Upgrade your plan',
+];
+
 /// The window, with this computer and another.
 class _Window {
   _Window(this.tester, this.computers) {
@@ -458,6 +464,26 @@ class _Window {
       },
     });
     await settle();
+  }
+
+  /// Claude Code's own menu at a usage limit is in `a1`'s pane on [computer], or is there no more.
+  Future<void> menu(
+    _Computer computer, {
+    required bool open,
+    bool settles = true,
+  }) async {
+    await app.handleEventForTest(computer.machineId, {
+      'type': open ? 'commander_question' : 'commander_question_close',
+      'agentId': 'a1',
+      'payload': {
+        'requestId': 'menu',
+        if (open)
+          'questions': [
+            {'q': 'What do you want to do?', 'options': _menu},
+          ],
+      },
+    });
+    if (settles) await settle();
   }
 
   final needsYou = find.byKey(const ValueKey('notification:studio/a1'));
@@ -995,6 +1021,14 @@ void main() {
       expect(find.text('Switch to Work'), findsNothing);
       expect(alerts, hasLength(1));
 
+      // Claude Code's own menu is open for a while.
+      await window.menu(studio, open: true);
+      expect(find.text('Wait'), findsOneWidget);
+      expect(find.text('Not now'), findsNothing);
+      await window.menu(studio, open: false);
+      expect(find.text('Wait'), findsNothing);
+      expect(alerts, hasLength(1));
+
       await window.tap(find.text('Not now'));
       expect(studio.switches, [
         {'agentId': 'a1', 'stop': 'a-stop', 'action': 'dismiss'},
@@ -1014,12 +1048,6 @@ void main() {
       'to': 'work',
     };
     final none = {...choice, 'show': 'none', 'to': 'default'};
-
-    const menu = [
-      'Stop and wait for limit to reset',
-      'Wait here, then continue automatically at 3:45pm',
-      'Upgrade your plan',
-    ];
 
     /// Presses [label] on the first frame that draws it, has [next] come, and lets go: before that is drawn, or after.
     /// [menu]: whether Claude Code's own menu is open in the pane, at the press and then.
@@ -1052,34 +1080,19 @@ void main() {
               },
             },
           });
-      var open = false;
-      Future<void> shows(bool now) async {
-        if (open == now) return;
-        open = now;
-        await window.app.handleEventForTest('studio', {
-          'type': now ? 'commander_question' : 'commander_question_close',
-          'agentId': 'a1',
-          'payload': {
-            'requestId': 'q',
-            if (now)
-              'questions': [
-                {'q': 'What do you want to do?', 'options': menu},
-              ],
-          },
-        });
-      }
-
       await window.show();
       window.openAgent(studio);
       await says(on);
-      await shows(menuOpen.$1);
+      if (menuOpen.$1) await window.menu(studio, open: true, settles: false);
       await tester.pump();
       final press = await tester.startGesture(
         tester.getCenter(find.text(label)),
         kind: PointerDeviceKind.mouse,
       );
       await says(next);
-      await shows(menuOpen.$2);
+      if (menuOpen.$1 != menuOpen.$2) {
+        await window.menu(studio, open: menuOpen.$2, settles: false);
+      }
       if (drawn) await tester.pump();
       await press.up();
       await window.settle();
@@ -1135,7 +1148,7 @@ void main() {
                 'agentId': 'a1',
                 'stop': 'a-stop',
                 'action': 'wait',
-                'menu': menu,
+                'menu': _menu,
               },
             ],
           );

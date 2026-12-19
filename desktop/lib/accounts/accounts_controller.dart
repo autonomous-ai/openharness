@@ -573,8 +573,14 @@ class AccountsController extends ChangeNotifier {
   }
 
   /// The person's [tap] under [shown]. One that comes after the agent went on, or while another is on its way, is none.
-  /// [mayEnd]: how many background commands the line said as they pressed, where that isn't what [shown] says.
-  Future<void> answer(AccountChoice shown, SwitchTap tap, {int? mayEnd}) async {
+  /// [mayEnd]: how many background commands the line said as they pressed, where that isn't what [shown] says. [menu]: the
+  /// rows of Claude Code's own menu they wait at.
+  Future<void> answer(
+    AccountChoice shown,
+    SwitchTap tap, {
+    int? mayEnd,
+    List<String>? menu,
+  }) async {
     final AccountChoice(:machineId, :agentId, :state) = shown;
     final id = (machine: machineId, agent: agentId), agent = _agents[id];
     if (agent == null || agent.held || !agent.state.isAnsweredAs(state)) {
@@ -589,6 +595,7 @@ class AccountsController extends ChangeNotifier {
         SwitchTap.go when stop == null => {'to': state.to},
         SwitchTap.back when stop == null => {'to': state.from},
         SwitchTap.go => {'stop': stop, 'action': 'switch'},
+        SwitchTap.wait => {'stop': stop, 'action': 'wait', 'menu': ?menu},
         _ => {'stop': stop, 'action': tap.name},
       },
       // Where more run by now, nothing ends, and the line says the new count.
@@ -660,7 +667,7 @@ class AccountsController extends ChangeNotifier {
       }
       return (
         refused: null,
-        error: action == 'wait' || action == 'cancel'
+        error: const {'wait', 'dismiss', 'cancel'}.contains(action)
             ? updateError(answer, computer)
             : switchError(answer, computer),
       );

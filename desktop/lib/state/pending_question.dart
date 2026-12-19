@@ -82,6 +82,18 @@ class PendingQuestion {
   /// with no line still says Needs you.
   String get line => dialog == null ? prompt : dialogLine ?? 'Needs you';
 
+  /// The rows of Claude Code's own menu at a usage limit, where this is that one: as the daemon tells it
+  /// (cli/src/cable/limitMenu.ts), by all three, as an agent's own question may be in the same words.
+  List<String>? get limitMenu => switch (options) {
+    [final stop, final wait, final upgrade]
+        when prompt == 'What do you want to do?' &&
+            stop.startsWith('Stop and wait for') &&
+            wait.startsWith('Wait here, then continue') &&
+            upgrade.startsWith('Upgrade your plan') =>
+      options,
+    _ => null,
+  };
+
   /// Same question, same agent — used to keep [since] across the re-announce
   /// that follows a reconnect, so reattaching does not reset every clock.
   bool sameAs(PendingQuestion other) =>

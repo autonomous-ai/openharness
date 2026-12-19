@@ -425,6 +425,23 @@ Future<Future<void> Function()> _show(
     });
   }
   await accountsApp.handleEventForTest('m', {
+    'type': 'commander_question',
+    'agentId': _atMenu,
+    'payload': {
+      'requestId': 'menu',
+      'questions': [
+        {
+          'q': 'What do you want to do?',
+          'options': [
+            'Stop and wait for limit to reset',
+            'Wait here, then continue automatically at 3:45pm',
+            'Upgrade your plan',
+          ],
+        },
+      ],
+    },
+  });
+  await accountsApp.handleEventForTest('m', {
     'type': 'agent_synced',
     'payload': {
       'agent': {
@@ -1529,8 +1546,9 @@ class _Gallery extends StatelessWidget {
 }
 
 /// What each agent's frame says of its account: a limit with a switch, with commands that end, with a sign-in first, with
-/// no other account, with every account at its limit; a switch that waits, goes on, was made, after a limit and not, or in doubt; and each
+/// no other account, also with Claude Code's own menu open ([_atMenu]), with every account at its limit; a switch that waits, goes on, was made, after a limit and not, or in doubt; and each
 /// reason for none.
+const _atMenu = 'at-menu';
 final _accountStates = () {
   // Within a day, and the same words whenever it runs.
   final now = DateTime.now();
@@ -1560,6 +1578,7 @@ final _accountStates = () {
     'commands': state('choice', commands: 2),
     'sign-in': state('choice', why: 'signed_out', to: 'lab'),
     'alone': state('choice', to: null),
+    _atMenu: state('choice', to: null),
     'none': state('none', to: 'full'),
     'waiting': state('waiting', stop: null),
     'moving': state('moving'),

@@ -227,7 +227,9 @@ String? _computerError(Map<String, dynamic> answer, String computer) =>
       _ => null,
     };
 
-const kWait = 'Wait';
+/// Leaves a limit as it is: with Claude Code's own menu open in the pane, which then goes on by itself at the reset, and
+/// anywhere else.
+const kWait = 'Wait', kNotNow = 'Not now';
 const kUseCodex = 'Use Codex';
 const kCancelSwitch = 'Cancel';
 

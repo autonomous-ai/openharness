@@ -39,8 +39,15 @@ class _AccountNoteState extends State<AccountNote> {
   MachineState get machine => widget.machine;
   Agent get agent => widget.agent;
 
-  /// How many background commands the line said as the pointer went down on it. More can run by the release, and be on the line.
-  int? _mayEnd;
+  /// What the line said as the pointer went down on it: how many background commands end, and the rows of the menu `Wait`
+  /// waits at. Both can be others by the release, and be on the line.
+  ({int mayEnd, List<String>? menu})? _pressed;
+
+  /// The rows of Claude Code's own menu at its limit, while that is open in the pane.
+  List<String>? _menuOf(AccountChoice choice) =>
+      choice.engine == AccountEngine.claude
+      ? machine.blockedAgents[agent.id]?.limitMenu
+      : null;
 
   @override
   Widget build(BuildContext context) =>
@@ -94,31 +101,47 @@ class _AccountNoteState extends State<AccountNote> {
       wraps: true,
       actions: [
         for (final (label, act) in _actions(choice))
-          // By what it says: a press is never finished by another that took its place meanwhile.
+          // By what it says: a press is never finished by another that took its place meanwhile. The two that leave the limit
+          // are one, which does what it said at the press.
           PaneNoteAction(
-            key: ValueKey(label),
+            key: ValueKey(label == kWait ? kNotNow : label),
             label: label,
             onPressed: choice.busy ? null : act,
           ),
       ],
     );
     return Listener(
-      onPointerDown: (_) => _mayEnd = choice.state.mayEnd,
+      onPointerDown: (_) =>
+          _pressed = (mayEnd: choice.state.mayEnd, menu: _menuOf(choice)),
       // After the tap itself, which this event also makes.
-      onPointerUp: (_) => scheduleMicrotask(() => _mayEnd = null),
-      onPointerCancel: (_) => _mayEnd = null,
+      onPointerUp: (_) => scheduleMicrotask(() => _pressed = null),
+      onPointerCancel: (_) => _pressed = null,
       child: note,
     );
   }
 
   List<(String, VoidCallback)> _actions(AccountChoice choice) {
     final AccountChoice(:state, :machineId, :agentId) = choice;
-    (String, VoidCallback) tap(String label, SwitchTap tap) =>
-        (label, () => notifier.accounts.answer(choice, tap, mayEnd: _mayEnd));
-    final leave = tap(
-      state.stop == null || state.why == SwitchWhy.unsure ? kDismiss : kWait,
-      state.stop == null ? SwitchTap.cancel : SwitchTap.wait,
+    (String, VoidCallback) tap(String label, SwitchTap tap) => (
+      label,
+      () => notifier.accounts.answer(choice, tap, mayEnd: _pressed?.mayEnd),
     );
+    final leave = state.stop == null
+        ? tap(kDismiss, SwitchTap.cancel)
+        : state.why == SwitchWhy.unsure
+        ? tap(kDismiss, SwitchTap.dismiss)
+        : (
+            _menuOf(choice) == null ? kNotNow : kWait,
+            () {
+              final pressed = _pressed;
+              final menu = pressed == null ? _menuOf(choice) : pressed.menu;
+              notifier.accounts.answer(
+                choice,
+                menu == null ? SwitchTap.dismiss : SwitchTap.wait,
+                menu: menu,
+              );
+            },
+          );
     final openAccounts = notifier.openAccounts;
     final go = !choice.engine.switchesAgents || state.isAlone
         ? null

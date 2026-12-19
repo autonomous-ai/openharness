@@ -149,9 +149,9 @@ class AgentAccountState {
   int get hashCode => _all.hashCode;
 }
 
-/// What a person can answer about an agent's account. [go]: switch it. [cancel]: not the switch that waits, or the line of
-/// one that was not made is read.
-enum SwitchTap { go, wait, back, cancel }
+/// What a person can answer about an agent's account. [go]: switch it. [wait]: at its limit, in Claude Code's own menu as
+/// well. [dismiss]: the line alone goes. [cancel]: not the switch that waits, or the line of one that was not made is read.
+enum SwitchTap { go, wait, dismiss, back, cancel }
 
 /// What an agent's pane shows its owner of the account, as `AccountsController.choice` has it now.
 class AccountChoice {
