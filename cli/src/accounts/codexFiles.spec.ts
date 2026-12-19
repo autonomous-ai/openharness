@@ -181,6 +181,34 @@ describe('a conversation that begins in another rollout', () => {
     expect(await coming()).toEqual([at(ID), at(PARENT, 'archived_sessions'), at(FIRST, 'archived_sessions')])
   })
 
+  describe.each([['there', DAY, 'archived_sessions'], ['here', 'archived_sessions', DAY]])('that was archived %s alone', (_, here, there) => {
+    beforeEach(() => {
+      put(at(ID), fork)
+      put(at(PARENT, here), parent + lines(said('ours, later')))
+      put(at(FIRST), first)
+    })
+
+    it.each([['went on by itself after the fork', parent + lines(said('theirs, later'))], ['ends where the fork begins', parent]])(
+      'stays where it is when it %s', async (_, theirs) => {
+        put(at(PARENT, there), theirs, into)
+        expect(await copied()).toMatchObject({ ok: true })
+        expect(tree(into)).toEqual({ [at(ID)]: fork, [at(PARENT, there)]: theirs, [at(FIRST)]: first })
+      })
+
+    it('is replaced where it is when it ends before that', async () => {
+      put(at(PARENT, there), lines(meta(PARENT, { forked_from_id: FIRST, from: [FIRST, first] })), into)
+      expect(await copied()).toMatchObject({ ok: true })
+      expect(tree(into)).toEqual({ [at(ID)]: fork, [at(PARENT, there)]: parent + lines(said('ours, later')), [at(FIRST)]: first })
+    })
+
+    it('is another copy when it differs before that', async () => {
+      put(at(PARENT, there), lines(meta(PARENT, { forked_from_id: FIRST, from: [FIRST, first] }), said('theirs')), into)
+      const before = tree(into)
+      expect(await copied()).toEqual({ ok: false, why: 'other_copy' })
+      expect(tree(into)).toEqual(before)
+    })
+  })
+
   it('one that is in both folders is the one that is not archived', async () => {
     // The search for the parent goes through both.
     put(at(ID), lines(meta(ID, { from: [PARENT, ''] })))
@@ -228,9 +256,20 @@ describe('a conversation that begins in another rollout', () => {
       const before = tree(into)
       expect(await copied()).toEqual({ ok: false, why: 'other_copy' })
       expect(tree(into)).toEqual(before)
-      rmSync(join(into, 'sessions'), { recursive: true })
-      put(at(PARENT), long, into)
-      await expect(files()).rejects.toMatchObject({ code: 'OTHER_COPY' })
+      for (const folder of [DAY, 'archived_sessions']) {
+        rmSync(join(into, 'sessions'), { recursive: true, force: true })
+        put(at(PARENT, folder), long, into)
+        await expect(files()).rejects.toMatchObject({ code: 'OTHER_COPY' })
+      }
+    })
+
+    it('is as good where it was archived', async () => {
+      put(at(ID), fork)
+      put(`${at(PARENT)}.zst`, packed(long))
+      put(at(FIRST), first)
+      put(`${at(PARENT, 'archived_sessions')}.zst`, packed(long), into)
+      expect(await copied()).toMatchObject({ ok: true })
+      expect(Object.keys(tree(into)).sort()).toEqual([at(ID), at(FIRST), `${at(PARENT, 'archived_sessions')}.zst`].sort())
     })
 
     it('is passed over for a plain one beside it, as Codex reads that', async () => {
@@ -484,12 +523,6 @@ describe('another rollout of the conversation in the other account', () => {
     expect(await copySession(await edited())).toMatchObject({ ok: true, total: 0 })
   })
 
-  it('is one when the one it begins in is in another place there', async () => {
-    put(at(PARENT, 'archived_sessions'), lines(meta(PARENT)), into)
-    put(at(PARENT), lines(meta(PARENT)))
-    put(at(OTHER), lines(meta(OTHER, { from: [PARENT, ''] })))
-    await expect(files(join(home, at(OTHER)), OTHER)).rejects.toMatchObject({ code: 'OTHER_COPY' })
-  })
 })
 
 it('an account folder that is gone is not made again', async () => {
