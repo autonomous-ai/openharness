@@ -3704,6 +3704,38 @@ class CrossReadTests(unittest.TestCase):
         planner.NOT_READS["pty/src/t.rs"] = ("test data: a temp folder's name", {"desktop/My"})
         self.assertEqual(planner.undeclared_reads(self.root, "pty"), [("pty/src/t.rs", "desktop/lib/devices/x.dart")])
 
+    def test_an_exact_relative_entry_covers_its_own_string_in_its_own_file_while_no_such_file_is_here(self):
+        # #5688: a link between two pages of a scenario's own small repository, '../docs/station.md'.
+        source, link = "cli/evals/scenarios/one/scenario.json", "../docs/station.md"
+        self.write(source, f'{{"prompt": "see [the station]({link})"}}')
+        original = dict(planner.NOT_READS)
+        self.addCleanup(lambda: (planner.NOT_READS.clear(), planner.NOT_READS.update(original)))
+        self.assertEqual(planner.undeclared_reads(self.root, "cli"), [(source, "docs/")])
+        planner.NOT_READS[source] = ("test data: a file in the scenario's own repo", {"docs/", link})
+        self.assertEqual(planner.undeclared_reads(self.root, "cli"), [])
+        with self.subTest("the same string in another file"):
+            self.write("cli/evals/other.json", f'"{link}"')
+            self.assertEqual(planner.undeclared_reads(self.root, "cli"), [("cli/evals/other.json", "docs/")])
+            self.write("cli/evals/other.json", "{}")
+        for other in ("../docs/guide.md", "../docs/stations.md", "../docs/station.md/x", "../../docs/station.md"):
+            with self.subTest("another relative path in the same file", other=other):
+                self.write(source, f'["{link}", "{other}"]')
+                found = "docs/guide.md" if other.endswith("guide.md") else "docs/"
+                self.assertEqual(planner.undeclared_reads(self.root, "cli"), [(source, found)])
+        self.write(source, f'"{link}"')
+        with self.subTest("main's changes name the file"):
+            self.assertEqual(planner.undeclared_reads(self.root, "cli", ["docs/station.md"]), [(source, "docs/station.md")])
+        with self.subTest("the file is here"):
+            self.write("docs/station.md", "data")
+            self.assertEqual(planner.undeclared_reads(self.root, "cli"), [(source, "docs/station.md")])
+
+    def test_an_exact_relative_entry_never_covers_a_folder_that_is_here(self):
+        self.write("cli/evals/one.json", '"../docs/"')
+        original = dict(planner.NOT_READS)
+        self.addCleanup(lambda: (planner.NOT_READS.clear(), planner.NOT_READS.update(original)))
+        planner.NOT_READS["cli/evals/one.json"] = ("test data", {"../docs/"})
+        self.assertEqual(planner.undeclared_reads(self.root, "cli"), [("cli/evals/one.json", "docs/")])
+
     def test_the_tim_moves_strings_are_declared_exactly_never_as_all_of_desktop(self):
         self.assertEqual(planner.NOT_READS["cli/scripts/upload-install-ps1.sh"][1], {"desktop/metadata.json"})
         self.assertEqual(planner.NOT_READS["pty/src/desktop/shortcut.rs"][1], {"desktop/My"})
