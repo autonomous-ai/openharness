@@ -147,9 +147,9 @@ describe('a copy that is there already', () => {
     put(home, 'chats/one/1.txt', 'a result')
     const here = (path: string): SessionFile => ({ from: join(home, path), to: join(root, name, path) })
     let looks = 0
-    parts.looking = (path) => { if (path.endsWith('.jsonl') && ++looks === 2) appendFileSync(path, 'talk 3\n') }
+    parts.looking = (path) => { if (path.endsWith('.jsonl') && ++looks === 3) appendFileSync(path, 'talk 3\n') }
     expect(await copySession({ ...session(here('chats/one/1.txt')), transcript: here(TRANSCRIPT) })).toMatchObject({ ok: true, bytes: ours.length, total: 0 })
-    expect([looks, parts.begun]).toEqual([2, []])
+    expect([looks, parts.begun]).toEqual([3, []])
   })
 })
 

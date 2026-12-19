@@ -223,17 +223,19 @@ export async function* linesFrom(path: string, from: number): AsyncGenerator<str
  * [from], which has no link on its way, as [to], whole or not at all: written beside its place as `<to>.harness-part`,
  * flushed and its size checked, then renamed. A failure leaves no part, and what was at [to] as it was. [to]'s folder is
  * there already. `mode`: the source's unless given. `size`: the source's where it is known, so that a small one is copied
- * beside others; no two of those to one name. Rejects with the system's own code (`ENOSPC`), and with `ETIMEDOUT` for a disk
- * that stops answering, which then keeps the part until the next copy to [to].
+ * beside others; no two of those to one name. `ready` is asked last, with how many bytes the part has: it rejects to leave
+ * what is at [to]. Rejects with the system's own code (`ENOSPC`), and with `ETIMEDOUT` for a disk that stops answering, which
+ * then keeps the part until the next copy to [to].
  */
-export function copyFile(from: string, to: string, { mode, size = Infinity, io = {} }: { mode?: number; size?: number; io?: FileIo } = {}):
-  Promise<{ bytes: number; sha256: string }> {
+export function copyFile(from: string, to: string, { mode, size = Infinity, ready, io = {} }:
+  { mode?: number; size?: number; ready?: (bytes: number) => Promise<void>; io?: FileIo } = {}): Promise<{ bytes: number; sha256: string }> {
   const { rename: move, platform = process.platform } = io
   // One that has grown since goes through the small piece, only slower.
   return inTurn(size > SMALL_BYTES, async (piece) => {
     const place = await placeOf(to), part = partOf(place)
     try {
       const written = await writePart(from, part, piece, mode, io)
+      await ready?.(written.bytes)
       await intoPlace(part, place, platform, move)
       return written
     } catch (error) {

@@ -48,8 +48,9 @@ export function orNothing<T>(asked: Promise<T>): Promise<T | undefined> {
 }
 
 /** Copies a session. A transcript already there is replaced only when the conversation in it is the beginning of this one,
- *  else nothing is written (`other_copy`). A file beside it is replaced whatever it holds, and one that is only there stays,
- *  but for those that are `done`. */
+ *  else nothing is written (`other_copy`). So says the copy too when it changed until that one is whole, which takes seconds
+ *  for a large one: the next copy judges it anew. A file beside it is replaced whatever it holds, and one that is only there
+ *  stays, but for those that are `done`. */
 export async function copySession({ transcript, others, done = [], isTalk }: SessionFiles): Promise<SessionCopied> {
   const started = performance.now()
   const took = (): number => Math.round(performance.now() - started)
@@ -62,8 +63,12 @@ export async function copySession({ transcript, others, done = [], isTalk }: Ses
     for (const folder of folders) await answeredAt(folder, () => mkdir(folder, { recursive: true, mode: 0o700 }))
 
     let [written, total] = [0, 0]
-    const copy = async ({ from, to, size }: SessionFile & Looked): Promise<number> => {
-      const { bytes } = await copyFile(from, to, { size })
+    const copy = async ({ from, to, size, was }: SessionFile & Looked): Promise<number> => {
+      const { bytes } = await copyFile(from, to, { size, ready: async (bytes) => {
+        if (bytes < size) throw failure('CUT_SHORT')
+        // This can't see an engine there that has the file open: what it writes from here on goes into one without a name.
+        if (was !== undefined && was !== await markOf(to)) throw failure(OTHER_COPY)
+      } })
       written++
       total += bytes
       return bytes
@@ -87,8 +92,9 @@ export async function copySession({ transcript, others, done = [], isTalk }: Ses
   }
 }
 
-/** `size`: of the one to copy. `stays`: what is there is as good. `itself`: it is the same file. */
-interface Looked { size: number; stays: boolean; itself?: true }
+/** `size`: of the one to copy. `stays`: what is there is as good. `itself`: it is the same file. `was`: for a transcript, what
+ *  was there as it was judged (`markOf`). */
+interface Looked { size: number; stays: boolean; itself?: true; was?: string }
 
 /** Whether [file] is to be copied. Rejects when it can't be, and when the one there has a line that [isTalk], given for a
  *  transcript, and ours has not. */
@@ -96,9 +102,9 @@ async function look({ from, to, upTo = Infinity, kept }: SessionFile, isTalk?: S
   const source = await answeredAt(from, () => lstat(from))
   // A link's target can be anything, a login too.
   if (!source.isFile()) throw failure('NOT_A_FILE')
-  const { size } = source
+  const { size } = source, was = isTalk && await markOf(to)
   const there = await orNothing(answeredAt(to, () => lstat(to)))
-  if (!there) return { size, stays: false }
+  if (!there) return { size, stays: false, was }
   // It can be a link itself.
   const at = await leadsTo(to)
   // The same file, where the person has both accounts' conversations in one folder: the engine still writes in it.
@@ -111,7 +117,13 @@ async function look({ from, to, upTo = Infinity, kept }: SessionFile, isTalk?: S
     if (kept) return { size, stays: true }
     throw failure(OTHER_COPY)
   }
-  return { size, stays: false }
+  return { size, stays: false, was }
+}
+
+/** What is at [to], by a link there too: it is another once it was written to or replaced. Nothing there is ''. */
+async function markOf(to: string): Promise<string> {
+  const at = await leadsTo(to), there = await orNothing(answeredAt(at, () => lstat(at)))
+  return there ? `${there.ino} ${there.size} ${there.mtimeMs}` : ''
 }
 
 const realOf = (path: string): Promise<string> => answeredAt(path, () => realpath(path))
