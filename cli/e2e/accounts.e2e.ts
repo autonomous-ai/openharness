@@ -79,8 +79,12 @@ describe('the accounts', () => {
 
     await d.restart()
     client = await LocalClient.connect(d)
-    const after = await until('the accounts after a restart', () => list(client), 60_000)
-    expect(shown(after)).toEqual(shown(before))
+    // The usage service connects beside the accounts', a moment after them at times.
+    const after = await until('the accounts and their usage after a restart', async () => {
+      const engines = await list(client)
+      expect(shown(engines)).toEqual(shown(before))
+      return engines
+    }, 60_000)
     expect(after.map((each) => each.accounts.map((row: Json) => [row.id, row.key]))).toEqual(before.map((each) => each.accounts.map((row: Json) => [row.id, row.key])))
     client.close()
     expect(d.log()).not.toMatch(/example\.invalid|Organization of|org-(?:ada|grace)|account-(?:ada|grace)|added-(?:claude|codex)-folder/)

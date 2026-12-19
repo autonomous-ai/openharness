@@ -32,7 +32,14 @@ export function createCoreDoor(open: () => Promise<Daemon> = () => openDaemon(wh
       return { path: linked }
     },
     async usage(engine, id) {
-      const { providers } = await ask('usage_read', { profile: { engine, id } })
+      const askUsage = () => ask('usage_read', { profile: { engine, id } })
+      let answer = await askUsage()
+      if (answer.error === 'SERVICE_UNAVAILABLE') {
+        await new Promise((resolve) => { setTimeout(resolve, AGAIN_MS) })
+        answer = await askUsage()
+      }
+      const { error, providers } = answer
+      if (error === 'SERVICE_UNAVAILABLE') throw new AgentClientError(error, 'Harness did not read the usage.')
       const [read] = (providers ?? []) as Array<{ account: string | null; windows?: UsageWindow[] }>
       return read?.account && read.windows ? { key: read.account, windows: read.windows } : null
     },
