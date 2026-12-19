@@ -981,6 +981,16 @@ describe('an agent that stops at its limit', () => {
       expect(restarts).toEqual([])
     })
 
+    it('nor for one that has no other account: its row says the limit alone, and Wait ends it', async () => {
+      people.spare = { state: 'out' }
+      const id = await offeredOne(), { to: _, ...alone } = offered()
+      expect(last()).toEqual(alone)
+      expect(await choices(service)).toEqual([{ agentId: 'one', state: alone, from: 'Account 1', to: null, codex: false }])
+      expect(await pick({ stop: id, action: 'switch' })).toEqual({ error: 'STALE_STOP' })
+      expect(await pick({ stop: id, action: 'wait' })).toEqual({ ok: true })
+      expect([service.published.at(-1), restarts]).toEqual([['one', {}], []])
+    })
+
     it('and is in another conversation by then: the switch is over, and its choice too', async () => {
       const id = await offeredOne()
       let rests!: () => void
