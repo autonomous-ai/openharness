@@ -431,6 +431,18 @@ describe('an account removed', () => {
     expect(logged).toEqual(['[accounts] claude sign-out failed · SHELL_NOT_READ'])
   }, SLOW)
 
+  it('that the login shell names as System default, read only as the sign-out asks again: nothing is signed out', async () => {
+    const account = await made()
+    let read = false
+    const shell: Partial<FoldersDeps> = {
+      env: async () => read ? { ...launch, CLAUDE_CONFIG_DIR: account.home } : launch,
+      shellAnswers: async () => read = true,
+    }
+    expect(await folders(shell).remove(account.id, [])).toEqual({ error: 'SIGN_OUT_FAILED' })
+    expect([signedIn(account.home), added('claude')]).toEqual([true, [account]])
+    expect(logged).toEqual(['[accounts] claude sign-out failed · FOLDER_CHANGED'])
+  }, SLOW)
+
   it('while another account is on a disk that does not answer: it is signed out and goes all the same', async () => {
     const account = await made(), other = await mine()
     silentDisk.path = other.home
