@@ -43,6 +43,17 @@ describe('ring counts', () => {
     expect(counts).toEqual({ dial_ring_wait_hook: 1, dial_ring_wait_hook_cleared_5s: 1, ...F })
   })
 
+  it('counts a wait whose agent has another id since as acted on under that one', () => {
+    const { rings, counts } = rig()
+    rings.waitRang('q1', 'n1', 'remote', false)
+    rings.waitRang('q2', 'b', 'remote', false)
+    rings.moved('n1', 'a')
+    rings.acted('a')
+    for (const key of ['q1', 'q2']) rings.waitClosed(key)
+    vi.advanceTimersByTime(0)
+    expect(counts).toEqual({ dial_ring_wait_remote: 2, dial_ring_wait_remote_cleared_5s: 1, ...F })
+  })
+
   it('counts a wait still open at 5 s as not cleared, and nothing more at its close', () => {
     const { rings, counts } = rig()
     rings.waitRang('q1', 'a', 'hook', false)

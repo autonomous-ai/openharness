@@ -4649,6 +4649,34 @@ describe('a question read of an agent that stopped mid-turn (#5545)', () => {
   })
 })
 
+// Another computer's row has an id of this computer's own, which names no kind, so the row says it (#5683): it is read as
+// the row it is there.
+describe('a question read of another computer\'s agent (#5683)', () => {
+  const NEEDS = { t: 'hello', product: 'harness', mac: 'aa:bb', fw: '0.1.6', proto: 3, appFilter: 'v1', questionTier: 'v1', needs: 'v1' }
+  const NONE = 'No readable question. Check the terminal.'
+  const theirs = (remote: NeedRow['remote'], text: string, n = 1): NeedRow =>
+    ({ id: `r0a1b2c3${n}`, agentId: 'a1', engine: 'claude', text, at: n, kind: 'pane', act: '', where: 'Studio', takes: true, remote })
+  const STOPPED = theirs('stopped', 'Stopped mid-turn')
+
+  it.each<[string, NeedRow[], string]>([
+    ['a quota row as its line', [theirs('quota', 'Out of credits')], 'Out of credits'],
+    ['a dialog\'s row as its line', [theirs('dialog', 'Trust this folder?')], 'Trust this folder?'],
+    ['a stopped row as its line', [STOPPED], 'Stopped mid-turn'],
+    ['a quota row before an older stopped one', [STOPPED, theirs('quota', 'Out of credits', 2)], 'Out of credits'],
+    ['a dialog\'s row before an older stopped one', [STOPPED, theirs('dialog', 'Trust this folder?', 2)], 'Trust this folder?'],
+    // Its question comes by the fleet, and is gone here.
+    ['a question\'s row as none', [theirs('question', 'Deploy now?')], NONE],
+  ])('%s', async (_, rows, error) => {
+    const { session, port } = await connect(makeHost({ needRows: () => rows }))
+    onTestFinished(() => session.stop())
+    port.say(NEEDS)
+    await vi.waitFor(() => expect(port.types()).toContain('agents.end'))
+    port.say({ t: 'question.read', agentId: 'a1', requestId: 'read-1' })
+    await vi.waitFor(() => expect(port.types()).toContain('question.state'))
+    expect(port.sent.find((m) => m.t === 'question.state')).toMatchObject({ requestId: 'read-1', ok: false, error })
+  })
+})
+
 // An agent that stopped mid-turn with no end is a Needs you row; a dial older than `needs` is told it as one failed turn
 // in the row's words (#5545).
 describe('stoppedMidTurn', () => {

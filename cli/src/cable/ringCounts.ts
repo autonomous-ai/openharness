@@ -34,6 +34,7 @@ export interface RingCounts {
   turnStarted(agentId: string, byPerson: boolean): void
   errorLeft(agentId: string): void
   acted(agentId: string): void
+  moved(from: string, agentId: string): void
   left(agentId: string): void
   stop(): void
 }
@@ -153,6 +154,10 @@ export function createRingCounts({ sink, now, after }: RingCountsDeps): RingCoun
     },
     acted(agentId) {
       if (!stopped) acted(agentId)
+    },
+    // That agent has another id here from now: another computer's, once the fleet placed it (remoteNotices.ts placed).
+    moved(from, agentId) {
+      for (const record of waits.values()) if (record.agentId === from) record.agentId = agentId
     },
     left(agentId) {
       if (stopped) return

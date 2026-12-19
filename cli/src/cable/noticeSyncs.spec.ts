@@ -17,7 +17,7 @@ interface Ask {
 }
 
 /** A dial host whose linked machines are [machines]; each ask waits until the test answers it. */
-function host(machines: AccountMachine[], opts: { dial?: boolean; held?: Record<string, string[]> } = {}) {
+function host(machines: AccountMachine[], opts: { dial?: boolean; held?: Record<string, string[]>; heldRows?: Record<string, string[]> } = {}) {
   let at = 0
   let dial = opts.dial ?? true
   const asks: Ask[] = []
@@ -27,6 +27,7 @@ function host(machines: AccountMachine[], opts: { dial?: boolean; held?: Record<
     machines: () => machines,
     dialHere: () => dial,
     held: (machineId) => opts.held?.[machineId] ?? [],
+    heldRows: (machineId) => opts.heldRows?.[machineId] ?? [],
     ask: (machineId, payload, timeoutMs) => new Promise((answer, fail) => { asks.push({ machineId, payload, timeoutMs, answer, fail }) }),
     apply,
     self: () => SELF,
@@ -38,7 +39,7 @@ function host(machines: AccountMachine[], opts: { dial?: boolean; held?: Record<
 }
 
 /** B's answer with nothing to show or close. */
-const OK = { post: { kind: 'post', machineId: B, restored: true, cards: [] }, gone: [] }
+const OK = { post: { kind: 'post', machineId: B, restored: true, cards: [], rows: [] }, gone: [], goneRows: [] }
 
 /** An answer is read a few microtasks after its promise settles. */
 const settled = async (): Promise<void> => { for (let i = 0; i < 5; i++) await Promise.resolve() }
@@ -50,12 +51,14 @@ describe('NoticeSyncs', () => {
     vi.useRealTimers()
   })
 
-  it('syncs each linked machine when a dial attaches, naming the ids it holds', () => {
-    const h = host([machine(B), machine(C)], { held: { [B]: ['0000000a', '0000000b'] } })
+  // Its rows' ids apart from its cards', as a computer older than rows refuses a whole sync naming an id it does not
+  // know (#5683, noticeFrames.ts idsOf).
+  it('syncs each linked machine when a dial attaches, naming the card and row ids it holds', () => {
+    const h = host([machine(B), machine(C)], { held: { [B]: ['0000000a', '0000000b'] }, heldRows: { [B]: ['s0000000a'] } })
     h.syncs.attached()
     expect(h.asks.map(({ machineId, payload }) => ({ machineId, payload }))).toEqual([
-      { machineId: B, payload: { kind: 'sync', machineId: SELF, held: ['0000000a', '0000000b'] } },
-      { machineId: C, payload: { kind: 'sync', machineId: SELF, held: [] } },
+      { machineId: B, payload: { kind: 'sync', machineId: SELF, held: ['0000000a', '0000000b'], heldRows: ['s0000000a'] } },
+      { machineId: C, payload: { kind: 'sync', machineId: SELF, held: [], heldRows: [] } },
     ])
   })
 
@@ -66,11 +69,33 @@ describe('NoticeSyncs', () => {
     expect(h.to()).toEqual(many.slice(0, 16).map(({ machineId }) => machineId))
   })
 
+  it('syncs a machine whose cards closed as it was out of reach once it is heard again, whether the list says it came online or not', async () => {
+    const h = host([machine(B), machine(C)])
+    h.syncs.lost(B)
+    h.syncs.lost(C)
+    expect(h.asks).toHaveLength(0)
+    h.syncs.alive(B)
+    h.syncs.online(C)
+    expect(h.to()).toEqual([B, C])
+    for (const { machineId, answer } of h.asks) answer({ ...OK, post: { ...OK.post, machineId } })
+    await settled()
+    h.syncs.alive(B)
+    h.syncs.alive(C)
+    expect(h.asks).toHaveLength(2)
+
+    // With no dial here nothing is owed: the next one to come asks every machine.
+    const unplugged = host([machine(B)], { dial: false })
+    unplugged.syncs.lost(B)
+    unplugged.plug(true)
+    unplugged.syncs.alive(B)
+    expect(unplugged.asks).toHaveLength(0)
+  })
+
   it('syncs a machine that comes online', () => {
-    const h = host([machine(B), machine(C)], { held: { [C]: ['0000000c'] } })
+    const h = host([machine(B), machine(C)], { held: { [C]: ['0000000c'] }, heldRows: { [C]: ['w0000000c'] } })
     h.syncs.online(C)
     expect(h.asks.map(({ machineId, payload }) => ({ machineId, payload }))).toEqual([
-      { machineId: C, payload: { kind: 'sync', machineId: SELF, held: ['0000000c'] } },
+      { machineId: C, payload: { kind: 'sync', machineId: SELF, held: ['0000000c'], heldRows: ['w0000000c'] } },
     ])
   })
 
@@ -114,15 +139,41 @@ describe('NoticeSyncs', () => {
     expect(h.to()).toEqual([B])
   })
 
-  it('applies a valid answer: the restored cards shown, the gone ids closed', async () => {
+  it('applies a valid answer with when it was asked for: the restored cards shown, the gone ids closed', async () => {
     const h = host([machine(B)], { held: { [B]: ['0000000a'] } })
+    h.at(5)
     h.syncs.online(B)
+    h.at(9)
     h.asks[0].answer({ requestId: 'r1', post: { kind: 'post', machineId: B, restored: true, cards: [card('0000000b')] }, gone: ['0000000a'] })
     await settled()
     expect(h.apply.mock.calls).toEqual([
-      [B, { post: { kind: 'post', machineId: B, restored: true, cards: [card('0000000b')] }, gone: ['0000000a'] }],
+      [B, { post: { kind: 'post', machineId: B, restored: true, cards: [card('0000000b')], rows: [] }, gone: ['0000000a'], goneRows: [] }, 5],
     ])
     expect(h.log.mock.calls).toEqual([['[device] notice · sync · ok']])
+  })
+
+  // B back within a minute on a CLI older than rows: it posts and closes none, so nothing else would take its rows here.
+  it('closes every row the sync named when the answer knows no rows, and none when it says none is gone', async () => {
+    const heldRows = ['s0000000a', 'w0000000b']
+    const h = host([machine(B), machine(C)], { heldRows: { [B]: [...heldRows], [C]: ['s0000000c'] } })
+    h.syncs.attached()
+    h.asks[0].answer({ ok: true, post: { kind: 'post', machineId: B, restored: true, cards: [card('0000000b')] }, gone: [] })
+    h.asks[1].answer({ ok: true, post: { kind: 'post', machineId: C, restored: true, cards: [], rows: [] }, gone: [], goneRows: [] })
+    await settled()
+    expect(h.apply.mock.calls).toEqual([
+      [B, { post: { kind: 'post', machineId: B, restored: true, cards: [card('0000000b')], rows: [] }, gone: [], goneRows: heldRows }, 0],
+      [C, { post: { kind: 'post', machineId: C, restored: true, cards: [], rows: [] }, gone: [], goneRows: [] }, 0],
+    ])
+  })
+
+  it('applies an answer but for its rows of a later CLI\'s kinds, said once in fixed words', async () => {
+    const h = host([machine(B)])
+    h.syncs.online(B)
+    const later = { id: 'x0000000a', kind: 'later', line: 'words of a later CLI' }
+    h.asks[0].answer({ ...OK, post: { ...OK.post, cards: [card('0000000b')], rows: [later, { ...later, id: 'x0000000b' }] } })
+    await settled()
+    expect(h.apply).toHaveBeenCalledWith(B, expect.objectContaining({ post: expect.objectContaining({ cards: [card('0000000b')], rows: [] }) }), 0)
+    expect(h.log.mock.calls).toEqual([['[device] notice · sync · ok'], ['[device] notice · row · unknown kind']])
   })
 
   it('ignores an answer it cannot read, and an older CLI\'s, logging each by its kind', async () => {
@@ -376,13 +427,13 @@ describe('NoticeSyncs', () => {
     waiting.asks[0].fail(new Error('notice_post timed out'))
     await settled()
     expect(heard(waiting)).toBe(2)
-    // It answers late: its cards are older than the later one's, so they are not shown again.
+    // It answers late: its cards and rows are older than the later one's, so they are not shown again.
     const late = replugged()
     late.asks[1].answer(OK)
     await settled()
-    late.asks[0].answer({ post: { ...OK.post, cards: [card('0000000b')] }, gone: ['0000000a'] })
+    late.asks[0].answer({ post: { ...OK.post, cards: [card('0000000b')] }, gone: ['0000000a'], goneRows: ['s0000000a'] })
     await settled()
-    expect(late.apply.mock.calls).toEqual([[B, OK]])
+    expect(late.apply.mock.calls).toEqual([[B, OK, expect.any(Number)]])
     expect(late.log.mock.calls).toEqual([['[device] notice · sync · ok'], ['[device] notice · sync · late']])
     // Nor does it answer for the later one, which failed.
     const failed = replugged()

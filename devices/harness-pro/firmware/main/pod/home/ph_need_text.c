@@ -7,9 +7,9 @@
 #include "pro_canvas.h"
 
 #define C(rgb) ht_rgb(rgb)
-// A window is 9 (8) lines and 4 px. A line is drawn once SHOW px of it are in the window, so at most 10 (9) are, and the
-// 1..3 px of one left out lie under the fade's solid edge (a fade is on whenever a line is cut). A drawn line's 50 px run
-// then reaches at most 44 px past the window, 16 past the letter: BEYOND covers it.
+// A window is 8 (7) lines and 4 px (a menu's, 2 lines). A line is drawn once SHOW px of it are in the window, so at most 9
+// (8) are, and the 1..3 px of one left out lie under the fade's solid edge (a fade is on whenever a line is cut). A drawn
+// line's 50 px run then reaches at most 44 px past the window, 16 past the letter: BEYOND covers it.
 enum { X = 40, W = 640, RAD = 34, PAD_Y = 28, TEXT_X = 74, TEXT_W = 572, FADE = 28, PITCH = HT_NEEDS_PITCH, SHOW = 4,
        BEYOND = PITCH - PAD_Y };
 static const ht_pro_font_t *const FONT = &ph_rg_36;

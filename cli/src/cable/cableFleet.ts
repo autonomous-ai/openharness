@@ -191,6 +191,9 @@ export class CableFleet {
   /** Does any connected dial hold the Needs you rows? */
   wantsNeeds(): boolean { return [...this.entries.values()].some(e => e.session.wantsNeeds) }
 
+  /** Does any connected dial ring a question by its frame, as one that holds no Needs you rows does? */
+  ringsByFrame(): boolean { return [...this.entries.values()].some(e => e.session.isConnected && !e.session.wantsNeeds) }
+
   start(): void {
     if (!this.stopped) return
     this.stopped = false

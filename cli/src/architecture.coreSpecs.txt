@@ -51,6 +51,7 @@ cable/dialogLines.spec.ts
 cable/hosts/cmuxCli.spec.ts
 cable/hosts/codexAppThreads.spec.ts
 cable/hosts/codexQueue.spec.ts
+cable/hosts/codexServed.spec.ts
 cable/hosts/dialogLook.spec.ts
 cable/hosts/enginePlace.spec.ts
 cable/hosts/folderWatch.spec.ts
@@ -672,6 +673,7 @@ lib/loginShellEnv.deadline.spec.ts
 lib/loginShellEnv.spec.ts
 lib/loopbackGet.spec.ts
 lib/loopbackRequest.spec.ts
+lib/macProcessRows.spec.ts
 lib/machineHardware.spec.ts
 lib/machineMcp.spec.ts
 lib/machineNames.spec.ts
@@ -829,6 +831,7 @@ lib/sessionSearch/externals/index.spec.ts
 lib/sessionSearch/externals/muse.spec.ts
 lib/sessionSearch/externals/openclaw.spec.ts
 lib/sessionSearch/externals/opencode.spec.ts
+lib/sessionSearch/externals/ownershipOf.spec.ts
 lib/sessionSearch/externals/pi.spec.ts
 lib/sessionSearch/externals/support.spec.ts
 lib/sessionSearch/indexer.spec.ts

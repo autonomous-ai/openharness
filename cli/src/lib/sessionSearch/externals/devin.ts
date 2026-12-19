@@ -25,7 +25,7 @@ import {
   LIST_LIMIT, argvSubcommand, engineProcess, ownerRecord, parseOwnerRecord, readSql, checkedSql, rowsOf, splitCounts, storeStamp,
   tableColumns, tally, type Counting, type SqlRead, type Tally,
 } from './opencode.js'
-import { absoluteFolder, entries, epochMs, parseLine, record, text } from './support.js'
+import { absoluteFolder, entries, epochMs, parseLine, record, text, ownershipOf } from './support.js'
 import type { ExternalProvider, ExternalSession, OwnerClaim, ProcessView, RunningProcess, ScanContext } from './types.js'
 import { externalEvidenceActive, externalReadFailed } from '../evidence.js'
 
@@ -153,7 +153,7 @@ export function devinProvider(options: DevinOptions): ExternalProvider & Countin
     async owners(view: ProcessView): Promise<OwnerClaim[]> {
       const processes = await view.list()
       const byPid = new Map(processes.map((row) => [row.pid, row]))
-      const isDevin = engineProcess('devin')
+      const isDevin = engineProcess('devin', await ownershipOf(view))
       const claims = new Map<string, OwnerClaim>()
       const add = (sessionId: string, row: RunningProcess, fromArgs: boolean): void => {
         const key = externalEvidenceActive() ? JSON.stringify([sessionId, row.pid, fromArgs]) : sessionId
