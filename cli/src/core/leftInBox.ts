@@ -85,6 +85,9 @@ export class LeftInBox {
 
   stopped(agentId: string): boolean { return this.left.get(agentId)?.stopped === true }
 
+  /** Whether Harness pressed Enter on the words left there, so that their turn lets them go ([unread]). */
+  entered(agentId: string): boolean { return this.left.get(agentId)?.entered === true }
+
   forget(agentId: string): void { this.left.delete(agentId); this.stops.delete(agentId) }
 
   /** Whether words of Harness's may be in [agentId]'s box. */

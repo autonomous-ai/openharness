@@ -422,7 +422,10 @@ describe('the two routes into one box', () => {
 
   describe.each(['claude', 'codex'] as const)('%s: in a box that can no longer be read', (engine) => {
     const name = engine === 'claude' ? 'Claude Code' : 'Codex'
-    const refused = `Not sent: ${name}'s prompt can't be read and may hold an earlier message. Press Enter in its terminal or restart ${name}, then send again.`
+    const unread = `Not sent: ${name}'s prompt can't be read and may hold an earlier message.`
+    const refused = `${unread} Press Enter in its terminal or restart ${name}, then send again.`
+    // Nothing proves what the person's own Enter sent there, so it lets nothing through (leftInBox.ts `unread`).
+    const refusedHeldBack = `${unread} Restart ${name}, then send again.`
     afterEach(() => { vi.restoreAllMocks() })
     const leave = async () => {
       const r = build(engine)
@@ -521,8 +524,9 @@ describe('the two routes into one box', () => {
       r.whileTyping()
       expect(r.events.at(-1)).toBe('d0 unknown')
       r.input.submit('a1', 'the next ask')
+      r.input.submit('a1', 'and by delivery', 'd2')
       await pass(2_000)
-      expect(r.said.at(-1)).toBe(refused)
+      expect(r.said.slice(-2)).toEqual([refusedHeldBack, refusedHeldBack])
       r.t.readable = true
       r.input.submit('a1', 'one more')
       await pass(5_000)

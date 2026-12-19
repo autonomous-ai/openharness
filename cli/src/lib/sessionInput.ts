@@ -284,6 +284,7 @@ export interface SessionInputDeps {
     stop: (agentId: string) => void
     turnStarted: (agentId: string, prompt: string) => Promise<void>
     stopped: (agentId: string) => boolean
+    entered: (agentId: string) => boolean
     forget: (agentId: string) => void
   }
   /** The user's prompt of [session]'s last turn, from its transcript (core/transcripts/lastTurn.ts): null when none is read. */
@@ -1376,7 +1377,7 @@ export class SessionInputController {
       if (leftUnreadable(delivery)) {
         console.warn(`[inject] ${sid(sessionId)} not typed · engine=${session.engine} · its box, with words left in it, could not be read`)
         receipt?.('held')
-        this.deps.onError(sessionId, messageUnreadableText(session.engine))
+        this.deps.onError(sessionId, messageUnreadableText(session.engine, this.deps.left?.entered(session.agentId) === true))
         return
       }
       console.warn(`[inject] ${sid(sessionId)} paste failed · engine=${session.engine} · target=${session.agentId}`)
@@ -1510,7 +1511,7 @@ export class SessionInputController {
       if (leftUnreadable(delivery)) {
         console.warn(`[inject] ${sid(sessionId)} not typed · engine=${session.engine} · its box, with words left in it, could not be read`)
         this.finishDelivery(sessionId, state, 'rejected', LEFT_UNREADABLE)
-        if (!deliveryId.startsWith('team:')) this.deps.onError(sessionId, messageUnreadableText(session.engine))
+        if (!deliveryId.startsWith('team:')) this.deps.onError(sessionId, messageUnreadableText(session.engine, this.deps.left?.entered(session.agentId) === true))
         return
       }
       if (boxNotEmpty(delivery)) {

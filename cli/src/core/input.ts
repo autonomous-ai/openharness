@@ -269,6 +269,7 @@ export function sessionInputDeps(
       stop: (agentId) => left.stop(agentId),
       turnStarted: (agentId, prompt) => left.turnStarted(agentId, prompt),
       stopped: (agentId) => left.stopped(agentId),
+      entered: (agentId) => left.entered(agentId),
       forget: (agentId) => left.forget(agentId),
     },
     capture: captureTerminal,
