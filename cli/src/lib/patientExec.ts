@@ -16,7 +16,8 @@
  * timed out, as Node's does (`killed`, `signal`).
  *
  * Past the deadline an output another process holds open is closed ([endHeldOutput]), and the call fails as timed out
- * with `outputHeld`, and nothing it printed: what was read may not be all of it.
+ * with `outputHeld`, and nothing it printed: what was read may not be all of it. What was read goes with the error, for
+ * the reads whose answer proves it is whole and the acts that go by an exit code ([exitZeroOutput]).
  */
 import type { ChildProcess, ExecFileException } from 'node:child_process'
 import type { Readable } from 'node:stream'
@@ -70,11 +71,28 @@ export function patientDeadline(ms: number, expire: () => void, clock: () => num
   }
 }
 
+/** What a child had printed, and how it ended, when its output, held open by another process, was closed (#5749). */
+export interface HeldOutput { exitCode: number | null; stdout: string; stderr: string }
+
 /** The error a timed-out child is reported with, on either path: `tmuxBackend.ts` reads its shape. */
-function timedOut(file: string, args: readonly string[], timeout: number, killSignal: NodeJS.Signals, outputHeld: boolean): ExecFileException {
+function timedOut(file: string, args: readonly string[], timeout: number, killSignal: NodeJS.Signals, held?: HeldOutput): ExecFileException {
   return Object.assign(new Error(`${file} did not answer within ${timeout} ms`), {
-    killed: true, signal: killSignal, code: 'ETIMEDOUT', cmd: [file, ...args].join(' '), outputHeld,
+    killed: true, signal: killSignal, code: 'ETIMEDOUT', cmd: [file, ...args].join(' '), outputHeld: held !== undefined, ...(held ? { held } : {}),
   }) as ExecFileException
+}
+
+/** How a child ended, as execFile calls back: 0 when it answered, else its exit code, or null for a signal or no exit. */
+const exitCodeOf = (error: ExecFileException | null): number | null => !error ? 0 : typeof error.code === 'number' ? error.code : null
+
+/**
+ * The stdout of a child that exited 0: its answer, or, for a call that failed as its output was held by another process
+ * (#5749), what was read of it. That may not be all the child printed, so a read takes it only where its parse refuses an
+ * answer cut short (one JSON document, a marker and then one), and an act as its exit 0. Null for any other failure.
+ */
+export function exitZeroOutput(error: ExecFileException | null, stdout: string): string | null {
+  if (!error) return stdout
+  const { held } = error as { held?: HeldOutput }
+  return held?.exitCode === 0 ? held.stdout : null
 }
 
 /** The programs a log line names: what the core's reads and the waits that end as they do run. */
@@ -89,7 +107,10 @@ export function knownCommand(file: string): string {
   return KNOWN_COMMANDS.has(name) ? name : 'a command'
 }
 
-/** Logged by kind, once a call on either path: the command in fixed words, never its arguments or output. */
+/**
+ * Logged by kind, once a call on either path: the command in fixed words, never its arguments or output. Also for a call
+ * whose answer its caller then takes as whole ([exitZeroOutput]): the pipe was held all the same.
+ */
 export function reportOutputHeld(file: string): void {
   console.warn(`[probe] ${knownCommand(file)}: output held open by another process`)
 }
@@ -132,7 +153,7 @@ export function patientExec(execFile: (...args: any[]) => unknown) {
       // waits in the port until this loop reads it (offThreadExec.ts). No deadline is armed here.
       execFileOffThread(file, args, { ...rest, timeout, killSignal }, (error, stdout, stderr, outcome) => {
         // As below: exit 0 is an answer even when the kill raced it.
-        if (error && outcome?.timedOut) { done(timedOut(file, args, timeout, killSignal, outcome.outputHeld), stdout, stderr); return }
+        if (error && outcome?.timedOut) { done(timedOut(file, args, timeout, killSignal, (error as { held?: HeldOutput }).held), stdout, stderr); return }
         done(error, stdout, stderr)
       })
       return
@@ -145,13 +166,13 @@ export function patientExec(execFile: (...args: any[]) => unknown) {
       finished = true
       cancel()
       if (outputHeld) {
-        done(timedOut(file, args, timeout, killSignal, true), '', '')
+        done(timedOut(file, args, timeout, killSignal, { exitCode: exitCodeOf(error), stdout: stdout ?? '', stderr: stderr ?? '' }), '', '')
         return
       }
       // Exit 0 is an answer even when the kill raced it: unlike Node's own timeout, this one never
       // throws the output away.
       if (error && timedOutHere) {
-        done(timedOut(file, args, timeout, killSignal, false), stdout ?? '', stderr ?? '')
+        done(timedOut(file, args, timeout, killSignal), stdout ?? '', stderr ?? '')
         return
       }
       done(error, stdout ?? '', stderr ?? '')

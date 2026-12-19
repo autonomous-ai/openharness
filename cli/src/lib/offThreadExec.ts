@@ -20,7 +20,7 @@
  */
 import type { ExecFileException } from 'node:child_process'
 import { Worker } from 'node:worker_threads'
-import { HELD_MS, MAX_WINDOWS, reportOutputHeld } from './patientExec.js'
+import { HELD_MS, MAX_WINDOWS, reportOutputHeld, type HeldOutput } from './patientExec.js'
 
 export interface ProbeOptions {
   timeout?: number
@@ -31,7 +31,8 @@ export interface ProbeOptions {
 }
 /**
  * `timedOut`: the worker killed the child for its timeout. `outputHeld`: past it, another process still held the child's
- * output open, so the call failed with none of it. Only the worker path reports them.
+ * output open, so the call failed with none of it as its output; what was read is the error's `held` (patientExec.ts
+ * `exitZeroOutput`). Only the worker path reports them.
  */
 export type ProbeDone = (error: ExecFileException | null, stdout: string, stderr: string, outcome?: { timedOut: boolean; outputHeld: boolean }) => void
 export interface ProbeChild {
@@ -44,7 +45,7 @@ interface Reply {
   id: number
   stdout: string
   stderr: string
-  error: { message: string; code?: unknown; killed?: boolean; signal?: unknown; cmd?: string } | null
+  error: { message: string; code?: unknown; killed?: boolean; signal?: unknown; cmd?: string; held?: HeldOutput } | null
   timedOut: boolean
   outputHeld: boolean
   killed: boolean
@@ -90,14 +91,16 @@ parentPort.on('message', (m) => {
   const reply = (error, stdout, stderr) => {
     cancel()
     children.delete(m.id)
-    // What was read may not be all of it: a timeout, with none of it, even for an exit 0.
+    // What was read may not be all of it: a timeout, with none of it as its output, even for an exit 0. It goes with the
+    // error, beside how the child ended, as patientExec.ts gives it.
     if (outputHeld) {
+      const held = { exitCode: !error ? 0 : typeof error.code === 'number' ? error.code : null, stdout: String(stdout ?? ''), stderr: String(stderr ?? '') }
       stdout = stderr = ''
-      error = { message: m.file + ' did not answer within ' + timeout + ' ms', code: 'ETIMEDOUT', killed: true, signal: killSignal }
+      error = { message: m.file + ' did not answer within ' + timeout + ' ms', code: 'ETIMEDOUT', killed: true, signal: killSignal, held }
     }
     parentPort.postMessage({ id: m.id, stdout: String(stdout ?? ''), stderr: String(stderr ?? ''), timedOut, outputHeld,
       killed: Boolean(child && child.killed), error: error
-        ? { message: error.message, code: error.code, killed: error.killed, signal: error.signal, cmd: error.cmd } : null })
+        ? { message: error.message, code: error.code, killed: error.killed, signal: error.signal, cmd: error.cmd, ...(error.held ? { held: error.held } : {}) } : null })
   }
   // One turn after the deadline and the child's exit, as patientExec.ts: an output that ended is whole and left alone.
   const endHeldOutput = () => setImmediate(() => {
