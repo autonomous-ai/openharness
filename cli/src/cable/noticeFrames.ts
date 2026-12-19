@@ -1,7 +1,8 @@
 // The cards between computers of one account (docs/plans/2026-12-17-notify-across-machines-design.md §4), and beside them
 // each computer's own Needs you rows (#5683, docs/plans/2026-12-18-remote-needs-rows-design.md): who may send them, and
 // each frame and answer another computer sends, read here before any other code sees it. A field past its bound refuses
-// the whole frame and is never cut, so a host shows what the card's or row's home wrote or nothing.
+// the whole frame and is never cut, so a host shows what the card's or row's home wrote or nothing. A row of a kind this
+// CLI does not know, a later one's, is left out alone.
 
 import type { Asker } from '../core/api.js'
 import { NOTICE_CARD_ID, NOTICE_FULL_MAX_BYTES, NOTICE_LINE_MAX_BYTES, type NoticeKind } from '../lib/dialNotice.js'
@@ -34,6 +35,10 @@ export const ROW_LABEL_MAX_BYTES = 41
 /** A menu row's line and choices together, as JSON writes them: the widest line of any other row alone (dialText.ts), so
  *  eight menus fit a dial's frame as eight other rows do (needs.ts NeedsDial.frame). A computer's own take half of it. */
 const MENU_JSON_MAX_BYTES = 2 * NOTICE_LINE_MAX_BYTES
+/** A row's kind, in letters: longer is no kind of any CLI's. */
+const ROW_KIND_MAX = 32
+/** Logged once for a frame that left rows of a later CLI's kind out, with nothing they held. */
+export const ROWS_SKIPPED = '[device] notice · row · unknown kind'
 /** A computer's own Needs you row as its post carries it to a dial host (#5683): its line and place as the row holds
  *  them, its buttons, and for the usage-limit menu its choices and the quota row it took the place of (#5326). */
 export interface NoticeRowCard {
@@ -45,6 +50,8 @@ export interface NoticePost {
   kind: 'post'; machineId: string; restored: boolean; cards: NoticePostCard[]
   /** The sender's own rows: none from a computer older than them. */
   rows: NoticeRowCard[]
+  /** It carried rows of a kind this CLI does not know, left out of [rows]. */
+  skipped?: true
   /** The post names every row of its sender's: the host closes the sender's other rows. A computer that started again
    *  holds none of the rows it posted before, so its first post says so, empty when it holds none. */
   all?: true
@@ -204,8 +211,19 @@ function listOf<T extends { id: string }>(value: unknown, min: number, read: (ea
   return new Set(items.map(({ id }) => id)).size === items.length ? items : null
 }
 
-/** [value] as 0 to forty row cards: none when a computer older than rows left it out. */
-const rowsOf = (value: unknown): NoticeRowCard[] | null => value === undefined ? [] : listOf(value, 0, parseRowCard)
+/** A row of a kind a later CLI made: only its kind is read, as its other fields are that CLI's own. */
+const ofLaterKind = (value: unknown): boolean => isObject(value) && typeof value.kind === 'string' && value.kind !== ''
+  && value.kind.length <= ROW_KIND_MAX && !ROW_KINDS.has(value.kind)
+
+/** [value] as 0 to forty row cards, but for those of a later CLI's kinds: none when a computer older than rows left it
+ *  out. */
+function rowsOf(value: unknown): Pick<NoticePost, 'rows' | 'skipped'> | null {
+  if (value === undefined) return { rows: [] }
+  if (!Array.isArray(value) || value.length > NOTICE_CARDS_MAX) return null
+  const known = value.filter((each) => !ofLaterKind(each))
+  const rows = listOf(known, 0, parseRowCard)
+  return rows && { rows, ...(known.length < value.length && { skipped: true }) }
+}
 
 /** A `notice_post` from [sender], the machine `noticeSender` accepted, each naming [sender] as its machine: a post of 0
  *  to 40 cards and 0 to 40 rows, at least one card when it has no row and names no `all`, or a sync of 0 to 40 held
@@ -219,11 +237,11 @@ export function parseNoticePost(payload: Record<string, unknown>, sender: string
     const heldRows = rowIdsOf(payload.heldRows)
     return held && heldRows ? { kind, machineId: sender, held, heldRows } : MALFORMED
   }
-  const rows = rowsOf(payload.rows)
-  if (rows === null || typeof restored !== 'boolean' || (all !== undefined && (all !== true || restored))) return MALFORMED
-  const cards = listOf(payload.cards, rows.length === 0 && all === undefined ? 1 : 0, cardOf)
+  const read = rowsOf(payload.rows)
+  if (read === null || typeof restored !== 'boolean' || (all !== undefined && (all !== true || restored))) return MALFORMED
+  const cards = listOf(payload.cards, read.rows.length === 0 && !read.skipped && all === undefined ? 1 : 0, cardOf)
   if (cards === null || (all === true && cards.length > 0)) return MALFORMED
-  return { kind, machineId: sender, restored, cards, rows, ...(all === true && { all }) }
+  return { kind, machineId: sender, restored, cards, ...read, ...(all === true && { all }) }
 }
 
 /** A host's answer to a post; null for anything else, an error included, which is never a take. */
@@ -241,11 +259,11 @@ export function parseNoticeSyncAnswer(payload: Record<string, unknown>, from: st
   if (!isObject(post) || post.kind !== 'post' || post.machineId !== from || post.restored !== true) return null
   if (post.all !== undefined) return null
   const cards = listOf(post.cards, 0, cardOf)
-  const rows = rowsOf(post.rows)
+  const read = rowsOf(post.rows)
   const gone = idsOf(payload.gone, 0, NOTICE_CARD_ID)
   const goneRows = payload.goneRows === undefined ? undefined : idsOf(payload.goneRows, 0, ROW_CARD_ID)
-  if (!cards || !rows || !gone || goneRows === null) return null
-  return { post: { kind: 'post', machineId: from, restored: true, cards, rows }, gone, ...(goneRows && { goneRows }) }
+  if (!cards || !read || !gone || goneRows === null) return null
+  return { post: { kind: 'post', machineId: from, restored: true, cards, ...read }, gone, ...(goneRows && { goneRows }) }
 }
 
 /** A host's Reply or ✕ on a card or a row: its words, 1 to 16,384 bytes, or the close; or its pick of one of the menu's

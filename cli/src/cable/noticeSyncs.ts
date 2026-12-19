@@ -4,7 +4,7 @@
 
 import { ACCOUNT_MACHINES_MAX, type AccountMachine } from '../lib/accountDial.js'
 import { codeOrLength } from '../lib/log.js'
-import { parseNoticeSyncAnswer, type NoticeSyncAnswer } from './noticeFrames.js'
+import { parseNoticeSyncAnswer, ROWS_SKIPPED, type NoticeSyncAnswer } from './noticeFrames.js'
 
 /** At most one sync a minute for each machine, so one that flaps online and offline costs that computer one request a
  *  minute. What came inside it is owed, and sent once it is over. A dial that comes, or a failed sync's first resend, does
@@ -119,6 +119,7 @@ export class NoticeSyncs {
     const read = parseNoticeSyncAnswer(answer, machineId)
     if (!read) return this.failed('unreadable')
     this.deps.log('[device] notice · sync · ok')
+    if (read.post.skipped) this.deps.log(ROWS_SKIPPED)
     // Back on a CLI older than rows, that computer posts and closes none: those named to it are gone.
     this.deps.apply(machineId, { ...read, goneRows: read.goneRows ?? heldRows })
   }

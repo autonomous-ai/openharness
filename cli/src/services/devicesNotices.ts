@@ -7,7 +7,7 @@
 import type { Asker, ServiceRequest } from '../core/api.js'
 import type { SendOutcome } from '../cable/cableSession.js'
 import {
-  NOTICE_CARDS_MAX, NOTICE_NAME_MAX, noticeSender, parseNoticeAnswer, parseNoticeClose, parseNoticePost, ROW_CARD_ID,
+  NOTICE_CARDS_MAX, NOTICE_NAME_MAX, noticeSender, parseNoticeAnswer, parseNoticeClose, parseNoticePost, ROW_CARD_ID, ROWS_SKIPPED,
   type NoticeAnswer, type NoticeAnswerOutcome, type NoticePost, type NoticePostAnswer, type NoticePostCard, type NoticeRefusal,
   type NoticeSync, type NoticeSyncAnswer, type RowKind,
 } from '../cable/noticeFrames.js'
@@ -120,7 +120,10 @@ export function deviceNoticeRequests(deps: DeviceNoticesDeps): Record<'notice_po
       if (from === null) return NOT_ALLOWED
       const frame = parseNoticePost(payload, from)
       if ('refused' in frame) return refused(frame.refused, BAD_REQUEST)
-      if (frame.kind !== 'sync') return { ...deps.posted(from, frame) }
+      if (frame.kind !== 'sync') {
+        if (frame.skipped) deps.log(ROWS_SKIPPED)
+        return { ...deps.posted(from, frame) }
+      }
       // Its receipt, so a real check sees both ends of a sync (#5597): a dial host sends one a minute at most.
       deps.log('[device] notice · sync · answered')
       return { ok: true, ...deps.synced(from, frame) }

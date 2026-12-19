@@ -108,7 +108,9 @@ row it would be had the agent run on A. Only its place differs. It rings by the 
   - restored posts aside.
 
   A row post never makes a card post `limited`, or the reverse.
-- **The wire's bounds:** a post holds at most 40 rows, and each id once. A field past its bound refuses the whole frame.
+- **The wire's bounds:** a post holds at most 40 rows, and each id once. A field past its bound refuses the whole frame,
+  but a row whose `kind` is a short string this CLI does not know (a later CLI's) is left out alone, logged in fixed
+  words at most once a frame.
 - **Compatibility with 0.7.70:**
   - an older host ignores `rows`, `heldRows` and `goneRows`;
   - a rows-only post has `cards: []`, which an older host refuses (logged on B by kind). An `all` post is one too;
