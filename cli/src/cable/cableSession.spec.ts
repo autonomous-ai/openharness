@@ -10121,6 +10121,31 @@ describe('the Needs you rows (docs/plans/2026-11-30-notice-reply-design.md, "The
       expect(session.wantsNeeds).toBe(true)
       expect(ofType(port, 'needs')).toHaveLength(1)
     })
+
+    // A dial that draws an age past a day says needsAge (#5735): it is told a row's real age, up to 99 days. Any other
+    // value, or none, is a dial told today's day at most, as the round dial and an older Pro are.
+    it.each<[string, number, Record<string, unknown>]>([
+      ['v1', 2_160_000, { needsAge: 'v1' }], ['absent', 86_400, {}], ['true', 86_400, { needsAge: true }],
+      ['1', 86_400, { needsAge: 1 }], ['v2', 86_400, { needsAge: 'v2' }], ['empty', 86_400, { needsAge: '' }],
+    ])('needsAge %s: a row of 25 days is told %d s old', async (_, ageS, says) => {
+      const { host, state } = desk()
+      state.rows = [needRow({ at: Date.now() - 25 * 86_400_000 })]
+      const { session, port } = await greeted(host, { ...NEEDS, ...says })
+      clear(port)
+      await session.syncNeeds(true)
+      expect(ofType(port, 'needs').at(-1)?.items).toMatchObject([{ id: '0a1b2c3d', ageS }])
+    })
+
+    it('needsAge is off for a dial without it that greets on the same port', async () => {
+      const { host, state } = desk()
+      state.rows = [needRow({ at: Date.now() - 25 * 86_400_000 })]
+      const { session, port } = await greeted(host, { ...NEEDS, needsAge: 'v1' })
+      port.say({ ...NEEDS, mac: 'cc:dd' })
+      await settled()
+      clear(port)
+      await session.syncNeeds(true)
+      expect(ofType(port, 'needs').at(-1)?.items).toMatchObject([{ id: '0a1b2c3d', ageS: 86_400 }])
+    })
   })
 
   describe('needs.text (docs/plans/2026-12-02-notice-long-design.md, "The cable")', () => {

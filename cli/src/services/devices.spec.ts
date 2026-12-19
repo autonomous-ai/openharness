@@ -19333,6 +19333,109 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       expect(saved().cards[0].agentId).toBe(second)
     })
   })
+
+  // A Needs you row that is not a card keeps the time it was first seen across a restart of the devices (#5735), in
+  // dial-needs.json beside dial-notices.json (cable/needsFile.ts).
+  describe("a row's first time outlives a restart of the devices (#5735)", () => {
+    const FILE = () => join(dataDir, 'dial-needs.json')
+    const keys = () => (JSON.parse(readFileSync(FILE(), 'utf8')) as { rows: Array<{ key: string }> }).rows.map(({ key }) => key)
+    const T = Date.parse('2026-12-19T03:00:00Z')
+    const MINUTE = 60_000
+    const HOUR = 60 * MINUTE
+    const QUESTIONS = [{ key: 'go', q: 'Deploy now?', options: ['Yes', 'No'] }]
+    /** The core asks h1's pane question, as it does when it reads it in the pane and again as a dial attaches. */
+    const asked = (port: DevicesPort, requestId = 'q_5a1c0e22') =>
+      port.card({ type: 'commander_question', agentId: 'h1', payload: { requestId, questions: QUESTIONS } })
+    const paneAt = () => host().needRows().find(({ agentId }) => agentId === 'h1')?.at
+    /** An entry no row of this start comes back for: a pane question of h9, asked an hour before the start. */
+    const KEPT = { key: 'q:h9', digest: '0123456789abcdef', at: T - HOUR }
+    beforeEach(() => {
+      vi.useFakeTimers()
+      vi.setSystemTime(T)
+    })
+
+    it("a Harness pane's question the core asks again after a restart keeps the time it was first asked", async () => {
+      const first = devices({ core: bound() })
+      asked(first.port)
+      expect(paneAt()).toBe(T)
+      vi.advanceTimersByTime(1_000)
+      expect(keys()).toEqual(['q:h1'])
+      vi.advanceTimersByTime(HOUR)
+      await first.port.stop()
+      const { port } = devices({ core: bound() })
+      asked(port)
+      expect(paneAt()).toBe(T)
+      // Another question of the pane is a row of its own.
+      asked(port, 'q_0d4f8b37')
+      expect(paneAt()).toBe(T + HOUR + 1_000)
+    })
+
+    // The stop's own detach and endings are no row's end: the next start has its own.
+    it('a stop writes what waits at once, and no row the stop ends leaves the file', async () => {
+      const { port } = devices({ core: bound() })
+      seen.host.watching!(true)
+      asked(port)
+      await port.stop()
+      expect(keys()).toEqual(['q:h1'])
+      const kept = readFileSync(FILE(), 'utf8')
+      vi.advanceTimersByTime(10 * MINUTE)
+      expect(readFileSync(FILE(), 'utf8')).toBe(kept)
+    })
+
+    it('a row that closes leaves the file', () => {
+      const { port } = devices({ core: bound() })
+      asked(port)
+      vi.advanceTimersByTime(1_000)
+      expect(keys()).toEqual(['q:h1'])
+      port.card({ type: 'commander_question_close', agentId: 'h1', payload: { requestId: 'q_5a1c0e22' } })
+      vi.advanceTimersByTime(1_000)
+      expect(keys()).toEqual([])
+    })
+
+    // Before a dial watches, the core tells the devices no question and no outside source reads: no row could have come
+    // back, however long the start took. Counted from the first attach's reads, with the core's first view in.
+    it('a time no row came back for goes 2 minutes after the first attach read the agents, not 2 minutes after the start', async () => {
+      writeFileSync(FILE(), JSON.stringify({ v: 1, rows: [KEPT] }))
+      const { port } = devices({ core: bound() })
+      asked(port)
+      await vi.advanceTimersByTimeAsync(10 * MINUTE)
+      expect(keys()).toEqual(['q:h9', 'q:h1'])
+      void seen.host.watching!(true)
+      await vi.advanceTimersByTimeAsync(MINUTE)
+      // A change within the 2 minutes writes the entry still waiting.
+      asked(port, 'q_0d4f8b37')
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(keys()).toEqual(['q:h9', 'q:h1'])
+      await vi.advanceTimersByTimeAsync(MINUTE)
+      expect(keys()).toEqual(['q:h1'])
+    })
+
+    it.each([['before', true], ['after', false]])(
+      'in its own process, the 2 minutes wait for the core\'s first view, which lands %s the attach', async (_, viewFirst) => {
+        writeFileSync(FILE(), JSON.stringify({ v: 1, rows: [KEPT] }))
+        let read = false
+        let first!: () => void
+        const { port } = devices({ core: bound(), agentsRead: () => read, onFirstView: (run) => { first = run } })
+        const view = () => {
+          read = true
+          first()
+        }
+        if (viewFirst) view()
+        void seen.host.watching!(true)
+        await vi.advanceTimersByTimeAsync(10 * MINUTE)
+        asked(port)
+        await vi.advanceTimersByTimeAsync(1_000)
+        expect(keys()).toEqual(viewFirst ? ['q:h1'] : ['q:h9', 'q:h1'])
+        if (viewFirst) return
+        view()
+        await vi.advanceTimersByTimeAsync(MINUTE)
+        asked(port, 'q_0d4f8b37')
+        await vi.advanceTimersByTimeAsync(1_000)
+        expect(keys()).toEqual(['q:h9', 'q:h1'])
+        await vi.advanceTimersByTimeAsync(MINUTE)
+        expect(keys()).toEqual(['q:h1'])
+      })
+  })
 })
 
 /** The ring counts (docs/plans/2026-12-16-passing-states-capacity-design.md) the devices wrote to dial-usage.json, once
@@ -33316,6 +33419,28 @@ describe('the cards between computers of one account', () => {
     seen.host.watching!(true)
     seen.host.watching!(false)
     expect(fleetCalls('laneForSend', 'laneEstablish').filter(([, [hold]]) => hold !== false)).toEqual([])
+  })
+
+  // Its rows come back with no dial here: the core told its open questions as the devices connected, and the outside
+  // sources read for the lane (#5683, #5735).
+  it("a row's kept time waits 2 minutes from the lane's reads too, with no dial here", async () => {
+    const T = Date.parse('2026-12-19T03:00:00Z')
+    vi.useFakeTimers({ now: T })
+    const file = join(dataDir, 'dial-needs.json')
+    const keys = () => (JSON.parse(readFileSync(file, 'utf8')) as { rows: Array<{ key: string }> }).rows.map(({ key }) => key)
+    writeFileSync(file, JSON.stringify({ v: 1, rows: [{ key: 'q:h9', digest: '0123456789abcdef', at: T - 3_600_000 }] }))
+    writeFileSync(join(dataDir, 'machines.json'), JSON.stringify({ machines: [
+      { machineId: B, name: 'Studio', state: 'ready', authMode: 'self', local: false, dial: true },
+    ] }))
+    const { port } = start({ core: fakeCore({ dataDir, account: { machines: vi.fn(async () => dialList([B]) as typeof listed) } }), peers: pins })
+    const asked = (requestId: string) => port.card({ type: 'commander_question', agentId: 'h1',
+      payload: { requestId, questions: [{ key: 'go', q: 'Deploy now?', options: ['Yes', 'No'] }] } })
+    await vi.advanceTimersByTimeAsync(60_000)
+    asked('q_5a1c0e22')
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(keys()).toEqual(['q:h9', 'q:h1'])
+    await vi.advanceTimersByTimeAsync(61_000)
+    expect(keys()).toEqual(['q:h1'])
   })
 
   it('says yes at the second look while a host took a card in the last minute, or the list shows a dial', async () => {

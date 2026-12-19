@@ -172,10 +172,11 @@ describe("a dial host's frame of another computer's largest rows", () => {
       cards: () => [], remote: () => [], remoteRows: () => remote.remoteRows().map((each) => ({ row: each, machine: WIDE.repeat(39), newAt: 1 })),
       listed: () => true, voice: () => true, clarify: () => false, place: () => '', engineOf: () => 'claude', claimed: () => false,
       now: () => 1, clock: () => 1, uuid: () => '', rules: { clarify: false },
+      times: { opened: (_key, _what, at) => at, moved: () => {}, closed: () => {} },
     })
     const dial = new NeedsDial()
     dial.greeted(0)
-    const frame = dial.frame(needs.rows(), () => ({ name: WIDE.repeat(39), machine: WIDE.repeat(39) }), 1, 86_400_000, false, true)
+    const frame = dial.frame(needs.rows(), () => ({ name: WIDE.repeat(39), machine: WIDE.repeat(39) }), 1, 99 * 86_400_000 + 1, false, true, true)
     expect(frame?.items).toHaveLength(8)
     return encodeCableFrame(CableType.Json, Buffer.from(JSON.stringify({ ...frame, seq: Number.MAX_SAFE_INTEGER })))
   }

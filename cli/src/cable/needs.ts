@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto'
 import { NOTICE_FULL_MAX_BYTES } from '../lib/dialNotice.js'
 import { dialText, noticeSummary } from './dialText.js'
 import { isMenuKey, MENU_LINES, type MenuKey, type MenuOpt } from './limitMenu.js'
+import type { NeedsFile } from './needsFile.js'
 import type { RowKind } from './noticeFrames.js'
 import { clarifies, type NoticeRules } from './noticeRules.js'
 import { REPLY_SESSION, type NeedCard, type PinAnswer, type ReplyPin } from './notices.js'
@@ -76,6 +77,12 @@ export interface NeedsDeps {
   clock(): number                  // wall-clock ms: a card's age is told by it
   uuid(): string
   rules: NoticeRules
+  /** The first time of each pane question or dialog and quota stop, kept across a restart of the daemon (needsFile.ts,
+   *  #5735): asked as each such row is made, told as its request changes and as it closes. A card keeps its own
+   *  (noticeFile.ts). A wait and a stopped turn keep none: a wait's words come from its hook's ask alone
+   *  (hosts/observed.ts asked), and a stop from the core's one agent_deleted or the outside agent's exit, each told once,
+   *  so after a restart one with the same words is a new one. */
+  times: Pick<NeedsFile, 'opened' | 'moved' | 'closed'>
 }
 
 /** A quota stop's row id (#5343): `u` and 8 hex, apart from a card's, a wait's (`w`), a pane question's (`q`) and a pane
@@ -229,6 +236,7 @@ export class Needs {
     if (follows && held) {
       Object.assign(held, { request: requestId, text })
       delete held.hidden
+      this.deps.times.moved(`q:${agentId}`, requestId)
       return 'kept'
     }
     const id = kind === 'dialog' ? `d${requestHex(requestId)}` : questionRowId(requestId)
@@ -236,8 +244,13 @@ export class Needs {
     const quota = menu && this.quotas.get(agentId)
     if (quota) quota.menu = true
     const newAt = quota ? quota.newAt : this.attachedAt !== undefined && now - this.attachedAt >= PANE_SETTLE_MS ? now : undefined
-    this.panes.set(agentId, { request: requestId, id, text, at: this.deps.clock(), newAt, ...(menu && { menu }),
-      ...(quota && { replaces: quota.id }) })
+    // Known after a restart by its request's id, not by its text: a dialog's line is fixed, so two dialogs of one agent
+    // read the same. A Harness pane's id the core makes of the session and what the pane asks (lib/questionController.ts
+    // questionRequestId, dialogRequestId). A startup dialog outside a pane (#5624) is `<agent>:<kind>:<n>`, n a count
+    // of that run (hosts/dialogLook.ts seen) that starts again with the process: only the first dialog of a run keeps
+    // its id across a restart, and a later one still open reads as new.
+    const at = this.deps.times.opened(`q:${agentId}`, requestId, this.deps.clock())
+    this.panes.set(agentId, { request: requestId, id, text, at, newAt, ...(menu && { menu }), ...(quota && { replaces: quota.id }) })
     if (quota) return 'same'
     return newAt === undefined ? 'quiet' : 'rang'
   }
@@ -271,7 +284,8 @@ export class Needs {
 
   /** That request closed, or with none, whatever its agent asks: the close of an older one leaves the newer one's row. */
   paneClosed(agentId: string, requestId?: string): void {
-    if (requestId === undefined || this.panes.get(agentId)?.request === requestId) this.panes.delete(agentId)
+    if (requestId !== undefined && this.panes.get(agentId)?.request !== requestId) return
+    if (this.panes.delete(agentId)) this.deps.times.closed(`q:${agentId}`)
   }
 
   /** That agent stopped on its usage quota. The same line again is the row already open: no ring, as Claude Code fires
@@ -284,7 +298,8 @@ export class Needs {
     const now = this.deps.now()
     const newAt = this.attachedAt !== undefined && ask.rings() ? now : undefined
     this.quotas.set(agentId, {
-      id: `u${this.deps.uuid().slice(0, 8)}`, text: ask.line, at: this.deps.clock(), newAt, host: ask.host, made: now,
+      id: `u${this.deps.uuid().slice(0, 8)}`, text: ask.line, at: this.deps.times.opened(`u:${agentId}`, ask.line, this.deps.clock()),
+      newAt, host: ask.host, made: now,
       ...(ask.session !== undefined && { session: ask.session }),
       ...(this.panes.get(agentId)?.menu && { menu: true as const }),
     })
@@ -302,7 +317,9 @@ export class Needs {
   quotaClosed(agentId: string, id?: string): boolean {
     const quota = this.quotas.get(agentId)
     if (!quota || (id !== undefined && quota.id !== id)) return false
-    return this.quotas.delete(agentId)
+    this.quotas.delete(agentId)
+    this.deps.times.closed(`u:${agentId}`)
+    return true
   }
 
   /** A turn stopped with no end at [key]. While that key's row is open it is the same stop: no second ring. It rings only
@@ -366,7 +383,7 @@ export class Needs {
   ignore(id: string, kind: 'wait' | 'pane'): boolean {
     // A quota row goes for good: nothing is left open where it was asked, and the agent's next stop is a row again.
     if (kind === 'pane') {
-      for (const [agentId, quota] of this.quotas) if (quota.id === id) return this.quotas.delete(agentId)
+      for (const [agentId, quota] of this.quotas) if (quota.id === id) return this.quotaClosed(agentId)
     }
     for (const entry of (kind === 'wait' ? this.open : this.panes).values()) {
       if (entry.id !== id || entry.hidden) continue
@@ -492,6 +509,9 @@ export const WHERE_MAX = 23
 const NEEDS_ROWS = 8
 const TOTAL_MAX = 999
 const DAY_S = 86_400
+/** The oldest age told to a dial that says `needsAge` (#5735): 99 days, seven digits, which keep eight rows within the
+ *  frame's bytes as a day's five did. */
+const AGE_MAX_S = 99 * DAY_S
 /** The rows a dial is remembered to have been told of, those that left among them. */
 const TOLD_MAX = 64
 
@@ -547,9 +567,10 @@ export class NeedsDial {
    *  them. A row just made new counts as of now, or it would leave again with the frame after its ring. The fields'
    *  bounds keep eight rows within the 7,936 bytes a frame has for them, so none is left out for its bytes. [who] answers
    *  names as the dial keeps them. [picks]: the dial picks a usage-limit menu's row (#5326): it is shown the rows for such
-   *  a dial, and one that does not those for it (NeedRow.pick). */
+   *  a dial, and one that does not those for it (NeedRow.pick). [ages]: the dial draws an age past a day (`needsAge`,
+   *  #5735): it is told each row's own, up to AGE_MAX_S, and one that does not a day at most, as before. */
   frame(rows: readonly NeedRow[], who: (id: string) => { name: string; machine: string }, now: number, clock: number,
-    always = false, picks = false): { t: 'needs'; total: number; items: object[] } | undefined {
+    always = false, picks = false, ages = false): { t: 'needs'; total: number; items: object[] } | undefined {
     const kept = rows.filter(({ id, agentId, text, pick }) =>
       (pick === undefined || pick === picks) && keeps(id, ID_MAX) && keeps(agentId, AGENT_MAX) && text)
     // A row that took another's place as the same need (a usage-limit menu, a quota row's, #5326) was told as that one
@@ -565,7 +586,7 @@ export class NeedsDial {
       const { name, machine } = who(row.agentId)
       return {
         id: row.id, agentId: row.agentId, name, machine, engine: dialText(row.engine, ENGINE_MAX), text: row.text,
-        ageS: Math.min(DAY_S, Math.max(0, Math.floor((clock - row.at) / 1000))), kind: row.kind, act: row.act,
+        ageS: Math.min(ages ? AGE_MAX_S : DAY_S, Math.max(0, Math.floor((clock - row.at) / 1000))), kind: row.kind, act: row.act,
         ...(row.opts && { opts: row.opts }),
         where: row.where, ...(this.rings(row) && { ring: true }), ...(this.takes(row) && { take: true }),
       }

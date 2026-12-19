@@ -208,6 +208,7 @@ describe('deviceNoticeRequests', () => {
         cards: () => [], remote: () => [], remoteRows: () => [], listed: () => true, voice: () => true, clarify: () => false,
         place: () => 'Ghostty', engineOf: () => 'claude', claimed: () => false, now: () => 0, clock: () => 0,
         uuid: () => `${(++made).toString(16).padStart(8, '0')}-`, rules: { clarify: false },
+        times: { opened: (_key, _what, at) => at, moved: () => {}, closed: () => {} },
       })
       const ignore = vi.fn<RowPresses['ignore']>((id, kind) => needs.ignore(id, kind === 'wait' ? 'wait' : 'pane'))
       const presses: RowPresses = {

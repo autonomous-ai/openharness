@@ -1031,6 +1031,9 @@ export class CableSession {
    *  (`needs.pick`), so it is shown the menu's row in place of the quota row it stands for. A dial that does not say it,
    *  today's Pro and Max among them, keeps the quota row as it was, and its `needs.pick` is refused. */
   private picks = false
+  /** `needsAge: 'v1'` beside `needs` (#5735): the dial draws a row's age past a day, so it is told each row's own, up to 99
+   *  days. A dial that does not say it, the round dial and an older Pro among them, is told a day at most, as before. */
+  private ages = false
   private readonly needsDial = new NeedsDial()
   /** Each agent whose last turn's end this dial was told as news (turn.error, or a summary not silent), and whether it
    *  rang it, until its next turn starts: a quota stop's row told after it takes its place (quotaReplaced, #5343). The Max
@@ -1126,7 +1129,7 @@ export class CableSession {
 
   private resetCapabilities(): void {
     this.swarmMembers = this.longRecap = this.stepsActivity = this.statsTurn = this.playerCapable = this.appFilter = false
-    this.questionTier = this.appCards = this.needs = this.picks = this.clockOn = this.wakeOn = this.glassOn = false
+    this.questionTier = this.appCards = this.needs = this.picks = this.ages = this.clockOn = this.wakeOn = this.glassOn = false
     this.voiceStreamOn = false
     this.asksOn = false
     this.clockAt = -Infinity
@@ -1917,6 +1920,7 @@ export class CableSession {
         this.appCards = str('appCards') === 'v1'
         this.needs = str('needs') === NEEDS_V1 && this.host.needRows !== undefined
         this.picks = this.needs && str('needsPick') === 'v1' && this.host.needsPick !== undefined
+        this.ages = this.needs && str('needsAge') === 'v1'
         this.clockOn = str('clock') === 'v1' && this.host.localClock !== undefined
         this.wakeOn = str('wake') === 'v1'
         // Only with `wake`: a glass put to sleep on a lock must be woken on the unlock, or it stays dark.
@@ -4176,7 +4180,7 @@ export class CableSession {
     await this.listQueued(greets ? 'greeting needs' : 'needs', always, async (forced) => {
       if (!this.wantsNeeds || (this.greeting && !greets)) return
       const frame = this.needsDial.frame(this.host.needRows!(), (id) => this.whoIs(id), performance.now(), Date.now(), forced,
-        this.picks)
+        this.picks, this.ages)
       if (frame) await this.send(frame)
     })
   }
