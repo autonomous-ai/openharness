@@ -386,6 +386,18 @@ void main() {
       await w.closed('may it edit');
       expect(w.inbox, isEmpty);
     });
+
+    test('read before the limit is heard of, it does not read that', () async {
+      final w = _Window();
+      await w.question('may it edit');
+      w.app.readAgentNotification('m', 'a1');
+      await w.account({..._choice, 'show': 'refused', 'why': 'went_back'});
+      expect(w.inbox, _entry);
+      await w.closed('may it edit');
+      expect(w.inbox, _entry);
+      await w.account(null);
+      expect(w.inbox, isEmpty);
+    });
   });
 
   group('its entry says the limit first, then where', () {
