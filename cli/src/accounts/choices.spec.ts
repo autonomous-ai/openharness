@@ -94,6 +94,11 @@ async function signIn(name: string, key: string | null): Promise<void> {
   people[name] = key === null ? { state: 'out' } : signedIn(key)
   if (key !== null) await store.setKey(idOf(name), key)
 }
+/** Signed in on another computer, which says so, and added there. */
+async function elsewhere(key: string, place: number, named = true): Promise<void> {
+  await store.heard({ machineId: 'studio', at: now, accounts: [...store.elsewhere().flatMap(({ accounts }) => accounts), { engine: 'claude', key, windows: [] }] })
+  if (named) await store.hear([{ engine: 'claude', key, place: { value: place, at: 1 }, number: { value: 9, at: 1 } }], now)
+}
 const five = (usedPercent: number, over: Partial<UsageWindow> = {}): UsageWindow => ({ window: 'five_hour', usedPercent, resetsAt: NOW + 3 * HOUR, at: now, ...over })
 const cooling = (key: string, over: Partial<Cooldown> = {}): Cooldown => ({ engine: 'claude', key, window: 'five_hour', until: NOW + 2 * HOUR, hitAt: now, ...over })
 
@@ -476,6 +481,37 @@ describe('a person with one account', () => {
     await again()
     expect(state('one')).toEqual(alone)
   })
+
+  // Another computer's own System default is an account of nobody's list: that it is there is no second account to wait for.
+  it('whose other computer is on one never added anywhere is told the same, at a second limit too', async () => {
+    await signIn('a', A)
+    await elsewhere(B, 100, false)
+    await stopped('one')
+    const alone = { show: 'choice', from: idOf('a'), resetsAt: NOW + 3 * HOUR }
+    expect(state('one')).toEqual({ ...alone, stop: `one-${now}` })
+    now += MINUTE
+    await stopped('one', { window: 'seven_day' })
+    expect(state('one')).toEqual({ ...alone, stop: `one-${now}` })
+    expect(allLimited).toEqual([])
+  })
+
+  it('whose other computer is on an added one that is known to be at its limit: none is left', async () => {
+    await signIn('a', A)
+    await elsewhere(B, 100)
+    await store.cool([cooling(B)], now)
+    await stopped('one')
+    expect(state('one')).toMatchObject({ show: 'none' })
+    expect(allLimited).toEqual(['claude'])
+  })
+
+  it('who removed another one here while its limit stands is told the same', async () => {
+    await signIn('a', A); await signIn('b', B)
+    await store.cool([cooling(B)], now)
+    await store.remove(idOf('b'))
+    await stopped('one')
+    expect(state('one')).toEqual({ show: 'choice', stop: `one-${now}`, from: idOf('a'), resetsAt: NOW + 3 * HOUR })
+    expect(allLimited).toEqual([])
+  })
 })
 
 describe('no account is left', () => {
@@ -565,11 +601,6 @@ describe('no account is left', () => {
 
 describe('an account that is not signed in here', () => {
   beforeEach(async () => { await signIn('default', D); await signIn('a', A); await store.cool([cooling(D)], now) })
-  /** Signed in on another computer, which says so, and named there. */
-  const elsewhere = async (key: string, place: number, named = true): Promise<void> => {
-    await store.heard({ machineId: 'studio', at: now, accounts: [...store.elsewhere().flatMap(({ accounts }) => accounts), { engine: 'claude', key, windows: [] }] })
-    if (named) await store.hear([{ engine: 'claude', key, place: { value: place, at: 1 }, number: { value: 9, at: 1 } }], now)
-  }
 
   it('in a folder here: its sign-in, and the switch once the person has signed in', async () => {
     await signIn('b', B)

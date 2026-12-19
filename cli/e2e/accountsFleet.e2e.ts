@@ -12,6 +12,7 @@ import { spawn } from 'node:child_process'
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
+import { sid } from '../src/lib/log.js'
 import { claudeReportPath } from '../src/lib/quotaReports.js'
 import { LocalClient } from './harness/client.js'
 import { CLI_ROOT, fakeEngineShim, until } from './harness/daemon.js'
@@ -85,6 +86,17 @@ class Computer {
       ...(five === undefined ? {} : { five_hour: { used_percentage: five, resets_at: RESETS / 1000 } }),
       ...(seven === undefined ? {} : { seven_day: { used_percentage: seven, resets_at: WEEK_RESETS / 1000 } }),
     }), { mode: 0o600 })
+  }
+
+  /** An agent of Claude Code on [name]'s account here that meets its weekly limit, and what its person is offered. */
+  async limit(name: string): Promise<Json> {
+    const from = this.daemon.log().length
+    const { agent } = await this.ask('agent_create', { engine: 'claude', cwd: this.daemon.projectsDir, claudeHome: this.folder(name), bypassPermission: true })
+    await until('the agent on its conversation', async () =>
+      (await this.ask('agents_list', {})).agents.find((each: Json) => each.id === agent.id && each.sessionId && each.status === 'active'), 60_000, 50)
+    await until('its transcript to be read', () => this.daemon.log().slice(from).includes(`[agent] ${sid(agent.id)} attached · engine=`), 60_000, 20)
+    this.window!.send('message', { agentId: agent.id, content: '!limit weekly' })
+    return until('the choice', async () => (await this.ask('accounts_choices', {})).choices.find((each: Json) => each.agentId === agent.id), 60_000, 100)
   }
 
   /** What its service keeps. */
@@ -320,6 +332,18 @@ describe('a person\'s accounts on two computers', () => {
       expect(daemon.log()).not.toMatch(PRIVATE)
       expect(daemon.log()).not.toContain('Office')
     }
+  }, 300_000)
+
+  it('one account here, and the other on one that was never added: a limit is told alone, and nothing is said of that one', async () => {
+    await start()
+    rmSync(join(a.daemon.env.HOME!, '.claude', 'fake-account.json'))
+    const { id } = await a.add('work')
+    // B knows whose its own is from its first list.
+    await b.list()
+    await a.asks('work')
+    expect(a.kept('accounts.json').heard[0].accounts).toContainEqual(expect.objectContaining({ engine: 'claude' }))
+    expect((await a.list()).notHere).toEqual([])
+    expect((await a.limit('work')).state).toEqual({ show: 'choice', stop: expect.any(String), from: id, resetsAt: expect.any(Number) })
   }, 300_000)
 
   it('a limit met while the other was off is asked for as it starts, and a computer unlinked hears nothing', async () => {
