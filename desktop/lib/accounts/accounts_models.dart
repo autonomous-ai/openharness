@@ -44,6 +44,8 @@ class AccountWindow extends UsageWindow {
     return !now.isBefore(resetsAt ?? at.add(length));
   }
 
+  bool isTooOld(DateTime now) => now.difference(at) > kUsageMaxAge;
+
   static AccountWindow? _from(Object? value) {
     if (value is! Map) return null;
     final used = value['usedPercent'], at = _time(value['at']);
@@ -84,14 +86,25 @@ class AccountUsage {
   /// The 5-hour one, the weekly one, then the models'.
   final List<AccountWindow> windows;
 
-  /// The fuller of the account's two limits, which is the one that stops it first. Null once both have started over
-  /// since they were read. One model's week is not among them: it leaves the account its other models.
-  AccountWindow? shown(DateTime now) => windows
-      .where((each) => each.limit != AccountLimit.model && !each.isOver(now))
+  /// Those that still say what is used [now]: neither started over since they were read nor too old to trust.
+  Iterable<AccountWindow> current(DateTime now) =>
+      windows.where((each) => !each.isOver(now) && !each.isTooOld(now));
+
+  /// The fuller of the account's two limits, which is the one that stops it first. Null with neither [current]. One
+  /// model's week is not among them: it leaves the account its other models.
+  AccountWindow? shown(DateTime now) => current(now)
+      .where((each) => each.limit != AccountLimit.model)
       .fold(
         null,
         (most, each) =>
             most == null || each.usedPercent > most.usedPercent ? each : most,
+      );
+
+  /// Whether only its age keeps a figure from being shown.
+  bool isTooOld(DateTime now) =>
+      shown(now) == null &&
+      windows.any(
+        (each) => each.limit != AccountLimit.model && !each.isOver(now),
       );
 
   /// Of several computers' readings of one account, each window's newest, as the service has it (cli/src/accounts/rules.ts).

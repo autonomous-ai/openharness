@@ -846,7 +846,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
     app.modelManager.addListener(_modelManagerChanged);
     _modelsRequests = app.modelsRequests.listen((_) {
       if (mounted && !_modelsVisible) {
-        _toggleModels(initialTab: ModelsTab.local);
+        _toggleModels(ModelSearchSection.local);
       }
     });
     if (!kUnderTest) {
@@ -2692,7 +2692,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
           app.toggleComposer(app.focusedPaneId!);
         }
       case 'runLocalModel':
-        _toggleModels(initialTab: ModelsTab.local);
+        _toggleModels(ModelSearchSection.local);
       case 'splitRight':
         unawaited(_splitAgent(PaneResizeAxis.x));
       case 'splitDown':
@@ -3461,17 +3461,19 @@ class _SwarmScreenState extends State<SwarmScreen> {
     }
   }
 
-  Future<void> _settings([SettingsSection? section]) => _dialog(
-    () => showSettingsScreen(
-      context,
-      app,
-      initialSection: section,
-      experimentalFeatures: _experimentalFeatures,
-      onCustomize: _showCustomizePane,
-      source: 'swarm',
-      compactBelow: widget.chrome?.compactBelow ?? 0,
-    ),
-  );
+  Future<void> _settings([SettingsSection? section, String? accountsOn]) =>
+      _dialog(
+        () => showSettingsScreen(
+          context,
+          app,
+          initialSection: section,
+          accountsOn: accountsOn,
+          experimentalFeatures: _experimentalFeatures,
+          onCustomize: _showCustomizePane,
+          source: 'swarm',
+          compactBelow: widget.chrome?.compactBelow ?? 0,
+        ),
+      );
 
   void _titlebarCoverChanged() {
     if (mounted && _menuHost) _syncNative();
@@ -6042,20 +6044,13 @@ class _SwarmScreenState extends State<SwarmScreen> {
     }
   }
 
-  void _toggleModels({ModelsTab initialTab = ModelsTab.all}) {
+  void _toggleModels([ModelSearchSection? section]) {
     _modelSelectionTarget = null;
     _search?.setModelSelection(null, null);
     _onboarding.acknowledge(OnboardingStep.models);
     _openResourcePicker(':');
     // A tab opens on its section with nothing typed: a `:local` filter was
     // text the person had to delete before searching every model.
-    final section = switch (initialTab) {
-      ModelsTab.local => ModelSearchSection.local,
-      ModelsTab.shared => ModelSearchSection.shared,
-      ModelsTab.apis => ModelSearchSection.apis,
-      ModelsTab.subscriptions => ModelSearchSection.subscriptions,
-      ModelsTab.all => null,
-    };
     if (section != null && _search?.isModelMode == true) {
       _search!.openModelSection(section);
     }
@@ -6079,6 +6074,8 @@ class _SwarmScreenState extends State<SwarmScreen> {
     if (app.accounts.thisComputer case final computer?) {
       unawaited(app.accounts.refresh(computer.id));
     }
+    // With no list it shows what the subscriptions have used.
+    if (app.accounts.here.isEmpty) unawaited(_modelsMenu!.refresh());
     final manage = await _titlebarDropdownFor<bool>(
       'subscriptions',
       (onOpen) => showPaneMenu<bool>(
@@ -6674,8 +6671,9 @@ class _SwarmScreenState extends State<SwarmScreen> {
       return;
     }
     if (choice.destination.addsClaudeAccount) {
+      final machineId = _search!.agentSelectionMachineId;
       _closeSearch(restoreFocus: false);
-      await _settings(SettingsSection.accounts);
+      await _settings(SettingsSection.accounts, machineId);
       return;
     }
     if (choice.destination.agentEngine case final engine?) {
@@ -8354,7 +8352,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
           title: _footerModelLabel,
           detail: _footerModelDetail,
           onPressed: _shortcutsEnabled
-              ? () => _toggleModels(initialTab: ModelsTab.local)
+              ? () => _toggleModels(ModelSearchSection.local)
               : null,
         ),
         if (subscriptions) ...[
@@ -8581,7 +8579,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
                   'workspace-models',
                   _footerModelLabel,
                   _footerModelDetail,
-                  () => _toggleModels(initialTab: ModelsTab.local),
+                  () => _toggleModels(ModelSearchSection.local),
                   countWidths[2] * countScale,
                 ),
                 if (usage.accounts.isNotEmpty && usageWidth > 0)

@@ -149,22 +149,25 @@ class WorkspaceSubscriptionUsage {
       if (account == null || !engine.accounts.any((each) => each.canUse)) {
         continue;
       }
-      final usage = usageOf(account);
-      final used = usage?.shown(now)?.usedPercent;
+      // What was read before it was signed out is no figure of it now.
+      final signedIn = account.state == AccountState.signedIn;
+      final usage = signedIn ? usageOf(account) : null;
+      final shown = usage?.shown(now), used = shown?.usedPercent;
+      final limited = signedIn && isLimited(account, now);
       accounts.add(
         WorkspaceSubscriptionAccount(
           id: engine.engine.name,
           engine: engine.engine.name,
           name: engine.engine.label,
           figure: _figure(used),
-          tone: isLimited(account, now)
-              ? WorkspaceUsageTone.exhausted
-              : _tone(used),
+          tone: limited ? WorkspaceUsageTone.exhausted : _tone(used),
           about: [accountName(account)],
-          note: usageLine(account, usage, now) ?? _unknown,
+          note: usageLine(account, usage, now) ?? kUsageUnavailable,
           limits: [
-            for (final window in usage?.windows ?? const <AccountWindow>[])
-              if (!window.isOver(now)) windowUsedLine(window, now),
+            // Any other line says its age itself.
+            if (limited && shown != null) ?readAgeLine(shown.at, now),
+            for (final window in usage?.current(now) ?? const <AccountWindow>[])
+              windowUsedLine(window, now),
           ],
         ),
       );
@@ -214,7 +217,7 @@ class WorkspaceSubscriptionUsage {
           ],
           used: used == null ? null : '${_figure(used)} used',
           note: used == null
-              ? row['status'] as String? ?? _unknown
+              ? row['status'] as String? ?? kUsageUnavailable
               : used >= 100
               ? 'Limit reached'
               : switch (tone) {
@@ -231,8 +234,6 @@ class WorkspaceSubscriptionUsage {
     }
     return WorkspaceSubscriptionUsage._(List.unmodifiable(accounts));
   }
-
-  static const _unknown = 'Usage unavailable';
 
   static String _figure(double? used) => used == null ? '—' : percentUsed(used);
 

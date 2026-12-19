@@ -32,6 +32,8 @@ Future<void> showSettingsScreen(
   AppNotifier notifier, {
   SettingsSection? initialSection,
   ExperimentalFeaturesStore? experimentalFeatures,
+  // The computer whose accounts the Accounts page opens on, by its id.
+  String? accountsOn,
   Future<void> Function()? onCustomize,
   // Which door opened Settings. No longer read since analytics was removed;
   // kept so the callers need not change.
@@ -55,6 +57,7 @@ Future<void> showSettingsScreen(
           notifier: notifier,
           initialSection: initialSection,
           experimentalFeatures: experimentalFeatures,
+          accountsOn: accountsOn,
           source: source,
           compactBelow: compactBelow,
         ),
@@ -119,6 +122,7 @@ class SettingsScreen extends StatefulWidget {
     required this.notifier,
     this.initialSection,
     this.experimentalFeatures,
+    this.accountsOn,
     this.source = 'unknown',
     this.compactBelow = 0,
   }) : assert(
@@ -128,6 +132,9 @@ class SettingsScreen extends StatefulWidget {
 
   final AppNotifier notifier;
   final ExperimentalFeaturesStore? experimentalFeatures;
+
+  /// The computer whose accounts the Accounts page opens on, by its id.
+  final String? accountsOn;
 
   /// The door that opened this screen. Unread since analytics was removed.
   /// Defaulted only for tests that build the screen directly; every app door
@@ -226,6 +233,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       section: _section,
       notifier: widget.notifier,
       experimentalFeatures: widget.experimentalFeatures,
+      accountsOn: widget.accountsOn,
     );
     if (_compact) {
       return SettingsCompactScreen(

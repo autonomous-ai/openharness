@@ -62,7 +62,7 @@ class ModelsMenuController extends ChangeNotifier {
   ];
 
   /// How long a figure is shown before it is too old to trust.
-  static const maxAge = Duration(hours: 1);
+  static const maxAge = kUsageMaxAge;
 
   /// Whether the window is in sight (`AppNotifier.inSight`); null is always. Out of sight nothing
   /// is read (task #2953): a read that comes due is owed, and each owed machine is read once on
@@ -364,11 +364,9 @@ class ModelsMenuController extends ChangeNotifier {
       usedPercent = limiting.usedPercent.clamp(0, 100).toDouble();
       remainingPercent = 100 - usedPercent;
       details.add('Limiting window: ${limiting.label}');
-      // A cached figure says how old it is, so an hour-old reading never passes for a live one.
-      final age = reading.fetchedAt == null
-          ? null
-          : now.difference(reading.fetchedAt!).inMinutes;
-      if (age != null && age >= 2) details.add('Read $age min ago');
+      if (reading.fetchedAt case final at?) {
+        details.addAll([?readAgeLine(at, now)]);
+      }
       usedDetails.addAll(details);
       for (final window in windows) {
         usedDetails.add(windowUsedLine(window, now));

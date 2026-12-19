@@ -15,9 +15,12 @@ import 'sign_in_panel.dart';
 
 /// The accounts, with what the person does there: adds one, signs in to it, renames and removes it.
 class AccountsScreen extends StatefulWidget {
-  const AccountsScreen({super.key, required this.notifier});
+  const AccountsScreen({super.key, required this.notifier, this.opensOn});
 
   final AppNotifier notifier;
+
+  /// The computer whose accounts it opens on, by its id.
+  final String? opensOn;
 
   @override
   State<AccountsScreen> createState() => _AccountsScreenState();
@@ -153,11 +156,15 @@ class _AccountsScreenState extends State<AccountsScreen> {
   }
 
   /// None for System default: it has no name of its own, can't be removed, and the computer signs it in nowhere.
-  Widget? _menu(AccountsComputer computer, EngineAccount account) =>
-      account.isDefault
+  Widget? _menu(
+    AccountsComputer computer,
+    EngineAccount account,
+    AccountMoves moves,
+  ) => account.isDefault
       ? null
       : AccountMenu(
           account: account,
+          moves: moves,
           enabled: _adding == null,
           onRename: () => unawaited(
             showRenameAccount(context, _accounts, computer, account),
@@ -180,5 +187,6 @@ class _AccountsScreenState extends State<AccountsScreen> {
     onSignIn: (computer, engine, account) =>
         _once(() => _signIn(computer, engine, account)),
     adding: _adding != null,
+    opensOn: widget.opensOn,
   );
 }

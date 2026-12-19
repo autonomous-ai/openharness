@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../../accounts/account_lines.dart';
@@ -16,6 +18,7 @@ class OtherMachines extends StatefulWidget {
     required this.now,
     required this.slots,
     required this.startsOpen,
+    this.opensOn,
   });
 
   final AccountsController accounts;
@@ -24,16 +27,44 @@ class OtherMachines extends StatefulWidget {
   final AccountSlots slots;
   final bool startsOpen;
 
+  /// Unfolded and brought into view, when it is among [computers].
+  final String? opensOn;
+
   @override
   State<OtherMachines> createState() => _OtherMachinesState();
 }
 
 class _OtherMachinesState extends State<OtherMachines> {
-  late bool _open = widget.startsOpen;
+  bool _opensOn(AccountsComputer computer) => computer.id == widget.opensOn;
+
+  late bool _open = widget.startsOpen || widget.computers.any(_opensOn);
+
+  /// Until every list is read, what is over it grows and it is brought into view again.
+  late bool _follows = widget.computers.any(_opensOn);
+  final _part = GlobalKey();
+
+  /// Where it was last scrolled to: anywhere else, the person has scrolled since.
+  double? _at;
+
+  void _follow() => WidgetsBinding.instance.addPostFrameCallback((_) {
+    final part = _part.currentContext;
+    if (!_follows || part == null) return;
+    final position = Scrollable.of(context).position;
+    if (_at != null && position.pixels != _at) {
+      _follows = false;
+      return;
+    }
+    unawaited(position.ensureVisible(part.findRenderObject()!));
+    _at = position.pixels;
+    _follows = widget.accounts.computers.any(
+      (each) => widget.accounts.statusOf(each.id) == AccountsStatus.reading,
+    );
+  });
 
   @override
   Widget build(BuildContext context) {
     AppTheme.watch(context);
+    if (_follows) _follow();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -60,12 +91,15 @@ class _OtherMachinesState extends State<OtherMachines> {
         if (_open) ...[
           const SizedBox(height: AppDesktop.groupGap),
           for (final computer in widget.computers)
-            ComputerAccounts(
-              key: ValueKey('accounts-of:${computer.id}'),
-              accounts: widget.accounts,
-              computer: computer,
-              now: widget.now,
-              slots: widget.slots,
+            KeyedSubtree(
+              key: _opensOn(computer) ? _part : null,
+              child: ComputerAccounts(
+                key: ValueKey('accounts-of:${computer.id}'),
+                accounts: widget.accounts,
+                computer: computer,
+                now: widget.now,
+                slots: widget.slots,
+              ),
             ),
         ],
       ],

@@ -26,11 +26,15 @@ class SettingsBody extends StatelessWidget {
     required this.section,
     required this.notifier,
     this.experimentalFeatures,
+    this.accountsOn,
   });
 
   final SettingsSection section;
   final AppNotifier notifier;
   final ExperimentalFeaturesStore? experimentalFeatures;
+
+  /// The computer whose accounts the Accounts page opens on, by its id.
+  final String? accountsOn;
 
   @override
   Widget build(BuildContext context) {
@@ -38,7 +42,10 @@ class SettingsBody extends StatelessWidget {
       SettingsSection.account => AccountSection(notifier: notifier),
       SettingsSection.usage => UsageSection(subscriptions: notifier.modelsMenu),
       SettingsSection.connectors => ConnectorsSection(notifier: notifier),
-      SettingsSection.accounts => AccountsScreen(notifier: notifier),
+      SettingsSection.accounts => AccountsScreen(
+        notifier: notifier,
+        opensOn: accountsOn,
+      ),
       SettingsSection.customize => throw StateError(
         'Customization opens over the workspace.',
       ),

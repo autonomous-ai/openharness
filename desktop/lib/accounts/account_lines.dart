@@ -15,6 +15,8 @@ const kAddAccount = 'Add account';
 const kAdding = 'Adding…';
 const kUseFolder = 'Use a folder';
 const kRename = 'Rename';
+const kMoveUp = 'Move up';
+const kMoveDown = 'Move down';
 const kSignInAgain = 'Sign in again';
 const kRemove = 'Remove';
 const kRemoving = 'Removing…';
@@ -22,6 +24,8 @@ const kRenameAccount = 'Rename Account';
 const kAccountName = 'Account name';
 const kNoAccountsMatch = 'No accounts match';
 const kManageAccounts = 'Manage accounts…';
+
+const kUsageUnavailable = 'Usage unavailable';
 
 const _systemDefault = 'System default';
 
@@ -60,7 +64,8 @@ String? identityLine(EngineAccount account) {
   return said.isEmpty ? null : said;
 }
 
-/// What is used of [account], by [usage], or why that isn't known. Null: nothing has read it yet, or not since it reset.
+/// What is used of [account], by [usage], with its age on a line of its own once it is not fresh, or why it isn't known.
+/// Null: nothing has read it yet, or not since it reset.
 String? usageLine(EngineAccount account, AccountUsage? usage, DateTime now) {
   switch (account.state) {
     case AccountState.signedOut:
@@ -77,13 +82,13 @@ String? usageLine(EngineAccount account, AccountUsage? usage, DateTime now) {
     return withReset('Limited', account.limitedUntil, now);
   }
   final shown = usage?.shown(now);
-  return shown == null
-      ? null
-      : withReset(
-          '${percentUsed(shown.usedPercent)} used',
-          shown.resetsAt,
-          now,
-        );
+  if (shown == null) {
+    return usage?.isTooOld(now) ?? false ? kUsageUnavailable : null;
+  }
+  return [
+    withReset('${percentUsed(shown.usedPercent)} used', shown.resetsAt, now),
+    ?readAgeLine(shown.at, now),
+  ].join('\n');
 }
 
 bool isLimited(EngineAccount account, DateTime now) =>

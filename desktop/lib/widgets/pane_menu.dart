@@ -512,10 +512,17 @@ class PaneMenuRow extends StatelessWidget {
                 row,
                 Padding(
                   padding: const EdgeInsets.only(top: 2),
-                  child: Text(
-                    subtitle!,
-                    overflow: TextOverflow.ellipsis,
-                    style: AppType.body(color: AppColors.textSoft),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      // Each cut on its own: one text with an ellipsis draws its first line alone.
+                      for (final line in subtitle!.split('\n'))
+                        Text(
+                          line,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppType.body(color: AppColors.textSoft),
+                        ),
+                    ],
                   ),
                 ),
               ],

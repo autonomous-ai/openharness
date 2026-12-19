@@ -12,13 +12,12 @@ import '../../../accounts/accounts_controller.dart';
 import '../../../shared/theme/app_theme.dart';
 import '../../../shared/widgets/section_scaffold.dart';
 import '../../../state/app_state.dart';
-import '../../../widgets/laid_out_list.dart';
 import '../../../widgets/pane_list.dart';
 import 'computer_accounts.dart';
 import 'other_machines.dart';
 
 export 'computer_accounts.dart'
-    show AccountMenuSlot, AccountSignInSlot, AddAccountSlot;
+    show AccountMenuSlot, AccountMoves, AccountSignInSlot, AddAccountSlot;
 
 class AccountsSection extends StatefulWidget {
   const AccountsSection({
@@ -29,6 +28,7 @@ class AccountsSection extends StatefulWidget {
     this.onSignIn,
     this.adding = false,
     this.clock,
+    this.opensOn,
   });
 
   final AppNotifier notifier;
@@ -47,6 +47,9 @@ class AccountsSection extends StatefulWidget {
 
   /// What the resets are counted by; [paneListClock] unless a test gives one.
   final MinuteClock? clock;
+
+  /// The computer whose part it opens on, by its id. Null, or this one's: its top.
+  final String? opensOn;
 
   @override
   State<AccountsSection> createState() => _AccountsSectionState();
@@ -102,35 +105,42 @@ class _AccountsSectionState extends State<AccountsSection> {
                 _accounts.statusOf(each.id) != AccountsStatus.unsupported)
               each,
         ];
-        return LaidOutListView(
-          padding: EdgeInsets.zero,
-          children: [
-            for (final computer in here) ...[
-              if (_accounts.statusOf(computer.id) != AccountsStatus.unsupported)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: AppDesktop.controlGap),
-                  child: Text(
-                    kThisDevice,
-                    style: AppType.caption(color: AppPalette.textSecondary),
+        // Every part is laid out, so that the one it opens on can be brought into view.
+        return SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (final computer in here) ...[
+                if (_accounts.statusOf(computer.id) !=
+                    AccountsStatus.unsupported)
+                  Padding(
+                    padding: const EdgeInsets.only(
+                      bottom: AppDesktop.controlGap,
+                    ),
+                    child: Text(
+                      kThisDevice,
+                      style: AppType.caption(color: AppPalette.textSecondary),
+                    ),
                   ),
+                ComputerAccounts(
+                  key: ValueKey('accounts-of:${computer.id}'),
+                  accounts: _accounts,
+                  computer: computer,
+                  now: now,
+                  slots: slots,
                 ),
-              ComputerAccounts(
-                key: ValueKey('accounts-of:${computer.id}'),
-                accounts: _accounts,
-                computer: computer,
-                now: now,
-                slots: slots,
-              ),
+              ],
+              if (others.isNotEmpty)
+                OtherMachines(
+                  accounts: _accounts,
+                  computers: others,
+                  now: now,
+                  slots: slots,
+                  startsOpen: here.isEmpty,
+                  opensOn: widget.opensOn,
+                ),
             ],
-            if (others.isNotEmpty)
-              OtherMachines(
-                accounts: _accounts,
-                computers: others,
-                now: now,
-                slots: slots,
-                startsOpen: here.isEmpty,
-              ),
-          ],
+          ),
         );
       },
     ),

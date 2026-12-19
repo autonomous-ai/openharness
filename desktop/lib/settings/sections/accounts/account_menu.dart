@@ -13,6 +13,7 @@ import '../../../widgets/desktop_chrome.dart';
 import '../../../widgets/desktop_prompt_surface.dart';
 import '../../../widgets/terminal_name_prompt.dart';
 import '../../../widgets/terminal_prompt.dart';
+import 'computer_accounts.dart' show AccountMoves, kNoMoves;
 import 'keyed_menu.dart';
 
 /// The ⋯ of an added account.
@@ -23,11 +24,13 @@ class AccountMenu extends StatelessWidget {
     required this.onRename,
     required this.onSignIn,
     required this.onRemove,
+    this.moves = kNoMoves,
     this.enabled = true,
   });
 
   final EngineAccount account;
   final VoidCallback onRename, onSignIn, onRemove;
+  final AccountMoves moves;
   final bool enabled;
 
   @override
@@ -37,6 +40,9 @@ class AccountMenu extends StatelessWidget {
       // One whose folder is gone has nowhere to sign in.
       if (account.state != AccountState.missing)
         AppMenuItem(label: kSignInAgain, onPressed: onSignIn),
+      if (moves.up case final up?) AppMenuItem(label: kMoveUp, onPressed: up),
+      if (moves.down case final down?)
+        AppMenuItem(label: kMoveDown, onPressed: down),
       const AppMenuDivider(),
       AppMenuItem(label: '$kRemove…', danger: true, onPressed: onRemove),
     ],

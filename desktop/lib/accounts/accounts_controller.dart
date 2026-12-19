@@ -4,6 +4,8 @@ import 'dart:math';
 import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
 
+import '../usage/models_menu_controller.dart' show ModelsMenuController;
+import '../usage/usage_window.dart' show kUsageMaxAge;
 import 'account_lines.dart';
 import 'account_sign_in.dart';
 import 'accounts_models.dart';
@@ -225,17 +227,27 @@ class AccountsController extends ChangeNotifier {
   /// A turn ended on [machineId], and spent some of an account in use there.
   void turnEnded(String machineId) => _machines[machineId]?.spent = true;
 
-  /// The accounts a turn may have spent on [machineId] since this was last asked. Not System default: a plain
-  /// `usage_read` answers for it.
+  /// The accounts in use on [machineId] to read beside its plain `usage_read`, which answers for System default alone:
+  /// once a turn may have spent of them, and before what was read of them gets too old to show.
   List<EngineAccount> takeSpent(String machineId) {
     final machine = _machines[machineId];
-    if (machine == null || !machine.spent) return const [];
-    machine.spent = false;
+    if (machine == null || !(machine.spent || _isDue(machine))) return const [];
+    machine
+      ..spent = false
+      ..usageAt = clock.now();
     return [
       for (final engine in machine.engines)
         for (final account in engine.accounts)
           if (account.inUse && !account.isDefault && account.canUse) account,
     ];
+  }
+
+  /// Whether the timer's next read would come too late.
+  static bool _isDue(_Machine machine) {
+    final at = machine.usageAt;
+    return at != null &&
+        clock.now().difference(at) >=
+            kUsageMaxAge - ModelsMenuController.safetyNet;
   }
 
   /// Reads [machineId]'s list. [id]: that account's sign-in and usage afresh, not as last known.
@@ -532,7 +544,9 @@ class AccountsController extends ChangeNotifier {
     _take(machineId, machine, asked, answer);
     if (!identical(_machines[machineId], machine)) return;
     if (machine.asked == asked) {
-      if (machine.status == AccountsStatus.read) machine.readAt = clock.now();
+      if (machine.status == AccountsStatus.read) {
+        machine.readAt = machine.usageAt = clock.now();
+      }
     } else if (asked < machine.changed && machine.listAsked < machine.changed) {
       // A change was answered from memory over this one, which had read the accounts: the next has them in memory too.
       _readAfresh(machineId);
@@ -651,6 +665,9 @@ class _Machine {
 
   /// When it last read its list.
   DateTime? readAt;
+
+  /// When it was last asked what is used of its accounts in use.
+  DateTime? usageAt;
 
   /// The plain reading on its way.
   Future<void>? reading;

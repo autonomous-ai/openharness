@@ -18,10 +18,16 @@ typedef AddAccountSlot = Widget Function(
   EngineAccounts engine,
 );
 
+/// Moves an account one place. Null: it can't go there.
+typedef AccountMoves = ({VoidCallback? up, VoidCallback? down});
+
+const AccountMoves kNoMoves = (up: null, down: null);
+
 /// The ⋯ of one account. Null: there is nothing to do with it.
 typedef AccountMenuSlot = Widget? Function(
   AccountsComputer computer,
   EngineAccount account,
+  AccountMoves moves,
 );
 
 /// Signs in to [account] on [computer]. Answers the error to show under the rows, or null.
@@ -274,6 +280,12 @@ class _EngineState extends State<_Engine> {
                   box: _boxes.putIfAbsent(added[index].id, GlobalKey.new),
                   // One alone has nowhere to go.
                   handle: added.length < 2 ? null : _Handle(index),
+                  moves: (
+                    up: index == 0 ? null : () => _move(index, index - 1),
+                    down: index == added.length - 1
+                        ? null
+                        : () => _move(index, index + 1),
+                  ),
                 ),
               ),
             )
@@ -311,7 +323,13 @@ class _EngineState extends State<_Engine> {
     );
   }
 
-  Widget _row(EngineAccount account, {GlobalKey? box, Widget? handle}) {
+  /// [moves]: none for a row whose place here is not its place in the list.
+  Widget _row(
+    EngineAccount account, {
+    GlobalKey? box,
+    Widget? handle,
+    AccountMoves moves = kNoMoves,
+  }) {
     final slots = widget.slots, computer = widget.computer;
     final (:same, :once) = _sameAs(account);
     return KeyedSubtree(
@@ -334,7 +352,7 @@ class _EngineState extends State<_Engine> {
             ? null
             : () => _signIn(AccountHere(account)),
         adding: slots.adding,
-        menu: slots.menu?.call(computer, account),
+        menu: slots.menu?.call(computer, account, moves),
       ),
     );
   }

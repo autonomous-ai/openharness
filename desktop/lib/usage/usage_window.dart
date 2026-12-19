@@ -98,6 +98,15 @@ String withReset(String line, DateTime? resetsAt, DateTime now) {
   return left == null ? line : '$line · resets in $left';
 }
 
+/// How long a figure is shown before it is too old to trust.
+const kUsageMaxAge = Duration(hours: 1);
+
+/// How old a figure of [at] is, so that an hour-old one never passes for a live one. Null while it is fresh.
+String? readAgeLine(DateTime at, DateTime now) {
+  final age = now.difference(at).inMinutes;
+  return age < 2 ? null : 'Read $age min ago';
+}
+
 /// One limit as a line of a tooltip.
 String windowUsedLine(UsageWindow window, DateTime now) => withReset(
   '${window.label} — ${percentUsed(window.usedPercent)} used',
