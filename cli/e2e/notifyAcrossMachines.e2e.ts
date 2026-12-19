@@ -12,6 +12,9 @@
  * - an account with no dial reads no machine list at idle, and nor does a B woken by A's sync;
  * - B's devices that start knowing A's dial, as after any restart, hold the lane once they reach the core, and a replug of
  *   A's dial syncs B again, both ends logging it (#5597, the real check);
+ * - each of B's own Needs you rows reaches A's dial that says `needs` as the row it is for an agent on A, B's name in its
+ *   place, rung once, gone once the need ends on B, and logged by its kind alone on both ends (#5683,
+ *   docs/plans/2026-12-18-remote-needs-rows-design.md): in B's Harness panes, a turn stopped mid-turn and a dialog;
  * - on the real backend (harness/realBackend.ts, only with HARNESS_E2E_SERVICES_DIR), two computers that trust each other
  *   by the account's own device key log: ✕ on A's dial clears B's card everywhere and B's agent is told nothing, `notify`
  *   on B answers `no dial` once A's is unplugged, and rings it again, once, when it is back, at once inside A's
@@ -24,6 +27,8 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFailed } from 'vitest'
 import { heardClip } from '../src/cable/__fixtures__/heardClip.js'
+import { dialogLine } from '../src/cable/dialogLines.js'
+import { STOPPED_LINE } from '../src/cable/needs.js'
 import { MIN_CLAUDE } from '../src/devices/claudePlugin.js'
 import { LocalClient } from './harness/client.js'
 import { until, type IsolatedDaemon } from './harness/daemon.js'
@@ -65,13 +70,21 @@ const needsRow = async (dial: FakeDial, test: (row: Row) => boolean, what: strin
 /** The needs frames since [since] in which that row rang. */
 const rowRang = (dial: FakeDial, id: unknown, since = 0): DialMessage[] =>
   dial.messages.slice(since).filter((m) => m.t === 'needs' && rowsOf(m).some((row) => row.id === id && row.ring !== undefined))
-/** What rang for that agent since [since], as deviceNotify.e2e.ts reads it: a question, an error, or a summary told aloud. */
+/** A frame that rings, as deviceNotify.e2e.ts reads it: a question, an error, or a summary told aloud. */
+const loud = (m: DialMessage): boolean =>
+  m.t === 'question' || m.t === 'turn.error' || (m.t === 'summary' && m.restore !== true && m.tier !== 'silent')
+/** What rang for that agent since [since]. */
 const rang = (dial: FakeDial, agentId: string, since: number, until = dial.messages.length): DialMessage[] =>
-  dial.messages.slice(since, until).filter((m) => m.agentId === agentId
-    && (m.t === 'question' || m.t === 'turn.error' || (m.t === 'summary' && m.restore !== true && m.tier !== 'silent')))
+  dial.messages.slice(since, until).filter((m) => m.agentId === agentId && loud(m))
 /** Every needs row that rang since [since], of any card. */
-const anyRowRang = (dial: FakeDial, since: number): Row[] =>
-  dial.messages.slice(since).filter((m) => m.t === 'needs').flatMap(rowsOf).filter((row) => row.ring !== undefined)
+const anyRowRang = (dial: FakeDial, since: number, until = dial.messages.length): Row[] =>
+  dial.messages.slice(since, until).filter((m) => m.t === 'needs').flatMap(rowsOf).filter((row) => row.ring !== undefined)
+/** Every ring of that dial since [since], of any agent: its frames that ring, and its rows. */
+const rings = (dial: FakeDial, since: number, until = dial.messages.length): Array<DialMessage | Row> =>
+  [...dial.messages.slice(since, until).filter(loud), ...anyRowRang(dial, since, until)]
+/** The first needs frame since [since] without that row. */
+const rowGone = (dial: FakeDial, id: unknown, since: number, what = 'the row gone on A'): Promise<DialMessage> =>
+  dial.next((m) => m.t === 'needs' && !rowsOf(m).some((row) => row.id === id), 30_000, what, since)
 
 const agentRow = async (client: LocalClient, agentId: string) =>
   ((await client.request<{ agents: Array<Record<string, any>> }>('agents_list', { includeStopped: true }, 30_000)).agents)
@@ -110,9 +123,9 @@ describe('a notice on one computer rings the dials of the account\'s other', () 
       }
       console.log(`---- fake backend saw\n${f.backend.seen.slice(-80).join('\n')}`)
       console.log(`---- the dial heard\n${f.dial?.messages.map((m) => m.t).join(' ') ?? '(no dial)'}`)
-      // The questions whole: no words of a person's, only the test's own lines.
+      // The questions and rows whole: no words of a person's, only the test's own lines.
       for (const dial of [f.dial, f.secondDial]) {
-        for (const m of dial?.messages.filter((m) => m.t === 'question' || m.t === 'question.close') ?? []) console.log(JSON.stringify(m))
+        for (const m of dial?.messages.filter((m) => /^(question|question\.close|needs|turn\.error)$/.test(String(m.t))) ?? []) console.log(JSON.stringify(m))
       }
     })
     await until('both computers connected to the backend', () => f.backend.nodeUp(f.a.machineId) && f.backend.nodeUp(f.b.machineId), 30_000)
@@ -144,8 +157,8 @@ describe('a notice on one computer rings the dials of the account\'s other', () 
   const devicesOnB = (f: Fleet): Promise<number[]> =>
     until('B\'s devices to start', () => { const pids = f.b.daemon.servicePids('devices'); return pids.length > 0 ? pids : null }, 60_000, 200)
 
-  /** A Claude Code agent in a Harness pane on B, bound to its conversation, and how its shell calls the daemon. */
-  async function agentOnB(f: Computers): Promise<{ agentId: string; sessionId: string; window: LocalClient; caller: Record<string, string>; cwd: string }> {
+  /** A Claude Code agent in a Harness pane on B, bound to its conversation, its pane, and how its shell calls the daemon. */
+  async function agentOnB(f: Computers): Promise<{ agentId: string; sessionId: string; tmuxPane: string; window: LocalClient; caller: Record<string, string>; cwd: string }> {
     const window = await LocalClient.connect(f.b.daemon, { machineId: f.b.machineId })
     windows.push(window)
     const cwd = join(f.b.daemon.projectsDir, 'lives-on-b')
@@ -158,7 +171,7 @@ describe('a notice on one computer rings the dials of the account\'s other', () 
       return found?.sessionId && found.status === 'active' ? found : null
     }, 60_000, 500)
     const sessionId = String(bound.sessionId)
-    return { agentId, sessionId, window, caller: { CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: sessionId }, cwd }
+    return { agentId, sessionId, tmuxPane: String(bound.tmuxPane), window, caller: { CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: sessionId }, cwd }
   }
 
   /** A's fleet lists B's agents every few seconds while a dial is attached here, and a card of B's pane agent hangs on
@@ -174,6 +187,10 @@ describe('a notice on one computer rings the dials of the account\'s other', () 
     await devicesOnB(f)
     await until('B to hold its send-only lane to A', () => f.backend.lanes(f.b.machineId).some((lane) => lane.sendOnly) || null, 60_000, 200)
   }
+
+  /** B's lane holds a sealed session with A: what B makes from then on is new there. */
+  const laneReady = ({ a, b }: Computers): Promise<unknown> =>
+    until('B\'s lane to hold a session with A', () => b.daemon.log().includes(`device: e2e session ready ${a.machineId}`) || null, 60_000, 100)
 
   it('wakes B\'s devices by A\'s sync and sets Claude Code and Codex up on B with nothing done by hand', async () => {
     const f = await fresh()
@@ -242,7 +259,7 @@ describe('a notice on one computer rings the dials of the account\'s other', () 
     expect(heard).toMatchObject({ t: 'voice.transcript', agentId, text: WORDS })
     expect(String((await started).payload?.userMessage)).toContain(`> ${JSON.stringify(waiting(LINE))}`)
     await dial.next((m) => m.t === 'question.close' && m.agentId === agentId && m.id === question.id, 30_000, 'the card closed on A', pressed)
-    await needs.next((m) => m.t === 'needs' && !rowsOf(m).some((each) => each.id === row.id), 30_000, 'the row gone on A', pressedNeeds)
+    await rowGone(needs, row.id, pressedNeeds)
     // Rung once on each: no second question while nothing answered it, and no second ring of the row until it went. A
     // needs dial is sent no frame of an unchanged row, so the row is read once it is gone, not as it settles.
     expect(rang(dial, agentId, since, pressed)).toEqual([question])
@@ -261,7 +278,7 @@ describe('a notice on one computer rings the dials of the account\'s other', () 
     const done = await notify(f.b.daemon, caller, cwd, ['--done', again.out.slice('shown '.length)])
     expect(done).toMatchObject({ code: 0, out: '' })
     await dial.next((m) => m.t === 'question.close' && m.agentId === agentId && m.id === `shown:${String(next.id)}`, 30_000, 'the second card closed on A', second)
-    await needs.next((m) => m.t === 'needs' && !rowsOf(m).some((each) => each.id === next.id), 30_000, 'the second row gone on A', secondNeeds)
+    await rowGone(needs, next.id, secondNeeds, 'the second row gone on A')
 
     // Nothing of a card, its words or its id in either log.
     for (const d of [f.a.daemon, f.b.daemon]) {
@@ -366,7 +383,7 @@ describe('a notice on one computer rings the dials of the account\'s other', () 
     await f.dial!.greet()
     await devicesOnB(f)
     const woken = Date.now()
-    await until('B\'s lane to hold a session with A', () => b.daemon.log().includes(`device: e2e session ready ${f.a.machineId}`) || null, 30_000, 100)
+    await laneReady(f)
     const old = outsider(b.daemon)
     const since = f.dial!.messages.length
     const answered = await notify(b.daemon, old.caller, old.cwd, [LINE])
@@ -397,6 +414,106 @@ describe('a notice on one computer rings the dials of the account\'s other', () 
     await new Promise((resolve) => setTimeout(resolve, IDLE_MS))
     expect(f.backend.machineReads.get(f.b.machineId) ?? 0).toBe(listed)
   }, 420_000)
+
+  // Each kind is made on B as its single-machine file makes it, and A's dial that says `needs` is told the row that file
+  // asserts, with B's name in its place (#5683).
+  describe('B\'s own Needs you rows', () => {
+    const TURN_MS = 45_000
+    /** A with a dial that says `needs`, and B holding its lane, so a need B makes now is new on A. */
+    const linked = async (options: FleetOptions = {}): Promise<{ f: Fleet; needs: FakeDial }> => {
+      const f = await fresh({ secondDialOnA: NEEDS_DIAL, ...options })
+      await attached(f)
+      await laneReady(f)
+      return { f, needs: f.secondDial! }
+    }
+    /** What ends every place on A: B's name. */
+    const onB = (f: Fleet) => expect.stringMatching(new RegExp(`. · ${f.b.name}$`))
+
+    /**
+     * Both ends' log of a need of [kind] that crossed once for each of [takes]: B's post of it, taken, and A's take of it,
+     * rung or quiet. Nothing of it but its kind: no line of either log holds any of [words] (its row's line and its id on A
+     * among them), and no line of their devices any row's id or any of [agents]. Other parts of the daemon log a pane's
+     * agent id whole (`[agent] create`), as dialStopped.e2e.ts says: not this feature's lines.
+     */
+    const crossed = async (f: Fleet, kind: string, takes: Array<'rang' | 'quiet'>, words: unknown[], agents: string[]): Promise<void> => {
+      const said = (d: IsolatedDaemon, what: string): string[] =>
+        d.log().split('\n').flatMap((line) => line.split(`[device] ${what} · ${kind} · `).slice(1))
+      const posts = () => said(f.b.daemon, 'row · post')
+      const taken = () => said(f.a.daemon, 'notice · take')
+      await until(`both ends to log the ${kind}`, () => posts().length >= takes.length && taken().length >= takes.length || null, 30_000, 100)
+      expect(posts()).toEqual(takes.map(() => 'taken'))
+      expect(taken()).toEqual(takes)
+      for (const { daemon } of [f.a, f.b]) {
+        const lines = daemon.log().split('\n')
+        expect(lines.filter((line) => words.some((each) => line.includes(String(each))))).toEqual([])
+        expect(lines.filter((line) => /\[(device|observed|dialogs)\]/.test(line)
+          && (/\b[wqdusr][0-9a-f]{8}\b/.test(line) || agents.some((id) => line.includes(id))))).toEqual([])
+      }
+    }
+
+    it('a turn whose engine was killed in its pane on B is one row and one ring on A, gone as its pane closes', async () => {
+      const { f, needs } = await linked()
+      const { daemon } = f.b
+      const { agentId, sessionId, tmuxPane, window } = await agentOnB(f)
+      const started = window.next((frame) => frame.type === 'turn_started' && frame.agentId === agentId, TURN_MS, 'the held turn')
+      window.send('message', { agentId, content: '!hold' })
+      await started
+
+      const since = needs.messages.length
+      const left = window.next((frame) => frame.type === 'agent_deleted' && frame.payload?.agentId === agentId, 60_000, 'agent_deleted')
+      const [, pid] = new RegExp(`claude pid=(\\d+) SessionStart\\(startup\\) session=${sessionId} ran`).exec(daemon.hookLog())!
+      process.kill(Number(pid), 'SIGKILL')
+      const shell = String((await left).payload?.successor)
+      const row = await needsRow(needs, (each) => each.text === STOPPED_LINE, 'the stopped row from B', since)
+      expect(row).toMatchObject({ id: expect.stringMatching(ROW), engine: 'claude', kind: 'pane', act: '', where: onB(f), ring: true })
+
+      const closed = needs.messages.length
+      await daemon.tmux.run('kill-pane', '-t', tmuxPane)
+      await rowGone(needs, row.id, closed)
+      expect(rings(needs, since)).toHaveLength(1)
+      await crossed(f, 'stopped', ['rang'], [STOPPED_LINE, row.id], [agentId, sessionId, shell])
+    }, 300_000)
+
+    it('a dialog in a pane on B is a row on A in Harness\'s own line, rung once, gone once it closes there', async () => {
+      const { f, needs } = await linked()
+      const { agentId, sessionId, tmuxPane, window } = await agentOnB(f)
+      await placedOnA(f)
+      const line = dialogLine('account')
+      /** Claude Code's account dialog, drawn in a turn, and its row on A. */
+      const open = async (): Promise<{ since: number; row: Row }> => {
+        const since = needs.messages.length
+        window.send('message', { agentId, content: '!account' })
+        return { since, row: await needsRow(needs, (each) => each.text === line, 'the dialog from B', since) }
+      }
+      /** Esc in the pane closes it, and its turn goes to its end. */
+      const close = async ({ row }: { row: Row }): Promise<number> => {
+        const pressed = needs.messages.length
+        const ended = window.next((frame) => frame.type === 'turn_ended' && frame.agentId === agentId, TURN_MS, 'its turn ended')
+        await f.b.daemon.tmux.run('send-keys', '-t', tmuxPane, 'Escape')
+        const gone = needs.messages.indexOf(await rowGone(needs, row.id, pressed))
+        await ended
+        return gone
+      }
+      // As dialNeeds.e2e.ts's: one B first hears within 5 s of its lane is one that may have stood before it, and neither
+      // rings nor opens (needs.ts PANE_SETTLE_MS). Nothing else says when that is over, so it is opened again until it is.
+      const takes: Array<'rang' | 'quiet'> = []
+      const rows: Row[] = []
+      const { since, row } = await until('a dialog past the lane\'s settle', async () => {
+        const each = await open()
+        rows.push(each.row)
+        takes.push(each.row.ring ? 'rang' : 'quiet')
+        if (each.row.ring) return each
+        await close(each)
+        return undefined
+      }, 60_000)
+      expect(row).toMatchObject({ id: expect.stringMatching(ROW), agentId, engine: 'claude', kind: 'pane', act: '', where: onB(f), take: true })
+
+      // Its turn's own answer rings after the row is gone: what rang is read up to there.
+      const gone = await close({ row })
+      expect(rings(needs, since, gone)).toHaveLength(1)
+      await crossed(f, 'dialog', takes, [line, ...rows.map(({ id }) => id)], [agentId, sessionId])
+    }, 300_000)
+  })
 
   describe.skipIf(!process.env.HARNESS_E2E_SERVICES_DIR)('on the real backend', () => {
     const who = account('notices')
@@ -448,7 +565,7 @@ describe('a notice on one computer rings the dials of the account\'s other', () 
       dial = await desk.plug(SERIAL, 'e2:e0:00:00:00:01', NEEDS_DIAL.capabilities)
       await dial.next((m) => m.t === 'agents.end', 60_000, 'its first list')
       await backendSays(A.machineId, true)
-      await until('B\'s lane to hold a session with A', () => B.daemon.log().includes(`device: e2e session ready ${A.machineId}`) || null, 60_000, 200)
+      await laneReady(both)
       const { agentId, window, caller, cwd } = await agentOnB(both)
 
       // ✕ on the row of B's card: gone from A's dial at once, closed on B, and its agent told nothing.
@@ -465,7 +582,7 @@ describe('a notice on one computer rings the dials of the account\'s other', () 
       expect(await open()).toContain(shown.out.slice('shown '.length))
       const pressed = dial.messages.length
       dial.send({ t: 'needs.ignore', id: row.id })
-      await dial.next((m) => m.t === 'needs' && !rowsOf(m).some((each) => each.id === row.id), 30_000, 'the row gone on A', pressed)
+      await rowGone(dial, row.id, pressed)
       await until('B\'s list of its open cards to be empty', async () => await open() === '' || null, 30_000, 200)
       // The person's own next words are the barrier: they start the agent's first turn since its card.
       await window.turn(agentId, 'carry on')
