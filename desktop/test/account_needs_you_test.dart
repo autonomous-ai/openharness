@@ -372,6 +372,20 @@ void main() {
         }
       });
     }
+
+    test('heard of before the limit, it stays until it is answered', () async {
+      final w = _Window();
+      await w.question('may it edit');
+      await w.account({..._choice, 'show': 'refused', 'why': 'went_back'});
+      expect(w.inbox, _entry);
+      // The limit is answered: that says nothing of this.
+      await w.account(null);
+      expect(w.app.questionNotificationRead('m', 'a1'), isFalse);
+      expect(w.inbox, _entry);
+      expect(w.alerts, 1);
+      await w.closed('may it edit');
+      expect(w.inbox, isEmpty);
+    });
   });
 
   group('its entry says the limit first, then where', () {
