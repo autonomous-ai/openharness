@@ -1218,7 +1218,9 @@ The real Claude Code check it waited for has passed ([a person's check](#a-perso
 - **Red:** a pane's stop rings once with the service's word and not from the transcript card or the plugin's report · a
   stop that does not count (credits, team, API key) still shows today's quota row, from the service's word · a pick
   sends one `accounts_switch`; on two dials, one · after the switch the same agent's other open card is still there and
-  answers · devices started after the stop show it · an outside session is as today.
+  answers · devices started after the stop show it · an offer rings by its `stop`: after the service restarts, one that
+  still counts goes off the row for a moment and comes back with the same `stop`, with no second ring, also when the
+  devices restarted between · an outside session is as today.
 - **Depends on:** 3.2, 3.3. **Effort:** xhigh (concurrency).
 
 ### Task 3.8: The limit and the choice on the dials of the person's other computers (before 3.5)
