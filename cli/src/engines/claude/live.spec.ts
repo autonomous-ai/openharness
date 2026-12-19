@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { QUOTA_CASES } from '../../cable/__fixtures__/quotaStops.js'
 import { live } from './live.js'
 
 const at = (record: object, timestamp?: string) => JSON.stringify({ ...record, ...(timestamp === undefined ? {} : { timestamp }) })
@@ -31,6 +32,23 @@ describe('the Claude Code live parser', () => {
     expect(over.events).toEqual([{ type: 'turn_ended', payload: {} }])
     expect(over.over).toBe(true)
     expect(parser.ingest(at(prompt('next'))).over).toBeUndefined()
+  })
+
+  // #5766: the line's kind covers every 429, so its words say whether it is the account's usage limit.
+  it('a refusal\'s words are marked as the usage limit when its line and its words both say one', () => {
+    const marked = (text: string, fields: object) => {
+      const parser = live.create({ engine: 'claude' })
+      parser.ingest(at(prompt('go')))
+      const { events } = parser.ingest(at({ type: 'assistant', isApiErrorMessage: true, ...fields,
+        message: { role: 'assistant', model: '<synthetic>', content: [{ type: 'text', text }], stop_reason: 'stop_sequence', stop_sequence: '' } }))
+      expect(events.map(({ type }) => type)).toEqual(['text_delta', 'turn_ended'])
+      return (events[0]!.payload as { limit?: true }).limit
+    }
+    for (const { engine, text, stop } of QUOTA_CASES) {
+      if (engine !== 'claude') continue
+      expect(marked(text, { error: 'rate_limit' }), text).toBe(stop ? true : undefined)
+      expect(marked(text, {}), text).toBeUndefined()
+    }
   })
 
   it('a turn\'s opening time is still its opening record\'s', () => {

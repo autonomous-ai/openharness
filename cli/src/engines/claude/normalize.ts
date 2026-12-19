@@ -13,6 +13,7 @@
  *    renders identically to one sent from the web (mirror-all).
  */
 
+import { quotaStop } from '../../cable/quotaStop.js'
 import { harnessWebTool } from '../../lib/harnessWebTools.js'
 
 import type { SubagentSummary, SessionEvent, LiveEvent, LastTurnText } from '../kit/events.js'
@@ -957,8 +958,12 @@ export function lineToEvents(rawLine: string, state: TurnState): LiveEvent[] {
   const before = events.length
   events.push(...assistantEvents(msg, state.toolIdToName, state.thinkingPrefix ?? 'thinking-live-', state.thinkingCounter))
   state.thinkingCounter += events.slice(before).filter((e) => e.type === 'thinking_delta').length
+  // Refused at the account's usage limit (#5766). On the words, not the end: a lead woken by its subagent is refused with
+  // no turn open here. `rate_limit` is every 429's, so the words say which, read as the dial reads them.
+  const refused = raw.error === 'rate_limit'
   for (const e of events) {
     if (e.type === 'tool_start') state.pendingTools.add(e.payload.id)
+    else if (refused && e.type === 'text_delta' && quotaStop(e.payload.content, Date.now())) e.payload.limit = true
   }
 
   const stop = msg.stopReason

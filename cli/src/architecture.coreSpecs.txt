@@ -1029,6 +1029,7 @@ services/handoff.spec.ts
 services/handoffProcess.spec.ts
 services/homeBridge.spec.ts
 services/inline.spec.ts
+services/limitStop.spec.ts
 services/machineAddonsProcess.spec.ts
 services/memory.spec.ts
 services/messages.spec.ts

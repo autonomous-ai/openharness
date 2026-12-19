@@ -15,6 +15,7 @@ import 'package:harness/terminal/terminal_session.dart';
 import 'package:harness/core/local_key_value_store.dart';
 import 'package:harness/notify/agent_alerts.dart';
 import 'package:harness/notify/alert_sounds.dart';
+import 'package:harness/state/notification_inbox.dart';
 import 'package:harness/state/pending_question.dart';
 
 import 'support/cli_dialog_lines.dart';
@@ -565,6 +566,46 @@ void main() {
         expect(app.agentAlerts.alerts.single.kind, AlertKind.needsYou);
       },
     );
+
+    // #5766: the frames as the daemon sends them for a turn refused at its usage
+    // limit (cli/src/services/limitStop.spec.ts).
+    test('an agent waiting at its usage limit stays Waiting on you as its turn ends', () async {
+      final app = wired();
+      addTearDown(app.dispose);
+      await app.handleMachineEventForTest(
+        'm1',
+        asked(prompt: 'What do you want to do?'),
+      );
+      clock = clock.add(const Duration(minutes: 5));
+      await app.handleMachineEventForTest('m1', {
+        'type': 'turn_ended',
+        'agentId': 'a1',
+        'dbSessionId': 's1',
+        'payload': {'limit': true},
+      });
+      await app.handleMachineEventForTest('m1', {
+        'type': 'turn_summary',
+        'agentId': 'a1',
+        'dbSessionId': 's1',
+        'payload': {
+          'sessionId': 's1',
+          'summary': "You've hit your 5-hour limit",
+          'notification': null,
+          'tier': 'silent',
+        },
+      });
+      await Future<void>.delayed(Duration.zero);
+      expect(app.agentAlerts.alerts.single.sentence, 'Waiting on you');
+      expect(app.agentUnread.kindFor('m1', 'a1'), AlertKind.needsYou);
+      expect(app.questionFor('m1', 'a1'), isNotNull);
+      expect(played, [AlertKind.needsYou.sound]);
+
+      // Its answer leaves nothing behind: the refused turn is no good news.
+      await app.handleMachineEventForTest('m1', closed());
+      expect(app.agentUnread.count, 0);
+      expect(notificationInbox(app), isEmpty);
+      expect(app.agentAlerts.alerts, isEmpty);
+    });
 
     test('both moments mark the harness unread, whatever the switches say', () async {
       // The mark is not an interruption — it sits still until somebody goes looking — so it is
