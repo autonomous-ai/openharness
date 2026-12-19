@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/phone/agent_swipe.dart';
 import 'package:harness_mobile/phone/terminal_page.dart';
 import 'package:harness_mobile/phone/voice_input_controller.dart';
@@ -29,6 +30,7 @@ void main() {
   late FakeTranscriber batch;
   late FakeVoiceStreamBackend backend;
   late Map<String, List<Object?>> sent;
+  late PagerConn conn;
 
   final offline = DioException(
     requestOptions: RequestOptions(path: '/api/voice/stt'),
@@ -67,10 +69,25 @@ void main() {
   /// The pager on `a`, with a take there kept offline and its Retry held open.
   Future<void> retryPendingOnA(WidgetTester tester) async {
     sent = {};
-    app = pagerApp(_HandshakenConn());
+    conn = _HandshakenConn();
+    app = pagerApp(conn);
     addTearDown(app.dispose);
-    for (final id in pagerAgentIds) {
-      await live(id);
+    // Eight agents, so that three pages on, `a` is out of the pager's reach on both sides.
+    final state = app.stateOf('m')!;
+    final first = state.agents.first;
+    state.agents = [
+      ...state.agents,
+      for (final id in ['e', 'f', 'g', 'h'])
+        Agent(
+          id: id,
+          name: id,
+          engine: first.engine,
+          project: first.project,
+          terminalAvailable: true,
+        ),
+    ];
+    for (final agent in state.agents) {
+      await live(agent.id);
     }
     recorder = FakeVoiceRecorder();
     batch = FakeTranscriber();
@@ -132,7 +149,7 @@ void main() {
   }
 
   Future<void> swipeTo(WidgetTester tester, String agentId) async {
-    for (var i = 0; i < 4 && onScreen(tester) != agentId; i++) {
+    for (var i = 0; i < 8 && onScreen(tester) != agentId; i++) {
       await tester.flingFrom(
         const Offset(370, 300),
         const Offset(-340, 0),
@@ -155,6 +172,33 @@ void main() {
 
     expect(sent['a'], ['gửi cho a']);
     expect(sent['b'], isNull);
+    await tester.pump(const Duration(seconds: 2));
+  });
+
+  testWidgets('swiped three pages on, so its page is no longer built: the '
+      'words still reach the agent, once', (tester) async {
+    await retryPendingOnA(tester);
+    await swipeTo(tester, 'd');
+    expect(
+      find.byWidgetPredicate(
+        (widget) => widget is TerminalPage && widget.agentId == 'a',
+        skipOffstage: false,
+      ),
+      findsNothing,
+      reason: "a's page is not built",
+    );
+
+    batch.pending!.complete('gửi cho a');
+    await settle(tester);
+
+    // Its pane went with its page: the words go by the agent's id, through the machine.
+    final byId = [
+      for (final (type, payload) in conn.frames)
+        if (type == 'message') (payload['agentId'], payload['content']),
+    ];
+    expect(byId, [('a', 'gửi cho a')]);
+    expect(sent, isEmpty);
+    expect(voice.transcript, isEmpty);
     await tester.pump(const Duration(seconds: 2));
   });
 
@@ -203,7 +247,12 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('voice-captions-Retry')));
     await tester.pump();
 
-    // The agent is closed: its page goes.
+    // The agent is closed: gone from its computer's agents, and its page with it.
+    final state = app.stateOf('m')!;
+    state.agents = [
+      for (final agent in state.agents)
+        if (agent.id != 'a') agent,
+    ];
     await tester.pumpWidget(const MaterialApp(home: SizedBox()));
     batch.pending!.complete('gửi cho a');
     await settle(tester);

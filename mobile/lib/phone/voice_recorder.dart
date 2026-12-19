@@ -34,6 +34,10 @@ abstract interface class VoiceRecorder {
   /// Ends the recording, or returns null when not one buffer was captured.
   Future<VoiceTake?> stop();
 
+  /// What the buffers handed to `start`'s `onPcm` are, 16-bit: the rate and channels the platform
+  /// actually records at, which may not be what was asked for.
+  ({int rate, int channels}) get format;
+
   /// Ends the recording and throws it away.
   Future<void> cancel();
 
@@ -108,6 +112,10 @@ class MicVoiceRecorder implements VoiceRecorder, VoiceLevelMeter {
 
   @override
   Future<bool> allowed() => _recorder.hasPermission();
+
+  @override
+  ({int rate, int channels}) get format =>
+      (rate: _sampleRate, channels: _channels);
 
   /// The tail of the operations running on the plugin, one at a time.
   ///

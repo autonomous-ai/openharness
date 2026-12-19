@@ -1541,7 +1541,7 @@ class _NewAgentPageState extends State<NewAgentPage> {
                                       const SizedBox(height: 8),
                                       VoiceCaptions(
                                         voice: voice,
-                                        deliver: _addToTask,
+                                        sendTo: () => _addToTask,
                                       ),
                                     ],
                                     const SizedBox(height: 6),

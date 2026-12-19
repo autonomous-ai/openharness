@@ -386,7 +386,8 @@ void main() {
     await open(tester);
     await tester.tap(mic);
     await tester.pump();
-    await talk(tester, 600);
+    await talk(tester, 1500);
+    expect(find.text('hearing you…'), findsOneWidget);
     backend.socket.drop();
     batch.offersFallback = true;
     final first = batch.pending = Completer<String>();
@@ -405,6 +406,9 @@ void main() {
     );
     // Said on the card, not again on the line under it.
     expect(find.text('trying again · audio is kept'), findsNothing);
+    // The recording is over: the card does not say it hears anyone.
+    expect(find.text('hearing you…'), findsNothing);
+    expect(find.text('listening…'), findsNothing);
     voice.cancel();
     await tester.pump(VoiceInputController.noticeLinger);
   });

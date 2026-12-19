@@ -150,6 +150,9 @@ class _SpeakingRecorder implements VoiceRecorder {
   Future<bool> allowed() async => true;
 
   @override
+  ({int rate, int channels}) get format => (rate: 16000, channels: 1);
+
+  @override
   Future<void> start(
     void Function(Uint8List pcm) onPcm, {
     VoidCallback? onInterrupted,

@@ -1746,10 +1746,9 @@ class _TerminalPageState extends State<TerminalPage>
   /// that question, as its answer or not at all. Nothing is echoed when it lands: the words appear
   /// in the prompt, and a tap is felt. Only what went wrong is said (see [_flash]).
   Future<bool> _deliverVoice(String text) async {
-    // ⚠️ **A take's words go to the page they were sent from, or nowhere** (#5734): a Retry tapped
-    // here and answered after this page went (the agent closed) is held, as a failed send's words
-    // are, never taken over by whatever is on screen by then.
-    if (!mounted) return false;
+    // ⚠️ **A take's words go to this page's agent, or nowhere** (#5734): a Retry tapped here and
+    // answered after the page went is not taken over by whatever is on screen by then.
+    if (!mounted) return _deliverWithoutPage(text);
     final session = await _sessionForInput();
     if (session == null) return false;
     if (_questionWatcher?.view != null) return _answerByVoice(session, text);
@@ -1760,6 +1759,27 @@ class _TerminalPageState extends State<TerminalPage>
     // After the send is acknowledged, never before: a tap felt first would be a promise.
     if (sent && mounted) HapticFeedback.lightImpact();
     return sent;
+  }
+
+  /// This page's words, arriving after the page is gone: the pager keeps only the pages beside the
+  /// one on screen, so a swipe or two away is enough. They go to its agent while the agent is open:
+  /// through its pane's session when one is still open here, else as the same frame, by the agent's
+  /// id. The agent closed, they are held, as a failed send's words are.
+  Future<bool> _deliverWithoutPage(String text) async {
+    final notifier = widget.notifier;
+    final machineId = widget.machineId;
+    final agentId = widget.agentId;
+    final open =
+        notifier
+            .stateOf(machineId)
+            ?.agents
+            .any((agent) => agent.id == agentId) ??
+        false;
+    if (!open) return false;
+    if (notifier.paneOfAgent(machineId, agentId)?.session case final session?) {
+      return session.sendComposerText(text);
+    }
+    return notifier.sendComposerToAgent(machineId, agentId, text);
   }
 
   /// The pane's session, able to take input — taken back first when another client took the
@@ -3752,7 +3772,7 @@ class _TerminalPageState extends State<TerminalPage>
                                       ),
                                       child: VoiceCaptions(
                                         voice: widget.voice,
-                                        deliver:
+                                        sendTo: () =>
                                             session.voiceDeliver ??
                                             session.sendComposerText,
                                       ),
@@ -3943,9 +3963,10 @@ class _TerminalPageState extends State<TerminalPage>
                                   ),
                                   child: VoiceCaptionsCard(
                                     voice: widget.voice,
-                                    deliver: session == null
+                                    sendTo: session == null
                                         ? null
-                                        : session.voiceDeliver ??
+                                        : () =>
+                                              session.voiceDeliver ??
                                               session.sendComposerText,
                                   ),
                                 ),

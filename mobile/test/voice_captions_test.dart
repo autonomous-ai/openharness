@@ -1,8 +1,12 @@
+import 'dart:async';
+
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/auth/auth_session.dart';
 import 'package:harness_mobile/core/config.dart';
 import 'package:harness_mobile/phone/terminal_page.dart';
+import 'package:harness_mobile/phone/voice_captions.dart';
 import 'package:harness_mobile/phone/voice_input_controller.dart';
 import 'package:harness_mobile/phone/voice_mic_fab.dart';
 import 'package:harness_mobile/state/app_state.dart';
@@ -128,7 +132,7 @@ void main() {
     expect(cardText(tester), 'listening…');
     expect(find.text('vi'), findsOneWidget);
 
-    recorder.speak(800);
+    recorder.speak(1400);
     await tester.pump();
     expect(cardText(tester), 'hearing you…');
 
@@ -204,5 +208,55 @@ void main() {
     voice.clear();
     await tester.pump();
     expect(card, findsNothing);
+  });
+
+  testWidgets("the card's Retry goes where its page says at the tap, as the "
+      "mic's does", (tester) async {
+    final got = <String>[];
+    Future<bool> first(String text) async {
+      got.add('first: $text');
+      return true;
+    }
+
+    Future<bool> second(String text) async {
+      got.add('second: $text');
+      return true;
+    }
+
+    var target = first;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: VoiceCaptionsCard(voice: voice, sendTo: () => target),
+          ),
+        ),
+      ),
+    );
+    unawaited(voice.startListening());
+    await tester.pump();
+    recorder.speak(800);
+    backend.socket.drop();
+    batch.error = DioException(
+      requestOptions: RequestOptions(path: '/api/voice/stt'),
+      type: DioExceptionType.connectionError,
+    );
+    unawaited(voice.submit(first));
+    for (var i = 0; i < 4; i++) {
+      await tester.pump();
+    }
+    expect(voice.kept, isNotNull);
+
+    // What the page sends to now, not what it sent to when the card was drawn.
+    target = second;
+    batch
+      ..error = null
+      ..replies.add('gửi');
+    await tester.tap(find.byKey(const ValueKey('voice-captions-Retry')));
+    for (var i = 0; i < 4; i++) {
+      await tester.pump();
+    }
+    expect(got, ['second: gửi']);
+    await tester.pump(const Duration(seconds: 2));
   });
 }

@@ -23,12 +23,14 @@ import 'voice_mic_fab.dart';
 /// brought back stays on it, kept, with its buttons — Retry or Send, Copy, Delete — and one just
 /// called off leaves Undo in its place while its line shows.
 class VoiceCaptionsCard extends StatefulWidget {
-  const VoiceCaptionsCard({super.key, required this.voice, this.deliver});
+  const VoiceCaptionsCard({super.key, required this.voice, this.sendTo});
 
   final VoiceInputController voice;
 
-  /// Where Retry and Send send a kept take's words: the page's own send. Null, they do nothing.
-  final Future<bool> Function(String text)? deliver;
+  /// Where Retry and Send send a kept take's words, asked at the tap, as the mic asks: the page's
+  /// own send then, which knows its open question and whether the page is still there. Null, they
+  /// do nothing.
+  final Future<bool> Function(String text) Function()? sendTo;
 
   /// The card's corner radius, as the mockup draws it.
   static const double radius = 14;
@@ -113,6 +115,11 @@ class _VoiceCaptionsCardState extends State<VoiceCaptionsCard>
     words: voice.words,
     placeholder: voice.retrying
         ? 'transcribing ${_clockOf(voice.kept?.length ?? Duration.zero)}…'
+        // Only while the take records: after the stop nobody is being heard, and the card's wait
+        // line, if any, says what is going on.
+        : voice.status != VoiceInputStatus.starting &&
+              voice.status != VoiceInputStatus.listening
+        ? ''
         : voice.heardVoice
         ? 'hearing you…'
         : 'listening…',
@@ -287,6 +294,8 @@ class _VoiceCaptionsCardState extends State<VoiceCaptionsCard>
               ),
             ),
           );
+        } else if (empty && shown.placeholder.isEmpty) {
+          body = const SizedBox.shrink();
         } else {
           body = SizedBox(width: double.infinity, child: text);
         }
@@ -383,10 +392,10 @@ class _VoiceCaptionsCardState extends State<VoiceCaptionsCard>
   /// A kept take's buttons, at the card's foot: Delete, Copy when words were heard, and Retry — or
   /// Send, for a take brought back with Undo, which never failed.
   Widget _buttons(VoiceKept kept) {
-    final deliver = widget.deliver;
-    final send = deliver == null
+    final sendTo = widget.sendTo;
+    final send = sendTo == null
         ? null
-        : () => unawaited(voice.retryKept(deliver));
+        : () => unawaited(voice.retryKept(sendTo()));
     // A wrap, not a row: at a large text size the three may not fit one line.
     return Padding(
       padding: const EdgeInsets.only(top: 4),
@@ -500,17 +509,17 @@ class VoiceStatusText extends StatelessWidget {
 /// The captions card and the voice's line under it, for a mic with no line of its own above it:
 /// the new-agent page's field, Chat's composer. The terminal page stands the card on its own line.
 class VoiceCaptions extends StatelessWidget {
-  const VoiceCaptions({super.key, required this.voice, this.deliver});
+  const VoiceCaptions({super.key, required this.voice, this.sendTo});
 
   final VoiceInputController voice;
-  final Future<bool> Function(String text)? deliver;
+  final Future<bool> Function(String text) Function()? sendTo;
 
   @override
   Widget build(BuildContext context) => Column(
     mainAxisSize: MainAxisSize.min,
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      VoiceCaptionsCard(voice: voice, deliver: deliver),
+      VoiceCaptionsCard(voice: voice, sendTo: sendTo),
       VoiceStatusText(voice: voice),
     ],
   );

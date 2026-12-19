@@ -588,9 +588,21 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
     });
     final line = liveLine;
     final heard = heardVoice;
+    // Timed in the format the mic really records in, which may not be the 16 kHz asked for.
+    final format = _recorder.format;
+    if (_activity.sampleRate != format.rate ||
+        _activity.channels != format.channels) {
+      _activity = VoiceActivity(
+        sampleRate: format.rate,
+        channels: format.channels,
+      );
+    }
     _activity.add(pcm);
     if (_deadFor case final dead?) {
-      _deadFor = pcm16Peak(pcm) > deadPeak ? null : dead + pcm.length ~/ 32;
+      final bytesPerMs = format.rate * format.channels * 2 ~/ 1000;
+      _deadFor = pcm16Peak(pcm) > deadPeak
+          ? null
+          : dead + pcm.length ~/ bytesPerMs;
     }
     if (heard != heardVoice || line != liveLine) _notify();
   }
@@ -818,7 +830,12 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
       }
       if (recording == null || recording.peak < silencePeak) {
         _closeStream();
-        _setStatus(VoiceInputStatus.idle, notice: VoiceNotice.noSound);
+        // A mic dead from the start says so. A live one that only heard a quiet room had nothing
+        // said into it: nothing to send, and nothing to say about it (#5734).
+        _setStatus(
+          VoiceInputStatus.idle,
+          notice: _deadFor != null ? VoiceNotice.noSound : null,
+        );
         return _Take.failed;
       }
       // In hand while it is transcribed, and only then: what a take called off now is kept from.

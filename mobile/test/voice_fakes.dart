@@ -43,12 +43,14 @@ class FakeVoiceRecorder implements VoiceRecorder {
   /// between them at a hundredth of the level. With [noise], room noise at that
   /// RMS dBFS under it.
   void speak(int ms, {int amplitude = 9000, double? noise}) {
-    final samples = ms * 16;
+    final samples = ms * rate ~/ 1000;
+    final syllable = rate * 240 ~/ 1000;
+    final voiced = rate * 200 ~/ 1000;
     final nz = noise == null ? null : _noise(samples, noise);
     final pcm = ByteData(samples * 2);
     for (var i = 0; i < samples; i++) {
       final t = _sample++;
-      final level = t % 3840 < 3200 ? amplitude : amplitude ~/ 100;
+      final level = t % syllable < voiced ? amplitude : amplitude ~/ 100;
       final value = (t.isEven ? level : -level) + (nz?[i] ?? 0);
       pcm.setInt16(i * 2, value.round().clamp(-32768, 32767), Endian.little);
     }
@@ -62,6 +64,12 @@ class FakeVoiceRecorder implements VoiceRecorder {
   void room(int ms, double dbfs) => speak(ms, amplitude: 0, noise: dbfs);
 
   int _sample = 0;
+
+  /// The rate this microphone records at, mono.
+  int rate = 16000;
+
+  @override
+  ({int rate, int channels}) get format => (rate: rate, channels: 1);
   final math.Random _random = math.Random(5734);
 
   /// White noise at [dbfs] RMS.
@@ -106,8 +114,8 @@ class FakeVoiceRecorder implements VoiceRecorder {
     if (_spoken.isEmpty) return captured;
     final pcm = _spoken.takeBytes();
     return (
-      wav: wavFromPcm16(pcm, sampleRate: 16000, channels: 1),
-      length: Duration(milliseconds: pcm.length ~/ 32),
+      wav: wavFromPcm16(pcm, sampleRate: rate, channels: 1),
+      length: Duration(milliseconds: pcm.length * 500 ~/ rate),
       peak: pcm16Peak(pcm),
     );
   }

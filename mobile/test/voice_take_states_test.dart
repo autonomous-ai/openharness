@@ -203,6 +203,42 @@ void main() {
       });
     });
 
+    test('at 48 kHz, 3 s of voice is 3 s of audio', () {
+      fakeAsync((async) {
+        recorder.rate = 48000;
+        start(async);
+        speak(async, 2900);
+        expect(voice.liveLine, isNull);
+        speak(async, 200);
+        expect(voice.liveLine, VoiceNotice.noWordsYet);
+        voice.clear();
+      });
+    });
+
+    test('a quiet but live mic gets no "no sound" at the stop, and sends '
+        'nothing', () {
+      fakeAsync((async) {
+        start(async);
+        speak(async, 2000, amplitude: 20);
+        unawaited(voice.submit(deliver));
+        async.flushMicrotasks();
+        expect(voice.notice, isNot(VoiceNotice.noSound));
+        expect(voice.notice, isNull);
+        expect(delivered, isEmpty);
+        expect(batch.calls, isEmpty);
+      });
+    });
+
+    test('a mic dead from the start says so at the stop', () {
+      fakeAsync((async) {
+        start(async);
+        speak(async, 2000, amplitude: 0);
+        unawaited(voice.submit(deliver));
+        async.flushMicrotasks();
+        expect(voice.notice, VoiceNotice.noSound);
+      });
+    });
+
     test('a socket lost mid-take says so at once', () {
       fakeAsync((async) {
         start(async);

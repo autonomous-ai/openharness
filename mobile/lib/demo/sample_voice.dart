@@ -44,6 +44,9 @@ class SampleVoiceRecorder implements VoiceRecorder, VoiceLevelMeter {
   Future<bool> allowed() async => true;
 
   @override
+  ({int rate, int channels}) get format => (rate: 16000, channels: 1);
+
+  @override
   Future<void> start(
     void Function(Uint8List pcm) onPcm, {
     VoidCallback? onInterrupted,
@@ -59,10 +62,11 @@ class SampleVoiceRecorder implements VoiceRecorder, VoiceLevelMeter {
       _level.value = voiced
           ? 0.15 + 0.6 * syllable * (0.6 + 0.4 * _random.nextDouble())
           : 0.04;
-      // A short breath every fourth beat, as speech has between syllables.
+      // A quiet room before the voice, as a real mic hears one, and a short breath every fourth
+      // beat, as speech has between syllables.
       final buffer = _buffer(
         !voiced
-            ? 0
+            ? 10
             : _beats % 4 == 0
             ? 30
             : 3000,
