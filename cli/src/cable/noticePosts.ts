@@ -290,8 +290,8 @@ interface RowHost {
   /** It may hold what this computer does not know of (as it comes, or asked for a sync): the next post names every row, so
    *  it closes the others. */
   all: boolean
-  /** By id, the card it took last, or '' for one it may hold as this computer does not know: until it answered a close of
-   *  it. */
+  /** By id, the card it took last, or '' for a row it may hold or not, as a post or a close of it was lost. Gone once it
+   *  answered a close of it. */
   took: Map<string, string>
   /** By id, the `newAt` it was last sent, and whether it surely heard: one whose answer never came is sent with its sound
    *  again, which the host rings once. Kept past the row's leaving, oldest first. */
@@ -450,7 +450,10 @@ export class RowsOut {
     }, (error: unknown) => {
       const kind = failure(error)
       this.log(`close · ${kind}`)
-      return REFUSALS.has(kind) ? 'refused' : 'lost'
+      if (REFUSALS.has(kind)) return 'refused'
+      // It may have closed them all the same: one that comes back as it was is posted again.
+      for (const id of ids) host.took.set(id, '')
+      return 'lost'
     })
   }
 
