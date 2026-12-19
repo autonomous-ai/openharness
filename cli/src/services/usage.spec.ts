@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fakeCore } from '../testing/fakeCore.js'
+import { createAccountStore } from '../accounts/store.js'
 import { startUsage, startUsageInCore, USAGE_REQUESTS, type UsageDeps } from './usage.js'
 import { emptyPorts } from '../core/api.js'
 import { linkClaudeProfile } from '../lib/claudeProfiles.js'
@@ -35,6 +36,17 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   const fs = { ...actual, readdir: gated(actual.readdir), stat: gated(actual.stat), realpath: gated(actual.realpath),
     access: gated(actual.access), open: gated(actual.open) }
   return { ...fs, default: fs }
+})
+
+/** Each list made of the linked and the found folders: it looks at every one, and waits for a disk that does not answer. */
+const lists = vi.hoisted(() => ({ made: [] as string[] }))
+vi.mock('../lib/claudeHomes.js', async (original) => {
+  const actual = await original<typeof import('../lib/claudeHomes.js')>()
+  return { ...actual, listClaudeProfiles: (...given: Parameters<typeof actual.listClaudeProfiles>) => { lists.made.push('claude'); return actual.listClaudeProfiles(...given) } }
+})
+vi.mock('../lib/codexProfiles.js', async (original) => {
+  const actual = await original<typeof import('../lib/codexProfiles.js')>()
+  return { ...actual, listCodexProfiles: (...given: Parameters<typeof actual.listCodexProfiles>) => { lists.made.push('codex'); return actual.listCodexProfiles(...given) } }
 })
 
 const ASKER = { local: false, owner: true }
@@ -514,5 +526,40 @@ describe('the usage service', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
+  })
+
+  // One linked folder led to a share whose computer was off: each of these held the daemon's thread 18 s on Windows, where
+  // it is the terminals' too.
+  it('usage_read for an account looks at its folder alone, and one whose folder is gone is unknown as fast', async () => {
+    const real = realpathSync(dataDir), folders = { claude: join(real, 'work'), codex: join(real, 'codex-work') }
+    for (const folder of Object.values(folders)) mkdirSync(folder)
+    expect(linkClaudeProfile(folders.claude, 'machine-1')).toHaveProperty('profile')
+    linkCodexProfile(folders.codex)
+    const store = createAccountStore(dataDir, { machineId: 'machine-1', now: () => NOW, home: emptyHome, env: async () => ({}) })
+    const ids = { claude: (await store.add('claude', folders.claude)).id, codex: (await store.add('codex', folders.codex)).id }
+    report({ five_hour: { used_percentage: 64, resets_at: null } }, folders.claude)
+    const codex = vi.fn(async () => CODEX)
+    const { requests } = usage({ codex })
+    const ask = (engine: 'claude' | 'codex') => requests.usage_read!({ profile: { engine, id: ids[engine] } }, ASKER)
+    lists.made = []
+    expect(await ask('claude')).toEqual({ providers: [expect.objectContaining({ body: { five_hour: { utilization: 64, resets_at: null } } })] })
+    expect(await ask('codex')).toEqual({ providers: [expect.objectContaining({ provider: 'codex', outcome: 'answered' })] })
+    expect(codex.mock.calls).toEqual([[{ codexHome: folders.codex }]])
+    for (const engine of ['claude', 'codex'] as const) {
+      rmSync(folders[engine], { recursive: true })
+      expect(await ask(engine)).toEqual({ error: 'PROFILE_UNKNOWN' })
+    }
+    expect(lists.made).toEqual([])
+  })
+
+  it('usage_read for an account that was removed finds its folder as any other', async () => {
+    const work = join(dataDir, 'work')
+    mkdirSync(work)
+    linkClaudeProfile(work, 'machine-1')
+    const store = createAccountStore(dataDir, { machineId: 'machine-1', now: () => NOW, home: emptyHome, env: async () => ({}) })
+    const { id } = await store.add('claude', work)
+    await store.remove(id)
+    report({ five_hour: { used_percentage: 64, resets_at: null } }, work)
+    expect(await usage().requests.usage_read!({ profile: { engine: 'claude', id } }, ASKER)).toEqual({ providers: [expect.objectContaining({ outcome: 'answered' })] })
   })
 })
