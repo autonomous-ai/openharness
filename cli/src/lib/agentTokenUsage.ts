@@ -440,9 +440,10 @@ export class AgentTokenUsageCache {
       const path = entry.target.transcriptPath!
       const file = await openTranscript(path)
       try {
+        // The exact look comes first: a line written between the two then reads as a change at the next one.
+        const exact = await file.stat({ bigint: true }), inode = nativeFileKey(exact), fingerprint = fingerprintOf(exact)
         const info = await file.stat()
         if (info.size > MAX_TRANSCRIPT_BYTES) return false
-        const exact = await file.stat({ bigint: true }), inode = nativeFileKey(exact), fingerprint = fingerprintOf(exact)
         if (state.inode === inode && state.size === info.size && state.mtime === info.mtimeMs) {
           entry.fingerprint = fingerprint
           return true
@@ -506,14 +507,13 @@ const fingerprintOf = (info: BigIntStats): string => `${nativeFileKey(info)}:${i
 
 /** Whether the first [bytes] of both are the same. */
 async function beginAlike(one: FileHandle, other: FileHandle, bytes: number): Promise<boolean> {
-  const read = async (file: FileHandle, at: number): Promise<Buffer> => {
-    const buffer = Buffer.alloc(Math.min(COMPARE_BYTES, bytes - at))
-    return buffer.subarray(0, (await file.read(buffer, 0, buffer.length, at)).bytesRead)
-  }
+  // The same two all along: a new pair for each part of a long conversation stays in memory until it is collected.
+  const [here, there] = [Buffer.alloc(Math.min(COMPARE_BYTES, bytes)), Buffer.alloc(Math.min(COMPARE_BYTES, bytes))]
   for (let at = 0; at < bytes;) {
-    const [here, there] = await Promise.all([read(one, at), read(other, at)])
-    if (!here.length || !here.equals(there)) return false
-    at += here.length
+    const length = Math.min(here.length, bytes - at)
+    const [ours, theirs] = await Promise.all([one.read(here, 0, length, at), other.read(there, 0, length, at)])
+    if (!ours.bytesRead || !here.subarray(0, ours.bytesRead).equals(there.subarray(0, theirs.bytesRead))) return false
+    at += ours.bytesRead
   }
   return true
 }

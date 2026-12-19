@@ -37,6 +37,8 @@ export interface SwitchDeps {
   rows(): Promise<readonly AgentView[]>
   /** The last reading of an account, from whichever computer. Null: none. */
   reading(engine: AccountEngine, key: string): Promise<readonly UsageWindow[] | null>
+  /** Whether another engine has the conversation of [row] open, in Harness or not. [homes]: the folders to look in. */
+  openElsewhere(row: AgentView, homes: readonly string[]): Promise<boolean>
   /** Whether an account is being taken off now. */
   leaving(id: string): boolean
   /** Limits that were met on the way, for the other computers. */
@@ -181,11 +183,11 @@ const modelOf = (row: AgentView, last: FoundStop | null): string | null => last?
 /** Whose account an agent is on, and what its last turn ran. */
 type Whose = Parameters<typeof nextAccount>[0]
 
-interface Want { row: AgentView; stop: Stop | null; to: Account | null; by: SwitchBy; mayEnd: boolean; named?: boolean; self?: boolean }
+interface Want { row: AgentView; stop: Stop | null; to: Account | null; by: SwitchBy; mayEnd: number; named?: boolean; self?: boolean }
 
 export function createSwitcher(deps: SwitchDeps): {
   /** Whether [to], picked by name, can take the agent now. Null: yes. `until`: when its limit ends. Changes nothing. */
-  check(row: AgentView, to: Account, mayEnd: boolean): Promise<{ why: SwitchWhy; until?: number; commands?: number } | null>
+  check(row: AgentView, to: Account, mayEnd: number): Promise<{ why: SwitchWhy; until?: number; commands?: number } | null>
   /** One switch an agent. While nothing of the agent was closed, a tap takes the place of an agent's ask, and either that of an
    *  automatic one; so does a tap that names another account, of an earlier tap. `named`: [to] or nothing, and it waits for the
    *  end of the agent's turn. `self`: the agent asked for itself, so it is at work, and is told to go on, or that it stays. */
@@ -437,6 +439,7 @@ export function createSwitcher(deps: SwitchDeps): {
     while (job.copies < COPIES_MAX) {
       if (job.copies) await isIdle(job)
       await here(job)
+      if (await isOpenElsewhere(job.row, way)) throw refused(job, 'two_panes')
       await save(job, 'copying', { from: from.id, to: to.id, at: job.asked })
       const { row } = job
       const { size } = await answered(row.transcriptPath!, () => stat(row.transcriptPath!))
@@ -524,6 +527,9 @@ export function createSwitcher(deps: SwitchDeps): {
   const filesOf = ({ engine, transcriptPath, sessionId }: AgentView, from: Account, to: Account, launch: NodeJS.ProcessEnv): Promise<SessionFiles> =>
     (engine === 'codex' ? codexFiles : claudeFiles)(folderOf(from, launch), folderOf(to, launch), transcriptPath!, sessionId!)
 
+  const isOpenElsewhere = (row: AgentView, { from, to, launch }: Way): Promise<boolean> =>
+    deps.openElsewhere(row, [folderOf(from, launch), folderOf(to, launch)])
+
   /** Copies the conversation as it is now. `path`: where its transcript is there. */
   async function copy(row: AgentView, { from, to, launch }: Way) {
     try {
@@ -539,7 +545,7 @@ export function createSwitcher(deps: SwitchDeps): {
   async function restart({ row, record: { by, mayEnd, creationId } }: Job, into: Account, { from, to, launch }: Way, bytes: number):
     Promise<Landed | Extract<Restarted, { refused: string }>> {
     const answer = await door.restart({
-      row, sessionId: row.sessionId!, home: into.home, bytes, commandsMayEnd: mayEnd, creationId,
+      row, sessionId: row.sessionId!, home: into.home, bytes, commandsMayEnd: mayEnd > 0, creationId,
     }).catch((error: unknown): Restarted | null => {
       log(`[accounts] ${row.engine} restart · ${errorKind(error)}`)
       // With any other, nothing was sent.
@@ -696,7 +702,7 @@ export function createSwitcher(deps: SwitchDeps): {
   /** Those that run. */
   const live = async (): Promise<AgentView[]> => (await deps.rows()).filter(({ active }) => active)
   const rowOf = async (agentId: string): Promise<AgentView | null> => (await live()).find((row) => row.agentId === agentId) ?? null
-  /** Whether another agent has that conversation open. */
+  /** Whether another agent's row has that conversation. */
   const isOpenTwice = ({ agentId, sessionId }: AgentView, rows: readonly AgentView[]): boolean =>
     rows.some((row) => row.active && row.agentId !== agentId && sessionId !== null && row.sessionId === sessionId)
 
@@ -719,7 +725,7 @@ export function createSwitcher(deps: SwitchDeps): {
     throw PARKED
   }
 
-  /** Waits until the agent is idle. Its unsent text is never thrown away, nor its background commands unless they may end. One
+  /** Waits until the agent is idle. Its unsent text is never thrown away, nor more of its background commands than may end. One
    *  picked by name for an agent at work waits for the turn's end outside the queue. */
   async function isIdle(job: Job): Promise<void> {
     const { record: { named, mayEnd }, turns, seen } = job
@@ -752,7 +758,7 @@ export function createSwitcher(deps: SwitchDeps): {
       throw refused(job, 'busy')
     }
     job.rested = now()
-    if (look?.commands && !mayEnd) throw refused(job, 'commands', { commands: look.commands })
+    if (look && look.commands > mayEnd) throw refused(job, 'commands', { commands: look.commands })
   }
 
   /** The agent once it doesn't work and can be read. Null: not in SETTLE_MS. */
@@ -877,11 +883,12 @@ export function createSwitcher(deps: SwitchDeps): {
         const { state, commands } = await door.look(row)
         if (state === 'draft') return { why: 'draft' }
         if (state === 'unknown' || state === 'unreadable') return { why: 'busy' }
-        if (commands && !mayEnd) return { why: 'commands', commands }
+        if (commands > mayEnd) return { why: 'commands', commands }
         if (isOpenTwice(row, await live())) return { why: 'two_panes' }
         await store.look()
-        const from = await whichOf(store.list(to.engine), row, await deps.env()), key = from && await keyOf(from)
+        const launch = await deps.env(), from = await whichOf(store.list(to.engine), row, launch), key = from && await keyOf(from)
         if (!key) return { why: 'busy' }
+        if (await isOpenElsewhere(row, { from, to, launch })) return { why: 'two_panes' }
         return (await fits(to.id, { key, model: modelOf(row, await lastTurn(row)) }, to.engine, isBack(row.agentId, to.id))).no
       } catch (error) {
         log(`[accounts] ${to.engine} switch not checked · ${errorKind(error)}`)

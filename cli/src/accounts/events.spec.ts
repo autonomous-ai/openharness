@@ -329,7 +329,7 @@ describe('a stop and what follows it', () => {
     void stops(limit(), row(), () => new Promise(() => {}))
     says({ show: 'moving', stop: 'stop', from: id('work'), to: id('spare') })
     await events.store.saveSwitch({
-      agentId: 'one', engine: 'claude', stop: 'stop', from: id('work'), to: id('spare'), by: 'tap', named: false, self: false, mayEnd: false, step: 'saying',
+      agentId: 'one', engine: 'claude', stop: 'stop', from: id('work'), to: id('spare'), by: 'tap', named: false, self: false, mayEnd: 0, step: 'saying',
       said: true, creationId: 'c', inputId: 'i', at: NOW,
     })
     events.row(onto('spare'))

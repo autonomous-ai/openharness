@@ -265,7 +265,7 @@ export interface AccountState {
 export interface SwitchRecord {
   agentId: string; engine: AccountEngine; stop: string | null; from: string; to: string; by: SwitchBy
   named: boolean; self: boolean
-  mayEnd: boolean; step: 'waiting' | 'copying' | 'restarting' | 'saying'; said: boolean
+  mayEnd: number; step: 'waiting' | 'copying' | 'restarting' | 'saying'; said: boolean
   creationId: string; inputId: string; at: number
 }
 export type SwitchEnd = 'done' | 'went_back' | 'refused' | 'server_refused' | 'no_account'
@@ -718,9 +718,9 @@ export function createCoreDoor(open?: typeof openDaemon): CoreDoor
 ```ts
 export function createSwitcher(deps: SwitchDeps): {
   /** Whether [to], picked by name, can take the agent now. Null: yes. Changes nothing. */
-  check(row: AgentView, to: Account, mayEnd: boolean):
+  check(row: AgentView, to: Account, mayEnd: number):
     Promise<{ why: SwitchWhy; until?: number; commands?: number } | null>
-  ask(want: { row: AgentView; stop: Stop | null; to: Account | null; by: SwitchBy; mayEnd: boolean; named?: boolean
+  ask(want: { row: AgentView; stop: Stop | null; to: Account | null; by: SwitchBy; mayEnd: number; named?: boolean
     self?: boolean }): { state: 'waiting' | 'moving'; ended: Promise<SwitchEnd> } | { error: 'ALREADY' }
   cancel(agentId: string): boolean              // one still waiting
   /** The account a switch from [from] would take now. `ask` uses it whenever `to` was not picked by name, and so does
@@ -747,7 +747,7 @@ export function createSwitcher(deps: SwitchDeps): {
 - **Red**, with a fake door and temp folders:
   - order: `closeLimitMenu`, `settled`, identity and usage asked fresh, setup, copy, restart with that copy's `bytes`,
     then `say('Continue where you left off. Use the same models as before, subagents too.')` once, then `moved`;
-  - `draft` and `commands` (by `mayEnd: false`): nothing copied, nothing restarted, the choice stays with its `why`;
+  - `draft` and `commands` (more than `mayEnd`): nothing copied, nothing restarted, the choice stays with its `why`;
   - the destination signed out meanwhile: the next one is taken; none left: `no_account`; `next` just before answers the
     account `ask` then takes, in each of these cases, and leaves no record;
   - **the destination at its limit by its fresh usage reading** (five-hour, weekly, or the week of the agent's model),
@@ -767,7 +767,9 @@ export function createSwitcher(deps: SwitchDeps): {
     usage stop and no `server_overloaded` (its code for a refused history has not been seen, so a network error counts
     too, which is safe): the same, with no restart by itself;
   - a copy that answers `failed`, and a refusal with no name of its own: `went_back`, nothing closed;
-  - one conversation in two rows' `sessionId`: `two_panes`;
+  - one conversation in two rows' `sessionId`: `two_panes`. So is one that another engine has open with no row that says so, as
+    where it was resumed by hand in a second pane, or outside Harness (`accounts/holders.ts`: Claude Code's record of its
+    process, the rollout Codex holds open), at the tap and again before each copy;
   - two taps: the second is `ALREADY`; a tap while an automatic one waits: the tap runs and the automatic one is gone;
   - named: signed out, or at its limit by the fresh reading: `refused` with `signed_out` or `no_room`, nothing copied,
     and no other account taken · idle and not at a limit: switched, no message, `moved` without `stop`;
@@ -1208,7 +1210,7 @@ The real Claude Code check it waited for has passed ([a person's check](#a-perso
   `accounts.spec.ts`.
 - **Code:** a frame part is not told to other services (`core/agentLife.ts` `view`), so the service posts to the
   devices' own listener. The devices read the names from `accounts_choices`, also as they start, through `openDaemon`,
-  and send a pick as `accounts_switch`, with `mayEnd: true` when the row's line says that background commands will stop.
+  and send a pick as `accounts_switch`, with `mayEnd`, the count of background commands the row's line says will stop.
   `codexQuota` and the plugin's report for a session in a pane go. `limitMenuAsked` stays: it is how the menu's row
   gives way, and a menu with no failed turn behind it keeps today's card. The dials of the person's other computers are
   3.8's. Devices that run in the core's process with no listener (a data folder too deep for a socket) lose the pane's
@@ -1233,7 +1235,7 @@ question, and no row in Needs you. So the plain row, with no choice, has the sam
 
 ```ts
 // On NoticePostCard: the card stands for a usage limit. `choice`: only when there is one.
-limit?: { choice?: { stop: string; mayEnd?: true; opts: { key: 'stop' | 'wait'; label: string }[] } }
+limit?: { choice?: { stop: string; mayEnd?: number; opts: { key: 'stop' | 'wait'; label: string }[] } }
 // NoticePosts: a row made or changed. Nobody waits for its answers.
 row(card: NoticePostCard, restored: boolean): void
 ```
@@ -1462,7 +1464,7 @@ class AccountSignIn extends ChangeNotifier {
 - **Files:** `desktop/lib/accounts/account_note.dart`, `desktop/lib/widgets/terminal_panel.dart` (one call beside
   `_namedStateNote`), `desktop/lib/state/notification_inbox.dart`; `desktop/test/account_note_test.dart`.
 - **Red:** `choice` shows the line with `Switch to <B>` and `Wait`; `none` with `Wait` and, with `codex: true`, `Use
-  Codex`, which opens today's change-agent handoff · background commands add their line and the tap sends `mayEnd: true`
+  Codex`, which opens today's change-agent handoff · background commands add their line and the tap sends that count as `mayEnd`
   · each `why` its line · `waiting` has `Cancel`, which sends `cancel` · `moved` shows until the next turn · the same
   stop is one entry in Needs you and one alert, gone on every window once answered · someone else's shared pane shows
   `Switched accounts` and no buttons · an agent on another computer: the same line and buttons, and the tap asks that
@@ -1558,7 +1560,7 @@ over all machines, titled by the lab and the email.
   - **Answers.** Idle: the picker closes and the pane says `Switching to <B>…`. Working: it closes and the pane says
     `Switches to <B> when this turn ends` with `Cancel`. Unsent text: it stays open with `Send or clear your text
     first`. Background commands: it stays open with `2 background commands will stop`, the button is `Switch anyway`,
-    and that sends `mayEnd: true`. Any other refusal: its line, and it stays open.
+    and that sends `mayEnd: 2`. Any other refusal: its line, and it stays open.
   - A pane on another computer asks that computer. A pane someone else shared has no account rows. A machine whose CLI
     has no accounts service keeps today's rows and today's pick.
 - **Red:**
@@ -1777,7 +1779,7 @@ export interface LabelledAccount {
   - The label is looked up here, on the agent's own machine, so no client needs an id. `by: 'tap'` is a person at a
     terminal; `by` decides the order and the count, and allows nothing.
   - `check` first, so a refusal is the answer, nothing is queued and nothing is counted. Then `ask` with `named: true`
-    and `mayEnd: false`.
+    and `mayEnd: 0`.
   - A working agent, and `self` always: `waiting` at once. Else the answer is held until the switch ends, 25 s at most,
     under the 30 s the core gives a service (`core/serviceLinks.ts`); the verb waits 30 s. The same ask again joins the
     one under way. Nothing here waits longer: `harness wait` is the one long wait, and says how a switch ended (6.12).

@@ -64,7 +64,7 @@ describe('an ask by a label', () => {
     await turns()
     says({ show: 'moved', from: 'a', to: 'b' })
     expect(await answer).toEqual({ state: 'done', ...both })
-    expect(wanted).toEqual([{ agentId: 'one', to: 'b', stop: null, by: 'agent', named: true, mayEnd: false, self: false }])
+    expect(wanted).toEqual([{ agentId: 'one', to: 'b', stop: null, by: 'agent', named: true, mayEnd: 0, self: false }])
   })
 
   it.each<[string, AccountState | null, object]>([
@@ -215,7 +215,7 @@ describe('an ask by a label', () => {
     expect(await ask()).toEqual({ error: 'TOO_SOON', ...both, minutes: 1, ago: 9 })
     doing = { ...doing, state: 'working' }
     expect(await ask({ by: 'tap' })).toEqual({ state: 'waiting', ...both })
-    expect(wanted).toMatchObject([{ by: 'tap', mayEnd: false, self: false }])
+    expect(wanted).toMatchObject([{ by: 'tap', mayEnd: 0, self: false }])
   })
 
   it('finds the folder of one account that is signed in, though nobody asked since the service started', async () => {

@@ -112,8 +112,8 @@ export interface SwitchRecord {
   named: boolean
   /** The agent asked for itself. */
   self: boolean
-  /** Its background commands may end. */
-  mayEnd: boolean
+  /** How many of its background commands may end: those the person was told of. */
+  mayEnd: number
   step: 'waiting' | 'copying' | 'restarting' | 'saying'
   /** The message was left for the core. */
   said: boolean

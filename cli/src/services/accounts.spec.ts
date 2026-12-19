@@ -984,7 +984,7 @@ describe('an agent that stops at its limit', () => {
       const refusal = { show: 'refused', why: 'commands', commands: 2, stop: id, from: idOf('work') }
       await soon(() => expect(last()).toEqual(refusal))
       expect(await choices(service)).toEqual([expect.objectContaining({ state: refusal, from: 'Account 1', to: 'Account 2' })])
-      await pick({ stop: id, action: 'switch', mayEnd: true })
+      await pick({ stop: id, action: 'switch', mayEnd: 2 })
       await soon(() => expect(last()).toMatchObject({ show: 'moved' }))
       expect(restarts.map(({ commandsMayEnd }) => commandsMayEnd)).toEqual([true])
     })
@@ -1168,7 +1168,7 @@ describe('an agent that stops at its limit', () => {
       const stopId = stopIn('claude', 'one', refused(at).split('\n'), null)!.stop!.id, there = row()
       agent = row({ launch: { state: 'ready', home: { home: null, transcriptPath: 'x' } } as never })
       writeFileSync(join(root, 'data', 'accounts-state.json'), JSON.stringify({ v: 1, switches: [{
-        agentId: 'one', engine: 'claude', stop: stopId, from: idOf('work'), to: idOf('spare'), by: 'tap', named: false, self: false, mayEnd: false,
+        agentId: 'one', engine: 'claude', stop: stopId, from: idOf('work'), to: idOf('spare'), by: 'tap', named: false, self: false, mayEnd: 0,
         step: 'restarting', said: true, creationId: 'c', inputId: 'program:i', at: Date.now(),
       }] }), { mode: 0o600 })
       const later = join(folder('work/projects/p'), `${SESSION.slice(0, -1)}2.jsonl`)
@@ -1200,7 +1200,7 @@ describe('an agent that stops at its limit', () => {
       const stopId = stopIn('claude', 'one', refused(at).split('\n'), null)!.stop!.id
       agent = row({ claudeHome: join(home, on), transcriptPath: to })
       writeFileSync(join(root, 'data', 'accounts-state.json'), JSON.stringify({ v: 1, switches: [{
-        agentId: 'one', engine: 'claude', stop: stopId, from: idOf('work'), to: idOf('spare'), by: 'tap', named: false, self: false, mayEnd: false,
+        agentId: 'one', engine: 'claude', stop: stopId, from: idOf('work'), to: idOf('spare'), by: 'tap', named: false, self: false, mayEnd: 0,
         step: 'restarting', said: on === 'work', creationId: 'c', inputId: 'program:i', at: Date.now(),
       }] }), { mode: 0o600 })
       let core!: () => void
@@ -1300,7 +1300,7 @@ describe('an agent that stops at its limit', () => {
 
     it.each<Json>([
       {}, { agentId: 7, stop: 's', action: 'switch' }, { stop: 's' }, { stop: 7, action: 'switch' }, { stop: 's', action: 'fly' },
-      { to: 7 }, { to: 'x', stop: 's' }, { to: 'x', mayEnd: 'yes' },
+      { to: 7 }, { to: 'x', stop: 's' }, { to: 'x', mayEnd: 'yes' }, { to: 'x', mayEnd: -1 }, { to: 'x', mayEnd: 0.5 },
     ])('%j is no request', async (payload) => {
       begin()
       expect(await pick(payload)).toEqual({ error: 'INVALID_REQUEST' })
@@ -1312,7 +1312,7 @@ describe('an agent that stops at its limit', () => {
       writeFileSync(join(home, 'spare', 'projects', 'p', `${SESSION}.jsonl`), refused(at))
       agent = row({ claudeHome: join(home, 'spare'), transcriptPath: join(home, 'spare', 'projects', 'p', `${SESSION}.jsonl`) })
       writeFileSync(join(root, 'data', 'accounts-state.json'), JSON.stringify({ v: 1, switches: [{
-        agentId: 'one', engine: 'claude', stop: null, from: idOf('work'), to: idOf('spare'), by: 'tap', named: true, self: false, mayEnd: false,
+        agentId: 'one', engine: 'claude', stop: null, from: idOf('work'), to: idOf('spare'), by: 'tap', named: true, self: false, mayEnd: 0,
         step: 'saying', said: false, creationId: 'c', inputId: 'program:i', at: Date.now(),
       }] }), { mode: 0o600 })
       let down = true
@@ -1546,7 +1546,9 @@ describe('an agent that stops at its limit', () => {
         await given()
         logged = []
         expect(await ask(payload)).toEqual(answer)
-        expect([restarts, said, last(), logged.join('\n')]).toEqual([[], [], undefined, ''])
+        // No engine runs here, so none is seen to have it.
+        const lines = logged.filter((line) => line !== '[accounts] claude · not seen who has the conversation open')
+        expect([restarts, said, last(), lines.join('\n')]).toEqual([[], [], undefined, ''])
       })
 
       it.each<Json>([

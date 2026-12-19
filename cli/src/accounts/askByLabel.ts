@@ -92,7 +92,7 @@ export function createAskByLabel({ store, switcher, door, rows, identity, readNo
     const to = await meant(engine, label)
     if ('error' in to) return to
     const accounts = store.list(engine)
-    const want = { to, by, self, named: true, mayEnd: false }, met = switcher.meets(agentId, want)
+    const want = { to, by, self, named: true, mayEnd: 0 }, met = switcher.meets(agentId, want)
     // One that is being restarted is on neither of the two: its row says which it left. Where nobody can tell, the check says so.
     const left = met && switcher.state(agentId)?.from
     const from = accounts.find(({ id }) => id === left) ?? await accountOf(row, accounts, defaults).catch(() => null) ?? undefined
@@ -112,7 +112,7 @@ export function createAskByLabel({ store, switcher, door, rows, identity, readNo
       const left = until - now()
       return { error: 'TOO_SOON', ...both, minutes: Math.ceil(left / MINUTE_MS), ago: Math.floor((HOLD_MS - left) / MINUTE_MS) }
     }
-    const no = await switcher.check(row, to, false)
+    const no = await switcher.check(row, to, 0)
     if (no) return refusal(its, no.why, { resetsAt: no.until, commands: no.commands })
     // The queue may be busy with another agent, so it is asked here whether this one waits.
     const waits = self || ['working', 'asks'].includes((await door.look(row)).state)

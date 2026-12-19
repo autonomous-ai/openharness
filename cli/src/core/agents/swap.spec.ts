@@ -4,6 +4,7 @@ import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { checkPidRuntime, terminateDeletedAgent } from '../../lib/deleteAgentFallback.js'
+import { engineDescendants, treeSurvivors } from '../../lib/processTree.js'
 import { buildEngineLaunchArgv } from '../../lib/engineLaunch.js'
 import type { RegisteredSession } from '../../lib/registry.js'
 import { processRows } from '../../lib/terminalAgentDiscovery.js'
@@ -15,6 +16,7 @@ import { createPaneSwap, type PaneSwapDeps } from './swap.js'
 import type { NativeLaunch } from '../../engines/nativeLaunch.js'
 import { NATIVE_LAUNCH_MARKER } from '../../lib/nativePaneHold.js'
 
+vi.mock('../../lib/processTree.js', async (real) => ({ ...await real<object>(), engineDescendants: vi.fn() }))
 vi.mock('../../lib/deleteAgentFallback.js', async (real) => ({ ...await real<object>(), terminateDeletedAgent: vi.fn(async () => ({ ok: true })) }))
 vi.mock('../../lib/engineLaunch.js', async (real) => ({ ...await real<object>(), buildEngineLaunchArgv: vi.fn(() => ['zsh', '-lc', 'claude']) }))
 vi.mock('../../lib/terminalAgentDiscovery.js', async (real) => ({ ...await real<object>(), processRows: vi.fn(async () => null) }))
@@ -288,6 +290,22 @@ describe('the pane-process swap', () => {
     await used.sleep?.(1)
     used.log?.('stopping')
     expect(log).toHaveBeenCalledWith('stopping')
+  })
+
+  it('ends what the engine started with it, as Close does, only where its background commands may end', async () => {
+    const { swap } = setup(), process_ = { pid: 42, executable: 'claude', startMarker: 'before' }, tree = [{ pid: 43, pgid: 43, startMarker: 'its command' }]
+    const into = { process: process_, row: session(), stopping: () => {}, signalled: () => {} }
+    vi.mocked(engineDescendants).mockResolvedValue(tree)
+    const used = async (endTree: boolean) => {
+      await swap.paneSwapDeps(session(), place(), {}, null, undefined, { ...into, endTree }).terminate()
+      return vi.mocked(terminateDeletedAgent).mock.lastCall![1]
+    }
+    const ends = await used(true)
+    expect(await ends.descendants!()).toBe(tree)
+    expect(engineDescendants).toHaveBeenCalledExactlyOnceWith(process_)
+    expect(ends.survivors).toBe(treeSurvivors)
+    const leaves = await used(false)
+    expect([leaves.descendants, leaves.survivors]).toEqual([undefined, undefined])
   })
 
   it('releases the conversation on its native server before signalling the terminal client', async () => {

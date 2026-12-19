@@ -1154,7 +1154,10 @@ describe('the hold', () => {
   it('lets running background commands end when it was asked to', async () => {
     const agent = await running('claude')
     agent.idle.backgroundCommands.mockResolvedValue(2)
+    const { paneSwapDeps } = agent.deps, ends: unknown[] = []
+    agent.deps.paneSwapDeps = (...args) => { ends.push(args[5]?.endTree); return paneSwapDeps(...args) }
     expect(await agent.run({ endBackground: true })).toMatchObject({ ok: true })
+    expect(ends).toEqual([true])
   })
 
   it('goes on when the old engine writes as it exits', async () => {
