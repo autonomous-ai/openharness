@@ -5,7 +5,6 @@
 // each change of them, and NoticePosts carries them.
 
 import { ACCOUNT_MACHINES_MAX, type AccountMachine } from '../lib/accountDial.js'
-import { codeOrLength } from '../lib/log.js'
 import { DIALOG_ROW_ID, QUESTION_ROW_ID, QUOTA_ROW_ID, STOPPED_ROW_ID, WAIT_ROW_ID, type NeedRow } from './needs.js'
 import {
   NOTICE_CARDS_MAX, parseNoticePostAnswer, parseRowCard, type NoticePostAnswer, type NoticePostCard, type NoticeRowCard,
@@ -72,10 +71,11 @@ interface Held {
  *  other (a timeout, the lane or its session gone, an answer it cannot read) the host may hold what it was sent. */
 const REFUSALS: ReadonlySet<string> = new Set(['BAD_REQUEST', 'NOT_ALLOWED', 'NOT_READY', 'NOT_LINKED', 'UNSUPPORTED'])
 
-/** A failed ask's kind for the log: its code (UNSUPPORTED from an older CLI, NOT_LINKED, …), never its words, which may
- *  quote what the other computer said. */
-function failure(code: string): string {
-  return code.startsWith('text(') ? 'error' : code
+/** A failed ask's kind for the log: the refusal it was, else `error`, as a sync's is (noticeSyncs.ts): never its words,
+ *  which the other computer may have written. */
+function failure(error: unknown): string {
+  const code = error instanceof Error ? error.message : ''
+  return REFUSALS.has(code) ? code : 'error'
 }
 
 export class NoticePosts {
@@ -179,7 +179,7 @@ export class NoticePosts {
     let lost = false
     return Promise.all(hosts.map(({ machineId }) => this.deps.ask(machineId, 'notice_post', payload, NOTICE_POST_WAIT_MS)
       .then((reply) => parseNoticePostAnswer(reply) ?? 'malformed',
-        (error: unknown) => failure(codeOrLength(error instanceof Error ? error.message : '')))
+        (error: unknown) => failure(error))
       .then((answer) => {
         if (typeof answer === 'string') lost ||= !REFUSALS.has(answer)
         else if (answer.dial) applied = true
@@ -276,7 +276,7 @@ export class NoticePosts {
         if (!answer) log('malformed')
         return answer
       }, (error: unknown) => {
-        log(failure(codeOrLength(error instanceof Error ? error.message : '')))
+        log(failure(error))
         return null
       })
       .then((answer) => {
@@ -308,7 +308,7 @@ export class NoticePosts {
 
   private close(machineId: string, ids: readonly string[], log: (kind: string) => void): Promise<unknown> {
     return this.deps.ask(machineId, 'notice_close', { machineId: this.deps.self(), ids: [...ids] }, NOTICE_POST_WAIT_MS)
-      .catch((error: unknown) => log(failure(codeOrLength(error instanceof Error ? error.message : ''))))
+      .catch((error: unknown) => log(failure(error)))
   }
 
   /** A card or row no post waits on is forgotten once it is gone, or when no host holds it. */

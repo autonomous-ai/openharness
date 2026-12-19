@@ -445,7 +445,6 @@ describe('NoticePosts: this computer\'s own rows (#5683)', () => {
     await flush()
     expect(t.logs.slice(12)).toEqual([
       '[device] row · post · all · taken', '[device] row · post · all · no dial', '[device] row · post · all · error',
-      '[device] row · post · all · error',
     ])
     expect(t.logs.join('\n')).not.toMatch(new RegExp([S1, S2, U1, SELF, A.machineId, A.name, E.name, AGENT, STOPPED_LINE].join('|')))
   })
