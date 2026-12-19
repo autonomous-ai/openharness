@@ -46,13 +46,13 @@ export interface RemoteRow {
   /** The id here of the row it took the place of, resolved once the whole post is applied, while that row is held. */
   replaces?: string
   agentId: string; agent: NoticePostCard['agent']; sound: boolean; at: number
-  /** When its own post first showed it, monotonic. None for one made there any time before, which a sync brought or a post
-   *  of every row brought quiet, or once its agent's next turn started. */
+  /** When its own post first showed or rang it, monotonic. None for one made there any time before, which a sync brought or
+   *  a post of every row brought quiet, or once its agent's next turn started. */
   made?: number
 }
 
-/** What the dials are told of rows: each new one, those of them that ring (a subset of [added]), one held refreshed in
- *  place, and one that went. */
+/** What the dials are told of rows: each new one, one held refreshed in place, those of both that ring, and one that
+ *  went. */
 export interface RemoteRowChange { added: RemoteRow[]; rang: RemoteRow[]; changed: RemoteRow[]; closed: RemoteRow[] }
 
 export interface RemoteNoticesDeps {
@@ -80,7 +80,8 @@ export class RemoteNotices {
    *  with when they came. */
   private readonly cardShelf = shelf<RemoteCard>()
   private readonly rows = new Map<string, RemoteCard>()
-  /** The rows rung here: one first shown restored (a sync's answer that crossed its post) rings at its own post, once. */
+  /** The cards and rows rung here, by their row: one first shown restored (a sync's answer that crossed its post) rings at
+   *  its own post, once. */
   private readonly rung = new Set<string>()
   /** The same for each sending machine's own rows, by their id there. */
   private readonly rowShelf = shelf<RemoteRow>()
@@ -146,8 +147,8 @@ export class RemoteNotices {
     return { taken, limited }
   }
 
-  /** A post's rows: each new one shown, rung when it sounds and is not restored; one held refreshed in place and never
-   *  rung while held, so a post the lane delivers twice rings once (Review Focus 1). An `all` post first closes the
+  /** A post's rows: each new one shown, one held refreshed in place, and rung when the post sounds it and is not restored:
+   *  once while held, so a post the lane delivers twice rings once (Review Focus 1). An `all` post first closes the
    *  sender's rows it does not name: closing costs nothing, so a post past the burst still closes them. */
   private postRows(machineId: string, post: NoticePost): { taken: string[]; limited: string[] } {
     const now = this.deps.now()
@@ -181,16 +182,18 @@ export class RemoteNotices {
             continue
           }
         }
+        const row = was?.row ?? this.mintRow()
+        const rings = card.sound && !post.restored && !this.rung.has(row)
         // A held row keeps its row, agent and first showing: the dials hold it there already.
-        const fresh = remoteRow(machineId, card, was?.row ?? this.mintRow(), was?.agentId ?? this.agentOf(machineId, card.agent),
-          was?.at ?? this.deps.clock(), was ? was.made : post.restored || (post.all && !card.sound) ? undefined : now)
+        const fresh = remoteRow(machineId, card, row, was?.agentId ?? this.agentOf(machineId, card.agent),
+          was?.at ?? this.deps.clock(), was && !rings ? was.made : post.restored || (post.all && !card.sound) ? undefined : now)
         mine.set(card.id, fresh)
         this.rowShelf.machines.set(machineId, mine)
-        this.rowIds.set(fresh.row, fresh)
-        if (was) changed.push(fresh)
-        else {
-          added.push(fresh)
-          if (card.sound && !post.restored) rang.push(fresh)
+        this.rowIds.set(row, fresh)
+        ;(was ? changed : added).push(fresh)
+        if (rings) {
+          this.rung.add(row)
+          rang.push(fresh)
         }
         if (card.replaces !== undefined) replaces.push([fresh, card.replaces])
         taken.push(card.id)
@@ -361,6 +364,7 @@ export class RemoteNotices {
 
   private dropRow(row: RemoteRow): void {
     this.rowIds.delete(row.row)
+    this.rung.delete(row.row)
     const mine = this.rowShelf.machines.get(row.machineId)
     mine?.delete(row.id)
     if (mine?.size === 0) this.rowShelf.machines.delete(row.machineId)
