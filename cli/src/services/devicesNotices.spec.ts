@@ -2,10 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Asker } from '../core/api.js'
 import type { NeedCard, PinAnswer, ReplyPin } from '../cable/notices.js'
 import { NOTICE_NAME_MAX, NOTICE_REPLY_MAX_BYTES, type NoticeAnswer, type NoticeAnswerOutcome, type NoticePostCard } from '../cable/noticeFrames.js'
-import { NOTICE_POST_WAIT_MS, NoticePosts } from '../cable/noticePosts.js'
+import { NOTICE_POST_WAIT_MS, NoticePosts, rowKindOf } from '../cable/noticePosts.js'
 import { NoticeSyncs } from '../cable/noticeSyncs.js'
 import type { SendOutcome } from '../cable/cableSession.js'
 import type { RowKind } from '../cable/noticeFrames.js'
+import { Needs } from '../cable/needs.js'
 import { HELD_LINES } from '../cable/paneDelivery.js'
 import {
   answerNotice, answerRow, deviceNoticeRequests, laneAsks, NOTICE_SELF_WAIT_MS, postAgent, postCard, type DeviceNoticesDeps, type RowPresses,
@@ -184,6 +185,60 @@ describe('deviceNoticeRequests', () => {
     expect(await requests.notice_answer(close, own, never)).toEqual({ outcome: 'closed' })
     expect(await requests.notice_answer(close, own, never)).toEqual({ outcome: 'closed' })
     expect(answered).toHaveBeenCalledTimes(1)
+  })
+
+  // A row's id, unlike a card's, outlives what it asked: a wait keeps it through its prompts, a queued question through the
+  // ones that follow it, a pane dialog asked again has it again. A ✕ on it is not the last one sent again.
+  describe('a ✕ on a row', () => {
+    /** This computer's rows behind the requests, every ✕ it clears counted. */
+    function rowsHere() {
+      let made = 0
+      const needs = new Needs({
+        cards: () => [], remote: () => [], remoteRows: () => [], listed: () => true, voice: () => true, clarify: () => false,
+        place: () => 'Ghostty', engineOf: () => 'claude', claimed: () => false, now: () => 0, clock: () => 0,
+        uuid: () => `${(++made).toString(16).padStart(8, '0')}-`, rules: { clarify: false },
+      })
+      const ignore = vi.fn<RowPresses['ignore']>((id, kind) => needs.ignore(id, kind === 'wait' ? 'wait' : 'pane'))
+      const presses: RowPresses = {
+        open: (id) => {
+          const open = needs.rows(true).find((each) => each.id === id)
+          const kind = open && rowKindOf(open)
+          return kind && { kind, agentId: open.agentId }
+        },
+        pin: needs.quotaPin.bind(needs), pick: () => false, ignore,
+      }
+      const { requests } = setup({ answered: (_from, answer) => answerRow(presses, { voice: vi.fn() }, answer) })
+      const ids = () => needs.rows(true).map(({ id }) => id)
+      return { needs, ignore, ids, close: (id: string) => requests.notice_answer({ id, close: true }, own, never) }
+    }
+    const prompt = (needs: Needs, n: number) => needs.waits(new Map([[AGENT, { text: `Run ${n}`, prompt: n }]]), false, false, new Set())
+
+    it.each<[string, (needs: Needs, n: number) => void]>([
+      ['a wait\'s next prompt', prompt],
+      ['a queued question that follows', (needs, n) => { needs.pane(AGENT, `request-${n}`, `Question ${n}`, 'question', { follows: true }) }],
+      ['a pane dialog asked again', (needs) => { needs.paneClosed(AGENT); needs.pane(AGENT, 'request-1', 'A dialog', 'dialog') }],
+    ])('clears it each time it is back under its id: %s', async (_, ask) => {
+      const { needs, ids, close } = rowsHere()
+      ask(needs, 1)
+      const [id] = ids()
+      expect(await close(id)).toEqual({ outcome: 'closed' })
+      expect(ids()).toEqual([])
+      ask(needs, 2)
+      expect(ids()).toEqual([id])
+      expect(await close(id)).toEqual({ outcome: 'closed' })
+      expect(ids()).toEqual([])
+    })
+
+    // The lane's second ask of one ✕ (fleet.ts laneAsk): the row is gone as the first is read, so it finds none.
+    it('clears it once when one ✕ comes twice, answering both closed', async () => {
+      const { needs, ignore, ids, close } = rowsHere()
+      prompt(needs, 1)
+      const [id] = ids()
+      expect(await Promise.all([close(id), close(id)])).toEqual([{ outcome: 'closed' }, { outcome: 'closed' }])
+      expect(await close(id)).toEqual({ outcome: 'closed' })
+      expect(ignore).toHaveBeenCalledTimes(1)
+      expect(ids()).toEqual([])
+    })
   })
 
   // A ✕ is no Reply sent again: within the wait after a Reply on the card it is applied, not told the Reply's outcome.
