@@ -22,6 +22,7 @@ import { newest, untilOf } from '../accounts/rules.js'
 import { isName } from '../accounts/shared.js'
 import { endedInError, type FoundStop } from '../accounts/stops.js'
 import { createAccountStore, isCount, launchEnv, readAccountKeys } from '../accounts/store.js'
+import { isHeldElsewhere } from '../accounts/holders.js'
 import { createSwitcher, tailOf } from '../accounts/switcher.js'
 import { createTurnWatch } from '../accounts/turns.js'
 import type { Account, AccountEngine, AccountState, Cooldown, Heard, Identity, SharedAccount, UsageWindow } from '../accounts/types.js'
@@ -100,6 +101,14 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   const switcher = createSwitcher({
     store, door, rows, reading, cooled, home, env, now, dataDir: core.dataDir, leaving: folders.isLeaving,
     identities: { read: readNow },
+    openElsewhere: async (row, homes) => {
+      const held = await isHeldElsewhere(row, homes).catch((error: unknown) => {
+        log(`who has the conversation open not read · ${errorKind(error)}`)
+        return null
+      })
+      if (held === null) log(`${row.engine} · not seen who has the conversation open`)
+      return held ?? false
+    },
     log: (line) => { console.log(line) },
     changed: (agentId) => {
       const state = switcher.state(agentId)

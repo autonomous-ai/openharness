@@ -37,6 +37,8 @@ export interface SwitchDeps {
   rows(): Promise<readonly AgentView[]>
   /** The last reading of an account, from whichever computer. Null: none. */
   reading(engine: AccountEngine, key: string): Promise<readonly UsageWindow[] | null>
+  /** Whether another engine has the conversation of [row] open, in Harness or not. [homes]: the folders to look in. */
+  openElsewhere(row: AgentView, homes: readonly string[]): Promise<boolean>
   /** Whether an account is being taken off now. */
   leaving(id: string): boolean
   /** Limits that were met on the way, for the other computers. */
@@ -389,6 +391,7 @@ export function createSwitcher(deps: SwitchDeps): {
     while (job.copies < COPIES_MAX) {
       if (job.copies) await isIdle(job)
       await here(job)
+      if (await isOpenElsewhere(job.row, way)) throw refused(job, 'two_panes')
       await save(job, 'copying', { from: from.id, to: to.id, at: job.asked })
       const { row } = job
       const { size } = await answered(row.transcriptPath!, () => stat(row.transcriptPath!))
@@ -473,6 +476,9 @@ export function createSwitcher(deps: SwitchDeps): {
 
   const filesOf = ({ engine, transcriptPath, sessionId }: AgentView, from: Account, to: Account, launch: NodeJS.ProcessEnv): Promise<SessionFiles> =>
     (engine === 'codex' ? codexFiles : claudeFiles)(folderOf(from, launch), folderOf(to, launch), transcriptPath!, sessionId!)
+
+  const isOpenElsewhere = (row: AgentView, { from, to, launch }: Way): Promise<boolean> =>
+    deps.openElsewhere(row, [folderOf(from, launch), folderOf(to, launch)])
 
   /** Copies the conversation as it is now. `path`: where its transcript is there. */
   async function copy(row: AgentView, { from, to, launch }: Way) {
@@ -620,7 +626,7 @@ export function createSwitcher(deps: SwitchDeps): {
   /** Those that run. */
   const live = async (): Promise<AgentView[]> => (await deps.rows()).filter(({ active }) => active)
   const rowOf = async (agentId: string): Promise<AgentView | null> => (await live()).find((row) => row.agentId === agentId) ?? null
-  /** Whether another agent has that conversation open. */
+  /** Whether another agent's row has that conversation. */
   const isOpenTwice = ({ agentId, sessionId }: AgentView, rows: readonly AgentView[]): boolean =>
     rows.some((row) => row.active && row.agentId !== agentId && sessionId !== null && row.sessionId === sessionId)
 
@@ -797,8 +803,9 @@ export function createSwitcher(deps: SwitchDeps): {
         if (commands > mayEnd) return { why: 'commands', commands }
         if (isOpenTwice(row, await live())) return { why: 'two_panes' }
         await store.look()
-        const from = await whichOf(store.list(to.engine), row, await deps.env()), key = from && await keyOf(from)
+        const launch = await deps.env(), from = await whichOf(store.list(to.engine), row, launch), key = from && await keyOf(from)
         if (!key) return { why: 'busy' }
+        if (await isOpenElsewhere(row, { from, to, launch })) return { why: 'two_panes' }
         return (await fits(to.id, { key, model: (await lastTurn(row))?.model ?? row.model ?? null }, to.engine, isBack(row.agentId, to.id))).no
       } catch (error) {
         log(`[accounts] ${to.engine} switch not checked · ${errorKind(error)}`)

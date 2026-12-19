@@ -767,7 +767,9 @@ export function createSwitcher(deps: SwitchDeps): {
     usage stop and no `server_overloaded` (its code for a refused history has not been seen, so a network error counts
     too, which is safe): the same, with no restart by itself;
   - a copy that answers `failed`, and a refusal with no name of its own: `went_back`, nothing closed;
-  - one conversation in two rows' `sessionId`: `two_panes`;
+  - one conversation in two rows' `sessionId`: `two_panes`. So is one that another engine has open with no row that says so, as
+    where it was resumed by hand in a second pane, or outside Harness (`accounts/holders.ts`: Claude Code's record of its
+    process, the rollout Codex holds open), at the tap and again before each copy;
   - two taps: the second is `ALREADY`; a tap while an automatic one waits: the tap runs and the automatic one is gone;
   - named: signed out, or at its limit by the fresh reading: `refused` with `signed_out` or `no_room`, nothing copied,
     and no other account taken · idle and not at a limit: switched, no message, `moved` without `stop`;

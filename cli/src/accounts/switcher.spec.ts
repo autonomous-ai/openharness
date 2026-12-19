@@ -255,6 +255,9 @@ const env = async (): Promise<NodeJS.ProcessEnv> => {
 }
 /** The accounts that are being taken off. */
 const leaving = new Set<string>()
+/** The agents whose conversation an engine has open that no row says, and the folders that were looked in for one. */
+const elsewhere = new Set<string>()
+const looked: string[][] = []
 /** The switch as the service has it, over the store as it is on the disk. [names]: the accounts added, in their order. */
 async function start(...names: string[]): Promise<void> {
   for (const name of names) {
@@ -303,6 +306,10 @@ async function open(): Promise<void> {
       return [...rows, ...rows.map((row) => ({ ...row, active: false, claudeHome: null, codexHome: null, transcriptPath: null }) as AgentView)]
     },
     reading: async (_, key) => readings.get(key) ?? null,
+    openElsewhere: async ({ agentId }, homes) => {
+      looked.push([...homes])
+      return elsewhere.has(agentId)
+    },
     leaving: (account) => leaving.has(account),
     cooled: (entries) => { told.push(...entries.map(({ key, window }) => `${key} ${window}`)) },
     dataDir: data, home, env, now: () => now,
@@ -349,7 +356,7 @@ const untouched = (agentId = 'agent-1', on = 'default'): void => {
 const copies = (): number => did.calls.filter((call) => call === 'copy').length
 
 beforeEach(() => {
-  leaving.clear()
+  leaving.clear(); elsewhere.clear(); looked.length = 0
   root = realpathSync(mkdtempSync(join(tmpdir(), 'accounts-switch-')))
   home = join(root, 'home'); data = join(root, 'data')
   for (const path of [home, folder('default'), folder('default', 'codex')]) mkdirSync(path, { recursive: true })
@@ -874,6 +881,17 @@ describe('the copy and the restart', () => {
     expect(restarts).toMatchObject([{ bytes: statSync(now_).size }])
     expect(rowOf().transcriptPath).toBe(join(folder('b'), path))
     expect(said).toHaveLength(1)
+  })
+
+  it('one conversation that another engine has open, with no row that says so, is not switched either', async () => {
+    await start('b')
+    const row = agent()
+    elsewhere.add('agent-1')
+    expect(await switcher.check(row, account('b'), 0)).toEqual({ why: 'two_panes' })
+    expect(await switched()).toBe('refused')
+    untouched()
+    expect([copies(), switcher.state('agent-1')?.why]).toEqual([0, 'two_panes'])
+    expect(looked).toEqual([[folder('default'), folder('b')], [folder('default'), folder('b')]])
   })
 
   it('one conversation in two panes is not switched', async () => {
