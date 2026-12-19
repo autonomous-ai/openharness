@@ -1,9 +1,12 @@
 /**
  * The accounts in their own process (`harness __service accounts`, in the edge host): the same handlers as in the core's
- * process (services/accounts.ts). They ask the core for one thing, the agents, before an account is removed. What else they
- * need of the daemon they ask as any tool of its owner's does (accounts/coreDoor.ts).
+ * process (services/accounts.ts). They follow the core's agents, put what each is offered on its row (framePublisher.ts),
+ * and ask for all of them before an account is removed. What else they need of the daemon they ask as any tool of its
+ * owner's does (accounts/coreDoor.ts).
  */
 import { startAccounts } from './accounts.js'
+import { followLink } from './followLink.js'
+import { createFramePublisher } from './framePublisher.js'
 import { runServiceProcess, type CoreConnection, type ServiceProcess } from './process.js'
 import { agentsIn, processCoreApi } from './processCoreApi.js'
 
@@ -22,12 +25,16 @@ export function runAccountsService(options: AccountsServiceOptions): ServiceProc
   let core: CoreConnection | undefined
   let connect!: () => void
   const connected = new Promise<void>((resolve) => { connect = resolve })
+  const lifecycle = followLink({ each: true, frames: true })
+  const publisher = createFramePublisher(null)
+  const api = processCoreApi(options.dataDir, 'accounts')
+  api.agents.follow = lifecycle.follow
   return (options.run ?? runServiceProcess)({
     name: 'accounts',
     socketPath: options.socketPath,
     machineId: options.machineId,
     token: options.token,
-    requests: (options.start ?? startAccounts)(processCoreApi(options.dataDir, 'accounts'), {
+    requests: (options.start ?? startAccounts)(publisher.scope(api), {
       connected,
       rows: async () => {
         const agents = agentsIn(await core?.query('agents'))
@@ -36,6 +43,16 @@ export function runAccountsService(options: AccountsServiceOptions): ServiceProc
         return agents
       },
     }),
-    onConnected: (connection) => { core = connection; connect() },
+    onEvent: (payload) => { lifecycle.heard(payload) },
+    onConnected: (connection) => {
+      core = connection
+      publisher.connected(connection)
+      void lifecycle.connected((query, payload) => connection.query(query, payload))
+      connect()
+    },
+    onDisconnected: () => {
+      publisher.disconnected()
+      lifecycle.disconnected()
+    },
   })
 }

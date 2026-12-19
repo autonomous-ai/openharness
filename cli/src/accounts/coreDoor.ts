@@ -31,6 +31,8 @@ export interface CoreDoor {
    *  not known either: the agent's row then says where it runs. */
   restart(ask: { row: AgentView; sessionId: string; home: string | null; bytes: number; commandsMayEnd: boolean
     creationId: string }): Promise<Restarted>
+  /** Whether this daemon can do that. */
+  moves(): Promise<boolean>
   /** [inputId]: `program:` and a UUID. `rejected`: the agent has none of it. `unsure`: it may have, so it is never sent
    *  again. Rejects only when nothing was sent. */
   say(agentId: string, text: string, inputId: string): Promise<'taken' | 'rejected' | 'unsure'>
@@ -121,6 +123,8 @@ function endOf(answer: Record<string, unknown>, sessionId: string): Restarted | 
   }
 }
 
+const canMove = (line: Daemon): boolean => line.features?.includes('restart-home') === true
+
 export function createCoreDoor(open: () => Promise<Daemon> = () => openDaemon(whereFor(undefined))): CoreDoor {
   async function ask(type: string, payload: Record<string, unknown>): Promise<Record<string, unknown>> {
     const line = await open()
@@ -203,7 +207,7 @@ export function createCoreDoor(open: () => Promise<Daemon> = () => openDaemon(wh
       let answer: Record<string, unknown> | null
       try {
         // An older one takes no notice of `home`: it would restart the agent where it is, and say that it did.
-        if (!line.features?.includes('restart-home')) return { refused: 'unsupported' }
+        if (!canMove(line)) return { refused: 'unsupported' }
         answer = await line.request('agent_restart', {
           agentId, home, sessionId, transcriptBytes: bytes, creationId, ...(commandsMayEnd ? { endBackground: true } : {}),
         }, RESTART_MS).catch(() => null)
@@ -218,6 +222,10 @@ export function createCoreDoor(open: () => Promise<Daemon> = () => openDaemon(wh
         end = status && endOf(status, sessionId)
       }
       return end ?? unconfirmed()
+    },
+    async moves() {
+      const line = await open()
+      try { return canMove(line) } finally { line.close() }
     },
     async say(agentId, text, inputId) {
       const line = await open()

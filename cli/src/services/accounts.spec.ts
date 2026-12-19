@@ -59,7 +59,8 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers()
   vi.restoreAllMocks()
-  rmSync(root, { recursive: true, force: true })
+  // A choice still being made as its case ends may write once more.
+  rmSync(root, { recursive: true, force: true, maxRetries: 5 })
   rmSync(LINKED_FILE, { force: true })
 })
 
@@ -473,10 +474,12 @@ function refused(at: number): string {
 
 describe('an agent that stops at its limit', () => {
   let path = '', at = 0
+  /** A stop is looked for once its file is quiet, and then every account is read. */
+  const soon = (check: () => unknown) => vi.waitFor(check, { timeout: 10_000 })
   const resets = () => Math.round((at + 3 * HOUR) / 1000) * 1000
   const row = (over: Partial<AgentView> = {}): AgentView =>
     ({ agentId: 'one', engine: 'claude', claudeHome: join(home, 'work'), model: null, transcriptPath: path, frameEpoch: 'core:1', ...over }) as AgentView
-  const room = (usedPercent: number): UsageWindow => ({ window: 'five_hour', usedPercent, resetsAt: at + 3 * HOUR, at: Date.now() })
+  const room = (usedPercent: number): UsageWindow => ({ window: 'five_hour', usedPercent, resetsAt: resets(), at: Date.now() })
   beforeEach(() => {
     at = Date.now()
     link('work'); link('spare')
@@ -496,7 +499,7 @@ describe('an agent that stops at its limit', () => {
     const service = up()
     await service.ask('accounts_update', { engine: 'claude', action: 'rename', id: idOf('spare'), name: 'Spare' })
     stop(service)
-    await vi.waitFor(() => expect(service.published).toEqual([['one', { accountState: offered() }]]))
+    await soon(() => expect(service.published).toEqual([['one', { accountState: offered() }]]))
     expect(await choices(service)).toEqual([{ agentId: 'one', state: offered(), from: 'Account 1', to: 'Spare', codex: false }])
     for (const said of [JSON.stringify(service.published), logged.join('\n')]) expect(said).not.toMatch(/example|Spare|accounts-service-/i)
     // The next look at the same agent has nothing new.
@@ -510,7 +513,7 @@ describe('an agent that stops at its limit', () => {
     usage.spare = { key: Y, windows: [room(100)] }; usage.third = { key: W, windows: [room(10)] }
     const service = up()
     stop(service)
-    await vi.waitFor(() => expect(service.published).toHaveLength(1))
+    await soon(() => expect(service.published).toHaveLength(1))
     expect(service.published[0][1].accountState).toMatchObject({ show: 'choice', to: idOf('third') })
   })
 
@@ -521,16 +524,16 @@ describe('an agent that stops at its limit', () => {
     const service = up()
     usage.spare = null
     stop(service)
-    await vi.waitFor(() => expect(service.published.at(-1)?.[1].accountState).toMatchObject({ show: 'choice', to: idOf('third') }))
-    await vi.waitFor(() => expect(other.sent.flatMap((each) => each.cooldowns ?? [])).toContainEqual(expect.objectContaining({ key: X, window: 'five_hour', until: resets() })))
+    await soon(() => expect(service.published.at(-1)?.[1].accountState).toMatchObject({ show: 'choice', to: idOf('third') }))
+    await soon(() => expect(other.sent.flatMap((each) => each.cooldowns ?? [])).toContainEqual(expect.objectContaining({ key: X, window: 'five_hour', until: resets() })))
   })
 
   it('a limit another computer tells of changes a choice that is open', async () => {
     const service = up()
     stop(service)
-    await vi.waitFor(() => expect(service.published).toHaveLength(1))
+    await soon(() => expect(service.published).toHaveLength(1))
     await service.ask('accounts_sync', { at: Date.now(), cooldowns: [{ engine: 'claude', key: Y, window: 'five_hour', until: at + HOUR, hitAt: Date.now() }] }, AWAY)
-    await vi.waitFor(() => expect(service.published.at(-1)).toEqual(['one', { accountState: expect.objectContaining({ show: 'none', to: idOf('spare') }) }]))
+    await soon(() => expect(service.published.at(-1)).toEqual(['one', { accountState: expect.objectContaining({ show: 'none', to: idOf('spare') }) }]))
     expect(await choices(service)).toEqual([expect.objectContaining({ from: 'Account 1', to: 'Account 2' })])
   })
 
@@ -538,10 +541,10 @@ describe('an agent that stops at its limit', () => {
     people.spare = { state: 'out' }
     const service = up()
     stop(service)
-    await vi.waitFor(() => expect(service.published.at(-1)?.[1].accountState).toMatchObject({ show: 'choice', why: 'signed_out', to: idOf('spare') }))
+    await soon(() => expect(service.published.at(-1)?.[1].accountState).toMatchObject({ show: 'choice', why: 'signed_out', to: idOf('spare') }))
     people.spare = signedIn(Y)
     await service.ask('accounts_list', { refresh: idOf('spare') })
-    await vi.waitFor(() => expect(service.published.at(-1)?.[1].accountState).toEqual(offered()))
+    await soon(() => expect(service.published.at(-1)?.[1].accountState).toEqual(offered()))
   })
 
   it('names one that only another computer is signed in to', async () => {
@@ -549,7 +552,7 @@ describe('an agent that stops at its limit', () => {
     other.answer = holds([there(Y)], record(Y, 'Elsewhere'))
     const service = up()
     stop(service)
-    await vi.waitFor(() => expect(service.published.at(-1)?.[1].accountState).toEqual({ show: 'choice', why: 'signed_out', stop: expect.any(String), from: idOf('work'), resetsAt: resets() }))
+    await soon(() => expect(service.published.at(-1)?.[1].accountState).toEqual({ show: 'choice', why: 'signed_out', stop: expect.any(String), from: idOf('work'), resetsAt: resets() }))
     expect(await choices(service)).toEqual([expect.objectContaining({ from: 'Account 1', to: 'Elsewhere' })])
     expect(JSON.stringify(service.published)).not.toContain(Y)
   })
@@ -563,18 +566,18 @@ describe('an agent that stops at its limit', () => {
   ])('the choice goes when %s', async (_, happens) => {
     const service = up()
     stop(service)
-    await vi.waitFor(() => expect(service.published).toHaveLength(1))
+    await soon(() => expect(service.published).toHaveLength(1))
     happens(service)
-    await vi.waitFor(async () => expect(await choices(service)).toEqual([]))
+    await soon(async () => expect(await choices(service)).toEqual([]))
   })
 
   it('a row whose choice is gone is cleared', async () => {
     const service = up()
     stop(service)
-    await vi.waitFor(() => expect(service.published).toHaveLength(1))
+    await soon(() => expect(service.published).toHaveLength(1))
     people.work = { state: 'out' }
     await list(service)
-    await vi.waitFor(() => expect(service.published.slice(1)).toEqual([['one', {}]]))
+    await soon(() => expect(service.published.slice(1)).toEqual([['one', {}]]))
   })
 
   it('a core that brings no agent back on another account: no choice, and nothing is read for one', async () => {
@@ -584,7 +587,7 @@ describe('an agent that stops at its limit', () => {
     } })
     let core = 0
     stop(service)
-    await vi.waitFor(() => expect(core).toBe(1))
+    await soon(() => expect(core).toBe(1))
     await settled()
     expect([service.published, await choices(service), asked]).toEqual([[], [], []])
   })
@@ -597,7 +600,7 @@ describe('an agent that stops at its limit', () => {
     } })
     expect(service.published).toEqual([])
     stop(silent)
-    await vi.waitFor(() => expect(silent.published).toEqual([['one', { accountState: offered() }]]))
+    await soon(() => expect(silent.published).toEqual([['one', { accountState: offered() }]]))
     expect(logged.filter((line) => line.includes('EMADEUP'))).toHaveLength(2)
   })
 
@@ -607,16 +610,56 @@ describe('an agent that stops at its limit', () => {
       look: async () => ({ state: 'idle', dialog: null, commands: 2 }),
     } })
     stop(service)
-    await vi.waitFor(() => expect(service.published[0]?.[1].accountState).toMatchObject({ commands: 2 }))
+    await soon(() => expect(service.published[0]?.[1].accountState).toMatchObject({ commands: 2 }))
   })
 
-  it('another engine\'s agent, or one with no stop, is shown nothing', async () => {
+  it('a guest\'s agent, another engine\'s, one with no stop and one whose limit has reset are shown nothing', async () => {
+    // As when the computer slept.
+    const service = up({ now: () => at + 3 * HOUR + MINUTE })
+    const tell = (agentId: string, text: string, over: Partial<AgentView> = {}): void => {
+      const transcriptPath = join(folder('work/projects/p'), `${agentId}.jsonl`)
+      writeFileSync(transcriptPath, text)
+      service.tell({ kind: 'running', session: row({ agentId, transcriptPath, ...over }) })
+    }
+    const later = refused(at + 10 * MINUTE)
+    tell('reset', refused(at))
+    tell('guest', later, { guest: 'guest@example.invalid' })
+    tell('hermes', later, { engine: 'hermes' })
+    tell('fine', '')
+    // Looked at one after another, so those before it have been.
+    tell('last', later)
+    service.tell({ kind: 'purged', agentId: 'gone', sessionIds: [] })
+    await soon(() => expect(service.published).toHaveLength(1))
+    expect(service.published[0][0]).toBe('last')
+    expect((await choices(service)).map(({ agentId }) => agentId)).toEqual(['last'])
+  })
+
+  it('agents that can\'t be read as it starts lose nothing that is kept for them', async () => {
+    const file = join(root, 'data', 'accounts-state.json'), kept = JSON.stringify({ v: 1, picks: [{ agentId: 'one', at: 1 }] })
+    writeFileSync(file, kept, { mode: 0o600 })
+    up({ rows: async () => { throw Object.assign(new Error('x'), { code: 'AGENTS_UNREAD' }) } })
+    await soon(() => expect(logged).toContain('[accounts] agents not looked at · AGENTS_UNREAD'))
+    expect(readFileSync(file, 'utf8')).toBe(kept)
+  })
+
+  it('names System default as that, where its account has no name', async () => {
+    people['claude default'] = signedIn(W)
     const service = up()
-    service.tell({ kind: 'running', session: row({ agentId: 'two', engine: 'hermes' }) })
-    service.tell({ kind: 'running', session: row() })
-    service.tell({ kind: 'ended', agentId: 'two' })
-    await settled()
-    expect([service.published, await choices(service)]).toEqual([[], []])
+    stop(service, { claudeHome: null, transcriptPath: path = join(folder('.claude/projects/p'), 'one.jsonl') })
+    await soon(async () => expect(await choices(service)).toEqual([expect.objectContaining({ from: 'System default', to: 'Account 2' })]))
+  })
+
+  it('names no account to go to when none is known to come back', async () => {
+    const service = up()
+    await list(service)
+    people.spare = { state: 'out' }
+    await service.ask('accounts_sync', { at: Date.now(), cooldowns: [{ engine: 'claude', key: Y, window: 'five_hour', until: at + HOUR, hitAt: Date.now() }] }, AWAY)
+    stop(service)
+    await soon(async () => expect(await choices(service)).toEqual([expect.objectContaining({ from: 'Account 1', to: 'Account 1' })]))
+    // Its own folder can't be read any more, so not even that one is known to.
+    people.work = { state: 'unknown' }
+    await list(service)
+    await soon(async () => expect(await choices(service)).toEqual([expect.objectContaining({ from: 'Account 1', to: null })]))
   })
 
   it('what was kept for agents that are no more goes as it starts', async () => {
@@ -625,7 +668,7 @@ describe('an agent that stops at its limit', () => {
     writeFileSync(file, JSON.stringify({ v: 1, picks: [picked('gone'), picked('one')] }), { mode: 0o600 })
     const before = readFileSync(file, 'utf8')
     up({ rows: async () => [row()] })
-    await vi.waitFor(() => expect(readFileSync(file, 'utf8')).not.toBe(before))
+    await soon(() => expect(readFileSync(file, 'utf8')).not.toBe(before))
     expect(readFileSync(file, 'utf8')).not.toContain('gone')
     expect(readFileSync(file, 'utf8')).toContain('one')
   })

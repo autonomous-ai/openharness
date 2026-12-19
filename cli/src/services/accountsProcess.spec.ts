@@ -51,7 +51,7 @@ describe('the accounts in their own process', () => {
     void deps.connected!.then(() => { connected = true })
     await new Promise((resolve) => setImmediate(resolve))
     expect(connected).toBe(false)
-    options.onConnected!({ query: vi.fn() } as never)
+    options.onConnected!({ query: vi.fn(async () => ({})) } as never)
     await deps.connected
   })
 

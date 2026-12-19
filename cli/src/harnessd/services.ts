@@ -97,11 +97,13 @@ export const SERVICE_HOSTS: Readonly<Record<string, ServiceHostSpec>> = {
   // a probe starts, four at once, are processes of their own, outside this budget. The home bridge
   // (services/homeBridge.ts) runs one timer, a look at /proc every 10 minutes, only while ~/.harness bridges the old
   // paths after the move to the XDG folders on Linux, and nothing after. The accounts (services/accounts.ts) hold a few
-  // hundred small records and run no timer: the engines' own status commands, one at a time of each engine, only for a list.
+  // hundred small records, and each agent's row with one watch on its transcript (accounts/watch.ts). They run no timer but
+  // for an agent at its limit, and the engines' own status commands, one at a time of each engine, only for a list or such
+  // an agent.
   // Here they cost the edge host about 1 MiB at idle, and no CPU that shows (e2e/footprint.e2e.ts, 2026-12-19).
   // A harness stopped while the host is down still closes the harnesses it started: held for the cleanup.
   edge: { services: ['workspaces', 'usage', 'monitor', 'projects', 'handoff', 'recaps', 'windowNames', 'shell', 'connectors', 'sharedMachines', 'agentCleanup', 'messages', 'osDevice', 'engineProbe', 'homeBridge', 'accounts'], heapLimitMiB: 384, rssLimitMiB: 768,
-    hears: { agentCleanup: ['stopped'] }, frameParts: { workspaces: { fields: ['project', 'gitContext'] } } },
+    hears: { agentCleanup: ['stopped'] }, frameParts: { workspaces: { fields: ['project', 'gitContext'] }, accounts: { fields: ['accountState'] } } },
   // The orchestrator (services/orchestratorProcess.ts), an experiment: started only once it is on, for a
   // saved project or a request (core/api.ts `EXPERIMENTS`). Its projects' files and the frames of their
   // Directors; the agents it runs are the core's.
