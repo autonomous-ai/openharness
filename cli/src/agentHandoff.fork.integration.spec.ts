@@ -1,6 +1,7 @@
 // Cross-unit seams of the A2/A3 fork handoff, with the real modules on each side rather than fakes:
 //  - the fork record as cli.ts builds it at `agent_fork` → registry.openPendingAgent (normalizer) → the stopped
 //    copy (StoppedAgentStore save/get, through strictPersistedRow) → lib/agentHandoff.ts inheritance;
+//  - the same record through the fork's first hook (registry.register) → lib/agentTokenUsage.ts's count;
 //  - lib/agentHandoff.ts's transcript gate and lookup wired to the real registry.validTranscriptPath and
 //    sessionRepair.findResumedTranscript, as cli.ts wires them (`backend.handoffRequestProvider`);
 //  - lib/handoffDiscovery.ts (through cli.ts's `handoffProviderDeps`) over the real sessionRepair searches: Claude only
@@ -201,6 +202,27 @@ describe('fork record → registry → stopped copy → inheritance (real module
     await expect(m.prepareAgentHandoff(cliDeps(m, [parent, fork]), { agentId: fork.agentId, changeId: CHANGE, targetEngine: 'codex' }))
       .rejects.toMatchObject({ code: 'IDENTITY_UNAVAILABLE' })
     expect(existsSync(join(ws, '.harness'))).toBe(false)
+  })
+})
+
+describe('fork record → registry → its first hook → what it counts (real modules)', () => {
+  it('a bound fork counts its own tokens, not those of the conversation it copied', async () => {
+    const m = await modules()
+    const { AgentTokenUsageCache } = await import('./lib/agentTokenUsage.js')
+    const fork = (await m.registry.openPendingAgent({
+      engine: 'claude', runtimes: [{ backend: 'tmux', paneId: '%8' }], cwd: ws, forkedFrom: { agentId: 'parent-1', name: 'Parent', sessionId: PARENT_SESSION },
+    }))!
+    // Claude's copy names the fork's session on every record and keeps the source's times.
+    const answer = (id: string, at: number, output: number): string => JSON.stringify({ type: 'assistant', sessionId: FOUND_SESSION, timestamp: iso(at),
+      requestId: id, message: { id, usage: { input_tokens: 0, output_tokens: output, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } } }) + '\n'
+    const transcriptPath = join(projects, '-ws', `${FOUND_SESSION}.jsonl`)
+    mkdirSync(join(transcriptPath, '..'), { recursive: true })
+    writeFileSync(transcriptPath, answer('copied', fork.registeredAt - 60_000, 1_000) + answer('own', fork.registeredAt + 60_000, 7))
+    await m.registry.register({ sessionId: FOUND_SESSION, transcriptPath, tmuxPane: '%8', cwd: ws })
+    const bound = m.registry.byAgent(fork.agentId)!
+    expect(bound.sessionId).toBe(FOUND_SESSION)
+    const usage = new AgentTokenUsageCache(join(data, 'usage'))
+    try { expect((await usage.read(bound))?.totalTokens).toBe(7) } finally { usage.dispose(); await usage.settled() }
   })
 })
 

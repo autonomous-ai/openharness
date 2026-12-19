@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { performance } from 'node:perf_hooks'
+import { isDeepStrictEqual } from 'node:util'
 import { join } from 'path'
 import { processLockIdentity, processStartMarker } from './processLiveness.js'
 import { REGISTRY_WRITE_DEADLINE_MS } from './registryPersistence.js'
@@ -3334,6 +3335,24 @@ describe('who started it', () => {
     expect(reloaded.registry.byAgent(pending.agentId)?.guest).toBe('kim@acme.io')
   })
 
+  it('keeps what it was forked from through the hooks that rebuild the row, on disk and after a reload', async () => {
+    const forkedFrom = { agentId: 'p', name: 'Parent', sessionId: 'p-sess', transcriptPath: '/x/p-sess.jsonl' }
+    const transcriptPath = join(dataDir, 'session-fork.jsonl')
+    writeFileSync(transcriptPath, '{}\n')
+    const { registry } = await loadRegistryModule()
+    registry.load()
+    const fork = (await registry.openPendingAgent({ engine: 'claude', runtimes: [{ backend: 'tmux', paneId: '%33' }], cwd: '/tmp/f', forkedFrom }))!
+    const hook = { sessionId: 'session-fork', transcriptPath, tmuxPane: '%33', cwd: '/tmp/f' }
+    expect((await registry.register(hook))?.entry.forkedFrom).toEqual(forkedFrom)
+    // Each prompt's hook binds the same conversation again.
+    await registry.register(hook)
+    expect(registry.byAgent(fork.agentId)?.forkedFrom).toEqual(forkedFrom)
+    await registry.flush()
+    const { registry: reloaded } = await loadRegistryModule()
+    reloaded.load()
+    expect(reloaded.byAgent(fork.agentId)).toMatchObject({ sessionId: 'session-fork', forkedFrom })
+  })
+
   it('keeps which harness here started it, beside startedBy, through a reload and the hook that rebuilds the row', async () => {
     const transcriptPath = join(dataDir, 'session-child.jsonl')
     writeFileSync(transcriptPath, '{}\n')
@@ -3582,6 +3601,61 @@ describe('fork origin record — persistence edges', () => {
     expect(third.byAgent(entry.agentId)?.forkedFrom).toEqual(origin)
   })
 
+  /** A fork bound to its own copy, and the hook that binds its pane to another conversation. */
+  async function boundFork() {
+    const { registry } = await loadRegistryModule()
+    registry.load()
+    const { agentId } = (await registry.openPendingAgent({ engine: 'claude', runtimes: [{ backend: 'tmux', paneId: '%14' }], cwd: '/tmp/w', forkedFrom: origin }))!
+    const bind = (sessionId: string, tmuxPane = '%14') => {
+      const transcriptPath = join(dataDir, `${sessionId}.jsonl`)
+      writeFileSync(transcriptPath, '{}\n')
+      return registry.register({ sessionId, transcriptPath, tmuxPane, cwd: '/tmp/w' })
+    }
+    return { registry, agentId, bind }
+  }
+
+  // Kept, a Change agent after a /clear would hand over the source's history, which the person had cleared, and an older
+  // conversation resumed here would lose everything before the fork from its count.
+  it('drops the fork origin once the fork moves to another conversation', async () => {
+    const { registry, agentId, bind } = await boundFork()
+    await bind('the-copy')
+    await bind('after-clear')
+    expect(registry.byAgent(agentId)).toMatchObject({ sessionId: 'after-clear' })
+    expect(registry.byAgent(agentId)).not.toHaveProperty('forkedFrom')
+    expect(onDisk().find(r => r.agentId === agentId)).not.toHaveProperty('forkedFrom')
+  })
+
+  it('drops the fork origin when the first conversation it opens is the source\'s own', async () => {
+    const { registry, agentId, bind } = await boundFork()
+    await bind(origin.sessionId)
+    expect(registry.byAgent(agentId)).toMatchObject({ sessionId: origin.sessionId })
+    expect(registry.byAgent(agentId)).not.toHaveProperty('forkedFrom')
+  })
+
+  it('drops the fork origin with the conversation: let go for a fresh start, or taken by another agent', async () => {
+    const { registry, agentId, bind } = await boundFork()
+    await bind('the-copy')
+    await unbindRegistrySession(registry, 'the-copy')
+    expect(registry.byAgent(agentId)).toMatchObject({ sessionId: '', active: true })
+    expect(registry.byAgent(agentId)).not.toHaveProperty('forkedFrom')
+
+    const second = (await registry.openPendingAgent({ engine: 'claude', runtimes: [{ backend: 'tmux', paneId: '%15' }], cwd: '/tmp/w', forkedFrom: origin }))!
+    await bind('second-copy', '%15')
+    await bind('second-copy')
+    expect(registry.byAgent(agentId)).toMatchObject({ sessionId: 'second-copy' })
+    expect(registry.byAgent(second.agentId)).toMatchObject({ sessionId: '', active: true })
+    expect(registry.byAgent(second.agentId)).not.toHaveProperty('forkedFrom')
+  })
+
+  // The next engine started in that shell is a conversation of its own.
+  it.each([['in place', false], ['under a new id', true]] as const)('a shell a fork leaves %s is forked from nothing', async (_where, separateShell) => {
+    const { registry, agentId } = await boundFork()
+    const shell = (await releaseRegistryEngine(registry, agentId, separateShell))!
+    expect(shell.engine).toBe('terminal')
+    expect(shell.agentId === agentId).toBe(!separateShell)
+    expect(shell).not.toHaveProperty('forkedFrom')
+  })
+
   it('loads a legacy two-key fork origin without adding keys', async () => {
     const { registry } = await loadRegistryModule()
     registry.load()
@@ -3592,6 +3666,84 @@ describe('fork origin record — persistence edges', () => {
     const { registry: reloaded } = await loadRegistryModule()
     reloaded.load()
     expect(reloaded.byAgent(entry.agentId)?.forkedFrom).toEqual({ agentId: 'p', name: 'P' })
+  })
+})
+
+describe('every field of a row at a bind', () => {
+  beforeEach(() => { dataDir = mkdtempSync(join(tmpdir(), 'adapter-bindfields-')) })
+  afterEach(async () => {
+    await settleRegistries()
+    rmSync(dataDir, { recursive: true, force: true })
+    delete process.env.ADAPTER_DATA_DIR
+    delete process.env.CLAUDE_PROJECTS_DIR
+    delete process.env.CODEX_HOME
+    delete process.env.CURSOR_HOME
+  })
+
+  /** What a bind does not keep, and why. Everything else a row has, it keeps: `register` rebuilds the row from named
+   *  fields, and one it does not name is lost at the engine's first hook. */
+  const NOT_KEPT: Partial<Record<keyof RegisteredSession, string>> = {
+    launch: 'the hook is the engine reporting: whatever the launch was, it is over',
+    creationId: 'the engine ran and has its first task: a later launch must never read it again',
+    previousAgentId: 'of the shell an exit left, gone once an engine runs there',
+    launcherId: 'of old records alone: the agent id is read from it at load',
+    touchedAt: 'when this bind changed the row',
+    lastHookAt: 'when this bind\'s hook came',
+  }
+
+  /** A row with every field, each a value a bind would have to carry: `Required`, so a field added to the row fails the
+   *  typecheck here until it has one, and then the test below until the bind names it or the list says why not. */
+  const everyField = (row: RegisteredSession): Required<RegisteredSession> => ({
+    // What the bind itself is made of: the row's own.
+    schemaVersion: 2, agentId: row.agentId, sessionId: row.sessionId, engine: row.engine, active: row.active,
+    transcriptPath: row.transcriptPath, projectDir: row.projectDir, cwd: row.cwd, runtimes: row.runtimes,
+    primaryRuntimeKey: row.primaryRuntimeKey, tmuxPane: row.tmuxPane,
+    processIdentity: processIdentity(4242), terminalHost: true, resumeOnly: true,
+    boundAt: 5, registeredAt: 5, touchedAt: 5, lastHookAt: 5, lastTranscriptAt: 5, lastOpenedAt: 5,
+    launch: { state: 'failed', error: 'START_TIMEOUT' },
+    identityHold: 'held', admissionHold: 'held', interpretationHold: 'held', evidenceRevision: 7,
+    externalResume: {
+      token: '0'.repeat(36), request: { sessionId: row.sessionId, engine: 'claude' }, takeOver: 'idle', phase: 'admitted',
+      session: { sessionId: row.sessionId, engine: 'claude', cwd: '/tmp/w', origin: 'terminal', title: 'T', mtime: 1, transcriptPath: null },
+    },
+    closePlan: { id: '0'.repeat(36), requestedAt: 5, identity: 'identity', state: 'waiting' },
+    gateway: 'ori', grid: { baseUrl: 'https://grid.example', model: null }, gridWebSearch: 'on', scmLaunch: { kind: 'git' },
+    gridLaunch: { networkId: 'grid-1', networkName: 'Grid', baseUrl: 'https://grid.example/relay/v1', apiKey: 'fixture' },
+    subscriptionModel: 'opus', launchModel: { model: 'opus', effort: 'high' }, launchArgs: ['--verbose'], browser: true,
+    previousAgentId: 'gone-agent', creationId: 'creation-0123456789', launcherId: 'legacy',
+    codexHome: '/tmp/codex', claudeHome: '/tmp/claude', hermesHome: '/tmp/hermes', hermesHomeDerived: true,
+    openclawStateDir: '/tmp/claw', openclawLocal: '/tmp/claw', earlierSessionIds: ['earlier'],
+    firstTask: 'a task', firstTaskTyped: { text: 'a task', at: 5 },
+    dsh: 'autonomous/fixture', dshRuntime: 'runtime', agent: 'reviewer', bypassPermission: true, permissionMode: 'plan',
+    forkedFrom: { agentId: 'p', name: 'Parent', sessionId: 'p-sess', transcriptPath: '/x/p-sess.jsonl' },
+    startedBy: 'agent', parentAgentId: 'lead-1', guest: 'kim@acme.io',
+    defaultName: 'My work', source: 'startup', title: 'Kept', quietTitle: 'Quiet', model: 'opus', cliVersion: '2.1.0',
+  })
+  /** These sit on a second row: OpenClaw's own, a task typed (never beside one still to type) and a resume (its launch is
+   *  always over). */
+  const ON_OPENCLAW: Array<keyof RegisteredSession> = ['openclawStateDir', 'openclawLocal', 'firstTaskTyped', 'resumeOnly']
+
+  it('is kept, or is on the list with why', async () => {
+    const { registry } = await loadRegistryModule()
+    registry.load()
+    const transcriptPath = join(dataDir, 'every-field.jsonl')
+    writeFileSync(transcriptPath, '{}\n')
+    const keys = Object.keys(everyField({} as RegisteredSession)) as Array<keyof RegisteredSession>
+    const lost: string[] = []
+    for (const [hook, fields] of [
+      [{ engine: 'claude', sessionId: 'every-field', transcriptPath, tmuxPane: '%40', cwd: '/tmp/w' }, keys.filter(key => !ON_OPENCLAW.includes(key))],
+      [{ engine: 'openclaw', sessionId: 'agent:main:every-field', tmuxPane: '%41', cwd: '/tmp/w' }, ON_OPENCLAW],
+    ] as const) {
+      const { agentId } = (await registry.openPendingAgent({ engine: hook.engine, runtimes: [{ backend: 'tmux', paneId: hook.tmuxPane }], cwd: '/tmp/w' }))!
+      await registry.register(hook)
+      const row = registry.byAgent(agentId)!
+      const all = everyField(structuredClone(row))
+      Object.assign(row, Object.fromEntries(fields.map(key => [key, all[key]])))
+      await registry.register(hook)
+      const bound = registry.byAgent(agentId)!
+      lost.push(...fields.filter(key => !isDeepStrictEqual(bound[key], all[key])))
+    }
+    expect(lost.sort()).toEqual(Object.keys(NOT_KEPT).sort())
   })
 })
 
