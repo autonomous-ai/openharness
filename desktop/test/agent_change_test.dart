@@ -291,7 +291,6 @@ AppNotifier fixture(
   bool companion = false,
   String? harnessId,
   String sourceEngine = 'codex',
-  String? claudeHome,
   String? codexHome,
   MemoryStore? store,
 }) {
@@ -310,7 +309,6 @@ AppNotifier fixture(
     closeSupported: true,
     terminalAvailable: true,
     permissionMode: 'ask',
-    claudeHome: claudeHome,
     codexHome: codexHome,
     project: const AgentProject(name: 'work', cwd: '/projects/work'),
     dsh:
@@ -1688,29 +1686,6 @@ void main() {
       );
     });
 
-    test('a same-engine change to another account closes and creates with claudeHome', () async {
-      final connection = ProfileConnection();
-      final app = fixture(connection, sourceEngine: 'claude');
-      app.stateOf('m')!.localOnly = true;
-      addTearDown(app.dispose);
-      await app.addAgentToSwarm('m', 'a0');
-      expect(
-        await app.changeAgent(
-          'm',
-          'a0',
-          'claude',
-          profile: '/home/me/.claude-work',
-        ),
-        isNull,
-      );
-      expect(connection.events, ['save/stop', 'start']);
-      expect(
-        connection.creations.single,
-        containsPair('claudeHome', '/home/me/.claude-work'),
-      );
-      expect(connection.creations.single, isNot(contains('codexHome')));
-    });
-
     test('using another account runs this pane on it', () async {
       final connection = ProfileConnection();
       final app = fixture(connection, sourceEngine: 'codex');
@@ -1801,9 +1776,8 @@ void main() {
       connection.plainUsage = true;
       final rows = await app.agentProfiles('m', 'claude');
       expect(rows.first.key, 'default');
-      expect(rows.first.id, swarmProfileId('m', 'claude', 'default'));
       // The plain read answers Claude first, then Codex: Claude's 88% used wins.
-      expect(rows.first.percentLeft, 12);
+      expect(rows.first.usedPercent, 88);
       expect(connection.usageReads.any((r) => r.isEmpty), isTrue);
     });
 
@@ -1852,28 +1826,6 @@ void main() {
       return search;
     }
 
-    test('a Codex pane on the default account has the default row current and no change', () async {
-      final connection = ProfileConnection();
-      final app = fixture(connection, sourceEngine: 'codex');
-      app.stateOf('m')!.localOnly = true;
-      addTearDown(app.dispose);
-      final search = await pick(app);
-      final row = search.rows.firstWhere((r) => r.title == 'Codex · Default');
-      expect(row.current, isTrue);
-      expect(row.agentProfile, 'default');
-      expect(
-        search.rows.firstWhere((r) => r.title == 'Codex · A').current,
-        isFalse,
-      );
-      await app.addAgentToSwarm('m', 'a0');
-      expect(
-        await app.changeAgent('m', 'a0', 'codex', profile: 'default'),
-        isNull,
-      );
-      expect(connection.events, isEmpty);
-      expect(connection.creations, isEmpty);
-    });
-
     test('Codex and default accounts are read by their computed ids', () async {
       final connection = ProfileConnection();
       final app = fixture(connection, sourceEngine: 'claude');
@@ -1887,29 +1839,6 @@ void main() {
       expect(ids, contains(swarmProfileId('m', 'codex', '/home/me/.codex-a')));
       expect(ids, isNot(contains('/home/me/.codex-a')));
     });
-
-    test(
-      'a Claude agent on a folder marks the row whose id is that folder\'s',
-      () async {
-        final connection = ProfileConnection();
-        final app = fixture(
-          connection,
-          sourceEngine: 'claude',
-          claudeHome: '/home/me/.claude-work',
-        );
-        app.stateOf('m')!.localOnly = true;
-        addTearDown(app.dispose);
-        final search = await pick(app);
-        expect(
-          search.rows.firstWhere((r) => r.title == 'Claude · Work').current,
-          isTrue,
-        );
-        expect(
-          search.rows.firstWhere((r) => r.title == 'Claude · Default').current,
-          isFalse,
-        );
-      },
-    );
 
     test('usage is cached for five minutes and read for at most 8 accounts per engine', () async {
       final connection = ProfileConnection();

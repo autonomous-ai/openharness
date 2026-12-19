@@ -288,26 +288,22 @@ class AgentForkAttempt {
   Future<ForkAgentResult>? get pending => _inFlight;
 }
 
-/// One account an engine can run under on a machine, as Change agent offers it.
+/// One account an engine can run under on a machine, as Change agent offers it to an agent of another engine.
 class AgentProfile {
   const AgentProfile({
-    required this.id,
     required this.key,
     required this.label,
     this.path,
-    this.percentLeft,
+    this.usedPercent,
   });
-
-  /// The account's Swarm profile id ([swarmProfileId]): what `usage_read` and the current-account check use.
-  final String id;
 
   /// What [AppNotifier.changeAgent] is given: the folder, or `'default'` for the default account.
   final String key;
   final String label;
   final String? path;
 
-  /// Null when the machine could not read this account's usage.
-  final int? percentLeft;
+  /// Null when the machine could not read this account's usage, or was not asked.
+  final double? usedPercent;
 }
 
 /// Null and `'default'` both mean the machine's default account.
@@ -15258,7 +15254,8 @@ class AppNotifier extends ChangeNotifier {
   }
 
   /// What `usage_read` last said per account, kept so opening the picker again does not call the vendors again.
-  final _usageCache = <(String, String, String), ({DateTime at, int? left})>{};
+  final _usageCache =
+      <(String, String, String), ({DateTime at, double? used})>{};
   static const _usageFresh = Duration(minutes: 5);
   static const _usageReadsPerEngine = 8;
 
@@ -15266,12 +15263,13 @@ class AppNotifier extends ChangeNotifier {
   static String _codexDefaultHome() =>
       Platform.environment['CODEX_HOME'] ?? '${homeDir()}/.codex';
 
-  /// The accounts [engine] runs under on [machineId], each with the share of its limit left when
+  /// The accounts [engine] runs under on [machineId], each with what is used of its limit when [usage] is asked for and
   /// the machine can read it. Empty for any other engine or when the machine does not answer.
   Future<List<AgentProfile>> agentProfiles(
     String machineId,
-    String engine,
-  ) async {
+    String engine, {
+    bool usage = true,
+  }) async {
     if (engine != 'claude' && engine != 'codex') return const [];
     // Only this computer's own daemon is asked. Profile requests are sealed for the relay, so that is
     // no longer what keeps another computer's accounts out of here.
@@ -15319,7 +15317,7 @@ class AppNotifier extends ChangeNotifier {
           }(),
     ];
     // One account has no choice to show, so its usage is not worth a vendor call.
-    var budget = profiles.length > 1 ? _usageReadsPerEngine : 0;
+    var budget = usage && profiles.length > 1 ? _usageReadsPerEngine : 0;
     return Future.wait([
       for (final p in profiles)
         () async {
@@ -15329,11 +15327,11 @@ class AppNotifier extends ChangeNotifier {
                   clock.now().difference(cached.at) >= _usageFresh) &&
               budget > 0) {
             budget--;
-            int? left;
+            double? used;
             try {
               // An old CLI does not know profile reads: its plain read answers both
               // engines' default accounts, so take the one for this engine.
-              final usage = parseUsageReadResult(
+              final read = parseUsageReadResult(
                 await _conn(machineId).request(
                   'usage_read',
                   payload: p.legacy
@@ -15346,23 +15344,20 @@ class AppNotifier extends ChangeNotifier {
               );
               final tightest =
                   (p.legacy
-                          ? usage
+                          ? read
                                 .where((u) => u.provider.name == engine)
                                 .firstOrNull
-                          : usage.firstOrNull)
+                          : read.firstOrNull)
                       ?.tightest;
-              if (tightest != null) {
-                left = (100 - tightest.usedPercent).round().clamp(0, 100);
-              }
+              used = tightest?.usedPercent;
             } catch (_) {}
-            cached = _usageCache[key] = (at: clock.now(), left: left);
+            cached = _usageCache[key] = (at: clock.now(), used: used);
           }
           return AgentProfile(
-            id: p.id,
             key: p.isDefault ? 'default' : p.path,
             label: p.label,
             path: p.path,
-            percentLeft: cached?.left,
+            usedPercent: cached?.used,
           );
         }(),
     ]);
@@ -17926,15 +17921,6 @@ class AppNotifier extends ChangeNotifier {
     ];
   }
 
-  /// Whether [source] already runs [engine] with [profile]: a switch to it does nothing.
-  bool _onAgent(Agent source, String engine, String? profile) =>
-      source.engine == engine &&
-      (profile == null ||
-          sameAgentProfile(
-            profile,
-            source.engine == 'claude' ? source.claudeHome : source.codexHome,
-          ));
-
   /// Why [changeAgent] refuses to switch [source] to [engine], before it looks at a switch
   /// already under way; null when it may.
   String? _agentChangeRefusal(String machineId, Agent source, String engine) {
@@ -17982,7 +17968,7 @@ class AppNotifier extends ChangeNotifier {
         .where((a) => a.id == agentId)
         .firstOrNull;
     if (source == null ||
-        _onAgent(source, engine, profile) ||
+        source.engine == engine ||
         _agentChangeRefusal(machineId, source, engine) != null) {
       return false;
     }
@@ -18008,7 +17994,7 @@ class AppNotifier extends ChangeNotifier {
     if (source == null) {
       return Future.value('This harness is no longer available.');
     }
-    if (_onAgent(source, engine, profile)) return Future.value();
+    if (source.engine == engine) return Future.value();
     if (_agentChangeRefusal(machineId, source, engine) case final refusal?) {
       return Future.value(refusal);
     }

@@ -16,6 +16,7 @@ import '../models/local_model.dart';
 import '../models/model_search_catalog.dart';
 import '../usage/models_menu_controller.dart' show subscriptionSearchId;
 import '../usage/usage_account_key.dart';
+import '../usage/usage_window.dart' show percentUsed;
 import '../core/dsh_catalog.dart';
 import '../store/experimental_harnesses.dart';
 import '../core/machine_resources.dart';
@@ -1238,7 +1239,8 @@ class SwarmSearchController extends ChangeNotifier {
       .where((a) => a.id == agentSelectionId)
       .firstOrNull;
 
-  /// The accounts of each engine on the selected agent's machine, read when it is selected.
+  /// The accounts of each engine on the selected agent's machine, read when it is selected. Its own engine has one row:
+  /// its accounts are its model chip's, and are read here only to know whether one can be added.
   final _agentProfiles = <String, List<AgentProfile>>{};
   void setAgentSelection(String machineId, String agentId) {
     agentSelectionMachineId = machineId;
@@ -1246,8 +1248,12 @@ class SwarmSearchController extends ChangeNotifier {
     _agentProfiles.clear();
     _filter();
     notifyListeners();
+    final own = agentSelection?.engine;
     for (final engine in const ['claude', 'codex']) {
-      app.agentProfiles(machineId, engine).then((profiles) {
+      if (engine == own && engine != 'claude') continue;
+      app.agentProfiles(machineId, engine, usage: engine != own).then((
+        profiles,
+      ) {
         if (agentSelectionMachineId != machineId || profiles.isEmpty) return;
         _agentProfiles[engine] = profiles;
         _filter(keepOrder: true);
@@ -1994,40 +2000,24 @@ class SwarmSearchController extends ChangeNotifier {
               : a.label.compareTo(b.label),
         );
       final current = agentSelection;
-      // The agent's account id: its folder's, or the engine's default.
-      final currentHome = current?.engine == 'claude'
-          ? current?.claudeHome
-          : current?.codexHome;
-      final currentId = current == null
-          ? null
-          : swarmProfileId(
-              agentSelectionMachineId!,
-              current.engine ?? '',
-              currentHome ?? 'default',
-            );
-      SwarmDestination row(
-        EngineIdentity engine, {
-        AgentProfile? profile,
-        bool several = false,
-      }) {
-        final isCurrent =
-            current?.engine == engine.id &&
-            (!several || profile!.id == currentId);
+      // [profile]: the one of the engine's several accounts the row is for.
+      SwarmDestination row(EngineIdentity engine, [AgentProfile? profile]) {
+        final isCurrent = current?.engine == engine.id;
         final base = engine.id == 'claude' ? 'Claude Code' : engine.label;
         return SwarmDestination(
-          id: 'engine:${engine.id}${several ? ':${profile!.key}' : ''}',
+          id: 'engine:${engine.id}${profile == null ? '' : ':${profile.key}'}',
           agentEngine: engine.id,
-          agentProfile: several ? profile!.key : null,
+          agentProfile: profile?.key,
           engine: engine.id,
-          title: several
-              ? '${engine.id == 'claude' ? 'Claude' : engine.label} · ${profile!.label}'
-              : base,
+          title: profile == null
+              ? base
+              : '${engine.id == 'claude' ? 'Claude' : engine.label} · ${profile.label}',
           detail: current == null
               ? 'Focus a harness to change its agent'
               : !canSelectAgent(engine.id)
               ? 'Not supported by this harness'
-              : several && profile!.percentLeft != null
-              ? '${profile.percentLeft}% left'
+              : profile?.usedPercent != null
+              ? '${percentUsed(profile!.usedPercent!)} used'
               : isCurrent
               ? 'Current agent'
               : engine.id == 'opencode'
@@ -2045,9 +2035,10 @@ class SwarmSearchController extends ChangeNotifier {
           if ('${engine.label} ${engine.id}'.toLowerCase().contains(
             matchQuery.toLowerCase(),
           ))
-            if ((_agentProfiles[engine.id]?.length ?? 0) > 1)
+            if (engine.id != current?.engine &&
+                (_agentProfiles[engine.id]?.length ?? 0) > 1)
               for (final profile in _agentProfiles[engine.id]!)
-                row(engine, profile: profile, several: true)
+                row(engine, profile)
             else
               row(engine),
         // Only for a machine that listed its Claude accounts.
