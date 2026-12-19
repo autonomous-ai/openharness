@@ -15,7 +15,7 @@ import { answers, silentDisk } from '../testing/silentDisk.js'
 import { ACCOUNTS_REQUESTS, startAccounts, type AccountsDeps } from './accounts.js'
 
 /** What the service starts with when it is given no parts: no engine is run here, no shell, and no daemon is asked. */
-const real = vi.hoisted(() => ({ shell: {} as Record<string, string>, asked: [] as string[], status: 0 }))
+const real = vi.hoisted(() => ({ shell: {} as Record<string, string>, asked: [] as string[], status: 0, elsewhere: async (): Promise<boolean | null> => false }))
 vi.mock('node:fs/promises', async (original) => (await import('../testing/silentDisk.js')).withSilentDisk(await original()))
 vi.mock('../lib/engineAccount.js', async (original) => ({
   ...await original<typeof import('../lib/engineAccount.js')>(),
@@ -32,6 +32,8 @@ vi.mock('../agentClient/daemon.js', async (original) => ({
   }),
 }))
 
+// The computer's own processes say nothing of made-up agents.
+vi.mock('../accounts/holders.js', () => ({ isHeldElsewhere: () => real.elsewhere() }))
 vi.mock('../accounts/computers.js', () => ({
   accountMachines: async () => [{ machineId: 'studio', name: 'Studio', state: 'ready', authMode: 'self', local: false }], isLinked: () => true,
 }))
@@ -57,7 +59,7 @@ beforeEach(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), 'accounts-service-')))
   home = join(root, 'home')
   mkdirSync(home); mkdirSync(join(root, 'data'), { mode: 0o700 })
-  now = NOW; logged = []; people = {}; usage = {}; asked = []
+  now = NOW; logged = []; real.elsewhere = async () => false; people = {}; usage = {}; asked = []
   other = { sent: [], answer: null }
   for (const level of ['log', 'info', 'warn', 'error'] as const) vi.spyOn(console, level).mockImplementation((...line) => { logged.push(line.map(String).join(' ')) })
 })
@@ -1140,6 +1142,26 @@ describe('an agent that stops at its limit', () => {
       await pick({ stop: id, action: 'switch', mayEnd: 2 })
       await soon(() => expect(last()).toMatchObject({ show: 'moved' }))
       expect(restarts.map(({ commandsMayEnd }) => commandsMayEnd)).toEqual([2])
+    })
+
+    it('a conversation that another engine has open is not switched', async () => {
+      const id = await offeredOne()
+      real.elsewhere = async () => true
+      await pick({ stop: id, action: 'switch' })
+      await soon(() => expect(last()).toMatchObject({ show: 'refused', why: 'two_panes', stop: id }))
+      expect(restarts).toEqual([])
+    })
+
+    it.each<[string, () => Promise<null>, string]>([
+      ['not even its own engine is seen to have it', async () => null, 'claude · not seen who has the conversation open'],
+      ['the look fails', async () => { throw Object.assign(new Error('/fixture/private'), { code: 'EIO' }) }, 'who has the conversation open not read · '],
+    ])('it can\'t be told who has the conversation open, as %s: it is switched, and the log says so', async (_, elsewhere, line) => {
+      const id = await offeredOne()
+      real.elsewhere = elsewhere
+      await pick({ stop: id, action: 'switch' })
+      await soon(() => expect(last()).toMatchObject({ show: 'moved' }))
+      expect(logged.filter((each) => each.includes(line)).length).toBeGreaterThan(0)
+      expect(logged.join()).not.toContain('/fixture/private')
     })
 
     it('a refusal that was read goes as it is dismissed', async () => {
