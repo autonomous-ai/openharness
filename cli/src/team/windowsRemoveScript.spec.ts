@@ -101,7 +101,7 @@ describe('what the elevated removal deletes of the Team account\'s', () => {
   it('compiles its helper in a folder of its own, SYSTEM\'s and Administrators\'', () => {
     // Add-Type writes the source and the compiled helper to the temporary folder, then loads it.
     const text = script()
-    const made = text.indexOf("$build = Join-Path $env:SystemRoot ('Temp\\harness-team-build-' + [guid]::NewGuid().ToString('N'))")
+    const made = text.indexOf("$build = Join-Path $WINDOWS ('Temp\\harness-team-build-' + [guid]::NewGuid().ToString('N'))")
     expect(made).toBeGreaterThan(-1)
     expect(text).toContain('Set-Folder $build "O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"')
     expect(text).toContain('$tempWas = $env:TEMP, $env:TMP; $env:TEMP = $build; $env:TMP = $build')
@@ -109,10 +109,12 @@ describe('what the elevated removal deletes of the Team account\'s', () => {
     expect(text).toContain('finally { $env:TEMP, $env:TMP = $tempWas; Remove-Tree $build }')
   })
 
-  it('uses no TEMP, profile or app data folder', () => {
+  it('uses no TEMP, profile or app data folder, and no Windows folder from the environment', () => {
     // But what the two TEMP lines keep and put back for the rest of the run.
     const text = script().replace('$tempWas = $env:TEMP, $env:TMP; $env:TEMP = $build; $env:TMP = $build', '').replace('$env:TEMP, $env:TMP = $tempWas', '')
-    expect(text).not.toMatch(/\$env:(TEMP|TMP)\b|GetTempPath|\$env:(USERPROFILE|LOCALAPPDATA|APPDATA)\b/)
+    expect(text).not.toMatch(/\$env:(TEMP|TMP)\b|GetTempPath|\$env:(USERPROFILE|LOCALAPPDATA|APPDATA|SystemRoot|windir)\b/i)
+    // Windows' own folder as the CLI found it (powershell.ts systemRoot), never what the caller's environment says.
+    expect(text).toContain("$WINDOWS = 'C:\\Windows'")
   })
 
   it('never walks them by path', () => {

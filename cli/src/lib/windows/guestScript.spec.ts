@@ -98,14 +98,18 @@ describe('the guest processor', () => {
 
   it('changes the batch logon right through files in a folder of its own, SYSTEM\'s and Administrators\'', () => {
     const text = processor()
-    expect(text).toContain('  $dir = Join-Path $env:SystemRoot ("Temp\\harness-guest-rights-" + [guid]::NewGuid().ToString("N"))')
+    expect(text).toContain('  $dir = Join-Path $WINDOWS ("Temp\\harness-guest-rights-" + [guid]::NewGuid().ToString("N"))')
     expect(text).toContain('  Set-Folder $dir "O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"')
     expect(text).toContain('/db (Join-Path $dir "rights.sdb") /cfg $inf')
     expect(text).toContain('} finally { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }')
   })
 
-  it('uses no TEMP, profile or app data folder', () => {
-    for (const text of [install(), processor()]) expect(text).not.toMatch(/\$env:(TEMP|TMP)\b|GetTempPath|\$env:(USERPROFILE|LOCALAPPDATA|APPDATA)\b/)
+  it('uses no TEMP, profile or app data folder, and no Windows folder from the environment', () => {
+    for (const text of [install(), processor()]) {
+      expect(text).not.toMatch(/\$env:(TEMP|TMP)\b|GetTempPath|\$env:(USERPROFILE|LOCALAPPDATA|APPDATA|SystemRoot|windir)\b/i)
+      // Windows' own folder as the CLI found it (powershell.ts systemRoot), never what the caller's environment says.
+      expect(text).toContain("$WINDOWS = 'C:\\Windows'")
+    }
   })
 
   it('sets the batch logon right before running as the guest, and uses a guest-run probe', () => {
