@@ -12254,6 +12254,7 @@ class AppNotifier extends ChangeNotifier {
     computers: () => _accountsComputers,
     ask: _askAccounts,
     foreground: foreground,
+    inSight: inSight,
     agentName: (machineId, agentId) =>
         stateOf(machineId)?.agents
             .where((agent) => agent.id == agentId)

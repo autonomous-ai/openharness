@@ -25,8 +25,8 @@ enum AccountsStatus { reading, read, failed, unsupported, away }
 ///
 /// The computer an account is on holds the truth. Its newest answer is shown, a change is shown at once and taken back
 /// when it is refused, and nothing is asked on a timer: a list is read when a screen asks, and, while somebody listens,
-/// when a computer connects and, for this one, when the app is back in front. Between lists, the usage that is read for
-/// the Models menu anyway counts too.
+/// when a computer connects, at most once in [connectEvery] and in sight alone, and, for this one, when the app is back
+/// in front. Between lists, the usage that is read for the Models menu anyway counts too.
 ///
 /// Every change answers the error to show, or null.
 class AccountsController extends ChangeNotifier {
@@ -34,21 +34,27 @@ class AccountsController extends ChangeNotifier {
     required this._computers,
     required AccountsAsk ask,
     this._foreground,
+    this._inSight,
     this._agentName,
   }) : _request = ask {
     _foreground?.addListener(_foregroundChanged);
+    _inSight?.addListener(_inSightChanged);
   }
 
   final List<AccountsComputer> Function() _computers;
   final AccountsAsk _request;
   final ValueListenable<bool>? _foreground;
 
+  /// Whether the window can be seen. Null: always.
+  final ValueListenable<bool>? _inSight;
+
   /// What the window calls an agent, or null for one it doesn't list.
   final String? Function(String machineId, String agentId)? _agentName;
 
-  /// Before each further try of an add whose service did not answer. It may be copying a large setup, for longer than
-  /// the daemon waits for it, and the same request again answers that same account.
-  static const _addWaits = [
+  /// Before each further try of a request whose service did not answer. It may have connected a moment after this app, or
+  /// be copying a large setup for an add, for longer than the daemon waits for it: the same request again answers that
+  /// same account.
+  static const _waits = [
     Duration(seconds: 1),
     Duration(seconds: 3),
     Duration(seconds: 5),
@@ -60,12 +66,25 @@ class AccountsController extends ChangeNotifier {
   /// Back in front sooner than this after the last list, the app does not ask again.
   static const freshFor = Duration(minutes: 5);
 
+  /// A computer whose line comes and goes has its list read for it no more often than this.
+  static const connectEvery = Duration(minutes: 1);
+
+  /// How long a computer may say what it did before a change made on another: they tell each other, and a list asks the
+  /// others again once this has passed (cli/src/services/accounts.ts `ASKED_MS`).
+  static const heardWithin = Duration(minutes: 1);
+
   static const _unreachable = <String, dynamic>{'error': 'UNREACHABLE'};
 
   final _machines = <String, _Machine>{};
 
-  /// Renames, drags and picks, until every computer has answered a question asked after them.
+  /// What each computer's connecting had read, and has still to.
+  final _connects = <String, _Connect>{};
+
+  /// Renames, drags and picks, until every computer has said them itself.
   final _changes = <_Change>[];
+
+  @visibleForTesting
+  int get changesWaiting => _changes.length;
 
   /// The id of an add that has not answered an account yet, so that asking again goes on with the same folder.
   final _adding = <(String, AccountEngine), String>{};
@@ -102,7 +121,7 @@ class AccountsController extends ChangeNotifier {
     if (machine == null) return const [];
     var engines = machine.engines;
     for (final change in _changes) {
-      if (change.done && change.asked <= machine.asked) continue;
+      if (change.isSaidBy(machineId, machine.asked)) continue;
       engines = [
         for (final each in engines)
           each.engine == change.engine ? change.shownIn(each, machineId) : each,
@@ -287,9 +306,8 @@ class AccountsController extends ChangeNotifier {
     };
     for (var tries = 0; ; tries++) {
       final answer = await _ask(machineId, 'accounts_add', payload);
-      if (answer['error'] == 'SERVICE_UNAVAILABLE' &&
-          tries < _addWaits.length) {
-        await Future<void>.delayed(_addWaits[tries]);
+      if (answer['error'] == 'SERVICE_UNAVAILABLE' && tries < _waits.length) {
+        await Future<void>.delayed(_waits[tries]);
         continue;
       }
       final account = answer['account'];
@@ -332,7 +350,8 @@ class AccountsController extends ChangeNotifier {
         },
       );
 
-  /// Takes [account] out of Harness, signed out first when Harness made its folder.
+  /// Takes [account] out of Harness, signed out first when Harness made its folder. New agents start on System default
+  /// when it was theirs.
   Future<String?> remove(String machineId, EngineAccount account) async {
     final machine = _machines[machineId];
     final answer = await _ask(machineId, 'accounts_remove', {'id': account.id});
@@ -350,13 +369,7 @@ class AccountsController extends ChangeNotifier {
         // A list asked for until now may have it still.
         ..asked = ++_asked
         ..engines = [
-          for (final engine in machine.engines)
-            engine.copyWith(
-              accounts: [
-                for (final each in engine.accounts)
-                  if (each.id != account.id) each,
-              ],
-            ),
+          for (final engine in machine.engines) engine.without(account.id),
         ];
       _changed();
       _readAfresh(machineId);
@@ -371,16 +384,18 @@ class AccountsController extends ChangeNotifier {
       machine!.status = AccountsStatus.reading;
     }
     machine?.reading = null;
-    if (hasListeners) unawaited(refresh(machineId));
+    _readConnected(machineId);
   }
 
   /// [machineId] went off or was removed. An answer of its that is still on its way says nothing.
   void machineGone(String machineId) {
+    _connects[machineId]?.waitsNoMore();
     if (_machines.remove(machineId) != null) _changed();
   }
 
   /// The person signed out: nothing of their accounts stays.
   void reset() {
+    _forgetConnects();
     _machines.clear();
     _changes.clear();
     _adding.clear();
@@ -391,8 +406,45 @@ class AccountsController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _forgetConnects();
     _foreground?.removeListener(_foregroundChanged);
+    _inSight?.removeListener(_inSightChanged);
     super.dispose();
+  }
+
+  void _forgetConnects() {
+    for (final connect in _connects.values) {
+      connect.waitsNoMore();
+    }
+    _connects.clear();
+  }
+
+  /// Reads [machineId], which connected: now, at the end of its [connectEvery], or once the window is in sight.
+  void _readConnected(String machineId) {
+    if (!hasListeners || !_canAsk(machineId)) return;
+    final connect = _connects.putIfAbsent(machineId, _Connect.new)
+      ..waitsNoMore();
+    if (_inSight?.value == false) {
+      connect.owed = true;
+      return;
+    }
+    final now = clock.now(), next = connect.readAt?.add(connectEvery);
+    if (next != null && now.isBefore(next)) {
+      connect.timer = Timer(
+        next.difference(now),
+        () => _readConnected(machineId),
+      );
+      return;
+    }
+    connect.readAt = now;
+    unawaited(refresh(machineId));
+  }
+
+  void _inSightChanged() {
+    if (!_inSight!.value) return;
+    for (final MapEntry(key: id, value: connect) in [..._connects.entries]) {
+      if (connect.owed) _readConnected(id);
+    }
   }
 
   void _foregroundChanged() {
@@ -421,14 +473,42 @@ class AccountsController extends ChangeNotifier {
       : await _request(machineId, type, payload);
 
   Future<void> _read(String machineId, _Machine machine, String? id) {
-    final asked = ++_asked;
     late final Future<void> reading;
     reading = () async {
-      final answer = await _ask(machineId, 'accounts_list', {'refresh': ?id});
-      if (identical(machine.reading, reading)) machine.reading = null;
-      _take(machineId, machine, asked, answer);
+      for (var tries = 0; ; tries++) {
+        final asked = machine.listAsked = ++_asked;
+        final answer = await _ask(machineId, 'accounts_list', {'refresh': ?id});
+        if (answer['error'] == 'SERVICE_UNAVAILABLE' && tries < _waits.length) {
+          await Future<void>.delayed(_waits[tries]);
+          // It went, or the plain list is asked for anew already.
+          if (_disposed ||
+              !identical(_machines[machineId], machine) ||
+              id == null && !identical(machine.reading, reading)) {
+            return;
+          }
+          continue;
+        }
+        if (identical(machine.reading, reading)) machine.reading = null;
+        return _takeList(machineId, machine, asked, answer);
+      }
     }();
     return reading;
+  }
+
+  void _takeList(
+    String machineId,
+    _Machine machine,
+    int asked,
+    Map<String, dynamic> answer,
+  ) {
+    _take(machineId, machine, asked, answer);
+    if (!identical(_machines[machineId], machine)) return;
+    if (machine.asked == asked) {
+      if (machine.status == AccountsStatus.read) machine.readAt = clock.now();
+    } else if (asked < machine.changed && machine.listAsked < machine.changed) {
+      // A change was answered from memory over this one, which had read the accounts: the next has them in memory too.
+      _readAfresh(machineId);
+    }
   }
 
   /// [machineId]'s list, not the one that may be on its way from before a change.
@@ -451,7 +531,6 @@ class AccountsController extends ChangeNotifier {
     if (engines != null) {
       machine
         ..status = AccountsStatus.read
-        ..readAt = clock.now()
         ..engines = engines
         ..asked = asked;
     } else if (answer['error'] == 'UNSUPPORTED') {
@@ -462,10 +541,19 @@ class AccountsController extends ChangeNotifier {
     } else {
       machine.status = AccountsStatus.failed;
     }
+    for (final change in _changes) {
+      if (asked > change.asked &&
+          (clock.now().difference(change.madeAt) >= heardWithin ||
+              machine.engines.every((each) => change.isIn(each, machineId)))) {
+        change.heardBy.add(machineId);
+      }
+    }
     _changes.removeWhere(
-      (change) =>
-          change.done &&
-          _machines.values.every((each) => each.asked >= change.asked),
+      (change) => _machines.entries.every(
+        (each) =>
+            each.value.status == AccountsStatus.unsupported ||
+            change.isSaidBy(each.key, each.value.asked),
+      ),
     );
     _changed();
   }
@@ -503,6 +591,7 @@ class AccountsController extends ChangeNotifier {
     }
     change?.done = true;
     _take(machineId, machine, asked, answer);
+    if (machine.asked == asked) machine.changed = asked;
     return null;
   }
 
@@ -529,10 +618,10 @@ class _Machine {
   List<EngineAccounts> engines = const [];
   AccountsStatus status = AccountsStatus.reading;
 
-  /// When the list shown was asked for.
-  int asked = 0;
+  /// When the list shown was asked for; the last one that was read, not a change's answer; and the last change shown.
+  int asked = 0, listAsked = 0, changed = 0;
 
-  /// When it last told its list.
+  /// When it last read its list.
   DateTime? readAt;
 
   /// The plain reading on its way.
@@ -545,6 +634,23 @@ class _Machine {
   bool spent = false;
 }
 
+/// The lists that a computer's connecting has read.
+class _Connect {
+  DateTime? readAt;
+
+  /// The next one, at the end of its minute.
+  Timer? timer;
+
+  /// One has to be read once the window is in sight.
+  bool owed = false;
+
+  void waitsNoMore() {
+    timer?.cancel();
+    timer = null;
+    owed = false;
+  }
+}
+
 /// A rename, a drag or a pick, shown on every computer that has the account until that computer has said it itself.
 sealed class _Change {
   _Change(this.machineId, this.engine, this.asked);
@@ -552,12 +658,34 @@ sealed class _Change {
   final String machineId;
   final AccountEngine engine;
   final int asked;
+  final madeAt = clock.now();
 
   /// Its computer took it.
   bool done = false;
 
+  /// The other computers that said it since, or had the time to hear of it.
+  final heardBy = <String>{};
+
+  /// What it changes. Of two with the same one, the later is so on every computer.
   Object get target;
   EngineAccounts shownIn(EngineAccounts engine, String machineId);
+
+  /// Whether what [machineId] said as it was [lastAsked] is its word on it: a computer answers for its own change at
+  /// once, and for another's only once it has heard of it.
+  bool isSaidBy(String machineId, int lastAsked) =>
+      done &&
+      lastAsked >= asked &&
+      (machineId == this.machineId || heardBy.contains(machineId));
+
+  /// Whether [engine], as [machineId] says it, has it already.
+  bool isIn(EngineAccounts engine, String machineId) =>
+      engine.engine != this.engine ||
+      listEquals(_said(engine), _said(shownIn(engine, machineId)));
+
+  static List<Object?> _said(EngineAccounts engine) => [
+    for (final each in engine.accounts) (each.id, each.name),
+    for (final each in engine.notHere) each.name,
+  ];
 }
 
 class _Rename extends _Change {
@@ -568,7 +696,7 @@ class _Rename extends _Change {
   final String? name;
 
   @override
-  Object get target => (machineId, account.id);
+  Object get target => (engine, account.key ?? (machineId, account.id));
 
   @override
   EngineAccounts shownIn(EngineAccounts engine, String machineId) {
@@ -627,7 +755,7 @@ class _Order extends _Change {
   final Map<String, int> _byId, _byKey;
 
   @override
-  Object get target => (machineId, engine);
+  Object get target => (engine, 'order');
 
   /// The accounts it names change places among themselves; any other keeps its own.
   @override

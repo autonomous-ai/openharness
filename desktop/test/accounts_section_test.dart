@@ -676,6 +676,11 @@ void main() {
       f.add('Mac Studio', service, here: true);
       await f.show();
       const line = "Couldn't read the accounts on Mac Studio.";
+      // Asked a few times more first: it may be a moment late.
+      expect(find.text(line), findsNothing);
+      for (var i = 0; i < 3; i++) {
+        await tester.pump(const Duration(seconds: 5));
+      }
       expect(find.text(line), findsOneWidget);
       service.refuse = null;
       await tester.tap(find.text('Try again'));

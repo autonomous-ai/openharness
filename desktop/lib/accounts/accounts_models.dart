@@ -328,12 +328,27 @@ class EngineAccounts {
     notHere: notHere ?? this.notHere,
   );
 
+  /// Without the account [id]. New agents start on System default when it was theirs, as that computer has it.
+  EngineAccounts without(String id) {
+    final left = [
+      for (final each in accounts)
+        if (each.id != id) each,
+    ];
+    final wasInUse = accounts.any((each) => each.id == id && each.inUse);
+    return wasInUse
+        ? copyWith(
+            accounts: [for (final each in left) each.used(each.isDefault)],
+            newAgents: left.where((each) => each.isDefault).firstOrNull?.id,
+          )
+        : copyWith(accounts: left);
+  }
+
   /// The engines of an `accounts_list` or `accounts_update` answer, or null when it holds no list of them.
   static List<EngineAccounts>? listFrom(Map<String, dynamic> answer) {
     final engines = answer['engines'];
     if (engines is! List) return null;
     return _once([
-      for (final each in engines) ?_from(each),
+      for (final each in _list(engines)) ?_from(each),
     ], (each) => each.engine);
   }
 
@@ -373,7 +388,12 @@ List<T> _once<T>(List<T> items, Object Function(T) id) {
   ];
 }
 
-List<Object?> _list(Object? value) => value is List ? value : const [];
+/// The most of anything that is read of one list, a little more than a computer keeps (cli/src/accounts/shared.ts
+/// `SHARED_MAX`, folders.ts `ACCOUNTS_MAX`): each is a row here, and another computer sent it.
+const _most = 64;
+
+Iterable<Object?> _list(Object? value) =>
+    value is List ? value.take(_most) : const [];
 String? _text(Object? value) =>
     value is String && value.isNotEmpty ? value : null;
 int? _number(Object? value) => value is int ? value : null;
