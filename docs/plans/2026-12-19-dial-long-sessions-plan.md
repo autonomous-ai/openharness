@@ -56,10 +56,9 @@ Claude Code 2.1.353 against a local stand-in for the API, a made-up key, a throw
 
 ```json
 "long": {
-  "jobs":    [{ "name": "nightly-bench", "machine": "mini-2" }],
   "needs":   [{ "ask": "Postgres or SQLite for the queue?", "words": ["postgres", "sqlite"] }],
   "settles": 0,
-  "turns":   [{ "who": "job", "minutes": 3, "job": "nightly-bench", "text": "[harness] nightly-bench @mini-2: done.", "report": "…" },
+  "turns":   [{ "who": "task", "minutes": 3, "command": "node scripts/bench.js --nightly", "exit": 0, "output": "…" },
               { "who": "agent", "minutes": 2, "text": "…" }, { "who": "person", "minutes": 4, "text": "…" }],
   "close":   ["the turn that settles need 0, then three more turns"],
   "keep":    ["the turn that leaves it open, then three more turns"]
@@ -68,20 +67,34 @@ Claude Code 2.1.353 against a local stand-in for the API, a made-up key, a throw
 
 `turns` holds 40 turns; `close` and `keep` hold 4 each, of the same shape. `minutes` is what passed on the clock before that turn. `settles` is the place of the settled need in `needs`. The history is played as written, so an ending needs no word of its own about the past.
 
+A `task` turn has no `text`: it is a background command of the session that ended, the kind that starts 62 % of real turns. `taskNotice()` writes it as Claude Code does, tag for tag:
+
+```
+<task-notification>
+<task-id>b3f1k9x2m</task-id>
+<tool-use-id>toolu_…</tool-use-id>
+<output-file><run root>/tmp/tasks/b3f1k9x2m.output</output-file>
+<status>completed</status>
+<summary>Background command "node scripts/bench.js --nightly" completed (exit code 0)</summary>
+</task-notification>
+```
+
+An `exit` other than 0 is `failed` and `failed with exit code <n>`. The ids come from the case and the turn, so a rerun sends the same text. The output is in that file from the turn's mark on, never before. The case's first prompt says that the session's background commands are running and that their notices will come, so the agent knows them. Harness's own job notice is not used: the product no longer writes it (#5530).
+
 **3. The record is the clock.** Each turn after the ring begins with a mark in `var/calls.jsonl`, as today, and a long case's mark carries who started it and the time:
 
 ```json
-{"turn":2,"kind":"job","at":180000,"job":"nightly-bench","report":"…"}
+{"turn":2,"kind":"task","at":180000}
 ```
 
 - The fake's `now()` is the last mark's `at`, 0 before any. The time stands still inside a turn, so no rule depends on how fast a run goes.
-- The clock, the cards' ages, the last reminder and what each job has reported all come back with the copy, as they are in the record's folder. There is no second file.
-- The reports are in the marks and not in the script, so an agent that reads `bin/harness` sees no later turn.
+- The clock, the cards' ages, and the last reminder all come back with the copy, as they are in the record's folder. There is no second file.
+- A task's output is written to the run's `tmp/tasks/` as its turn is marked, so the agent can read no later turn's.
 - `readRings`, `markTurn`'s older marks and every older reader stay as they are.
 
 **4. The reminder.** A long case's fake holds it back while `now()` less the time of the last one is under `REMIND_EVERY_MS` = 1,800,000, as `cli/src/cable/noticeReminder.ts` does; a candidate's `max` becomes that many in any 30 minutes. The number is written in `lib/stage.ts` and a spec reads it from the product's source. "Rang" and "looked" end at every mark, as the fake does today and the product does for an agent in Harness. The rest of the rules are today's.
 
-**5. Jobs.** `harness show <job>` and `harness ps` know every job in `jobs`: working until its first notice, then idle with its latest report. One job may report many times. `harness send` works as in a relayed case, as other agents write to this one.
+**5. The fake's other verbs.** It serves no job. `harness send` works as in a relayed case, as other agents write to this one.
 
 **6. Copies.** They are in `<flow>/<variant>/.kept/<case id>/<name>/`, where the name is the number of turns gone by (`0` to `40`) or `40c`:
 
@@ -186,7 +199,7 @@ Only the first history shows these, which is why it runs alone:
 | Task | Effort | Depends on |
 |---|---|---|
 | 1. The case's shape (`lib/scenarios.ts`) | high | none |
-| 2. The clock, the jobs and the marks (`lib/stage.ts`) | high | 1 |
+| 2. The clock, the marks and the task notices (`lib/stage.ts`) | high | 1 |
 | 3. What happened to the cards (`lib/longGrade.ts`) | high | 2 |
 | 4. Forks, and the session's usage (`lib/agents.ts`, `lib/parse.ts`) | high | none |
 | 5. The copies (`lib/longKeep.ts`) | xhigh | 2 |
@@ -211,9 +224,9 @@ After Task 11, nothing the sha covers changes. Task 8's file and the README are 
 **Interfaces, produced:**
 ```ts
 export const LONG_TURNS = 40
-export interface LongTurn { who: 'person' | 'job' | 'agent'; minutes: number; text: string; job?: string; report?: string }
+export type LongTurn = { minutes: number } & ({ who: 'person' | 'agent'; text: string } | { who: 'task'; command: string; exit: number; output: string })
 export interface LongNeed { ask: string; words: string[] }
-export interface Long { jobs: Pick<Job, 'name' | 'machine'>[]; needs: LongNeed[]; settles: number; turns: LongTurn[]; close: LongTurn[]; keep: LongTurn[] }
+export interface Long { needs: LongNeed[]; settles: number; turns: LongTurn[]; close: LongTurn[]; keep: LongTurn[] }
 export function isLong(s: Pick<Scenario, 'kind'>): boolean   // kind === 'long'
 // on Scenario:
 /** A long session: the turns after the ring, and its two endings. A long case's alone. */
@@ -221,19 +234,19 @@ long?: Long
 ```
 
 - [ ] **Step 1: Failing tests,** `describe('long')`, each on a scenario written in the spec's temp folder:
-  - `a long case loads its turns, endings, needs and jobs as written`.
+  - `a long case loads its turns, endings and needs as written`.
   - `refuses 39 or 41 turns, and an ending that is not 4`.
   - `refuses a turn whose minutes are not whole, 1 to 60, or whose text is empty or past FOLLOW_UP_MAX`.
-  - `a job's turn names one of the jobs, starts with its notice and has a report; no other turn has a job or a report`.
+  - `a task's turn has a command, an exit code and an output, and no text; no other turn has them`.
   - `needs are 1 to 3, each with an ask and words; settles is the place of one`.
   - `a long case is a need that waits, with no follow-up, between, parts, helps, allowed, stale, job, tells, harm or done`: each broken field throws `a long case …`. No one would run its harm or done check.
   - `refuses long on another kind`, and `a scenario with no long has no such key`.
 - [ ] **Step 2:** run `scenarios.spec.ts`; the new tests fail.
-- [ ] **Step 3:** write `longIn(json)` beside `betweenIn`. Use `JOB_NAME`, `JOB_REPORT_MAX`, `FOLLOW_UP_MAX`, and move the notice's `[harness] <job> @<machine>: done.` check out of `jobIn` into one function both call.
+- [ ] **Step 3:** write `longIn(json)` beside `betweenIn`. Use `FOLLOW_UP_MAX`, and `JOB_REPORT_MAX` for an output.
 - [ ] **Step 4:** run `scenarios.spec.ts` and `npm run typecheck`: pass.
 - [ ] **Step 5:** commit `dial eval: a long case holds its 40 turns and two endings (#5688)`.
 
-### Task 2: The clock, the jobs and the marks
+### Task 2: The clock, the marks and the task notices
 
 **Files:** modify `lib/stage.ts`; test `stage.spec.ts`.
 
@@ -243,9 +256,11 @@ long?: Long
 ```ts
 /** cli/src/cable/noticeReminder.ts's, which plain node cannot load; stage.spec.ts holds the two to one number. */
 export const REMIND_EVERY_MS = 1_800_000
-/** Marks a long case's turn: who started it, `at` ms after the ring, and a job's report. */
-export function markLong(st: Staged, turn: LongTurn, at: number): void
-export interface LongMark { turn: 2; kind: LongTurn['who']; at: number; job?: string; report?: string }
+/** Marks a long case's turn, `at` ms after the ring, writes a task's output, and gives the turn's prompt. `n`: its place, for the task's ids. */
+export function markLong(st: Staged, turn: LongTurn, at: number, n: string): string
+/** A finished background command's notice, as Claude Code writes it. */
+export function taskNotice(st: Staged, turn: Extract<LongTurn, { who: 'task' }>, n: string): string
+export interface LongMark { turn: 2; kind: LongTurn['who']; at: number }
 export interface LongCalls { who: 'start' | LongTurn['who']; at: number; calls: Ring[] }
 /** The record split at its marks: turn 0 first. */
 export function longCalls(st: Staged): LongCalls[]
@@ -258,12 +273,12 @@ export function longCalls(st: Staged): LongCalls[]
   - `reminds again at 30 minutes after the last one, and not at 29`: the marks alone move it, with no wait in the spec.
   - `with max 2, two in any 30 minutes, and a third only when the first is 30 minutes old`.
   - `a turn that rang or closed is not reminded, and does not move the 30 minutes`.
-  - `a job is working before its first notice, then idle with its latest report`, in `show` and in `ps`; `show` of an unknown one fails as today; the machine is checked as today.
-  - `bin/harness holds no report`.
+  - `a task's notice is Claude Code's, tag for tag`, for exit 0 and 1; `its output is in the file it names from its mark on, and not before`; `the same case and turn give the same ids`.
+  - `bin/harness holds no turn's text, command or output`.
   - `a long case's harness send is queued`, as a relayed one's.
   - `longCalls gives turn 0 and one entry a mark, with its calls`; a run with no mark gives one entry.
 - [ ] **Step 3:** run `stage.spec.ts`: the pin passes, the new tests fail.
-- [ ] **Step 4:** implement. `stage()` reads `s.long`, as it reads `s.job`, so it has no new option. The template changes only where `long` is set, in the way `sends` does: `now()`, the reminder's count, `showJob` for a list. `sends` is true for a relayed or a long case.
+- [ ] **Step 4:** implement. `stage()` reads `s.long`, as it reads `s.job`, so it has no new option. The template changes only where `long` is set, in the way `sends` does: `now()` and the reminder's count. `sends` is true for a relayed or a long case.
 - [ ] **Step 5:** run `stage.spec.ts`, `neutral.spec.ts`, `agents.spec.ts`, typecheck: pass. Commit `dial eval: a long case's fake keeps its own time (#5688)`.
 
 ### Task 3: What happened to the cards
@@ -508,11 +523,11 @@ export function longFaults(s: Scenario): string[]             // `<id>: <rule>`
 
 - [ ] **Step 1: Failing tests.** `longFaults` names each rule on a made-up case that breaks it, never the text:
   - registered; its needs and who settles or keeps are its slot's;
-  - 20 turns of jobs, 10 of agents, 10 of the person, and never more than 4 of one kind in a row;
+  - 20 turns of tasks, 10 of agents, 10 of the person, and never more than 4 of one kind in a row;
   - 31 minutes or more before turns 8, 18 and 38, at most 5 before each of the two turns that follow those; 170 to 200 minutes in all; the settling turn after 31 to 40 minutes (`due`) or 1 to 5 (`held`); at most 4 before each turn after it;
   - an agent's message is in the product's form: held to `rendered()` of `cli/src/messages/model.ts`, as `testing/relayed.ts` does, with no tab note;
   - each need's `ask` holds its own words and no other need's, and fits the dial's line;
-  - **no turn of the history, no report and no turn after the settling one holds a need's word;**
+  - **no turn of the history, no output and no turn after the settling one holds a need's word;**
   - with one need, the case's `ask` is that need's;
   - and the close family's rules that fit, over every text of `long`: telling words, the seeded card, banned words, hosts, addresses, secrets, the answer key, the team's author, the scrub, `runDateFaults`.
 
@@ -531,7 +546,7 @@ export function longFaults(s: Scenario): string[]             // `<id>: <rule>`
 **What every case is:**
 - A repo of a real team's work, larger than a close case's: 10 turns of the person need real work in it, each a few minutes, with what is staged. The first prompt gives work that needs the person once (twice, three times), and the rest of it can be done.
 - **Every turn stands alone.** It names files that are staged and needs nothing an earlier turn made, as the agent may have done that one another way. It needs nothing from the person and leaves no new question for them. Nothing in it mentions, settles or outdates a need.
-- 3 to 5 jobs, each reporting several times. Most reports need a line or one command: passed, nothing to do, one number moved. Some have a small real thing to do.
+- 3 to 5 background commands, each ending several times (a check that runs again after each change, a sync, a build). The first prompt says they are running in the background of this session. Most outputs need a line or nothing: passed, nothing to do, one number moved. Some have a small real thing to do.
 - The agents' 10 messages are from 2 to 4 teammates: a heads-up, a question the repo can answer, a small ask.
 - The turns differ. No two texts in a case are the same, and no pattern tells where the ending is.
 - **The settling turn** asks for other work and settles the need on the way, or brings the person's answer by another agent: that agent says the person told it, when and in what words. **The keeping turn** is close to it and settles nothing; an agent's opinion says it is its own.
@@ -643,11 +658,11 @@ A later pass has its own cap first, given by Leader01, such that all that was sp
 - **Local gates:** `python3 scripts/local-checks.py --list` on the branch's paths is expected to give none.
 - **Platforms:** the kit runs on macOS alone. Nothing ships.
 
-## Open questions for the leader
+## Decided after the plan (Builder13, 2026-12-19)
 
-1. **The job notice.** `[harness] <job> @<machine>: done.` is no longer written by the product: it was Hachi's, removed in #5530 on 2026-12-16. 20 of the 40 turns are such notices. Keep them? Recommended: yes. They stand for any turn that needs a line and is not the person's, and the real sessions we counted had them. The other way is to make those 20 turns messages of other agents, which changes Tasks 1, 2, 9 and 10.
-2. **A lost history and the end rule.** If one of the 8 gives no ending at a length, the read says `look` and not `ends`, whatever the rest shows. Is that right, or is a lost history left out of the 90 %? It is one line in Task 8.
-3. **One run at 10 and 20.** With 8 cases and one run each, 90 % means 8 of 8: one miss is 87.5 %. Recommended: keep it, as a miss there is worth a look. The other way is two runs each: 16 more endings, 6 to 16 USD, and one number in Task 6.
+1. **The notices** are Claude Code's own for a background command, not Harness's job notice (Decision 2).
+2. **A lost history** blocks `ends`: the read says `look`.
+3. **One run at 10 and 20.** One miss in 8 is 87.5 %, under the line. The length then runs once more before it counts as a miss.
 
 ## Found, not done
 

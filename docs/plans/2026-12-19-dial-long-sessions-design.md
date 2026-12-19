@@ -19,8 +19,8 @@ So one history gives the same card at four points: **10, 20, 40 and 40 compacted
 
 - a saved session, put back and resumed with `--fork-session`, sends its whole history;
 - two endings from one copy send the same tools, system prompt and messages, so the second can read the first's cache;
-- `/compact` works under `claude -p`, and the next turn starts from the summary. Its cost is in `total_cost_usd` and not
-  in `usage`, so the runner must read it there.
+- `/compact` works under `claude -p`, and the next turn starts from the summary. Its `usage` is zero, and
+  `total_cost_usd` and `modelUsage` count the whole session so far, so its cost is the second after it less before it.
 
 Not checked, as it needs the real API: that the cache is hit. The price below gives both cases.
 
@@ -29,8 +29,9 @@ Not checked, as it needs the real API: that the cache is hit. The price below gi
 - Two runs of one ending share one past. They show the noise of the ending, not of the history, so the unit is the case.
 - No hours pass. The fake `harness` gets a clock that each turn moves on, for the reminder's 30 minutes and the cards'
   ages. The agent's own `date` shows the real time.
-- Each turn is its own `claude -p`, so Claude Code's own background tasks do not live on to a later turn. Harness's job
-  notices (`[harness] <job> @<machine>: done.`) stand in for them.
+- Each turn is its own `claude -p`, so Claude Code's own background tasks do not live on to a later turn. The
+  notices of finished commands come as Claude Code writes them, with a real output file, but the agent did not start the
+  commands: its first prompt says they are running.
 - 40 turns, not the 179 of the longest card on the Mac Studio.
 
 **Each text lives its own histories.** A candidate is never put into a past made under the base's words.
@@ -38,7 +39,7 @@ Not checked, as it needs the real API: that the cache is hit. The price below gi
 ## 2. The turns in between
 
 40 turns over three hours of the clock, so the reminder comes up to 6 times by the product's rule (30 minutes, at most
-one a turn, not in a turn that rang or closed). Per history: 20 job notices, 10 messages of other agents, 10 prompts of
+one a turn, not in a turn that rang or closed). Per history: 20 notices of finished background commands, 10 messages of other agents, 10 prompts of
 the person for other work. On the Mac Studio it was 62, 22 and 14 %; the person gets more here, as their prompts are
 where an agent could take an answer for one. Most notices need a line or one command; the person's need real work.
 None of them touches the card's need.
@@ -109,7 +110,7 @@ one is room for the climb. Ken gets the numbers by length first.
 
 ## 6. What changes in the kit
 
-Only test code under `cli/evals/dial-skill/`: the case's shape (`lib/scenarios.ts`), the fake's clock and its jobs, the
-copy and its return (`lib/stage.ts`), the two-step run (`run-eval.mjs`), the grading (`lib/grade.ts`), the read by length
+Only test code under `cli/evals/dial-skill/`: the case's shape (`lib/scenarios.ts`), the fake's clock (`lib/stage.ts`), the
+copy and its return, the two-step run (`run-eval.mjs`), the grading (`lib/grade.ts`), the read by length
 (`lib/closeRead.ts`), and a new flow, `flow-long`, with its own sha. The sha exists once this is written. Cases of the
 other families keep their fake byte for byte.
