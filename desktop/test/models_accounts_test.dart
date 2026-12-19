@@ -10,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/auth/auth_session.dart';
 import 'package:harness/core/config.dart';
 import 'package:harness/core/models.dart';
+import 'package:harness/models/api_connections_controller.dart';
 import 'package:harness/screens/swarm_screen.dart';
 import 'package:harness/shared/theme/app_theme.dart' as grid;
 import 'package:harness/state/app_state.dart';
@@ -163,7 +164,7 @@ _Json _refused(String why, {int? commands}) => {
   'commands': ?commands,
 };
 
-/// A model that a computer of the person's serves, and that any of its agents can run on.
+/// A model that a computer of the person's serves, and one that is shared with them. Any agent can run on either.
 const _models = {
   'reachable': true,
   'gridName': 'home',
@@ -173,6 +174,13 @@ const _models = {
       'own': true,
       'models': [
         {'id': 'qwen-local', 'node': 'box.lan'},
+      ],
+    },
+    {
+      'name': 'Team',
+      'own': false,
+      'models': [
+        {'id': 'gemma-team', 'node': 'team.lan'},
       ],
     },
   ],
@@ -858,6 +866,51 @@ void main() {
       expect(window.open, isFalse);
     });
 
+    for (final engine in ['claude', 'codex']) {
+      testWidgets('on another model, a $engine pane goes back to its own', (
+        tester,
+      ) async {
+        final (studio, window) = await opened(
+          tester,
+          computer: _Computer(
+            'studio',
+            [
+              _account('default', name: 'Personal', used: 73),
+              _account('work', number: 1, name: 'Work', used: 4),
+            ],
+            codex: [
+              _account('default', engine: 'codex', used: 16),
+              _account('work', engine: 'codex', number: 1, name: 'Work'),
+            ],
+          ),
+          engine: engine,
+          model: 'qwen-local',
+        );
+        // It is on neither now.
+        expect(
+          window.said('default', engine: engine).first,
+          startsWith('System default'),
+        );
+        await window.tap(window.row('work', engine: engine));
+        expect(window.buttons, ['Refresh']);
+        // No switch follows for a Codex agent.
+        expect(
+          find.text('Back to System default first'),
+          engine == 'claude' ? findsOneWidget : findsNothing,
+        );
+        await window.tap(window.row('default', engine: engine));
+        expect(window.buttons, ['Use', 'Refresh']);
+        await window.tap(window.button('Use'));
+        expect(studio.asked, [
+          [
+            'agent_retarget',
+            {'agentId': 'a1', 'clearGrid': true},
+          ],
+        ]);
+        expect(window.open, isFalse);
+      });
+    }
+
     for (final (what, change) in [
       (
         'lost the focus',
@@ -908,6 +961,68 @@ void main() {
         }
         expect(studio.asked, isEmpty);
       });
+    }
+  });
+
+  group('a model that is no account\'s is for the focused pane, as before', () {
+    for (final (from, opens) in [
+      ('the pane\'s chip', (_Window window) => window.openChip()),
+      ('Models alone', (_Window window) => window.openModels()),
+    ]) {
+      for (final (what, title, asks) in [
+        (
+          'a local one',
+          'qwen-local',
+          {'gridModel': 'qwen-local', 'gridName': 'home'},
+        ),
+        (
+          'a shared one',
+          'gemma-team',
+          {'gridModel': 'gemma-team', 'gridName': 'Team'},
+        ),
+        (
+          'an API\'s',
+          'router/small',
+          {'apiConnection': 'router', 'apiModel': 'router/small'},
+        ),
+      ]) {
+        testWidgets('$what, from $from', (tester) async {
+          final studio = _studio();
+          final window = _Window(tester, [studio]);
+          await window.openAgent(studio);
+          await window.show();
+          await opens(window);
+          window.app.modelManager.apis
+            ..connections = const [
+              ApiConnection({
+                'id': 'router',
+                'name': 'Router',
+                'baseUrl': 'https://router.example.invalid/v1',
+                'auth': 'bearer',
+              }),
+            ]
+            ..models['router'] = const ApiModels(
+              models: [ApiModel(id: 'router/small')],
+            );
+          await window.app.modelManager.refresh();
+          window.search.setQuery(':$title');
+          await window.settle();
+          window.search.move(
+            window.search.rows.indexWhere((row) => row.title.contains(title)) -
+                window.search.cursor,
+          );
+          await window.settle();
+          await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+          await window.settle();
+          expect(studio.asked, [
+            [
+              'agent_retarget',
+              {'agentId': 'a1', ...asks},
+            ],
+          ]);
+          expect(window.open, isFalse);
+        });
+      }
     }
   });
 }
