@@ -173,16 +173,19 @@ class AccountsController extends ChangeNotifier {
     }
     final since = clock.stopwatch()..start();
     for (final wait in [..._waits, null]) {
+      var asked = 0;
       // Also while it reconnects, as the start itself is: the question waits for the line.
-      Future<Map<String, dynamic>> ask() => _request(
-        machineId,
-        'accounts_list',
-        const {'newAgents': true},
-      ).timeout(startWait - since.elapsed, onTimeout: () => _unreachable);
+      Future<Map<String, dynamic>> ask() {
+        asked = ++_asked;
+        return _request(machineId, 'accounts_list', const {
+          'newAgents': true,
+        }).timeout(startWait - since.elapsed, onTimeout: () => _unreachable);
+      }
+
       var answer = await ask();
       // Also what a current Harness says when its line changed under the question.
       if (answer['error'] == 'E2EE_REQUIRED') answer = await ask();
-      final start = _startIn(answer, machineId, engine);
+      final start = _startIn(answer, machineId, engine, asked);
       if (start != null) return start;
       if (_disposed || wait == null || since.elapsed + wait >= startWait) break;
       await Future<void>.delayed(wait);
@@ -195,6 +198,7 @@ class AccountsController extends ChangeNotifier {
     Map<String, dynamic> answer,
     String machineId,
     String engine,
+    int asked,
   ) {
     // A Harness from before accounts, where nobody can have picked one. `E2EE_REQUIRED`: the one on this computer is too,
     // and sent the question on as it came.
@@ -210,8 +214,7 @@ class AccountsController extends ChangeNotifier {
     final id = said?['newAgents'];
     if (said == null || id is! String) return null;
     if (said['missing'] == true) {
-      // What is shown of it may be from before.
-      if (_machines.containsKey(machineId)) _readAfresh(machineId);
+      _takeGone(machineId, engine, id, asked);
       final name = said['name'], number = said['number'];
       return (
         folder: null,
@@ -224,6 +227,24 @@ class AccountsController extends ChangeNotifier {
     if (!said.containsKey('newAgentsHome')) return null;
     final home = said['newAgentsHome'];
     return home is String? ? (folder: home, held: null) : null;
+  }
+
+  /// [machineId] said that new agents of [engine] start on [id], whose folder is gone. Shown at once, as its list waits for
+  /// the engines; what is shown of the others may be from before too.
+  void _takeGone(String machineId, String engine, String id, int asked) {
+    final machine = _machines[machineId];
+    if (machine == null) return;
+    if (asked > machine.asked) {
+      machine
+        // A list asked for before may have it still.
+        ..asked = asked
+        ..engines = [
+          for (final each in machine.engines)
+            each.engine.name == engine ? each.startingOnGone(id) : each,
+        ];
+      _changed();
+    }
+    _readAfresh(machineId);
   }
 
   /// [report]: what [machineId] answered to a `usage_read`, which says whose each reading is.
@@ -886,18 +907,8 @@ class _Use extends _Change {
   Object get target => (machineId, engine, 'use');
 
   @override
-  EngineAccounts shownIn(EngineAccounts engine, String machineId) {
-    if (machineId != this.machineId ||
-        !engine.accounts.any((each) => each.id == account.id)) {
-      return engine;
-    }
-    return engine.copyWith(
-      newAgents: account.id,
-      accounts: [
-        for (final each in engine.accounts) each.used(each.id == account.id),
-      ],
-    );
-  }
+  EngineAccounts shownIn(EngineAccounts engine, String machineId) =>
+      machineId == this.machineId ? engine.startingOn(account.id) : engine;
 }
 
 class _Order extends _Change {

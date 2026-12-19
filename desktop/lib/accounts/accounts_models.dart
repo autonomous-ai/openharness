@@ -183,24 +183,29 @@ class EngineAccount {
 
   EngineAccount named(String? name) => _with(name: name, inUse: inUse);
   EngineAccount used(bool inUse) => _with(name: name, inUse: inUse);
+  EngineAccount gone() =>
+      _with(name: name, inUse: inUse, state: AccountState.missing);
 
-  EngineAccount _with({required String? name, required bool inUse}) =>
-      EngineAccount(
-        id: id,
-        engine: engine,
-        isDefault: isDefault,
-        key: key,
-        number: number,
-        name: name,
-        email: email,
-        organization: organization,
-        plan: plan,
-        state: state,
-        inUse: inUse,
-        limitedUntil: limitedUntil,
-        usage: usage,
-        sameAs: sameAs,
-      );
+  EngineAccount _with({
+    required String? name,
+    required bool inUse,
+    AccountState? state,
+  }) => EngineAccount(
+    id: id,
+    engine: engine,
+    isDefault: isDefault,
+    key: key,
+    number: number,
+    name: name,
+    email: email,
+    organization: organization,
+    plan: plan,
+    state: state ?? this.state,
+    inUse: inUse,
+    limitedUntil: limitedUntil,
+    usage: usage,
+    sameAs: sameAs,
+  );
 
   static EngineAccount? _from(
     Object? value,
@@ -338,6 +343,24 @@ class EngineAccounts {
     sameAsDefault: sameAsDefault,
     notHere: notHere ?? this.notHere,
   );
+
+  /// With new agents starting on the account [id], when it is here.
+  EngineAccounts startingOn(String id) => accounts.any((each) => each.id == id)
+      ? copyWith(
+          newAgents: id,
+          accounts: [for (final each in accounts) each.used(each.id == id)],
+        )
+      : this;
+
+  /// The same, with its folder gone.
+  EngineAccounts startingOnGone(String id) {
+    final now = startingOn(id);
+    return now.copyWith(
+      accounts: [
+        for (final each in now.accounts) each.id == id ? each.gone() : each,
+      ],
+    );
+  }
 
   /// Without the account [id]. New agents start on System default when it was theirs, as that computer has it.
   EngineAccounts without(String id) {
