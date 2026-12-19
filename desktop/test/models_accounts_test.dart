@@ -106,6 +106,9 @@ class _Computer extends WsConn {
   /// The agents it was asked that of.
   final located = <Object?>[];
 
+  /// Holds its word on that, when set.
+  Completer<void>? locating;
+
   late final inUse = {
     if (claude.isNotEmpty) 'claude': claude.first['id'],
     if (codex.isNotEmpty) 'codex': codex.first['id'],
@@ -152,6 +155,7 @@ class _Computer extends WsConn {
         inUse['${payload['engine']}'] = payload['id'];
       case 'accounts_list' when payload.containsKey('agentId'):
         located.add(payload['agentId']);
+        await locating?.future;
         if (runsOn case final runsOn?) {
           final agent = '${payload['agentId']}';
           if (!runsOn.containsKey(agent)) _refuse(type, {'error': 'NOT_FOUND'});
@@ -1527,6 +1531,98 @@ void main() {
         });
       }
     }
+  });
+
+  group('as its accounts take the place of the rows before,', () {
+    for (final (from, model) in [
+      ('a pane\'s chip', null),
+      ('the chip of a pane on another model', 'qwen-local'),
+      ('Models alone', null),
+    ]) {
+      for (final press in ['Return', 'a click', 'a double click']) {
+        testWidgets('$press from $from picks none, and its own is selected', (
+          tester,
+        ) async {
+          final studio = _studio()
+            ..refuses = 'TIMEOUT'
+            ..inUse['claude'] = _id('work');
+          final window = _Window(tester, [studio]);
+          await window.openAgent(studio, account: 'work', model: model);
+          await window.show();
+          await (from == 'Models alone'
+              ? window.openModels()
+              : window.openChip());
+          final search = window.search;
+          search.move(
+            search.rows.indexWhere((row) => row.title.startsWith('Anthropic')) -
+                search.cursor,
+          );
+          await window.settle();
+          final button = tester.getCenter(window.button('Refresh'));
+          Future<void> pressed() => press == 'Return'
+              ? tester.sendKeyEvent(LogicalKeyboardKey.enter)
+              : tester.tapAt(button);
+
+          if (press == 'a double click') await pressed();
+          studio.refuses = null;
+          unawaited(window.app.accounts.refresh('studio'));
+          for (var i = 0; i < 4; i++) {
+            await tester.pump(const Duration(milliseconds: 50));
+          }
+          expect(window.accountRows, 3);
+          await pressed();
+          if (press == 'a double click') {
+            await tester.pump(const Duration(milliseconds: 200));
+            await pressed();
+          }
+          await window.settle();
+          expect(studio.asked, isEmpty);
+          expect(window.open, isTrue);
+          expect(search.selected?.title, 'Work');
+
+          // Once it can be read, it is a press for what it says.
+          await window.tap(window.row('default'));
+          if (model == null) {
+            await window.tap(
+              window.button(
+                from == 'Models alone' ? 'Use' : 'Switch this pane',
+              ),
+            );
+            expect(studio.asked, hasLength(1));
+          }
+        });
+      }
+    }
+
+    testWidgets('also where its computer says only then which is the pane\'s', (
+      tester,
+    ) async {
+      final studio = _studio()..runsOn = {'a1': _id('work')};
+      final window = _Window(tester, [studio]);
+      await window.openAgent(studio, account: 'link');
+      await window.show();
+      studio.locating = Completer();
+      await window.openChip();
+      expect(window.search.selected?.title, 'System default');
+      studio.locating!.complete();
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await window.settle();
+      expect(studio.asked, isEmpty);
+      expect(window.search.selected?.title, 'Work');
+      await window.close();
+
+      // Not from under a row that the person chose.
+      studio.locating = Completer();
+      await window.openChip();
+      await window.select('default', engine: 'codex');
+      studio.locating!.complete();
+      await window.settle();
+      expect(
+        window.search.selected?.id,
+        window.idOf('default', engine: 'codex'),
+      );
+    });
   });
 
   for (final accounts in [true, false]) {
