@@ -34275,14 +34275,26 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
         expect(menuOn(p.pro)?.id).toBe(id)
         expect(said(p.a, '[device] notice · pick')).toEqual(['[device] notice · pick · failed · Error'])
         p.a.way = (_ask, go) => go()
-        // The close of the menu there is lost on its way.
+        // The close of the menu there, and of its question, is lost on its way.
         p.b.way = async (ask, go) => ask.type === 'notice_close' ? { ok: false, error: 'TIMEOUT' } : go()
+        p.b.crossing = () => {}
         closesMenu(p.b)
         await settle()
         expect(menuOn(p.pro)?.id).toBe(id)
         pick(p, 'stop')
         await settle()
         expect([menuOn(p.pro), typedIn(p.b)]).toEqual([undefined, []])
+      })
+
+      it('its question\'s close takes its row from A at once, though its computer\'s close of it is lost', async () => {
+        const p = await settled()
+        p.b.way = async (ask, go) => ask.type === 'notice_close' ? LOST : go()
+        reported(p.b, 1)
+        asks(p.b)
+        await settle()
+        closesMenu(p.b)
+        await settle()
+        expect(rowsOn(p.pro)).toEqual([expect.objectContaining({ act: 'v', text: LIMIT })])
       })
 
       it('a pick on another row of B\'s asks B nothing', async () => {
@@ -34563,6 +34575,49 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
       expect(remote).toEqual(local)
       // A ✕ ends A's row of it, so the next one's is another there.
       for (const each of ids) if (!between.includes(ignoredOnPro)) expect(new Set(each).size).toBe(1)
+    })
+
+    // Its computer closes the row too, a word that may be lost or late on its way.
+    const closeLost: Side['way'] = async (ask, go) => ask.type === 'notice_close' ? LOST : go()
+    it.each<[string, readonly string[]]>([['a question', ['r_1']], ['a queued question that took the row of the one before it', ['qu_1', 'qu_2']]])(
+      'its frame\'s close takes its row from A at once, its computer\'s close lost: %s', async (_, ids) => {
+        const p = await pair()
+        p.b.way = closeLost
+        await past5s()
+        for (const id of ids) {
+          asks(p.b, id, FIRST, ids.length > 1)
+          await settle()
+        }
+        expect(onlyRow(p.pro)).toMatchObject({ text: FIRST.q })
+        closesIt(p.b, ids.at(-1))
+        await settle()
+        for (const dial of [p.pro, p.round]) expect([rowsOn(dial), closesOn(dial).at(-1)]).toEqual([[], ids.at(-1)])
+        expect(await countsOf(p.a, 'dial_remote_row_question_closed')).toEqual({ dial_remote_row_question_closed: 1 })
+      })
+
+    it('an answer to A\'s sync that left its computer before its frame\'s close does not bring its row back', async () => {
+      const p = await pair()
+      p.b.way = closeLost
+      await past5s()
+      asks(p.b)
+      await settle()
+      await p.unplug(p.a, [p.pro, p.round])
+      let land = (): void => {}
+      const landing = new Promise<void>((resolve) => { land = resolve })
+      p.a.way = async (_ask, go) => { const told = await go(); await landing; return told }
+      const [again] = await p.plug(p.a, [PRO])
+      await settle()
+      closesIt(p.b)
+      await settle()
+      land()
+      await settle()
+      expect(rowsOn(again)).toEqual([])
+    })
+
+    it('a close of the queued question before it, told late, leaves the row its next took, as if its agent ran on A', async () => {
+      const { local, remote } = await parity([ready, asked('qu_1', FIRST, true), asked('qu_2', NEXT, true), answered('qu_1'), answered('qu_2')])
+      expect(linesOf(local).slice(1)).toEqual([[FIRST.q, 1], [NEXT.q, 0], [NEXT.q, 0], [0]])
+      expect(remote).toEqual(local)
     })
 
     it('✕ on A takes it off both computers, and is the person\'s: its frame stays, and its ring did not clear on its own', async () => {

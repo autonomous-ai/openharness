@@ -454,6 +454,16 @@ describe('RemoteNotices rows', () => {
     expect(remote.heldRows(M1)).toEqual(['s00000002', 's00000001', 's00000003'])
   })
 
+  // A sync's answer names every row open there, those held here too (Decision 6).
+  it('never shows a row held here again once closed, from an answer that left its computer before', () => {
+    const { remote } = desk()
+    remote.post(M1, rowPost(M1, [rowCard('s00000001'), rowCard('s00000002')]))
+    expect(remote.close(M1, ['s00000001'])).toBe(1)
+    expect(remote.post(M1, rowPost(M1, [rowCard('s00000001'), rowCard('s00000002')], { restored: true })))
+      .toEqual({ taken: ['s00000002'], limited: [] })
+    expect(remote.heldRows(M1)).toEqual(['s00000002'])
+  })
+
   it('remembers the newest forty row closes of a machine', () => {
     const { remote } = desk()
     remote.close(M1, rowIds(40))
