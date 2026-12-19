@@ -1004,149 +1004,147 @@ void main() {
     );
   }
 
-  group(
-    'at a limit, `Sign in` to an account its computer was not told of yet',
-    () {
-      const team = {'key': 'team', 'number': 3, 'name': 'Team'};
-      final panel = find.text('Sign in to Team · studio');
+  group('at a limit, `Sign in` to an account its computer was not told of yet', () {
+    const team = {'key': 'team', 'number': 3, 'name': 'Team'};
+    final panel = find.text('Sign in to Team · studio');
 
-      /// The window, its list read before the other computer told of Team, and an agent at its limit that is offered it.
-      Future<(_Window, _Computer)> atItsLimit(WidgetTester tester) async {
-        const state = {
-          'show': 'choice',
-          'stop': 'a-stop',
-          'why': 'signed_out',
-          'from': 'default',
-        };
-        final studio =
-            _Computer(
-                'studio',
-                claude: [_account('default', used: 100)],
-                port: 1,
-              )
-              ..choices.add({
-                'agentId': 'a1',
-                'state': state,
-                'from': 'System default',
-                'to': 'Team',
-                'codex': false,
-              });
-        final window = _Window(tester, [studio]);
-        window.openAgent(studio);
-        await window.frame(studio, state);
-        await window.show();
-        expect(window.app.accounts.of('studio'), isNotEmpty);
-        return (window, studio);
-      }
+    /// The window, its list read before the other computer told of Team, and an agent at its limit that is offered it.
+    Future<(_Window, _Computer)> atItsLimit(WidgetTester tester) async {
+      const state = {
+        'show': 'choice',
+        'stop': 'a-stop',
+        'why': 'signed_out',
+        'from': 'default',
+      };
+      final studio =
+          _Computer('studio', claude: [_account('default', used: 100)], port: 1)
+            ..choices.add({
+              'agentId': 'a1',
+              'state': state,
+              'from': 'System default',
+              'to': 'Team',
+              'codex': false,
+            });
+      final window = _Window(tester, [studio]);
+      window.openAgent(studio);
+      await window.frame(studio, state);
+      await window.show();
+      expect(window.app.accounts.of('studio'), isNotEmpty);
+      return (window, studio);
+    }
 
-      Future<void> signIn(_Window window) => window.tap(
-        find.descendant(
-          of: find.byType(PaneNote),
-          matching: find.text('Sign in'),
-        ),
-      );
+    Future<void> signIn(_Window window) => window.tap(
+      find.descendant(
+        of: find.byType(PaneNote),
+        matching: find.text('Sign in'),
+      ),
+    );
 
-      testWidgets('begins there, as that list is read again', (tester) async {
+    testWidgets('begins there, as that list is read again', (tester) async {
+      final (window, studio) = await atItsLimit(tester);
+      studio.notHere.add(team);
+      await signIn(window);
+      expect(find.byType(AccountsSection), findsOneWidget);
+      expect(panel, findsOneWidget);
+      expect(studio.added, 1);
+    });
+
+    testWidgets('opens the page at once, and begins as the list comes', (
+      tester,
+    ) async {
+      final (window, studio) = await atItsLimit(tester);
+      // One from before it was told is still on its way.
+      final reading = studio.reading = Completer();
+      unawaited(window.app.accounts.refresh('studio'));
+      studio.notHere.add(team);
+      await signIn(window);
+      expect(find.byType(AccountsSection), findsOneWidget);
+      expect(panel, findsNothing);
+
+      reading.complete();
+      await window.settle();
+      expect(panel, findsOneWidget);
+      expect(studio.added, 1);
+    });
+
+    testWidgets('waits while the list comes without it, and begins once', (
+      tester,
+    ) async {
+      final (window, studio) = await atItsLimit(tester);
+      await signIn(window);
+      expect(find.byType(AccountsSection), findsOneWidget);
+      expect(panel, findsNothing);
+      expect(studio.added, 0);
+
+      studio.notHere.add(team);
+      unawaited(window.app.accounts.refresh('studio'));
+      await window.settle();
+      expect(panel, findsOneWidget);
+
+      await window.tap(find.text('Cancel'));
+      unawaited(window.app.accounts.refresh('studio'));
+      await window.settle();
+      expect(find.byType(AccountsSection), findsOneWidget);
+      expect(panel, findsNothing);
+      expect(studio.added, 1);
+
+      // Asked for again from the pane, it is in the folder made for it.
+      await window.leaveSettings();
+      await signIn(window);
+      expect(panel, findsOneWidget);
+      expect(studio.added, 1);
+
+      // And in a new one once that was removed, which this window wasn't told.
+      await window.tap(find.text('Cancel'));
+      await window.leaveSettings();
+      studio.claude = [studio.claude.first];
+      await signIn(window);
+      expect(panel, findsOneWidget);
+      expect(studio.added, 2);
+    });
+
+    for (final (what, act) in <(String, Future<void> Function(_Window))>[
+      (
+        'went to another page and back',
+        (window) async {
+          await window.tap(find.text('Notifications').first);
+          await window.tap(find.text('Accounts').first);
+        },
+      ),
+      // Its page is there still, fading.
+      (
+        'closed Settings',
+        (window) => window.tester.sendKeyEvent(LogicalKeyboardKey.escape),
+      ),
+      (
+        'pressed something else',
+        (window) async {
+          await window.tap(find.text('Add account').first);
+          await window.tester.sendKeyEvent(LogicalKeyboardKey.escape);
+          await window.settle();
+        },
+      ),
+      (
+        'typed in the search',
+        (window) async {
+          await window.tester.sendKeyEvent(LogicalKeyboardKey.keyU);
+          await window.settle();
+        },
+      ),
+      ('went on past the limit', (window) => window.frame(window.computers[0])),
+    ]) {
+      testWidgets('begins nothing once the person $what', (tester) async {
         final (window, studio) = await atItsLimit(tester);
-        studio.notHere.add(team);
         await signIn(window);
-        expect(find.byType(AccountsSection), findsOneWidget);
-        expect(panel, findsOneWidget);
-        expect(studio.added, 1);
-      });
-
-      testWidgets('opens the page at once, and begins as the list comes', (
-        tester,
-      ) async {
-        final (window, studio) = await atItsLimit(tester);
-        // One from before it was told is still on its way.
-        final reading = studio.reading = Completer();
+        await act(window);
+        studio.notHere.add(team);
         unawaited(window.app.accounts.refresh('studio'));
-        studio.notHere.add(team);
-        await signIn(window);
-        expect(find.byType(AccountsSection), findsOneWidget);
-        expect(panel, findsNothing);
-
-        reading.complete();
         await window.settle();
-        expect(panel, findsOneWidget);
-        expect(studio.added, 1);
-      });
-
-      testWidgets('waits while the list comes without it, and begins once', (
-        tester,
-      ) async {
-        final (window, studio) = await atItsLimit(tester);
-        await signIn(window);
-        expect(find.byType(AccountsSection), findsOneWidget);
         expect(panel, findsNothing);
         expect(studio.added, 0);
-
-        studio.notHere.add(team);
-        unawaited(window.app.accounts.refresh('studio'));
-        await window.settle();
-        expect(panel, findsOneWidget);
-
-        await window.tap(find.text('Cancel'));
-        unawaited(window.app.accounts.refresh('studio'));
-        await window.settle();
-        expect(find.byType(AccountsSection), findsOneWidget);
-        expect(panel, findsNothing);
-        expect(studio.added, 1);
-
-        // Asked for again from the pane, it is in the folder made for it.
-        await window.leaveSettings();
-        await signIn(window);
-        expect(panel, findsOneWidget);
-        expect(studio.added, 1);
       });
-
-      for (final (what, act) in <(String, Future<void> Function(_Window))>[
-        (
-          'went to another page and back',
-          (window) async {
-            await window.tap(find.text('Notifications').first);
-            await window.tap(find.text('Accounts').first);
-          },
-        ),
-        // Its page is there still, fading.
-        (
-          'closed Settings',
-          (window) => window.tester.sendKeyEvent(LogicalKeyboardKey.escape),
-        ),
-        (
-          'pressed something else',
-          (window) async {
-            await window.tap(find.text('Add account').first);
-            await window.tester.sendKeyEvent(LogicalKeyboardKey.escape);
-            await window.settle();
-          },
-        ),
-        (
-          'typed in the search',
-          (window) async {
-            await window.tester.sendKeyEvent(LogicalKeyboardKey.keyU);
-            await window.settle();
-          },
-        ),
-        (
-          'went on past the limit',
-          (window) => window.frame(window.computers[0]),
-        ),
-      ]) {
-        testWidgets('begins nothing once the person $what', (tester) async {
-          final (window, studio) = await atItsLimit(tester);
-          await signIn(window);
-          await act(window);
-          studio.notHere.add(team);
-          unawaited(window.app.accounts.refresh('studio'));
-          await window.settle();
-          expect(panel, findsNothing);
-          expect(studio.added, 0);
-        });
-      }
-    },
-  );
+    }
+  });
 
   testWidgets(
     'a pane goes on with another account from its model chip, and new agents from Models',
