@@ -207,7 +207,7 @@ function setup(over: Setup = {}) {
   const inboxRoot = join(root, `inbox-${machineId}`)
   /** The core's door for keys pressed here. */
   const door = vi.fn(async (_agentId: string, _keys: string[], _by: { engine: string; deadlineMs: number }): Promise<Record<string, unknown>> => ({ ok: true }))
-  const service = startAgentMessages(core, { stateDir, inboxRoot, receivedRoot: join(root, `received-${machineId}`), rpc, openLine, pressKeys: door, now: () => clock,
+  const service = startAgentMessages(core, { stateDir, inboxRoot, receivedRoot: join(root, `received-${machineId}`), rpc, openLine, pressKeys: door, now: () => clock, answerWaitMs: 0,
     watchSetting: () => () => {}, project: async () => null, tasks: async () => { throw new MessageError('GH_MISSING') } })
   // No service outlives its test: one left running pushes, hears and asks during the tests after it.
   onTestFinished(() => service.stop())
