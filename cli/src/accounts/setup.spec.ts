@@ -461,6 +461,20 @@ describe('links in System default', () => {
       })
     })
 
+    it('a link that stood aside for another comes back too', async () => {
+      moves()
+      await prepare()
+      const kept = JSON.parse(readFileSync(recordFile(), 'utf8'))
+      kept.files['skills/a'].begun = true
+      writeFileSync(recordFile(), JSON.stringify(kept))
+      renameSync(join(home, 'skills/a'), join(home, 'skills/a.harness-aside'))
+      put('b/SKILL.md', 'Elsewhere.', join(person, 'dotfiles'))
+      rmSync(join(source, 'skills/a'))
+      linkFolder(join(person, 'dotfiles/b'), join(source, 'skills/a'))
+      expect(await prepare()).toEqual({ changed: 1, left: 0 })
+      expect([links('skills/a'), readdirSync(join(home, 'skills'))]).toEqual([join(person, 'dotfiles/b'), ['a']])
+    })
+
     it('is done with when the process ended once the link was there, and follows System default back into a folder', async () => {
       const kept = JSON.parse(readFileSync(recordFile(), 'utf8'))
       moves()

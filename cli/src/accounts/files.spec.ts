@@ -1,5 +1,5 @@
 import { createHash, randomFillSync } from 'node:crypto'
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs'
 import { open, rename, type FileHandle } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -492,6 +492,18 @@ describe('on Windows', () => {
     expect(readFileSync(to, 'utf8')).toBe('the one before')
     expect(existsSync(part)).toBe(false)
     expect(readFileSync(other).equals(content)).toBe(true)
+  })
+
+  it('a link it can\'t take the place of is there again, and leads where it led', async () => {
+    put(10)
+    mkdirSync(join(dir, 'theirs'))
+    symlinkSync(join(dir, 'theirs'), to, 'junction')
+    const before = readlinkSync(to)
+    await expect(copyFile(from, to, { io: refusing(Infinity, 'EPERM').io })).rejects.toMatchObject({ code: 'EPERM' })
+    expect([readlinkSync(to), readdirSync(dir).sort()]).toEqual([before, ['from', 'theirs', 'to']])
+    const content = put(20)
+    await copyFile(from, to, { io: { platform: 'win32' } })
+    expect([readFileSync(to).equals(content), readdirSync(dir).sort()]).toEqual([true, ['from', 'theirs', 'to']])
   })
 
   it('any other failure, and any elsewhere, is said at once', async () => {
