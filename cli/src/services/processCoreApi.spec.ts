@@ -73,6 +73,7 @@ describe('the core API a light service runs on in its own process', () => {
     expect(await api.turns.asks('a1')).toEqual([])
     api.questions.answer('a1', 'q', {})
     await expect(api.questions.answerReviewed({} as never)).resolves.toBe(false)
+    await expect(api.questions.open('a1')).resolves.toBeNull()
     expect(api.transcripts.databaseHistory(agent('a1'))).toBeUndefined()
     expect(await api.transcripts.lastTurn('s1')).toBeNull()
     await expect(api.account.mintGridName()).resolves.toBeNull()

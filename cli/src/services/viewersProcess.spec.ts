@@ -361,6 +361,7 @@ describe('the viewers in their own process', () => {
     expect(await api.turns.asks('a1')).toEqual([])
     api.questions.answer('a1', 'q', {})
     await expect(api.questions.answerReviewed({} as never)).resolves.toBe(false)
+    await expect(api.questions.open('a1')).resolves.toBeNull()
     api.clients.gridNamed('grid')
     api.clients.dshInstallStatus({ phase: 'clone' })
     api.clients.windows({ type: 'orchestrator_changed', payload: {} })

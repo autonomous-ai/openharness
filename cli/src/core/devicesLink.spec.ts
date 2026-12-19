@@ -206,6 +206,10 @@ describe('what the devices ask of the core', () => {
     expect(core.turns.recent).toHaveBeenLastCalledWith('', 3)
     expect(await devices.answer('asks', { agentId: 'a1' })).toEqual({ asks: ['why?'] })
     expect(await devices.answer('answerReviewed', { answer: { agentId: 'a1' } })).toEqual({ ok: true })
+    expect(await devices.answer('openQuestion', { agentId: 'a1' })).toEqual({ open: null })
+    vi.mocked(core.questions.open).mockResolvedValue('r1')
+    expect(await devices.answer('openQuestion', { agentId: 'a1' })).toEqual({ open: 'r1' })
+    expect(core.questions.open).toHaveBeenLastCalledWith('a1')
     expect(await devices.answer('models', { agentId: 'a1' })).toEqual({ models: [{ id: 'opus' }] })
     expect(await devices.answer('fork', { agentId: 'a1' })).toEqual({ ok: true, agentId: 'a2' })
     // The account, as every service in its own process asks it (core/accountQueries.ts).

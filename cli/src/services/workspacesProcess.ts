@@ -91,7 +91,7 @@ export function workspacesCoreApi(
     },
     // The workspaces drive no agent: these are never asked of them.
     turns: { send: () => {}, stop: () => {}, recent: async () => [], asks: async () => [], ...DELIVERIES_OFF },
-    questions: { answer: () => {}, answerReviewed: async () => false },
+    questions: { answer: () => {}, answerReviewed: async () => false, open: async () => null },
     transcripts: { databaseHistory: () => undefined, lastTurn: UNASKED.lastTurn },
 
     account: {

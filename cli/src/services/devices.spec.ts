@@ -10896,45 +10896,62 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       expect(asks()).toEqual([['h1', 'r1'], ['h1', expect.stringMatching(/^shown:/)]])
     })
 
-    it('a question left open by its turn holds back no notice of the next', () => {
+    it('a question left open by its turn holds back no notice of the next', async () => {
+      vi.useFakeTimers()
       const { port, listener } = devices({ core: bound() })
       port.card({ type: 'commander_question', agentId: 'h1', payload: { requestId: 'r1', questions: QUESTIONS } })
       port.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'turn_started' } })
+      await vi.advanceTimersByTimeAsync(0)
       listener.notice({ text: LINE, engine: 'claude', sessionId: 's-h1' })
       expect(asks()).toEqual([['h1', 'r1'], ['h1', expect.stringMatching(/^shown:/)]])
     })
 
     // As at that question's close: it no longer covers the card, which nothing else would send.
-    it('a notice held back by a question its turn left open is asked as the next turn starts', () => {
+    it('a notice held back by a question its turn left open is asked as the next turn starts', async () => {
+      vi.useFakeTimers()
       const { port, listener } = devices({ core: bound() })
       port.card({ type: 'commander_question', agentId: 'h1', payload: { requestId: 'r1', questions: QUESTIONS } })
       expect(listener.notice({ text: ASK, engine: 'claude', sessionId: 's-h1' })).toEqual(SHOWN)
       expect(asks()).toEqual([['h1', 'r1']])
       port.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'turn_started' } })
+      await vi.advanceTimersByTimeAsync(0)
       expect(asks()).toEqual([['h1', 'r1'], ['h1', expect.stringMatching(/^shown:/)]])
     })
 
-    // Not one it queued while it works (#5520) that the core says again as the next turn starts: an answer sent back at
-    // once starts the next turn while the agent still holds its questions, and the core's watcher, taking the row over,
-    // says it again, then closes it, or the next takes it.
-    it('a queued question the core says again as the next turn starts holds its notice back until its close', () => {
-      const { port, listener } = devices({ core: bound() })
-      const asked = { type: 'commander_question', agentId: 'h1', payload: { requestId: 'qu_1', questions: QUESTIONS, queued: true } }
-      port.card(asked)
-      expect(listener.notice({ text: ASK, engine: 'claude', sessionId: 's-h1' })).toEqual(SHOWN)
-      port.card(asked)
-      port.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'turn_started' } })
-      expect(asks()).toEqual([['h1', 'qu_1'], ['h1', 'qu_1']])
-      port.card({ type: 'commander_question_close', agentId: 'h1', payload: { requestId: 'qu_1' } })
-      expect(asks()).toEqual([['h1', 'qu_1'], ['h1', 'qu_1'], ['h1', expect.stringMatching(/^shown:/)]])
-    })
+    // Not one it queued while it works (#5520) that the core still has open: an answer sent back at once starts the
+    // next turn while the agent still holds its questions, and the core's watcher closes it, or the next takes it. The
+    // core says it again just before that start, for the phone and the person's other computer; these devices ask the
+    // core instead. With no second word, the start is its own turn's, told late (#5687).
+    it.each<[string, number]>([
+      ['said again before the start', 2],
+      ['its own turn\'s start told late', 1],
+    ])('a queued question the core still has open as a turn starts, %s, holds its notice back until its close',
+      async (_, times) => {
+        vi.useFakeTimers()
+        const core = bound()
+        vi.mocked(core.questions.open).mockResolvedValue('qu_1')
+        const { port, listener } = devices({ core })
+        const asked = { type: 'commander_question', agentId: 'h1',
+          payload: { requestId: 'qu_1', questions: QUESTIONS, queued: true } }
+        const said = Array.from({ length: times }, () => ['h1', 'qu_1'])
+        port.card(asked)
+        expect(listener.notice({ text: ASK, engine: 'claude', sessionId: 's-h1' })).toEqual(SHOWN)
+        if (times === 2) port.card(asked)
+        port.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'turn_started' } })
+        await vi.advanceTimersByTimeAsync(0)
+        expect(asks()).toEqual(said)
+        port.card({ type: 'commander_question_close', agentId: 'h1', payload: { requestId: 'qu_1' } })
+        expect(asks()).toEqual([...said, ['h1', expect.stringMatching(/^shown:/)]])
+      })
 
-    // One the core did not say again: its close was lost, with a core that went (core review M1).
-    it('a queued question the core did not say again as the next turn starts lets its notice out then', () => {
+    // Its close was lost, with a core that went (core review M1).
+    it('a queued question the core has no more as the next turn starts lets its notice out then', async () => {
+      vi.useFakeTimers()
       const { port, listener } = devices({ core: bound() })
       port.card({ type: 'commander_question', agentId: 'h1', payload: { requestId: 'qu_1', questions: QUESTIONS, queued: true } })
       expect(listener.notice({ text: ASK, engine: 'claude', sessionId: 's-h1' })).toEqual(SHOWN)
       port.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'turn_started' } })
+      await vi.advanceTimersByTimeAsync(0)
       expect(asks()).toEqual([['h1', 'qu_1'], ['h1', expect.stringMatching(/^shown:/)]])
     })
 
@@ -12446,20 +12463,23 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       })
     })
 
-    it.each<[string, (port: DevicesPort) => void, string[]]>([
+    it.each<[string, (port: DevicesPort) => void | Promise<void>, string[]]>([
       ['goes as it closes', (port) => port.card(closed()), []],
       ['goes as another takes its place', (port) => port.card(question('r2', [{ key: 'db', q: 'Which database?', options: ['A', 'B'] }])), ['Which database?']],
-      ['goes as its agent\'s next turn starts', (port) => port.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'turn_started' } }), []],
+      ['goes as its agent\'s next turn starts', async (port) => {
+        port.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'turn_started' } })
+        await vi.advanceTimersByTimeAsync(0)
+      }, []],
       ['goes as its agent is deleted', (port) => port.card(deleted()), []],
       ['stays as an older one closes', (port) => {
         port.card(question('r2', [{ key: 'db', q: 'Which database?', options: ['A', 'B'] }]))
         port.card(closed())
       }, ['Which database?']],
-    ])('a pane question\'s row %s', (_, run, left) => {
+    ])('a pane question\'s row %s', async (_, run, left) => {
       const { port } = withNeeds()
       port.card(question())
       expect(rows().map(({ text }) => text)).toEqual(['Deploy now?'])
-      run(port)
+      await run(port)
       expect(rows().map(({ text }) => text)).toEqual(left)
     })
 
@@ -12602,13 +12622,16 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       port.observed(hook('turn-start'))
       port.observed(hook('turn-start', SESS_2))
       await vi.advanceTimersByTimeAsync(0)
-      /** How often the dials were told of what [run] changed, none of it from within it. */
-      const said = async (run: () => void): Promise<number> => {
+      /** How often the dials were told of what [run] changed, none of it from within it, by the end of [heard]: the
+       *  next microtask unless given. */
+      const said = async (
+        run: () => void, heard: () => Promise<unknown> = () => Promise.resolve(),
+      ): Promise<number> => {
         await vi.advanceTimersByTimeAsync(0)
         const before = cable().needsSaid
         run()
         expect(cable().needsSaid).toBe(before)
-        await Promise.resolve()
+        await heard()
         return cable().needsSaid - before
       }
       const turn = () => port.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'turn_started' } })
@@ -12623,7 +12646,8 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       expect(await said(() => { port.card(question()) })).toBe(1)
       expect(await said(() => { port.card(closed()) })).toBe(1)
       port.card(question('r2'))
-      expect(await said(turn)).toBe(1)
+      // Its row goes as the core answers that it has it no more (#5687).
+      expect(await said(turn, () => vi.advanceTimersByTimeAsync(0))).toBe(1)
       port.card(question('r3'))
       expect(await said(() => { port.card(deleted()) })).toBe(1)
       // Nothing of theirs.
@@ -12698,6 +12722,12 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       /** What the devices read in that card, on this computer's clock. */
       const readOf = (text: string, now: number) => quotaStop(deviceErrorText(text, 'codex'), now)!
       const turnStarted = () => ({ type: 'commander_event', agentId: 'h1', payload: { kind: 'turn_started' } })
+      /** Its start when no device streams this computer (lib/commander.ts emit, #5681). */
+      const unstreamed = () =>
+        ({ type: 'commander_event', agentId: 'h1', payload: { kind: 'turn_started', unstreamed: true } })
+      /** A dialog the engine waits on in h1's pane, as the core announces it (#5479). */
+      const dialog = (requestId: string) =>
+        ({ type: 'commander_question', agentId: 'h1', payload: { requestId, questions: [], dialog: 'daemon' } })
       const quotaLines = () => logs.filter((line) => line.startsWith('[device] quota'))
       const WEEKLY: QuotaStop = { kind: 'weekly' }
       /** A dial whose firmware is older than `needs`: it gets no row. */
@@ -12842,15 +12872,15 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           expect(menuLines()).toEqual(['[device] limit menu · upgrade'])
         })
 
-        // Drawn after its turn stopped on the limit, nothing sent to the agent since: the next start is a turn after
-        // it, which ends it (#5682).
-        it('a menu announced while its agent is stopped goes at the next start', () => {
+        // Drawn after its turn stopped on the limit (#5682), and answered in its pane: the core has it no more.
+        it('a menu announced while its agent is stopped goes at the next start once the core closed it', async () => {
           const { port } = withNeeds()
           port.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'processing', text: 'Working' } })
           port.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'error', text: 'Usage limit reached' } })
           port.card(menuAsked())
           expect(menuRow()).toBeDefined()
           port.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'turn_started' } })
+          await vi.advanceTimersByTimeAsync(0)
           expect(menuRow()).toBeUndefined()
         })
 
@@ -13099,12 +13129,14 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
 
         // The core can read a pane before its rollout (#5682): a dialog or question drawn as its turn fails is
         // announced, then the failure, then the recaps' start. The core holds it open until the pane shows it gone, so
-        // its row stays through that start, and goes at the next if no close came.
+        // its row stays through that start, and goes at the first the core has it no more.
         it.each([
           ['a dialog', { requestId: 'd_1', questions: [], dialog: 'daemon' }],
           ['a pane question', { requestId: 'q_1', questions: [{ key: 'go', q: 'Deploy now?', options: ['Yes'] }] }],
         ])('%s asked before its failed turn\'s start was told keeps its row through that start', async (_, payload) => {
-          const { port } = devices({ core: codexPane() })
+          const core = codexPane()
+          vi.mocked(core.questions.open).mockResolvedValueOnce(payload.requestId)
+          const { port } = devices({ core })
           port.swarms(null)
           await host().listAgentSnapshot()
           await plugged([NEEDS], async ([needs]) => {
@@ -13115,7 +13147,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
             await vi.advanceTimersByTimeAsync(5_000)
             expect(rows().map((row) => row.id)).toEqual([id])
             expect(items(framed(needs, 'needs').at(-1))!.map((row) => row.id)).toEqual([id])
-            // Its close lost, it outlives that one turn alone.
+            // The core has it no more, its close lost.
             port.card(turnStarted())
             port.card(processing())
             await vi.advanceTimersByTimeAsync(0)
@@ -13126,13 +13158,14 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         // The other order: the failure told first, then a dialog drawn after it, both before that turn's start.
         it('a dialog read after its turn\'s failure, before that turn\'s start was told, keeps its row through it',
           async () => {
-            const { port } = devices({ core: codexPane() })
+            const core = codexPane()
+            vi.mocked(core.questions.open).mockResolvedValueOnce('d_1')
+            const { port } = devices({ core })
             port.swarms(null)
             await host().listAgentSnapshot()
             await plugged([NEEDS], async () => {
               port.card(failed('Something went wrong.'))
-              port.card({ type: 'commander_question', agentId: 'h1',
-                payload: { requestId: 'd_1', questions: [], dialog: 'daemon' } })
+              port.card(dialog('d_1'))
               await vi.advanceTimersByTimeAsync(0)
               const [{ id }] = rows()
               for (const frame of [turnStarted(), DONE]) port.card(frame)
@@ -13144,139 +13177,6 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
               expect(rows()).toEqual([])
             }, ['turnError', 'turnDone', 'summary'])
           })
-
-        // Codex's nudge after a failed turn, closed with Esc: its close draws the idle agent working on the dial's list
-        // (hosts/harness.ts noteCard), which is no turn of its. The retry fails at once and its nudge is read before
-        // that retry's start.
-        it('a dialog after a closed one, read before its failed turn\'s start, keeps its row through that start',
-          async () => {
-            const { port } = devices({ core: codexPane() })
-            port.swarms(null)
-            await host().listAgentSnapshot()
-            await plugged([NEEDS], async () => {
-              const nudge = { type: 'commander_question', agentId: 'h1',
-                payload: { requestId: 'd_1', questions: [], dialog: 'daemon' } }
-              for (const frame of [turnStarted(), processing(), failed('Something went wrong.'), DONE, nudge]) {
-                port.card(frame)
-              }
-              await vi.advanceTimersByTimeAsync(0)
-              expect(rows()).toHaveLength(1)
-              port.card(closed('d_1'))
-              await vi.advanceTimersByTimeAsync(0)
-              expect(rows()).toEqual([])
-              port.card(nudge)
-              await vi.advanceTimersByTimeAsync(0)
-              const [{ id }] = rows()
-              for (const frame of [failed('Something went wrong.'), turnStarted(), DONE]) port.card(frame)
-              await vi.advanceTimersByTimeAsync(5_000)
-              expect(rows().map((row) => row.id)).toEqual([id])
-            }, ['turnError', 'turnDone', 'summary'])
-          })
-
-        // The core says its open dialog again as a dial comes, or after a repaint's miss: between the failure and that
-        // turn's late start, it is still the same dialog of the same turn.
-        it('a dialog said again between its failure and its late start keeps its row through that start', async () => {
-          const { port } = devices({ core: codexPane() })
-          port.swarms(null)
-          await host().listAgentSnapshot()
-          await plugged([NEEDS], async () => {
-            const dialog = { type: 'commander_question', agentId: 'h1',
-              payload: { requestId: 'd_1', questions: [], dialog: 'daemon' } }
-            port.card(dialog)
-            await vi.advanceTimersByTimeAsync(0)
-            const [{ id }] = rows()
-            for (const frame of [failed('Something went wrong.'), dialog, turnStarted(), DONE]) port.card(frame)
-            await vi.advanceTimersByTimeAsync(5_000)
-            expect(rows().map((row) => row.id)).toEqual([id])
-          }, ['turnError', 'turnDone', 'summary'])
-        })
-
-        // The previous turn's done waits on its token read (TOKENS_WAIT_MS) while a dial wants stats, so this turn's
-        // first working card waits behind it: a dialog asked meanwhile is still of a turn told started, and its failure
-        // is no start told late. The next start is another turn's.
-        it('a dialog in a turn told started, its working card behind a done\'s token read, goes at the next start',
-          async () => {
-            let reads = 0
-            // The turn's start reading comes; every end reading hangs, so each done waits its whole TOKENS_WAIT_MS.
-            const readUsage = () => (++reads % 2 === 1 ? Promise.resolve({ input: 1, cached: 0, output: 1 })
-              : new Promise<never>(() => {}))
-            const { port } = devices({ core: codexPane(), readUsage })
-            port.swarms(null)
-            await host().listAgentSnapshot()
-            await plugged([NEEDS], async () => {
-              for (const frame of [turnStarted(), processing()]) port.card(frame)
-              await vi.advanceTimersByTimeAsync(1_000)
-              port.card(DONE)
-              await vi.advanceTimersByTimeAsync(0)
-              const dialog = { type: 'commander_question', agentId: 'h1',
-                payload: { requestId: 'd_1', questions: [], dialog: 'daemon' } }
-              for (const frame of [turnStarted(), processing(), dialog, failed('Something went wrong.'), DONE]) {
-                port.card(frame)
-              }
-              await vi.advanceTimersByTimeAsync(5_000)
-              expect(rows()).toHaveLength(1)
-              port.card(turnStarted())
-              port.card(processing())
-              await vi.advanceTimersByTimeAsync(5_000)
-              expect(rows()).toEqual([])
-            }, ['turnError', 'turnDone', 'summary'])
-          })
-
-        // A turn over without an ordinary end card: one held for sub-agents ends on a done flagged `subagent` once the
-        // wait for them times out (lib/commander.ts emit), and a deleted agent's has no end, while a resumed agent
-        // keeps its id. The agent is stopped after either, so the next dialog is of a turn whose start may come late.
-        it.each([
-          ['its turn\'s end held for sub-agents timed out',
-            { type: 'commander_event', agentId: 'h1', payload: { kind: 'done', text: 'done', subagent: true } }],
-          ['it was deleted mid-turn and resumed', { type: 'agent_deleted', payload: { agentId: 'h1' } }],
-        ])('a dialog asked after %s keeps its row through its failed turn\'s late start', async (_, over) => {
-          const { port } = devices({ core: codexPane() })
-          port.swarms(null)
-          await host().listAgentSnapshot()
-          await plugged([NEEDS], async () => {
-            for (const frame of [turnStarted(), processing(), over]) port.card(frame)
-            await vi.advanceTimersByTimeAsync(5_000)
-            port.card({ type: 'commander_question', agentId: 'h1',
-              payload: { requestId: 'd_1', questions: [], dialog: 'daemon' } })
-            await vi.advanceTimersByTimeAsync(0)
-            const [{ id }] = rows()
-            for (const frame of [failed('Something went wrong.'), turnStarted(), DONE]) port.card(frame)
-            await vi.advanceTimersByTimeAsync(5_000)
-            expect(rows().map((row) => row.id)).toEqual([id])
-            // Its close lost, it outlives that one turn alone.
-            port.card(turnStarted())
-            port.card(processing())
-            await vi.advanceTimersByTimeAsync(0)
-            expect(rows()).toEqual([])
-          }, ['turnError', 'turnDone', 'summary'])
-        })
-
-        // Bounded: a kept row whose close was lost goes at the next start that fails ahead too, unless said again.
-        it.each([
-          ['goes at the next start, that turn failed ahead too', false, 0],
-          ['said again after the kept start, outlives the next one too', true, 1],
-        ])('a kept dialog %s', async (_, sayAgain, left) => {
-          const { port } = devices({ core: codexPane() })
-          port.swarms(null)
-          await host().listAgentSnapshot()
-          await plugged([NEEDS], async () => {
-            const dialog = { type: 'commander_question', agentId: 'h1',
-              payload: { requestId: 'd_1', questions: [], dialog: 'daemon' } }
-            port.card(dialog)
-            await vi.advanceTimersByTimeAsync(0)
-            for (const frame of [failed('Something went wrong.'), turnStarted(), DONE]) port.card(frame)
-            await vi.advanceTimersByTimeAsync(5_000)
-            expect(rows()).toHaveLength(1)
-            if (sayAgain) port.card(dialog)
-            for (const frame of [failed('Something went wrong.'), turnStarted(), DONE]) port.card(frame)
-            await vi.advanceTimersByTimeAsync(5_000)
-            expect(rows()).toHaveLength(left)
-            port.card(turnStarted())
-            port.card(processing())
-            await vi.advanceTimersByTimeAsync(0)
-            expect(rows()).toEqual([])
-          }, ['turnError', 'turnDone', 'summary'])
-        })
 
         // Every failed turn, not a quota stop's alone: its failure stays the agent's last turn, in the round dial's drawer too.
         it('an ordinary failed turn stays failed, and its start is not told after it', async () => {
@@ -13335,7 +13235,6 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       // not, one no device streams marked `unstreamed` (lib/commander.ts emit). Every stop's row goes at its agent's next
       // start, as at any start, and the dial's counts are told only the starts a device was shown, as before.
       describe('closed by its agent\'s next turn start with no dial attached (#5681)', () => {
-        const unstreamed = () => ({ type: 'commander_event', agentId: 'h1', payload: { kind: 'turn_started', unstreamed: true } })
         const R = '/codex/sessions/r-cx-1.jsonl'
         const CODEX_OUTSIDE = { engine: 'codex', sessionId: 'cx-1', transcriptPath: R } as const
         /** The turn starts the dial's usage counts and ring counts were told, as `usage <agent>` and `rings <agent>`: watched
@@ -13441,6 +13340,194 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           expect(rows()).toEqual([])
           expect(quotaLines()).toEqual(['[device] quota · codex · usage · quiet', '[device] quota · closed · turn'])
         })
+
+        // No dial streams this computer, so no working card comes: the turn told failed is the one told started, and
+        // the start after it is another's.
+        it('a dialog of a running turn that then failed, its close lost, goes at the next start (#5687)', async () => {
+          const { port } = withNeeds({ core: codexPane() })
+          port.swarms(null)
+          await host().listAgentSnapshot()
+          for (const frame of [unstreamed(), dialog('d_1'), failed('Something went wrong.')]) port.card(frame)
+          await vi.advanceTimersByTimeAsync(0)
+          expect(rows()).toHaveLength(1)
+          port.card(unstreamed())
+          await vi.advanceTimersByTimeAsync(0)
+          expect(rows()).toEqual([])
+        })
+      })
+
+      // A turn's start may be told late, after a dialog drawn in that same turn, so no order of the cards says whether
+      // a question still open is left over. The core holds it, and is asked at the start (#5687).
+      describe('a row and the core\'s open question (#5687)', () => {
+        beforeEach(() => { vi.setSystemTime(NOON_UTC) })
+        const shownAsks = () => calls('question').filter(([, id]) => String(id).startsWith('shown:'))
+        /** The wait counts alone. */
+        const waits = (counts: Record<string, number>) =>
+          Object.fromEntries(Object.entries(counts).filter(([name]) => name.startsWith('dial_wait_')))
+        /** The devices beside h1, the core's answer to every ask on its way until [coreSays] gives it. */
+        const unanswered = () => {
+          const core = bound()
+          let settle!: (open: string | null) => void
+          vi.mocked(core.questions.open).mockReturnValue(new Promise((resolve) => { settle = resolve }))
+          const all = withNeeds({ core })
+          all.port.swarms(null)
+          const coreSays = async (open: string | null) => {
+            settle(open)
+            await vi.advanceTimersByTimeAsync(0)
+          }
+          return { ...all, coreSays }
+        }
+
+        it.each<[string, () => Array<Record<string, unknown>>, () => Record<string, unknown>]>([
+          ['of a turn that does not fail', () => [dialog('d_1')], turnStarted],
+          ['after a failure, another dialog closed before it',
+            () => [dialog('d_0'), closed('d_0'), failed('Something went wrong.'), dialog('d_1')], turnStarted],
+          ['after a turn whose end was never told, the dial gone',
+            () => [turnStarted(), processing(), dialog('d_1'), failed('Something went wrong.')], unstreamed],
+        ])('a dialog %s keeps its row through a late start while the core has it open', async (_, frames, late) => {
+          const core = codexPane()
+          const { port } = withNeeds({ core })
+          port.swarms(null)
+          await host().listAgentSnapshot()
+          for (const frame of frames()) port.card(frame)
+          await vi.advanceTimersByTimeAsync(0)
+          const [{ id }] = rows()
+          vi.mocked(core.questions.open).mockResolvedValue('d_1')
+          port.card(late())
+          await vi.advanceTimersByTimeAsync(0)
+          expect(rows().map((row) => row.id)).toEqual([id])
+          vi.mocked(core.questions.open).mockResolvedValue(null)
+          port.card(late())
+          await vi.advanceTimersByTimeAsync(0)
+          expect(rows()).toEqual([])
+        })
+
+        it('the core is asked once at a start with a question open, and not at one without', async () => {
+          const core = bound()
+          vi.mocked(core.questions.open).mockResolvedValue('r1')
+          const { port } = withNeeds({ core })
+          const started = async () => {
+            port.card(turnStarted())
+            await vi.advanceTimersByTimeAsync(0)
+            return vi.mocked(core.questions.open).mock.calls
+          }
+          expect(await started()).toEqual([])
+          port.card(question('r1'))
+          expect(await started()).toEqual([['h1']])
+          port.card(closed('r1'))
+          expect(await started()).toEqual([['h1']])
+        })
+
+        it('a question announced before the answer comes stays, and holds its notice back', async () => {
+          const { port, listener, coreSays } = unanswered()
+          port.card(question('r1'))
+          port.card(turnStarted())
+          port.card(question('r2', [{ key: 'db', q: 'Which database?', options: ['A', 'B'] }]))
+          ring(listener, ASK, 's-h1')
+          await coreSays(null)
+          expect(rows().filter(({ kind }) => kind === 'pane').map(({ text }) => text)).toEqual(['Which database?'])
+          expect(shownAsks()).toEqual([])
+        })
+
+        // A dialog's id is its kind's, so the one drawn again has the id asked about.
+        it('the same dialog said again before the answer comes stays', async () => {
+          const { port, coreSays } = unanswered()
+          await plugged([NEEDS], async ([needs]) => {
+            await vi.advanceTimersByTimeAsync(PANE_SETTLE_MS)
+            port.card(dialog('d_1'))
+            await vi.advanceTimersByTimeAsync(0)
+            const [{ id }] = rows()
+            port.card(turnStarted())
+            port.card(dialog('d_1'))
+            await coreSays(null)
+            expect(rows().map((row) => row.id)).toEqual([id])
+            expect(rang(needs)).toEqual([`${id} take`])
+            expect(logs.filter((line) => line.startsWith('[device] dialog')))
+              .toEqual(['[device] dialog · daemon · rang', '[device] dialog · daemon · same'])
+          })
+        })
+
+        it('a close before the answer lets the notice out once', async () => {
+          const { port, listener, coreSays } = unanswered()
+          port.card(question('r1'))
+          ring(listener, ASK, 's-h1')
+          port.card(turnStarted())
+          port.card(closed('r1'))
+          await coreSays(null)
+          expect(shownAsks()).toHaveLength(1)
+          expect(calls('hold')).toEqual([])
+        })
+
+        it('two starts before their answers drop the row once', async () => {
+          const { port, listener, coreSays } = unanswered()
+          port.card(question('r1'))
+          ring(listener, ASK, 's-h1')
+          port.card(turnStarted())
+          port.card(turnStarted())
+          await coreSays(null)
+          expect(rows().filter(({ kind }) => kind === 'pane')).toEqual([])
+          expect(shownAsks()).toHaveLength(1)
+          expect(calls('hold')).toEqual([])
+        })
+
+        it('an agent deleted before the answer is counted gone, once', async () => {
+          const { port, coreSays } = unanswered()
+          await plugged([NEEDS], async () => {
+            port.card(question('r1'))
+            port.card(turnStarted())
+            port.card(deleted())
+            await coreSays(null)
+            expect(rows()).toEqual([])
+          })
+          expect(waits(await counted(port))).toEqual({ dial_wait_none: 1 })
+        })
+
+        // The core holds one question an agent, the newest: the older one's close never came.
+        it('an older question a newer one replaced ends its wait at the start', async () => {
+          const { port, coreSays } = unanswered()
+          await plugged([NEEDS], async () => {
+            port.card(question('r1'))
+            port.card(question('r2', [{ key: 'db', q: 'Which database?', options: ['A', 'B'] }]))
+            port.card(turnStarted())
+            await coreSays('r2')
+            expect(rows().map(({ text }) => text)).toEqual(['Which database?'])
+          })
+          expect(waits(await counted(port))).toEqual({ dial_wait_elsewhere_under_30s: 1 })
+        })
+
+        // Its row is the newer one's by then, but not its wait: left open, it would end a turn late, or as none.
+        it('a question replaced before the answer comes ends its wait at that start', async () => {
+          const { port, coreSays } = unanswered()
+          await plugged([NEEDS], async () => {
+            port.card(question('r1'))
+            port.card(turnStarted())
+            port.card(question('r2', [{ key: 'db', q: 'Which database?', options: ['A', 'B'] }]))
+            await coreSays('r2')
+            expect(rows().map(({ text }) => text)).toEqual(['Which database?'])
+            port.card(deleted())
+          })
+          expect(waits(await counted(port))).toEqual({ dial_wait_elsewhere_under_30s: 1, dial_wait_none: 1 })
+        })
+
+        // With no dial attached and no window open the core reads no pane, so a menu that went stays until the core
+        // closes it, seen by nobody.
+        it.each([['shown to a dial', turnStarted], ['shown to none', unstreamed]])(
+          'the menu stays at a start %s while the core has it open, its quota row gone, and goes at the core\'s close',
+          async (_, start) => {
+            vi.setSystemTime(AT_C)
+            const core = bound()
+            vi.mocked(core.questions.open).mockResolvedValue('m1')
+            const { port, listener } = withNeeds({ core })
+            port.swarms(null)
+            await host().listAgentSnapshot()
+            listener.quota({ engine: 'claude', sessionId: 's-h1', ...WEEKLY })
+            port.card(question('m1', [MENU_Q]))
+            port.card(start())
+            await vi.advanceTimersByTimeAsync(0)
+            expect(rows()).toEqual([expect.objectContaining({ agentId: 'h1', act: 'm' })])
+            port.card(closed('m1'))
+            expect(rows()).toEqual([])
+          })
       })
 
       it.each<[string, (port: DevicesPort) => void]>([
@@ -18054,13 +18141,18 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         Object.fromEntries(Object.entries(counts).filter(([name]) => name.startsWith('dial_needs_question_')))
       const said = () => logs.filter((line) => line.startsWith('[device] question queued'))
       const alerts = () => logs.filter((line) => line.startsWith('[cable] notify · alert · rule:question'))
-      /** The devices beside h1, with a round dial and one that says `needs`, past the settle: what [run] leaves counted. */
-      const aQueue = async (run: (port: DevicesPort, dials: Dial[]) => Promise<void>) => {
-        const { port } = devices({ core: bound() })
+      /** The devices beside h1, with a round dial and one that says `needs`, past the settle: what [run] leaves
+       *  counted. [open]: the question the core has open when asked. */
+      const aQueue = async (
+        run: (port: DevicesPort, dials: Dial[], core: CoreApi) => Promise<void>, open: string | null = null,
+      ) => {
+        const core = bound()
+        vi.mocked(core.questions.open).mockResolvedValue(open)
+        const { port } = devices({ core })
         port.swarms(null)
         await plugged([ROUND, NEEDS], async (dials) => {
           await vi.advanceTimersByTimeAsync(PANE_SETTLE_MS)
-          await run(port, dials)
+          await run(port, dials, core)
         })
         return counted(port)
       }
@@ -18109,8 +18201,8 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           port.card(closed('r1'))
         }],
         ['a dialog that took the slot', (port) => port.card({ type: 'commander_question', agentId: 'h1', payload: { requestId: 'd_1', questions: [], dialog: 'account' } })],
-        // Its close lost, with a core that went: no core says it again as the next turn starts (core review M1).
-        ['its turn\'s end and the next\'s start, the core not saying it again', (port) => {
+        // Its close lost, with a core that went: the one back has none open (core review M1).
+        ['its turn\'s end and the next\'s start, the core having it no more', (port) => {
           port.card(ended())
           port.card(started())
         }],
@@ -18137,8 +18229,9 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
 
       // Codex sends an answer back at once, between tool calls (measured on 0.175.0 with a command running): its turn ends
       // and the next starts in one batch while Codex still holds the call's next question. The core's watcher holds the
-      // row through that, says it again as the turn takes it over, before the recaps tell that start, and owns its close
-      // (lib/questionController.ts stop, start), so the next still takes the row in place.
+      // row through that and owns its close (lib/questionController.ts endTurn, start). It says the row again before that
+      // start, for the phone and the person's other computer; this computer's devices ask the core instead, which has it
+      // open, and the next still takes the row in place.
       it('the next after its turn\'s end and the next\'s start, in one batch, takes the row in place', async () => {
         const counts = await aQueue(async (port, [round, needs]) => {
           port.card(queued('qu_1'))
@@ -18156,7 +18249,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           expect(rows()).toEqual([expect.objectContaining({ id, agentId: 'h1', text: NEXT.q })])
           expect(rang(needs)).toEqual(rung)
           expect(framed(round, 'question').map(({ id: asked }) => asked)).toEqual(['qu_1'])
-        })
+        }, 'qu_1')
         expect(calls('question').map(([, id]) => id)).toEqual(['qu_1', 'qu_1'])
         expect(calls('hold')).toEqual([['h1', 'qu_2', [NEXT], true]])
         expect(rings(counts)).toEqual({ dial_needs_question_queued: 1 })
@@ -18164,23 +18257,22 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         expect(alerts()).toHaveLength(2)
       })
 
-      // Said again in one turn is no word for the next: each start keeps the row only when the core said it again since the
-      // last (core review M1), so a lost close outlives one turn at most.
-      it('a row said again keeps its place through one turn\'s start, not the next', async () => {
-        await aQueue(async (port) => {
-          port.card(queued('qu_1'))
-          port.card(queued('qu_1'))
-          port.card(started())
-          await vi.advanceTimersByTimeAsync(0)
-          expect(rows()).toEqual([expect.objectContaining({ text: FIRST.q })])
-          port.card(ended())
-          port.card(started())
-          await vi.advanceTimersByTimeAsync(0)
-          expect(rows()).toEqual([])
+      // A close lost with a core that went is found at the next start (core review M1).
+      it('a queued row stays through every start while the core has it open, and goes at the first without',
+        async () => {
+          await aQueue(async (port, _dials, core) => {
+            port.card(queued('qu_1'))
+            for (const open of ['qu_1', 'qu_1', null]) {
+              vi.mocked(core.questions.open).mockResolvedValue(open)
+              port.card(ended())
+              port.card(started())
+              await vi.advanceTimersByTimeAsync(0)
+              expect(rows()).toEqual(open ? [expect.objectContaining({ text: FIRST.q })] : [])
+            }
+          })
         })
-      })
 
-      // The hold is the queued row's alone: a stopping question in the slot is its turn's, and goes at the next's start.
+      // A stopping question in the slot is its turn's: the core has it no more as the next starts.
       it('a stopping question that took a queued one\'s slot still goes at its turn\'s start', async () => {
         await aQueue(async (port) => {
           port.card(queued('qu_1'))
@@ -18283,7 +18375,8 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       })
 
       // The first is answered as the next takes its row; the next never rang, so its answer is no ring answered. A turn's
-      // end and the next's start between, as an answer sent back at once makes them, end neither.
+      // end and the next's start between, as an answer sent back at once makes them, end neither, nor does the core saying
+      // the first again before that start, for the phone and the person's other computer.
       it.each<[string, (port: DevicesPort) => void]>([
         ['', () => {}],
         [', a turn\'s end and the next\'s start between', (port) => {
@@ -18303,7 +18396,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           await vi.advanceTimersByTimeAsync(15 * 60_000)
           port.card(started())
           await vi.advanceTimersByTimeAsync(60_000)
-        })
+        }, 'qu_1')
         expect(Object.fromEntries(Object.entries(counts).filter(([name]) => /^dial_(wait|value)_/.test(name)))).toEqual({
           dial_wait_elsewhere_2m_to_10m: 1,
           dial_wait_elsewhere_under_30s: 1,
@@ -26282,11 +26375,13 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
     })
 
     it('every question its agent holds ends with its next turn, as answered, or with the agent, as none', async () => {
+      vi.useFakeTimers()
       const { port } = start({ core: harnessAgent(), faults: ['fleet'] })
       await attach(port)
       port.card(question('q1'))
       port.card(question('q2'))
       port.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'turn_started' } })
+      await vi.advanceTimersByTimeAsync(0)
       port.card(question('q3'))
       port.card(question('q4'))
       port.card({ type: 'agent_deleted', payload: { agentId: 'h1' } })
@@ -26548,6 +26643,7 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
         await vi.advanceTimersByTimeAsync(1_000)
         voice('h1')
         turn(port)
+        await vi.advanceTimersByTimeAsync(0)
         expect(await waits(port)).toEqual({ dial_wait_dial_under_30s: 1 })
       })
 
@@ -26560,6 +26656,7 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
         await vi.advanceTimersByTimeAsync(1_000)
         voice(ID)
         turn(port)
+        await vi.advanceTimersByTimeAsync(0)
         expect(await waits(port)).toEqual({ dial_wait_elsewhere_under_30s: 1 })
       })
     })
@@ -26762,6 +26859,7 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
       const { port } = await paneWait()
       await vi.advanceTimersByTimeAsync(2_000)
       port.card(turnStart())
+      await vi.advanceTimersByTimeAsync(0)
       expect(await rings(port)).toEqual({ dial_ring_wait_harness: 1, dial_ring_wait_harness_cleared_5s: 1, ...F })
     })
 
@@ -26896,8 +26994,11 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
       })
 
       // An answer sent back at once ends the turn and starts the next in one batch, and the next still takes its place.
+      // The core says the first again before that start, for the phone and the person's other computer: no second ring.
       it('of a Harness pane, after its turn\'s end and the next\'s start, is the first\'s one ring', async () => {
-        const { port } = start({ core: harnessAgent(), faults: ['fleet'], now: () => Date.now() })
+        const core = harnessAgent()
+        vi.mocked(core.questions.open).mockResolvedValue('q1')
+        const { port } = start({ core, faults: ['fleet'], now: () => Date.now() })
         await attach(port)
         port.card(queued('q1'))
         await vi.advanceTimersByTimeAsync(1_000)

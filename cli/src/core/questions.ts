@@ -99,6 +99,11 @@ export function createQuestions({
   // The same, of the questions this module asked, for an app away from this desk that connects later: the
   // cloud agents' questions share `openQuestions` (core/agents/cloud.ts) and never go over the relay.
   const askedRemotely = new Map<string, Frame>()
+  /** The id of the question [agentId] has open, by its session, or by its agent id before its conversation is bound. */
+  const openRequestId = (agentId: string): string | null => {
+    const asked = openQuestions.get(resolve(agentId)?.sessionId || agentId)
+    return (asked?.payload as { requestId: string } | undefined)?.requestId ?? null
+  }
   const monitorActivity = (sessionId: string): 'needsInput' | 'working' | 'idle' => openQuestions.has(sessionId)
     ? 'needsInput' : sessionTurnOpen(sessionId) ? 'working' : 'idle'
   // Who hears that a question was asked or answered: the recaps, which do not announce a turn waiting on
@@ -258,7 +263,7 @@ export function createQuestions({
     return [...openQuestions.values()]
   }
   const questionResponse = createQuestionResponse(answer)
-  return { questions, showAwaitingAnswer, answer, questionResponse, openQuestions, openQuestionFrames, pendingQuestion, monitorActivity, hearQuestions, questionWatcher, reannounceRemote, windowAttached }
+  return { questions, showAwaitingAnswer, answer, questionResponse, openQuestions, openQuestionFrames, openRequestId, pendingQuestion, monitorActivity, hearQuestions, questionWatcher, reannounceRemote, windowAttached }
 }
 
 /**
