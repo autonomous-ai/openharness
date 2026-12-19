@@ -128,6 +128,17 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     return shown(failures)
   }
 
+  /** Where new agents start, for an app about to start one: the store's word alone, so that it comes at once. A picked
+   *  account whose folder is gone is said to be, and the look throws while the accounts can't be read: System default is
+   *  answered only where it is the one in use. */
+  async function newAgents(): Promise<Record<string, unknown>> {
+    await store.look()
+    return { engines: ENGINES.map((engine) => {
+      const { account: { id, home: folder, name, number }, there } = store.picked(engine)
+      return { engine, newAgents: id, ...(there ? { newAgentsHome: folder } : { missing: true, name, number }) }
+    }) }
+  }
+
   async function shown(failures: Failures): Promise<Record<string, unknown>> {
     const offered = await Promise.all(ENGINES.map((engine) => failures.of('folders to offer not found',
       env().then((environment) => offeredFolders(engine, store.list(engine), { home, environment })))))
@@ -219,7 +230,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     [type]: internalOnThrow(type, (payload, asker, closed) => ownAccount(asker) ? answer(payload, asker, closed) : { error: 'OWNER_REQUIRED' }),
   })
   return {
-    ...own('accounts_list', ({ refresh }) => list(refresh)),
+    ...own('accounts_list', ({ newAgents: only, refresh }) => only === true ? newAgents() : list(refresh)),
     ...own('accounts_update', update),
     ...own('accounts_add', add),
     ...own('accounts_remove', remove),

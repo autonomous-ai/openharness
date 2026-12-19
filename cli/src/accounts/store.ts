@@ -64,6 +64,8 @@ export interface AccountStore {
   list(engine: AccountEngine): Account[]
   /** System default when none is picked, or the one that is has gone. */
   inUse(engine: AccountEngine): Account
+  /** The picked one itself, also once it has gone. */
+  picked(engine: AccountEngine): { account: Account; there: boolean }
   /** False: no such account, or its folder is gone. */
   use(engine: AccountEngine, id: string): Promise<boolean>
   /** The person read that System default's account is an added one too, and need not be told again while it is. */
@@ -152,6 +154,11 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
     const number = home === null ? null : numbersOf(records(accounts.kept(), engine)).get(row!.key)!
     return { id, engine, home, name: row?.name?.value ?? null, made, key, number }
   }
+  const picked = (engine: AccountEngine) => {
+    const from = accounts.kept()
+    const folder = from.folders.find((each) => each.engine === engine && each.inUse) ?? standard(from, engine)
+    return { account: shown(folder), there: folder.home === null || folder.linked && folder.there }
+  }
   const held = (now: number) => state.kept().cooldowns.filter((each) => each.until > now)
   const limits = (now: number) => held(now).filter((each) => each.ended === undefined)
 
@@ -206,10 +213,10 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
       return [standard(from, engine), ...added.map(({ folder }) => folder)].map(shown)
     },
     inUse: (engine) => {
-      const from = accounts.kept()
-      return shown(from.folders.find((folder) => folder.engine === engine && folder.inUse && folder.linked && folder.there)
-        ?? standard(from, engine))
+      const { account, there } = picked(engine)
+      return there ? account : shown(standard(accounts.kept(), engine))
     },
+    picked,
     use: (engine, id) => change(accounts, (draft) => {
       const ofEngine = draft.folders.filter((folder) => folder.engine === engine)
       const picked = ofEngine.find((folder) => folder.id === id && folder.linked && folder.there && !folder.removed)
