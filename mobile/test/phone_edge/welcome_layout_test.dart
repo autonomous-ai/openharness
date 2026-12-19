@@ -91,7 +91,7 @@ void main() {
       // The keyboard's own `go`: with it up on a small phone, the button can be below the fold.
       await tester.testTextInput.receiveAction(TextInputAction.go);
       await frames(tester);
-      await tester.enterText(find.byType(TextField), '1234');
+      await tester.enterText(find.byType(TextField), '123456');
       await frames(tester);
       expect(find.textContaining('expired'), findsOneWidget);
       lowerKeyboard(tester);

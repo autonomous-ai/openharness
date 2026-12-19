@@ -119,9 +119,11 @@ void main() {
       expect(signIn.onPressed, isNull, reason: 'two digits cannot sign in');
       await tester.tap(find.text('Sign in'));
       await frames(tester);
-      expect(find.textContaining('Enter the 4 digits'), findsNothing);
+      expect(find.textContaining('Enter the code'), findsNothing);
 
       await tester.enterText(find.byType(TextField), '1234');
+      await tester.pump();
+      await tester.tap(find.text('Sign in'));
       await frames(tester);
       expect(find.textContaining('That code is not right.'), findsOneWidget);
 
@@ -153,6 +155,88 @@ void main() {
       await frames(tester);
       expect(find.text('Your email'), findsOneWidget);
       await close(tester, app);
+    });
+
+    /// The emailed code is 4 to 6 digits (#5738): the account's length is not known here.
+    group('a code of 4 to 6 digits', () {
+      Future<({AppNotifier app, List<String> codes})> atCode(
+        WidgetTester tester,
+      ) async {
+        setPhone(tester, largePhone);
+        final app = edgeApp(noMachines: true);
+        final codes = <String>[];
+        await tester.pumpWidget(
+          phoneApp(
+            PhoneWelcome(
+              notifier: app,
+              sendCode: (_) async {},
+              signIn: (_, code) async => codes.add(code),
+              scanCamera: const SizedBox.expand(),
+            ),
+          ),
+        );
+        await frames(tester);
+        await toEmail(tester);
+        expect(find.textContaining('digit'), findsNothing);
+        await tester.enterText(find.byType(TextField), 'ada@example.com');
+        await tester.tap(find.text('Send code'));
+        await frames(tester);
+        expect(find.textContaining('digit'), findsNothing);
+        return (app: app, codes: codes);
+      }
+
+      bool signInEnabled(WidgetTester tester) =>
+          tester
+              .widget<TtyPrimaryButton>(find.byType(TtyPrimaryButton))
+              .onPressed !=
+          null;
+
+      testWidgets('six typed digits are not sent at four; all six are', (
+        tester,
+      ) async {
+        final (:app, :codes) = await atCode(tester);
+        for (final typed in ['1', '12', '123', '1234', '12345']) {
+          await tester.enterText(find.byType(TextField), typed);
+          await frames(tester);
+        }
+        expect(codes, isEmpty);
+        await tester.enterText(find.byType(TextField), '123456');
+        await frames(tester);
+        expect(codes, ['123456']);
+        await close(tester, app);
+      });
+
+      testWidgets('four digits sign in with the button', (tester) async {
+        final (:app, :codes) = await atCode(tester);
+        await tester.enterText(find.byType(TextField), '123');
+        await frames(tester);
+        expect(signInEnabled(tester), isFalse);
+        await tester.enterText(find.byType(TextField), '4242');
+        await frames(tester);
+        expect(codes, isEmpty);
+        expect(signInEnabled(tester), isTrue);
+        await tester.tap(find.text('Sign in'));
+        await frames(tester);
+        expect(codes, ['4242']);
+        await close(tester, app);
+      });
+
+      testWidgets('a pasted code with a space or a dash is its digits', (
+        tester,
+      ) async {
+        final (:app, :codes) = await atCode(tester);
+        await tester.enterText(find.byType(TextField), '123 456');
+        await frames(tester);
+        expect(codes, ['123456']);
+        await tester.enterText(find.byType(TextField), '12-345');
+        await frames(tester);
+        expect(
+          tester.widget<TextField>(find.byType(TextField)).controller!.text,
+          '12345',
+        );
+        expect(signInEnabled(tester), isTrue);
+        await close(tester, app);
+      });
     });
   });
 
