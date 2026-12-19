@@ -16,8 +16,8 @@ import { afterAll, beforeAll, describe, expect, it, onTestFailed } from 'vitest'
 import { WebSocket } from 'ws'
 import { openLocalWs } from '../src/lib/localTransport.js'
 import { claudeReportPath } from '../src/lib/quotaReports.js'
-import { modulesByPath, runPowershellAsync } from '../src/lib/windows/powershell.js'
 import { LocalClient } from './harness/client.js'
+import { consoleWindowsDuring } from './harness/consoleWindows.js'
 import { CLI_ROOT, fakeEngineShim, until } from './harness/daemon.js'
 import { PROFILE_NAME, sealedPath, startWindowsDaemon, type WindowsDaemon } from './harness/windowsDaemon.js'
 
@@ -31,61 +31,6 @@ const SHIM_SCRIPT = 'node_modules\\@openai\\codex\\bin\\codex.js'
 const FILES = 1_500
 /** What a request waits at most while that comes: a person sees no wait. */
 const AT_ONCE_MS = 1_000
-
-/**
- * Names each shown window of a console's classes that was not there at its first look, until there is a file STOP. Shown is
- * the window's own WS_VISIBLE: `IsWindowVisible` says no to every window of a session no person sees (SSH's, a service's),
- * and a console started hidden may have a window, without it. It looks every 40 ms, and makes the file READY once it has.
- */
-const WATCH = `${modulesByPath()}
-Add-Type -TypeDefinition @'
-using System;
-using System.Collections.Generic;
-using System.Diagnostics;
-using System.IO;
-using System.Runtime.InteropServices;
-using System.Text;
-using System.Threading;
-public static class ConsoleWindows {
-  delegate bool EnumProc(IntPtr window, IntPtr data);
-  [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc proc, IntPtr data);
-  [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr window, int index);
-  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr window, StringBuilder name, int size);
-  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
-  const int Style = -16, Visible = 0x10000000;
-  static readonly string[] Classes = { "ConsoleWindowClass", "CASCADIA_HOSTING_WINDOW_CLASS", "PseudoConsoleWindow" };
-  static string Program(uint pid) {
-    try { return Process.GetProcessById((int)pid).ProcessName; } catch (Exception) { return "gone"; }
-  }
-  static Dictionary<IntPtr, string> There() {
-    Dictionary<IntPtr, string> there = new Dictionary<IntPtr, string>();
-    EnumWindows(delegate (IntPtr window, IntPtr data) {
-      StringBuilder name = new StringBuilder(256);
-      GetClassName(window, name, name.Capacity);
-      if (Array.IndexOf(Classes, name.ToString()) < 0 || (GetWindowLong(window, Style) & Visible) == 0) return true;
-      uint pid;
-      GetWindowThreadProcessId(window, out pid);
-      there[window] = name + " of " + Program(pid);
-      return true;
-    }, IntPtr.Zero);
-    return there;
-  }
-  public static void Watch(string ready, string stop) {
-    Dictionary<IntPtr, string> known = There();
-    File.WriteAllText(ready, "");
-    for (bool last = false; !last;) {
-      last = File.Exists(stop);
-      foreach (KeyValuePair<IntPtr, string> window in There()) {
-        if (known.ContainsKey(window.Key)) continue;
-        known[window.Key] = window.Value;
-        Console.WriteLine(window.Value);
-      }
-      Thread.Sleep(40);
-    }
-  }
-}
-'@
-[ConsoleWindows]::Watch($env:READY, $env:STOP)`
 
 describe.runIf(process.platform === 'win32')('the accounts on Windows', () => {
   let d: WindowsDaemon
@@ -184,11 +129,8 @@ describe.runIf(process.platform === 'win32')('the accounts on Windows', () => {
   it('Claude Code by a redirect and Codex by its one-time code: added, signed in, on the list with its usage and removed, with no console window', async () => {
     showLog()
     expect(d.dataDir).toContain(PROFILE_NAME)
-    const ready = join(dir, 'ready'), stop = join(dir, 'stop')
-    const watch = runPowershellAsync(WATCH, { READY: ready, STOP: stop }, 170_000)
     const said: string[] = []
-    try {
-      await Promise.race([until('the watch for windows', () => existsSync(ready), 60_000), watch.then((ended) => { throw new Error(`The watch ended: ${ended.stderr}`) })])
+    expect(await consoleWindowsDuring(dir, async () => {
       await comesAndGoes('claude', {}, async ({ url }, _home, ask) => {
         const page = new URL(url), redirect = new URL(page.searchParams.get('redirect_uri')!), state = page.searchParams.get('state')!
         said.push(state)
@@ -200,10 +142,7 @@ describe.runIf(process.platform === 'win32')('the accounts on Windows', () => {
         said.push(userCode)
         writeFileSync(join(home, 'fake-approved'), '')
       })
-    } finally {
-      writeFileSync(stop, '')
-    }
-    expect(await watch).toEqual({ status: 0, stdout: '', stderr: '' })
+    })).toBe('')
     for (const secret of [...said, 'fake-code', 'example.invalid', 'Organization of']) expect(d.log()).not.toContain(secret)
   })
 
