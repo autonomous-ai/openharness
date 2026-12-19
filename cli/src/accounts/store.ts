@@ -335,6 +335,9 @@ export function readAccountKeys(dataDir: string): Readonly<Record<string, { key:
 /** Whether [id] is an added account's, whatever its folder is now. No folder is looked at. */
 export const isAccount = (dataDir: string, id: string): boolean => addedFolder(dataDir, id) !== null
 
+/** Whether [id] is an added account in a folder the person linked, not in one Harness made. No folder is looked at. */
+export const isLinkedAccount = (dataDir: string, id: string): boolean => addedFolder(dataDir, id)?.made === false
+
 function addedFolder(dataDir: string, id: string): Folder & { home: string } | null {
   const read = probeState(join(dataDir, ACCOUNTS_FILE), jsonObject)
   const kept = read.state === 'ok' ? items(read.value.folders).flatMap((entry) => folderFrom(entry) ?? []) : []

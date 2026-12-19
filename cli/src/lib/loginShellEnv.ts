@@ -110,6 +110,14 @@ export function warmLoginShellEnvironment(): Promise<NodeJS.ProcessEnv> {
   return inFlight
 }
 
+/** Whether the login shell said its environment, for who must not go by the daemon's alone. One that said nothing is asked
+ *  again now, as a person who tries again waits for that. True where there is no shell to ask. */
+export async function loginShellAnswers(): Promise<boolean> {
+  if (process.platform === 'win32' || !currentUserShell()) return true
+  if (cached && !Object.keys(cached).length) capturedAt = -Infinity
+  return Object.keys(await warmLoginShellEnvironment()).length > 0
+}
+
 /**
  * The base environment for a one-shot child: the user's shell environment, with the daemon's own
  * environment layered ON TOP.
