@@ -3118,12 +3118,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     held: (machineId) => remote.held(machineId),
     heldRows: (machineId) => remote.heldRows(machineId),
     ask: (machineId, payload, timeoutMs) => noticeAsk(machineId, 'notice_post', payload, timeoutMs),
-    apply: (machineId, { post, gone, goneRows }) => {
-      // An answer that lands after the last dial went shows nothing, as a post then takes nothing.
-      if (!dialOn) return
-      remote.post(machineId, post)
-      remote.close(machineId, [...gone, ...goneRows])
-    },
+    // An answer that lands after the last dial went shows nothing, as a post then takes nothing.
+    apply: (machineId, answer) => { if (dialOn) remote.synced(machineId, answer) },
     self,
     now: monotonic,
     log,

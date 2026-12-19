@@ -32,7 +32,7 @@ export interface NoticeSyncsDeps {
    *  computer older than rows refuses a whole sync naming an id it does not know (#5683). */
   heldRows(machineId: string): string[]
   ask(machineId: string, payload: Record<string, unknown>, timeoutMs: number): Promise<Record<string, unknown>>
-  /** RemoteNotices.post(restored), then close(gone and goneRows). */
+  /** RemoteNotices.synced. */
   apply(machineId: string, answer: NoticeSyncAnswer): void
   /** This computer's machine id, which the other computer checks against the sealed session's. */
   self(): string

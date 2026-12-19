@@ -6,7 +6,9 @@
 
 import type { NoticeKind } from '../lib/dialNotice.js'
 import type { MenuOpt } from './limitMenu.js'
-import { ROW_CARD_ID, type NoticePost, type NoticePostCard, type NoticeRowCard, type RowKind } from './noticeFrames.js'
+import {
+  ROW_CARD_ID, type NoticePost, type NoticePostCard, type NoticeRowCard, type NoticeSyncAnswer, type RowKind,
+} from './noticeFrames.js'
 
 /** The cards one sending machine may hold here: its own desk keeps forty (notices.ts NOTICES_PENDING_MAX). */
 export const REMOTE_CARDS_MAX = 40
@@ -96,6 +98,12 @@ export class RemoteNotices {
     const cards = this.postCards(machineId, post)
     const rows = this.postRows(machineId, post)
     return { taken: [...cards.taken, ...rows.taken], limited: [...cards.limited, ...rows.limited] }
+  }
+
+  /** The answer of [machineId] to this host's sync. What is gone there goes first, so what took its place finds room. */
+  synced(machineId: string, { post, gone, goneRows }: NoticeSyncAnswer): void {
+    this.close(machineId, [...gone, ...goneRows])
+    this.post(machineId, post)
   }
 
   /** A post's cards. A post of rows alone takes nothing of the cards' burst. */
