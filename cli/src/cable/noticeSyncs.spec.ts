@@ -39,7 +39,7 @@ function host(machines: AccountMachine[], opts: { dial?: boolean; held?: Record<
 }
 
 /** B's answer with nothing to show or close. */
-const OK = { post: { kind: 'post', machineId: B, restored: true, cards: [] }, gone: [] }
+const OK = { post: { kind: 'post', machineId: B, restored: true, cards: [], rows: [] }, gone: [], goneRows: [] }
 
 /** An answer is read a few microtasks after its promise settles. */
 const settled = async (): Promise<void> => { for (let i = 0; i < 5; i++) await Promise.resolve() }
@@ -379,11 +379,11 @@ describe('NoticeSyncs', () => {
     waiting.asks[0].fail(new Error('notice_post timed out'))
     await settled()
     expect(heard(waiting)).toBe(2)
-    // It answers late: its cards are older than the later one's, so they are not shown again.
+    // It answers late: its cards and rows are older than the later one's, so they are not shown again.
     const late = replugged()
     late.asks[1].answer(OK)
     await settled()
-    late.asks[0].answer({ post: { ...OK.post, cards: [card('0000000b')] }, gone: ['0000000a'] })
+    late.asks[0].answer({ post: { ...OK.post, cards: [card('0000000b')] }, gone: ['0000000a'], goneRows: ['s0000000a'] })
     await settled()
     expect(late.apply.mock.calls).toEqual([[B, OK]])
     expect(late.log.mock.calls).toEqual([['[device] notice · sync · ok'], ['[device] notice · sync · late']])
