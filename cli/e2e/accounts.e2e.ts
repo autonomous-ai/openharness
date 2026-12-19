@@ -3,7 +3,7 @@
  * Windows: System default and an added account of each engine, each signed in as somebody made up, and the same list once
  * the daemon was restarted. The engines are the fakes: nobody signs in to anything.
  */
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
 import { claudeReportPath } from '../src/lib/quotaReports.js'
@@ -86,6 +86,13 @@ describe('the accounts', () => {
       return engines
     }, 60_000)
     expect(after.map((each) => each.accounts.map((row: Json) => [row.id, row.key]))).toEqual(before.map((each) => each.accounts.map((row: Json) => [row.id, row.key])))
+
+    // The folder of the one in use is deleted: the list says so as soon as a start does.
+    expect((await client.request('accounts_update', { engine: 'claude', action: 'use', id: ids.claude }, 60_000)).error).toBeUndefined()
+    rmSync(added.claude, { recursive: true })
+    const [start] = (await client.request('accounts_list', { newAgents: true }, 60_000)).engines
+    expect(start).toEqual({ engine: 'claude', newAgents: ids.claude, missing: true, name: null, number: 1 })
+    expect(shown(await list(client))[0][1]).toEqual([null, null, null, 'missing', 1, true, []])
     client.close()
     expect(d.log()).not.toMatch(/example\.invalid|Organization of|org-(?:ada|grace)|account-(?:ada|grace)|added-(?:claude|codex)-folder/)
   })

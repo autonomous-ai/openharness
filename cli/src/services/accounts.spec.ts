@@ -252,6 +252,23 @@ describe('where new agents start', () => {
     expect(claude(await start(service))).toEqual({ engine: 'claude', newAgents: idOf('claude default'), newAgentsHome: null })
   })
 
+  it('and the list say the same of a picked one whose folder is gone, while what its engine said of it stands for its minute', async () => {
+    link('work')
+    people = { work: signedIn(X) }; usage = { work: { key: X, windows: [read(61)] } }
+    const service = started(), shown = ['state', 'email', 'usage', 'inUse']
+    await service.ask('accounts_update', { engine: 'claude', action: 'use', id: idOf('work') })
+    const before = rows(await list(service), ...shown)[1]
+    expect(before).toEqual(['in', 'ada@example.invalid', [read(61)], true])
+    renameSync(join(home, 'work'), join(home, 'elsewhere'))
+    expect(claude(await start(service))).toMatchObject({ missing: true })
+    const gone = ['missing', null, [], true]
+    // A change is answered from memory, so also before anything was read again.
+    expect(rows(claude(await service.ask('accounts_update', { engine: 'claude', action: 'rename', id: idOf('work'), name: 'Work' })), ...shown)[1]).toEqual(gone)
+    expect(rows(await list(service), ...shown)[1]).toEqual(gone)
+    renameSync(join(home, 'elsewhere'), join(home, 'work'))
+    expect(rows(await list(service), ...shown)[1]).toEqual(before)
+  })
+
   it('is an error while the accounts cannot be read, never System default', async () => {
     const file = join(root, 'data', 'accounts.json')
     mkdirSync(file)
