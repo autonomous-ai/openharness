@@ -507,7 +507,9 @@ export function stopTree(pid: number | undefined): Promise<string | null> {
     taskkill.stdout.on('data', (chunk: Buffer) => { printed += chunk.length })
     taskkill.stderr.on('data', (chunk: Buffer) => { printed += chunk.length })
     taskkill.once('error', error => resolve(`taskkill ${errorKind(error)}`))
-    taskkill.once('close', code => resolve(code === 0 ? null : `taskkill exit ${code} · ${printed} B`))
+    // Its exit code is its answer, at its exit: its output's close can wait on another process that holds it (#5749),
+    // and it has no deadline of its own. What it printed is counted as far as it was read by then.
+    taskkill.once('exit', code => resolve(code === 0 ? null : `taskkill exit ${code} · ${printed} B`))
   })
 }
 
