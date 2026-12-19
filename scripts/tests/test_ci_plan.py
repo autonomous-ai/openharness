@@ -3717,7 +3717,7 @@ class CrossReadTests(unittest.TestCase):
             self.write("cli/evals/other.json", f'"{link}"')
             self.assertEqual(planner.undeclared_reads(self.root, "cli"), [("cli/evals/other.json", "docs/")])
             self.write("cli/evals/other.json", "{}")
-        for other in ("../docs/guide.md", "../docs/stations.md", "../docs/station.md/x", "../../docs/station.md"):
+        for other in ("../docs/guide.md", "../docs/stations.md", "../docs/station.md/x", "../../../../docs/station.md"):
             with self.subTest("another relative path in the same file", other=other):
                 self.write(source, f'["{link}", "{other}"]')
                 found = "docs/guide.md" if other.endswith("guide.md") else "docs/"
