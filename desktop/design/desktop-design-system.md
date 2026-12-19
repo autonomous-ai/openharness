@@ -711,7 +711,7 @@ and × (Type and language, rule 7); while it lists something, `Mark read`, a
 quiet compact `DesktopPill`, stands before the × and reads every row (gallery
 `notification-inbox`). An entry says where its agent is, `Mac Studio  harness
 main`. One of an agent at its account's limit says that first, `Personal hit its
-limit · Mac Studio`, or `Every Claude Code account is at its limit · Mac Studio`,
+limit · Mac Studio`, or `Every account hit its limit · Mac Studio`,
 until the limit is answered. The line is cut at its end; the tooltip and VoiceOver
 have all of it. The inbox opens from View → Notifications… on every
 system, in the Mac's menu bar and in the in-window menu on Windows and Linux
@@ -1195,16 +1195,18 @@ with `Sign in` (opens that computer's Accounts page at once, and begins there fo
 an account that only another computer has: once, as soon as the page's list has
 it, and no more after the person did something else there) and `Not now`; where there is no
 other account, `Claude Code hit its limit (resets 3:45 pm)` with `Not now` alone, the
-engine's name, as nobody with one account knows that one's; or `Every Claude Code account
-is at its limit · first reset 3:45 pm (Work)`, `Not now` and, with room there, `Use
-Codex`. `Not now` takes the line away and does nothing more. While Claude Code's own
+engine's name, as nobody with one account knows that one's; or `Every account hit
+its limit · Work resets 3:45 pm` (`first reset 3:45 pm` where nobody can name it) with,
+where Codex has room, `Use Codex` first, and `Not now`. `Not now` takes the line away and does nothing more. While Claude Code's own
 limit menu is open in the pane it says `Wait`, and has Claude Code wait in that menu too,
 so the agent goes on by itself at the reset. It is one button whose word follows the
 menu, and a press does what it said as it was pressed. With the arrows mark: `Switches to Work when this turn ends` and `Cancel`,
-`Switching to Work…`, `Switched from Personal (limit) to Work · same
+`Switching to Work…`, `Switched from Personal to Work · same
 conversation`. A switch that was not made says why, such as `Send or clear your
-text first`, with `Switch to Work` and `Not now`, or `Dismiss` where no limit is
-open; `Claude Code can't continue this conversation on Work` has `Go back to
+text first`, with `Switch to Work` and `Not now`. Where more background commands run
+than the line had said, it asks again in the first one's words, limit and all. `Work
+already has another copy of this conversation` has `Not now` alone, as a switch would
+be refused again; `Claude Code can't continue this conversation on Work` has `Go back to
 Personal`. A Codex agent is offered no switch yet
 (`AccountEngine.switchesAgents`): its limit's line has `Not now` alone, and what its
 computer says of a switch asked elsewhere still shows, with `Go back to Personal`
@@ -1364,8 +1366,8 @@ on a row selects it, and Return does what its button says. Who opened the picker
   Personal first`. Where its computer doesn't say which account that is, as for a new agent before its
   conversation is found, and its folder is no account's, no row has `●` and no switch is offered; the way
   back is a row of its own, `Its own account`. Once it is said, the buttons are there and that row is
-  selected, if the person has chosen none. Other engines' accounts, and a Codex pane's until
-  `AccountEngine.switchesAgents` allows it, are listed with no button. A pane on someone else's computer
+  selected, if the person has chosen none. The other engine's accounts are not
+  listed, and a Codex pane's have no button until `AccountEngine.switchesAgents` allows it. A pane on someone else's computer
   lists no accounts.
 - **Models alone**: the heading is `New agents · Mac Studio`, `●` is the account each engine's new agents
   start on, and `Use` picks another, with the picker still open.

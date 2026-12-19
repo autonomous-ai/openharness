@@ -101,10 +101,13 @@ class _AccountNoteState extends State<AccountNote> {
       wraps: true,
       actions: [
         for (final (label, act) in _actions(choice))
-          // By what it says: a press is never finished by another that took its place meanwhile. The two that leave the limit
-          // are one, which does what it said at the press.
+          // By what it says and at which limit: a press is never finished by another that took its place meanwhile. The two
+          // that leave the limit are one, which does what it said at the press.
           PaneNoteAction(
-            key: ValueKey(label == kWait ? kNotNow : label),
+            key: ValueKey((
+              label == kWait ? kNotNow : label,
+              choice.state.stop,
+            )),
             label: label,
             onPressed: choice.busy ? null : act,
           ),
@@ -127,9 +130,9 @@ class _AccountNoteState extends State<AccountNote> {
       () => notifier.accounts.answer(choice, tap, mayEnd: _pressed?.mayEnd),
     );
     final leave = state.stop == null
-        ? tap(kDismiss, SwitchTap.cancel)
+        ? tap(kNotNow, SwitchTap.cancel)
         : state.why == SwitchWhy.unsure
-        ? tap(kDismiss, SwitchTap.dismiss)
+        ? tap(kNotNow, SwitchTap.dismiss)
         : (
             _menuOf(choice) == null ? kNotNow : kWait,
             () {
@@ -161,15 +164,16 @@ class _AccountNoteState extends State<AccountNote> {
     return switch (state.show) {
       AgentAccountShow.choice => [?go, leave],
       AgentAccountShow.none => [
-        leave,
         if (choice.codex && openAgentPicker != null)
           (kUseCodex, () => openAgentPicker(machineId, agentId)),
+        leave,
       ],
       AgentAccountShow.waiting => [tap(kCancelSwitch, SwitchTap.cancel)],
       AgentAccountShow.moving || AgentAccountShow.moved => const [],
       AgentAccountShow.refused => switch (state.why) {
         SwitchWhy.labRefused => [tap(goBackLabel(choice.from), SwitchTap.back)],
-        SwitchWhy.noRoom || SwitchWhy.unsure => [leave],
+        // Each would only be refused again, or isn't known to be one.
+        SwitchWhy.noRoom || SwitchWhy.otherCopy || SwitchWhy.unsure => [leave],
         _ => [?go, leave],
       },
     };

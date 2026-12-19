@@ -54,18 +54,19 @@ verbs (part 6). The core is changed by part 1 alone; one file here talks to it.
 
   | Where | Line |
   |---|---|
-  | `<leave>`, below: the button that leaves the limit as it is, on every line with a stop | `Wait`, only while Claude Code's own limit menu is open in the pane: it answers that menu's `Wait here, then continue…`, so the agent goes on by itself at the reset. `Not now` anywhere else, and always for Codex: the line goes, and nothing more. With no stop, and for `unsure`: `Dismiss`. On a dial, where no line stands beside it: `Wait till 3:45 PM` in place of `Wait` |
+  | `<leave>`, below: the button that leaves the limit as it is, on every line with a stop | `Wait`, only while Claude Code's own limit menu is open in the pane: it answers that menu's `Wait here, then continue…`, so the agent goes on by itself at the reset. `Not now` anywhere else, and always for Codex: the line goes, and nothing more; so it does with no stop, and for `unsure`. On a dial, where no line stands beside it: `Wait till 3:45 PM` in place of `Wait` |
   | The choice | `<A> hit its limit (resets 3:45 pm)` · `Switch to <B>` · `<leave>` |
   | The choice with neither `to` nor `why`, no other account anywhere, or nobody can tell who is signed in: the engine's name, as nobody with one account knows `System default` | `Claude Code hit its limit (resets 3:45 pm)` · `<leave>`; `Codex hit its limit (resets 3:45 pm)` · `Not now` |
   | The choice with `signed_out`: the account was signed in here and is signed out, or is on another computer only. Never a folder that nobody has signed in to, as a cancelled `Add account` leaves | `<A> hit its limit (resets 3:45 pm) · Sign in to <B> on <computer>` · `Sign in` · `<leave>`. `<computer>`: the agent's |
-  | `none` | `Every Claude Code account is at its limit · first reset 3:45 pm (<A>)` · `<leave>` · `Use Codex` |
+  | `none` | `Every account hit its limit · <A> resets 3:45 pm` · `Use Codex` · `<leave>`; where nobody can name it, `first reset 3:45 pm` |
   | `waiting`; `moving` | `Switches to <B> when this turn ends` · `Cancel`; `Switching to <B>…` |
-  | `moved`, at a limit; not at one | `Switched from <A> (limit) to <B> · same conversation`; `Switched from <A> to <B> · same conversation` |
-  | `no_room` | `<B> is at its limit (resets 3:45 pm)` |
-  | `draft`; `commands` | `Send or clear your text first`; `2 background commands will stop` |
-  | `other_copy` | `<B> already has another copy of this conversation` |
+  | `moved` | `Switched from <A> to <B> · same conversation` |
+  | `no_room` | `<B> hit its limit (resets 3:45 pm)` |
+  | `draft` | `Send or clear your text first` |
+  | `commands`, at a limit; not at one | `<A> hit its limit (resets 3:45 pm) · 2 background commands will stop`; `2 background commands will stop` |
+  | `other_copy` | `<B> already has another copy of this conversation`, with `<leave>` alone: a switch would be refused again |
   | `two_panes` | `This conversation is open somewhere else. Close it first.` |
-  | `signed_out`; `busy` | `Sign in to <B> on <computer>`; `Still working. Try again.` |
+  | `signed_out`; `busy` | `Sign in to <B> on <computer>`; `The agent is still working. Try again.` |
   | `disk`; `went_back` | `Not enough disk space to switch`; `<B> did not start. Still on <A>.` |
   | `lab_refused` | `<Claude Code or Codex> can't continue this conversation on <B>`, with `Go back to <A>`: the agent is on B |
   | `moved` with `unsure` | `Switched to <B>. Check that it went on.` |
@@ -1580,7 +1581,7 @@ over all machines, titled by the lab and the email.
     alone doesn't tell it: the id is of the place a folder leads to, and Codex's own folder is written out. `null` is
     no account. Not told: matched by the row's folder, and with none on the row it is not taken for System default's.
     Where none fits, no row has `●`, and a pane on another model goes back by a row of its own, `Its own account`.
-  - **From the chip:** accounts of the other engine say `Codex only` (`Claude only`), as today. One at its limit says
+  - **From the chip:** the accounts of the pane's engine alone. One at its limit says
     `Limited`, one signed out `Not signed in`: no button. None either on one with an API key, on the pane's own account
     in a second folder, or where the pane's own has an API key: its computer refuses each. Alone, one at its limit can be
     picked, as in the status bar.

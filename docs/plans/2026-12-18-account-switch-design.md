@@ -209,8 +209,7 @@ same key:
 Shown on the pane, phone and dials, and in Needs you:
 
 - `<A> hit its limit (resets 3:45 pm)` with `Switch to <B>` and `Not now`.
-- No account left: `Every Claude Code account is at its limit · first reset 3:45 pm (<A>)` with `Not now` and
-  `Use Codex`.
+- No account left: `Every account hit its limit · <A> resets 3:45 pm` with `Use Codex` and `Not now`.
   `Use Codex` is today's change-agent handoff, shown only when Codex is signed in here and has room.
 - No other account anywhere: `Claude Code hit its limit (resets 3:45 pm)` with `Not now`.
 - A turn that the same limit refuses again has its line and its row in Needs you, and no second alert.
@@ -261,7 +260,7 @@ One at a time on a machine. For an agent:
    limit, when the core says it is ready and its session id is the same. If the person's own message is already on its way
    to it, also one whose turn hasn't started, that message carries the work on and this one is not sent: either way the engine sends the prompt the limit
    cut off with it. If it is not known whether it was taken, it is not sent again, and the row says so.
-7. The pane shows `Switched from <A> (limit) to <B> · same conversation`, without `(limit)` when there was none.
+7. The pane shows `Switched from <A> to <B> · same conversation`.
 
 A daemon that restarts midway reads the switch's saved step: before step 5 it is dropped, after it the agent's own row
 says which home it is on, and the message is sent only if it was never handed to the core.

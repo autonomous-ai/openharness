@@ -681,7 +681,11 @@ export function createSwitcher(deps: SwitchDeps): {
       await here(job)
       throw refused(job, 'busy')
     }
-    if (look && look.commands > mayEnd) throw refused(job, 'commands', { commands: look.commands })
+    if (look && look.commands > mayEnd) {
+      // That line asks again, so it says the limit as the first one did.
+      const resetsAt = job.stop?.resetsAt ?? null
+      throw refused(job, 'commands', { commands: look.commands, ...(resetsAt === null ? {} : { resetsAt }) })
+    }
   }
 
   /** The agent once it doesn't work and can be read. Null: not in SETTLE_MS. */

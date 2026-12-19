@@ -367,6 +367,13 @@ class SwarmSearchController extends ChangeNotifier {
       models?.entries[row.modelId]?.isPanesOwn == true &&
       (accountPick(row) == null || _ownAccount != null);
 
+  /// Whether [row] is an account of the other engine than [modelsPane]'s agent, which is of no use to it.
+  bool _isOtherEngines(SwarmDestination row) {
+    final account = models?.entries[row.modelId]?.account;
+    final engine = AccountEngine.values.asNameMap()[_paneAgent?.engine];
+    return account != null && engine != null && account.engine != engine;
+  }
+
   /// Whether [modelsPane]'s agent can go on with [account], its limit aside: what its computer would refuse whatever the
   /// agent does is not offered (cli/src/services/accounts.ts `pick`, accounts/switcher.ts `fits`), what isn't known of
   /// [account] is. While the agent's own isn't known its computer takes no switch at all, so [accountPick] has none.
@@ -2222,7 +2229,7 @@ class SwarmSearchController extends ChangeNotifier {
         ? availableCommands
         : isModelMode
         ? (models?.rows ?? const <SwarmDestination>[])
-              .where((row) => !_isNoWayBack(row))
+              .where((row) => !_isNoWayBack(row) && !_isOtherEngines(row))
               .toList()
         : isStoreMode
         ? _storeDestinations

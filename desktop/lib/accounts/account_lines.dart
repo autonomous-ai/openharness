@@ -228,7 +228,7 @@ String? _computerError(Map<String, dynamic> answer, String computer) =>
     };
 
 /// Leaves a limit as it is: with Claude Code's own menu open in the pane, which then goes on by itself at the reset, and
-/// anywhere else.
+/// anywhere else. The second also takes a line away that is about none.
 const kWait = 'Wait', kNotNow = 'Not now';
 const kUseCodex = 'Use Codex';
 const kCancelSwitch = 'Cancel';
@@ -273,7 +273,9 @@ String? agentAccountLine(
       reset: reset,
       commands: state.commands,
     );
-    return state.show == AgentAccountShow.choice
+    // Also where more commands run than it had said: that one asks again.
+    return state.show == AgentAccountShow.choice ||
+            why == SwitchWhy.commands && state.stop != null
         ? [limit, ?said].join(' · ')
         : said;
   }
@@ -283,9 +285,9 @@ String? agentAccountLine(
       if (state.commands > 0) _commandsLine(state.commands),
     ].join(' · '),
     AgentAccountShow.none => [
-      _everyLimited(engine),
+      _everyLimited,
       if (reset != null)
-        ['first reset $reset', if (to != null) '($to)'].join(' '),
+        to == null ? 'first reset $reset' : '$to resets $reset',
     ].join(' · '),
     AgentAccountShow.waiting => [
       'Switches',
@@ -296,7 +298,7 @@ String? agentAccountLine(
       '${['Switching', if (to != null) 'to $to'].join(' ')}…',
     AgentAccountShow.moved =>
       '${switch ((from, to)) {
-        (final from?, final to?) => 'Switched from $from${state.stop == null ? '' : ' (limit)'} to $to',
+        (final from?, final to?) => 'Switched from $from to $to',
         (null, final to?) => 'Switched to $to',
         _ => kSwitchedAccounts,
       }} · same conversation',
@@ -323,7 +325,7 @@ String? switchWhyLine(
     SwitchWhy.twoPanes =>
       'This conversation is open somewhere else. Close it first.',
     SwitchWhy.signedOut => _signInTo(name, computer),
-    SwitchWhy.busy => 'Still working. Try again.',
+    SwitchWhy.busy => 'The agent is still working. Try again.',
     SwitchWhy.disk => 'Not enough disk space to switch',
     SwitchWhy.wentBack =>
       '$first did not start. Still on ${from ?? 'this account'}.',
@@ -333,14 +335,14 @@ String? switchWhyLine(
     SwitchWhy.unsure => "Couldn't switch to $name. Check the agent.",
     // The pane of a stopped agent says that itself.
     SwitchWhy.stopped => null,
-    SwitchWhy.noRoom => _atLimit('$first is at its limit', reset),
+    SwitchWhy.noRoom => _atLimit(_hitLimit(first), reset),
   };
 }
 
 /// What Needs you says of an agent at a limit that has no answer yet: the same through a switch that was not made.
 String limitNeed(AccountChoice? choice) =>
     choice?.state.show == AgentAccountShow.none
-    ? _everyLimited(choice!.engine)
+    ? _everyLimited
     : _hitLimit(
         choice != null && choice.state.isAlone
             ? choice.engine.label
@@ -350,8 +352,7 @@ String limitNeed(AccountChoice? choice) =>
 /// [name]: the account's, or the engine's where there is no other account: nobody knows one by a name then.
 String _hitLimit(String? name) => '${name ?? 'This account'} hit its limit';
 
-String _everyLimited(AccountEngine engine) =>
-    'Every ${engine.label} account is at its limit';
+const _everyLimited = 'Every account hit its limit';
 
 String _atLimit(String line, String? reset) =>
     reset == null ? line : '$line (resets $reset)';

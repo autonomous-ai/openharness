@@ -77,7 +77,7 @@ The plan was written before part 1 was. These are its names and ends as built at
 | `agent_restart` answers | The switch does |
 |---|---|
 | No `restart-home` in the daemon's `features` | Sends nothing. The agent rings as today |
-| `AGENT_CHANGED`, `CONVERSATION_NOT_COPIED` | Copies again, three times at most, then `Still working. Try again.` |
+| `AGENT_CHANGED`, `CONVERSATION_NOT_COPIED` | Copies again, three times at most, then `The agent is still working. Try again.` |
 | `SESSION_NOT_IDLE` `working`, `needs_input` | Waits for the turn's end |
 | `SESSION_NOT_IDLE` `draft`, `background` | The choice stays, with its line |
 | `SESSION_NOT_IDLE` `used`, `unknown` | Looks again, as after a turn. It counts as one of the three tries and is never shown as an error |
@@ -154,7 +154,7 @@ Each is a test that fails first.
 | Its 5-hour window newer here, its weekly one newer there | Each window's own newest | 2A |
 | A spent reading there | `Limited` on both, one cooldown | 2A |
 | A newer reading with room here | Not limited on either | 2A |
-| An agent at its limit on the Mac Studio, `Work` its only other account | The sign-in line, and never `Every Claude Code account is at its limit` | 2B |
+| An agent at its limit on the Mac Studio, `Work` its only other account | The sign-in line, and never `Every account hit its limit` | 2B |
 | The same, with `Work` at its limit on the MacBook | The second line, with the first reset | 2B |
 | Another account here has room, `Work` earlier in the order | `Switch to` that other one | 2B |
 | The person signs in while the line shows | The line becomes `Switch to Work` | 2B |
