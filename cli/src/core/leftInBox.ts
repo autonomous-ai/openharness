@@ -7,7 +7,8 @@
 import type { RegisteredSession } from '../lib/registry.js'
 import { sid } from '../lib/log.js'
 import type { ScreenReader } from '../lib/screenReader.js'
-import { LEFT_IN_BOX, LEFT_UNSURE, type LeftEnd } from '../lib/sessionInput.js'
+import { passingHold } from '../lib/messageHolds.js'
+import { fingerprint, LEFT_IN_BOX, LEFT_UNREAD, LEFT_UNSURE, PANE_WAIT_MAX_MS, type LeftEnd } from '../lib/sessionInput.js'
 import type { SubmissionReader } from '../lib/submissionReader.js'
 import type { TerminalControl } from './terminals/control.js'
 import { launchBound } from './engines/sessionBinding.js'
@@ -20,6 +21,10 @@ interface Left {
   stopped: boolean
   /** Nobody waits for it any more: given up after its Enter ([LeftInBox.keep]). */
   givenUp: boolean
+  /** A turn began with these words: they left the box, which only matters while it cannot be read ([LeftInBox.unread]). */
+  taken?: boolean
+  /** Since when every look has failed to read the box. */
+  unreadSince?: number
   /** What the last look said, so that a wait is logged once and not each second. */
   said?: string
 }
@@ -63,6 +68,19 @@ export class LeftInBox {
     return () => this.stops.get(agentId) === last
   }
 
+  /** A turn began with [prompt]: when that is the text left in [agentId]'s box, as it is or inside the engine's own envelope,
+   *  it was taken. Another's says nothing: it may have been queued before. */
+  async turnStarted(agentId: string, prompt: string): Promise<void> {
+    const entry = this.left.get(agentId)
+    if (!entry) return
+    const is = (text: string) => fingerprint(text) === fingerprint(entry.text)
+    if (!is(prompt)) {
+      const span = await this.deps.submission.echo(entry.session, prompt).catch(() => null)
+      if (!span || !is(prompt.slice(span.start, span.end))) return
+    }
+    entry.taken = true
+  }
+
   stopped(agentId: string): boolean { return this.left.get(agentId)?.stopped === true }
 
   forget(agentId: string): void { this.left.delete(agentId); this.stops.delete(agentId) }
@@ -86,21 +104,40 @@ export class LeftInBox {
     if (JSON.stringify(session.processIdentity) !== JSON.stringify(now.processIdentity) || session.engine !== now.engine) {
       return this.ended(agentId, { end: 'lost' }, 'another process')
     }
+    // Typed before its first conversation: known by that one from now on ([unread]).
+    if (!entry.session.sessionId) entry.session = structuredClone(now)
     const capture = await this.deps.terminal.captureTerminal(agentId)
     const screen = capture === null ? null : await this.deps.readScreen(now, capture)
     const hold = screen ? screen.messageHold : 'screen_unreadable'
     // A list of suggestions the words opened themselves is no reason, as before their first Enter (input.ts).
+    if (hold && passingHold(hold)) return this.unread(agentId, entry, now)
     if (hold && hold !== 'popup_open') return this.waits(agentId, entry, LEFT_IN_BOX, hold)
     const box = (await this.deps.submission.read(now, capture!, entry.text).catch(() => null))?.box ?? 'unreadable'
     if (this.left.get(agentId) !== entry) return { end: 'gone' }
     if (box === 'empty') return this.ended(agentId, { end: 'gone' }, 'gone')
     if (box === 'other') return this.ended(agentId, { end: 'theirs' }, 'the person\'s')
-    if (box === 'unreadable') return this.waits(agentId, entry, LEFT_IN_BOX, 'screen_unreadable')
+    if (box === 'unreadable') return this.unread(agentId, entry, now)
     if (entry.stopped) return this.waits(agentId, entry, LEFT_UNSURE, 'stopped')
     if (box === 'maybe') return this.waits(agentId, entry, LEFT_UNSURE, 'not provably its own')
     const result = await this.deps.terminal.keyTerminalAction(agentId, 'Enter', () => this.left.get(agentId) === entry && !entry.stopped)
     if (result.dispatch === 'not_started') return this.waits(agentId, entry, LEFT_IN_BOX, 'terminal_lease')
     return this.ended(agentId, { end: 'sent', result }, 'sent')
+  }
+
+  /**
+   * The box cannot be read. What else shows its words have left it: their own turn, or another conversation in the same
+   * process, since `/clear` is typed into an emptied box. With neither they may still be there, so nothing is typed behind
+   * them; but nothing may ever say so, so after PANE_WAIT_MAX_MS nobody waits for them any more.
+   */
+  private unread(agentId: string, entry: Left, now: RegisteredSession): LeftEnd {
+    if (entry.taken) return this.ended(agentId, { end: 'gone' }, 'its turn began')
+    if (entry.session.sessionId !== now.sessionId) return this.ended(agentId, { end: 'gone' }, 'another conversation')
+    const since = entry.unreadSince ??= Date.now()
+    const waits = this.waits(agentId, entry, LEFT_UNREAD, 'screen_unreadable')
+    if (Date.now() - since < PANE_WAIT_MAX_MS) return waits
+    if (!entry.givenUp) console.warn(`[inject] ${sid(agentId)} left in box · not waited for any more`)
+    entry.givenUp = true
+    return { end: 'unreadable' }
   }
 
   private ended(agentId: string, end: LeftEnd, what: string): LeftEnd {
@@ -109,7 +146,8 @@ export class LeftInBox {
     return end
   }
 
-  private waits(agentId: string, entry: Left, reason: typeof LEFT_IN_BOX | typeof LEFT_UNSURE, why: string): LeftEnd {
+  private waits(agentId: string, entry: Left, reason: (LeftEnd & { end: 'waits' })['reason'], why: string): LeftEnd {
+    if (reason !== LEFT_UNREAD) entry.unreadSince = undefined
     if (entry.said !== why) console.warn(`[inject] ${sid(agentId)} left in box · waits · ${why}`)
     entry.said = why
     return { end: 'waits', reason }

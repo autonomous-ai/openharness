@@ -9,6 +9,7 @@ import type { SendOutcome } from './cableSession.js'
 import { PANE_QUEUED_MS, PANE_TOLD_MAX, PANE_TOLD_MS, PANE_WAIT_MS, PaneDelivery, paneAgent } from './paneDelivery.js'
 import type { DeviceTell } from './outsideHolds.js'
 import type { ToastLine } from './toastLine.js'
+import { LEFT_UNREADABLE } from '../lib/sessionInput.js'
 
 const REACHED: SendOutcome = { ok: true }
 /** Held by the core, which types it once it can: ok, so the card goes, and said queued. */
@@ -203,10 +204,10 @@ describe('PaneDelivery', () => {
 
   // Typed, its Enter withheld: a screen opened between the two (lib/messageHolds.ts `messageWithheldText`), and the words
   // wait in the agent's prompt box, which a press again cannot pass: the core types into no box with words in it (#5324).
-  it('rejected with its Enter withheld says the words wait in its prompt', async () => {
+  it.each(['enter_withheld', LEFT_UNREADABLE])('rejected with words in its prompt, or that may be (%s), says they wait there', async (reason) => {
     const r = rig()
     const answer = r.pane.send('h', 'yes', 'docs')
-    r.tell(r.id(1), 'rejected', 'enter_withheld')
+    r.tell(r.id(1), 'rejected', reason)
     expect(await answered(answer)).toStrictEqual({ ok: false, message: 'Not sent. Words wait in its prompt.' })
   })
 

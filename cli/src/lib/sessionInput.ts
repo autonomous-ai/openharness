@@ -7,7 +7,7 @@ import { launchBound } from '../core/engines/sessionBinding.js'
 import { adaptSlashCommand } from './goalCommand.js'
 import type { RegisteredSession } from './registry.js'
 import { errorKind, sid } from './log.js'
-import { isMessageHold, messageBehindText, messageChangedText, messageHoldText, messageStillWaitsText, messageWaitsText, messageWithheldText, passingHold, type MessageHold } from './messageHolds.js'
+import { isMessageHold, messageBehindText, messageChangedText, messageHoldText, messageStillWaitsText, messageUnreadableText, messageWaitsText, messageWithheldText, passingHold, type MessageHold } from './messageHolds.js'
 import { HOLD_REFUSAL_TEXT, type HoldRefusal, type MoveGate } from './hostMove/gate.js'
 import { enterWithheldReason, TERMINAL_LEASE_REFUSED, type TerminalActionResult } from './terminalTypes.js'
 
@@ -86,14 +86,18 @@ export const BOX_NOT_EMPTY = 'box_not_empty'
 /**
  * Why a message was not typed, nothing written: the box may still hold words Harness left there (core/leftInBox.ts). It waits
  * until they are sent or gone. [LEFT_UNSURE]: they cannot be proved Harness's own, or the person stopped the agent since, so
- * only the person can send or clear them.
+ * only the person can send or clear them. [LEFT_UNREAD]: the box cannot be read now; after PANE_WAIT_MAX_MS of that the
+ * message is refused instead ([LEFT_UNREADABLE]), since nothing may ever come to say the words are gone.
  */
 export const LEFT_IN_BOX = 'left_in_box'
 export const LEFT_UNSURE = 'left_in_box_unsure'
+export const LEFT_UNREAD = 'left_in_box_unread'
+export const LEFT_UNREADABLE = 'left_in_box_unreadable'
+const LEFT_WAITS: ReadonlySet<string> = new Set([LEFT_IN_BOX, LEFT_UNSURE, LEFT_UNREAD])
 /** One look at words left in a box: `sent`, by an Enter just pressed; `gone`, the box is empty; `theirs`, the person changed
- *  them; `lost`, the process whose box it was is gone; `waits`, looked at again later. */
-export type LeftEnd = { end: 'gone' | 'theirs' | 'lost' } | { end: 'sent'; result: TerminalActionResult }
-  | { end: 'waits'; reason: typeof LEFT_IN_BOX | typeof LEFT_UNSURE }
+ *  them; `lost`, the process whose box it was is gone; `waits`, looked at again later; `unreadable`, kept, but not waited for any more. */
+export type LeftEnd = { end: 'gone' | 'theirs' | 'lost' | 'unreadable' } | { end: 'sent'; result: TerminalActionResult }
+  | { end: 'waits'; reason: typeof LEFT_IN_BOX | typeof LEFT_UNSURE | typeof LEFT_UNREAD }
 /**
  * Why a delivery is settled `unknown` once typed: into a running turn of an engine that takes typing mid-turn, which holds
  * it as that turn's follow-up, so no turn of its own comes to say `started` (#4836). It is taken (core/deliveries.ts).
@@ -278,6 +282,7 @@ export interface SessionInputDeps {
     has: (agentId: string) => boolean
     keep: (agentId: string, text: string) => void
     stop: (agentId: string) => void
+    turnStarted: (agentId: string, prompt: string) => Promise<void>
     stopped: (agentId: string) => boolean
     forget: (agentId: string) => void
   }
@@ -343,9 +348,15 @@ function boxNotEmpty(delivery: boolean | TerminalActionResult): boolean {
 }
 
 /** A write refused, nothing written, for words Harness left in the box: which wait it is, or null ([LEFT_IN_BOX]). */
-function behindLeft(delivery: boolean | TerminalActionResult): string | null {
+export function behindLeft(delivery: boolean | TerminalActionResult): string | null {
   return typeof delivery !== 'boolean' && delivery.state === 'failed' && delivery.dispatch === 'not_started'
-    && (delivery.reason === LEFT_IN_BOX || delivery.reason === LEFT_UNSURE) ? delivery.reason : null
+    && LEFT_WAITS.has(delivery.reason) ? delivery.reason : null
+}
+
+/** A write refused, nothing written, for words that may be in a box unread for too long ([LEFT_UNREADABLE]). */
+export function leftUnreadable(delivery: boolean | TerminalActionResult): boolean {
+  return typeof delivery !== 'boolean' && delivery.state === 'failed' && delivery.dispatch === 'not_started'
+    && delivery.reason === LEFT_UNREADABLE
 }
 
 /** A write that waited for its pane and gave way to the agent's first task, nothing written ([GAVE_WAY]). */
@@ -377,7 +388,7 @@ function deliveryOnItsWay(state: InputState): boolean {
     || state.held.some(item => item.write && item.deliveryId !== undefined && !item.cancelled)
 }
 
-function fingerprint(content: string): string {
+export function fingerprint(content: string): string {
   return createHash('sha256').update(content.replace(/\r\n/g, '\n').trim()).digest('hex')
 }
 
@@ -556,7 +567,8 @@ export class SessionInputController {
 
   /**
    * Asks [look] again while words Harness left in the box are still there ([waits] says which wait it is): each second for
-   * PANE_WAIT_MAX_MS, then only when something happens to the agent ([wake]), so nothing is read for good. It never gives up:
+   * PANE_WAIT_MAX_MS, then only when something happens to the agent ([wake]), so nothing is read for good; a box that cannot be
+   * read, each second until [look] says it is waited for no more ([LEFT_UNREADABLE]). Otherwise it never gives up:
    * the message is the person's, who is told once ([tell]) when it has waited that long, or only they can end it. A caller
    * holding the pane, or a cancel's Ctrl-C on its way, is not run into. Answers as soon as [goOn] says it waits no more.
    */
@@ -570,7 +582,7 @@ export class SessionInputController {
     state.paneWait = true
     try {
       for (let reason = waits(answer); reason && goOn(); reason = waits(answer)) {
-        const late = now() - since >= PANE_WAIT_MAX_MS
+        const late = reason !== LEFT_UNREAD && now() - since >= PANE_WAIT_MAX_MS
         if (!told && (late || reason === LEFT_UNSURE)) { told = true; tell?.() }
         if (late) await new Promise<void>((resolve) => { state.wake = resolve })
         else await sleep(PANE_RETRY_MS)
@@ -622,6 +634,7 @@ export class SessionInputController {
     }
     if (stopped) return settle('cancelled', 'unknown', 'cancelled_after_paste')
     if (end.end === 'gone') return settle('ambiguous', 'unknown', 'dispatch_ambiguous')
+    if (end.end === 'unreadable') return settle('withheld', 'unknown', 'enter_withheld', messageStillWaitsText(session.engine))
     if (end.end === 'theirs') return settle('withheld', 'rejected', 'enter_withheld', messageChangedText(session.engine))
     if (refused()) return settle('held', 'rejected', 'enter_withheld', HOLD_REFUSAL_TEXT.held)
     if (end.end === 'lost') return settle('not_submitted', 'rejected', 'enter_withheld', 'The agent did not accept the message. Please try again.')
@@ -1073,6 +1086,8 @@ export class SessionInputController {
     // together, but leaves that stale copy on screen in the meantime. Drop it as soon as the turn is
     // confirmed started.
     void this.clearCursorEcho(sessionId, userMessage)
+    // Words left in the box that this turn may be of: not while a later message awaits its own, which may read the same.
+    if (session && !state.awaitingFingerprint) void this.deps.left?.turnStarted(session.agentId, userMessage)
     if (state.awaitingFingerprint) {
       const warn = () => console.warn(`[inject] ${sessionId.slice(0, 8)} observed a different terminal prompt while awaiting submit`)
       const expected = state.awaitingFingerprint
@@ -1358,6 +1373,12 @@ export class SessionInputController {
         this.deps.onError(sessionId, messageHoldText(session.engine, held))
         return
       }
+      if (leftUnreadable(delivery)) {
+        console.warn(`[inject] ${sid(sessionId)} not typed · engine=${session.engine} · its box, with words left in it, could not be read`)
+        receipt?.('held')
+        this.deps.onError(sessionId, messageUnreadableText(session.engine))
+        return
+      }
       console.warn(`[inject] ${sid(sessionId)} paste failed · engine=${session.engine} · target=${session.agentId}`)
       receipt?.('paste_failed')
       this.deps.onError(sessionId, 'The message could not be delivered to the agent.')
@@ -1484,6 +1505,12 @@ export class SessionInputController {
         this.finishDelivery(sessionId, state, 'rejected', held)
         // An Agent Messages turn is automatic, and its mailbox hears of the refusal; anyone else's is a person's to see.
         if (!deliveryId.startsWith('team:')) this.deps.onError(sessionId, messageHoldText(session.engine, held))
+        return
+      }
+      if (leftUnreadable(delivery)) {
+        console.warn(`[inject] ${sid(sessionId)} not typed · engine=${session.engine} · its box, with words left in it, could not be read`)
+        this.finishDelivery(sessionId, state, 'rejected', LEFT_UNREADABLE)
+        if (!deliveryId.startsWith('team:')) this.deps.onError(sessionId, messageUnreadableText(session.engine))
         return
       }
       if (boxNotEmpty(delivery)) {

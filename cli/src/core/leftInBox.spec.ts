@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { RegisteredSession } from '../lib/registry.js'
-import { LEFT_IN_BOX, LEFT_UNSURE } from '../lib/sessionInput.js'
+import { LEFT_IN_BOX, LEFT_UNREAD, LEFT_UNREADABLE, LEFT_UNSURE, PANE_WAIT_MAX_MS } from '../lib/sessionInput.js'
 import { inlineSubmission } from '../testing/inlineSubmission.js'
 import { readInlineScreen } from '../testing/inlineScreen.js'
 import { terminalEnterWithheld, type SubmitOptions, type TerminalActionResult } from '../lib/terminalTypes.js'
@@ -64,7 +64,7 @@ describe.each(['claude', 'codex'] as const)('%s: words left in the box (#5716)',
 
   it('waits while the screen cannot be read, then is sent once, alone, before the next message', async () => {
     const a = await leave()
-    expect(await a.write('a1', 'the second ask')).toMatchObject({ dispatch: 'not_started', reason: LEFT_IN_BOX })
+    expect(await a.write('a1', 'the second ask')).toMatchObject({ dispatch: 'not_started', reason: LEFT_UNREAD })
     expect(a.t).toMatchObject({ box: 'the first ask', sent: [], keys: [] })
     a.t.readable = true
     // Its Enter pressed, the next is asked for again, so that the box is read empty first.
@@ -156,8 +156,8 @@ describe.each(['claude', 'codex'] as const)('%s: words left in the box (#5716)',
     a.t.readable = true
     const read = vi.spyOn(inlineSubmission, 'read')
     read.mockRejectedValueOnce(new Error('worker down')).mockResolvedValueOnce(null)
-    expect(await a.left.look('a1')).toEqual({ end: 'waits', reason: LEFT_IN_BOX })
-    expect(await a.left.look('a1')).toEqual({ end: 'waits', reason: LEFT_IN_BOX })
+    expect(await a.left.look('a1')).toEqual({ end: 'waits', reason: LEFT_UNREAD })
+    expect(await a.left.look('a1')).toEqual({ end: 'waits', reason: LEFT_UNREAD })
     read.mockResolvedValueOnce({ draft: false, composer: true, nativeDraft: 'clear', box: 'maybe' })
     expect(await a.left.look('a1')).toEqual({ end: 'waits', reason: LEFT_UNSURE })
     // Its agent forgotten while the box was read: nothing is pressed.
@@ -200,6 +200,79 @@ describe.each(['claude', 'codex'] as const)('%s: words left in the box (#5716)',
     expect(a.t.sent).toEqual(['the next ask'])
   })
 
+  /** Given up after its Enter, in a box whose words can no longer be read though its screen can, as when the worker fails. */
+  const unread = (text = 'the first ask') => {
+    const a = agent(engine)
+    const read = vi.spyOn(a.deps.submission, 'read').mockResolvedValue(null as never)
+    a.left.keep('a1', text)
+    return { ...a, read }
+  }
+  afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers() })
+
+  it('in a box that cannot be read, is let go once its own turn begins', async () => {
+    const a = unread()
+    expect(await a.write('a1', 'the next ask')).toMatchObject({ dispatch: 'not_started', reason: LEFT_UNREAD })
+    await a.left.turnStarted('a1', 'the first ask')
+    expect(await a.write('a1', 'the next ask')).toEqual(ok)
+    expect(a.t).toMatchObject({ sent: ['the next ask'], keys: [] })
+    await a.left.turnStarted('a1', 'the next ask')
+  })
+
+  it('in a box that cannot be read, is let go by its turn recorded inside the engine\'s envelope, and by no other\'s', async () => {
+    const a = unread()
+    const echo = vi.spyOn(a.deps.submission, 'echo').mockResolvedValue(null)
+    await a.left.turnStarted('a1', 'something the person typed')
+    echo.mockRejectedValueOnce(new Error('the worker is gone'))
+    await a.left.turnStarted('a1', 'something else')
+    expect(a.left.has('a1')).toBe(true)
+    expect(await a.left.look('a1')).toEqual({ end: 'waits', reason: LEFT_UNREAD })
+    echo.mockResolvedValue({ start: 3, end: 16 })
+    await a.left.turnStarted('a1', '<p>the first ask</p>')
+    expect(await a.left.look('a1')).toEqual({ end: 'gone' })
+  })
+
+  it('in a box that cannot be read, is let go by another conversation in the same process (/clear), never by its first', async () => {
+    const a = unread()
+    a.t.session = { ...a.t.session, sessionId: null } as never
+    a.left.forget('a1'); a.left.keep('a1', 'the first ask')
+    a.t.session = { ...a.t.session, sessionId: 's1' } as never
+    expect(await a.left.look('a1')).toEqual({ end: 'waits', reason: LEFT_UNREAD })
+    a.t.session = { ...a.t.session, sessionId: 's2' } as never
+    expect(await a.left.look('a1')).toEqual({ end: 'gone' })
+  })
+
+  it('in a box that cannot be read, is lost with its process', async () => {
+    const a = unread()
+    a.t.session = { ...a.t.session, processIdentity: { pid: 2, startMarker: 'two' } } as RegisteredSession
+    expect(await a.write('a1', 'the next ask')).toEqual(ok)
+  })
+
+  it('with nothing to let it go, stops holding up the next after a while: refused, untyped, until the box is read', async () => {
+    vi.useFakeTimers()
+    const a = unread()
+    expect(await a.left.look('a1')).toEqual({ end: 'waits', reason: LEFT_UNREAD })
+    vi.advanceTimersByTime(PANE_WAIT_MAX_MS)
+    expect(await a.write('a1', 'the next ask')).toMatchObject({ dispatch: 'not_started', reason: LEFT_UNREADABLE })
+    expect(await a.write('a1', 'one more')).toMatchObject({ reason: LEFT_UNREADABLE })
+    expect(a.t).toMatchObject({ sent: [], keys: [] })
+    // Read once in between, the time starts again.
+    a.read.mockResolvedValueOnce({ draft: true, composer: true, nativeDraft: 'pending', box: 'maybe' } as never)
+    expect(await a.left.look('a1')).toEqual({ end: 'waits', reason: LEFT_UNSURE })
+    expect(await a.left.look('a1')).toEqual({ end: 'waits', reason: LEFT_UNREAD })
+    a.read.mockRestore()
+    expect(await a.write('a1', 'one more')).toEqual(ok)
+  })
+
+  it('a turn says nothing of a box that can be read: the box does', async () => {
+    const a = agent(engine)
+    a.t.box = 'go on'
+    a.left.keep('a1', 'go on')
+    await a.left.turnStarted('a1', 'go on')
+    expect(await a.write('a1', 'the next ask')).toMatchObject({ reason: LEFT_IN_BOX })
+    expect(await a.write('a1', 'the next ask')).toEqual(ok)
+    expect(a.t.sent).toEqual(['go on', 'the next ask'])
+  })
+
   it('logs each wait once, by its kind and never its text', async () => {
     const a = await leave('words nobody may log')
     const said: string[] = []
@@ -220,8 +293,8 @@ it('keeps nothing for an engine whose box is not read', () => {
 
 /** Both routes over one memory, as the core builds them: the person's messages and the dial's. */
 describe('the two routes into one box', () => {
-  const build = () => {
-    const a = agent('codex')
+  const build = (engine: 'claude' | 'codex' = 'codex') => {
+    const a = agent(engine)
     const said: string[] = [], events: string[] = []
     const { input, deviceInput } = createInput({ ...a.deps, terminal: { ...a.deps.terminal, pinTerminalControl: () => () => {} },
       byAgent: () => a.t.session, deliveries: { settled: () => {}, canWrite: () => true }, agentIdFor: (id: string) => id, emit: () => {}, openTurn: async () => [],
@@ -331,6 +404,72 @@ describe('the two routes into one box', () => {
     expect(r.t.keys).toEqual(['C-c'])
     expect(r.events.at(-1)).toBe('d1 unknown')
     r.input.forget('a1'); r.deviceInput.forget('a1')
+  })
+
+  describe.each(['claude', 'codex'] as const)('%s: in a box that can no longer be read', (engine) => {
+    const name = engine === 'claude' ? 'Claude Code' : 'Codex'
+    const refused = `Your message was not sent: ${name}\'s prompt could not be read and may still hold an earlier one. Press Enter in its terminal to send that one, or restart the agent. Then send yours again.`
+    afterEach(() => { vi.restoreAllMocks() })
+    const leave = async () => {
+      const r = build(engine)
+      r.t.deaf = true
+      r.input.submit('a1', 'the first ask')
+      await pass(60_000)
+      r.t.deaf = false
+      const read = vi.spyOn(r.deps.submission, 'read').mockResolvedValue(null as never)
+      r.said.length = 0
+      return { ...r, read }
+    }
+
+    it.each(['app', 'dial'] as const)('the next from the %s is typed once the turn of the one given up begins', async (from) => {
+      const r = await leave()
+      r.t.box = ''
+      if (from === 'app') r.input.submit('a1', 'the next ask')
+      else r.deviceInput.submit('a1', 'the next ask', 'd1')
+      await pass(5_000)
+      expect(r.t.sent).toEqual([])
+      r.input.onTurnStarted('a1', 'the first ask')
+      r.input.onTurnEnded('a1')
+      await pass(1_000)
+      r.input.onTurnStarted('a1', 'the next ask')
+      r.deviceInput.onTurnStarted('a1', 'the next ask')
+      await pass(5_000)
+      expect(r.t.sent).toEqual(['the next ask'])
+      expect(r.said).toEqual([])
+      r.input.forget('a1'); r.deviceInput.forget('a1')
+    })
+
+    it('with no turn to say so, every message after it is refused in the end, and nothing is typed behind it', async () => {
+      const r = await leave()
+      r.input.submit('a1', 'from the app')
+      r.deviceInput.submit('a1', 'from the dial', 'd1')
+      await pass(PANE_WAIT_MAX_MS + 5_000)
+      expect(r.said).toEqual([refused])
+      expect(r.events.at(-1)).toBe('d1 rejected')
+      r.input.submit('a1', 'one more', 'app-2')
+      await pass(2_000)
+      expect(r.said).toEqual([refused, refused])
+      expect(r.t).toMatchObject({ box: 'the first ask', sent: [] })
+      r.input.forget('a1'); r.deviceInput.forget('a1')
+    })
+
+    it.each(['app', 'dial'] as const)('one from the %s whose Enter was held back stops holding up the rest, and is sent if the box is read again', async (from) => {
+      const r = build(engine)
+      r.whileTyping(() => { r.t.readable = false })
+      if (from === 'app') r.input.submit('a1', 'the first ask', 'd0')
+      else r.deviceInput.submit('a1', 'the first ask', 'd0')
+      await pass(PANE_WAIT_MAX_MS + 15_000)
+      r.whileTyping()
+      expect(r.events.at(-1)).toBe('d0 unknown')
+      r.input.submit('a1', 'the next ask')
+      await pass(2_000)
+      expect(r.said.at(-1)).toBe(refused)
+      r.t.readable = true
+      r.input.submit('a1', 'one more')
+      await pass(5_000)
+      expect(r.t.sent).toEqual(['the first ask', 'one more'])
+      r.input.forget('a1'); r.deviceInput.forget('a1')
+    })
   })
 
   it('one the engine never took is kept, and its Enter goes before the next message', async () => {

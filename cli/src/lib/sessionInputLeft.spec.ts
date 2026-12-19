@@ -24,7 +24,7 @@ function setup(over: Partial<SessionInputDeps> = {}) {
   const controller = new SessionInputController({
     readScreen: readInlineScreen, submission: inlineSubmission, getSession: () => row, validateRuntime: async () => true, beforeTeamWrite: async () => null,
     inject: t.inject, sendKey: t.sendKey, onError: t.onError, onDelivery: t.onDelivery, onSubmitted: t.onSubmitted,
-    left: { look: async () => { const end = await t.look(); if (end.end !== 'waits') kept = false; return end }, has: () => kept, keep: t.keep, stop: (id) => { stopped = true; t.stop(id) }, stopped: () => stopped, forget: t.forget },
+    left: { look: async () => { const end = await t.look(); if (end.end !== 'waits') kept = false; return end }, has: () => kept, turnStarted: async () => {}, keep: t.keep, stop: (id) => { stopped = true; t.stop(id) }, stopped: () => stopped, forget: t.forget },
     ...over,
   })
   return { ...t, controller, typed: () => t.inject.mock.calls.map((call) => call[1]), told: () => t.onError.mock.calls.map((call) => call[1]) }

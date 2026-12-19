@@ -18,7 +18,7 @@ import { errorKind, sid } from '../lib/log.js'
 import type { LastTurnText, LiveEvent } from '../engines/kit/events.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import type { MoveGate } from '../lib/hostMove/gate.js'
-import { BOX_NOT_EMPTY, LEFT_IN_BOX, OPENCLAW_NOT_READY, SessionInputController, type MessageReceipt, type SessionInputDelivery, type SessionInputDeps } from '../lib/sessionInput.js'
+import { BOX_NOT_EMPTY, LEFT_IN_BOX, LEFT_UNREADABLE, OPENCLAW_NOT_READY, SessionInputController, type MessageReceipt, type SessionInputDelivery, type SessionInputDeps } from '../lib/sessionInput.js'
 import { passingHold } from '../lib/messageHolds.js'
 import { pasteComesAsKeys, pasteOnScreen } from '../lib/pasteOnScreen.js'
 import type { ScreenReader } from '../lib/screenReader.js'
@@ -115,6 +115,7 @@ export function messageWriter({ readScreen, resolve, terminal: { captureTerminal
       const again = left.again(session.agentId, text)
       const before = await left.look(session.agentId)
       if (before.end === 'waits') return terminalActionNotStarted(before.reason)
+      if (before.end === 'unreadable') return terminalActionNotStarted(LEFT_UNREADABLE)
       if (before.end === 'sent') return again ? before.result : terminalActionNotStarted(LEFT_IN_BOX)
     }
     const capture = await captureTerminal(id)
@@ -266,6 +267,7 @@ export function sessionInputDeps(
       has: (agentId) => left.has(agentId),
       keep: (agentId, text) => left.keep(agentId, text),
       stop: (agentId) => left.stop(agentId),
+      turnStarted: (agentId, prompt) => left.turnStarted(agentId, prompt),
       stopped: (agentId) => left.stopped(agentId),
       forget: (agentId) => left.forget(agentId),
     },
