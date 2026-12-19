@@ -607,16 +607,20 @@ describe('the agents of an answer', () => {
     disk.silent = home2
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     events.row(onto('elsewhere'))
-    const over = stops(limit(), onto('elsewhere'), async () => {})
-    const asked = its()
-    for (let i = 0; i < 4; i++) { await new Promise((resolve) => setImmediate(resolve)); await vi.advanceTimersByTimeAsync(1_000) }
-    expect(await asked).toEqual({ id: 'one', limit: { window: '5h', resetsAt: NOW + HOUR, next: null } })
-    await over
+    let answer: LabelledAgent | undefined, isOver = false
+    void stops(limit(), onto('elsewhere'), async () => {}).then(() => { isOver = true })
+    void its().then((it) => { answer = it })
+    // Every folder on the way may be asked first, and the time of the one that does not answer begins only after them.
+    await vi.waitFor(async () => {
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect([!!answer, isOver]).toEqual([true, true])
+    }, { timeout: 15_000, interval: 1 })
+    expect(answer).toEqual({ id: 'one', limit: { window: '5h', resetsAt: NOW + HOUR, next: null } })
     await its()
     expect(lines).toEqual(["agent's account not found · ETIMEDOUT"])
     disk.silent = ''
     disk.answer()
-    await vi.waitFor(async () => expect(await its()).toMatchObject({ account: null }))
+    await vi.waitFor(async () => expect(await its()).toMatchObject({ account: null }), 15_000)
     expect(lines).toHaveLength(1)
   })
 

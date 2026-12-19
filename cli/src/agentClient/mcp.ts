@@ -52,6 +52,9 @@ interface Tool {
 export const STARTABLE_AGENTS = ENGINES.filter((engine) => engine !== TERMINAL_ENGINE)
 
 const str = (value: unknown): string => (typeof value === 'string' ? value.trim() : '')
+/** An option that was given, passed on to be refused where it is no text: dropped, the verb would do it to another. */
+const given = (flag: string, value: unknown): string[] => value === undefined ? [] : [flag, str(value)]
+const ON_MACHINE = { type: 'string', description: 'Another of the person\'s machines, by name (harness_machines), when it is there.' }
 const schema = (properties: Record<string, unknown>, required: string[] = []) => ({ type: 'object', properties, required, additionalProperties: false })
 
 export const TOOLS: Tool[] = [
@@ -64,7 +67,7 @@ export const TOOLS: Tool[] = [
   },
   {
     name: 'harness_list',
-    description: 'The harnesses on a machine, this one unless machine names another: name, agent, state (working, idle, needs the person), who started each ("you" for yours), when it was last active, its folder, and what it is about.',
+    description: 'The harnesses on a machine, this one unless machine names another: name, agent, state (working, idle, needs the person), who started each ("you" for yours), when it was last active, its account, its folder, and what it is about.',
     inputSchema: schema({
       all: { type: 'boolean', description: 'Also the ones stopped in the last week.' },
       machine: { type: 'string', description: 'Another of the person\'s machines, by name (harness_machines), to list its harnesses: those you started there too.' },
@@ -86,6 +89,17 @@ export const TOOLS: Tool[] = [
     inputSchema: schema({}),
     annotations: { readOnlyHint: true },
     argv: () => ['machines'],
+  },
+  {
+    name: 'harness_accounts',
+    description: 'The person\'s Claude Code and Codex accounts on each machine, by label: how much of the 5-hour and weekly limits is used, when each resets, and which harnesses run on each. Read it before heavy work, and before you start several harnesses: spread them over accounts with room. next: the account an automatic switch would pick, for the harness in for, else for you; with none that has room, the first reset.',
+    inputSchema: schema({
+      next: { type: 'string', enum: ['claude', 'codex'], description: 'Only the account to go to next, of this engine.' },
+      for: { type: 'string', description: 'With next: the harness it is for. Left out: you.' },
+      machine: { type: 'string', description: 'One of the person\'s machines alone, by name (harness_machines).' },
+    }),
+    annotations: { readOnlyHint: true },
+    argv: (a) => ['accounts', ...given('--next', a.next), ...given('--for', a.for), ...given('--machine', a.machine)],
   },
   {
     name: 'harness_start',
@@ -122,36 +136,39 @@ export const TOOLS: Tool[] = [
   },
   {
     name: 'harness_wait',
-    description: `Wait until harnesses stop working and the background commands they started have ended, then say each one's state. Waits up to timeout_seconds (${WAIT_DEFAULT_S} by default); if they are still working then, call it again.`,
+    description: `Wait until harnesses stop working and the background commands they started have ended, then say each one's state. Waits up to timeout_seconds (${WAIT_DEFAULT_S} by default); if they are still working then, call it again. A harness that stopped at a usage limit ends the wait, unless it is being switched.`,
     inputSchema: schema({
-      names: { type: 'array', items: { type: 'string' }, minItems: 1, description: 'The harnesses to wait for.' },
+      // One name as a next step gives it: `harness_wait (names: "reviewer")`.
+      names: { anyOf: [{ type: 'array', items: { type: 'string' }, minItems: 1 }, { type: 'string' }], description: 'The harnesses to wait for.' },
+      machine: ON_MACHINE,
       any: { type: 'boolean', description: 'Return when the first one is done, not all.' },
       timeout_seconds: { type: 'number', minimum: 1, maximum: WAIT_MAX_S },
     }, ['names']),
     annotations: { readOnlyHint: true },
     argv: (a) => {
-      const names = Array.isArray(a.names) ? a.names.map(str).filter(Boolean) : []
+      const names = (Array.isArray(a.names) ? a.names : [a.names]).map(str).filter(Boolean)
       const seconds = typeof a.timeout_seconds === 'number' && a.timeout_seconds > 0 ? Math.min(Math.ceil(a.timeout_seconds), WAIT_MAX_S) : WAIT_DEFAULT_S
-      return ['wait', names.join(','), ...(a.any === true ? ['--any'] : []), '--timeout', `${seconds}s`]
+      return ['wait', ...given('--machine', a.machine), names.join(','), ...(a.any === true ? ['--any'] : []), '--timeout', `${seconds}s`]
     },
   },
   {
     name: 'harness_read',
     description: 'A harness\'s state and its last turn: what it was asked and what it answered, and how many background commands it still runs when idle.',
-    inputSchema: schema({ name: { type: 'string' }, chars: { type: 'number', minimum: 1, description: 'How much of the answer (4000 characters by default).' } }, ['name']),
+    inputSchema: schema({ name: { type: 'string' }, machine: ON_MACHINE, chars: { type: 'number', minimum: 1, description: 'How much of the answer (4000 characters by default).' } }, ['name']),
     annotations: { readOnlyHint: true },
-    argv: (a) => ['show', str(a.name), ...(typeof a.chars === 'number' && a.chars > 0 ? ['--chars', String(Math.floor(a.chars))] : [])],
+    argv: (a) => ['show', ...given('--machine', a.machine), str(a.name), ...(typeof a.chars === 'number' && a.chars > 0 ? ['--chars', String(Math.floor(a.chars))] : [])],
   },
   {
     name: 'harness_tell',
     description: 'Give more work to a harness you started, on any machine, in the conversation it already has: typed into it once it is free, or given at its next tool call while it works. Read its answer first (harness_read); then wait for the new one (harness_wait) and read it. Only a harness you started, and only while the person allows it (Harness Settings, agents-tell-agents); a refusal says so.',
     inputSchema: schema({
       name: { type: 'string', description: 'The harness you started.' },
+      machine: ON_MACHINE,
       text: { type: 'string', description: 'The work, as you would write it to a colleague: what to do and what to answer with.' },
     }, ['name', 'text']),
     // As harness_send: words into a harness the caller started, and nothing more; said so, Codex does not ask.
     annotations: { destructiveHint: false, openWorldHint: false },
-    argv: (a) => ['tell', str(a.name), '--', typeof a.text === 'string' ? a.text : ''],
+    argv: (a) => ['tell', ...given('--machine', a.machine), str(a.name), '--', typeof a.text === 'string' ? a.text : ''],
   },
   {
     name: 'harness_send',
@@ -160,6 +177,23 @@ export const TOOLS: Tool[] = [
     // A message adds to a harness's inbox and nothing more; as harness_start, said so Codex does not ask.
     annotations: { destructiveHint: false, openWorldHint: false },
     argv: (a) => ['send', str(a.to), typeof a.text === 'string' ? a.text : ''],
+  },
+  {
+    name: 'harness_switch',
+    description: 'Move an agent to another of the person\'s accounts on its machine, in the same pane and conversation. Use it for an agent at its limit, or for yourself before heavy work your account has no room for; pick an account with room from harness_accounts. It answers how it ended; for an agent still working, harness_wait tells you. Leave name out for yourself: it happens when this turn ends, then you are told to go on. Never switch back and forth. A refusal is final.',
+    inputSchema: schema({
+      account: { type: 'string', description: 'The account\'s label from harness_accounts, never an email.' },
+      name: { type: 'string', description: 'The harness to move. Left out: you.' },
+      machine: ON_MACHINE,
+    }, ['account']),
+    // It ends nothing, and asked twice it moves once. Said so, Codex does not ask, as of harness_start.
+    annotations: { destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    argv: (a) => {
+      // With no name the verb moves the caller, so one that is no name, or would be read as an option, is the empty name,
+      // which no harness has.
+      const name = str(a.name)
+      return ['switch', ...(a.name === undefined ? [] : [name.startsWith('--') ? '' : name]), '--account', str(a.account), ...given('--machine', a.machine)]
+    },
   },
   {
     name: 'harness_settings',
@@ -177,13 +211,13 @@ export const TOOLS: Tool[] = [
   {
     name: 'harness_close',
     description: 'Close a harness you started, once it is done. Its conversation is kept: the person can resume it. Refused while it works or still runs background commands, unless now is true.',
-    inputSchema: schema({ name: { type: 'string' }, now: { type: 'boolean', description: 'Close it even while it works or runs background commands.' } }, ['name']),
+    inputSchema: schema({ name: { type: 'string' }, machine: ON_MACHINE, now: { type: 'boolean', description: 'Close it even while it works or runs background commands.' } }, ['name']),
     // Not destructive: the conversation is kept and the person can resume it, and Harness itself lets an agent close only
     // what it started. Said so, Codex closes without asking even where the server was added by hand (`codex mcp add`),
     // not only through the plugin's manifest: a close that waits on approval in `codex exec` left the harness running
     // (2026-10-12, in a clean VM).
     annotations: { destructiveHint: false, idempotentHint: true, openWorldHint: false },
-    argv: (a) => ['close', str(a.name), ...(a.now === true ? ['--now'] : [])],
+    argv: (a) => ['close', ...given('--machine', a.machine), str(a.name), ...(a.now === true ? ['--now'] : [])],
   },
 ]
 
