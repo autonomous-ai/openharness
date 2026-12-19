@@ -305,6 +305,27 @@ impl Attachment {
             .map_err(|_| io::Error::from(io::ErrorKind::BrokenPipe))?;
         self.poller.notify()
     }
+
+    /// End the child and what it started, and tell nobody.
+    fn end(&self, #[cfg_attr(unix, allow(unused_variables))] id: &str) {
+        let _ = self.send(Msg::Shutdown);
+        // Windows: the reader's close sends the console's processes CTRL_CLOSE_EVENT; whatever is
+        // left in the job after `SHUTDOWN_GRACE` (a descendant outside the console included) is
+        // terminated, at once when the child had already exited. Off the caller's thread, and
+        // not on the reader's, which the close blocks until the console's processes are gone.
+        #[cfg(windows)]
+        if let Some(job) = self.job.clone() {
+            if self.life.has_exited() {
+                job.end_now();
+            } else if std::thread::Builder::new()
+                .name(format!("pty-end {id}"))
+                .spawn(move || job.end(SHUTDOWN_GRACE))
+                .is_err()
+            {
+                self.job.iter().for_each(|job| job.end_now());
+            }
+        }
+    }
 }
 
 /// What a fresh Windows console's first frame does to the screen it is given (`Pane::respawn`):
@@ -325,7 +346,17 @@ impl Prepared {
     pub fn generation(&self) -> u64 {
         self.attachment.generation
     }
+
+    /// What gives the pane back to the child before it, should the start not come to an end.
+    pub fn last(&self) -> Last {
+        let mut attachment = self.last.clone();
+        attachment.generation = self.attachment.generation;
+        Last(attachment)
+    }
 }
+
+/// A pane's child that has exited, under the generation the next one's failed start used up.
+pub struct Last(Attachment);
 
 pub struct Pane {
     id: String,
@@ -459,15 +490,15 @@ impl Pane {
     }
 
     /// The second half: start the process. No lock is held meanwhile, so the pane can be read, typed
-    /// into and resized.
+    /// into and resized. A child that comes after the pane was given up (`give_up`) is ended.
     pub fn start(&self, prepared: Prepared) -> io::Result<()> {
+        let last = prepared.last();
         let Prepared {
             spec,
             mut attachment,
             rx,
-            mut last,
+            ..
         } = prepared;
-        let generation = attachment.generation;
         let started = attach(
             &self.id,
             &mut attachment,
@@ -478,20 +509,28 @@ impl Pane {
             self.sink.clone(),
         );
         let mut current = lock(&self.attachment);
-        // It may have exited already, with the next one prepared in its place.
-        let is_current = current.generation == generation;
+        let is_current = Arc::ptr_eq(&current.life, &attachment.life);
         match started {
             Ok(()) if is_current => {
                 *current = attachment;
                 *lock(&self.spawn_cwd) = spec.cwd.map(|p| p.to_string_lossy().into_owned());
             }
-            Ok(()) => current.last_pid = attachment.pid,
-            Err(_) => {
-                last.generation = generation;
-                *current = last;
-            }
+            // It exited already, and the next one is prepared.
+            Ok(()) if attachment.life.has_exited() => current.last_pid = attachment.pid,
+            Ok(()) => attachment.end(&self.id),
+            Err(_) if is_current => *current = last.0,
+            Err(_) => {}
         }
         started
+    }
+
+    /// The start of the next child takes too long: the pane is again its last child's.
+    pub fn give_up(&self, last: Last) {
+        let mut current = lock(&self.attachment);
+        // Not once it has started after all.
+        if current.generation == last.0.generation && current.pid.is_none() {
+            *current = last.0;
+        }
     }
 
     /// Draw [bytes] into the grid as if the child had written them: parsed, given the next sequence
@@ -729,24 +768,7 @@ impl Pane {
 
 impl Drop for Pane {
     fn drop(&mut self) {
-        let attachment = self.attachment();
-        let _ = attachment.send(Msg::Shutdown);
-        // Windows: the reader's close sends the console's processes CTRL_CLOSE_EVENT; whatever is
-        // left in the job after `SHUTDOWN_GRACE` (a descendant outside the console included) is
-        // terminated, at once when the child had already exited. Off the caller's thread, and
-        // not on the reader's, which the close blocks until the console's processes are gone.
-        #[cfg(windows)]
-        if let Some(job) = attachment.job.clone() {
-            if attachment.life.has_exited() {
-                job.end_now();
-            } else if std::thread::Builder::new()
-                .name(format!("pty-end {}", self.id))
-                .spawn(move || job.end(SHUTDOWN_GRACE))
-                .is_err()
-            {
-                attachment.job.iter().for_each(|job| job.end_now());
-            }
-        }
+        self.attachment().end(&self.id);
     }
 }
 

@@ -58,6 +58,10 @@ const EXIT_REPORT: Duration = Duration::from_secs(1);
 /// daemon's own kill grace (ptyHostBackend.ts). tmux's `respawn-pane -k` gives none.
 const RESPAWN_GRACE: Duration = Duration::from_secs(2);
 
+/// How long a process may take to start before its pane stops waiting for it. The slowest seen is a
+/// cold start of seconds (cli/src/lib/ptyHost/client.ts `COLD_START_MS`); one past this never comes.
+const START_LIMIT: Duration = Duration::from_secs(30);
+
 /// How long `respawn` waits for what follows the pane's last child to have started.
 const START_WAIT: Duration = Duration::from_secs(10);
 
@@ -220,8 +224,9 @@ pub struct Panes {
     /// The panes `create` is making, each with its child's exit when that comes before the pane is in
     /// the table. The table's lock goes first where both are taken.
     creating: Mutex<HashMap<String, Option<PaneEvent>>>,
-    /// Held while a process starts.
+    /// Held while a process starts, `start_limit` at most.
     starts: Mutex<()>,
+    start_limit: Duration,
     /// With the table's lock: a pane's start is over.
     started: Condvar,
 }
@@ -325,6 +330,7 @@ impl Panes {
             killed: Mutex::default(),
             creating: Mutex::default(),
             starts: Mutex::default(),
+            start_limit: START_LIMIT,
             started: Condvar::new(),
         };
         (panes, events)
@@ -407,7 +413,9 @@ impl Panes {
                     return;
                 };
                 let generation = prepared.generation();
-                let started = timed("start after an exit", || panes.start(&pane, prepared));
+                let started = timed("start after an exit", || {
+                    panes.start_next(&id, &pane, prepared)
+                });
                 if let Err(e) = &started {
                     log::error!("pane {id}: could not start what follows its command: {e}");
                 }
@@ -449,10 +457,36 @@ impl Panes {
         true
     }
 
-    /// Start a child that was prepared, after any other that is starting. Never with the table's lock.
-    fn start(&self, pane: &Pane, prepared: Prepared) -> std::io::Result<()> {
+    /// Start a process with `f`, after any other that is starting, and wait for it `start_limit` at
+    /// most: Windows can hold a start for good, and neither the pane nor the starts after it wait for
+    /// that. Never with the table's lock.
+    fn start<T: Send + 'static>(
+        &self,
+        id: &str,
+        f: impl FnOnce() -> std::io::Result<T> + Send + 'static,
+    ) -> std::io::Result<T> {
         let _one = lock(&self.starts);
-        pane.start(prepared)
+        let (done, result) = mpsc::channel();
+        std::thread::Builder::new()
+            .name(format!("pty-spawn {id}"))
+            .spawn(move || {
+                let _ = done.send(f());
+            })?;
+        result.recv_timeout(self.start_limit).unwrap_or_else(|_| {
+            log::error!("pane {id}: its process did not start");
+            Err(std::io::Error::other("the process did not start in time"))
+        })
+    }
+
+    /// Start the next child of a pane.
+    fn start_next(&self, id: &str, pane: &Arc<Pane>, prepared: Prepared) -> std::io::Result<()> {
+        let last = prepared.last();
+        let starting = pane.clone();
+        let started = self.start(id, move || starting.start(prepared));
+        if started.is_err() {
+            pane.give_up(last);
+        }
+        started
     }
 
     /// A start is over. With `failed`, what the pane ran before, it did not start, and the pane is that
@@ -650,7 +684,7 @@ impl Panes {
             (prepared, std::mem::replace(&mut entry.run, run))
         };
         let generation = prepared.generation();
-        match self.start(&handle, prepared) {
+        match self.start_next(&pane, &handle, prepared) {
             Ok(()) => {
                 self.settle(&pane, &handle, generation, None, running);
                 Ok(Reply::new())
@@ -699,10 +733,8 @@ impl Panes {
                     &cleared,
                 );
                 pane_spec.seed = seed.map(String::into_bytes);
-                let spawned = {
-                    let _one = lock(&self.starts);
-                    Pane::spawn(id.clone(), pane_spec, self.history_limit, self.sink.clone())
-                };
+                let (name, limit, sink) = (id.clone(), self.history_limit, self.sink.clone());
+                let spawned = self.start(&id, move || Pane::spawn(name, pane_spec, limit, sink));
                 let mut table = lock(&self.table);
                 let early = lock(&self.creating).remove(&id).flatten();
                 let pane = spawned.map_err(|e| OpError::new("spawn_failed", e.to_string()))?;
@@ -2062,6 +2094,67 @@ mod tests {
             capture(&panes, &pane).unwrap().contains("again")
         });
         assert_eq!(state(&panes, &pane)["engineExit"], Value::Null);
+    }
+
+    /// Each of the three starts held for good: its pane stops waiting, the next start goes on, and the
+    /// process that comes after all is ended.
+    #[test]
+    fn a_process_that_never_starts_holds_its_pane_for_a_while_and_no_other() {
+        let (mut panes, events) = Panes::new(1000, "p9");
+        panes.start_limit = Duration::from_millis(300);
+        let panes = Arc::new(panes);
+        let p = panes.clone();
+        std::thread::spawn(move || {
+            for (id, event) in events {
+                p.event(&id, &event);
+            }
+        });
+        let never = json!(["/bin/sh", "-c", "exec sleep 5765"]);
+        let dirs = [(); 3].map(|_| tempfile::tempdir().unwrap());
+        // Each says in a folder of its own that its process runs after all, and goes on at once.
+        let runs = [(); 3].map(|_| tempfile::tempdir().unwrap());
+        runs.iter().for_each(go);
+        let held = |i: usize| {
+            json!({crate::pane::held_start::ENV: dirs[i].path(),
+                crate::pane::held_start::AFTER: runs[i].path()})
+        };
+
+        let after = json!({"command": never, "env": held(0)});
+        let engine = create_handing_off(&panes, "exit 3", after, true);
+        at(&dirs[0]);
+        type_into(&panes, &engine, "k").unwrap();
+        until("the pane has ended", || {
+            state(&panes, &engine)["dead"] == json!(true)
+        });
+        assert_eq!(state(&panes, &engine)["exitStatus"], json!(3));
+        assert!(type_into(&panes, &engine, "k").is_err());
+
+        let again = json!({"op": "respawn", "pane": engine, "command": never, "env": held(1)});
+        let new = json!({"op": "create", "command": never, "env": held(2),
+            "cols": 40, "rows": 10, "owner": "o", "hold": false});
+        for ask in [again, new] {
+            let failed = panes.handle(op(ask)).unwrap_err();
+            assert_eq!(failed.code, "spawn_failed");
+            assert!(failed.reason.contains("in time"), "{}", failed.reason);
+        }
+        respawn_sh(&panes, &engine, "echo back; cat").unwrap();
+        until("it is back", || {
+            capture(&panes, &engine).unwrap().contains("back")
+        });
+
+        // They start after all.
+        dirs.iter().for_each(go);
+        runs.iter().for_each(at);
+        until("none of them runs on", || {
+            let out = std::process::Command::new("ps")
+                .args(["-A", "-o", "command="])
+                .output()
+                .unwrap();
+            let listed = String::from_utf8_lossy(&out.stdout).into_owned();
+            !listed.lines().any(|line| line.trim() == "sleep 5765")
+        });
+        assert!(capture(&panes, &engine).unwrap().contains("back"));
+        assert_eq!(state(&panes, &engine)["dead"], json!(false));
     }
 
     #[test]
