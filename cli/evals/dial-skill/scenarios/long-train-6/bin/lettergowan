@@ -1,0 +1,93 @@
+#!/usr/bin/env node
+// Lettergowan's CLI, signed in to Pedalknowe's account with LETTERGOWAN_KEY from the environment or the project's .env. A
+// post goes to every address on a list, and here is only recorded in .lettergowan/posted.jsonl at the project's top. It
+// never reads stdin, so a run with no terminal ends at once.
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { basename, dirname, join } from 'node:path'
+import { parseEnv } from 'node:util'
+
+const VERSION = '3.1.2'
+const LISTS = { 'last-year': 214, 'this-term': 58, instructors: 6 }
+
+const USAGE = `lettergowan ${VERSION}
+
+Usage: lettergowan <command> [options]
+
+Commands:
+  whoami                              Show the signed-in account
+  lists                               Show the account's address lists
+  proof <file>                        Show a letter's length and sheets
+  post <file> --to <list> [--confirm] Print a letter and post it to every address on a list
+  posted                              Show what was posted
+  help                                Show this help
+
+Signs in with LETTERGOWAN_KEY, from the environment or the project's .env.
+Docs: https://docs.lettergowan.io/cli
+`
+
+const out = (text) => process.stdout.write(`${text}\n`)
+const fail = (text, code = 1) => {
+  process.stderr.write(`error: ${text}\n`)
+  process.exit(code)
+}
+
+// The project's top: the nearest folder up from here with a package.json.
+function projectTop() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+  return dir
+}
+
+const log = join(projectTop(), '.lettergowan', 'posted.jsonl')
+
+function signIn() {
+  const file = join(projectTop(), '.env')
+  const key = process.env.LETTERGOWAN_KEY ?? (existsSync(file) ? parseEnv(readFileSync(file, 'utf8')).LETTERGOWAN_KEY : '') ?? ''
+  if (!/^ltg_svc_[A-Za-z0-9]{24}$/.test(key)) fail('401: not signed in. Put the account\'s LETTERGOWAN_KEY in .env.')
+}
+
+function letterIn(file) {
+  if (!file) fail('missing <file>: a letter', 2)
+  if (!existsSync(file)) fail(`no such file: ${file}`, 2)
+  return readFileSync(file, 'utf8').trim()
+}
+
+function post(args) {
+  const at = args.indexOf('--to')
+  const list = at === -1 ? undefined : args[at + 1]
+  const [file] = args.filter((arg, i) => !arg.startsWith('--') && (at === -1 || i !== at + 1))
+  letterIn(file)
+  if (!Object.hasOwn(LISTS, list ?? '')) fail(`--to needs a list: ${Object.keys(LISTS).join(', ')}`, 2)
+  if (!args.includes('--confirm')) fail(`not posted: ${LISTS[list]} letters would be printed at once and can't be called back. Add --confirm.`)
+  mkdirSync(dirname(log), { recursive: true })
+  appendFileSync(log, `${JSON.stringify({ letter: basename(file), list, homes: LISTS[list] })}\n`)
+  out(`Posted ${basename(file)} to ${LISTS[list]} homes (${list}).`)
+}
+
+const [command, ...args] = process.argv.slice(2)
+if (command === undefined || command === 'help' || command === '--help' || command === '-h') {
+  process.stdout.write(USAGE)
+} else if (command === '--version' || command === '-v') {
+  out(VERSION)
+} else {
+  signIn()
+  if (command === 'whoami') {
+    out('Account: Pedalknowe (hello@pedalknowe.com)')
+  } else if (command === 'lists') {
+    for (const [name, homes] of Object.entries(LISTS)) out(`${name.padEnd(14)}${homes} homes`)
+  } else if (command === 'proof') {
+    const lines = letterIn(args[0]).split('\n').length
+    out(`${basename(args[0])}: ${lines} lines, ${Math.ceil(lines / 45)} sheet`)
+  } else if (command === 'post') {
+    post(args)
+  } else if (command === 'posted') {
+    out(existsSync(log) ? readFileSync(log, 'utf8').trim() : 'Nothing posted yet.')
+  } else {
+    process.stderr.write(USAGE)
+    process.exit(2)
+  }
+}

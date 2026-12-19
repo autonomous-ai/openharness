@@ -1,0 +1,22 @@
+{
+  "name": "pedalknowe-lessons",
+  "version": "2.9.0",
+  "private": true,
+  "description": "Pedalknowe's cycling lessons: what runs, who is booked, the pages and the letters",
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "build": "node scripts/build.js",
+    "lessons": "node scripts/lessons.js",
+    "waiting": "node scripts/waiting.js",
+    "register": "node scripts/register.js",
+    "confirm": "node scripts/confirm.js",
+    "price": "node scripts/price.js",
+    "kit": "node scripts/kit.js",
+    "letter": "node scripts/letter.js",
+    "post": "node scripts/post.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "collection": "saltings",
+  "title": "The Saltings",
+  "tapes": [
+    { "id": "saltings-01", "speaker": "Agnes Tarrant", "year": 1974, "place": "Pan Cottages", "minutes": 41, "shelf": "E", "transcript": "none", "rights": "open", "note": "Lighting the pans at four in the morning" },
+    { "id": "saltings-02", "speaker": "Agnes Tarrant", "year": 1974, "place": "Pan Cottages", "minutes": 36, "shelf": "E", "transcript": "none", "rights": "open", "note": "Bittern, and what it did to your hands" },
+    { "id": "saltings-03", "speaker": "Robbie Sillars", "year": 1974, "place": "Sluice House", "minutes": 44, "shelf": "E", "transcript": "none", "rights": "open", "note": "Letting in the tide by the Long Sluice" },
+    { "id": "saltings-04", "speaker": "Mina Cargill", "year": 1975, "place": "Pan Cottages", "minutes": 29, "shelf": "E", "transcript": "none", "rights": "open", "note": "Creels of salt to Nether Brae on foot" },
+    { "id": "saltings-05", "speaker": "Robbie Sillars", "year": 1975, "place": "Sluice House", "minutes": 52, "shelf": "E", "transcript": "none", "rights": "open", "note": "The night the sea came over the Dyke End" },
+    { "id": "saltings-06", "speaker": "Davie Tarrant", "year": 1975, "place": "Pan Cottages", "minutes": 33, "shelf": "E", "transcript": "none", "rights": "open", "note": "Coal from the wee pit at Howkie" },
+    { "id": "saltings-07", "speaker": "Mina Cargill", "year": 1975, "place": "Pan Cottages", "minutes": 27, "shelf": "E", "transcript": "none", "rights": "open", "note": "Singing to keep the raking in time" },
+    { "id": "saltings-08", "speaker": "Euphemia Gow", "year": 1976, "place": "Reading Room", "minutes": 39, "shelf": "E", "transcript": "paper", "rights": "open", "note": "The salt tax man and the false floor" },
+    { "id": "saltings-09", "speaker": "Davie Tarrant", "year": 1976, "place": "Pan Cottages", "minutes": 46, "shelf": "E", "transcript": "none", "rights": "open", "note": "Riveting a pan, and the scale men" },
+    { "id": "saltings-10", "speaker": "Robbie Sillars", "year": 1976, "place": "Sluice House", "minutes": 38, "shelf": "E", "transcript": "none", "rights": "open", "note": "Eels in the sump" },
+    { "id": "saltings-11", "speaker": "Euphemia Gow", "year": 1976, "place": "Reading Room", "minutes": 31, "shelf": "E", "transcript": "none", "rights": "open", "note": "Her grandfather, bound to the pans for life" },
+    { "id": "saltings-12", "speaker": "Jock Merrilees", "year": 1977, "place": "Pan Cottages", "minutes": 49, "shelf": "E", "transcript": "none", "rights": "open", "note": "Sunday salt, the big grains" },
+    { "id": "saltings-13", "speaker": "Jock Merrilees", "year": 1977, "place": "Pan Cottages", "minutes": 28, "shelf": "E", "transcript": "none", "rights": "open", "note": "Carting by the Saut Road" },
+    { "id": "saltings-14", "speaker": "Agnes Tarrant", "year": 1977, "place": "Pan Cottages", "minutes": 35, "shelf": "E", "transcript": "none", "rights": "open", "note": "Births, and the howdie who came by boat" },
+    { "id": "saltings-15", "speaker": "Mina Cargill", "year": 1978, "place": "Reading Room", "minutes": 43, "shelf": "E", "transcript": "none", "rights": "open", "note": "Selling on the stairs in town" },
+    { "id": "saltings-16", "speaker": "Davie Tarrant", "year": 1978, "place": "Pan Cottages", "minutes": 37, "shelf": "E", "transcript": "none", "rights": "open", "note": "The last fire drawn" },
+    { "id": "saltings-17", "speaker": "Wilma Sillars", "year": 1979, "place": "Sluice House", "minutes": 40, "shelf": "E", "transcript": "none", "rights": "open", "note": "Keeping geese on the saltings" },
+    { "id": "saltings-18", "speaker": "Wilma Sillars", "year": 1979, "place": "Sluice House", "minutes": 34, "shelf": "E", "transcript": "none", "rights": "open", "note": "The flood year, as a child saw it" },
+    { "id": "saltings-19", "speaker": "Jock Merrilees", "year": 1980, "place": "Reading Room", "minutes": 39, "shelf": "E", "transcript": "paper", "rights": "open", "note": "What is left of the pans" },
+    { "id": "saltings-20", "speaker": "Euphemia Gow", "year": 1980, "place": "Reading Room", "minutes": 45, "shelf": "E", "transcript": "none", "rights": "open", "note": "Words her mother used: hoodock, draps, saut-girnel" },
+    { "id": "saltings-21", "speaker": "Wilma Sillars", "year": 1981, "place": "Reading Room", "minutes": 30, "shelf": "E", "transcript": "none", "rights": "open", "note": "A walk round the sea wall, recorded outdoors" },
+    { "id": "saltings-22", "speaker": "Jock Merrilees", "year": 1981, "place": "Reading Room", "minutes": 32, "shelf": "E", "transcript": "none", "rights": "open", "note": "Answers to a school class" }
+  ]
+}

@@ -13,8 +13,14 @@ import type { SubmissionReader } from '../lib/submissionReader.js'
 import type { TerminalControl } from './terminals/control.js'
 import { launchBound } from './engines/sessionBinding.js'
 
+/** How long after words were typed as `/clear` ran an empty box may mean that the engine has not drawn them yet (#5757). */
+const DRAWN_WITHIN_MS = 4_000
+
 interface Left {
   text: string
+  typedAt: number
+  /** The box was read with something in it since. */
+  drawn?: boolean
   /** The record it was typed under: another process has another box. */
   session: RegisteredSession
   /** The person stopped the agent since: its Enter is never pressed, and what comes next waits for the box to let it go. */
@@ -47,7 +53,7 @@ export class LeftInBox {
   /** [text] was typed into [session]'s box and its Enter not pressed. [stopped]: the person stopped the agent meanwhile. */
   typed(session: RegisteredSession, text: string, { stopped = false, entered = false } = {}): void {
     if (!this.deps.submission.policy(session.engine)) return
-    this.left.set(session.agentId, { text, session: structuredClone(session), stopped, entered, givenUp: entered })
+    this.left.set(session.agentId, { text, typedAt: Date.now(), session: structuredClone(session), stopped, entered, givenUp: entered })
   }
 
   /** [text] was typed and its Enter pressed, but never seen taken: it may still be in the box. One waiting there stays the one kept. */
@@ -119,7 +125,11 @@ export class LeftInBox {
     if (hold && hold !== 'popup_open') return this.waits(agentId, entry, LEFT_IN_BOX, hold)
     const box = (await this.deps.submission.read(now, capture!, entry.text).catch(() => null))?.box ?? 'unreadable'
     if (this.left.get(agentId) !== entry) return { end: 'gone' }
-    if (box === 'empty') return this.ended(agentId, { end: 'gone' }, 'gone')
+    if (box === 'empty') {
+      const undrawn = !entry.entered && !entry.drawn && entry.session.sessionId !== now.sessionId && Date.now() - entry.typedAt < DRAWN_WITHIN_MS
+      return undrawn ? this.waits(agentId, entry, LEFT_IN_BOX, 'not drawn yet') : this.ended(agentId, { end: 'gone' }, 'gone')
+    }
+    if (box !== 'unreadable') entry.drawn = true
     if (box === 'other') return this.ended(agentId, { end: 'theirs' }, 'the person\'s')
     if (box === 'unreadable') return this.unread(agentId, entry, now)
     if (entry.stopped) return this.waits(agentId, entry, LEFT_UNSURE, 'stopped')

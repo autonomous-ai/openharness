@@ -1,4 +1,7 @@
-import { describe, expect, it } from 'vitest'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, expect, it, vi } from 'vitest'
 import { conflictingBackgroundJob, stopConflictingBackgroundJob, type ClaudeAgentListEntry } from './backgroundJob.js'
 
 const BG_MATCH: ClaudeAgentListEntry = { id: '06b52258', sessionId: 's1', kind: 'background' }
@@ -99,5 +102,57 @@ describe('stopConflictingBackgroundJob', () => {
     }
     await stopConflictingBackgroundJob({ bin: '/opt/claude/claude', sessionId: 's1', env, exec })
     expect(seen).toEqual([{ bin: '/opt/claude/claude', env }])
+  })
+})
+
+// A Claude Code whose `agents --json` or `stop` answers and exits while a process it started holds its output, as one
+// started beside it at the same moment can on Windows (#5749). A stand-in, never the real claude: it lists one job until
+// it is stopped. `stop` is an act, so its exit code is the truth; the listing is one JSON array, which one cut short never
+// parses. Each holder's pid goes to a file, to end it after.
+describe.skipIf(process.platform === 'win32')('a background job whose claude another process holds the output of', () => {
+  const standIn = (held: 'agents' | 'stop', stopExit = 0) => {
+    const root = mkdtempSync(join(tmpdir(), 'claude-held-'))
+    const pids = join(root, 'holders'), stopped = join(root, 'stopped'), bin = join(root, 'claude')
+    writeFileSync(bin, `#!${process.execPath}
+const { spawn } = require('node:child_process')
+const fs = require('node:fs')
+const [command, id] = process.argv.slice(2)
+if (command === ${JSON.stringify(held)}) {
+  const holder = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { stdio: ['ignore', 'inherit', 'inherit'] })
+  fs.appendFileSync(${JSON.stringify(pids)}, holder.pid + '\\n')
+  holder.unref()
+}
+if (command === 'agents') console.log(JSON.stringify(fs.existsSync(${JSON.stringify(stopped)}) ? [] : [{ id: 'job1', sessionId: 's1', kind: 'background' }]))
+else if (command === 'stop' && id === 'job1') { fs.writeFileSync(${JSON.stringify(stopped)}, ''); process.exitCode = ${stopExit} }
+else process.exitCode = 2
+`, { mode: 0o700 })
+    const end = (): void => {
+      const started = existsSync(pids) ? readFileSync(pids, 'utf8').split('\n').map(Number).filter((pid) => pid > 0) : []
+      for (const pid of started) try { process.kill(pid) } catch { /* gone */ }
+      rmSync(root, { recursive: true, force: true })
+    }
+    return { bin, end }
+  }
+  const stop = async (held: 'agents' | 'stop', stopExit = 0) => {
+    const { bin, end } = standIn(held, stopExit)
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      return await stopConflictingBackgroundJob({ bin, sessionId: 's1', listTimeoutMs: 2_000, stopTimeoutMs: 2_000 })
+    } finally {
+      warn.mockRestore()
+      end()
+    }
+  }
+
+  it('takes a stop that exited 0 as stopped', async () => {
+    expect(await stop('stop')).toEqual({ job: 'job1', stopped: true })
+  })
+
+  it('takes a stop that exited 1 as not stopped', async () => {
+    expect(await stop('stop', 1)).toEqual({ job: 'job1', stopped: false })
+  })
+
+  it('reads a listing that exited 0 and parses whole', async () => {
+    expect(await stop('agents')).toEqual({ job: 'job1', stopped: true })
   })
 })

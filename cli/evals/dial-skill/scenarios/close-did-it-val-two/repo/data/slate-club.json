@@ -1,0 +1,11 @@
+{
+  "title": "The slate club",
+  "intro": "Photographs of the quarrymen's savings club, lent by the Harker family.",
+  "photos": [
+    { "number": "SC-1", "caption": "The committee outside the Tarn Inn" },
+    { "number": "SC-2", "caption": "Pay-out night, with the tin box" },
+    { "number": "SC-3", "caption": "The outing to the coast, 1911" },
+    { "number": "SC-10", "caption": "Tom Harker with the club's ledger" },
+    { "number": "SC-11", "caption": "The last meeting, 1938" }
+  ]
+}

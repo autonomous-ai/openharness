@@ -4,6 +4,7 @@
  * whole of the guests' accounts for it (lib/guestAccounts.ts; the audit of 2026-11-12).
  */
 import { spawn } from 'node:child_process'
+import { endHeldOutput } from './patientExec.js'
 
 export interface GuestRunResult { code: number | null; stdout: string; stderr: string }
 export interface GuestRunOptions {
@@ -17,9 +18,12 @@ export type GuestRunner = (command: string, args: readonly string[], options?: G
 
 /** Runs a command and collects its output; never rejects (a spawn error is `code: null`). */
 export const runGuestCommand: GuestRunner = (command, args, options = {}) => new Promise((resolve) => {
-  let stdout = '', stderr = '', pending = ''
+  let stdout = '', stderr = '', pending = '', held = false
   const child = spawn(command, [...args], { stdio: options.interactive ? 'inherit' : ['ignore', 'pipe', 'pipe'] })
-  const timer = options.timeoutMs ? setTimeout(() => child.kill('SIGKILL'), options.timeoutMs) : null
+  const timer = options.timeoutMs ? setTimeout(() => {
+    child.kill('SIGKILL')
+    endHeldOutput(command, child, () => { held = true })
+  }, options.timeoutMs) : null
   child.stdout?.on('data', (chunk: Buffer) => {
     const text = chunk.toString('utf8')
     stdout += text
@@ -33,6 +37,10 @@ export const runGuestCommand: GuestRunner = (command, args, options = {}) => new
   child.on('error', (error) => { if (timer) clearTimeout(timer); resolve({ code: null, stdout, stderr: stderr || error.message }) })
   child.on('close', (code) => {
     if (timer) clearTimeout(timer)
+    // Held open by another process (#5749): its exit code stands, so an icacls that did its work is not failed, and none
+    // of what it printed is given, as some of it may not have been read: a whoami's answer is never read cut short, as a SID
+    // cut short can still read as one, another account's.
+    if (held) { resolve({ code, stdout: '', stderr: '' }); return }
     if (pending && options.onLine) options.onLine(pending)
     resolve({ code, stdout, stderr })
   })

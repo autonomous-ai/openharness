@@ -1,0 +1,10 @@
+{
+  "name": "kitehollin-shop",
+  "version": "1.8.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "stock": "node src/stock.js"
+  }
+}

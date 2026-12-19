@@ -14,8 +14,9 @@ import { dirname, join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, onTestFailed } from 'vitest'
 import { claudeReportPath } from '../src/lib/quotaReports.js'
 import type { LocalClient } from './harness/client.js'
+import { consoleWindowsDuring } from './harness/consoleWindows.js'
 import { until } from './harness/daemon.js'
-import { consoleWindowsDuring, startWindowsAccounts, type WindowsAccounts } from './harness/windowsAccounts.js'
+import { startWindowsAccounts, type WindowsAccounts } from './harness/windowsAccounts.js'
 import { PROFILE_NAME, type WindowsDaemon } from './harness/windowsDaemon.js'
 
 type Json = Record<string, any>

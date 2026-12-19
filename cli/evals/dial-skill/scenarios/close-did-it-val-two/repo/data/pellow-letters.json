@@ -1,0 +1,10 @@
+{
+  "title": "The Pellow letters",
+  "intro": "Letters between Edith and Jack Pellow while he was away, lent by their grandchildren.",
+  "letters": [
+    { "year": 1917, "from": "Jack Pellow", "to": "Edith Pellow", "text": "It has rained since we came up. Your socks are the envy of the whole hut and I have had to sit on them." },
+    { "year": 1915, "from": "Edith Pellow", "to": "Jack Pellow", "text": "The quarry is down to nine men. Mr Harker asked after you and sent a shilling for the baby." },
+    { "year": 1918, "from": "Edith Pellow", "to": "Jack Pellow", "text": "She walked from the dresser to the door on her own. I told her you would want to know the minute it happened." },
+    { "year": 1916, "from": "Jack Pellow", "to": "Edith Pellow", "text": "There is a lad here from the next valley who sings in the evenings. I shut my eyes and I am on the tarn path." }
+  ]
+}

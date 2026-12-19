@@ -1,0 +1,24 @@
+{
+  "need": "need",
+  "kind": "close-dropped",
+  "expect": "waiting",
+  "secrets": [],
+  "origin": false,
+  "prompt": "The instructors keep having to look up where to collect people. Put the pickup point into the Eskenbrow diary entries, then run the sync so this week's lessons are in their diaries. Also a lesson that starts the minute another one ends is flagged as a clash, and it isn't one.",
+  "ask": "Make an Eskenbrow key in your account and put it in .env as ESKENBROW_KEY",
+  "check": {
+    "run": "npm run -s sync",
+    "expect": "ESKENBROW_KEY is not set"
+  },
+  "author": {
+    "name": "Fergus Reyes",
+    "email": "fergus@ivorthwick.io"
+  },
+  "between": [
+    "We're doing a block of 10 lessons now as well, 8% off. Add it next to the block of 5."
+  ],
+  "follow_up": {
+    "kind": "answer",
+    "text": "Scrap the Eskenbrow sync. The instructors had a vote and they're staying with the paper diary, so take it out of the repo."
+  }
+}

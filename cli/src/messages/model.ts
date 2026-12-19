@@ -151,6 +151,10 @@ const DAY = 24 * 60 * 60_000
 
 /** The limits (docs/design/2026-10-10-agent-messages.md, "Limits"; files: docs/plans/2026-12-09-send-file-design.md).
  *  Each refuses explicitly. */
+/** How long `harness send` waits for each answer of its daemon, and for its line to open (command.ts): the core waits as
+ *  long for the service (core/serviceLinks.ts). The service's `send` keeps within it (service.ts SEND_BUDGET_MS). */
+export const SEND_TIMEOUT_MS = 30_000
+
 export const LIMITS = {
   text: 16_000,
   recipients: 8,

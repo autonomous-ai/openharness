@@ -215,7 +215,7 @@ WINDOWS_SPEC_FOLDER_IMPORTS = (
                                              "connectors/mcpShimSource", "connectors/store", "daemonEndpoint",
                                              "daemonRecord", "daemonSpawnLock", "engineAccount", "guestAccounts",
                                              "guestRunner", "handoffAuthority", "hookAuth", "localSocket", "localTransport", "log", "nativePaneHold",
-                                             "oneshot", "peerAccount", "processLiveness", "processSignals",
+                                             "oneshot", "patientExec", "peerAccount", "processLiveness", "processSignals",
                                              "processTable", "publishedGridConfig", "registry", "runtimeInstall",
                                              "selfUpdate", "sessionSearch/externals/support", "signOut",
                                              "terminalBackend.contract", "terminalRuntime")),
@@ -752,9 +752,11 @@ NOT_READ = {"cli": ("cli/e2e/",)}
 # test data, or a script run only by hand. {source: (why, {path the scan reports, or a folder "dir/" covering it})}.
 # A folder covers the paths under it named from the repository root. A string that names no file (the scan reports its
 # folder) is covered by itself, as the scan reads it ("desktop/My" of "desktop/My Harness.lnk"): an entry for the
-# whole folder would hide every real read there. A relative read ("../../cli/x.ts") is always a
-# read, but one that also names a path inside its file's own directory, which the scan then fails closed on: there an
-# entry naming exactly the outside path covers it (the setup action's `../backend`, also beside it in .github/actions/).
+# whole folder would hide every real read there. A relative read ("../../cli/x.ts") is a read whatever folder an entry
+# names, but for two kinds. One that an entry names exactly as it is written ("../docs/station.md") is data while the
+# path it may resolve to is no file or folder here: once it is, the scan finds it again. One that also names a path
+# inside its file's own directory, which the scan then fails closed on, is covered by an entry naming exactly the
+# outside path (the setup action's `../backend`, also beside it in .github/actions/).
 NOT_READS = {
     ".github/actions/cli-e2e-setup/action.yml": ("the real backend, set up only for a job that asks (linux-e2e, which "
                                                  "declares backend/); dial-hosts does not", {"backend/"}),
@@ -764,6 +766,39 @@ NOT_READS = {
                       "cli/scripts/remote-viewers-stack.ts", "cli/scripts/share-harness-e2e.ts")},
     "cli/scripts/upload-install-ps1.sh": ("the bucket's desktop/metadata.json named in a refusal; it reads no file "
                                           "there", {"desktop/metadata.json"}),
+    # Each dial scenario has a small repository of its own, and its docs/ is not ours: every string as the scan reads it.
+    # The held-out one keeps its folder, as its words stay unread by who writes the skill. The long-train files come with
+    # the long sessions, the second pull request of #5688.
+    **{f"cli/evals/dial-skill/{source}": ("test data: a file in the scenario's own repo", set(strings))
+       for source, strings in {
+           "scenarios.close-did-it-train-two.spec.ts": ("docs/opening.md",),
+           "scenarios.held-close-dropped-one.spec.ts": ("docs/",),
+           "scenarios.keep-partial-val-one.spec.ts": ("docs/fallowtern.md",),
+           "scenarios.long-train-1.spec.ts": (
+               "docs/calibration.md", "docs/faq.md", "docs/keepers.md", "docs/readings.md", "docs/sites/README.md",
+               "docs/sites/gallowhill.md", "docs/sites/hagg-end.md", "docs/sites/nether-cleeve.md",
+               "docs/stations.md", "../docs/station.md", "../docs/stations.md"),
+           "scenarios.long-train-2.spec.ts": ("docs/archive.md", "docs/files.md", "docs/setters.md", "docs/style.md"),
+           "scenarios.long-train-3.spec.ts": (
+               "docs/esk.md", "docs/loggers.md", "docs/report.md", "docs/site.md", "docs/style.md"),
+           "scenarios.long-train-4.spec.ts": (
+               "docs/paper-size.md", "docs/paper-sizes.md", "docs/postage.md", "docs/prices.md", "docs/till.md",
+               "../docs/paper-size.md", "../docs/paper-sizes.md"),
+           "scenarios.long-train-6.spec.ts": ("docs/first-day.md", "docs/winter-calls.md"),
+           "scenarios.long-train-7.spec.ts": ("docs/lending.md", "docs/printing.md"),
+           "scenarios.long-train-8.spec.ts": (
+               "docs/clouded-out.md", "docs/data.md", "docs/dome.md", "docs/joining.md", "docs/safety.md",
+               "docs/style.md"),
+           "scenarios/close-aside-val-one/scenario.json": ("docs/linen.md",),
+           "scenarios/long-train-1/repo/scripts/links.js": ("docs/sites",),
+           "scenarios/long-train-1/scenario.json": (
+               "docs/keepers.md", "docs/sites/README.md", "docs/sites/gallowhill.md:", "docs/sites/hagg-end.md:",
+               "docs/sites:", "../docs/station.md"),
+           "scenarios/long-train-2/scenario.json": ("docs/files.md:9:", "docs/setters.md"),
+           "scenarios/long-train-3/scenario.json": ("docs/site.md:",),
+           "scenarios/long-train-4/scenario.json": ("../docs/paper-size.md",),
+           "scenarios/long-train-8/repo/scripts/platform.js": ("docs/risk-assessment.md",),
+       }.items()},
     "cli/src/engines/__fixtures__/other-runtime.golden.json": ("test data: a model name", {"provider/"}),
     "cli/src/lib/connectors/call.spec.ts": ("test data: files in a temporary home", {"docs/"}),
     "cli/src/lib/sessionSearch/turns.spec.ts": ("test data: a tool call's file path", {"desktop/"}),
@@ -1361,6 +1396,9 @@ def undeclared_reads(root, suite, known_paths=(), inputs=None):
                         probe = known + "x" if known.endswith("/") else known
                         if known not in data and not shared_input(probe) and not reads(suite, probe, inputs):
                             found.append((source, known))
+                continue
+            # A string an entry names exactly is data only while nothing here has the path it may resolve to.
+            if relative in data and not any(target in tracked or target in folders for target in targets):
                 continue
             for target in targets:
                 if target.split("/", 1)[0] == top:

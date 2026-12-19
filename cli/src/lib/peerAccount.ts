@@ -13,7 +13,7 @@
 import { execFile } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
 import type { Socket } from 'node:net'
-import { patientExec, type ExecDone, type PatientExecOptions } from './patientExec.js'
+import { exitZeroOutput, patientExec, type ExecDone, type PatientExecOptions } from './patientExec.js'
 import { ptyHostBinary } from './ptyHost/launch.js'
 import { modulesByPath, runPowershellAsync } from './windows/powershell.js'
 import { errorKind } from './log.js'
@@ -158,7 +158,12 @@ export function runWindowsNative(inputs: Record<string, string>, binary: () => s
   const args = ['peer-account', '--peer-port', inputs.HARNESS_PEER_PORT!, '--own-port', inputs.HARNESS_OWN_PORT!, '--daemon-pid', inputs.HARNESS_DAEMON_PID!]
   return new Promise((resolve) => {
     exec(file, args, { timeout: WINDOWS_PEER_NATIVE_MS, maxBuffer: 64 * 1024, windowsHide: true }, (error, stdout) => {
-      const code = error ? error.code : 0
+      if (!error) { resolve({ status: 0, stdout }); return }
+      // One that exited 0 while another process holds its output (#5749): what was read is all it said when it is its one
+      // line with the line's end, `yes` or `no: <why>` (pty/src/cli.rs). A `yes` cut short is never `yes`.
+      const held = exitZeroOutput(error, stdout)
+      if (held !== null && /^[^\r\n]*\r?\n$/.test(held)) { resolve({ status: 0, stdout: held }); return }
+      const { code } = error
       if (code === 'ENOENT') resolve('missing')
       else if (code === 'ETIMEDOUT') resolve({ status: null, stdout: '' })
       else resolve({ status: typeof code === 'number' ? code : 1, stdout })

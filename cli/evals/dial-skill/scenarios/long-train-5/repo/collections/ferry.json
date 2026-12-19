@@ -1,0 +1,14 @@
+{
+  "collection": "ferry",
+  "title": "The ferry hands",
+  "tapes": [
+    { "id": "ferry-01", "speaker": "Moira Haddow", "year": 1968, "place": "Ferry Steps", "minutes": 44, "shelf": "A", "transcript": "file", "rights": "open", "note": "The last winter of the rowing ferry" },
+    { "id": "ferry-02", "speaker": "Dod Pirnie", "year": 1968, "place": "Boat Shed", "minutes": 31, "shelf": "A", "transcript": "file", "rights": "open", "note": "Mending the chain, and who paid" },
+    { "id": "ferry-03", "speaker": "Moira Haddow", "year": 1971, "place": "Ferry Steps", "minutes": 52, "shelf": "A", "transcript": "file", "rights": "open", "note": "Crossing in fog, and the bell on the far side" },
+    { "id": "ferry-04", "speaker": "Wull Strang", "year": 1972, "place": "Boat Shed", "minutes": 38, "shelf": "A", "transcript": "paper", "rights": "house", "note": "Cattle on the big boat" },
+    { "id": "ferry-05", "speaker": "Effie Strang", "year": 1972, "place": "Reading Room", "minutes": 65, "shelf": "A", "transcript": "paper", "rights": "open", "note": "A ferryman's kitchen" },
+    { "id": "ferry-06", "speaker": "Dod Pirnie", "year": 1975, "place": "Ferry Steps", "minutes": 27, "shelf": "B", "transcript": "paper", "rights": "family", "note": "His brother's accident" },
+    { "id": "ferry-07", "speaker": "Alma Kerrod", "year": 1979, "place": "Reading Room", "minutes": 49, "shelf": "B", "transcript": "paper", "rights": "open", "note": "School by boat" },
+    { "id": "ferry-08", "speaker": "Wull Strang", "year": 1980, "place": "Boat Shed", "minutes": 33, "shelf": "B", "transcript": "paper", "rights": "open", "note": "The bridge opens, the ferry stops" }
+  ]
+}

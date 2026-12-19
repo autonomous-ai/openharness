@@ -1,0 +1,6 @@
+[
+  { "name": "A first notebook", "day": "Saturday", "hours": "10 to 1", "price": 45, "places": 8, "booked": 8 },
+  { "name": "Case binding in a day", "day": "Sunday", "hours": "10 to 4", "price": 85, "places": 6, "booked": 4 },
+  { "name": "Paste papers", "day": "Wednesday evening", "hours": "6 to 9", "price": 38, "places": 10, "booked": 3 },
+  { "name": "Paring leather", "day": "Saturday", "hours": "2 to 5", "price": 52, "places": 5, "booked": 5 }
+]

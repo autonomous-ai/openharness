@@ -1580,12 +1580,14 @@ mod tests {
     fn title_cwd_and_meta() {
         let (tx, rx) = channel();
         let mut spec = sh(
-            r#"printf '\033]2;my title\007\033]7;file://host/x%%20y\007\033[?1049h\033[?1000h\033[?1006h\033[?25l\033[3;5H'; sleep 2"#,
+            r#"read go; printf '\033]2;my title\007\033]7;file://host/x%%20y\007\033[?1049h\033[?1000h\033[?1006h\033[?25l\033[3;5H'; sleep 2"#,
         );
         spec.cwd = Some("/".into());
         let pane = Pane::spawn("%6".into(), spec, 1000, tx).unwrap();
+        // Until the child tells a folder of its own, which waits for this.
         assert_eq!(pane.cwd().as_deref(), Some("/"));
         assert!(pane.root_pid().is_some());
+        pane.write(b"\n").unwrap();
         assert!(wait_for(&rx, |e| *e == PaneEvent::Title("my title".into())));
         let end = Instant::now() + Duration::from_secs(5);
         while !pane.meta().alternate_on || pane.meta().cursor_y != 2 {

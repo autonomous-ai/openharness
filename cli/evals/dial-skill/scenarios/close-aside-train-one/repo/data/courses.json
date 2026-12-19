@@ -1,0 +1,6 @@
+[
+  { "id": "spindle", "title": "Spindle turning for beginners", "day": "Tue", "start": "18:30", "end": "21:00", "weeks": 6, "tutor": "Bettany Roe", "price": 190 },
+  { "id": "bowl", "title": "Your first bowl", "day": "Tue", "start": "18:30", "end": "21:00", "weeks": 6, "tutor": "Corin Haldane", "price": 215 },
+  { "id": "sharpening", "title": "Sharpening, the whole morning", "day": "Sat", "start": "09:30", "end": "12:30", "weeks": 1, "tutor": "Bettany Roe", "price": 48 },
+  { "id": "green-wood", "title": "Green wood and how it moves", "day": "Sat", "start": "13:30", "end": "16:30", "weeks": 2, "tutor": "Corin Haldane", "price": 90 }
+]
