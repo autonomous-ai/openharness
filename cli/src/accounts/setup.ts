@@ -16,7 +16,7 @@ import { atomicWriteFileAsync, atomicWriteJsonAsync, jsonObject, requireState } 
 import { answered, answeredAt } from './answered.js'
 import { claudeSetup } from './claudeSetup.js'
 import { codexSetup } from './codexSetup.js'
-import { COPIES_AT_ONCE, copyFile, hashOf, makeLink, readSettings, removePart } from './files.js'
+import { asideOf, COPIES_AT_ONCE, copyFile, hashOf, makeLink, readSettings, removePart } from './files.js'
 import type { Account, AccountEngine } from './types.js'
 
 /** What an engine has to bring. Every path is `/`-separated, from the engine's folder. */
@@ -205,14 +205,15 @@ async function bringSetup(id: string, engine: AccountEngine, home: string, part:
       }
       await forgetCopied(path)
     }
-    /** The folder a call cut short left aside is back when nothing is in its place. Once the link is there, or an agent made
-     *  one anew, it goes, unless something in it is the account's. */
+    /** What a call cut short left aside, a copied folder or a link, is back when nothing is in its place. Once the link is
+     *  there, or an agent made a folder anew, it goes, unless something in it is the account's. */
     async function bringBack(path: string): Promise<void> {
       const to = join(home, path), aside = asideOf(to)
-      if (!await thereOrNot(lstat(aside))) return
+      const kept = await thereOrNot(lstat(aside))
+      if (!kept) return
       const there = await thereOrNot(lstat(to))
       if (!there) await rename(aside, to)
-      else if (there.isSymbolicLink() || await isAsWritten(path, aside)) await forgetCopied(path)
+      else if (there.isSymbolicLink() || !kept.isDirectory() || await isAsWritten(path, aside)) await forgetCopied(path)
     }
     async function forgetCopied(path: string): Promise<void> {
       for (const copied of below(path).keys()) record.files.delete(copied)
@@ -397,9 +398,6 @@ function parseRecord(text: string): SetupRecord {
     merged: new Map(Object.entries(merged).map(([name, { hashes, ...look }]) => [name, { ...look, hashes: new Map(Object.entries(hashes)) }])),
   }
 }
-
-/** Where a copied folder waits while the link that takes its place is made. */
-const asideOf = (to: string): string => `${to}.harness-aside`
 
 async function saveRecord(file: string, { files, merged }: SetupRecord): Promise<void> {
   await mkdir(dirname(file), { recursive: true, mode: 0o700 })

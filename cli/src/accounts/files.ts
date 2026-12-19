@@ -29,6 +29,8 @@ export interface FileIo {
   platform?: NodeJS.Platform
 }
 
+/** Where what is at [to] waits while something is put in its place, and is found again when that was cut short. */
+export const asideOf = (to: string): string => `${to}.harness-aside`
 const partOf = (to: string): string => `${to}.harness-part`
 const codeOf = (error: unknown): string => (error as NodeJS.ErrnoException).code ?? ''
 const failure = (code: string): Error => Object.assign(new Error(code), { code })
@@ -84,10 +86,19 @@ async function drop(part: string, platform: NodeJS.Platform): Promise<void> {
   }
 }
 
-/** [part], whole, as [to]. Windows renames nothing over a link to a folder, so there a link goes first. */
+/** [part], whole, as [to]. Windows renames nothing over a link to a folder, so there a link stands aside first, and is back
+ *  when its place can't be taken. */
 async function intoPlace(part: string, to: string, platform: NodeJS.Platform, move: NonNullable<FileIo['rename']> = rename): Promise<void> {
-  if (platform === 'win32' && (await lstat(to).catch(() => null))?.isSymbolicLink()) await onceFree(platform, () => unlink(to))
-  await onceFree(platform, () => move(part, to))
+  const put = (): Promise<void> => onceFree(platform, () => move(part, to))
+  if (platform !== 'win32' || !(await lstat(to).catch(() => null))?.isSymbolicLink()) return put()
+  const aside = asideOf(to)
+  await drop(aside, platform)
+  await onceFree(platform, () => rename(to, aside))
+  try { await put() } catch (error) {
+    await onceFree(platform, () => rename(aside, to))
+    throw error
+  }
+  await drop(aside, platform).catch(() => {}) // The other is in place, whether this one goes or not.
 }
 
 // `wx`: a link put at the part's name is never written through. Its own mode comes once it is whole.
