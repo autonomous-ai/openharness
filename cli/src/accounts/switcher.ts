@@ -85,7 +85,7 @@ const STATES_MAX = 256
 const AGAIN = new Set(['working', 'asks', 'draft', 'commands', 'changed'])
 
 const codeOf = (error: unknown): string => String((error as NodeJS.ErrnoException).code)
-const WHY = new Map<string, SwitchWhy>([['ENOSPC', 'disk'], ['EDQUOT', 'disk'], ['OTHER_COPY', 'other_copy']])
+const WHY = new Map<string, SwitchWhy>([['ENOSPC', 'disk'], ['EDQUOT', 'disk']])
 /** How a switch that ended for [why] counts: with these its agent was restarted, or the reason has no name. */
 const endFor = (why: SwitchWhy): SwitchEnd =>
   ['went_back', 'stopped', 'unsure'].includes(why) ? 'went_back' : why === 'lab_refused' ? 'server_refused' : 'refused'
@@ -363,23 +363,28 @@ export function createSwitcher(deps: SwitchDeps): {
     show(job.record, { ...shown(job, 'moving'), to: to.id })
     if (to.home !== null) await prepareSetup(to, defaultFolder(engine, launch), { dataDir: deps.dataDir, env: launch })
     const way = { from, to, launch }
-    let why: SwitchWhy = 'busy'
+    let why: SwitchWhy = 'busy', other = false
     while (job.copies < COPIES_MAX) {
       if (job.copies) await isIdle(job)
       await here(job)
       await save(job, 'copying', { from: from.id, to: to.id, at: job.asked })
       const { row } = job
       const { size } = await answered(row.transcriptPath!, () => stat(row.transcriptPath!))
-      const files = await filesOf(row, from, to, launch)
       job.copies++
-      const copied = await copySession(files)
-      if (!copied.ok) throw refused(job, copied.why === 'failed' ? 'went_back' : copied.why)
+      const copied = await copy(row, way)
+      if (!copied.ok) {
+        // A file there that only changed just then says so too.
+        if (copied.why !== 'other_copy' || other) throw refused(job, copied.why === 'failed' ? 'went_back' : copied.why)
+        other = true
+        why = copied.why
+        continue
+      }
       // A whole turn may have come in between, and the files beside it are from before that.
       if (copied.bytes !== size) continue
       await save(job, 'restarting', { creationId: randomUUID(), at: now() })
       job.closing = true
       const end = await restart(job, to, way, size)
-      if ('on' in end) return landed(job, way, end, files.transcript.to)
+      if ('on' in end) return landed(job, way, end, copied.path)
       job.closing = false
       if (!AGAIN.has(end.refused)) {
         await here(job)
@@ -424,6 +429,17 @@ export function createSwitcher(deps: SwitchDeps): {
 
   const filesOf = ({ engine, transcriptPath, sessionId }: AgentView, from: Account, to: Account, launch: NodeJS.ProcessEnv): Promise<SessionFiles> =>
     (engine === 'codex' ? codexFiles : claudeFiles)(folderOf(from, launch), folderOf(to, launch), transcriptPath!, sessionId!)
+
+  /** Copies the conversation as it is now. `path`: where its transcript is there. */
+  async function copy(row: AgentView, { from, to, launch }: Way) {
+    try {
+      const files = await filesOf(row, from, to, launch), copied = await copySession(files)
+      return copied.ok ? { ...copied, path: files.transcript.to } : copied
+    } catch (error) {
+      if (codeOf(error) !== 'OTHER_COPY') throw error
+      return { ok: false, why: 'other_copy' } as const
+    }
+  }
 
   /** Asks the core once to bring the agent back in [into], and says what came of it. When the core can't, its row does. */
   async function restart({ row, record: { mayEnd, creationId } }: Job, into: Account, { from, to, launch }: Way, bytes: number):
@@ -517,7 +533,7 @@ export function createSwitcher(deps: SwitchDeps): {
   async function sendBack(job: Job, row: AgentView, way: Way, path: string): Promise<Landed> {
     const { from, to, launch } = way, stays = { on: to, gone: false }, { sessionId } = job.row
     try {
-      const copied = await copySession(await filesOf({ ...row, sessionId, transcriptPath: path }, to, from, launch))
+      const copied = await copy({ ...row, sessionId, transcriptPath: path }, { from: to, to: from, launch })
       if (!copied.ok) return stays
       // It is told nothing after this, whatever is known of it.
       await save(job, job.record.step, { said: true, creationId: randomUUID() })
@@ -605,7 +621,7 @@ export function createSwitcher(deps: SwitchDeps): {
     const { next, spent } = await choose(engine, whose)
     await cool(spent)
     if (next.to) return next.to
-    throw new Over('no_account', { ...shown(job, 'none'), ...(next.firstReset ? { resetsAt: next.firstReset.until } : {}) })
+    throw new Over('no_account', { ...shown(job, 'none'), ...(next.firstReset ? { to: next.firstReset.account.id, resetsAt: next.firstReset.until } : {}) })
   }
 
   async function cool(spent: readonly Cooldown[]): Promise<void> {
