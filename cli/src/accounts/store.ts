@@ -20,6 +20,7 @@ import { profileId, readLinkedPaths } from '../lib/claudeHomes.js'
 import { readLinkedCodexHomes } from '../lib/codexHomes.js'
 import { AtomicWriteUnconfirmed, atomicWriteJsonAsync, jsonObject, probeState, requireState } from '../lib/secureState.js'
 import { answered } from './answered.js'
+import { newest } from './rules.js'
 import {
   AHEAD_MAX_MS, byPlace, changeAt, dealt, fields, isName, KEY, merged, numbersOf, SHARED_MAX, sharedFrom,
 } from './shared.js'
@@ -90,7 +91,8 @@ export interface AccountStore {
   endCooldown(
     engine: AccountEngine, key: string, window: LimitWindow, model: string | undefined, at: number,
   ): Promise<Cooldown | null>
-  /** What a linked computer said, in place of all it said before. */
+  /** What a linked computer said, in place of all it said before. Of an account it still names the newest readings stay: its
+   *  service has them in memory alone, so none after a restart. */
   heard(entry: Heard): Promise<void>
   elsewhere(): Heard[]
   /** [machineIds]: the computers that are linked. What any other said goes. */
@@ -318,6 +320,12 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
     heard: (entry) => change(accounts, (draft) => {
       const said = heardFrom(entry, deps.now() + AHEAD_MAX_MS)
       if (!said) return
+      const before = draft.heard.find((each) => each.machineId === said.machineId)?.accounts ?? []
+      for (const each of said.accounts) {
+        const kept = before.find((one) => one.engine === each.engine && one.key === each.key)?.windows
+          .filter(({ window, resetsAt, at }) => at <= said.at && (window !== 'model' || (resetsAt ?? 0) > said.at))
+        if (kept?.length) each.windows = newest([kept, each.windows]).slice(0, HEARD_WINDOWS_MAX)
+      }
       draft.heard = [...draft.heard.filter((each) => each.machineId !== said.machineId), said]
         .sort((a, b) => a.at - b.at).slice(-ACCOUNT_MACHINES_MAX)
     }),

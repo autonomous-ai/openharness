@@ -852,10 +852,13 @@ describe('what linked computers last said of who is signed in there', () => {
     await says(reading({ usedPercent: 70 }), week)
     expect(await says()).toEqual([reading({ usedPercent: 70 }), week])
     expect(await says(reading({ at: NOW - 1 }))).toEqual([reading({ usedPercent: 70 }), week])
+    now = NOW + 1
     expect(await says(reading({ usedPercent: 80, at: NOW + 1 }))).toEqual([reading({ usedPercent: 80, at: NOW + 1 }), week])
-    // Said no more, one goes with its reset: a model's week may have another name since.
+    // A model may have no week of its own any more: said no more, that one goes with its reset.
+    const opus = reading({ window: 'model', model: 'Opus' }), both = [reading({ usedPercent: 80, at: NOW + 1 }), week]
+    expect(await says(opus)).toEqual([...both, opus])
     now = NOW + HOUR
-    expect(await says()).toEqual([week])
+    expect(await says()).toEqual(both)
     // From the future since this computer's clock was set back: nothing would ever be newer.
     now = NOW - HOUR
     expect(await says(reading({ window: 'seven_day', at: now }))).toEqual([reading({ window: 'seven_day', at: now })])
