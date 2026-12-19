@@ -22,6 +22,7 @@ import { openDaemon, whereFor } from '../agentClient/daemon.js'
 import type { AgentView, Asker, CoreApi, ServiceRequest, ServiceRequests } from '../core/api.js'
 import { accountHome } from '../lib/accountHome.js'
 import { errorKind } from '../lib/log.js'
+import { loginShellAnswers } from '../lib/loginShellEnv.js'
 import { internalOnThrow } from './requestErrors.js'
 
 /** The requests the accounts service answers, declared in core/api.ts for the core to route. */
@@ -38,7 +39,7 @@ const INVALID = { error: 'INVALID_REQUEST' }
 /** For this computer's person alone, at it or at another of theirs. `owner` is also true for who it is shared with. */
 const ownAccount = (asker: Asker): boolean => asker.owner && (asker.local || asker.accountOwner === true)
 
-export interface AccountsDeps extends Pick<ExchangeDeps, 'machines' | 'linked' | 'open'>, Pick<FoldersDeps, 'env' | 'identities'> {
+export interface AccountsDeps extends Pick<ExchangeDeps, 'machines' | 'linked' | 'open'>, Pick<FoldersDeps, 'env' | 'shellAnswers' | 'identities'> {
   /** Every agent of this computer, the stopped ones too. */
   rows(): Promise<readonly AgentView[]>
   /** Once the daemon takes requests. */
@@ -54,7 +55,7 @@ interface Seen { identity: Identity; windows: UsageWindow[] }
 /** [deps]: the real ones unless given. */
 export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): ServiceRequests {
   const {
-    now = Date.now, home = accountHome(), door = createCoreDoor(), env = launchEnv,
+    now = Date.now, home = accountHome(), door = createCoreDoor(), env = launchEnv, shellAnswers = loginShellAnswers,
     identities = createIdentities({ readText: settingsThere, env }),
     rows = async () => core.agents.all(), connected = Promise.resolve(),
     machines = () => accountMachines(), linked = isLinked, open = (machineId: string) => openDaemon(whereFor(undefined), machineId),
@@ -65,7 +66,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   const store = createAccountStore(core.dataDir, {
     machineId: core.daemon.machineId(), now, home, env: () => env().catch(() => process.env),
   })
-  const folders = createFolders({ store, door, identities, dataDir: core.dataDir, env, home })
+  const folders = createFolders({ store, door, identities, dataDir: core.dataDir, env, shellAnswers, home })
   const exchange = createExchange({
     store, machines, linked, open, now, signedIn: async () => { store.requireRead(); return ENGINES.flatMap(signedIn) },
   })

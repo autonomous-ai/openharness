@@ -21,7 +21,7 @@ import { readLinkedCodexHomes } from '../lib/codexHomes.js'
 import { NETWORK_ERRORS } from '../lib/folderCheck.js'
 import { warmLoginShellEnvironment } from '../lib/loginShellEnv.js'
 import { AtomicWriteUnconfirmed, atomicWriteJsonAsync, jsonObject, probeState, requireState } from '../lib/secureState.js'
-import { answered } from './answered.js'
+import { answered, isNoAnswer, noAnswer } from './answered.js'
 import { newest } from './rules.js'
 import {
   AHEAD_MAX_MS, byPlace, changeAt, dealt, fields, isName, KEY, merged, numbersOf, SHARED_MAX, sharedFrom,
@@ -55,7 +55,7 @@ export interface StoreDeps extends DefaultsDeps {
 
 export interface AccountStore {
   /** Looks at the folders: which are linked, which are there, which are one. At the start, for a list, before a choice and
-   *  a switch. Until then they are as the last look found them. */
+   *  a switch. Until then they are as the last look found them, and so is one whose disk doesn't answer. */
   look(): Promise<void>
   /** Throws while the accounts can't be read. The answers below are of none then, which no other computer is to take for
    *  an account that is signed out here. */
@@ -155,15 +155,21 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
   const held = (now: number) => state.kept().cooldowns.filter((each) => each.until > now)
   const limits = (now: number) => held(now).filter((each) => each.ended === undefined)
 
-  /** Every linked folder of [engine] looked at, and [adding]: the folder that path is, when it is there. */
+  /** Every linked folder of [engine] looked at, and [adding]: the folder that path is, when it is there. Rejects while
+   *  System default's own folder doesn't answer, or [adding]: what they are can't be told then. */
   async function look(draft: Accounts, engine: AccountEngine, adding?: string): Promise<Folder | undefined> {
     const paths = linkedFolders(engine)
     if (adding !== undefined) paths.add(adding)
+    const silent = new Set<string>()
     const [harness, standards, linked] = await Promise.all([
       see(join(harnessRoot('data', deps.home ?? accountHome()), `${engine}-profiles`)),
       // With no folder linked there is none to tell from System default's, and no shell is started.
       paths.size ? seeDefaults(engine, deps) : [],
-      Promise.all([...paths].map(see)),
+      Promise.all([...paths].map((path) => see(path).catch((error) => {
+        if (path === adding || !isNoAnswer(error)) throw error
+        silent.add(path)
+        return null
+      }))),
     ])
     const left = new Set(draft.folders.filter((folder) => folder.engine === engine && folder.home !== null))
     const take = (is: (folder: Folder) => boolean): Folder | undefined => {
@@ -189,7 +195,7 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
     })
     // A path that leads to another account's folder, or to System default's, is no account of its own.
     for (const { home: path } of seen) paths.delete(path)
-    for (const folder of left) Object.assign(folder, { linked: paths.has(folder.home!), there: false })
+    for (const folder of left) Object.assign(folder, { linked: paths.has(folder.home!), there: folder.there && silent.has(folder.home!) })
     standard(draft, engine).id = profileId(deps.machineId, engine, 'default')
     const added = seen.find((each) => each.home === adding)
     return added && (draft.folders.find((folder) => folder.engine === engine && folder.there && folder.real === added.real)
@@ -198,7 +204,9 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
 
   return {
     requireRead: () => { accounts.read() },
-    look: () => change(accounts, async (draft) => { for (const engine of ENGINES) await look(draft, engine) }),
+    look: () => change(accounts, async (draft) => {
+      for (const engine of ENGINES) await look(draft, engine).catch((error) => { if (!isNoAnswer(error)) throw error })
+    }),
     list: (engine) => {
       const from = accounts.kept()
       const added = from.folders.filter((folder) => folder.engine === engine && isAdded(folder))
@@ -348,16 +356,16 @@ function addedFolder(dataDir: string, id: string): Folder & { home: string } | n
 
 /** The added account [id] stands for, for its sign-in and its usage: its folder by the very text it was linked by. The file keeps it, and
  *  its place is looked at afresh: a login saved there signs out whoever was signed in. Null: System default, also when the
- *  folder has become its own, or may have, as its own doesn't answer; one removed or linked no more; one whose folder is gone,
- *  or is another now; or no such id. */
+ *  folder has become its own; one removed or linked no more; one whose folder is gone, or is another now; or no such id.
+ *  Rejects while its folder doesn't answer, or System default's own, as it may be the same one. */
 export async function readAccountFolder(
   dataDir: string, id: string, deps: DefaultsDeps = {},
 ): Promise<{ engine: AccountEngine; home: string } | null> {
   const folder = addedFolder(dataDir, id)
   if (!folder) return null
   const { engine, home, real } = folder
-  const [there, standards] = await Promise.all([see(home), seeDefaults(engine, deps, ask).catch(() => null)])
-  return there?.real === real && standards && !standards.some((own) => own && isOne(own, there)) ? { engine, home } : null
+  const [there, standards] = await Promise.all([see(home), seeDefaults(engine, deps)])
+  return there?.real === real && !standards.some((own) => own && isOne(own, there)) ? { engine, home } : null
 }
 
 interface StateFile<T> {
@@ -397,12 +405,10 @@ interface Seen { home: string; path: string; real: string; disk: string | null }
 
 /** Whether both are one folder, which can have two real paths: a Mac's data volume, a Windows computer's own share, a bind
  *  mount. */
-const isOne = (a: Seen, b: Seen): boolean => a.real === b.real || a.disk !== null && a.disk === b.disk
+export const isOne = (a: Seen, b: Seen): boolean => a.real === b.real || a.disk !== null && a.disk === b.disk
 
-/** Looks at one folder: null when it isn't there. One on a volume that doesn't answer counts as gone (answered.ts): every
- *  change waits for the look before it. */
-export const see = (home: string): Promise<Seen | null> => ask(home).catch(() => null)
-const ask = async (home: string): Promise<Seen | null> =>
+/** Looks at one folder: null when it isn't there. Rejects for one that doesn't answer (answered.ts). */
+export const see = async (home: string): Promise<Seen | null> =>
   // On Windows it also keeps a network path from being asked for.
   homeIsAbsolute(home) ? answered(home, () => seenAt(home)) : null
 
@@ -417,7 +423,7 @@ async function seenAt(home: string): Promise<Seen | null> {
     return { home, path, real: await realpath(home).catch(() => path), disk: there.ino ? `${there.dev}:${there.ino}` : null }
   } catch (error) {
     // Windows remembers for a while that a computer didn't answer, and says so at once.
-    if (NETWORK_ERRORS.has((error as NodeJS.ErrnoException).code ?? '')) throw error
+    if (NETWORK_ERRORS.has((error as NodeJS.ErrnoException).code ?? '')) throw noAnswer()
     return null
   }
 }
@@ -430,8 +436,8 @@ export const linkedFolders = (engine: AccountEngine): Set<string> =>
 export const defaultFolders = (engine: AccountEngine, home: string, env: NodeJS.ProcessEnv): string[] =>
   engine === 'claude' ? [env.CLAUDE_CONFIG_DIR || join(home, '.claude'), home] : [env.CODEX_HOME || join(home, '.codex')]
 
-const seeDefaults = async (engine: AccountEngine, { home = accountHome(), env = launchEnv }: DefaultsDeps, look = see): Promise<(Seen | null)[]> =>
-  Promise.all(defaultFolders(engine, home, await env()).map(look))
+const seeDefaults = async (engine: AccountEngine, { home = accountHome(), env = launchEnv }: DefaultsDeps): Promise<(Seen | null)[]> =>
+  Promise.all(defaultFolders(engine, home, await env()).map(see))
 
 function isInside(folder: string, path: string): boolean {
   const rest = relative(folder, path)

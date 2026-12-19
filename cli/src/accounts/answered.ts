@@ -3,17 +3,22 @@
  * one of the process's four file threads until the system gives up, which is minutes: so all that the accounts ask of a
  * folder that may be on one is asked here. Two at most are under way, whoever asks, and one at most of a volume, so that a
  * dead one holds one and the next is there for every other folder. Whoever asks waits only so long, and what did not
- * answer is not asked again until it has. With two that don't, the rest is refused too until one has: the process goes on,
- * and a folder that counts as gone meanwhile is back at the next look.
+ * answer is not asked again until it has. With two that don't, the rest is refused too until one has: the process goes on.
+ * No answer is never taken for a folder that is gone: it rejects, and who asks keeps what was known.
  */
-import { readlink } from 'node:fs/promises'
+import { readlink, stat } from 'node:fs/promises'
 import { join, parse, resolve, sep } from 'node:path'
 import { folderRoot, SLOTS } from '../lib/folderCheck.js'
 import { within } from '../lib/pathContainment.js'
 import { systemRoot } from '../lib/windows/powershell.js'
 
-/** How long one question is waited for. */
+/** How long a disk is waited for. */
 export const LOOK_MS = 2_000
+/** How long at most where the process's file threads are all taken, as right after a start: its wait for one is not the
+ *  disk's. */
+const BUSY_MS = 10_000
+/** The computer's own disk answers within this when a thread is free. */
+const AT_ONCE_MS = 100
 /** More links than this on one way are a circle. */
 const LINKS_MAX = 40
 const PLAIN_MS = 1_000
@@ -38,18 +43,33 @@ export async function answeredAt<T>(place: string, ask: () => Promise<T>, late?:
 
 async function inTime<T>(question: Question, ask: () => Promise<T>, late?: (answer: T) => void): Promise<T> {
   const asked = ask().finally(() => over(question))
+  const began = performance.now()
   let timer: NodeJS.Timeout | undefined
   const tooLong = new Promise<never>((_, reject) => {
     // Judged once the loop has polled: held past the time, it runs its timers before it sees an answer that is there.
-    timer = setTimeout(() => setImmediate(() => {
+    const wait = (): void => { timer = setTimeout(() => setImmediate(() => { void judge() }), LOOK_MS) }
+    const judge = async (): Promise<void> => {
+      const busy = held.has(question) && performance.now() - began < BUSY_MS && await isBusy()
       if (!held.has(question)) return
+      if (busy) return wait()
       question.silent = true
       letGo()
       asked.then(late, () => {})
       reject(noAnswer())
-    }), LOOK_MS)
+    }
+    wait()
   })
   try { return await Promise.race([asked, tooLong]) } finally { clearTimeout(timer) }
+}
+
+/** Whether the process's file threads are all taken. They are given in turn, so once the computer's own disk, asked now,
+ *  has answered, whatever was asked before had its thread. */
+async function isBusy(): Promise<boolean> {
+  const began = performance.now()
+  let timer: NodeJS.Timeout | undefined
+  await Promise.race([stat(process.platform === 'win32' ? systemRoot() : '/').catch(() => {}), new Promise((resolve) => { timer = setTimeout(resolve, LOOK_MS) })])
+  clearTimeout(timer)
+  return performance.now() - began > AT_ONCE_MS
 }
 
 /** Closes [file], which asks its disk too: nobody waits for one that doesn't answer, and it is closed once it has. */
@@ -120,5 +140,5 @@ export async function leadsTo(path: string): Promise<string> {
   return at
 }
 
-const noAnswer = (): Error => Object.assign(new Error('ETIMEDOUT'), { code: 'ETIMEDOUT' })
+export const noAnswer = (): Error => Object.assign(new Error('ETIMEDOUT'), { code: 'ETIMEDOUT' })
 export const isNoAnswer = (error: unknown): boolean => (error as NodeJS.ErrnoException).code === 'ETIMEDOUT'
