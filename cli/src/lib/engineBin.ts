@@ -5,7 +5,6 @@
  * colliding `agent` alias is never assigned from its basename alone.
  */
 
-import { execFile } from 'node:child_process'
 import { accessSync, constants, readlinkSync, realpathSync, statSync, type BigIntStats } from 'node:fs'
 import { access, lstat, opendir, readlink, realpath, stat } from 'node:fs/promises'
 import { basename, delimiter, dirname, isAbsolute, join, normalize, resolve, sep } from 'node:path'
@@ -19,6 +18,7 @@ import { hermesBootFile, hermesRoot } from './windows/hermesLaunch.js'
 import { errorKind } from './log.js'
 import { pathEntries as localEntries } from '../config/localPath.js'
 import { accountHome } from './accountHome.js'
+import { askShell } from './askShell.js'
 
 // Keep this historical import surface for callers, but never duplicate the
 // catalog here. `engines/types.ts` is the one iterable source of truth.
@@ -115,33 +115,22 @@ function warmInteractivePath(): Promise<string[]> {
     return Promise.resolve(interactivePathCache.value)
   }
   interactivePathFlightKey = key
-  interactivePathFlight = new Promise<string[]>(done => {
-    let child: ReturnType<typeof execFile> | undefined, settled = false
-    const finish = (value: string[], failure?: string): void => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      if (failure) {
-        console.error(`[engine] ${failure}: interactive PATH unavailable; using daemon PATH`)
-        child?.kill('SIGKILL'); child?.stdout?.destroy(); child?.stderr?.destroy()
-      }
-      interactivePathCache = { shell, daemonPath, value, retryAt: failure ? Date.now() + 30_000 : Infinity }
-      done(value)
-    }
-    const timer = setTimeout(() => finish([], 'ENGINE_PATH_TIMEOUT'), 5_000)
+  interactivePathFlight = (async () => {
     const flag = basename(shell).toLowerCase() === 'zsh' ? '-lic' : '-ic'
     const marker = '__HARNESS_ENGINE_PATH__='
-    try {
-      child = execFile(shell, [flag, `printf '\\n${marker}%s\\n' "$PATH"`], {
-        encoding: 'utf8', timeout: 5_000, killSignal: 'SIGKILL', maxBuffer: 64 * 1024, windowsHide: true,
-      }, (error, stdout) => {
-        if (error) { finish([], 'ENGINE_PATH_FAILED'); return }
-        const value = stdout.split('\n').reverse().find(line => line.startsWith(marker))?.slice(marker.length)
-        finish(localEntries(value), value === undefined ? 'ENGINE_PATH_INVALID' : undefined)
-      })
-      child.stdin?.end()
-    } catch { finish([], 'ENGINE_PATH_FAILED') }
-  }).finally(() => { interactivePathFlight = null })
+    // A shell that does not answer in 5 s, or prints past 64 KiB, is cut with all it started (lib/askShell.ts).
+    const answer = await askShell(shell, [flag, `printf '\\n${marker}%s\\n' "$PATH"`], { deadlineMs: 5_000, maxBytes: 64 * 1024 })
+    const value = answer.ended === 'answered'
+      ? answer.stdout.split('\n').reverse().find(line => line.startsWith(marker))?.slice(marker.length)
+      : undefined
+    const failure = answer.ended === 'deadline' ? 'ENGINE_PATH_TIMEOUT'
+      : answer.ended !== 'answered' ? 'ENGINE_PATH_FAILED'
+      : value === undefined ? 'ENGINE_PATH_INVALID' : undefined
+    if (failure) console.error(`[engine] ${failure}: interactive PATH unavailable; using daemon PATH`)
+    const entries = localEntries(value)
+    interactivePathCache = { shell, daemonPath, value: entries, retryAt: failure ? Date.now() + 30_000 : Infinity }
+    return entries
+  })().finally(() => { interactivePathFlight = null })
   return interactivePathFlight
 }
 

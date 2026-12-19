@@ -1,11 +1,12 @@
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { TmuxBackend } from './tmuxBackend.js'
 import { tmuxFinder } from './binaryFinder.js'
-import { ensureTmuxOnPath, managedTmuxPath, resolveViaLoginShell, TMUX_CHECK_MS, tmuxAvailableNow, tmuxInstallDirectories, type TmuxPathOutcome } from './tmuxOnPath.js'
+import { ensureTmuxOnPath, managedTmuxPath, probe, resolveViaLoginShell, TMUX_CHECK_MS, tmuxAvailableNow, tmuxInstallDirectories, type TmuxPathOutcome } from './tmuxOnPath.js'
 import { writeExecutable } from '../testing/executableFixture.js'
+import { alive } from '../testing/spawnedRuns.js'
 
 const dirs: string[] = []
 const originalPath = process.env.PATH
@@ -317,5 +318,49 @@ describe('tmuxFinder', () => {
       if (shell === undefined) delete process.env.SHELL
       else process.env.SHELL = shell
     }
+  })
+})
+
+// An interactive bash ignores SIGTERM, and execFile's timeout sends only that, to the shell alone, then waits for its
+// output to close: the probe, and the first send to a Zellij or kitty agent that waited on it, hung with no bound (#5677).
+describe.skipIf(process.platform === 'win32')('probe', () => {
+  const DEADLINE_MS = 1_000
+  const started: (() => number[])[] = []
+  // A failing run must not leave its sleeps on the machine. Before the outer afterEach, which deletes the pid files.
+  afterEach(() => {
+    for (const pid of started.splice(0).flatMap(pids => pids())) try { process.kill(pid, 'SIGKILL') } catch { /* gone */ }
+  })
+  /** A shell that writes its pid (and its child's) to files, then never answers. */
+  function hungShell(body: (dir: string) => string): { shell: string; pids: () => number[] } {
+    const dir = scratch('tmux-onpath-hung-')
+    const shell = join(dir, 'zsh')
+    writeExecutable(shell, `#!/bin/sh\necho $$ > '${dir}/shell.pid'\n${body(dir)}\n`)
+    const pids = () => ['shell.pid', 'child.pid'].map(name => join(dir, name)).filter(existsSync)
+      .map(path => Number(readFileSync(path, 'utf8')))
+    started.push(pids)
+    return { shell, pids }
+  }
+  /** The shell's process group is empty: it and all it started have ended and been reaped. */
+  const groupGone = (pids: number[]) => vi.waitFor(() => {
+    expect(pids.filter(alive)).toEqual([])
+    expect(() => process.kill(-pids[0]!, 0)).toThrow(/ESRCH/)
+  }, { timeout: 2_000, interval: 20 })
+
+  it('answers null at its deadline from a shell that ignores SIGTERM, and ends its group', { timeout: 4_000 }, async () => {
+    const { shell, pids } = hungShell(() => "trap '' TERM\nexec sleep 600")
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    expect(await probe(shell, ['-ic'], 'tmux', DEADLINE_MS)).toBeNull()
+    // One line, with no path, command or id.
+    expect(log.mock.calls).toEqual([[`[tmux] login shell probe cut at ${DEADLINE_MS} ms`]])
+    log.mockRestore()
+    expect(pids()).toHaveLength(1)
+    await groupGone(pids())
+  })
+
+  it('answers null at its deadline when a child the shell started holds its output open, and ends the child too', { timeout: 4_000 }, async () => {
+    const { shell, pids } = hungShell(dir => `sleep 600 &\necho $! > '${dir}/child.pid'\nexec sleep 600`)
+    expect(await probe(shell, ['-ic'], 'tmux', DEADLINE_MS)).toBeNull()
+    expect(pids()).toHaveLength(2)
+    await groupGone(pids())
   })
 })

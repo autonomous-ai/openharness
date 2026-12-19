@@ -1,0 +1,90 @@
+/**
+ * One question to the person's login or interactive shell, with a hard deadline that ends all the shell started.
+ *
+ * Why (#5677): tmuxOnPath's probe relied on execFile's timeout, which sends SIGTERM to the shell alone and then waits
+ * for its output to close. An interactive bash ignores SIGTERM, and a child its rc files start can hold the output open
+ * after the shell is gone, so the probe, and the first send to a Zellij or kitty agent that waited on it, hung with no
+ * bound. engineBin's PATH probe and loginShellEnv's capture each bounded the wait with a copy of the same timer, but
+ * killed only the shell: what its rc files started stayed on the person's computer.
+ *
+ * So the shell leads a process group of its own, with stdin closed and stderr dropped, and its stdout is kept up to a
+ * byte cap. At the deadline, or past the cap, the whole group gets SIGKILL, which no shell can ignore, and the answer
+ * comes at once, without waiting for output something in the group may still hold.
+ *
+ * A plain spawn, not lib/tied.ts: the tie ends its command with SIGTERM, which the hung shell ignores, and it is for
+ * children that run 30 s or more; this one lives 5 s at most. The tie would also bring its file into the core's process.
+ *
+ * Windows has no process groups to signal and no POSIX login shell (no caller asks there): the shell starts hidden, not
+ * detached (lib/windows/noWindow.ts), and is killed alone.
+ */
+import { spawn, type ChildProcess } from 'node:child_process'
+import { ownProcessGroup } from './windows/noWindow.js'
+
+export type ShellAnswer =
+  /** It exited 0 and closed its output. */
+  | { ended: 'answered'; stdout: string }
+  /** Cut with its group: at the deadline, or past the byte cap. */
+  | { ended: 'deadline' | 'limit' }
+  /** It could not start, or it exited non-zero or by a signal. */
+  | { ended: 'failed' }
+
+export interface AskShellOptions {
+  deadlineMs: number
+  /** Bytes of stdout kept; one more cuts the shell. */
+  maxBytes: number
+  platform?: NodeJS.Platform
+}
+
+export function askShell(
+  shell: string,
+  args: readonly string[],
+  { deadlineMs, maxBytes, platform = process.platform }: AskShellOptions,
+): Promise<ShellAnswer> {
+  return new Promise<ShellAnswer>((done) => {
+    const windows = platform === 'win32'
+    let child: ChildProcess
+    try {
+      child = spawn(shell, args, { ...ownProcessGroup(platform), stdio: ['ignore', 'pipe', 'ignore'] })
+    } catch {
+      // Refused at once (a NUL in an argument): every other failure to start is an `error`.
+      done({ ended: 'failed' })
+      return
+    }
+    let settled = false
+    const finish = (answer: ShellAnswer): void => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      done(answer)
+    }
+    const cut = (ended: 'deadline' | 'limit'): void => {
+      killGroup(child, windows)
+      child.stdout?.destroy()
+      finish({ ended })
+    }
+    const timer = setTimeout(() => cut('deadline'), deadlineMs)
+    // Bytes, decoded once: a character of several bytes can fall across two reads.
+    const chunks: Buffer[] = []
+    let bytes = 0
+    child.stdout?.on('data', (chunk: Buffer) => {
+      bytes += chunk.length
+      if (bytes > maxBytes) cut('limit')
+      else chunks.push(chunk)
+    })
+    // Its `close` follows, and finds the question settled.
+    child.once('error', () => finish({ ended: 'failed' }))
+    child.once('close', (code: number | null) => {
+      finish(code === 0 ? { ended: 'answered', stdout: Buffer.concat(chunks).toString('utf8') } : { ended: 'failed' })
+    })
+  })
+}
+
+function killGroup(child: ChildProcess, windows: boolean): void {
+  try {
+    // The negative pid is the group the detached shell leads: the shell and all it started there.
+    if (!windows) { process.kill(-child.pid!, 'SIGKILL'); return }
+  } catch {
+    // No group to signal (no pid, or it has already gone): the shell alone, as on Windows.
+  }
+  child.kill('SIGKILL')
+}

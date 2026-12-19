@@ -503,6 +503,7 @@ lib/apiModels.spec.ts
 lib/appModels.spec.ts
 lib/appProductUsageReport.spec.ts
 lib/askQuestion.scrollback.spec.ts
+lib/askShell.spec.ts
 lib/attachTracker.spec.ts
 lib/attachTranscript.real.spec.ts
 lib/attachTranscript.spec.ts
