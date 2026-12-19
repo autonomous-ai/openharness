@@ -979,6 +979,26 @@ describe('the copy and the restart', () => {
     expect(switcher.state('agent-1')).toMatchObject({ show: 'refused', why: 'went_back' })
   })
 
+  it.each<[string, 'taken' | 'unsure', boolean]>([
+    ['ends after that', 'taken', false], ['ends after that, though it was not seen to start', 'unsure', false], ['had ended before', 'taken', true],
+  ])('in another conversation where it is told to go on: the row says so until the person goes on there, when the turn of that message %s', async (_, answer, early) => {
+    await start('b')
+    agent()
+    instead = [async (_ask, as) => as(), async () => ({ refused: 'other' })]
+    saying = [async () => {
+      agents.get('agent-1')!.row = { ...rowOf(), sessionId: idOf(7) }
+      if (early) switcher.turnEnded(rowOf(), false)
+      return answer
+    }]
+    await switched()
+    const says = { show: 'refused', why: 'unsure' }
+    expect(switcher.state('agent-1')).toMatchObject(says)
+    if (!early) switcher.turnEnded(rowOf(), false)
+    expect(switcher.state('agent-1')).toMatchObject(says)
+    switcher.turnEnded(rowOf(), false)
+    expect(switcher.state('agent-1')).toBeNull()
+  })
+
   it('in another conversation, which Codex says only at its first turn: the engine is sent back, and nothing is said again', async () => {
     await codex()
     const there = rowOf()
