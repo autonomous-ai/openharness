@@ -22,7 +22,7 @@ const SRC = join(__dirname, '../..')
 const WHOLE = ['engines/worker/liveFiles.ts', 'lib/transcriptTail.ts', 'lib/transcriptPages.ts', 'lib/transcriptLines.ts',
   'lib/transcriptActivity.ts', 'lib/transcriptBoundary.ts', 'lib/attachTranscript.ts', 'watcher/watcher.ts',
   'engines/kit/projectFolder.ts', 'engines/kit/hookRules.ts', 'engines/kit/continuation.ts',
-  'accounts/watch.ts']
+  'accounts/watch.ts', 'accounts/codexFiles.ts']
 
 /** No open of its own in the function: its file opens other files too. */
 const FUNCTIONS = [
