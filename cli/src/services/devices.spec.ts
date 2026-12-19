@@ -33351,6 +33351,18 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
   const stopTurn = (side: Side, n = 1) => side.card({ type: 'agent_deleted', payload: { agentId: agentOf(side, n), stoppedIn: shellOf(side, n) } })
   const closePlace = (side: Side, n = 1) => side.card({ type: 'agent_deleted', payload: { agentId: shellOf(side, n) } })
 
+  /** A card of that computer's [n]th agent's turn: it works, or its next turn starts, which no device streams from a
+   *  computer with no dial (#5681). */
+  const ofAgent = (side: Side, n: number, payload: Payload) => side.card({ type: 'commander_event', agentId: agentOf(side, n), payload })
+  const works = (side: Side, n: number) => ofAgent(side, n, { kind: 'processing', text: 'Working' })
+  const turnStarts = (side: Side, n: number) => ofAgent(side, n, { kind: 'turn_started', ...(side.machineId === B && { unstreamed: true }) })
+  /** The fleet's card reaches the other computer before the row's post (Side.crossing). */
+  const atOnce: Side['crossing'] = (go) => go()
+  /** The round dial before it knew a Needs you row. */
+  const { needs: _needs, ...OLDER } = ROUND
+  /** The day's ring counts of one wait of another computer's agent. */
+  const WAIT = { dial_ring_wait_remote: 1, dial_ring_installation_days: 1 }
+
   const ends: Array<() => Promise<void>> = []
   // Before the file's own, which takes the data folder and the fake clock away.
   afterEach(async () => { for (const end of ends.splice(0).reverse()) await end() })
@@ -33712,7 +33724,6 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
     describe('the counts', () => {
       const SHOWN = { dial_remote_row_wait_shown: 1 }
       const RANG = { ...SHOWN, dial_remote_row_wait_rang: 1 }
-      const ONE = { dial_ring_wait_remote: 1, dial_ring_installation_days: 1 }
 
       it('its ring is one wait on A, through its next prompts, and none on B', async () => {
         const p = await pair()
@@ -33723,7 +33734,7 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
         await vi.advanceTimersByTimeAsync(5_000)
         await ended(p.b)
         await settle()
-        expect(await countsOf(p.a, 'dial_ring_')).toEqual(ONE)
+        expect(await countsOf(p.a, 'dial_ring_')).toEqual(WAIT)
         expect(await countsOf(p.a, 'dial_remote_row_')).toEqual({ ...RANG, dial_remote_row_wait_closed: 1 })
         expect(await countsOf(p.b, 'dial_ring_')).toEqual({})
         expect(await countsOf(p.b, 'dial_row_post_')).toEqual({ dial_row_post_wait: 2 })
@@ -33742,7 +33753,7 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
         }
         expect([ringsOn(p.pro), ringsOn(p.round)]).toEqual([1, 1])
         expect(await countsOf(p.a, 'dial_remote_row_')).toEqual(RANG)
-        expect(await countsOf(p.a, 'dial_ring_')).toEqual(ONE)
+        expect(await countsOf(p.a, 'dial_ring_')).toEqual(WAIT)
       })
 
       it('one answered under a window\'s tab on A counts no ring', async () => {
@@ -33768,7 +33779,7 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
         await settle()
         for (const dial of [own, p.pro, p.round]) expect([rowsOn(dial), ringsOn(dial)]).toEqual([[RUNG], 1])
         expect(await countsOf(p.b, 'dial_ring_')).toEqual({ dial_ring_wait_hook: 1, dial_ring_installation_days: 1 })
-        expect(await countsOf(p.a, 'dial_ring_')).toEqual(ONE)
+        expect(await countsOf(p.a, 'dial_ring_')).toEqual(WAIT)
       })
     })
 
@@ -33799,15 +33810,12 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
     // With no reset time, whose line would be this machine's zone's.
     const USAGE = QUOTA_CASES.find((c) => c.row === 'Codex no time')!.text
     const speaks: Over = () => ({ transcribe: async () => WORDS })
-    const ofAgent = (side: Side, n: number, payload: Payload) => side.card({ type: 'commander_event', agentId: agentOf(side, n), payload })
     const reported = (side: Side, n: number, kind: 'weekly' | 'credits' = 'weekly') =>
       side.listener.quota({ engine: 'claude', sessionId: `s-${side.machineId}-${n}`, kind })
     const codexFailed = (side: Side, n: number) => {
       ofAgent(side, n, { kind: 'processing', text: 'Working' })
       ofAgent(side, n, { kind: 'error', text: deviceErrorText(USAGE, 'codex') })
     }
-    /** That agent's next turn starts, which no device streams from a computer with no dial (#5681). */
-    const turnStarts = (side: Side, n: number) => ofAgent(side, n, { kind: 'turn_started', ...(side.machineId === B && { unstreamed: true }) })
     /** The person speaks a Reply on that dial's row, and its words are taken down. */
     const speak = async (dial: Dial, { id, agentId } = onlyRow(dial)) => {
       const answers = () => dial.heard.filter(({ t }) => t === 'voice.transcript' || t === 'voice.error')
@@ -33816,16 +33824,12 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
       await eventually(() => expect(answers()).toHaveLength(before + 1))
       return answers().at(-1)!
     }
-    const { needs: _needs, ...OLDER } = ROUND
     const LIMIT = 'Usage limit reached'
-    const atOnce: Side['crossing'] = (go) => go()
-    const works = (side: Side, n: number) => ofAgent(side, n, { kind: 'processing', text: 'Working' })
     /** A Claude Code's turn in a pane that stopped on its limit ends as an ordinary one. */
     const ends = (side: Side, n: number) => {
       ofAgent(side, n, { kind: 'done', text: 'done' })
       ofAgent(side, n, { kind: 'summary', text: 'done', recap: 'Claude stopped.', tier: 'alert' })
     }
-    const WAIT = { dial_ring_wait_remote: 1, dial_ring_installation_days: 1 }
     const FAILED = { dial_ring_failed_remote: 1, dial_ring_failed_kind_quota: 1, dial_ring_installation_days: 1 }
     const delivered = (side: Side) => vi.mocked(side.core.turns.deliver).mock.calls.map(([agentId, words]) => [agentId, words])
     const quotaLines = (side: Side) => said(side, '[device] quota')
@@ -34979,8 +34983,7 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
     })
 
     it('a row no dial here draws, none of them saying needs, rings none and counts no ring', async () => {
-      const { needs: _needs, ...older } = ROUND
-      const p = await pair({ dials: [older] })
+      const p = await pair({ dials: [OLDER] })
       stopTurn(p.b)
       await settle()
       expect(said(p.a, '[device] notice · take')).toEqual(['[device] notice · take · stopped · quiet'])
