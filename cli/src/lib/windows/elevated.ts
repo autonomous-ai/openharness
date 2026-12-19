@@ -41,7 +41,7 @@ function stopped(stderr: string, code: number | null): AdminResult {
 export const NOT_CONFIRMED = 75
 
 /** Said when what reaches the elevated step is not what was prepared: the next try prepares and pins it again. */
-export const CHANGED = 'The administrator step changed after it was prepared, so nothing ran. Try again.'
+export const CHANGED = 'Nothing ran: the step changed after Harness prepared it. Try again.'
 
 /** How long the elevated step waits for each pipe: its prompt's step may be gone (the prompt left open past its time). */
 const CONNECT_MS = 15_000

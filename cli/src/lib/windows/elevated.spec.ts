@@ -82,7 +82,7 @@ describe('windowsAdminRunner', () => {
     expect(command).not.toMatch(/Start-Process|\[IO\.File\]|Get-Content|-File /)
     expect(command.indexOf('ComputeHash($bytes)')).toBeLessThan(command.indexOf('[scriptblock]::Create($utf8.GetString($bytes))'))
     expect(command).toContain(`$err.Write('harness: ${CHANGED}' + [char]10); exit 1`)
-    expect(CHANGED).toBe('The administrator step changed after it was prepared, so nothing ran. Try again.')
+    expect(CHANGED).toBe('Nothing ran: the step changed after Harness prepared it. Try again.')
     // The elevated side asks for nothing it would have to find: the pipe's owner may identify it, never act as it.
     expect(command).toContain('[Security.Principal.TokenImpersonationLevel]::Identification')
     // .NET alone, no command: none can be one a module on the person's PSModulePath stands in for.
