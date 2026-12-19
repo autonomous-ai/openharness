@@ -1117,42 +1117,54 @@ void main() {
       await window.tap(window.button('Switch anyway'));
       expect(studio.asked.last, [
         'accounts_switch',
-        {'agentId': 'a1', 'to': _id('work'), 'mayEnd': true},
+        {'agentId': 'a1', 'to': _id('work'), 'mayEnd': 2},
       ]);
       expect(studio.asked, hasLength(2));
       expect(window.open, isFalse);
     });
 
-    for (final (what, forgets) in [
+    for (final (what, after, says, sent) in [
       (
-        'once the line that says how many is gone',
         // As another model's Use does when it begins.
+        'none once the line that says how many is gone',
         (_Window window) async => window.search
           ..modelUseErrorId = null
           ..modelUseError = null,
+        'Switch this pane',
+        <String, dynamic>{},
       ),
       (
-        'a minute later, when there can be more',
+        'as many as the line says, however long ago it came',
         (_Window window) => window.tester.pump(const Duration(minutes: 1)),
+        'Switch anyway',
+        {'mayEnd': 2},
       ),
     ]) {
-      testWidgets('background commands end on no press $what', (tester) async {
+      testWidgets('of background commands a press ends $what', (tester) async {
         final (studio, window) = await opened(tester);
         studio.switched = _refused('commands', commands: 2);
         await window.tap(window.row('work'));
         await window.tap(window.button('Switch this pane'));
-        await forgets(window);
+        await after(window);
         await window.tap(window.row('default'));
         await window.tap(window.row('work'));
+        // More run by now: it is asked again, with the new count.
         studio.switched = _refused('commands', commands: 5);
-        await window.tap(window.button(window.buttons.first));
+        await window.tap(window.button(says));
         expect(studio.asked.last, [
           'accounts_switch',
-          {'agentId': 'a1', 'to': _id('work')},
+          {'agentId': 'a1', 'to': _id('work'), ...sent},
         ]);
         expect(studio.asked, hasLength(2));
         expect(find.text('5 background commands will stop'), findsOneWidget);
         expect(window.buttons, ['Switch anyway', 'Refresh']);
+        await tester.pump(const Duration(seconds: 1));
+        studio.switched = const {'state': 'moving'};
+        await window.tap(window.button('Switch anyway'));
+        expect(studio.asked.last, [
+          'accounts_switch',
+          {'agentId': 'a1', 'to': _id('work'), 'mayEnd': 5},
+        ]);
       });
     }
 

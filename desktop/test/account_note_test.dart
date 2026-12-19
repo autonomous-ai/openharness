@@ -424,7 +424,7 @@ void main() {
       'System default hit its limit (resets 3:45 pm) · 2 background commands will stop',
     );
     await pane.tap('Switch to Work');
-    expect(pane.computer.switches.single['mayEnd'], true);
+    expect(pane.computer.switches.single['mayEnd'], 2);
   });
 
   testWidgets('one that waits for the turn can be cancelled', (tester) async {

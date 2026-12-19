@@ -1080,9 +1080,14 @@ void main() {
       );
     });
 
-    for (final commands in [0, 1]) {
+    for (final (commands, drawn) in [
+      (0, false),
+      (0, true),
+      (1, false),
+      (1, true),
+    ]) {
       testWidgets(
-        'is taken as the line only counts anew, for the $commands commands it said',
+        'is taken as the line only counts anew, for the $commands commands it said${drawn ? ', also with the new count on it at the release' : ''}',
         (tester) async {
           expect(
             await press(
@@ -1090,11 +1095,16 @@ void main() {
               'Switch to Work',
               on: {...choice, 'commands': commands},
               next: {...choice, 'commands': 2},
-              drawn: false,
+              drawn: drawn,
             ),
             // Not that all of them may end, which it did not say.
             [
-              {'agentId': 'a1', 'stop': 'a-stop', 'action': 'switch'},
+              {
+                'agentId': 'a1',
+                'stop': 'a-stop',
+                'action': 'switch',
+                if (commands > 0) 'mayEnd': commands,
+              },
             ],
           );
         },

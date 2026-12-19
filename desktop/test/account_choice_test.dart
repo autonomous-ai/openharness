@@ -309,7 +309,7 @@ void main() {
         (
           _state(AgentAccountShow.choice, to: 'lab', commands: 2),
           SwitchTap.go,
-          {'stop': 'stop-1', 'action': 'switch', 'mayEnd': true},
+          {'stop': 'stop-1', 'action': 'switch', 'mayEnd': 2},
         ),
         (
           _state(
@@ -318,7 +318,7 @@ void main() {
             commands: 1,
           ),
           SwitchTap.go,
-          {'stop': 'stop-1', 'action': 'switch', 'mayEnd': true},
+          {'stop': 'stop-1', 'action': 'switch', 'mayEnd': 1},
         ),
         (
           _state(AgentAccountShow.waiting, to: 'lab', stop: null),
@@ -346,7 +346,7 @@ void main() {
             commands: 3,
           ),
           SwitchTap.go,
-          {'to': 'lab', 'mayEnd': true},
+          {'to': 'lab', 'mayEnd': 3},
         ),
       ]) {
         final f = await at(state);
@@ -453,7 +453,7 @@ void main() {
       expect(f.sent('accounts_switch').last, {
         'agentId': 'a1',
         'to': 'lab',
-        'mayEnd': true,
+        'mayEnd': 2,
       });
     });
 
