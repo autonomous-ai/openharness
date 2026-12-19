@@ -1,7 +1,7 @@
 /**
  * The console windows a person would have seen on Windows during a check, and whose they are: a window this run opened is a
  * fault, one the computer opened by itself is not (#5772: `wsl`'s on CI's Windows ARM machine). The watch says which programs
- * led to each window; [readWindow] judges, on every platform alike.
+ * led to each window, also those that have ended since a look saw them (#5779); [readWindow] judges, on every platform alike.
  * What Harness starts through a service of Windows (its scheduled task, the uninstaller's last step through WMI) has no
  * program of this run above it and reads as the computer's: a check of those cannot use this.
  */
@@ -75,15 +75,31 @@ public static class ConsoleWindows {
   const int Style = -16, Visible = 0x10000000;
   const uint ProcessList = 2, QueryLimited = 0x1000;
   static readonly string[] Classes = { "ConsoleWindowClass", "CASCADIA_HOSTING_WINDOW_CLASS", "PseudoConsoleWindow" };
-  static Dictionary<uint, Entry> Processes() {
-    Dictionary<uint, Entry> all = new Dictionary<uint, Entry>();
+  /// A program as a look saw it, kept once it has ended. Gone: when a look first missed it, a FILETIME as Started is.
+  class Seen { public Entry Is; public long Started, Gone = long.MaxValue; }
+  /// Every program seen under a pid, the last one last: Windows gives a pid to another once its program has gone.
+  static readonly Dictionary<uint, List<Seen>> Kept = new Dictionary<uint, List<Seen>>();
+  static HashSet<uint> running = new HashSet<uint>();
+  static void Remember() {
+    HashSet<uint> now = new HashSet<uint>();
     IntPtr snapshot = CreateToolhelp32Snapshot(ProcessList, 0);
     Entry entry = new Entry();
     entry.Size = (uint)Marshal.SizeOf(typeof(Entry));
-    for (bool more = Process32FirstW(snapshot, ref entry); more; more = Process32NextW(snapshot, ref entry)) all[entry.Pid] = entry;
+    for (bool more = Process32FirstW(snapshot, ref entry); more; more = Process32NextW(snapshot, ref entry)) {
+      now.Add(entry.Pid);
+      if (running.Contains(entry.Pid)) {
+        Seen last = Last(entry.Pid);
+        if (last.Is.Parent == entry.Parent && last.Is.Name == entry.Name) continue;
+        last.Gone = DateTime.UtcNow.ToFileTimeUtc();
+      }
+      if (!Kept.ContainsKey(entry.Pid)) Kept[entry.Pid] = new List<Seen>();
+      Kept[entry.Pid].Add(new Seen { Is = entry, Started = Started(entry.Pid) });
+    }
     CloseHandle(snapshot);
-    return all;
+    foreach (uint pid in running) if (!now.Contains(pid)) Last(pid).Gone = DateTime.UtcNow.ToFileTimeUtc();
+    running = now;
   }
+  static Seen Last(uint pid) { List<Seen> under = Kept[pid]; return under[under.Count - 1]; }
   static long Started(uint pid) {
     IntPtr process = OpenProcess(QueryLimited, false, pid);
     if (process == IntPtr.Zero) return 0;
@@ -92,22 +108,30 @@ public static class ConsoleWindows {
     CloseHandle(process);
     return told ? started : 0;
   }
+  /// The program that had [pid] at [by], when a child of it started; 0 is a start Windows does not tell.
+  static Seen Under(uint pid, long by) {
+    List<Seen> under;
+    if (!Kept.TryGetValue(pid, out under)) return null;
+    for (int at = under.Count - 1; at >= 0; at--) if (by == 0 || under[at].Started <= by) return by <= under[at].Gone ? under[at] : null;
+    return null;
+  }
   static string Programs(uint pid) {
-    Dictionary<uint, Entry> all = Processes();
     StringBuilder programs = new StringBuilder();
-    Entry entry;
-    for (int depth = 0; depth < 32 && all.TryGetValue(pid, out entry); depth++, pid = entry.Parent)
-      programs.Append('|').Append(entry.Pid).Append('|').Append(Started(entry.Pid)).Append('|').Append(entry.Name);
+    Seen one = Under(pid, 0);
+    for (int depth = 0; depth < 32 && one != null; depth++, one = Under(one.Is.Parent, one.Started))
+      programs.Append('|').Append(one.Is.Pid).Append('|').Append(one.Started).Append('|').Append(one.Is.Name);
     return programs.ToString();
   }
   static List<string> Look(HashSet<IntPtr> known, bool first) {
     List<string> fresh = new List<string>();
+    Remember();
     EnumWindows(delegate (IntPtr window, IntPtr data) {
       StringBuilder name = new StringBuilder(256);
       GetClassName(window, name, name.Capacity);
       if (Array.IndexOf(Classes, name.ToString()) < 0 || (GetWindowLong(window, Style) & Visible) == 0 || !known.Add(window) || first) return true;
       uint pid;
       GetWindowThreadProcessId(window, out pid);
+      if (!running.Contains(pid)) Remember();
       fresh.Add(name + Programs(pid));
       return true;
     }, IntPtr.Zero);
