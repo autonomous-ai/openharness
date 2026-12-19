@@ -12,7 +12,7 @@ import { linkCodexProfile } from '../lib/codexProfiles.js'
 import { LOOK_MS } from './answered.js'
 import { NAME_MAX, SHARED_MAX } from './shared.js'
 import { createAccountStore, readAccountFolder, readAccountKeys, type AccountStore } from './store.js'
-import type { AccountEngine, Cooldown, Heard, SharedAccount, UsageWindow } from './types.js'
+import type { AccountEngine, Cooldown, Heard, SharedAccount, Stop, SwitchRecord, UsageWindow } from './types.js'
 
 /** A folder on a volume that does not answer: a look at it ends when [answer] is called. */
 const silent = vi.hoisted(() => ({ folder: '', looks: 0, answer: () => {} }))
@@ -826,6 +826,144 @@ describe('cooldowns', () => {
     const store = await started()
     const bad = { ...cooldown(Y), ...over } as Cooldown
     expect(await store.cool([cooldown(W), bad, null as unknown as Cooldown, cooldown(X)], now)).toEqual([cooldown(W), cooldown(X)])
+  })
+
+  it('a reading with room ends the limit older than it, and only that', async () => {
+    const week = cooldown(W, { window: 'seven_day' })
+    const store = await started()
+    await store.cool([cooldown(W), week], now)
+    expect(await store.endCooldown('claude', W, 'five_hour', undefined, NOW - 1)).toBeNull()
+    expect(await store.endCooldown('claude', X, 'five_hour', undefined, NOW + 1)).toBeNull()
+    expect(await store.endCooldown('codex', W, 'five_hour', undefined, NOW + 1)).toBeNull()
+    expect(store.limits(now)).toHaveLength(2)
+    expect(await store.endCooldown('claude', W, 'five_hour', undefined, NOW + 1)).toEqual(cooldown(W, { ended: NOW + 1 }))
+    expect(await store.endCooldown('claude', W, 'five_hour', undefined, NOW + 2)).toBeNull()
+    expect(store.limits(now)).toEqual([week])
+    // An older word of it from another computer does not bring it back, also after a restart.
+    const restarted = opened()
+    expect(await restarted.cool([cooldown(W)], now)).toEqual([])
+    expect(restarted.limits(now)).toEqual([week])
+    now = NOW + HOUR
+    expect(await store.endCooldown('claude', W, 'seven_day', undefined, now)).toBeNull()
+  })
+
+  it("a reading with room for one model ends that one's week, and the other stays", async () => {
+    const opus = cooldown(W, { window: 'model', model: 'Opus' }), sonnet = cooldown(W, { window: 'model', model: 'Sonnet' })
+    const store = await started()
+    await store.cool([opus, sonnet], now)
+    // With no model said, nothing tells whose week has room.
+    expect(await store.endCooldown('claude', W, 'model', undefined, NOW + 1)).toBeNull()
+    expect(await store.endCooldown('claude', W, 'model', 'Haiku', NOW + 1)).toBeNull()
+    expect(await store.endCooldown('claude', W, 'model', 'Sonnet', NOW + 1)).toEqual({ ...sonnet, ended: NOW + 1 })
+    expect(store.limits(now)).toEqual([opus])
+    // The same when another computer tells it: its end is of that model alone.
+    expect(await store.cool([{ ...opus, ended: NOW + 2 }, sonnet], now)).toEqual([{ ...opus, ended: NOW + 2 }])
+    expect(store.limits(now)).toEqual([])
+  })
+
+  it('picking an account at its limit sets that aside here until it ends, and it still shows', async () => {
+    const store = await started('a', 'b')
+    const b = id(store, 'b')
+    await store.setKey(id(store, 'a'), W); await store.setKey(b, X)
+    const week = cooldown(X, { window: 'seven_day', until: NOW + 2 * HOUR })
+    await store.cool([cooldown(W), cooldown(X), week], now)
+    await store.use('claude', b)
+    expect(store.cooldowns(now)).toEqual([cooldown(W)])
+    // The same one heard again, and a later word of it.
+    await store.cool([cooldown(X, { hitAt: NOW + 5 })], now)
+    expect(store.cooldowns(now)).toEqual([cooldown(W)])
+    expect(store.limits(now)).toHaveLength(3)
+    const again = opened()
+    expect(again.cooldowns(now)).toEqual([cooldown(W)])
+    // The week's own ends later. A limit met after the first one ended counts.
+    now = NOW + HOUR
+    const next = cooldown(X, { until: NOW + 6 * HOUR, hitAt: now })
+    await again.cool([next], now)
+    expect(again.cooldowns(now)).toEqual([next])
+    // Nothing is set aside for a pick of one with room, and what is over goes from the file.
+    await again.use('claude', id(store, 'a'))
+    expect(JSON.parse(readFileSync(file(), 'utf8')).aside).toEqual([expect.objectContaining({ key: X, window: 'seven_day' })])
+  })
+})
+
+describe('what the switch keeps', () => {
+  const stop = (over: Partial<Stop> = {}): Stop => ({
+    id: 'stop-1', agentId: 'agent-1', engine: 'claude', window: 'five_hour', model: null, resetsAt: NOW + HOUR, at: NOW, ...over,
+  })
+  const switching = (over: Partial<SwitchRecord> = {}): SwitchRecord => ({
+    agentId: 'agent-1', engine: 'claude', stop: 'stop-1', from: 'from', to: 'to', by: 'auto', named: false, self: false,
+    mayEnd: false, step: 'waiting', said: false, creationId: 'creation', inputId: 'input', at: NOW, ...over,
+  })
+  const kept = () => JSON.parse(readFileSync(file('accounts-state.json'), 'utf8'))
+
+  it('when the person last picked: the later of the account in use, for its engine, and the one for that agent', async () => {
+    const store = await started('a')
+    expect(store.pickedAt('claude', 'agent-1')).toBe(0)
+    await store.pickFor('agent-1', NOW + 5)
+    now = NOW + 10
+    await store.use('claude', id(store, 'a'))
+    for (const each of [store, opened()]) {
+      expect(['agent-1', 'agent-2'].map((agent) => each.pickedAt('claude', agent))).toEqual([NOW + 10, NOW + 10])
+      expect(['agent-1', 'agent-2'].map((agent) => each.pickedAt('codex', agent))).toEqual([NOW + 5, 0])
+    }
+    await store.pickFor('agent-1', NOW + 20)
+    expect(['agent-1', 'agent-2'].map((agent) => store.pickedAt('claude', agent))).toEqual([NOW + 20, NOW + 10])
+    // A folder that is gone is no pick.
+    now = NOW + 30
+    await store.use('claude', 'nobody')
+    expect(store.pickedAt('claude', 'agent-2')).toBe(NOW + 10)
+  })
+
+  it('a stop that was answered, over a restart too, until its reset', async () => {
+    const store = await started()
+    await store.handle(stop())
+    await store.handle(stop({ id: 'stop-2', resetsAt: null }))
+    for (const each of [store, opened()]) expect(['stop-1', 'stop-2', 'stop-3'].map((one) => each.handled(one))).toEqual([true, true, false])
+    // Past it no stop counts, so nothing is kept of it. One that names no reset lasts 5 hours.
+    now = NOW + HOUR
+    await store.handle(stop({ id: 'stop-3', resetsAt: NOW + 2 * HOUR }))
+    expect(kept().handled.map((each: { id: string }) => each.id)).toEqual(['stop-2', 'stop-3'])
+  })
+
+  it('one switch for each agent, at its last step, over a restart too; one of more than a day ago is none', async () => {
+    const store = await started()
+    await store.saveSwitch(switching())
+    await store.saveSwitch(switching({ step: 'copying' }))
+    await store.saveSwitch(switching({ agentId: 'agent-2', stop: null, by: 'tap', at: NOW + HOUR }))
+    for (const each of [store, opened()]) {
+      expect(each.switches(now)).toEqual([switching({ step: 'copying' }), switching({ agentId: 'agent-2', stop: null, by: 'tap', at: NOW + HOUR })])
+      expect(each.switches(NOW + 24.5 * HOUR).map((one) => one.agentId)).toEqual(['agent-2'])
+    }
+    await store.endSwitch('agent-1')
+    expect(opened().switches(now).map((one) => one.agentId)).toEqual(['agent-2'])
+  })
+
+  it('nothing of an agent that is there no more', async () => {
+    const store = await started()
+    for (const agentId of ['agent-1', 'agent-2']) {
+      await store.pickFor(agentId, NOW)
+      await store.handle(stop({ id: `of ${agentId}`, agentId }))
+      await store.saveSwitch(switching({ agentId }))
+    }
+    await store.onlyAgents(['agent-2', 'agent-3'])
+    const { picks, handled, switches } = kept()
+    expect([picks, handled, switches].map((list) => list.map((each: { agentId: string }) => each.agentId))).toEqual([['agent-2'], ['agent-2'], ['agent-2']])
+  })
+
+  it('256 agents at most, the newest', async () => {
+    const store = await started()
+    for (let i = 0; i <= 256; i++) await store.pickFor(`agent-${i}`, NOW + i)
+    expect([store.pickedAt('claude', 'agent-0'), store.pickedAt('claude', 'agent-1')]).toEqual([0, NOW + 1])
+    expect(kept().picks).toHaveLength(256)
+  })
+
+  it.each<[string, object]>([
+    ['no agent', { agentId: 7 }], ['another engine', { engine: 'gemini' }], ['another step', { step: 'flying' }],
+    ['nobody who asked', { by: 'cat' }], ['a stop that is none', { stop: 4 }], ['no time', { at: 'noon' }],
+    ['no account to go to', { to: null }], ['no id for its message', { inputId: undefined }],
+  ])('a switch in the file with %s is dropped, its neighbors stay', async (_, over) => {
+    writeFileSync(file('accounts-state.json'), JSON.stringify({ switches: [{ ...switching(), ...over }, switching({ agentId: 'agent-2' })] }), { mode: 0o600 })
+    expect((await started()).switches(now)).toEqual([switching({ agentId: 'agent-2' })])
   })
 })
 

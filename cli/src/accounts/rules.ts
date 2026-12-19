@@ -12,7 +12,8 @@ const ROOM_MS = 60 * 60_000
 
 type WindowName = Pick<UsageWindow, 'window' | 'model'>
 const named = ({ window, model }: WindowName): WindowName => ({ window, ...(model === undefined ? {} : { model }) })
-const untilOf = ({ resetsAt, at }: Pick<UsageWindow, 'resetsAt' | 'at'>): number => resetsAt ?? at + NO_RESET_MS
+/** When a limit with that reset, met or read [at], ends. */
+export const untilOf = ({ resetsAt, at }: Pick<UsageWindow, 'resetsAt' | 'at'>): number => resetsAt ?? at + NO_RESET_MS
 
 /** The limits a reading of the account [key] shows, and the windows it shows room in, with when it did. A spent window
  *  whose reset has passed says neither: nothing has been read since. */

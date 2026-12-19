@@ -1,9 +1,11 @@
 /**
  * What the accounts service keeps, in two files of this computer, and the one writer of both:
  * - `accounts.json`: the account folders, whose each was when last read, the one in use, the removed; by key, the names,
- *   places and numbers (shared.ts), also of accounts only other computers have; and what each linked computer last said.
- *   An account is its key there: no email, organization, plan or login.
- * - `accounts-state.json`: the cooldowns.
+ *   places and numbers (shared.ts), also of accounts only other computers have; the limits set aside here, and when one
+ *   was last picked; and what each linked computer last said. An account is its key there: no email, organization, plan
+ *   or login.
+ * - `accounts-state.json`: the cooldowns, and of each agent the stops that were answered, its switch under way and when the
+ *   person picked an account for it.
  *
  * Read once at the start, then answered from memory. Each change is written in turn, and its promise ends once it is on
  * the disk: one whose write fails changes nothing.
@@ -23,17 +25,25 @@ import { errorKind } from '../lib/log.js'
 import { warmLoginShellEnvironment } from '../lib/loginShellEnv.js'
 import { AtomicWriteUnconfirmed, atomicWriteJsonAsync, jsonObject, probeState, requireState } from '../lib/secureState.js'
 import { answered, isNoAnswer, noAnswer } from './answered.js'
-import { newest } from './rules.js'
+import { newest, untilOf } from './rules.js'
 import {
   AHEAD_MAX_MS, byPlace, changeAt, dealt, fields, isName, KEY, merged, numbersOf, SHARED_MAX, sharedFrom,
 } from './shared.js'
-import type { Account, AccountEngine, Cooldown, Heard, LimitWindow, SharedAccount, UsageWindow } from './types.js'
+import type {
+  Account, AccountEngine, Cooldown, Heard, LimitWindow, SharedAccount, Stop, SwitchBy, SwitchRecord, UsageWindow,
+} from './types.js'
 
 const ENGINES: readonly AccountEngine[] = ['claude', 'codex']
+const SWITCH_BY: readonly SwitchBy[] = ['tap', 'agent', 'auto']
+const STEPS: readonly SwitchRecord['step'][] = ['waiting', 'copying', 'restarting', 'saying']
 const WINDOWS: readonly LimitWindow[] = ['five_hour', 'seven_day', 'model']
 const ACCOUNTS_FILE = 'accounts.json'
 const STATE_FILE = 'accounts-state.json'
 const COOLDOWNS_MAX = 64
+/** Agents with a pick, an answered stop or a switch: the newest of each. */
+const AGENTS_MAX = 256
+/** A switch that long under way is over, whatever became of it. */
+const SWITCH_MS = 24 * 60 * 60_000
 /** Of one linked computer: accounts an engine, and readings of each. */
 const HEARD_ACCOUNTS_MAX = 32
 const HEARD_WINDOWS_MAX = 8
@@ -66,7 +76,8 @@ export interface AccountStore {
   list(engine: AccountEngine): Account[]
   /** System default when none is picked, or the one that is has gone. */
   inUse(engine: AccountEngine): Account
-  /** False: no such account, or its folder is gone. */
+  /** Also sets the limits that account is at aside, here alone, each until it ends. False: no such account, or its folder
+   *  is gone. */
   use(engine: AccountEngine, id: string): Promise<boolean>
   /** The person read that System default's account is an added one too, and need not be told again while it is. */
   dismiss(engine: AccountEngine): Promise<void>
@@ -87,12 +98,31 @@ export interface AccountStore {
   add(engine: AccountEngine, home: string): Promise<Account>
   /** A mark here: the lists of linked folders are the models service's to write. */
   remove(id: string): Promise<void>
+  /** What is chosen by: none ended, none set aside here. */
+  cooldowns(now: number): Cooldown[]
   /** What is shown: none ended. */
   limits(now: number): Cooldown[]
   /** What another computer is told: the ended ones too, as one that missed an end would bring that limit back. */
   held(now: number): Cooldown[]
   /** The ones that changed anything. */
   cool(entries: readonly Cooldown[], now: number): Promise<Cooldown[]>
+  /** A reading taken [at] shows room: the cooldown with its `ended`, for the other computers. Null when none is older.
+   *  [model]: whose week it is, for `model`. One model's room ends no other's. */
+  endCooldown(
+    engine: AccountEngine, key: string, window: LimitWindow, model: string | undefined, at: number,
+  ): Promise<Cooldown | null>
+  /** When the person last picked for that agent: the account in use here, or one for it alone. 0: never. */
+  pickedAt(engine: AccountEngine, agentId: string): number
+  pickFor(agentId: string, at: number): Promise<void>
+  /** Whether that stop was answered, by whoever or whatever. */
+  handled(stopId: string): boolean
+  handle(stop: Stop): Promise<void>
+  switches(now: number): SwitchRecord[]
+  /** In place of the one that agent has. */
+  saveSwitch(record: SwitchRecord): Promise<void>
+  endSwitch(agentId: string): Promise<void>
+  /** [agentIds]: those that are there. What is kept of any other goes. */
+  onlyAgents(agentIds: readonly string[]): Promise<void>
   /** What a linked computer said, in place of all it said before. Of an account it still names the newest readings stay
    *  until their reset: its service has them in memory alone, so none after a restart. */
   heard(entry: Heard): Promise<void>
@@ -128,12 +158,18 @@ interface Folder {
 
 type Limit = Pick<Cooldown, 'engine' | 'key' | 'window' | 'model' | 'until'>
 
-interface Accounts { folders: Folder[]; accounts: SharedAccount[]; heard: Heard[] }
-interface State { cooldowns: Cooldown[] }
+/** `aside`: the limits the person picked an account in spite of. `picked`: when they last picked one. */
+interface Accounts {
+  folders: Folder[]; accounts: SharedAccount[]; aside: Limit[]; picked: Partial<Record<AccountEngine, number>>; heard: Heard[]
+}
+interface PickedFor { agentId: string; at: number }
+/** An answered stop, until it would count no more. */
+interface Handled { id: string; agentId: string; until: number }
+interface State { cooldowns: Cooldown[]; picks: PickedFor[]; handled: Handled[]; switches: SwitchRecord[] }
 
 export function createAccountStore(dataDir: string, deps: StoreDeps): AccountStore {
   const accounts = stateFile<Accounts>(join(dataDir, ACCOUNTS_FILE), (value) => accountsFrom(value, deps))
-  const state = stateFile<State>(join(dataDir, STATE_FILE), ({ cooldowns }) => ({ cooldowns: cooldownsFrom(cooldowns, deps.now()) }))
+  const state = stateFile<State>(join(dataDir, STATE_FILE), (value) => stateFrom(value, deps.now()))
   let last: Promise<unknown> = Promise.resolve()
 
   /** One change at a time, each made on a copy of what the last one left: [make]'s answer is given once that is saved. */
@@ -226,6 +262,11 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
       if (!picked) return false
       for (const folder of ofEngine) delete folder.inUse
       picked.inUse = true
+      const now = deps.now()
+      draft.picked[engine] = now
+      const at = limits(now).filter((each) => each.engine === engine && each.key === picked.key).map(limitOf)
+      const others = draft.aside.filter((each) => each.until > now && !at.some((one) => isSameLimit(one, each)))
+      draft.aside = lastEnding([...others, ...at])
       return true
     }),
     dismiss: (engine) => change(accounts, (draft) => {
@@ -301,6 +342,10 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
       folder.removed = true
       delete folder.inUse
     }),
+    cooldowns: (now) => {
+      const aside = accounts.kept().aside.filter((each) => each.until > now)
+      return limits(now).filter((each) => !aside.some((one) => isSameLimit(one, each)))
+    },
     limits,
     held,
     cool: (entries, now) => change(state, (draft) => {
@@ -313,6 +358,35 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
       }
       draft.cooldowns = lastEnding(after)
       return draft.cooldowns.filter((each) => !before.some((one) => isDeepStrictEqual(one, each)))
+    }),
+    endCooldown: (engine, key, window, model, at) => change(state, (draft) => {
+      const cooling = draft.cooldowns.find((each) => isSameLimit(each, { engine, key, window, model })
+        && each.until > deps.now() && each.ended === undefined && each.hitAt <= at)
+      if (!cooling) return null
+      cooling.ended = at
+      return cooling
+    }),
+    pickedAt: (engine, agentId) =>
+      Math.max(accounts.kept().picked[engine] ?? 0, state.kept().picks.find((each) => each.agentId === agentId)?.at ?? 0),
+    pickFor: (agentId, at) => change(state, (draft) => {
+      draft.picks = newestAgents([...draft.picks.filter((each) => each.agentId !== agentId), { agentId, at }])
+    }),
+    handled: (stopId) => state.kept().handled.some((each) => each.id === stopId),
+    handle: (stop) => change(state, (draft) => {
+      const { id, agentId } = stop, now = deps.now()
+      draft.handled = [...draft.handled.filter((each) => each.id !== id && each.until > now), { id, agentId, until: untilOf(stop) }].slice(-AGENTS_MAX)
+    }),
+    switches: (now) => state.kept().switches.filter((each) => now - each.at < SWITCH_MS),
+    saveSwitch: (record) => change(state, (draft) => {
+      const at = draft.switches.findIndex((each) => each.agentId === record.agentId)
+      draft.switches = newestAgents(at < 0 ? [...draft.switches, record] : draft.switches.with(at, record))
+    }),
+    endSwitch: (agentId) => change(state, (draft) => {
+      draft.switches = draft.switches.filter((each) => each.agentId !== agentId)
+    }),
+    onlyAgents: (agentIds) => change(state, (draft) => {
+      const there = new Set(agentIds), isThere = (each: { agentId: string }) => there.has(each.agentId)
+      Object.assign(draft, { picks: draft.picks.filter(isThere), handled: draft.handled.filter(isThere), switches: draft.switches.filter(isThere) })
     }),
     heard: (entry) => change(accounts, (draft) => {
       const said = heardFrom(entry, deps.now() + AHEAD_MAX_MS)
@@ -540,6 +614,12 @@ const isSameLimit = (a: Omit<Limit, 'until'>, b: Omit<Limit, 'until'>): boolean 
 const lastEnding = <T extends Limit>(limits: readonly T[]): T[] =>
   [...limits].sort((a, b) => b.until - a.until).slice(0, COOLDOWNS_MAX)
 
+const newestAgents = <T extends { at: number }>(all: readonly T[]): T[] => {
+  if (all.length <= AGENTS_MAX) return [...all]
+  const oldest = new Set([...all].sort((a, b) => a.at - b.at).slice(0, all.length - AGENTS_MAX))
+  return all.filter((each) => !oldest.has(each))
+}
+
 /** Two words of one limit: each part's latest, so that every computer makes the same of them, whichever it hears first. */
 const laterOf = (a: Cooldown, b: Cooldown): Cooldown =>
   cooldown({ ...a, until: Math.max(a.until, b.until) }, Math.max(a.hitAt, b.hitAt), Math.max(a.ended ?? -1, b.ended ?? -1))
@@ -553,6 +633,7 @@ const cooldown = (limit: Limit, hitAt: number, ended: number | undefined): Coold
 const items = (value: unknown): unknown[] => Array.isArray(value) ? value : []
 const isEngine = (value: unknown): value is AccountEngine => ENGINES.includes(value as AccountEngine)
 const isKey = (value: unknown): value is string => typeof value === 'string' && KEY.test(value)
+const isId = (value: unknown): value is string => typeof value === 'string' && value !== ''
 const isTime = (value: unknown, latest: number): value is number =>
   Number.isSafeInteger(value) && (value as number) >= 0 && (value as number) <= latest
 
@@ -565,10 +646,39 @@ function accountsFrom(value: Record<string, unknown>, deps: StoreDeps): Accounts
       ...folders.filter((folder) => folder.home !== null),
     ],
     accounts: sharedFrom(value.accounts, ANY_TIME),
+    aside: items(value.aside).flatMap((entry) => limitFrom(entry, ANY_TIME) ?? []),
+    picked: Object.fromEntries(ENGINES.flatMap((engine) => {
+      const at = fields(value.picked)[engine]
+      return isTime(at, ANY_TIME) ? [[engine, at]] : []
+    })),
     heard: items(value.heard).flatMap((entry) => heardFrom(entry, ANY_TIME) ?? []),
   }
   for (const folder of from.folders) if (folder.home !== null && !folder.removed) stand(from, folder, deps.now())
   return from
+}
+
+const stateFrom = (value: Record<string, unknown>, now: number): State => ({
+  cooldowns: cooldownsFrom(value.cooldowns, now),
+  picks: items(value.picks).flatMap((entry) => {
+    const { agentId, at } = fields(entry)
+    return isId(agentId) && isTime(at, ANY_TIME) ? [{ agentId, at }] : []
+  }),
+  handled: items(value.handled).flatMap((entry) => {
+    const { id, agentId, until } = fields(entry)
+    return isId(id) && isId(agentId) && isTime(until, ANY_TIME) ? [{ id, agentId, until }] : []
+  }),
+  switches: items(value.switches).flatMap((entry) => switchFrom(entry) ?? []),
+})
+
+function switchFrom(entry: unknown): SwitchRecord | null {
+  const { agentId, engine, stop, from, to, by, named, self, mayEnd, step, said, creationId, inputId, at } = fields(entry)
+  if (!isId(agentId) || !isEngine(engine) || (stop !== null && !isId(stop)) || !isId(from) || !isId(to)) return null
+  if (!SWITCH_BY.includes(by as SwitchBy) || !STEPS.includes(step as SwitchRecord['step'])) return null
+  if (!isId(creationId) || !isId(inputId) || !isTime(at, ANY_TIME)) return null
+  return {
+    agentId, engine, stop, from, to, by: by as SwitchBy, named: named === true, self: self === true, mayEnd: mayEnd === true,
+    step: step as SwitchRecord['step'], said: said === true, creationId, inputId, at,
+  }
 }
 
 function folderFrom(entry: unknown): Folder | null {
