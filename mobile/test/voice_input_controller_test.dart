@@ -149,7 +149,7 @@ void main() {
 
     expect(voice.transcript, isEmpty);
     expect(voice.notice, VoiceNotice.noWordsHeard);
-    expect(voice.kept?.why, VoiceKeptWhy.failed);
+    expect(voice.kept?.why, VoiceKeptWhy.empty);
   });
 
   test('a silent microphone is said so, and nothing is uploaded', () async {

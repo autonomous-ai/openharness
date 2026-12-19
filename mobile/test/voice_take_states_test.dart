@@ -86,6 +86,25 @@ void main() {
       });
     });
 
+    test('in Japanese, written with no spaces, new words are text that '
+        'grows', () {
+      fakeAsync((async) {
+        language.value = 'ja';
+        start(async);
+        speak(async, 2000);
+        backend.socket.partial('こんにちは');
+        async.flushMicrotasks();
+        speak(async, 2000);
+        backend.socket.partial('こんにちは世界');
+        async.flushMicrotasks();
+        speak(async, 2000);
+        expect(voice.liveLine, isNull);
+        speak(async, 1100);
+        expect(voice.liveLine, VoiceNotice.noWordsYet);
+        voice.clear();
+      });
+    });
+
     test('3 s under the silence peak is no sound from the mic, until a voice '
         'comes', () {
       fakeAsync((async) {
@@ -106,6 +125,64 @@ void main() {
         async.flushMicrotasks();
         expect(voice.liveLine, VoiceNotice.livePaused);
         expect(voice.status, VoiceInputStatus.listening);
+        voice.clear();
+      });
+    });
+  });
+
+  group('live words that never start', () {
+    test('a sign-in that cannot be had: paused, at once', () {
+      fakeAsync((async) {
+        backend.tokenFails = true;
+        start(async);
+        expect(voice.liveLine, VoiceNotice.livePaused);
+        voice.clear();
+      });
+    });
+
+    test('an upgrade that never comes: paused once it is given up, with no '
+        'buffer to say so', () {
+      fakeAsync((async) {
+        backend.readyAtOnce = false;
+        start(async);
+        var told = 0;
+        voice.addListener(() => told++);
+        async.elapse(const Duration(seconds: 3));
+        expect(voice.liveLine, VoiceNotice.livePaused);
+        expect(told, greaterThan(0), reason: 'the page is told');
+        voice.clear();
+      });
+    });
+
+    test('a ready that never comes: paused once it is given up', () {
+      fakeAsync((async) {
+        backend.neverReady = true;
+        start(async);
+        async.elapse(const Duration(seconds: 4));
+        expect(voice.liveLine, VoiceNotice.livePaused);
+        voice.clear();
+      });
+    });
+
+    test('too many takes says so while the take runs, not paused', () {
+      fakeAsync((async) {
+        backend.refusals.add(429);
+        start(async);
+        expect(voice.liveLine, VoiceNotice.tooManyTakes);
+        voice.clear();
+      });
+    });
+
+    test('a spent day says when it comes back while the take runs', () {
+      fakeAsync((async) {
+        start(async);
+        backend.socket.say({
+          'type': 'error',
+          'code': 'DAILY_VOICE_LIMIT_REACHED',
+          'resetAt': DateTime(2026, 12, 20, 7).toUtc().toIso8601String(),
+        });
+        async.flushMicrotasks();
+        expect(voice.liveLine, 'Voice limit reached · resets 07:00');
         voice.clear();
       });
     });
@@ -211,6 +288,35 @@ void main() {
         start(async);
         expect(voice.kept, isNull);
         voice.clear();
+      });
+    });
+
+    test('signing out stops a Retry on its way: nothing sent, nothing kept '
+        'again', () {
+      fakeAsync((async) {
+        start(async);
+        speak(async, 500);
+        batch.error = offline;
+        backend.socket.drop();
+        unawaited(voice.submit(deliver));
+        async.flushMicrotasks();
+        expect(voice.kept, isNotNull);
+
+        batch.error = null;
+        final answer = batch.pending = Completer<String>();
+        unawaited(voice.retryKept(deliver));
+        async.flushMicrotasks();
+        expect(voice.retrying, isTrue);
+
+        VoiceInputController.forgetKeptTakes();
+        expect(batch.calls.last.cancel.isCancelled, isTrue);
+        answer.complete('đã đăng xuất');
+        async.flushMicrotasks();
+
+        expect(delivered, isEmpty);
+        expect(voice.kept, isNull);
+        expect(voice.status, VoiceInputStatus.idle);
+        expect(voice.transcript, isEmpty);
       });
     });
 
@@ -324,6 +430,61 @@ void main() {
       voice.undo();
       expect(voice.kept?.why, VoiceKeptWhy.back);
       expect(delivered, isEmpty);
+    });
+  });
+
+  group('a cancel after an earlier take', () {
+    /// Cancels the take now running and checks the mic stopped, and the kept take is this one's.
+    void expectCancelStopsTheMic(FakeAsync async, {required int stopsBefore}) {
+      speak(async, 700);
+      voice.cancel();
+      async.flushMicrotasks();
+      expect(recorder.stops, stopsBefore + 1, reason: 'the mic is stopped');
+      expect(recorder.recording, isFalse);
+      expect(voice.undoable, isTrue);
+      expect(voice.kept!.length, const Duration(milliseconds: 700));
+    }
+
+    test('a take cleared while its mic stops leaves nothing behind', () {
+      fakeAsync((async) {
+        start(async);
+        speak(async, 400);
+        recorder.stopGate = Completer<void>();
+        final gate = recorder.stopGate!;
+        unawaited(voice.submit(deliver));
+        async.flushMicrotasks();
+        voice.clear();
+        gate.complete();
+        async.flushMicrotasks();
+
+        start(async);
+        expectCancelStopsTheMic(async, stopsBefore: 1);
+      });
+    });
+
+    test('a silent take leaves nothing behind', () {
+      fakeAsync((async) {
+        start(async);
+        speak(async, 400, amplitude: 0);
+        unawaited(voice.submit(deliver));
+        async.flushMicrotasks();
+        expect(voice.notice, VoiceNotice.noSound);
+
+        start(async);
+        expectCancelStopsTheMic(async, stopsBefore: 1);
+      });
+    });
+
+    test('a cancel while listening stops the mic, and nothing more is kept '
+        'from it', () {
+      fakeAsync((async) {
+        start(async);
+        expectCancelStopsTheMic(async, stopsBefore: 0);
+        recorder.speak(500);
+        async.elapse(const Duration(seconds: 3));
+        expect(voice.kept!.length, const Duration(milliseconds: 700));
+        expect(voice.liveLine, isNull);
+      });
     });
   });
 

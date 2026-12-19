@@ -61,9 +61,16 @@ class FakeVoiceRecorder implements VoiceRecorder {
     _spoken.clear();
   }
 
+  /// Holds the next [stop] open until completed: the microphone letting go.
+  Completer<void>? stopGate;
+
   @override
   Future<VoiceTake?> stop() async {
     stops++;
+    if (stopGate case final gate?) {
+      stopGate = null;
+      await gate.future;
+    }
     recording = false;
     _onPcm = null;
     if (_spoken.isEmpty) return captured;
@@ -139,6 +146,12 @@ class FakeVoiceStreamBackend {
   /// Upgrades are accepted, and `ready` said, as soon as a socket is dialled.
   bool readyAtOnce = true;
 
+  /// Upgrades are accepted, but `ready` never comes.
+  bool neverReady = false;
+
+  /// The sign-in cannot be had.
+  bool tokenFails = false;
+
   FakeVoiceSocket get socket => sockets.last;
 
   VoiceStreamDial get dial => (
@@ -146,6 +159,7 @@ class FakeVoiceStreamBackend {
         Uri.parse('wss://test.invalid/api/voice-stream-ws?lang=$lang'),
     token: (force, failed) async {
       tokens.add((force: force, failed: failed));
+      if (tokenFails) throw Exception('signed out');
       return force ? 'fresh-token' : 'token-${tokens.length}';
     },
     connect: (url, token) {
@@ -153,6 +167,8 @@ class FakeVoiceStreamBackend {
       sockets.add(socket);
       if (refusals.isNotEmpty) {
         socket.refuse(refusals.removeAt(0));
+      } else if (neverReady) {
+        socket.accept();
       } else if (readyAtOnce) {
         socket
           ..accept()

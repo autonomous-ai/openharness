@@ -215,6 +215,9 @@ class VoiceStream {
   /// No live words are coming: the socket failed to open, was lost, or was refused.
   bool get down => _phase == _Phase.gone && !_closed;
 
+  /// The backend's limits said no: a final answer, said as such.
+  VoiceStreamRefused? get refusal => _refusal;
+
   /// Two parts of one take's words, in the take's language.
   String join(String first, String second) => [
     first.trim(),
@@ -422,9 +425,10 @@ class VoiceStream {
     _queue.clear();
     if (_finishing) {
       _settle(VoiceStreamFailed(_confirmed, _confirmedMs));
-    } else if (wasLive) {
-      // Mid-take: the card says so at once, and the measures count it.
-      _lost = true;
+    } else {
+      // Mid-take, or before the live words ever started: the line says so at once. Lost when it
+      // was live, for the measures.
+      if (wasLive) _lost = true;
       onChange?.call();
     }
   }
@@ -437,7 +441,11 @@ class VoiceStream {
     _final?.cancel();
     _final = null;
     _queue.clear();
-    if (_finishing) _settle(refusal);
+    if (_finishing) {
+      _settle(refusal);
+    } else {
+      onChange?.call();
+    }
   }
 
   void _settle(VoiceStreamEnd end) {

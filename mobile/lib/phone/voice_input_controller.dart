@@ -75,8 +75,19 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
   /// Signing out: every kept take goes, as the account's other data does (design §1).
   static void forgetKeptTakes() {
     for (final voice in _alive) {
-      voice._dropKept();
+      voice._forgetKept();
     }
+  }
+
+  /// The kept take goes, and with it a Retry or a transcription on its way: its words must not be
+  /// sent, nor the take kept again, once the session that said them is gone.
+  void _forgetKept() {
+    if (_status == VoiceInputStatus.transcribing) {
+      _abandonTake();
+      _words = _noWords;
+      _setStatus(VoiceInputStatus.idle);
+    }
+    _dropKept();
   }
 
   /// How long voice must run with no new word before the card says so, and then that the audio is
@@ -148,7 +159,7 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
   /// live lines are timed by ([liveLine]).
   int _voicedSinceWord = 0;
   int _silentFor = 0;
-  int _wordCount = 0;
+  int _heardLength = 0;
 
   /// Ends the take as cut off when the microphone stops delivering; armed by its first buffer.
   Timer? _stall;
@@ -235,6 +246,11 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
     if (_status != VoiceInputStatus.listening || _pretending != null) {
       return null;
     }
+    if (_stream?.refusal case final refusal?) {
+      return refusal.daily
+          ? VoiceNotice.limitReached(refusal.resetAt)
+          : VoiceNotice.tooManyTakes;
+    }
     if (_stream?.down ?? false) return VoiceNotice.livePaused;
     if (_silentFor >= noSoundAfter.inMilliseconds) return VoiceNotice.noSound;
     if (_stream == null) return null;
@@ -307,7 +323,12 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
     if (_disposed) return;
     final listening =
         _status == VoiceInputStatus.listening && _pretending == null;
-    final recording = _recording;
+    // ⚠️ **The audio in hand only while it is transcribed.** Recording, the take's audio is still on
+    // the mic, which has to be stopped to keep it — an older take's audio left here kept that
+    // instead and left the mic running.
+    final recording = _status == VoiceInputStatus.transcribing
+        ? _recording
+        : null;
     final heard = _wordsSoFar;
     // Not [clear]: that throws the microphone's audio away, and this keeps it.
     _abandonTake(stopMic: !listening);
@@ -358,12 +379,7 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
       _retrying = false;
       _recording = null;
       if (words.isEmpty) {
-        _keep(
-          kept._recording,
-          kept.words,
-          VoiceKeptWhy.failed,
-          line: VoiceNotice.noWordsHeard,
-        );
+        _keep(kept._recording, kept.words, VoiceKeptWhy.empty);
         return;
       }
       _kept = null;
@@ -479,7 +495,8 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
     _heardVoice = false;
     _voicedSinceWord = 0;
     _silentFor = 0;
-    _wordCount = 0;
+    _heardLength = 0;
+    _recording = null;
     // A new take replaces the kept one: one take is kept at most.
     _kept = null;
     if (pretend != null && pretend() != null) {
@@ -529,10 +546,11 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
       onChange: () {
         if (!identical(_stream, stream)) return;
         _words = (settled: stream.settled, unsettled: stream.unsettled);
-        // A new word: the "no words" lines are timed from here.
-        final count = _countWords(_wordsSoFar);
-        if (count > _wordCount) _voicedSinceWord = 0;
-        _wordCount = count;
+        // New words: the "no words" lines are timed from here. Counted as text that grows, not as
+        // words between spaces, which Japanese is written without.
+        final length = _wordsSoFar.length;
+        if (length > _heardLength) _voicedSinceWord = 0;
+        _heardLength = length;
         _notify();
       },
     );
@@ -761,7 +779,9 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
     final stream = _stream;
     _stall?.cancel();
     try {
-      final recording = _recording = await _recorder.stop();
+      final recording = await _recorder.stop();
+      // Again once the mic has let go: a late buffer must not arm it for a take that is over.
+      _stall?.cancel();
       if (take != _take) return _Take.failed;
       appLog.info(
         'voice',
@@ -783,6 +803,8 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
         _setStatus(VoiceInputStatus.idle, notice: VoiceNotice.noSound);
         return _Take.failed;
       }
+      // In hand while it is transcribed, and only then: what a take called off now is kept from.
+      _recording = recording;
       final language = _language.value;
       final cancel = _upload = CancelToken();
       final heard = await _hear(recording, stream, language, cancel, take);
@@ -799,12 +821,7 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
         return _Take.failed;
       }
       if (words.isEmpty) {
-        _keep(
-          recording,
-          '',
-          VoiceKeptWhy.failed,
-          line: VoiceNotice.noWordsHeard,
-        );
+        _keep(recording, '', VoiceKeptWhy.empty);
         return _Take.failed;
       }
       _heard = _joinWords(_heard, words);
@@ -1101,8 +1118,11 @@ class _TakeLevel implements ValueListenable<double> {
 
 /// Why a take is kept ([VoiceInputController.kept]), and the line that says so.
 enum VoiceKeptWhy {
-  /// Its words could not be had, or came back empty.
+  /// Its words could not be had.
   failed(VoiceNotice.notTranscribed),
+
+  /// It was heard, and came back with no words.
+  empty(VoiceNotice.noWordsHeard),
 
   /// Nothing reached the backend.
   offline(VoiceNotice.offline),
@@ -1121,6 +1141,11 @@ enum VoiceKeptWhy {
 
   const VoiceKeptWhy(this.line);
   final String line;
+
+  /// A tap on the mic tries it again: its words were lost on the way, not missing from it. After
+  /// no words or a limit, a tap is a new take, as tap-to-talk always is; Retry stays on the card.
+  bool get retriesOnTap =>
+      this == failed || this == offline || this == interrupted;
 }
 
 /// The one take kept on this phone: what was heard of it and, private to the controller, its
@@ -1144,9 +1169,6 @@ class VoiceKept {
 
   Duration get length => _recording.length;
 }
-
-int _countWords(String text) =>
-    text.trim().split(RegExp(r'\s+')).where((word) => word.isNotEmpty).length;
 
 /// A take's words as the captions card shows them: [settled] no longer change, [unsettled] may.
 typedef VoiceWords = ({String settled, String unsettled});

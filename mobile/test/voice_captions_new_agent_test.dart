@@ -116,4 +116,55 @@ void main() {
     expect(batch.calls, hasLength(1));
     await tester.pump(const Duration(seconds: 2));
   });
+
+  testWidgets('live words that never start: said at once under the card', (
+    tester,
+  ) async {
+    final app = AppNotifier(
+      config: AppConfig.dev,
+      authSession: AuthSession(),
+      configStore: null,
+      connectionForTest: (_) => _Conn(),
+    );
+    const ready = Machine(
+      machineId: 'ready',
+      authMode: MachineAuthMode.remote,
+      name: 'Studio',
+    );
+    app.machines = [ready];
+    app.machineStates['ready'] = MachineState(ready)
+      ..nodeOnline = true
+      ..connectionStatus = ConnectionStatus.connected
+      ..agentLoadStatus = AgentLoadStatus.loaded;
+    final language = ValueNotifier('vi');
+    final backend = FakeVoiceStreamBackend()..tokenFails = true;
+    final voice = VoiceInputController(
+      transcriber: FakeTranscriber().call,
+      recorder: FakeVoiceRecorder(),
+      language: language,
+      stream: backend.dial,
+    );
+    addTearDown(() {
+      voice.dispose();
+      language.dispose();
+      app.dispose();
+    });
+    await tester.binding.setSurfaceSize(const Size(375, 667));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: NewAgentPage(notifier: app, machineId: 'ready', voice: voice),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final fieldMic = find.byType(TtyFieldMic);
+    await tester.ensureVisible(fieldMic);
+    await tester.pumpAndSettle();
+    await tester.tap(fieldMic);
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('live words paused · still recording'), findsOneWidget);
+    voice.clear();
+    await tester.pump();
+  });
 }

@@ -202,6 +202,40 @@ void main() {
     expect(card, findsNothing);
   });
 
+  for (final (why, fail) in <(String, void Function(FakeVoiceStreamBackend))>[
+    ('no sign-in', (backend) => backend.tokenFails = true),
+    ('no upgrade', (backend) => backend.readyAtOnce = false),
+    ('no ready', (backend) => backend.neverReady = true),
+  ]) {
+    testWidgets('6 · live words that never start ($why): paused, said at '
+        'once', (tester) async {
+      fail(backend);
+      await open(tester);
+      await tester.tap(mic);
+      // Within the open and ready waits, and no buffer to wake the page.
+      for (var i = 0; i < 45; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(find.text('live words paused · still recording'), findsOneWidget);
+      voice.clear();
+      await tester.pump();
+    });
+  }
+
+  testWidgets('too many takes is said while the take runs, not as paused', (
+    tester,
+  ) async {
+    backend.refusals.add(429);
+    await open(tester);
+    await tester.tap(mic);
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('too many takes · wait a minute'), findsOneWidget);
+    expect(find.text('live words paused · still recording'), findsNothing);
+    voice.clear();
+    await tester.pump();
+  });
+
   testWidgets('8 · swipe down to cancel, Undo, then Send: sent once', (
     tester,
   ) async {
@@ -282,6 +316,48 @@ void main() {
     expect(messages(), ['một hai ba']);
     expect(recorder.starts, 1, reason: 'no new take was started');
     await tester.pump(const Duration(seconds: 2));
+  });
+
+  testWidgets('after no words heard, the mic starts a new take, which '
+      'replaces the kept one', (tester) async {
+    await open(tester);
+    await tester.tap(mic);
+    await tester.pump();
+    await talk(tester, 600);
+    await tester.tap(mic);
+    backend.socket.done('');
+    await settle(tester);
+    expect(find.text('no words heard · audio is kept'), findsOneWidget);
+    expect(button('Retry'), findsOneWidget);
+
+    await tester.tap(mic);
+    await tester.pump();
+    expect(voice.status, VoiceInputStatus.listening);
+    expect(recorder.starts, 2);
+    expect(voice.kept, isNull);
+    voice.clear();
+    await tester.pump();
+  });
+
+  testWidgets('after too many takes, the mic starts a new take', (
+    tester,
+  ) async {
+    backend.refusals.add(429);
+    await open(tester);
+    await tester.tap(mic);
+    await tester.pump();
+    await talk(tester, 500);
+    await tester.tap(mic);
+    await settle(tester);
+    expect(voice.kept?.why, VoiceKeptWhy.refused);
+
+    await tester.tap(mic);
+    await tester.pump();
+    expect(voice.status, VoiceInputStatus.listening);
+    expect(recorder.starts, 2);
+    expect(batch.calls, isEmpty);
+    voice.clear();
+    await tester.pump();
   });
 
   testWidgets('the long wait of a second try has its line on the card', (
