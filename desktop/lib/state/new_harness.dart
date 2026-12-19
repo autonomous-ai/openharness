@@ -1359,11 +1359,10 @@ class NewHarnessController extends ChangeNotifier {
         null => null,
       };
 
-  /// An account list here says which account is for new agents, so the last start's is not asked for again.
-  bool get _hasAccounts => switch (app.accounts.statusOf(_machineId)) {
-    AccountsStatus.read || AccountsStatus.reading => true,
-    _ => false,
-  };
+  /// Its accounts say which one is for new agents, so the last start's is not asked for again: nor while they can't be
+  /// read, as the start asks for them once more.
+  bool get _hasAccounts =>
+      app.accounts.statusOf(_machineId) != AccountsStatus.unsupported;
 
   void _accountsChanged() {
     if (_disposed || locked) return;
