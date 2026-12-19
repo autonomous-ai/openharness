@@ -369,6 +369,22 @@ class SwarmSearchController extends ChangeNotifier {
       models?.entries[row.modelId]?.isPanesOwn == true &&
       (accountPick(row) == null || _ownAccount != null);
 
+  /// Whether [modelsPane]'s agent can go on with [account], its limit aside: what its computer would refuse whatever the
+  /// agent does is not offered (cli/src/services/accounts.ts `pick`, accounts/switcher.ts `fits`), what isn't known is.
+  bool _takesPane(EngineAccount account) {
+    if (!account.engine.switchesAgents ||
+        !account.hasLogin ||
+        account.state == AccountState.apiKey) {
+      return false;
+    }
+    final own = _ownAccount;
+    if (own == null) return true;
+    if (own.state == AccountState.apiKey) return false;
+    if (own.key == null) return own.state == AccountState.unknown;
+    // The same one in a second folder.
+    return account.state != AccountState.signedIn || account.key != own.key;
+  }
+
   /// What a pick of [row]'s account does, as its button says it. Null: nothing, and it has no button.
   String? accountPick(SwarmDestination? row) {
     final account = models?.entries[row?.modelId]?.account;
@@ -381,8 +397,7 @@ class SwarmSearchController extends ChangeNotifier {
       return null;
     }
     if (agent.gridModel != null) return _isPaneOwn(account) ? kUse : null;
-    if (!account.engine.switchesAgents ||
-        isLimited(account, paneListClock.now())) {
+    if (!_takesPane(account) || isLimited(account, paneListClock.now())) {
       return null;
     }
     return _warned?.id == row.id ? kSwitchAnyway : kSwitchPane;
@@ -649,7 +664,7 @@ class SwarmSearchController extends ChangeNotifier {
       }
       if (account.state == AccountState.signedOut) return 'Not signed in';
       if (agent?.gridModel == null ||
-          !account.engine.switchesAgents ||
+          !_takesPane(account) ||
           _isPaneOwn(account)) {
         return null;
       }

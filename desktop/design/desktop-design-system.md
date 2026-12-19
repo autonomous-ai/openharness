@@ -1306,7 +1306,8 @@ its lab and figures are. The one in use has an accent `●` in a column of its o
 it, and Return does what its button says. Who opened the picker decides what that is:
 
 - **A pane's model chip**: the heading adds `pane: Builder12 · Claude Code`, and `●` is the account that
-  pane runs on. Another of its engine's says `Switch this pane`, unless it is signed out or at its limit.
+  pane runs on. Another of its engine's says `Switch this pane`, unless it is signed out or at its limit,
+  uses an API key, or is the same one in a second folder; none does where the pane's own uses an API key.
   Where background commands would end, the preview says so and the button turns to `Switch anyway`. A
   switch that began closes the picker, and the pane's note tells the rest; one that did not says why in
   the preview. A pane on another model goes back with `Use` on its own account; the others say `Back to

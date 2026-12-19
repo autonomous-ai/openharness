@@ -1553,7 +1553,9 @@ over all machines, titled by the lab and the email.
     where a Claude Code one leads (`claude_profiles_list`), asked only when no account fits. Codex's list says no link: no
     row has `●` then, and a pane on another model goes back by a row of its own, `Its own account`.
   - **From the chip:** accounts of the other engine say `Codex only` (`Claude only`), as today. One at its limit says
-    `Limited`, one signed out `Not signed in`: no button. Alone, one at its limit can be picked, as in the status bar.
+    `Limited`, one signed out `Not signed in`: no button. None either on one with an API key, on the pane's own account
+    in a second folder, or where the pane's own has an API key: its computer refuses each. Alone, one at its limit can be
+    picked, as in the status bar.
   - **The model** (Opus, Sonnet) is not picked here: the switched agent keeps its own, and `/model` stays in the engine.
   - **Answers.** Idle: the picker closes and the pane says `Switching to <B>…`. Working: it closes and the pane says
     `Switches to <B> when this turn ends` with `Cancel`. Unsent text: it stays open with `Send or clear your text
