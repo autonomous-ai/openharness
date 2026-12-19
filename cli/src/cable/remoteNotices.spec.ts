@@ -727,7 +727,7 @@ describe('RemoteNotices rows', () => {
     const { remote, rowChanges } = desk()
     remote.post(M1, rowPost(M1, [rowCard('s00000001')]))
     expect(remote.remoteRowDone('ra0000000')).toEqual(S1)
-    expect(rowChanges.at(-1)).toEqual({ added: [], rang: [], changed: [], closed: [S1] })
+    expect(rowChanges.at(-1)).toEqual({ added: [], rang: [], changed: [], closed: [S1], here: true })
     expect(remote.heldRows(M1)).toEqual([])
     // Another dial's ✕ a moment later, and a card's row id, find none.
     expect(remote.remoteRowDone('ra0000000')).toBeUndefined()
@@ -778,6 +778,46 @@ describe('RemoteNotices rows', () => {
     expect(rowAgentOf(M1, 's00000001')).toBe(PANE.id)
     expect(remote.placed(M1, PANE.id)).toBeUndefined()
     expect([changes.length, rowChanges.length]).toEqual([told[0], told[1] + 1])
+  })
+
+  // The fleet's word of a question takes another way than its row: it may be the older of the two.
+  it('takes the rows of a question over by the fleet\'s word off the dials, and shows one again, with no ring, as that word or its computer does', () => {
+    const { remote, rowChanges } = desk()
+    const [q1, q2, menu] = [rowCard('q00000001', { kind: 'question' }), rowCard('q00000002', { kind: 'question' }), rowCard('q00000003', { kind: 'menu', act: 'm', opts: OPTS, pick: true })]
+    const others = [rowCard('d00000001', { kind: 'dialog' }), rowCard('q00000004', { kind: 'question', agent: { ...PANE, id: OUTSIDE.id } })]
+    remote.post(M1, rowPost(M1, [q1, q2, menu, ...others]))
+    remote.post(M2, rowPost(M2, [q1]))
+    const [r1, r2, r3, ...rest] = remote.remoteRows()
+    const told = rowChanges.length
+    // Over, over, and as it is: a row of another kind, agent or computer is none of it.
+    remote.questionsOver(M1, PANE.id, (id) => id === 'q00000002' ? undefined : true)
+    expect(rowChanges.at(-1)).toEqual({ added: [], rang: [], changed: [], closed: [r1, r3], here: true })
+    expect(remote.remoteRows()).toEqual([r2, ...rest])
+    expect(remote.remoteRow(r1.row)).toBeUndefined()
+    expect(remote.remoteRowDone(r1.row)).toBeUndefined()
+    // Said again, nothing changes.
+    remote.questionsOver(M1, PANE.id, (id) => id === 'q00000002' ? undefined : true)
+    expect(rowChanges).toHaveLength(told + 1)
+    // A sync's answer that left before that word brings none back, and every row held is still named to its computer.
+    remote.synced(M1, { post: rowPost(M1, [q1, q2, menu, ...others], { restored: true }), gone: [], goneRows: [] }, 0)
+    expect(remote.remoteRows()).toEqual([r2, ...rest])
+    expect(remote.heldRows(M1)).toHaveLength(5)
+    // Back by the fleet's word, and by a post of its own, sounded or not.
+    remote.questionsOver(M1, PANE.id, (id) => id === 'q00000001' ? false : undefined)
+    expect(rowChanges.at(-1)).toEqual({ added: [r1], rang: [], changed: [], closed: [], here: true })
+    remote.post(M1, rowPost(M1, [{ ...menu, sound: true }]))
+    expect(rowChanges.at(-1)).toEqual({ added: [r3], rang: [], changed: [], closed: [] })
+    // One over is gone already as its computer closes it, or leaves it out of every row, or is lost.
+    remote.questionsOver(M1, PANE.id, () => true)
+    const closed = rowChanges.length
+    expect(remote.close(M1, ['q00000001'])).toBe(0)
+    remote.post(M1, rowPost(M1, [menu, ...others], { all: true }))
+    expect(rowChanges.slice(closed)).toEqual([{ added: [r3], rang: [], changed: rest.slice(0, 2), closed: [] }])
+    remote.questionsOver(M1, PANE.id, () => true)
+    remote.lost(M1)
+    vi.advanceTimersByTime(60_000)
+    expect(rowChanges.at(-1)).toEqual({ added: [], rang: [], changed: [], closed: rest.slice(0, 2) })
+    expect(remote.heldRows(M1)).toEqual([])
   })
 
   it('mints row ids no card has, and card row ids no row has', () => {

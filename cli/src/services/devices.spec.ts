@@ -34977,23 +34977,64 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
       for (const dial of [p.pro, p.round]) expect([onlyRow(dial).text, ringsOn(dial)]).toEqual([NEXT.q, 2])
     })
 
-    // The fleet's word takes another way than the rows: it may come after the row of a question asked since.
-    it.each<[string, readonly Step[], number]>([
-      ['closed and asked again', [answered(), asked()], 2],
-      ['another in its place, and asked again', [asked('r_2', NEXT), asked()], 3],
-    ])('a late word of the fleet\'s leaves the row of a question still open: %s', async (_, meanwhile, rings) => {
+    // The fleet's word takes another way than the rows, and names its question by the prompt alone: the same one asked twice
+    // has one id. Where its computer's own close of the row came first, the fleet's is older than any row that came since.
+    it.each<[string, boolean, readonly Step[], number]>([
+      ['closed and asked again', false, [answered(), asked()], 2],
+      ['closed and asked again, the first asking told late too', true, [asked(), answered(), asked()], 2],
+      ['another in its place, and asked again', false, [asked('r_2', NEXT), asked()], 3],
+    ])('a late word of the fleet\'s never takes the row of a question asked since: %s', async (_, first, steps, rings) => {
+      const p = await pair()
+      await past5s()
+      if (!first) {
+        asks(p.b)
+        await settle()
+      }
+      p.b.crossing = (go) => { setTimeout(go, 10_000) }
+      for (const step of steps) {
+        await step(p, p.b)
+        await settle()
+      }
+      const dials = [p.pro, p.round]
+      const before = dials.map((dial) => {
+        expect([onlyRow(dial).text, ringsOn(dial)]).toEqual([FIRST.q, rings])
+        return needsFrames(dial).length
+      })
+      await vi.advanceTimersByTimeAsync(15_000)
+      for (const [n, dial] of dials.entries()) {
+        expect([onlyRow(dial).text, ringsOn(dial)]).toEqual([FIRST.q, rings])
+        expect(needsFrames(dial).slice(before[n]).filter((items) => items.length !== 1)).toEqual([])
+        // Nor its frame, which the fleet's own order keeps.
+        expect(dial.heard.filter(({ t }) => t === 'question' || t === 'question.close').at(-1)).toMatchObject({ t: 'question', id: 'r_1' })
+      }
+      // The fleet's next word of it is its own again.
+      p.b.way = closeLost
+      p.b.crossing = atOnce
+      closesIt(p.b)
+      await settle()
+      for (const dial of dials) expect(rowsOn(dial)).toEqual([])
+    })
+
+    const card: Step = (_p, on) => on.listener.notice({ text: 'Pick a colour', engine: 'claude', sessionId: `s-${on.machineId}-1` })
+    it('a card of its agent waits for its close, its row ignored or not, as if its agent ran on A', async () => {
+      for (const between of [[], [ignoredOnPro]]) {
+        const { local, remote } = await parity([ready, asked(), ...between, card, answered()])
+        expect(linesOf(local).slice(-2)).toEqual([between.length ? [0] : [FIRST.q, 0], ['Pick a colour', 1]])
+        expect(linesOf(remote)).toEqual(linesOf(local))
+      }
+    })
+
+    it('its row\'s close frees its agent\'s later card, its frame\'s close lost', async () => {
       const p = await pair()
       await past5s()
       asks(p.b)
       await settle()
-      p.b.crossing = (go) => { setTimeout(go, 10_000) }
-      for (const step of meanwhile) {
-        await step(p, p.b)
-        await settle()
-      }
-      for (const dial of [p.pro, p.round]) expect([onlyRow(dial).text, ringsOn(dial)]).toEqual([FIRST.q, rings])
-      await vi.advanceTimersByTimeAsync(15_000)
-      for (const dial of [p.pro, p.round]) expect([onlyRow(dial).text, ringsOn(dial)]).toEqual([FIRST.q, rings])
+      p.b.crossing = () => {}
+      closesIt(p.b)
+      await settle()
+      card(p, p.b)
+      await settle()
+      for (const dial of [p.pro, p.round]) expect([onlyRow(dial).text, ringsOn(dial)]).toEqual(['Pick a colour', 2])
     })
 
     it('an answer to A\'s sync that left its computer before its frame\'s close does not bring its row back', async () => {
