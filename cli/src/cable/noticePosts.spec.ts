@@ -687,6 +687,16 @@ describe('RowsOut: this computer\'s own rows at the dial hosts (#5683)', () => {
     await t.answer(A.machineId)
     expect(t.sent()).toEqual([{ close: [U1] }, rowsPost([menuCard(false, { replaces: U1 })])])
 
+    // Nor does a post of it that was lost, quiet, leave it a sound of its own.
+    const lost = rowsOut()
+    await lost.settled(need(U1, 1, START, { ...line, act: 'v' }))
+    void lost.rows(beside, menu)
+    await lost.answer(A.machineId, new Error('notice_post timed out'))
+    lost.sent()
+    void lost.rows(menu)
+    await lost.answer(A.machineId)
+    expect(lost.sent()).toEqual([{ close: [U1] }, rowsPost([menuCard(false, { replaces: U1 })])])
+
     // Both in one post: the quota row sounds for the two.
     const both = rowsOut()
     void both.rows(beside, menu)

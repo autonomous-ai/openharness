@@ -74,7 +74,7 @@ async function run(profile: Profile, seed: number): Promise<string[]> {
       dial: true, listed: true, since: now, up: true, away: false,
       /** By `asked`: how often it rang there; what a post lost on the way carried; and what a sync told after that, quiet. */
       rang: new Map<string, number>(), lost: new Set<string>(), told: new Set<string>(),
-      /** The rows it held as this computer's devices started again, which know of none. */
+      /** The rows it held, or that were on their way to it, as this computer's devices started again, which know of none. */
       before: [] as string[],
     }
     let row = k * 0x1000
@@ -221,7 +221,7 @@ async function run(profile: Profile, seed: number): Promise<string[]> {
         for (const each of machines) {
           each.since = now
           for (const asking of each.asks) give(each, asking)
-          each.before = each.rows.heldRows(B)
+          each.before = [...each.rows.heldRows(B), ...each.asks.flatMap(({ payload }) => ((payload.rows ?? []) as RemoteRow[]).map(({ id }) => id))]
         }
         break
       case 'up': if (!host.up) { host.up = true; rowsOut.link(host.machineId, true) } break
