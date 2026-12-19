@@ -754,22 +754,30 @@ describe('RemoteNotices rows', () => {
     expect(rowAgentOf(M1, 'w00000002')).not.toBe(outside)
   })
 
-  it('hangs a question\'s row that came before its agent was placed on that agent once the fleet asks it, and no other row', () => {
-    const { remote, rowChanges, rowAgentOf } = desk(counter(), {})
-    const question = rowCard('q00000001', { kind: 'question' })
-    remote.post(M1, rowPost(M1, [question, rowCard('s00000001'), rowCard('q00000002', { kind: 'menu', act: 'm', opts: OPTS, pick: true })]))
-    const minted = rowAgentOf(M1, 'q00000001')!
+  it('moves what came before the fleet placed its agent to that agent, from the one id of its own it hung on, and nothing else', () => {
+    const placed: Record<string, string> = {}
+    const { remote, changes, rowChanges, agentOf, rowAgentOf } = desk(counter(), placed)
+    const rows = [rowCard('q00000001', { kind: 'question' }), rowCard('s00000001'), rowCard('w00000001', { kind: 'wait', agent: OUTSIDE })]
+    remote.post(M1, rowPost(M1, rows))
+    remote.post(M1, post(M1, [card('0000000a'), card('0000000b', { agent: OUTSIDE })]))
+    const [minted, outside] = [rowAgentOf(M1, 'q00000001'), rowAgentOf(M1, 'w00000001')]
     expect(minted).toMatch(/^n/)
-    const told = rowChanges.length
-    for (const [machineId, id, agentId] of [[M2, 'q00000001', PANE.id], [M1, 'q00000003', PANE.id], [M1, 'q00000001', OUTSIDE.id],
-      [M1, 'q00000002', PANE.id], [M1, 's00000001', PANE.id]]) expect(remote.questionPlaced(machineId, id, agentId)).toBe(false)
-    expect(remote.questionPlaced(M1, 'q00000001', PANE.id)).toBe(true)
-    expect(['q00000001', 's00000001', 'q00000002'].map((id) => rowAgentOf(M1, id))).toEqual([PANE.id, minted, minted])
-    // It stays there, posted again, and is not moved twice.
-    remote.post(M1, rowPost(M1, [question]))
-    expect(rowAgentOf(M1, 'q00000001')).toBe(PANE.id)
-    expect(remote.questionPlaced(M1, 'q00000001', PANE.id)).toBe(false)
-    expect(rowChanges).toHaveLength(told + 1)
+    const told = [changes.length, rowChanges.length]
+    // Its computer's word alone moves nothing, nor does the fleet's of an agent on another one, or of none here.
+    expect(remote.placed(M1, PANE.id)).toBeUndefined()
+    placed[PANE.id] = M2
+    for (const machineId of [M1, M2]) expect(remote.placed(machineId, PANE.id)).toBeUndefined()
+    placed[PANE.id] = placed[OUTSIDE.id] = M1
+    // An agent outside a pane is none of the fleet's, whatever it is told.
+    expect(remote.placed(M1, OUTSIDE.id)).toBeUndefined()
+    expect(remote.placed(M1, PANE.id)).toBe(minted)
+    expect([agentOf(M1, '0000000a'), agentOf(M1, '0000000b')]).toEqual([PANE.id, outside])
+    expect(rows.map(({ id }) => rowAgentOf(M1, id))).toEqual([PANE.id, PANE.id, outside])
+    // They stay there, posted again, and are not moved twice.
+    remote.post(M1, rowPost(M1, rows))
+    expect(rowAgentOf(M1, 's00000001')).toBe(PANE.id)
+    expect(remote.placed(M1, PANE.id)).toBeUndefined()
+    expect([changes.length, rowChanges.length]).toEqual([told[0], told[1] + 1])
   })
 
   it('mints row ids no card has, and card row ids no row has', () => {

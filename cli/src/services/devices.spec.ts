@@ -33391,9 +33391,10 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
   /** A (machine-1) with [dials], a Pro that picks and a round dial unless said, and B (machine-b) with none, each pinning
    *  the other, A shown with a dial on both lists unless [listed] says. Each is in Needs you mode, and each one's notice_*
    *  requests are the other's to answer. With [stand], B's are answered as by a dial host that takes every row, in A's
-   *  place: A itself, with no dial plugged in, tells B so at its first post and B lets its lane go (#5714). */
-  const pair = async ({ dials = [PRO, ROUND], listed = [A], over = () => ({}), stand = false }: {
-    dials?: ReadonlyArray<Record<string, unknown>>; listed?: string[]; over?: Over; stand?: boolean
+   *  place: A itself, with no dial plugged in, tells B so at its first post and B lets its lane go (#5714). With
+   *  [unplaced], no list of the other computer's agents was read: the fleet places each by its first card (services/fleet.ts). */
+  const pair = async ({ dials = [PRO, ROUND], listed = [A], over = () => ({}), stand = false, unplaced = false }: {
+    dials?: ReadonlyArray<Record<string, unknown>>; listed?: string[]; over?: Over; stand?: boolean; unplaced?: boolean
   } = {}): Promise<Pair> => {
     const root = dataDir
     const folder = join(root, `pair-${++pairs}`)
@@ -33464,7 +33465,11 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
       for (const ask of ['listMachines', 'listAgentsFlat', 'activityTimes', 'agentTotal', 'describe']) {
         side.fleet.answers[ask] = (...args: unknown[]) => local[ask](...args)
       }
-      side.fleet.answers.machineOf = ((agentId: string) => agentId.startsWith('a') ? A : B) as never
+      const placed = new Set<string>()
+      side.fleet.answers.machineOf = ((agentId: string) => {
+        const on = agentId.startsWith('a') ? A : B
+        return !unplaced || on === side.machineId || placed.has(agentId) ? on : ''
+      }) as never
       side.fleet.answers.laneAsk = (async (_machineId: string, type: string, payload: Payload) => {
         // As the lane carries it: what each side holds is its own.
         const ask = JSON.parse(JSON.stringify({ type, payload })) as Asked
@@ -33481,7 +33486,10 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
         onUndelivered: (undelivered: Side['undelivered']) => { side.undelivered = undelivered },
         onAlive: () => {}, onGone: () => {},
       } as unknown as DeviceLink
-      new DeviceFleet({ list: side.fleet.deps.machines, link, hasPeerLink: () => true, log: () => {} }).onEvent((event) => side.fleet.events!(event))
+      new DeviceFleet({ list: side.fleet.deps.machines, link, hasPeerLink: () => true, log: () => {} }).onEvent((event) => {
+        if (event.kind !== 'state') placed.add(event.agentId)
+        side.fleet.events!(event)
+      })
       side.card = (frame) => {
         started.port.card(frame)
         const to = other(side)
@@ -33554,9 +33562,9 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
   }
   /** Runs [steps] on a fresh pair, once with the need made on A and once on B. Gives what A's two dials were told by each
    *  step. */
-  const parity = async (steps: readonly Step[], over?: Over): Promise<{ local: Seen[]; remote: Seen[] }> => {
+  const parity = async (steps: readonly Step[], over?: Over, unplaced = false): Promise<{ local: Seen[]; remote: Seen[] }> => {
     const run = async (which: 'a' | 'b') => {
-      const p = await pair({ over })
+      const p = await pair({ over, unplaced })
       const after: Seen[] = []
       for (const step of steps) {
         const before = [p.pro, p.round].map(({ heard }) => heard.length)
@@ -34908,10 +34916,8 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
 
     // The fleet knows where an agent is by its list or its first card (services/fleet.ts), and the row may come before both.
     it('come before A\'s fleet placed its agent, its row is one need with its frame: read by it, and its ✕ the person\'s', async () => {
-      const p = await pair()
-      const placed = new Set<string>()
-      p.a.fleet.answers.machineOf = ((agentId: string) => agentId.startsWith('a') ? A : placed.has(agentId) ? B : '') as never
-      p.b.crossing = (go) => { setTimeout(() => { placed.add(agentOf(p.b, 1)); go() }, 1_500) }
+      const p = await pair({ unplaced: true })
+      p.b.crossing = (go) => { setTimeout(go, 1_500) }
       await past5s()
       asks(p.b)
       await settle()
@@ -34971,6 +34977,53 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
       const words = [FIRST.q, 'r_1', agentOf(p.b, 1), onlyRow(p.pro).id, ownRows(p.b)[0].id]
       for (const line of [...p.a.logs, ...p.b.logs]) for (const word of words) expect(line).not.toContain(word)
     })
+  })
+
+  // The fleet knows where an agent is by its list or its first card (services/fleet.ts), and what another computer posts of a
+  // new one may come before both.
+  describe('an agent A\'s fleet has not placed yet', () => {
+    const ready: Step = () => vi.advanceTimersByTimeAsync(5_000)
+    const quota: Step = (_p, on) => on.listener.quota({ engine: 'claude', sessionId: `s-${on.machineId}-1`, kind: 'weekly' })
+    const failed: Step = (_p, on) => ofAgent(on, 1, { kind: 'error', text: 'The server is overloaded' })
+    const menu: Step = (_p, on) => asks(on, 'm_1', MENU)
+    const question: Step = (_p, on) => asks(on)
+    const dialog: Step = (_p, on) => on.card({ type: 'commander_question', agentId: agentOf(on, 1), payload: { requestId: 'd_1', questions: [], dialog: 'resume' } })
+    const card: Step = (_p, on) => on.listener.notice({ text: 'Pick a colour', engine: 'claude', sessionId: `s-${on.machineId}-1` })
+    const working: Step = (_p, on) => works(on, 1)
+
+    // The last step is the fleet's first word of the agent. A question's own frame is that word (`a question in a Harness pane`).
+    it.each<[string, readonly Step[], number]>([
+      ['a quota stop, then its turn\'s failure', [quota, failed], 1],
+      ['a quota stop, then the menu that stands for it', [quota, menu], 2],
+      ['a dialog, then its agent at work', [dialog, working], 1],
+      ['a card, then its agent at work', [card, working], 1],
+      ['a card, then a question it waits behind', [card, question], 1],
+    ])('%s: one need, as if its agent ran on A', async (_, steps, rows) => {
+      const hung: string[][] = []
+      const look: Step = (p) => { hung.push(p.a.host.needRows!().map(({ agentId }) => agentId)) }
+      const { local, remote } = await parity([ready, steps[0], look, ...steps.slice(1), look], undefined, true)
+      // Beside these, a row is told once more as it moves, and a card's frames name it.
+      const need = (seen: readonly Seen[]) => seen.map(({ pro, round, opens }) => [opens, ...[pro, round]
+        .map(({ rows, rings, cards }) => [rows.map(({ kind, text }) => [kind, text]), rings, cards.filter(({ t }) => t === 'turn.error')])])
+      expect(need(remote)).toEqual(need(local))
+      // On an id of its own there until then.
+      const [, , before, after] = hung
+      expect(before).toEqual([expect.stringMatching(/^n/)])
+      expect(after).toEqual(Array(rows).fill(agentOf({ machineId: B }, 1)))
+    })
+
+    it.each<[string, Step, Step]>([['its ring', quota, failed], ['its card\'s', card, working]])(
+      'a ✕ on its row once it is placed is the person\'s: %s did not clear on its own', async (_, made, places) => {
+        const p = await pair({ unplaced: true })
+        await ready(p, p.b)
+        await made(p, p.b)
+        await settle()
+        await places(p, p.b)
+        await settle()
+        p.pro.say({ t: 'needs.ignore', id: onlyRow(p.pro).id })
+        await settle()
+        expect(await countsOf(p.a, 'dial_ring_wait_')).toEqual({ dial_ring_wait_remote: 1 })
+      })
   })
 
   // The design, On B 2, with the open scan and herdr's source for full parity (the leader's option 2, 2026-12-18). With no
