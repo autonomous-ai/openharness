@@ -24,6 +24,11 @@ import 'swarm_screen_test.dart' show mount, terminal;
 import 'swarm_state_test.dart' show createApp;
 import 'workspace_activity_test.dart' as activity;
 
+/// What an entry's tooltip says.
+String tooltipWords(Tooltip tooltip) =>
+    tooltip.message ??
+    ((tooltip.richMessage! as WidgetSpan).child as Text).data!;
+
 void main() {
   final capture = Platform.environment['HARNESS_NOTIFICATION_CAPTURE_DIR'];
   final bell = find.byKey(const ValueKey('workspace-notifications-button'));
@@ -342,13 +347,14 @@ void main() {
           )
           .map((text) => text.data!)
           .toList();
+      final [...need, where] = line.split(' · ');
       expect(
-        tester
-            .widget<Tooltip>(
-              find.descendant(of: entry, matching: find.byType(Tooltip)).first,
-            )
-            .message,
-        '$title\n$line',
+        tooltipWords(
+          tester.widget(
+            find.descendant(of: entry, matching: find.byType(Tooltip)).first,
+          ),
+        ),
+        [title, where, ...need].join('\n'),
       );
       expect(
         tester
@@ -530,7 +536,7 @@ void main() {
     });
 
     // The pane has the rest; a screen reader is told all of it.
-    testWidgets('a very long one leaves its tooltip inside the window', (
+    testWidgets('a very long one fits its tooltip, in whole lines', (
       tester,
     ) async {
       final app = createApp(connected: true);
@@ -538,8 +544,16 @@ void main() {
       final long = '長い質問です👩‍💻' * 2000;
       await ask(app, 'a0', words: long);
       await mount(tester, app);
-      for (final size in const [Size(1280, 800), Size(640, 480)]) {
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      for (final (size, scale) in const [
+        (Size(1280, 800), 1.0),
+        (Size(1280, 800), 2.0),
+        (Size(880, 560), 1.0),
+        (Size(880, 560), 2.0),
+        (Size(640, 480), 1.0),
+      ]) {
         tester.view.physicalSize = size;
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
         await tester.pumpAndSettle();
         await tester.tap(bell);
         await tester.pumpAndSettle();
@@ -550,17 +564,41 @@ void main() {
         await tester.pumpAndSettle();
         final tip = find.textContaining('Agent 0\n', findRichText: true);
         expect(tip, findsOneWidget);
-        final words = tester.widget<RichText>(tip).text.toPlainText();
-        // Cut between whole characters, and still where its agent is.
+        final drawn = tester.renderObject<RenderParagraph>(tip);
+        // Where its agent is comes before what can be cut.
+        const start = 'Agent 0\nTest host\n';
+        expect(drawn.text.toPlainText(), startsWith('$start長い質問です'));
         expect(
-          words,
-          matches(RegExp(r'^Agent 0\n(長い質問です👩‍💻)+.{0,6}… · Test host$')),
+          drawn
+              .getBoxesForSelection(
+                const TextSelection(baseOffset: 0, extentOffset: start.length),
+              )
+              .map((box) => box.bottom),
+          everyElement(lessThanOrEqualTo(drawn.size.height)),
+        );
+        // No line is sliced, and the last one shown ends with `…`.
+        expect(drawn.didExceedMaxLines, isTrue);
+        expect(drawn.overflow, TextOverflow.ellipsis);
+        expect(
+          drawn.size.height,
+          drawn.getMaxIntrinsicHeight(drawn.size.width),
         );
         final box = tester.getRect(
           find.ancestor(of: tip, matching: find.byType(DecoratedBox)).first,
         );
+        expect(box.height, lessThanOrEqualTo(size.height / 3));
+        expect(box.width, lessThanOrEqualTo(420));
         expect(box.top, greaterThanOrEqualTo(0));
         expect(box.bottom, lessThanOrEqualTo(size.height));
+        if (scale == 1) {
+          final line = find
+              .descendant(
+                of: row('a0'),
+                matching: find.textContaining('長い質問です'),
+              )
+              .first;
+          expect(box.overlaps(tester.getRect(line)), isFalse);
+        }
         expect(tester.takeException(), isNull);
         expect(
           tester

@@ -15,6 +15,7 @@ import 'package:harness/state/notification_inbox.dart';
 import 'package:harness/widgets/notification_inbox.dart';
 import 'package:harness/ws/ws_conn.dart';
 
+import 'notification_inbox_test.dart' show tooltipWords;
 import 'swarm_state_test.dart' show createApp;
 
 typedef _Json = Map<String, dynamic>;
@@ -211,12 +212,13 @@ class _Window {
         )
         .elementAt(1)
         .data!;
-    final about = tester
-        .widget<Tooltip>(
-          find.descendant(of: _row, matching: find.byType(Tooltip)).first,
-        )
-        .message;
-    expect(about, 'Builder\n$line');
+    final about = tooltipWords(
+      tester.widget(
+        find.descendant(of: _row, matching: find.byType(Tooltip)).first,
+      ),
+    );
+    final [...need, where] = line.split(' · ');
+    expect(about, ['Builder', where, ...need].join('\n'));
     expect(
       find.bySemanticsLabel('Builder, Needs input, $line'),
       findsOneWidget,
