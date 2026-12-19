@@ -17,6 +17,7 @@ const kUseFolder = 'Use a folder';
 const kUse = 'Use';
 const kSwitchPane = 'Switch this pane';
 const kSwitchAnyway = 'Switch anyway';
+const kOwnAccount = 'Its own account';
 const kRename = 'Rename';
 const kMoveUp = 'Move up';
 const kMoveDown = 'Move down';
@@ -360,7 +361,8 @@ String resetTime(DateTime at, DateTime now, {required bool h24}) {
   return '${_months[local.month - 1]} ${local.day} $time';
 }
 
-/// Why an agent on a model that is no account's is not switched: it goes on with another account only from [own].
+/// Why an agent on a model that is no account's is not switched: it goes on with another account only from [own], or from
+/// its row [kOwnAccount] where that can't be told.
 String backFirstLine(String? own) =>
     'Back to ${own ?? 'its own account'} first';
 

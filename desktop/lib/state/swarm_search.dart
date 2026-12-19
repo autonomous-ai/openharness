@@ -111,6 +111,7 @@ class SwarmSearchController extends ChangeNotifier {
       )..addListener(_contentChanged);
     }
     models?.showAccountsOf(modelsPane?.machineId);
+    unawaited(_readPaneFolder());
     _refresh();
     app.addListener(_refresh);
     app.experimentalFeatures.addListener(_refresh);
@@ -317,14 +318,44 @@ class SwarmSearchController extends ChangeNotifier {
       .where(_isPaneOwn)
       .firstOrNull;
 
+  /// The id of the account in the folder [modelsPane]'s agent was started in, where the folder's path alone doesn't give it:
+  /// that can be a link, and only its computer knows where to.
+  ({String home, Object? id})? _paneFolder;
+
+  /// Codex's list names folders by where they lead to, so it doesn't say which one a link is.
+  Future<void> _readPaneFolder() async {
+    final machineId = modelsPane?.machineId, home = _paneAgent?.claudeHome;
+    if (home == null ||
+        _ownAccount != null ||
+        app.stateOf(machineId!)?.isOwnComputer != true) {
+      return;
+    }
+    final answer = await app.listClaudeProfiles(
+      machineId,
+      observedPaths: {home},
+    );
+    final profiles = answer['profiles'];
+    if (_disposed || profiles is! List) return;
+    for (final profile in profiles.whereType<Map<Object?, Object?>>()) {
+      if (profile['path'] == home) {
+        _paneFolder = (home: home, id: profile['id']);
+      }
+    }
+    _modelsChanged();
+  }
+
   /// Whether [account] is the one [modelsPane]'s agent is signed in with, also while it runs on another model.
   bool _isPaneOwn(EngineAccount account) {
     final agent = _paneAgent;
     if (agent == null || agent.engine != account.engine.name) return false;
+    if (account.id.isEmpty) return true;
     final home = switch (account.engine) {
       AccountEngine.claude => agent.claudeHome,
       AccountEngine.codex => agent.codexHome,
     };
+    if (home != null && home == _paneFolder?.home) {
+      return account.id == _paneFolder!.id;
+    }
     return account.id ==
         swarmProfileId(
           modelsPane!.machineId,
@@ -332,6 +363,11 @@ class SwarmSearchController extends ChangeNotifier {
           home ?? 'default',
         );
   }
+
+  /// Whether [row] is left out: the way back to the pane's own account, which is that account's row where it can be told.
+  bool _isNoWayBack(SwarmDestination row) =>
+      models?.entries[row.modelId]?.isPanesOwn == true &&
+      (accountPick(row) == null || _ownAccount != null);
 
   /// What a pick of [row]'s account does, as its button says it. Null: nothing, and it has no button.
   String? accountPick(SwarmDestination? row) {
@@ -2122,7 +2158,9 @@ class SwarmSearchController extends ChangeNotifier {
     var candidates = isCommandMode
         ? availableCommands
         : isModelMode
-        ? models?.rows ?? const <SwarmDestination>[]
+        ? (models?.rows ?? const <SwarmDestination>[])
+              .where((row) => !_isNoWayBack(row))
+              .toList()
         : isStoreMode
         ? _storeDestinations
         : byActivity && sessionFilter == SessionFilter.needsInput

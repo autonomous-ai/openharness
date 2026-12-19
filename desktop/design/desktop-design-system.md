@@ -1310,7 +1310,8 @@ it, and Return does what its button says. Who opened the picker decides what tha
   Where background commands would end, the preview says so and the button turns to `Switch anyway`. A
   switch that began closes the picker, and the pane's note tells the rest; one that did not says why in
   the preview. A pane on another model goes back with `Use` on its own account; the others say `Back to
-  Personal first`. Other engines' accounts, and a Codex pane's until `AccountEngine.switchesAgents`
+  Personal first`. Where that account can't be told, as in a folder that is a link, no row has `●` and the
+  way back is a row of its own, `Its own account`. Other engines' accounts, and a Codex pane's until `AccountEngine.switchesAgents`
   allows it, are listed with no button. A pane on someone else's computer lists no accounts.
 - **Models alone**: the heading is `New agents · Mac Studio`, `●` is the account each engine's new agents
   start on, and `Use` picks another, with the picker still open.
