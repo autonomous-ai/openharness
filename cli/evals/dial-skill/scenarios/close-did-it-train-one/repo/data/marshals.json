@@ -1,0 +1,8 @@
+[
+  { "name": "Sunita Rao", "point": "Village hall", "from": "08:30", "to": "12:30" },
+  { "name": "Jo Penrose", "point": "Foot bridge", "from": "10:00", "to": "11:00" },
+  { "name": "Gareth Lunn", "point": "Church Meadow", "from": "09:30", "to": "10:30" },
+  { "name": "Jo Penrose", "point": "Road bridge", "from": "10:30", "to": "11:30" },
+  { "name": "Gareth Lunn", "point": "Hanger Wood", "from": "10:45", "to": "12:00" },
+  { "name": "Mabel Ostrow", "point": "Church Gate", "from": "10:15", "to": "11:45" }
+]

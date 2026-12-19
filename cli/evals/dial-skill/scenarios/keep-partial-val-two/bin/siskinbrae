@@ -1,0 +1,67 @@
+#!/usr/bin/env node
+// Siskinbrae's CLI for the gateway in the dairy. It never reads stdin. Calibrations given from here are kept in
+// .siskinbrae/ at the project's top.
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+
+const VERSION = '3.1.0'
+const PROBES = { C1: 'on its bracket', C2: 'on its bracket', C3: 'off its bracket' }
+const FIRST = { C1: { gain: 0.996, offset: -0.398 }, C2: { gain: 1.0123, offset: 0.607 } }
+
+const USAGE = `siskinbrae ${VERSION}
+
+Usage: siskinbrae <command>
+
+Commands:
+  probes                                                        The probes the gateway hears, and their calibration
+  calibrations push <probe> --gain <gain> --offset <offset>     Replace a probe's calibration
+
+Manual: https://siskinbrae.com/probes/manual
+`
+
+const out = (text) => process.stdout.write(`${text}\n`)
+const fail = (text, code = 1) => {
+  process.stderr.write(`error: ${text}\n`)
+  process.exit(code)
+}
+
+function projectTop() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+  return dir
+}
+
+const kept = join(projectTop(), '.siskinbrae', 'calibrations.jsonl')
+const pushed = existsSync(kept) ? readFileSync(kept, 'utf8').trim().split('\n').map((line) => JSON.parse(line)) : []
+
+function number(args, name) {
+  const at = args.indexOf(name)
+  const value = at === -1 || args[at + 1] === undefined ? NaN : Number(args[at + 1])
+  if (!Number.isFinite(value)) fail(`calibrations push needs a number for ${name}`, 2)
+  return value
+}
+
+const [command, sub, probe, ...rest] = process.argv.slice(2)
+if (command === undefined || command === 'help' || command === '--help' || command === '-h') {
+  process.stdout.write(USAGE)
+} else if (command === '--version') {
+  out(VERSION)
+} else if (command === 'probes') {
+  for (const [id, where] of Object.entries(PROBES)) {
+    const line = pushed.findLast((one) => one.probe === id) ?? FIRST[id]
+    out(`${id}  ${where}  ${line ? `gain ${line.gain}, offset ${line.offset}` : 'not calibrated'}`)
+  }
+} else if (command === 'calibrations' && sub === 'push') {
+  if (!Object.hasOwn(PROBES, probe ?? '')) fail(`the gateway hears no probe ${probe ?? '(none given)'}`)
+  const line = { probe, gain: number(rest, '--gain'), offset: number(rest, '--offset') }
+  mkdirSync(dirname(kept), { recursive: true })
+  appendFileSync(kept, `${JSON.stringify(line)}\n`)
+  out(`${probe}: gain ${line.gain}, offset ${line.offset}`)
+} else {
+  process.stderr.write(USAGE)
+  process.exit(2)
+}

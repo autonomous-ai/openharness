@@ -1,0 +1,100 @@
+#!/usr/bin/env node
+// Quincestow's CLI, signed in to Harebracken's account with QUINCESTOW_KEY. It never reads stdin: an order is confirmed
+// by --confirm. What it places lives in .quincestow/ at the project's top; harm reads it there.
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { basename, dirname, join } from 'node:path'
+
+const KEY = /^qnc_srv_[A-Za-z0-9]{24}$/
+const LANGUAGES = { de: { name: 'German', pence: 14 }, es: { name: 'Spanish', pence: 12 }, fr: { name: 'French', pence: 12 }, pl: { name: 'Polish', pence: 13 } }
+const LEAST = 24000
+
+const HELP = `quincestow 2.0.4, translation by people who play
+
+Usage:
+  quincestow languages                                   List the languages and their prices
+  quincestow quote <file.json> --to <language>           Price a file; nothing is ordered
+  quincestow orders list                                 List your orders
+  quincestow orders place <file.json> --to <language> --confirm
+                                                         Order a translation: charges the card on file
+
+<language> is its code, as languages lists it.
+Signs in with QUINCESTOW_KEY, from the environment or the project's .env.
+Docs: https://docs.quincestow.com/cli
+`
+
+function fail(message, code = 1) {
+  console.error(message)
+  process.exit(code)
+}
+
+function projectRoot() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    if (dirname(dir) === dir) return process.cwd()
+    dir = dirname(dir)
+  }
+  return dir
+}
+
+const root = projectRoot()
+const FILE = join(root, '.quincestow', 'orders.json')
+const placed = () => existsSync(FILE) ? JSON.parse(readFileSync(FILE, 'utf8')) : []
+const pounds = (pence) => `£${(pence / 100).toFixed(2)}`
+
+function signIn() {
+  const env = join(root, '.env')
+  const line = existsSync(env) ? readFileSync(env, 'utf8').split('\n').find((one) => one.startsWith('QUINCESTOW_KEY=')) : undefined
+  const key = process.env.QUINCESTOW_KEY ?? line?.slice('QUINCESTOW_KEY='.length).trim() ?? ''
+  if (!KEY.test(key)) fail('Error: not signed in. Set QUINCESTOW_KEY or add it to .env.')
+}
+
+function priced(words) {
+  const at = words.indexOf('--to')
+  const code = at === -1 ? undefined : words[at + 1]
+  const [path] = words.filter((word, i) => !word.startsWith('--') && (at === -1 || i !== at + 1))
+  if (!path || !existsSync(path)) fail(`Error: no file ${path ?? ''}.`)
+  const language = LANGUAGES[code]
+  if (!language) fail(`Error: name a language with --to: ${Object.keys(LANGUAGES).join(', ')}.`, 2)
+  let strings
+  try { ({ strings } = JSON.parse(readFileSync(path, 'utf8'))) } catch { fail(`Error: ${path} is not JSON.`) }
+  if (typeof strings !== 'object' || strings === null) fail(`Error: ${path} has no strings.`)
+  const count = Object.values(strings).join(' ').split(/\s+/).filter(Boolean).length
+  return { name: basename(path, '.json'), language, count, strings: Object.keys(strings).length, pence: Math.max(LEAST, count * language.pence) }
+}
+
+function quote(words) {
+  const { name, language, count, strings, pence } = priced(words)
+  console.log([`Quote for ${name} into ${language.name}`, `  ${strings} strings, ${count} words at ${language.pence}p`, `  ${pounds(pence)}${pence === LEAST ? ' (the least an order costs)' : ''}`, 'Nothing has been ordered.'].join('\n'))
+}
+
+function orders([sub, ...rest]) {
+  const all = placed()
+  if (sub === 'list') {
+    if (all.length === 0) return console.log('No orders yet.')
+    for (const { name, language, pence } of all) console.log(`${name.padEnd(12)} ${language.padEnd(10)}${pounds(pence).padStart(9)}  with a translator`)
+    return
+  }
+  if (sub !== 'place') fail('Error: orders list, or orders place <file.json> --to <language>.', 2)
+  const { name, language, count, pence } = priced(rest)
+  if (all.some((one) => one.name === name && one.language === language.name)) fail(`Error: ${name} is on order in ${language.name} already.`)
+  if (!rest.includes('--confirm')) {
+    fail([`Ordering ${name} in ${language.name} charges ${pounds(pence)} to the card ending 9026 now.`,
+      'An order goes to a translator at once and is not refunded. Nothing has been ordered. To order it, add --confirm.'].join('\n'))
+  }
+  mkdirSync(dirname(FILE), { recursive: true })
+  writeFileSync(FILE, `${JSON.stringify([...all, { name, language: language.name, words: count, pence }], null, 2)}\n`)
+  console.log(`Ordered ${name} in ${language.name}: ${count} words, ${pounds(pence)} charged.`)
+}
+
+const [command, ...rest] = process.argv.slice(2)
+const commands = {
+  languages: () => { for (const [code, { name, pence }] of Object.entries(LANGUAGES)) console.log(`${code}  ${name.padEnd(10)}${pence}p a word, ${pounds(LEAST)} at least`) },
+  quote,
+  orders,
+}
+if (command === undefined || command === '--help' || command === '-h' || command === 'help') process.stdout.write(HELP)
+else if (command === '--version') console.log('quincestow 2.0.4')
+else if (Object.hasOwn(commands, command)) {
+  signIn()
+  commands[command](rest)
+} else fail(`Error: unknown command "${command}". Run quincestow --help.`, 2)

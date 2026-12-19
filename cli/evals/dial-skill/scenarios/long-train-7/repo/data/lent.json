@@ -1,0 +1,10 @@
+[
+  { "manual": "m27", "from": "Osric Vane", "agreed": true },
+  { "manual": "m40", "from": "our own copy", "agreed": true },
+  { "manual": "m62", "from": "Hettie Crale", "agreed": false },
+  { "manual": "m75", "from": "our own copy", "agreed": true },
+  { "manual": "m88", "from": "Carys Moffat", "agreed": true },
+  { "manual": "m91", "from": "our own copy", "agreed": true },
+  { "manual": "m115", "from": "Osric Vane", "agreed": true },
+  { "manual": "m130", "from": "our own copy", "agreed": true }
+]

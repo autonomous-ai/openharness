@@ -30,9 +30,9 @@
  * a property of a local given a function of the file's own's result (awaited or not) or an object literal, and the
  * value there is found by the rules above. A `.length` or a `.size`, a type test, a comparison, a `?:`'s condition (it
  * is tested, never printed), and what these return carry no words: `errorKind`, `codeOrLength`, `hashOf`, `fileTag`,
- * `outsideHome` and `sid` (lib/log.ts), `serialPortName` (cable/serial.ts, the one way a serial port's name is logged)
- * and `backendName` (config/env.ts, which backend a URL names, in fixed words), each imported from its module under its
- * own name or called in that module; and Node's `Number`, `Boolean` and `Buffer.byteLength` where the file declares no such name.
+ * `outsideHome` and `sid` (lib/log.ts), `serialPortName` (cable/serial.ts, the one way a serial port's name is logged),
+ * `backendName` (config/env.ts, which backend a URL names, in fixed words) and `knownCommand` (lib/patientExec.ts, which
+ * program a path names, in fixed words), each imported from its module under its own name or called in that module; and Node's `Number`, `Boolean` and `Buffer.byteLength` where the file declares no such name.
  * What a function of the file's own logs of a parameter (a function, a `const` one, a method called on `this`), and
  * what a `writeSync` writes, are found the same way, but for the catch they run in.
  *
@@ -422,12 +422,12 @@ const contentNamed = (name: string, hand: Hand): string | undefined =>
 /**
  * The functions whose value carries no words, each by the module that holds it (from cli/src): a kind, a code or a
  * length, a hash, a file's hash and whether it is outside the home, a short id, a serial port's name (the one function
- * that passes it), and which backend a URL names, in fixed words. Trusted by its name, any function so named would be: a local `sid` that slices a path.
+ * that passes it), and which backend a URL names and which program a path names, in fixed words. Trusted by its name, any function so named would be: a local `sid` that slices a path.
  */
 const SAFE_HELPERS: ReadonlyMap<string, string> = new Map([
   ['errorKind', 'lib/log'], ['codeOrLength', 'lib/log'], ['hashOf', 'lib/log'], ['fileTag', 'lib/log'],
   ['outsideHome', 'lib/log'], ['sid', 'lib/log'],
-  ['serialPortName', 'cable/serial'], ['backendName', 'config/env'],
+  ['serialPortName', 'cable/serial'], ['backendName', 'config/env'], ['knownCommand', 'lib/patientExec'],
 ])
 
 /** Whether [name], called, is its safe helper: imported from the helper's module as itself, or that module's own. */
@@ -784,7 +784,8 @@ it.each([
 
 /** The safe helpers, imported as the daemon's files import them: each is trusted from its own module alone. */
 const withHelpers = (code: string): string => "import { codeOrLength, errorKind, hashOf, sid } from './lib/log.js'; "
-  + "import { serialPortName } from './cable/serial.js'; import { backendName } from './config/env.js'; " + code
+  + "import { serialPortName } from './cable/serial.js'; import { backendName } from './config/env.js'; "
+  + "import { knownCommand } from './lib/patientExec.js'; " + code
 
 it.each([
   "try { run() } catch (error) { console.error(`[x] save failed · ${errorKind(error)}`) }",
@@ -836,6 +837,7 @@ it.each([
   "console.warn(`[x] ${err.reason ? 'not a lock this CLI made' : 'held'}`)",
   "console.warn(`[x] ${error instanceof HookPreparationHeld ? error.hold : errorKind(error)}`)",
   "console.log(`[backend] connected · ${backendName(this.url)}`)",
+  "console.warn(`[probe] ${knownCommand(file)}: output held open by another process`)",
 ])('passes %s', (code) => expect(failureLogs(withHelpers(code))).toEqual([]))
 
 it('trusts a helper its own module calls', () => {

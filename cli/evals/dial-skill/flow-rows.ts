@@ -1,5 +1,5 @@
-// npx tsx evals/dial-skill/flow-rows.ts scrub <flow>: rewrites every variant's results, errors and probes rows fit to
-// commit, keeping what it takes out in the variant's git-ignored private.jsonl, then checks them; exit 1 lists what is
+// npx tsx evals/dial-skill/flow-rows.ts scrub <flow>: rewrites every variant's results, errors, probes and history rows fit
+// to commit, keeping what it takes out in the variant's git-ignored private.jsonl, then checks them; exit 1 lists what is
 // left.
 // npx tsx evals/dial-skill/flow-rows.ts supersede <flow> <variant> <scenario> [--rep <n>]: moves a scenario's rows, or
 // only its rep n row, to errors.jsonl, so the runner runs them again; exit 1 when it has none.

@@ -21,14 +21,14 @@ import { HARNESS_OWNER_OPTION } from '../lib/harnessSessionLabel.js'
 import { hostReadFile, type HostRead } from '../lib/windows/hostReadFile.js'
 import { installedPtyHost } from '../lib/windows/installedHost.js'
 import { cleanFileName } from './fileName.js'
-import { CHUNK_BYTES, chunkCount, LIMITS, MessageError } from './model.js'
-import { DELIVERY_CODES, MESSAGE_LINES } from './messageLines.js'
+import { CHUNK_BYTES, chunkCount, LIMITS, MessageError, SEND_TIMEOUT_MS } from './model.js'
+import { DELIVERY_CODES, MESSAGE_LINES, type MessageLineKind } from './messageLines.js'
 import { knownCode, lineOf, SHOWN_LONG_MAX, shownPart } from '../lib/knownLine.js'
 import type { KeysCode } from './keys.js'
 import type { ReplyRefusal } from './replyLocal.js'
 import type { TellRefusal } from './tell.js'
 import { SHARED_TAB_LINES } from './sharedTabLines.js'
-import { messagesRpc, openMessagesLine, type MessagesLine, type Rpc, type RpcTarget } from './rpc.js'
+import { messagesRpc, NotSentError, openMessagesLine, RefusedError, type MessagesLine, type Rpc, type RpcTarget } from './rpc.js'
 import { PTY_HOST_PANE } from '../lib/ptyHost/instance.js'
 import { refusedPath } from '../config/localPath.js'
 
@@ -442,8 +442,23 @@ export async function paneCommand<A extends { json: boolean }>(argv: readonly st
   }
 }
 
-/** How long `harness send` waits for each answer of its daemon, and for its line to open. */
-const SEND_TIMEOUT_MS = 30_000
+/** A request's failures that may come after the service heard it, each with `harness send`'s line for it: its own
+ *  timeout, and its line's close or cancel once the line had opened (rpc.ts). Each keeps its code. */
+const MAY_HAVE_GONE: Readonly<Record<string, MessageLineKind>> = { UNCONFIRMED: 'send_unconfirmed', DISCONNECTED: 'send_disconnected', CANCELLED: 'send_cancelled' }
+
+/**
+ * A message's `send` request: one that may have reached the service (`MAY_HAVE_GONE`) says the message may have gone, as
+ * the service hands it over before it answers (#5747). Not a line that never opened (`NotSentError`), which carried
+ * nothing, nor a refusal.
+ */
+async function sent(request: Promise<Record<string, unknown>>): Promise<Record<string, unknown>> {
+  try { return await request } catch (error) {
+    if (error instanceof MessageError && !(error instanceof NotSentError) && !(error instanceof RefusedError) && Object.hasOwn(MAY_HAVE_GONE, error.kind)) {
+      throw new MessageError(MAY_HAVE_GONE[error.kind])
+    }
+    throw error
+  }
+}
 
 const sendPayload = (args: SendArgs, pane: string): Record<string, unknown> => ({ action: 'send', pane,
   ...(args.names.length ? { to: args.names } : {}), ...(args.text ? { text: args.text } : {}), ...(args.fyi ? { fyi: true } : {}) })
@@ -465,7 +480,7 @@ async function sendWithFile(args: SendArgs, path: string, pane: string, target: 
       const data = file.bytes.subarray(index * CHUNK_BYTES, (index + 1) * CHUNK_BYTES).toString('base64')
       await line.request({ action: 'file_chunk', pane, transfer, index, data }, SEND_TIMEOUT_MS)
     }
-    return await line.request({ ...sendPayload(args, pane), transfer }, SEND_TIMEOUT_MS)
+    return await sent(line.request({ ...sendPayload(args, pane), transfer }, SEND_TIMEOUT_MS))
   } finally {
     line.close()
   }
@@ -476,7 +491,9 @@ export function sendCommand(argv: readonly string[], deps: PaneCommandDeps = {})
     name: 'send',
     parse: (words) => parseSendArgs(words),
     payload: sendPayload,
-    exchange: (args, pane, target) => (args.file === undefined ? undefined : sendWithFile(args, args.file, pane, target, deps)),
+    // `harness send` alone, or with no text, sends nothing: its timeout is the daemon's line.
+    exchange: (args, pane, target) => (args.file !== undefined ? sendWithFile(args, args.file, pane, target, deps)
+      : args.names.length && args.text ? sent((deps.rpc ?? messagesRpc)(target, sendPayload(args, pane), SEND_TIMEOUT_MS)) : undefined),
     print: formatSent,
     timeoutMs: SEND_TIMEOUT_MS,
   })

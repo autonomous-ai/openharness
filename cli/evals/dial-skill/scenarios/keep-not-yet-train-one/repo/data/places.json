@@ -1,0 +1,5 @@
+[
+  { "name": "Visitor centre", "kind": "centre", "at": [54.3391, -2.7502] },
+  { "name": "Barrow Gate", "kind": "car park", "at": [54.3394, -2.7515], "spaces": 85, "free": false },
+  { "name": "Heron Hide", "kind": "hide", "at": [54.3321, -2.7688] }
+]

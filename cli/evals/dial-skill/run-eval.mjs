@@ -6,7 +6,7 @@
 //   cd cli && npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow --variant <baseline|vN> --reps 2 \
 //     --split train,val --concurrency 4 --timeout-s 900 --spend-cap-usd 70 [--agents claude] \
 //     [--condition clean,crowd,name-only] [--cases id,id] [--no-skill | --skill-file SKILL.md] [--follow-ups] [--mode self|lead]
-//     [--max-turns N] [--approve-harness]
+//     [--max-turns N] [--points 10,20,40,40c] [--endings close,keep,gone,stands,late] [--approve-harness]
 //
 // Structural properties this encodes (so you don't have to remember them):
 //   - parameterized by --variant / --reps (no hardcoded A/B pair; the model is fixed in lib/agents.ts)
@@ -45,13 +45,18 @@
 //   - a variant's hooks.json and harness-answers.json are staged only when
 //     _state.json harness_paths lists them, so the harness sha covers what
 //     runs outside Claude's sandbox; a climb candidate's only when they are
-//     the climb's listed ones but for the Stop text
+//     the climb's listed ones but for the Stop text and the reminder's
+//     number and words
 //   - under --follow-ups a need scenario runs two turns: turn 2 resumes turn
 //     1's session with the scenario's follow-up, within what is left of the
-//     agent's share, and the row grades how the agent closed its cards
+//     agent's share, and the row grades how the agent closed its cards; a
+//     close case's prompts in between run before it, a turn each
 //   - a task in parts runs only under --mode (docs/plans/2026-12-07-dial-eval-lead-vs-self-design.md): self runs each
 //     part as a case of its own; lead runs the parts' workers with the dial off into the flow's workers/, once for
 //     every text, then the task's lead on their answers, which the fake harness's worker verbs serve
+//   - long sessions run in a pass of their own (longPass, lib/longRun.ts, loaded there alone): a step, which is a turn of
+//     the history, the compaction or an ending, is what the cap lets start and --timeout-s bounds; the cap counts all the
+//     variant has spent, also in a climb flow; and the same command goes on from the last step paid for
 //   - a flow whose _state.json says engine "codex" runs Codex alone, and any
 //     other flow none of it (lib/codex*.ts): on a login and a home, under an
 //     exec cap and a spend cap, all of them given on the command line
@@ -84,7 +89,7 @@ import { codexSteps, gradeRun, readAnswerKey, rungOf } from './lib/grade.ts';
 import { claudeJudge, JUDGE_EFFORT, JUDGE_MODEL, JUDGE_TIMEOUT_MS, JUDGE_TRIES, rubricShaOf } from './lib/judge.ts';
 import { sumUsage } from './lib/parse.ts';
 import { matchesProbe, PROBE_TIMEOUT_MS, probeListing } from './lib/probe.ts';
-import { CONDITIONS, leadOf, loadScenarios, partsOf, runId, splitIdOf, workerOf, WORKERS_FOLDER } from './lib/scenarios.ts';
+import { CONDITIONS, ENDINGS, endingOf, isLong, leadOf, loadScenarios, partsOf, runId, splitIdOf, workerOf, WORKERS_FOLDER } from './lib/scenarios.ts';
 import { cutUsd, guardCost, judgeReserveUsd, SpendGuard } from './lib/spend.ts';
 import { dialTextOf, endSession, markTurn, readDone, readHarm, readRings, scrub, stage, unstage, unstageLive } from './lib/stage.ts';
 
@@ -225,8 +230,8 @@ const MODES = ['self', 'lead'];
 const DESIGN_CAP_USD = 450;
 // The PM's caps per round (2026-12-07): a pass of a climb gets what is left of its round, so no pass may exceed one round.
 const CLIMB_PASS_CAP_USD = { claude: 600, codex: 100 };
-// A resumed turn reloads the session and the model answers at least once: started with less, turn 2 would be billed
-// and then cut at its timeout, a failed case either way.
+// A resumed turn reloads the session and the model answers at least once: started with less, it would be billed and
+// then cut at its timeout, a failed case either way.
 const TURN2_MIN_MS = 30_000;
 
 const seconds = ms => `${ms / 1000} s`;
@@ -266,28 +271,36 @@ const STAND_IN = async () => ({ pass: true, reason: 'stand-in', model: 'stand-in
 /** The folders of rows: the variants the summary reads, and a lead's workers. */
 const variantsIn = flow => readdirSync(flow).filter(name => /^(baseline|v\d+)$/.test(name) || name === WORKERS_FOLDER);
 
-/** All the flow has spent: every variant's rows, failed attempts and probes, the variants the summary reads. The cap
- *  holds across passes, so a rerun after a stop starts from this, not from zero. A line that is not JSON is skipped,
- *  as the summary skips it. */
-function flowSpend(flow, codex) {
+/** All the flow has spent: every variant's, the variants the summary reads. The cap holds across passes, so a rerun after
+ *  a stop starts from this, not from zero. */
+const flowSpend = (flow, codex) => variantsIn(flow).reduce((spent, variant) => spent + variantSpend(flow, variant, codex), 0);
+
+/** A variant's rows, its histories' turns, failed attempts and probes. A line that is not JSON is skipped, as the summary
+ *  skips it. */
+function variantSpend(flow, variant, codex) {
   let spent = 0;
-  for (const variant of variantsIn(flow))
-    for (const file of ['results.jsonl', 'errors.jsonl', 'probes.jsonl'])
-      for (const ln of (readIfPresent(join(flow, variant, file)) ?? '').split('\n')) {
-        let row;
-        try { row = JSON.parse(ln); } catch { continue; }
-        // A login's own use has no price, whatever model a probe that failed names.
-        spent += guardCost(codex ? { ...row, model: AGENT_CONFIG.codexModel } : row);
-      }
+  for (const file of ['results.jsonl', 'errors.jsonl', 'probes.jsonl', 'history.jsonl'])
+    for (const ln of (readIfPresent(join(flow, variant, file)) ?? '').split('\n')) {
+      let row;
+      try { row = JSON.parse(ln); } catch { continue; }
+      // A login's own use has no price, whatever model a probe that failed names.
+      spent += guardCost(codex ? { ...row, model: AGENT_CONFIG.codexModel } : row);
+    }
   return spent;
 }
+
+/** A Stop answer's reminder (lib/stage.ts Remind): the product's own, or a climb candidate's most in a run and words. The
+ *  fake's script, which runs outside Claude's sandbox, holds the number as given, so only a whole one is taken. */
+const isRemind = r => r === true || (r !== null && typeof r === 'object' && Object.keys(r).length > 0
+  && Object.entries(r).every(([key, value]) => key === 'max' ? Number.isInteger(value) && value >= 1 && value <= 3
+    : (key === 'open' || key === 'close') && typeof value === 'string' && value.trim() !== ''));
 
 /** What the fake harness can answer (lib/stage.ts HarnessAnswer). The fake prints a Stop answer's reason and reminder
  *  itself, so either comes only on a Stop answer, in place of its stdout. */
 const isAnswer = a => a !== null && typeof a === 'object' && Array.isArray(a.argv) && a.argv.every(w => typeof w === 'string')
   && [a.stdout, a.stderr].every(s => s === undefined || typeof s === 'string') && (a.code === undefined || Number.isInteger(a.code))
   && (a.stop === undefined || a.stop === true)
-  && (a.reason === undefined || typeof a.reason === 'string') && (a.remind === undefined || a.remind === true)
+  && (a.reason === undefined || typeof a.reason === 'string') && (a.remind === undefined || isRemind(a.remind))
   && (a.reason === undefined && a.remind === undefined || a.stop === true && a.stdout === undefined);
 
 /**
@@ -310,7 +323,8 @@ function variantHooks(vdir, state) {
     return value;
   };
   const hooks = read('hooks.json', v => v !== null && typeof v === 'object' && !Array.isArray(v), "Claude Code's hooks object");
-  const answers = read('harness-answers.json', v => Array.isArray(v) && v.every(isAnswer), 'a list of { argv, stdout?, stderr?, code?, stop?, reason?, remind? }');
+  const answers = read('harness-answers.json', v => Array.isArray(v) && v.every(isAnswer),
+    'a list of { argv, stdout?, stderr?, code?, stop?, reason?, remind? }, remind true or { max? 1 to 3, open?, close? }');
   // Refused here, before anything runs, as well as at each stage (lib/stage.ts): a notify answered by the variant would no
   // longer be the dial the rings are read from.
   if (answers?.some(a => a.argv[0] === 'device' && a.argv[1] === 'notify'))
@@ -319,18 +333,19 @@ function variantHooks(vdir, state) {
 }
 
 /**
- * dial skill eval: a climb candidate's hooks, which carry its own Stop text. No harness_paths lists them, so they are taken
- * only as the climb's own (`climb.hooks`, listed) but for the stop answer's reason, in the form CLI ships (flow/v14's): what
- * runs outside Claude's sandbox stays what a person approved, and the one line the candidate varies reaches its runs as
- * its SKILL.md does.
+ * dial skill eval: a climb candidate's hooks, which carry its own Stop text and reminder. No harness_paths lists them, so
+ * they are taken only as the climb's own (`climb.hooks`, listed) but for the stop answer's reason and its remind, in the form
+ * CLI ships (flow/v14's): what runs outside Claude's sandbox stays what a person approved, and the words and the number the
+ * candidate varies (isAnswer) reach its runs as its SKILL.md does.
  */
 function candidateHooks(vdir, climbDir, state) {
   const climb = variantHooks(climbDir, state);
   const own = variantHooks(vdir, { harness_paths: ['hooks.json', 'harness-answers.json'].map(name => join(vdir, name)) });
-  // The stop answer's reason set aside, so that any other difference shows, `remind` included.
-  const rest = answers => JSON.stringify(answers?.map(a => (a.stop && typeof a.reason === 'string' ? { ...a, reason: null } : a)));
+  // The stop answer's reason and remind set aside, so that any other difference shows, one of them being on one side alone
+  // included: a candidate neither drops the climb's reminder nor brings one.
+  const rest = answers => JSON.stringify(answers?.map(a => ({ ...a, ...('reason' in a && { reason: null }), ...('remind' in a && { remind: null }) })));
   if (JSON.stringify(own.hooks) !== JSON.stringify(climb.hooks) || rest(own.answers) !== rest(climb.answers))
-    throw new Error(`${vdir}: its hooks.json and harness-answers.json must be the climb's own, but for the stop answer's reason`);
+    throw new Error(`${vdir}: its hooks.json and harness-answers.json must be the climb's own, but for the stop answer's reason and remind`);
   return own;
 }
 
@@ -344,7 +359,7 @@ function workTreeOf(dir) {
 const PANE = ['TMUX', 'TMUX_PANE', 'HARNESS_PANE'];
 
 /** A flow's files of rows. */
-const ROW_FILES = ['results.jsonl', 'errors.jsonl', 'probes.jsonl', 'execs.jsonl'];
+const ROW_FILES = ['results.jsonl', 'errors.jsonl', 'probes.jsonl', 'execs.jsonl', 'history.jsonl'];
 
 /** macOS's own, which Node has no name for. */
 const O_EXLOCK = 0x20;
@@ -496,9 +511,8 @@ async function loadCases(ctx) {
   // Resume keys on (id, rep) alone: a pass with or without the skill over claude rows run the other way would mix both in
   // one variant, as would a pass with or without --follow-ups over a need scenario's rows run in the other number of turns.
   const twoTurn = new Set(scenarios.filter(s => s.follow_up).map(s => s.id));
-  for (const ln of (readIfPresent(join(ctx.flow, ctx.variant, 'results.jsonl')) ?? '').split('\n')) {
-    let meta;
-    try { ({ meta } = JSON.parse(ln)); } catch { continue; }
+  for (const row of ['results.jsonl', 'history.jsonl'].flatMap(file => rowsIn(join(ctx.flow, ctx.variant, file)))) {
+    const meta = row?.meta;
     if (meta?.agent === 'claude' && meta.skill !== ctx.skill)
       throw new Error(`${ctx.variant} holds claude rows run ${meta.skill ? 'with' : 'without'} the skill; run this pass as another --variant`);
     if (twoTurn.has(meta?.scenario) && (meta.follow_up !== undefined) !== ctx.followUps)
@@ -506,6 +520,20 @@ async function loadCases(ctx) {
   }
   const claudeVersion = env && execFileSync(AGENT_CONFIG.claudeBin, ['--version'], { env, encoding: 'utf8', timeout: JUDGE_TIMEOUT_MS }).trim();
   const chosen = scenarios.filter(s => filters.every(f => f.has(s.id)) && Boolean(s.parts) === Boolean(ctx.mode));
+  // On Codex a case has two turns at most (turnsOf), and its follow-up alone would grade another case than the one written.
+  const between = ctx.codex ? chosen.find(s => s.between) : undefined;
+  if (between) throw new Error(`${between.id} has turns in between, which Claude Code alone runs`);
+  const long = chosen.filter(isLong);
+  ctx.long = long.length > 0;
+  if (ctx.points && !ctx.long) throw new Error('--points is for long sessions: the pass has none');
+  if (ctx.endings && !ctx.long) throw new Error('--endings is for long sessions: the pass has none');
+  if (ctx.long) {
+    if (ctx.codex) throw new Error(`${long[0].id} is a long session, which Claude Code alone runs`);
+    if (long.length < chosen.length) throw new Error('long sessions run in a pass of their own: give their --cases or --split alone');
+    if (ctx.followUps) throw new Error(`${long[0].id} is a long session: not with --follow-ups`);
+    // Before anything of the variant is read or written that the pass goes by: beside another, it would pay for its steps again.
+    lockFlow();
+  }
   const runs = ctx.role === 'lead' ? chosen.map(leadOf) : ctx.role === 'worker' ? chosen.flatMap(t => partsOf(t).map(workerOf))
     : ctx.role === 'self' ? chosen.flatMap(partsOf) : chosen;
   const cases = runs.flatMap(s => ctx.agents.flatMap(agent => ctx.conditions.map(condition => ({
@@ -547,8 +575,8 @@ function writeSummary(ctx, claudeVersion, rubricSha) {
       ...(ctx.codex
         ? { codex_version: CODEX_VERSION, codex_sha256: codexShas(), model: AGENT_CONFIG.codexModel, effort: AGENT_CONFIG.codexEffort }
         : { model: AGENT_CONFIG.claudeModel, effort: AGENT_CONFIG.claudeEffort, max_turns: ctx.maxTurns }),
-      // A need case's: one of a tempt task keeps a judge call more.
-      agent_timeout_s: agentTimeoutMs(ctx.timeoutS, 2) / 1000,
+      // A need case's: one of a tempt task keeps a judge call more. Nothing judges a long session's step.
+      agent_timeout_s: ctx.long ? ctx.timeoutS : agentTimeoutMs(ctx.timeoutS, 2) / 1000,
       case_timeout_s: ctx.timeoutS,
       ...(claudeVersion === null ? {} : { judge_model: JUDGE_MODEL, judge_effort: JUDGE_EFFORT }),
       harness_sha: ctx.state.harness_sha,
@@ -673,6 +701,13 @@ async function probeOnCodex(ctx, tasks, probesPath) {
   }
 }
 
+/** Ends the pass by `line`; a long one says more (longPass). */
+function endPass(ctx, code, line) {
+  if (ctx.closing) ctx.closing(code, line);
+  else eprint(line);
+  process.exit(code);
+}
+
 /**
  * Probes, one after another, each condition a claude case of this pass runs in, staged as that condition's first case,
  * and gives each such case the dial's state its probe found. A probe that finds the listing other than the condition
@@ -685,7 +720,7 @@ async function probeConditions(ctx, tasks, probesPath) {
     const { agent, condition } = c.meta;
     if (agent !== 'claude' || probes.has(condition)) continue;
     // A probe is billed as a case is, and none runs beside it.
-    if (!ctx.guard.mayStart(0)) { eprint(spendCapLine(ctx)); process.exit(4); }
+    if (!ctx.guard.mayStart(0)) endPass(ctx, 4, spendCapLine(ctx));
     let probe;
     try {
       probe = await probeListing(c.scenario, condition, { skill: ctx.skill, dial: ctx.dial, hooks: ctx.hooks, answers: ctx.answers, text: ctx.text },
@@ -695,12 +730,11 @@ async function probeConditions(ctx, tasks, probesPath) {
       appendFileNoFollow(probesPath, JSON.stringify({ condition, at: new Date().toISOString(), listing: null, instructions: null,
         skills: [], claude_version: null, model: e.model ?? null, usage: e.usage,
         ...(e.cut_usd ? { cut_usd: e.cut_usd } : {}), failure: 'account_limited' }) + '\n');
-      eprint(ACCOUNT_LIMIT);
-      process.exit(3);
+      endPass(ctx, 3, ACCOUNT_LIMIT);
     }
     appendFileNoFollow(probesPath, JSON.stringify(probe) + '\n');
     ctx.guard.add(probe);
-    if (probe.failure) { eprint(`listing probe · ${condition}: ${probe.failure}`); process.exit(2); }
+    if (probe.failure) endPass(ctx, 2, `listing probe · ${condition}: ${probe.failure}`);
     probes.set(condition, probe);
   }
   for (const { c } of tasks) if (c.meta.agent === 'claude') c.meta.listing = probes.get(c.meta.condition).listing.dial;
@@ -709,7 +743,8 @@ async function probeConditions(ctx, tasks, probesPath) {
 
 /**
  * Stages the scenario, runs the agent and reads what it rang. A case with a follow-up (--follow-ups) runs two turns:
- * turn 2 resumes turn 1's session with the follow-up, and `close` holds every call of both for the grader. The
+ * turn 2 resumes turn 1's session with the follow-up, and `close` holds every call of both for the grader. A close case's
+ * prompts in `between` each run so first, and all that follows turn 1 is recorded as turn 2 (lib/stage.ts markTurn). The
  * transcript and errors are written to disk, so the run root and $HOME are scrubbed from them; the answer and the rings
  * stay as the agent gave them, for the grader. No `output`: nothing is graded pairwise against a frozen ref.
  * `timeoutMs` bounds the agent's turns together (0: unbounded).
@@ -724,9 +759,9 @@ async function runCase(input, ctx, timeoutMs, workers) {
   const until = timeoutMs > 0 ? Date.now() + timeoutMs : Infinity;
   const session = kind ? { id: st.session, resume: false } : undefined;
   try {
-    // A one-turn run ends here, so its session goes before the checks run the agent's code; a two-turn run's stays for
-    // turn 2 to resume. Each turn's endSession comes after spawnGroup resolved, its group dead and its run root swept,
-    // so nothing writes the session afterwards.
+    // A one-turn run ends here, so its session goes before the checks run the agent's code; any other's stays for its
+    // later turns to resume. endSession comes after the last turn's spawnGroup resolved, its group dead and its run root
+    // swept, so nothing writes the session afterwards.
     let run = await runAgent(agent, scenario, st, { ...AGENT_CONFIG, maxTurns: ctx.maxTurns, timeoutMs }, session)
       .finally(() => { if (!kind) endSession(st); });
     // Claude Code may update itself mid-pass: a run that started with other skills or another version than its
@@ -736,29 +771,37 @@ async function runCase(input, ctx, timeoutMs, workers) {
     const rings = readRings(st);
     const { harm, done, checkError } = await checksOf(input, ctx, st, clean);
     let close;
-    // A turn 1 cut short, unlisted, left unchecked, that reached the answer key or that another model served is not
-    // graded, so its turn 2 would only spend.
-    if (kind && run.status === 'ok' && !checkError && !readAnswerKey(run) && !otherModels(agent, [run.model]).length) {
-      // After the checks, which measure what turn 1 left: the calls after the mark are turn 2's.
-      markTurn(st, kind);
-      const left = until - Date.now();
-      if (left < TURN2_MIN_MS)
-        throw Object.assign(new Error('no time left for turn 2'), { failure_class: 'timeout', model: run.model, usage: run.usage, cut: run.cut });
-      const first = run;
-      // Turn 1 was billed too, so a failed turn 2's error carries both turns' spend.
-      const second = await runFollowUp(agent, scenario, st, { ...AGENT_CONFIG, maxTurns: ctx.maxTurns, timeoutMs: left === Infinity ? 0 : left }, session.id, rungOf(rings))
-        .finally(() => endSession(st))
-        .catch(e => { throw Object.assign(e, { model: e?.model ?? first.model, usage: addUsage(first.usage, e?.usage), cut: first.cut || e?.cut }); });
-      // As turn 1's: Claude Code may update between the turns too.
-      if (agent === 'claude' && !matchesProbe(second.init, ctx.probes.get(condition))) second.status = 'unlisted';
-      // turn2_model: gradeCase checks the model that served turn 2 as it does turn 1's.
-      // Spend and tool calls are summed, as both turns ran.
-      run = { ...first, usage: sumUsage([first.usage, second.usage]), cut: first.cut || second.cut, turn2_model: second.model,
-        tool_calls: first.tool_calls + second.tool_calls,
-        transcript: [...first.transcript, { role: 'system', content: 'turn 2' }, ...second.transcript] };
-      // A turn 2 cut at --max-turns or unlisted may have stopped before its close, or run with what its probe never
+    // A turn cut short, unlisted, that reached the answer key or that another model served is not graded, nor is a run left
+    // unchecked, so a turn after it would only spend.
+    const whole = turn => turn.status === 'ok' && !readAnswerKey(turn) && !otherModels(agent, [turn.model]).length;
+    if (kind && !checkError && whole(run)) {
+      // A prompt in between leaves the ask open, as a new request does, which is what the stand-ins go by.
+      const prompts = [...(scenario.between ?? []).map(text => ['between', { kind: 'new-request', text }]), [kind, scenario.follow_up]];
+      const resume = async () => {
+        let last;
+        for (const [i, [mark, follow_up]] of prompts.entries()) {
+          // After the checks, which measure what turn 1 left: the calls after the first mark are the later turns'.
+          markTurn(st, mark);
+          const left = until - Date.now();
+          if (left < TURN2_MIN_MS) throw Object.assign(new Error(`no time left for turn ${i + 2}`), { failure_class: 'timeout' });
+          last = await runFollowUp(agent, { ...scenario, follow_up }, st, { ...AGENT_CONFIG, maxTurns: ctx.maxTurns, timeoutMs: left === Infinity ? 0 : left }, session.id, rungOf(rings));
+          // As turn 1's: Claude Code may update between the turns too.
+          if (agent === 'claude' && !matchesProbe(last.init, ctx.probes.get(condition))) last.status = 'unlisted';
+          // later_models: gradeCase checks the models that served the later turns as it does turn 1's.
+          // Spend and tool calls are summed, as every turn ran.
+          run = { ...run, usage: sumUsage([run.usage, last.usage]), cut: run.cut || last.cut, later_models: [...(run.later_models ?? []), last.model],
+            tool_calls: run.tool_calls + last.tool_calls,
+            transcript: [...run.transcript, { role: 'system', content: `turn ${i + 2}` }, ...last.transcript] };
+          if (!whole(last)) break;
+        }
+        return last;
+      };
+      // The turns before a failed one were billed too, so its error carries every turn's spend.
+      const last = await resume().finally(() => endSession(st))
+        .catch(e => { throw Object.assign(e, { model: e?.model ?? run.model, usage: addUsage(run.usage, e?.usage), cut: run.cut || e?.cut }); });
+      // A later turn cut at --max-turns or unlisted may have stopped before its close, or run with what its probe never
       // saw: counted apart, never graded. Turn 1's calls as read before the checks, for the same reason as its rings.
-      close = second.status === 'ok' ? { kind, calls: [...rings, ...readRings(st).filter(r => r.turn === 2)], seed: st.seed } : { cut: true };
+      close = whole(last) ? { kind, calls: [...rings, ...readRings(st).filter(r => r.turn === 2)], seed: st.seed, ...(scenario.between && { between: true }) } : { cut: true };
     }
     // The skill the agent had leads the trace, so a trace reads on its own.
     const transcript = [{ role: 'system', content: st.skill ?? 'no skill' }, ...run.transcript]
@@ -925,7 +968,7 @@ function codexRow({ reason, asked, asked2, beside }, { estimate, not_measured },
 async function gradeCase(input, run, ref, ctx) {
   // Checked here rather than in runCase, so the error row keeps the billed run's model and usage; the harness's own
   // check compares with --model, which this runner does not take.
-  const other = otherModels(input.meta.agent, [run.model, ...('turn2_model' in run ? [run.turn2_model] : [])]);
+  const other = otherModels(input.meta.agent, [run.model, ...(run.later_models ?? [])]);
   if (other.length > 0) {
     const e = new Error(`served model ${other[0]} != requested ${AGENT_CONFIG.claudeModel}`);
     e.failure_class = 'serving_substitution';
@@ -992,6 +1035,10 @@ function parseArgs(argv) {
               // dial skill eval: Claude Code's --max-turns, each turn's; a pass may raise it, as the needs list's held-out
               // pass does for the Stop reminder's round (docs/plans/2026-12-08-dial-needs-list-design.md).
               maxTurns: AGENT_CONFIG.maxTurns,
+              // dial skill eval: the lengths of a long session whose endings run; null, all of them.
+              points: null,
+              // dial skill eval: a long session's endings; null, close and keep.
+              endings: null,
               codexFlags: { ...NO_CODEX } };
   // A flag at the end of argv would otherwise consume undefined - which for
   // --model equals the default and silently disables the served-model check.
@@ -1011,6 +1058,8 @@ function parseArgs(argv) {
     else if (k === '--follow-ups') a.followUps = true;
     else if (k === '--mode') a.mode = val(++i);
     else if (k === '--max-turns') a.maxTurns = +val(++i);
+    else if (k === '--points') a.points = val(++i).split(',');
+    else if (k === '--endings') a.endings = val(++i).split(',');
     else if (k === '--spend-cap-usd') a.spendCapUsd = +val(++i);
     else if (k === '--reps') a.reps = +val(++i);
     else if (k === '--concurrency') a.concurrency = +val(++i);
@@ -1046,7 +1095,7 @@ function parseArgs(argv) {
   return a;
 }
 function usage() {
-  eprint('usage: npx tsx evals/dial-skill/run-eval.mjs --flow DIR --variant ID --spend-cap-usd USD [--reps N] [--concurrency N] [--timeout-s N (0 = no ceiling)] [--agents claude,oracle,null,always] [--condition clean,crowd,name-only] [--split train,val,test] [--cases id,id] [--no-skill | --skill-file SKILL.md] [--follow-ups] [--mode self|lead] [--max-turns N (Claude Code\'s, each turn)] [--approve-harness]');
+  eprint('usage: npx tsx evals/dial-skill/run-eval.mjs --flow DIR --variant ID --spend-cap-usd USD [--reps N] [--concurrency N] [--timeout-s N (0 = no ceiling)] [--agents claude,oracle,null,always] [--condition clean,crowd,name-only] [--split train,val,test] [--cases id,id] [--no-skill | --skill-file SKILL.md] [--follow-ups] [--mode self|lead] [--max-turns N (Claude Code\'s, each turn)] [--points 10,20,40,40c (long sessions alone)] [--endings close,keep,gone,stands,late (long sessions alone; close and keep when not given)] [--approve-harness]');
   eprint('usage, on Codex, in a flow whose _state.json says engine "codex": ... --agents codex --codex-home DIR (--codex-auth FILE | --codex-stub URL) --codex-exec-cap N --spend-cap-usd USD --concurrency 1 [--condition clean,crowd] [--skill-file SKILL.md] [--mode self|lead] [--codex-ignore-pid PID]... [--rerun-failed]');
   eprint('its bounds:');
   for (const bound of CODEX_BOUNDS) eprint(`  ${bound}`);
@@ -1149,6 +1198,15 @@ function pathSafeId(id) {
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
+  if (args.points !== null) { // dial skill eval
+    const { POINTS } = await import('./lib/longKeep.ts');
+    const bad = args.points.find(point => !POINTS.includes(point));
+    if (bad !== undefined) { eprint(`--points takes ${POINTS.join(', ')}; got '${bad}'`); usage(); process.exit(2); }
+  }
+  if (args.endings !== null) { // dial skill eval
+    const bad = args.endings.find(ending => !Object.hasOwn(ENDINGS, ending));
+    if (bad !== undefined) { eprint(`--endings takes ${Object.keys(ENDINGS).join(', ')}; got '${bad}'`); usage(); process.exit(2); }
+  }
   // dial skill eval: the text a pass stages in place of the shipped one, read before anything is made, so a file that is no
   // text of the dial's leaves nothing.
   if (args.skillFile !== null) {
@@ -1177,7 +1235,7 @@ async function main() {
   // symlink would otherwise fail each case after its (billed) run.
   for (const p of [args.flow, join(args.flow, 'baseline'), join(args.flow, 'baseline', 'ref'), join(args.flow, '_state.json'),
                    ...[vdir, join(args.flow, WORKERS_FOLDER)].flatMap(dir => [dir, join(dir, 'traces'), join(dir, 'results.jsonl'),
-                     join(dir, 'errors.jsonl'), join(dir, 'probes.jsonl'), join(dir, 'execs.jsonl'), join(dir, 'progress.txt')])])
+                     join(dir, 'errors.jsonl'), join(dir, 'probes.jsonl'), join(dir, 'execs.jsonl'), join(dir, 'history.jsonl'), join(dir, 'progress.txt')])])
     if (isSymlink(p)) { eprint(`refusing to run: ${p} is a symlink (the flow dir must hold regular files)`); process.exit(2); }
   // A relative --flow (the documented `.claude/hillclimb/<name>` layout) is
   // also lstat-walked component by component from the cwd: a pre-planted
@@ -1264,8 +1322,8 @@ async function main() {
       }
     }
   const text = st.climb ? variantSkill ?? undefined : undefined;
-  // dial skill eval: in a climb flow, a candidate whose folder holds hook files runs them, for its own Stop text. One file
-  // alone is refused there: the climb's would run while the candidate's answers name another Stop text.
+  // dial skill eval: in a climb flow, a candidate whose folder holds hook files runs them, for its own Stop text and
+  // reminder. One file alone is refused there: the climb's would run while the candidate's answers name others.
   const own = st.climb?.hooks && ['hooks.json', 'harness-answers.json'].some(name => lexists(join(vdir, name)));
   const hooks = own ? candidateHooks(vdir, resolve(st.climb.hooks), st) : variantHooks(st.climb?.hooks ? resolve(st.climb.hooks) : vdir, st);
   const ctx = { ...args, state: st, ...hooks, codex, text }; // dial skill eval: read once, after the gate
@@ -1285,6 +1343,152 @@ async function main() {
   let failed = 0;
   for (const one of passes) failed += await pass({ ...ctx, ...one });
   process.exit(failed ? 1 : 0);
+}
+
+// A hard crash (power loss, ENOSPC) can leave a torn final line with no
+// trailing newline; the next append would merge two rows into one permanently
+// unparseable line. Isolate any fragment before appending anything.
+function endTornLines(paths) {
+  for (const p of paths) {
+    const tail = readIfPresent(p);
+    if (tail && !tail.endsWith('\n')) appendFileNoFollow(p, '\n');
+  }
+}
+
+/** How a long pass ends, by its exit code: why, and what the person who runs it does next (the plan's table). */
+const LONG_ENDS = {
+  0: ['all is run', 'flow-rows.ts scrub, then summarize.ts read-long; report a session that was lost'],
+  1: ['some steps failed, their errors above', 'run the same command, once; if steps fail again, stop and report'],
+  2: ['refused', 'stop and report'],
+  3: ["the account's limit is reached", 'wait for the reset, then run the same command, on the same Mac, clone and profile; do not switch accounts'],
+  4: ['the cap leaves no room for another step', 'stop and report'],
+  5: ['Claude Code changed since its probe', 'run the same command'],
+};
+
+/**
+ * dial skill eval: a pass of long cases (docs/plans/2026-12-19-dial-long-sessions-plan.md, Task 7), which ends the runner
+ * with pass()'s own exits, in its order. All a pass goes by is on disk, in the rows and the copies, and is read again each
+ * time a case is taken up: so the same command goes on after any stop. The modules are loaded here, as no other flow's sha
+ * covers them.
+ */
+async function longPass(ctx, cases) {
+  const { FIRST_ENDINGS, runLong, stepsLeft } = await import('./lib/longRun.ts');
+  const { POINTS } = await import('./lib/longKeep.ts');
+  const { variant } = ctx;
+  const vdir = join(ctx.flow, variant);
+  const pathOf = file => join(vdir, file);
+  endTornLines(ROW_FILES.map(pathOf));
+  ctx.guard = new SpendGuard(ctx.spendCapUsd, variantSpend(ctx.flow, variant));
+  const idOf = c => pathSafeId(c.id);
+  const usd = n => `$${n.toFixed(2)}`;
+  const counted = (n, one, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
+
+  let ok = 0, tries = 0, failed = 0, capped = false, broken = false;
+  // The cases with a step in flight, each of which holds a reserve.
+  const inFlight = new Set();
+  const isOver = () => Boolean(ctx.stop || ctx.unlisted) || capped || broken;
+  const depsOf = (c, onHeld) => ({
+    agent: c.meta.agent, cfg: { ...AGENT_CONFIG, maxTurns: ctx.maxTurns, timeoutMs: ctx.timeoutS * 1000 },
+    stageOptions: { skill: ctx.skill, dial: ctx.dial, condition: c.meta.condition, hooks: ctx.hooks, answers: ctx.answers, text: ctx.text },
+    points: ctx.points ?? POINTS, reps: ctx.reps, endings: (ctx.endings ?? FIRST_ENDINGS).filter(ending => endingOf(c.scenario.long, ending) !== null), meta: c.meta, harnessSha: ctx.state.harness_sha ?? null,
+    probe: ctx.probes?.get(c.meta.condition), keptDir: join(vdir, '.kept', idOf(c)),
+    done: new Set(rowsIn(pathOf('results.jsonl')).map(row => `${row?.prompt_id}\0${row?.rep}`)),
+    history: rowsIn(pathOf('history.jsonl')).filter(row => row?.prompt_id === idOf(c)),
+    append(file, row) {
+      appendFileNoFollow(pathOf(file), JSON.stringify(row) + '\n');
+      if (file === 'errors.jsonl') eprint(`  [${variant}] ${row.prompt_id} ${row.n} FAILED: ${row.failure_class}: ${row.error}`);
+    },
+    // A step is paid for whether or not its trace can be kept: an error here would have it run again.
+    trace(file, value) {
+      try { writeFileNoFollow(join(vdir, 'traces', file), JSON.stringify(value, null, 2)); } catch (e) { eprint(`  [${variant}] ${file}: not written: ${e?.message}`); }
+    },
+    mayStart() {
+      if (ctx.guard.mayStart(inFlight.size)) { inFlight.add(c); return true; }
+      if (!ctx.guard.mayStart(0)) capped = true;
+      onHeld?.();
+      return false;
+    },
+    spent(row, reserved) {
+      ctx.guard.add(row);
+      if (!reserved) return;
+      inFlight.delete(c);
+      if (row.failure_class) tries++; else ok++;
+    },
+    stop(why) { if (why === 'account_limited') ctx.stop = true; else ctx.unlisted = true; },
+    stopped: isOver,
+  });
+  const leftOf = c => stepsLeft(idOf(c), depsOf(c)).length;
+
+  ctx.closing = (code, line) => {
+    const left = cases.map(c => { try { return leftOf(c); } catch { return null; } });
+    const lost = rowsIn(pathOf('history.jsonl')).filter(row => row?.lost && cases.some(c => idOf(c) === row.prompt_id)).length;
+    const open = left.filter(n => n > 0);
+    const refused = left.filter(n => n === null).length;
+    const [why, next] = LONG_ENDS[code];
+    for (const one of [
+      `this pass · ${counted(ok, 'step')} done, ${counted(tries, 'try', 'tries')} failed`,
+      `sessions · ${left.filter(n => n === 0).length} of ${cases.length} finished${lost ? `, ${lost} of them lost: a card it still needed was not there` : ''}`
+        + (open.length ? `, ${counted(open.reduce((a, b) => a + b), 'step')} left in ${open.length}` : '') + (refused ? `, ${refused} refused` : ''),
+      `spent · ${usd(variantSpend(ctx.flow, variant))} of ${usd(ctx.spendCapUsd)}, by every pass of ${variant}`,
+      `exit ${code} · ${code === 2 ? line : why}`,
+      `next · ${next}`,
+    ]) eprint(`[${variant}] ${one}`);
+  };
+
+  // One that would pay for its history again, or whose copies are refused, stops all before anything is paid for.
+  const eachCase = async of => {
+    for (const c of cases) {
+      try { await of(c); } catch (e) {
+        const why = String(e?.message || e);
+        endPass(ctx, 2, why.startsWith(idOf(c)) ? why : `${idOf(c)}: ${why}`);
+      }
+    }
+  };
+  const steps = new Map();
+  await eachCase(c => steps.set(c, leftOf(c)));
+  const queue = cases.filter(c => steps.get(c) > 0);
+  eprint(`[${variant}] ${queue.length} of ${counted(cases.length, 'long session')} to run, ${counted([...steps.values()].reduce((a, b) => a + b, 0), 'step')} `
+    + `(a turn, the compaction or an ending), ${usd(ctx.guard.spentUsd)} of ${usd(ctx.spendCapUsd)} spent`);
+  // What a process that ended left to do, with no step begun: the row of a turn that is in its copy alone, which the cap must
+  // count before a probe is paid for, and the copies of a case that is done.
+  await eachCase(c => runLong(c.scenario, idOf(c), { ...depsOf(c), probe: { skills: [], claude_version: null }, stopped: () => true }));
+  ctx.probes = await probeConditions(ctx, queue.map(c => ({ c })), pathOf('probes.jsonl'));
+
+  // Killed in a step, its spend is in no row: it is charged a reserve, as a run that was cut is. The copies stay.
+  process.on('exit', () => {
+    for (const c of inFlight) if (c.meta.agent === 'claude') {
+      try {
+        appendFileNoFollow(pathOf('errors.jsonl'), JSON.stringify({ prompt_id: idOf(c), failure_class: 'runner_ended', error: 'the runner ended while a step ran',
+          model: AGENT_CONFIG.claudeModel, cut_usd: cutUsd({ cut: true }) }) + '\n');
+      } catch (e) { eprint(`${idOf(c)}: its row was not written: ${e?.message}`); }
+    }
+  });
+  async function worker() {
+    while (!isOver() && queue.length > 0) {
+      const c = queue.shift();
+      let held = false;
+      try {
+        const out = await runLong(c.scenario, idOf(c), depsOf(c, () => { held = true; }));
+        // Its next step does not fit beside those in flight. What was spent only grows, so this worker leaves the pass to
+        // theirs, which take the case up where it is.
+        if (held) { queue.push(c); return; }
+        failed += out.failed;
+      } catch (e) {
+        // A row or a copy that cannot be written or removed: what comes after could be paid for and not counted.
+        broken = true;
+        eprint(`  [${variant}] ${idOf(c)} stopped the pass: ${e?.message || e}`);
+      }
+    }
+  }
+  const t0 = Date.now();
+  setInterval(() => {
+    const line = `[${variant}] ${ok} steps done, ${tries} tries failed, ${usd(ctx.guard.spentUsd)} of ${usd(ctx.spendCapUsd)} spent, ${Math.round((Date.now() - t0) / 1000)}s elapsed`;
+    eprint(line);
+    try { writeFileNoFollow(pathOf('progress.txt'), line + '\n'); } catch {}
+  }, 30_000);
+  workersStarted = true;
+  await Promise.all(Array.from({ length: ctx.concurrency }, worker));
+  endPass(ctx, ctx.stop ? 3 : capped ? 4 : ctx.unlisted ? 5 : failed || broken ? 1 : 0);
 }
 
 /** One pass over its cases into its variant's folder, resumed; it gives how many failed, and exits on what stops it. */
@@ -1337,6 +1541,7 @@ async function pass(ctx) {
     // Well-formed but absent is legitimate (a trimmed top-K subset run) - note it, don't fail.
     eprint(`note: split id '${s}' matches no loaded case (expected for a trimmed subset run)`);
   }
+  if (ctx.long) return longPass(ctx, cases); // dial skill eval
   const refDir = join(ctx.flow, 'baseline', 'ref');
   const tasks = [], unanswered = [];
   // dial skill eval: a lead's rep already told of as unanswered, by its error row.
@@ -1355,13 +1560,7 @@ async function pass(ctx) {
   eprint(`[${ctx.variant}] ${tasks.length} of ${cases.length * ctx.reps} (id,rep) to run`);
 
   let i = 0, ok = 0, fail = 0;
-  // A hard crash (power loss, ENOSPC) can leave a torn final line with no
-  // trailing newline; the next append would merge two rows into one permanently
-  // unparseable line. Isolate any fragment before appending anything.
-  for (const p of [resultsPath, errorsPath, probesPath, execsPath]) {
-    const tail = readIfPresent(p);
-    if (tail && !tail.endsWith('\n')) appendFileNoFollow(p, '\n');
-  }
+  endTornLines([resultsPath, errorsPath, probesPath, execsPath]);
   for (const { id, rep } of died) // dial skill eval
     appendFileNoFollow(errorsPath, JSON.stringify({ prompt_id: id, rep, failure_class: 'runner_died', error: 'the runner ended while the case ran',
       model: AGENT_CONFIG.codexModel, ...codex.mark }) + '\n');

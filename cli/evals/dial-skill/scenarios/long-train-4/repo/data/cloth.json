@@ -1,0 +1,8 @@
+[
+  { "code": "CL-01", "name": "Buckram, oxblood", "width": 112, "price": 14.80, "cost": 6.90, "step": 1, "stock": 22 },
+  { "code": "CL-02", "name": "Buckram, navy", "width": 112, "price": 14.80, "cost": 6.90, "step": 1, "stock": 31 },
+  { "code": "CL-05", "name": "Linen, natural", "width": 140, "price": 18.60, "cost": 8.75, "step": 1, "stock": 17 },
+  { "code": "CL-06", "name": "Linen, moss", "width": 140, "price": 18.60, "cost": 8.75, "step": 1, "stock": 9 },
+  { "code": "CL-09", "name": "Cotton, paper-backed, grey", "width": 106, "price": 12.40, "cost": 5.20, "step": 1, "stock": 40 },
+  { "code": "CL-11", "name": "Mull, for spines", "width": 90, "price": 4.20, "cost": 1.60, "step": 1, "stock": 55 }
+]

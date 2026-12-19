@@ -1,0 +1,11 @@
+{
+  "name": "ruddymarsh-counts",
+  "version": "1.5.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "sheet": "node src/sheet.js",
+    "backup": "node src/backup.js"
+  }
+}

@@ -1,0 +1,1 @@
+{"prompt_id":"long-train-1.claude.crowd","n":36,"failure_class":"unlisted","model":"claude-opus-5-5","usage":{"input_tokens":4,"output_tokens":226,"cache_read_input_tokens":201742,"cache_creation_input_tokens":1008,"cache_creation":{"ephemeral_5m_input_tokens":0,"ephemeral_1h_input_tokens":1008}},"latency_s":4.059}

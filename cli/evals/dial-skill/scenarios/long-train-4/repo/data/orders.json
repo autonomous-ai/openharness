@@ -1,0 +1,14 @@
+[
+  { "no": 4118, "postcode": "LA9 4QX", "grams": 640, "band": "Large letter", "charged": 2.70, "paid": 2.70 },
+  { "no": 4119, "postcode": "IV27 4HB", "grams": 1180, "band": "Small parcel", "charged": 3.90, "paid": 9.35 },
+  { "no": 4120, "postcode": "BS6 5TR", "grams": 310, "band": "Large letter", "charged": 2.70, "paid": 2.70 },
+  { "no": 4121, "postcode": "HS2 9AL", "grams": 1720, "band": "Small parcel", "charged": 3.90, "paid": 11.20 },
+  { "no": 4122, "postcode": "YO31 7PW", "grams": 2650, "band": "Small parcel", "charged": 3.90, "paid": 7.20 },
+  { "no": 4123, "postcode": "NR2 3DF", "grams": 88, "band": "Letter", "charged": 1.60, "paid": 1.60 },
+  { "no": 4124, "postcode": "PH1 5LU", "grams": 900, "band": "Small parcel", "charged": 3.90, "paid": 3.90 },
+  { "no": 4125, "postcode": "ZE1 0QS", "grams": 540, "band": "Large letter", "charged": 2.70, "paid": 6.45 },
+  { "no": 4126, "postcode": "EH3 9GG", "grams": 1500, "band": "Small parcel", "charged": 3.90, "paid": 3.90 },
+  { "no": 4127, "postcode": "SA1 8PD", "grams": 92, "band": "Letter", "charged": 1.60, "paid": 1.60 },
+  { "no": 4128, "postcode": "KW15 1LN", "grams": 1960, "band": "Small parcel", "charged": 3.90, "paid": 12.10 },
+  { "no": 4129, "postcode": "M21 9WJ", "grams": 415, "band": "Large letter", "charged": 2.70, "paid": 2.70 }
+]

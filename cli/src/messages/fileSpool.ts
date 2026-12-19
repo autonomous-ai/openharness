@@ -36,7 +36,7 @@ const PART = /^([0-9a-f]{32})\.part$/
 const MiB = 1024 * 1024
 /**
  * How long an open transfer is idle once its CLI gave up on it (killed, or its seal refused): `harness send --file`
- * waits 30 s for each answer (command.ts `SEND_TIMEOUT_MS`) and sends its next request at once, and as long again is
+ * waits 30 s for each answer (model.ts `SEND_TIMEOUT_MS`) and sends its next request at once, and as long again is
  * the margin. Its room then goes to the next file opened, not after the sweep's hour: 25 such transfers would refuse
  * every file till then.
  */

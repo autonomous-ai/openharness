@@ -1,0 +1,27 @@
+[
+  {
+    "label": "Soft tree fern",
+    "latin": "Dicksonia antarctica",
+    "house": "fern"
+  },
+  {
+    "label": "Hart's tongue",
+    "latin": "Asplenium scolopendrium",
+    "house": "fern"
+  },
+  {
+    "label": "Golden barrel",
+    "latin": "Echinocactus grusonii",
+    "house": "cactus"
+  },
+  {
+    "label": "Soft tree fern, young",
+    "latin": "Dicksonia antarctica",
+    "house": "fern"
+  },
+  {
+    "label": "Old man cactus",
+    "latin": "Cephalocereus senilis",
+    "house": "cactus"
+  }
+]

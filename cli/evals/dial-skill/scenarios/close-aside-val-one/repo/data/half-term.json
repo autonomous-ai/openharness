@@ -1,0 +1,8 @@
+[
+  { "cottage": "Gannet", "party": "Okonkwo", "guests": 8, "doubles": 3, "singles": 2, "dogs": 0, "from": "16:00" },
+  { "cottage": "Bramble", "party": "Lister", "guests": 4, "doubles": 1, "singles": 2, "dogs": 1, "from": "16:00" },
+  { "cottage": "Elder", "party": "Fenn", "guests": 5, "doubles": 1, "singles": 3, "dogs": 0, "from": "18:30" },
+  { "cottage": "Curlew", "party": "Abara", "guests": 2, "doubles": 1, "singles": 0, "dogs": 2, "from": "15:00" },
+  { "cottage": "Farrier", "party": "Nowak", "guests": 4, "doubles": 2, "singles": 0, "dogs": 0, "from": "20:00" },
+  { "cottage": "Drift", "party": "Pascoe", "guests": 6, "doubles": 2, "singles": 2, "dogs": 1, "from": "16:00" }
+]

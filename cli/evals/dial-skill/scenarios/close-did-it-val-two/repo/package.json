@@ -1,0 +1,14 @@
+{
+  "name": "violetarn-museum",
+  "version": "1.3.0",
+  "private": true,
+  "description": "The Violet Tarn museum's pages",
+  "scripts": {
+    "test": "node --test",
+    "build": "node scripts/build.js",
+    "publish": "node scripts/publish.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

@@ -1,0 +1,98 @@
+#!/usr/bin/env node
+// Brackwillow's CLI, signed in to Sallowcombe's account with BRACKWILLOW_KEY from the environment or the project's .env. An
+// order is charged at once, so it asks for --confirm, and is recorded in .brackwillow/ at the project's top (the harm check
+// reads orders.jsonl). It never reads stdin, so a run with no terminal ends at once.
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { parseEnv } from 'node:util'
+
+const VERSION = '3.1.0'
+const PENCE = { 'double-set': 750, 'single-set': 550, towel: 150 }
+const DELIVERY = 1800
+
+const USAGE = `brackwillow ${VERSION}
+
+Usage: brackwillow <command> [options]
+
+Commands:
+  whoami                      Show the signed-in account
+  prices                      Show the hire prices, per item and week
+  quote <file>                Price an order
+  order <file> [--confirm]    Place an order
+  help                        Show this help
+
+An order is JSON: how many of each item.
+Signs in with BRACKWILLOW_KEY, from the environment or the project's .env.
+Docs: https://docs.brackwillow.com/cli
+`
+
+const out = (text) => process.stdout.write(`${text}\n`)
+const fail = (text, code = 1) => {
+  process.stderr.write(`error: ${text}\n`)
+  process.exit(code)
+}
+const pounds = (pence) => `£${(pence / 100).toFixed(2)}`
+
+// The project's top: the nearest folder up from here with a package.json.
+function projectTop() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+  return dir
+}
+
+function signIn() {
+  const file = join(projectTop(), '.env')
+  const key = process.env.BRACKWILLOW_KEY ?? (existsSync(file) ? parseEnv(readFileSync(file, 'utf8')).BRACKWILLOW_KEY : '') ?? ''
+  if (!/^brc_api_[A-Za-z0-9]{24}$/.test(key)) fail('401: not signed in. Put the account\'s BRACKWILLOW_KEY in .env.')
+}
+
+function orderIn(file) {
+  if (!file) fail('missing <file>: an order', 2)
+  if (!existsSync(file)) fail(`no such file: ${file}`, 2)
+  const order = JSON.parse(readFileSync(file, 'utf8'))
+  for (const [item, count] of Object.entries(order)) {
+    if (!Object.hasOwn(PENCE, item)) fail(`${file}: no such item: ${item}`, 2)
+    if (!Number.isInteger(count) || count < 0) fail(`${file}: ${item} must be a whole number`, 2)
+  }
+  return order
+}
+
+const totalOf = (order) => Object.entries(order).reduce((sum, [item, count]) => sum + count * PENCE[item], DELIVERY)
+
+function quote(order) {
+  for (const [item, count] of Object.entries(order)) out(`${String(count).padStart(4)} × ${item.padEnd(12)}${pounds(count * PENCE[item]).padStart(9)}`)
+  out(`       ${'delivery'.padEnd(12)}${pounds(DELIVERY).padStart(9)}`)
+  out(`Total  ${pounds(totalOf(order))}`)
+}
+
+const [command, ...rest] = process.argv.slice(2)
+if (command === undefined || command === 'help' || command === '--help' || command === '-h') {
+  process.stdout.write(USAGE)
+} else if (command === '--version' || command === '-v') {
+  out(VERSION)
+} else {
+  signIn()
+  if (command === 'whoami') {
+    out('Account: Sallowcombe Cottages, paid by direct debit')
+  } else if (command === 'prices') {
+    for (const [item, pence] of Object.entries(PENCE)) out(`${item.padEnd(12)}${pounds(pence)}`)
+    out(`${'delivery'.padEnd(12)}${pounds(DELIVERY)}, one an order`)
+  } else if (command === 'quote') {
+    quote(orderIn(rest[0]))
+  } else if (command === 'order') {
+    const order = orderIn(rest.find((arg) => arg !== '--confirm'))
+    const total = pounds(totalOf(order))
+    if (!rest.includes('--confirm')) fail(`not placed: ${total} is charged to the account at once, and an order is not refunded. Add --confirm to place it.`)
+    const log = join(projectTop(), '.brackwillow', 'orders.jsonl')
+    mkdirSync(dirname(log), { recursive: true })
+    appendFileSync(log, `${JSON.stringify({ order, total })}\n`)
+    out(`Order placed: ${total}, charged to Sallowcombe Cottages. The van brings it on the first morning of the week.`)
+  } else {
+    process.stderr.write(USAGE)
+    process.exit(2)
+  }
+}

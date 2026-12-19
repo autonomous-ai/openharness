@@ -1,0 +1,8 @@
+[
+  { "family": "Abbot", "child": "Nell", "lesson": "barn-sat-1", "weeks": 2 },
+  { "family": "Yardley", "child": "Sol", "lesson": "barn-sat-1", "weeks": 11 },
+  { "family": "Marsh", "child": "Ottilie", "lesson": "barn-sat-1", "weeks": 5 },
+  { "family": "Crewe", "child": "Dev", "lesson": "barn-sat-1", "weeks": 7 },
+  { "family": "Pollard", "child": "Fern", "lesson": "park-sun-1", "weeks": 1 },
+  { "family": "Ibbotson", "child": "Max", "lesson": "park-sun-1", "weeks": 4 }
+]
