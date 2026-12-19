@@ -39,6 +39,9 @@ const FUNCTIONS = [
   ['services/sessionMigrate.ts', 'migrate'],
   ['cable/hosts/record.ts', 'readRecord'],
   ['lib/agentTokenUsage.ts', 'refresh'],
+  ['accounts/files.ts', 'writePart'],
+  ['accounts/files.ts', 'sameFor'],
+  ['accounts/files.ts', 'linesFrom'],
 ] as const
 
 /** An open of its own, which checks more than the opener does or cannot load it: but to create a file, it names O_NONBLOCK. */
