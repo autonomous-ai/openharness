@@ -34,6 +34,11 @@ export const REFUSED = 'the runner refused a pass (exit 2); run the climb again 
 // The proposer's schema asks for exactly this many.
 const CANDIDATES = 4
 
+/** The cases a variant runs in its turn when a round's variants take turns (#5468, 2026-12-16: passes run one after
+ *  another met unequal conditions when the service changed under them). A turn of a few minutes; one case a call would
+ *  add a probe to each call, about an hour a round. */
+const INTERLEAVE_CASES = 4
+
 /** The probe failures a skill's text decides (lib/probe.ts's probeFailure): how its listing came out. Any other, a
  *  timeout, an error, a hook's start line or a Codex home's layer, would fail every candidate and the best alike. */
 const LISTING_FAULT = /^(?:dial \S+, expected \S+|\d+ crowd skills? cut|listing over [\d,]+ characters)$/
@@ -134,7 +139,7 @@ async function roundStep(ctx: Ctx, best: string, round: Round, seed: string): Pr
   const { deps } = ctx
   // Round 0: the proposer and the audit read the shipped base's train rows, and they count in round 1's caps.
   if (round.round === 1 && best === 'baseline') {
-    const out = await trainPasses(ctx, 'baseline')
+    const out = await trainPasses(ctx, ['baseline'])
     if (out) return out
   }
   // The gate's base: in round 1, round 0's, before the audit gate and in round 1's caps. Read at each step, so no round
@@ -151,11 +156,8 @@ async function roundStep(ctx: Ctx, best: string, round: Round, seed: string): Pr
     return proposeRound(ctx, best, round)
   }
 
-  for (const cand of round.candidates) {
-    if (cand.fault !== null) continue
-    const out = await trainPasses(ctx, cand.variant)
-    if (out) return out
-  }
+  const screen = await trainPasses(ctx, round.candidates.filter(({ fault }) => fault === null).map(({ variant }) => variant))
+  if (screen) return screen
   // The gate walks the faultless candidates in screen order until two pass, which go on: the same two as gating every
   // candidate, with fewer 8-rep runs. Its order is read afresh, as a screen pass may have found a candidate at fault.
   const base = rowsOf(ctx.outer, 'baseline').results
@@ -166,6 +168,12 @@ async function roundStep(ctx: Ctx, best: string, round: Round, seed: string): Pr
     if (out) return out
     const { fault, gate: failed } = candidateOf(ctx, variant)!
     if (fault === null && failed === null) top.push(variant)
+  }
+  // The best runs on val beside the candidates in every round (#5468): its rows of an earlier round met other conditions.
+  // They are superseded at the round's val start, which the record marks by its screened candidates, so a restart
+  // supersedes none of this round's. A round with no candidate to compare reads the best's rows as they are.
+  if (top.length && !currentRound(ctx).candidates.some(({ screened }) => screened)) {
+    for (const id of ctx.valIds) supersedeFlow(ctx.val, best, scenarioOf(id))
   }
   // Read again: a gate call may have found a candidate at fault.
   const means = trainMeans(ctx)
@@ -178,18 +186,16 @@ async function roundStep(ctx: Ctx, best: string, round: Round, seed: string): Pr
       copyFileSync(join(ctx.outer, variant, name), join(ctx.val, variant, name))
     }
   }
-  for (const variant of top) {
-    const out = await passes(ctx, variant, { split: 'val', ids: ctx.valIds, reps: VAL_REPS })
-    if (out) return out
-  }
-  // The best's rows are checked after the candidates' passes, which ran under the val state's harness_sha as it is
-  // now: a pass that approved a new harness has written it there. Rows of another harness run again.
+  const validated = await inTurns(ctx, [best, ...top], { split: 'val', ids: ctx.valIds, reps: VAL_REPS })
+  if (validated) return validated
+  // The best's rows are checked after the val passes, which ran under the val state's harness_sha as it is now: a pass
+  // that approved a new harness has written it there. Rows of another harness run again.
   const sha = readState(ctx.val).harness_sha
   if (rowsOf(ctx.val, best).results.some((row) => row.meta?.harness_sha !== sha)) {
     for (const id of ctx.valIds) supersedeFlow(ctx.val, best, scenarioOf(id))
+    const out = await passes(ctx, best, { split: 'val', ids: ctx.valIds, reps: VAL_REPS })
+    if (out) return out
   }
-  const out = await passes(ctx, best, { split: 'val', ids: ctx.valIds, reps: VAL_REPS })
-  if (out) return out
 
   const statsOf = (variant: string) => valStats(rowsOf(ctx.val, variant).results)
   const bestStats = statsOf(best)
@@ -290,12 +296,31 @@ function billed(before: Round['proposal'], model: string, usage: Usage | undefin
   return { model, usage: usage ?? { input_tokens: 0, output_tokens: 0 }, cost_usd: (before?.cost_usd ?? 0) + cost }
 }
 
-/** A variant's train pass: the plain train ids, then the tempt tasks' parts, a runner call each. */
-async function trainPasses(ctx: Ctx, variant: string): Promise<Outcome | null> {
-  for (const [split, ids] of [['train', ctx.trainIds], [null, temptIds(ctx)]] as const) {
-    const out = await passes(ctx, variant, { split, ids, reps: SCREEN_REPS })
+/** The variants' train passes: the plain train ids in turns, then each variant's tempt call, the tempt tasks' parts. */
+async function trainPasses(ctx: Ctx, variants: string[]): Promise<Outcome | null> {
+  const out = await inTurns(ctx, variants, { split: 'train', ids: ctx.trainIds, reps: SCREEN_REPS })
+  if (out) return out
+  for (const variant of variants) {
     // A call that found the candidate at fault leaves the next nothing to run for.
-    if (out || candidateOf(ctx, variant)?.fault != null) return out
+    if (candidateOf(ctx, variant)?.fault != null) continue
+    const tempt = await passes(ctx, variant, { split: null, ids: temptIds(ctx), reps: SCREEN_REPS })
+    if (tempt) return tempt
+  }
+  return null
+}
+
+/** The variants' passes of a call, taking turns per INTERLEAVE_CASES of its ids, so a change in the service while the
+ *  round runs falls on each variant alike (#5468). One variant runs the call whole: it has no one to take turns with,
+ *  and each call costs a probe. A restarted round runs each variant's turns still pending, as passes() runs only
+ *  pending case-reps; a candidate a call found at fault takes no more turns. */
+async function inTurns(ctx: Ctx, variants: string[], call: Call): Promise<Outcome | null> {
+  const size = variants.length > 1 ? INTERLEAVE_CASES : call.ids.length
+  for (let at = 0; at < call.ids.length; at += size) {
+    for (const variant of variants) {
+      if (candidateOf(ctx, variant)?.fault != null) continue
+      const out = await passes(ctx, variant, { ...call, ids: call.ids.slice(at, at + size) })
+      if (out) return out
+    }
   }
   return null
 }

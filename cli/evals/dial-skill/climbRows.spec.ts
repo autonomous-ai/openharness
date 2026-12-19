@@ -114,6 +114,28 @@ describe('a climb flow\'s rows', () => {
     ])
   })
 
+  // The climb's best runs on val afresh each round, its rows of the round before superseded (#5468): errors of runs
+  // before that spend none of its retries now, or a case-rep that failed in earlier rounds would drop its whole case.
+  it("counts a case's errors only after its last superseded row", () => {
+    const errors = [
+      // a: rep 1 used up its retries, then the case was superseded; one failure since.
+      ...Array.from({ length: 3 }, () => errorRow('a.claude.crowd', 1, 'timeout')),
+      errorRow('a.claude.crowd', 0, 'superseded'),
+      errorRow('a.claude.crowd', 1, 'timeout'),
+      // b: superseded, then three failures.
+      errorRow('b.claude.crowd', 0, 'superseded'),
+      ...Array.from({ length: 3 }, () => errorRow('b.claude.crowd', 0, 'timeout')),
+      // c: never superseded.
+      ...Array.from({ length: 3 }, () => errorRow('c.claude.crowd', 0, 'timeout')),
+    ]
+
+    expect(pendingOf([], errors, ['a.claude', 'b.claude', 'c.claude'], 2)).toEqual([
+      { id: 'a.claude', reps: [0, 1] },
+      { id: 'b.claude', reps: [1] },
+      { id: 'c.claude', reps: [1] },
+    ])
+  })
+
   it("keeps running a case-rep whose errors were the runner's death", () => {
     const errors = Array.from({ length: 3 }, () => errorRow('a.claude.crowd', 0, 'runner_died'))
 

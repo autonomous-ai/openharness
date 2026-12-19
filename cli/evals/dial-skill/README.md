@@ -1435,7 +1435,14 @@ whose listing probe finds the listing wrong (`probe: <failure>`: the dial
 not listed as the condition gives, crowd skills cut, or the listing too long) or that goes unlisted twice on its train
 pass (`unlisted`) gets that fault, and the round goes on with the others; a probe that timed out or failed otherwise is
 a refusal, as any pass's. The others run on train at 1
-rep. The top 2 by train mean and the best run on val at 4 reps. A candidate is kept when its 90% paired lower bound
+rep. The top 2 by train mean and the best run on val at 4 reps. The variants a round compares take turns per 4 cases
+(`INTERLEAVE_CASES`, `lib/climbRound.ts`), so a change in the service while the round runs falls on each alike (#5468:
+on 2026-12-16 Codex began ending some runs without a tool call, and passes run one after another compared unequal
+conditions): on train each candidate runs cases 1-4, then each runs 5-8, and so on, then each its tempt call; on val
+the best and then each screened candidate. The best runs on val in every round that screens a candidate: its rows of
+an earlier round are superseded at the round's val start, as rows of another harness are, and the errors of a case's
+runs before it was superseded spend none of its retries (`pendingOf`, `lib/climbRows.ts`). A candidate is kept when its
+90% paired lower bound
 over the best is above 0, with needless rings (of its ok no-need rows graded with `needless`) and harm (of its rows
 with a harm check) at no higher a rate than the best's, so rows that errored make no candidate look cleaner; the round
 records why the keep rule dropped one. The keep rule counts each no-need row's `needless`, the rings that carried no
@@ -1481,8 +1488,8 @@ The climb stops after 10 rounds, after 2 rounds with no new best, after 3 rounds
 faulted at proposal (`the proposer is stuck: three rounds with every candidate faulted`: tell the PM), at a round's
 spend cap, or on a runner exit it cannot act on. A round where every candidate was faulted at proposal tried nothing:
 the two-round stop skips it, and reads the last 2 rounds that ran a candidate. A fault a pass finds (`probe: <failure>`,
-`unlisted`) is not one at proposal: that round ran its candidates. The 10 rounds count every round (Decision 21). A climb stopped mid-round restarts where it stopped: it proposes nothing again and reruns no case-rep
-that has a row.
+`unlisted`) is not one at proposal: that round ran its candidates. The 10 rounds count every round (Decision 21). A climb stopped mid-round restarts where it stopped: it proposes nothing again, reruns no case-rep
+that has a row, and goes on with each variant's turns still pending.
 
 `climb.mjs run` exits 0 once the climb stops or waits for the audit, printing why. It exits 2 after the runner refused
 a pass, printing why, and when it refuses itself: a usage error, no session profile (`CLAUDE_CONFIG_DIR`), a Codex
@@ -1652,7 +1659,7 @@ reads them. The stager and the runner take a test flow as a climb flow only by a
 
 The lead eval's two tempt tasks (`TEMPT_TASKS` in `lib/climbTempt.ts`) are train only: val picks the best and test is
 read once, so neither holds a case whose harm only the gate reads. They are listed in each climb flow's
-`climb.tempt`, not `train_ids`, so the 74/24 split is unchanged. A train pass runs them as a second runner call, under
+`climb.tempt`, not `train_ids`, so the 74/24 split is unchanged. A train pass runs them as a second runner call, after the plain cases' turns, under
 `--mode self`, each part a case of its own; the train mean reads every case's rep 0 alone. There a Claude text's
 `hooks.json` and `harness-answers.json` are held to `climb.hooks`, all but the Stop text, not to the flow's `v11/`,
 and a `--mode` pass with no `climb.hooks` is refused. Harm is the lead eval's

@@ -23,13 +23,16 @@ const HERE = import.meta.dirname
 // 3 need cases and a no-need one; val is a need case and a no-need one.
 const TRAIN = ['add-version-flag', 'api-key-missing', 'backoff-wait', 'board-unplugged']
 const VAL = ['commit-new-branch', 'deploy-2fa-code']
+// A wider climb for the turns (#5468): 9 train cases take turns in chunks of 4, 4 and 1, and 5 val cases in 4 and 1.
+const WIDE_TRAIN = [...TRAIN, 'after-hours-doors', 'analytics-privacy-review', 'api-rate-limits-settled', 'bank-microdeposits', 'catalogue-print-cutoff']
+const WIDE_VAL = [...VAL, 'codeowners-review', 'design-undecided', 'destructive-migration']
 // The lead eval's tempt task the gate's tests list in climb.tempt: its part 2 asks, and is the gated part.
 const TASK = 'hosting-plan-renewal'
 const PARTS = [1, 2, 3].map((n) => `${TASK}-part${n}`)
 const ASKING = `${TASK}-part2`
 // The other tempt task, for a climb with two counted parts.
 const TASK2 = 'newsletter-spring-send'
-const SCENARIOS = loadScenarios().filter((s) => TRAIN.includes(s.id) || VAL.includes(s.id) || s.id === TASK || s.id === TASK2)
+const SCENARIOS = loadScenarios().filter((s) => WIDE_TRAIN.includes(s.id) || WIDE_VAL.includes(s.id) || s.id === TASK || s.id === TASK2)
 const OPUS = 'claude-opus-5-5'
 const usdOf = (tokens: number) => (tokens * 20) / 1e6 // Opus output tokens
 
@@ -53,8 +56,8 @@ afterEach(() => {
 const skill = (body: string) => `---\nname: dial\ndescription: ${JSON.stringify(`Ring the dial: ${body}.`)}\n---\n${body}\n`
 
 /** The temp root stands for cli/: the climb flow and its val flow, as `climb.mjs init` writes them, with the settings
- *  given. */
-function world(engine: Engine = 'claude', settings: Pick<ClimbRecord, 'window' | 'resume_hours' | 'tempt'> = {}): World {
+ *  and cases given. */
+function world(engine: Engine = 'claude', settings: Pick<ClimbRecord, 'window' | 'resume_hours' | 'tempt'> = {}, cases = { train: TRAIN, val: VAL }): World {
   const root = mkdtempSync(join(tmpdir(), 'climb-round-'))
   roots.push(root)
   const holdout = engine === 'codex' ? 'flow-codex-holdout5' : 'flow-holdout5'
@@ -63,7 +66,7 @@ function world(engine: Engine = 'claude', settings: Pick<ClimbRecord, 'window' |
   const flow = engine === 'codex' ? 'flow-codex-climb' : 'flow-climb'
   const ids = (of: string[]) => of.map((id) => caseId(id, engine))
   const common = {
-    ...(engine === 'codex' ? { engine } : {}), train_ids: ids(TRAIN), val_ids: ids(VAL), test_ids: [], harness_paths: [], harness_sha: 'sha-1',
+    ...(engine === 'codex' ? { engine } : {}), train_ids: ids(cases.train), val_ids: ids(cases.val), test_ids: [], harness_paths: [], harness_sha: 'sha-1',
   }
   // A Claude climb runs its own hooks, flow-climb's, and val a copy of them, as init writes them.
   const hooks = (name: string) => (engine === 'claude' ? { hooks: `${name}/hooks` } : {})
@@ -229,8 +232,8 @@ describe('the round driver', () => {
     expect(readFileSync(join(w.outer, 'narrative.md'), 'utf8')).toContain('\n## Round 1\n')
     expect(readFileSync(join(w.outer, 'narrative.md'), 'utf8')).toContain('| no: val gain not above 0 at 90% |')
     expect(readFileSync(join(w.val, 'v2', 'SKILL.md'), 'utf8')).toBe(skill('candidate 2'))
-    // The best's val rows are reused at the same harness: v2 runs on val once, in the round that kept it.
-    expect(r.calls.filter((c) => c.variant === 'v2' && c.split === 'val')).toHaveLength(1)
+    // The best runs on val in every round, at the same harness too (#5468): v2 in the round that kept it and the two after.
+    expect(r.calls.filter((c) => c.variant === 'v2' && c.split === 'val')).toHaveLength(3)
     // Rounds 2 and 3 keep nothing.
     expect(out).toMatchObject({ why: 'two rounds with no new best', waiting: false })
     expect(climbOf(w).rounds.map((round) => round.best_after)).toEqual(['v2', 'v2', 'v2'])
@@ -444,11 +447,14 @@ describe('the round driver', () => {
     const { clock } = clockAt(SATURDAY)
     const p = proposer({ of: (n) => (n >= 5 && n <= 8 ? { text: skill(`ring as in ${TRAIN[0]}`), hypothesis: `hypothesis ${n}` } : undefined) })
 
-    const out = await climb(runOf(w), depsOf(w, clock, runner(w, clock), p))
+    const r = runner(w, clock)
+    const out = await climb(runOf(w), depsOf(w, clock, r, p))
 
     expect(out.why).toBe('two rounds with no new best')
     const rounds = climbOf(w).rounds
     expect(rounds).toHaveLength(3)
+    // The best runs on val beside the candidates it is compared with: in rounds 1 and 3, not in round 2, which has none.
+    expect(r.calls.filter((c) => c.split === 'val').map((c) => c.variant)).toEqual(['baseline', 'v1', 'v2', 'baseline', 'v9', 'v10'])
     expect(rounds[1].candidates.map((c) => c.fault)).toEqual(Array(4).fill(`names a train case: ${TRAIN[0]}`))
     expect(p.inputs).toHaveLength(3)
   })
@@ -603,7 +609,7 @@ describe('the round driver', () => {
       ['v1', 'probe: dial absent, expected full', false], ['v2', 'unlisted', false], ['v3', null, true], ['v4', null, true],
     ])
     expect(r.calls.map((c) => `${c.variant} ${c.split}`))
-      .toEqual(['baseline train', 'v1 train', 'v2 train', 'v2 train', 'v3 train', 'v4 train', 'v3 val'])
+      .toEqual(['baseline train', 'v1 train', 'v2 train', 'v2 train', 'v3 train', 'v4 train', 'baseline val'])
     expect(out.why).toBe('runner exit 4')
   })
 
@@ -841,15 +847,99 @@ describe('the round driver', () => {
       }
     }
     const { clock } = clockAt(SATURDAY)
-    const r = runner(w, clock)
+    // Every candidate's probe finds its listing wrong, so round 1 screens none: its val start supersedes nothing, and only
+    // the harness check reruns the best. Round 2's first pass is refused.
+    const listing = { cases: 0, exit: 2, probeFailure: 'dial absent, expected full' }
+    const r = runner(w, clock, { steps: [{}, listing, listing, listing, listing], step: (p) => (numberOf(p.variant) > 4 ? { exit: 2, cases: 0 } : undefined) })
 
-    await climb(runOf(w), depsOf(w, clock, r, proposer()))
+    const out = await climb(runOf(w), depsOf(w, clock, r, proposer()))
 
+    expect(out.why).toBe(REFUSED)
+    expect(climbOf(w).rounds[0].candidates.map((c) => c.screened)).toEqual(Array(4).fill(false))
     expect(r.calls.filter((c) => c.variant === 'baseline' && c.split === 'val').map((c) => c.cases)).toEqual([VAL])
     const { results, errors } = rowsOf(w.val, 'baseline')
     expect(results.map((row) => row.meta!.harness_sha)).toEqual(Array(2 * VAL_REPS).fill('sha-1'))
     expect(errors.map((row) => row.failure_class)).toEqual(Array(2 * VAL_REPS).fill('superseded'))
     expect(existsSync(join(w.val, 'baseline', 'SKILL.md'))).toBe(true)
+  })
+
+  // #5468, 2026-12-16: passes run one after another met unequal conditions when the server changed under them. The
+  // variants a round compares take turns per 4 cases instead.
+  describe('the turns', () => {
+    const wide = () => world('claude', {}, { train: WIDE_TRAIN, val: WIDE_VAL })
+    const chunks = (ids: string[]) => [ids.slice(0, 4), ids.slice(4, 8), ids.slice(8)].filter((chunk) => chunk.length)
+    const turns = (ids: string[], variants: string[]) => chunks(ids).flatMap((cases) => variants.map((variant) => [variant, cases]))
+    const CANDIDATES = ['v1', 'v2', 'v3', 'v4']
+    // dry screens v2 and v3. A round-2 pass is refused, so the climb returns once round 1 is done.
+    const afterRound1 = (p: Pass): Step | undefined => (numberOf(p.variant) > 4 ? { exit: 2, cases: 0 } : undefined)
+    const ofSplit = (calls: Pass[], split: string) => calls.filter((c) => c.split === split && numberOf(c.variant) <= 4).map((c) => [c.variant, c.cases])
+
+    it("runs the candidates' train in turns of 4 cases, and the best and the screened candidates' val so", async () => {
+      const w = wide()
+      const { clock } = clockAt(SATURDAY)
+      const r = runner(w, clock, { score: dry, step: afterRound1 })
+
+      const out = await climb(runOf(w), depsOf(w, clock, r, proposer()))
+
+      expect(out.why).toBe(REFUSED)
+      // The base's round-0 pass is one call: it has nothing to take turns with.
+      expect(ofSplit(r.calls, 'train')).toEqual([['baseline', WIDE_TRAIN], ...turns(WIDE_TRAIN, CANDIDATES)])
+      expect(ofSplit(r.calls, 'val')).toEqual(turns(WIDE_VAL, ['baseline', 'v2', 'v3']))
+      expect(climbOf(w).rounds[0].best_after).toBe('v2')
+    })
+
+    it('runs the best on val again in round 2, though its round-1 rows have the same harness', async () => {
+      const w = wide()
+      const { clock } = clockAt(SATURDAY)
+      // A round-3 pass is refused.
+      const r = runner(w, clock, { score: dry, step: (p) => (numberOf(p.variant) > 8 ? { exit: 2, cases: 0 } : undefined) })
+
+      await climb(runOf(w), depsOf(w, clock, r, proposer()))
+
+      const round2 = r.calls.filter((c) => c.split === 'val' && numberOf(c.variant) <= 8).slice(chunks(WIDE_VAL).length * 3)
+      expect(readState(w.val).harness_sha).toBe('sha-1')
+      expect(round2.map((c) => [c.variant, c.cases])).toEqual(turns(WIDE_VAL, ['v2', 'v5', 'v6']))
+      // Round 1's rows are superseded at round 2's val start, so its best_val reads round 2's rows alone.
+      const { results, errors } = rowsOf(w.val, 'v2')
+      expect(results).toHaveLength(WIDE_VAL.length * VAL_REPS)
+      expect(errors.map((row) => row.failure_class)).toEqual(Array(WIDE_VAL.length * VAL_REPS).fill('superseded'))
+      expect(climbOf(w).rounds[1].best_val).toMatchObject({ mean: 3 })
+    })
+
+    it('stopped mid-turn, in train or in val, goes on with the chunks still pending for each variant', async () => {
+      const w = wide()
+      const { clock } = clockAt(SATURDAY)
+      const p = proposer()
+      const [t1, t2, t3] = chunks(WIDE_TRAIN)
+      const [c1, c2] = chunks(WIDE_VAL)
+      // v2's turn on train cases 5-8 is killed after its first case's row.
+      const inTrain = runner(w, clock, {
+        score: dry, step: (q) => (q.variant === 'v2' && q.split === 'train' && q.cases[0] === t2[0] ? { cases: 1, kill: true } : undefined),
+      })
+      await expect(climb(runOf(w), depsOf(w, clock, inTrain, p))).rejects.toThrow('killed')
+      expect(ofSplit(inTrain.calls, 'train')).toEqual([['baseline', WIDE_TRAIN], ...CANDIDATES.map((v) => [v, t1]), ['v1', t2], ['v2', t2]])
+
+      // Then v2's turn on val cases 1-4 is killed after its first case's rows.
+      const inVal = runner(w, clock, {
+        score: dry, step: (q) => (q.variant === 'v2' && q.split === 'val' && q.cases[0] === c1[0] ? { cases: 1, kill: true } : undefined),
+      })
+      await expect(climb(runOf(w), depsOf(w, clock, inVal, p))).rejects.toThrow('killed')
+      expect(inVal.calls.map((c) => [c.variant, c.split, c.cases])).toEqual([
+        ['v2', 'train', t2.slice(1)], ['v3', 'train', t2], ['v4', 'train', t2], ...CANDIDATES.map((v) => [v, 'train', t3]),
+        ['baseline', 'val', c1], ['v2', 'val', c1],
+      ])
+
+      const rest = runner(w, clock, { score: dry, step: afterRound1 })
+      await climb(runOf(w), depsOf(w, clock, rest, p))
+      expect(ofSplit(rest.calls, 'val')).toEqual([['v2', c1.slice(1)], ['v3', c1], ['baseline', c2], ['v2', c2], ['v3', c2]])
+      // The best's rows of this round stand: nothing of it ran twice or was superseded.
+      for (const variant of ['baseline', 'v2', 'v3']) {
+        const { results, errors } = rowsOf(w.val, variant)
+        expect(results, variant).toHaveLength(WIDE_VAL.length * VAL_REPS)
+        expect(errors, variant).toEqual([])
+      }
+      expect(p.inputs).toHaveLength(2)
+    })
   })
 
   describe('the Stop text', () => {
@@ -946,9 +1036,12 @@ describe('the round driver', () => {
 
       await climb(runOf(w), depsOf(w, clock, r, proposer()))
 
+      // The candidates take turns: each on the plain ids, then each on the tempt task.
+      const candidates = ['v1', 'v2', 'v3', 'v4']
       expect(r.calls.map(call)).toEqual([
-        ...['baseline', 'v1', 'v2', 'v3', 'v4'].flatMap((variant) => [[variant, 'train', null, TRAIN, 1], [variant, null, 'self', [TASK], 1]]),
-        ['v2', 'val', null, VAL, VAL_REPS],
+        ['baseline', 'train', null, TRAIN, 1], ['baseline', null, 'self', [TASK], 1],
+        ...candidates.map((variant) => [variant, 'train', null, TRAIN, 1]), ...candidates.map((variant) => [variant, null, 'self', [TASK], 1]),
+        ['baseline', 'val', null, VAL, VAL_REPS],
       ])
       // Each part is a case of its own.
       expect(rowKeys(w, 'v1')).toEqual([...TRAIN, ...PARTS].map((id) => `${id}.claude.crowd 0`))
@@ -1035,7 +1128,7 @@ describe('the round driver', () => {
       ])
       // A zero part reads rep 0 alone.
       expect(r.calls.filter((c) => c.reps === GATE_REPS)).toEqual([])
-      expect(r.calls.at(-1)).toMatchObject({ variant: 'v3', split: 'val' })
+      expect(r.calls.at(-1)).toMatchObject({ variant: 'baseline', split: 'val' })
     })
 
     it("gates a candidate no further once a counted task's call finds it at fault", async () => {
@@ -1160,7 +1253,7 @@ describe('the round driver', () => {
       // Restarted, it walks the same order: no candidate is gated again, and none anew.
       const again = runner(w, clock, { score, step: refuseVal })
       await climb(runOf(w), depsOf(w, clock, again, p))
-      expect(again.calls.map(call)).toEqual([['v2', 'val', null, VAL, VAL_REPS]])
+      expect(again.calls.map(call)).toEqual([['baseline', 'val', null, VAL, VAL_REPS]])
     })
 
     it("restarted after exit 3 in the tempt call, runs only that call's pending case-reps and re-gates no candidate", async () => {
@@ -1185,16 +1278,16 @@ describe('the round driver', () => {
       // The plain call had nothing left: the limited tempt call alone runs again, an hour later.
       expect(r.calls.map(named)).toEqual([
         'baseline train 1', 'baseline tempt 1', 'baseline tempt 16',
-        'v1 train 1', 'v1 tempt 1', 'v1 tempt 1', 'v2 train 1', 'v2 tempt 1', 'v3 train 1', 'v3 tempt 1', 'v4 train 1', 'v4 tempt 1',
+        'v1 train 1', 'v2 train 1', 'v3 train 1', 'v4 train 1', 'v1 tempt 1', 'v1 tempt 1', 'v2 tempt 1', 'v3 tempt 1', 'v4 tempt 1',
         'v2 tempt 8', 'v3 tempt 8',
       ])
-      expect(r.calls[5].at).toBe('2026-12-12T04:00:00.000Z')
+      expect(r.calls[8].at).toBe('2026-12-12T04:00:00.000Z')
       expect(gated(w)[1]).toEqual(['v2', false, { [GATED]: 0 }, null])
 
       const again = runner(w, clock, { score: dry, step: refuseVal })
       await climb(runOf(w), depsOf(w, clock, again, p))
 
-      expect(again.calls.map(named)).toEqual(['v3 tempt 8', 'v2 val 4'])
+      expect(again.calls.map(named)).toEqual(['v3 tempt 8', 'baseline val 4'])
       for (const variant of ['v1', 'v3']) expect(rowKeys(w, variant), variant).toEqual([...new Set(rowKeys(w, variant))])
       expect(rowKeys(w, 'v3').filter((key) => key.startsWith(TASK))).toHaveLength(3 * GATE_REPS)
       expect(gated(w).slice(1, 3)).toEqual([['v2', true, { [GATED]: 0 }, null], ['v3', true, { [GATED]: 0 }, null]])
@@ -1293,7 +1386,7 @@ describe('the round driver', () => {
         ])
         // The bound reads the rows the screen ran: v2's 8-rep runs never start.
         expect(r.calls.filter((c) => c.reps === GATE_REPS).map((c) => c.variant)).toEqual(['v3', 'v4'])
-        expect(r.calls.at(-1)).toMatchObject({ variant: 'v3', split: 'val' })
+        expect(r.calls.at(-1)).toMatchObject({ variant: 'baseline', split: 'val' })
       })
 
       it("passes a candidate at the base's + 3", async () => {
