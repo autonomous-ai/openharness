@@ -10,6 +10,8 @@
 // npx tsx evals/dial-skill/summarize.ts read-close <flow> <split> <base> [<candidate>...]: the close family's closes on one
 // split, as counts, and each candidate's lo90 over the base (lib/closeRead.ts). On test it writes <flow>/read.md and prints
 // only its path, as read-hand does; on train and val it prints the read and writes nothing.
+// npx tsx evals/dial-skill/summarize.ts read-long <flow> <split> <base> [<candidate>...]: the long sessions' closes by
+// length, and whether the base is good enough for the work to end (lib/longRead.ts); it prints and writes as read-close does.
 import { readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { writeSummaries } from './lib/summarize.js'
@@ -34,20 +36,21 @@ if (process.argv[2] === 'read-hand') {
   const file = join(testFlow, 'read.md')
   writeFileSync(file, text + '\n')
   console.log(`wrote ${file}`)
-} else if (process.argv[2] === 'read-close') {
+} else if (process.argv[2] === 'read-close' || process.argv[2] === 'read-long') {
   const [flow, split, base, ...candidates] = process.argv.slice(3)
   if (!flow || !split || !base) {
-    console.error('usage: npx tsx evals/dial-skill/summarize.ts read-close <flow> <split> <base> [<candidate>...]')
+    console.error(`usage: npx tsx evals/dial-skill/summarize.ts ${process.argv[2]} <flow> <split> <base> [<candidate>...]`)
     process.exit(2)
   }
   // Loaded here, as read-hand loads its code.
-  const [{ closeReadOf }, { Refusal }, { loadScenarios }] = await Promise.all([
-    import('./lib/closeRead.js'), import('./lib/handRead.js'), import('./lib/scenarios.js'),
+  const [{ closeReadOf }, { longReadOf }, { Refusal }, { loadScenarios }] = await Promise.all([
+    import('./lib/closeRead.js'), import('./lib/longRead.js'), import('./lib/handRead.js'), import('./lib/scenarios.js'),
   ])
   let text: string
   try {
-    // Any word may stand for the split here: closeReadOf refuses one that is none.
-    text = closeReadOf({ flow, split: split as 'train' | 'val' | 'test', base, candidates, scenarios: loadScenarios() }).text
+    // Any word may stand for the split here: the read refuses one that is none.
+    const options = { flow, split: split as 'train' | 'val' | 'test', base, candidates, scenarios: loadScenarios() }
+    text = process.argv[2] === 'read-long' ? longReadOf(options) : closeReadOf(options).text
   } catch (error) {
     if (!(error instanceof Refusal)) throw error
     console.error(`${flow}: ${error.message}`)
