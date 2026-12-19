@@ -338,6 +338,19 @@ void main() {
     expect(pane.buttons, ['Switch to Work', 'Wait']);
   });
 
+  testWidgets(
+    'one that its computer names by an email alone is offered without a name',
+    (tester) async {
+      final pane = _Pane(tester);
+      pane.computer.name = 'ada@example.invalid';
+      await pane.open(_choice(to: 'not-listed'));
+      expect(pane.buttons, ['Switch', 'Wait']);
+      expect(find.textContaining('@'), findsNothing);
+      await pane.tap('Switch');
+      expect(pane.computer.switches.single['to'], 'not-listed');
+    },
+  );
+
   testWidgets('Wait is sent, and the line goes with the frame', (tester) async {
     final pane = _Pane(tester);
     await pane.open(_choice());
