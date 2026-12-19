@@ -581,13 +581,20 @@ export function dropParts(files: SessionFiles): Promise<void>
 - **Files:** `src/accounts/codexFiles.ts`, `codexFiles.spec.ts`.
 - **Consumes:** `SessionFiles`; the rollouts' folders, suffixes and walk bound as `engines/codex/sessionStore.ts`
   declares them. Not `resolveCodexRollout`: it walks the folders synchronously. The subagents' ids from the calls in the
-  rollout, as `engines/codex/subagent.ts` reads them.
+  rollout, as `engines/codex/normalizer.ts` reads them.
 - **Produces:** `codexFiles(home: string, into: string, transcriptPath: string, sessionId: string):
   Promise<SessionFiles>`. A talk line is a `response_item` or `compacted`: after the last `response_item` Codex adds
   only `event_msg` and `token_usage_record` lines.
-- **Code:** a fork's first line (`session_meta`) names its parent in `forked_from_id`, the same id as
-  `history_base.thread_id`, beside `end_byte_offset`: how far into the parent's rollout it reads, which is the parent's
-  `upTo`.
+- **Code:** a rollout's first line (`session_meta`) says in which rollout it begins, `history_base.thread_id`, a rollout's
+  own id, and how far into it, `end_byte_offset`, which is the parent's `upTo`. Not `forked_from_id`: a fork of a fork
+  can begin in the first of the three, and a conversation whose earlier prompt was edited goes on in a new rollout
+  (`rollout-…-<thread>_<rollout>.jsonl`) with no `forked_from_id`. A subagent's copy already there is `kept`, whatever it
+  holds, and stops no switch. Like `claudeFiles` it rejects: `OTHER_COPY` is `other_copy` for the switch, anything else
+  `failed`.
+- **The switch (2.13)** names the conversation's file as it is now, as an edited prompt changes it, and calls this again
+  before each new copy. After the restart it compares the file's path too, not the id alone. Back on an account where the
+  conversation was before an edit, it is refused as `other_copy`: Codex there would go on in the old rollout, under the
+  same id (seen with 0.178.0).
 - **Red:** the rollout lands at the same `sessions/YYYY/MM/DD` path · a forked thread brings its parent's, and that
   one's parent's, 32 at most, in a loop too · a parent already there that went on by itself past `end_byte_offset` stays
   as it is; one that differs before it is `other_copy` · a parent in `archived_sessions` · one Codex compressed
