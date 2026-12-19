@@ -44,7 +44,7 @@ export interface AccountsDeps extends Pick<ExchangeDeps, 'machines' | 'linked' |
   rows(): Promise<readonly AgentView[]>
   /** Once the daemon takes requests. */
   connected: Promise<void>
-  door: CoreDoor
+  door: Pick<CoreDoor, 'link' | 'usage' | 'endSignIn'>
   home: string
   now(): number
 }
