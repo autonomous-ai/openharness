@@ -4,6 +4,7 @@
 // go to the same hosts by RowsOut (#5683, docs/plans/2026-12-18-remote-needs-rows-design.md).
 
 import { ACCOUNT_MACHINES_MAX, type AccountMachine } from '../lib/accountDial.js'
+import { codeOrLength } from '../lib/log.js'
 import { DIALOG_ROW_ID, QUESTION_ROW_ID, QUOTA_ROW_ID, STOPPED_ROW_ID, WAIT_ROW_ID, type NeedRow } from './needs.js'
 import {
   NOTICE_CARDS_MAX, parseNoticePostAnswer, parseRowCard, type NoticePostAnswer, type NoticePostCard, type NoticeRowCard,
@@ -70,10 +71,9 @@ interface Held {
  *  other (a timeout, the lane or its session gone, an answer it cannot read) the host may hold what it was sent. */
 const REFUSALS: ReadonlySet<string> = new Set(['BAD_REQUEST', 'NOT_ALLOWED', 'NOT_READY', 'NOT_LINKED', 'UNSUPPORTED'])
 
-/** A failed ask's kind for the log: the refusal it was, else `error`, as a sync's is (noticeSyncs.ts): never its words,
- *  which the other computer may have written. */
-function failure(error: unknown): string {
-  const code = error instanceof Error ? error.message : ''
+/** A failed ask's kind for the log, of its [code] (lib/log.ts codeOrLength): the refusal it was, else `error`, as a sync's
+ *  is (noticeSyncs.ts): never its words, which the other computer may have written. */
+function failure(code: string): string {
   return REFUSALS.has(code) ? code : 'error'
 }
 
@@ -189,7 +189,7 @@ export class NoticePosts {
         if (!answer) log('malformed')
         return answer
       }, (error: unknown) => {
-        log(failure(error))
+        log(failure(codeOrLength((error as Error | null)?.message)))
         return null
       })
       .then((answer) => {
@@ -221,7 +221,7 @@ export class NoticePosts {
 
   private close(machineId: string, id: string, log: (kind: string) => void): void {
     void this.deps.ask(machineId, 'notice_close', { machineId: this.deps.self(), ids: [id] }, NOTICE_POST_WAIT_MS)
-      .catch((error: unknown) => log(failure(error)))
+      .catch((error: unknown) => log(failure(codeOrLength((error as Error | null)?.message))))
   }
 
   /** A card no post waits on is forgotten once it is gone, or when no host holds it. */
@@ -463,7 +463,7 @@ export class RowsOut {
       for (const id of ids) host.took.delete(id)
       return 'taken'
     }, (error: unknown) => {
-      const kind = failure(error)
+      const kind = failure(codeOrLength((error as Error | null)?.message))
       this.log(`close · ${kind}`)
       if (REFUSALS.has(kind)) return 'refused'
       // It may have closed them all the same: one that comes back as it was is posted again.
@@ -485,7 +485,7 @@ export class RowsOut {
       ...(all && { all: true }),
     }
     const answer = await this.deps.ask(machineId, 'notice_post', payload, NOTICE_POST_WAIT_MS)
-      .then((reply) => parseNoticePostAnswer(reply) ?? 'malformed', failure)
+      .then((reply) => parseNoticePostAnswer(reply) ?? 'malformed', (error: unknown) => failure(codeOrLength((error as Error | null)?.message)))
     // It may have taken them, its answer lost.
     const lost = typeof answer === 'string' && !REFUSALS.has(answer)
     const { taken, limited, dial } = typeof answer === 'string' ? { taken: [] as string[], limited: [] as string[], dial: undefined } : answer

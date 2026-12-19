@@ -358,7 +358,7 @@ function filesOnce(files: WindowsFilesRead): WindowsFilesRead {
 }
 
 /** A Windows image as `lsof -c` names a command: `C:\…\Codex.EXE` is `codex`. */
-const imageName = (executable: string): string => win32.basename(executable).replace(/\.exe$/i, '').toLowerCase()
+export const imageName = (executable: string): string => win32.basename(executable).replace(/\.exe$/i, '').toLowerCase()
 
 /**
  * The machine's processes, looked at once per view: the list is read on first use and kept. Open files are read
@@ -417,16 +417,28 @@ export function processView(
 const ownerships = new WeakMap<ProcessView, Promise<AgentCommandOwnershipSnapshot>>()
 
 /**
- * Which files each engine's commands are, for one look: every engine's reader of [view] shares one read. It walks PATH,
- * and each reader walked it again, in line: five to nine walks a look, which held a Windows daemon's loop for 0.2 to
- * 0.3 s once a minute (2026-12-19, #5683). The shared read is off the loop; only when it fails is PATH walked in line.
+ * Which files each engine's commands are, for one look: every engine's reader of [view] shares one read, where each walked
+ * PATH again (five to nine times a look). In line and from the PATH already known, so it never waits for the person's login
+ * shell: the core gives the check before a conversation opens less time than that shell has to answer. A look may bring a
+ * read of its own (`ProcessView.ownership`).
  */
 export function ownershipOf(view: ProcessView): Promise<AgentCommandOwnershipSnapshot> {
   const known = ownerships.get(view)
   if (known) return known
-  const read = agentCommandOwnershipSnapshotAsync().catch(() => agentCommandOwnershipSnapshot())
+  const inLine = async () => agentCommandOwnershipSnapshot()
+  const read = view.ownership ? view.ownership().catch(inLine) : inLine()
   ownerships.set(view, read)
   return read
+}
+
+/**
+ * The same read for the devices' own looks. On Windows they run in the core's process, where a walk of PATH in line held
+ * its loop for about 0.1 s (2026-12-19, #5683): there it is off the loop. Elsewhere that read may wait for the person's
+ * login shell, and the walk in line takes a few ms of the devices' own process.
+ */
+export function engineFiles(platform: NodeJS.Platform): () => Promise<AgentCommandOwnershipSnapshot> {
+  const inLine = async () => agentCommandOwnershipSnapshot()
+  return platform === 'win32' ? () => agentCommandOwnershipSnapshotAsync().catch(inLine) : inLine
 }
 
 /** Each of [pids]' terminal, or null for a process with none (an app, a server). Windows has no tty column, and

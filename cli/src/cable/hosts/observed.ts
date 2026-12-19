@@ -158,6 +158,9 @@ function folderName(cwd: string | undefined, engine: string): string {
   return (cwd && basename(cwd)) || engine
 }
 
+/** The engines whose place is noted: a stop mid-turn is told of these alone (#5545). */
+const placed = (engine: string): engine is 'claude' | 'codex' => engine === 'claude' || engine === 'codex'
+
 export interface ObservedDeps {
   now(): number
   /** Only macOS gives a process an inherited bundle id (__CFBundleIdentifier): elsewhere the hook works it out (ownHints). */
@@ -167,6 +170,8 @@ export interface ObservedDeps {
    *  reads their parents, command lines (on Windows the PTY host's argv of each) and starts too, only while an agent waits
    *  on a shell prompt its own hook told of (clearByProcess). */
   processes(): Promise<readonly (PlaceRow & Pick<RunningProcess, 'started'> & { nativeArgv?: readonly string[] })[]>
+  /** Which files each engine's commands are (externals/support.ts engineFiles), read in line when absent. */
+  ownership?(): Promise<AgentCommandOwnershipSnapshot>
   /** Whether a transcript shows its last turn under way (lastAnswer.ts readTurnOpen), read once for a Claude Code or Codex
    *  whose process died mid-turn by its hooks, or why it could not tell. Absent, no stop is told. */
   turnOpen?(engine: 'claude' | 'codex', path: string): Promise<boolean | TurnUnread>
@@ -2915,13 +2920,15 @@ export class ObservedSource implements HostSource {
     this.tableAt = this.deps.now()
     // One read of the machine's processes for every session: a `ps` each blocked the loop for seconds with 50 of them.
     // A table that cannot be read is empty: it always holds the process reading it.
+    // The engines on PATH, which a place's walk tells the launchers by: read once a look, before the table so nothing is
+    // heard between that and what it says, and only when a place is to be read, as each read walks PATH (7.7 ms on a Mac,
+    // 2026-12-16: 50 sessions first seen at once blocked the loop 385 ms).
+    let ownership = this.deps.ownership && judged.some(([, e]) => e.generation === undefined && placed(e.agent.engine))
+      ? await this.deps.ownership() : undefined
     const table = new Map((await this.deps.processes()).map((p) => [p.pid, p]))
     const now = this.deps.now()
     const died: Stop[] = []
     let changed = false
-    // The engines on PATH, which a place's walk tells the launchers by: read once a look, and only when a place is to be
-    // read, as each read walks PATH (7.7 ms on a Mac, 2026-12-16: 50 sessions first seen at once blocked the loop 385 ms).
-    let ownership: AgentCommandOwnershipSnapshot | undefined
     for (const [id, e, pid, outer, clients] of judged) {
       if (this.entries.get(id) !== e || e.pid !== pid) continue
       // Its process's generation, and the place it runs in, noted at the first look that sees one; the starts heard, at
@@ -2929,7 +2936,7 @@ export class ObservedSource implements HostSource {
       const gen = table.get(e.pid)?.generation
       if (gen && e.generation === undefined) {
         e.generation = gen
-        if (e.agent.engine === 'claude' || e.agent.engine === 'codex') {
+        if (placed(e.agent.engine)) {
           e.place = enginePlace(e.pid, table, e.agent.engine, ownership ??= agentCommandOwnershipSnapshot())
         }
       }

@@ -111,7 +111,7 @@ This was surveyed at eafa5a3970 and probed end to end on Linux with a round dial
    the closes of those rows are answered, 30 s at most (15 s, and 15 s more for a new session's hello). The PR measures B's
    idle cost (CPU and memory of the devices process) with and without a lane, and the open scan's and herdr's watch's
    cost apart. If herdr's watch costs more than the scan, the leader is told with the numbers before anything
-   changes. The bar is 0.25 % of a core at idle (PO, 2026-12-19), and no look holds the loop, which on Windows is the
+   changes. The bar is 0.25 % of a core at idle, on every platform, and no look holds the loop, which on Windows is the
    core's. So a look reads this computer once:
    - on macOS the process list gives each terminal too, so none is asked one by one, and reads command lines and whole
      paths of this account's processes alone (`lib/macProcessRows.ts`, `cable/hosts/scanView.ts`, `dialogLook.ts`);
@@ -121,7 +121,9 @@ This was surveyed at eafa5a3970 and probed end to end on Linux with a round dial
    - the half-minute look at the listed agents reads the process list once a minute, with the scan, while each one's
      process runs, and at once when one is gone. An agent whose pid went to another process may so stay listed for up to
      a minute, where it was half of one;
-   - every engine's reader shares one read of PATH, off the loop (`ownershipOf`, `externals/support.ts`).
+   - every engine's reader shares one read of PATH a look (`ownershipOf`, `externals/support.ts`). On Windows alone it is
+     off the loop (`engineFiles`), for the look at listed agents and Codex's server too: elsewhere that read may wait for
+     the person's login shell, and the check before a conversation opens, which the core gives 4 s, never does.
    Outside waits (`w`) are unaffected: they come from hooks alone, here and on B.
 3. **Posting.** At each change of its rows (`needsChanged`), B posts each dial host its own rows which that host has
    not taken as they are: not a `notify` card, which already crosses, and not another computer's row. A row changes

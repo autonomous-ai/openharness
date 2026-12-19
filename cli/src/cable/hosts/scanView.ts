@@ -1,6 +1,8 @@
 // What the open scan asks this computer with: the process view of every other look (externals/support.ts), which here
 // answers from its one process list whatever that list says, so a look at idle runs as few commands as it can (#5683).
+import type { AgentCommandOwnershipSnapshot } from '../../lib/engineBin.js'
 import { externalEvidence } from '../../lib/sessionSearch/evidence.js'
+import { imageName } from '../../lib/sessionSearch/externals/support.js'
 import type { ProcessView, RunningProcess } from '../../lib/sessionSearch/externals/types.js'
 
 export interface ScanViewDeps {
@@ -8,6 +10,9 @@ export interface ScanViewDeps {
   view(): ProcessView
   /** Each process's terminal, asked of the system (externals/support.ts processTtys). */
   ttys(pids: readonly number[]): Promise<Map<number, string | null>>
+  /** Which files each engine's commands are (externals/support.ts engineFiles). */
+  ownership(): Promise<AgentCommandOwnershipSnapshot>
+  platform: NodeJS.Platform
   /** Changes as a conversation starts in the files `openFilesOf` is asked for. */
   started(): Promise<string>
 }
@@ -16,8 +21,10 @@ export interface ScanViewDeps {
  *  conversation, which starts no file, is seen within these minutes, or at its next hook. */
 export const FILES_LOOKS = 5
 
-const names = (row: RunningProcess, command: string): boolean =>
-  !row.other && [row.executable, row.commandPath, row.args].some((text) => text?.toLowerCase().includes(command))
+/** Whether [row] may be a process `openFilesOf` reads for [command]: on Windows it reads those whose image starts with it. */
+const names = (row: RunningProcess, command: string, platform: NodeJS.Platform): boolean => platform === 'win32'
+  ? imageName(row.executable).startsWith(command)
+  : !row.other && [row.executable, row.commandPath, row.args].some((text) => text?.toLowerCase().includes(command))
 
 /** Each look's view and its terminals, for one `OpenSessions`. [listed] is told each process list a look reads: the dialog
  *  look takes its candidates from it, so it runs no `ps` listing of its own (#5624). */
@@ -39,6 +46,7 @@ export function scanViews(deps: ScanViewDeps, listed: (list: Promise<readonly Ru
       return {
         ...seen,
         list,
+        ownership: deps.ownership,
         // `lsof` costs 30 ms of CPU to say anything on a Mac. With no process that names the engine, none holds its
         // files; while the same ones run and no conversation started, they hold what they held. A list that was not read
         // says nothing of either.
@@ -46,7 +54,7 @@ export function scanViews(deps: ScanViewDeps, listed: (list: Promise<readonly Ru
           const rows = await list()
           if (!rows.length) return seen.openFilesOf(commands)
           const wanted = commands.map((command) => command.toLowerCase())
-          const holders = rows.filter((row) => wanted.some((command) => names(row, command)))
+          const holders = rows.filter((row) => wanted.some((command) => names(row, command, deps.platform)))
           if (!holders.length) return new Map()
           const of = [...holders.map((row) => `${row.pid} ${row.generation}`), await deps.started()].join('\n')
           if (held?.of === of && held.looks > 0) {

@@ -1,6 +1,7 @@
 // Where a Codex session its own server runs is seen. Every process here is made up: no test reads this machine's
 // processes, their terminals or their folders.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import * as engineBin from '../../lib/engineBin.js'
 import type { RunningProcess } from '../../lib/sessionSearch/externals/types.js'
 import { codexServed, type CodexServedDeps, MAX_CLIENTS, servedLookup } from './codexServed.js'
 import type { Nested, NestedPlace } from './outer.js'
@@ -41,7 +42,7 @@ function deps(rows: readonly RunningProcess[], places: Record<number, { tty?: st
   }))
   // macOS's /tmp is /private/tmp, as lsof reports a folder.
   const folder = vi.fn(async (path: string) => path.replace(/^\/tmp\//, '/private/tmp/'))
-  return { platform: 'darwin' as const, processes, tty, cwds, apps, folder } satisfies CodexServedDeps
+  return { platform: 'darwin' as const, processes, tty, cwds, apps, folder, ownership: async () => engineBin.agentCommandOwnershipSnapshot() } satisfies CodexServedDeps
 }
 
 beforeEach(() => {
@@ -67,6 +68,16 @@ describe('codexServed', () => {
       { 500: { tty: 'ttys005', cwd: '/work/app' }, 600: { tty: 'ttys009', cwd: '/work/other' } })
     expect(await codexServed([{ pid: 900, cwd: '/work/app' }], d))
       .toEqual([{ client: { app: 'terminal-app', tty: '/dev/ttys005', pid: 500 } }])
+  })
+
+  it('tells a Codex by the engines\' files it is given, which are not read again in line', async () => {
+    const files = engineBin.agentCommandOwnershipSnapshot()
+    const ownership = vi.fn(async () => files)
+    const inLine = vi.spyOn(engineBin, 'agentCommandOwnershipSnapshot')
+    const d = { ...deps([...TERMINAL_TUI, row(900, 1, DAEMON_BIN, DAEMON_ARGS)], { 500: { tty: 'ttys005', cwd: '/work/app' } }), ownership }
+    expect(await codexServed([{ pid: 900, cwd: '/work/app' }], d)).toHaveLength(1)
+    expect(ownership).toHaveBeenCalledOnce()
+    expect(inLine).not.toHaveBeenCalled()
   })
 
   it('passes the hook\'s shell that did not exec: its caller is the daemon still', async () => {
@@ -313,6 +324,7 @@ describe('codexServed on Windows', () => {
         platform: 'win32', roots: [], processes: async () => names, bundleId: async () => undefined,
       })),
       folder: vi.fn(async (path: string) => path),
+      ownership: async () => engineBin.agentCommandOwnershipSnapshot(),
     } satisfies CodexServedDeps
   }
 

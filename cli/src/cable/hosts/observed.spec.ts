@@ -415,6 +415,24 @@ describe('ObservedSource removal', () => {
     expect(src.list().map((agent) => agent.sessionId)).toEqual(['s1', 's3'])
   })
 
+  it('reads each engine\'s files once for every process new to a look, by the read it is given and before the table', async () => {
+    const own = agentCommandOwnershipSnapshot()
+    vi.mocked(agentCommandOwnershipSnapshot).mockClear()
+    const read: string[] = []
+    const { src, clock, ev } = setup({
+      ownership: async () => { read.push('files'); return own },
+      processes: async () => { read.push('table'); return [proc(100, 'g100'), proc(200, 'g200')] },
+    })
+    src.ingest(ev('session-start'))
+    src.ingest(ev('session-start', { sessionId: 's2', callerPid: 200 }))
+    await src.tick()
+    expect(read).toEqual(['files', 'table'])
+    clock.t += 60_000
+    await src.tick()
+    expect(read).toEqual(['files', 'table', 'table'])
+    expect(agentCommandOwnershipSnapshot).not.toHaveBeenCalled()
+  })
+
   it('removes a session whose pid generation changed', async () => {
     const { src, clock, gens, ev } = setup()
     src.ingest(ev('session-start'))
@@ -5833,6 +5851,7 @@ describe('ObservedSource and a Codex on Windows after a restart', () => {
       platform: 'win32', processes: async () => rows,
       cwds: (pids) => processCwds(pids, undefined, 'win32', undefined, files),
       tty, apps: (pids, names) => learnApps(pids, names, undefined, 'win32'), folder: async (path) => path,
+      ownership: async () => agentCommandOwnershipSnapshot(),
     }
     const lookups: Promise<unknown>[] = []
     const terminals = { terminalOf: () => undefined, show: () => false, scroll: () => false, pageKeys: () => false as const,
@@ -9840,7 +9859,7 @@ describe('ObservedSource and a Codex session its own server runs', () => {
     const lookup: CodexServedDeps = {
       platform: 'darwin', processes: async () => rows,
       cwds: async (pids) => new Map(pids.flatMap((pid) => (places[pid] ? [[pid, places[pid].cwd] as const] : []))),
-      tty: async (pid) => places[pid]?.tty, apps: walk, folder: async (path) => path,
+      tty: async (pid) => places[pid]?.tty, apps: walk, folder: async (path) => path, ownership: async () => agentCommandOwnershipSnapshot(),
     }
     const { actions } = fakeActions({ codexQueue: { can: vi.fn(() => false), send: vi.fn() } })
     const tty = vi.fn(async (_pid: number): Promise<TabTty | undefined> => undefined)

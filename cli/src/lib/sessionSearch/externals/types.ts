@@ -7,6 +7,7 @@
  * starts the engine, and never logs a process's arguments (they can carry a key).
  */
 
+import type { AgentCommandOwnershipSnapshot } from '../../engineBin.js'
 import type { LiveEvent } from '../../normalize.js'
 
 /**
@@ -99,6 +100,8 @@ export interface ProcessView {
   openFiles(pids: readonly number[]): Promise<Map<number, string[]>>
   /** The files processes with these command names have open, by pid (`lsof -c`). */
   openFilesOf(commands: readonly string[]): Promise<Map<number, string[]>>
+  /** This look's own read of which files each engine's commands are (support.ts ownershipOf), where it has one. */
+  ownership?(): Promise<AgentCommandOwnershipSnapshot>
   /** Each of [pids]' working folder, where it could be read; a pid left out is one nobody can say. */
   cwds(pids: readonly number[]): Promise<Map<number, string>>
   alive(pid: number): boolean

@@ -150,7 +150,7 @@ import { maskSecrets } from '../lib/secretMask.js'
 import { ptyHostBinary } from '../lib/ptyHost/launch.js'
 import { OpenSessions, SessionRows } from '../lib/sessionSearch/external.js'
 import { externalProviders } from '../lib/sessionSearch/externals/index.js'
-import { fileStamp, listProcesses, processAlive, processTtys, processView } from '../lib/sessionSearch/externals/support.js'
+import { engineFiles, fileStamp, listProcesses, processAlive, processTtys, processView } from '../lib/sessionSearch/externals/support.js'
 import type { RunningProcess } from '../lib/sessionSearch/externals/types.js'
 import { setVoiceRouterDeviceConnected, setVoiceRouterSessions, shutdownVoiceRouter } from '../lib/voiceRouter.js'
 import { storePackageFolder, storePackageLook } from '../lib/windows/storePackage.js'
@@ -448,6 +448,7 @@ function openScan(
   const providers = externalProviders(undefined, places)
   const looks = scanViews({
     view: () => processView(undefined, processAlive, listProcesses), ttys: processTtys,
+    ownership: engineFiles(process.platform), platform: process.platform,
     // A new Codex conversation is a new file in today's folder of its home (`sessions/YYYY/MM/DD`).
     started: async () => {
       const now = new Date()
@@ -478,6 +479,7 @@ function observedSource(
     now: Date.now,
     platform,
     processes: listProcesses,
+    ownership: engineFiles(platform),
     alive: processAlive,
     openSessions: open,
     sessionRows: new SessionRows({ providers, excluded: [dataDir], log }),

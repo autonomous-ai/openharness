@@ -1,12 +1,14 @@
 // What one look of the open scan asks this computer (scanView.ts): one process list for every question it can answer.
 import { describe, expect, it } from 'vitest'
+import type { AgentCommandOwnershipSnapshot } from '../../lib/engineBin.js'
 import { externalReadFailed } from '../../lib/sessionSearch/evidence.js'
 import type { ProcessView, RunningProcess } from '../../lib/sessionSearch/externals/types.js'
 import { FILES_LOOKS, scanViews } from './scanView.js'
 
 const row = (over: Partial<RunningProcess>): RunningProcess => ({ pid: 1, ppid: 0, executable: 'zsh', args: 'zsh', ...over })
 
-function rig(lists: RunningProcess[][]) {
+const ownership = async () => ({}) as AgentCommandOwnershipSnapshot
+function rig(lists: RunningProcess[][], platform: NodeJS.Platform = 'darwin') {
   const asked: string[] = []
   const conversations = { started: 'none' }
   const told: Array<Promise<readonly RunningProcess[]>> = []
@@ -18,7 +20,7 @@ function rig(lists: RunningProcess[][]) {
     }
   }
   const scan = scanViews({ view, ttys: async (pids) => { asked.push(`ttys ${pids}`); return new Map(pids.map((pid) => [pid, `/dev/asked${pid}`])) },
-    started: async () => conversations.started },
+    started: async () => conversations.started, ownership, platform },
     (list) => told.push(list))
   return { ...scan, asked, told, conversations }
 }
@@ -51,12 +53,21 @@ describe('a look of the open scan', () => {
     expect(await look()).toBe(4)
   })
 
+  it('asks on Windows as a process whose image is the engine\'s starts, no other that names it', async () => {
+    const codex = row({ pid: 7, executable: 'C:\\bin\\Codex.EXE', generation: 'a' })
+    const other = (pid: number) => row({ pid, executable: 'C:\\bin\\node.exe', args: 'node test codex', generation: 'a' })
+    const r = rig([[other(8)], [codex, other(8)], [codex, other(9)], [{ ...codex, generation: 'b' }, other(9)]], 'win32')
+    const asked: number[] = []
+    for (let n = 0; n < 4; n++) { await r.view().openFilesOf(['codex', 'Codex']); asked.push(r.asked.length) }
+    expect(asked).toEqual([0, 1, 1, 2])
+  })
+
   it('asks again at the next look after a read that failed, with what it did give', async () => {
     let reads = 0
     const list = async () => [row({ pid: 7, executable: 'codex' })]
     const { view } = scanViews({
       view: () => ({ list, openFilesOf: async () => { if (++reads === 1) externalReadFailed(new Error('late'), 'process files'); return new Map([[7, ['/r']]]) } }) as unknown as ProcessView,
-      ttys: async () => new Map(), started: async () => '',
+      ttys: async () => new Map(), started: async () => '', ownership, platform: 'darwin',
     }, () => {})
     for (const expected of [1, 2, 2]) {
       expect(await view().openFilesOf(['codex'])).toEqual(new Map([[7, ['/r']]]))
@@ -84,10 +95,14 @@ describe('a look of the open scan', () => {
     expect(r.asked).toEqual(['ttys 7,8'])
   })
 
+  it('reads each engine\'s files as it is given', () => {
+    expect(rig([]).view().ownership).toBe(ownership)
+  })
+
   it('asks for every terminal before a list was read, and when its read failed', async () => {
     const r = rig([])
     expect(await r.ttys([5])).toEqual(new Map([[5, '/dev/asked5']]))
-    const failing = scanViews({ view: () => ({ list: () => Promise.reject(new Error('no ps')) }) as unknown as ProcessView, ttys: async () => new Map([[5, null]]), started: async () => '' }, () => {})
+    const failing = scanViews({ view: () => ({ list: () => Promise.reject(new Error('no ps')) }) as unknown as ProcessView, ttys: async () => new Map([[5, null]]), started: async () => '', ownership, platform: 'darwin' }, () => {})
     await failing.view().list().catch(() => {})
     expect(await failing.ttys([5])).toEqual(new Map([[5, null]]))
   })
