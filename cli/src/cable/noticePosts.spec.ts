@@ -677,6 +677,18 @@ describe('RowsOut: this computer\'s own rows at the dial hosts (#5683)', () => {
     expect(t.sent()).toEqual([{ close: expect.any(Array) }, rowsPost([rowCard(sid(0), true), rowCard(sid(1), false), { ...rowCard(sid(900), false), line: 'Stopped again' }])])
   })
 
+  // Every change goes to a host out of reach since it came, each a post of every row: for days, with a computer shut down.
+  it('remembers 64 of the rows a host that answered no post may hold, the oldest gone forgotten first', async () => {
+    const t = rowsOut()
+    for (let k = 0; k <= ROWS_TOLD_MAX; k++) {
+      void t.rows(need(sid(k), k, START))
+      await t.answer(A.machineId, new Error('notice_post timed out'))
+    }
+    t.sent()
+    void t.rows(need(sid(0), 0, START + 5), need(sid(1), 1, START + 5))
+    expect(t.sent()).toEqual([{ close: [sid(1)] }])
+  })
+
   it('posts the newest forty rows by their age, and closes the oldest once a newer one comes', async () => {
     const t = rowsOut()
     const rows = Array.from({ length: 40 }, (_, k) => need(sid(k), 10 + k))
