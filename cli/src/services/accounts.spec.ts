@@ -1916,6 +1916,119 @@ describe('the list by label, for the tools of the person\'s agents', () => {
   })
 })
 
+describe('a new agent on an account by its label', () => {
+  const ask = (service: Service, payload: Json = {}, asker = HERE, closed?: AbortSignal) =>
+    service.ask('accounts_list', { labels: true, engine: 'claude', start: 'Work', ...payload }, asker, closed)
+  /** [over] beside two accounts that are signed in, Work in planted-work and Spare in planted-spare, with Spare in use. */
+  async function named(over: Partial<AccountsDeps> = {}): Promise<Service> {
+    link('planted-work'); link('planted-spare')
+    people = { 'claude default': signedIn(W), 'planted-work': signedIn(X), 'planted-spare': signedIn(Y), ...people }
+    usage = { 'claude default': { key: W, windows: [read(10)] }, 'planted-work': { key: X, windows: [read(40)] }, ...usage }
+    const service = started(over)
+    await list(service)
+    for (const [name, label] of [['planted-work', 'Work'], ['planted-spare', 'Spare']]) {
+      await service.ask('accounts_update', { engine: 'claude', action: 'rename', id: idOf(name), name: label })
+    }
+    await service.ask('accounts_update', { engine: 'claude', action: 'use', id: idOf('planted-spare') })
+    asked = []; logged = []
+    return service
+  }
+
+  it('has that account\'s folder, whatever the case and spaces, also for the person at another computer of theirs', async () => {
+    const service = await named()
+    const work = { labels: true, account: 'Work', claudeHome: join(home, 'planted-work') }
+    for (const start of ['Work', ' wORK ']) expect(await ask(service, { start })).toEqual(work)
+    expect(await ask(service, {}, AWAY)).toEqual(work)
+    expect(logged).toEqual([])
+  })
+
+  it('has none for System default, also with another account in use, and is the engine\'s own', async () => {
+    people['codex default'] = signedIn(X)
+    const service = await named()
+    expect(await ask(service, { start: 'system default' })).toEqual({ labels: true, account: 'System default' })
+    expect(await ask(service, { engine: 'codex', start: 'System default' })).toEqual({ labels: true, account: 'System default' })
+    expect(await ask(service, { engine: 'codex' })).toEqual({ error: 'UNKNOWN_ACCOUNT' })
+  })
+
+  it('is read now, not from memory: who is signed in, and what is left', async () => {
+    const service = await named()
+    expect(await ask(service)).toMatchObject({ account: 'Work' })
+    expect(asked).toEqual([['planted-work', true]])
+    usage['planted-work'] = { key: X, windows: [read(100, NOW + 1)] }
+    expect(await ask(service)).toEqual({ error: 'NO_ROOM', account: 'Work', resetsAt: NOW + 5 * HOUR })
+    people['planted-work'] = { state: 'out' }
+    expect(await ask(service)).toEqual({ error: 'SIGNED_OUT', account: 'Work' })
+  })
+
+  it.each<[string, Json, () => Promise<Service>, Json]>([
+    ['no such label', { start: 'planted' }, named, { error: 'UNKNOWN_ACCOUNT' }],
+    ['an empty one', { start: ' ' }, named, { error: 'UNKNOWN_ACCOUNT' }],
+    ['a control character', { start: 'Work\u001b' }, named, { error: 'UNKNOWN_ACCOUNT' }],
+    ['an email', { start: 'planted@example.invalid' }, named, { error: 'UNKNOWN_ACCOUNT' }],
+    ['two with that label', {}, async () => {
+      const service = await named()
+      await service.ask('accounts_update', { engine: 'claude', action: 'rename', id: idOf('planted-spare'), name: 'WORK' })
+      return service
+    }, { error: 'SAME_LABEL' }],
+    ['signed out', {}, async () => { people['planted-work'] = { state: 'out' }; return named() }, { error: 'SIGNED_OUT', account: 'Work' }],
+    ['on an API key', {}, async () => { people['planted-work'] = { state: 'apiKey' }; return named() }, { error: 'SIGNED_OUT', account: 'Work' }],
+    ['nobody can say who is signed in', {}, async () => {
+      const service = await named()
+      people['planted-work'] = { state: 'unknown' }
+      return service
+    }, { error: 'BUSY', account: 'Work' }],
+    ['its folder is gone', {}, async () => {
+      const service = await named()
+      rmSync(join(home, 'planted-work'), { recursive: true })
+      people['planted-work'] = { state: 'missing' }
+      return service
+    }, { error: 'SIGNED_OUT', account: 'Work' }],
+    ['at its limit', {}, async () => { usage['planted-work'] = { key: X, windows: [read(100)] }; return named() }, { error: 'NO_ROOM', account: 'Work', resetsAt: NOW + 5 * HOUR }],
+    ['cooling down, as another computer says', {}, async () => {
+      other.answer = async () => ({ at: now, cooldowns: [{ engine: 'claude', key: X, window: 'seven_day', until: NOW + 50 * HOUR, hitAt: NOW }], shared: [], accounts: [] })
+      return named()
+    }, { error: 'NO_ROOM', account: 'Work', resetsAt: NOW + 50 * HOUR }],
+    ['accounts it can\'t read', {}, async () => {
+      mkdirSync(join(root, 'data', 'accounts.json'))
+      return started()
+    }, { error: 'INTERNAL' }],
+  ])('is refused, with no folder in it or in the log: %s', async (_, payload, given, answer) => {
+    const service = await given(), got = await ask(service, payload)
+    expect(got).toEqual(answer)
+    expect(JSON.stringify(got) + logged.join('\n')).not.toMatch(/planted|@|accounts-service-/)
+  })
+
+  it('whose removal is under way is refused, though it is signed in still', async () => {
+    let begun!: () => void, go!: () => void
+    const leaving = new Promise<void>((resolve) => { begun = resolve }), gone = new Promise<void>((resolve) => { go = resolve })
+    const service = started({ door: {
+      ...CORE, link: async (_engine, path) => { linkClaudeProfile(path, ''); return { path } }, usage: async () => null, endSignIn: async () => { begun(); await gone },
+    } })
+    const { account } = await service.ask('accounts_add', { engine: 'claude', creationId: 'c1' })
+    people[basename(account.home)] = signedIn(X)
+    await list(service, { refresh: account.id })
+    expect(await ask(service, { start: 'Account 1' })).toEqual({ labels: true, account: 'Account 1', claudeHome: account.home })
+    const removed = service.ask('accounts_remove', { id: account.id })
+    await leaving
+    expect(await ask(service, { start: 'Account 1' })).toEqual({ error: 'SIGNED_OUT', account: 'Account 1' })
+    go()
+    await removed
+  })
+
+  it.each<Json>([{ engine: 'hermes' }, { engine: undefined }, { start: 7 }, { start: null }])('%j is no request', async (payload) => {
+    expect(await ask(await named(), payload)).toEqual({ error: 'INVALID_REQUEST' })
+  })
+
+  it.each<[string, Asker]>([
+    ['a guest', { local: false, owner: false, guest: 'kim@example.invalid' }],
+    ['another account on a verified machine share', { local: false, owner: true }],
+  ])('is not for %s, and nobody is asked', async (_, asker) => {
+    const service = await named()
+    expect(await ask(service, {}, asker)).toEqual({ error: 'OWNER_REQUIRED' })
+    expect(asked).toEqual([])
+  })
+})
+
 describe('a part that fails', () => {
   const SECRET = 'ada@example.invalid in /Users/ada'
   const failing = async (): Promise<never> => { throw Object.assign(new Error(SECRET), { code: 'EMADEUP' }) }

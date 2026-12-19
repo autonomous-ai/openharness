@@ -27,7 +27,7 @@ beforeEach(() => {
   const deps: AskByLabelDeps = {
     store: { look: async () => {}, list: (engine) => accounts.filter((each) => each.engine === engine) },
     switcher: {
-      meets: () => under, heldUntil: async () => until, check: () => check(), state: () => state,
+      meets: () => under, heldUntil: async () => until, check: () => check(), takesNew: () => check(), state: () => state,
       ask: ({ row: its, to, ...want }) => {
         wanted.push({ agentId: its.agentId, to: to!.id, ...want })
         if (under) return { error: 'ALREADY' }
@@ -263,5 +263,37 @@ describe('what an agent is told when it stays', () => {
 
   it('names no email, nor an account that is gone', () => {
     expect(stillOn({ ...A, name: 'planted@example.invalid' }, undefined, 'signed_out')).toBe('Still on Account 1: that account is signed out. Go on.')
+  })
+})
+
+describe('a start by a label', () => {
+  const start = (over: object = {}, closed?: AbortSignal) => asks.start({ engine: 'claude', start: 'Work', ...over }, closed)
+
+  it('finds the folder of one account that is signed in, though nobody asked since the service started', async () => {
+    const twin = folder('d', 'Work', { number: 2, key: B.key })
+    accounts = [A, B, twin, C]
+    identities = new Map([['b', { state: 'out' }]])
+    expect(await start()).toEqual({ labels: true, account: 'Work', claudeHome: twin.home })
+    expect(wanted).toEqual([])
+  })
+
+  it('that can\'t be read in 25 s is refused: no account is named in place of that one', async () => {
+    check = () => new Promise(() => {})
+    const asked = start()
+    let over = false
+    void asked.then(() => { over = true })
+    await vi.advanceTimersByTimeAsync(24_999)
+    expect(over).toBe(false)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(await asked).toEqual({ error: 'BUSY' })
+  })
+
+  it('is over when the connection that asked is gone', async () => {
+    check = () => new Promise(() => {})
+    const gone = new AbortController(), asked = start({}, gone.signal)
+    await turns()
+    gone.abort()
+    expect(await asked).toEqual({ error: 'BUSY' })
+    expect(getEventListeners(gone.signal, 'abort')).toEqual([])
   })
 })
