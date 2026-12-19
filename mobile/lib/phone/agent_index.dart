@@ -24,8 +24,9 @@ class AgentEntry {
   /// The folder this agent works in, as [AgentContextLine] names it.
   AgentProject? get project => agent.project;
 
-  /// Whether this agent is blocked on an answer from the person holding the phone.
-  bool get isWaiting => machine.blockedAgents.containsKey(agent.id);
+  /// Whether this agent is blocked on an answer from the person holding the phone, to its question or at its account's
+  /// usage limit.
+  bool get isWaiting => machine.waitsForPerson(agent);
 
   bool get isWorking => machine.processingAgentIds.contains(agent.id);
 

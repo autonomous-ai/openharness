@@ -139,7 +139,7 @@ String _agentCount(int count) => switch (count) {
 /// What an agent is doing, as its row says it. Waiting on the person outranks a named state, which
 /// outranks working, which outranks everything else: those two are the ones somebody has to act on.
 PhoneSummary phoneAgentSummary(MachineState machine, Agent agent) {
-  if (machine.blockedAgents.containsKey(agent.id)) {
+  if (machine.waitsForPerson(agent)) {
     return (label: 'Waiting for you', tone: PhoneTone.attention);
   }
   if (agent.namedState case final state?) {
