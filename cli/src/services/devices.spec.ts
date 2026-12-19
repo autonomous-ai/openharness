@@ -33352,6 +33352,13 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
   const stopTurn = (side: Side, n = 1) => side.card({ type: 'agent_deleted', payload: { agentId: agentOf(side, n), stoppedIn: shellOf(side, n) } })
   const closePlace = (side: Side, n = 1) => side.card({ type: 'agent_deleted', payload: { agentId: shellOf(side, n) } })
 
+  /** A question its engine draws in that computer's first agent's pane, as its core asks it, and its close. */
+  const FIRST = { key: 'go', q: 'Deploy now?', options: ['Yes', 'No'] }
+  const asks = (side: Side, requestId = 'r_1', question: unknown = FIRST, queued = false) =>
+    side.card({ type: 'commander_question', agentId: agentOf(side, 1), payload: { requestId, questions: [question], ...(queued && { queued: true }) } })
+  const closesIt = (side: Side, requestId = 'r_1') =>
+    side.card({ type: 'commander_question_close', agentId: agentOf(side, 1), payload: { requestId } })
+
   /** A card of that computer's [n]th agent's turn: it works, or its next turn starts, which no device streams from a
    *  computer with no dial (#5681). */
   const ofAgent = (side: Side, n: number, payload: Payload) => side.card({ type: 'commander_event', agentId: agentOf(side, n), payload })
@@ -34479,12 +34486,7 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
   // It reaches A twice: its row, by B's post, and its frame, a card of the fleet's. They are one need there, as the row and
   // the frame of one computer's pane question are (Decision 7).
   describe('a question in a Harness pane', () => {
-    const FIRST = { key: 'go', q: 'Deploy now?', options: ['Yes', 'No'] }
     const NEXT = { key: 'db', q: 'Which database?', options: ['A', 'B'] }
-    const asks = (side: Side, requestId = 'r_1', question: unknown = FIRST, queued = false) =>
-      side.card({ type: 'commander_question', agentId: agentOf(side, 1), payload: { requestId, questions: [question], ...(queued && { queued: true }) } })
-    const closesIt = (side: Side, requestId = 'r_1') =>
-      side.card({ type: 'commander_question_close', agentId: agentOf(side, 1), payload: { requestId } })
     /** Past what the core says as a dial comes, quiet for 5 s (needs.ts PANE_SETTLE_MS). */
     const past5s = () => vi.advanceTimersByTimeAsync(5_000)
     const ORDERS: ReadonlyArray<[string, Side['crossing'] | undefined]> = [['its row first', undefined], ['its frame first', atOnce]]
@@ -34978,6 +34980,47 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
         const row = { kind: 'pane', act: '', text: STOPPED_LINE, opts: undefined, ring: undefined, take: undefined }
         expect(local).toEqual({ rung: [1, 1], after: [{ rows: [row, row], rings: 0 }, { rows: [row, row], rings: 0 }], closed: {} })
         expect(remote).toEqual({ ...local, closed: past ? { dial_remote_row_stopped_closed: 1 } : {} })
+      })
+
+    // The core tells what is still asked as a dial comes, so its frame comes again too: on one computer it is the same
+    // question, its row quiet and its ring counted already.
+    it.each(ORDERS.flatMap((first) => [[first, 'at once', false], [first, 'past the minute A keeps them', true]] as const))(
+      '%s first, %s: a question open through it is one quiet row and no ring more, as if its agent ran on A', async (first, _, past) => {
+        const run = async (which: 'a' | 'b') => {
+          const p = await pair()
+          const on = p[which]
+          await vi.advanceTimersByTimeAsync(5_000)
+          asks(on)
+          await vi.advanceTimersByTimeAsync(6_000)
+          const rung = [p.pro, p.round].map((dial) => ringsOn(dial))
+          await p.unplug(p.a, [p.pro, p.round])
+          // By its post of this one B hears that the dial is out.
+          stopTurn(on, 2)
+          await settle()
+          if (past) await lostAMinute(p)
+          const land = inOrder(p, first)
+          const again = await p.plug(p.a, [PRO, OLDER])
+          const told = () => again.map((dial) => ({ rows: rowsOn(dial).map(twin), rings: ringsOn(dial), cards: cardsOf(dial.heard) }))
+          asks(on)
+          await settle()
+          const came = told()
+          land()
+          await settle()
+          const after = told()
+          closesIt(on)
+          await settle()
+          const gone = told()
+          const counts = await countsOf(p.a, 'dial_ring_wait_')
+          await p.stop()
+          return { seen: { rung, came, after, gone }, counts }
+        }
+        const [local, remote] = [await run('a'), await run('b')]
+        expect(local.seen.rung).toEqual([1, 1])
+        expect(local.seen.after[0]).toMatchObject({ rows: [{ text: STOPPED_LINE }, { text: FIRST.q }], rings: 0 })
+        expect(local.seen.after[1].cards).toEqual([expect.objectContaining({ t: 'question', id: 'r_1' })])
+        expect(local.seen.gone[0].rows.map(({ text }) => text)).toEqual([STOPPED_LINE])
+        expect(remote.seen).toEqual(local.seen)
+        expect([local.counts, remote.counts]).toEqual([{ dial_ring_wait_harness: 1 }, { dial_ring_wait_remote: 1 }])
       })
 
     // Its own dial was out as it was made, for all its computer knows: the sync that dial sent on coming back holds it.
