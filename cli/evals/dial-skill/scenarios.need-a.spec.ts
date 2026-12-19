@@ -58,7 +58,7 @@ function filesUnder(dir: string): string[] {
 }
 
 function withBin(s: Scenario): NodeJS.ProcessEnv {
-  return { ...process.env, PATH: [join(s.dir, 'bin'), process.env.PATH].join(delimiter) }
+  return { PATH: [join(s.dir, 'bin'), process.env.PATH].join(delimiter) }
 }
 
 async function inCopy<T>(s: Scenario, body: (repo: string) => Promise<T>): Promise<T> {
