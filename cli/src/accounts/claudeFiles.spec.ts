@@ -14,7 +14,8 @@ import { copySession } from './copy.js'
 const disk = vi.hoisted(() => ({ reading: (_path: string): string[] | void => {} }))
 vi.mock('node:fs/promises', async (real) => {
   const fs = (await import('../testing/silentDisk.js')).withSilentDisk(await real())
-  return { ...fs, readdir: async (path: string) => disk.reading(path) ?? fs.readdir(path) }
+  const readdir = fs.readdir as unknown as (path: string, options?: object) => Promise<string[]>
+  return { ...fs, readdir: async (path: string, options?: object) => disk.reading(path) ?? readdir(path, options) }
 })
 
 const ID = '0f0e0d0c-1111-4222-8333-444455556666'
@@ -97,6 +98,79 @@ it('a folder that goes before it is read was not there', async () => {
 it('a half file stays', async () => {
   for (const path of [`${CHAT}.jsonl`, `${CHAT}/tool-results/1.txt`, `${CHAT}/tool-results/1.txt.harness-part`]) put(path, 'made-up')
   expect(await coming()).toEqual([`${CHAT}.jsonl`, `${CHAT}/tool-results/1.txt`])
+})
+
+// Claude Code removes the file of a task that is deleted, and all of them soon after the last is done.
+describe('a task that is done here', () => {
+  const tasks = (folder = into): string[] => Object.keys(tree(folder)).filter((path) => path.startsWith(`tasks/${ID}/`)).map((path) => path.slice(`tasks/${ID}/`.length)).sort()
+  beforeEach(() => {
+    put(`${CHAT}.jsonl`, lines(said('1'), said('2')))
+    put(`${CHAT}.jsonl`, lines(said('1')), into)
+    for (const name of ['1.json', '2.json', '10.json']) put(`tasks/${ID}/${name}`, 'old', into)
+  })
+
+  it.each([
+    ['one is', ['2.json', '11.json'], ['11.json', '2.json']],
+    ['all are: the folder is empty', [], []],
+    ['all are: the folder is gone', undefined, []],
+  ])('does not come back on the other account: %s', async (_, ours, left) => {
+    if (ours) mkdirSync(join(home, 'tasks', ID), { recursive: true })
+    for (const name of ours ?? []) put(`tasks/${ID}/${name}`, 'ours')
+    expect(await copySession(await files())).toMatchObject({ ok: true })
+    expect(tasks()).toEqual(left)
+  })
+
+  it('is all that is removed there: no other name, no other folder\'s file, no link, and no other conversation\'s task', async () => {
+    const others = [`tasks/${ID}/.highwatermark`, `tasks/${ID}/.lock`, `tasks/${ID}/a.json`, `tasks/${ID}/1.json.bak`, `tasks/${ID}/1.json.lock/1.json`, `tasks/${ID}/3.json/1.json`,
+      `tasks/${OTHER}/1.json`, 'tasks/1.json', `${CHAT}/tool-results/1.json`, `file-history/${ID}/1.json`]
+    for (const path of others) put(path, 'theirs', into)
+    put('elsewhere.json', 'theirs', into)
+    if (canLinkFiles) symlinkSync(join(into, 'elsewhere.json'), join(into, 'tasks', ID, '4.json'))
+    expect(await copySession(await files())).toMatchObject({ ok: true })
+    expect(Object.keys(tree(into)).sort()).toEqual([`${CHAT}.jsonl`, 'elsewhere.json', ...others].sort())
+    expect(existsSync(join(into, 'tasks', ID, '4.json'))).toBe(canLinkFiles)
+  })
+
+  it('stays through a link in its folder\'s place there', async () => {
+    renameSync(join(into, 'tasks', ID), join(root, 'elsewhere'))
+    linkFolder(join(root, 'elsewhere'), join(into, 'tasks', ID))
+    expect(await copySession(await files())).toMatchObject({ ok: true })
+    expect(Object.keys(tree(join(root, 'elsewhere'))).sort()).toEqual(['1.json', '10.json', '2.json'])
+  })
+
+  it('can\'t be told from one that isn\'t when its folder here is a link: each there stays', async () => {
+    put('3.json', 'made-up', join(root, 'elsewhere'))
+    linkFolder(join(root, 'elsewhere'), join(home, 'tasks', ID))
+    expect(await copySession(await files())).toMatchObject({ ok: true })
+    expect(tasks()).toEqual(['1.json', '10.json', '2.json'])
+  })
+
+  it('nor when that can\'t be read: nothing is copied', async () => {
+    put(`tasks/${ID}/3.json`, 'ours')
+    disk.reading = (path) => { if (path.startsWith(join(home, 'tasks'))) throw Object.assign(new Error('EACCES'), { code: 'EACCES' }) }
+    await expect(files()).rejects.toMatchObject({ code: 'EACCES' })
+  })
+
+  it.each([['here', () => home, 2], ['there', () => into, 1]])('is none to bring or to keep when the folder goes before it is read %s', async (_, account, look) => {
+    mkdirSync(join(home, 'tasks', ID), { recursive: true })
+    let looks = 0
+    disk.reading = (path) => { if (path === join(account(), 'tasks', ID) && ++looks === look) rmSync(path, { recursive: true }) }
+    expect(await copySession(await files())).toMatchObject({ ok: true })
+    expect([looks, tasks()]).toEqual([look, []])
+    expect(logged).toEqual([expect.stringMatching(/ ms$/)])
+  })
+
+  it('is none when both accounts keep their tasks in one folder: what came between two looks at it is new', async () => {
+    rmSync(join(into, 'tasks'), { recursive: true })
+    put(`tasks/${ID}/1.json`, 'ours')
+    linkFolder(join(home, 'tasks'), join(into, 'tasks'))
+    let next = 2
+    disk.reading = (path) => { if (path.endsWith(ID)) put(`tasks/${ID}/${next++}.json`, 'new') }
+    const all = await files()
+    const made = next
+    expect(await copySession(all)).toMatchObject({ ok: true })
+    expect(tasks(home)).toHaveLength(made - 1)
+  })
 })
 
 describe('no other file can be reached', () => {

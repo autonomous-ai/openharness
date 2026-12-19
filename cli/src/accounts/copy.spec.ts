@@ -8,8 +8,10 @@ import { LOOK_MS } from './answered.js'
 import { copySession, dropParts, type SessionFile, type SessionFiles } from './copy.js'
 
 /** Each half file begun, by its own name, and what happens first: it can wait, or fail as a disk does. `looking`: what
- *  happens before a file is looked at. */
-const parts = vi.hoisted(() => ({ begun: [] as string[], first: (_name: string): unknown => undefined, looking: (_path: string): void => {} }))
+ *  happens before a file is looked at, and `removing`: before one is removed. */
+const parts = vi.hoisted(() => ({
+  begun: [] as string[], first: (_name: string): unknown => undefined, looking: (_path: string): void => {}, removing: (_path: string): void => {},
+}))
 vi.mock('node:fs/promises', async (real) => {
   const fs = (await import('../testing/silentDisk.js')).withSilentDisk(await real())
   const open = async (...[path, ...rest]: Parameters<typeof fs.open>) => {
@@ -20,7 +22,10 @@ vi.mock('node:fs/promises', async (real) => {
     }
     return fs.open(path, ...rest)
   }
-  return { ...fs, open, lstat: (path: string) => { parts.looking(path); return fs.lstat(path) } }
+  return {
+    ...fs, open, lstat: (path: string) => { parts.looking(path); return fs.lstat(path) },
+    unlink: async (path: string) => { parts.removing(path); return fs.unlink(path) },
+  }
 })
 
 const MiB = 1024 * 1024
@@ -31,7 +36,7 @@ beforeEach(() => {
   home = join(root, 'a')
   into = join(root, 'b')
   for (const folder of [home, into]) mkdirSync(folder)
-  Object.assign(parts, { begun: [], first: () => undefined, looking: () => {} })
+  Object.assign(parts, { begun: [], first: () => undefined, looking: () => {}, removing: () => {} })
   logged = []
   for (const level of ['log', 'info', 'warn', 'error'] as const) vi.spyOn(console, level).mockImplementation((...line) => { logged.push(line.map(String).join(' ')) })
 })
@@ -196,6 +201,69 @@ describe('a file beside the transcript', () => {
       expect(await copySession(session(file('subagent', { kept: true })))).toMatchObject({ ok: true })
       expect(tree(into)).toEqual({ 'one.jsonl': 'talk 1\n', subagent: ours })
     })
+  })
+})
+
+// Claude Code removes the file of a task that is done: one that came back would be done again.
+describe('what is done here and still there', () => {
+  const all = (): SessionFiles => ({ ...session(file('tasks/3.json')), done: ['tasks/1.json', 'tasks/2.json'].map((path) => join(into, path)) })
+  const there = (): string[] => Object.keys(tree(join(into, 'tasks'))).sort()
+  beforeEach(() => {
+    put(home, TRANSCRIPT, 'talk 1\ntalk 2\n')
+    put(into, TRANSCRIPT, 'talk 1\n')
+    for (const name of ['1.json', '2.json', '3.json', '4.json']) put(into, `tasks/${name}`, 'old')
+    put(home, 'tasks/3.json', 'ours')
+  })
+
+  it('is removed once the transcript is in place, and nothing else', async () => {
+    const transcripts: string[] = []
+    parts.removing = (path) => { if (!path.endsWith('.harness-part')) transcripts.push(readFileSync(join(into, TRANSCRIPT), 'utf8')) }
+    expect(await copySession(all())).toMatchObject({ ok: true, total: 18 })
+    expect(transcripts).toEqual(['talk 1\ntalk 2\n', 'talk 1\ntalk 2\n'])
+    expect(tree(join(into, 'tasks'))).toEqual({ '3.json': 'ours', '4.json': 'old' })
+  })
+
+  // As the next try after a process that died before it had removed them.
+  it('is removed when the same transcript is there already', async () => {
+    put(into, TRANSCRIPT, 'talk 1\ntalk 2\n')
+    expect(await copySession(all())).toMatchObject({ ok: true, total: 4 })
+    expect(there()).toEqual(['3.json', '4.json'])
+  })
+
+  it.each([
+    ['the disk is full', () => { parts.first = (name) => { if (name === 'one.jsonl') throw failure('ENOSPC') } }, 'disk'],
+    ['there is another copy', () => put(into, TRANSCRIPT, 'talk other\n'), 'other_copy'],
+  ])('stays when %s', async (_, make, why) => {
+    make()
+    expect(await copySession(all())).toEqual({ ok: false, why })
+    expect(there()).toEqual(['1.json', '2.json', '3.json', '4.json'])
+  })
+
+  it('stays when both accounts keep their conversations in one folder', async () => {
+    expect(await copySession({ ...all(), transcript: { from: join(home, TRANSCRIPT), to: join(home, TRANSCRIPT) } })).toMatchObject({ ok: true })
+    expect(there()).toEqual(['1.json', '2.json', '3.json', '4.json'])
+  })
+
+  it('and can\'t be removed is counted, as is one whose disk does not answer, and the copy is as good', async () => {
+    parts.removing = (path) => { if (path.endsWith('1.json')) throw failure('EIO') }
+    expect(await copySession(all())).toMatchObject({ ok: true })
+    expect(there()).toEqual(['1.json', '3.json', '4.json'])
+    expect(logged).toEqual([expect.stringMatching(/^\[accounts\] session copied · 2 files · 0\.0 MB · \d+ ms · 1 not removed$/)])
+
+    Object.assign(silentDisk, { path: join(into, 'tasks', '1.json'), asks: ['unlink'] })
+    parts.removing = () => {}
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const copying = copySession(all())
+    await vi.waitFor(() => expect(silentDisk.asked).toHaveLength(1))
+    await vi.advanceTimersByTimeAsync(LOOK_MS)
+    expect(await copying).toMatchObject({ ok: true })
+    expect(logged[1]).toMatch(/ · 1 not removed$/)
+  })
+
+  it('and is gone by then is no failure', async () => {
+    rmSync(join(into, 'tasks/1.json'))
+    expect(await copySession(all())).toMatchObject({ ok: true })
+    expect(logged).toEqual([expect.stringMatching(/ ms$/)])
   })
 })
 
