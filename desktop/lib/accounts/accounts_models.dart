@@ -4,6 +4,8 @@
 /// An email is there to be shown to its owner, and is in no log, key or error.
 library;
 
+import 'package:clock/clock.dart';
+
 import '../usage/usage_window.dart';
 
 enum AccountEngine {
@@ -52,6 +54,7 @@ class AccountWindow extends UsageWindow {
     if (limit == null || at == null || used is! num || !used.isFinite) {
       return null;
     }
+    final now = clock.now();
     return AccountWindow(
       limit: limit,
       label: switch (limit) {
@@ -61,7 +64,8 @@ class AccountWindow extends UsageWindow {
       },
       usedPercent: used.clamp(0, 100).toDouble(),
       resetsAt: _time(value['resetsAt']),
-      at: at,
+      // A computer whose clock is ahead has read nothing later than now.
+      at: at.isAfter(now) ? now : at,
       model: limit == AccountLimit.model ? model : null,
     );
   }

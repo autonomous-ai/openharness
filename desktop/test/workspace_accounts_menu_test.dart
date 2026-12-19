@@ -4,6 +4,7 @@ library;
 
 import 'dart:async';
 
+import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -26,7 +27,8 @@ typedef _Json = Map<String, dynamic>;
 
 /// [used] percent, read now, that starts over in a little more than three hours.
 _Json _read(double used, {String window = 'five_hour'}) {
-  final now = DateTime.now();
+  // The app's own clock, which stands still in a test: by the real one this would be read later than now.
+  final now = clock.now();
   return {
     'window': window,
     'usedPercent': used,
