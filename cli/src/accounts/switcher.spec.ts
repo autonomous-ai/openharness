@@ -979,6 +979,14 @@ describe('the copy and the restart', () => {
     expect(switcher.state('agent-1')).toMatchObject({ show: 'refused', why: 'went_back' })
   })
 
+  it('that can\'t be looked at once it was told to go on has moved all the same', async () => {
+    await start('b')
+    agent()
+    saying = [async () => { vi.spyOn(door, 'settled').mockRejectedValueOnce(failure('DISCONNECTED')); return 'taken' }]
+    expect(await switched()).toBe('done')
+    expect(switcher.state('agent-1')).toMatchObject({ show: 'moved', to: id('b') })
+  })
+
   it.each<[string, 'taken' | 'unsure', boolean]>([
     ['ends after that', 'taken', false], ['ends after that, though it was not seen to start', 'unsure', false], ['had ended before', 'taken', true],
   ])('in another conversation where it is told to go on: the row says so until the person goes on there, when the turn of that message %s', async (_, answer, early) => {
