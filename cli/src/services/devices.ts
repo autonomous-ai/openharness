@@ -2822,6 +2822,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     rowEntries = new Map(outsideEntries().map((entry) => [entry.agent.id, entry]))
     return needs.rows(elsewhere)
   }
+  /** This computer's rows to the account's dials elsewhere, none before the core's first view: until then this process knows
+   *  neither its computer's id nor what is open, and a host asked under no id would not be asked again (#5683). */
+  const postRows = (): Promise<unknown> | undefined => deps.agentsRead?.() === false ? undefined : rowsOut.changed(needRows(true))
   let needsSaying = false
   /** The rows changed: every dial that holds them is told at once, and the account's dials elsewhere, once for all that one
    *  turn of the loop changes. */
@@ -2830,7 +2833,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     needsSaying = true
     queueMicrotask(() => {
       needsSaying = false
-      part.call('dial', () => { if (posting) void rowsOut.changed(needRows(true)) })
+      part.call('dial', () => { if (posting) void postRows() })
       void cable.syncNeeds()
     })
   }
@@ -2943,7 +2946,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     if (deps.agentsRead?.() !== false) count(run)
     else if (heldWaiting.length < NOTICES_PENDING_MAX) heldWaiting.push(run)
   }
-  deps.onFirstView?.(() => { for (const run of heldWaiting.splice(0)) count(run) })
+  deps.onFirstView?.(() => {
+    for (const run of heldWaiting.splice(0)) count(run)
+    needsChanged()
+  })
   /** This computer's machine id, which another computer checks against its sealed session's. */
   const self = (): string => core.machine.id()
   const noticeTimer = (ms: number, run: () => void): { cancel(): void } => ({ cancel: timerIn('notices')(ms, run) })
@@ -3185,7 +3191,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     const last = posting && !away
     posting = away
     // The dialog look's rows went with the lane. It is let go once their closes are answered, as its end would take them.
-    const closing = last ? rowsOut.changed(needRows(true)) : undefined
+    const closing = last ? postRows() : undefined
     if (closing) return void closing.then(() => part.call('dial', holdLane))
     fleet?.laneForSend(lane)
     if (away) needsChanged()
