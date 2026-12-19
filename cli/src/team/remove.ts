@@ -126,6 +126,12 @@ async function runOnWindows(deps: TeamRemovalDeps, target: TeamRemovalTarget): P
   const result = await (await deps.windowsAdmin())(buildWindowsRemoveScript(target), ownerSid)
   if (result.ok) return { ok: true, stdout: result.stdout }
   if (result.code === 'CANCELLED') return { ok: false, cancelled: true }
+  if (result.code === 'UNCONFIRMED') {
+    // Windows kept no exit status of the removal (#5754). The script removes the config near its end, so an account
+    // still named here was not removed, or not all of it: removing again finishes it.
+    if (deps.target() === null) return { ok: true, stdout: '' }
+    return { ok: false, cancelled: false, message: 'Windows did not say whether the Team account was removed, and it is still here. Try again.', status: null }
+  }
   return { ok: false, cancelled: false, message: result.message, status: result.status ?? null }
 }
 

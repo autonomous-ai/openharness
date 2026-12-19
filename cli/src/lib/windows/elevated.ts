@@ -13,8 +13,9 @@ import { ps } from './powershellQuote.js'
 
 export type AdminResult =
   | { ok: true; stdout: string }
-  /** [status]: the script's own exit status, when it stopped with one. */
-  | { ok: false; code: 'CANCELLED' | 'FAILED'; message: string; status?: number }
+  /** [status]: the script's own exit status, when it stopped with one. UNCONFIRMED: Windows kept no exit status of the
+   *  script (NOT_CONFIRMED), so the caller checks what the step was to do. */
+  | { ok: false; code: 'CANCELLED' | 'FAILED' | 'UNCONFIRMED'; message: string; status?: number }
 
 /** Runs [script] elevated, in a staging folder only [ownerSid] (this process's own account, as `whoami /user` read it:
  *  lib/windows/whoami.ts), SYSTEM and Administrators can open. */
@@ -33,6 +34,10 @@ function stopped(stderr: string, code: number | null): AdminResult {
     ...(code !== null ? { status: code } : {}) }
 }
 
+/** The elevated runner's exit when Windows kept no exit status of the script. Its own: no Harness script exits with it,
+ *  and sysexits' EX_TEMPFAIL, "try again", is what it asks of the caller. */
+export const NOT_CONFIRMED = 75
+
 /**
  * What runs elevated on Windows (guest sharing's installer), with what it says kept in the staging folder. `Start-Process
  * -Verb RunAs` cannot hand an elevated process's output back, and this is how it reaches the owner's command.
@@ -40,6 +45,9 @@ function stopped(stderr: string, code: number | null): AdminResult {
  * run.ps1 runs as a child powershell.exe whose own stdout and stderr are the two files. Run in this process with
  * `1> $out 2> $err`, only PowerShell's streams were kept, and the scripts write through [Console]: every
  * failure read "The script stopped (exit N)" (review, 2026-10-28). The child's handle is read once before waiting, so its exit code is kept.
+ * Windows PowerShell 5.1's Start-Process hands back a process found again by its id, with the handle it started it with
+ * closed: a child that has ended before Handle is read keeps no exit code, and `exit $null` ends with 0 (#5754). That
+ * exit is NOT_CONFIRMED instead, never a success.
  */
 export const ELEVATED_PS1 = [
   '# Runs a Harness script elevated and keeps what it said (cli/src/lib/windows/elevated.ts).',
@@ -52,6 +60,7 @@ export const ELEVATED_PS1 = [
   "  $p = Start-Process -FilePath $ps -ArgumentList @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', \"`\"$run`\"\") -NoNewWindow -PassThru -RedirectStandardOutput $out -RedirectStandardError $err",
   '  $null = $p.Handle',
   '  $p.WaitForExit()',
+  `  if ($null -eq $p.ExitCode) { exit ${NOT_CONFIRMED} }`,
   '  exit $p.ExitCode',
   '} catch {',
   '  "harness: $($_.Exception.Message)" | Out-File -Append -Encoding utf8 $err',
@@ -107,6 +116,7 @@ async function runElevatedOnWindows(runner: GuestRunner, stageDir: string, scrip
   const result = await runner(powershellPath(), ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(uacPromptScript(elevated), 'utf16le').toString('base64')],
     { timeoutMs: 15 * 60_000 })
   if (result.code === UAC_CANCELLED) return { ok: false, code: 'CANCELLED', message: 'The administrator prompt was cancelled.' }
+  if (result.code === NOT_CONFIRMED) return { ok: false, code: 'UNCONFIRMED', message: 'Windows did not say how the administrator step ended.' }
   const said = (name: string) => { try { return decodeText(readFileSync(join(stageDir, name))) } catch { return '' } }
   if (result.code === 0) return { ok: true, stdout: said('stdout.txt') }
   return stopped(said('stderr.txt') || result.stderr, result.code)
