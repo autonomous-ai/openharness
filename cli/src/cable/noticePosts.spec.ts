@@ -586,6 +586,39 @@ describe('RowsOut: this computer\'s own rows at the dial hosts (#5683)', () => {
     }
   })
 
+  // Its id is a hash of what asks: a prompt asked again, a wait a tab gave back. The host rings a row it holds no more, nor
+  // one it may hold, its answer lost.
+  it.each<[string, (t: ReturnType<typeof rowsOut>) => Promise<void>, string[]]>([
+    ['a host holds it', (t) => t.settled(need(S1, 1, START), need(S2, 2, START)), []],
+    ['its post was lost', async (t) => {
+      await t.settled(need(S2, 2, START))
+      void t.rows(need(S1, 1, START), need(S2, 2, START))
+      await t.answer(A.machineId, new Error('notice_post timed out'))
+      t.sent()
+    }, [S2]],
+  ])('closes a row new again under its id, then posts it with its sound, once: %s', async (_, before, beside) => {
+    const t = rowsOut()
+    await before(t)
+    const again = [need(S1, 1, START + 5), need(S2, 2, START)]
+    void t.rows(...again)
+    expect(t.sent()).toEqual([{ close: [S1] }])
+    await t.answer(A.machineId)
+    expect(t.sent()).toEqual([rowsPost([rowCard(S1, true), ...beside.map((id) => rowCard(id, false))], ...(beside.length > 0 ? [true] as const : []))])
+    await t.answer(A.machineId)
+    void t.rows(...again)
+    expect(t.sent()).toEqual([])
+  })
+
+  it('rings a row closed and asked again while a post of it was on its way', async () => {
+    const t = rowsOut()
+    void t.rows(need(S1, 1, START))
+    void t.rows()
+    void t.rows(need(S1, 1, START + 5))
+    await t.answer(A.machineId)
+    await t.answer(A.machineId)
+    expect(t.sent()).toEqual([rowsPost([rowCard(S1, true)], true), { close: [S1] }, rowsPost([rowCard(S1, true)])])
+  })
+
   it('remembers what it told of 64 rows, the oldest forgotten first, and never one a host holds', async () => {
     const t = rowsOut()
     const old = need(sid(900), 900, START)

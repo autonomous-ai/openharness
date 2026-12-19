@@ -35732,6 +35732,34 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
       expect(onlyRow(again).text).toBe(FIRST.q)
     })
 
+    // As its own dial would: the same dialog has the same row id. A post the lane delivers twice rings once all the same.
+    it.each(['before its rows are read', 'while its post of every row is on its way', 'its close lost'] as const)(
+      'a dialog closed and asked again rings again, once: %s', async (when) => {
+        const p = await pair()
+        await past5s()
+        const dialog = { requestId: 'd_1', questions: [], dialog: 'trust' }
+        const told = (type: string) => p.b.card({ type, agentId: agentOf(p.b, 1), payload: dialog })
+        told('commander_question')
+        await settle()
+        const answered = gate()
+        if (when === 'while its post of every row is on its way') {
+          await p.listed()
+          p.b.way = async (ask, go) => { const answer = await go(); if (ask.payload.all) await answered.opened; return answer }
+          await p.listed(A)
+          // Asked as a dial comes, it would ring none (needs.ts PANE_SETTLE_MS).
+          await past5s()
+        }
+        if (when === 'its close lost') p.b.way = async () => LOST
+        told('commander_question_close')
+        if (when !== 'before its rows are read') await vi.advanceTimersByTimeAsync(100)
+        if (when === 'its close lost') p.b.way = async (_ask, go) => { await go(); return go() }
+        told('commander_question')
+        await settle()
+        answered.open()
+        await settle()
+        for (const dial of [p.pro, p.round]) expect([rowsOn(dial).map(({ kind }) => kind), ringsOn(dial)]).toEqual([['pane'], 2])
+      })
+
     it.each([['stays, with its newer words', true], ['that went stays away', false]])(
       'a row %s, though the answer to a sync from before lands after', async (_, stays) => {
         const p = await pair()
