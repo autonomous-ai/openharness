@@ -8,12 +8,14 @@
  * each engine's sign-in (lib/engineProbe.ts). The core's process started those shells itself, from the socket's
  * request switch, until the audit of 2026-11-12. Nothing here needs the core: the answer is this machine's own.
  */
+import { isLinkedAccount, readAccountFolder } from '../accounts/store.js'
 import { ENGINE_PROBE_REQUESTS, type CoreApi, type ServiceRequests } from '../core/api.js'
 import { ENGINES, type AgentEngine } from '../engines/types.js'
 import { engineInstallLine, engineInstallRecipe } from '../lib/engineInstall.js'
 import { supportsFirstPrompt } from '../lib/engineLaunch.js'
 import { probeEngines } from '../lib/engineProbe.js'
 import { EngineSignIns } from '../lib/engineSignIn.js'
+import { loginShellAnswers } from '../lib/loginShellEnv.js'
 
 export { ENGINE_PROBE_REQUESTS }
 
@@ -24,15 +26,20 @@ export interface EngineProbeDeps {
   signIns?: Pick<EngineSignIns, 'read'>
 }
 
+const SHELL_NOT_READ = { error: 'SHELL_NOT_READ', detail: "Couldn't read your shell's setup. Try again." }
+const NOT_ANSWERING = { error: 'NOT_ANSWERING', detail: "That account's folder doesn't answer. Try again." }
+
 /** The line Desktop shows before installing an engine here. */
 const installRecipeLine = (engine: AgentEngine): string | undefined => {
   const recipe = engineInstallRecipe(engine)
   return recipe && engineInstallLine(recipe)
 }
 
-export function startEngineProbe(_core: CoreApi, deps: EngineProbeDeps = {}): ServiceRequests {
+export function startEngineProbe(core: CoreApi, deps: EngineProbeDeps = {}): ServiceRequests {
   const probe = deps.probe ?? probeEngines
   const signIns = deps.signIns ?? new EngineSignIns()
+  /** The last look for an account's folder. */
+  let looked: Promise<unknown> = Promise.resolve()
   return {
     engines_probe: async (payload, asker) => {
       // `engines` narrows the probe to what the caller is showing; an absent or malformed list means "all of them",
@@ -72,7 +79,23 @@ export function startEngineProbe(_core: CoreApi, deps: EngineProbeDeps = {}): Se
     // computer's owner's account. Only the owner: a guest's harness runs on the guest's own sign-in.
     engine_sign_in: async (payload, asker) => {
       if (!asker.owner) return { error: 'OWNER_REQUIRED' }
-      return signIns.read(payload)
+      const { account: id } = payload
+      if (id === undefined) return signIns.read(payload)
+      // The accounts are the person's own: not for who this computer is shared with, its `owner` too (core/api.ts `Asker`).
+      if (!asker.local && asker.accountOwner !== true) return { error: 'OWNER_REQUIRED' }
+      // An added account, whose folder is asked for at each request: one removed meanwhile is signed in no further. One
+      // look at a time, so that a cancel never passes its start, which would then start a login that nobody is at.
+      const look = looked.then(async () => {
+        if (typeof id !== 'string') return null
+        // A linked folder may be System default's own, by what the shell alone sets: a login there takes the place of the
+        // person's. One Harness made never is.
+        if (payload.start === true && isLinkedAccount(core.dataDir, id) && !await loginShellAnswers()) return SHELL_NOT_READ
+        return readAccountFolder(core.dataDir, id).catch(() => NOT_ANSWERING)
+      })
+      looked = look.catch(() => {})
+      const account = await look
+      if (!account) return { error: 'ACCOUNT_NOT_FOUND' }
+      return 'error' in account ? account : signIns.read(payload, account)
     },
   }
 }

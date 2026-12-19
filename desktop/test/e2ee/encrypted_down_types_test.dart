@@ -87,6 +87,19 @@ void main() {
     expect(encryptedDownTypes.difference(unwrapped), isEmpty);
   });
 
+  test('what it asks of a computer\'s accounts is sealed', () {
+    const asked = {
+      'accounts_list',
+      'accounts_update',
+      'accounts_add',
+      'accounts_remove',
+      'claude_profiles_list',
+      'claude_profile_link',
+      'engine_sign_in',
+    };
+    expect(asked.difference(encryptedDownTypes), isEmpty);
+  });
+
   test('the rule read is the one the machine applies', () {
     // A new set joined to encryptDownFrame would go unread above: fail until
     // it is added there too.

@@ -52,3 +52,15 @@ describe("a shared agent's Chat", () => {
     expect(encryptRpcResult('observer_chat_send_result')).toBe(true)
   })
 })
+
+describe('the accounts of a computer', () => {
+  it('seals every request for them, and its answer', () => {
+    for (const type of ['accounts_list', 'accounts_update', 'accounts_add', 'accounts_remove', 'accounts_sync',
+      'claude_profiles_list', 'claude_profile_link', 'engine_sign_in']) {
+      expect(encryptDownFrame(type), type).toBe(true)
+      // Sealed to every daemon: one too old to know the accounts takes nothing in the clear either.
+      expect(encryptDownFrameFor(type, { strictDown: false }), type).toBe(true)
+      expect(encryptRpcResult(`${type}_result`), type).toBe(true)
+    }
+  })
+})

@@ -90,6 +90,14 @@ const Set<String> encryptedDownTypes = {
   // A Harness OS computer managed from here (`AppNotifier.osDevice`, CLI services/osDevice.ts): its
   // update, and its Wi-Fi with the password. A `MACHINE_REQUESTS` type in the CLI.
   'os_device',
+  // A computer's Claude Code and Codex accounts (CLI services/accounts.ts): names, emails and folders.
+  // `MACHINE_REQUESTS` types in the CLI.
+  'accounts_list',
+  'accounts_update',
+  'accounts_add',
+  'accounts_remove',
+  'claude_profiles_list',
+  'claude_profile_link',
   'codex_profiles_list',
   'codex_profile_link',
   // Asks the machine to read its OWN agent accounts' usage (cli/src/lib/accountUsage.ts). Missing

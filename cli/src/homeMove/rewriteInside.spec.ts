@@ -152,6 +152,17 @@ describe('the move rewrites what names the old tree, inside it', () => {
     expect(steps.done).toEqual(expect.arrayContaining(records))
   })
 
+  it('accounts.json: the folder of an account Harness made moves, one of the person\'s own stays', () => {
+    const t = staged()
+    const accounts = put(join(t.dataDir, 'accounts.json'), { folders: [
+      { engine: 'claude', home: t.old('claude-profiles', 'work'), removed: true }, { engine: 'claude', home: '/h2/.claude-personal' },
+    ] })
+    expect(rewriteInside(t.plan, t.folders, journal())).toEqual({ files: 1, left: [] })
+    expect(json(accounts.path)).toEqual({ folders: [
+      { engine: 'claude', home: `${t.plan.data}/claude-profiles/work`, removed: true }, { engine: 'claude', home: '/h2/.claude-personal' },
+    ] })
+  })
+
   it('dsh/installed.json: dir moves, and every record gains setup pending, a linked one too while the runtime moves', () => {
     const t = staged()
     const godogen = { id: 'autonomous/godogen', dir: t.old('dsh', 'autonomous', 'godogen'), source: 'https://example.com/godogen.git', ref: 'main', commit: 'abc', linked: false, installedAt: 1 }

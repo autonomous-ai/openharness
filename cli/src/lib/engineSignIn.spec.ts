@@ -1,12 +1,15 @@
 import { EventEmitter } from 'node:events'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
+import { inspect } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { computerSleeps } from '../testing/computerSleep.js'
-import { browserPageOf, EngineSignIns, finishFirstRun, loopbackRedirectOf, printedSignInPageOf, SIGN_IN_PINS, signInPage, trustHarnessFolder,
-  type EngineLogin, type SignInEngine } from './engineSignIn.js'
+import { writeExecutable } from '../testing/executableFixture.js'
+import { alive } from '../testing/spawnedRuns.js'
+import { browserPageOf, deviceSignInOf, engineExecutable, EngineSignIns, finishFirstRun, loopbackRedirectOf, printedSignInPageOf, SIGN_IN_PINS,
+  signInPage, startEngineLogin, trustHarnessFolder, type EngineLogin, type LoginAt, type SignInEngine } from './engineSignIn.js'
 
 // A person's own engine is named by neither, and no file of Harness's environment fills them as a module loads it.
 vi.hoisted(() => { process.env.HARNESS_ENV_FILE = process.env.DOTENV_CONFIG_PATH = process.env.CLAUDE_PATH = process.env.CODEX_PATH = '' })
@@ -74,6 +77,16 @@ const CODEX_PAGE = `https://auth.openai.com/oauth/authorize?response_type=code&c
 const codexOutputOf = (page: string) => 'Starting local login server on http://localhost:1455.\nIf your browser did not open, navigate to this URL to '
   + `authenticate:\n\n${page}\n\nOn a remote or headless machine? Use \`codex login --device-auth\` instead.\n`
 const CODEX_OUTPUT = codexOutputOf(CODEX_PAGE)
+
+// `codex login --device-auth`, on stdout: its words, order and colours as they are in Codex 0.175.0's and 0.179.0-alpha.5.1's
+// executables, with a made-up code. Its note in a colour of its own stands between `one-time code` and the code.
+const DEVICE_PAGE = 'https://auth.openai.com/codex/device', USER_CODE = 'ABCD-12345'
+const deviceOutputOf = (page: string, code: string) => '\nWelcome to Codex [v\x1b[90m0.178.0\x1b[0m]\n\x1b[90mOpenAI\'s command-line coding agent\x1b[0m\n\n'
+  + 'Follow these steps to sign in with ChatGPT using device code authorization:\n\n'
+  + `1. Open this link in your browser and sign in to your account\n   \x1b[94m${page}\x1b[0m\n\n`
+  + `2. Enter this one-time code \x1b[90m(expires in 15 minutes)\x1b[0m\n   \x1b[94m${code}\x1b[0m\n\n`
+  + '\x1b[90mContinue only if you started this login in Codex. If a website or another person gave you this code, cancel.\x1b[0m\n'
+const DEVICE_OUTPUT = deviceOutputOf(DEVICE_PAGE, USER_CODE)
 
 describe('Codex signed in from Chat UI', () => {
   it('starts codex login when asked for Codex, answers the page it printed alone, and is done when it ends', async () => {
@@ -1211,6 +1224,189 @@ describe('a sign-in replaced by another', () => {
     notEnded(second)
   })
 
+  describe('cancelled', () => {
+    const CANCELLED = { ok: true, state: 'cancelled' }
+    const cancel = (login: Login) => read(login, { cancel: true })
+    const noTimer = (): void => expect(vi.getTimerCount()).toBe(0)
+    beforeEach(() => { logged.length = 0 })
+    afterEach(() => expect(logged).toEqual([]))
+
+    it.each<[string, SignInEngine, number]>([
+      ['Claude Code at 2 minutes', 'claude', 2 * MINUTE],
+      ['Claude Code at its 60 s', 'claude', MINUTE],
+      ['Codex at 1 s', 'codex', SECOND],
+    ])('%s: ended at once', async (_, engine, age) => {
+      const first = await begins('op1', engine)
+      await advance(age)
+      expect(await cancel(first)).toEqual(CANCELLED)
+      ended(first)
+      noTimer()
+      first.child.emit('close', null, 'SIGKILL')
+      expect(await read(first)).toEqual(CANCELLED)
+    })
+
+    it.each([['10 s', 10 * SECOND], ['59.999 s', 59_999]])('Claude Code at %s: no signal, and ended at its 60 s', async (_, age) => {
+      const first = await begins('op1')
+      await advance(age)
+      expect(await cancel(first)).toEqual(CANCELLED)
+      notEnded(first)
+      await advance(MINUTE - age - 1)
+      expect(await read(first)).toEqual(CANCELLED)
+      notEnded(first)
+      await advance(1)
+      ended(first)
+      noTimer()
+      expect(await read(first)).toEqual(CANCELLED)
+    })
+
+    // The sleep is over its 15 minutes, which would end it at the wake.
+    it('Claude Code at 4 s, the computer asleep an hour from 5 s: ended once 60 s were awake', async () => {
+      const first = await begins('op1')
+      await advance(4 * SECOND)
+      expect(await cancel(first)).toEqual(CANCELLED)
+      await advance(SECOND)
+      computerSleeps(60 * MINUTE)
+      notEnded(first)
+      // The tick of the sleep counts 1 s: 6 of them are over.
+      await advance(54 * SECOND - 1)
+      notEnded(first)
+      await advance(1)
+      ended(first)
+    })
+
+    it('before its page: the page that comes is not told', async () => {
+      begun = 'op1'
+      await ask('op1')
+      const first = logins[0]!
+      expect(await cancel(first)).toEqual(CANCELLED)
+      first.child.stdout.write(OUTPUT)
+      await tick()
+      expect(await read(first)).toEqual(CANCELLED)
+    })
+
+    describe.each<[string, (login: Login) => Record<string, unknown>]>([
+      ['its redirect', (login) => ({ callback: callbackOf(login) })],
+      ['its code', () => ({ code: 'abc#def' })],
+    ])('%s', (_, sent) => {
+      it.each([['10 s', 10 * SECOND], ['2 minutes', 2 * MINUTE]])('being taken at %s: left to finish, and says how it goes', async (_at, age) => {
+        const first = await begins('op1')
+        await advance(age)
+        await takenBy(first, sent(first))
+        await takenBy(first, { cancel: true })
+        await advance(MINUTE)
+        await takenBy(first, { cancel: true })
+        notEnded(first)
+        first.close(0)
+        expect(await cancel(first)).toEqual({ ok: true, state: 'done' })
+        expect(firstRuns).toEqual(['claude'])
+      })
+
+      it.each([['10 s', 10 * SECOND], ['2 minutes', 2 * MINUTE]])('after a cancel at %s: not taken', async (_at, age) => {
+        const first = await begins('op1')
+        await advance(age)
+        expect(await cancel(first)).toEqual(CANCELLED)
+        expect(await read(first, sent(first))).toEqual(CANCELLED)
+        await tick()
+        expect(replay).not.toHaveBeenCalled()
+        expect(first.typed).toEqual([])
+      })
+    })
+
+    it('Codex while its redirect is being replayed: ended at once, and both asks hear so', async () => {
+      const first = await begins('op1', 'codex')
+      let fails!: (error: Error) => void
+      replay.mockImplementationOnce(() => new Promise((_, reject) => { fails = reject }))
+      const taking = read(first, { callback: callbackOf(first) })
+      expect(await cancel(first)).toEqual(CANCELLED)
+      ended(first)
+      fails(new Error('socket hang up'))
+      expect(await taking).toEqual(CANCELLED)
+      first.child.emit('close', null, 'SIGKILL')
+      expect(await read(first)).toEqual(CANCELLED)
+    })
+
+    // The browser on this computer hands its redirect to the login itself.
+    it('young, and its browser finished it all the same: is signed in', async () => {
+      const first = await begins('op1')
+      await advance(10 * SECOND)
+      expect(await cancel(first)).toEqual(CANCELLED)
+      first.close(0)
+      noTimer()
+      expect(await read(first)).toEqual({ ok: true, state: 'done' })
+      expect(await cancel(first)).toEqual({ ok: true, state: 'done' })
+      expect(firstRuns).toEqual(['claude'])
+      expect(first.end).not.toHaveBeenCalled()
+    })
+
+    it.each<[string, (first: Login) => void]>([
+      ['ended with 1', (first) => first.close(1)],
+      ['was ended by a signal', (first) => { first.child.emit('close', null, 'SIGTERM') }],
+      ['could not be ended', (first) => { first.child.emit('error', new Error('EPERM')) }],
+    ])('young, and %s: stays so', async (_, over) => {
+      const first = await begins('op1')
+      await advance(10 * SECOND)
+      expect(await cancel(first)).toEqual(CANCELLED)
+      over(first)
+      noTimer()
+      expect(await read(first)).toEqual(CANCELLED)
+      expect(firstRuns).toEqual([])
+    })
+
+    it('young, then a new one: goes beside it, and at its 60 s makes room for a third', async () => {
+      const first = await begins('op1')
+      await advance(10 * SECOND)
+      expect(await cancel(first)).toEqual(CANCELLED)
+      const second = await begins('op2')
+      expect(await read(first)).toEqual(CANCELLED)
+      expect(await ask('op3')).toMatchObject({ error: 'SIGN_IN_BUSY' })
+      await advance(50 * SECOND - 1)
+      notEnded(first)
+      await advance(1)
+      ended(first)
+      const third = await begins('op3')
+      notEnded(second)
+      notEnded(third)
+    })
+
+    it('one beside: no signal, ended at its 60 s, and the current one goes on', async () => {
+      const first = await begins('op1')
+      await advance(10 * SECOND)
+      const second = await begins('op2')
+      expect(await cancel(first)).toEqual(CANCELLED)
+      expect(await read(first)).toEqual(CANCELLED)
+      notEnded(first)
+      await advance(50 * SECOND)
+      ended(first)
+      notEnded(second)
+      expect(await read(second)).toEqual(second.page)
+    })
+
+    it('one that failed: says how, not cancelled', async () => {
+      const first = await begins('op1')
+      first.child.emit('error', new Error('ENOENT'))
+      expect(await cancel(first)).toEqual({ error: 'ENGINE_UNAVAILABLE', detail: 'Claude Code isn\'t installed on this computer.' })
+    })
+
+    it.each([['10 s', 10 * SECOND], ['2 minutes', 2 * MINUTE]])('twice at %s: the same, and nothing starts', async (_, age) => {
+      const first = await begins('op1')
+      await advance(age)
+      for (let time = 0; time < 2; time++) expect(await cancel(first)).toEqual(CANCELLED)
+      await advance(MINUTE)
+      ended(first)
+      expect(await cancel(first)).toEqual(CANCELLED)
+      expect(start).toHaveBeenCalledTimes(1)
+    })
+
+    it('an id not here: the same, nothing starts, and the current one goes on', async () => {
+      const first = await begins('op1')
+      await advance(2 * MINUTE)
+      expect(await ask('op2', { cancel: true })).toEqual(CANCELLED)
+      expect(start).toHaveBeenCalledTimes(1)
+      notEnded(first)
+      expect(await read(first)).toEqual(first.page)
+    })
+  })
+
   it('its timers: only the 15 minutes keep a process, and none is left once all has ended', async () => {
     const timeouts = vi.spyOn(globalThis, 'setTimeout'), intervals = vi.spyOn(globalThis, 'setInterval')
     const first = await begins('op1')
@@ -1224,6 +1420,608 @@ describe('a sign-in replaced by another', () => {
     second.close(0)
     await advance(5 * MINUTE)
     expect(vi.getTimerCount()).toBe(0)
+  })
+})
+
+describe("a sign-in into an account's folder", () => {
+  const WORK = { engine: 'claude', home: '/accounts/work folder' } as const, TEAM = { engine: 'codex', home: '/accounts/team' } as const
+  const STOPPED = { error: 'SIGN_IN_EXPIRED', detail: "The sign-in stopped on this computer. Open Claude's page again." }
+  const CANCELLED = { ok: true, state: 'cancelled' }
+  const CODE = { code: 'abc#def' }
+
+  let logins: ReturnType<typeof fakeLogin>[]
+  /** What was recorded once signed in, with the environment it was recorded for. */
+  let recorded: unknown[][]
+  let start: ReturnType<typeof vi.fn<(engine: SignInEngine, at?: { home: string }) => EngineLogin>>
+  let replay: ReturnType<typeof vi.fn<(url: string) => Promise<number>>>
+  let signIns: EngineSignIns
+
+  /** The nth login's own page, and what it returns to. */
+  const pageOf = (n: number) => localPageAt(`localhost:${57_001 + n}`)
+  const redirectOf = (n: number) => `http://localhost:${57_001 + n}/callback?code=c&state=s`
+  const phone = (sent: Record<string, unknown> = {}) => signIns.read({ operationId: 'op1', engine: 'claude', ...sent })
+  const asks = (account: { engine: SignInEngine; home: string }, sent: Record<string, unknown> = {}) =>
+    signIns.read({ operationId: 'op1', account: 'a1', ...sent }, account)
+  const starts = async (account: { engine: SignInEngine; home: string }, sent: Record<string, unknown> = {}): Promise<void> =>
+    expect(await asks(account, { start: true, ...sent })).toEqual({ ok: true, state: 'starting' })
+  /** The login just started prints its page. */
+  const prints = async (): Promise<void> => {
+    const { child } = logins.at(-1)!
+    child.stdout.write(OUTPUT)
+    child.stderr.write(CODEX_OUTPUT)
+    await tick()
+  }
+
+  beforeEach(() => {
+    logins = []
+    recorded = []
+    logged.length = 0
+    start = vi.fn((engine: SignInEngine) => {
+      const login = fakeLogin(engine === 'codex' ? false : pageOf(logins.length))
+      logins.push(login)
+      return engine === 'codex' ? { ...login.login, opens: true as const } : login.login
+    })
+    replay = vi.fn(async () => 200)
+    signIns = new EngineSignIns(start, replay, undefined, (...given) => { recorded.push(['first run', ...given]) },
+      (...given) => { recorded.push(['trust', ...given]) }, (line) => { logged.push(line) })
+  })
+  afterEach(() => { for (const { close } of logins) close(1) })
+
+  it.each([
+    ['Claude Code', WORK, { CLAUDE_CONFIG_DIR: WORK.home }, redirectOf(0), 'http://127.0.0.1:57001/callback?code=c&state=s'],
+    ['Codex', TEAM, { CODEX_HOME: TEAM.home }, 'http://localhost:1455/auth/callback?code=c', 'http://127.0.0.1:1455/auth/callback?code=c'],
+  ])('%s: its login runs with its folder, and what is recorded once signed in is recorded there', async (_, account, environment, callback, replayed) => {
+    await starts(account)
+    expect(start.mock.calls).toEqual([[account.engine, { home: account.home }]])
+    await prints()
+    expect(await asks(account)).toMatchObject({ ok: true, state: 'page' })
+    expect(await asks(account, { callback })).toEqual({ ok: true, state: 'checking' })
+    expect(replay.mock.calls).toEqual([[replayed]])
+    logins[0]!.close(0)
+    expect(await asks(account, { folder: '/projects/a' })).toEqual({ ok: true, state: 'done' })
+    expect(recorded).toEqual([['first run', account.engine, environment], ['trust', account.engine, '/projects/a', environment]])
+  })
+
+  it('the first-run screens of one signed in already are recorded in its folder too', async () => {
+    expect(await asks(WORK, { firstRun: true })).toEqual({ ok: true, state: 'done' })
+    expect(recorded).toEqual([['first run', 'claude', { CLAUDE_CONFIG_DIR: WORK.home }]])
+    expect(start).not.toHaveBeenCalled()
+  })
+
+  // An older Harness reads the engine alone, and would sign System default out: so no request has both, and one read
+  // without its folder, as there, is refused as it is there.
+  it.each<[string, Record<string, unknown>]>([
+    ['to start', { start: true }], ['a look', {}], ['a redirect', { callback: redirectOf(0) }], ['a code', CODE],
+    ['a cancel', { cancel: true }], ['the first run', { firstRun: true }],
+  ])('%s, read without its folder or with an engine beside it, is refused', async (_, sent) => {
+    const request = { operationId: 'op1', account: 'a1', ...sent }
+    for (const answer of [
+      await signIns.read(request), await signIns.read({ ...request, engine: 'claude' }), await signIns.read({ ...request, engine: 'claude' }, WORK),
+    ]) expect(answer).toEqual({ error: 'INVALID_REQUEST' })
+    expect(start).not.toHaveBeenCalled()
+    expect(recorded).toEqual([])
+  })
+
+  it.each<[string, Record<string, unknown>]>([
+    ['a look', {}], ['a redirect', { callback: redirectOf(0) }], ['a code', CODE], ['a one-time code asked for', { device: true }],
+    ['a start that is no `true`', { start: 'true' }], ['a start with a redirect', { start: true, callback: redirectOf(0) }],
+  ])('%s under an id that is not here starts nothing', async (_, sent) => {
+    expect(await asks(WORK, sent)).toEqual(STOPPED)
+    expect(start).not.toHaveBeenCalled()
+  })
+
+  it('a cancel under an id that is not here starts nothing, also beside `start`', async () => {
+    expect([await asks(WORK, { cancel: true }), await asks(WORK, { start: true, cancel: true })]).toEqual([CANCELLED, CANCELLED])
+    expect(start).not.toHaveBeenCalled()
+  })
+
+  it('started twice under one id: one login', async () => {
+    const both = await Promise.all([asks(WORK, { start: true }), asks(WORK, { start: true })])
+    expect(both).toEqual([{ ok: true, state: 'starting' }, { ok: true, state: 'starting' }])
+    await prints()
+    expect(await asks(WORK, { start: true })).toEqual({ ok: true, state: 'page', url: pageOf(0), codeUrl: CODE_PAGE })
+    expect(start).toHaveBeenCalledTimes(1)
+  })
+
+  describe('under the same id', () => {
+    const others = [
+      ['another account', (sent: Record<string, unknown>) => asks({ ...WORK, home: '/accounts/other' }, sent)],
+      ["the other engine's account in the same folder", (sent: Record<string, unknown>) => asks({ ...TEAM, home: WORK.home }, sent)],
+      ['the phone', phone],
+    ] as const
+
+    it.each(others)('%s hands its login nothing, and ends nothing', async (_, other) => {
+      await starts(WORK)
+      await prints()
+      await asks(WORK)
+      for (const sent of [{ callback: redirectOf(0) }, CODE]) expect(await other(sent)).toMatchObject({ error: 'SIGN_IN_EXPIRED' })
+      expect(await other({ cancel: true })).toEqual(CANCELLED)
+      expect(replay).not.toHaveBeenCalled()
+      expect(logins[0]!.typed).toEqual([])
+      expect(await asks(WORK)).toEqual({ ok: true, state: 'page', url: pageOf(0), codeUrl: CODE_PAGE })
+    })
+
+    it("the phone's own login is handed nothing by an account", async () => {
+      await phone()
+      expect(start.mock.calls).toEqual([['claude']])
+      await prints()
+      await phone()
+      for (const sent of [{}, { callback: redirectOf(0) }, CODE]) expect(await asks(WORK, sent)).toEqual(STOPPED)
+      expect(replay).not.toHaveBeenCalled()
+      expect(logins[0]!.typed).toEqual([])
+      expect(await phone({ callback: redirectOf(0) })).toEqual({ ok: true, state: 'checking' })
+    })
+
+    it('two accounts beside each other read their own', async () => {
+      const OTHER = { ...WORK, home: '/accounts/other' }
+      await starts(WORK)
+      await prints()
+      await starts(OTHER)
+      await prints()
+      expect([await asks(WORK), await asks(OTHER)]).toEqual([0, 1].map((n) => ({ ok: true, state: 'page', url: pageOf(n), codeUrl: CODE_PAGE })))
+      expect(await asks(WORK, { callback: redirectOf(1) })).toMatchObject({ error: 'NOT_EXPECTED' })
+      expect(await asks(WORK, { callback: redirectOf(0) })).toEqual({ ok: true, state: 'checking' })
+      expect(await phone()).toMatchObject({ error: 'SIGN_IN_BUSY' })
+    })
+  })
+
+  // For an account being removed: whoever began a sign-in there, with an id only its own screen knows, it would sign the
+  // folder in again.
+  describe('every one ended, asked by the account alone', () => {
+    const CHECKING = { ok: true, state: 'checking' }
+    const endsAll = (account: { engine: SignInEngine; home: string }) => signIns.read({ account: 'a1', cancel: true }, account)
+    /** A sign-in whose process is there, at its page. It [exits], and what it started can still hold its output: only once
+     *  that [closes] is it all gone. */
+    const open = async (begin: () => Promise<unknown>) => {
+      await begin()
+      const login = Object.assign(logins.at(-1)!, { exits: () => { login.child.signalCode = 'SIGKILL'; login.child.emit('exit', null, 'SIGKILL') }, closes: () => {
+        login.child.signalCode = 'SIGKILL'
+        login.child.emit('close', null, 'SIGKILL')
+      } })
+      Object.assign(login.child, { pid: 4_000 + logins.length })
+      await prints()
+      return login
+    }
+    /** Whether [asked] is answered by now. */
+    const answered = async (asked: Promise<unknown>): Promise<boolean> => Promise.race([asked.then(() => true), tick().then(() => false)])
+
+    it.each<[string, () => Promise<unknown>]>([
+      ['that may be renewing', async () => asks(WORK)],
+      ['that is being taken', async () => expect(await asks(WORK, CODE)).toEqual(CHECKING)],
+      ['cancelled, and left to its 60 s', async () => expect(await asks(WORK, { cancel: true })).toEqual(CANCELLED)],
+    ])('a Claude Code %s: at once, and answered only once its process is gone', async (_, until) => {
+      const login = await open(() => starts(WORK))
+      await asks(WORK)
+      await until()
+      expect(login.end).not.toHaveBeenCalled()
+      const asked = endsAll(WORK)
+      expect(login.end).toHaveBeenCalledTimes(1)
+      expect(await answered(asked)).toBe(false)
+      login.closes()
+      expect(await asked).toEqual(CANCELLED)
+      expect(await asks(WORK)).toEqual(CANCELLED)
+      for (const sent of [{ callback: redirectOf(0) }, CODE]) expect(await asks(WORK, sent)).toEqual(CANCELLED)
+      expect(replay).not.toHaveBeenCalled()
+    })
+
+    it('one beside another, each under its own id: both', async () => {
+      const logins = [await open(() => starts(WORK)), await open(() => starts(WORK, { operationId: 'op2' }))]
+      const asked = endsAll(WORK)
+      for (const { end } of logins) expect(end).toHaveBeenCalledTimes(1)
+      logins[1]!.closes()
+      expect(await answered(asked)).toBe(false)
+      logins[0]!.closes()
+      expect(await asked).toEqual(CANCELLED)
+    })
+
+    it('one ended a moment ago, its process still there: it is waited for, and ended once', async () => {
+      const login = await open(() => starts(TEAM))
+      expect(await asks(TEAM, { cancel: true })).toEqual(CANCELLED)
+      const asked = endsAll(TEAM)
+      expect(await answered(asked)).toBe(false)
+      login.closes()
+      expect(await asked).toEqual(CANCELLED)
+      expect(login.end).toHaveBeenCalledTimes(1)
+    })
+
+    // Codex from npm is a wrapper: it can be gone with the login it started still at work, its port held.
+    it.each([['once it was asked', true], ['already', false]])('one whose wrapper is gone %s, and not what it started: it is waited for', async (_, later) => {
+      const login = await open(() => starts(TEAM))
+      if (!later) login.exits()
+      const asked = endsAll(TEAM)
+      if (later) login.exits()
+      expect(await answered(asked)).toBe(false)
+      login.closes()
+      expect(await asked).toEqual(CANCELLED)
+    })
+
+    it('one another replaced a moment ago, its process still there: it is waited for, and the other goes on', async () => {
+      const login = await open(() => starts(TEAM)), other = await open(() => starts(WORK))
+      const asked = endsAll(TEAM)
+      expect(await answered(asked)).toBe(false)
+      login.closes()
+      expect(await asked).toEqual(CANCELLED)
+      expect(login.end).toHaveBeenCalledTimes(1)
+      expect(other.end).not.toHaveBeenCalled()
+      expect(await asks(WORK)).toMatchObject({ state: 'page' })
+    })
+
+    it.each<[string, () => Promise<unknown>]>([
+      ['another account', () => starts({ ...WORK, home: '/accounts/other' })],
+      ['one whose folder ends as this one does', () => starts({ ...WORK, home: `/x claude ${WORK.home}` })],
+      ["the other engine's account in the same folder", () => starts({ ...TEAM, home: WORK.home })],
+      ['System default, from the phone', () => phone()],
+    ])('never one of %s', async (_, begin) => {
+      const login = await open(begin)
+      expect(await endsAll(WORK)).toEqual(CANCELLED)
+      expect(login.end).not.toHaveBeenCalled()
+      expect(start).toHaveBeenCalledTimes(1)
+    })
+
+    it('none there, one that has ended, and one that could not start: nothing is waited for, and each still says how it ended', async () => {
+      expect(await endsAll(WORK)).toEqual(CANCELLED)
+      expect(start).not.toHaveBeenCalled()
+      const done = await open(() => starts(WORK))
+      done.close(0)
+      expect(await endsAll(WORK)).toEqual(CANCELLED)
+      expect(await asks(WORK)).toEqual({ ok: true, state: 'done' })
+      await starts(TEAM)
+      logins.at(-1)!.child.emit('error', new Error('ENOENT'))
+      expect(await endsAll(TEAM)).toEqual(CANCELLED)
+      expect(await asks(TEAM)).toMatchObject({ error: 'ENGINE_UNAVAILABLE' })
+    })
+
+    it.each<[string, Record<string, unknown>]>([['a look', {}], ['a start', { start: true }], ['a code', CODE], ['a cancel', { cancel: true, operationId: 'no id' }]])(
+      '%s with no id of its own is refused, as is a cancel of System default', async (_, sent) => {
+        const login = await open(() => phone())
+        expect(await signIns.read({ account: 'a1', ...sent }, WORK)).toEqual({ error: 'INVALID_REQUEST' })
+        expect(await signIns.read({ engine: 'claude', cancel: true })).toEqual({ error: 'INVALID_REQUEST' })
+        expect(login.end).not.toHaveBeenCalled()
+      })
+  })
+
+  it('says that its login opened the page itself, and never to the phone', async () => {
+    await starts(TEAM)
+    await prints()
+    expect(await asks(TEAM)).toEqual({ ok: true, state: 'page', url: CODEX_PAGE, codeUrl: null, opened: true })
+    await phone({ engine: 'codex' })
+    await prints()
+    expect(await phone({ engine: 'codex' })).toEqual({ ok: true, state: 'page', url: CODEX_PAGE, codeUrl: null })
+  })
+
+  it('logs its engine and what failed alone', async () => {
+    await starts(WORK)
+    await prints()
+    await asks(WORK)
+    await asks(WORK, CODE)
+    logins[0]!.close(1)
+    await starts(TEAM, { operationId: 'op2' })
+    logins[1]!.child.stderr.write(codexOutputOf(CODEX_PAGE.replace('1455', '1456')))
+    await tick()
+    start.mockImplementation((_, at) => { throw new Error(`spawn ${at!.home}`) })
+    const refused = await asks(WORK, { start: true, operationId: 'op3' })
+    expect(refused).toEqual({ error: 'ENGINE_LAUNCH_REFUSED', detail: "Harness can't start Claude Code on this computer." })
+    expect(logged).toEqual([
+      '[engine-sign-in] claude did not take it · exit 1',
+      '[engine-sign-in] codex · page refused · redirect',
+      '[engine-sign-in] claude · not started · Error',
+    ])
+  })
+})
+
+describe("Codex's page and one-time code, read from what its login printed", () => {
+  const BOTH = { page: DEVICE_PAGE, code: USER_CODE }
+
+  // Codex writes it a line at a time, so a read can end at any of them, its note there and its code not.
+  it('waits at every cut before the code has come whole, then gives both', () => {
+    const whole = DEVICE_OUTPUT.indexOf(USER_CODE) + USER_CODE.length + 1
+    const read = Array.from({ length: DEVICE_OUTPUT.length + 1 }, (_, cut) => deviceSignInOf(DEVICE_OUTPUT.slice(0, cut)))
+    expect(read.slice(0, whole).filter((each) => each !== null)).toEqual([])
+    for (const each of read.slice(whole)) expect(each).toEqual(BOTH)
+  })
+
+  it.each([
+    ['in no colour', DEVICE_OUTPUT.replace(/\x1b\[\d+m/g, '')],
+    ['with Windows line ends', DEVICE_OUTPUT.replaceAll('\n', '\r\n')],
+    ['without its note', DEVICE_OUTPUT.replace(/\x1b\[90m\(expires.*?\x1b\[0m/, '')],
+    ['with a note of two lines', DEVICE_OUTPUT.replace('(expires in 15 minutes)', 'It expires\n   in 15 minutes.')],
+    ['with the code beside its words', DEVICE_OUTPUT.replace('(expires in 15 minutes)\x1b[0m\n   ', '')],
+  ])('knows the code by its own form: %s', (_, output) => {
+    expect(deviceSignInOf(output)).toEqual(BOTH)
+  })
+
+  it.each(['ABC-123', 'ABCDEFGH-12345678'])('takes two groups of 3 to 8: %s', (code) => {
+    expect(deviceSignInOf(deviceOutputOf(DEVICE_PAGE, code))).toEqual({ page: DEVICE_PAGE, code })
+  })
+
+  it("takes another issuer's page only when it is given that issuer", () => {
+    const issuer = 'http://127.0.0.1:49152', output = deviceOutputOf(`${issuer}/codex/device`, USER_CODE)
+    expect(deviceSignInOf(output, issuer)).toEqual({ page: `${issuer}/codex/device`, code: USER_CODE })
+    expect(deviceSignInOf(output)).toEqual({ refused: 'scheme' })
+    expect(deviceSignInOf(DEVICE_OUTPUT, issuer)).toEqual({ refused: 'scheme' })
+  })
+})
+
+describe('Codex signed in by its one-time code', () => {
+  const TEAM = { engine: 'codex', home: '/accounts/team' } as const, WORK = { engine: 'claude', home: '/accounts/work' } as const
+  const STARTING = { ok: true, state: 'starting' }, PAGE = { ok: true, state: 'page', url: DEVICE_PAGE, codeUrl: null, userCode: USER_CODE }
+  const DEVICE = { start: true, device: true }
+
+  let logins: ReturnType<typeof fakeLogin>[]
+  let start: ReturnType<typeof vi.fn<(engine: SignInEngine, at?: LoginAt) => EngineLogin>>
+  let replay: ReturnType<typeof vi.fn<(url: string) => Promise<number>>>
+  let signIns: EngineSignIns
+  const asks = (sent: Record<string, unknown> = {}, account: { engine: SignInEngine; home: string } = TEAM) =>
+    signIns.read({ operationId: 'op1', account: 'a1', ...sent }, account)
+  const prints = async (output: string): Promise<void> => {
+    logins.at(-1)!.child.stdout.write(output)
+    await tick()
+  }
+
+  beforeEach(() => {
+    logins = []
+    logged.length = 0
+    firstRuns.length = 0
+    start = vi.fn(() => {
+      const login = fakeLogin(false)
+      logins.push(login)
+      return login.login
+    })
+    replay = vi.fn(async () => 200)
+    signIns = signInsOf(start, replay)
+  })
+  afterEach(() => { for (const { close } of logins) close(1) })
+
+  it("starts in the account's folder, gives its page and code to who asked for it alone, and is done when it ends", async () => {
+    expect(await asks(DEVICE)).toEqual(STARTING)
+    expect(start.mock.calls).toEqual([['codex', { home: TEAM.home, device: true }]])
+    await prints(DEVICE_OUTPUT.slice(0, DEVICE_OUTPUT.indexOf(USER_CODE) + 6))
+    expect(await asks()).toEqual(STARTING)
+    await prints(DEVICE_OUTPUT.slice(DEVICE_OUTPUT.indexOf(USER_CODE) + 6))
+    expect(await asks()).toEqual(PAGE)
+    expect([await asks({}, { ...TEAM, home: '/accounts/other' }), await asks({ operationId: 'op2' })])
+      .toEqual(Array.from({ length: 2 }, () => ({ error: 'SIGN_IN_EXPIRED', detail: "The sign-in stopped on this computer. Open ChatGPT's page again." })))
+    expect(await asks()).toEqual(PAGE)
+    logins[0]!.close(0)
+    expect(await asks()).toEqual({ ok: true, state: 'done' })
+    expect(firstRuns).toEqual(['codex'])
+    expect(start).toHaveBeenCalledTimes(1)
+    expect(logged).toEqual([])
+  })
+
+  it.each<[string, () => Promise<unknown>]>([
+    ['is done', async () => logins[0]!.close(0)],
+    ['failed', async () => logins[0]!.close(1)],
+    ['was cancelled', () => asks({ cancel: true })],
+  ])('keeps nothing of what was printed once it %s: the code is in there', async (_, over) => {
+    await asks(DEVICE)
+    await prints(DEVICE_OUTPUT)
+    const held = (): string => inspect([...(signIns as unknown as { unclosed: Set<unknown> }).unclosed, (signIns as unknown as { job: unknown }).job], { depth: 1, maxStringLength: null })
+    expect(held()).toContain(USER_CODE)
+    const kept = over()
+    await tick()
+    await prints(DEVICE_OUTPUT)
+    expect(held()).not.toContain(USER_CODE)
+    logins[0]!.close(1)
+    await kept
+  })
+
+  it('takes no redirect: it waits for none', async () => {
+    await asks(DEVICE)
+    await prints(DEVICE_OUTPUT)
+    for (const callback of ['http://localhost:1455/auth/callback?code=c&state=s', `${DEVICE_PAGE}?code=c`]) {
+      expect(await asks({ callback })).toMatchObject({ error: 'NOT_EXPECTED' })
+    }
+    expect(replay).not.toHaveBeenCalled()
+    expect(await asks()).toEqual(PAGE)
+  })
+
+  it('ends a login by redirect first, and is ended by one', async () => {
+    await asks({ start: true })
+    await prints(CODEX_OUTPUT)
+    expect(await asks()).toEqual({ ok: true, state: 'page', url: CODEX_PAGE, codeUrl: null })
+    expect(await asks({ operationId: 'op2', ...DEVICE })).toEqual(STARTING)
+    await asks({ operationId: 'op3', start: true })
+    expect(start.mock.calls).toEqual([['codex', { home: TEAM.home }], ['codex', { home: TEAM.home, device: true }], ['codex', { home: TEAM.home }]])
+    const order = logins.slice(0, 2).map(({ end }) => end.mock.invocationCallOrder)
+    const starts = start.mock.invocationCallOrder
+    expect([order[0]!.length, order[0]![0]! < starts[1]!, order[1]!.length, order[1]![0]! < starts[2]!]).toEqual([1, true, 1, true])
+  })
+
+  it('says that Codex did not take it when its login ends before the page, as with no network', async () => {
+    await asks(DEVICE)
+    await prints('')
+    logins[0]!.child.stderr.write('Error logging in with device code: error sending request\n')
+    await tick()
+    logins[0]!.close(1)
+    expect(await asks()).toEqual({ error: 'SIGN_IN_FAILED', detail: 'Codex did not take it. Try again.' })
+    expect(logged).toEqual(['[engine-sign-in] codex did not take it · exit 1'])
+  })
+
+  // No other login starts in its place: that one would sign the account out, and open a page here.
+  it.each<[string, () => Promise<unknown>]>([
+    ['for Claude Code', () => asks(DEVICE, WORK)],
+    ['without an account', () => signIns.read({ operationId: 'op1', engine: 'codex', device: true })],
+    ['without an account, beside `start`', () => signIns.read({ operationId: 'op1', engine: 'codex', ...DEVICE })],
+    ['with a `device` that is no `true`', () => asks({ start: true, device: 'true' })],
+  ])('%s is refused, and starts nothing', async (_, asked) => {
+    expect(await asked()).toEqual({ error: 'INVALID_REQUEST' })
+    expect(start).not.toHaveBeenCalled()
+  })
+
+  it('is started by `start` alone', async () => {
+    expect(await asks({ device: true })).toMatchObject({ error: 'SIGN_IN_EXPIRED' })
+    expect(start).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['http', 'scheme', 'http://auth.openai.com/codex/device'],
+    ['another host', 'host', 'https://evil.example/codex/device'],
+    ['a lookalike under evil.example', 'host', 'https://auth.openai.com.evil.example/codex/device'],
+    ['a lookalike host', 'host', 'https://auth-openai.com/codex/device'],
+    ['a port', 'host', 'https://auth.openai.com:8443/codex/device'],
+    ['its own port written out', 'host', 'https://auth.openai.com:443/codex/device'],
+    ['its host as userinfo', 'host', 'https://auth.openai.com@evil.example/codex/device'],
+    ['userinfo before its host', 'host', 'https://evil.example@auth.openai.com/codex/device'],
+    ['a backslash', 'host', 'https://auth.openai.com\\@evil.example/codex/device'],
+    ['another path', 'path', 'https://auth.openai.com/elsewhere'],
+    ['a longer path', 'path', 'https://auth.openai.com/codex/device/x'],
+    ['a query', 'path', 'https://auth.openai.com/codex/device?user_code=WXYZ-67890'],
+    ['a fragment', 'fragment', 'https://auth.openai.com/codex/device#x'],
+    ["the login's other page", 'path', CODEX_PAGE],
+  ])('a page that is not its own is not told, and its login is ended: %s', async (_, reason, page) => {
+    await asks(DEVICE)
+    await prints(deviceOutputOf(page, USER_CODE))
+    const answer = await asks()
+    expect(answer).toEqual({ error: 'SIGN_IN_FAILED', detail: 'That sign-in page isn\'t Codex\'s. Try again.' })
+    expect(logins[0]!.end).toHaveBeenCalledTimes(1)
+    expect(logged).toEqual([`[engine-sign-in] codex · page refused · ${reason}`])
+    expect(await asks()).toEqual(answer)
+  })
+
+  it.each([
+    ['in small letters', 'abcd-12345'], ['in other letters', 'ÀBCD-12345'], ['with no dash', 'ABCD12345'], ['with another dash', 'ABCD–12345'],
+    ['with a space', 'ABCD 12345'], ['of three groups', 'ABCD-1234-5678'], ['with a short group', 'AB-12345'], ['with a long group', 'ABCD-123456789'],
+    ['with words beside it', 'ABCD-12345 at evil.example'], ['an address', 'https://evil.example/ABCD-12345'], ['none', ''],
+  ])('a code of another form is not told, and its login is ended: %s', async (_, code) => {
+    await asks(DEVICE)
+    const output = deviceOutputOf(DEVICE_PAGE, code), ends = output.indexOf('\x1b[90mContinue')
+    // Its line has come, and the empty one that ends its step has not: more may be on its way.
+    await prints(output.slice(0, ends - 1))
+    expect(await asks()).toEqual(STARTING)
+    await prints(output.slice(ends - 1))
+    expect(await asks()).toEqual({ error: 'SIGN_IN_FAILED', detail: 'That sign-in page isn\'t Codex\'s. Try again.' })
+    expect(logins[0]!.end).toHaveBeenCalledTimes(1)
+    expect(logged).toEqual(['[engine-sign-in] codex · page refused · form'])
+  })
+})
+
+// Started as the product starts it, on real processes. Codex is a stand-in, the whole search path and home a throwaway
+// folder. Windows: engineSignIn.windows.real.spec.ts.
+describe.skipIf(process.platform === 'win32')("Codex's login into an account's folder, started and ended", { timeout: 30_000 }, () => {
+  const FAKE = new URL('../../e2e/harness/fakeEngineAccounts.mjs', import.meta.url).href
+  let dir = '', home = ''
+  let logins: EngineLogin[]
+  let signIns: EngineSignIns
+  /** What this test's sign-ins logged and recorded: one of the test before may still be ending. */
+  let said: string[], recorded: SignInEngine[]
+  const soon = <T>(check: () => T | Promise<T>): Promise<T> => vi.waitFor(check, { timeout: 20_000, interval: 20 })
+  /** Sign-ins whose logins start as on [platform]. */
+  const signInsOn = (platform: NodeJS.Platform): EngineSignIns => {
+    const lines: string[] = said = [], engines: SignInEngine[] = recorded = []
+    return new EngineSignIns((engine, at) => {
+      const login = startEngineLogin(engine, platform, at)
+      logins.push(login)
+      return login
+    }, undefined, undefined, (engine) => { engines.push(engine) }, undefined, (line) => { lines.push(line) })
+  }
+  const asks = (sent: Record<string, unknown> = {}) => signIns.read({ operationId: 'op1', account: 'a1', ...sent }, { engine: 'codex', home })
+
+  beforeEach(() => {
+    dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'engine-sign-in-codex-')))
+    home = join(dir, 'work folder')
+    mkdirSync(home)
+    for (const name of ['HOME', 'PATH', 'TMPDIR']) vi.stubEnv(name, dir)
+    logins = []
+    signIns = signInsOn(process.platform)
+    // Before any start: what would be started is the stand-in.
+    expect(engineExecutable('codex')).toBe('codex')
+  })
+  afterEach(async () => {
+    vi.useRealTimers()
+    vi.unstubAllEnvs()
+    for (const { child, done } of logins) { child.kill('SIGKILL'); done() }
+    await soon(() => expect(logins.filter(({ child }) => child.exitCode === null && child.signalCode === null)).toEqual([]))
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  it.each<NodeJS.Platform>(['darwin', 'linux', 'win32'])("as on %s: signs the account's folder in, and leaves System default as it was", async (platform) => {
+    writeExecutable(join(dir, 'codex'), `#!${process.execPath}\nimport(${JSON.stringify(FAKE)}).then(({ accountCommand }) => accountCommand('codex', process.argv.slice(2), process.env.CODEX_HOME, {}))\n`)
+    const own = join(dir, 'own'), account = (email: string) => JSON.stringify({ email })
+    mkdirSync(own)
+    writeFileSync(join(own, 'fake-account.json'), account('own@example.invalid'))
+    writeFileSync(join(home, 'fake-account.json'), account('old@example.invalid'))
+    writeFileSync(join(home, 'fake-next-account.json'), account('new@example.invalid'))
+    vi.stubEnv('CODEX_HOME', own)
+    signIns = signInsOn(platform)
+    await asks({ start: true, device: true })
+    await soon(async () => expect(await asks()).toEqual({ ok: true, state: 'page', url: DEVICE_PAGE, codeUrl: null, userCode: expect.stringMatching(/^[A-Z0-9]{4}-[A-Z0-9]{5}$/) }))
+    expect(logins[0]!.opens).toBeUndefined()
+    writeFileSync(join(home, 'fake-approved'), '')
+    await soon(async () => expect(await asks()).toEqual({ ok: true, state: 'done' }))
+    expect([own, home].map((folder) => readFileSync(join(folder, 'fake-account.json'), 'utf8')))
+      .toEqual([account('own@example.invalid'), account('new@example.invalid')])
+    expect(said).toEqual([])
+  })
+
+  // npm's Codex is a wrapper: its child is the login. A SIGKILL ended the wrapper alone, and the login behind it kept its
+  // port, or went on asking after its code, and signed the account in after the cancel (#5661).
+  describe('ended', () => {
+    /** The login itself: it notes its pid, prints a page of either kind, and goes on until it is ended, or its folder is
+     *  gone, as after its test. */
+    const native = (before = '') => `${before}
+const { existsSync, writeFileSync } = require('node:fs')
+writeFileSync(${JSON.stringify(dir)} + '/' + process.pid + '.pid', '')
+setInterval(() => { if (!existsSync(${JSON.stringify(dir)})) process.exit(1) }, 50)
+process.stdout.write(process.argv.at(-1) === '--device-auth' ? ${JSON.stringify(DEVICE_OUTPUT)} : ${JSON.stringify(CODEX_OUTPUT)})
+`
+    /** `@openai/codex`'s bin/codex.js: it passes these signals on, and ends once its child has, as [ends] says. */
+    const wrapper = (ends: string) => `#!${process.execPath}
+const child = require('node:child_process').spawn(process.execPath, [${JSON.stringify(join(dir, 'native.js'))}, ...process.argv.slice(2)], { stdio: 'inherit' })
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => child.kill(signal))
+child.on('exit', (code, signal) => { ${ends} })
+`
+    const pids = () => readdirSync(dir).filter((name) => name.endsWith('.pid')).map((name) => Number(name.slice(0, -4)))
+    const shown = (sent: Record<string, unknown> = {}) => soon(async () => expect(await asks(sent)).toMatchObject({ state: 'page' }))
+
+    describe.each([
+      ["0.179.0's wrapper", "process.removeAllListeners(signal); process.kill(process.pid, signal)"],
+      // Still listening for the signal it sends itself, it ends with 0, as a login that signed in does.
+      ["0.160.0's wrapper", 'process.kill(process.pid, signal)'],
+    ])('behind %s', (_, ends) => {
+      beforeEach(() => {
+        writeFileSync(join(dir, 'native.js'), native())
+        writeExecutable(join(dir, 'codex'), wrapper(ends))
+      })
+
+      it.each([['by redirect', {}], ['by its one-time code', { device: true }]])('cancelled, %s: gone once that is answered, and not signed in', async (_by, sent) => {
+        await asks({ start: true, ...sent })
+        await shown()
+        const [pid] = pids()
+        expect(alive(pid!)).toBe(true)
+        expect(await asks({ cancel: true })).toEqual({ ok: true, state: 'cancelled' })
+        expect(alive(pid!)).toBe(false)
+        expect(await asks()).toEqual({ ok: true, state: 'cancelled' })
+        expect([recorded, said]).toEqual([[], []])
+      })
+    })
+
+    it('for a new one: gone too, and the new one goes on', async () => {
+      writeFileSync(join(dir, 'native.js'), native())
+      writeExecutable(join(dir, 'codex'), wrapper("process.removeAllListeners(signal); process.kill(process.pid, signal)"))
+      await asks({ start: true })
+      await shown()
+      const [first] = pids()
+      await asks({ operationId: 'op2', start: true, device: true })
+      await soon(() => expect(alive(first!)).toBe(false))
+      await shown({ operationId: 'op2' })
+      expect(said).toEqual([])
+    })
+
+    it('one that does not end when it is asked to is killed after 5 s, and the log says so', async () => {
+      writeExecutable(join(dir, 'codex'), `#!${process.execPath}\n${native("process.on('SIGTERM', () => {})")}`)
+      await asks({ start: true, device: true })
+      await shown()
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const cancelled = asks({ cancel: true })
+      await vi.advanceTimersByTimeAsync(4_999)
+      expect([logins[0]!.child.signalCode, said]).toEqual([null, []])
+      await vi.advanceTimersByTimeAsync(1)
+      expect(await cancelled).toEqual({ ok: true, state: 'cancelled' })
+      expect(said).toEqual(['[engine-sign-in] codex · did not end · killed'])
+      vi.useRealTimers()
+      await soon(() => expect(logins[0]!.child.signalCode).toBe('SIGKILL'))
+    })
   })
 })
 

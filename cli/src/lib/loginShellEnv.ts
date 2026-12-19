@@ -23,9 +23,12 @@ import { currentUserShell } from './userShell.js'
 const SENTINEL = '__HARNESS_ENV_BEGIN__'
 const CAPTURE_TIMEOUT_MS = 5_000
 const CAPTURE_MAX_BYTES = 1024 * 1024
+/** A shell that failed or was too slow once, at a busy start, may say it the next time. */
+const EMPTY_STANDS_MS = 60_000
 
 let cached: NodeJS.ProcessEnv | null = null
 let capturedKey = ''
+let capturedAt = 0
 let flightKey = ''
 // The in-flight capture, not just its resolved value — two overlapping warm-up calls (there is only
 // ever one production caller today, but this keeps it true regardless) must join the same spawn
@@ -90,18 +93,29 @@ async function capture(shell: string): Promise<NodeJS.ProcessEnv> {
   })
 }
 
-/** Capture once for this shell/PATH. Overlapping readers share one bounded asynchronous shell. */
+/** Capture once for this shell/PATH, and again a minute after a capture that came to nothing. Overlapping readers share
+ *  one bounded asynchronous shell. */
 export function warmLoginShellEnvironment(): Promise<NodeJS.ProcessEnv> {
   const shell = process.platform === 'win32' ? undefined : currentUserShell()
   const key = `${shell ?? ''}\0${process.env.PATH ?? ''}`
   if (inFlight) return flightKey === key ? inFlight : inFlight.then(() => warmLoginShellEnvironment())
-  if (cached && capturedKey === key) return Promise.resolve(cached)
+  const stands = cached && (!shell || Object.keys(cached).length > 0 || performance.now() - capturedAt < EMPTY_STANDS_MS)
+  if (cached && stands && capturedKey === key) return Promise.resolve(cached)
   cached = null
   capturedKey = flightKey = key
   inFlight = (shell ? capture(shell) : Promise.resolve({})).then(value => (cached = value)).finally(() => {
+    capturedAt = performance.now()
     inFlight = null
   })
   return inFlight
+}
+
+/** Whether the login shell said its environment, for who must not go by the daemon's alone. One that said nothing is asked
+ *  again now, as a person who tries again waits for that. True where there is no shell to ask. */
+export async function loginShellAnswers(): Promise<boolean> {
+  if (process.platform === 'win32' || !currentUserShell()) return true
+  if (cached && !Object.keys(cached).length) capturedAt = -Infinity
+  return Object.keys(await warmLoginShellEnvironment()).length > 0
 }
 
 /**
