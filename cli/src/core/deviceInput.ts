@@ -407,9 +407,9 @@ export class AutonomousDeviceInput {
   cancelDelivery(deliveryId: string): boolean {
     for (const [id, state] of this.states) {
       // One typed already is in the agent's box: it is not taken back, as the app's is not (lib/sessionInput.ts).
-      const item = state.queue.find(next => next.deliveryId === deliveryId && !next.typed)
+      const item = state.queue.find(next => next.deliveryId === deliveryId)
         ?? (state.active?.deliveryId === deliveryId && !state.active.dispatched ? state.active : undefined)
-      if (!item) continue
+      if (!item || item.typed) continue
       item.cancelled = true
       state.queue = state.queue.filter(next => next !== item)
       this.delivery(id, item, 'rejected', 'cancelled')

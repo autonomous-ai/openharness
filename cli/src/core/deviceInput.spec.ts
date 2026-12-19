@@ -552,9 +552,10 @@ describe('a message typed whose Enter waits (#5716)', () => {
     const onDelivery = vi.fn(), onInputStatus = vi.fn(), look = vi.fn<() => Promise<LeftEnd>>(async () => waits)
     const inject = vi.fn<(id: string, text: string) => Promise<TerminalActionResult>>(async () => ok)
     inject.mockImplementationOnce(async () => { kept = true; return terminalEnterWithheld('screen_unreadable') })
-    const device = makeDevice({ inject, isAwaitingUser: async () => false, onDelivery, onInputStatus, capture: async () => '› ',
+    const validate = vi.fn(async () => true)
+    const device = makeDevice({ inject, validateRuntime: validate, isAwaitingUser: async () => false, onDelivery, onInputStatus, capture: async () => '› ',
       left: { look: async () => { const end = await look(); if (end.end !== 'waits') kept = false; return end }, has: () => kept, stopped: () => stopped, going: () => () => !stopped } })
-    return { device, inject, look, onDelivery, onInputStatus, stop: () => { stopped = true }, said: () => onDelivery.mock.calls.map(([e]) => [e.deliveryId, e.state, e.reason].filter(Boolean).join(' ')) }
+    return { device, inject, validate, look, onDelivery, onInputStatus, stop: () => { stopped = true }, said: () => onDelivery.mock.calls.map(([e]) => [e.deliveryId, e.state, e.reason].filter(Boolean).join(' ')) }
   }
   afterEach(() => { vi.useRealTimers() })
 
@@ -598,6 +599,23 @@ describe('a message typed whose Enter waits (#5716)', () => {
       expect(d.inject).toHaveBeenCalledOnce()
       d.device.forget('agent')
     })
+
+  it('is not taken back once typed, waiting or as it is looked at again', async () => {
+    const d = held()
+    d.device.submit('agent', 'A', 'A')
+    await vi.advanceTimersByTimeAsync(100)
+    expect(d.device.cancelDelivery('A')).toBe(false)
+    // Taken off the queue for its next look, whose check of the pane has not answered yet.
+    let answer!: (alive: boolean) => void
+    d.validate.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve }))
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(d.device.cancelDelivery('A')).toBe(false)
+    d.look.mockResolvedValueOnce({ end: 'sent', result: ok })
+    answer(true)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(d.said()).toEqual(['A queued', 'A delivered'])
+    d.device.forget('agent')
+  })
 
   it('is cancelled by a Stop', async () => {
     const d = held()
