@@ -7,6 +7,7 @@ import { LINKED_FILE as CLAUDE_LINKED } from '../lib/claudeHomes.js'
 import { linkClaudeProfile } from '../lib/claudeProfiles.js'
 import { LINKED_FILE as CODEX_LINKED } from '../lib/codexHomes.js'
 import { linkCodexProfile } from '../lib/codexProfiles.js'
+import { SPELLINGS, spelled } from '../testing/otherSpelling.js'
 import { createChoices, type ChoiceDeps, type Choices } from './choices.js'
 import { createIdentities } from './identity.js'
 import type { FoundStop } from './stops.js'
@@ -288,6 +289,15 @@ describe('whose account it is', () => {
     await stopped('two', {}, { claudeHome: null, transcriptPath: join(home, 'stranger', 'projects', 'p', 'two.jsonl') })
     await stopped('three', {}, { claudeHome: null, transcriptPath: null })
     expect(choices.all().map(({ agentId }) => agentId)).toEqual(['one'])
+  })
+
+  it.for(SPELLINGS)('no home, and its conversation is named by %s of the folder: the same account', async (way, { skip }) => {
+    const [own, standard] = [spelled(join(home, 'a'), way), spelled(join(home, '.claude'), way)]
+    if (own === null || standard === null) return skip('this disk has no such name')
+    for (const [agentId, folder] of [['one', own], ['two', standard]] as const) {
+      await stopped(agentId, {}, { claudeHome: null, transcriptPath: join(folder, 'projects', 'p', `${agentId}.jsonl`) })
+    }
+    expect(choices.all().map((each) => each.state.from)).toEqual([idOf('a'), idOf('default')])
   })
 
   it('that can\'t be told: no choice until something new comes, and no timer asks', async () => {

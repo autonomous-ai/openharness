@@ -29,6 +29,7 @@ import type { RestartTarget } from '../../lib/terminalBackend.js'
 import type { TerminalPaneRead } from '../../lib/terminalTypes.js'
 import { readInlineScreen } from '../../testing/inlineScreen.js'
 import { inlineSubmission } from '../../testing/inlineSubmission.js'
+import { SPELLINGS, spelled } from '../../testing/otherSpelling.js'
 import { createConnectorsLink, SYNC_WAIT_MS } from '../connectorsLink.js'
 import { createEngineHooks } from '../engines/hooks.js'
 import { createServiceLinks } from '../serviceLinks.js'
@@ -265,6 +266,16 @@ describe.each(['claude', 'codex'] as const)('a %s restart into another home', (e
     expect(back.overrides.env[VARIABLE[engine]]).toBe(listed)
   })
 
+  // Started by hand, the engine names its conversation by the home as the person typed it.
+  it.for(SPELLINGS)('leaves a home its transcript names by %s', async (way, { skip }) => {
+    const a = home(engine, 'a'), b = home(engine, 'b'), typed = spelled(a, way)
+    if (typed === null) return skip('this disk has no such name')
+    const session = row(engine, a, { transcriptPath: join(typed, PLACE[engine]) })
+    const { into, back } = await prepared(world(), session, ask(b), always)
+    expect(into.facts.transcriptPath).toBe(join(b, PLACE[engine]))
+    expect(back.facts).toEqual({ home: a, transcriptPath: session.transcriptPath })
+  })
+
   describe('refuses, and writes nothing in the new home', () => {
     const refused = async (session: RegisteredSession, request: HomeAsk, error: string, deps = world()) => {
       const before = contents(root)
@@ -289,6 +300,7 @@ describe.each(['claude', 'codex'] as const)('a %s restart into another home', (e
       for (const own of [a, join(root, 'gone')]) {
         await refused(row(engine, own, { transcriptPath: join(root, 'elsewhere', `${ID}.jsonl`) }), ask(b), 'HOME_UNSUPPORTED')
       }
+      await refused(row(engine, a, { transcriptPath: join(root, 'elsewhere', 'gone.jsonl') }), ask(b), 'HOME_UNSUPPORTED')
     })
 
     it('the home it already runs in, by its name, through a link, or as the default', async () => {
