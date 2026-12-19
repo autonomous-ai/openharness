@@ -44,7 +44,7 @@ going, and that no other client needs it, is wrong.
 4. **The dial unplugged with the menu up and no window open:** the core reads no pane, so the menu stays through the
    next start, unseen, and goes at the core's close with no ring. Task 2.
 5. **A queued question's next on the person's other computer:** it takes the first's place and does not ring that
-   computer's dial a second time. Task 3.
+   computer's dial a second time. The core's `sayHeld` covers it, as before this change.
 
 ## What the code settles
 
@@ -71,13 +71,13 @@ core sent before it answered is handled before the answer. For a queued question
 in one batch: `endTurn` only marks it, `start` unmarks it, and the open question stays as it was. The devices ask a
 round trip later, after the recaps told the start. They get the queued id, or the next one's, whose card came first.
 
-**Who else used the question `sayHeld` said again:** nobody here. The windows, the phone, the Wi-Fi device, the recaps
-(`AgentNotifications`), the tool watches and shared chats key it by its request id, and none of them ends it at a start.
-One reader needs a change: the devices of the person's other computer (`farQueued`), in Task 3.
+**Who else uses the question `sayHeld` says again:** the phone, which lets go of a question at its turn's end, and the
+devices of the person's other computer (`farQueued`). Both need it, so it stays. The windows, the Wi-Fi device, the
+recaps (`AgentNotifications`), the tool watches and shared chats key it by its request id and do not need it.
 
 **During an update** the devices and the core can differ for a moment. New devices on an old core drop the row at the
-start, as today, and a queued question's too, which comes back as a dial attaches. Old devices on a new core ring a
-queued question's next once more. Neither loses a ring.
+start, as today, and a queued question's too, which comes back as a dial attaches. Old devices on a new core work
+as before: the core still says a queued question again.
 
 ## Files
 
@@ -104,8 +104,8 @@ specs are listed already, and nothing new is imported.
 |---|---|---|---|
 | 1. The core says which question is open | none | yes | high |
 | 2. The devices ask at a turn's start | 1 | no | xhigh |
-| 3. A queued question from another computer | none; shares Task 2's files, so never beside it | no | high |
-| 4. The core no longer says the queued question again | 2, 3 | yes | high |
+| 3 (dropped). A queued question from another computer | none; shares Task 2's files, so never beside it | no | high |
+| 4 (dropped). The core no longer says the queued question again | 2, 3 | yes | high |
 | 5. The condition, between two computers | none | no | high |
 
 ---

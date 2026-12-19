@@ -38,11 +38,11 @@ conversation is bound. It returns the id and nothing else: no words, no kind. Th
 
 **Devices.** At a `turn_started` for an agent with a question open:
 
-1. Note the question ids open at that moment.
+1. Note the newest question open at that moment. An older one it replaced has its wait ended at once.
 2. Ask the core once. An agent with no open question asks nothing.
-3. On the answer, end each noted question the core does not have open: its row, its wait, and the notice held behind it,
-   as today. The one the core has open stays.
-4. A question announced between the ask and the answer is not among the noted ids, so it is never touched.
+3. On the answer, end the noted question if the core does not have it open: its row, its wait, and the notice held
+   behind it, as today. If the core has it open, it stays.
+4. A question announced between the ask and the answer is not the noted one, so it is never touched.
 
 Everything else in that block still runs at once: the other card, the quota row, the counts and the token read.
 

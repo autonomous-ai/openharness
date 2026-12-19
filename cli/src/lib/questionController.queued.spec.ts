@@ -303,9 +303,10 @@ describe('a question queued while the turn goes on (#5520)', () => {
     expect(t.calls).toEqual([['question', A], ['question', A], ['question', B], ['gone', B]])
     t.watcher.stopAll()
   })
-  // The devices keep a queued row through a turn's start only when its computer said it again (services/devices.ts): a
-  // row a lost close left open, which no core says again, goes at the next start (core review M1). So the turn that
-  // takes the row over says it at once, in the batch, before the recaps tell that start: the oldest kept, under its id.
+  // The phone lets go of a question at its turn's end, told a moment before in the same batch, and the devices of the
+  // person's other computer keep a queued one's place through a start only when it is said again (services/devices.ts
+  // farQueued). So the turn that takes the row over says it at once, before the recaps tell that start: the oldest
+  // kept, under its id (#5687).
   it.each<[string, (watcher: QuestionWatcher) => void, Array<[string, string]>]>([
     ['the one held, under its id', () => {}, [['question', A], ['question', A]]],
     ['the next in its place, the one held answered before', (watcher) => watcher.queuedAnswered('s1', A), [['question', A], ['question', B]]],
@@ -324,8 +325,9 @@ describe('a question queued while the turn goes on (#5520)', () => {
     t.watcher.stopAll()
   })
   // A start told while the watcher already watches: the open turn's start told again at a re-attach mid-turn, after its
-  // transcript was rewritten in place or rebound (core/transcripts/attach.ts, `resumed`). The recaps tell that start to
-  // the devices too, which keep the row only when it was said again since the last, so it is said again here as well.
+  // transcript was rewritten in place or rebound (core/transcripts/attach.ts, `resumed`). The person's other computer is
+  // told that start too, and its devices keep the row only when it was said again since the last, so it is said again
+  // here as well.
   it('a start told again mid-turn says the row held again, under its id', async () => {
     const t = watching()
     t.watcher.noteQueuedQuestions('s1', 'c1', [Q1, Q2])
