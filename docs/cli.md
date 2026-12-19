@@ -285,6 +285,11 @@ the tab is full (a tab holds 128 harnesses), or the tab is shared with another a
 it. With no `--tab`, a harness an agent starts opens in the agent's tab, on this computer or another (`--machine`): the
 first tab showing the agent that has room. It is refused when every such tab is full.
 
+A new Claude Code or Codex harness starts on the [account](#accounts) in use on its machine, as the Desktop's do, also from
+an agent's shell that is on another, and `harness ensure`'s new one too. The machine is asked for it, 2 s at most; with no
+answer, or a Harness from before accounts, it starts on System default. When the folder of the account in use is gone,
+nothing is started: `Work's folder is gone. Choose another account.` The folder is in nothing either command prints.
+
 `harness ps`, `show`, `wait`, `watch` and `close` take `--machine <name>` too, to read, wait for or close a
 harness on another of your machines: `harness new claude --machine office --name check -- …`, then
 `harness wait --machine office check` and `harness show --machine office check`.
