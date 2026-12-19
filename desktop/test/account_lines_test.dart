@@ -326,6 +326,7 @@ void main() {
       SwitchWhy? why,
       String? from = 'Personal',
       String? to = 'Work',
+      String? toId = 'work',
       DateTime? resetsAt,
       int commands = 0,
       AccountEngine engine = AccountEngine.claude,
@@ -335,6 +336,7 @@ void main() {
         show: show,
         stop: stop,
         why: why,
+        to: toId,
         resetsAt: resetsAt,
         commands: commands,
       ),
@@ -403,6 +405,27 @@ void main() {
         );
       }
     });
+
+    test(
+      'with no other account it names the engine, as no account has a name',
+      () {
+        for (final (engine, name) in [
+          (AccountEngine.claude, 'Claude Code'),
+          (AccountEngine.codex, 'Codex'),
+        ]) {
+          String? alone([DateTime? resetsAt]) => line(
+            AgentAccountShow.choice,
+            from: 'System default',
+            to: null,
+            toId: null,
+            resetsAt: resetsAt,
+            engine: engine,
+          );
+          expect(alone(resets), '$name hit its limit (resets 3:45 pm)');
+          expect(alone(), '$name hit its limit');
+        }
+      },
+    );
 
     test('every account at its limit', () {
       const none = AgentAccountShow.none;

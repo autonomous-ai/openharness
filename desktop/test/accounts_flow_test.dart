@@ -462,10 +462,13 @@ class _Window {
 
   final needsYou = find.byKey(const ValueKey('notification:studio/a1'));
 
-  /// Whether the bell's list has `a1`.
-  Future<bool> isInNeedsYou() async {
+  /// Whether the bell's list has `a1`, with [saying] under its name.
+  Future<bool> isInNeedsYou([String saying = '']) async {
     await tap(find.byKey(const ValueKey('workspace-notifications-button')));
-    final found = needsYou.evaluate().isNotEmpty;
+    final found = find
+        .descendant(of: needsYou, matching: find.textContaining(saying))
+        .evaluate()
+        .isNotEmpty;
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await settle();
     return found;
@@ -949,6 +952,57 @@ void main() {
       await window.frame(studio);
       expect(find.byType(PaneNote), findsNothing);
       expect(studio.switches, hasLength(1));
+    },
+  );
+
+  testWidgets(
+    'an agent at its limit with no other account calls its person once, and goes on where one is added',
+    (tester) async {
+      final studio = _Computer(
+        'studio',
+        claude: [_account('default', used: 100)],
+      );
+      final window = _Window(tester, [studio]);
+      final alerts = <String>{};
+      window.app.agentUnread.addListener(() {
+        alerts.addAll([?window.app.agentUnread.readTokenFor('studio', 'a1')]);
+      });
+      window.openAgent(studio);
+      await window.frame(studio);
+      await window.show();
+
+      const alone = {'show': 'choice', 'stop': 'a-stop', 'from': 'default'};
+      await window.frame(studio, alone);
+      expect(find.text('Claude Code hit its limit'), findsOneWidget);
+      expect(find.text('System default hit its limit'), findsNothing);
+      expect(find.textContaining('Switch'), findsNothing);
+      expect(
+        await window.isInNeedsYou('Claude Code hit its limit · studio'),
+        isTrue,
+      );
+
+      // The person adds one while it shows: it is the same limit, with a way on. And the other way round.
+      studio.claude.add(_account('work', number: 1, name: 'Work'));
+      await window.frame(studio, {...alone, 'to': 'work'});
+      expect(find.text('System default hit its limit'), findsOneWidget);
+      expect(find.text('Switch to Work'), findsOneWidget);
+      expect(
+        await window.isInNeedsYou('System default hit its limit · studio'),
+        isTrue,
+      );
+      await window.frame(studio, alone);
+      expect(find.text('Claude Code hit its limit'), findsOneWidget);
+      expect(find.text('Switch to Work'), findsNothing);
+      expect(alerts, hasLength(1));
+
+      await window.tap(find.text('Wait'));
+      expect(studio.switches, [
+        {'agentId': 'a1', 'stop': 'a-stop', 'action': 'wait'},
+      ]);
+      await window.frame(studio);
+      expect(find.byType(PaneNote), findsNothing);
+      expect(await window.isInNeedsYou(), isFalse);
+      expect(alerts, hasLength(1));
     },
   );
 

@@ -361,6 +361,33 @@ void main() {
     expect(pane.line, isNull);
   });
 
+  for (final (engine, name) in [
+    ('claude', 'Claude Code'),
+    ('codex', 'Codex'),
+  ]) {
+    testWidgets(
+      'a $name limit with no other account: its line and Wait alone',
+      (tester) async {
+        final pane = _Pane(tester)..computer.engine = engine;
+        // What its accounts are called is nothing to wait for.
+        pane.computer.reading = Completer();
+        pane.app.openAgentPicker = (_, _) {};
+        await pane.open(_choice(to: null));
+        final line = '$name hit its limit (resets 3:45 pm)';
+        expect(pane.shown, '$line | Wait');
+        pane.computer.reading!.complete();
+        await pane.settle();
+        expect(pane.shown, '$line | Wait');
+        await pane.tap('Wait');
+        expect(pane.computer.switches, [
+          {'agentId': 'a1', 'stop': 'stop-1', 'action': 'wait'},
+        ]);
+        await pane.frame(null);
+        expect(pane.line, isNull);
+      },
+    );
+  }
+
   testWidgets('every account at its limit: Wait, and Codex where it has room', (
     tester,
   ) async {
@@ -663,6 +690,7 @@ void main() {
     await pane.open();
     for (final (state, line) in [
       (_choice(), null),
+      (_choice(to: null), null),
       ({..._choice(), 'show': 'none'}, null),
       ({'show': 'waiting', 'to': 'work'}, null),
       ({'show': 'moving', 'to': 'work'}, null),

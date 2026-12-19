@@ -458,6 +458,12 @@ void main() {
           'stop': 'stop-2',
         }, engine: engine);
         expect(await w.said(tester), 'Work hit its limit · Test host');
+        // With no other account nobody knows a name for this one.
+        await w.account(
+          {..._choice, 'stop': 'stop-2'}..remove('to'),
+          engine: engine,
+        );
+        expect(await w.said(tester), '$lab hit its limit · Test host');
       });
     }
 
