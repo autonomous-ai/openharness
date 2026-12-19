@@ -636,9 +636,7 @@ void main() {
       fakeAsync((async) {
         final f = _Fixture(computers: ['studio', 'book']);
         f.controller.addListener(() {});
-        void connects(String id) {
-          f.controller.machineGone(id);
-          f.controller.machineConnected(id);
+        void answers() {
           async.flushMicrotasks();
           for (final each in f.asked) {
             if (!each.answer.isCompleted) {
@@ -648,11 +646,18 @@ void main() {
           async.flushMicrotasks();
         }
 
+        void connects(String id) {
+          f.controller.machineGone(id);
+          f.controller.machineConnected(id);
+          answers();
+        }
+
         connects('studio');
         connects('book');
         expect(f.lists, ['studio', 'book']);
         for (var i = 0; i < 60; i++) {
           at(async, const Duration(seconds: 5));
+          answers();
           connects('studio');
         }
         expect(

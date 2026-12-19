@@ -68,7 +68,7 @@ class AccountsController extends ChangeNotifier {
   /// Back in front sooner than this after the last list, the app does not ask again.
   static const freshFor = Duration(minutes: 5);
 
-  /// A computer whose line comes and goes has its list read for it no more often than this.
+  /// A computer whose line comes and goes has its list read for it no more often than this, once it was answered.
   static const connectEvery = Duration(minutes: 1);
 
   /// How long a computer may say what it did before a change made on another: they tell each other, and a list asks the
@@ -518,7 +518,7 @@ class AccountsController extends ChangeNotifier {
       return;
     }
     connect
-      ..readAt = now
+      ..askedAt = now
       ..last = null;
     unawaited(refresh(machineId));
   }
@@ -587,6 +587,7 @@ class AccountsController extends ChangeNotifier {
     _take(machineId, machine, asked, answer);
     if (!identical(_machines[machineId], machine)) return;
     if (machine.asked == asked) {
+      _connects[machineId]?.isAnswered();
       if (machine.status == AccountsStatus.read) {
         machine.readAt = machine.usageAt = clock.now();
       }
@@ -739,7 +740,8 @@ class _Machine {
 
 /// The lists that a computer's connecting has read.
 class _Connect {
-  DateTime? readAt;
+  /// When the last one that was answered was asked for, and the one on its way.
+  DateTime? readAt, askedAt;
 
   /// The next one, at the end of its minute.
   Timer? timer;
@@ -749,6 +751,11 @@ class _Connect {
 
   /// The computer as it was when it went: shown again when it is back before the next one may be read.
   _Machine? last;
+
+  void isAnswered() {
+    readAt = askedAt ?? readAt;
+    askedAt = null;
+  }
 
   void waitsNoMore() {
     timer?.cancel();
