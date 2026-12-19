@@ -371,13 +371,14 @@ describe('an agent followed until it no longer works', () => {
   })
 })
 
+/** As the core tells a line that opens what is asked now, in the words of Claude Code's limit menu. */
+const question = (options: string[], more: Record<string, unknown> = {}, agentId = AGENT, q = 'What do you want to do?') =>
+  ({ type: 'commander_question', agentId, payload: { requestId: 'q_1', questions: [{ key: q, q, options, multi: false, ...more }] } })
+
 describe("Claude Code's limit menu, closed", () => {
   const daemon = nothingLeft()
   const Q = 'What do you want to do?', ASKS = { activity: 'needs_input' }
   const MENU = ['Stop and wait for limit to reset', 'Wait here, then continue automatically at Dec 17 at 3:50pm', 'Upgrade your plan']
-  /** As the core tells a line that opens what is asked now. */
-  const question = (options: string[], more: Record<string, unknown> = {}, agentId = AGENT) =>
-    ({ type: 'commander_question', agentId, payload: { requestId: 'q_1', questions: [{ key: Q, q: Q, options, multi: false, ...more }] } })
   const STOP = { type: 'question_response', payload: { agentId: AGENT, ...limitMenuAnswer(MENU, 'stop') } }
 
   // It was open before this service was: the line is told of it as it opens.
@@ -514,7 +515,8 @@ describe("Claude Code's limit menu, closed", () => {
 })
 
 describe("Claude Code's limit menu, waited at", () => {
-  const Q = 'What do you want to do?'
+  const daemon = nothingLeft()
+  const Q = 'What do you want to do?', ASKS = { activity: 'needs_input' }
   const MENU = ['Stop and wait for limit to reset', 'Wait here, then continue automatically at Dec 17 at 3:50pm', 'Upgrade your plan']
 
   it.each<[string, Record<string, unknown> | Error, boolean | string]>([
@@ -522,15 +524,37 @@ describe("Claude Code's limit menu, waited at", () => {
     ['not taken', { error: 'ANSWER_FAILED', detail: 'x' }, 'ANSWER_FAILED'], ['an answer it does not know', {}, 'INVALID_REPLY'],
     ['cut off', new AgentClientError('DISCONNECTED', 'gone'), 'DISCONNECTED'],
   ])('%s', async (_, reply, comes) => {
-    const { core, request, close } = door(reply)
-    expect(await core.waitAtLimitMenu(AGENT, MENU).catch((error: AgentClientError) => error.code)).toBe(comes)
-    expect(request.mock.calls).toEqual([['question_response', { agentId: AGENT, requestId: '', ...limitMenuAnswer(MENU, 'wait') }]])
-    expect(close).toHaveBeenCalledTimes(1)
+    const { core, sent } = daemon((type) => {
+      if (type === 'agent_close') return ASKS
+      if (reply instanceof Error) throw reply
+      return reply
+    }, [], () => [question(MENU)])
+    expect(await core.waitAtLimitMenu(ROW, MENU).catch((error: AgentClientError) => error.code)).toBe(comes)
+    expect(sent).toEqual([INSPECT, { type: 'question_response', payload: { agentId: AGENT, requestId: '', ...limitMenuAnswer(MENU, 'wait') } }])
+  })
+
+  // As the core tells a line that opens what is asked now, whatever rows the app sent.
+  it.each<[string, unknown]>([
+    ["the agent's own question with all its rows, which takes any text", question(MENU, { canText: true })],
+    ['the menu of another reset', question(MENU.with(1, 'Wait here, then continue automatically at 4pm'))],
+    ['another question', question(['Tea', 'Coffee'])],
+  ])('answers nothing where what is open is %s', async (_, asked) => {
+    const { core, types } = daemon((type) => type === 'agent_close' ? ASKS : { ok: true }, [], () => [asked])
+    expect(await core.waitAtLimitMenu(ROW, MENU)).toBe(false)
+    expect(types()).toEqual(['agent_close'])
+  })
+
+  it('answers nothing where the agent asks nothing any more, and asks nothing of a Codex', async () => {
+    const { core, types } = daemon(() => ({ activity: 'idle' }), [], () => [question(MENU)])
+    expect(await core.waitAtLimitMenu(ROW, MENU)).toBe(false)
+    expect(types()).toEqual(['agent_close'])
+    expect(await core.waitAtLimitMenu({ ...ROW, engine: 'codex' }, MENU)).toBe(false)
+    expect(types()).toEqual(['agent_close'])
   })
 
   it('asks nothing about the rows of another dialog', async () => {
     const { core, open } = door({ ok: true })
-    expect(await core.waitAtLimitMenu(AGENT, ['Run the tests', 'Wait here, then continue', 'Stop here'])).toBe(false)
+    expect(await core.waitAtLimitMenu(ROW, ['Run the tests', 'Wait here, then continue', 'Stop here'])).toBe(false)
     expect(open).not.toHaveBeenCalled()
   })
 
@@ -547,14 +571,21 @@ describe("Claude Code's limit menu, waited at", () => {
       sendKey: async (_id, key) => { did.push(key); return true }, sendText: async (_id, text) => { did.push(text); return true }, acquireControl: () => () => {},
       questionControlFor: () => ({ apply: async (step) => { did.push(step.kind === 'select' ? step.row.number : JSON.stringify(step)); return true } }),
     })
-    const core = createCoreDoor(async () => ({ machineId: 'm1', close: () => {},
-      request: async (_type, payload) => { const result = await answers.answer(payload!); return result.ok ? { ok: true } : { error: result.error } } }))
+    // The menu closes between the look and the answer, or another takes its place: the core types by the pane alone.
+    const core = createCoreDoor(async (asked) => {
+      asked?.(AGENT, question(MENU).payload)
+      return { machineId: 'm1', close: () => {}, request: async (type, payload) => {
+        if (type !== 'question_response') return ASKS
+        const result = await answers.answer(payload!)
+        return result.ok ? { ok: true } : { error: result.error }
+      } }
+    })
     return { core, did }
   }
 
   it('presses its second row alone', async () => {
     const { core, did } = pane([Q, MENU])
-    expect([await core.waitAtLimitMenu(AGENT, MENU), did]).toEqual([true, ['2']])
+    expect([await core.waitAtLimitMenu(ROW, MENU), did]).toEqual([true, ['2']])
   })
 
   it.each<[string, Parameters<typeof pane>]>([
@@ -567,14 +598,14 @@ describe("Claude Code's limit menu, waited at", () => {
     ['another question', [['Which cache should the session store use?', MENU]]],
   ])('presses and types nothing into %s', async (_, views) => {
     const { core, did } = pane(...views)
-    expect([await core.waitAtLimitMenu(AGENT, MENU), did]).toEqual([false, []])
+    expect([await core.waitAtLimitMenu(ROW, MENU), did]).toEqual([false, []])
   })
 
   it('two at once press it once', async () => {
     const { core, did } = pane([Q, MENU])
-    const ends = await Promise.all([1, 2].map(() => core.waitAtLimitMenu(AGENT, MENU).catch((error: AgentClientError) => error.code)))
+    const ends = await Promise.all([1, 2].map(() => core.waitAtLimitMenu(ROW, MENU).catch((error: AgentClientError) => error.code)))
     expect([ends.sort(), did]).toEqual([['ANSWER_BUSY', true], ['2']])
-    expect([await core.waitAtLimitMenu(AGENT, MENU), did]).toEqual([false, ['2']])
+    expect([await core.waitAtLimitMenu(ROW, MENU), did]).toEqual([false, ['2']])
   })
 })
 

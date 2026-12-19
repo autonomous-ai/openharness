@@ -2,7 +2,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realp
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Look } from '../accounts/coreDoor.js'
+import { createCoreDoor, type Look } from '../accounts/coreDoor.js'
 import { stopIn } from '../accounts/stops.js'
 import type { ExchangeDeps } from '../accounts/exchange.js'
 import type { Account, AccountEngine, Heard, Identity, SharedAccount, UsageWindow } from '../accounts/types.js'
@@ -1193,7 +1193,22 @@ describe('an agent that stops at its limit', () => {
         expect(await Promise.all([wait(), wait()])).toEqual([{ ok: true }, { error: 'STALE_STOP' }])
         expect(await wait()).toEqual({ error: 'STALE_STOP' })
         await settled()
-        expect([menu.mock.calls, service.published.at(-1), await choices(service)]).toEqual([[['one', ROWS]], ['one', {}], []])
+        expect([menu.mock.calls, service.published.at(-1), await choices(service)]).toEqual([[[agent, ROWS]], ['one', {}], []])
+      })
+
+      it.each([['here', HERE], ['another computer of the person\'s', AWAY]])("from %s, where its own question with those very rows is open by then, which takes any text: nothing is answered, and the line goes", async (_, asker) => {
+        const sent: string[] = []
+        const asks = { requestId: 'q', questions: [{ key: 'k', q: 'What do you want to do?', options: ROWS, multi: false, canText: true }] }
+        const { waitAtLimitMenu } = createCoreDoor(async (told) => {
+          told?.('one', asks)
+          return { machineId: 'here', close: () => {}, request: async (type: string) => { sent.push(type); return type === 'agent_close' ? { activity: 'needs_input' } : { ok: true } } }
+        })
+        menu.mockImplementation(waitAtLimitMenu)
+        const id = await beginAt()
+        expect(await service.ask('accounts_switch', { agentId: 'one', stop: id, action: 'wait', menu: ROWS }, asker)).toEqual({ ok: true })
+        expect(service.published.at(-1)).toEqual(['one', {}])
+        await soon(() => expect(menu.mock.settledResults).toEqual([{ type: 'fulfilled', value: false }]))
+        expect(sent).toEqual(['agent_close'])
       })
 
       it('at a switch that was refused', async () => {
@@ -1203,7 +1218,7 @@ describe('an agent that stops at its limit', () => {
         await soon(() => expect(last()).toMatchObject({ why: 'draft' }))
         expect(menu).not.toHaveBeenCalled()
         expect(await pick({ stop: id, action: 'wait', menu: ROWS })).toEqual({ ok: true })
-        expect(menu.mock.calls).toEqual([['one', ROWS]])
+        expect(menu.mock.calls).toEqual([[agent, ROWS]])
       })
 
       it('and what fails there brings nothing back, but one line by its kind', async () => {
