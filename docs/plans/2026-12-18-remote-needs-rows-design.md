@@ -106,7 +106,7 @@ This was surveyed at eafa5a3970 and probed end to end on Linux with a round dial
    herdr's source. So while B holds the lane, B also runs the open scan (`scanOpen`, every `OPEN_SCAN_MS`) and herdr's
    source, for full parity (leader, 2026-12-18, option 2). Each keeps its existing bounds, back-off and caps. All three
    stop when the lane closes, and the look's rows go then, as they go with the last dial today. The lane is let go once
-   the closes of those rows are answered, 15 s at most. The PR measures B's
+   the closes of those rows are answered, 30 s at most (15 s, and 15 s more for a new session's hello). The PR measures B's
    idle cost (CPU and memory of the devices process) with and without a lane, and the open scan's and herdr's watch's
    cost apart. If herdr's watch costs more than the scan, the leader is told with the numbers before anything
    changes. Outside waits (`w`) are unaffected: they come from hooks alone, here and on B.
@@ -116,7 +116,8 @@ This was surveyed at eafa5a3970 and probed end to end on Linux with a round dial
    row's place, the menu's line after a pick. All of a change's rows go in one post (builder's call, after the builder
    check). A changed row rings again only when it became new again, as it would here. B keeps what each linked dial host
    answered (`RowsOut`), at most 40 rows open, and asks a host one thing at a time: a close, then a post. A row that
-   became new again under its id (a prompt asked again in the same words) is closed there first, so it rings again.
+   became new again under its id (a prompt asked again in the same words) is closed there first, so it rings again. One
+   that went and comes back as it was (a wait the person cleared) is posted again, quiet.
 
    **What a host is still owed goes again by itself** (the leader's decision, 2026-12-19, in place of "never retried"):
    a row past A's limits, or a post, an `all` post or a close that got no answer.
@@ -126,6 +127,7 @@ This was surveyed at eafa5a3970 and probed end to end on Linux with a round dial
      or close got no answer. Its return (the lane's `alive` or `open`, the list's online edge) sends what is owed once.
    - None for a host that refused (an older CLI's `BAD_REQUEST`, `NOT_ALLOWED` and the like) or has no dial. It is asked
      again only with the next change, its link's return or its sync.
+   - A row a host leaves out, of a kind its CLI does not know, is not owed there.
    - An owed row whose need ended is dropped. Its close goes only if the host took it, or may have.
    - One ring a need, however often it is sent: A remembers what it rang until the row closes.
 
@@ -219,11 +221,12 @@ Reviewed revision: draft  Reviewer: Builder08
 
 1. **Growth:** each row card on A lives until B closes it, B is lost a minute or A's devices stop. A holds at most 40 a
    machine: one past them is `limited`, and owed. What B knows of each host is the rows it may hold, which go as each
-   closes there, and what it was told (64 ids, or those it may hold), and goes with the host. A remembers at most 80
-   rung rows a machine. Nothing is stored on disk. [x]
+   closes there (64 at most while that host answers no post), and what it was told (64 ids, or those it may hold), and
+   goes with the host. A remembers at most 80 rung rows a machine. Nothing is stored on disk. [x]
 2. **Concurrency:** single-threaded per process. B asks each host one thing at a time and works out the next from its
-   answer, so two posts to a host cross only where one given up after 15 s lands late: what it names may be held there,
-   so it is closed or posted again. A's store changes only in its lane handlers, inside `part.call('dial')`.
+   answer, so two posts to a host cross only where one given up after its wait lands late: what it names may be held
+   there, so it is closed or posted again, and A rings none of it twice, as only B's own close or `all` post ends a
+   ring's memory there, never a sync's answer. A's store changes only in its lane handlers, inside `part.call('dial')`.
    A resend and a post of one row are deduped by id on A. [x]
 3. **Read cost:** a post is one row of at most ~1.5 KiB with the menu's options; a sync answer at most 40 rows. A reads
    nothing on disk. The parity test bounds the frame. [x]
@@ -240,7 +243,9 @@ Reviewed revision: draft  Reviewer: Builder08
 9. **Failure:** a post or close that fails is logged by kind on B, and goes again by itself: 1 s doubling to 60 s, only
    while something is owed and the link is up, and once as the link is back (the leader's decision, 2026-12-19). A host
    that refuses is logged on B and not asked again until something changes. A hung request holds that host's next one
-   for 15 s at most. B's own dial (if one is plugged in later) still has every row. [x]
+   for 15 s, 30 s with a new session's hello, and only while that host is out of reach: the next would wait on the same
+   session, and all fail at once as the lane says it is gone. B's own dial (if one is plugged in later) still has every
+   row. [x]
 10. **Platforms:** the devices process on macOS, Linux and Windows. The #5624 look is macOS and Linux only, as today.
     Tested on Linux (e2e) and macOS (unit). Windows runs the same post path in the core's process. [x]
 

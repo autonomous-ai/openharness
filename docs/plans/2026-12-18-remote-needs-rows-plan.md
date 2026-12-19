@@ -54,20 +54,26 @@ row it would be had the agent run on A. Only its place differs. It rings by the 
 5. **B's rows at each host (`RowsOut`, in `cable/noticePosts.ts`).** Changed on 2026-12-19 after the review; it replaces
    Task 5's `RowsOut` and `postRows` as first built, "answered" and "the leader's answer 4" with them.
    - The target is the newest 40 rows by `at`. `RowsOut` posts and closes them itself; `NoticePosts` has the cards only.
-   - For each host it keeps what that host may hold (the card it took, or "may hold it, not known how"), what it was
-     told (by `newAt`, and whether it surely heard; 64 ids, past a row's leaving), and whether it is owed every row.
+   - For each host it keeps what that host may hold (the card it took, or "may hold it, not known how", as after a lost
+     post or close; 64 ids while it is owed every row), what it was told (by `newAt`, and whether it
+     surely heard; 64 ids, past a row's leaving), and whether it is owed every row.
    - A host is asked one thing at a time: a close of what went, then a post of what it has not taken as it is. What
      changes meanwhile goes after the answer. So no late answer or crossing has to be told apart.
    - `sound` follows `NeedsDial`'s rule, with the host's coming as the greeting: a row sounds when `newAt >= since` and
      that host did not surely hear that `newAt`. One whose answer never came is sent with its sound again, and A rings
      it once. A post that carried no sound and was lost changes nothing of it.
-   - A row new again under its id, which the host may hold, is closed there first, then posted with its sound.
+   - A row new again under its id, which the host may hold, is closed there first, then posted with its sound. That
+     includes one it may hold from before it came: an `all` post that was lost, or limited the row.
+   - A row that went and comes back with the same `newAt` (a wait the person cleared) is posted again, quiet: A forgot
+     its ring with it.
+   - A row A leaves out of its answer (a kind its CLI does not know) counts as taken, so it is not posted again.
    - A menu in its quota row's place was told as that row was.
    - **What is owed goes again by itself (the leader's decision, 2026-12-19).** A limited or lost row, an owed `all` or
      a close with no answer arms that host's one timer: 1 s, doubling to 60 s, back to 1 s once nothing is owed. A
      change goes at once, with what is owed. No timer while the link is down (the lane's `gone`, or the live list's
-     offline after a lost ask): its return sends what is owed once. None after a refusal or `dial: false`: the next
-     change, the link's return or a sync asks again.
+     offline after a lost ask): its return sends what is owed once. The lane's `open` and the list's online edge are a
+     return though nothing said it was down. None after a refusal or `dial: false`: the next change, the link's return
+     or a sync asks again.
    - The first post to a host that came, and the one after its sync, carries `all: true` and the whole target, even an
      empty one, until a host with a dial answers it. A then closes B's other rows (answer 3).
    - A sync's answer tells every row: one made while A's dial was out comes quiet, as a row made here with no dial does
