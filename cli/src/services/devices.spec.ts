@@ -208,6 +208,9 @@ vi.mock('../cable/cableFleet.js', async (real) => {
      *  which a spec reads as what every dial was told, in order. */
     needs = false
     wantsNeeds() { return this.needs }
+    /** Whether a dial that rings a question by its frame is attached: one beside a dial that says `needs`, or the only. */
+    framed = false
+    ringsByFrame() { return this.connected && (this.framed || !this.needs) }
     needsSaid = 0
     syncNeeds() {
       this.needsSaid++
@@ -1044,7 +1047,7 @@ const dialsOn = async (
     })
     session.start()
     await vi.advanceTimersByTimeAsync(0)
-    if ('needs' in hello) (cable as unknown as { needs: boolean }).needs = true
+    ;(cable as unknown as Record<string, boolean>)['needs' in hello ? 'needs' : 'framed'] = true
     say({ t: 'hello', mac: `aa:0${n}`, ...hello })
     await eventually(() => expect(heard.some(({ t }) => t === 'notif.replace')).toBe(true))
     sessions.push(session)
@@ -26832,6 +26835,42 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
       expect(await rings(port)).toEqual({ dial_ring_wait_harness: 1, dial_ring_wait_harness_cleared_5s: 1, ...F })
     })
 
+    // The core tells them as the devices connect too, before a dial comes. A dial that says `needs` rings by the row, which
+    // comes quiet for what was asked before it (needs.ts PANE_SETTLE_MS), and an older one by the frame.
+    describe.each<[string, string, () => Parameters<typeof start>[0], (port: DevicesPort, requestId?: string) => void, (port: DevicesPort) => void]>([
+      ['a Harness pane question', 'harness', () => ({ core: harnessAgent(), faults: ['fleet'] }),
+        (port, requestId = 'q1') => port.card(question(requestId)), (port) => port.card(closed('q1'))],
+      ['another computer\'s question', 'remote', () => ({}),
+        (_port, requestId = 'q1') => seen.fleet!.events!({ machineId: 'mac-mini', kind: 'question', agentId: 'far', requestId, questions: [] }),
+        () => seen.fleet!.events!({ machineId: 'mac-mini', kind: 'questionClosed', agentId: 'far', requestId: 'q1' })],
+    ])('%s', (_, source, made, ask, close) => {
+      it('told with no dial, then as one attaches, is one ring, however often it is told after, and another once it closed', async () => {
+        const { port } = start({ ...made(), now: () => Date.now() })
+        unlinked()
+        ask(port)
+        await vi.advanceTimersByTimeAsync(6_000)
+        Object.assign(seen.cable, { connected: true })
+        seen.host.watching!(true)
+        for (let told = 0; told < 3; told++) {
+          ask(port)
+          await vi.advanceTimersByTimeAsync(6_000)
+        }
+        close(port)
+        ask(port)
+        expect(await rings(port)).toEqual({ [`dial_ring_wait_${source}`]: 2, ...F })
+      })
+
+      it('asked again after another took its place is another ring', async () => {
+        const { port } = start({ ...made(), now: () => Date.now() })
+        seen.host.watching!(true)
+        for (const requestId of ['q1', 'q2', 'q1']) {
+          ask(port, requestId)
+          await vi.advanceTimersByTimeAsync(6_000)
+        }
+        expect(await rings(port)).toEqual({ [`dial_ring_wait_${source}`]: 3, ...F })
+      })
+    })
+
     it.each<[string, (port: DevicesPort) => void | Promise<unknown>]>([
       ['answered on the dial', () => host().answer('h1', 'q1', { q: 'yes' })],
       ['its next turn, its tile on the window in front', (port) => {
@@ -33510,7 +33549,7 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
       for (const dial of dials) await dial.pull()
       connected(on, false)
       // No dial says `needs` any more (cableFleet.ts).
-      ;(on.cable as unknown as { needs: boolean }).needs = false
+      Object.assign(on.cable, { needs: false, framed: false })
       on.host.watching!(false)
       await settle()
     }
@@ -34790,10 +34829,12 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
       expect(remote).toEqual(local)
     })
 
-    it('asked just after the dials came: quiet, as if its agent ran on A', async () => {
-      const { local, remote } = await parity([asked()])
-      expect(rowsOf(local)).toEqual([[QUIET]])
+    it('asked just after the dials came: quiet, as if its agent ran on A, and no ring counted', async () => {
+      const counts: Array<Record<string, number>> = []
+      const { local, remote } = await parity([asked(), async (p) => { counts.push(await countsOf(p.a, 'dial_ring_')) }])
+      expect(rowsOf(local)[0]).toEqual([QUIET])
       expect(remote).toEqual(local)
+      expect(counts).toEqual([{}, {}])
     })
 
     // A dial that says `needs` rings by the row, and one whose firmware is older by the frame.
@@ -34813,6 +34854,25 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
         expect(await countsOf(p.b, 'dial_ring_')).toEqual({})
         expect(await countsOf(p.a, 'dial_remote_row_')).toEqual(which === 'a' ? {}
           : { dial_remote_row_question_shown: 1, dial_remote_row_question_rang: 1, dial_remote_row_question_closed: 1 })
+        await p.stop()
+      }
+    })
+
+    // What was asked before a dial comes is quiet on one that says `needs`, and rung by its frame on an older one.
+    it.each<[string, Array<Record<string, unknown>>, Partial<Record<'a' | 'b', Record<string, number>>>]>([
+      ['a dial that says needs, quiet', [PRO], {}], ['an older one, rung by its frame', [OLDER], ringOf],
+    ])('asked before A\'s dial and told again as it comes is counted as it is heard there: %s', async (_, dials, counts) => {
+      for (const which of ['a', 'b'] as const) {
+        const p = await pair()
+        await p.unplug(p.a, [p.pro, p.round])
+        asks(p[which])
+        if (which === 'b') p.a.hears({ type: 'commander_question', agentId: agentOf(p.b, 1), machineId: B, payload: { requestId: 'r_1', questions: [FIRST] } } as unknown as DeviceFrame)
+        await past5s()
+        const [dial] = await p.plug(p.a, dials)
+        asks(p[which])
+        await past5s()
+        expect([frames(dial).length, ringsOn(dial)]).toEqual([1, 0])
+        expect(await countsOf(p.a, 'dial_ring_')).toEqual(counts[which] ?? {})
         await p.stop()
       }
     })
