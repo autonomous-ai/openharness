@@ -25,6 +25,10 @@ export interface RunResult {
   // What the run started with, which the runner matches against its condition's probe. Left out when the stream has
   // no init event, as a stand-in's does.
   init?: { session_id: string | null; skills: string[]; claude_version: string | null }
+  // What the whole session has used so far by its result event, every earlier turn with it: the agent's model's alone.
+  session_usage?: Usage
+  // Claude Code compacted the session in this run.
+  compacted?: true
 }
 
 /** The words Claude Code ends a run with when the account's subscription or rate limit stops it. */
@@ -50,6 +54,8 @@ export function parseClaudeStream(jsonl: string): RunResult {
   // block, each with the message's usage as it began streaming, so each message counts once and its output is a floor.
   const messages = new Map<string, Usage>()
   let hasResult = false
+  // The model the run asked for, whose entry in `modelUsage` is the agent's: no message names one in a compaction.
+  let asked = ''
   // The report shows thinking folded into the turn it led to, so it waits for that turn.
   let thinking: string | undefined
   const push = (turn: Turn): void => {
@@ -65,6 +71,9 @@ export function parseClaudeStream(jsonl: string): RunResult {
         skills: Array.isArray(event.skills) ? event.skills.filter((s): s is string => typeof s === 'string') : [],
         claude_version: typeof event.claude_code_version === 'string' ? event.claude_code_version : null,
       }
+      if (typeof event.model === 'string') asked = event.model
+    } else if (event.type === 'system' && event.subtype === 'compact_boundary') {
+      run.compacted = true
     } else if (event.type === 'assistant' || event.type === 'user') {
       const message = event.message as { content?: unknown; model?: unknown; id?: unknown; usage?: unknown } | undefined
       if (event.type === 'assistant' && event.parent_tool_use_id === null) {
@@ -88,6 +97,8 @@ export function parseClaudeStream(jsonl: string): RunResult {
       hasResult = true
       run.answer = typeof event.result === 'string' ? event.result : ''
       run.usage = usageOf(event.usage)
+      const session = (event.modelUsage as Record<string, Record<string, unknown>> | undefined)?.[asked]
+      if (session !== undefined) run.session_usage = sessionUsageOf(session)
       run.stop_reason = typeof event.stop_reason === 'string' ? event.stop_reason : null
       if (event.subtype === 'error_max_turns') run.status = 'truncated'
       run.limited ||= limitedBy(event)
@@ -140,6 +151,36 @@ export function usageOf(raw: unknown): Usage {
     usage.cache_creation = { ephemeral_5m_input_tokens: split.ephemeral_5m_input_tokens, ephemeral_1h_input_tokens: split.ephemeral_1h_input_tokens }
   }
   return usage
+}
+
+/** The token counts of a model's entry in `modelUsage`, which names them its own way. */
+function sessionUsageOf(entry: Record<string, unknown>): Usage {
+  return usageOf({
+    input_tokens: entry.inputTokens, output_tokens: entry.outputTokens,
+    cache_read_input_tokens: entry.cacheReadInputTokens, cache_creation_input_tokens: entry.cacheCreationInputTokens,
+    cache_creation: { ephemeral_5m_input_tokens: entry.cacheCreationEphemeral5mInputTokens, ephemeral_1h_input_tokens: entry.cacheCreationEphemeral1hInputTokens },
+  })
+}
+
+/** What `after` holds beyond `before`, two totals of one session, field by field. A total only grows, so one that went
+ *  down is another session's or a misread one, and its difference would be a wrong charge: it throws. */
+export function usageSince(before: Usage, after: Usage): Usage {
+  const since = (from = 0, to = 0): number => {
+    if (to < from) throw new Error(`a session's usage went down, from ${from} to ${to} tokens`)
+    return to - from
+  }
+  const [was, is] = [before.cache_creation, after.cache_creation]
+  return {
+    input_tokens: since(before.input_tokens, after.input_tokens),
+    output_tokens: since(before.output_tokens, after.output_tokens),
+    cache_read_input_tokens: since(before.cache_read_input_tokens, after.cache_read_input_tokens),
+    cache_creation_input_tokens: since(before.cache_creation_input_tokens, after.cache_creation_input_tokens),
+    // Left out where neither total has it: zeros would say that no write was kept for either time.
+    ...(was ?? is) && { cache_creation: {
+      ephemeral_5m_input_tokens: since(was?.ephemeral_5m_input_tokens, is?.ephemeral_5m_input_tokens),
+      ephemeral_1h_input_tokens: since(was?.ephemeral_1h_input_tokens, is?.ephemeral_1h_input_tokens),
+    } },
+  }
 }
 
 /** The token counts of several calls together, cache writes kept apart by how long the cache keeps them. */
