@@ -94,7 +94,7 @@ let instead: ((ask: Parameters<SwitchDeps['door']['restart']>[0], as: () => Prom
 /** Whether a message of the person's waits for the new engine. */
 let held: boolean | Error
 /** What can't be asked at the moment. */
-let broken: 'live' | 'env' | null
+let broken: 'rows' | 'env' | null
 let saying: ((agentId: string) => Promise<'taken' | 'rejected' | 'unsure'>)[]
 
 const IDLE: Look = { state: 'idle', dialog: null, commands: 0 }
@@ -290,8 +290,8 @@ async function open(): Promise<void> {
       if (who instanceof Error) throw who
       return who
     } },
-    live: async () => {
-      if (broken === 'live') throw failure('DISCONNECTED')
+    rows: async () => {
+      if (broken === 'rows') throw failure('DISCONNECTED')
       return [...agents.values()].map(({ row }) => row)
     },
     reading: async (_, key) => readings.get(key) ?? null,
@@ -670,7 +670,7 @@ describe('an account picked by name', () => {
     await start('b')
     const row = agent('agent-1', { on: 'elsewhere' })
     expect(await switcher.check(row, account('b'), false)).toEqual({ why: 'busy' })
-    broken = 'live'
+    broken = 'rows'
     expect(await switcher.check(row, account('b'), false)).toEqual({ why: 'busy' })
     expect(logged).toEqual(['[accounts] claude switch not checked · DISCONNECTED'])
   })
@@ -844,6 +844,17 @@ describe('the copy and the restart', () => {
       expect(switcher.state('agent-1')).toMatchObject({ show: 'moved', to: id('b') })
     })
 
+  it('is of the agents that run: one that stopped has its conversation open nowhere, and is closed itself', async () => {
+    await start('b')
+    const row = agent()
+    agents.set('agent-2', { row: { ...row, agentId: 'agent-2', active: false }, doing: IDLE })
+    instead = [async () => { agents.get('agent-1')!.row = { ...row, active: false }; return { ran: 'none' } }]
+    expect(await switched()).toBe('went_back')
+    expect(switcher.state('agent-1')).toMatchObject({ show: 'refused', why: 'stopped' })
+    expect(await switched({ row: rowOf() })).toBe('refused')
+    expect([restarts.length, said]).toEqual([1, []])
+  })
+
   it('brings no engine back: the agent is stopped, and the row says so', async () => {
     await start('b')
     agent()
@@ -934,7 +945,7 @@ describe('the copy and the restart', () => {
   ])('sent back %s by a core that goes away then is not said to be anywhere: its record stays', async (_, happens, step) => {
     await start('b')
     agent()
-    instead = [strays, async () => { broken = 'live'; throw failure('RESTART_UNCONFIRMED') }]
+    instead = [strays, async () => { broken = 'rows'; throw failure('RESTART_UNCONFIRMED') }]
     happens()
     expect(await switched()).toBe('went_back')
     expect(switcher.state('agent-1')).toMatchObject({ show: 'refused', why: 'unsure' })
@@ -1230,7 +1241,7 @@ describe('two at once', () => {
   })
 
   it.each<[string, Partial<Want>, () => void, object]>([
-    ['the agents can\'t be listed', {}, () => { broken = 'live' }, { why: 'went_back' }],
+    ['the agents can\'t be listed', {}, () => { broken = 'rows' }, { why: 'went_back' }],
     ['it isn\'t known what a session launches with', {}, () => { broken = 'env' }, { why: 'went_back' }],
     ['the core won\'t follow the agent', {}, () => { vi.spyOn(door, 'settled').mockRejectedValueOnce(failure('WATCH_REFUSED')) }, { why: 'went_back' }],
     ['the core won\'t look at the agent', { named: true }, () => { vi.spyOn(door, 'look').mockRejectedValueOnce(failure('DISCONNECTED')) }, { why: 'went_back' }],

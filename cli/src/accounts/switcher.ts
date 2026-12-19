@@ -31,8 +31,9 @@ export interface SwitchDeps {
   store: AccountStore
   door: Pick<CoreDoor, 'look' | 'settled' | 'closeLimitMenu' | 'restart' | 'say' | 'queued' | 'usage'>
   identities: { read(account: Account, fresh?: boolean): Promise<Identity> }
-  /** The agents that run, as the core has them now. Rejects when it can't be asked. */
-  live(): Promise<readonly AgentView[]>
+  /** Every agent of this computer, the stopped ones too, as the core itself says now: what it told before may be from before a
+   *  restart. Rejects when it can't be asked. */
+  rows(): Promise<readonly AgentView[]>
   /** The last reading of an account, from whichever computer. Null: none. */
   reading(engine: AccountEngine, key: string): Promise<readonly UsageWindow[] | null>
   /** Limits that were met on the way, for the other computers. */
@@ -527,14 +528,14 @@ export function createSwitcher(deps: SwitchDeps): {
     return 'on' in end ? end : stays
   }
 
-  const rowOf = async (agentId: string): Promise<AgentView | null> => (await deps.live()).find((row) => row.agentId === agentId) ?? null
+  const rowOf = async (agentId: string): Promise<AgentView | null> => (await deps.rows()).find((row) => row.agentId === agentId) ?? null
   /** Whether another agent has that conversation open. */
   const isOpenTwice = ({ agentId, sessionId }: AgentView, rows: readonly AgentView[]): boolean =>
     rows.some((row) => row.agentId !== agentId && sessionId !== null && row.sessionId === sessionId)
 
   /** Looks for the agent again. With another conversation by now, or with no engine, its switch is over and its choice too. */
   async function here(job: Job): Promise<void> {
-    const rows = await deps.live(), row = rows.find(({ agentId }) => agentId === job.record.agentId)
+    const rows = await deps.rows(), row = rows.find(({ agentId }) => agentId === job.record.agentId)
     if (!row || row.sessionId !== job.row.sessionId) throw new Over('refused', null)
     if (isOpenTwice(row, rows)) throw refused(job, 'two_panes')
     job.row = row
@@ -669,7 +670,7 @@ export function createSwitcher(deps: SwitchDeps): {
         if (state === 'draft') return { why: 'draft' }
         if (state === 'unknown') return { why: 'busy' }
         if (commands && !mayEnd) return { why: 'commands', commands }
-        if (isOpenTwice(row, await deps.live())) return { why: 'two_panes' }
+        if (isOpenTwice(row, await deps.rows())) return { why: 'two_panes' }
         await store.look()
         const from = await whichOf(store.list(to.engine), row, await deps.env()), key = from && await keyOf(from)
         if (!key) return { why: 'busy' }
