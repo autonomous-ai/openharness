@@ -485,7 +485,7 @@ void main() {
           'pane: Builder a1 · Claude Code',
         ]);
         expect(window.said('default'), [
-          'System default · Personal',
+          'System default',
           'Anthropic',
           '73% used · resets in 3h 0m',
         ]);
@@ -566,7 +566,7 @@ void main() {
               cut(
                 find.descendant(
                   of: window.row('default'),
-                  matching: find.text('System default · Personal'),
+                  matching: find.text('System default'),
                 ),
               ),
               isFalse,
@@ -605,7 +605,7 @@ void main() {
           findsOneWidget,
         );
         final other = find.bySemanticsLabel(
-          'System default · Personal\n'
+          'System default\n'
           'Anthropic · Mac Studio · 73% used · resets in 3h 0m',
         );
         expect(other, findsOneWidget);
@@ -622,6 +622,26 @@ void main() {
       },
     );
 
+    testWidgets('System default is found by the person\'s name for it', (
+      tester,
+    ) async {
+      final studio = _studio();
+      final window = _Window(tester, [studio]);
+      await window.openAgent(studio);
+      await window.show();
+      await window.openChip();
+      window.search.setQuery(':Personal');
+      await window.settle();
+      expect(window.accountRows, 1);
+      expect(window.said('default'), contains('System default'));
+      // Which one that is, the preview says once.
+      expect(
+        find.textContaining('Personal', findRichText: false),
+        findsNWidgets(2),
+      );
+      expect(find.text('System default · Personal'), findsOneWidget);
+    });
+
     testWidgets('it opens on the pane\'s own, or on the one in use', (
       tester,
     ) async {
@@ -634,7 +654,7 @@ void main() {
       await window.close();
       await chord(tester, LogicalKeyboardKey.keyI);
       await window.settle();
-      expect(window.search.selected?.title, 'System default · Personal');
+      expect(window.search.selected?.title, 'System default');
     });
 
     testWidgets('each row says what its account has used, as its page does', (
@@ -1177,7 +1197,7 @@ void main() {
       await window.frame(studio, account: 'link');
       expect(studio.located, ['a1', 'a1']);
       expect(window.said('work').first, '●');
-      expect(window.said('default').first, 'System default · Personal');
+      expect(window.said('default').first, 'System default');
       await window.close();
 
       // New agents are no pane's.
@@ -1317,7 +1337,7 @@ void main() {
       expect(studio.asked, [used('work')]);
       // The list says so, as the status bar's menu does.
       expect(window.said('work').first, '●');
-      expect(window.said('default').first, 'System default · Personal');
+      expect(window.said('default').first, 'System default');
       expect(window.buttons, ['Refresh']);
       expect(
         window.app.accounts.forNewAgents('studio', 'claude')?.name,
