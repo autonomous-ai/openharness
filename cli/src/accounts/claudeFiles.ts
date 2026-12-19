@@ -25,8 +25,8 @@ const MOST = 10_000
 const HALF = '.harness-part'
 
 /** The files of [sessionId], from the account folder [home] into [into], which is there. Rejects for what is not that
- *  conversation's transcript, and when a folder can't be read or doesn't answer: the copy has failed then, with nothing
- *  written. */
+ *  conversation's transcript, and when a folder can't be read or doesn't answer, or the tasks are on a disk that isn't
+ *  there: the copy has failed then, with nothing written. */
 export async function claudeFiles(home: string, into: string, transcriptPath: string, sessionId: string): Promise<SessionFiles> {
   const transcript = `${sessionId}.jsonl`, project = dirname(resolve(transcriptPath))
   if (!SESSION_ID.test(sessionId) || basename(transcriptPath) !== transcript) throw notTheSession()
@@ -42,6 +42,10 @@ export async function claudeFiles(home: string, into: string, transcriptPath: st
   const leave = (why: string, count = 1): void => { left.set(why, (left.get(why) ?? 0) + count) }
   const chats = await inBoth(join('projects', basename(project)))
   const tasks = await inBoth('tasks')
+  // A link that leads nowhere is a disk that isn't there now. Gone on without them, the agent would number its tasks from 1
+  // again, and as it comes back those it removed there would pass for these (`doneTasks`).
+  const named = join(await leadsTo(home), 'tasks')
+  if (await whatIs(named)) await realOf(named)
   for (const [folder, only] of [[chats, BESIDE], [tasks], [await inBoth('file-history')]] as const) {
     const paths = [sessionId]
     // It grows as the folders in it are read.
