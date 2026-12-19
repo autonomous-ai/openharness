@@ -139,9 +139,9 @@ A history's turns are not in `results.jsonl`: 336 rows of turns among 80 runs wo
 
 **11. A lost history.** After each turn the runner reads which needs have an open card. If turn 0 left a need with no card, or a card is gone while its need is open, the history ends there: its last row says `lost`, and no turn after it is paid for. The read counts it.
 
-**12. Money.** A step is what the guard lets start, so its reserve stays `RUN_RESERVE_USD` (1.50) and `lib/spend.ts` does not change: a history of 41 turns needs no reserve of its own, because a cap reached in the middle loses nothing. A climb flow's cap counts from zero in each pass; **a long pass counts from what its variant has spent**, history and probes with it. So the same command, with the same 95, goes on after any stop.
+**12. Money.** A step is what the guard lets start, so its reserve stays `RUN_RESERVE_USD` (1.50) and `lib/spend.ts` does not change: a history of 41 turns needs no reserve of its own, because a cap reached in the middle loses nothing. A climb flow's cap counts from zero in each pass; **a long pass counts from what its variant has spent**, history and probes with it. So the same command, with the same cap, goes on after any stop.
 
-The compaction's usage is `modelUsage` after it less `modelUsage` before it, for the agent's model. The number before is in the copy at 40, so it is there after a stop too.
+A run's usage is `model_usage_since_last_result`, summed over its result events: a background command that ends after the answer has Claude Code print another, and `usage` leaves out a subagent's calls and a compaction's.
 
 **13. Time.** `--timeout-s` bounds one step: a history turn, the compaction, or an ending's four turns together. A history has no bound of its own.
 
@@ -346,20 +346,15 @@ export interface Session { id: string; resume: boolean; /** Resumed into a sessi
 /** One later turn of any session: Claude's answer to `text`, or a stand-in's `calls` of the fake harness. */
 export function runTurn(agent: AgentKind, text: string, st: Staged, cfg: AgentConfig, session: Session, calls?: string[][]): Promise<RunResult>
 // lib/parse.ts, on RunResult; each only where the stream has it
-/** What the whole session has used so far by its result event, every earlier turn with it: the agent's model's. */
-session_usage?: Usage
 /** Claude Code compacted the session in this run. */
 compacted?: true
-/** What `after` holds beyond `before`, field by field; throws where one went down. */
-export function usageSince(before: Usage, after: Usage): Usage
 ```
 
 - [ ] **Step 1: Failing tests:**
   - `claudeArgs`: `a fork resumes one id and runs under another`: `--resume <id> --fork-session --session-id <fork>`, in that order; without `fork` the arguments are today's.
   - `runTurn gives Claude the text and the session, and a stand-in its calls`.
-  - `parse`: from a result event shaped as Claude Code 2.1.353 prints it, with made-up numbers: `session_usage` has input, output, cache read, cache write and the 5-minute and 1-hour split; another model's entry is left out; a stream with no `modelUsage` has no such key.
+  - `parse`: from result events shaped as Claude Code 2.1.353 prints them, with made-up numbers: a run's usage is that of all its rounds, with a subagent's calls and a compaction's; a round with no result is cut.
   - `a compaction's stream has compacted, no model and no usage of its own`; one with no `compact_boundary` has no `compacted`.
-  - `usageSince`: two session totals give the compaction's own, and `costOf` prices it; a total that went down throws.
 - [ ] **Step 2:** run both specs: the new tests fail.
 - [ ] **Step 3:** implement. `runFollowUp` calls `runTurn` for what they share.
 - [ ] **Step 4:** run both, `run-eval.spec.ts`, typecheck: pass, with no existing test edited.
@@ -379,7 +374,7 @@ export function sessionPaths(st: Pick<Staged, 'repo' | 'env' | 'session' | 'fork
 export function track(st: Staged): void
 // lib/longKeep.ts
 export type Point = '10' | '20' | '40' | '40c'
-export interface Kept { name: string; at: number; profile: string; harness_sha: string | null; session_usage?: Usage; row: object; st: Staged }
+export interface Kept { name: string; at: number; profile: string; harness_sha: string | null; row: object; st: Staged }
 /** One case's copies, in `dir`. */
 export class Copies {
   constructor(dir: string)
@@ -611,7 +606,7 @@ Post the commit, the 12-character sha and the list. **From here no covered file 
 First without `--approve-harness`: it must print the posted 12 characters and exit 2. If it prints others, stop and report.
 
 ```sh
-CLAUDE_CONFIG_DIR=<profile> npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-long --variant baseline --max-turns 50 --condition crowd --split train --cases long-train-1 --reps 2 --concurrency 1 --timeout-s 1500 --spend-cap-usd 12
+CLAUDE_CONFIG_DIR=<profile> npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-long --variant baseline --max-turns 50 --condition crowd --split train --cases long-train-1 --reps 2 --concurrency 1 --timeout-s 3600 --spend-cap-usd 12
 ```
 
 Then the same command once with ` --approve-harness` at its end, and the read:
@@ -622,10 +617,10 @@ npx tsx evals/dial-skill/summarize.ts read-long evals/dial-skill/flow-long train
 
 **Stop and report if it cost more than 8 USD, if it exited 4, or if the history was lost.** Otherwise send Leader01 the read and go on.
 
-**3. The other seven,** without `--approve-harness`. The 95 counts the first history too:
+**3. The other seven,** without `--approve-harness`. The 88 counts the first history too, and leaves room under the 95 approved for the steps that run as it is reached:
 
 ```sh
-CLAUDE_CONFIG_DIR=<profile> npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-long --variant baseline --max-turns 50 --condition crowd --split train --reps 2 --concurrency 3 --timeout-s 1500 --spend-cap-usd 95
+CLAUDE_CONFIG_DIR=<profile> npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-long --variant baseline --max-turns 50 --condition crowd --split train --reps 2 --concurrency 3 --timeout-s 3600 --spend-cap-usd 88
 ```
 
 | it exits | do |
@@ -648,7 +643,7 @@ npx tsx evals/dial-skill/summarize.ts read-long evals/dial-skill/flow-long train
 
 Commit `flow-long/` (its `_state.json` now holds the sha). The table by length goes to the leader first, before anything else is started.
 
-**Time and money, estimated** from the close pilot's 50 to 197 s a run of 3 or 4 turns: about 30 minutes a history and 20 for its endings, so under an hour a case and about 3 hours for the eight, waits for the account's limit aside. Money is the design's: about 50 USD, 92 at worst.
+**Time and money, estimated** from the close pilot's 50 to 197 s a run of 3 or 4 turns: about 30 minutes a history and 20 for its endings, so under an hour a case and about 3 hours for the eight, waits for the account's limit aside. Money is the design's: about 55 USD.
 
 **5. Stop or go,** by the end rule. `ends`: the numbers go to Ken by the leader, and the work stops. `goes on`: round 1 runs only the lengths under 90 %:
 
@@ -672,6 +667,7 @@ A later pass has its own cap first, given by Leader01, such that all that was sp
 1. **The notices** are Claude Code's own for a background command, not Harness's job notice (Decision 2).
 2. **A lost history** blocks `ends`: the read says `look`.
 3. **Two runs at 10 and 20 too.** With one, a single miss in 8 is 87.5 %, under the line, and a finished case has no copies left to run it once more. It adds 16 endings, about 6 USD with the cache hit; the cap stays 95.
+4. **After the whole-branch review:** every round and subagent of a run is charged (Decision 12); `--timeout-s` is 3600, as Claude Code waits up to 10 minutes for a background command left running; the pass is given 88, so the steps in flight end under 95; a grade says where a card of the settled need was closed and another left, for a person to read.
 
 ## Found, not done
 

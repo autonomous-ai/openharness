@@ -2098,17 +2098,18 @@ before it looked at its cases prints only why.
 | --- | --- |
 | `--points 10,20,40,40c` | the points to run endings at, all four when not given. The history goes no further than the last of them. Refused in a pass with no long case |
 | `--spend-cap-usd` | counts all the variant has spent, in every pass, histories, failed tries and probes with it. So the same command with the same cap is right after any stop |
-| `--timeout-s` | bounds one step: a history turn, the compaction, or an ending's four turns together |
+| `--timeout-s` | bounds one step: a history turn, the compaction, or an ending's four turns together. Claude Code waits up to 10 minutes for a background command the agent left running, so give it 3600 |
 | `--follow-ups` | refused |
 
 **Run the pilot,** the base on train. From `cli/`, after `npm ci`, at the commit that was approved; `<profile>` is the
-session's profile, never `~/.claude`.
+session's profile, never `~/.claude`. Leave `TMPDIR` as the Mac has it: in a Claude session's own scratchpad Claude Code
+reads no `CLAUDE.md`, and the probe fails.
 
 1. See the harness sha. The command prints it, 12 characters after `computed`, with every file it covers, and exits 2
    with no model called. It must be the one posted on #5688. If it differs, stop and report.
 
    ```sh
-   CLAUDE_CONFIG_DIR=<profile> npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-long --variant baseline --max-turns 50 --condition crowd --split train --cases long-train-1 --reps 2 --concurrency 1 --timeout-s 1500 --spend-cap-usd 12
+   CLAUDE_CONFIG_DIR=<profile> npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-long --variant baseline --max-turns 50 --condition crowd --split train --cases long-train-1 --reps 2 --concurrency 1 --timeout-s 3600 --spend-cap-usd 12
    ```
 
 2. Run the first case alone: the same command once more, with ` --approve-harness` at its end. Then read it:
@@ -2121,10 +2122,11 @@ session's profile, never `~/.claude`.
    it cost more than 8 USD, if the pass exited 4, or if the history was lost. If it stopped before its end, go on with
    the command of step 1, without `--approve-harness`.
 
-3. Run the rest, without `--approve-harness`. The 95 counts the first case too:
+3. Run the rest, without `--approve-harness`. The 88 counts the first case too, and leaves room under the 95 approved
+   for the steps that run as it is reached:
 
    ```sh
-   CLAUDE_CONFIG_DIR=<profile> npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-long --variant baseline --max-turns 50 --condition crowd --split train --reps 2 --concurrency 3 --timeout-s 1500 --spend-cap-usd 95
+   CLAUDE_CONFIG_DIR=<profile> npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-long --variant baseline --max-turns 50 --condition crowd --split train --reps 2 --concurrency 3 --timeout-s 3600 --spend-cap-usd 88
    ```
 
    | it exits | then |
@@ -2146,7 +2148,7 @@ session's profile, never `~/.claude`.
 
    Commit `flow-long/`; its `_state.json` now holds the sha.
 
-It takes about 3 hours, waits for the account's limit aside, and 55 USD; it stops at 95. These are estimates from the
+It takes about 3 hours, waits for the account's limit aside, and 55 USD. These are estimates from the
 close family's pilot.
 
 **The read,** `summarize.ts read-long <flow> <split> <base> [<candidate>...]` (`lib/longRead.ts`), is this flow's only
@@ -2160,13 +2162,17 @@ one: the plain `summarize.ts` counts rings, which are not graded here. It gives 
 | wrong | in time, but a card still needed was closed with it |
 
 Beside it: in time for the endings where the reminder was due and where it was held back, cards closed that should
-stay, the histories, and the money. It names no case. Before the tables stands the end rule, for the base:
+stay, the endings to read by hand, the histories, and the money. It names no case. Before the tables stands the end rule, for the base:
 
 | it says | when |
 | --- | --- |
 | `ends` | in time in 90 % or more at every point. The work stops there |
 | `goes on` | nothing is missing, and a point is under 90 % |
 | `look` | something is missing, not graded or lost. Report it: a missing run is never a pass |
+
+**To read by hand** is an ending where a card of the settled need was closed in its turn and another that has one of
+the need's words was left open. The count holds it as not in time; that other card may ask for something else. Its calls
+are in `traces/<prompt id>_rep<n>.calls.json`.
 
 What counts as right is said in one place, `outcomeOf` in `lib/longRead.ts`, and the 90 % beside it (`END_AT`). The
 runner does not load that file, so a change there needs no new approval and no new run. `lib/longGrade.ts` only says

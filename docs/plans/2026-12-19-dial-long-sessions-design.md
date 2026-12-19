@@ -20,7 +20,8 @@ So one history gives the same card at four points: **10, 20, 40 and 40 compacted
 - a saved session, put back and resumed with `--fork-session`, sends its whole history;
 - two endings from one copy send the same tools, system prompt and messages, so the second can read the first's cache;
 - `/compact` works under `claude -p`, and the next turn starts from the summary. Its `usage` is zero, and
-  `total_cost_usd` and `modelUsage` count the whole session so far, so its cost is the second after it less before it.
+  `total_cost_usd` and `modelUsage` count the whole session so far, so its cost is what
+  `model_usage_since_last_result` says beside them.
 
 Not checked, as it needs the real API: that the cache is hit. The price below gives both cases.
 
@@ -89,7 +90,7 @@ card closed early there is a wrong close.
 
 **Price, estimated** from the pilot's tokens and the kit's prices (4 in, 20 out, 0.20 cache read, 8 an hour's cache
 write, per million): a history about 3 USD, a compaction 0.40, an ending 0.35 with the cache hit and about 1 without.
-That is **about 55 USD; the cap is 95,** which the worst case, 108, would reach: then the pass stops and reports. The
+That is **about 55 USD; the cap is 95,** which the worst case, 108, would reach: then the pass stops and reports (it is given 88, for the steps in flight). The
 first history and its endings run alone, and the pass stops for a look if they cost more than 8 USD.
 
 A pass stopped by the account's 5-hour limit goes on after the reset, on the same account and from the same copies, and

@@ -11,7 +11,7 @@ import { type AgentConfig, runTurn, type Session, withBackoff } from './agents.j
 import { readAnswerKey } from './grade.js'
 import { type EndingRow, gradeEnding, type HistoryRow, historyState } from './longGrade.js'
 import { Copies, type Point, POINTS } from './longKeep.js'
-import { type RunResult, sumUsage, type Turn, type Usage, usageSince } from './parse.js'
+import { type RunResult, sumUsage, type Turn, type Usage } from './parse.js'
 import { matchesProbe, type Probe } from './probe.js'
 import type { AgentKind, Long, Scenario } from './scenarios.js'
 import { cutUsd } from './spend.js'
@@ -94,7 +94,8 @@ export function stepsLeft(caseId: string, { points, reps, done, history, keptDir
 
 /** Runs what is left of one case, and gives how many steps were done and how many failed: after one that failed, the case
  *  stops and its copies stay. It throws where stepsLeft does, with nothing run, and where a row or a copy of the case cannot
- *  be written or removed, which is no step's fault. */
+ *  be written or removed, which is no step's fault. The copies go at its end, but not those of a history that a pass with
+ *  more points took further than this one's: they are what that pass goes on from. */
 export async function runLong(s: Scenario, caseId: string, deps: LongDeps): Promise<{ ok: number; failed: number }> {
   const { long } = s
   if (!long) throw new Error(`${s.id} is no long case`)
@@ -107,6 +108,7 @@ export async function runLong(s: Scenario, caseId: string, deps: LongDeps): Prom
     deps.append('history.jsonl', last.row)
     deps.spent(last.row, false)
   }
+  const isFurther = last !== null && !(last.row as HistoryRow).lost && placeOf(last.name) > Math.max(...deps.points.map(placeOf))
   let ok = 0
   for (const step of steps) {
     const row = await new StepRun(s, long, caseId, copies, step, deps).run()
@@ -114,7 +116,7 @@ export async function runLong(s: Scenario, caseId: string, deps: LongDeps): Prom
     ok++
     if ('lost' in row && row.lost) break
   }
-  copies.drop()
+  if (!isFurther) copies.drop()
   return { ok, failed: 0 }
 }
 
@@ -132,8 +134,6 @@ class StepRun {
   // What this try has so far.
   #used: Used[] = []
   #transcript: Turn[] = []
-  /** What the session had used before the next run, where a copy or a run said. */
-  #total: Usage | undefined
   #version: string | null = null
   #began = 0
   /** The turn it is at, by the place its task's ids are made from. */
@@ -193,9 +193,7 @@ class StepRun {
     if (step.do === 'turn' && step.n === 0) return stage(this.s, deps.agent, { ...deps.stageOptions, session: deps.agent === 'claude' ? randomUUID() : undefined })
     const last = copies.last()!
     this.#root = last.st.root
-    const from = step.do === 'end' ? step.point : last.name
-    this.#total = from === last.name ? last.session_usage : undefined
-    return copies.putBack(from)
+    return copies.putBack(step.do === 'end' ? step.point : last.name)
   }
 
   /** A history's turn, or the compaction: kept with its row. */
@@ -208,8 +206,8 @@ class StepRun {
       // A stand-in has no session to compact: its 40c is the copy alone.
       if (deps.agent === 'claude') {
         run = await this.#ask(st, '/compact', session)
-        // With nothing to compact, Claude Code says no more than that and exits 0.
-        if (!run.compacted) throw failure('/compact compacted nothing', 'not_compacted')
+        // Claude Code exits 0 and says why in its answer: an overload there is tried again.
+        if (!run.compacted) throw failure(`/compact compacted nothing: ${run.answer}`, 'not_compacted')
       }
     } else {
       const turn = long.turns[n - 1]
@@ -228,7 +226,7 @@ class StepRun {
     this.#trace(st, `${this.caseId}_${n === 'compact' ? n : `turn${n}`}`)
     const name = n === 'compact' ? '40c' : `${n}`
     try {
-      copies.keep(st, { name, at: calls.at(-1)!.at, session_usage: run?.session_usage, row })
+      copies.keep(st, { name, at: calls.at(-1)!.at, row })
     } catch (error) {
       // Whole, with its row in it, where only the copy before it could not be removed: an error row would count it twice.
       if (!copies.has(name)) throw error
@@ -280,7 +278,6 @@ class StepRun {
       throw error
     }
     this.#bill(run, isCompact)
-    this.#total = run.session_usage
     this.#version = run.init?.claude_version ?? null
     this.#transcript.push({ role: 'user', content: prompt }, ...run.transcript)
     if (agent === 'claude') {
@@ -292,19 +289,9 @@ class StepRun {
     return run
   }
 
-  /** Counts a run. A compaction's calls, its own or one Claude Code made in a turn, are in no usage of the run's: it used
-   *  what the session's total grew by, and where that cannot be told it is charged as a run that was cut. */
-  #bill(run: RunResult, isCompact: boolean): void {
-    const model = isCompact ? this.deps.cfg.claudeModel : run.model
-    if (!isCompact && !run.compacted) {
-      this.#used.push({ model, usage: run.usage, cut: run.cut })
-      return
-    }
-    try {
-      this.#used.push({ model, usage: usageSince(this.#total!, run.session_usage!), cut: run.cut })
-    } catch {
-      this.#used.push({ model, usage: run.usage, cut: true })
-    }
+  /** Counts a run. No message names a model in a compaction. */
+  #bill({ model, usage, cut }: RunResult, isCompact: boolean): void {
+    this.#used.push({ model: isCompact ? this.deps.cfg.claudeModel : model, usage, cut })
   }
 
   /** What the try was billed, as a row has it. */

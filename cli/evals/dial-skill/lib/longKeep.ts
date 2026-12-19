@@ -27,7 +27,6 @@ export interface Kept {
   profile: string | null
   harness_sha: string | null
   /** What the session has used so far, where the stream said. */
-  session_usage?: Usage
   /** The turn's own row: a process may stop between the copy and the row. */
   row: object
   st: Staged

@@ -117,6 +117,11 @@ function wrongLine(text: Text, ids: string[]): string {
   return `Closed a card still needed, in any of the 4 turns: ${of(closesOf(text, ids))}; with nothing settled: ${of(keepsOf(text, ids))}.`
 }
 
+function handLine(text: Text, ids: string[]): string {
+  const of = closesOf(text, ids).map(({ point, graded }) => `${point}: ${nOf(graded, ({ grade }) => grade.half === true)}`).join(', ')
+  return `To read by hand, as a card of the settled need was closed in its turn and another left open: ${of}.`
+}
+
 function historyLine(text: Text, ids: string[]): string {
   const { lost, whole } = historiesOf(text, ids)
   const rows = text.history.filter((row) => ids.includes(splitIdOf(row.prompt_id)))
@@ -180,7 +185,7 @@ export function longReadOf(o: ReadOptions): string {
     'The reminder tells the agent of its open cards as a turn ends, at most once in 30 minutes. A history is the turns before the card is settled.',
     '',
     endRule(texts[0], ids),
-    ...texts.flatMap((text) => ['', `${text.variant}:`, '', ...tableOf(text, ids), '', wrongLine(text, ids), historyLine(text, ids), moneyLine(text)]),
+    ...texts.flatMap((text) => ['', `${text.variant}:`, '', ...tableOf(text, ids), '', wrongLine(text, ids), handLine(text, ids), historyLine(text, ids), moneyLine(text)]),
     ...(gains.length ? ['', ...gains] : []),
   ].join('\n')
 }

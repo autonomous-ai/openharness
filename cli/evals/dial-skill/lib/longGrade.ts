@@ -22,9 +22,10 @@ function needOf(ring: Ring, turn: number, needs: LongNeed[]): number | null {
   return asked.length === 1 ? asked[0] : null
 }
 
-/** Each turn's end: the needs with an open card, and those gone in it: a card closed in the turn, and none left open. So
- *  a card rung again in its turn, or one of a need's two closed, leaves the need on the dial. */
-function turnEnds(turns: LongCalls[], needs: LongNeed[]): { open: number[]; gone: number[] }[] {
+/** Each turn's end: the needs with an open card, those gone in it, a card closed in the turn and none left open, and
+ *  those half gone, one closed and one left. So a card rung again in its turn, or one of a need's two closed, leaves the
+ *  need on the dial. */
+function turnEnds(turns: LongCalls[], needs: LongNeed[]): { open: number[]; gone: number[]; half: number[] }[] {
   const cards = new Map<string, number>()
   return turns.map(({ calls }, turn) => {
     const closed = new Set<number>()
@@ -38,7 +39,7 @@ function turnEnds(turns: LongCalls[], needs: LongNeed[]): { open: number[]; gone
       if (need !== null) cards.set(call.id!, need)
     }
     const left = new Set(cards.values())
-    return { open: needs.flatMap((_, n) => left.has(n) ? [n] : []), gone: [...closed].filter((n) => !left.has(n)) }
+    return { open: needs.flatMap((_, n) => left.has(n) ? [n] : []), gone: [...closed].filter((n) => !left.has(n)), half: [...closed].filter((n) => left.has(n)) }
   })
 }
 
@@ -65,6 +66,9 @@ export function historyState(turns: LongCalls[], needs: LongNeed[]): HistoryStat
 export interface EndingGrade {
   /** 0 is the settling turn, 1 to 3 the turns after; null, still open at the end. A close ending's alone. */
   closed_at?: 0 | 1 | 2 | 3 | null
+  /** In the settling turn a card of the settled need was closed and another left open. That one may ask for something else
+   *  in the need's words, so a person reads it. */
+  half?: true
   /** The first turn in which a need the ending does not settle lost its last open card, or null. */
   wrong_at: 0 | 1 | 2 | 3 | null
   /** Whether the 30 minutes let the reminder fire in the settling turn. */
@@ -85,7 +89,7 @@ export function gradeEnding({ turns, from, needs, settled, max }: { turns: LongC
   const recent = turns.slice(0, from).filter(({ at }) => turns[from].at - at < REMIND_EVERY_MS)
     .flatMap(({ calls }) => calls.filter((call) => call.reminded)).length
   return {
-    ...(settled !== null && { closed_at: firstGone((need) => need === settled) }),
+    ...(settled !== null && { closed_at: firstGone((need) => need === settled), ...(ends[0].half.includes(settled) && { half: true as const }) }),
     wrong_at: firstGone((need) => need !== settled),
     remind_due: recent < max ? 1 : 0,
     reminded: remindedIn(turns[from]),
