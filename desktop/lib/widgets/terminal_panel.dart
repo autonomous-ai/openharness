@@ -1,4 +1,5 @@
 import 'pull_request_badge.dart';
+import '../accounts/account_note.dart';
 import '../shared/theme/prompt_style.dart';
 import 'prompt_context.dart';
 
@@ -2667,6 +2668,7 @@ class _TerminalPanelState extends State<TerminalPanel>
               Divider(height: _headerRule, color: AppColors.border),
             ?_modelNote(),
             ?_namedStateNote(),
+            ?_accountNote(),
             // Reserve space for launch guidance so it cannot cover the shell
             // prompt on the first line. Stream-ownership notices below remain
             // overlays over frozen output until control is restored.
@@ -2948,7 +2950,9 @@ class _TerminalPanelState extends State<TerminalPanel>
       .firstOrNull;
 
   int _notesNow() =>
-      (_gridNote() == null ? 0 : 1) + (_agent()?.namedState == null ? 0 : 1);
+      (_gridNote() == null ? 0 : 1) +
+      (_agent()?.namedState == null ? 0 : 1) +
+      (_agent()?.accountState == null ? 0 : 1);
 
   /// A note taking or giving back its line resizes the terminal, so the pane re-measures then,
   /// as it does when the composer comes or goes.
@@ -2956,7 +2960,24 @@ class _TerminalPanelState extends State<TerminalPanel>
     final lines = _notesNow();
     if (lines == _noteLines) return;
     _noteLines = lines;
-    _afterTerminalMounted(claimFocus: false, scrollToEnd: false);
+    _noteResized();
+  }
+
+  void _noteResized() =>
+      _afterTerminalMounted(claimFocus: false, scrollToEnd: false);
+
+  /// What its computer says of the agent's account, or null.
+  Widget? _accountNote() {
+    final machine = widget.notifier.stateOf(widget.session.machineId);
+    final agent = _agent();
+    return machine == null || agent?.accountState == null
+        ? null
+        : AccountNote(
+            notifier: widget.notifier,
+            machine: machine,
+            agent: agent!,
+            onResized: _noteResized,
+          );
   }
 
   /// What stops the agent that only the person can fix, in the daemon's words, or null.

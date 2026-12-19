@@ -494,6 +494,9 @@ class MachineState {
   /// shares (`isSharedMachine`). Its daemon answers as its owner, so shared
   /// tabs never ask it, and a harness on it is never this account's own.
   bool get belongsToOtherAccount => machine.isShared || machine.isSharedMachine;
+
+  /// One of the person's own computers, whose accounts are theirs.
+  bool get isOwnComputer => !belongsToOtherAccount && !machine.isTeamAccount;
   int _agentRevision = 0;
   final _agentRemovals = <String, int>{};
   final _agentStopRevisions = <String, int>{};
@@ -10599,6 +10602,9 @@ class AppNotifier extends ChangeNotifier {
         // and pushes filled the list, no harness an agent started would ever
         // open beside it (review of #1217).
         machine.agentsListedOnce = true;
+        for (final agent in agents) {
+          _agentAccountRead(machine, agent);
+        }
         return;
       }
       _replaceAgents(machine, agents);
@@ -12276,9 +12282,7 @@ class AppNotifier extends ChangeNotifier {
     };
     final own = [
       for (final machine in machineStates.values)
-        if (!machine.needsLink &&
-            !machine.belongsToOtherAccount &&
-            !machine.machine.isTeamAccount)
+        if (!machine.needsLink && machine.isOwnComputer)
           (
             id: machine.machine.machineId,
             name: machine.machine.displayName,
@@ -12309,6 +12313,13 @@ class AppNotifier extends ChangeNotifier {
     } catch (_) {
       return const {'error': 'UNREACHABLE'};
     }
+  }
+
+  /// [agent]'s frame came, with what it says of its account.
+  void _agentAccountRead(MachineState machine, Agent agent) {
+    final state = agent.accountState;
+    if (!machine.isOwnComputer || state == null && _accounts == null) return;
+    accounts.agentRead(machine.machine.machineId, agent.id, state);
   }
 
   void _usageMachineConnected(String machineId) {
@@ -13370,6 +13381,7 @@ class AppNotifier extends ChangeNotifier {
     )) {
       _agentRenames.remove((machine.machine.machineId, old.id));
       sessionPreviews.removeAgent(machine.machine.machineId, old.id);
+      _accounts?.agentGone(machine.machine.machineId, old.id);
     }
     for (final agent in agents) {
       sessionPreviews.retainAgent(
@@ -13384,6 +13396,7 @@ class AppNotifier extends ChangeNotifier {
     machine.agents = agents;
     _watchHeldLaunches(machine);
     for (final agent in agents) {
+      _agentAccountRead(machine, agent);
       _reconcileAgentActivity(machine, agent, previous[agent.id]);
       if (previous[agent.id]?.name != agent.name) {
         _recordAgentName(machine, agent);
@@ -13464,6 +13477,7 @@ class AppNotifier extends ChangeNotifier {
       return false;
     }
     agent = retainNewerGitContext(agent, previous);
+    _agentAccountRead(machine, agent);
     // Discovery repeatedly sends the same snapshot. Preserve the existing
     // object (pane presentation keys include it), and do not refetch previews
     // or invalidate the workspace for a snapshot with no new information.
@@ -13675,6 +13689,7 @@ class AppNotifier extends ChangeNotifier {
     _agentRenames.remove((machine.machine.machineId, agentId));
     machine._agentNames.remove(agentId);
     sessionPreviews.removeAgent(machine.machine.machineId, agentId);
+    _accounts?.agentGone(machine.machine.machineId, agentId);
     machine.agents = machine.agents
         .where((agent) => agent.id != agentId)
         .toList();
@@ -17801,6 +17816,9 @@ class AppNotifier extends ChangeNotifier {
   changeCompanionAgent;
   bool Function(String machineId, String agentId)? canChangeCompanionAgent;
   void Function(String machineId, String agentId)? openAgentPicker;
+
+  /// Opens Settings on the accounts of that computer. Null when no screen can.
+  void Function(String machineId)? openAccounts;
 
   /// Shows the person a message once a switch is done (the handoff hints). Set by the screen on
   /// top, which shows it as a snack bar; null when no screen is listening.

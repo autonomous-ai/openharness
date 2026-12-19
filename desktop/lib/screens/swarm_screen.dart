@@ -700,6 +700,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
     app.changeCompanionAgent = _changeCompanionAgent;
     app.canChangeCompanionAgent = _canChangeCompanionAgent;
     app.openAgentPicker = _openPaneAgents;
+    app.openAccounts = _openAccounts;
     app.agentChangeNotice = _showPaneActionHint;
     app.notificationOffer = _offerNotifications;
     _keymap.addListener(_keymapChanged);
@@ -948,6 +949,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
       app.canChangeCompanionAgent = null;
     }
     if (app.openAgentPicker == _openPaneAgents) app.openAgentPicker = null;
+    if (app.openAccounts == _openAccounts) app.openAccounts = null;
     if (app.notificationOffer == _offerNotifications) {
       app.notificationOffer = null;
     }
@@ -3493,6 +3495,9 @@ class _SwarmScreenState extends State<SwarmScreen> {
       compactBelow: widget.chrome?.compactBelow ?? 0,
     ),
   );
+
+  void _openAccounts(String machineId) =>
+      unawaited(_settings(SettingsSection.accounts, machineId));
 
   void _titlebarCoverChanged() {
     if (mounted && _menuHost) _syncNative();

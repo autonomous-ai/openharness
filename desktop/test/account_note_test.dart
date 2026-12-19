@@ -2,12 +2,11 @@
 /// from the frames its computer sends.
 library;
 
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness/accounts/account_note.dart';
 import 'package:harness/auth/auth_session.dart';
 import 'package:harness/core/config.dart';
 import 'package:harness/core/models.dart';
@@ -153,7 +152,10 @@ class _Pane {
             agentId: 'a1',
             agentName: 'Builder',
             engineId: 'claude',
-            send: (_, _) async => true,
+            send: (type, payload) async {
+              if (payload['rows'] case final int tall) rows.add(tall);
+              return true;
+            },
             sendBinary: (_) async => true,
           )
           ..status = TerminalSessionStatus.controlling
@@ -172,6 +174,9 @@ class _Pane {
   final String on;
   final double width, textScale;
   final Machine? machine;
+
+  /// How tall its terminal told the computer it is.
+  final rows = <int>[];
   late final _Computer computer = _Computer(on);
   late final AppNotifier app;
   late final TerminalSession session;
@@ -235,6 +240,9 @@ class _Pane {
   String? get line =>
       note.evaluate().isEmpty ? null : tester.widget<PaneNote>(note).text;
 
+  /// The line and its buttons, as one to compare.
+  String get shown => [line, ...buttons].join(' | ');
+
   List<String> get buttons => [
     for (final text
         in find
@@ -270,7 +278,7 @@ void main() {
     await pane.tap('Wait');
     expect(pane.computer.switches, hasLength(1));
     await pane.frame({'show': 'moving', 'stop': 'stop-1', 'from': 'default'});
-    expect((pane.line, pane.buttons), ('Switching to Work…', isEmpty));
+    expect(pane.shown, 'Switching to Work…');
     await pane.frame({
       'show': 'moved',
       'stop': 'stop-1',
@@ -349,6 +357,7 @@ void main() {
 
   testWidgets('why it was not switched, with what can be done', (tester) async {
     final pane = _Pane(tester);
+    pane.app.openAccounts = (_) {};
     await pane.open();
     for (final (state, line, buttons) in <(_Json, String?, List<String>)>[
       (
@@ -409,7 +418,7 @@ void main() {
       ({'show': 'refused', 'why': 'full_moon'}, null, []),
     ]) {
       await pane.frame(state);
-      expect((pane.line, pane.buttons), (line, buttons), reason: '$state');
+      expect(pane.shown, [line, ...buttons].join(' | '), reason: '$state');
     }
     // The line of one at no limit is read.
     await pane.frame(_refused('busy'));
@@ -444,6 +453,35 @@ void main() {
     await pane.tap('Switch to Work');
     expect(pane.computer.switches, hasLength(2));
     expect(pane.line, 'System default hit its limit (resets 3:45 pm)');
+  });
+
+  testWidgets('its pane is told of another height, also when no frame came', (
+    tester,
+  ) async {
+    final pane = _Pane(tester);
+    await pane.frame(_choice());
+    var resized = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Column(
+            children: [
+              AccountNote(
+                notifier: pane.app,
+                machine: pane.app.stateOf('studio')!,
+                agent: pane.app.stateOf('studio')!.agents.single,
+                onResized: () => resized++,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    await pane.settle();
+    expect(resized, 0);
+    pane.computer.answer = const {'error': 'STALE_STOP'};
+    await pane.tap('Wait');
+    expect((pane.line, resized), (null, 1));
   });
 
   testWidgets('a limit that is over elsewhere leaves no line behind', (
@@ -504,7 +542,7 @@ void main() {
       (null, null),
     ]) {
       await pane.frame(state);
-      expect((pane.line, pane.buttons), (line, isEmpty), reason: '$state');
+      expect(pane.shown, '$line', reason: '$state');
     }
     expect(pane.computer.asked, isEmpty);
   });
@@ -573,12 +611,12 @@ void main() {
           expect(full.right, greaterThanOrEqualTo(button.right));
         }
         // Its terminal has what the note leaves, and gets it back.
-        final before = pane.session.terminal.viewHeight;
+        final before = pane.rows.last;
         await pane.frame({..._choice(), 'show': 'none'});
         expect(pane.buttons, ['Wait', 'Use Codex']);
         await pane.frame(null);
         expect(pane.line, isNull);
-        expect(pane.session.terminal.viewHeight, greaterThan(before));
+        expect(pane.rows.last, greaterThan(before));
       }
       expect(tester.takeException(), isNull);
     },
