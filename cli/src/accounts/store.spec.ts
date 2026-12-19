@@ -863,22 +863,15 @@ describe('what the switch keeps', () => {
   })
   const kept = () => JSON.parse(readFileSync(file('accounts-state.json'), 'utf8'))
 
-  it('when the person last picked: the later of the account in use, for its engine, and the one for that agent', async () => {
+  it('when the person last picked for that agent: the account in use is for those that start, and moves none', async () => {
     const store = await started('a')
-    expect(store.pickedAt('claude', 'agent-1')).toBe(0)
+    expect(store.pickedAt('agent-1')).toBe(0)
     await store.pickFor('agent-1', NOW + 5)
     now = NOW + 10
     await store.use('claude', id(store, 'a'))
-    for (const each of [store, opened()]) {
-      expect(['agent-1', 'agent-2'].map((agent) => each.pickedAt('claude', agent))).toEqual([NOW + 10, NOW + 10])
-      expect(['agent-1', 'agent-2'].map((agent) => each.pickedAt('codex', agent))).toEqual([NOW + 5, 0])
-    }
+    for (const each of [store, opened()]) expect(['agent-1', 'agent-2'].map((agent) => each.pickedAt(agent))).toEqual([NOW + 5, 0])
     await store.pickFor('agent-1', NOW + 20)
-    expect(['agent-1', 'agent-2'].map((agent) => store.pickedAt('claude', agent))).toEqual([NOW + 20, NOW + 10])
-    // A folder that is gone is no pick.
-    now = NOW + 30
-    await store.use('claude', 'nobody')
-    expect(store.pickedAt('claude', 'agent-2')).toBe(NOW + 10)
+    expect(store.pickedAt('agent-1')).toBe(NOW + 20)
   })
 
   it('a stop that was answered, over a restart too, until its reset', async () => {
@@ -920,7 +913,7 @@ describe('what the switch keeps', () => {
   it('256 agents at most, the newest', async () => {
     const store = await started()
     for (let i = 0; i <= 256; i++) await store.pickFor(`agent-${i}`, NOW + i)
-    expect([store.pickedAt('claude', 'agent-0'), store.pickedAt('claude', 'agent-1')]).toEqual([0, NOW + 1])
+    expect([store.pickedAt('agent-0'), store.pickedAt('agent-1')]).toEqual([0, NOW + 1])
     expect(kept().picks).toHaveLength(256)
   })
 

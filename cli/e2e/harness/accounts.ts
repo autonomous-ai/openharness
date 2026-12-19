@@ -42,7 +42,9 @@ export class AccountsDaemon {
 
   /** Nobody is signed in to either System default. */
   static async start(): Promise<AccountsDaemon> {
-    const d = await IsolatedDaemon.create()
+    const d = await IsolatedDaemon.create({ submissionGate: true })
+    // Codex runs a conversation's SessionStart inside its first turn.
+    d.engineConfig.lazySessionStart = true
     // Where System default really keeps Claude Code's conversations: an account's folder has them in it.
     d.engineConfig.claudeProjectsDir = d.env.CLAUDE_PROJECTS_DIR = join(d.env.HOME!, '.claude', 'projects')
     mkdirSync(d.engineConfig.claudeProjectsDir, { recursive: true, mode: 0o700 })
@@ -202,6 +204,22 @@ export class AccountAgent {
     const created = await client.request('agent_create', { engine: a.engine, cwd, bypassPermission: true, ...(a.home ? { [homeField(a.engine)]: a.home } : {}) }, 90_000)
     if (created.error) throw new Error(`agent_create: ${JSON.stringify(created)}`)
     const agent = new AccountAgent(on, a, created.agent.id, cwd)
+    await agent.bound(from)
+    await agent.turn('before the limit')
+    return agent
+  }
+
+  /** One the person starts by hand on that account, in a terminal of Harness: the variable typed before Claude Code's name. */
+  static async typed(on: AccountsDaemon, a: TestAccount): Promise<AccountAgent> {
+    const { d, client } = on, from = d.log().length
+    const cwd = join(d.projectsDir, `typed-${a.id}-${from}`)
+    mkdirSync(cwd)
+    const opened = await client.request('agent_create', { engine: 'terminal', cwd }, 60_000)
+    if (opened.error) throw new Error(`agent_create: ${JSON.stringify(opened)}`)
+    const agent = new AccountAgent(on, a, opened.agent.id, cwd)
+    const { tmuxPane } = await until('the terminal', async () => { const its = await agent.row(); return its.status === 'active' && its.tmuxPane ? its : null }, 60_000, 50)
+    await d.tmux.run('send-keys', '-t', tmuxPane, '-l', `CLAUDE_CONFIG_DIR='${a.home}' claude`)
+    await d.tmux.run('send-keys', '-t', tmuxPane, 'Enter')
     await agent.bound(from)
     await agent.turn('before the limit')
     return agent

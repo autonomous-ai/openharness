@@ -85,9 +85,9 @@ const link = (name: string): void => { linkClaudeProfile(folder(name), '') }
 
 /** The daemon's part in a switch, where a case doesn't say otherwise: an idle agent, and everything asked of it is done. */
 const IDLE: Look = { state: 'idle', dialog: null, commands: 0 }
-const CORE: Pick<AccountsDeps['door'], 'moves' | 'look' | 'settled' | 'closeLimitMenu' | 'restart' | 'say' | 'queued'> = {
+const CORE: Pick<AccountsDeps['door'], 'moves' | 'look' | 'settled' | 'closeLimitMenu' | 'restart' | 'say'> = {
   moves: async () => true, look: async () => IDLE, settled: async () => IDLE, closeLimitMenu: async () => false,
-  restart: async ({ sessionId }) => ({ ran: 'new', sessionId }), say: async () => 'taken', queued: async () => false,
+  restart: async ({ sessionId }) => ({ ran: 'new', sessionId }), say: async () => 'taken',
 }
 /** Whom the service follows for the end of a turn, and that end. */
 let turns: { agentIds: string[]; end(agentId: string): void; answered(agentId: string): void }
@@ -821,6 +821,19 @@ describe('an agent that stops at its limit', () => {
     expect(await choices(after)).toEqual([])
   })
 
+  it.each(['work', 'spare'])('is offered the same by a service that starts again, also when %s was picked for new agents since', async (name) => {
+    const before = up()
+    stop(before)
+    await soon(() => expect(before.published).toHaveLength(1))
+    await list(before)
+    expect(await before.ask('accounts_update', { engine: 'claude', action: 'use', id: idOf(name) })).not.toHaveProperty('error')
+    const offer = before.published.at(-1)
+    expect(offer).toEqual(['one', { accountState: offered() }])
+    const after = up()
+    after.tell({ kind: 'running', session: row() })
+    await soon(() => expect(after.published.at(-1)).toEqual(offer))
+  })
+
   it('that another engine took the place of has nothing of it on its row, nor has a service that starts again', async () => {
     const { parts, shown } = keeping(row()), other = row({ engine: 'hermes' })
     let isGone = false
@@ -1002,6 +1015,26 @@ describe('an agent that stops at its limit', () => {
       await pick({ stop: id, action: 'switch' })
       await soon(() => expect(last()).toMatchObject({ show: 'refused', why: 'went_back' }))
       expect(await choices(service)).toMatchObject([{ agentId: 'one', state: { stop: id, why: 'went_back' } }])
+    })
+
+    it.each(['before', 'after'])('and stays in another conversation, which its row says just %s the end: the row says that it did not switch', async (when) => {
+      const id = await offeredOne(), other = '00000000-0000-4000-8000-000000000002'
+      const there = (): void => service.tell({ kind: 'running', session: agent })
+      instead = [async () => {
+        agent = { ...agent, claudeHome: join(home, 'spare'), sessionId: other, transcriptPath: join(home, 'spare', 'projects', 'p', `${other}.jsonl`) }
+        if (when === 'before') there()
+        return { ran: 'new', sessionId: other }
+      }, async () => ({ refused: 'other' })]
+      await pick({ stop: id, action: 'switch' })
+      const isSaid = () => expect(last()).toMatchObject({ show: 'refused', why: 'unsure', stop: id })
+      await soon(isSaid)
+      if (when === 'after') there()
+      await settled()
+      isSaid()
+      // Its choice was for the other conversation, and the line goes with the next turn.
+      turns.end('one')
+      await soon(() => expect(service.published.at(-1)).toEqual(['one', {}]))
+      expect(await choices(service)).toEqual([])
     })
 
     it('a second tap while the first is under way', async () => {

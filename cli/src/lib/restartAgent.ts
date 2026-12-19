@@ -9,6 +9,7 @@
  * `releaseRoute`, `registry.updateProcessIdentity`, `clearPaneRemainOnExit`, and `announceSession`.
  */
 
+import { ResumePreparationError } from '../engines/facets/resumeRepair.js'
 import type { AgentEngine } from '../engines/types.js'
 import type { RegisteredSession, ProcessIdentity } from './registry.js'
 import type { TerminateOutcome } from './deleteAgentFallback.js'
@@ -187,6 +188,8 @@ export async function restartAgent(
   const resumeSessionId = session.sessionId || undefined
   if (resumeSessionId && deps.prepareResume) {
     try { await deps.prepareResume() } catch (error) {
+      // Its kind alone: the message can hold a path, and a restart into another home answers without the detail.
+      deps.log(`[restart] ${session.engine} could not prepare its conversation: ${error instanceof ResumePreparationError ? error.kind : errorKind(error)}`)
       return { ok: false, detail: `could not prepare ${session.engine} session for resume: ${error instanceof Error ? error.message : error}` }
     }
   }

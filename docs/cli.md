@@ -537,7 +537,7 @@ The agent stays the same one, in its pane, with its conversation:
    were. Where that folder has another copy that went its own way, nothing is replaced and nothing is switched.
 3. The engine starts again there, in the same conversation. If it doesn't come back, the core starts it again on the old
    account.
-4. After a limit it is told to go on, once, unless a message of the person's is already queued. An agent moved at no
+4. After a limit it is told to go on, once, unless a message of the person's is already on its way. An agent moved at no
    limit is told nothing.
 
 A switch that a restart of Harness cut off goes on from its last step, and nothing is said twice.

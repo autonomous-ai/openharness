@@ -56,18 +56,39 @@ static void page_went(ht_needs_t *n, bool was_open, bool sent, bool open, uint32
             if (n->row[i].state == HT_NEED_OPENED) n->row[i].state = HT_NEED_ASIDE;
     }
 }
+uint32_t ht_since_ms(uint32_t now, uint32_t then)
+{
+    const uint32_t d = now - then;
+    return d > UINT32_MAX - 60000u ? 0 : d;
+}
+// The row's pair walked to `now` from (age_s, got_ms) by the whole seconds since, the ms left in got_ms: the age it
+// reads stays to the ms, age_s to 99 days at most.
+static void walk(ht_need_t *row, uint32_t age_s, uint32_t got_ms, uint32_t now)
+{
+    const uint32_t on = ht_since_ms(now, got_ms) / 1000u;
+    row->age_s = age_s + on < HT_NEEDS_AGE_MAX_S ? age_s + on : HT_NEEDS_AGE_MAX_S;
+    row->got_ms = got_ms + on * 1000u;
+}
+void ht_needs_roll(ht_needs_t *n, uint32_t now)
+{
+    for (int i = 0; i < n->count; i++)
+        if (ht_since_ms(now, n->row[i].got_ms) >= 86400000u) walk(&n->row[i], n->row[i].age_s, n->row[i].got_ms, now);
+}
 bool ht_needs_replace(ht_needs_t *n, const ht_need_t *rows, int count, int total, uint32_t now)
 {
     char old_id[HT_NEEDS_MAX][sizeof n->row[0].id] = {{0}};
     uint8_t old_state[HT_NEEDS_MAX] = {0};
     uint16_t old_scroll[HT_NEEDS_MAX] = {0};
     uint8_t old_pick[HT_NEEDS_MAX] = {0};   // the key picked, + 1: kept by key, wherever the list puts that choice
+    uint32_t old_age[HT_NEEDS_MAX] = {0}, old_got[HT_NEEDS_MAX] = {0};
     int old_count = n->count, page = n->index;
     for (int i = 0; i < old_count; i++) {
         memcpy(old_id[i], n->row[i].id, sizeof old_id[i]);
         old_state[i] = n->row[i].state;
         old_scroll[i] = n->row[i].scroll;
         old_pick[i] = n->row[i].pick ? (uint8_t)(n->row[i].opt[n->row[i].pick - 1].key + 1) : 0;
+        old_age[i] = n->row[i].age_s;
+        old_got[i] = n->row[i].got_ms;
     }
     // The daemon answers a pick with its list at once, taken or refused: the first list after its frame went. The row's
     // text says what came of it, and its choices are picked anew. One while the frame waits on a busy link keeps both.
@@ -81,11 +102,14 @@ bool ht_needs_replace(ht_needs_t *n, const ht_need_t *rows, int count, int total
         row->state = row->take ? HT_NEED_AHEAD : HT_NEED_BEHIND;
         row->scroll = 0;
         row->pick = 0;
+        row->got_ms = now;
         // Once on the glass, it is never ahead again, whatever the list says, a ring too.
         for (int j = 0; j < old_count; j++) {
             if (strcmp(old_id[j], row->id)) continue;
             if (old_state[j] == HT_NEED_OPENED || old_state[j] == HT_NEED_ASIDE) row->state = old_state[j];
             row->scroll = old_scroll[j];
+            // When it asked does not move: a later frame's whole seconds would turn 4m back to 3m. Its pair walks on.
+            walk(row, old_age[j], old_got[j], now);
             for (int k = 0; old_pick[j] && !(picked && !strcmp(row->id, n->sending)) && k < row->opts; k++)
                 if (row->opt[k].key + 1 == old_pick[j]) row->pick = (uint8_t)(k + 1);
         }
@@ -110,6 +134,7 @@ bool ht_needs_replace(ht_needs_t *n, const ht_need_t *rows, int count, int total
     if (said < 0 || n->row[said].act & HT_NEED_PICK) n->line_id[0] = 0;
     return rings;
 }
+uint64_t ht_need_age_ms(const ht_need_t *r, uint32_t now) { return (uint64_t)r->age_s * 1000u + ht_since_ms(now, r->got_ms); }
 bool ht_needs_drop(ht_needs_t *n, const char *id, uint32_t now)
 {
     int at = find(n, id);

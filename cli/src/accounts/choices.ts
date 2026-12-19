@@ -14,7 +14,6 @@ import { isDeepStrictEqual } from 'node:util'
 import type { AgentView } from '../core/api.js'
 import { accountHome } from '../lib/accountHome.js'
 import { errorKind } from '../lib/log.js'
-import { within } from '../lib/pathContainment.js'
 import { blocked, cooldownOf, counts, nextAccount, showsRoom, untilOf, type Candidate } from './rules.js'
 import { byPlace } from './shared.js'
 import type { FoundStop } from './stops.js'
@@ -244,7 +243,7 @@ export function createChoices(deps: ChoiceDeps): Choices {
       if (before && at === before.stop.at) return
       // Its turn ended again since.
       if (before && at > before.stop.at) end(before)
-      if (!stop || !counts(stop, { pickedAt: store.pickedAt(stop.engine, agentId), handled: store.handled(stop.id), now: now() })) return
+      if (!stop || !counts(stop, { pickedAt: store.pickedAt(agentId), handled: store.handled(stop.id), now: now() })) return
       const its: Open = { row, stop, model: found.model ?? row.model, shown: null, again: Infinity }
       // One that is over already is still a limit of its account.
       if (at > Math.max(open.get(agentId)?.stop.at ?? 0, done.get(agentId) ?? 0)) open.set(agentId, its)
@@ -329,22 +328,34 @@ function createRound({ store, identity: read, reading }: ChoiceDeps): Round {
   }
 }
 
+/** The home a conversation is in. Claude Code names it as it was typed, so it is looked at where its text is no account's. */
+const homeOf = ({ engine, transcriptPath }: AgentView): string | undefined =>
+  (engine === 'codex' ? /^(.+)[\\/]sessions[\\/]/ : /^(.+)[\\/]projects[\\/]/).exec(transcriptPath ?? '')?.[1]
+
 /** The account [row]'s agent runs on, of [accounts], the list of its engine: by its home, and where the row has none, as of
- *  an agent started by hand, by the folder its conversation is in. Null: none of them. Rejects when that can't be told, as
- *  while a folder doesn't answer. */
+ *  an agent started by hand, by the one its conversation is in. Null: none of them, or one the core would not take the agent
+ *  from (core/agents/restartHome.ts `prepareHomeRestart`): its conversation has to be in its home, and a Codex whose row
+ *  names none is launched in System default. Rejects when that can't be told, as while a folder doesn't answer. */
 export async function accountOf(row: AgentView, accounts: readonly Account[], { home = accountHome(), env = launchEnv }: DefaultsDeps = {}): Promise<Account | null> {
-  const { engine, transcriptPath } = row, its = (engine === 'codex' ? row.codexHome : row.claudeHome) ?? null
-  const added = accounts.filter((account) => account.home !== null)
-  const named = added.find((account) => its !== null ? account.home === its : transcriptPath && within(account.home!, transcriptPath))
+  const { engine, transcriptPath } = row, its = (engine === 'codex' ? row.codexHome : row.claudeHome) ?? null, inHome = homeOf(row)
+  if (its !== null && transcriptPath && inHome !== its) {
+    const [own, there] = await Promise.all([see(its), inHome === undefined ? null : see(inHome)])
+    if (!own || own.real !== there?.real) return null
+  }
+  const at = its ?? inHome
+  if (at === undefined) return null
+  const added = its === null && engine === 'codex' ? [] : accounts.filter((account) => account.home !== null)
+  const named = added.find((account) => account.home === at)
   if (named) return named
-  const folder = its === null ? null : await see(its)
-  if (its === null ? !transcriptPath : !folder) return null
+  const folder = await see(at)
+  if (!folder) return null
   let silent: unknown
   for (const account of [...added, ...accounts.filter((each) => each.home === null)]) {
     const path = account.home ?? defaultFolders(engine as AccountEngine, home, await env())[0]
     try {
       const there = await see(path)
-      if (there && (folder ? isOne(there, folder) : [path, there.path, there.real].some((each) => within(each, transcriptPath!)))) return account
+      // The core finds the home of a row with none by its real path alone.
+      if (there && (its === null ? there.real === folder.real : isOne(there, folder))) return account
     } catch (error) { silent = error }
   }
   if (silent) throw silent

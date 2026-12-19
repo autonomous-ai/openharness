@@ -711,6 +711,22 @@ describe('USB dial fleet', () => {
     } finally { await f.fleet.stop() }
   })
 
+  it('a question\'s frame rings a dial that holds no Needs you rows, while one is attached', async () => {
+    const f = fixture()
+    f.host.needRows = () => []
+    try {
+      f.fleet.start()
+      await vi.waitFor(() => expect(f.ports).toHaveLength(2))
+      const rows = () => [f.fleet.wantsNeeds(), f.fleet.ringsByFrame()]
+      expect(rows()).toEqual([false, false])
+      const [rowed, framed] = f.ports
+      rowed.say({ t: 'hello', product: 'harness', mac: rowed.path, fw: 'fixture', proto: 3, needs: 'v1' })
+      await vi.waitFor(() => expect(rows()).toEqual([true, false]))
+      framed.say({ t: 'hello', product: 'harness', mac: framed.path, fw: 'fixture', proto: 3 })
+      await vi.waitFor(() => expect(rows()).toEqual([true, true]))
+    } finally { await f.fleet.stop() }
+  })
+
   it('viewChanged reaches each attached dial', async () => {
     const f = fixture()
     try {

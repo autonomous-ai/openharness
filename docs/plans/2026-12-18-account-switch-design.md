@@ -178,7 +178,8 @@ readers stay as they are.
 A stop counts only when all of these hold; otherwise it rings as today:
 
 - its window is one that counts (Decisions) and its reset is still ahead;
-- it came after the person last picked an account for that agent or machine;
+- it came after the person last picked an account for that agent. The account for new agents never answers a stuck
+  agent's choice: only a pick for that agent does, also after a restart;
 - it has not been handled already (by agent and the stop's own time);
 - the account is the one that agent was launched on.
 
@@ -252,13 +253,17 @@ One at a time on a machine. For an agent:
    starts but cannot go on there, in another conversation or refused, the service sends it back the same way. The row
    says why. Never a fresh conversation.
 6. **Send "Continue where you left off. Use the same models as before, subagents too." once**, to the agent that hit the
-   limit, when the core says it is ready and its session id is the same. If the person's own message is already queued
-   for it, that message carries the work on and this one is not sent: either way the engine sends the prompt the limit
+   limit, when the core says it is ready and its session id is the same. If the person's own message is already on its way
+   to it, also one whose turn hasn't started, that message carries the work on and this one is not sent: either way the engine sends the prompt the limit
    cut off with it. If it is not known whether it was taken, it is not sent again, and the row says so.
 7. The pane shows `Switched from <A> (limit) to <B> · same conversation`, without `(limit)` when there was none.
 
 A daemon that restarts midway reads the switch's saved step: before step 5 it is dropped, after it the agent's own row
 says which home it is on, and the message is sent only if it was never handed to the core.
+
+**A known limit:** Codex runs no hook before its first prompt. When the whole daemon dies just as a Codex starts in the new
+home, nobody can say which account it is on until then. The row says so, it is told nothing, and the person's next message
+settles it. Claude Code says it as it starts, and goes on by itself.
 
 **Subagents and teams.** Harnesses the agent started keep running in their own panes. Subagents inside the engine come
 back with the session, on the models its transcript and settings name. A test on each engine checks that the model asked
@@ -593,7 +598,7 @@ Each is a test that fails first, in the part that owns it.
 
 | Case | Expected |
 |---|---|
-| A limit before the person's last pick | No choice, no switch |
+| A limit before the person's last pick for that agent | No choice, no switch |
 | A hand switch or pick while an automatic one waits | The hand one wins |
 | API key, token or unknown identity | Rings as today |
 | A key, a token, another address, another service or `apiKeyHelper` in the account folder's `settings.json`, or another `model_provider` in its `config.toml` | Rings as today, and never a destination |
@@ -610,7 +615,7 @@ Each is a test that fails first, in the part that owns it.
 | Two agents on one account stop together | One cooldown, two choices; automatic moves both, one after another |
 | Unsent text in the box | Nothing closed; the row says why |
 | Background commands running | A tap goes ahead after the line; automatic asks |
-| A message of the person's already queued | Delivered once, in place of the continue message |
+| A message of the person's already on its way | Delivered once, in place of the continue message |
 | The engine's limit menu open | Closed first, then switched |
 | A turn that starts between the copy and the stop | Nothing closed; copied again, three times at most |
 | A message sent during the restart | Held, and delivered once to the engine that runs after it |
@@ -765,7 +770,7 @@ here.
 8. With the automatic setting on, new agents skip an account at its limit.
 9. Folders today's list finds by itself are never a destination until the person adds them.
 10. Cooldowns reach linked machines only. Another machine meets the limit once itself.
-11. A message of the person's already queued takes the place of "Continue where you left off. Use the same models as
+11. A message of the person's already on its way takes the place of "Continue where you left off. Use the same models as
     before, subagents too."
 12. A fork of a switched conversation counts as switched: it holds the first account's conversation, and would ask.
 13. Folders made by today's `Add Claude account…` are Harness's own: they get the person's setup like a new one, and

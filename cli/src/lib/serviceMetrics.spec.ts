@@ -16,6 +16,16 @@ describe('SERVICE_METRICS', () => {
     expect([...SERVICE_METRICS].filter(name => name.includes('hachi'))).toEqual([])
   })
 
+  it('lets the accounts service count its switches, and a stop with another account offered or every one at its limit', () => {
+    // It counts through core.count from its own process (#5661): a name outside the set is refused.
+    for (const name of ['account_switch_claude_tap_done', 'account_switch_codex_agent_went_back',
+      'account_switch_claude_auto_server_refused', 'account_offered_claude', 'account_offered_codex',
+      'account_all_limited_claude', 'account_all_limited_codex']) {
+      expect(SERVICE_METRICS.has(name), name).toBe(true)
+    }
+    expect(SERVICE_METRICS.has('account_switch_claude_tap_other')).toBe(false)
+  })
+
   it('a workspaces process may count its clones', () => {
     // The clone registry counts through core.count from its own process (#5664): a name outside the set is refused.
     for (const name of ['clone_ok_5m_to_15m', 'clone_failed_host_key', 'clone_started', 'clone_joined']) expect(SERVICE_METRICS.has(name), name).toBe(true)

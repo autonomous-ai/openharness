@@ -266,7 +266,10 @@ class _VoiceMicButtonState extends State<VoiceMicButton> {
     AppTheme.watch(context);
     // VoiceOver keeps one-finger swipes for itself, so the swipe down that throws a take away
     // never reached the mic: it is a Cancel action here, and the two-finger scrub (onDismiss).
-    final cancel = _face == VoiceMicFace.listening ? widget.onSwipeDown : null;
+    // Busy too: an empty take heard again can be called off while it runs.
+    final cancel = _face == VoiceMicFace.listening || _face == VoiceMicFace.busy
+        ? widget.onSwipeDown
+        : null;
     return Semantics(
       button: true,
       enabled: _live,

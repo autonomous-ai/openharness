@@ -22,6 +22,28 @@ function door(reply: Record<string, unknown> | Error) {
 
 afterEach(() => { vi.useRealTimers() })
 
+describe('a line to the core that does not open', () => {
+  // As on Windows, where the core can wait for a list of the computer's processes that never ends.
+  it.each<[string, (core: ReturnType<typeof createCoreDoor>) => Promise<unknown>]>([
+    ['a link', (core) => core.link('claude', '/fixture/work')], ['a look', (core) => core.look(ROW)],
+    ['a look that waits', (core) => core.settled(ROW, new AbortController().signal)],
+    ['a restart', (core) => core.restart({ row: ROW, sessionId: 's1', home: null, bytes: 1, commandsMayEnd: false, creationId: 'c1' })],
+    ['whether it can move one', (core) => core.moves()],
+  ])('is given up after 20 s, and closed should it open later: %s', async (_, asks) => {
+    vi.useFakeTimers()
+    let opens!: (line: Daemon) => void
+    const close = vi.fn(), request = vi.fn()
+    const asked = asks(createCoreDoor(() => new Promise((resolve) => { opens = resolve }))).then(() => 'answered', (error: AgentClientError) => error.code)
+    await vi.advanceTimersByTimeAsync(19_999)
+    expect(await Promise.race([asked, 'waits'])).toBe('waits')
+    await vi.advanceTimersByTimeAsync(1)
+    expect(await Promise.race([asked, 'waits'])).toBe('TIMEOUT')
+    opens({ machineId: 'machine-1', request, close })
+    await vi.advanceTimersByTimeAsync(0)
+    expect([request.mock.calls.length, close.mock.calls.length, vi.getTimerCount()]).toEqual([0, 1, 0])
+  })
+})
+
 describe('a folder linked through the core', () => {
   it.each(['claude', 'codex'] as const)('%s: answers the path it is linked by', async (engine) => {
     const { core, request, close } = door({ profile: { id: 'x', path: '/fixture/work', label: 'work' } })
@@ -178,6 +200,7 @@ describe('a look at an agent', () => {
   it.each<[string, Record<string, unknown>, Record<string, unknown>]>([
     ['idle', { activity: 'idle', backgroundCommands: 2 }, { state: 'idle', dialog: null, commands: 2 }],
     ['idle, its commands not known', { activity: 'idle', backgroundCommands: null }, { state: 'idle', dialog: null, commands: 0 }],
+    ['idle, a message on its way to it', { activity: 'idle', backgroundCommands: 0, inputUnderWay: true }, { state: 'idle', dialog: null, commands: 0, coming: true }],
     ['working', { activity: 'working' }, { state: 'working', dialog: null, commands: 0 }],
     ['at a dialog', { activity: 'needs_input', dialog: 'account' }, { state: 'asks', dialog: 'account', commands: 0 }],
     ['at a question', { activity: 'needs_input' }, { state: 'asks', dialog: null, commands: 0 }],
@@ -550,20 +573,5 @@ describe('words for an agent', () => {
     const made = daemon(() => ({ state: 'taken' }))
     made.state.down = true
     await expect(made.core.say(AGENT, 'Go on.', INPUT)).rejects.toMatchObject({ code: 'DAEMON_UNREACHABLE' })
-  })
-})
-
-describe('a message that waits for its engine', () => {
-  const daemon = nothingLeft()
-  const agents = [{ id: 'agent-2', waitingFor: 'engine' }, { id: AGENT, waitingFor: null }]
-
-  it.each<[string, boolean]>([[AGENT, false], ['agent-2', true], ['agent-3', false]])('%s: %s', async (id, queued) => {
-    const { core, sent } = daemon(() => ({ agents }))
-    expect(await core.queued(id)).toBe(queued)
-    expect(sent).toEqual([{ type: 'agents_list', payload: {} }])
-  })
-
-  it.each<[Record<string, unknown>, string]>([[{ error: 'UNSUPPORTED' }, 'UNSUPPORTED'], [{}, 'INVALID_REPLY']])('rejects at %j', async (reply, code) => {
-    await expect(daemon(() => reply).core.queued(AGENT)).rejects.toMatchObject({ code })
   })
 })

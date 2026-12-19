@@ -108,8 +108,8 @@ export interface AccountStore {
   held(now: number): Cooldown[]
   /** The ones that changed anything. */
   cool(entries: readonly Cooldown[], now: number): Promise<Cooldown[]>
-  /** When the person last picked for that agent: the account in use here, or one for it alone. 0: never. */
-  pickedAt(engine: AccountEngine, agentId: string): number
+  /** When the person last picked an account for that agent. 0: never. The one in use here is for agents that start. */
+  pickedAt(agentId: string): number
   pickFor(agentId: string, at: number): Promise<void>
   /** Whether that stop was answered, by whoever or whatever. */
   handled(stopId: string): boolean
@@ -155,9 +155,9 @@ interface Folder {
 
 type Limit = Pick<Cooldown, 'engine' | 'key' | 'window' | 'model' | 'until'>
 
-/** `aside`: the limits the person picked an account in spite of. `picked`: when they last picked one. */
+/** `aside`: the limits the person picked an account in spite of. */
 interface Accounts {
-  folders: Folder[]; accounts: SharedAccount[]; aside: Limit[]; picked: Partial<Record<AccountEngine, number>>; heard: Heard[]
+  folders: Folder[]; accounts: SharedAccount[]; aside: Limit[]; heard: Heard[]
 }
 interface PickedFor { agentId: string; at: number }
 /** An answered stop, until it would count no more. */
@@ -266,7 +266,6 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
       for (const folder of ofEngine) delete folder.inUse
       picked.inUse = true
       const now = deps.now()
-      draft.picked[engine] = now
       const at = limits(now).filter((each) => each.engine === engine && each.key === picked.key).map(limitOf)
       const others = draft.aside.filter((each) => each.until > now && !at.some((one) => isSameLimit(one, each)))
       draft.aside = lastEnding([...others, ...at])
@@ -362,8 +361,7 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
       draft.cooldowns = lastEnding(after)
       return draft.cooldowns.filter((each) => !before.some((one) => isDeepStrictEqual(one, each)))
     }),
-    pickedAt: (engine, agentId) =>
-      Math.max(accounts.kept().picked[engine] ?? 0, state.kept().picks.find((each) => each.agentId === agentId)?.at ?? 0),
+    pickedAt: (agentId) => state.kept().picks.find((each) => each.agentId === agentId)?.at ?? 0,
     pickFor: (agentId, at) => change(state, (draft) => {
       draft.picks = newestAgents([...draft.picks.filter((each) => each.agentId !== agentId), { agentId, at }])
     }),
@@ -643,10 +641,6 @@ function accountsFrom(value: Record<string, unknown>, deps: StoreDeps): Accounts
     ],
     accounts: sharedFrom(value.accounts, ANY_TIME),
     aside: items(value.aside).flatMap((entry) => limitFrom(entry, ANY_TIME) ?? []),
-    picked: Object.fromEntries(ENGINES.flatMap((engine) => {
-      const at = fields(value.picked)[engine]
-      return isTime(at, ANY_TIME) ? [[engine, at]] : []
-    })),
     heard: items(value.heard).flatMap((entry) => heardFrom(entry, ANY_TIME) ?? []),
   }
   for (const folder of from.folders) if (folder.home !== null && !folder.removed) stand(from, folder, deps.now())

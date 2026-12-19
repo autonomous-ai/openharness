@@ -6,6 +6,7 @@
 import type { Daemon } from '../agentClient/daemon.js'
 import { TOOL_WATCH_MAX_AGENTS } from '../core/toolWatches.js'
 import { errorKind } from '../lib/log.js'
+import { openInTime } from './coreDoor.js'
 
 /** How often a line that was cut or didn't open is tried again by itself: 1 s later, then twice as long each time. */
 const TRIES_MAX = 6
@@ -44,7 +45,7 @@ export function createTurnWatch({ open, ended, rests, caughtUp, log }: {
   }
 
   async function tellDaemon(): Promise<void> {
-    if (wanted.length) line ??= await open()
+    if (wanted.length) line ??= await openInTime(open)
     // What was asked for while it opened is in this one.
     changed = false
     const ids = wanted, mine = line

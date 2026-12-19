@@ -37,6 +37,7 @@ class SampleRuntime implements SampleHarnessHost {
       connections: _connectionFor,
       machinesOnFile: () => machines,
       transcribe: () => transcriber.transcribe(),
+      voiceStream: () => transcriber.stream,
     );
     _seed(now ?? DateTime.now());
   }
@@ -81,10 +82,12 @@ class SampleRuntime implements SampleHarnessHost {
   SampleConnection connectionFor(String machineId) => _connectionFor(machineId);
 
   /// Voice input for the sample's pager: a microphone that records nothing, heard as
-  /// [transcriber] says.
+  /// [transcriber] says, its words streamed as a real take's are.
   VoiceInputController voiceController() => VoiceInputController(
-    transcriber: (_, _) => transcriber.transcribe(),
+    transcriber: (_, _, {required fallback, required cancel}) =>
+        transcriber.transcribe(fallback: fallback),
     recorder: SampleVoiceRecorder(every: every),
+    stream: transcriber.stream,
   );
 
   // ── the clock ──────────────────────────────────────────────────────────────────────────────

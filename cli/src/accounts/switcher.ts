@@ -30,7 +30,7 @@ import { TAIL_BYTES } from './watch.js'
 
 export interface SwitchDeps {
   store: AccountStore
-  door: Pick<CoreDoor, 'look' | 'settled' | 'closeLimitMenu' | 'restart' | 'say' | 'queued' | 'usage'>
+  door: Pick<CoreDoor, 'look' | 'settled' | 'closeLimitMenu' | 'restart' | 'say' | 'usage'>
   identities: { read(account: Account, fresh?: boolean): Promise<Identity> }
   /** Every agent of this computer, the stopped ones too, as the core itself says now: what it told before may be from before a
    *  restart. Rejects when it can't be asked. */
@@ -124,11 +124,14 @@ interface Job {
   closing?: boolean
   /** It runs on the account it goes to, in its conversation. */
   moved?: boolean
+  /** How many turns had ended as it was told to go on, when that message may have been taken. */
+  told?: number
   finish(end: SwitchEnd): void
 }
 
-/** What an agent's row says, and who asked. `turn`: the one it was too busy with has ended since. */
-interface Shown { state: AccountState; by: SwitchBy; turn?: true }
+/** What an agent's row says, and who asked. `awaits`: the turn it was too busy with, or that of the message to go on, has yet
+ *  to end, and takes nothing off the row. */
+interface Shown { state: AccountState; by: SwitchBy; awaits?: boolean }
 
 /** The two accounts of a switch, and what a session launches with. */
 interface Way { from: Account; to: Account; launch: NodeJS.ProcessEnv }
@@ -272,6 +275,9 @@ export function createSwitcher(deps: SwitchDeps): {
     const { agentId, engine, by } = job.record
     jobs.delete(agentId)
     show(job.record, state)
+    const its = states.get(agentId), why = state?.why
+    // It stays in another conversation, where that message is at work yet.
+    if (its) its.awaits = why === 'busy' || state?.show === 'refused' && why === 'unsure' && job.told === job.turns
     log(`[accounts] ${engine} switch · ${by} · ${end}${state?.why ? ` · ${state.why}` : ''}`)
     if (!open) {
       await forget(agentId)
@@ -554,14 +560,18 @@ export function createSwitcher(deps: SwitchDeps): {
   async function tell(job: Job, look: Look, way: Way): Promise<Over> {
     const { record: { agentId, engine, inputId, stop, said: before, at }, row } = job
     const moved = new Over('done', shown(job, 'moved')), unsure = new Over('done', shown(job, 'moved', { why: 'unsure' }))
-    if (!isTold(job) || look.state === 'working' || await door.queued(agentId)) return moved
+    if (!isTold(job) || look.state === 'working') return moved
+    // Before its conversation is read, which shows a message only once the engine has taken it.
+    const { state, coming } = await door.look(row)
+    if (state === 'working' || coming) return moved
     const lines = await tailOf(row.transcriptPath!)
     // Once it went on, its last turn is another, also when nobody wrote.
     if (stop === null ? askedSince(engine, lines, at) : stopIn(engine, agentId, lines, row.model)?.stop?.id !== stop) return moved
     // An agent that was closed since, or a computer: nobody waits for the work to go on by itself by then.
     if (before || now() - at >= WAIT_MS) return unsure
     await save(job, 'saying', { said: true })
-    const said = await door.say(agentId, MESSAGE, inputId)
+    const { turns } = job, said = await door.say(agentId, MESSAGE, inputId)
+    if (said !== 'rejected') job.told = turns
     if (engine === 'claude') {
       const after = await inTime(SCREEN_MS, (signal) => door.settled(row, signal)).catch((error: unknown) => {
         log(`[accounts] agent not looked at · ${errorKind(error)}`)
@@ -652,6 +662,8 @@ export function createSwitcher(deps: SwitchDeps): {
       await typed(job)
       look = await doing()
     }
+    // The limit's menu can be drawn after the first try to close it, as when a message met the limit as well.
+    if (look?.state === 'asks' && look.dialog === null && await door.closeLimitMenu(row)) look = await doing()
     job.gone.signal.throwIfAborted()
     const state = look?.state ?? 'working'
     if (named && (state === 'working' || state === 'asks')) {
@@ -702,7 +714,7 @@ export function createSwitcher(deps: SwitchDeps): {
     if (!key) throw refused(job, 'busy')
     const last = await lastTurn(job.row), stop = last?.stop
     // Back on an account at its limit there is nothing to go on with.
-    if (!job.back && !job.stop && stop && counts(stop, { pickedAt: store.pickedAt(engine, stop.agentId), handled: store.handled(stop.id), now: now() })) {
+    if (!job.back && !job.stop && stop && counts(stop, { pickedAt: store.pickedAt(stop.agentId), handled: store.handled(stop.id), now: now() })) {
       job.stop = stop
       job.record.stop = stop.id
     }
@@ -854,10 +866,10 @@ export function createSwitcher(deps: SwitchDeps): {
         return wake(job)
       }
       if (!was) return
-      const { show: what, why } = was.state, moved = what === 'moved'
+      const moved = was.state.show === 'moved'
       if (moved && error) {
         void firstTurn(row, was).catch((failed: unknown) => { log(`[accounts] ${row.engine} turn not read · ${errorKind(failed)}`) })
-      } else if (why === 'busy' && !was.turn) was.turn = true
+      } else if (was.awaits) was.awaits = false
       else if (moved || !error) show({ agentId: row.agentId, by: was.by }, null)
     },
     dismiss(agentId, stopId) {

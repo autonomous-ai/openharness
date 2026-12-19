@@ -29,10 +29,10 @@
  * Asked only for a Codex hook from a caller not yet told, a daemon's session's start, a turn's while it has no client or
  * no tab, and a Codex session the scan finds on no terminal (observed.ts).
  */
-import { agentCommandOwnershipSnapshot } from '../../lib/engineBin.js'
+import type { AgentCommandOwnershipSnapshot } from '../../lib/engineBin.js'
 import { commandOf, engineProcessMatch } from '../../lib/processTable.js'
 import { codexServer } from '../../lib/sessionSearch/externals/codex.js'
-import { folderKey, listProcesses, processCwds } from '../../lib/sessionSearch/externals/support.js'
+import { engineFiles, folderKey, listProcesses, processCwds } from '../../lib/sessionSearch/externals/support.js'
 import type { RunningProcess } from '../../lib/sessionSearch/externals/types.js'
 import type { Outer, Pane } from './adapter.js'
 import type { Nested, NestedLookup, NestedPlace } from './outer.js'
@@ -71,6 +71,8 @@ export interface CodexServedDeps {
   /** The machine's processes with their arguments, and on Windows their starts (externals/support.ts listProcesses);
    *  none when unreadable. */
   processes(): Promise<readonly (RunningProcess & { startMarker?: string })[]>
+  /** Which files each engine's commands are (externals/support.ts engineFiles). */
+  ownership(): Promise<AgentCommandOwnershipSnapshot>
   /** The folder of each of these processes, as the kernel resolved it (externals/support.ts processCwds); a process whose
    *  folder cannot be read is left out. */
   cwds(pids: readonly number[]): Promise<ReadonlyMap<number, string>>
@@ -103,7 +105,7 @@ export async function codexServed(asks: readonly ServedAsk[], deps: CodexServedD
   // caller would be no server, and the daemon's hooks placed by the first TUI's hints.
   if (!rows.length) throw new Error('process table not read')
   const byPid = new Map(rows.map((row) => [row.pid, row]))
-  const ownership = agentCommandOwnershipSnapshot()
+  const ownership = await deps.ownership()
   const codex = new Set(rows.filter((row) => engineProcessMatch(row, 'codex', ownership).score > 0).map((row) => row.pid))
   // The hook's own shell, where it did not exec, is passed: its caller is the server still.
   const servers = asks.map(({ pid }) => {
@@ -226,7 +228,8 @@ export function servedLookup(
   platform: NodeJS.Platform, nesting: Pick<CodexServedDeps, 'madeBy' | 'nested'> = {},
 ): (asks: readonly ServedAsk[]) => Promise<(Served | undefined)[]> {
   const deps: CodexServedDeps = {
-    platform, processes: listProcesses, cwds: processCwds, tty: readTtyName, apps: learnApps, folder: folderKey, ...nesting,
+    platform, processes: listProcesses, cwds: processCwds, tty: readTtyName, apps: learnApps, folder: folderKey,
+    ownership: engineFiles(platform), ...nesting,
   }
   return (asks) => codexServed(asks, deps)
 }

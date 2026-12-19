@@ -33,7 +33,7 @@ import {
   LIST_LIMIT, ancestry, argvSubcommand, engineProcess, ownerRecord, parseOwnerRecord, readSql, checkedSql, rowsOf, splitCounts,
   storeStamp, tableColumns, tally, type Counting, type SqlRead, type Tally,
 } from './opencode.js'
-import { absoluteFolder, entries, epochMs, readJson, record, text } from './support.js'
+import { absoluteFolder, entries, epochMs, readJson, record, text, ownershipOf } from './support.js'
 import type { ExternalProvider, ExternalSession, OwnerClaim, ProcessView, RunningProcess, ScanContext } from './types.js'
 import { externalEvidenceActive, externalReadFailed } from '../evidence.js'
 
@@ -424,7 +424,7 @@ export function hermesProvider(options: HermesOptions): ExternalProvider & Count
     async owners(view: ProcessView): Promise<OwnerClaim[]> {
       const processes = await view.list()
       const byPid = new Map(processes.map((row) => [row.pid, row]))
-      const isHermes = engineProcess('hermes')
+      const isHermes = engineProcess('hermes', await ownershipOf(view))
       const active = await activeProfile(root)
       const homes = await hermesHomes(root, active)
       // A plain `hermes` runs in the sticky profile: ask its store first.

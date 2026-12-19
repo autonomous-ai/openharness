@@ -51,7 +51,7 @@ export function cooldownOf(stop: Stop, key: string): Cooldown {
   return { engine, key, window, ...(model === null ? {} : { model }), until: untilOf(stop), hitAt: at }
 }
 
-/** Whether [stop] is one to answer: it came after the person last picked an account, nobody has answered it, and its reset
+/** Whether [stop] is one to answer: it came after the person last picked an account for its agent, nobody has answered it, and its reset
  *  is ahead. */
 export const counts = (stop: Stop, { pickedAt, handled, now }: { pickedAt: number; handled: boolean; now: number }): boolean =>
   !handled && stop.at > pickedAt && untilOf(stop) > now

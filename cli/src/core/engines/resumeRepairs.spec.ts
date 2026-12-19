@@ -7,6 +7,7 @@ import { controlTranscriptEvidence } from '../../engines/transcriptBindings.js'
 import { RESUME_REPAIR_CAPABILITIES, RESUME_REPAIR_LOCATE, RESUME_REPAIR_PREPARE, repairDirectory, repairFile,
   type RepairAnswer, type RepairPreparation } from '../../engines/worker/resumeRepairProtocol.js'
 import { codexSessionMeta } from '../../testing/codexRollout.js'
+import { SPELLINGS, spelled } from '../../testing/otherSpelling.js'
 import { createResumeRepairs } from './resumeRepairs.js'
 
 vi.mock('node:fs', async real => ({ ...await real<object>(), linkSync: vi.fn((await real<typeof import('node:fs')>()).linkSync) }))
@@ -62,6 +63,13 @@ it('publishes only after the held tail drains, sets its byte in the same turn, a
   expect(readdirSync(join(t.home, 'state'))).toEqual([])
   t.prepared(undefined)
   expect(await t.repairs.prepare(t.source, () => true)).toEqual({ repairedItems: 0 })
+})
+
+it.for(SPELLINGS)('publishes in a home given by %s, the rollout named by its real path', async (way, { skip }) => {
+  const t = setup(), typed = spelled(t.home, way)
+  if (typed === null) return skip('this disk has no such name')
+  expect(await t.repairs.prepare({ ...t.source, codexHome: typed }, () => true)).toMatchObject({ repairedItems: 1 })
+  expect(readFileSync(t.file, 'utf8')).not.toContain('relay-id')
 })
 
 it.each(['cancelled', 'lost_reply', 'stale_worker', 'expired_hold', 'source_changed', 'stage_changed'] as const)('never publishes after %s', async why => {

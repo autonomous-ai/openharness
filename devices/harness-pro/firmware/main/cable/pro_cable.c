@@ -284,6 +284,7 @@ static void send_hello(void)
     msg_settings(&root);
     msg_string(&root, "needs", "v1");
     msg_string(&root, "needsPick", "v1");   // the card draws a menu row's choices and sends needs.pick (#5326)
+    msg_string(&root, "needsAge", "v1");    // a row's ageS may pass a day, to 99: the card and Notices show it (#5735)
     msg_string(&root, "clock", "v1");
     msg_string(&root, "wake", "v1");
     msg_string(&root, "glass", "v1");   // dark only after `sleep`, the button's hold or the locked minute (#5553)
@@ -964,8 +965,8 @@ static void handle_needs(const cJSON *p)
         if (n >= HT_NEEDS_MAX) break;
         ht_need_t *row = &rows[n];
         memset(row, 0, sizeof *row);
-        // Nothing shows the age or the machine, but a row whose `ageS` is not 0..86400 or whose `machine` does not fit
-        // is malformed and dropped whole, as the round's.
+        // Nothing shows the machine, but a row whose `ageS` is not 0..99 days (needsAge, #5735) or whose `machine` does
+        // not fit is malformed and dropped whole, as the round's.
         const cJSON *age = cJSON_GetObjectItemCaseSensitive(it, "ageS");
         const char *kind = str_of(it, "kind");
         if (!need_text(it, "id", row->id, sizeof row->id, true) ||
@@ -975,7 +976,8 @@ static void handle_needs(const cJSON *p)
             !need_text(it, "engine", row->engine, sizeof row->engine, false) ||
             !need_text(it, "text", row->text, sizeof row->text, true) ||
             !need_text(it, "where", row->where, sizeof row->where, false) || !kind ||
-            !cJSON_IsNumber(age) || !(age->valuedouble >= 0 && age->valuedouble <= 86400)) continue;
+            !cJSON_IsNumber(age) || !(age->valuedouble >= 0 && age->valuedouble <= HT_NEEDS_AGE_MAX_S)) continue;
+        row->age_s = (uint32_t)age->valuedouble;
         if (!strcmp(kind, "card")) row->kind = HT_NEED_CARD;
         else if (!strcmp(kind, "wait")) row->kind = HT_NEED_WAIT;
         else if (!strcmp(kind, "pane")) row->kind = HT_NEED_PANE;
