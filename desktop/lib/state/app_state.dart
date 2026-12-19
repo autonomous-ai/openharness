@@ -489,8 +489,12 @@ Map<String, dynamic> eventWithClearPayload(
 /// An agent's stop at its account's limit that the person is asked about. Kept once it is over, so that the same one, told
 /// again by a service that restarted, alerts nobody twice.
 class _AccountStop {
-  _AccountStop(this.id, {required this.isRead, required this.takesQuestions})
-    : hasQuestion = takesQuestions;
+  _AccountStop(
+    this.id, {
+    required this.isRead,
+    required this.takesQuestions,
+    required this.questionId,
+  });
 
   final String id;
   bool isOpen = true, isRead;
@@ -502,8 +506,9 @@ class _AccountStop {
   /// agent has gone on, though the stop has no answer, and asks for itself.
   bool takesQuestions;
 
-  /// Whether the question that is open, or was last, is about it.
-  bool hasQuestion;
+  /// The question about it, by its request id: told again after a lost link, it still is. One that this window first
+  /// hears of beside a switch that was not made can't be told from the agent's own, and is taken for that.
+  String? questionId;
 }
 
 class MachineState {
@@ -12388,6 +12393,9 @@ class AppNotifier extends ChangeNotifier {
         state.stop!,
         isRead: state.isOffer && questionNotificationRead(machineId, agent.id),
         takesQuestions: state.isOffer,
+        questionId: state.isOffer
+            ? questionFor(machineId, agent.id)?.requestId
+            : null,
       );
       // The engine may have asked about this same limit already.
       if (questionFor(machineId, agent.id) == null) {
@@ -12400,7 +12408,9 @@ class AppNotifier extends ChangeNotifier {
     // It was answered: should that come to nothing, it is asked again.
     if (state != null) known.isRead = false;
     // And so was the engine's question about it, which can stay on its screen.
-    if (known.hasQuestion) _readQuestion(machineId, agent.id);
+    if (questionFor(machineId, agent.id)?.requestId == known.questionId) {
+      _readQuestion(machineId, agent.id);
+    }
     if (agentUnread.kindFor(machineId, agent.id) == AlertKind.needsYou &&
         (questionFor(machineId, agent.id) == null ||
             questionNotificationRead(machineId, agent.id))) {
@@ -23514,13 +23524,14 @@ class AppNotifier extends ChangeNotifier {
                 AgentUnread.keyFor(machineId, agentId),
               );
               final stop = machine._accountStops[agentId];
-              final ofStop = stop != null && stop.isOpen && stop.takesQuestions;
-              stop?.hasQuestion = ofStop;
-              // That limit has alerted already.
-              if (!ofStop) {
+              if (stop != null &&
+                  stop.isOpen &&
+                  (stop.takesQuestions || stop.questionId == asked.requestId)) {
+                // That limit has alerted already.
+                stop.questionId = asked.requestId;
+                if (stop.isRead) _readQuestion(machineId, agentId);
+              } else {
                 _raiseAlert(machine, agentId, AlertKind.needsYou);
-              } else if (stop.isRead) {
-                _readQuestion(machineId, agentId);
               }
             }
           }
