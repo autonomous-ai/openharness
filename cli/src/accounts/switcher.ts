@@ -7,55 +7,39 @@
  * taken for a yes: an account whose folder doesn't answer is none to go to, and an agent whose own can't be told stays.
  */
 import { randomUUID } from 'node:crypto'
-import { realpath, stat } from 'node:fs/promises'
+import { stat } from 'node:fs/promises'
 import type { AgentView } from '../core/api.js'
 import { codexTaskBoundary } from '../engines/codex/normalizer.js'
-import { launchCodexHome, launchHomeOf } from '../lib/engineHomes.js'
 import { errorKind } from '../lib/log.js'
-import { within } from '../lib/pathContainment.js'
 import { answered, leadsTo } from './answered.js'
+import { accountOf } from './choices.js'
 import { claudeFiles } from './claudeFiles.js'
 import { codexFiles } from './codexFiles.js'
 import { copySession, dropParts, type SessionFiles } from './copy.js'
-import type { CoreDoor } from './coreDoor.js'
+import type { CoreDoor, Look, Restarted } from './coreDoor.js'
 import { linesFrom } from './files.js'
 import { blocked, counts, fromReading, newest, nextAccount, type Candidate } from './rules.js'
 import { prepareSetup } from './setup.js'
 import { askedSince, stopIn, type FoundStop } from './stops.js'
-import { isOne, see, type AccountStore } from './store.js'
+import { defaultFolders, type AccountStore } from './store.js'
 import type {
   Account, AccountEngine, AccountState, Cooldown, Identity, Stop, SwitchBy, SwitchEnd, SwitchRecord, SwitchWhy, UsageWindow,
 } from './types.js'
 import { TAIL_BYTES } from './watch.js'
 
-export interface Look { state: 'idle' | 'working' | 'asks' | 'draft' | 'unknown'; dialog: string | null; commands: number }
-export type Restarted =
-  | { ran: 'new' | 'old'; sessionId: string | null } | { ran: 'none' }
-  | { refused: 'working' | 'asks' | 'draft' | 'commands' | 'changed' | 'unsupported' | 'other' }
-
-/** What the switch asks of the daemon (coreDoor.ts). */
-export interface SwitchDoor extends Pick<CoreDoor, 'usage'> {
-  look(row: AgentView): Promise<Look>
-  settled(row: AgentView, signal: AbortSignal): Promise<Look>
-  closeLimitMenu(row: AgentView): Promise<boolean>
-  restart(ask: { row: AgentView; sessionId: string; home: string | null; bytes: number; commandsMayEnd: boolean
-    creationId: string }): Promise<Restarted>
-  say(agentId: string, text: string, inputId: string): Promise<'taken' | 'rejected' | 'unsure'>
-  queued(agentId: string): Promise<boolean>
-}
-
 export interface SwitchDeps {
   store: AccountStore
-  door: SwitchDoor
+  door: Pick<CoreDoor, 'look' | 'settled' | 'closeLimitMenu' | 'restart' | 'say' | 'queued' | 'usage'>
   identities: { read(account: Account, fresh?: boolean): Promise<Identity> }
   /** The agents that run, as the core has them now. Rejects when it can't be asked. */
   live(): Promise<readonly AgentView[]>
   /** The last reading of an account, from whichever computer. Null: none. */
-  reading(engine: AccountEngine, key: string): readonly UsageWindow[] | null
+  reading(engine: AccountEngine, key: string): Promise<readonly UsageWindow[] | null>
   /** Limits that were met on the way, for the other computers. */
   cooled(entries: readonly Cooldown[]): void
   dataDir: string
-  /** What a session launches with: System default is the folder it names. */
+  home: string
+  /** What a session launches with: System default is the folder it names, else the engine's own in `home`. */
   env(): Promise<NodeJS.ProcessEnv>
   now(): number
   log(line: string): void
@@ -135,25 +119,6 @@ interface Way { from: Account; to: Account; launch: NodeJS.ProcessEnv }
 /** After a restart: the account the agent runs on. Null: none, when its engine is `gone`, else it can't be told yet. */
 interface Landed { on: Account | null; gone: boolean }
 
-const defaultFolder = (engine: AccountEngine, launch: NodeJS.ProcessEnv): string => engine === 'codex' ? launchCodexHome(null, launch)
-  : launchHomeOf({ variable: 'CLAUDE_CONFIG_DIR', otherwise: { folder: '.claude' } }, null, launch)
-const folderOf = ({ engine, home }: Account, launch: NodeJS.ProcessEnv): string => home ?? defaultFolder(engine, launch)
-
-/** The one of [accounts] whose folder the agent of [row] runs in. An engine started by hand may have no home in its row:
- *  then its conversation says it. Null: none of them, or it can't be told, as with a folder that doesn't answer. That is never
- *  System default. */
-export async function accountOf(row: AgentView, accounts: readonly Account[], launch: NodeJS.ProcessEnv): Promise<Account | null> {
-  const home = row.engine === 'codex' ? row.codexHome : row.claudeHome, { transcriptPath } = row
-  const only = (found: Account[]): Account | null => found.length === 1 ? found[0] : null
-  if (!home && !transcriptPath) return null
-  const named = accounts.filter((account) => home ? folderOf(account, launch) === home : within(folderOf(account, launch), transcriptPath!))
-  if (named.length) return only(named)
-  // By another path to the same folder: Codex writes its home's real one.
-  const seen = home ? await see(home) : null, real = home ? null : await answered(transcriptPath!, () => realpath(transcriptPath!))
-  const each = await Promise.all(accounts.map((account) => see(folderOf(account, launch)).catch(() => null)))
-  return only(accounts.filter((_, i) => each[i] && (seen ? isOne(each[i], seen) : real !== null && within(each[i].real, real))))
-}
-
 /** What [ask] answers within [ms] and before [gone], else null. Nothing of it is left then: it is told by the signal. */
 async function inTime<T>(ms: number, ask: (signal: AbortSignal) => Promise<T>, gone?: AbortSignal): Promise<T | null> {
   gone?.throwIfAborted()
@@ -207,7 +172,7 @@ export function createSwitcher(deps: SwitchDeps): {
   resume(rows: readonly AgentView[]): Promise<void>
   state(agentId: string): AccountState | null
 } {
-  const { store, door, identities, now, log } = deps
+  const { store, door, identities, home, now, log } = deps
   const jobs = new Map<string, Job>()
   const queue: Job[] = []
   const states = new Map<string, Shown>()
@@ -344,7 +309,7 @@ export function createSwitcher(deps: SwitchDeps): {
   async function begin(job: Job): Promise<void> {
     const { engine, to } = job.record
     await store.look()
-    const from = await accountOf(job.row, store.list(engine), await deps.env())
+    const from = await whichOf(store.list(engine), job.row, await deps.env())
     if (!from) throw refused(job, 'busy')
     job.record.from = from.id
     await save(job, 'waiting', { to: to || from.id })
@@ -356,7 +321,7 @@ export function createSwitcher(deps: SwitchDeps): {
     await isIdle(job)
     const launch = await deps.env()
     await store.look()
-    const from = await accountOf(job.row, store.list(engine), launch)
+    const from = await whichOf(store.list(engine), job.row, launch)
     if (!from) throw refused(job, 'busy')
     const to = await destination(job, from)
     job.gone.signal.throwIfAborted()
@@ -427,6 +392,17 @@ export function createSwitcher(deps: SwitchDeps): {
     return landed(job, way, end)
   }
 
+  const defaultFolder = (engine: AccountEngine, launch: NodeJS.ProcessEnv): string => defaultFolders(engine, home, launch)[0]
+  const folderOf = ({ engine, home }: Account, launch: NodeJS.ProcessEnv): string => home ?? defaultFolder(engine, launch)
+
+  /** The one of [accounts] that the agent of [row] runs on. Null too when that can't be told, as while a folder doesn't answer:
+   *  that is never taken for another account. */
+  const whichOf = (accounts: readonly Account[], row: AgentView, launch: NodeJS.ProcessEnv): Promise<Account | null> =>
+    accountOf(row, accounts, { home, env: async () => launch }).catch((error: unknown) => {
+      log(`[accounts] ${row.engine} agent's account not found · ${errorKind(error)}`)
+      return null
+    })
+
   const filesOf = ({ engine, transcriptPath, sessionId }: AgentView, from: Account, to: Account, launch: NodeJS.ProcessEnv): Promise<SessionFiles> =>
     (engine === 'codex' ? codexFiles : claudeFiles)(folderOf(from, launch), folderOf(to, launch), transcriptPath!, sessionId!)
 
@@ -459,7 +435,7 @@ export function createSwitcher(deps: SwitchDeps): {
 
   /** The one of [accounts] the agent of [row] runs on, once its launch is over. */
   const settledOn = async (row: AgentView | null, accounts: readonly Account[], launch: NodeJS.ProcessEnv): Promise<Account | null> =>
-    row && (!row.launch || row.launch.state === 'ready' && !row.launch.home) ? accountOf(row, accounts, launch) : null
+    row && (!row.launch || row.launch.state === 'ready' && !row.launch.home) ? whichOf(accounts, row, launch) : null
 
   /** The core is done. The agent has to be on the account it goes to, in the copy at [path], which a record doesn't name. */
   async function landed(job: Job, way: Way, { on, gone }: Landed, path?: string): Promise<Over> {
@@ -635,7 +611,7 @@ export function createSwitcher(deps: SwitchDeps): {
   async function choose(engine: AccountEngine, from: Whose): Promise<{ next: ReturnType<typeof nextAccount>; spent: Cooldown[] }> {
     const candidates = await Promise.all(store.list(engine).map(async (account): Promise<Candidate> => {
       const identity = await who(account)
-      return { account, identity, windows: identity.state === 'in' ? deps.reading(engine, identity.key) : null }
+      return { account, identity, windows: identity.state === 'in' ? await deps.reading(engine, identity.key) : null }
     }))
     const asked = new Set<Account>(), spent: Cooldown[] = []
     for (;;) {
@@ -672,7 +648,7 @@ export function createSwitcher(deps: SwitchDeps): {
   async function afresh(account: Account): Promise<Candidate> {
     const { engine, id } = account, identity = await who(account, true)
     if (identity.state !== 'in') return { account, identity, windows: null }
-    const last = deps.reading(engine, identity.key)
+    const last = await deps.reading(engine, identity.key)
     const read = await inTime(USAGE_MS, () => door.usage(engine, id)).catch((error: unknown) => {
       log(`[accounts] ${engine} usage not read · ${errorKind(error)}`)
       return null
@@ -689,7 +665,7 @@ export function createSwitcher(deps: SwitchDeps): {
         if (commands && !mayEnd) return { why: 'commands', commands }
         if (isOpenTwice(row, await deps.live())) return { why: 'two_panes' }
         await store.look()
-        const from = await accountOf(row, store.list(to.engine), await deps.env()), key = from && await keyOf(from)
+        const from = await whichOf(store.list(to.engine), row, await deps.env()), key = from && await keyOf(from)
         if (!key) return { why: 'busy' }
         return (await fits(to.id, { key, model: (await lastTurn(row))?.model ?? row.model ?? null }, to.engine, isBack(row.agentId, to.id))).no
       } catch (error) {

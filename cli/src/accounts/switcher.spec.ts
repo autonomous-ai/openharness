@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, relative } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -9,9 +9,10 @@ import { LINKED_FILE as CODEX_LINKED } from '../lib/codexHomes.js'
 import { linkCodexProfile } from '../lib/codexProfiles.js'
 import { answers, silentDisk } from '../testing/silentDisk.js'
 import type { SessionFiles } from './copy.js'
+import type { Look, Restarted } from './coreDoor.js'
 import { stopIn } from './stops.js'
 import { createAccountStore, type AccountStore } from './store.js'
-import { accountOf, createSwitcher, type Look, type Restarted, type SwitchDeps } from './switcher.js'
+import { createSwitcher, type SwitchDeps } from './switcher.js'
 import type { Account, AccountEngine, Identity, Stop, SwitchBy, SwitchRecord, UsageWindow } from './types.js'
 
 /** All that was done, in its order; and what happens before each of these, which can fail it. */
@@ -293,9 +294,9 @@ async function open(): Promise<void> {
       if (broken === 'live') throw failure('DISCONNECTED')
       return [...agents.values()].map(({ row }) => row)
     },
-    reading: (_, key) => readings.get(key) ?? null,
+    reading: async (_, key) => readings.get(key) ?? null,
     cooled: (entries) => { told.push(...entries.map(({ key, window }) => `${key} ${window}`)) },
-    dataDir: data, env, now: () => now,
+    dataDir: data, home, env, now: () => now,
     log: (text) => { logged.push(text) },
     changed: (agentId) => { changed.push(agentId) },
     ended: (...end) => { ends.push(end) },
@@ -567,21 +568,6 @@ describe('the account it goes to', () => {
 })
 
 describe('the account it is on', () => {
-  it('is told from its folder, and from its conversation where the row names none', async () => {
-    await start('b')
-    const row = agent('agent-1', { on: 'b' })
-    const accounts = store.list('claude'), launch = await env()
-    expect(await accountOf(row, accounts, launch)).toEqual(account('b'))
-    expect(await accountOf({ ...row, claudeHome: null }, accounts, launch)).toEqual(account('b'))
-    expect(await accountOf({ ...row, claudeHome: folder('default') }, accounts, launch)).toEqual(account('default'))
-    expect(await accountOf({ ...row, claudeHome: null, transcriptPath: null }, accounts, launch)).toBeNull()
-    symlinkSync(folder('b'), join(home, 'link'), 'junction')
-    expect(await accountOf({ ...row, claudeHome: join(home, 'link') }, accounts, launch)).toEqual(account('b'))
-    const byLink = join(home, 'link', relative(folder('b'), row.transcriptPath!))
-    expect(await accountOf({ ...row, claudeHome: null, transcriptPath: byLink }, accounts, launch)).toEqual(account('b'))
-    expect(await accountOf({ ...row, claudeHome: null, transcriptPath: join(home, '.claude.json') }, accounts, launch).catch(() => null)).toBeNull()
-  })
-
   it.each(['another folder', 'a folder that is gone', 'one that doesn\'t answer'])('can\'t be told (%s): the agent stays, and nobody is asked', async (what) => {
     await start('b')
     const row = agent('agent-1', { on: 'elsewhere' })
@@ -592,7 +578,7 @@ describe('the account it is on', () => {
       await until(() => silentDisk.waiting.length > 0)
       await vi.advanceTimersByTimeAsync(2 * SECOND)
     }
-    expect(await ended).toMatch(/refused|went_back/)
+    expect(await ended).toBe('refused')
     expect(did.calls.filter((call) => /identity|usage|copy|restart|say/.test(call))).toEqual([])
     expect(switcher.state('agent-1')).toMatchObject({ show: 'refused' })
   })
