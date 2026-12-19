@@ -2,6 +2,7 @@
  * What stops and usage readings say of the accounts, and which one is next. Pure: the same ones give every computer the
  * same answer, whichever it heard first.
  */
+import { modelIs } from './stops.js'
 import type { Account, AccountEngine, Cooldown, Identity, Stop, UsageWindow } from './types.js'
 
 /** How long a limit that names no reset is taken to last. */
@@ -61,8 +62,10 @@ export function blocked(key: string, model: string | null, cooldowns: readonly C
     .sort((a, b) => b.until - a.until || inOrder(b, a))[0] ?? null
 }
 
-/** The account's own windows concern every agent, a model's week only those on it. */
-const concerns = (name: WindowName, model: string | null): boolean => name.window !== 'model' || name.model === model
+/** The account's own windows concern every agent, a model's week only those on it: a limit says `Opus`, an agent its
+ *  model's id. */
+const concerns = (name: WindowName, model: string | null): boolean =>
+  name.window !== 'model' || (model !== null && modelIs(name.model ?? '', model))
 
 /** An account folder, who is signed in there now, and that account's newest reading. `windows` null: none. */
 export type Candidate = { account: Account; identity: Identity; windows: readonly UsageWindow[] | null }

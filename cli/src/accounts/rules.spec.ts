@@ -173,6 +173,7 @@ describe('whether an account is at a limit', () => {
       expect(blocked('k', 'claude-sonnet-5-5', cool, NOW)).toBeNull()
       expect(blocked('k', null, cool, NOW)).toBeNull()
     }
+    expect(blocked('k', 'claude-opus-5-5', [{ ...opus, model: undefined }], NOW)).toBeNull()
   })
 
   it('with Opus\'s week and the 5 hours spent, each agent waits for its own', () => {
