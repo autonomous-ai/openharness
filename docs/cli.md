@@ -61,7 +61,7 @@ path is ignored. Which folders a Linux process uses:
 
 | Root | What it holds |
 |---|---|
-| data | `auth` (the SSO session), `computer-id`, `cli` (the CLI; `cli/data` is the daemon's data folder), `connections`, `agent-messages`, `bin`, `dsh` (installed harnesses), `claude-profiles`, `desktop-app-v2` and Desktop's other `desktop-app*` folders, `viewer-app-v2`, `tui`, `devices`, `lessons`, `grid-fleet`, `community`, `memory`, and anything not listed here |
+| data | `auth` (the SSO session), `computer-id`, `cli` (the CLI; `cli/data` is the daemon's data folder), `connections`, `agent-messages`, `bin`, `dsh` (installed harnesses), `claude-profiles`, `codex-profiles`, `desktop-app-v2` and Desktop's other `desktop-app*` folders, `viewer-app-v2`, `tui`, `devices`, `lessons`, `grid-fleet`, `community`, `memory`, and anything not listed here |
 | state | `logs`, `runtime` (managed Node, tmux, PTY host), `hook-routes`, `s` (short socket folders), `run`, `shell-requests`, `pty`, `uninstalling`, `flasher`, `monitor` |
 
 Every `~/.harness/<entry>` in these docs is in the root this table names. An override such as `ADAPTER_DATA_DIR`
@@ -475,6 +475,49 @@ its machine refused ends it with exit 4. A named state Harness recovers from by 
 prints it, and so does `wait` when its time is up. A refusal (`SPAWN_LIMIT`,
 `TURNED_OFF`, `NOT_YOURS`) exits 5, with `code`, `reason` and `next` in its JSON. `harness help agents` prints the
 commands, states, exit codes and rules on one screen, and `harness --help` starts with it when an agent runs it.
+
+## Accounts
+
+A person can have several Claude Code and Codex accounts on one computer, 32 of each besides **System default**, the
+engine's normal login. Each has a folder of its own, which the engine is given as `CLAUDE_CONFIG_DIR` or `CODEX_HOME`:
+one Harness made, or one the person linked. The daemon answers `accounts_list`, `accounts_add`, `accounts_update` and
+`accounts_remove`, to the computer's owner alone; no app has a screen for them yet. Removing an account signs a folder
+Harness made out with the engine's own logout. It deletes no folder.
+
+| In Harness's data folder | What it holds |
+|---|---|
+| `claude-profiles/<n>`, `codex-profiles/<n>` | The folders Harness made. The engine keeps the account's settings and conversations there |
+| `cli/data/accounts.json` | The folders, the one picked, each account's name, number and place, and what linked computers last said. An account is a hashed key: no email, organization or login |
+| `cli/data/accounts-state.json` | Which accounts are at a limit, and until when |
+| `cli/data/accounts-setup/<id>.json` | Hashes of what Harness wrote in a folder it made, never the content |
+
+**What comes from System default.** Only into a folder Harness made, as it makes it: 10,000 files and 200 MB at most.
+What the account changed or deleted itself stays so.
+
+| | Claude Code | Codex |
+|---|---|---|
+| Copied | `CLAUDE.md`, `keybindings.json`, `rules`, `output-styles`, `agents`, `commands`, `skills`, `plugins` | `AGENTS.md`, `AGENTS.override.md`, `rules`, `skills`, `prompts` |
+| By key | `settings.json`, and the plugins' records | `config.toml` |
+| MCP servers, whole, a key in one too | `mcpServers` of `.claude.json` | `mcp_servers` of `config.toml` |
+
+**What never comes.**
+
+- A login, and a setting that signs in or takes the engine off the account's own subscription: Claude Code's API key
+  helpers and provider variables, Codex's providers, base URLs and `profile`.
+- Any other setting, hook or rule that looks like it holds a key. Copied files are not searched.
+- What a plugin of Claude Code's keeps for itself (`plugins/data`), and a clone's git config.
+- Codex's trusted folders and hook reviews, and what Harness writes in each folder itself: its hooks, its rules, its
+  connected services.
+
+**Linked computers.** The same on each: an account's name, number and place, the limits it is at, where it is signed in,
+and the newest usage reading. They tell each other directly, sealed end to end, by the account's key. Each computer's
+own: the folders, the logins, the setup, the one picked, and the email, which the engine there is asked for.
+
+**A sign-in from another computer.** It stays on the computer it is for: no login file crosses. That computer runs the
+engine's own login in the account's folder (`engine_sign_in` with `account` and `start: true`) and answers with its page,
+which the person opens where they are. The redirect caught there, or Claude's code, goes back sealed, to that login
+alone. Codex can sign in by a one-time code instead (`device: true`), for when its two ports are taken where the person
+is. A sign-in waits 15 minutes.
 
 ## Your devices
 
