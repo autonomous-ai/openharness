@@ -9,6 +9,7 @@ import { join } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { launch as codex } from '../codex/launch.js'
 import { prepareResume, type ResumeSource } from '../resumePreparation.js'
+import { SPELLINGS, spelled } from '../../testing/otherSpelling.js'
 import { locateRepairHistory, REPAIR_LIMITS, repairHistory, repairHistoryText, ResumePreparationError, type RepairLimits } from './resumeRepair.js'
 
 // The former engines/codex/portableHistory.spec.ts, its cases unchanged, against Codex's declared repair
@@ -206,6 +207,23 @@ describe('preparing a stopped Codex session for resume', () => {
   it('resolves a rollout in the selected profile when the registry has no transcript path', async () => {
     writeFileSync(file, history(badReasoning()))
     expect((await prepareCodexResume({ ...source(), transcriptPath: null })).repairedItems).toBe(1)
+  })
+
+  // Codex names a rollout by its home's real path, and the row keeps the home as it was typed.
+  it.for(SPELLINGS)('repairs a rollout whose home is given by %s, and still refuses one outside it', async (way, { skip }) => {
+    const typed = spelled(profile, way)
+    if (typed === null) return skip('this disk has no such name')
+    const outside = join(profile, `rollout-2026-09-15T13-42-38-${SESSION}.jsonl`)
+    for (const path of [file, outside]) writeFileSync(path, history(badReasoning()))
+    expect(await refused(() => prepareCodexResume({ ...source(), codexHome: typed, transcriptPath: outside }))).toMatchObject({ kind: 'not_owned_file' })
+    expect(await prepareCodexResume({ ...source(), codexHome: typed })).toMatchObject({ repairedItems: 1 })
+    expect(payloads(readFileSync(file, 'utf8'))[0]).not.toHaveProperty('id')
+  })
+
+  it('repairs one on a drive that cannot say its long names, as a Windows RAM disk', async () => {
+    writeFileSync(file, history(badReasoning()))
+    vi.spyOn(fs.realpathSync, 'native').mockImplementation(() => { throw Object.assign(new Error('EISDIR: fixture'), { code: 'EISDIR' }) })
+    expect(await prepareCodexResume(source())).toMatchObject({ repairedItems: 1 })
   })
 
   it('resolves the session again when the registry points at a missing rollout', async () => {

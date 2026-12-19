@@ -12,6 +12,7 @@ import type { Server } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ResumePreparationError } from '../../engines/facets/resumeRepair.js'
 import { inspectNativeLaunch } from '../../engines/nativeLaunch.js'
 import { startHookServer } from '../../hookServer.js'
 import { confirmHomes } from '../../lib/engineHomes.js'
@@ -985,9 +986,12 @@ describe('the hold', () => {
 
   it('goes back to the old home when the conversation cannot be prepared in the new one', async () => {
     const agent = await running('codex', { starts: ['engine'] })
-    agent.during.prepare = () => { if (!calls.includes('again on disk')) throw Error('fixture') }
+    agent.during.prepare = () => { if (!calls.includes('again on disk')) throw new ResumePreparationError('not_owned_file', 'fixture') }
     expect(await agent.run()).toMatchObject({ error: 'RESTART_FAILED', reason: 'old_home' })
     expect(calls.filter((call) => call.startsWith('respawn'))).toEqual([`respawn ${agent.a}`])
+    // The reply says only which home it runs in, so the log has to say why.
+    expect(vi.mocked(console.log).mock.calls.flat().filter((line) => String(line).includes('could not prepare')))
+      .toEqual(['[restart] codex could not prepare its conversation: not_owned_file'])
   })
 
   it('asks for no mode the engine stopped taking', async () => {
