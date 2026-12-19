@@ -869,6 +869,20 @@ describe('RowsOut: this computer\'s own rows at the dial hosts (#5683)', () => {
       expect(await after(t, 3_600_000)).toEqual([])
     })
 
+    // It would leave it out of each (noticeFrames.ts ROWS_SKIPPED), for as long as the row is open.
+    it('not a row the host left out, of a kind its CLI does not know, until it changes', async () => {
+      const t = rowsOut()
+      await t.settled()
+      void t.rows(need(S1, 1, START), need(S2, 2, START))
+      await t.answer(A.machineId, { taken: [], limited: [S2], dial: true })
+      t.sent()
+      expect(await after(t, 1_000)).toEqual([rowsPost([rowCard(S2, true)])])
+      await t.answer(A.machineId)
+      expect(await after(t, 3_600_000)).toEqual([])
+      void t.rows(need(S1, 1, START, { text: 'Stopped again' }), need(S2, 2, START))
+      expect(t.sent()).toEqual([rowsPost([{ ...rowCard(S1, false), line: 'Stopped again' }])])
+    })
+
     it('a change goes at once with what is owed, and starts no second timer', async () => {
       const t = rowsOut()
       await t.settled()
@@ -973,7 +987,7 @@ describe('RowsOut: this computer\'s own rows at the dial hosts (#5683)', () => {
       await vi.advanceTimersByTimeAsync(s * 1_000)
       await t.answer(A.machineId, new Error(`words of ${A.name}`))
     }
-    expect(logged()).toEqual(['stopped · error', 'quota · error', 'stopped · UNSUPPORTED', 'quota · UNSUPPORTED'].map((line) => `post · ${line}`))
+    expect(logged()).toEqual(['post · quota · error', 'post · quota · UNSUPPORTED'])
     t.state.hosts = [A]
     void t.rows()
     await t.answer(A.machineId, new Error('DEPLOY_TO_ACME'))
