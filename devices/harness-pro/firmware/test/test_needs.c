@@ -94,8 +94,9 @@ static void rows_as_sent(void)
     assert(!ht_needs_replace(&n, NULL, 0, 0, 14000));
     assert(!n.count && !n.total && !ht_needs_page(&n) && !ht_needs_due(&n, &quiet, false, 20000));
 }
-// #5735: a row's age is its ageS when it first came plus this Pro's time since (got_ms). A known id keeps its first pair,
-// whatever ageS a later frame says; a new id, or one back after it left, takes its own.
+// #5735: a row's age is its ageS when it first came plus this Pro's time since (got_ms). A known id keeps when it asked,
+// whatever ageS a later frame says, its pair walked forward by the whole seconds since; a new id, or one back after it
+// left, takes its own.
 static void ages(void)
 {
     ht_needs_forget(&n);
@@ -105,28 +106,39 @@ static void ages(void)
     assert(!ht_needs_replace(&n, r, 1, 1, 10000));
     assert(n.row[0].age_s == 240 && n.row[0].got_ms == 10000);
     assert(ht_need_age_ms(&n.row[0], 10000) == 240000 && ht_need_age_ms(&n.row[0], 70500) == 300500);
-    r[0].age_s = 300;   // the daemon's whole seconds, 60.5 s on: kept as it was, so 5m does not turn back to 4m
+    // A time read just before the row came (pro_app_tick reads the clock before it takes the lock): 0 since, not 49.7 days.
+    assert(ht_need_age_ms(&n.row[0], 9990) == 240000 && ht_need_age_ms(&n.row[0], 0) == 240000);
+    r[0].age_s = 300;   // the daemon's whole seconds, 60.5 s on: not taken, so 5m does not turn back to 4m
     r[1].age_s = 5;
     assert(!ht_needs_replace(&n, r, 2, 2, 70500));
-    assert(n.row[0].age_s == 240 && n.row[0].got_ms == 10000 && n.row[1].age_s == 5 && n.row[1].got_ms == 70500);
-    assert(!ht_needs_replace(&n, &r[1], 1, 1, 80000));   // a left the list
-    assert(n.row[0].age_s == 5 && n.row[0].got_ms == 70500);
+    assert(n.row[0].age_s == 300 && n.row[0].got_ms == 70000 && n.row[1].age_s == 5 && n.row[1].got_ms == 70500);
+    assert(ht_need_age_ms(&n.row[0], 70500) == 300500);   // to the ms as before the frame
+    assert(!ht_needs_replace(&n, r, 2, 2, 69000));        // a frame whose time was read before the last one's: no step back
+    assert(n.row[0].age_s == 300 && n.row[0].got_ms == 70000 && ht_need_age_ms(&n.row[0], 70500) == 300500);
+    assert(!ht_needs_replace(&n, &r[1], 1, 1, 80000));   // a left the list; b 9.5 s on
+    assert(n.row[0].age_s == 14 && n.row[0].got_ms == 79500 && ht_need_age_ms(&n.row[0], 80000) == 14500);
     assert(!ht_needs_replace(&n, r, 2, 2, 90000));        // and came back: asked anew
-    assert(n.row[0].age_s == 300 && n.row[0].got_ms == 90000 && n.row[1].got_ms == 70500);
+    assert(n.row[0].age_s == 300 && n.row[0].got_ms == 90000 && n.row[1].age_s == 24 && n.row[1].got_ms == 89500);
 
-    // A day old when it came, then 26 days on this Pro's clock, which wraps on the way: 27 days, past the 24.8 days a
-    // signed 32-bit ms difference holds.
+    // A day old when it came, then 50 days of frames, a frame every 7 h 13 min 1.5 s, on this Pro's clock, which wraps
+    // on the way: past the 49.7 days 32 bits of ms hold, it reads to the ms.
     ht_needs_forget(&n);
     r[0].age_s = 86400;
-    const uint32_t got = 0xFFFF0000u, later = got + 26u * 86400000u;
-    assert(later < got);
+    const uint32_t got = 0xFFFF0000u, step = 25981500u;
     assert(!ht_needs_replace(&n, r, 1, 1, got));
-    assert(ht_need_age_ms(&n.row[0], later) == 27ull * 86400000u);
-    // 99 days from the daemon, then 49 days here: 148 days, whole.
+    uint64_t on = 0;
+    for (; on + step <= 50ull * 86400000u; on += step) {
+        const uint32_t now = got + (uint32_t)(on + step);
+        assert(!ht_needs_replace(&n, r, 1, 1, now));
+        assert(ht_need_age_ms(&n.row[0], now) == 86400000ull + on + step);
+    }
+    assert(on > 49ull * 86400000u && ht_need_age_ms(&n.row[0], got + (uint32_t)on + 1000u) == 86400000ull + on + 1000u);
+    // 99 days from the daemon, then 49 days here in frames: the 99 days it says no more than, and the time since.
     r[0].age_s = 8553600;
     ht_needs_forget(&n);
     assert(!ht_needs_replace(&n, r, 1, 1, 5000));
-    assert(ht_need_age_ms(&n.row[0], 5000u + 49u * 86400000u) == 148ull * 86400000u);
+    for (uint32_t d = 1; d <= 49; d++) assert(!ht_needs_replace(&n, r, 1, 1, 5000u + d * 86400000u + 300u));
+    assert(n.row[0].age_s == 8553600 && ht_need_age_ms(&n.row[0], 5000u + 49u * 86400000u + 300u) == 8553600000ull + 300u);
 }
 
 static void sizes(void)
