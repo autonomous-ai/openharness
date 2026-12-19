@@ -100,6 +100,7 @@ import { createEngineTally } from '../cable/engineTally.js'
 import { createVscodeExtensionSetup } from '../cable/vscodeExtensionSetup.js'
 import { noticeSummary } from '../cable/dialText.js'
 import { Needs, QUOTA_ROW_ID, QUOTA_TURN_MS, STOPPED_LINE, STOPPED_ROW_ID, type NeedRow } from '../cable/needs.js'
+import { NEEDS_FILE, NeedsFile } from '../cable/needsFile.js'
 import { paneAgent, PaneDelivery } from '../cable/paneDelivery.js'
 import { NoticeFile, NOTICES_FILE } from '../cable/noticeFile.js'
 import { NoticeReminder, type RemindNo } from '../cable/noticeReminder.js'
@@ -1719,6 +1720,11 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       if (on && cursorSetup) part.call('cursorExtension', () => cursorSetup.pass())
       if (on && orcaSetup) part.call('orcaPlugin', () => orcaSetup.pass())
       const reads = dialAttached(on)
+      // The Needs you rows' kept times wait for their rows from the first attach's reads on (agentsKnown).
+      if (on) void reads.then(() => part.call('needs', () => {
+        attachRead = true
+        agentsKnown()
+      }))
       part.call('dialStream', () => dial.attached(on))
       // Whether an agent outside a pane runs first: an attach with one starts the first-agent clock at once, and a Harness
       // agent starts it at the list's read that follows (refresh).
@@ -2695,6 +2701,19 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   const clarifying = (agentId: string): boolean => observed?.clarifyTurn(agentId) === true
   const noticeTally = createEngineTally('[device] notify', ['claude', 'codex', 'agent'], ['shown', 'no dial', 'limited', 'not needed'], log)
   const noticeFile = new NoticeFile({ file: join(core.dataDir, NOTICES_FILE), cards: () => notices.stored(), after: timerIn('notices'), log })
+  // The first time of each pane question or dialog and quota stop of Needs you, beside the cards' file, so a restart
+  // tells such a row's age from when it was first seen (#5735).
+  const needsFile = new NeedsFile({ file: join(core.dataDir, NEEDS_FILE), after: timerIn('needs'), clock: Date.now, log })
+  needsFile.load()
+  /** The first dial's attach read this computer's agents since the start (dialAttached's reads). */
+  let attachRead = false
+  /** This computer's agents are first known: that attach's reads are in, and the core's first view (agentsRead). From
+   *  then a time the file kept waits 2 minutes for its row (needsFile.ts known), not from the start, which may be slow:
+   *  before a dial watches, the core tells the devices no question (it tells the open ones as one attaches, core/main.ts
+   *  dialWatching), the hooks' polls are held, and no outside source reads, so no row could have come back. */
+  const agentsKnown = (): void => {
+    if (attachRead && deps.agentsRead?.() !== false) needsFile.known()
+  }
   /** Those agents' notice rows changed with no question frame to carry them: the dial's drawer is replaced. Behind every
    *  send those agents' order holds, their holds among them: a close that came after would drop the row. */
   const redrawNotices = (agentIds: readonly string[]): void => {
@@ -2736,6 +2755,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     clock: Date.now,
     uuid: randomUUID,
     rules: NOTICE_RULES,
+    times: needsFile,
   })
   const needRows = (): NeedRow[] => {
     rowEntries = new Map(outsideEntries().map((entry) => [entry.agent.id, entry]))
@@ -2812,7 +2832,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     if (deps.agentsRead?.() !== false) count(run)
     else if (heldWaiting.length < NOTICES_PENDING_MAX) heldWaiting.push(run)
   }
-  deps.onFirstView?.(() => { for (const run of heldWaiting.splice(0)) count(run) })
+  deps.onFirstView?.(() => {
+    for (const run of heldWaiting.splice(0)) count(run)
+    agentsKnown()
+  })
   /** This computer's machine id, which another computer checks against its sealed session's. */
   const self = (): string => core.machine.id()
   const noticeTimer = (ms: number, run: () => void): { cancel(): void } => ({ cancel: timerIn('notices')(ms, run) })
@@ -5437,6 +5460,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       // A stop is not an ending: from here a listing source's emptied list ends no card (its
       // end would be logged now and again in the next start), and the file takes what was waiting and nothing after.
       part.call('notices', () => noticeFile.close())
+      part.call('needs', () => needsFile.close())
       // So too the counts: the stop's own detach and endings are not the person's.
       count((usage) => usage.stop())
       rung((rings) => rings.stop())
