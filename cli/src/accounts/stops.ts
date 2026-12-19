@@ -1,0 +1,166 @@
+/**
+ * Whether an agent's last turn ended at its account's limit, read from the last lines of its transcript: which window,
+ * and when it resets. Pure. Only the engine's own record of a refused turn counts, so the same sentence in an answer, a
+ * tool result, an earlier turn or a subagent's line is none. In doubt it is no stop: one that is missed rings as it
+ * does today, and a false one would move an agent.
+ */
+import { createHash } from 'node:crypto'
+import { quotaStop, type QuotaStop } from '../cable/quotaStop.js'
+import { startsClaudeTurn } from '../engines/claude/normalize.js'
+import { codexTaskBoundary, startsCodexTurn } from '../engines/codex/normalizer.js'
+import type { AccountEngine, LimitWindow, Stop } from './types.js'
+
+type Json = Record<string, unknown>
+
+/** The last turn's stop. `stop` null: one no switch answers (credits, spend, team), or, with the quota `usage`, a limit
+ *  whose type isn't known here and whose words name neither a window nor a model. `model`: what that turn ran, when the
+ *  lines say it. */
+export interface FoundStop { quota: QuotaStop; at: number; stop: Stop | null; model: string | null }
+
+/** Claude Code's names for the limits (2.1.351). Another one counts by the stop's words. */
+const CLAUDE_LIMITS = new Map<unknown, QuotaStop>([
+  ['five_hour', { kind: 'session' }],
+  ['seven_day', { kind: 'weekly' }],
+  ['seven_day_opus', { kind: 'model', limit: 'Opus' }],
+  ['seven_day_sonnet', { kind: 'model', limit: 'Sonnet' }],
+])
+/** Codex's windows, by their minutes. */
+const CODEX_WINDOWS = new Map<unknown, LimitWindow>([[300, 'five_hour'], [10_080, 'seven_day']])
+const FIVE_HOURS_MS = 5 * 60 * 60_000
+
+/** The last turn's stop in [lines], oldest first. The first may be cut: a line that cannot be read is skipped. */
+export function stopIn(engine: AccountEngine, agentId: string, lines: readonly string[]): FoundStop | null {
+  const read = engine === 'claude' ? claudeStop(lines) : codexStop(lines)
+  if (!read) return null
+  const { quota, at, model } = read, window = windowOf(quota, read.usage)
+  return {
+    quota, at, model,
+    stop: window && {
+      id: createHash('sha256').update(`${agentId}\n${at}`).digest('hex').slice(0, 16),
+      agentId, engine, window, model: quota.limit ?? null, resetsAt: quota.resets ?? null, at,
+    },
+  }
+}
+
+/** Whether the person has written since [at]: their message carries the work on. */
+export function askedSince(engine: AccountEngine, lines: readonly string[], at: number): boolean {
+  return lines.some((line) => asks(engine, line) && timeOf(record(line)) > at)
+}
+
+/** Whether a limit's name is [model]'s: 'Opus' is every Opus, 'Opus 5.5' is 'claude-opus-5-5' alone. */
+export function modelIs(limit: string, model: string): boolean {
+  const named = nameOf(limit), ran = nameOf(model)
+  return named.words === ran.words && (named.version === '' || named.version === ran.version)
+}
+
+/** A name's words, and its version's numbers: Claude's ids also carry a date, and `1m` for the long context. */
+function nameOf(name: string): { words: string; version: string } {
+  const parts = name.toLowerCase().split(/[^a-z0-9]+/).filter((part) => part !== '' && part !== 'claude' && part !== '1m')
+  return {
+    words: parts.filter((part) => !/^\d+$/.test(part)).join(' '),
+    version: parts.filter((part) => /^\d{1,2}$/.test(part)).join('.'),
+  }
+}
+
+/** A stop as its engine wrote it. `usage`: the window of a limit that its words call a usage limit and no more. */
+interface Read { quota: QuotaStop; at: number; model: string | null; usage: LimitWindow | null }
+
+function windowOf({ kind }: QuotaStop, usage: LimitWindow | null): LimitWindow | null {
+  switch (kind) {
+    case 'session': return 'five_hour'
+    case 'weekly': return 'seven_day'
+    case 'model': return 'model'
+    case 'usage': return usage
+    default: return null
+  }
+}
+
+/** A usage limit that names no window is the 5-hour one when it resets within 5 hours or says no reset. */
+const byReset = ({ resets }: QuotaStop, at: number): LimitWindow =>
+  resets === undefined || resets - at <= FIVE_HOURS_MS ? 'five_hour' : 'seven_day'
+
+/** Claude Code ends a refused turn with a line of its own in the assistant's name, marked `isApiErrorMessage`. 2.1.351
+ *  adds the limit's type and reset. */
+function claudeStop(lines: readonly string[]): Read | null {
+  const end = lines.findLastIndex((line) => asks('claude', line) || ofAgent(record(line))?.type === 'assistant')
+  const row = record(lines[end])
+  if (row?.isApiErrorMessage !== true) return null
+  const at = timeOf(row)
+  if (Number.isNaN(at)) return null
+  // Its words give a time of day, so they are read as of the stop: read later, a reset that has passed would be ahead.
+  const said = quotaStop(textOf(row), at)
+  const info = row.apiError === 'usage_limit_reached' ? object(object(row.apiErrorParams)?.rate_limit_info) : null
+  const limit = CLAUDE_LIMITS.get(info?.rateLimitType) ?? said ?? (info && { kind: 'usage' as const })
+  if (!limit) return null
+  const quota = until(limit, epochMs(info?.resetsAt) ?? said?.resets)
+  // A type not known here is never taken for the whole account's.
+  return { quota, at, model: claudeModel(lines.slice(0, end)), usage: info ? null : byReset(quota, at) }
+}
+
+/** The model of the turn that [lines] end in: its last request's, or in an older transcript its last answer's. */
+function claudeModel(lines: readonly string[]): string | null {
+  for (const line of lines.toReversed()) {
+    if (asks('claude', line)) return null
+    const row = ofAgent(record(line))
+    const model = object(row?.type === 'api-request' ? row.params : row?.type === 'assistant' ? row.message : null)?.model
+    // `<synthetic>`: a line Claude Code wrote itself, as an error before this one.
+    if (typeof model === 'string' && model !== '<synthetic>') return model
+  }
+  return null
+}
+
+/** Codex ends a refused turn with the error on its `task_complete`; the windows are in the `token_count` before it. */
+function codexStop(lines: readonly string[]): Read | null {
+  const end = lines.findLastIndex((line) => asks('codex', line) || codexTaskBoundary(line) !== null)
+  const row = record(lines[end]), error = object(object(row?.payload)?.error)
+  if (!error) return null
+  const at = timeOf(row)
+  if (Number.isNaN(at)) return null
+  const said = quotaStop(String(error.message), at)
+  const limit = said ?? (error.codex_error_info === 'usage_limit_exceeded' ? { kind: 'usage' as const } : null)
+  if (!limit) return null
+  const turn = lines.slice(lines.slice(0, end).findLastIndex((line) => codexTaskBoundary(line) !== null) + 1, end).map(record)
+  const ran = object(turn.findLast((each) => each?.type === 'turn_context')?.payload)?.model
+  const model = typeof ran === 'string' ? ran : null
+  // Credits and spend are no window's, so a window's reset is not theirs.
+  if (limit.kind !== 'usage' && limit.kind !== 'model') return { quota: limit, at, model, usage: null }
+  const limits = object(turn.map((each) => object(each?.payload)).findLast((each) => each?.type === 'token_count')?.rate_limits)
+  const spent = spentOf(limits)
+  const quota = until(limit, spent?.resets ?? limit.resets)
+  return { quota, at, model, usage: spent?.window ?? (spent || said ? byReset(quota, at) : null) }
+}
+
+/** The spent one of Codex's two windows; of two, the one that resets last, as the account waits for both. */
+function spentOf(limits: Json | null): { window?: LimitWindow; resets?: number } | undefined {
+  return [object(limits?.primary), object(limits?.secondary)]
+    .filter((each) => typeof each?.used_percent === 'number' && each.used_percent >= 100)
+    .map((each) => ({ window: CODEX_WINDOWS.get(each?.window_minutes), resets: epochMs(each?.resets_at) }))
+    .sort((a, b) => (a.resets ?? 0) - (b.resets ?? 0)).at(-1)
+}
+
+/** Whether [line] is the person's own, which begins a turn. A subagent's file opens with one too. */
+const asks = (engine: AccountEngine, line: string): boolean =>
+  engine === 'claude' ? startsClaudeTurn(line) && ofAgent(record(line)) !== null : startsCodexTurn(line)
+
+/** A line of the agent itself, not of a subagent. */
+const ofAgent = (row: Json | null): Json | null => row?.isSidechain === true ? null : row
+
+const until = (limit: QuotaStop, resets: number | undefined): QuotaStop => resets === undefined ? limit : { ...limit, resets }
+
+/** Both engines write a reset in seconds. */
+const epochMs = (seconds: unknown): number | undefined =>
+  typeof seconds === 'number' && seconds > 0 ? Math.round(seconds * 1000) : undefined
+
+const timeOf = (row: Json | null): number => Date.parse(String(row?.timestamp))
+
+const object = (value: unknown): Json | null =>
+  value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Json : null
+
+function record(line: string | undefined): Json | null {
+  try { return object(JSON.parse(line ?? '')) } catch { return null }
+}
+
+function textOf(row: Json): string {
+  const content = object(row.message)?.content
+  return Array.isArray(content) ? content.map((part) => object(part)?.text).filter((text) => typeof text === 'string').join('\n') : ''
+}

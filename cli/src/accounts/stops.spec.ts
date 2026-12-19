@@ -205,7 +205,12 @@ describe('Claude Code\'s stop', () => {
     expect(claude(edited(CLAUDE, (row) => row.type === 'api-request', (row) => { row.params.model = 'claude-sonnet-5-5' }))?.model).toBe('claude-sonnet-5-5')
     const older = [claudeAsked('go on', CLAUDE_AT - MINUTE), claudeSays('Reading.'), olderClaude('You\'ve hit your session limit')[1]!]
     expect(claude(older)?.model).toBe('claude-opus-5-5')
+    const retried = edit(claudeSays('API Error: Overloaded', { isApiErrorMessage: true }), (row) => { row.message.model = '<synthetic>' })
+    expect(claude([...older.slice(0, 2), retried, '{"type":"cut', '{"type":"system"}', older[2]!])?.model).toBe('claude-opus-5-5')
     expect(claude([claudeSays('Done.'), ...olderClaude('You\'ve hit your session limit')])?.model).toBeNull()
+    // The turn began before the lines read.
+    expect(claude(CLAUDE.filter((line) => refusal(JSON.parse(line))))).toMatchObject({ model: null, stop: { window: 'five_hour' } })
+    expect(codex(CODEX.filter((line) => !line.includes('"turn_context"')))).toMatchObject({ model: null, stop: { window: 'five_hour' } })
   })
 })
 
@@ -227,6 +232,10 @@ describe('Codex\'s stop', () => {
     const soon = CODEX_AT + HOUR + 889, week = CODEX_AT + 4 * DAY + 889
     expect(codex(codexStop(HIT, { primary: spent(300, soon), secondary: spent(10_080, week) }))?.stop).toMatchObject({ window: 'seven_day', resetsAt: week })
     expect(codex(codexStop(HIT, { primary: spent(10_080, week), secondary: spent(300, soon) }))?.stop).toMatchObject({ window: 'seven_day', resetsAt: week })
+    // One that says no reset gives way to one that does.
+    const unsaid = { used_percent: 100, window_minutes: 10_080, resets_at: null }
+    expect(codex(codexStop(HIT, { primary: spent(300, soon), secondary: unsaid }))?.stop).toMatchObject({ window: 'five_hour', resetsAt: soon })
+    expect(codex(codexStop(HIT, { primary: unsaid, secondary: spent(300, soon) }))?.stop).toMatchObject({ window: 'five_hour', resetsAt: soon })
   })
 
   it('without the typed fields, by its words: the 5-hour one when it resets within 5 hours or names none, else the weekly', () => {
