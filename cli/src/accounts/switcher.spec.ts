@@ -1086,6 +1086,28 @@ describe('the copy and the restart', () => {
   })
 })
 
+describe('a limit menu that Claude Code draws after the tap', () => {
+  const MENU: Look = { state: 'asks', dialog: null, commands: 0 }
+
+  it('is closed when it is seen, and the switch goes on', async () => {
+    await start('b')
+    agent()
+    const close = vi.spyOn(door, 'closeLimitMenu').mockImplementationOnce(async () => { does(MENU); return false }).mockImplementationOnce(async () => { does(IDLE); return true })
+    expect(await switched()).toBe('done')
+    expect(close).toHaveBeenCalledTimes(2)
+    expect(restarts).toHaveLength(1)
+  })
+
+  it('that is another question stays, and nothing is closed', async () => {
+    await start('b')
+    agent()
+    does(MENU)
+    expect(await switched()).toBe('refused')
+    expect(switcher.state('agent-1')).toMatchObject({ show: 'refused', why: 'busy' })
+    expect(restarts).toEqual([])
+  })
+})
+
 describe('the message', () => {
   const SCREEN: Look = { state: 'asks', dialog: 'account', commands: 0 }
   /** The core's restart, and what is so once the new engine is there. */
