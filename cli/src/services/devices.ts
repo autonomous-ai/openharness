@@ -34,7 +34,7 @@ import { cableEventFor, cableStepFor, cableQuestionCloseFor, cableQuestionFor, D
 import { CableSession, NOTICE_KEY, SHOWN_ONLY_PREFIX, type DialStatus, type FollowCause, type SendOutcome } from '../cable/cableSession.js'
 import { createDialUsage, waitingAgent, waitingOutcome, type DialAgent, type DialUsage } from '../cable/dialUsage.js'
 import { dialogLine } from '../cable/dialogLines.js'
-import { createRingCounts, failedKindOf, ringRemote, type OutsideRing, type RingCounts } from '../cable/ringCounts.js'
+import { RINGS_KEPT, createRingCounts, failedKindOf, ringRemote, type OutsideRing, type RingCounts } from '../cable/ringCounts.js'
 import { localOffsetMin } from '../cable/dialClock.js'
 import { DialUsageFile } from '../cable/dialUsageFile.js'
 import type { HostAdapter, Pane } from '../cable/hosts/adapter.js'
@@ -785,15 +785,33 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   const rung = (run: (rings: RingCounts) => void): void => part.call('dialUsage', () => run(ringCounts))
   /** A Harness agent's question, as the dial's wait on the person: by its request, as an agent can hold two. */
   const questionWait = (agentId: string, requestId: string): string => `question:${agentId}:${requestId}`
-  /** It rang a dial: another computer's or a cloud agent's from afar, the person's while its tile is in front. */
-  const questionRang = (agentId: string, requestId: string): void => rung((rings) =>
-    rings.waitRang(questionWait(agentId, requestId), agentId, ringRemote(agentId) ? 'remote' : 'harness', alreadyOnScreen(agentId)))
+  /** Each agent's question whose ring was counted, by its row's id (needs.ts questionRowId), until it closes, at most
+   *  RINGS_KEPT. Apart from the questions heard: the core tells its open ones as the devices connect and again as a dial
+   *  comes, and one told first with no dial rang none. */
+  const questionsRung = new Map<string, string>()
+  const questionRing = (agentId: string, row: string): string => `question:${agentId}:${row}`
+  /** That agent's question was told, or its row came: a ring heard is a ring counted, once a question. A dial that says
+   *  `needs` rings by the row ([rang]: it rang), an older one by the frame. [here]: the agent it hangs on here. */
+  const questionRang = (agentId: string, row: string, source: 'harness' | 'remote', rang: boolean, here = agentId): void => {
+    if (questionsRung.get(agentId) === row || !(cable.ringsByFrame() || (rang && cable.wantsNeeds()))) return
+    questionsRung.delete(agentId)
+    questionsRung.set(agentId, row)
+    if (questionsRung.size > RINGS_KEPT) questionsRung.delete(questionsRung.keys().next().value!)
+    rung((rings) => rings.waitRang(questionRing(agentId, row), here, source, alreadyOnScreen(here)))
+  }
   /** Its question closed, for the ring counts: whose answer closed it only the core knows, the person's while its tile is on
-   *  the window in front, as at a turn start (decided question 1). */
-  const questionCloseRung = (agentId: string, requestId: string): void => rung((rings) => {
-    if (alreadyOnScreen(agentId)) rings.acted(agentId)
-    rings.waitClosed(questionWait(agentId, requestId))
-  })
+   *  the window in front, as at a turn start (decided question 1). [next]: the one that took its row in place, whose ring
+   *  that one's was. */
+  const questionCloseRung = (agentId: string, row: string, next?: string): void => {
+    if (questionsRung.get(agentId) === row) {
+      if (next === undefined) questionsRung.delete(agentId)
+      else questionsRung.set(agentId, next)
+    }
+    rung((rings) => {
+      if (alreadyOnScreen(agentId)) rings.acted(agentId)
+      rings.waitClosed(questionRing(agentId, row))
+    })
+  }
   /** A row with a process behind it: an ended session or a row of an app's store runs nothing. */
   const running = (agent: HostAgent): boolean => !agent.ended && !agent.resting
   /** Whether an agent outside a pane runs for the dial to show, read from the registry now: the first-agent clock starts
@@ -2524,7 +2542,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     remotePlaced(event.machineId, event.agentId)
     // Noted as this computer's cards are, so the Pro's library row says the state the card left rather than idle.
     if (event.kind === 'questionClosed') {
-      questionCloseRung(event.agentId, event.requestId)
+      questionCloseRung(event.agentId, questionRowId(event.requestId))
       cableHost.harness.noteCard(event.agentId, 'question.close')
       if (farQueued.get(event.agentId)?.requestId === event.requestId) farQueued.delete(event.agentId)
       inOrder(event.agentId, () => { void cable.questionClose(event.agentId, event.requestId) })
@@ -2558,10 +2576,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       // already, as this computer's (toCable). The usage-limit menu is its quota stop's need, as its row is (#5683).
       if (!follows && cable.isConnected) {
         if (limitMenuAsked(questions, event.queued === true)) remoteMenuAsked(agentId)
-        else if (!again) rung((rings) => rings.waitRang(questionWait(agentId, requestId), agentId, 'remote', alreadyOnScreen(agentId)))
+        else questionRang(agentId, questionRowId(requestId), 'remote', false)
       }
       // The first was answered as the next took its place, its close never to come: its ring ends now.
-      if (follows) questionCloseRung(agentId, open)
+      if (follows) questionCloseRung(agentId, questionRowId(open), questionRowId(requestId))
       farQueued.delete(agentId)
       if (event.queued) {
         farQueued.set(agentId, { requestId, said: open !== undefined })
@@ -3280,11 +3298,12 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     for (const card of shown) remoteTaken(card, false)
   }
   /** Another computer's row rings here: counted, and as its turn's failure where [card], that turn's card, rang. A pane
-   *  question's is one need with its frame, whose ring is counted as the fleet tells it, before the row or after (Decision 8). */
+   *  question's is one need with its frame, which may come before the row or after (Decision 8): one ring, whichever rang. */
   const remoteRowRang = (row: RemoteRow, card = false): void => {
     count((usage) => usage.remoteRow(row.kind, 'rang'))
     if (ofStop(row)) remoteStopRang(row.agent.id, row.agentId, card)
-    else if (row.kind !== 'question') rung((rings) => rings.waitRang(remoteWait(row), row.agentId, 'remote', alreadyOnScreen(row.agentId)))
+    else if (row.kind === 'question') questionRang(row.agent.id, row.id, 'remote', true, row.agentId)
+    else rung((rings) => rings.waitRang(remoteWait(row), row.agentId, 'remote', alreadyOnScreen(row.agentId)))
   }
   /** A wait of theirs that came under a window's tab here rings as the tab goes, as this computer's own does (showWaits),
    *  and never once the dials that say `needs` went meanwhile: one that comes later is told it quiet. */
@@ -5077,7 +5096,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     for (const requestId of waits ?? []) {
       if (requestId === kept) continue
       count((usage) => usage.waitEnded(questionWait(agentId, requestId), end))
-      if (end === 'answered') rung((rings) => rings.waitClosed(questionWait(agentId, requestId)))
+      const row = questionRowId(requestId)
+      if (questionsRung.get(agentId) === row) questionsRung.delete(agentId)
+      if (end === 'answered') rung((rings) => rings.waitClosed(questionRing(agentId, row)))
       waits!.delete(requestId)
     }
     if (!waits?.size) questionWaits.delete(agentId)
@@ -5153,7 +5174,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     if (close) {
       cableHost.harness.noteCard(close.agentId, 'question.close')
       inOrder(close.agentId, () => { void cable.questionClose(close.agentId, close.requestId) })
-      questionCloseRung(close.agentId, close.requestId)
+      questionCloseRung(close.agentId, questionRowId(close.requestId))
       questionAnswered(close.agentId, close.requestId)
       // As the cable session's inbox does: the close of an older question leaves the newer one open. Only the open
       // question's close lets its notice out: a notice asked again rings the dial again, so a close heard twice, or of
@@ -5175,7 +5196,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       questionsOpen.set(agentId, { requestId, queued: false })
       const { said, rang } = dialogRang(agentId, requestId, dialogLine(dialog), dialog)
       // A wait on the person in a Harness pane, rung as its question is.
-      if (rang) questionRang(agentId, requestId)
+      if (rang) questionRang(agentId, questionRowId(requestId), 'harness', true)
       cableHost.harness.noteCard(agentId, 'question')
       log(`[device] dialog · ${dialog} · ${said}`)
       return
@@ -5187,16 +5208,14 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       // every dial gets it held, read when its row is opened and never asked, with no alert of its own.
       const open = questionsOpen.get(agentId)
       const follows = !!queued && open?.queued === true && open.requestId !== requestId
-      // The core tells its open questions again as a dial comes: one ring a question (Review Focus 2). One that follows
-      // in place is held, never rung. The usage-limit menu's is counted as its row is made (paneAsked).
-      const fresh = !follows && cable.isConnected && !questionWaits.get(agentId)?.has(requestId)
       questionsOpen.set(agentId, { requestId, queued: !!queued })
       const said = paneAsked(agentId, requestId, questions, !!queued, follows)
-      if (said !== 'menu' && fresh) questionRang(agentId, requestId)
+      // One that follows in place is held, never rung. The usage-limit menu's is counted as its row is made (paneAsked).
+      if (said !== 'menu' && !follows) questionRang(agentId, questionRowId(requestId), ringRemote(agentId) ? 'remote' : 'harness', said === 'rang')
       // The first was answered as the next took its row, its close never to come: its wait ends now, not at the turn's
       // start. The next never rang, so its wait is quiet, as a card the limits made quiet is.
       if (follows) {
-        questionCloseRung(agentId, open!.requestId)
+        questionCloseRung(agentId, questionRowId(open!.requestId), questionRowId(requestId))
         questionAnswered(agentId, open!.requestId)
       }
       questionAsked(agentId, requestId, follows)
