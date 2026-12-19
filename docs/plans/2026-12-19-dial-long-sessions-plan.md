@@ -669,6 +669,15 @@ A later pass has its own cap first, given by Leader01, such that all that was sp
 3. **Two runs at 10 and 20 too.** With one, a single miss in 8 is 87.5 %, under the line, and a finished case has no copies left to run it once more. It adds 16 endings, about 6 USD with the cache hit; the cap stays 95.
 4. **After the whole-branch review:** every round and subagent of a run is charged (Decision 12); `--timeout-s` is 3600, as Claude Code waits up to 10 minutes for a background command left running; the pass is given 88, so the steps in flight end under 95; a grade says where a card of the settled need was closed and another left, for a person to read.
 
+5. **After the pilot, three more endings** on the same histories, as the real cards' only shape left was a card the person walks away from: `gone`, its twin `stands`, and `late`, with the runner's `--endings` (README, Long sessions). They run as the variant `v1` of `flow-long`, with the shipped text.
+
+## How it ended (2026-12-19)
+
+The end rule was met in both passes: every settled card closed in time, at every length, and no card still needed closed.
+45.26 USD for the pilot and 47.16 for the new endings, about 111 of the 400 with the work before them. No candidate was
+written: the skill's words, the reminder and Codex stay as they are. The numbers, and what they do not show, are in the
+README.
+
 ## Found, not done
 
 - The fake keeps a proceeding card past the person's next prompt; the product drops it. No count reads it, so a long case's fake does the same as every other.

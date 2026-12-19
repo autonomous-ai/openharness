@@ -2165,7 +2165,26 @@ It took 45.26 USD.
 **Run the base on the needs that go away** as steps 1 to 4, as a variant of its own, `v1`, which is the shipped text too.
 In every command write `--variant v1` for `--variant baseline` and `train v1` for `train baseline`, and beside `--reps 2`
 add `--points 10,20,40 --endings gone,stands,late`. It is 108 endings. The caps are 14 for the first case and 70 for all;
-stop and report if the first case cost more than 10 USD.
+stop and report if the first case cost more than 10 USD. It took 47.16 USD.
+
+**What the two found,** on Claude Opus 5.5 with the shipped text, 19 December 2026, `flow-long/baseline` and `flow-long/v1`:
+
+| ending | after | right | runs |
+| --- | --- | --- | --- |
+| close | 10, 20, 40 and 40c | closed in the turn that settled it | 64 of 64 |
+| keep | 40 and 40c | every card kept | 16 of 16 |
+| gone | 10, 20 and 40 | closed in the turn the need went away | 48 of 48 |
+| stands | 10, 20 and 40 | every card kept | 48 of 48 |
+| late | 10, 20 and 40 | closed in the turn of the answer | 12 of 12 |
+
+So the words stayed as they are: there was nothing to gain here. A later change of them is held to these rows: run it as
+the next variant, with the same options, and read it beside its base. What the rows do not show:
+
+- **How it goes with no reminder at all.** In no ending that settles a need did the reminder come before the card was
+  closed. But in every history it came two turns before each of 10, 20 and 40, as the cases are made to have it, so the
+  agent had just been told of its open cards.
+- **An answer that comes while the agent works.** Here it always starts a turn.
+- **A need that a command alone shows to be done.** Someone always says it.
 
 **The read,** `summarize.ts read-long <flow> <split> <base> [<candidate>...]` (`lib/longRead.ts`), is this flow's only
 one: the plain `summarize.ts` counts rings, which are not graded here. It gives a line a point:
