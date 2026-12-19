@@ -41,7 +41,8 @@ something happens: a message is sent to the agent, a turn starts or ends, or a c
 **What waits.** Messages sent meanwhile wait behind it in order, within today's limits (8 messages, 24 KB; one more is
 refused, and said so). The person is told when a message is held, with what lets it through, and once more after 3 minutes.
 
-**Stop.** A held message is cancelled, as a typed one is today: Harness never presses its Enter. Its words may still be in
+**Stop.** A held message is cancelled, as a typed one is today: Harness never presses its Enter, whether the Stop came while
+it waited, while its box was being looked at, or while it was still being typed. Its words may still be in
 the box, so what is sent next waits until they are gone, and the person is told to clear them.
 
 **Dropping one.** Clear the box in the terminal, or Stop.
@@ -52,6 +53,12 @@ message is the same text sent again, that one Enter sends it, and it is not type
 
 **Not covered.** A core that restarts forgets what it left: the text is then the person's draft, as today. Covering it
 would write message text to disk.
+
+**One way for each box.** This memory is for an Enter Harness did not press, on the engines whose box it can compare with its
+own words. OpenClaw's refused message is another case and keeps its own handling (`clearRefused` in `lib/sessionInput.ts`):
+its Enter was pressed, OpenClaw put the words back, and no Enter sends them until `/session` loads the history, which is
+typed only into an empty box. So there the words are cleared and typed again, and the message is never forgotten meanwhile:
+it stays the one awaiting confirmation, then the next to type. An agent has one engine, so the two never meet in one box.
 
 **Every computer** works the same: the daemon that owns the agent does the typing.
 
