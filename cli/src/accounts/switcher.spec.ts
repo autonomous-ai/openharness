@@ -125,6 +125,9 @@ const limited = (at: number): string => `${asked('go on', at - 1)}${line('assist
   message: { role: 'assistant', model: '<synthetic>', content: [{ type: 'text', text: "You've hit your 5-hour limit" }] },
 })}`
 
+/** A turn that Claude Code was refused [at], as the conversation is of an organization that lets no other have it. */
+const notAllowed = (at: number): string => line('assistant', 'Nothing was sent.', at, { isApiErrorMessage: true, error: 'oauth_org_not_allowed' })
+
 const CODEX_ID = '01a20001-1111-7222-8333-444455556666'
 /** A Codex conversation whose last turn ended [at] in that error, or in none. */
 const codexTurn = (at: number, error?: string): string => [
@@ -1050,6 +1053,17 @@ describe('the message', () => {
     expect(did.calls.at(-1)).toBe('say')
   })
 
+  it('an organization that keeps its conversations to itself refuses the message: back to the old account, and none is sent again', async () => {
+    await start('b')
+    const before = agent()
+    saying = [async () => { write(`${asked(MESSAGE, now)}${notAllowed(now + 1)}`); return 'unsure' }]
+    expect(await switched()).toBe('server_refused')
+    expect([said.length, restarts.length]).toEqual([1, 2])
+    expect(rowOf().transcriptPath).toBe(before.transcriptPath)
+    expect(readFileSync(before.transcriptPath!, 'utf8')).toContain(MESSAGE)
+    expect(switcher.state('agent-1')).toEqual({ show: 'refused', why: 'lab_refused', stop: STOP, from: id('default'), to: id('b') })
+  })
+
   // The core restarts no agent that stands at a question, and nothing answers this one but the person.
   it('Claude Code\'s account screen right after the restart: the row says that it is there, and none is sent', async () => {
     await start('b')
@@ -1077,6 +1091,31 @@ describe('the message', () => {
 })
 
 describe('the first turn after a switch', () => {
+  it('that an organization refuses in Claude Code is named on the row', async () => {
+    await start('b')
+    agent()
+    // The person's own message carries the work on.
+    held = true
+    await switched()
+    write(`${asked('do this instead', now + 1)}${notAllowed(now + 2)}`)
+    switcher.turnEnded(rowOf(), true)
+    await until(() => ends.length === 2)
+    expect(switcher.state('agent-1')).toEqual({ show: 'refused', why: 'lab_refused', stop: STOP, from: id('default'), to: id('b') })
+    expect(ends.at(-1)).toEqual(['claude', 'tap', 'server_refused'])
+    expect([restarts.length, said]).toEqual([1, []])
+  })
+
+  it('that ends in another error of Claude Code\'s is none of that: the line goes', async () => {
+    await start('b')
+    agent()
+    held = true
+    await switched()
+    write(`${asked('do this instead', now + 1)}${notAllowed(now + 2).replace('oauth_org_not_allowed', 'server_error')}`)
+    switcher.turnEnded(rowOf(), true)
+    await until(() => switcher.state('agent-1') === null)
+    expect(ends).toHaveLength(1)
+  })
+
   const stop = codexStop()
   /** The turn the message began ends [with] that error, or none. */
   const turn = (with_?: string): void => {
