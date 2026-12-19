@@ -46,6 +46,8 @@ const ASK_WAIT_MS = 1_000
 const ASKED_FOR_STOP_MS = 10 * 60_000
 /** How long a list waits for the engines: the core gives up on an answer after 30 s (core/serviceLinks.ts). */
 const READ_WAIT_MS = 20_000
+/** How long a tool's list does: an agent waits for it at its prompt. */
+const LABELS_WAIT_MS = 5_000
 const INVALID = { error: 'INVALID_REQUEST' }
 
 /** For this computer's person alone, at it or at another of theirs. `owner` is also true for who it is shared with. */
@@ -229,7 +231,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
       // A core from before this can't move an agent: it rings as it always did. One that doesn't say may be able to.
       const moves = await failures.of('core not asked', door.moves())
       if (moves === false) return
-      await (fresh ??= freshen(failures).finally(() => { fresh = null }))
+      await (fresh ??= freshen(failures, ASKED_FOR_STOP_MS).finally(() => { fresh = null }))
       failures.log()
     }
     // The old account's, in the copy that its switch made, or here again: that switch says which.
@@ -245,11 +247,28 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
 
   /** What is chosen by, made new once for all the agents that stop together. */
   let fresh: Promise<void> | null = null
-  async function freshen(failures: Failures): Promise<void> {
-    const asked = within(ASK_WAIT_MS, askOthers(ASKED_FOR_STOP_MS))
+  /** The other computers are asked when they were asked longer ago than [askedMs]. */
+  async function freshen(failures: Failures, askedMs: number, accounts = all, refresh?: unknown): Promise<void> {
+    const asked = within(ASK_WAIT_MS, askOthers(askedMs))
     await failures.of('folders not looked at', store.look())
-    await readAll(all(), failures)
+    await readAll(accounts(), failures, refresh)
     await asked
+  }
+
+  /** What a tool's list has no word of, or an old one, is read once for all who ask at once. What comes after LABELS_WAIT_MS is in
+   *  the next one. */
+  let renewed: Promise<void> | null = null
+  async function renew(): Promise<void> {
+    if (!all().some(isOld)) return
+    const failures = createFailures()
+    await within(LABELS_WAIT_MS, renewed ??= freshen(failures, ASKED_MS, () => all().filter(isOld)).finally(() => {
+      renewed = null
+      failures.log()
+    }))
+  }
+  function isOld({ id }: Account): boolean {
+    const { identity, windows } = seen.get(id) ?? { identity: { state: 'unknown' }, windows: [] }
+    return identity.state === 'unknown' || !windows.length || windows.some(({ at }) => Math.abs(now() - at) >= ASKED_MS)
   }
 
   /** A turn ended of an agent that was switched, or waits to be. */
@@ -326,10 +345,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
 
   async function list(refresh: unknown): Promise<Record<string, unknown>> {
     const failures = createFailures()
-    const asked = within(ASK_WAIT_MS, askOthers(ASKED_MS))
-    await failures.of('folders not looked at', store.look())
-    await readAll(all(), failures, refresh)
-    await asked
+    await freshen(failures, ASKED_MS, all, refresh)
     return shown(failures)
   }
 
@@ -486,7 +502,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
 
   /** The accounts as the tools of the person's agents see them. */
   const labels = createLabels({
-    store, home, env, now, log, identity: identityOf, reading, readNow, leaving: folders.isLeaving, next: switcher.next,
+    store, home, env, now, log, identity: identityOf, reading, renew, readNow, leaving: folders.isLeaving, next: switcher.next,
     rows: async () => eachOnce(await rows()), nameOf: (row) => core.agents.displayName(row),
     read: async (account) => {
       const failures = createFailures()
