@@ -723,6 +723,13 @@ describe('RowsOut', () => {
     expect(out.changed([renamed, need(S2, 2, 160)]).post).toEqual([{ ...rowCard(S1, false), where: 'Moved' }, rowCard(S2, true)])
   })
 
+  it('posts a row that was not new as a sync told it with a sound once a change of it is new', () => {
+    const { out } = rowsOut()
+    out.begin(100)
+    expect(out.synced([need(S1, 1)], []).rows).toEqual([rowCard(S1, false)])
+    expect(out.changed([need(S1, 1, 150, { where: 'Moved' })]).post).toEqual([{ ...rowCard(S1, true), where: 'Moved' }])
+  })
+
   it('posts every row again as all after an end and a begin, whatever the posts before them answer', () => {
     const { out } = rowsOut()
     const rows = [need(S1, 1, 150), need(S2, 2, 50)]
