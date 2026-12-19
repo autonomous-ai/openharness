@@ -167,7 +167,7 @@ export function patientExec(execFile: (...args: any[]) => unknown) {
       finished = true
       cancel()
       if (outputHeld) {
-        done(timedOut(file, args, timeout, killSignal, { exitCode: exitCodeOf(error), stdout: stdout ?? '', stderr: stderr ?? '' }), '', '')
+        done(timedOut(file, args, timeout, killSignal, { exitCode: exitCodeOf(error), stdout, stderr }), '', '')
         return
       }
       // Exit 0 is an answer even when the kill raced it: unlike Node's own timeout, this one never
