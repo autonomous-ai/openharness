@@ -128,7 +128,7 @@ void main() {
     expect(cardText(tester), 'listening…');
     expect(find.text('vi'), findsOneWidget);
 
-    recorder.speak(400);
+    recorder.speak(800);
     await tester.pump();
     expect(cardText(tester), 'hearing you…');
 

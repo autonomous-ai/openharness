@@ -57,9 +57,9 @@ void main() {
       expect(voice.words, (settled: '', unsettled: ''));
       expect(voice.heardVoice, isFalse);
 
-      recorder.speak(400);
+      recorder.speak(800);
       async.flushMicrotasks();
-      expect(backend.socket.audioBytes, 400 * 32);
+      expect(backend.socket.audioBytes, 800 * 32);
       expect(voice.heardVoice, isTrue);
 
       backend.socket.partial('Sửa lối');

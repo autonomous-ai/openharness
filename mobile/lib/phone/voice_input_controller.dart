@@ -13,6 +13,7 @@ import 'voice_mic_mode.dart';
 import 'voice_notice.dart';
 import 'voice_recorder.dart';
 import 'voice_stream.dart';
+import 'voice_activity.dart';
 import 'voice_wav.dart';
 
 /// Turns one WAV recording into the words in it — `ApiClient.transcribeVoice`: the batch path,
@@ -97,11 +98,13 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
     _notify();
   }
 
-  /// How long voice must run with no new word before the card says so, and then that the audio is
-  /// kept; and how long under [silencePeak] before it says no sound reaches the mic (#5723).
-  static const noWordsAfter = Duration(seconds: 3);
-  static const noWordsKeptAfter = Duration(seconds: 6);
+  /// How long a dead mic — nothing but [deadPeak] from the take's start — runs before the line
+  /// says no sound reaches it. A voice heard, or any sound at all, and it never says so: silence is
+  /// someone thinking (#5734).
   static const noSoundAfter = Duration(seconds: 3);
+
+  /// The loudest sample of a dead mic: digital silence, give or take a bit.
+  static const deadPeak = 2;
 
   /// A take whose microphone stops delivering for this long has been ended from outside: a
   /// headset pulled out stops the audio engine with no event of its own.
@@ -159,13 +162,16 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
   /// The take's words as they are heard, for the captions card; its final words once it ends.
   VoiceWords _words = _noWords;
 
-  /// The take has carried a voice: a buffer above [silencePeak].
+  /// Whether the take carries a voice that no words came for, judged against the take itself.
+  VoiceActivity _activity = VoiceActivity();
+
+  /// A pretend take counts as heard from its start: there is no audio to judge.
   bool _heardVoice = false;
 
-  /// Audio time, in ms, of voice since the take's last new word, and of silence in a row: what the
-  /// live lines are timed by ([liveLine]).
-  int _voicedSinceWord = 0;
-  int _silentFor = 0;
+  /// Audio time, in ms, of a dead mic from the take's start; null once any sound came.
+  int? _deadFor = 0;
+
+  /// The longest text the take has heard: what tells a new word from a revised one.
   int _heardLength = 0;
 
   /// Ends the take as cut off when the microphone stops delivering; armed by its first buffer.
@@ -224,7 +230,7 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
   VoiceWords get words => _words;
 
   /// The take has carried a voice: the card reads `hearing you…` rather than `listening…`.
-  bool get heardVoice => _heardVoice;
+  bool get heardVoice => _heardVoice || _activity.heardVoice;
 
   /// The language takes are heard in, as its code: the card's tag.
   String get language => _language.value;
@@ -259,14 +265,12 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
           : VoiceNotice.tooManyTakes;
     }
     if (_stream?.down ?? false) return VoiceNotice.livePaused;
-    if (_silentFor >= noSoundAfter.inMilliseconds) return VoiceNotice.noSound;
+    if ((_deadFor ?? 0) >= noSoundAfter.inMilliseconds) {
+      return VoiceNotice.noSound;
+    }
     if (_stream == null) return null;
-    if (_voicedSinceWord >= noWordsKeptAfter.inMilliseconds) {
-      return VoiceNotice.noWordsKept;
-    }
-    if (_voicedSinceWord >= noWordsAfter.inMilliseconds) {
-      return VoiceNotice.noWordsYet;
-    }
+    if (_activity.noWordsKept) return VoiceNotice.noWordsKept;
+    if (_activity.noWordsYet) return VoiceNotice.noWordsYet;
     return null;
   }
 
@@ -503,8 +507,8 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
     final take = ++_take;
     _words = _noWords;
     _heardVoice = false;
-    _voicedSinceWord = 0;
-    _silentFor = 0;
+    _activity = VoiceActivity();
+    _deadFor = 0;
     _heardLength = 0;
     _recording = null;
     // A new take replaces the kept one: one take is kept at most.
@@ -560,7 +564,7 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
         // words between spaces, which Japanese is written without.
         final length = _wordsSoFar.length;
         // The longest heard, not the last: a partial revised shorter that grows back is no new word.
-        if (length > _heardLength) _voicedSinceWord = 0;
+        if (length > _heardLength) _activity.heardText();
         _heardLength = max(_heardLength, length);
         _notify();
       },
@@ -583,16 +587,12 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
       if (take == _take) _endFromOutside();
     });
     final line = liveLine;
-    final heard = _heardVoice;
-    final ms = pcm.length ~/ 32;
-    if (pcm16Peak(pcm) >= silencePeak) {
-      _heardVoice = true;
-      _silentFor = 0;
-      _voicedSinceWord += ms;
-    } else {
-      _silentFor += ms;
+    final heard = heardVoice;
+    _activity.add(pcm);
+    if (_deadFor case final dead?) {
+      _deadFor = pcm16Peak(pcm) > deadPeak ? null : dead + pcm.length ~/ 32;
     }
-    if (heard != _heardVoice || line != liveLine) _notify();
+    if (heard != heardVoice || line != liveLine) _notify();
   }
 
   /// [maxTake] has passed: the take ends and is transcribed, its words kept for the next send.

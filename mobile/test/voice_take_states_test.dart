@@ -51,9 +51,9 @@ void main() {
   }
 
   /// [ms] of audio, a tenth of a second at a time, as the microphone hands it over.
-  void speak(FakeAsync async, int ms, {int amplitude = 9000}) {
+  void speak(FakeAsync async, int ms, {int amplitude = 9000, double? noise}) {
     for (var spoken = 0; spoken < ms; spoken += 100) {
-      recorder.speak(100, amplitude: amplitude);
+      recorder.speak(100, amplitude: amplitude, noise: noise);
       async.elapse(const Duration(milliseconds: 100));
     }
   }
@@ -113,6 +113,92 @@ void main() {
         expect(voice.liveLine, VoiceNotice.noSound);
         speak(async, 100);
         expect(voice.liveLine, isNull);
+        voice.clear();
+      });
+    });
+
+    /// Room noise for [ms], a tenth of a second at a time, the line checked after each.
+    void think(FakeAsync async, int ms, double dbfs) {
+      for (var spent = 0; spent < ms; spent += 100) {
+        recorder.room(100, dbfs);
+        async.elapse(const Duration(milliseconds: 100));
+        expect(voice.liveLine, isNull, reason: 'thinking at ${spent}ms');
+      }
+    }
+
+    for (final (room, dbfs) in [('a quiet room', -60.0), ('a café', -40.0)]) {
+      test('10 s of thinking in $room, from the start: no line, and still '
+          'listening…', () {
+        fakeAsync((async) {
+          start(async);
+          think(async, 10000, dbfs);
+          expect(voice.heardVoice, isFalse);
+          voice.clear();
+        });
+      });
+
+      test('10 s of thinking in $room, mid-take: no line, and the words '
+          'stay', () {
+        fakeAsync((async) {
+          start(async);
+          for (var i = 0; i < 4; i++) {
+            speak(async, 700, noise: dbfs);
+            backend.socket.partial('một hai ba bốn'.substring(0, 3 + i * 3));
+            async.flushMicrotasks();
+          }
+          think(async, 10000, dbfs);
+          expect(voice.words.unsettled, isNotEmpty);
+          voice.clear();
+        });
+      });
+    }
+
+    test('a fan before the first word: nothing within 5 s', () {
+      fakeAsync((async) {
+        start(async);
+        think(async, 5000, -50);
+        voice.clear();
+      });
+    });
+
+    test('quiet speech in a quiet room, no words back: said by about 3 s', () {
+      fakeAsync((async) {
+        start(async);
+        speak(async, 3100, amplitude: 500, noise: -60);
+        expect(voice.liveLine, VoiceNotice.noWordsYet);
+        expect(voice.heardVoice, isTrue);
+        voice.clear();
+      });
+    });
+
+    test('speech in a café, no words back: said at 3 s', () {
+      fakeAsync((async) {
+        start(async);
+        speak(async, 2900, noise: -40);
+        expect(voice.liveLine, isNull);
+        speak(async, 200, noise: -40);
+        expect(voice.liveLine, VoiceNotice.noWordsYet);
+        voice.clear();
+      });
+    });
+
+    test('a take that goes silent after speech never says no sound', () {
+      fakeAsync((async) {
+        start(async);
+        speak(async, 1000);
+        for (var spent = 0; spent < 10000; spent += 100) {
+          speak(async, 100, amplitude: 0);
+          expect(voice.liveLine, isNot(VoiceNotice.noSound));
+        }
+        expect(voice.liveLine, isNull);
+        voice.clear();
+      });
+    });
+
+    test('a quiet room from the start is no dead mic', () {
+      fakeAsync((async) {
+        start(async);
+        think(async, 5000, -70);
         voice.clear();
       });
     });

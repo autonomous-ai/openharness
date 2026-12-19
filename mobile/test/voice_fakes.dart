@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart' show CancelToken;
@@ -37,16 +38,38 @@ class FakeVoiceRecorder implements VoiceRecorder {
   /// The system takes the microphone: a call answered, Siri.
   void interrupt() => _onInterrupted?.call();
 
-  /// [ms] of 16 kHz mono audio, every sample at [amplitude]: speech-loud by
-  /// default, silence at 0.
-  void speak(int ms, {int amplitude = 9000}) {
-    final pcm = ByteData(ms * 32);
-    for (var at = 0; at < pcm.lengthInBytes; at += 2) {
-      pcm.setInt16(at, at % 4 == 0 ? amplitude : -amplitude, Endian.little);
+  /// [ms] of 16 kHz mono speech peaking at [amplitude] — speech-loud by default,
+  /// silence at 0 — shaped as speech is: syllables of 200 ms with 40 ms gaps
+  /// between them at a hundredth of the level. With [noise], room noise at that
+  /// RMS dBFS under it.
+  void speak(int ms, {int amplitude = 9000, double? noise}) {
+    final samples = ms * 16;
+    final nz = noise == null ? null : _noise(samples, noise);
+    final pcm = ByteData(samples * 2);
+    for (var i = 0; i < samples; i++) {
+      final t = _sample++;
+      final level = t % 3840 < 3200 ? amplitude : amplitude ~/ 100;
+      final value = (t.isEven ? level : -level) + (nz?[i] ?? 0);
+      pcm.setInt16(i * 2, value.round().clamp(-32768, 32767), Endian.little);
     }
     final bytes = pcm.buffer.asUint8List();
     _spoken.add(bytes);
     _onPcm?.call(bytes);
+  }
+
+  /// [ms] of a room with nobody speaking: noise at [dbfs] RMS — −60 a quiet
+  /// room, −50 a fan, −40 a café.
+  void room(int ms, double dbfs) => speak(ms, amplitude: 0, noise: dbfs);
+
+  int _sample = 0;
+  final math.Random _random = math.Random(5734);
+
+  /// White noise at [dbfs] RMS.
+  List<double> _noise(int samples, double dbfs) {
+    final scale = 32768 * math.pow(10, dbfs / 20) * math.sqrt(3);
+    return [
+      for (var i = 0; i < samples; i++) (_random.nextDouble() * 2 - 1) * scale,
+    ];
   }
 
   @override
