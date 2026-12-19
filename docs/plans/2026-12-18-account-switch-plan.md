@@ -64,7 +64,7 @@ verbs (part 6). The core is changed by part 1 alone; one file here talks to it.
   | `no_room` | `<B> is at its limit (resets 3:45 pm)` |
   | `draft`; `commands` | `Send or clear your text first`; `2 background commands will stop` |
   | `other_copy` | `<B> already has another copy of this conversation` |
-  | `two_panes` | `This conversation is open in another pane. Close it first.` |
+  | `two_panes` | `This conversation is open somewhere else. Close it first.` |
   | `signed_out`; `busy` | `Sign in to <B> on <computer>`; `Still working. Try again.` |
   | `disk`; `went_back` | `Not enough disk space to switch`; `<B> did not start. Still on <A>.` |
   | `lab_refused` | `<Claude Code or Codex> can't continue this conversation on <B>`, with `Go back to <A>`: the agent is on B |

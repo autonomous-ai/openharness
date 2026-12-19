@@ -321,7 +321,7 @@ String? switchWhyLine(
     SwitchWhy.otherCopy =>
       '$first already has another copy of this conversation',
     SwitchWhy.twoPanes =>
-      'This conversation is open in another pane. Close it first.',
+      'This conversation is open somewhere else. Close it first.',
     SwitchWhy.signedOut => _signInTo(name, computer),
     SwitchWhy.busy => 'Still working. Try again.',
     SwitchWhy.disk => 'Not enough disk space to switch',

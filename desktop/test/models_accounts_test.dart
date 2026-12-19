@@ -1051,7 +1051,7 @@ void main() {
       ),
       (
         _refused('two_panes'),
-        'This conversation is open in another pane. Close it first.',
+        'This conversation is open somewhere else. Close it first.',
       ),
       (_refused('signed_out'), 'Sign in to Work on Mac Studio'),
       (_refused('busy'), 'Still working. Try again.'),

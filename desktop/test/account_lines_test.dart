@@ -478,7 +478,7 @@ void main() {
           SwitchWhy.otherCopy:
               'Work already has another copy of this conversation',
           SwitchWhy.twoPanes:
-              'This conversation is open in another pane. Close it first.',
+              'This conversation is open somewhere else. Close it first.',
           SwitchWhy.signedOut: 'Sign in to Work on Mac Studio',
           SwitchWhy.busy: 'Still working. Try again.',
           SwitchWhy.disk: 'Not enough disk space to switch',

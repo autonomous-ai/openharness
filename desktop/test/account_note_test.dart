@@ -555,7 +555,7 @@ void main() {
       ),
       (
         _refused('two_panes'),
-        'This conversation is open in another pane. Close it first.',
+        'This conversation is open somewhere else. Close it first.',
         ['Switch to Work', 'Dismiss'],
       ),
       (
