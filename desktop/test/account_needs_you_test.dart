@@ -233,7 +233,7 @@ void main() {
     await w.account({..._choice, 'show': 'refused', 'why': 'draft'});
     expect(w.inbox, _entry);
     expect(w.alerts, 1);
-    await w.account({..._choice, 'stop': 'stop-2'});
+    await w.account({..._choice, 'stop': 'stop-2', 'from': 'lab'});
     expect(w.inbox, _entry);
     expect(w.alerts, 2);
   });

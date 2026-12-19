@@ -487,10 +487,11 @@ Map<String, dynamic> eventWithClearPayload(
 ) => {...frame, 'type': type, 'payload': payload};
 
 /// An agent's stop at its account's limit that the person is asked about. Kept once it is over, so that the same one, told
-/// again by a service that restarted, alerts nobody twice.
+/// again by a service that restarted, alerts nobody twice, nor does the next turn that the same limit refuses.
 class _AccountStop {
   _AccountStop(
-    this.id, {
+    this.id,
+    this.limit, {
     required this.isRead,
     required this.takesQuestions,
     required this.questionId,
@@ -498,6 +499,10 @@ class _AccountStop {
 
   final String id;
   bool isOpen = true, isRead;
+
+  /// The limit it was last told of, and whether a turn has ended well since: a stop after that is news.
+  (String?, DateTime?) limit;
+  bool isPast = false;
 
   /// The state under which an answer found it over: told again in another one, it is asked about after all.
   AgentAccountState? overIn;
@@ -12382,6 +12387,8 @@ class AppNotifier extends ChangeNotifier {
         known!
           ..isOpen = true
           ..takesQuestions &= state.isOffer;
+        // A switch that was not made may say another account's reset.
+        if (state.isOffer) known.limit = state.limit;
         if (known.overIn case final over? when over != state) {
           known
             ..isRead = false
@@ -12389,16 +12396,20 @@ class AppNotifier extends ChangeNotifier {
         }
         return;
       }
+      final isAgain =
+          known != null && !known.isPast && known.limit == state.limit;
       machine._accountStops[agent.id] = _AccountStop(
         state.stop!,
+        state.limit,
         isRead: state.isOffer && questionNotificationRead(machineId, agent.id),
         takesQuestions: state.isOffer,
         questionId: state.isOffer
-            ? questionFor(machineId, agent.id)?.requestId
+            ? questionFor(machineId, agent.id)?.requestId ??
+                  (isAgain ? known.questionId : null)
             : null,
       );
       // The engine may have asked about this same limit already.
-      if (questionFor(machineId, agent.id) == null) {
+      if (!isAgain && questionFor(machineId, agent.id) == null) {
         _raiseAlert(machine, agent.id, AlertKind.needsYou);
       }
       return;
@@ -23530,7 +23541,11 @@ class AppNotifier extends ChangeNotifier {
                 // That limit has alerted already.
                 stop.questionId = asked.requestId;
                 if (stop.isRead) _readQuestion(machineId, agentId);
-              } else {
+              } else if (stop == null ||
+                  stop.isPast ||
+                  stop.questionId != asked.requestId) {
+                // The menu of a limit that refused one more turn is no news: its id
+                // is made of its words, so it is the one before.
                 _raiseAlert(machine, agentId, AlertKind.needsYou);
               }
             }
@@ -23651,6 +23666,13 @@ class AppNotifier extends ChangeNotifier {
           // here. Same predicate now, asked on the daemon: `isSubagentSession`.
           if (event['subagent'] != true) {
             final failed = event['error'] != null || payload['error'] != null;
+            // `limit`: refused at its account's usage limit (#5766).
+            if (!failed &&
+                payload['aborted'] != true &&
+                payload['limit'] != true &&
+                event['replay'] != true) {
+              machine._accountStops[agentId]?.isPast = true;
+            }
             final agent = machine.agents
                 .where((a) => a.id == agentId)
                 .firstOrNull;

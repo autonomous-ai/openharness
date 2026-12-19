@@ -104,6 +104,9 @@ class AgentAccountState {
   bool get isOffer =>
       show == AgentAccountShow.choice || show == AgentAccountShow.none;
 
+  /// Which limit an offer is about: whose, and when it ends.
+  (String?, DateTime?) get limit => (from, resetsAt);
+
   /// Whether a limit is told with nothing known to go to, as to a person with one account.
   bool get isAlone =>
       show == AgentAccountShow.choice && why == null && to == null;
