@@ -764,33 +764,39 @@ NOT_READS = {
                       "cli/scripts/remote-viewers-stack.ts", "cli/scripts/share-harness-e2e.ts")},
     "cli/scripts/upload-install-ps1.sh": ("the bucket's desktop/metadata.json named in a refusal; it reads no file "
                                           "there", {"desktop/metadata.json"}),
-    # Each scenario has a small repository of its own, and its docs/ is not ours. The long-train files come with the
-    # long sessions, the second pull request of #5688.
-    **{f"cli/evals/dial-skill/{source}": ("test data: a file in the scenario's own repo", {"docs/"})
-       for source in (
-           "scenarios.close-did-it-train-two.spec.ts",
-           "scenarios.held-close-dropped-one.spec.ts",
-           "scenarios.keep-partial-val-one.spec.ts",
-           "scenarios.long-train-2.spec.ts",
-           "scenarios.long-train-3.spec.ts",
-           "scenarios.long-train-6.spec.ts",
-           "scenarios.long-train-7.spec.ts",
-           "scenarios.long-train-8.spec.ts",
-           "scenarios/close-aside-val-one/scenario.json",
-           "scenarios/long-train-2/scenario.json",
-           "scenarios/long-train-3/scenario.json",
-           "scenarios/long-train-1/repo/scripts/links.js",
-           "scenarios/long-train-8/repo/scripts/platform.js",
-       )},
-    # These also hold a link between two pages of that repository, named here exactly.
-    **{f"cli/evals/dial-skill/{source}": ("test data: a file in the scenario's own repo", {"docs/", *links})
-       for source, links in (
-           ("scenarios.long-train-1.spec.ts", ("../docs/station.md", "../docs/stations.md")),
-           ("scenarios.long-train-4.spec.ts", ("../docs/paper-size.md", "../docs/paper-sizes.md")),
-           ("scenarios/long-train-1/scenario.json", ("../docs/station.md",)),
-       )},
-    "cli/evals/dial-skill/scenarios/long-train-4/scenario.json": ("test data: a file in the scenario's own repo",
-                                                                  {"../docs/paper-size.md"}),
+    # Each dial scenario has a small repository of its own, and its docs/ is not ours: every string as the scan reads it.
+    # The held-out one keeps its folder, as its words stay unread by who writes the skill. The long-train files come with
+    # the long sessions, the second pull request of #5688.
+    **{f"cli/evals/dial-skill/{source}": ("test data: a file in the scenario's own repo", set(strings))
+       for source, strings in {
+           "scenarios.close-did-it-train-two.spec.ts": ("docs/opening.md",),
+           "scenarios.held-close-dropped-one.spec.ts": ("docs/",),
+           "scenarios.keep-partial-val-one.spec.ts": ("docs/fallowtern.md",),
+           "scenarios.long-train-1.spec.ts": (
+               "docs/calibration.md", "docs/faq.md", "docs/keepers.md", "docs/readings.md", "docs/sites/README.md",
+               "docs/sites/gallowhill.md", "docs/sites/hagg-end.md", "docs/sites/nether-cleeve.md",
+               "docs/stations.md", "../docs/station.md", "../docs/stations.md"),
+           "scenarios.long-train-2.spec.ts": ("docs/archive.md", "docs/files.md", "docs/setters.md", "docs/style.md"),
+           "scenarios.long-train-3.spec.ts": (
+               "docs/esk.md", "docs/loggers.md", "docs/report.md", "docs/site.md", "docs/style.md"),
+           "scenarios.long-train-4.spec.ts": (
+               "docs/paper-size.md", "docs/paper-sizes.md", "docs/postage.md", "docs/prices.md", "docs/till.md",
+               "../docs/paper-size.md", "../docs/paper-sizes.md"),
+           "scenarios.long-train-6.spec.ts": ("docs/first-day.md", "docs/winter-calls.md"),
+           "scenarios.long-train-7.spec.ts": ("docs/lending.md", "docs/printing.md"),
+           "scenarios.long-train-8.spec.ts": (
+               "docs/clouded-out.md", "docs/data.md", "docs/dome.md", "docs/joining.md", "docs/safety.md",
+               "docs/style.md"),
+           "scenarios/close-aside-val-one/scenario.json": ("docs/linen.md",),
+           "scenarios/long-train-1/repo/scripts/links.js": ("docs/sites",),
+           "scenarios/long-train-1/scenario.json": (
+               "docs/keepers.md", "docs/sites/README.md", "docs/sites/gallowhill.md:", "docs/sites/hagg-end.md:",
+               "docs/sites:", "../docs/station.md"),
+           "scenarios/long-train-2/scenario.json": ("docs/files.md:9:", "docs/setters.md"),
+           "scenarios/long-train-3/scenario.json": ("docs/site.md:",),
+           "scenarios/long-train-4/scenario.json": ("../docs/paper-size.md",),
+           "scenarios/long-train-8/repo/scripts/platform.js": ("docs/risk-assessment.md",),
+       }.items()},
     "cli/src/engines/__fixtures__/other-runtime.golden.json": ("test data: a model name", {"provider/"}),
     "cli/src/lib/connectors/call.spec.ts": ("test data: files in a temporary home", {"docs/"}),
     "cli/src/lib/sessionSearch/turns.spec.ts": ("test data: a tool call's file path", {"desktop/"}),
