@@ -4,7 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-_Static_assert(sizeof(ht_need_t) <= 520, "one row, a menu's three choices with it (#5326)");
+_Static_assert(sizeof(ht_need_t) <= 528, "one row, a menu's three choices with it (#5326) and its age (#5735)");
 _Static_assert(sizeof(ht_needs_t) < 4608, "every row and the screen");
 _Static_assert(sizeof(ht_need_texts_t) <= 2400, "the two whole texts and their lines");
 
@@ -94,6 +94,41 @@ static void rows_as_sent(void)
     assert(!ht_needs_replace(&n, NULL, 0, 0, 14000));
     assert(!n.count && !n.total && !ht_needs_page(&n) && !ht_needs_due(&n, &quiet, false, 20000));
 }
+// #5735: a row's age is its ageS when it first came plus this Pro's time since (got_ms). A known id keeps its first pair,
+// whatever ageS a later frame says; a new id, or one back after it left, takes its own.
+static void ages(void)
+{
+    ht_needs_forget(&n);
+    ht_need_t r[2] = {row("a", "a", false), row("b", "b", false)};
+    r[0].age_s = 240;
+    r[0].got_ms = 77;   // never the frame's to say
+    assert(!ht_needs_replace(&n, r, 1, 1, 10000));
+    assert(n.row[0].age_s == 240 && n.row[0].got_ms == 10000);
+    assert(ht_need_age_ms(&n.row[0], 10000) == 240000 && ht_need_age_ms(&n.row[0], 70500) == 300500);
+    r[0].age_s = 300;   // the daemon's whole seconds, 60.5 s on: kept as it was, so 5m does not turn back to 4m
+    r[1].age_s = 5;
+    assert(!ht_needs_replace(&n, r, 2, 2, 70500));
+    assert(n.row[0].age_s == 240 && n.row[0].got_ms == 10000 && n.row[1].age_s == 5 && n.row[1].got_ms == 70500);
+    assert(!ht_needs_replace(&n, &r[1], 1, 1, 80000));   // a left the list
+    assert(n.row[0].age_s == 5 && n.row[0].got_ms == 70500);
+    assert(!ht_needs_replace(&n, r, 2, 2, 90000));        // and came back: asked anew
+    assert(n.row[0].age_s == 300 && n.row[0].got_ms == 90000 && n.row[1].got_ms == 70500);
+
+    // A day old when it came, then 26 days on this Pro's clock, which wraps on the way: 27 days, past the 24.8 days a
+    // signed 32-bit ms difference holds.
+    ht_needs_forget(&n);
+    r[0].age_s = 86400;
+    const uint32_t got = 0xFFFF0000u, later = got + 26u * 86400000u;
+    assert(later < got);
+    assert(!ht_needs_replace(&n, r, 1, 1, got));
+    assert(ht_need_age_ms(&n.row[0], later) == 27ull * 86400000u);
+    // 99 days from the daemon, then 49 days here: 148 days, whole.
+    r[0].age_s = 8553600;
+    ht_needs_forget(&n);
+    assert(!ht_needs_replace(&n, r, 1, 1, 5000));
+    assert(ht_need_age_ms(&n.row[0], 5000u + 49u * 86400000u) == 148ull * 86400000u);
+}
+
 static void sizes(void)
 {
     // Past eight the Pro holds eight, and says how many there are.
@@ -922,24 +957,26 @@ static void scroll_by_id(void)
     ht_needs_replace(&n, r, 3, 3, 14000);
     assert(scroll_of("a") == 0 && scroll_of("b") == 200);
 }
-// 46 px a line; the window is 418 px, 372 px under the daemon's line (#5498: nine lines, eight under a line).
+// 46 px a line; the window is 372 px, 326 px under the daemon's line (#5735: eight lines, seven under a line; the row
+// under them is the age's).
 static void scroll_clamp(void)
 {
-    assert(ht_needs_scroll_end(0, HT_NEEDS_WINDOW) == 0 && ht_needs_scroll_end(9, HT_NEEDS_WINDOW) == 0);
-    assert(ht_needs_scroll_end(10, HT_NEEDS_WINDOW) == 42);
-    assert(ht_needs_scroll_end(20, HT_NEEDS_WINDOW) == 502 && ht_needs_scroll_end(20, HT_NEEDS_WINDOW_LINE) == 548);
-    assert(ht_needs_scroll_end(8, HT_NEEDS_WINDOW_LINE) == 0 && ht_needs_scroll_end(9, HT_NEEDS_WINDOW_LINE) == 42);
+    assert(HT_NEEDS_WINDOW == 372 && HT_NEEDS_WINDOW_LINE == 326);
+    assert(ht_needs_scroll_end(0, HT_NEEDS_WINDOW) == 0 && ht_needs_scroll_end(8, HT_NEEDS_WINDOW) == 0);
+    assert(ht_needs_scroll_end(9, HT_NEEDS_WINDOW) == 42);
+    assert(ht_needs_scroll_end(20, HT_NEEDS_WINDOW) == 548 && ht_needs_scroll_end(20, HT_NEEDS_WINDOW_LINE) == 594);
+    assert(ht_needs_scroll_end(7, HT_NEEDS_WINDOW_LINE) == 0 && ht_needs_scroll_end(8, HT_NEEDS_WINDOW_LINE) == 42);
     start("a");
     assert(ht_needs_open(&n, "a", false, 11000));
     ht_needs_scroll(&n, 0, 700, 20, HT_NEEDS_WINDOW);
-    assert(scroll_of("a") == 502);
+    assert(scroll_of("a") == 548);
     ht_needs_scroll(&n, 0, -50, 20, HT_NEEDS_WINDOW);
     assert(scroll_of("a") == 0);
     ht_needs_scroll(&n, 100, -50, 20, HT_NEEDS_WINDOW);
     assert(scroll_of("a") == 50);
     ht_needs_scroll(&n, 0, 700, 20, HT_NEEDS_WINDOW_LINE);
-    assert(scroll_of("a") == 548);
-    ht_needs_scroll(&n, 0, 100, 9, HT_NEEDS_WINDOW);   // nine lines fit the window
+    assert(scroll_of("a") == 594);
+    ht_needs_scroll(&n, 0, 100, 8, HT_NEEDS_WINDOW);   // eight lines fit the window
     assert(scroll_of("a") == 0);
     start("");
     ht_needs_scroll(&n, 0, 100, 20, HT_NEEDS_WINDOW);   // no page, nothing to scroll
@@ -1182,6 +1219,7 @@ static void anything(void)
 int main(void)
 {
     rows_as_sent();
+    ages();
     sizes();
     states();
     due_guards();
@@ -1212,6 +1250,6 @@ int main(void)
     pick_by_key();
     anything();
     printf("needs: PASS (states by id, the guards, 2 s and 0.7 s, pages, one send at a time, 80 s, two whole texts, "
-           "scroll by id in 372 and 326 px, a menu's pick and Send); row=%zu state=%zu texts=%zu bytes\n",
+           "scroll by id in 372 and 326 px, a menu's pick and Send, ages from the first frame); row=%zu state=%zu texts=%zu bytes\n",
            sizeof(ht_need_t), sizeof(ht_needs_t), sizeof(ht_need_texts_t));
 }

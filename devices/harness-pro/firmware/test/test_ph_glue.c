@@ -3130,6 +3130,25 @@ static void menu_pick_then_send(void) {
     CHECK(!U.model.needs.sending[0] && find(POD_A_NEED_PICK) && !find(POD_A_NEED_SEND) && pod_ui_card_up(&U));
 }
 
+// The menu's letter is one line, its age under it (#5735): a drag scrolls its two-line quota text to its second line, by the
+// window the card draws, not the plain card's.
+static void menu_letter_scrolls(void) {
+    needs_fresh();
+    ht_need_t u = need_("u1", "a2", HT_NEED_PANE, HT_NEED_PICK, true);
+    snprintf(u.text, sizeof u.text, "%s", "Usage limit reached \xc2\xb7 Resets Dec 17 12:50 PM");
+    snprintf(u.opt[0].label, sizeof u.opt[0].label, "%s", "Stop and wait");
+    u.opts = 1;
+    to_agent(0, 0);
+    feed(1, &u, 1000);
+    CHECK(pod_ui_needs_take(&U, 1000));
+    render(2000);
+    CHECK(U.model.needs_lines == 2 && scroll_of() == 0);
+    drag(150, 60, 3000);
+    CHECK(scroll_of() == HT_NEEDS_PITCH);
+    drag(120, 190, 4000);
+    CHECK(scroll_of() == 0);
+}
+
 static void dim_presses_nothing(void) {
     card_short();
     CHECK(ht_needs_send(&U.model.needs, "c1", HT_NEED_CLARIFY, "c-1", 1500));
@@ -5047,6 +5066,7 @@ int main(void) {
     reply_tap();
     clarify_tap();
     menu_pick_then_send();
+    menu_letter_scrolls();
     dim_presses_nothing();
     link_down_drops_the_contact();
     link_down_closes_the_card();

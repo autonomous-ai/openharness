@@ -2395,6 +2395,15 @@ static void needs_rows(void)
     CHECK(r[1].act == HT_NEED_VOICE && !r[1].ring && !r[1].take);
     CHECK(!strcmp(r[2].id, "p3") && !strcmp(r[2].where, "Terminal") && r[2].kind == HT_NEED_PANE);
     CHECK(r[2].act == HT_NEED_CLARIFY);   // an unknown letter is a later daemon's button: ignored
+    CHECK(r[0].age_s == 0 && r[1].age_s == 86400 && r[2].age_s == 7 && !r[0].got_ms);   // the age kept as sent (#5735)
+    // needsAge (#5735): past a day, to 99 days (25 and 50 of them, and the 99th whole); one second more drops its row.
+    char *d25 = need_row(NEED_AGE, "2160000"), *d50 = need_row(NEED_AGE, "4320000"), *d99 = need_row(NEED_AGE, "8553600");
+    char *d99_1 = need_row(NEED_AGE, "8553601");
+    reset();
+    feedf("{\"t\":\"needs\",\"total\":4,\"items\":[%s,%s,%s,%s]}", d25, d50, d99, d99_1);
+    CHECK(nev == 1 && evs[0].n1 == 3 && rec_needs[0].age_s == 2160000 && rec_needs[1].age_s == 4320000);
+    CHECK(rec_needs[2].age_s == 8553600);
+    free(d25); free(d50); free(d99); free(d99_1);
 
     // A field missing or too long drops its row whole; the good row beside it lands.
     char *id16 = quoted("i", 16), *agent48 = quoted("a", 48), *name40 = quoted("n", 40), *machine40 = quoted("m", 40);
@@ -2402,7 +2411,7 @@ static void needs_rows(void)
     const struct { int key; const char *value; } bad[] = {
         {NEED_ID, "\"\""}, {NEED_ID, id16}, {NEED_ID, NULL}, {NEED_ID, "7"}, {NEED_AGENT, "\"\""}, {NEED_AGENT, agent48},
         {NEED_NAME, name40}, {NEED_MACHINE, machine40}, {NEED_ENGINE, engine12}, {NEED_TEXT, "\"\""}, {NEED_TEXT, text240},
-        {NEED_TEXT, NULL}, {NEED_WHERE, where24}, {NEED_AGE, "-1"}, {NEED_AGE, "86401"}, {NEED_AGE, "\"5\""}, {NEED_AGE, NULL},
+        {NEED_TEXT, NULL}, {NEED_WHERE, where24}, {NEED_AGE, "-1"}, {NEED_AGE, "8553601"}, {NEED_AGE, "\"5\""}, {NEED_AGE, NULL},
         {NEED_KIND, "\"other\""}, {NEED_KIND, NULL}, {NEED_NAME, "3"},
     };
     for (unsigned i = 0; i < sizeof bad / sizeof bad[0]; i++) {
@@ -2462,11 +2471,11 @@ static void needs_worst_case(void)
 }
 
 // An old daemon's row may carry `app` (the Inbox mode read it, #5339): the row lands as the same row without it, and an
-// `ageS` past 86400 still drops it whole.
+// `ageS` past 99 days still drops it whole.
 static void needs_row_ignores_app(void)
 {
     feed(NEEDS_WELCOME);
-    char *with = need_row(NEED_APP, "\"orca\""), *without = need_row(-1, NULL), *old = need_row(NEED_AGE, "86401");
+    char *with = need_row(NEED_APP, "\"orca\""), *without = need_row(-1, NULL), *old = need_row(NEED_AGE, "8553601");
     char *old_app = NULL;
     CHECK(asprintf(&old_app, "%.*s,\"app\":\"orca\"}", (int)strlen(old) - 1, old) > 0);
     reset();

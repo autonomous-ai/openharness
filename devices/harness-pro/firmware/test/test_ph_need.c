@@ -182,7 +182,8 @@ static bool rows_are(int y0, int h, unsigned rgb)
 static void letter_fades(void)
 {
     const int lead = (HT_NEEDS_PITCH - ph_rg_36.height) / 2;
-    // 20 lines at y 100, window 418 (#5498): the letter 474 px, the end at 20 * 46 - 418.
+    // 20 lines at y 100, window 372 (#5735: eight lines, the age in the ninth's row): the letter 428 px, the end at
+    // 20 * 46 - 372.
     const int end = 20 * HT_NEEDS_PITCH - HT_NEEDS_WINDOW, wtop = 100 + PAD, wbot = wtop + HT_NEEDS_WINDOW;
     letter(100, HT_NEEDS_WINDOW, 20, 0, false);
     CHECK(paper() && paper()->y == 100 && paper()->pro_height == HT_NEEDS_WINDOW + 56 && paper()->radius == 34);
@@ -195,8 +196,9 @@ static void letter_fades(void)
     CHECK(fade(true) && !fade(false) && count_kind(POD_FADE) == 1);
     const ht_run_t *t = fade(true);
     CHECK(t->x == TEXT_X && t->w == TEXT_W && t->y == wtop && t->pro_height == 28);
-    letter(100, HT_NEEDS_WINDOW, 20, end + 500, false);   // clamped to the end: line 10 (460..506) is the first that meets 502
-    CHECK(fade(true) && !fade(false) && !strcmp(first_text()->text, "Line 10"));
+    CHECK(HT_NEEDS_WINDOW == 8 * HT_NEEDS_PITCH + 4 && HT_NEEDS_WINDOW_LINE == HT_NEEDS_WINDOW - HT_NEEDS_PITCH);
+    letter(100, HT_NEEDS_WINDOW, 20, end + 500, false);   // clamped to the end: line 11 (506..552) is the first that meets 548
+    CHECK(fade(true) && !fade(false) && !strcmp(first_text()->text, "Line 11"));
     letter(100, HT_NEEDS_WINDOW, 20, -40, false);         // clamped to 0
     CHECK(!fade(true) && fade(false) && !strcmp(first_text()->text, "Line 00"));
 
@@ -213,20 +215,20 @@ static void letter_fades(void)
     CHECK(!strcmp(first_text()->text, "Line 02") && first_text()->y == wtop - 42 + lead);
     CHECK(rows_are(100, PAD, PH_LETTER));              // the top padding band
     CHECK(rows_are(100 - 20, 20, GROUND));             // above the letter
-    letter(100, HT_NEEDS_WINDOW, 20, 2 * HT_NEEDS_PITCH + 1, false);    // line 11 to y 552, 5 px in
-    CHECK(!strcmp(S.runs[S.count - 1 - 4 - 2].text, "Line 11"));   // the last line, before the four covers and the two fades
+    letter(100, HT_NEEDS_WINDOW, 20, 2 * HT_NEEDS_PITCH + 1, false);    // line 10 to y 506, 5 px in
+    CHECK(!strcmp(S.runs[S.count - 1 - 4 - 2].text, "Line 10"));   // the last line, before the four covers and the two fades
     CHECK(rows_are(wbot, PAD, PH_LETTER));             // the bottom padding band
     CHECK(rows_are(wbot + PAD, 20, GROUND));           // below the letter
-    // 1..3 px in at both ends: neither drawn (they lie under the fades' solid edges), 9 lines
+    // 1..3 px in at both ends: neither drawn (they lie under the fades' solid edges), 8 lines
     letter(100, HT_NEEDS_WINDOW, 20, 2 * HT_NEEDS_PITCH + 44, false);
-    CHECK(!strcmp(first_text()->text, "Line 03") && count_kind(K_TEXT) == 9 && fade(true) && fade(false));
+    CHECK(!strcmp(first_text()->text, "Line 03") && count_kind(K_TEXT) == 8 && fade(true) && fade(false));
 
-    // under the daemon's line: from y 146, window 372, the letter 428 px
+    // under the daemon's line: from y 146, window 326, the letter 382 px
     letter(146, HT_NEEDS_WINDOW_LINE, 20, 0, false);
     CHECK(paper()->y == 146 && paper()->pro_height == HT_NEEDS_WINDOW_LINE + 56);
     CHECK(fade(false)->y == 146 + PAD + HT_NEEDS_WINDOW_LINE - 28);
     letter(146, HT_NEEDS_WINDOW_LINE, 20, 9999, false);
-    CHECK(!strcmp(first_text()->text, "Line 11") && fade(true)->y == 146 + PAD);   // the end at 20 * 46 - 372 = 548: line 11 at 506 is the first that meets
+    CHECK(!strcmp(first_text()->text, "Line 12") && fade(true)->y == 146 + PAD);   // the end at 20 * 46 - 326 = 594: line 12 at 552 is the first that meets
 
     // 5 lines: a short letter, no fades, nothing scrolls
     letter(100, HT_NEEDS_WINDOW, 5, 0, false);
@@ -257,11 +259,11 @@ static void letter_runs(void)
     const int end = 20 * HT_NEEDS_PITCH - HT_NEEDS_WINDOW;
     for (int scroll = 0; scroll <= end; scroll++) {
         letter(100, HT_NEEDS_WINDOW, 20, scroll, false);
-        CHECK(count_kind(K_TEXT) <= 10 && count_kind(K_TEXT) >= 9);   // nine lines a window, a tenth part way (#5498)
+        CHECK(count_kind(K_TEXT) <= 9 && count_kind(K_TEXT) >= 8);   // eight lines a window, a ninth part way (#5735)
     }
     for (int scroll = 0; scroll <= 20 * HT_NEEDS_PITCH - HT_NEEDS_WINDOW_LINE; scroll++) {
         letter(146, HT_NEEDS_WINDOW_LINE, 20, scroll, false);
-        CHECK(count_kind(K_TEXT) <= 9 && count_kind(K_TEXT) >= 8);
+        CHECK(count_kind(K_TEXT) <= 8 && count_kind(K_TEXT) >= 7);
     }
 }
 
@@ -389,6 +391,38 @@ static bool kn_beside_x(const char *kn)
 static bool no_buttons(void)
 {
     return !hit_of(POD_A_NEED_REPLY) && !hit_of(POD_A_NEED_CLARIFY) && !text_run("Reply") && !text_run("Clarify") && !text_run("Again");
+}
+// ---- the age (#5735): how long ago the agent asked, under the letter's bottom right (the owner's spot B) ----
+// SemiBold 26 in k/N's grey, below the name row (where k/N is).
+static const ht_run_t *age_run(void)
+{
+    for (int i = 0; i < S.count; i++) {
+        const ht_run_t *r = &S.runs[i];
+        if (r->pro_kind == K_TEXT && r->pro_font == &ph_sb_26 && r->fg == ht_rgb(0x8F8790) && r->y > 100) return r;
+    }
+    return NULL;
+}
+// Every run but the age's, rastered over its box and 2 px round it, leaves the ground: nothing covers or touches it.
+static bool age_clear(const ht_run_t *a)
+{
+    static uint16_t px[724 * 64];
+    const int w = ht_pro_width(a->pro_font, a->text) + 4, h = a->pro_height + 4;
+    if (h > 64 || w > 724) return false;
+    const ht_rect_t clip = { (int16_t)(a->x - 2), (int16_t)(a->y - 2), (int16_t)w, (int16_t)h };
+    for (int i = 0; i < w * h; i++) px[i] = S.background;
+    for (int i = 0; i < S.count; i++) if (&S.runs[i] != a) ht_pro_raster(&S.runs[i], clip, px);
+    for (int i = 0; i < w * h; i++) if (px[i] != S.background) return false;
+    return true;
+}
+// The age reads `want`: its right edge 8 px in from the letter's (x 672), centred in the line under the letter that its
+// window gave up, and clear of everything.
+static bool age_under_letter(const char *want)
+{
+    const ht_run_t *a = age_run(), *p = paper();
+    if (!a || !p || strcmp(a->text, want)) return false;
+    const int bottom = p->y + p->pro_height, mid = a->y + a->pro_height / 2;
+    return a->x + ht_pro_width(&ph_sb_26, want) == 40 + 640 - 8 && abs(mid - (bottom + HT_NEEDS_PITCH / 2)) <= 3 &&
+           a->y > bottom && a->y + a->pro_height < bottom + HT_NEEDS_PITCH && age_clear(a);
 }
 static const char *const LONG_TEXT =
     "Before I migrate the billing tables I need to know whether the old invoices should keep their original currency or "
@@ -822,7 +856,8 @@ static void page_menu_malformed(void)
 // The copy fits the Pro's line (#5325's 600 px cut, ph_sb_26): every label the daemon sends, its wait row at every reset
 // it can name (cli/src/cable/quotaStop.ts resetWhen), whole within 600 px, as is every line the menu row's text takes (its
 // quota line, Upgrade's and the closed menu's) and the page's own after 10 s with no answer. Each of those lines also
-// lays out in the menu's two letter lines, and Send and Sending fit their button.
+// lays out in two letter lines (the menu's letter shows one and scrolls to the other, #5735), and Send and Sending fit
+// their button.
 static void menu_copy_fits(void)
 {
     static const char *const months[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
@@ -881,6 +916,89 @@ static void page_whole_text(void)
     CHECK(ht_needs_turn(&M.needs, 1));
     draw_page();
     CHECK(M.needs_lines == 1 && text_run("Mark it flaky and merge?"));
+}
+
+// The age on every kind of card, the longest ask at every px of its scroll, and Reply and Clarify where they were.
+static void page_age(void)
+{
+    pod_model_reset(&M);   // the model's clock back before rows()' 1000: it is what the age is read at
+    page_rows();
+    R[0].age_s = 240;    // 4m
+    R[1].age_s = 7200;   // 2h
+    R[2] = row_of("n3", "a3", "deploy-web", "claude", 0, HT_NEED_CARD, "Ghostty", "Claude needs your permission to use Bash");
+    R[3] = row_of("n4", "h4", "harness-pane", "claude", 0, HT_NEED_PANE, "Harness", "Which branch should I base it on?");
+    R[4] = row_of("n5", "a5", "night-build", "claude", 0, HT_NEED_CARD, "", "Going on with the build; nothing to answer.");
+    R[2].age_s = 59;
+    R[3].age_s = 86400;
+    R[4].age_s = 3599;
+    rows(5, 5, 0);
+    draw_page();
+    CHECK(age_under_letter("4m") && paper()->pro_height == 46 + 56);   // a short letter: the age right under it
+    CHECK(hit_is(hit_of(POD_A_NEED_REPLY), 60, 604, 290, 84) && hit_is(hit_of(POD_A_NEED_CLARIFY), 370, 604, 290, 84));
+    // The longest ask: its whole text, the most the slot holds, at every px of its scroll.
+    static char longest[HT_NEEDS_TEXT_BYTES];
+    while (strlen(longest) + 12 < sizeof longest) strcat(longest, "Which ones? ");
+    char ask[2][16];
+    CHECK(ht_need_texts_sync(&M.texts, &M.needs, true, 2000, ask) == 2 && ht_need_texts_land(&M.texts, "n1", longest));
+    draw_page();
+    const int end = ht_needs_scroll_end(M.needs_lines, HT_NEEDS_WINDOW);
+    CHECK(M.needs_lines > 20 && end > 0 && paper()->pro_height == HT_NEEDS_WINDOW + 56);
+    const int age_y = age_run() ? age_run()->y : -1;
+    for (int scroll = 0; scroll <= end; scroll++) {
+        M.needs.row[0].scroll = (uint16_t)scroll;
+        draw_page();
+        CHECK(age_under_letter("4m") && age_run()->y == age_y && age_y + age_run()->pro_height < 604);
+    }
+    // Under the daemon's line the letter is a line lower and a line shorter: the age stays where it was.
+    snprintf(M.needs.line_id, sizeof M.needs.line_id, "%s", "n1");
+    snprintf(M.needs.line, sizeof M.needs.line, "%s", "Not sent. Try again.");
+    for (int scroll = 0; scroll <= ht_needs_scroll_end(M.needs_lines, HT_NEEDS_WINDOW_LINE); scroll += 7) {
+        M.needs.row[0].scroll = (uint16_t)scroll;
+        draw_page();
+        CHECK(paper()->y == 146 && age_under_letter("4m") && age_run()->y == age_y);
+    }
+    M.needs.line_id[0] = 0;
+    M.needs.row[0].scroll = 0;
+    pod_model_link(&M, false);   // Not connected: the same age, the same place
+    draw_page();
+    CHECK(paper()->fg == ht_rgb(PH_LETTER_OFF) && age_under_letter("4m") && age_run()->y == age_y);
+    pod_model_link(&M, true);
+    const char *const want[] = {"4m", "2h", "now", "1d", "59m"};   // Reply alone, a permission, a pane, a proceeding card
+    for (int k = 1; k < 5; k++) {
+        rows(5, 5, k);
+        draw_page();
+        CHECK(age_under_letter(want[k]));
+    }
+}
+
+// The menu's letter is one line (the age's row is the second's): its choices, its line and Send stay where they were,
+// clear of the age; its two-line quota text scrolls.
+static void page_menu_age(void)
+{
+    pod_model_reset(&M);
+    menu_row();
+    snprintf(R[0].text, sizeof R[0].text, "%s", "Usage limit reached \xc2\xb7 Resets Dec 17 12:50 PM");
+    R[0].age_s = 1080;   // 18m
+    rows(1, 1, 0);
+    draw_page();
+    CHECK(ph_need_layout(R[0].text, L, 48) == 2 && M.needs_lines == 2 && fade(false));
+    CHECK(paper()->y == 100 && paper()->pro_height == HT_NEEDS_PITCH + 56 && age_under_letter("18m"));
+    CHECK(age_run()->y + age_run()->pro_height < 270);
+    for (int i = 0; i < 3; i++) CHECK(hit_is(pick_hit(i), 40, 270 + 92 * i, 640, 80));
+    snprintf(M.needs.line, sizeof M.needs.line, "%s", "No answer. Check your computer.");
+    for (int scroll = 0; scroll <= HT_NEEDS_PITCH; scroll++) {   // to its second line; picked or not; the line or not
+        M.needs.row[0].scroll = (uint16_t)scroll;
+        snprintf(M.needs.line_id, sizeof M.needs.line_id, "%s", scroll % 2 ? "u1" : "");
+        M.needs.row[0].pick = (uint8_t)(scroll % 4);
+        draw_page();
+        CHECK(age_under_letter("18m") && age_run()->y + age_run()->pro_height < 270);
+    }
+    snprintf(M.needs.line_id, sizeof M.needs.line_id, "%s", "u1");
+    M.needs.row[0].pick = 2;
+    draw_page();
+    CHECK(!fade(false) && fade(true) && age_under_letter("18m"));   // scrolled to its end
+    CHECK(text_run("No answer. Check your computer.") && hit_is(hit_of(POD_A_NEED_SEND), 215, 604, 290, 84));
+    M.needs.line_id[0] = 0;
 }
 
 static ht_scene_t S2;
@@ -954,11 +1072,37 @@ static void card_over_stack(void)
 
 static void next_ms(void)
 {
+    pod_model_reset(&M);
     page_rows();
-    rows(2, 2, 0);
-    for (uint32_t now = 5000; now < 5600; now += 97) {
-        CHECK(ph_need_next_ms(&N, &M, now) == 60000 && pod_view_next_ms(&N, &M, now) == 60000);
+    rows(2, 2, 0);   // asked at 1000: "now" until 61000
+    for (uint32_t now = 5000; now < 5600; now += 97)
+        CHECK(ph_need_next_ms(&N, &M, now) == 61000 - now && pod_view_next_ms(&N, &M, now) == 61000 - now);
+    // Each turnover a second away, drawn as it turns, then at most a minute.
+    const struct { uint32_t age_s; const char *before, *after; } turn[] = {{59, "now", "1m"}, {3599, "59m", "1h"}, {86399, "23h", "1d"}};
+    for (int i = 0; i < 3; i++) {
+        R[0].age_s = turn[i].age_s;
+        pod_model_reset(&M);   // the clock back to rows()' 1000
+        rows(2, 2, 0);
+        draw_page();
+        CHECK(age_under_letter(turn[i].before) && ph_need_next_ms(&N, &M, 1000) == 1000);
+        pod_model_clock(&M, 1999);
+        draw_page();
+        CHECK(age_under_letter(turn[i].before) && ph_need_next_ms(&N, &M, 1999) == 1);
+        pod_model_clock(&M, 2000);
+        draw_page();
+        CHECK(age_under_letter(turn[i].after) && ph_need_next_ms(&N, &M, 2000) == 60000);
     }
+    // Past a day from the daemon (needsAge): 25 and 50 days.
+    R[0].age_s = 25 * 86400;
+    rows(2, 2, 0);
+    draw_page();
+    CHECK(age_under_letter("25d") && ph_need_next_ms(&N, &M, 1000) == 60000);
+    R[0].age_s = 50 * 86400;
+    rows(2, 2, 0);
+    draw_page();
+    CHECK(age_under_letter("50d"));
+    R[0].age_s = 0;
+    rows(2, 2, 0);
     N.card.replying = true;
     N.card.reply_ms = 1000;
     snprintf(N.card.reply_engine, sizeof N.card.reply_engine, "%s", "claude");
@@ -974,6 +1118,24 @@ static void next_ms(void)
     snprintf(N.card.reply_engine, sizeof N.card.reply_engine, "%s", "cursor");
     N.card.reply_sending = false;
     CHECK(pod_view_next_ms(&N, &M, 5010) == ph_talk_scene_next_ms("cursor", "billing-migrate", false, 1000, 5010));
+    N.card.replying = false;
+
+    // A day old when it came, 26 days more on the Pro's clock, which wraps on the way (past a signed 32-bit ms's 24.8
+    // days): 26d a second and a half before the 27th, then 27d.
+    const uint32_t got = 0xFFFF0000u, later = got + 27u * 86400000u - 86400000u - 1500u;
+    pod_model_reset(&M);
+    pod_model_clock(&M, got);
+    pod_model_needs_on(&M, true, true);
+    R[0].age_s = 86400;
+    CHECK(!pod_model_needs(&M, R, 1, 1, got) && ht_needs_open(&M.needs, "n1", false, got));
+    pod_model_link(&M, true);
+    for (uint32_t d = 1; d <= 26; d++) pod_model_clock(&M, d < 26 ? got + d * 86400000u : later);   // a day at a time
+    CHECK(M.clock_ms == later && later < got);
+    draw_page();
+    CHECK(age_under_letter("26d") && ph_need_next_ms(&N, &M, later) == 1500);
+    pod_model_clock(&M, later + 1500);
+    draw_page();
+    CHECK(age_under_letter("27d") && ph_need_next_ms(&N, &M, later + 1500) == 60000);
 }
 
 int main(void)
@@ -1006,9 +1168,11 @@ int main(void)
     page_offline();
     page_again_sending();
     page_menu();
+    page_menu_age();
     page_menu_malformed();
     menu_copy_fits();
     page_whole_text();
+    page_age();
     page_reply_scene();
     card_over_stack();
     next_ms();

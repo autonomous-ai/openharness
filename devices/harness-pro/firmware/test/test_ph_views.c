@@ -768,6 +768,10 @@ int main(void) {
             CHECK(who && who->pro_font == &ph_sb_22 && who->fg == ht_rgb(PH_LETTER_WHO) && who->x == 90 + 44 + 44 + 18);
             CHECK(row && row->pro_font == &ph_rg_24 && row->fg == ht_rgb(PH_LETTER_INK) && row->x == 90 + 44 + 44 + 18 && row->y > who->y && row->y < 56 + 140 + 112);
             CHECK(foot && foot->fg == ht_rgb(PH_LETTER_MORE));
+            // its age at the name line's right (#5735), the name cut 16 px short of it
+            const ht_run_t *age = text_run("now");
+            CHECK(age && age->pro_font == &ph_sb_22 && age->fg == ht_rgb(PH_LETTER_MORE) && age->y == who->y);
+            CHECK(age->x + ht_pro_width(&ph_sb_22, "now") == 90 + 540 - 44 && who->x + who->w <= age->x - 16);
             CHECK(hits_of(POD_A_INBOX) == 1 && F.hit_count == 1 && !hits_of(POD_A_ENTER_TAB));
             const pod_hit_t *h = nth_hit(POD_A_INBOX, 0);
             CHECK(h->x == 90 && h->y == 56 && h->w == 540 && h->h == 560);
@@ -2172,10 +2176,13 @@ int main(void) {
         }
 
         pod_model_needs_on(&M, true, true);
-        const ht_need_t rows[] = {
+        ht_need_t rows[] = {
             need_row("r1", "a1", "alpha", "codex", "Ship the release now?", HT_NEED_CARD, HT_NEED_VOICE),   // the row's engine, not its held agent's (claude)
             need_row("r2", "a2", "bravo", "codex", "Waiting on the deploy.", HT_NEED_WAIT, 0),
             need_row("r3", "h3", "harness", "claude", "Allow edits to main.c?", HT_NEED_PANE, 0)};
+        rows[0].age_s = 250;          // 4m, 50 s to 5m
+        rows[1].age_s = 7200;         // 2h
+        rows[2].age_s = 2 * 86400;    // 2d
         pod_model_needs(&M, rows, 3, 3, now);
         {   // inbox_rows: the rows first in the frame's order, then the entries of agents that hold no row (a1's waits)
             pod_nav_init(&N); N.depth = 2; N.stack[0].view = POD_V_TABS; N.stack[1].view = POD_V_INBOX;
@@ -2186,12 +2193,23 @@ int main(void) {
             const ht_run_t *t1 = text_run("Ship the release now?"), *t2 = text_run("Waiting on the deploy."), *t3 = text_run("Allow edits to main.c?");
             CHECK(t1 && t2 && t3 && t1->y < t2->y && t2->y < t3->y && t1->pro_font == &ph_sb_32);
             CHECK(text_run("alpha") && text_run("bravo") && text_run("harness") && !text_run("Fixed the login."));
-            { int asks = 0; for (int i = 0; i < S.count; i++) asks += S.runs[i].pro_kind == K_TEXT && !strcmp(S.runs[i].text, "asks"); CHECK(asks == 3); }
+            CHECK(text_run("asks \xc2\xb7 4m") && text_run("asks \xc2\xb7 2h") && text_run("asks \xc2\xb7 2d") && !text_run("asks"));   // how long ago (#5735)
+            CHECK(ph_inbox_next_ms(&N, &M, now) == 50000u);   // a row's age counts: 4m turns in 50 s
             CHECK(pod_scroll_max(&N, &M) == 1);
             N.stack[1].scroll = 1;
             fresh(); ph_view_inbox(&F, &N, &M, now);
             CHECK(hits_of(POD_A_NEED) == 2 && nth_hit(POD_A_NEED, 0)->arg == 1 && hits_of(POD_A_OPEN_NOTIF) == 1 && !strcmp(nth_hit(POD_A_OPEN_NOTIF, 0)->id, "cur"));
             CHECK(text_run("Shipped the docs.") && !text_run("Fixed the login."));
+            // the widest ages whole in the row's 12 B: 59 minutes, and 99 days (the most it shows)
+            ht_need_t wide[] = {need_row("e1", "a1", "alpha", "codex", "Ship?", HT_NEED_CARD, HT_NEED_VOICE),
+                                need_row("e2", "a2", "bravo", "codex", "Wait?", HT_NEED_WAIT, 0)};
+            wide[0].age_s = 3599;
+            wide[1].age_s = 8553600;
+            pod_model_needs(&M, wide, 2, 2, now);
+            N.stack[1].scroll = 0;
+            fresh(); ph_view_inbox(&F, &N, &M, now);
+            CHECK(text_run("asks \xc2\xb7 59m") && text_run("asks \xc2\xb7 99d"));
+            pod_model_needs(&M, rows, 3, 3, now);
         }
         {   // home_lines_rows: Home's lines are Notices' order, and its count is Notices' N
             ph_notice_line_t line[8];
@@ -2199,6 +2217,28 @@ int main(void) {
             CHECK(!strcmp(line[0].text, "Ship the release now?") && !strcmp(line[0].name, "alpha") && line[0].engine && !strcmp(line[0].engine, "codex"));
             CHECK(!strcmp(line[1].text, "Waiting on the deploy.") && !strcmp(line[2].text, "Allow edits to main.c?") && !strcmp(line[2].name, "harness"));
             CHECK(!strcmp(line[3].text, "Shipped the docs.") && !strcmp(line[3].name, "current"));
+            CHECK(!strcmp(line[0].age, "4m") && !strcmp(line[1].age, "2h") && !strcmp(line[2].age, "2d") && !strcmp(line[3].age, "2m"));
+            // Home's card writes each at its name line's right, the name cut 16 px short of it (#5735)
+            pod_nav_init(&N);
+            N.stack[0].scroll = POD_HOME_NOTICES; fresh(); ph_view_home(&F, &N, &M, now);
+            const char *const ages[] = {"4m", "2h", "2d"}, *const names[] = {"alpha", "bravo", "harness"};
+            for (int k = 0; k < 3; k++) {
+                const ht_run_t *a = text_run(ages[k]), *nm = text_run(names[k]);
+                CHECK(a && nm && a->pro_font == &ph_sb_22 && a->fg == ht_rgb(PH_LETTER_MORE) && a->y == nm->y);
+                CHECK(a->x + ht_pro_width(&ph_sb_22, ages[k]) == 90 + 540 - 44 && nm->x + nm->w <= a->x - 16);
+            }
+            // an entry with no name (its agent off the roster) keeps its age on the name's line, clear of its text
+            pod_model_needs(&M, NULL, 0, 0, now);
+            pod_model_unread_add(&M, "zz", "", "Pick a colour?", 40, now - 600000u);
+            pod_model_unread_read(&M, "a1");
+            pod_model_unread_read(&M, "cur");
+            fresh(); ph_view_home(&F, &N, &M, now);
+            const ht_run_t *a = text_run("10m"), *t = text_run("Pick a colour?");
+            CHECK(a && t && a->y + a->pro_height <= t->y);
+            pod_model_unread_read(&M, "zz");
+            pod_model_unread_add(&M, "a1", "alpha", "Fixed the login.", 40, now - 60000u);
+            pod_model_unread_add(&M, "cur", "current", "Shipped the docs.", 40, now - 120000u);
+            pod_model_needs(&M, rows, 3, 3, now);
         }
         {   // inbox_row_pet: a row's pet is its own engine's, not its held agent's: r1's avatar is that of a codex row whose agent the Pro does not hold
             static uint16_t held[720 * 720], gone[720 * 720];
