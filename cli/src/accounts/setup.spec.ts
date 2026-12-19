@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -240,29 +241,69 @@ describe('links in System default', () => {
     expect(await prepare()).toEqual({ changed: 0, left: 0 })
   })
 
-  it.skipIf(!posix)('one written from where it stands leads to the same place, or to the account\'s own copy when it stays among what comes', async () => {
+  it.skipIf(!canLinkFiles)('one written from where it stands leads to the same place, or to the account\'s own copy when it stays among what comes', async () => {
     put('team/CLAUDE.md', 'Be kind.', join(person, 'dotfiles'))
     put('plugins/cache/tool/lib/run.js', 'run()')
     mkdirSync(join(source, 'plugins/cache/tool/bin'))
     symlinkSync('../lib/run.js', join(source, 'plugins/cache/tool/bin/run'))
+    symlinkSync('lib', join(source, 'plugins/cache/tool/latest'), 'dir')
     symlinkSync('../dotfiles/team/CLAUDE.md', join(source, 'CLAUDE.md'))
-    expect(await prepare()).toEqual({ changed: 3, left: 0 })
+    expect(await prepare()).toEqual({ changed: 4, left: 0 })
     expect([links('CLAUDE.md'), there('CLAUDE.md')]).toEqual([join(realpathSync(person), 'dotfiles/team/CLAUDE.md'), 'Be kind.'])
-    expect([links('plugins/cache/tool/bin/run'), there('plugins/cache/tool/bin/run')]).toEqual(['../lib/run.js', 'run()'])
+    expect([links('plugins/cache/tool/bin/run'), there('plugins/cache/tool/bin/run')]).toEqual([join('../lib/run.js'), 'run()'])
+    // A junction says the whole path.
+    expect(links('plugins/cache/tool/latest')).toBe(posix ? 'lib' : join(home, 'plugins/cache/tool/lib'))
+    put('plugins/cache/tool/lib2/run.js', 'run(2)')
+    for (const path of ['latest', 'bin/run']) rmSync(join(source, 'plugins/cache/tool', path))
+    symlinkSync('lib2', join(source, 'plugins/cache/tool/latest'), 'dir')
+    symlinkSync('../lib2/run.js', join(source, 'plugins/cache/tool/bin/run'))
+    expect(await prepare()).toEqual({ changed: 3, left: 0 })
+    expect([there('plugins/cache/tool/latest/run.js'), there('plugins/cache/tool/bin/run')]).toEqual(['run(2)', 'run(2)'])
   })
 
-  it.skipIf(!posix)('follows System default: to another place, into a file, and into a folder, unless the account changed it', async () => {
-    for (const name of ['one', 'two']) put(`${name}/SKILL.md`, name, join(person, 'dotfiles'))
+  it('to a folder stays as it is while it leads there, and leads elsewhere once System default\'s does, with both folders untouched', async () => {
+    const skill = (name: string): string => join(person, 'dotfiles', name)
+    for (const name of ['one', 'two']) put('SKILL.md', name, skill(name))
     mkdirSync(join(source, 'skills'))
+    linkFolder(skill('one'), join(source, 'skills/review'))
+    expect([await prepare(), await prepare()]).toEqual([{ changed: 1, left: 0 }, { changed: 0, left: 0 }])
+    rmSync(join(source, 'skills/review'))
+    linkFolder(skill('two'), join(source, 'skills/review'))
+    expect([await prepare(), await prepare()]).toEqual([{ changed: 1, left: 0 }, { changed: 0, left: 0 }])
+    expect([links('skills/review'), there('skills/review/SKILL.md')]).toEqual([skill('two'), 'two'])
+    for (const name of ['one', 'two']) expect([readdirSync(skill(name)), readFileSync(join(skill(name), 'SKILL.md'), 'utf8')]).toEqual([['SKILL.md'], name])
+  })
+
+  // Only Windows' own `mklink` writes one so: `symlink` resolves it.
+  it.runIf(!posix)('to a folder whose name ends in a separator is known again', async () => {
+    const link = (name: string): void => void execFileSync('cmd.exe', ['/d', '/c', 'mklink', '/J', join(source, 'skills', 'review'), `${join(person, 'dotfiles', name)}\\`])
+    for (const name of ['one', 'two']) put('SKILL.md', name, join(person, 'dotfiles', name))
+    mkdirSync(join(source, 'skills'))
+    link('one')
+    expect(readlinkSync(join(source, 'skills/review'))).toMatch(/one\\$/)
+    expect(await prepare()).toEqual({ changed: 1, left: 0 })
+    rmSync(join(source, 'skills/review'))
+    link('two')
+    expect(await prepare()).toEqual({ changed: 1, left: 0 })
+    expect(there('skills/review/SKILL.md')).toBe('two')
+  })
+
+  it.skipIf(!canLinkFiles)('follows System default: to another place, into a file or from one, and into a folder, unless the account changed it', async () => {
+    for (const name of ['one', 'two']) put(`${name}/SKILL.md`, name, join(person, 'dotfiles'))
+    put('skills/linked', 'A file first.')
     for (const name of ['moved', 'folder', 'own']) linkFolder(join(person, 'dotfiles/one'), join(source, 'skills', name))
+    linkFolder(join(person, 'dotfiles/one'), join(source, 'agents'))
     symlinkSync(join(person, 'dotfiles/one/SKILL.md'), join(source, 'CLAUDE.md'))
-    expect(await prepare()).toEqual({ changed: 4, left: 0 })
+    expect(await prepare()).toEqual({ changed: 6, left: 0 })
     const again = (path: string, over: () => void, folder = source): void => { rmSync(join(folder, path)); over() }
     again('skills/own', () => linkFolder(root, join(home, 'skills/own')), home)
     for (const name of ['moved', 'own']) again(`skills/${name}`, () => linkFolder(join(person, 'dotfiles/two'), join(source, 'skills', name)))
     again('skills/folder', () => put('skills/folder/SKILL.md', 'A folder now.'))
     again('CLAUDE.md', () => put('CLAUDE.md', 'A file now.'))
-    expect(await prepare()).toEqual({ changed: 3, left: 0 })
+    again('agents', () => put('agents', 'A file too.'))
+    again('skills/linked', () => linkFolder(join(person, 'dotfiles/two'), join(source, 'skills/linked')))
+    expect(await prepare()).toEqual({ changed: 5, left: 0 })
+    expect([there('skills/linked/SKILL.md'), there('agents')]).toEqual(['two', 'A file too.'])
     expect([there('skills/moved/SKILL.md'), links('skills/own'), there('skills/folder/SKILL.md'), there('CLAUDE.md')]).toEqual(['two', root, 'A folder now.', 'A file now.'])
     expect([links('skills/folder'), links('CLAUDE.md')]).toEqual([null, null])
     expect(readFileSync(join(person, 'dotfiles/one/SKILL.md'), 'utf8')).toBe('one')
