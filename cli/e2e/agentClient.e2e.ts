@@ -301,7 +301,7 @@ describe('Harness for agents, end to end', () => {
     // refused and closes nothing (#5704): the one they typed into is theirs and not counted.
     const unsaid = await harness(d, '', ['close', 'lead2', '--now'])
     expect(unsaid.code, unsaid.out + unsaid.err).toBe(5)
-    expect(unsaid.err).toContain('lead2 started 1 harness here. Add --with-children to close them too, or --only to keep them.')
+    expect(unsaid.err).toContain('lead2 started 1 harness here. Add --with-children to close it too, or --only to keep it.')
     expect(await stateOf(second)).toBe('active')
     expect(await stateOf(left)).toBe('active')
     // With --with-children: the one they typed into stays, the other closes.

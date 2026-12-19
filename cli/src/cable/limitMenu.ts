@@ -31,6 +31,9 @@ const QUESTION = /^What do you want to do\?$/
 // time that changes. A wrapped row reaches here with its lines joined, so spaces are read as any run of white space.
 const STOP = /^Stop and wait for (?:the )?limit to reset\b/i
 const UPGRADE = /^Upgrade your plan\b/i
+/** The answer that closes the menu: its question, and how its first row begins in each wording. With no request id the core
+ *  types it only into a dialog of this very question (lib/questionController.ts). */
+export const LIMIT_MENU_STOP: Readonly<Record<string, string>> = { 'What do you want to do?': 'Stop and wait for' }
 const WAIT_AT = /\bcontinue automatically at (.+?)\.?$/i
 
 const plain = (text: string): string => text.replace(/\s+/g, ' ').trim()

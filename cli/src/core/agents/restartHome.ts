@@ -4,13 +4,14 @@
  * it is (core/agents/restart.ts).
  */
 import { realpathSync } from 'node:fs'
-import { dirname } from 'node:path'
+import { basename, dirname } from 'node:path'
 import { homeIsAbsolute } from '../../engines/kit/homeAdoption.js'
 import { IdentityReadUnavailable } from '../../engines/kit/identityScan.js'
 import { nativeHookLocations } from '../../engines/kit/nativeLocations.js'
 import { folderTrust } from '../../engines/launchPrep.js'
 import type { NativeLaunch } from '../../engines/nativeLaunch.js'
 import { isSessionStoreEngine, sessionStoreContracts, type SessionStoreEngine } from '../../engines/sessionStoreContracts.js'
+import { claudeHomeListed, readLinkedPaths } from '../../lib/claudeHomes.js'
 import { checkPidRuntime } from '../../lib/deleteAgentFallback.js'
 import { transcriptIn } from '../../lib/engineHomes.js'
 import type { MoveGate } from '../../lib/hostMove/gate.js'
@@ -37,8 +38,9 @@ type LaunchHelpers = ReturnType<typeof createLaunchHelpers>
 type Refusal = Extract<RestartAgentReply, { ok: false }>
 
 /** [home]: a home as its engine's list spells it, `null` the machine's default. The conversation is the one that was
- *  copied: its id, and its transcript's size then. [endBackground]: running background commands may end. */
-export interface HomeAsk { home: string | null; sessionId: string; transcriptBytes: number; endBackground?: true }
+ *  copied: its id, and its transcript's size then. [endBackground]: how many running background commands
+ *  may end, as the person was told; left out, none. */
+export interface HomeAsk { home: string | null; sessionId: string; transcriptBytes: number; endBackground?: number }
 
 const MAX_PATH = 4096, MAX_SESSION_ID = 256
 const CONTROL_CHARS = /[\x00-\x1f\x7f]/
@@ -56,7 +58,9 @@ export function parseHomeAsk(payload: Record<string, unknown>):
   if (typeof transcriptBytes !== 'number' || !Number.isSafeInteger(transcriptBytes) || transcriptBytes < 0) {
     return invalid('home needs transcriptBytes, the size of the transcript that was copied')
   }
-  if (endBackground !== undefined && endBackground !== true) return invalid('endBackground must be true')
+  if (endBackground !== undefined && (typeof endBackground !== 'number' || !Number.isSafeInteger(endBackground) || endBackground < 1)) {
+    return invalid('endBackground must be how many background commands may end')
+  }
   return { state: 'ok', ask: { home, sessionId, transcriptBytes, ...(endBackground ? { endBackground } : {}) } }
 }
 
@@ -81,6 +85,7 @@ export interface HomeLaunch {
 const refuse = (error: string, detail: string): Refusal => ({ ok: false, error, detail })
 const changed = (): Refusal => refuse('AGENT_CHANGED', 'The harness changed or stopped during restart.')
 const unsupported = (detail: string): Refusal => refuse('HOME_UNSUPPORTED', detail)
+const notInItsHome = (): Refusal => unsupported('This conversation is not in the home its harness runs in.')
 const STALE_EVIDENCE = 'Waiting for fresh executable and hook evidence.'
 const heldLaunch = (detail: string): Refusal => refuse('NATIVE_LAUNCH_HELD', detail)
 
@@ -89,15 +94,36 @@ const heldLaunch = (detail: string): Refusal => refuse('NATIVE_LAUNCH_HELD', det
 const answers = async (home: string): Promise<boolean> => !await folderNotAnswering(home)
 export const notAnswering = (): Refusal => refuse('INVALID_HOME', 'The computer this home is on does not answer. Nothing was stopped.')
 
-/** The folder [home] names, whatever links or case it is spelled with; null for none. */
-function realFolder(home: string): string | null {
-  try { return realpathSync.native(home) } catch { return null }
+/** What [path] names, whatever links or case it is spelled with; null for nothing. */
+function real(path: string): string | null {
+  try { return realpathSync.native(path) } catch { return null }
 }
 
 /** The home [engine] runs in with [environment]. Claude Code's is the one its `projects` are in, as its session store says. */
 function homeIn(engine: SessionStoreEngine, environment: Readonly<Record<string, string>>): string {
   const homes = nativeHookLocations(environment)
   return engine === 'codex' ? homes.CODEX_HOME : dirname(homes.CLAUDE_PROJECTS_DIR)
+}
+
+/** [path], which is in the home [from], at its place in [to]; null when it is not in [from]. An engine started by hand names
+ *  its transcript by the home as it was typed: through a link, in other letters, or by a Windows short name. So that home is
+ *  looked up where the text differs, and nothing below it, as its conversations may be kept elsewhere by a link. */
+function carried(engine: SessionStoreEngine, path: string, from: string, to: string): string | null {
+  const place = transcriptIn(path, from, to)
+  if (place !== null) return place
+  const { folder } = sessionStoreContracts[engine].sessions.moved
+  let at = dirname(path)
+  while (basename(at) !== folder && dirname(at) !== at) at = dirname(at)
+  const typed = dirname(at), home = real(typed)
+  return home !== null && home === real(from) ? transcriptIn(path, typed, to) : null
+}
+
+/** The home of the Claude Code conversation at [path], of those the person added, as their list spells it; null for any other.
+ *  A hook can name any path: it only picks from the list, and is no home to launch by itself. */
+async function addedHomeOf(path: string): Promise<string | null> {
+  const added = [...readLinkedPaths()], written = added.filter((home) => transcriptIn(path, home, home) !== null)
+  const homes = written.length ? written : added, there = await Promise.all(homes.map(answers))
+  return homes.find((home, i) => there[i] && carried('claude', path, home, home) !== null && claudeHomeListed(home)) ?? null
 }
 
 /** [session] as [facts] make it. */
@@ -148,7 +174,8 @@ Promise<{ ok: true; into: HomeLaunch; back: HomeLaunch } | Refusal> {
   if (!newHomeAnswers) return notAnswering()
 
   const authority = { id: session.agentId, current }
-  const old = await deps.native(engine, session, authority)
+  let own = session
+  let old = await deps.native(engine, own, authority)
   if (!current()) return changed()
   if (!old.ok) return refuse(old.error, old.detail)
   const next = await deps.native(engine, rowWith(session, { home: ask.home, transcriptPath }), authority)
@@ -156,27 +183,40 @@ Promise<{ ok: true; into: HomeLaunch; back: HomeLaunch } | Refusal> {
   if (!next.ok) return refuse(next.error, next.detail)
 
   // The homes the two launches really run in: a row and a request may each leave the default unnamed.
-  const from = homeIn(engine, old.launch.environment), to = homeIn(engine, next.launch.environment)
-  const bothAnswer = await answers(from) && await answers(to)
+  let from = homeIn(engine, old.launch.environment)
+  const to = homeIn(engine, next.launch.environment)
+  const allAnswer = await answers(from) && await answers(to) && await answers(dirname(transcriptPath))
   if (!current()) return changed()
-  if (!bothAnswer) return notAnswering()
-  const realFrom = realFolder(from), realTo = realFolder(to)
+  if (!allAnswer) return notAnswering()
+  // The row of a Claude Code started by hand names no home, whichever it was given: its conversation is in it.
+  if (engine === 'claude' && !session.claudeHome && carried(engine, transcriptPath, from, from) === null) {
+    const home = await addedHomeOf(transcriptPath)
+    if (!current()) return changed()
+    if (home === null) return notInItsHome()
+    own = rowWith(session, { home, transcriptPath })
+    old = await deps.native(engine, own, authority)
+    if (!current()) return changed()
+    if (!old.ok) return refuse(old.error, old.detail)
+    from = homeIn(engine, old.launch.environment)
+  }
+  const oldLaunch = old.launch
+  const realFrom = real(from), realTo = real(to)
   if (realFrom !== null && realFrom === realTo) return refuse('INVALID_HOME', 'This harness already runs in that home.')
   // Codex names its rollouts by its home's real path, Claude Code its transcripts by the text it was given.
   const inside = engine === 'codex' ? realTo ?? to : to
-  const copy = transcriptIn(transcriptPath, from, inside) ?? (realFrom && transcriptIn(transcriptPath, realFrom, inside))
-  if (!copy) return unsupported('This conversation is not in the home its harness runs in.')
+  const copy = carried(engine, transcriptPath, from, inside)
+  if (copy === null) return notInItsHome()
   if (transcriptSize(copy) !== ask.transcriptBytes) return refuse('CONVERSATION_NOT_COPIED', 'The conversation is not in that home as it was copied.')
   if (transcriptSize(transcriptPath) !== ask.transcriptBytes) return changed()
 
   const bypass = await bypassPermissionFor(session, () => deps.liveBypassPermission(session))
-  const backPermission = await deps.downgradedPermission(session, bypass, 'restart', old.launch)
+  const backPermission = await deps.downgradedPermission(session, bypass, 'restart', oldLaunch)
   const intoPermission = await deps.downgradedPermission(session, bypass, 'restart', next.launch)
   if (!current()) return changed()
   const hold = backPermission.nativeHold ?? intoPermission.nativeHold
   if (hold) return heldLaunch(hold)
 
-  const back = await deps.relaunchOverrides(session, session, current, old.launch)
+  const back = await deps.relaunchOverrides(own, own, current, oldLaunch)
   if (!current()) return changed()
   if (!back.ok) return back
 
@@ -189,7 +229,7 @@ Promise<{ ok: true; into: HomeLaunch; back: HomeLaunch } | Refusal> {
     hooks = args
     elsewhere = homeIn(engine, { ...next.launch.environment, ...args[2] }) !== to
     if (elsewhere || !current()) return false
-    carryTrust(session, old.launch, next.launch)
+    carryTrust(session, oldLaunch, next.launch)
     return next.launch.prepareHooks(...hooks)
   } } }) as NativeLaunch
   const into = await deps.relaunchOverrides(row, row, current, guarded)
@@ -203,12 +243,13 @@ Promise<{ ok: true; into: HomeLaunch; back: HomeLaunch } | Refusal> {
   // Codex keeps its connections and its hooks' approval in one file: written again, the hooks are confirmed again.
   const ready = next.launch.current() || await next.launch.prepareHooks(...hooks)
   if (!current()) return changed()
-  if (!ready || !old.launch.current()) return heldLaunch(STALE_EVIDENCE)
+  if (!ready || !oldLaunch.current()) return heldLaunch(STALE_EVIDENCE)
 
   return { ok: true,
     into: { row, facts, permission: intoPermission,
       overrides: { ...into.overrides, native: next.launch, clearPaneEnv: paneEnvToClear(engine, into.overrides) } },
-    back: { row: session, facts: { home: (engine === 'codex' ? session.codexHome : session.claudeHome) ?? null, transcriptPath }, permission: backPermission,
+    // The row as it is, by which the agent is told from another; what it learns is the home it is launched in.
+    back: { row: session, facts: { home: (engine === 'codex' ? own.codexHome : own.claudeHome) ?? null, transcriptPath }, permission: backPermission,
       overrides: { ...back.overrides, clearPaneEnv: paneEnvToClear(engine, back.overrides) } } }
 }
 
@@ -332,7 +373,7 @@ export function createHomeRestart(deps: HomeRestartDeps): {
       const stopConfirmed = new Promise<void>((resolve) => { confirmStop = resolve })
       const mine = () => !over && (stopping ? operation() && ours() : undisturbed())
       const swap = deps.paneSwapDeps(registry.byAgent(agentId) ?? session, place, launch.overrides, launch.permission.permissionMode ?? null,
-        () => !cut && mine(), { process: session.processIdentity, row: launch.row, stopping: () => { stopping = true; runs = false }, signalled: () => { signalled = true } })
+        () => !cut && mine(), { process: session.processIdentity, row: launch.row, stopping: () => { stopping = true; runs = false }, signalled: () => { signalled = true }, endTree: ask.endBackground !== undefined })
       const terminate: typeof swap.terminate = stopping ? async () => 'gone' : async (checkAfterMs) => {
         const outcome = await swap.terminate(checkAfterMs)
         if (KILL_CONFIRMED.has(outcome)) { stopped = true; confirmStop() }
@@ -411,7 +452,7 @@ export function createHomeRestart(deps: HomeRestartDeps): {
         const { activity } = await idle.activity(registry.byAgent(agentId)!)
         if (activity !== 'idle') return busy(activity)
         if (!undisturbed()) return refusal
-        return !ask.endBackground && (await idle.backgroundCommands(registry.byAgent(agentId)!) ?? 0) > 0 ? busy('background') : null
+        return (await idle.backgroundCommands(registry.byAgent(agentId)!) ?? 0) > (ask.endBackground ?? 0) ? busy('background') : null
       })
       if (!ours()) return changed()
       if (!looked.done) return busy('unknown')

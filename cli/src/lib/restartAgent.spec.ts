@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { ResumePreparationError } from '../engines/facets/resumeRepair.js'
 import { AgentRestartCoordinator, bypassPermissionFor, restartAgent, type RestartAgentDeps } from './restartAgent.js'
 import type { ProcessIdentity } from './registry.js'
 
@@ -78,6 +79,16 @@ describe('restartAgent', () => {
     const outcome = await restartAgent({ engine: 'codex', sessionId: 's1' }, false, d)
     expect(outcome).toEqual({ ok: false, detail: 'could not prepare codex session for resume: rollout changed' })
     expect(d.calls).toEqual(['holdOpen', 'terminate', 'prepareResume'])
+  })
+
+  it.each([
+    ['its kind', new ResumePreparationError('not_owned_file', 'someone/rollout.jsonl is outside the session profile'), 'not_owned_file'],
+    ['the kind of any other error', Object.assign(new Error('open someone/rollout.jsonl'), { code: 'EACCES' }), 'EACCES'],
+  ])('logs why history was not prepared once, by %s and never its words', async (_what, error, why) => {
+    const logs: string[] = []
+    const d = deps({ prepareResume: () => { throw error } })
+    await restartAgent({ engine: 'codex', sessionId: 's1' }, false, { ...d, log: (message) => logs.push(message) })
+    expect(logs).toEqual([`[restart] codex could not prepare its conversation: ${why}`])
   })
 
   it('stops a conflicting background job after history preparation and before the resume argv is built', async () => {

@@ -1,0 +1,295 @@
+/**
+ * The switch of an agent between two accounts on Windows, end to end (docs/plans/2026-12-18-account-switch-plan.md, task
+ * 2.21), for Claude Code and for Codex. The daemon, its profile and the fake engines are those of accountsWindows.e2e.ts,
+ * where an account is added, signed in and removed. The accounts service runs in the core's process there, so a copy that
+ * holds the thread holds every agent's terminal.
+ * - at a limit, one tap: the same agent and conversation on the next account, told to go on once, with no console window; the
+ *   old account's files are as they were;
+ * - the same while the old engine's transcript is held open by a program that lets nobody rename or remove it;
+ * - to a folder with spaces and Vietnamese letters, where the conversation's path is longer than Windows' old 260;
+ * - to a Codex folder linked in other letters than the disk's;
+ * - the core, with the service in it, is killed while a switch waits: the next one goes on with it;
+ * - while 100 MB are copied, another agent's typing is answered at once.
+ * Windows only: the Linux and macOS e2e runs find this file and skip it.
+ */
+import { createHash, randomUUID } from 'node:crypto'
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { open } from 'node:fs/promises'
+import { dirname, join, relative, sep } from 'node:path'
+import { afterAll, beforeAll, describe, expect, it, onTestFailed, onTestFinished } from 'vitest'
+import { TerminalBinaryKind } from '../src/lib/terminalBinary.js'
+import { runPowershellAsync } from '../src/lib/windows/powershell.js'
+import type { LocalClient } from './harness/client.js'
+import { consoleWindowsDuring } from './harness/consoleWindows.js'
+import { until } from './harness/daemon.js'
+import { startWindowsAccounts, type WindowsAccounts } from './harness/windowsAccounts.js'
+import { PROFILE_NAME, type WindowsDaemon } from './harness/windowsDaemon.js'
+
+type Json = Record<string, any>
+type Engine = 'claude' | 'codex'
+type Account = { id: string; home: string }
+const ENGINES = ['claude', 'codex'] as const
+const MESSAGE = 'Continue where you left off. Use the same models as before, subagents too.'
+const MB = 1024 * 1024
+/** A conversation's path on Windows was never longer than this, before programs could ask for more. */
+const OLD_MAX_PATH = 260
+/** What a key waits at most to show while a conversation is copied: a person sees no wait. */
+const AT_ONCE_MS = 1_000
+
+/** Whom a fake engine's folder is signed in as. */
+const SIGNED_IN: Record<Engine, (name: string) => Json> = {
+  claude: (name) => ({ email: `${name}@example.invalid`, orgId: `org-${name}`, orgName: `Organization of ${name}`, subscriptionType: 'max' }),
+  codex: (name) => ({ accountId: `account-${name}`, rateLimits: {} }),
+}
+
+/** Every file in [folder], by its place there, with what it holds. A process's own record comes and goes with it. */
+const filesIn = (folder: string): Record<string, string> => Object.fromEntries(readdirSync(folder, { recursive: true, withFileTypes: true })
+  .filter((entry) => entry.isFile()).map((entry) => join(entry.parentPath, entry.name))
+  .filter((path) => !/^sessions\\\d+\.json$/.test(relative(folder, path))).sort()
+  .map((path) => [relative(folder, path), createHash('sha256').update(readFileSync(path)).digest('hex')]))
+
+describe.runIf(process.platform === 'win32')('a switch between accounts on Windows', () => {
+  let a: WindowsAccounts
+  let d: WindowsDaemon
+  let client: LocalClient
+  /** The account with the long folder, and the one whose folder Harness made. */
+  const accounts = {} as Record<Engine, Record<'made' | 'long', Account>>
+
+  const answered = async (type: string, payload: Json): Promise<Json> => {
+    const answer = await client.request(type, payload, 90_000)
+    expect(answer.error, `${type}: ${JSON.stringify(answer)}`).toBeUndefined()
+    return answer
+  }
+  const listed = async (engine: Engine): Promise<string[]> =>
+    (await answered('accounts_list', {})).engines.find((each: Json) => each.engine === engine).accounts.map(({ id }: Json) => id)
+  const row = async (agentId: string): Promise<Json | undefined> =>
+    (await answered('agents_list', { includeStopped: true })).agents.find((agent: Json) => agent.id === agentId)
+
+  beforeAll(async () => {
+    a = await startWindowsAccounts((engine) => SIGNED_IN[engine]('ada'), { agents: true })
+    ;({ d, client } = a)
+    for (const engine of ENGINES) {
+      const signedIn = async (how: Json, name: string): Promise<Account> => {
+        const { account } = await answered('accounts_add', { engine, ...how })
+        writeFileSync(join(account.home, 'fake-account.json'), JSON.stringify(SIGNED_IN[engine](name)))
+        await answered('accounts_list', { refresh: account.id })
+        return account
+      }
+      const long = join(a.profile, `Tài khoản thứ hai của Ada (${engine})`, 'một thư mục có tên rất dài '.repeat(4).trim())
+      mkdirSync(long, { recursive: true })
+      accounts[engine] = { made: await signedIn({ creationId: randomUUID() }, 'grace'), long: await signedIn({ path: long }, 'linus') }
+    }
+  })
+  afterAll(() => a?.close())
+  const showLog = (): void => onTestFailed(() => { console.log(`---- daemon log\n${d.log().split('\n').slice(-250).join('\n')}`) })
+
+  /** An agent on System default, in a folder of its own, with a turn behind it. */
+  async function agentOf(engine: Engine, name: string): Promise<Json> {
+    const cwd = join(d.root, 'work', name)
+    mkdirSync(cwd, { recursive: true })
+    const { agent } = await answered('agent_create', { engine, cwd, bypassPermission: true })
+    const created = await until(`${name} to be active`, async () => {
+      const there = await row(agent.id)
+      return there?.sessionId && there.status === 'active' && there
+    }, 60_000, 200)
+    await client.turn(agent.id, 'hello')
+    return { id: agent.id, sessionId: created.sessionId, cwd }
+  }
+  const transcriptOf = (engine: Engine, home: string, { sessionId, cwd }: Json): string => engine === 'claude'
+    ? join(home, 'projects', cwd.replace(/[^a-zA-Z0-9]/g, '-'), `${sessionId}.jsonl`)
+    : join(home, 'sessions', '2026', '10', '03', `rollout-2026-10-03T00-00-00-${sessionId}.jsonl`)
+  const defaultHome = (engine: Engine): string => join(a.profile, `.${engine}`)
+  const toldIn = (transcript: string): number => readFileSync(transcript, 'utf8').split('\n')
+    .filter((line) => line.includes(MESSAGE) && /"type":"user"|"UserMessage"/.test(line)).length
+
+  /** [asked]: the switch, which ends well. The daemon's log says so: the row's line goes again with the agent's next turn, and
+   *  a fake's is over at once. */
+  async function ends(engine: Engine, { id, sessionId }: Json, asked: () => Promise<unknown>): Promise<void> {
+    const said = (): string[] => d.log().match(/\[accounts\] \w+ switch · .*/g) ?? []
+    const before = said().length
+    await asked()
+    await until('the switch to end', () => said().length > before, 120_000, 100)
+    expect(said().slice(before)).toEqual([`[accounts] ${engine} switch · tap · done`])
+    const there = await row(id)
+    expect(there).toMatchObject({ id, sessionId, status: 'active' })
+    // It says more only of one that came there and may not have been told to go on.
+    expect(there!.accountState?.why).toBeUndefined()
+  }
+
+  /** The agent of [name] meets its limit and is offered [account]; a tap moves it there. [during]: makes the
+   *  tap, with what goes on from before it until the agent has moved. */
+  async function switched(engine: Engine, name: string, account: Account, { before, during = (tap) => tap() }:
+    { before?: (agent: Json, transcript: string) => void | Promise<void>; during?: (tap: () => Promise<void>, transcript: string) => Promise<void> } = {}) {
+    const home = defaultHome(engine)
+    // System default, the first, has no place in it.
+    await answered('accounts_update', { engine, action: 'order', ids: [account.id, ...(await listed(engine)).slice(1).filter((id) => id !== account.id)] })
+
+    const agent = await agentOf(engine, name), from = transcriptOf(engine, home, agent), there = transcriptOf(engine, account.home, agent)
+    expect(existsSync(from)).toBe(true)
+    await before?.(agent, from)
+    client.send('message', { agentId: agent.id, content: '!limit weekly' })
+    const choice: Json = await until('the choice', async () =>
+      (await answered('accounts_choices', {})).choices.find(({ agentId, state }: Json) => agentId === agent.id && state.show === 'choice'), 60_000, 200)
+    expect([choice.from, choice.state.to]).toEqual(['System default', account.id])
+
+    const old = filesIn(home), logged = d.log().length
+    await during(() => ends(engine, agent, () => answered('accounts_switch', { agentId: agent.id, stop: choice.state.stop, action: 'switch' })), from)
+
+    // How long the new engine was waited for. Claude Code says its conversation itself as it starts, and is told after that.
+    const log = d.log().slice(logged), [back, told] = [/^(.{23}) \[restart\] .* home · start/m, /^(.{23}) \[msg\] .* recv/m].map((line) => Date.parse(line.exec(log)![1]))
+    console.log(`[accounts] ${engine} · told to go on ${told - back} ms after its restart`)
+    if (engine === 'claude') expect(log).toMatch(/SessionStart · engine=claude[^]* recv · engine=claude/)
+    await until('the message in the conversation', () => toldIn(there) > 0, 30_000, 100)
+    // It goes on there, and the message came once.
+    await client.turn(agent.id, 'and now?')
+    expect([toldIn(there), toldIn(from)]).toEqual([1, 0])
+    expect(readFileSync(there, 'utf8')).toContain('and now?')
+    expect(readFileSync(there).subarray(0, readFileSync(from).length).equals(readFileSync(from))).toBe(true)
+    expect(filesIn(home)).toEqual(old)
+    return { agent, there }
+  }
+
+  it.each(ENGINES)('%s at its limit, one tap: the same agent and conversation on the next account, told to go on once, the old files as they were, and no console window', async (engine) => {
+    showLog()
+    expect(accounts[engine].made.home).toContain(PROFILE_NAME)
+    // What Claude Code keeps beside a conversation goes with it.
+    const beside = ({ sessionId, cwd }: Json, home: string): string[] => engine === 'codex' ? [] : [
+      join(home, 'projects', cwd.replace(/[^a-zA-Z0-9]/g, '-'), sessionId, 'tool-results', 'kết quả 1.txt'),
+      join(home, 'tasks', sessionId, '1.json'), join(home, 'file-history', sessionId, '0123456789abcdef@v1'),
+    ]
+    expect(await consoleWindowsDuring(a.dir, async () => {
+      const { agent } = await switched(engine, `tap-${engine}`, accounts[engine].made, { before: (agent) => {
+        for (const path of beside(agent, defaultHome(engine))) {
+          mkdirSync(dirname(path), { recursive: true })
+          writeFileSync(path, `{"what":${JSON.stringify(path.split(sep).at(-1))}}`)
+        }
+      } })
+      const [ours, theirs] = [defaultHome(engine), accounts[engine].made.home].map((home) => beside(agent, home).map((path) => readFileSync(path, 'utf8')))
+      expect(theirs).toEqual(ours)
+    })).toBe('')
+  })
+
+  it.each(ENGINES)('%s, its transcript still held open by a program that lets nobody rename or remove it: the same', async (engine) => {
+    showLog()
+    const held = join(a.dir, 'held'), letGo = join(a.dir, 'let-go')
+    for (const file of [held, letGo]) rmSync(file, { force: true })
+    const isHeld = (transcript: string): void => expect(() => renameSync(transcript, `${transcript}.away`)).toThrow(/EBUSY|EPERM|EACCES/)
+    await switched(engine, `held-${engine}`, accounts[engine].made, { during: async (tap, transcript) => {
+      // Node opens a file so that others may remove it. A program of C's library, or of .NET as here, does not.
+      const holder = runPowershellAsync(`$file = [IO.File]::Open($env:HELD, 'Open', 'ReadWrite', 'ReadWrite')
+[IO.File]::WriteAllText($env:READY, '')
+while (-not (Test-Path -LiteralPath $env:LET_GO)) { Start-Sleep -Milliseconds 100 }
+$file.Close()`, { HELD: transcript, READY: held, LET_GO: letGo }, 170_000)
+      try {
+        await Promise.race([until('the transcript to be held', () => existsSync(held), 60_000), holder.then(({ stderr }) => { throw new Error(`It was not held: ${stderr}`) })])
+        isHeld(transcript)
+        await tap()
+        isHeld(transcript)
+      } finally { writeFileSync(letGo, '') }
+      expect(await holder).toMatchObject({ status: 0, stderr: '' })
+    } })
+  })
+
+  it.each(ENGINES)('%s to a folder with spaces and Vietnamese letters, where the path of the conversation is over 260 characters: the same', async (engine) => {
+    showLog()
+    const { there } = await switched(engine, `long-${engine}`, accounts[engine].long)
+    expect(there).toMatch(/Tài khoản thứ hai của Ada/)
+    expect(there.length).toBeGreaterThan(OLD_MAX_PATH)
+  })
+
+  it("codex to a folder linked in other letters than the disk's: the same", async () => {
+    showLog()
+    const folder = join(a.profile, 'Thư mục Codex của Ada'), typed = join(a.profile, 'THƯ MỤC CODEX của ada')
+    mkdirSync(folder)
+    writeFileSync(join(folder, 'fake-account.json'), JSON.stringify(SIGNED_IN.codex('katherine')))
+    expect(existsSync(typed)).toBe(true)
+    const before = await listed('codex')
+    const { profile } = await answered('codex_profile_link', { path: typed })
+    expect(profile.path).toContain('THƯ MỤC CODEX')
+    const linked = (await listed('codex')).filter((id) => !before.includes(id))
+    expect(linked).toHaveLength(1)
+    const { there } = await switched('codex', 'letters-codex', { id: linked[0], home: profile.path })
+    expect(existsSync(join(folder, relative(typed, there)))).toBe(true)
+  })
+
+  it.each(ENGINES)("%s at work, its next account picked by name: the core is killed while that waits, and once it is back the switch goes on at the turn's end", async (engine) => {
+    showLog()
+    const account = accounts[engine].made, name = `killed-${engine}`, agent = await agentOf(engine, name)
+    const there = transcriptOf(engine, account.home, agent), release = join(d.root, `${name}.release`)
+    const started = client.next((frame) => frame.type === 'turn_started' && frame.agentId === agent.id, 60_000, 'the turn')
+    client.send('message', { agentId: agent.id, content: `!until ${name}` })
+    await started
+    await answered('accounts_switch', { agentId: agent.id, to: account.id })
+    const isWaiting = async (): Promise<boolean> => (await row(agent.id))?.accountState?.show === 'waiting'
+    await until('the switch to wait', isWaiting, 30_000, 100)
+
+    const cores = (): number[] => [...d.log().matchAll(/core ready \(pid (\d+)\)/g)].map(([, pid]) => Number(pid))
+    const before = cores()
+    process.kill(before.at(-1)!)
+    await until('the next core', () => cores().length > before.length, 60_000)
+    client = await a.reconnect()
+    await until('the switch to wait again', isWaiting, 30_000, 100)
+    // Its agent is at work yet.
+    expect(existsSync(there)).toBe(false)
+    await ends(engine, agent, async () => { writeFileSync(release, '') })
+    await client.turn(agent.id, 'and now?')
+    // It stood at no limit: nothing was cut off, and it is told nothing.
+    expect([readFileSync(there, 'utf8').includes('and now?'), toldIn(there)]).toEqual([true, 0])
+  })
+
+  it.each(ENGINES)("%s, a conversation of 100 MB: another agent's typing is answered at once while it is copied", async (engine) => {
+    showLog()
+    const other = await agentOf('claude', `typing-${engine}`)
+    const requestId = randomUUID()
+    const ready = client.next((frame) => frame.type === 'terminal_ready' && frame.payload?.requestId === requestId, 30_000, 'terminal_ready')
+    client.send('terminal_open', { requestId, protocolVersion: 3, agentId: other.id, cols: 100, rows: 30 })
+    const streamId = (await ready).payload!.streamId as string
+    // As a window does: a stream whose window says nothing for 30 s is closed, and a switch under load takes longer.
+    const alive = setInterval(() => client.send('terminal_alive', { streamId }), 5_000)
+    // Every frame it drew a window acknowledges 16 ms later: a stream whose window does not is paused.
+    let acked = -1
+    const acks = setInterval(() => {
+      const last = client.binaries.findLast((frame) => frame.streamId === streamId)
+      if (last && last.seq > acked) client.send('terminal_ack', { streamId, lastSeq: acked = last.seq })
+    }, 16)
+    onTestFinished(() => { clearInterval(alive); clearInterval(acks) })
+    const echoes: number[] = []
+    let seq = 0
+    const type = async (): Promise<void> => {
+      // A letter, then its removal: the box never fills. Each shows what the one before it cannot, the letter itself or the
+      // empty box's example, so a second frame of the key before is never taken for this one's echo.
+      const [key, echo] = seq % 2 ? ['\x7f', 'lint'] : ['Q', 'Q']
+      let shown = ''
+      const echoed = client.waitForBinary((frame) => frame.streamId === streamId && frame.kind === TerminalBinaryKind.output && (shown += Buffer.from(frame.bytes).toString()).includes(echo), 30_000, 'a key to show', client.binaries.length)
+      const at = performance.now()
+      client.sendBinary({ kind: TerminalBinaryKind.input, streamId, seq: seq++, compressed: false, bytes: Buffer.from(key) })
+      await echoed
+      echoes.push(performance.now() - at)
+    }
+    await switched(engine, `large-${engine}`, accounts[engine].made, {
+      before: async (_, transcript) => {
+        // In lines of a tool's usual result, as a long conversation is.
+        const line = `${JSON.stringify(engine === 'claude'
+          ? { type: 'user', isSidechain: false, uuid: randomUUID(), message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'call_0', content: 'x'.repeat(16_000) }] } }
+          : { type: 'response_item', payload: { type: 'function_call_output', call_id: 'call_0', output: 'x'.repeat(16_000) } })}\n`
+        const file = await open(transcript, 'a')
+        const lines = line.repeat(64)
+        for (let written = 0; written < 100 * MB; written += lines.length) await file.write(lines)
+        await file.close()
+      },
+      during: async (tap) => {
+        let under = true
+        const moved = tap().finally(() => { under = false })
+        moved.catch(() => {}) // Its failure is the test's below, once the typing has ended.
+        while (under) await type()
+        await moved
+      },
+    })
+    const copied = /session copied · (\d+) files · (\d+\.\d) MB · (\d+) ms/.exec(d.log().split('\n').findLast((each) => each.includes('session copied'))!)!
+    const sorted = echoes.sort((x, y) => x - y), slowest = sorted.at(-1)!
+    console.log(`[accounts] ${engine} · ${copied[2]} MB copied in ${copied[3]} ms · ${echoes.length} keys meanwhile · median ${sorted[sorted.length >> 1].toFixed(1)} ms · the slowest ${Math.round(slowest)} ms`)
+    expect(Number(copied[2])).toBeGreaterThanOrEqual(100)
+    expect(echoes.length).toBeGreaterThan(10)
+    expect(slowest).toBeLessThan(AT_ONCE_MS)
+  })
+})

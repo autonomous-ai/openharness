@@ -2211,7 +2211,7 @@ export function closeCommand(argv: readonly string[], deps: ClientDeps = {}): Pr
   })
 }
 
-const CHILDREN_FLAGS = 'Add --with-children to close them too, or --only to keep them.'
+const childrenFlags = (them: 'it' | 'them'): string => `Add --with-children to close ${them} too, or --only to keep ${them}.`
 
 /** [asked], or a throw past [ms]: whatever the line does, the person is not kept waiting on it. */
 function within<T>(asked: Promise<T>, ms: number): Promise<T> {
@@ -2252,8 +2252,8 @@ async function childrenChoice(s: Setup, o: Opened, t: Target, name: string, flag
       ? [childrenLine(answer, { machineId: t.machineId, name: t.machine }, o.where.machineId), ...answer.notAsked.map(notAnsweredLine)].filter(Boolean)
       : null
     if (!asking) {
-      throw lines ? new AgentClientError('CHILDREN_LIVE', [...lines, CHILDREN_FLAGS].join(' ').replace(/^It started/, `${name} started`))
-        : new AgentClientError('CHILDREN_UNCHECKED', `Could not check what ${name} started. ${CHILDREN_FLAGS}`)
+      throw lines ? new AgentClientError('CHILDREN_LIVE', [...lines, childrenFlags(isOne(answer!) ? 'it' : 'them')].join(' ').replace(/^It started/, `${name} started`))
+        : new AgentClientError('CHILDREN_UNCHECKED', `Could not check what ${name} started. ${childrenFlags('them')}`)
     }
     for (const line of lines ?? [UNCHECKED_LINE]) s.out(line)
     choice = (await s.ask(`Close all, only ${name}, or cancel? [a/o/c] `)).trim().toLowerCase()
@@ -2268,6 +2268,11 @@ async function childrenChoice(s: Setup, o: Opened, t: Target, name: string, flag
   try { kept = keepAnswerOf(await asked({ action: 'keep_children' })) } catch { /* not kept, below */ }
   if (!kept) throw new AgentClientError('NOT_KEPT', `Could not keep its harnesses. Nothing was ${done}.`)
   return kept.notKept
+}
+
+/** Whether it is one harness and surely no more: no computer is left that did not answer or stopped counting. */
+function isOne({ here, away, notAsked }: ChildrenAnswer): boolean {
+  return !notAsked.length && away.every((c) => c.count !== null && !c.more) && away.reduce((sum, c) => sum + c.count!, here) === 1
 }
 
 /** [first], once each other computer is counted; each that did not answer is not asked. */

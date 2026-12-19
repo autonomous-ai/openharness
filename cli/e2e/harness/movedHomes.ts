@@ -106,9 +106,11 @@ export async function copyConversation(engine: HomeEngine, from: Home, to: Home,
   return copyNow(engine, from, to, sessionId)
 }
 
-/** The pids of the engines that announced [sessionId] at a start of theirs, in order. */
-const startsOf = (d: IsolatedDaemon, sessionId: string): number[] =>
-  [...d.hookLog().matchAll(/ pid=(\d+) SessionStart\((?:startup|resume)\) session=(\S+) /g)].filter((hook) => hook[2] === sessionId).map((hook) => Number(hook[1]))
+/** The pids of the engines that started on [sessionId], or went over to it, in order. */
+function startsOf(d: IsolatedDaemon, sessionId: string): number[] {
+  const file = join(d.root, 'engine-starts')
+  return (existsSync(file) ? readFileSync(file, 'utf8') : '').split('\n').filter((line) => line.endsWith(` ${sessionId}`)).map((line) => parseInt(line, 10))
+}
 
 /** Those of them still running. */
 export const enginesOf = (d: IsolatedDaemon, sessionId: string): number[] => [...new Set(startsOf(d, sessionId))].filter((pid) => IsolatedDaemon.alive(pid))

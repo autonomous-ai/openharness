@@ -68,6 +68,8 @@ void main() {
       'accounts_update',
       'accounts_add',
       'accounts_remove',
+      'accounts_choices',
+      'accounts_switch',
       'claude_profiles_list',
       'claude_profile_link',
       'engine_sign_in',

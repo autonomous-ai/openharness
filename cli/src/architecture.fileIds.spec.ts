@@ -32,7 +32,6 @@ const B = 'B: rounding is the same every time for one file, and size and mtime b
 /** The places that keep a number id, by file: each count is exact. */
 const HELD: Record<string, { count: number; reason: string }> = {
   'lib/sessionTitle.ts': { count: 1, reason: `${B}; one path's change stamp over time` },
-  'lib/agentTokenUsage.ts': { count: 2, reason: `${B}; its stamp is stored in a checkpoint` },
   'tui/launcher.ts': { count: 1, reason: `${B}; and TUI, held by the user's no-TUI word` },
   'cable/dialCodexPluginSetup.ts': { count: 1, reason: B },
   'cable/dialHomeSetup.ts': { count: 1, reason: B },

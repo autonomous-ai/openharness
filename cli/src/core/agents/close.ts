@@ -38,6 +38,7 @@ export interface ClosingDeps {
   stoppedAgents?: Pick<StoppedAgentStore, 'get' | 'resumeReservedAt'>
   /** How many background commands an idle agent still runs, as core/main.ts hands it in; absent, none is read. */
   backgroundCommands?: CloseAgentServiceDeps['backgroundCommands']
+  inputUnderWay?: CloseAgentServiceDeps['inputUnderWay']
 }
 
 /** Close's own idle check, for another caller that stops an engine only while it is idle. */
@@ -61,7 +62,7 @@ export const CLOSE_READ_RECONNECT_MS = 10_000
 
 export function createAgentClosing({
   readScreen, registry, cleanupTabs, watcher, captureTerminal, sessionTurnState, openQuestions, terminals, sessionCheckpoints,
-  stopAgent, announceSession, engineReady, stoppedAgents, nativeRecoveryReady = () => true, backgroundCommands,
+  stopAgent, announceSession, engineReady, stoppedAgents, nativeRecoveryReady = () => true, backgroundCommands, inputUnderWay,
 }: ClosingDeps): {
   closeAgentService: CloseAgentService
   cleanupPreview: () => Promise<Record<string, unknown>>
@@ -133,6 +134,7 @@ export function createAgentClosing({
     stop: stopAgent,
     changed: announceSession,
     backgroundCommands,
+    inputUnderWay,
     // OpenClaw binds its key at launch, before any task: a key whose store has no user row has nothing to resume. A
     // record already closed is read by its folder alone: its TUI exited, and its pid may now be another OpenClaw's.
     conversationEmpty: async s => s.engine === 'openclaw' && !!s.sessionId

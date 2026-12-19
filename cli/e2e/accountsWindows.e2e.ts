@@ -9,23 +9,20 @@
  * Windows only: the Linux and macOS e2e runs find this file and skip it.
  */
 import { randomUUID } from 'node:crypto'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, onTestFailed } from 'vitest'
-import { WebSocket } from 'ws'
-import { openLocalWs } from '../src/lib/localTransport.js'
 import { claudeReportPath } from '../src/lib/quotaReports.js'
-import { LocalClient } from './harness/client.js'
+import type { LocalClient } from './harness/client.js'
 import { consoleWindowsDuring } from './harness/consoleWindows.js'
-import { CLI_ROOT, fakeEngineShim, until } from './harness/daemon.js'
-import { PROFILE_NAME, sealedPath, startWindowsDaemon, type WindowsDaemon } from './harness/windowsDaemon.js'
+import { until } from './harness/daemon.js'
+import { startWindowsAccounts, type WindowsAccounts } from './harness/windowsAccounts.js'
+import { PROFILE_NAME, type WindowsDaemon } from './harness/windowsDaemon.js'
 
 type Json = Record<string, any>
 type Engine = 'claude' | 'codex'
 const ENGINES = ['claude', 'codex'] as const
 const RESETS = Math.floor(Date.now() / 1000) + 3 * 3600
-const SHIM_SCRIPT = 'node_modules\\@openai\\codex\\bin\\codex.js'
 
 /** The setup: as many files as a person with a few plugins has, in folders of ten. */
 const FILES = 1_500
@@ -33,42 +30,17 @@ const FILES = 1_500
 const AT_ONCE_MS = 1_000
 
 describe.runIf(process.platform === 'win32')('the accounts on Windows', () => {
+  let a: WindowsAccounts
   let d: WindowsDaemon
   let client: LocalClient
-  /** Beside the daemon's root: the engines as npm installs them, the node their shims run, and the watch's files. */
   let dir = ''
-  /** The person's home: where System default is. */
   let profile = ''
 
   beforeAll(async () => {
-    dir = mkdtempSync(join(tmpdir(), 'harness-accounts-win-'))
-    // The node beside a shim is the one it runs: the account's own folders stay off the daemon's search path.
-    copyFileSync(process.execPath, join(dir, 'node.exe'))
-    const shim = readFileSync(join(CLI_ROOT, 'src', 'lib', 'windows', 'fixtures', 'npm-codex.cmd'), 'utf8')
-    for (const engine of ENGINES) writeFileSync(join(dir, `${engine}.cmd`), shim.replace(SHIM_SCRIPT, `${engine}.js`))
-    d = await startWindowsDaemon({
-      env: { CLAUDE_PATH: join(dir, 'claude.cmd'), CODEX_PATH: join(dir, 'codex.cmd'), PATH: `${dir};${sealedPath(process.env.SystemRoot!)}` },
-      prepare: (folders) => {
-        profile = folders.profile
-        const root = dirname(profile)
-        for (const engine of ENGINES) {
-          writeFileSync(join(dir, `${engine}.js`), fakeEngineShim(engine, {
-            port: 0, dataDir: root, claudeProjectsDir: join(profile, '.claude', 'projects'), codexHome: join(profile, '.codex'), root,
-            hookLog: join(root, 'hooks.log'), accounts: {},
-          }))
-          mkdirSync(join(profile, `.${engine}`), { recursive: true })
-          writeFileSync(join(profile, `.${engine}`, 'fake-account.json'), JSON.stringify(SIGNED_IN[engine]('ada', 12)))
-        }
-      },
-    })
-    const machineId = readFileSync(join(d.root, 'computer-id'), 'utf8').trim()
-    client = await LocalClient.over(openLocalWs(d.dataDir, d.port, (url, headers) => new WebSocket(url, { headers })), machineId)
+    a = await startWindowsAccounts((engine) => SIGNED_IN[engine]('ada', 12))
+    ;({ d, client, dir, profile } = a)
   })
-  afterAll(async () => {
-    client?.close()
-    await d?.close()
-    if (dir) rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
-  })
+  afterAll(() => a?.close())
   const showLog = (): void => onTestFailed(() => { console.log(`---- daemon log\n${d.log().split('\n').slice(-200).join('\n')}`) })
 
   /** Whom a fake engine's folder is signed in as, and what is used of a Codex account's 5 hours: Claude Code says its own

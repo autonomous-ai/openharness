@@ -1,7 +1,7 @@
 import { closeSync, constants, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync, chmodSync, fstatSync, statSync, renameSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { directoryChanged, flushDirectory, hookFileVersion, inspectHookFile, runHookPreparation } from './nativeHookFiles.js'
 
 // Windows moved a just-published file's change time when its handle closed (measured on DESKTOP-0TFH0OJ, 2026-11-05), after the
@@ -18,6 +18,10 @@ const fault = vi.hoisted(() => ({ sync: false, write: false, windows: false, wri
 vi.mock('./windowsFiles.js', async original => {
   const actual = await original<typeof import('./windowsFiles.js')>()
   return { ...actual, unchangedFlushFlags: (mode: number) => actual.unchangedFlushFlags(mode, fault.windows ? 'win32' : undefined) }
+})
+vi.mock('../../lib/secureState.js', async original => {
+  const actual = await original<typeof import('../../lib/secureState.js')>()
+  return { ...actual, directorySyncSupported: () => !fault.windows && actual.directorySyncSupported() }
 })
 vi.mock('node:fs', async original => {
   const fs = await original<typeof import('node:fs')>()
@@ -268,6 +272,32 @@ it('reconfirms an ancestor name left uncertain by an earlier failed parent sync'
   await prepared(file).replace('new')
   expect(confirmed).toBe(true)
   expect(readFileSync(file, 'utf8')).toBe('new')
+})
+
+// Windows flushes no folder, and the flush was where the thread was given back: one preparation's 1,500 to 4,000 file calls
+// ran in one go, and a key typed in another agent waited for all of them (a Dell, 2026-12-19: 0.2 s idle, 0.7 s loaded).
+describe('where no folder can be flushed', () => {
+  it('gives the thread back at every folder up to the root', async () => {
+    const { root, file } = fixture()
+    writeFileSync(file, 'same')
+    fault.windows = true
+    let folders = 1, turns = 0, beat: NodeJS.Immediate
+    for (let path = root; path !== dirname(path); path = dirname(path)) folders++
+    const next = (): void => { beat = setImmediate(() => { turns++; next() }) }
+    next()
+    try { await prepared(file).replace('same') } finally { clearImmediate(beat!) }
+    expect(turns).toBeGreaterThanOrEqual(folders)
+  })
+
+  it('sees an edit that lands meanwhile, as it does during a flush', async () => {
+    const { file } = fixture()
+    writeFileSync(file, 'same')
+    fault.windows = true
+    const ready = prepared(file).replace('same')
+    setImmediate(() => { writeFileSync(file, 'edited') })
+    await expect(ready).rejects.toThrow(/changed/)
+    expect(readFileSync(file, 'utf8')).toBe('edited')
+  })
 })
 
 it('compares the unchanged file descriptor with the reviewed inode before syncing', async () => {

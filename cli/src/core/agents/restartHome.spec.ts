@@ -10,10 +10,15 @@ import { appendFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirS
   symlinkSync, writeFileSync } from 'node:fs'
 import type { Server } from 'node:http'
 import { tmpdir } from 'node:os'
-import { dirname, join, relative } from 'node:path'
+import { dirname, join, relative, sep } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { accountOf } from '../../accounts/choices.js'
+import type { Account } from '../../accounts/types.js'
+import { ResumePreparationError } from '../../engines/facets/resumeRepair.js'
 import { inspectNativeLaunch } from '../../engines/nativeLaunch.js'
 import { startHookServer } from '../../hookServer.js'
+import { LINKED_FILE } from '../../lib/claudeHomes.js'
+import { linkClaudeProfile } from '../../lib/claudeProfiles.js'
 import { confirmHomes } from '../../lib/engineHomes.js'
 import { checkFolderAgain, createFolderCheck, FOLDER_BOUND_MS } from '../../lib/folderCheck.js'
 import { readHookCredential } from '../../lib/hookAuth.js'
@@ -28,6 +33,7 @@ import type { RestartTarget } from '../../lib/terminalBackend.js'
 import type { TerminalPaneRead } from '../../lib/terminalTypes.js'
 import { readInlineScreen } from '../../testing/inlineScreen.js'
 import { inlineSubmission } from '../../testing/inlineSubmission.js'
+import { SPELLINGS, spelled } from '../../testing/otherSpelling.js'
 import { createConnectorsLink, SYNC_WAIT_MS } from '../connectorsLink.js'
 import { createEngineHooks } from '../engines/hooks.js'
 import { createServiceLinks } from '../serviceLinks.js'
@@ -116,6 +122,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers(); vi.restoreAllMocks(); vi.mocked(checkFolderAgain).mockReset()
   rmSync(root, { recursive: true, force: true })
+  rmSync(LINKED_FILE, { force: true })
 })
 
 /** A home of [engine] that has the conversation, [text] long. */
@@ -143,6 +150,20 @@ function row(engine: Engine, folder: string | null, over: Partial<RegisteredSess
     ...(engine === 'codex' ? { codexHome: folder } : { claudeHome: folder }), transcriptPath: join(at, PLACE[engine]), ...over } as RegisteredSession
 }
 const ask = (to: string | null, over: Partial<HomeAsk> = {}): HomeAsk => ({ home: to, sessionId: ID, transcriptBytes: BYTES, ...over })
+
+/** [folder] as one of the homes the person added. */
+const listed = (folder: string): string => { linkClaudeProfile(folder, 'machine-1'); return folder }
+/** A Claude Code the person started by hand, its home [typed] before its name: its row names none, and its conversation does. */
+const byHand = (typed: string): RegisteredSession => row('claude', null, { transcriptPath: join(typed, PLACE.claude) })
+/** The ways to write [folder]: the first is another path to it, which every disk has. */
+const WAYS = ['a link', ...SPELLINGS] as const
+const written = (folder: string, way: typeof WAYS[number]): string | null => way === 'a link' ? link(folder, 'another-path') : spelled(folder, way)
+/** The folder of the account whose limit a stop of [session]'s agent is, of System default and [homes]: the choice and the
+ *  switch start from it. Undefined: none, and nothing is offered. */
+async function offeredFrom(session: RegisteredSession, homes: string[]): Promise<string | null | undefined> {
+  const { engine } = session, accounts = [null, ...homes].map((folder) => ({ id: `${folder}`, engine, home: folder }) as Account)
+  return (await accountOf(session, accounts, { home: join(root, 'home'), env: async () => ({}) }))?.home
+}
 
 /** The steps it asks, as core/main.ts gives them. [store]: the environment a harness from the Store launches with. */
 function world({ port = 19_473, store, sync = async () => [] }: { port?: number; store?: () => Record<string, string>
@@ -184,8 +205,8 @@ describe('the request', () => {
 
   it('takes a home or the default, with the conversation that was copied', () => {
     expect(parseHomeAsk({ ...full, home: absolute })).toEqual({ state: 'ok', ask: { home: absolute, sessionId: ID, transcriptBytes: 0 } })
-    expect(parseHomeAsk({ ...full, home: null, transcriptBytes: 12, endBackground: true }))
-      .toEqual({ state: 'ok', ask: { home: null, sessionId: ID, transcriptBytes: 12, endBackground: true } })
+    expect(parseHomeAsk({ ...full, home: null, transcriptBytes: 12, endBackground: 2 }))
+      .toEqual({ state: 'ok', ask: { home: null, sessionId: ID, transcriptBytes: 12, endBackground: 2 } })
   })
 
   it.each([
@@ -193,7 +214,8 @@ describe('the request', () => {
     ['a home with a control character', { home: `${absolute}\n` }], ['a home too long for a path', { home: absolute + 'b'.repeat(4096) }],
     ['no session', { sessionId: undefined }], ['an empty session', { sessionId: '' }], ['a session too long for one', { sessionId: 's'.repeat(257) }],
     ['no size', { transcriptBytes: undefined }], ['a size below zero', { transcriptBytes: -1 }], ['half a byte', { transcriptBytes: 1.5 }],
-    ['a size past a safe integer', { transcriptBytes: 2 ** 53 }], ['a word for yes', { endBackground: 'yes' }],
+    ['a size past a safe integer', { transcriptBytes: 2 ** 53 }], ['a yes with no count', { endBackground: true }],
+    ['a count of none', { endBackground: 0 }], ['half a command', { endBackground: 1.5 }],
   ])('refuses %s', (_what, over) => {
     expect(parseHomeAsk({ ...full, home: absolute, ...over })).toEqual({ state: 'invalid', detail: expect.any(String) })
   })
@@ -264,6 +286,30 @@ describe.each(['claude', 'codex'] as const)('a %s restart into another home', (e
     expect(back.overrides.env[VARIABLE[engine]]).toBe(listed)
   })
 
+  // Started by hand, the engine names its conversation by the home as the person typed it. Codex's own hook names the home.
+  it.for(WAYS)('leaves a home its transcript names by %s', async (way, { skip }) => {
+    const a = listed(home(engine, 'a')), b = home(engine, 'b'), typed = written(a, way)
+    if (typed === null) return skip('this disk has no such name')
+    const session = engine === 'claude' ? byHand(typed) : row(engine, a, { transcriptPath: join(typed, PLACE[engine]) })
+    const { into, back } = await prepared(world(), session, ask(b), always)
+    expect(into.facts.transcriptPath).toBe(join(b, PLACE[engine]))
+    expect(back.facts).toEqual({ home: a, transcriptPath: session.transcriptPath })
+    expect(back.overrides.env[VARIABLE[engine]]).toBe(a)
+    expect(await offeredFrom(session, [a, b])).toBe(a)
+  })
+
+  it.for(WAYS)('leaves a home its transcript names by %s, whose conversations are kept elsewhere by a link', async (way, { skip }) => {
+    const a = listed(home(engine, 'a', null)), b = home(engine, 'b'), kept = home(engine, 'kept'), typed = written(a, way)
+    if (typed === null) return skip('this disk has no such name')
+    const [folder] = PLACE[engine].split(sep)
+    symlinkSync(join(kept, folder!), join(a, folder!), 'junction')
+    const session = engine === 'claude' ? byHand(typed) : row(engine, a, { transcriptPath: join(typed, PLACE[engine]) })
+    const { into, back } = await prepared(world(), session, ask(b), always)
+    expect(into.facts.transcriptPath).toBe(join(b, PLACE[engine]))
+    expect(back.facts).toEqual({ home: a, transcriptPath: session.transcriptPath })
+    expect(await offeredFrom(session, [a, b])).toBe(a)
+  })
+
   describe('refuses, and writes nothing in the new home', () => {
     const refused = async (session: RegisteredSession, request: HomeAsk, error: string, deps = world()) => {
       const before = contents(root)
@@ -288,6 +334,27 @@ describe.each(['claude', 'codex'] as const)('a %s restart into another home', (e
       for (const own of [a, join(root, 'gone')]) {
         await refused(row(engine, own, { transcriptPath: join(root, 'elsewhere', `${ID}.jsonl`) }), ask(b), 'HOME_UNSUPPORTED')
       }
+      await refused(row(engine, a, { transcriptPath: join(root, 'elsewhere', 'gone.jsonl') }), ask(b), 'HOME_UNSUPPORTED')
+    })
+
+    // What the service offers a switch for and what the core then does are one answer: no choice, and no tap that can't work.
+    it.each<[string, (a: string, b: string) => RegisteredSession]>([
+      ['in a home nobody added', () => row(engine, null, { transcriptPath: join(home(engine, 'stranger'), PLACE[engine]) })],
+      ['in a home inside one that was added', (a) => row(engine, null, { transcriptPath: join(home(engine, join(relative(root, a), 'nested')), PLACE[engine]) })],
+      ['in another home than its row names', (a, b) => row(engine, a, { transcriptPath: join(b, PLACE[engine]) })],
+      ['beside the conversations of its home', (a) => row(engine, a, { transcriptPath: join(a, 'archived_sessions', `${ID}.jsonl`) })],
+    ])('a conversation %s, and no switch is offered for it', async (_what, its) => {
+      const a = listed(home(engine, 'a')), b = home(engine, 'b'), c = home(engine, 'c'), session = its(a, b)
+      expect(await offeredFrom(session, [a, b, c])).toBeUndefined()
+      await refused(session, ask(c), 'HOME_UNSUPPORTED')
+    })
+
+    // Node gives a folder there the same number on its disk, and another real path.
+    it.runIf(process.platform === 'darwin')('a conversation named through the Mac\'s data volume, and no switch is offered for it', async () => {
+      const a = listed(home(engine, 'a')), b = home(engine, 'b'), typed = join('/System/Volumes/Data', a)
+      const session = engine === 'claude' ? byHand(typed) : row(engine, a, { transcriptPath: join(typed, PLACE[engine]) })
+      expect(await offeredFrom(session, [a, b])).toBeUndefined()
+      await refused(session, ask(b), 'HOME_UNSUPPORTED')
     })
 
     it('the home it already runs in, by its name, through a link, or as the default', async () => {
@@ -333,9 +400,11 @@ describe.each(['claude', 'codex'] as const)('a %s restart into another home', (e
       await refused(row(engine, a), ask(b), 'NATIVE_LAUNCH_HELD', deps)
     })
 
-    it.each(['the new home', 'the old home', 'the default home'])('%s on a computer that does not answer, in 2 s and with no synchronous call on it', async (which) => {
+    it.each(['the new home', 'the old home', 'the default home', 'its transcript'])('%s on a computer that does not answer, in 2 s and with no synchronous call on it', async (which) => {
       const a = home(engine, 'a'), b = home(engine, 'b'), standard = home(engine, join('home', `.${engine}`))
-      const gone = which === 'the new home' ? b : which === 'the old home' ? a : standard
+      const elsewhere = join(root, 'elsewhere')
+      const gone = { 'the new home': b, 'the old home': a, 'the default home': standard }[which] ?? elsewhere
+      const session = row(engine, a, gone === elsewhere ? { transcriptPath: join(elsewhere, `${ID}.jsonl`) } : {})
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
       let asked!: () => void
       const asking = new Promise<void>((resolve) => { asked = resolve })
@@ -346,7 +415,7 @@ describe.each(['claude', 'codex'] as const)('a %s restart into another home', (e
       const deps = world()
       fixture.touched = []
       let reply: unknown
-      const waiting = prepareHomeRestart(deps, row(engine, a), ask(which === 'the default home' ? null : b), always).then((result) => { reply = result })
+      const waiting = prepareHomeRestart(deps, session, ask(which === 'the default home' ? null : b), always).then((result) => { reply = result })
       await asking
       await vi.advanceTimersByTimeAsync(FOLDER_BOUND_MS)
       await waiting
@@ -462,6 +531,82 @@ it('leaves the default home whose Claude Code conversations a setting keeps else
   expect(into.facts).toEqual({ home: b, transcriptPath: join(b, PLACE.claude) })
 })
 
+it('a Codex whose row names no home, its conversation in one that was added: refused, and no switch is offered', async () => {
+  const a = home('codex', 'a'), b = home('codex', 'b'), session = row('codex', null, { transcriptPath: join(a, PLACE.codex) })
+  expect(await offeredFrom(session, [a, b])).toBeUndefined()
+  expect(await prepareHomeRestart(world(), session, ask(b), always)).toMatchObject({ ok: false, error: 'HOME_UNSUPPORTED' })
+})
+
+describe('a Claude Code started by hand in a home that was added', () => {
+  it('goes into another, and the way back is to its own, with the variable as the list writes it', async () => {
+    const a = listed(home('claude', 'a')), b = listed(home('claude', 'b')), session = byHand(a)
+    const { into, back } = await prepared(world(), session, ask(b), always)
+    expect(into.facts).toEqual({ home: b, transcriptPath: join(b, PLACE.claude) })
+    expect(into.overrides.env.CLAUDE_CONFIG_DIR).toBe(b)
+    expect(back.facts).toEqual({ home: a, transcriptPath: join(a, PLACE.claude) })
+    expect(back.overrides.env.CLAUDE_CONFIG_DIR).toBe(a)
+    expect(back.overrides.clearPaneEnv).toEqual([])
+    expect(back.row).toEqual(session)
+    expect([hooked('claude', a), hooked('claude', b)]).toEqual([true, true])
+  })
+
+  it('goes to the default home, and not to the one it is in', async () => {
+    const standard = home('claude', join('home', '.claude')), a = listed(home('claude', 'a'))
+    const { into, back } = await prepared(world(), byHand(a), ask(null), always)
+    expect(into.facts).toEqual({ home: null, transcriptPath: join(standard, PLACE.claude) })
+    expect(into.overrides.clearPaneEnv).toEqual(['CLAUDE_CONFIG_DIR'])
+    expect(back.facts.home).toBe(a)
+    expect(await prepareHomeRestart(world(), byHand(a), ask(a), always)).toMatchObject({ ok: false, error: 'INVALID_HOME' })
+  })
+
+  it.for(['plainly', ...WAYS])('whose home nobody added, named %s: refused, and nothing is launched, inspected or written there', async (way, { skip }) => {
+    const own = home('claude', 'stranger'), b = home('claude', 'b')
+    listed(home('claude', 'a'))
+    const typed = way === 'plainly' ? own : written(own, way as typeof WAYS[number])
+    if (typed === null) return skip('this disk has no such name')
+    const before = contents(root), deps = world()
+    expect(await prepareHomeRestart(deps, byHand(typed), ask(b), always)).toEqual({ ok: false, error: 'HOME_UNSUPPORTED', detail: expect.any(String) })
+    expect(contents(root)).toEqual(before)
+    expect(vi.mocked(deps.native).mock.calls.map(([, source]) => source!.claudeHome)).toEqual([null, b])
+    expect(deps.relaunchOverrides).not.toHaveBeenCalled()
+  })
+
+  it('whose home is listed and no longer there is refused', async () => {
+    const a = listed(home('claude', 'a')), b = home('claude', 'b')
+    renameSync(a, join(root, 'moved'))
+    expect(await prepareHomeRestart(world(), byHand(a), ask(b), always)).toMatchObject({ ok: false, error: 'HOME_UNSUPPORTED' })
+  })
+
+  it('looks at no other home on a computer that does not answer', async () => {
+    const gone = listed(home('claude', 'gone')), a = listed(home('claude', 'a')), b = home('claude', 'b'), typed = link(a, 'another-path')
+    vi.mocked(checkFolderAgain).mockImplementation(async (path) => path === gone ? 'not-answering' : 'folder')
+    fixture.touched = []
+    const { back } = await prepared(world(), byHand(typed), ask(b), always)
+    expect(back.facts.home).toBe(a)
+    expect(fixture.touched.filter((path) => path.startsWith(gone))).toEqual([])
+  })
+
+  it('stays where it is when the launch in its own home is held', async () => {
+    const a = listed(home('claude', 'a')), b = home('claude', 'b'), deps = world(), inspect = vi.mocked(deps.native).getMockImplementation()!
+    vi.mocked(deps.native).mockImplementation(async (...args) =>
+      args[1]!.claudeHome === a ? { ok: false, error: 'NATIVE_LAUNCH_HELD', detail: 'Waiting.' } as never : inspect(...args))
+    expect(await prepareHomeRestart(deps, byHand(a), ask(b), always)).toEqual({ ok: false, error: 'NATIVE_LAUNCH_HELD', detail: 'Waiting.' })
+    expect(deps.relaunchOverrides).not.toHaveBeenCalled()
+  })
+
+  it('stops at whichever step it changes', async () => {
+    const a = listed(home('claude', 'a')), b = home('claude', 'b')
+    let reply: Awaited<ReturnType<typeof prepareHomeRestart>>, last = 0
+    do {
+      let asked = 0
+      const held = last++
+      reply = await prepareHomeRestart(world({ port: 0 }), byHand(a), ask(b), () => asked++ < held)
+      if (!reply.ok) expect(reply.error).toBe('AGENT_CHANGED')
+    } while (!reply.ok && last < 200)
+    expect(reply.ok).toBe(true)
+  })
+})
+
 const OLD: ProcessIdentity = { pid: 7001, startMarker: 'old', executable: '/fixture/engine' }
 const PANE = { backend: 'tmux' as const, paneId: '%70' }
 /** What a respawn brings up: an engine, the native guard's shell holding it back, nothing, or no answer at all. */
@@ -475,18 +620,18 @@ const saved = (): RegisteredSession => JSON.parse(readFileSync(join(process.env.
 const until = async (met: () => boolean) => { while (!met()) await new Promise((resolve) => setImmediate(resolve)) }
 
 /** An agent of [engine] running in home A, the conversation it was copied with in home B, and the core around its restart. */
-async function running(engine: Engine, { starts = ['engine'] as Start[], resumeOnly = false, from = join(root, 'a'), sync }: {
-  starts?: Start[]; resumeOnly?: boolean; from?: string | null; sync?: HomeLaunchDeps['syncProfileHome'] } = {}) {
+async function running(engine: Engine, { starts = ['engine'] as Start[], resumeOnly = false, from = join(root, 'a'), unnamed = false, sync }: {
+  starts?: Start[]; resumeOnly?: boolean; from?: string | null; /** Its row doesn't say so, as of one started by hand. */ unnamed?: boolean; sync?: HomeLaunchDeps['syncProfileHome'] } = {}) {
   // Codex's is read as its own by its first line.
   const text = engine === 'codex' ? `${JSON.stringify({ type: 'session_meta', payload: { id: ID, cwd: join(root, 'work'), source: 'cli' } })}\n` : TEXT
   const bytes = Buffer.byteLength(text)
   const a = home(engine, relative(root, from ?? defaultHome(engine)), text), b = home(engine, 'b', text)
   const inA = join(a, PLACE[engine]), homeOf = engine === 'codex' ? 'codexHome' : 'claudeHome'
   if (engine === 'claude') for (const known of [a, b]) confirmHomes({ [VARIABLE.claude]: known })
-  const { agentId } = (await registry.openPendingAgent({ engine, runtimes: [PANE], cwd: join(root, 'work'), permissionMode: 'auto', [homeOf]: from }))!
+  const { agentId } = (await registry.openPendingAgent({ engine, runtimes: [PANE], cwd: join(root, 'work'), permissionMode: 'auto', [homeOf]: unnamed ? null : from }))!
   registry.updateProcessIdentity(agentId, OLD)
   await registry.register({ engine, sessionId: ID, transcriptPath: inA, cwd: join(root, 'work'), runtimes: [PANE], processIdentity: OLD })
-  await registry.confirmLaunch(agentId, { processIdentity: OLD, home: { home: from, transcriptPath: inA, resumeOnly } })
+  await registry.confirmLaunch(agentId, { processIdentity: OLD, home: { home: unnamed ? null : from, transcriptPath: inA, resumeOnly } })
   await registry.flush()
   const before = structuredClone(registry.byAgent(agentId)!)
 
@@ -717,6 +862,42 @@ describe('the hold', () => {
       expect(agent.row()).toBeUndefined()
       expect(stoppedAgents.get(agent.agentId)).toMatchObject({ sessionId: ID, ...agent.inHome(agent.a), launch: { state: 'ready' } })
       for (const { command } of agent.respawns) expect(command).toContain(ID)
+    })
+  })
+
+  describe('of a Claude Code started by hand in a home that was added', () => {
+    const started = async (starts: Start[]) => {
+      const agent = await running('claude', { starts, unnamed: true })
+      listed(agent.a)
+      expect(agent.before).toMatchObject({ claudeHome: null, transcriptPath: join(agent.a, PLACE.claude) })
+      return agent
+    }
+
+    it('it runs in the new home, and its row says so', async () => {
+      const agent = await started(['engine'])
+      expect(await agent.run()).toMatchObject({ ok: true })
+      expect(agent.respawns.map(({ env }) => env?.CLAUDE_CONFIG_DIR)).toEqual([agent.b])
+      for (const row of [agent.row(), saved()]) expect(row).toMatchObject({ ...agent.inHome(agent.b), launch: { state: 'ready' } })
+    })
+
+    it('it goes back to its own home when none comes up in the new one, and its row names that one from then on', async () => {
+      const agent = await started(['nothing', 'engine'])
+      expect(await agent.run()).toMatchObject({ ok: false, error: 'RESTART_FAILED', reason: 'old_home' })
+      expect(agent.respawns.map(({ env }) => env?.CLAUDE_CONFIG_DIR)).toEqual([agent.b, agent.a])
+      for (const row of [agent.row(), saved()]) expect(row).toMatchObject({ ...agent.inHome(agent.a), claudeHome: agent.a, launch: { state: 'ready' } })
+    })
+
+    it('it is stopped, to be resumed in its own home, when neither brings one', async () => {
+      const agent = await started(['nothing', 'nothing'])
+      expect(await agent.run()).toMatchObject({ ok: false, reason: 'none' })
+      expect(stoppedAgents.get(agent.agentId)).toMatchObject({ claudeHome: agent.a, transcriptPath: join(agent.a, PLACE.claude) })
+    })
+
+    it('a person who writes meanwhile keeps it: nothing was stopped, and its row is as it was', async () => {
+      const agent = await started(['engine'])
+      agent.during.look = () => agent.send()
+      expect(await agent.run()).toMatchObject({ ok: false, error: 'SESSION_NOT_IDLE' })
+      expectUntouched(agent)
     })
   })
 
@@ -971,10 +1152,20 @@ describe('the hold', () => {
     })
   })
 
-  it('lets running background commands end when it was asked to', async () => {
+  it('refuses with one more background command than may end, and ends none', async () => {
     const agent = await running('claude')
-    agent.idle.backgroundCommands.mockResolvedValue(2)
-    expect(await agent.run({ endBackground: true })).toMatchObject({ ok: true })
+    agent.idle.backgroundCommands.mockResolvedValue(3)
+    expect(await agent.run({ endBackground: 2 })).toMatchObject({ error: 'SESSION_NOT_IDLE', reason: 'background' })
+    expectUntouched(agent)
+  })
+
+  it.each([2, 1])('lets the 2 background commands end that it was told of, with %i of them left', async (left) => {
+    const agent = await running('claude')
+    agent.idle.backgroundCommands.mockResolvedValue(left)
+    const { paneSwapDeps } = agent.deps, ends: unknown[] = []
+    agent.deps.paneSwapDeps = (...args) => { ends.push(args[5]?.endTree); return paneSwapDeps(...args) }
+    expect(await agent.run({ endBackground: 2 })).toMatchObject({ ok: true })
+    expect(ends).toEqual([true])
   })
 
   it('goes on when the old engine writes as it exits', async () => {
@@ -985,9 +1176,12 @@ describe('the hold', () => {
 
   it('goes back to the old home when the conversation cannot be prepared in the new one', async () => {
     const agent = await running('codex', { starts: ['engine'] })
-    agent.during.prepare = () => { if (!calls.includes('again on disk')) throw Error('fixture') }
+    agent.during.prepare = () => { if (!calls.includes('again on disk')) throw new ResumePreparationError('not_owned_file', 'fixture') }
     expect(await agent.run()).toMatchObject({ error: 'RESTART_FAILED', reason: 'old_home' })
     expect(calls.filter((call) => call.startsWith('respawn'))).toEqual([`respawn ${agent.a}`])
+    // The reply says only which home it runs in, so the log has to say why.
+    expect(vi.mocked(console.log).mock.calls.flat().filter((line) => String(line).includes('could not prepare')))
+      .toEqual(['[restart] codex could not prepare its conversation: not_owned_file'])
   })
 
   it('asks for no mode the engine stopped taking', async () => {

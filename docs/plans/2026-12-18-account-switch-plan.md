@@ -64,8 +64,9 @@ verbs (part 6). The core is changed by part 1 alone; one file here talks to it.
   | `two_panes` | `Open in another pane. Close that one first.` |
   | `signed_out`; `busy` | `Sign in to <B> first`; `Still working. Try again.` |
   | `disk`; `went_back` | `Not enough disk space to switch`; `<B> did not start. Still on <A>.` |
-  | `lab_refused` | `Claude Code can't continue this conversation on <B>`, back on A by then; `Codex can't continue this conversation on <B>`, with `Go back to <A>` |
-  | `unsure` | `Switched to <B>. Check that it went on.` |
+  | `lab_refused` | `<Claude Code or Codex> can't continue this conversation on <B>`, with `Go back to <A>`: the agent is on B |
+  | `moved` with `unsure` | `Switched to <B>. Check that it went on.` |
+  | `refused` with `unsure`: Harness ended in the middle, or the engine came back in another conversation | `Couldn't switch to <B>. Check the agent.` |
   | `stopped` | None: today's row of a stopped agent, which can be resumed |
   | To the agent; a shared pane; outside a pane | `Continue where you left off. Use the same models as before, subagents too.`; `Switched accounts`; `<B> has room` |
   | The screen, beyond the spec | `Folder not found` (a folder that is gone); `3 left to move`; `Same account as <A>` |
@@ -176,7 +177,7 @@ Nothing offers a switch when this lands: no client asks, and no account is added
 | Task | 2A: accounts | 2B: the switch |
 |---|---|---|
 | 2.1 | `AccountEngine`, `Account`, `Identity`, `LimitWindow`, `UsageWindow`, `Cooldown`, `SharedAccount`, and `Heard` below | `Stop`, `SwitchWhy`, `SwitchBy`, `AccountState`, `SwitchRecord`, `SwitchEnd` |
-| 2.2 | All but 2B's | `pickedAt` by agent, `cooldowns`, `endCooldown` (with the model, for a model's week), the limits `use` sets aside, `handled`, `handle`, `switches`, `saveSwitch`, `endSwitch` |
+| 2.2 | All but 2B's | `pickedAt` by agent, `cooldowns`, the limits `use` sets aside, `handled`, `handle`, `switches`, `saveSwitch`, `endSwitch` |
 | 2.7 | `fromReading` | `cooldownOf`, `counts`, `blocked`, `nextAccount` |
 | 2.12 | `link` | The rest |
 | 2.14 | All but 2B's, with `Heard` | A limit set aside here stays aside |
@@ -264,7 +265,7 @@ export interface AccountState {
 export interface SwitchRecord {
   agentId: string; engine: AccountEngine; stop: string | null; from: string; to: string; by: SwitchBy
   named: boolean; self: boolean
-  mayEnd: boolean; step: 'waiting' | 'copying' | 'restarting' | 'saying'; said: boolean
+  mayEnd: number; step: 'waiting' | 'copying' | 'restarting' | 'saying'; said: boolean
   creationId: string; inputId: string; at: number
 }
 export type SwitchEnd = 'done' | 'went_back' | 'refused' | 'server_refused' | 'no_account'
@@ -347,12 +348,10 @@ interface AccountStore {
   /** A mark here: the profile files are the models service's to write. */
   remove(id: string): Promise<void>
   /** The later of the machine's pick and that agent's hand switch. */
-  pickedAt(engine: AccountEngine, agentId: string): number
+  pickedAt(agentId: string): number
   cooldowns(now: number): Cooldown[]                           // what is chosen by: none ended, none set aside here
   limits(now: number): Cooldown[]                              // what is shown: none ended
   cool(entries: Cooldown[], now: number): Promise<Cooldown[]>  // the ones that changed anything
-  /** A reading taken [at] shows room: the cooldown with its `ended`, to be sent; null when there is none older. */
-  endCooldown(engine: AccountEngine, key: string, window: LimitWindow, at: number): Promise<Cooldown | null>
   handled(stopId: string): boolean
   handle(stop: Stop): Promise<void>
   switches(now: number): SwitchRecord[]
@@ -433,7 +432,9 @@ export function readAccountKeys(dataDir: string): Readonly<Record<string, string
 /** The last turn's stop in [lines], oldest first. `stop` null: one no switch answers (credits, spend, team). `model`:
  *  what that turn ran. */
 export interface FoundStop { quota: QuotaStop; at: number; stop: Stop | null; model: string | null }
-export function stopIn(engine: AccountEngine, agentId: string, lines: readonly string[], now: number): FoundStop | null
+/** `rowModel`: what a limit's name is compared with when the lines don't say the turn's model. */
+export function stopIn(engine: AccountEngine, agentId: string, lines: readonly string[], rowModel: string | null):
+  FoundStop | null
 /** Whether the person has written since [at]: their message carries the work on. */
 export function askedSince(engine: AccountEngine, lines: readonly string[], at: number): boolean
 export function modelIs(limit: string, model: string): boolean  // 'Opus 5.5' and 'claude-opus-5-5'
@@ -442,11 +443,16 @@ export function modelIs(limit: string, model: string): boolean  // 'Opus 5.5' an
 - **Code:** Claude's line, as 2.1.351 writes it: `rate_limit_info: { status: 'rejected', resetsAt: <epoch seconds>,
   rateLimitType: 'five_hour', overageStatus: 'rejected', overageDisabledReason: 'org_level_disabled', isUsingOverage:
   false }`. `resetsAt` becomes ms here, and nowhere else. `five_hour` and `seven_day` are the account's windows.
-- **A model's weekly window: this task settles its name.** The 2.1.351 program holds `seven_day_opus` and
-  `seven_day_sonnet`; no line with one has been seen. Before the red test, a capture with a made-up account on loopback
-  answers with each, and what Claude Code writes is the fixture. **A type the code doesn't know** is never the whole
-  account's: the stop's own words are read by `quotaStop`, and count when they name a model or a window. When they name
-  neither, `stop` is null, so it rings as today, and the log says `limit type not known`, without the type.
+- **As captured from 2.1.351** (a container with loopback alone, a made-up account): `rate_limit_info` is under
+  `apiErrorParams`, beside `apiError: "usage_limit_reached"`. The types are `five_hour`, `seven_day`, `seven_day_opus` and
+  `seven_day_sonnet`; `seven_day_overage_included` names no model, so its words do. The stop's own model is
+  `<synthetic>`: the turn's is on the `api-request` line before it. Words such as `resets 3:45pm` are read as of the
+  stop's own time, so `stopIn` takes no `now`.
+- **A type the code doesn't know** is never the whole account's: the stop's own words are read by `quotaStop`, and count
+  when they name a model or a window. When they name neither, `stop` is null and `quota.kind` is `usage`, so it rings as
+  today. `stopIn` is pure, so 2.6 logs `limit type not known`, without the type.
+- **A 5-hour limit whose words name a monthly spend limit** (extra usage at its cap) is a 5-hour stop, by its type:
+  another account can go on.
 - **Red:** Claude's line above is a `five_hour` stop with its reset in ms · the same line with `seven_day` is a
   `seven_day` stop with its own reset, days away · the model's from the capture · an unknown type with `You've hit your
   Opus limit` is Opus's, with `You've hit your limit` null · the `system`/`turn_duration` line and the lines without a
@@ -456,6 +462,13 @@ export function modelIs(limit: string, model: string): boolean  // 'Opus 5.5' an
   stops have `quota` and `stop: null` · the sentence inside an answer, a tool result, or an earlier turn is null · a
   user line after the stop makes `stopIn` null and `askedSince` true · a stop with no reset keeps `resetsAt: null` · the
   id is the same on a second read and holds no agent id.
+- **As built:** `model` is null when the turn began before the lines that were read: the caller then takes the row's.
+  A stop doesn't say which account was signed in: its time is compared with the sign-in's before an account is cooled.
+  Codex's time is the turn's `completed_at`, as a fork writes its history again with the time of the copy. A limit that
+  names a model is never the account's window: Codex's `limit_name` gives the model, and only beside a spent window and
+  when it is the model the turn ran, or the row's when the lines don't say the turn's; any other name makes `stop` null.
+  `modelIs` goes by the family, and by the version when the limit names one; `opusplan` is no Opus agent. A Codex stop's id goes by its whole
+  second (`whichStop`), as a copy keeps no more of it.
 - **Depends on:** 2.1. **Effort:** high.
 
 ### Task 2.6: When a transcript is read
@@ -469,11 +482,24 @@ export function modelIs(limit: string, model: string): boolean  // 'Opus 5.5' an
   time. The row's next look compares the size, so a lost event costs one look. Never `agents_watch`: it takes 8 agents a
   connection and 64 a computer, shared with `harness wait`, and makes the core read each pane every 1.5 s.
 - **Red:** a stop appended calls `onStop` once, with two events · an old stop already in the file at the start is told
-  only if its reset is ahead · a row whose `transcriptPath` changed is watched at the new path and no more at the old ·
-  a grid or API-connection row (`gridLaunchRecord`), another engine and a cloud agent are never opened; a guest's row is
-  told with `stop: null` · a compacted, replaced or shrunk file is read from its end · 200 rows that do not change read
+  only if its reset is ahead; old is from before the path was first followed, so a new agent refused on its first prompt
+  is told · a row whose `transcriptPath` changed is watched at the new path and no more at the old ·
+  a grid, API-connection or OpenRouter row (`row.grid`, `row.gateway`), another engine and a cloud agent are never opened;
+  a guest's row is told with `stop: null` · a compacted, replaced or shrunk file is read from its end · 200 rows that do not change read
   no file · a watch that errors (its folder deleted, no more watches to be had) is closed with one log line, and the
-  row's looks go on · `close` leaves no watch and no timer.
+  row's looks go on · a disk that doesn't answer is given up, and the next agent has its turn · `close` leaves no watch
+  and no timer.
+- **As built:** a look that failed, or a watch that ended, is tried again by itself, six times in 27 minutes, and rows
+  put no try off; then a row or a change brings the next look, and each row's look starts an ended watch once. The six
+  come back once the watch has stood for a minute and a look was fine, also when another file takes its place. A file is read whenever its watch is started.
+  `onStop` may answer a promise: it isn't waited for, a failure is logged by kind, and the
+  stop is not told again. Old is from before the path was first followed, or over a minute before for a
+  conversation bound within that minute (`boundAt`, else `registeredAt`): also after `/new` in an agent opened long ago. So a credits refusal rings
+  once more when its conversation is opened again within a minute; it switches nothing. A fork isn't told a stop from
+  before its `registeredAt`. One first seen after its reset is told, and the caller asks `counts`. `limit type not known`
+  is logged for Codex too.
+- **The caller (2.23)** looks whether a stop was `handled`, by its id, before it cools an account: the copy of a
+  conversation brings the old stop along, and a restart of the service tells it again.
 - **Depends on:** 2.5. **Effort:** xhigh (concurrency).
 
 ### Task 2.7: Cooldowns and the next account (pure)
@@ -536,14 +562,18 @@ export function removePart(to: string): Promise<void>
 
 ### Task 2.8: The copy, and Claude Code's files
 
-- **Files:** `src/accounts/copy.ts`, `claudeFiles.ts`, `copy.spec.ts`, `claudeFiles.spec.ts`.
-- **Consumes:** `files.ts`.
+- **Files:** `src/accounts/copy.ts`, `claudeFiles.ts`, and a spec for each; `files.ts`, `files.compare.spec.ts`.
+- **Consumes:** `files.ts`. Its `sameFor` and `linesFrom` (2.24) did not land with 2A, which calls neither: they land
+  here, with their cases. `from` and `to` have no link on their way (`leadsTo`).
 - **Produces:**
 
 ```ts
-/** `upTo`: one already there stays when its first [upTo] bytes are ours (a fork's parent, 2.9). */
-export interface SessionFile { from: string; to: string; upTo?: number }
-export interface SessionFiles { transcript: SessionFile; others: SessionFile[]; isTalk(line: string): boolean }
+/** `upTo`: one already there stays when its first [upTo] bytes are ours (a fork's parent, 2.9). `kept`: one there that
+ *  went on by itself stays, and stops nothing. `after`: it comes once the transcript is in place. */
+export interface SessionFile { from: string; to: string; upTo?: number; kept?: true; after?: true }
+/** `done`: files only the other account has, of what is done here. They are removed last. */
+export interface SessionFiles { transcript: SessionFile; others: SessionFile[]; done?: string[]
+  isTalk(line: string): boolean }
 export function claudeFiles(home: string, into: string, transcriptPath: string, sessionId: string):
   Promise<SessionFiles>
 /** `bytes`: the transcript's size as copied, which the restart names (N1). */
@@ -558,6 +588,17 @@ export function dropParts(files: SessionFiles): Promise<void>
   over 1 MiB counts as talk. Claude: a talk line has a `uuid`. After the last answer it writes one
   `system`/`turn_duration` line with one, at the turn's end and so before any copy, then only lines without:
   `last-prompt`, `mode`, `permission-mode`, `session-owner`, `atis-latch`, `api-request-route`, `cost-state`.
+  `claudeFiles` rejects for a wrong id or place, a disk that doesn't answer, a folder that is gone, and a `tasks` that is a
+  link which leads nowhere: for the switch that is `failed`. A link in the conversation's own folders is left out and counted, as it could lead to a login or have
+  both accounts write one file; one above them is followed.
+  Claude Code removes a finished task's file and keeps the highest number it removed (`tasks/<id>/.highwatermark`,
+  2.1.353). So an `<n>.json` that only the other account has goes there too, up to that number. Without our folder or
+  that number none goes: the folder can be gone, or the empty mount point of a disk that isn't there. Nor does one where both share the transcript.
+  Just before the transcript is put in place, the one there is looked at again: changed meanwhile is `other_copy`, and
+  the next try judges it anew.
+- **The switch (2.13)** takes the transcript's size before it calls `claudeFiles`, and copies again when `bytes` differs:
+  a whole turn can have come in between. It runs one copy at a time, and asks `claudeFiles` or `codexFiles` again before
+  each. `other_copy` can come at the end of a copy too, with other files written.
 - **Red:** transcript, `<id>/subagents`, `<id>/tool-results`, `tasks/<id>`, `file-history/<id>` arrive byte for byte,
   and no other session's file does · a destination that is the beginning, with those seven kinds of line after it, is
   replaced · one with a turn of its own is `other_copy`, and every file there is as it was · a side file already there
@@ -570,16 +611,24 @@ export function dropParts(files: SessionFiles): Promise<void>
 - **Files:** `src/accounts/codexFiles.ts`, `codexFiles.spec.ts`.
 - **Consumes:** `SessionFiles`; the rollouts' folders, suffixes and walk bound as `engines/codex/sessionStore.ts`
   declares them. Not `resolveCodexRollout`: it walks the folders synchronously. The subagents' ids from the calls in the
-  rollout, as `engines/codex/subagent.ts` reads them.
+  rollout, as `engines/codex/normalizer.ts` reads them.
 - **Produces:** `codexFiles(home: string, into: string, transcriptPath: string, sessionId: string):
   Promise<SessionFiles>`. A talk line is a `response_item` or `compacted`: after the last `response_item` Codex adds
   only `event_msg` and `token_usage_record` lines.
-- **Code:** a fork's first line (`session_meta`) names its parent in `forked_from_id`, the same id as
-  `history_base.thread_id`, beside `end_byte_offset`: how far into the parent's rollout it reads, which is the parent's
-  `upTo`.
+- **Code:** a rollout's first line (`session_meta`) says in which rollout it begins, `history_base.thread_id`, a rollout's
+  own id, and how far into it, `end_byte_offset`, which is the parent's `upTo`. Not `forked_from_id`: a fork of a fork
+  can begin in the first of the three, and a conversation whose earlier prompt was edited goes on in a new rollout
+  (`rollout-…-<thread>_<rollout>.jsonl`) with no `forked_from_id`. A subagent's copy already there is `kept`, whatever it
+  holds, and stops no switch. Like `claudeFiles` it rejects: `OTHER_COPY` is `other_copy` for the switch, anything else
+  `failed`.
+- **The switch (2.13)** names the conversation's file as it is now, as an edited prompt changes it, and calls this again
+  before each new copy. After the restart it compares the file's path too, not the id alone. Back on an account where the
+  conversation was before an edit, it is refused as `other_copy`: Codex there would go on in the old rollout, under the
+  same id (seen with 0.178.0).
 - **Red:** the rollout lands at the same `sessions/YYYY/MM/DD` path · a forked thread brings its parent's, and that
-  one's parent's, 32 at most, in a loop too · a parent already there that went on by itself past `end_byte_offset` stays
-  as it is; one that differs before it is `other_copy` · a parent in `archived_sessions` · one Codex compressed
+  one's parent's, 1,000 at most as each edited prompt adds one, in a loop too · a parent already there that went on by itself past `end_byte_offset` stays
+  as it is; one that differs before it is `other_copy` · a parent in `archived_sessions`, on either side · the
+  conversation's own earlier rollouts come after it, so that a copy that stopped can be made again · one Codex compressed
   (`.jsonl.zst`) is carried as it is, and with another copy there already is `other_copy` · a parent that is missing is
   `failed`, before anything is copied · the rollouts of its subagents, and theirs, come too, 256 at most, the newest
   first; one that is missing is left out and counted in the log; one already there and longer stays · the agent's card
@@ -639,11 +688,10 @@ export interface CoreDoor {
   look(row: AgentView): Promise<Look>                                   // agent_close mode inspect
   settled(row: AgentView, signal: AbortSignal): Promise<Look>           // the first look that is not 'working'
   closeLimitMenu(row: AgentView): Promise<boolean>
-  restart(ask: { row: AgentView; sessionId: string; home: string | null; bytes: number; commandsMayEnd: boolean
+  restart(ask: { row: AgentView; sessionId: string; home: string | null; bytes: number; commandsMayEnd: number
     creationId: string }): Promise<Restarted>
   say(agentId: string, text: string, inputId: string): Promise<'taken' | 'rejected' | 'unsure'>   // input_ack
   usage(engine: AccountEngine, id: string): Promise<UsageWindow[] | null>   // usage_read's `windows` (2.4)
-  queued(agentId: string): Promise<boolean>                             // agents_list: waitingFor 'engine'
   /** `claude_profile_link`, `codex_profile_link`. */
   link(engine: AccountEngine, path: string): Promise<{ path: string } | { error: 'INVALID_PATH' | 'NOT_FOUND' }>
 }
@@ -670,9 +718,9 @@ export function createCoreDoor(open?: typeof openDaemon): CoreDoor
 ```ts
 export function createSwitcher(deps: SwitchDeps): {
   /** Whether [to], picked by name, can take the agent now. Null: yes. Changes nothing. */
-  check(row: AgentView, to: Account, mayEnd: boolean):
+  check(row: AgentView, to: Account, mayEnd: number):
     Promise<{ why: SwitchWhy; until?: number; commands?: number } | null>
-  ask(want: { row: AgentView; stop: Stop | null; to: Account | null; by: SwitchBy; mayEnd: boolean; named?: boolean
+  ask(want: { row: AgentView; stop: Stop | null; to: Account | null; by: SwitchBy; mayEnd: number; named?: boolean
     self?: boolean }): { state: 'waiting' | 'moving'; ended: Promise<SwitchEnd> } | { error: 'ALREADY' }
   cancel(agentId: string): boolean              // one still waiting
   /** The account a switch from [from] would take now. `ask` uses it whenever `to` was not picked by name, and so does
@@ -699,7 +747,7 @@ export function createSwitcher(deps: SwitchDeps): {
 - **Red**, with a fake door and temp folders:
   - order: `closeLimitMenu`, `settled`, identity and usage asked fresh, setup, copy, restart with that copy's `bytes`,
     then `say('Continue where you left off. Use the same models as before, subagents too.')` once, then `moved`;
-  - `draft` and `commands` (by `mayEnd: false`): nothing copied, nothing restarted, the choice stays with its `why`;
+  - `draft` and `commands` (more than `mayEnd`): nothing copied, nothing restarted, the choice stays with its `why`;
   - the destination signed out meanwhile: the next one is taken; none left: `no_account`; `next` just before answers the
     account `ask` then takes, in each of these cases, and leaves no record;
   - **the destination at its limit by its fresh usage reading** (five-hour, weekly, or the week of the agent's model),
@@ -710,15 +758,18 @@ export function createSwitcher(deps: SwitchDeps): {
     session by then (a resume inside the engine): no second copy, the switch and its choice end, nothing closed;
   - `ran: 'old'`: `went_back`; `ran: 'new'` in another conversation: one restart back with the old home, then
     `went_back`; `ran: 'none'`: `stopped`;
-  - the person's message held or sent since the stop (the new engine works, `queued`, or `askedSince`): `say` is not
+  - the person's message held or sent since the stop (the new engine works, `coming` on a last look, or `askedSince`): `say` is not
     called;
   - `unsure`: never sent again;
-  - Claude's account dialog (`look().dialog === 'account'`) after the restart or the message: back to the old home,
-    `lab_refused`, message not sent twice, its end `server_refused`; Codex's first turn ending in an error that is no
+  - Claude's account dialog (`look().dialog === 'account'`) after the restart or the message: `lab_refused`, message not
+    sent twice, its end `server_refused`. The agent stays on B: the core restarts none that stands at a question, so the
+    person answers it, or goes back by the row; Codex's first turn ending in an error that is no
     usage stop and no `server_overloaded` (its code for a refused history has not been seen, so a network error counts
     too, which is safe): the same, with no restart by itself;
   - a copy that answers `failed`, and a refusal with no name of its own: `went_back`, nothing closed;
-  - one conversation in two rows' `sessionId`: `two_panes`;
+  - one conversation in two rows' `sessionId`: `two_panes`. So is one that another engine has open with no row that says so, as
+    where it was resumed by hand in a second pane, or outside Harness (`accounts/holders.ts`: Claude Code's record of its
+    process, the rollout Codex holds open), at the tap and again before each copy;
   - two taps: the second is `ALREADY`; a tap while an automatic one waits: the tap runs and the automatic one is gone;
   - named: signed out, or at its limit by the fresh reading: `refused` with `signed_out` or `no_room`, nothing copied,
     and no other account taken · idle and not at a limit: switched, no message, `moved` without `stop`;
@@ -897,7 +948,8 @@ export function createChoices(deps: ChoiceDeps): {
   asked(agentId: string): void                    // the person wrote to that agent
   wait(agentId: string, stopId: string): boolean  // false: not the stop it shows
   answered(agentId: string, stopId: string): void // a switch took it
-  read(windows: readonly UsageWindow[], account: Account): void
+  /** Something new was read or heard: every open choice is made again. */
+  again(): void
   at(agentId: string): Choice | null
   all(): Choice[]
   close(): void
@@ -915,6 +967,11 @@ export function createChoices(deps: ChoiceDeps): {
   `wait` asks the engine nothing · a clock that jumped past the reset in a sleep clears it at the first call after · the
   same stop read again after `wait`, or after a restart, makes none; one not answered is made again from the transcript
   (2.6).
+- **As built:** readings become limits, and end them, in the exchange alone (2.14); 2.16 calls `again()` once that is
+  done, and after a sign-in, an order or a limit heard. `identity` tells the store whose it is before it answers. No
+  choice while another account's sign-in is unknown and no other is left: "every account" could be false. With no
+  account to go to, a sign-in is offered: in a folder here, else of an account signed in on another computer alone
+  (`elsewhere`, its key). `pickFor`, `onlyAgents` of the store: an agent's own pick, and the agents that are no more.
 - **Depends on:** 2.2, 2.5, 2.7. **Effort:** high.
 
 ### Task 2.16: The service, in the edge host
@@ -965,6 +1022,34 @@ export function createChoices(deps: ChoiceDeps): {
   computer are sent on like one asked here · a list with the other machines asked 2 minutes ago has the name one of them
   changed since; with one that doesn't answer, it comes after 1 s · a store, door, identity or exchange that rejects is
   one log line by kind each, and no promise is left to end the host · with `accounts` down, `agent_create` works.
+- **As built, the switch's half:**
+  - **The row** has one `accountState`: how the switch goes or ended, before the choice it was for. A later stop's choice
+    takes its place. `accounts_choices` leaves out an agent whose switch is under way, and has a refusal's `why` in
+    `state`, with the choice still there.
+  - **A stop** is worked once the core says it can move an agent (`moves`), the other computers were asked (10 minutes) and
+    every account here was read. An agent's end drops its choice, but not the end that its own switch makes.
+  - **`accounts_switch`:** `wait` also takes off a refusal that was read. `back` is for `lab_refused` alone. Such a
+    conversation is not offered again. A tap on a choice that is no longer so is `STALE_STOP`; a second one is `ALREADY`.
+    Picked by name: `NOT_FOUND` for an agent that doesn't run or an account that isn't there.
+  - **A turn's end** comes from the daemon's own push to tools (`agents_watch`), by one line for the agents whose switch has
+    something to say (`accounts/turns.ts`): no new line in the core. What ended before an agent was followed is looked at.
+    An answered question wakes a switch that waits too, as it may start no turn.
+  - **The service starts again, or the core does:** `switcher.resume`, with the agents there are then. Until the core has
+    found an agent again it has it as stopped, so its switch waits for the word that it runs (`back`).
+  - **A refusal of the lab's:** the agent stays on the new account and the row offers the way back, for Claude Code and
+    Codex, at a screen, at the message or at the first turn. An engine that comes back in another conversation stays there
+    too, as the core restarts no agent in a conversation that its row is not in: `unsure`, and nothing is told to go on.
+  - **A choice** is for one conversation: it goes once its agent is in another one.
+  - **The limit menu:** the core keeps its question for about 3 s after it was closed. The door waits for that.
+  - **`accounts_remove`** answers `IN_USE` for an account that an agent is on its way to. An account that is being taken
+    off, or was signed out while the conversation was copied, is none to go to: who is signed in there is asked again
+    before the agent is closed.
+  - **A message on its way:** a look (`agent_close`, `inspect`) says `inputUnderWay`, by what the core asks before it stops
+    an engine too. The agent is looked at once more right before it is told to go on: its conversation shows a message only
+    once the engine has taken it.
+  - **A pick of the account in use** ends no agent's choice. Only a pick for that agent does.
+  - **The continue message** is sent within 30 minutes of the restart, or not at all: an agent that was closed meanwhile
+    and is opened the next day doesn't start to work by itself.
 - **Depends on:** 2.2 to 2.15, 2.23. **Effort:** xhigh (concurrency, security).
 
 ### Task 2.17: The relay's seal
@@ -1125,7 +1210,7 @@ The real Claude Code check it waited for has passed ([a person's check](#a-perso
   `accounts.spec.ts`.
 - **Code:** a frame part is not told to other services (`core/agentLife.ts` `view`), so the service posts to the
   devices' own listener. The devices read the names from `accounts_choices`, also as they start, through `openDaemon`,
-  and send a pick as `accounts_switch`, with `mayEnd: true` when the row's line says that background commands will stop.
+  and send a pick as `accounts_switch`, with `mayEnd`, the count of background commands the row's line says will stop.
   `codexQuota` and the plugin's report for a session in a pane go. `limitMenuAsked` stays: it is how the menu's row
   gives way, and a menu with no failed turn behind it keeps today's card. The dials of the person's other computers are
   3.8's. Devices that run in the core's process with no listener (a data folder too deep for a socket) lose the pane's
@@ -1150,7 +1235,7 @@ question, and no row in Needs you. So the plain row, with no choice, has the sam
 
 ```ts
 // On NoticePostCard: the card stands for a usage limit. `choice`: only when there is one.
-limit?: { choice?: { stop: string; mayEnd?: true; opts: { key: 'stop' | 'wait'; label: string }[] } }
+limit?: { choice?: { stop: string; mayEnd?: number; opts: { key: 'stop' | 'wait'; label: string }[] } }
 // NoticePosts: a row made or changed. Nobody waits for its answers.
 row(card: NoticePostCard, restored: boolean): void
 ```
@@ -1379,7 +1464,7 @@ class AccountSignIn extends ChangeNotifier {
 - **Files:** `desktop/lib/accounts/account_note.dart`, `desktop/lib/widgets/terminal_panel.dart` (one call beside
   `_namedStateNote`), `desktop/lib/state/notification_inbox.dart`; `desktop/test/account_note_test.dart`.
 - **Red:** `choice` shows the line with `Switch to <B>` and `Wait`; `none` with `Wait` and, with `codex: true`, `Use
-  Codex`, which opens today's change-agent handoff · background commands add their line and the tap sends `mayEnd: true`
+  Codex`, which opens today's change-agent handoff · background commands add their line and the tap sends that count as `mayEnd`
   · each `why` its line · `waiting` has `Cancel`, which sends `cancel` · `moved` shows until the next turn · the same
   stop is one entry in Needs you and one alert, gone on every window once answered · someone else's shared pane shows
   `Switched accounts` and no buttons · an agent on another computer: the same line and buttons, and the tap asks that
@@ -1475,7 +1560,7 @@ over all machines, titled by the lab and the email.
   - **Answers.** Idle: the picker closes and the pane says `Switching to <B>…`. Working: it closes and the pane says
     `Switches to <B> when this turn ends` with `Cancel`. Unsent text: it stays open with `Send or clear your text
     first`. Background commands: it stays open with `2 background commands will stop`, the button is `Switch anyway`,
-    and that sends `mayEnd: true`. Any other refusal: its line, and it stays open.
+    and that sends `mayEnd: 2`. Any other refusal: its line, and it stays open.
   - A pane on another computer asks that computer. A pane someone else shared has no account rows. A machine whose CLI
     has no accounts service keeps today's rows and today's pick.
 - **Red:**
@@ -1629,7 +1714,7 @@ agent's ask is one more `by`.
   | A guest's harness | `<name> is not yours to switch.` | `NOT_YOURS`, 5 |
   | The caller, outside a pane | `You are not in a Harness pane. Name an agent: harness switch <name> --account <label>` | `NOT_IN_PANE`, 2 |
   | Came back | `<B> did not start. <name> is still on <A>, same conversation.` | `WENT_BACK`, 1 |
-  | The lab refused | `Claude Code can't continue this conversation on <B>. <name> is still on <A>.` | `LAB_REFUSED`, 1 |
+  | The lab refused | `Claude Code can't continue this conversation on <B>. Go back: harness switch <name> --account <A>` | `LAB_REFUSED`, 1 |
   | `busy`, `disk`, `other_copy` | `<name> did not switch:` and the pane's line of Global Constraints | the code in capitals, 1 |
   | Older Harness there | `Update Harness on <machine> to switch accounts.` | `UNSUPPORTED`, 1 |
   | To the caller, when its own switch did not happen | `Still on <A>: <B> is at its limit. Go on.` (or `did not start`, `is signed out`, `background commands would stop`) | |
@@ -1694,7 +1779,7 @@ export interface LabelledAccount {
   - The label is looked up here, on the agent's own machine, so no client needs an id. `by: 'tap'` is a person at a
     terminal; `by` decides the order and the count, and allows nothing.
   - `check` first, so a refusal is the answer, nothing is queued and nothing is counted. Then `ask` with `named: true`
-    and `mayEnd: false`.
+    and `mayEnd: 0`.
   - A working agent, and `self` always: `waiting` at once. Else the answer is held until the switch ends, 25 s at most,
     under the 30 s the core gives a service (`core/serviceLinks.ts`); the verb waits 30 s. The same ask again joins the
     one under way. Nothing here waits longer: `harness wait` is the one long wait, and says how a switch ended (6.12).
@@ -2183,7 +2268,7 @@ list again on each final diff.
 
 | Case (spec) | Test |
 |---|---|
-| A limit before the person's last pick | 2.7, 2.23 |
+| A limit before the person's last pick for that agent | 2.7, 2.23 |
 | A hand switch or pick while an automatic one waits | 2.13, 5.3, 5.6 |
 | API key, token or unknown identity | 2.3, 2.7, 3.4 |
 | A key, a token, another address or another service in the account folder | 2.3, 2.7, 2.19, 2.23 |
@@ -2199,7 +2284,7 @@ list again on each final diff.
 | Two agents on one account stop together | 2.23, 5.3, 5.6 |
 | Unsent text in the box | 2.13, 2.19 |
 | Background commands running | 2.23, 2.13, 2.19, 4.6, 5.3 |
-| A message of the person's already queued | 2.13, 2.19 |
+| A message of the person's already on its way | 2.13, 2.19 |
 | The engine's limit menu open | 2.12, 2.13, 2.19 |
 | A turn that starts between the copy and the stop | 2.13, 2.19 (the refusal is part 1's) |
 | A message sent during the restart | Part 1; seen in 2.19 |

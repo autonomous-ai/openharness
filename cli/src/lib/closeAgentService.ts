@@ -28,8 +28,9 @@ export type AgentCloseRequest = { agentId: string; sessionId: string; createdAt:
  *  conversation a resume could bring back, so none is kept: closed while still starting, before Harness could read its
  *  conversation, its engine never bound one, or its engine's own store holds none (OpenClaw).
  *  `backgroundCommands`: how many an idle harness still runs; `null` when Harness cannot know.
- *  `dialog`: an inspect's, the dialog the harness waits on the person at (#5479). */
-export type AgentCloseResult = { closed?: true; withoutConversation?: true; deferred?: true; cancelled?: true; error?: string; detail?: string; activity?: CloseActivity; dialog?: PersonDialog; backgroundCommands?: number | null }
+ *  `dialog`: an inspect's, the dialog the harness waits on the person at (#5479).
+ *  `inputUnderWay`: an inspect's, with a message on its way that no turn shows yet. */
+export type AgentCloseResult = { closed?: true; withoutConversation?: true; deferred?: true; cancelled?: true; error?: string; detail?: string; activity?: CloseActivity; dialog?: PersonDialog; backgroundCommands?: number | null; inputUnderWay?: true }
 
 /**
  * How long a close waits for a harness still starting to bind its first conversation, trying again meanwhile.
@@ -146,6 +147,8 @@ export interface CloseAgentServiceDeps {
   atStartupQuestion?(s: RegisteredSession): Promise<boolean>
   /** How many background commands its engine still runs; `null` when Harness cannot know. */
   backgroundCommands?(s: RegisteredSession): Promise<number | null>
+  /** Whether input is on its way into its pane, or typed there and not taken yet. */
+  inputUnderWay?(agentId: string): boolean
   /** Whether the engine's own store holds nothing a resume would bring back: an engine that binds its id before it
    *  takes any task (OpenClaw) has an id and may still have kept none. */
   conversationEmpty?(s: RegisteredSession): Promise<boolean>
@@ -314,16 +317,18 @@ export class CloseAgentService {
       const s = current()
       // Closed by the job ahead of this one (another window's close, or the cleanup's): closed all the same.
       if (!s) return this.changed(request)
+      // Asked before the activity: what is taken meanwhile shows there.
+      const coming = request.mode === 'inspect' && this.deps.inputUnderWay?.(s.agentId) ? { inputUnderWay: true as const } : {}
       const { activity: observed, dialog } = await this.deps.activity(s)
       // Close belongs to the global workspace. Other viewers do not change
       // whether the session has unfinished work.
       const activity = observed === 'idle' && resumeMode(s.engine) !== 'conversation' ? 'unknown' : observed
       if (!current()) return { error: 'AGENT_CHANGED' }
       if (request.mode === 'inspect') {
-        if (activity !== 'idle' || !this.deps.backgroundCommands) return dialog ? { activity, dialog } : { activity }
+        if (activity !== 'idle' || !this.deps.backgroundCommands) return { activity, ...(dialog ? { dialog } : {}), ...coming }
         const backgroundCommands = await this.backgroundCommands(s)
         // Rechecked after the count as after the activity: the cleanup preview leaves a changing harness out by this.
-        return current() ? { activity, backgroundCommands } : { error: 'AGENT_CHANGED' }
+        return current() ? { activity, backgroundCommands, ...coming } : { error: 'AGENT_CHANGED' }
       }
       if (request.mode === 'after_task') {
         if (s.closePlan?.identity === target && s.closePlan.state === 'waiting') return { deferred: true }

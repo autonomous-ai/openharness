@@ -56,7 +56,7 @@ describe("a shared agent's Chat", () => {
 describe('the accounts of a computer', () => {
   it('seals every request for them, and its answer', () => {
     for (const type of ['accounts_list', 'accounts_update', 'accounts_add', 'accounts_remove', 'accounts_sync',
-      'claude_profiles_list', 'claude_profile_link', 'engine_sign_in']) {
+      'accounts_choices', 'accounts_switch', 'claude_profiles_list', 'claude_profile_link', 'engine_sign_in']) {
       expect(encryptDownFrame(type), type).toBe(true)
       // Sealed to every daemon: one too old to know the accounts takes nothing in the clear either.
       expect(encryptDownFrameFor(type, { strictDown: false }), type).toBe(true)

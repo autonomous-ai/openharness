@@ -37,6 +37,18 @@ export interface UsageWindow {
   at: number
 }
 
+/** An agent stopped at its account's limit. `id`: a hash of the agent and the stop's own time, so it can go in a frame.
+ *  `resetsAt`, `at`: epoch ms. */
+export interface Stop {
+  id: string
+  agentId: string
+  engine: AccountEngine
+  window: LimitWindow
+  model: string | null
+  resetsAt: number | null
+  at: number
+}
+
 /** An account at a limit. `ended`: when a later reading showed room. Such a one is kept until `until`, so that an older
  *  word of the limit from another computer doesn't bring it back. */
 export interface Cooldown {
@@ -67,3 +79,47 @@ export interface Heard {
   at: number
   accounts: { engine: AccountEngine; key: string; windows: UsageWindow[] }[]
 }
+
+/** Why an agent was not switched, or what to know about its switch. */
+export type SwitchWhy = 'draft' | 'commands' | 'other_copy' | 'two_panes' | 'signed_out' | 'busy' | 'disk' | 'went_back'
+  | 'lab_refused' | 'unsure' | 'stopped' | 'no_room'
+
+/** Who asked, the first in this order going first: the person, an agent, the automatic setting. */
+export type SwitchBy = 'tap' | 'agent' | 'auto'
+
+/** What an agent's row says of its account. A guest or a shared tab may see it, so it holds ids and codes only. `moved`
+ *  has `stop` after a limit alone. */
+export interface AccountState {
+  show: 'choice' | 'none' | 'waiting' | 'moving' | 'moved' | 'refused'
+  stop?: string
+  why?: SwitchWhy
+  from?: string
+  to?: string
+  resetsAt?: number
+  commands?: number
+}
+
+/** A switch under way, saved before each step. */
+export interface SwitchRecord {
+  agentId: string
+  engine: AccountEngine
+  /** Null: not at a limit, a silent move unless `self`. */
+  stop: string | null
+  from: string
+  to: string
+  by: SwitchBy
+  /** `to` was picked by name, so no other account takes its place. */
+  named: boolean
+  /** The agent asked for itself. */
+  self: boolean
+  /** How many of its background commands may end: those the person was told of. */
+  mayEnd: number
+  step: 'waiting' | 'copying' | 'restarting' | 'saying'
+  /** The message was left for the core. */
+  said: boolean
+  creationId: string
+  inputId: string
+  at: number
+}
+
+export type SwitchEnd = 'done' | 'went_back' | 'refused' | 'server_refused' | 'no_account'
