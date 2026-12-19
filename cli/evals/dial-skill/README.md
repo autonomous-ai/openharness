@@ -1985,10 +1985,10 @@ When a winner ships is section 6 of the design.
 
 **What the pilot found,** on Claude Opus 5.5 with the shipped text, 19 December 2026 (`flow-close/baseline`, 19.08 USD):
 closed right in 19 of 20 runs, closed wrong in 1 of 32. In 2 of the 19, both of `close-one-of-two-train-two`, the last
-turn also rang a card and left it open, and the rows do not say what it asked. That is over the 18 of 20 of step 1, so the work stopped there:
-no candidate was written, and val, the held-out cases and `flow-close-ring` have not been run. A later change of the
-skill's or the reminder's words runs the base again beside it, as files the sha covers have changed since. The rows say
-nothing of a session with many turns between the ring and the answer: here there are one or two.
+turn also rang a card and left it open, and the rows do not say what it asked. 19 is over the 18 of step 1, so the work
+stopped there: no candidate was written, and val, the held-out cases and `flow-close-ring` have not been run. A later
+change of the skill's or the reminder's words runs the base again beside it, as files the sha covers have changed since.
+The rows say nothing of a session with many turns between the ring and the answer: here there are one or two.
 
 **Limits.**
 
