@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { LabelledAgent } from '../accounts/events.js'
-import { accountLines, accountOf, agentAccounts } from './agentAccounts.js'
+import { accountLines, accountOf, accountsAnswer, agentAccounts, nextAccountOf } from './agentAccounts.js'
 import { openDaemon, type ClientSocket } from './daemon.js'
 
 /** The computer's clock: UTC, and 12-hour unless a case says so. */
@@ -104,6 +104,60 @@ describe('what is taken of an answer', () => {
   ])('a row with %s is dropped whole, and the ones beside it stay', async (_, row) => {
     const b: LabelledAgent = { id: 'b', account: 'Personal' }
     expect(await known(labelled(WORK, row, b))).toEqual([WORK, b])
+  })
+})
+
+describe('what happened to the agents', () => {
+  const STOP = { seq: 5, agentId: 'a', at: NOW, kind: 'limit', account: 'Work', limit: { window: '5h', resetsAt: RESET } } as const
+  const WENT = { seq: 6, agentId: 'a', at: NOW, kind: 'switched', account: 'Personal', from: 'Work', to: 'Personal', by: 'agent' } as const
+  const BACK = { seq: 7, agentId: 'a', at: NOW, kind: 'not_switched', account: 'Work', by: 'auto', why: 'no_room' } as const
+  const told = async (...events: unknown[]): Promise<unknown> => (await accountsAnswer(machine({ ...labelled(), events }), { agents: ['a'], after: 4 }))?.events
+
+  it('is asked for after a number, for as long as it is held', async () => {
+    const here = machine({ ...labelled(WORK), events: [STOP] })
+    expect(await accountsAnswer(here, { agents: ['a'], after: 4 }, 30_000)).toEqual({ cursor: 7, agents: new Map([['a', WORK]]), events: [STOP] })
+    expect(here.asked).toEqual([['accounts_list', { labels: true, agents: ['a'], after: 4 }, 30_000]])
+  })
+
+  it('is a stop at a limit, a switch, or one that wasn\'t made, with nothing that isn\'t said', async () => {
+    const more = { email: EMAIL, home: '/planted' }
+    expect(await told({ ...STOP, ...more, limit: { ...STOP.limit, next: 'Personal', ...more } }, { ...WENT, ...more }, BACK)).toEqual([STOP, WENT, BACK])
+    // A reason of a newer Harness: that it wasn't switched is true without it.
+    expect(await told({ ...BACK, why: EMAIL })).toEqual([{ ...BACK, why: undefined }])
+  })
+
+  it.each<[string, unknown]>([
+    ['nothing', null], ['no number', { ...WENT, seq: '6' }], ['a number below none', { ...WENT, seq: -1 }], ['no agent', { ...WENT, agentId: 7 }], ['no time', { ...WENT, at: 'now' }],
+    ['a time past every date', { ...WENT, at: Number.MAX_SAFE_INTEGER }], ['an email for its account', { ...WENT, account: EMAIL }], ['no account', { ...WENT, account: undefined }],
+    ['a kind nobody knows', { ...WENT, kind: 'removed' }], ['a stop with no limit', { ...STOP, limit: undefined }], ['one at a window nobody knows', { ...STOP, limit: { window: EMAIL, resetsAt: null } }],
+    ['a switch from an email', { ...WENT, from: EMAIL }], ['one to an email', { ...WENT, to: EMAIL }], ['one by nobody known', { ...WENT, by: EMAIL }],
+  ])('an event with %s is dropped, and the one beside it stays', async (_, event) => {
+    expect(await told(event, STOP)).toEqual([STOP])
+  })
+
+  it('is the last 64 at most, and none where that is no list', async () => {
+    const all = Array.from({ length: 70 }, (_, i) => ({ ...STOP, seq: i + 1 }))
+    expect(await told(...all)).toEqual(all.slice(6))
+    expect((await accountsAnswer(machine({ ...labelled(WORK), events: { a: STOP } }), { agents: 'all' }))?.events).toEqual([])
+    expect(await accountsAnswer(machine({ ...labelled(WORK), cursor: EMAIL }), { agents: 'all' })).toBeNull()
+  })
+
+  it('stands with its agent as the last switch, and an agent with one that can\'t be so is dropped', async () => {
+    expect(await known(labelled({ ...WORK, lastSwitch: { ...WENT, email: EMAIL } }, { id: 'b', lastSwitch: { ...WENT, to: EMAIL } }))).toEqual([{ ...WORK, lastSwitch: WENT }])
+  })
+})
+
+describe('where the next switch would go', () => {
+  it.each<[string, Json | (() => Promise<Json>), unknown]>([
+    ['an account', { labels: true, after: 'Work', next: { label: 'Personal', email: EMAIL }, firstReset: null }, { to: 'Personal', firstReset: null }],
+    ['none, with the first reset', { labels: true, after: 'Work', next: null, firstReset: { label: 'Work', until: RESET } }, { to: null, firstReset: RESET }],
+    ['an email, and a reset that is no time', { labels: true, next: { label: EMAIL }, firstReset: { label: 'Work', until: 'soon' } }, { to: null, firstReset: null }],
+    ['an older Harness', { error: 'UNSUPPORTED' }, null],
+    ['a line that closed', async () => { throw new Error(EMAIL) }, null],
+  ])('%s', async (_, answer, next) => {
+    const here = machine(answer)
+    expect(await nextAccountOf(here, 'claude', 'a')).toEqual(next)
+    expect(here.asked).toEqual([['accounts_list', { labels: true, next: 'claude', agentId: 'a' }, 2_000]])
   })
 })
 
