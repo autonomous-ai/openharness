@@ -641,6 +641,23 @@ describe('restoreAgents — which agents get a pane back', () => {
     expect(h.rows.get('agent-a')?.launch).toEqual({ state: 'ready' })
   })
 
+  // Discovery keeps an agent whose engine still ran as its terminal server ended for a second look, in memory alone
+  // (#5708, core/agents/discovery.ts): the row stays dormant on its old pane id, with the process it had. A daemon that
+  // restarts before that look has forgotten it, and finds what any start finds after a server ended with the daemon
+  // down: the pane gone and its engine with it. The agent comes back under its own id, resuming its conversation.
+  it('brings back an agent kept for a second look when the daemon restarts before that look, never retiring it', async () => {
+    const h = harness([row({ active: false, processIdentity: identity(42) })])
+    h.probes.set('%0', [null, identity(500)])
+
+    const summary = await restoreAgents(h.deps)
+
+    expect(summary).toEqual({ restored: ['agent-a'], skipped: [], failed: [], held: [], unsurveyed: [] })
+    expect(h.launches).toEqual([{ agentId: 'agent-a', resumeSessionId: 'session-a' }])
+    await settled(h, 1, 1)
+    expect(h.rows.get('agent-a')).toMatchObject({ active: true, launch: { state: 'ready' }, processIdentity: identity(500),
+      runtimes: [{ backend: 'tmux', paneId: '%0' }] })
+  })
+
   it('launches fresh when the row has no session to resume', async () => {
     const h = harness([row({ sessionId: '', boundAt: null })])
     h.probes.set('%0', [identity(1)])

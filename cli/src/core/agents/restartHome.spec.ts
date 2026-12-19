@@ -920,6 +920,21 @@ describe('the hold', () => {
       expectUntouched(agent)
     })
 
+    // An agent already inactive keeps the same receipt when discovery keeps it for a second look: only the mark says its
+    // pane ended with its server meanwhile, and a pane of its id is a new server's (#5708).
+    it('one whose pane ends with its server while that is taken along, touching no pane of its id', async () => {
+      const agent = await running('codex')
+      registry.setActive(agent.agentId, false)
+      agent.before = structuredClone(agent.row()!)
+      let ended = false
+      Object.assign(agent.deps.agentReconciler, { endedWithServer: vi.fn(() => ended) })
+      agent.deps.checkpoints.dropHome.mockImplementation(async () => { ended = true })
+      expect(await agent.run()).toMatchObject({ error: 'AGENT_CHANGED' })
+      expect(agent.deps.agentReconciler.holdRoute).not.toHaveBeenCalled()
+      expect(calls).not.toContain('hold')
+      expectUntouched(agent)
+    })
+
     it('a record that cannot be written', async () => {
       const agent = await running('claude')
       agent.deps.registry.beginHomeRestart.mockRejectedValue(Error('ENOSPC'))

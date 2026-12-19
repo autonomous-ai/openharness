@@ -336,6 +336,32 @@ describe('retargeting an agent', () => {
       expect(await setup(agent({ runtimes: [] } as Partial<RegisteredSession>)).retarget({ agentId: 'a1', grid })).toMatchObject({ error: 'RETARGET_UNSUPPORTED_BACKEND' })
       expect(await setup(agent({ processIdentity: undefined } as Partial<RegisteredSession>)).retarget({ agentId: 'a1', grid })).toEqual({ ok: false, error: 'NO_ACTIVE_PROCESS' })
     })
+    // The core keeps an agent whose terminal server ended for a second look (#5708, core/agents/discovery.ts), on the pane
+    // id it had, and a new server numbers its panes from %0 again: a pane of that id is someone else's. No process of the
+    // agent's runs in a pane it can name until that look decides it.
+    it('for an agent whose pane ended with its server, touching no pane of its id', async () => {
+      const run = setup(agent())
+      run.deps.agentReconciler.endedWithServer = vi.fn((row: RegisteredSession) => row.agentId === 'a1')
+      expect(await run.retarget({ agentId: 'a1', grid })).toEqual({ ok: false, error: 'NO_ACTIVE_PROCESS' })
+      expect(run.deps.acquireTerminalControl).not.toHaveBeenCalled()
+      expect(run.deps.paneSwapDeps).not.toHaveBeenCalled()
+      expect(restartAgent).not.toHaveBeenCalled()
+      expect(run.tmux.holdOpen).not.toHaveBeenCalled()
+      expect(run.tmux.respawn).not.toHaveBeenCalled()
+    })
+    // An agent already inactive when the switch began keeps the same receipt when discovery keeps it for a second look:
+    // only the mark says its pane ended with its server meanwhile, and a pane of its id is a new server's (#5708).
+    it('for an agent whose pane ends with its server during the switch, touching no pane of its id', async () => {
+      const run = setup(agent({ active: false } as Partial<RegisteredSession>))
+      let ended = false
+      run.deps.agentReconciler.endedWithServer = vi.fn(() => ended)
+      vi.mocked(run.deps.relaunchOverrides).mockImplementationOnce(async () => { ended = true; return { ok: true, overrides: {} } as never })
+      expect(await run.retarget({ agentId: 'a1', grid })).toEqual({ ok: false, error: 'AGENT_CHANGED', detail: 'The harness changed or stopped during retarget.' })
+      expect(run.deps.paneSwapDeps).not.toHaveBeenCalled()
+      expect(restartAgent).not.toHaveBeenCalled()
+      expect(run.tmux.holdOpen).not.toHaveBeenCalled()
+      expect(run.tmux.respawn).not.toHaveBeenCalled()
+    })
 
     it('for a launch this machine cannot do, an OpenCode store it cannot rewrite, or a folder that is gone', async () => {
       vi.mocked(validateLaunchOverrides).mockResolvedValueOnce({ ok: false, error: 'GRID_ENGINE_UNSUPPORTED', detail: 'no' } as never)

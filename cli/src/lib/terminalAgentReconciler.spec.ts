@@ -360,12 +360,12 @@ describe('composite terminal reconciliation', () => {
       // What tmux answers for a pane when no server runs: gone (tmuxBackend.spec.ts).
       const validate = vi.fn(async () => ({ state: 'gone' as const, reason: 'no server' }))
       const backend = { instanceId: 'tmux:default', validate } as unknown as TerminalBackend
+      const scan = vi.fn(async () => probe([{ instanceId: 'tmux:default', result: inventory }]))
       const reconciler = new TerminalAgentReconciler({
         current: () => agents, backends: [backend], backendOrder: ['tmux'],
-        onDiscovered: vi.fn(), onObserved: vi.fn(), onDormant: vi.fn(), onRemoved,
-        probe: async () => probe([{ instanceId: 'tmux:default', result: inventory }]),
+        onDiscovered: vi.fn(), onObserved: vi.fn(), onDormant: vi.fn(), onRemoved, probe: scan,
       })
-      return { agents, onRemoved, reconciler, inventory: (next: TerminalInventoryResult) => { inventory = next } }
+      return { agents, onRemoved, reconciler, scan, inventory: (next: TerminalInventoryResult) => { inventory = next } }
     }
 
     it('says every pane ended with its server, after the same two confirmed scans', async () => {
@@ -415,6 +415,179 @@ describe('composite terminal reconciliation', () => {
       await run.reconciler.trigger()
       await run.reconciler.trigger()
       expect(run.onRemoved.mock.calls).toEqual([[run.agents[0], 'terminal runtime absent after 2 confirmed scans']])
+    })
+
+    // The core keeps an agent whose engine still ran as its server ended for a second look (#5708,
+    // core/agents/discovery.ts): offered again by the same two confirmed scans, with no timer of its own, and still as one
+    // whose pane ended with its server, though a new server answers by then.
+    it.each([
+      ['no server runs', { state: 'available', roots: [], serverGone: true }],
+      ['a new server runs, without the pane', { state: 'available', roots: roots([{ backend: 'tmux', paneId: '%0' }]), server: '5151' }],
+    ] as const)('offers an agent the core kept again within the same two scans: %s', async (_, after) => {
+      const run = setup()
+      // Each agent kept at its first look.
+      run.onRemoved.mockResolvedValueOnce('soon').mockResolvedValueOnce('soon')
+      run.inventory({ state: 'available', roots: [], serverGone: true })
+      await run.reconciler.trigger()
+      await run.reconciler.trigger()
+      expect(run.onRemoved).toHaveBeenCalledTimes(2)
+      run.inventory(after as TerminalInventoryResult)
+      await run.reconciler.trigger()
+      expect(run.onRemoved).toHaveBeenCalledTimes(2)
+      await run.reconciler.trigger()
+      expect(run.onRemoved.mock.calls.slice(2)).toEqual(run.agents.map((agent) => [agent, 'terminal server gone']))
+    })
+
+    // Kept for a second look, it asks for that look soon: the next pass comes within the activity period, not the backstop.
+    it('brings the next pass within the activity period when the core asks for a second look', async () => {
+      vi.useFakeTimers()
+      const run = setup()
+      run.onRemoved.mockResolvedValue('soon')
+      run.inventory({ state: 'available', roots: [], serverGone: true })
+      try {
+        // A miss to confirm, then confirmed: each agent is kept, and asks for its second look soon.
+        await run.reconciler.start(30_000)
+        await vi.advanceTimersByTimeAsync(5_000)
+        expect(run.onRemoved).toHaveBeenCalledTimes(2)
+        await vi.advanceTimersByTimeAsync(5_000)
+        expect(run.scan).toHaveBeenCalledTimes(3)
+      } finally {
+        run.reconciler.stop()
+        vi.useRealTimers()
+      }
+    })
+
+    /**
+     * Between its two looks the kept agent keeps its pane id, and a new server numbers its panes from %0 again: a person
+     * or a restarted harness may get that id within seconds (#5708). That pane is the new server's. It never makes the
+     * kept agent found again (live, verified or holding an engine), nothing in it is opened over the kept agent, its
+     * title is not the kept agent's, and the kept agent is looked at again within the same two scans. Once the kept agent
+     * is decided, the pane is the new server's like any other.
+     */
+    it.each([
+      ['an engine, the kept agent unbound', ''],
+      ['an engine, the kept agent bound', 'conversation'],
+      ['an owner no scan can tell', 'conversation'],
+    ] as const)('never takes a pane a new server numbers as the kept agent\'s for it: %s', async (holding, sessionId) => {
+      const pane = panes[0]!, key = terminalPlacementKey(pane)
+      const kept = { ...session([pane]), sessionId }
+      const rows = [kept]
+      const stranger: DiscoveredTerminalAgent = { ...observed([pane]), processIdentity: { ...identity, pid: 77 } }
+      let inventory: TerminalInventoryResult = { state: 'available', roots: [], serverGone: true }
+      let found: DiscoveredTerminalAgent[] = []
+      const ambiguous = new Set<string>()
+      const listed = (runtime: TerminalRuntimeRef) => inventory.state === 'available'
+        && inventory.roots.some((root) => terminalPlacementKey(root.runtime) === terminalPlacementKey(runtime))
+      // tmux answers for the pane id, whichever server holds it.
+      const validate = vi.fn(async (runtime: TerminalRuntimeRef) => listed(runtime)
+        ? { state: 'alive' as const } : { state: 'gone' as const, reason: 'no such pane' })
+      // Kept at its first look.
+      const onRemoved = vi.fn().mockResolvedValueOnce('soon'), onObserved = vi.fn(), onDiscovered = vi.fn(), onTerminalAvailability = vi.fn(), onTitles = vi.fn()
+      const reconciler = new TerminalAgentReconciler({
+        current: () => rows, backends: [{ instanceId: 'tmux:default', validate } as unknown as TerminalBackend], backendOrder: ['tmux'],
+        onDiscovered, onObserved, onDormant: vi.fn(), onRemoved, onTerminalAvailability, onTitles,
+        probe: async () => ({ ...probe([{ instanceId: 'tmux:default', result: inventory }], found), ambiguousPlacements: ambiguous }),
+      })
+      await reconciler.trigger()
+      await reconciler.trigger()
+      expect(onRemoved).toHaveBeenCalledExactlyOnceWith(kept, 'terminal server gone')
+      // A new server hands the pane id out again, before the second look.
+      inventory = { state: 'available', roots: [{ runtime: pane, rootPid: 9, cwd: '/elsewhere', title: 'Someone else' }], server: '5151' }
+      if (holding === 'an owner no scan can tell') ambiguous.add(key)
+      else found = [stranger]
+      await reconciler.trigger()
+      await reconciler.trigger()
+      expect(onRemoved.mock.calls).toEqual([[kept, 'terminal server gone'], [kept, 'terminal server gone']])
+      expect(onObserved).not.toHaveBeenCalled()
+      expect(onDiscovered).not.toHaveBeenCalled()
+      expect(onTerminalAvailability.mock.calls.filter(([, available]) => available)).toEqual([])
+      expect(onTitles.mock.calls.some(([titles]) => (titles as ReadonlyMap<string, string>).has(terminalRouteKey(pane)))).toBe(false)
+      // Decided: the row is gone, and the pane is the new server's, found as any.
+      rows.splice(0)
+      await reconciler.trigger()
+      if (holding !== 'an owner no scan can tell') expect(onDiscovered).toHaveBeenCalledExactlyOnceWith(stranger)
+      expect(onTitles.mock.lastCall![0]).toEqual(new Map([[terminalRouteKey(pane), 'Someone else']]))
+    })
+
+    /** A reconciler over [rows], their server ended; [newServer] starts one that holds [pane] with [engines] in it. */
+    function serverEnded(rows: RegisteredSession[], answer?: 'soon') {
+      let inventory: TerminalInventoryResult = { state: 'available', roots: [], serverGone: true }
+      let found: DiscoveredTerminalAgent[] = []
+      // tmux answers for the pane id, whichever server holds it.
+      const validate = vi.fn(async (runtime: TerminalRuntimeRef) => inventory.state === 'available'
+        && inventory.roots.some((root) => terminalPlacementKey(root.runtime) === terminalPlacementKey(runtime))
+        ? { state: 'alive' as const } : { state: 'gone' as const, reason: 'no such pane' })
+      const onRemoved = vi.fn(async () => answer), onObserved = vi.fn(), onDiscovered = vi.fn()
+      const reconciler = new TerminalAgentReconciler({
+        current: () => rows, backends: [{ instanceId: 'tmux:default', validate } as unknown as TerminalBackend], backendOrder: ['tmux'],
+        onDiscovered, onObserved, onDormant: vi.fn(), onRemoved,
+        probe: async () => probe([{ instanceId: 'tmux:default', result: inventory }], found),
+      })
+      const newServer = (pane: TerminalRuntimeRef, engines: DiscoveredTerminalAgent[]) => {
+        inventory = { state: 'available', roots: [{ runtime: pane, rootPid: 9, cwd: '/work' }], server: '5151' }
+        found = engines
+      }
+      return { reconciler, onRemoved, onObserved, onDiscovered, newServer }
+    }
+
+    /**
+     * Only a pane the core kept its agent for a second look in is known to have ended with its server (#5708). A held
+     * launch, or a row whose restore did not run, waits on its old pane id with nothing asked of it, and the held passes
+     * open it a pane on the new server, which may get that id. An agent kept, then started again, may get it too. Either
+     * runs a process of its own there: found running in its own pane, never offered as gone with its server.
+     */
+    it.each([
+      ['a held launch', undefined],
+      ['an agent kept for a second look', 'soon'],
+    ] as const)('finds an agent started again in a pane of its old id running there: %s', async (_, answer) => {
+      const pane = panes[0]!
+      const rows: RegisteredSession[] = [{ ...session([pane]), sessionId: 'conversation', active: false,
+        ...(answer ? {} : { launch: { state: 'held', service: 'native', detail: 'waiting' } }) }]
+      const run = serverEnded(rows, answer)
+      await run.reconciler.trigger()
+      await run.reconciler.trigger()
+      expect(run.onRemoved).toHaveBeenCalledExactlyOnceWith(rows[0], 'terminal server gone')
+      const started = { ...identity, pid: 500 }
+      rows[0] = { ...rows[0]!, active: true, launch: { state: 'ready' }, processIdentity: started }
+      run.newServer(pane, [{ ...observed([pane]), processIdentity: started }])
+      for (let pass = 0; pass < 4; pass++) await run.reconciler.trigger()
+      expect(run.onRemoved).toHaveBeenCalledOnce()
+      expect(run.onObserved).toHaveBeenCalledWith(expect.objectContaining({ processIdentity: started }), rows[0])
+    })
+
+    // A held launch waits on its old pane id for as long as it is held, days if need be: a pane the new server numbers so
+    // is another engine's meanwhile, found as any.
+    it('finds another engine in a pane a new server numbers as a held launch\'s', async () => {
+      const pane = panes[0]!
+      const rows: RegisteredSession[] = [{ ...session([pane]), sessionId: 'conversation', active: false,
+        launch: { state: 'held', service: 'native', detail: 'waiting' } }]
+      const run = serverEnded(rows)
+      await run.reconciler.trigger()
+      await run.reconciler.trigger()
+      expect(run.onRemoved).toHaveBeenCalledExactlyOnceWith(rows[0], 'terminal server gone')
+      const stranger: DiscoveredTerminalAgent = { ...observed([pane]), processIdentity: { ...identity, pid: 77 } }
+      run.newServer(pane, [stranger])
+      await run.reconciler.trigger()
+      expect(run.onDiscovered).toHaveBeenCalledExactlyOnceWith(stranger)
+    })
+
+    /**
+     * Close, Restart and a model switch act on an agent's pane by its id, which a new server hands out again, and ask
+     * this first (#5708): only an agent the core kept for a second look, and only while it has the process it had then.
+     */
+    it.each([
+      ['kept for a second look', 'soon', false, true],
+      ['not kept', undefined, false, false],
+      ['kept, then running another process', 'soon', true, false],
+    ] as const)('says an agent\'s pane ended with its server only while the core keeps it: %s', async (_, answer, startedAgain, ended) => {
+      const rows: RegisteredSession[] = [{ ...session([panes[0]!]), sessionId: 'conversation' }]
+      const run = serverEnded(rows, answer)
+      await run.reconciler.trigger()
+      expect(run.reconciler.endedWithServer(rows[0]!)).toBe(false)
+      await run.reconciler.trigger()
+      expect(run.onRemoved).toHaveBeenCalledOnce()
+      if (startedAgain) rows[0] = { ...rows[0]!, processIdentity: { ...identity, pid: 500 } }
+      expect(run.reconciler.endedWithServer(rows[0]!)).toBe(ended)
     })
 
     it('counts a server that is back with the pane as no miss', async () => {

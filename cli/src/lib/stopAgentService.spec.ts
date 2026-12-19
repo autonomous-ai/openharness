@@ -348,6 +348,17 @@ it('closes each pane of a mixed row on its own backend, the tmux one as before',
   expect(ptyKill).toHaveBeenCalledExactlyOnceWith(pty, expect.any(Function))
   expect(registry.byAgent(row.agentId)).toBeUndefined()
 })
+// The core keeps an agent whose terminal server ended for a second look (#5708, core/agents/discovery.ts), on the pane
+// id it had, and a new server numbers its panes from %0 again: a pane of that id is someone else's, which tmux would
+// close. A Close between the looks closes no pane: it ends the row, its conversation saved.
+it.each(['codex', 'guest'] as const)('closes no pane of a %s harness whose pane ended with its server', async kind => {
+  if (kind === 'guest') Object.assign(row, { guest: 'kim@example.com' })
+  deps.agentReconciler.endedWithServer = vi.fn((session: RegisteredSession) => session.agentId === row.agentId)
+  await createStopAgentService(deps)(row.agentId)
+  expect(tmuxKill).not.toHaveBeenCalled()
+  expect(registry.byAgent(row.agentId)).toBeUndefined()
+  expect(stoppedAgents.get(row.agentId)).toMatchObject({ active: false, sessionId: 'saved' })
+})
 it.each(['failed', 'changed'] as const)('keeps a pty host harness whose pane close %s', async mode => {
   withPtyHost()
   row.runtimes = [pty]
