@@ -30,6 +30,7 @@ enum HarnessEntry {
   bin('bin', HarnessRootKind.data),
   dsh('dsh', HarnessRootKind.data),
   claudeProfiles('claude-profiles', HarnessRootKind.data),
+  codexProfiles('codex-profiles', HarnessRootKind.data),
   desktopApp('desktop-app-v2', HarnessRootKind.data),
   viewerApp('viewer-app-v2', HarnessRootKind.data),
   tui('tui', HarnessRootKind.data),
