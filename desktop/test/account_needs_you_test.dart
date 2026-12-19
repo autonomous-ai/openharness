@@ -328,6 +328,23 @@ void main() {
       expect(w.inbox, isEmpty);
       expect(w.alerts, 1);
     });
+
+    test('told again after a lost link, it is still the limit\'s', () async {
+      final w = _Window();
+      final notMade = {..._choice, 'show': 'refused', 'why': 'went_back'};
+      await w.account(_choice);
+      await w.question('q');
+      await w.account(notMade);
+      w.app.connectionStatusForTest('m', ConnectionStatus.disconnected);
+      expect(w.app.questionFor('m', 'a1'), isNull);
+      await w.account(notMade);
+      await w.question('q');
+      expect(w.inbox, _entry);
+      expect(w.alerts, 1);
+      await w.account(null);
+      expect(w.app.questionFor('m', 'a1'), isNotNull);
+      expect(w.inbox, isEmpty);
+    });
   });
 
   group('a question of the agent\'s own, at a limit with no answer yet', () {
