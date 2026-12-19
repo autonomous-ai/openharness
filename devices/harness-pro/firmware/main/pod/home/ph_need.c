@@ -15,9 +15,9 @@ enum { TOP = 100, LETTER_X = 40, LETTER_W = 640, NAME_Y = 24, NAME_H = 56, LOGO 
        KN_GAP = 16, DISMISS_X = 540, DISMISS_W = 156, NAME_X = LETTER_X, NAME_W = DISMISS_X - KN_GAP - NAME_X,
        BTN_Y = 604, BTN_W = 290, BTN_H = 84, BTN_LEFT = 60, BTN_RIGHT = 370, BTN_ALONE = 215, DIM_PCT = 40,
        // A menu's letter: two lines, the most any text of its row takes at the Pro's width (y 100..248), and the age in
-       // the row under it (#5735); its three choices from y 316 at the letter's width, 76 tall, 12 apart, to y 568; its
-       // line (no answer), ph_sb_26's 36 px cell, in the 36 px between them and Send (y 568..604).
-       MENU_WINDOW = 2 * HT_NEEDS_PITCH, CHOICE_Y = 316, CHOICE_H = 76, CHOICE_STEP = 88, MENU_LINE_CY = 584,
+       // the row under it (#5735); its three choices from y 306 at the letter's width, 76 tall, 12 apart, to y 558; its
+       // line (no answer), ph_sb_26's 36 px cell, centred in the 46 px between them and Send: y 563..599 of 558..604.
+       MENU_WINDOW = 2 * HT_NEEDS_PITCH, CHOICE_Y = 306, CHOICE_H = 76, CHOICE_STEP = 88, MENU_LINE_CY = 579,
        AGE_IN = 8 };   // the age's right edge, in from the letter's
 typedef struct { unsigned rim, fill, ink; int edge; } button_t;
 static const button_t REPLY = { 0x3EE05B, 0x1D3320, 0x3EE05B, 3 }, CLARIFY = { PH_BORDER, PH_RAISED, PH_INK, 2 };

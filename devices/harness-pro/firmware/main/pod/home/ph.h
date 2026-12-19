@@ -175,8 +175,8 @@ int ph_need_letter(ht_scene_t *, int top, int window, const char *text, const ht
 // `Tap to open` (ph_sb_32, muted, y 604..688), a proceeding card nothing (A2). Reply reads `Again` while needs.again is the
 // row's, Clarify `Sending` while its Clarify is on its way; while any send is out or the link is down both are mixed 40 %
 // over the ground and add no hit. A menu row (PICK, #5326): the letter two lines whole from y 100 (to 248), the age
-// under it, its choices (640 x 76 from x 40, y 316, 88 apart, to 568; the picked one as Reply, the rest as Clarify,
-// labels in ph_sb_26 cut to 600 px), the daemon's line in the 36 px under them (centred on y 584: its cell 568..604),
+// under it, its choices (640 x 76 from x 40, y 306, 88 apart, to 558; the picked one as Reply, the rest as Clarify,
+// labels in ph_sb_26 cut to 600 px), the daemon's line in the 46 px under them (its cell y 563..599, centred in 558..604),
 // and Send alone (x 215; `Sending` while its pick is on its way; no hit until a choice is picked); dimmed as the
 // buttons are. Hits, in this order (arg the page's index, id the row id): the letter and the
 // name row (POD_A_NEED_OPEN), the choices (POD_A_NEED_PICK, arg the choice's index), the buttons, Dismiss
