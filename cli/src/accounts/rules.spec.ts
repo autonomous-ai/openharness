@@ -167,6 +167,14 @@ describe('whether an account is at a limit', () => {
     expect(blocked('k', null, [opus], NOW)).toBeNull()
   })
 
+  it('Opus\'s week is of every Opus by its id, and of no Sonnet, by a stop as by a spent reading', () => {
+    for (const cool of [[cooldownOf(opusStop, 'k')], fromReading('claude', 'k', [model('Opus', 100)], NOW).cool]) {
+      expect(blocked('k', 'claude-opus-5-5', cool, NOW)).toEqual(cool[0])
+      expect(blocked('k', 'claude-sonnet-5-5', cool, NOW)).toBeNull()
+      expect(blocked('k', null, cool, NOW)).toBeNull()
+    }
+  })
+
   it('with Opus\'s week and the 5 hours spent, each agent waits for its own', () => {
     expect(blocked('k', 'Opus', [day, opus], NOW)).toEqual(opus)
     expect(blocked('k', 'Sonnet', [day, opus], NOW)).toEqual(day)
@@ -273,6 +281,15 @@ describe('the next account', () => {
       const candidates = [folder('b', windows), folder('c')]
       expect(next(candidates, [...cooldowns], { key: 'a', model: 'Opus' })).toBe('c')
       expect(next(candidates, [...cooldowns], { key: 'a', model: 'Sonnet' })).toBe('b')
+    }
+  })
+
+  it('so it is for agents known by their model\'s id, and one whose model is not known skips none', () => {
+    for (const [windows, cooldowns] of [[null, [cooldownOf(opusStop, 'b')]], [[model('Opus', 100)], []]] as const) {
+      const candidates = [folder('b', windows), folder('c')]
+      expect(next(candidates, [...cooldowns], { key: 'a', model: 'claude-opus-5-5' })).toBe('c')
+      expect(next(candidates, [...cooldowns], { key: 'a', model: 'claude-sonnet-5-5' })).toBe('b')
+      expect(next(candidates, [...cooldowns], { key: 'a', model: null })).toBe('b')
     }
   })
 
