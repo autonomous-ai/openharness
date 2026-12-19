@@ -146,7 +146,7 @@ function agent(agentId = 'agent-1', { on = 'default', n = 1, lines = limited(NOW
   writeFileSync(transcriptPath, `${asked('first', NOW - HOUR)}${line('assistant', 'an answer', NOW - HOUR + 1)}${lines}`)
   const row = {
     agentId, engine: 'claude', sessionId: idOf(n), transcriptPath, claudeHome: on === 'default' ? null : folder(on), codexHome: null,
-    model: OPUS, registeredAt: 1, active: true, launch: { state: 'ready' },
+    model: OPUS, registeredAt: 1, active: true,
   } as unknown as AgentView
   agents.set(agentId, { row, doing: IDLE })
   return row
@@ -325,6 +325,16 @@ async function until(is: () => boolean): Promise<void> {
     if (performance.now() - began > 10_000) throw new Error(`never · ${did.calls.join(', ')}`)
     await new Promise((resolve) => { setImmediate(resolve) })
   }
+}
+/** How a switch ends, with the clock going on meanwhile. */
+async function passing(ended: Promise<string>): Promise<string> {
+  let over = false
+  void ended.finally(() => { over = true })
+  while (!over) {
+    await vi.advanceTimersByTimeAsync(10)
+    await new Promise((resolve) => { setImmediate(resolve) })
+  }
+  return ended
 }
 /** Nothing of the agent's was closed and nothing was sent. */
 const untouched = (agentId = 'agent-1', on = 'default'): void => {
@@ -906,6 +916,45 @@ describe('the copy and the restart', () => {
 
   /** The engine comes back in another conversation. */
   const strays: typeof instead[0] = async (_, as) => { const ran = await as(); agents.get('agent-1')!.row = { ...rowOf(), sessionId: idOf(7) }; return ran }
+
+  it('in another conversation, which Claude Code says only a moment after it runs: the engine is sent back, and nothing is said there', async () => {
+    await start('b')
+    const there = agent()
+    instead = [async (_, as) => {
+      const ran = await as(), row = rowOf()
+      agents.get('agent-1')!.row = { ...row, launch: { state: 'ready' } } as unknown as AgentView
+      setTimeout(() => { agents.get('agent-1')!.row = { ...row, sessionId: idOf(7) } }, 300)
+      return ran
+    }, async () => {
+      agents.get('agent-1')!.row = there
+      return { ran: 'new', sessionId: idOf(1) }
+    }]
+    expect(await passing(switched())).toBe('went_back')
+    expect([said, restarts.length]).toEqual([[], 2])
+    expect(switcher.state('agent-1')).toMatchObject({ show: 'refused', why: 'went_back' })
+  })
+
+  it('in another conversation, which Codex says only at its first turn: the engine is sent back, and nothing is said again', async () => {
+    await codex()
+    const there = rowOf()
+    saying = [async () => { agents.get('agent-1')!.row = { ...rowOf(), sessionId: idOf(7) }; return 'unsure' }]
+    instead = [(_, as) => as(), async () => {
+      agents.get('agent-1')!.row = there
+      return { ran: 'new', sessionId: CODEX_ID }
+    }]
+    expect(await switched({ stop: codexStop() })).toBe('went_back')
+    expect([said.length, restarts.length]).toEqual([1, 2])
+    expect(restarts[1]).toMatchObject({ home: null, sessionId: CODEX_ID })
+    expect(switcher.state('agent-1')).toMatchObject({ show: 'refused', why: 'went_back' })
+  })
+
+  it('that never says its conversation is taken for the one it was asked for, 5 s later', async () => {
+    await start('b')
+    agent()
+    instead = [async (_, as) => { const ran = await as(); agents.get('agent-1')!.row = { ...rowOf(), launch: { state: 'ready' } } as unknown as AgentView; return ran }]
+    expect(await passing(switched())).toBe('done')
+    expect(said).toHaveLength(1)
+  })
 
   it.each<[string, number, () => void]>([
     ['as the core won\'t', 2, () => {}],
