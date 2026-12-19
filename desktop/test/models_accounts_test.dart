@@ -843,6 +843,65 @@ void main() {
       expect(studio.asked, isEmpty);
     });
 
+    for (final (what, own, offers) in [
+      ('is an API key', {'state': 'apiKey'}, false),
+      (
+        'is signed out and nobody knows whose it was',
+        {'state': 'out', 'key': null},
+        false,
+      ),
+      ('is signed out since', {'state': 'out'}, true),
+      ('could not be read yet', {'state': 'unknown', 'key': null}, true),
+    ]) {
+      testWidgets(
+        'a pane whose account $what is ${offers ? '' : 'not '}switched',
+        (tester) async {
+          final (_, window) = await opened(
+            tester,
+            computer: _Computer('studio', [
+              {..._account('default'), ...own},
+              _account('work', number: 1, name: 'Work', used: 4),
+            ]),
+          );
+          await window.tap(window.row('work'));
+          expect(window.buttons, [if (offers) 'Switch this pane', 'Refresh']);
+          await window.close();
+
+          // Back on its own it isn't switched either.
+          await window.frame(window.computers.single, model: 'qwen-local');
+          await window.openChip();
+          await window.tap(window.row('work'));
+          expect(window.buttons, ['Refresh']);
+          expect(
+            find.text('Back to System default first'),
+            offers ? findsOneWidget : findsNothing,
+          );
+        },
+      );
+    }
+
+    testWidgets('a pane is offered only the accounts it can go on with', (
+      tester,
+    ) async {
+      final (_, window) = await opened(
+        tester,
+        computer: _Computer('studio', [
+          _account('default', used: 20, key: 'ada'),
+          _account('api', number: 1, name: 'Key', state: 'apiKey'),
+          _account('same', number: 2, name: 'Same', key: 'ada'),
+          _account('gone', number: 3, name: 'Old', state: 'missing'),
+          _account('unsure', number: 4, name: 'Far', state: 'unknown'),
+        ]),
+      );
+      for (final account in ['api', 'same', 'gone', 'unsure']) {
+        await window.tap(window.row(account));
+        expect(window.buttons, [
+          if (account == 'unsure') 'Switch this pane',
+          'Refresh',
+        ], reason: account);
+      }
+    });
+
     testWidgets('a pane on another computer is switched there', (tester) async {
       final studio = _studio();
       final book = _Computer('book', [
