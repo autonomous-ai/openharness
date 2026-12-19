@@ -281,6 +281,11 @@ void main() {
     await w.account({..._choice, 'show': 'refused', 'why': 'went_back'});
     expect(w.inbox, _entry);
     expect(w.alerts, 1);
+    // Another account is offered by then.
+    await w.account({..._choice, 'show': 'moving'});
+    await w.account({..._choice, 'to': 'lab'});
+    expect(w.inbox, _entry);
+    expect(w.alerts, 1);
   });
 
   test(

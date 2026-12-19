@@ -304,21 +304,26 @@ void main() {
         to: 'lab',
       );
       for (final (state, tap, payload) in [
-        (_choice, SwitchTap.go, {'stop': 'stop-1', 'action': 'switch'}),
+        (
+          _choice,
+          SwitchTap.go,
+          {'stop': 'stop-1', 'action': 'switch', 'to': 'lab'},
+        ),
         (_choice, SwitchTap.dismiss, {'stop': 'stop-1', 'action': 'dismiss'}),
         (
           _state(AgentAccountShow.choice, to: 'lab', commands: 2),
           SwitchTap.go,
-          {'stop': 'stop-1', 'action': 'switch', 'mayEnd': 2},
+          {'stop': 'stop-1', 'action': 'switch', 'to': 'lab', 'mayEnd': 2},
         ),
         (
           _state(
             AgentAccountShow.refused,
             why: SwitchWhy.commands,
+            to: 'lab',
             commands: 1,
           ),
           SwitchTap.go,
-          {'stop': 'stop-1', 'action': 'switch', 'mayEnd': 1},
+          {'stop': 'stop-1', 'action': 'switch', 'to': 'lab', 'mayEnd': 1},
         ),
         (
           _state(AgentAccountShow.waiting, to: 'lab', stop: null),
@@ -412,6 +417,23 @@ void main() {
         expect(f.choice(), isNotNull);
       },
     );
+
+    test('for an account that is no longer the one offered leaves no error, and the next one names the new one', () async {
+      for (final shown in [
+        _choice,
+        _state(AgentAccountShow.refused, why: SwitchWhy.draft, to: 'lab'),
+      ]) {
+        final f = await at(shown);
+        await f.tap(SwitchTap.go);
+        expect(f.sent('accounts_switch').last['to'], 'lab');
+        await f.answer('accounts_switch', const {'error': 'STALE_OFFER'});
+        expect((f.choice()!.busy, f.choice()!.error), (false, null));
+        f.frame(_state(AgentAccountShow.choice, to: 'default'));
+        expect((f.choice()!.to, f.choice()!.error), ('Personal', null));
+        await f.tap(SwitchTap.go);
+        expect(f.sent('accounts_switch').last['to'], 'default');
+      }
+    });
 
     test('that was refused says so in place, and can be made again', () async {
       final f = await at(_choice);

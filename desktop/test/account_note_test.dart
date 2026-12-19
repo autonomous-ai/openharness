@@ -313,7 +313,7 @@ void main() {
     expect(pane.buttons, ['Switch to Work', 'Not now']);
     await pane.tap('Switch to Work');
     expect(pane.computer.switches, [
-      {'agentId': 'a1', 'stop': 'stop-1', 'action': 'switch'},
+      {'agentId': 'a1', 'stop': 'stop-1', 'action': 'switch', 'to': 'work'},
     ]);
     // Until the agent says what came of it nothing more can be tapped.
     await pane.tap('Not now');
@@ -526,7 +526,7 @@ void main() {
       final pane = _Pane(tester);
       await pane.open(_choice());
       await pane.tap('Switch to Work');
-      // As its computer sends them: at a limit neither says where to.
+      // Neither has to say where to.
       await pane.frame({'show': 'moving', 'stop': 'stop-1', 'from': 'default'});
       await pane.frame({
         ..._refused('commands', stop: 'stop-1', commands: 1)..remove('to'),
@@ -541,10 +541,40 @@ void main() {
         'agentId': 'a1',
         'stop': 'stop-1',
         'action': 'switch',
+        'to': 'work',
         'mayEnd': 1,
       });
     },
   );
+
+  testWidgets(
+    'the account it named as it was pressed is sent, not one offered by the release',
+    (tester) async {
+      final pane = _Pane(tester);
+      // Neither can be named, so the button reads the same.
+      pane.computer.name = 'ada@example.invalid';
+      await pane.open(_choice(to: 'not-listed'));
+      final press = await tester.startGesture(
+        tester.getCenter(find.text('Switch')),
+      );
+      await pane.frame(_choice(to: 'not-listed-either'));
+      pane.computer.answer = const {'error': 'STALE_OFFER'};
+      await press.up();
+      await pane.settle();
+      expect(pane.computer.switches.single['to'], 'not-listed');
+      expect(pane.line, 'System default hit its limit (resets 3:45 pm)');
+      await pane.tap('Switch');
+      expect(pane.computer.switches.last['to'], 'not-listed-either');
+    },
+  );
+
+  testWidgets('one that was not made is offered again only with where to', (
+    tester,
+  ) async {
+    final pane = _Pane(tester);
+    await pane.open(_refused('draft', stop: 'stop-1')..remove('to'));
+    expect(pane.shown, 'Send or clear your text first | Not now');
+  });
 
   testWidgets('a press on Not now is for the limit it was made at', (
     tester,

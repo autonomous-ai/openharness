@@ -962,7 +962,7 @@ void main() {
       expect(find.text('System default hit its limit'), findsOneWidget);
       await window.tap(find.text('Switch to Work'));
       expect(studio.switches, [
-        {'agentId': 'a1', 'stop': 'a-stop', 'action': 'switch'},
+        {'agentId': 'a1', 'stop': 'a-stop', 'action': 'switch', 'to': 'work'},
       ]);
 
       await window.frame(studio, {...choice, 'show': 'moving'}..remove('to'));
@@ -1190,6 +1190,7 @@ void main() {
                 'agentId': 'a1',
                 'stop': 'a-stop',
                 'action': 'switch',
+                'to': 'work',
                 if (commands > 0) 'mayEnd': commands,
               },
             ],
