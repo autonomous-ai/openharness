@@ -37,6 +37,18 @@ export interface UsageWindow {
   at: number
 }
 
+/** An agent stopped at its account's limit. `id`: a hash of the agent and the stop's own time, so it can go in a frame.
+ *  `resetsAt`, `at`: epoch ms. */
+export interface Stop {
+  id: string
+  agentId: string
+  engine: AccountEngine
+  window: LimitWindow
+  model: string | null
+  resetsAt: number | null
+  at: number
+}
+
 /** An account at a limit. `ended`: when a later reading showed room. Such a one is kept until `until`, so that an older
  *  word of the limit from another computer doesn't bring it back. */
 export interface Cooldown {
@@ -68,25 +80,15 @@ export interface Heard {
   accounts: { engine: AccountEngine; key: string; windows: UsageWindow[] }[]
 }
 
-/** `id` is a hash of agent and time, so it can go in a frame. `resetsAt`, `at`: epoch ms. */
-export interface Stop {
-  id: string
-  agentId: string
-  engine: AccountEngine
-  window: LimitWindow
-  model: string | null
-  resetsAt: number | null
-  at: number
-}
-
+/** Why an agent was not switched, or what to know about its switch. */
 export type SwitchWhy = 'draft' | 'commands' | 'other_copy' | 'two_panes' | 'signed_out' | 'busy' | 'disk' | 'went_back'
   | 'lab_refused' | 'unsure' | 'stopped' | 'no_room'
 
-/** Who asked, the first in this order going first: the person, an agent (part 6), the automatic setting (part 5). */
+/** Who asked, the first in this order going first: the person, an agent, the automatic setting. */
 export type SwitchBy = 'tap' | 'agent' | 'auto'
 
-/** On the agent's frame, which a guest or a shared tab may see: ids and codes only. `moved` has `stop` after a limit
- *  alone. */
+/** What an agent's row says of its account. A guest or a shared tab may see it, so it holds ids and codes only. `moved`
+ *  has `stop` after a limit alone. */
 export interface AccountState {
   show: 'choice' | 'none' | 'waiting' | 'moving' | 'moved' | 'refused'
   stop?: string
@@ -97,20 +99,23 @@ export interface AccountState {
   commands?: number
 }
 
-/** A switch under way, saved before each step. `said`: the message left for the core. `stop` null: not at a limit, a
- *  silent move unless `self`. `named`: `to` was picked by name, so no other account takes its place. `self`: the agent
- *  asked for itself (part 6). */
+/** A switch under way, saved before each step. */
 export interface SwitchRecord {
   agentId: string
   engine: AccountEngine
+  /** Null: not at a limit, a silent move unless `self`. */
   stop: string | null
   from: string
   to: string
   by: SwitchBy
+  /** `to` was picked by name, so no other account takes its place. */
   named: boolean
+  /** The agent asked for itself. */
   self: boolean
+  /** Its background commands may end. */
   mayEnd: boolean
   step: 'waiting' | 'copying' | 'restarting' | 'saying'
+  /** The message was left for the core. */
   said: boolean
   creationId: string
   inputId: string
