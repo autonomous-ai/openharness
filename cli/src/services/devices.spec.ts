@@ -33732,6 +33732,63 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
     for (const dial of on(p)) expect([onlyRow(dial), ringsOn(dial)]).toEqual([expect.objectContaining({ agentId: agentOf(p.b, 1), engine: 'claude' }), 1])
   })
 
+  it('reads the view for an agent it does not list only while a row has somewhere to go: none with no dial anywhere, then one as A\'s comes', async () => {
+    const read = vi.fn(async () => {})
+    const p = await pair({ dials: [], listed: [], over: (machineId) => machineId === B ? { refresh: read } : {} })
+    const { byAgent } = p.b.core.agents
+    const listed = vi.mocked(byAgent).getMockImplementation()!
+    vi.mocked(byAgent).mockReturnValue(undefined)
+    await vi.advanceTimersByTimeAsync(5_000)
+    read.mockClear()
+    asks(p.b)
+    p.b.listener.quota({ engine: 'claude', sessionId: 's-new', kind: 'weekly' })
+    ofAgent(p.b, 7, { kind: 'error', text: "You've hit your usage limit." })
+    await settle()
+    expect(read).not.toHaveBeenCalled()
+    read.mockImplementation(async () => { vi.mocked(byAgent).mockImplementation(listed) })
+    const [pro] = await p.plug(p.a, [PRO])
+    await settle()
+    expect(read).toHaveBeenCalledTimes(1)
+    expect(onlyRow(pro)).toMatchObject({ text: FIRST.q, engine: 'claude' })
+  })
+
+  it('never reads it for a cloud agent\'s question', async () => {
+    const read = vi.fn(async () => {})
+    const p = await pair({ over: (machineId) => machineId === B ? { refresh: read } : {} })
+    vi.mocked(p.b.core.agents.byAgent).mockReturnValue(undefined)
+    read.mockClear()
+    p.b.started.port.card({ type: 'commander_question', agentId: 'cloud_1', payload: { requestId: 'r_1', questions: [FIRST] } })
+    await settle()
+    expect(read).not.toHaveBeenCalled()
+  })
+
+  // Its engine typed in that shell again: no card says so, and the list that would is built where a dial is.
+  it('a stopped turn\'s row goes as its engine runs again in the shell, the view read with the open scan while such a row is posted, and never else', async () => {
+    const read = vi.fn(async () => {})
+    const p = await pair({ over: (machineId) => machineId === B ? { refresh: read } : {} })
+    const reads = async () => {
+      read.mockClear()
+      await vi.advanceTimersByTimeAsync(3 * OPEN_SCAN_MS)
+      return read.mock.calls.length
+    }
+    expect(await reads()).toBe(0)
+    stopTurn(p.b)
+    expect(await reads()).toBe(3)
+    expect(onlyRow(p.pro).text).toBe(STOPPED_LINE)
+    const { byAgent } = p.b.core.agents
+    const was = vi.mocked(byAgent).getMockImplementation()!
+    vi.mocked(byAgent).mockImplementation((id) => id === shellOf(p.b, 1) ? { ...was(id), engine: 'claude' } as unknown as AgentView : was(id))
+    await vi.advanceTimersByTimeAsync(OPEN_SCAN_MS)
+    await settle()
+    for (const dial of [p.pro, p.round]) expect(rowsOn(dial)).toEqual([])
+    expect(await reads()).toBe(0)
+    // Nor with no dial anywhere, its row held for one that comes.
+    stopTurn(p.b, 2)
+    await p.unplug(p.a, [p.pro, p.round])
+    await p.listed()
+    expect(await reads()).toBe(0)
+  })
+
   it('a stopped turn\'s row hangs on the shell its engine left, which the view does not list yet', async () => {
     const p = await pair()
     const { byAgent } = p.b.core.agents
