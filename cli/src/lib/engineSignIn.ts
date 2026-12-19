@@ -517,6 +517,7 @@ export class EngineSignIns {
     this.beside.delete(job.id)
     if (job.over) return
     const ending = runs(job) ? job.login.end() : undefined
+    job.output = ''
     if (ending) job.ending = ending.then((ended) => { if (!ended) this.log(`[engine-sign-in] ${job.engine} · did not end · killed`) })
     job.over = true
     job.login.done()
@@ -563,6 +564,7 @@ export class EngineSignIns {
     this.unclosed.add(job)
     const ended = (): void => {
       job.over = true
+      job.output = ''
       clearTimeout(job.timer)
       job.renews?.cancel()
       // One beside answers under its id until its 5 minutes are over.
@@ -570,6 +572,8 @@ export class EngineSignIns {
       login.done()
     }
     const read = (chunk: Buffer): void => {
+      // Over, its output is let go: a one-time code is in there.
+      if (job.over) return
       if (job.output.length < MAX_OUTPUT) job.output += chunk.toString('utf8')
       if (job.codeUrl || job.result.state !== 'starting') return
       if (at?.device) {

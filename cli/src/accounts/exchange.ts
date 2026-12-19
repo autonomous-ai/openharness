@@ -155,14 +155,14 @@ export function createExchange(deps: ExchangeDeps): Exchange {
    *  it is. A computer that puts something doesn't say who is signed in there. */
   async function hear(said: Record<string, unknown>, since: number, machineId?: string): Promise<void> {
     const now = deps.now(), ahead = aheadOf(said.at, since, now)
-    const cooldowns = items(said.cooldowns).map((each) => moved(each, ahead, 'hitAt', 'ended'))
-    const accounts = Array.isArray(said.accounts) ? said.accounts.map((each) => {
-      const windows = items(fields(each).windows).map((read) => moved(read, ahead, 'at'))
+    const cooldowns = some(said.cooldowns).map((each) => moved(each, ahead, 'hitAt', 'ended'))
+    const accounts = Array.isArray(said.accounts) ? some(said.accounts).map((each) => {
+      const windows = some(fields(each).windows).map((read) => moved(read, ahead, 'at'))
       // From the future by the very clock that took it, which was set back since: nothing tells how old it is.
       return { ...fields(each), windows: windows.filter((read) => !((read.at as number) > now)) }
     }) : undefined
     await Promise.all([
-      store.hear(said.shared as SharedAccount[], now),
+      store.hear(some(said.shared) as SharedAccount[], now),
       store.cool(cooldowns as unknown as Cooldown[], now).then(tell),
       machineId && accounts && store.heard({ machineId, at: now, accounts: accounts as unknown as Heard['accounts'] }),
     ])
@@ -229,7 +229,9 @@ export function createExchange(deps: ExchangeDeps): Exchange {
 
 const log = (line: string): void => console.log(`[accounts] ${line}`)
 
-const items = (value: unknown): unknown[] => Array.isArray(value) ? value : []
+/** What is looked at of a list another computer sent: more than any says, and no more however long it is. */
+const SAID_MAX = 256
+const some = (value: unknown): unknown[] => Array.isArray(value) ? value.slice(0, SAID_MAX) : []
 
 const accountId = ({ engine, key }: Pick<SharedAccount, 'engine' | 'key'>): string => `${engine} ${key}`
 
