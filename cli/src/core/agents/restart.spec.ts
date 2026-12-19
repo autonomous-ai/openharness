@@ -1079,7 +1079,7 @@ describe('a restart into another home', () => {
     const homeRestart = { run: vi.fn<RestartDeps['homeRestart']['run']>(() => new Promise((done) => { finish = () => done(reply) })) }
     const run = setup(agent(), { homeRestart, restartJobs: new AgentRestartCoordinator() })
     const first = run.restart('a1', undefined, ask()), again = run.restart('a1', undefined, ask())
-    for (const other of [ask({ home: '/homes/c' }), ask({ home: null }), ask({ transcriptBytes: 13 }), ask({ endBackground: true })]) {
+    for (const other of [ask({ home: '/homes/c' }), ask({ home: null }), ask({ transcriptBytes: 13 }), ask({ endBackground: 2 })]) {
       expect(await run.restart('a1', undefined, other)).toMatchObject({ ok: false, error: 'AGENT_BUSY' })
     }
     expect(await run.restart('a1')).toMatchObject({ ok: false, error: 'AGENT_BUSY' })

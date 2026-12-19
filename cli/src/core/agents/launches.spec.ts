@@ -1323,8 +1323,8 @@ describe('agent_restart with a home', () => {
   it('hands the home and the conversation that was copied to the restart, and answers with the frame it runs under', async () => {
     const run = asked()
     expect(await run.relaunch('agent_restart', into())).toStrictEqual({ agent: { id: 'a1' }, resumed: true })
-    await run.relaunch('agent_restart', into({ home: null, transcriptBytes: 0, endBackground: true }))
-    expect(run.restart.mock.calls).toStrictEqual([['a1', undefined, ask], ['a1', undefined, { home: null, sessionId: 'a1-session', transcriptBytes: 0, endBackground: true }]])
+    await run.relaunch('agent_restart', into({ home: null, transcriptBytes: 0, endBackground: 2 }))
+    expect(run.restart.mock.calls).toStrictEqual([['a1', undefined, ask], ['a1', undefined, { home: null, sessionId: 'a1-session', transcriptBytes: 0, endBackground: 2 }]])
   })
 
   it.each<[string, string, Record<string, unknown>]>([
@@ -1460,7 +1460,7 @@ describe('agent_restart with a home', () => {
     const created = { creationId: CREATION, state: 'created', agent: { id: 'a1' }, resumed: true }
     expect(run.replies.slice(1)).toStrictEqual([created, created])
     expect(await run.named()).toStrictEqual(created)
-    for (const over of [{ home: '/homes/c' }, { home: null }, { sessionId: 'another' }, { transcriptBytes: SIZE + 1 }, { endBackground: true }, { home: undefined }]) {
+    for (const over of [{ home: '/homes/c' }, { home: null }, { sessionId: 'another' }, { transcriptBytes: SIZE + 1 }, { endBackground: 2 }, { home: undefined }]) {
       expect(await run.named(into(over)), JSON.stringify(over)).toStrictEqual({ error: 'CREATION_CONFLICT' })
     }
     expect(run.restart).toHaveBeenCalledOnce()
@@ -1485,7 +1485,7 @@ describe('a relaunch that names no home', () => {
     ['agent_resume', { launchArgs: '--chrome', permissionMode: 'plan' }, ['a1', 'plan', ['--chrome']], '44b9c37402a26c2784fad818f08f299320af91caf18fb80e3114e62754c5ebde'],
   ])('is asked and fingerprinted as it was: %s %j', async (type, over, called, fingerprint) => {
     // The other fields mean nothing without a home.
-    for (const extra of [{}, { sessionId: 'a1-session', transcriptBytes: 7, endBackground: true }]) {
+    for (const extra of [{}, { sessionId: 'a1-session', transcriptBytes: 7, endBackground: 2 }]) {
       const run = setup({ claudeHomeListed: vi.fn(() => false) }), kept = vi.spyOn(run.deps.receipts, 'run')
       await run.relaunch(type, { agentId: 'a1', creationId: CREATION, ...over, ...extra })
       await vi.waitFor(() => expect(run.replies).toHaveLength(1))

@@ -27,7 +27,7 @@ describe('a line to the core that does not open', () => {
   it.each<[string, (core: ReturnType<typeof createCoreDoor>) => Promise<unknown>]>([
     ['a link', (core) => core.link('claude', '/fixture/work')], ['a look', (core) => core.look(ROW)],
     ['a look that waits', (core) => core.settled(ROW, new AbortController().signal)],
-    ['a restart', (core) => core.restart({ row: ROW, sessionId: 's1', home: null, bytes: 1, commandsMayEnd: false, creationId: 'c1' })],
+    ['a restart', (core) => core.restart({ row: ROW, sessionId: 's1', home: null, bytes: 1, commandsMayEnd: 0, creationId: 'c1' })],
     ['whether it can move one', (core) => core.moves()],
   ])('is given up after 20 s, and closed should it open later: %s', async (_, asks) => {
     vi.useFakeTimers()
@@ -440,16 +440,16 @@ describe("Claude Code's limit menu, closed", () => {
 
 describe('a restart into another home', () => {
   const daemon = nothingLeft()
-  const ask = { row: ROW, sessionId: 'session-1', home: '/fixture/b', bytes: 120, commandsMayEnd: false, creationId: 'creation-0000001' }
+  const ask = { row: ROW, sessionId: 'session-1', home: '/fixture/b', bytes: 120, commandsMayEnd: 0, creationId: 'creation-0000001' }
   const CREATED = { state: 'created', agent: { id: AGENT, sessionId: 'session-1' }, resumed: true }
   const notIdle = (reason: string) => ({ state: 'failed', failure: { code: 'SESSION_NOT_IDLE', reason } })
 
   it('names the conversation as it was copied', async () => {
     const { core, sent } = daemon(() => CREATED)
     expect(await core.restart(ask)).toEqual({ ran: 'new', sessionId: 'session-1' })
-    await core.restart({ ...ask, home: null, commandsMayEnd: true })
+    await core.restart({ ...ask, home: null, commandsMayEnd: 2 })
     const payload = { agentId: AGENT, home: '/fixture/b', sessionId: 'session-1', transcriptBytes: 120, creationId: 'creation-0000001' }
-    expect(sent).toEqual([{ type: 'agent_restart', payload }, { type: 'agent_restart', payload: { ...payload, home: null, endBackground: true } }])
+    expect(sent).toEqual([{ type: 'agent_restart', payload }, { type: 'agent_restart', payload: { ...payload, home: null, endBackground: 2 } }])
   })
 
   // An older daemon would restart the agent in the home it has, and say that it did.
