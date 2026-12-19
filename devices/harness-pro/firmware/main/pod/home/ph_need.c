@@ -18,6 +18,15 @@ enum { TOP = 100, LETTER_X = 40, LETTER_W = 640, NAME_Y = 24, NAME_H = 56, LOGO 
        // choices under it at the letter's width; its line (no answer) between them and Send.
        MENU_WINDOW = 2 * HT_NEEDS_PITCH, CHOICE_Y = 270, CHOICE_H = 80, CHOICE_STEP = 92, MENU_LINE_CY = 569 };
 typedef struct { unsigned rim, fill, ink; int edge; } button_t;
+int ph_mock_age;
+enum { AGE_GAP = 14, AGE_UNDER = 10 };
+
+void ph_need_age(char *out, size_t n, const pod_model_t *m, const ht_need_t *row)
+{
+    const int32_t d = (int32_t)(m->clock_ms - row->at_ms);
+    pod_fmt_age(out, n, d > 0 ? (uint32_t)d / 1000 : 0);
+}
+
 static const button_t REPLY = { 0x3EE05B, 0x1D3320, 0x3EE05B, 3 }, CLARIFY = { PH_BORDER, PH_RAISED, PH_INK, 2 };
 
 void ph_fit(char *out, size_t cap, const char *t, const ht_pro_font_t *f, int w)
@@ -107,6 +116,12 @@ void ph_need_body(pod_out_frame_t *f, pod_model_t *m)
     const int count = page_text(m, row, &text, &lines);
     m->needs_lines = (uint8_t)count;
     const int h = ph_need_letter(s, top, window, text, lines, count, row->scroll, !m->linked);
+    if (ph_mock_age == 2) {   // B: under the letter's right edge, as a message's time
+        char age[12];
+        ph_need_age(age, sizeof age, m, row);
+        const int aw = ht_pro_width(&ph_sb_26, age);
+        ph_text(s, LETTER_X + LETTER_W - 8 - aw, top + h + AGE_UNDER + 13, aw + 2, &ph_sb_26, PH_ROOM_MUTED, age);
+    }
     pod_hit_add_id(f, LETTER_X, top, LETTER_W, h, POD_A_NEED_OPEN, n->index, row->id);
     if (said) {
         char line[sizeof n->line + 4];
@@ -161,10 +176,14 @@ void ph_view_need(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint
             right = kx - KN_GAP;
         }
         const int room = right - NAME_X;
-        ph_fit(name, sizeof name, who, &ph_sb_32, room - LOGO - LOGO_GAP);
+        char age[12] = "";
+        if (ph_mock_age == 1) ph_need_age(age, sizeof age, m, row);   // A: right after the name, in k/N's grey
+        const int aw = age[0] ? ht_pro_width(&ph_sb_26, age) + AGE_GAP : 0;
+        ph_fit(name, sizeof name, who, &ph_sb_32, room - LOGO - LOGO_GAP - aw);
         const int nw = ht_pro_width(&ph_sb_32, name);
         ph_engine_logo(s, NAME_X, NAME_Y + (NAME_H - LOGO) / 2, LOGO, engine, PH_AGENT_BG);
         ph_text(s, NAME_X + LOGO + LOGO_GAP, NAME_Y + NAME_H / 2, nw + 2, &ph_sb_32, PH_ROOM_INK, name);
+        if (age[0]) ph_text(s, NAME_X + LOGO + LOGO_GAP + nw + AGE_GAP, NAME_Y + NAME_H / 2 + 1, aw, &ph_sb_26, PH_ROOM_MUTED, age);
         pod_hit_add_id(f, NAME_X, NAME_Y, NAME_W, NAME_H, POD_A_NEED_OPEN, n->index, row->id);
     }
     ph_need_body(f, m);

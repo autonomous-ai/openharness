@@ -78,6 +78,12 @@ int ph_notices_top(const pod_model_t *m, int max, ph_notice_line_t *out)
             out[k].name = it[k].a ? it[k].a->name : it[k].u ? it[k].u->name : "";
         }
         item_line(&it[k], out[k].text, sizeof out[k].text);
+        out[k].age[0] = 0;   // MOCKUP #5735: the age, as the Notices list writes it
+        if (ph_mock_age && it[k].need) ph_need_age(out[k].age, sizeof out[k].age, m, it[k].need);
+        else if (ph_mock_age && it[k].u) {
+            const int32_t d = (int32_t)(m->clock_ms - it[k].u->at_ms);
+            pod_fmt_age(out[k].age, sizeof out[k].age, d > 0 ? (uint32_t)d / 1000 : 0);
+        }
     }
     return k;
 }
@@ -137,6 +143,11 @@ static void row(pod_out_frame_t *f, const pod_model_t *m, const item_t *it, int 
         snprintf(text, sizeof text, "%s", r ? r->text : a->question);
         for (char *c = text; *c; c++) if (*c == '\n' || *c == '\r' || *c == '\t') *c = ' ';
         snprintf(age, sizeof age, "%s", "asks");
+        if (ph_mock_age && r) {   // MOCKUP #5735: "asks · 4m"
+            char a[8];
+            ph_need_age(a, sizeof a, m, r);
+            snprintf(age, sizeof age, "asks \xc2\xb7 %s", a);
+        }
         if (r) pod_model_need_who(m, r, &name, &engine);   // as its page and Home name it
         else name = a->name[0] ? a->name : "Agent";
     }

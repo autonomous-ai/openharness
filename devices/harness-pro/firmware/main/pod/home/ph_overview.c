@@ -368,7 +368,9 @@ static void notices_card(pod_out_frame_t *f, const pod_model_t *m, int x, int y,
         if (k) ht_pro_rect(s, x + NAME_X, ry, w - 2 * NAME_X, 2, 0, C(PH_LETTER_RULE));
         ph_engine_logo(s, x + NAME_X, ry + LT_ROW / 2 - NOTE_LOGO / 2, NOTE_LOGO, line[k].engine, paper);
         const bool who = line[k].name && line[k].name[0];
-        if (who) ph_text(s, tx, ry + 38, tw, &ph_sb_22, PH_LETTER_WHO, line[k].name);
+        const int aw = line[k].age[0] ? ht_pro_width(&ph_sb_22, line[k].age) : 0;   // MOCKUP #5735: at the name line's right
+        if (aw) ph_text(s, x + w - NAME_X - aw, ry + 38, aw + 2, &ph_sb_22, PH_LETTER_MORE, line[k].age);
+        if (who) ph_text(s, tx, ry + 38, aw ? tw - aw - 16 : tw, &ph_sb_22, PH_LETTER_WHO, line[k].name);
         ph_text(s, tx, ry + (who ? 74 : LT_ROW / 2), tw, &ph_rg_24, PH_LETTER_INK, line[k].text);
     }
     char foot[40];

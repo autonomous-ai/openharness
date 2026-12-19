@@ -280,6 +280,14 @@ static ht_need_t need_row(const char *id, const char *agent, const char *name, c
     r.kind = kind;
     return r;
 }
+// MOCKUP #5735: each row's age in seconds when its frame came (the daemon's ageS), MOCK_AGE_S overriding every row's, and
+// MOCK_NAME billing-migrate's name (n1, an agent the Pro does not hold, so the row's name is the one shown).
+static void mock_age(ht_need_t *r, uint32_t age_s)
+{
+    const char *all = getenv("MOCK_AGE_S");
+    if (all && *all) age_s = (uint32_t)strtoul(all, NULL, 10);
+    r->at_ms = T0 - age_s * 1000u;   // on the Pro's clock; a wrap is fine, as ages are told by the difference
+}
 // billing-migrate's whole text (needs.text): 897 B, two screens of the letter and a bit.
 static const char NEED_LONG[] =
     "Waiting \xc2\xb7 The billing migration is ready, but two staging rows have a currency code the new enum rejects: XBT, and one "
@@ -307,8 +315,13 @@ static void needs_fixture(void)
         need_row("n6", "ota", "dial-ota", "claude", 0, HT_NEED_CARD, "", "Going on with the OTA build; nothing to answer until it is done."),
     };
     const int count = (int)(sizeof rows / sizeof rows[0]);
+    ht_need_t aged[sizeof rows / sizeof rows[0]];
+    static const uint32_t AGES[] = { 240, 720, 3540, 7200, 10800, 86400 };   // newest first: 4m, 12m, 59m, 2h, 3h, 1d
+    for (int i = 0; i < count; i++) { aged[i] = rows[i]; mock_age(&aged[i], AGES[i]); }
+    const char *nm = getenv("MOCK_NAME");
+    if (nm && *nm) snprintf(aged[0].name, sizeof aged[0].name, "%s", nm);
     pod_model_needs_on(&M, true, true);
-    pod_model_needs(&M, rows, count, count, T0);
+    pod_model_needs(&M, aged, count, count, T0);
 }
 
 // need:<page>: the card screen up over fw's screen, on the page its name says (the row ids of needs_fixture).
@@ -331,6 +344,7 @@ static bool need_screen(const char *screen)
     const bool menu = !strncmp(page, "menu", 4);
     ht_need_t u = need_row("u1", "fw", "firmware-pro", "claude", HT_NEED_PICK, HT_NEED_PANE, "",
                            "Usage limit reached \xc2\xb7 Resets Dec 17 12:50 PM");
+    mock_age(&u, 1080);   // 18m
     if (menu) {   // a frame with the menu alone: the daemon's three choices, as it words them (cli limitMenu.ts)
         static const char *const labels[] = {"Stop and wait", "Wait, then continue at Dec 17 12:50 PM", "Upgrade"};
         for (int i = 0; i < 3; i++) {
@@ -618,6 +632,10 @@ int main(int argc, char **argv)
     if (argc == 2 && !strcmp(argv[1], "--pet-screens")) { pet_screens(); return 0; }
     if (argc < 3) { fprintf(stderr, "usage: pod_render [--spec out.json] <screen> <out.ppm> [now_ms] | --pet-screens\n"); return 2; }
     const char *screen = argv[1];
+    {   // MOCKUP #5735: MOCK_AGE=a (on the name's line) or b (under the letter); none: today
+        const char *spot = getenv("MOCK_AGE");
+        ph_mock_age = spot && *spot == 'a' ? 1 : spot && *spot == 'b' ? 2 : 0;
+    }
     static char plain[96];   // <screen>:xmas: the screen, drawn in season
     const size_t len = strlen(screen);
     const bool xmas = len > 5 && len < sizeof plain && !strcmp(screen + len - 5, ":xmas");

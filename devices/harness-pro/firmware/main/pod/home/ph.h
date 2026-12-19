@@ -142,7 +142,10 @@ int ph_inbox_max_row(const pod_model_t *);
 // The first `max` notices in the order Notices lists them (pod_notice_count of them in all), for Home's Notices card: the engine (the agent's; a
 // Needs you row's own when the Pro does not hold its agent; else NULL), the name (a row's, else the agent's, else the entry's; "" when unknown) and the
 // one-line text (an entry's first sentence, "Done" / "Failed" without one; a row's line; an asking agent's question). Returns how many were filled.
-typedef struct { const char *engine, *name; char text[160]; } ph_notice_line_t;
+typedef struct { const char *engine, *name; char text[160], age[12]; } ph_notice_line_t;
+// MOCKUP #5735: 0 today (no age), 1 the card's age on the name's line (A), 2 under the letter (B).
+extern int ph_mock_age;
+void ph_need_age(char *out, size_t n, const pod_model_t *m, const ht_need_t *row);
 int ph_notices_top(const pod_model_t *, int max, ph_notice_line_t *out);
 
 // ---- The Needs you card's letter (ph_need_text.c) ----

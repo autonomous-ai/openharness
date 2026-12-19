@@ -46,6 +46,7 @@ typedef struct {
     ht_need_opt_t opt[HT_NEED_OPTS];   // with act PICK alone: its choices, `opts` of them, whole
     uint8_t opts;
     uint8_t pick;      // the choice picked on this dial: 1 + its index, 0 none; of its id and key across lists
+    uint32_t at_ms;    // MOCKUP #5735: when its agent asked, on this Pro's clock (its frame's now - ageS)
 } ht_need_t;
 typedef struct {
     ht_need_t row[HT_NEEDS_MAX];
