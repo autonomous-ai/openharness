@@ -1219,6 +1219,35 @@ void main() {
       );
     });
 
+    test('engine_sign_in is never logged', () async {
+      // A code is a short token, which the summary shows under `code`.
+      await connect();
+      hub.replies['engine_sign_in'] = {
+        'state': 'page',
+        'url': 'https://example.invalid/?state=zebra-orchard',
+        'userCode': 'ZEBRA-ORCHARD',
+      };
+
+      await conn!.request(
+        'engine_sign_in',
+        payload: {
+          'operationId': 'desktop-1',
+          'account': 'a1',
+          'code': 'zebra-orchard',
+        },
+      );
+      await pumpEventQueue();
+
+      expect(
+        stream.entries.where(
+          (e) =>
+              e.message.contains('engine_sign_in') ||
+              e.message.contains('zebra-orchard'),
+        ),
+        isEmpty,
+      );
+    });
+
     // The shapes `_handleEvent`, `SessionPreviewStore.ingest`, `DaemonBrain`
     // and the CLI's engine events (`cli/src/engines/kit/events.ts`) carry.
     final events = <(String, Map<String, dynamic>)>[
