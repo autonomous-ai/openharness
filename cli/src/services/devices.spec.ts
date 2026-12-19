@@ -35235,6 +35235,23 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
       for (const dial of [p.pro, p.round]) expect([onlyRow(dial).text, ringsOn(dial)]).toEqual(['Pick a colour', 2])
     })
 
+    it('its row\'s close ends its ring, its frame\'s close later or lost: the same prompt asked again is a ring more', async () => {
+      for (const crossing of [(go: () => void) => { setTimeout(go, 500) }, () => {}]) {
+        const p = await pair()
+        await past5s()
+        asks(p.b)
+        await settle()
+        p.b.crossing = crossing
+        closesIt(p.b)
+        await settle()
+        p.b.crossing = atOnce
+        asks(p.b)
+        await settle()
+        expect([ringsOn(p.pro), await countsOf(p.a, 'dial_ring_wait_remote')]).toEqual([2, expect.objectContaining({ dial_ring_wait_remote: 2 })])
+        await p.stop()
+      }
+    })
+
     it('an answer to A\'s sync that left its computer before its frame\'s close does not bring its row back', async () => {
       const p = await pair()
       p.b.way = closeLost
@@ -35387,6 +35404,19 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
         await settle()
         expect(await countsOf(p.a, 'dial_ring_wait_')).toEqual({ dial_ring_wait_remote: 1 })
       })
+
+    // An older dial draws the card as a question, under its agent's id.
+    it('a card on an older dial is closed there under its first id as the fleet names its agent, with no ring more', async () => {
+      const p = await pair({ dials: [OLDER], unplaced: true })
+      await ready(p, p.b)
+      await card(p, p.b)
+      await settle()
+      await working(p, p.b)
+      await settle()
+      const told = p.pro.heard.filter(({ t }) => t === 'question' || t === 'question.close').map(({ t, agentId }) => [t, agentId])
+      expect(told.slice(0, 2)).toEqual([['question', expect.stringMatching(/^n/)], ['question.close', told[0][1]]])
+      expect(await countsOf(p.a, 'dial_ring_wait_')).toEqual({ dial_ring_wait_remote: 1 })
+    })
   })
 
   // The design, On B 2, with the open scan and herdr's source for full parity (the leader's option 2, 2026-12-18). With no
