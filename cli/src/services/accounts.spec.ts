@@ -732,6 +732,15 @@ describe('an agent that stops at its limit', () => {
       expect([restarts, await choices(service)]).toEqual([[], []])
     })
 
+    it('and what that came to is off the row once the agent is in another conversation', async () => {
+      const id = await offeredOne()
+      doing = { ...IDLE, commands: 2 }
+      await pick({ stop: id, action: 'switch' })
+      await soon(() => expect(last()).toMatchObject({ show: 'refused', why: 'commands' }))
+      service.tell({ kind: 'running', session: row({ sessionId: '00000000-0000-4000-8000-000000000002', transcriptPath: join(home, 'work', 'other.jsonl') }) })
+      expect([service.published.at(-1), await choices(service)]).toEqual([['one', {}], []])
+    })
+
     it('and comes back in another conversation: it goes back, with its choice still there', async () => {
       const id = await offeredOne(), before = agent
       instead = [async () => {

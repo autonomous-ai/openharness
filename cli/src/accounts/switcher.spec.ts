@@ -326,15 +326,14 @@ async function until(is: () => boolean): Promise<void> {
     await new Promise((resolve) => { setImmediate(resolve) })
   }
 }
-/** How a switch ends, with the clock going on once the engine runs again: ten times as fast, so that no disk is too slow. */
+/** How a switch ends, with the clock going on: five times as fast, so that no disk is too slow. */
 async function passing(ended: Promise<string>): Promise<string> {
   let over = false
   void ended.finally(() => { over = true })
-  await until(() => over || restarts.length > 0)
   while (!over) {
     const from = performance.now()
     await until(() => over || performance.now() - from > 5)
-    await vi.advanceTimersByTimeAsync(50)
+    await vi.advanceTimersByTimeAsync(25)
   }
   return ended
 }
@@ -717,6 +716,34 @@ describe('the copy and the restart', () => {
     expect(new Set(restarts.map(({ creationId }) => creationId)).size).toBe(2)
     expect(saved.filter(({ step }) => step === 'restarting').map(({ creationId }) => creationId)).toEqual(restarts.map(({ creationId }) => creationId))
     expect(store.list('claude')).toHaveLength(2)
+  })
+
+  it('is not tried three times while a message is typed into the agent: its turn comes along', async () => {
+    await start('b')
+    agent()
+    const typed = async (): Promise<Restarted> => ({ refused: 'changed' })
+    instead = [async () => {
+      setTimeout(() => {
+        instead = []
+        write(`${asked('do this instead', now)}${line('assistant', 'done', now)}`)
+      }, 800)
+      return typed()
+    }, typed, typed]
+    expect(await passing(switched())).toBe('done')
+    expect([restarts.length, said]).toEqual([2, []])
+    expect(readFileSync(rowOf().transcriptPath!, 'utf8')).toContain('do this instead')
+  })
+
+  it('goes ahead when the text in the box was a message on its way, sent a moment later', async () => {
+    await start('b')
+    agent()
+    does({ state: 'draft', dialog: null, commands: 0 })
+    setTimeout(() => {
+      write(`${asked('do this instead', now)}${line('assistant', 'done', now)}`)
+      does(IDLE)
+    }, 800)
+    expect(await passing(switched())).toBe('done')
+    expect([restarts.length, said]).toEqual([1, []])
   })
 
   it.each<[string, SwitchWhyOf['why']]>([['changed', 'busy'], ['working', 'busy'], ['asks', 'busy'], ['draft', 'draft'], ['commands', 'commands']])(
