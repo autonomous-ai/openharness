@@ -89,12 +89,12 @@ class SampleTranscriber {
   /// How long a take takes to come back.
   static const delay = Duration(milliseconds: 700);
 
-  Future<String> transcribe() {
-    final done = Completer<String>();
+  Future<({String transcript, bool fallback})> transcribe() {
+    final done = Completer<({String transcript, bool fallback})>();
     final words = answering()
         ? answers[_answer++ % answers.length]
         : phrases[_phrase++ % phrases.length];
-    after(delay, () => done.complete(words));
+    after(delay, () => done.complete((transcript: words, fallback: false)));
     return done.future;
   }
 }

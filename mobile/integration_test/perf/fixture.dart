@@ -197,7 +197,8 @@ class PerfFixture {
       notifier,
       terminals,
       VoiceInputController(
-        transcriber: (_, _) async => '',
+        transcriber: (_, _, {required fallback, required cancel}) async =>
+            (transcript: '', fallback: false),
         recorder: FakeRecorder(),
         language: language,
       ),

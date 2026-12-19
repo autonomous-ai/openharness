@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:harness_mobile/phone/voice_mic_face.dart';
 import 'package:harness_mobile/phone/voice_mic_button.dart';
@@ -91,6 +93,91 @@ void main() {
     expect(sentTurns(), ['ship it']);
     expect(typed, isEmpty);
     expect(voice.isIdle, isTrue);
+  });
+
+  testWidgets('a take the first transcriber hears as nothing still reaches the '
+      'terminal, through the second', (tester) async {
+    await pumpFab(tester);
+    backend.offersFallback = true;
+    backend.replies.addAll(['', 'ship it']);
+
+    await tester.tap(mic);
+    await tester.pump();
+    await tester.tap(mic);
+    await tester.pumpAndSettle();
+
+    expect(backend.calls.map((call) => call.fallback), [false, true]);
+    expect(sentTurns(), ['ship it']);
+    expect(voice.notice, isNull);
+    expect(voice.isIdle, isTrue);
+  });
+
+  testWidgets('a swipe down while it is heard again sends nothing', (
+    tester,
+  ) async {
+    await pumpFab(tester);
+    backend.offersFallback = true;
+    final first = backend.pending = Completer<String>();
+
+    await tester.tap(mic);
+    await tester.pump();
+    await tester.tap(mic);
+    await tester.pump();
+    final again = backend.pending = Completer<String>();
+    first.complete('');
+    await tester.pump();
+    expect(voice.notice, VoiceNotice.tryingAgain);
+
+    await tester.drag(mic, const Offset(0, 60));
+    await tester.pump();
+    expect(backend.calls.last.cancel.isCancelled, isTrue);
+    again.complete('never mind');
+    await tester.pumpAndSettle();
+
+    expect(sentTurns(), isEmpty);
+    expect(voice.isIdle, isTrue);
+    expect(voice.notice, isNull);
+  });
+
+  testWidgets('VoiceOver can cancel a take while it is heard again', (
+    tester,
+  ) async {
+    final handle = tester.ensureSemantics();
+    await pumpFab(tester);
+    backend.offersFallback = true;
+    final first = backend.pending = Completer<String>();
+    await tester.tap(mic);
+    await tester.pump();
+    await tester.tap(mic);
+    await tester.pump();
+    backend.pending = Completer<String>();
+    first.complete('');
+    await tester.pump();
+    expect(voice.tryingAgain, isTrue);
+
+    final node = tester.getSemantics(find.byType(VoiceMicButton));
+    expect(
+      node.getSemanticsData().customSemanticsActionIds,
+      contains(
+        CustomSemanticsAction.getIdentifier(
+          const CustomSemanticsAction(label: 'Cancel'),
+        ),
+      ),
+    );
+    expect(node.getSemanticsData().hasAction(SemanticsAction.dismiss), isTrue);
+    node.owner!.performAction(
+      node.id,
+      SemanticsAction.customAction,
+      CustomSemanticsAction.getIdentifier(
+        const CustomSemanticsAction(label: 'Cancel'),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(backend.calls.last.cancel.isCancelled, isTrue);
+    expect(sentTurns(), isEmpty);
+    expect(voice.isIdle, isTrue);
+    handle.dispose();
   });
 
   testWidgets('a send that cannot land keeps the words for the next tap', (

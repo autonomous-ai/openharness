@@ -194,8 +194,13 @@ class _AgentSwipeHostState extends State<AgentSwipeHost> {
   late final VoiceInputController _voice =
       VoiceInputScope.maybeOf(context)?.create() ??
       VoiceInputController(
-        transcriber: (wav, lang) =>
-            widget.notifier.api.transcribeVoice(wav, lang: lang),
+        transcriber: (wav, lang, {required fallback, required cancel}) =>
+            widget.notifier.api.transcribeVoice(
+              wav,
+              lang: lang,
+              fallback: fallback,
+              cancel: cancel,
+            ),
       );
 
   /// Tell the search this agent was reached.
