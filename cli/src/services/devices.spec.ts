@@ -35235,6 +35235,24 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
       for (const dial of [p.pro, p.round]) expect([onlyRow(dial).text, ringsOn(dial)]).toEqual(['Pick a colour', 2])
     })
 
+    // Its close never comes from a core that went, and the same dialog has the same id.
+    it('a dialog gone at its agent\'s next start, its close lost, is a ring more as it is asked again', async () => {
+      const dialog = (on: Side) => on.card({ type: 'commander_question', agentId: agentOf(on, 1), payload: { requestId: 'd_1', questions: [], dialog: 'trust' } })
+      for (const which of ['a', 'b'] as const) {
+        const p = await pair()
+        await past5s()
+        dialog(p[which])
+        await settle()
+        turnStarts(p[which], 1)
+        await settle()
+        expect(rowsOn(p.pro)).toEqual([])
+        dialog(p[which])
+        await settle()
+        expect([ringsOn(p.pro), (await countsOf(p.a, 'dial_ring_wait_'))[which === 'a' ? 'dial_ring_wait_harness' : 'dial_ring_wait_remote']]).toEqual([2, 2])
+        await p.stop()
+      }
+    })
+
     it('its row\'s close ends its ring, its frame\'s close later or lost: the same prompt asked again is a ring more', async () => {
       for (const crossing of [(go: () => void) => { setTimeout(go, 500) }, () => {}]) {
         const p = await pair()
