@@ -1188,25 +1188,28 @@ static void next_ms(void)
     CHECK(pod_view_next_ms(&N, &M, 5010) == ph_talk_scene_next_ms("cursor", "billing-migrate", false, 1000, 5010));
     N.card.replying = false;
 
-    // A day old when it came, 26 days more on the Pro's clock with a list each day, which wraps on the way: 26d a second
-    // and a half before the 27th, then 27d.
-    const uint32_t got = 0xFFFF0000u, later = got + 27u * 86400000u - 86400000u - 1500u;
-    pod_model_reset(&M);
-    pod_model_clock(&M, got);
-    pod_model_needs_on(&M, true, true);
-    R[0].age_s = 86400;
-    CHECK(!pod_model_needs(&M, R, 1, 1, got) && ht_needs_open(&M.needs, "n1", false, got));
-    pod_model_link(&M, true);
-    for (uint32_t d = 1; d <= 26; d++) {   // a day at a time
-        pod_model_clock(&M, d < 26 ? got + d * 86400000u : later);
-        CHECK(!pod_model_needs(&M, R, 1, 1, M.clock_ms));
+    // A day old when it came, 26 days more on the Pro's clock, which wraps on the way (past a signed 32-bit ms's 24.8
+    // days): 26d a second and a half before the 27th, then 27d. On a quiet link (the daemon sends no frame when only
+    // ages change: one list, then the clock alone) as with a list each day.
+    for (int daily = 0; daily < 2; daily++) {
+        const uint32_t got = 0xFFFF0000u, later = got + 27u * 86400000u - 86400000u - 1500u;
+        pod_model_reset(&M);
+        pod_model_clock(&M, got);
+        pod_model_needs_on(&M, true, true);
+        R[0].age_s = 86400;
+        CHECK(!pod_model_needs(&M, R, 1, 1, got) && ht_needs_open(&M.needs, "n1", false, got));
+        pod_model_link(&M, true);
+        for (uint32_t d = 1; d <= 26; d++) {   // a day at a time
+            pod_model_clock(&M, d < 26 ? got + d * 86400000u : later);
+            if (daily) CHECK(!pod_model_needs(&M, R, 1, 1, M.clock_ms));
+        }
+        CHECK(M.clock_ms == later && later < got);
+        draw_page();
+        CHECK(age_under_letter("26d") && ph_need_next_ms(&N, &M, later) == 1500);
+        pod_model_clock(&M, later + 1500);
+        draw_page();
+        CHECK(age_under_letter("27d") && ph_need_next_ms(&N, &M, later + 1500) == 86400000);
     }
-    CHECK(M.clock_ms == later && later < got);
-    draw_page();
-    CHECK(age_under_letter("26d") && ph_need_next_ms(&N, &M, later) == 1500);
-    pod_model_clock(&M, later + 1500);
-    draw_page();
-    CHECK(age_under_letter("27d") && ph_need_next_ms(&N, &M, later + 1500) == 86400000);
 }
 
 int main(void)

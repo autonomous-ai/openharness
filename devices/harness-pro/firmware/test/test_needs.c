@@ -133,6 +133,17 @@ static void ages(void)
         assert(ht_need_age_ms(&n.row[0], now) == 86400000ull + on + step);
     }
     assert(on > 49ull * 86400000u && ht_need_age_ms(&n.row[0], got + (uint32_t)on + 1000u) == 86400000ull + on + 1000u);
+    // A quiet link: the daemon sends no frame when only ages change. One frame, then the clock alone past a signed 32-bit
+    // ms's 24.8 days, 26 and 27 days on: the whole time since, never the frame's age again. A clock read a few ms
+    // before the frame still reads 0 since. A frame 30 days on walks the pair by its whole seconds.
+    ht_needs_forget(&n);
+    assert(!ht_needs_replace(&n, r, 1, 1, got));
+    assert(ht_need_age_ms(&n.row[0], got + 26u * 86400000u) == 27ull * 86400000u);
+    assert(ht_need_age_ms(&n.row[0], got + 27u * 86400000u) == 28ull * 86400000u);
+    assert(ht_need_age_ms(&n.row[0], got - 5u) == 86400000u);
+    assert(!ht_needs_replace(&n, r, 1, 1, got + 30u * 86400000u + 1500u));
+    assert(n.row[0].age_s == 31u * 86400u + 1u && n.row[0].got_ms == got + 30u * 86400000u + 1000u);
+    assert(ht_need_age_ms(&n.row[0], got + 30u * 86400000u + 1500u) == 31ull * 86400000u + 1500u);
     // 99 days from the daemon, then 49 days here in frames: the 99 days it says no more than, and the time since.
     r[0].age_s = 8553600;
     ht_needs_forget(&n);
