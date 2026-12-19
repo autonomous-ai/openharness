@@ -14,10 +14,10 @@
 enum { TOP = 100, LETTER_X = 40, LETTER_W = 640, NAME_Y = 24, NAME_H = 56, LOGO = 44, LOGO_GAP = 12, LINE_W = 600,
        KN_GAP = 16, DISMISS_X = 540, DISMISS_W = 156, NAME_X = LETTER_X, NAME_W = DISMISS_X - KN_GAP - NAME_X,
        BTN_Y = 604, BTN_W = 290, BTN_H = 84, BTN_LEFT = 60, BTN_RIGHT = 370, BTN_ALONE = 215, DIM_PCT = 40,
-       // A menu's letter: one line (y 100..202, its cover to 220), which scrolls to the quota line's second; the age in
-       // the line under it (y 209..245), as the choices moved down a line would leave no room for the menu's own line
-       // (#5735); its three choices from y 270 at the letter's width; its line (no answer) between them and Send.
-       MENU_WINDOW = HT_NEEDS_PITCH, CHOICE_Y = 270, CHOICE_H = 80, CHOICE_STEP = 92, MENU_LINE_CY = 569,
+       // A menu's letter: two lines, the most any text of its row takes at the Pro's width (y 100..248), and the age in
+       // the row under it (#5735); its three choices from y 316 at the letter's width, 76 tall, 12 apart, to y 568; its
+       // line (no answer), ph_sb_26's 36 px cell, in the 36 px between them and Send (y 568..604).
+       MENU_WINDOW = 2 * HT_NEEDS_PITCH, CHOICE_Y = 316, CHOICE_H = 76, CHOICE_STEP = 88, MENU_LINE_CY = 584,
        AGE_IN = 8 };   // the age's right edge, in from the letter's
 typedef struct { unsigned rim, fill, ink; int edge; } button_t;
 static const button_t REPLY = { 0x3EE05B, 0x1D3320, 0x3EE05B, 3 }, CLARIFY = { PH_BORDER, PH_RAISED, PH_INK, 2 };
@@ -92,12 +92,6 @@ static int page_text(pod_model_t *m, const ht_need_t *row, const char **text, co
     return ph_need_layout(row->text, laid, HT_NEEDS_TEXT_LINES);
 }
 
-int ph_need_window(const ht_needs_t *n, const ht_need_t *row)
-{
-    if (row->act & HT_NEED_PICK) return MENU_WINDOW;   // its line goes over its Send, not over its letter
-    return strcmp(n->line_id, row->id) ? HT_NEEDS_WINDOW : HT_NEEDS_WINDOW_LINE;
-}
-
 void ph_need_body(pod_out_frame_t *f, pod_model_t *m)
 {
     ht_scene_t *s = f->scene;
@@ -106,10 +100,10 @@ void ph_need_body(pod_out_frame_t *f, pod_model_t *m)
     m->needs_lines = 0;
     if (!row) return;
     // The letter before all that sits within 18 px of it: its covers would paint over them. A menu's line goes over its
-    // Send, and its letter stays one line.
+    // Send, and its letter keeps its two lines.
     const bool said = !strcmp(n->line_id, row->id), picks = row->act & HT_NEED_PICK;
     const int top = said && !picks ? TOP + HT_NEEDS_PITCH : TOP;
-    const int window = ph_need_window(n, row);
+    const int window = picks ? MENU_WINDOW : said ? HT_NEEDS_WINDOW_LINE : HT_NEEDS_WINDOW;
     const char *text;
     const ht_need_line_t *lines;
     const int count = page_text(m, row, &text, &lines);

@@ -173,19 +173,17 @@ int ph_need_letter(ht_scene_t *, int top, int window, const char *text, const ht
 // then by `act`: Reply (x 60) and Clarify (x 370), Reply alone (x 215), none: `Answer in <where>`, a pane row
 // `Tap to open` (ph_sb_32, muted, y 604..688), a proceeding card nothing (A2). Reply reads `Again` while needs.again is the
 // row's, Clarify `Sending` while its Clarify is on its way; while any send is out or the link is down both are mixed 40 %
-// over the ground and add no hit. A menu row (PICK, #5326): the letter one line from y 100, the age under it, its choices (640 x 80
-// from x 40, y 270, 92 apart; the picked one as Reply, the rest as Clarify, labels in ph_sb_26 cut to 600 px), the
-// daemon's line centred on y 569, and Send alone (x 215; `Sending` while its pick is on its way; no hit until a choice
-// is picked); dimmed as the buttons are. Hits, in this order (arg the page's index, id the row id): the letter and the
+// over the ground and add no hit. A menu row (PICK, #5326): the letter two lines whole from y 100 (to 248), the age
+// under it, its choices (640 x 76 from x 40, y 316, 88 apart, to 568; the picked one as Reply, the rest as Clarify,
+// labels in ph_sb_26 cut to 600 px), the daemon's line in the 36 px under them (centred on y 584: its cell 568..604),
+// and Send alone (x 215; `Sending` while its pick is on its way; no hit until a choice is picked); dimmed as the
+// buttons are. Hits, in this order (arg the page's index, id the row id): the letter and the
 // name row (POD_A_NEED_OPEN), the choices (POD_A_NEED_PICK, arg the choice's index), the buttons, Dismiss
 // (POD_A_NEED_IGNORE; no row: arg 0, no id). Writes m->needs_lines. While
 // card.replying: ph_talk_scene for the kept engine and name alone.
 void ph_view_need(pod_out_frame_t *, const pod_nav_t *, pod_model_t *, uint32_t now_ms);
 // The scene's while replying, else the age's next turnover (pod_age_next_ms), a minute at most.
 uint32_t ph_need_next_ms(const pod_nav_t *, const pod_model_t *, uint32_t now_ms);
-// The letter's text window for `row`'s page, as ph_need_body draws it (a menu's one line; a line shorter under the
-// daemon's line): what a drag on it scrolls by.
-int ph_need_window(const ht_needs_t *, const ht_need_t *row);
 // The card's body for the page's row, all of the above from the daemon's line down (none: nothing, needs_lines 0). Hits: the
 // letter, then the buttons.
 void ph_need_body(pod_out_frame_t *, pod_model_t *);

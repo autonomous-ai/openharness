@@ -522,7 +522,8 @@ static void card_drag(pod_ui_t *u, int y, bool *changed)
         u->dragging = true;
         u->card_from = page->scroll;
     }
-    ht_needs_scroll(n, u->card_from, u->start_y - y, u->model.needs_lines, ph_need_window(n, page));
+    const int window = strcmp(n->line_id, page->id) ? HT_NEEDS_WINDOW : HT_NEEDS_WINDOW_LINE;
+    ht_needs_scroll(n, u->card_from, u->start_y - y, u->model.needs_lines, window);
     *changed = true;
 }
 
