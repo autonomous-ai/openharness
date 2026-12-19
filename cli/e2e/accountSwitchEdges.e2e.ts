@@ -183,7 +183,7 @@ describe.each(ENGINES)('%s: a switch that is cut short', (engine) => {
       await agent.goesOn('b', { messages: 1, launches: 2 })
     })
 
-    it('the whole daemon killed as the new engine starts: the agent goes on there, told once', async () => {
+    it('the whole daemon killed as the new engine starts: the agent goes on there, once its engine says where it is', async () => {
       await agent.limited()
       const hook = on!.holdFirstHook()
       tmux.arm('after', 'respawn')
@@ -194,7 +194,11 @@ describe.each(ENGINES)('%s: a switch that is cut short', (engine) => {
       expect(agent.record()).toMatchObject(restarting)
       hook.release()
       await on!.back('the whole daemon')
-      await agent.goesOn('b', { messages: 1, launches: 1 })
+      if (engine === 'claude') return agent.goesOn('b', { messages: 1, launches: 1 })
+      // Codex says nothing before its first prompt, so the person's next message says where it runs.
+      await agent.shows({ show: 'refused', why: 'unsure', from: on!.ids.a, to: on!.ids.b })
+      await agent.turn('go on by hand')
+      await agent.goesOn('b', { messages: 0, launches: 1 })
     })
   })
 })
