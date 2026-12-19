@@ -35681,6 +35681,25 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
       expect(p.b.asked).toHaveLength(sent)
     })
 
+    // The lane tells gone only a machine it had a session with, and the list may say nothing of it: this computer offline
+    // itself, its socket closed with no session made since it last opened.
+    it.each<[string, (tell: (event: LaneEvent) => void, p: Pair) => void]>([
+      ['the lane\'s socket opens', (tell) => tell({ kind: 'open' })],
+      ['the list shows A come up', (_, p) => { for (const online of [false, true]) p.b.fleet.deps.machines.applyLive([{ machineId: A, online }]) }],
+    ])('at once as %s, though nothing said the link was down', async (_, up) => {
+      const p = await pair()
+      const [[, [onLane]]] = p.b.fleet.calls.filter(([name]) => name === 'onLane') as Array<[string, [(event: LaneEvent) => void]]>
+      p.b.way = async () => LOST
+      stopTurn(p.b)
+      // Its tries a minute apart by now, the last of them just made.
+      await vi.advanceTimersByTimeAsync(123_000)
+      expect(rowPosts(p.b)).toHaveLength(8)
+      p.b.way = (_ask, go) => go()
+      up(onLane, p)
+      await settle()
+      for (const dial of [p.pro, p.round]) expect([onlyRow(dial).text, ringsOn(dial)]).toEqual([STOPPED_LINE, 1])
+    })
+
     it('never to a host that refused it', async () => {
       const p = await pair()
       p.b.way = async () => ({ ok: false, error: 'BAD_REQUEST' })
