@@ -159,7 +159,7 @@ export function processCoreApi(dataDir: string, service: string, view: AgentsVie
       asks: async () => [],
       ...(view.deliveries?.turns ?? DELIVERIES_OFF),
     },
-    questions: { answer: () => {}, answerReviewed: async () => false },
+    questions: { answer: () => {}, answerReviewed: async () => false, open: async () => null },
     transcripts: { databaseHistory: () => undefined, lastTurn: UNASKED.lastTurn },
 
     account: {

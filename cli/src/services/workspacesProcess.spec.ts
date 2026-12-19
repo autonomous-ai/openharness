@@ -249,6 +249,7 @@ describe('workspaces in their own process', () => {
     expect(await api.turns.asks('a1')).toEqual([])
     api.questions.answer('a1', 'q', {})
     await expect(api.questions.answerReviewed({} as never)).resolves.toBe(false)
+    await expect(api.questions.open('a1')).resolves.toBeNull()
     api.clients.viewerChanged('a1')
     expect(api.clients.viewerFrame('c1', 'viewer_data', {})).toBe(false)
     api.clients.gridNamed('grid')

@@ -2571,35 +2571,11 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
    */
   type ShownWait = { id: string; line: string; questions: unknown; quiet: boolean }
   const shown = new Map<string, ShownWait>()
-  /** Each Harness agent's question open on the dials, by its id: its notice waits behind it (cable/notices.ts). */
-  const questionsOpen = new Map<string, string>()
-  /** The agents whose open question is one they queued while they work (#5520): the next queued one of theirs takes its
-   *  row in place, until another question, its close, the agent's going or a turn's start it was not said again for.
-   *  Whether it was: said again, the same or the next in its place, since its turn last started. The core's watcher says
-   *  it as a turn takes the row over, and owns its close (toCable). */
-  const queuedOpen = new Map<string, boolean>()
-  /** The agents whose open question was asked while the devices had them stopped or idle, and whether a failure the
-   *  core told since shows it was read with a turn whose start the recaps have yet to tell (#5682): the core tells a
-   *  failure as it reads it, the recaps that turn's start a round trip later, seconds under load. That start is the
-   *  question's own turn's, which it outlives; the next is another turn's. Never set by a stop alone: a menu drawn
-   *  after one goes at the next start. A turn that does not fail gives the devices no such sign, so its late start
-   *  still drops the row: that is left to the core's own read of its open question (#5687). */
-  const askedStopped = new Map<string, boolean>()
-  /** The agents whose turn runs as the core's cards come (toCable): from a working card not behind a failure told
-   *  ahead to that turn's done or failure, or the agent's delete (a resumed one keeps its id), at most RANG_MAX, the
-   *  oldest out first. Not `began`, set as the card's turn in the agent's queue comes: behind the last turn's done,
-   *  which waits on its token read (TOKENS_WAIT_MS) while a dial wants stats, a dialog asked in a turn told started
-   *  read as asked stopped, and its failure kept the row through the next start (#5682). */
-  const turnsRunning = new Set<string>()
-  /** A question or dialog of that agent's is announced. One asked again, or after another, with no start between, is of
-   *  the same stretch as that one, so the mark a failure set stays. Read from the turn the devices know runs
-   *  (`turnsRunning`), not the dial's state: a question's close draws an idle agent working there, which hid a retry's
-   *  nudge read after Codex's closed one, and a failure leaves `error`, which cleared the mark as the core said the
-   *  same dialog again before the late start. */
-  const noteAsked = (agentId: string): void => {
-    if (turnsRunning.has(agentId)) askedStopped.delete(agentId)
-    else if (!askedStopped.has(agentId)) askedStopped.set(agentId, false)
-  }
+  /** Each Harness agent's question open on the dials: its notice waits behind it (cable/notices.ts). A new object at
+   *  each announcement, the same question's too: the core's answer at a start ends the very one asked about (toCable).
+   *  [queued]: the agent queued it while it works (#5520), so its next queued one takes the row in place, until another
+   *  question, its close, the agent's going or a start at which the core no longer has it open. */
+  const questionsOpen = new Map<string, { requestId: string; queued: boolean }>()
   const ask = (agentId: string, question: ShownWait): void => {
     shown.set(agentId, question)
     inOrder(agentId, () => { void cable[question.quiet ? 'hold' : 'question'](agentId, question.id, question.questions) })
@@ -3194,7 +3170,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // A pane's row with no question open: a startup dialog outside a pane (#5624), a process's or herdr's, which rang no
     // wait, and whose tap opened the pane it is answered in.
     const open = questionsOpen.get(agentId)
-    if (open !== undefined) usage.answeredOnDial(questionWait(agentId, open))
+    if (open) usage.answeredOnDial(questionWait(agentId, open.requestId))
   }
   /** The caller's cards, oldest first, for `harness device notify --list`: found as its notice finds it, so it names its
    *  own alone. */
@@ -4763,8 +4739,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
 
   /** Each Harness agent's questions the dial's waits count, by request. A question that takes the slot with no close
    *  leaves the one before open, so it can hold several, of which `questionsOpen` keeps the newest alone; its next turn
-   *  ends every one but the queued one it keeps open, and its going every one. A queued question's next in place ends the
-   *  one it replaces (toCable). */
+   *  ends every one but the newest while the core has that one open, and its going every one. A queued question's next
+   *  in place ends the one it replaces (toCable). */
   const questionWaits = new Map<string, Set<string>>()
   /** [quiet]: a queued question's next in place, which never rings, so its answer is no ring answered. */
   const questionAsked = (agentId: string, requestId: string, quiet: boolean): void => {
@@ -4776,7 +4752,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     count((usage) => usage.waitEnded(questionWait(agentId, requestId), 'answered'))
   }
   /** Its next turn started (`answered`: the person answered where the dial did not see) or it was deleted (`gone`:
-   *  answered nowhere). [kept]: the queued question that stays open through that start, whose wait goes on (#5520). */
+   *  answered nowhere). [kept]: its open question, whose wait goes on until the core no longer has it open. */
   const questionsEnded = (agentId: string, end: 'answered' | 'gone', kept?: string): void => {
     const waits = questionWaits.get(agentId)
     for (const requestId of waits ?? []) {
@@ -4863,9 +4839,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       // As the cable session's inbox does: the close of an older question leaves the newer one open. Only the open
       // question's close lets its notice out: a notice asked again rings the dial again, so a close heard twice, or of
       // a question never held open, asks nothing.
-      if (questionsOpen.get(close.agentId) === close.requestId) {
+      if (questionsOpen.get(close.agentId)?.requestId === close.requestId) {
         questionsOpen.delete(close.agentId)
-        queuedOpen.delete(close.agentId)
         needs.paneClosed(close.agentId, close.requestId)
         reaskNotice(close.agentId)
       }
@@ -4876,12 +4851,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // row already held ('same').
     if (question?.dialog) {
       const { agentId, requestId, dialog } = question
-      questionsOpen.set(agentId, requestId)
-      queuedOpen.delete(agentId)
+      questionsOpen.set(agentId, { requestId, queued: false })
       const { said, rang } = dialogRang(agentId, requestId, dialogLine(dialog), dialog)
       // A wait on the person in a Harness pane, rung as its question is.
       if (rang) questionRang(agentId, requestId)
-      noteAsked(agentId)
       cableHost.harness.noteCard(agentId, 'question')
       log(`[device] dialog · ${dialog} · ${said}`)
       return
@@ -4892,23 +4865,20 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       // same turn takes that row in place. The row keeps its id, so each dial's `told` record holds the first ring, and
       // every dial gets it held, read when its row is opened and never asked, with no alert of its own.
       const open = questionsOpen.get(agentId)
-      const follows = !!queued && queuedOpen.has(agentId) && open !== undefined && open !== requestId
+      const follows = !!queued && open?.queued === true && open.requestId !== requestId
       // The core tells its open questions again as a dial comes: one ring a question (Review Focus 2). One that follows
       // in place is held, never rung. The usage-limit menu's is counted as its row is made (paneAsked).
       const fresh = !follows && cable.isConnected && !questionWaits.get(agentId)?.has(requestId)
-      if (queued) queuedOpen.set(agentId, queuedOpen.has(agentId))
-      else queuedOpen.delete(agentId)
-      questionsOpen.set(agentId, requestId)
+      questionsOpen.set(agentId, { requestId, queued: !!queued })
       const said = paneAsked(agentId, requestId, questions, !!queued, follows)
       if (said !== 'menu' && fresh) questionRang(agentId, requestId)
       // The first was answered as the next took its row, its close never to come: its wait ends now, not at the turn's
       // start. The next never rang, so its wait is quiet, as a card the limits made quiet is.
       if (follows) {
-        questionCloseRung(agentId, open!)
-        questionAnswered(agentId, open!)
+        questionCloseRung(agentId, open!.requestId)
+        questionAnswered(agentId, open!.requestId)
       }
       questionAsked(agentId, requestId, follows)
-      noteAsked(agentId)
       cableHost.harness.noteCard(agentId, 'question')
       // Counted only when it rings a dial that says `needs`: the core says it again as a dial comes ('same'). The log
       // names what became of its row, never its words.
@@ -4945,26 +4915,25 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       // Not the start of the turn that failed, told after its failure (Review Focus 4). Whose start it is only the core
       // knows: the person's when its tile is on the window in front (decided question 1).
       if (!over && !ran.payload.unstreamed) rung((rings) => rings.turnStarted(agentId, alreadyOnScreen(agentId)))
-      // A question its last turn left open is stale: it must not hold a notice of this turn back, and a card it held back
-      // is sent now, as at its close. Not a queued one said again for this start (#5520): Codex sends its answer back at
-      // once, between tool calls, which ends the turn and starts the next in one batch while it still holds the call's
-      // next question. The core's watcher holds that row through it, says it again in the batch, before the recaps tell
-      // this start, and owns its close (lib/questionController.ts endTurn, start): it sends the next in its place, or the
-      // close once the pane shows the block gone for two reads. Its row, its wait, its ring and the notice behind it stay
-      // until then. One not said again was left by a close that never came, from a core that went (the devices outlive
-      // it): it goes now, as before, and outlives one turn at most (core review M1). One read with this start's own
-      // turn, told failed before it (askedStopped), stays: its dialog still waits, and goes at the next start if no
-      // close came.
-      const ahead = askedStopped.get(agentId) === true || (over && askedStopped.has(agentId))
-      askedStopped.delete(agentId)
-      const kept = ahead || queuedOpen.get(agentId) ? questionsOpen.get(agentId) : undefined
-      if (queuedOpen.get(agentId)) queuedOpen.set(agentId, false)
-      else if (!kept) queuedOpen.delete(agentId)
-      questionsEnded(agentId, 'answered', kept)
-      if (!kept && questionsOpen.delete(agentId)) {
-        needs.paneClosed(agentId)
+      // A question open now may be left over, its close never come from a core that went (the devices outlive it), or
+      // still wait on the person: a dialog of this very turn, its start told late (#5687), or the next question of a
+      // call, as an answer Codex sends back at once ends a turn and starts the next while it holds the rest (#5520).
+      // No order of the cards tells them apart; the core does, as it reads the pane and owns the close. It is asked
+      // once, and its answer is enough: every card it sent before that answer came here first. A question it does not
+      // have open goes, and the notice it held back is sent, as at its close. None is open in a core that went or does
+      // not know the ask. The waits of questions another replaced end now: the core holds one an agent, the newest.
+      const noted = questionsOpen.get(agentId)
+      questionsEnded(agentId, 'answered', noted?.requestId)
+      if (noted) void core.questions.open(agentId).then((held) => part.call('dial', () => {
+        if (held === noted.requestId) return
+        // One announced since the ask, under the same id too, is not this start's to end: its row and its wait stay.
+        const now = questionsOpen.get(agentId)
+        questionsEnded(agentId, 'answered', now === noted ? undefined : now?.requestId)
+        if (now !== noted) return
+        questionsOpen.delete(agentId)
+        needs.paneClosed(agentId, noted.requestId)
         reaskNotice(agentId)
-      }
+      }))
       // A quota stop's row goes with it, as an answered question's: the person, Reply or the agent's own resume started it.
       // Not with the start of the turn that stopped, told after its failure.
       if (!over) quotaGone(agentId, 'turn')
@@ -4980,7 +4949,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // A tool card is a step for a `steps-v1` device and nothing for any other: the session drops it. A deleted agent's
     // failure leaves the round dial's drawer as an opened one does: kept, it came back at every attach until a tap on it.
     const gone = (frame as { type?: string; payload?: { agentId?: unknown; stoppedIn?: unknown } })
-    if (gone.type === 'agent_deleted' && typeof gone.payload?.agentId === 'string') { const deleted = gone.payload.agentId; rung((rings) => rings.left(deleted)); paneStopped(gone.payload.agentId, gone.payload.stoppedIn); turnEngines.delete(gone.payload.agentId); failureOpened(gone.payload.agentId); stoppedGone(gone.payload.agentId, 'place'); latestUpdate.delete(gone.payload.agentId); began.delete(gone.payload.agentId); clearRang(gone.payload.agentId); clearCard(gone.payload.agentId); clearNudged(gone.payload.agentId); ended.delete(gone.payload.agentId); endReplies(gone.payload.agentId, false); endNotice(gone.payload.agentId); questionsEnded(gone.payload.agentId, 'gone'); questionsOpen.delete(gone.payload.agentId); queuedOpen.delete(gone.payload.agentId); askedStopped.delete(gone.payload.agentId); startsBehind.delete(gone.payload.agentId); turnsRunning.delete(gone.payload.agentId); needs.paneClosed(gone.payload.agentId); quotaGone(gone.payload.agentId, 'deleted'); needsChanged() }
+    if (gone.type === 'agent_deleted' && typeof gone.payload?.agentId === 'string') { const deleted = gone.payload.agentId; rung((rings) => rings.left(deleted)); paneStopped(gone.payload.agentId, gone.payload.stoppedIn); turnEngines.delete(gone.payload.agentId); failureOpened(gone.payload.agentId); stoppedGone(gone.payload.agentId, 'place'); latestUpdate.delete(gone.payload.agentId); began.delete(gone.payload.agentId); clearRang(gone.payload.agentId); clearCard(gone.payload.agentId); clearNudged(gone.payload.agentId); ended.delete(gone.payload.agentId); endReplies(gone.payload.agentId, false); endNotice(gone.payload.agentId); questionsEnded(gone.payload.agentId, 'gone'); questionsOpen.delete(gone.payload.agentId); startsBehind.delete(gone.payload.agentId); needs.paneClosed(gone.payload.agentId); quotaGone(gone.payload.agentId, 'deleted'); needsChanged() }
     const step = cableStepFor(frame as Parameters<typeof cableStepFor>[0])
     if (step) { inOrder(step.agentId, () => { void cable.turnStep(step.agentId, step.step) }); return }
     const event = cableEventFor(frame as Parameters<typeof cableEventFor>[0])
@@ -4992,10 +4961,6 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     }
     if (!event) return
     if (!event.subagent) {
-      // A failure while a question asked stopped is open: of a turn whose start was never told, read with it.
-      if (event.kind === 'error' && askedStopped.has(event.agentId) && questionsOpen.has(event.agentId)) {
-        askedStopped.set(event.agentId, true)
-      }
       // Read before this card is noted: whether its turn's start was told.
       if (event.kind === 'error') failedAhead(event.agentId)
       else if (event.kind !== 'processing') {
@@ -5006,10 +4971,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       }
       // A working card of a turn whose end was told is of a turn that is over: on the dials it would start it again.
       else if (behindEnd(event.agentId, 'working')) return
-      if (event.kind === 'processing') markNewest(turnsRunning, event.agentId)
     }
-    // Flagged `subagent` too: an agent's own turn ends so once its wait for sub-agents times out (lib/commander.ts).
-    if (event.kind === 'done' || event.kind === 'error') turnsRunning.delete(event.agentId)
     // A silent one (a sub-agent's, a restored recap) is not news of the agent itself.
     if (!event.subagent) cableHost.harness.noteCard(event.agentId, event.kind)
     // A turn that failed on its account's quota is its agent's Needs you row, in place of the failed-turn card on the dials

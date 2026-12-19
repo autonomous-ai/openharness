@@ -130,6 +130,7 @@ export function createDevicesLink(deps: DevicesLinkDeps) {
     recent: async ({ agentId, n }) => ({ turns: await core.turns.recent(text(agentId), typeof n === 'number' ? n : 3) }),
     asks: async ({ agentId }) => ({ asks: await core.turns.asks(text(agentId)) }),
     answerReviewed: async ({ answer }) => ({ ok: await core.questions.answerReviewed(answer as ReviewedAnswer) }),
+    openQuestion: async ({ agentId }) => ({ open: await core.questions.open(text(agentId)) }),
     models: async ({ agentId }) => ({ models: await core.agents.runtimeModels(text(agentId)) }),
     fork: async ({ agentId }) => ({ ...await core.agents.fork(text(agentId)) }),
     machines: () => core.account.machines(),

@@ -262,6 +262,9 @@ export interface CoreApi {
     answer(agentId: string, requestId: string, answers: Record<string, string>): void
     /** Answer it with the selections a device reviewed; resolves whether the terminal confirmed it. */
     answerReviewed(answer: ReviewedAnswer): Promise<boolean>
+    /** The id of the question this agent has open now, or null: what the core already holds, with no read of
+     *  the pane. */
+    open(agentId: string): Promise<string | null>
   }
   transcripts: {
     /** How to read a conversation its engine keeps in a database instead of a transcript file;

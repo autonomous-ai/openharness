@@ -324,6 +324,13 @@ describe('the core\'s doors, across the link', () => {
     expect(await api.turns.asks('a1')).toEqual(['why?'])
     f.answer('answerReviewed', { ok: true })
     expect(await api.questions.answerReviewed({ agentId: 'a1' } as never)).toBe(true)
+    f.answer('openQuestion', { open: 'r1' })
+    expect(await api.questions.open('a1')).toBe('r1')
+    // None open, an older core, or a core that went: each reads as none.
+    for (const answer of [{ open: null }, { error: 'UNKNOWN_QUERY' }, { open: 7 }, new Error('the core went away')]) {
+      f.answer('openQuestion', answer)
+      expect(await api.questions.open('a1')).toBeNull()
+    }
     // The account through the link every service in its own process uses (services/accountLink.ts).
     f.answer('access_token', { token: 'secret' })
     expect(await api.account.accessToken({ force: true })).toBe('secret')

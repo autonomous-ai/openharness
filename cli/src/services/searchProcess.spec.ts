@@ -148,6 +148,7 @@ describe('search in its own process', () => {
     expect(await api.turns.asks('live')).toEqual([])
     api.questions.answer('live', 'q', {})
     await expect(api.questions.answerReviewed({} as never)).resolves.toBe(false)
+    await expect(api.questions.open('live')).resolves.toBeNull()
     expect(api.transcripts.databaseHistory({ engine: 'claude' } as never)).toBeUndefined()
     expect(await api.transcripts.lastTurn('s1')).toBeNull()
     await expect(api.account.mintGridName()).resolves.toBeNull()
