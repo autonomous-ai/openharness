@@ -1187,8 +1187,8 @@ the left drags into order. One alone has no grip, nor do rows a search found. �
 `Use`, for new agents on that computer, where the account isn't in use and could
 be, `Rename`, `Sign in again`, `Move up` and `Move down`, which order as the drag
 does, each only where the account can go that way and neither in a search, and, in
-red, `Remove…`, which asks first. System default's is `Use` alone, and goes with
-it; it has no `Sign in`. After `Use` the row is `Active` at once, and goes back if
+red, `Remove…`, which asks first. System default's is `Use` alone, there also while
+it is signed out, and goes with it; it has no `Sign in`. After `Use` the row is `Active` at once, and goes back if
 it is refused, with why under the engine's rows. The other computers are folded
 under `Other machines`, their names beside it, with the same rows. `Add Claude
 account…` in New Harness for one of them opens the page with it unfolded and in
@@ -1269,8 +1269,8 @@ and expose overflow through `+N`. ⌘K ▸ Models still says what is left.
 engine's accounts on this computer, `+N` every engine's. It behaves as a titlebar dropdown, 320
 points wide, its foot above the footer. The one in use has an accent `●` before its name and is not a
 button; another reads `Use Work on this machine`, and a click picks it for new agents, with the menu
-still open. Under each is its account row's line. One that is signed out or whose folder is gone only
-says so. A pick that was not kept says why under its engine, or on the workspace's line once the menu
+still open. Under each is its account row's line. One that is signed out, but for System default, or
+whose folder is gone only says so. A pick that was not kept says why under its engine, or on the workspace's line once the menu
 has closed. `Manage accounts…`, last, opens Settings ▸ Accounts. With no list of accounts, the menu
 says what each reported account has used.
 

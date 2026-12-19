@@ -1355,7 +1355,7 @@ class AccountSignIn extends ChangeNotifier {
   `Sign in` asks `accounts_add` once, then opens the panel with that account; pressed twice, one account · `Use a
   folder…` is this computer's own folder picker, and on another computer the list of the folders found there · ⋯ has
   `Use`, first, where the status bar's menu would offer it, `Rename`, `Sign in again` and red `Remove…`, which confirms ·
-  System default's has `Use` alone · `Sign in again` on a Codex account that is signed in
+  System default's has `Use` alone, also while it is signed out · `Sign in again` on a Codex account that is signed in
   asks first, `This signs <A> out until you finish.`; on one that is signed out, and on Claude Code, it does not · at
   `done` the list is read with `refresh` for that account, and the row shows its name and usage, or `Same account as
   <A>` · cancelled: the row stays, `Sign in to see usage` · `IN_USE`, `SIGN_OUT_FAILED`, `NOT_FOUND`, `INVALID_PATH` and

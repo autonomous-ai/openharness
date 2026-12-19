@@ -164,9 +164,13 @@ class EngineAccount {
   /// New agents on that computer start on it.
   final bool inUse;
 
-  /// Whether a person can pick it there: not while nobody is signed in, or its folder is gone.
-  bool get canUse =>
+  /// Whether somebody may be signed in to it there.
+  bool get hasLogin =>
       state != AccountState.signedOut && state != AccountState.missing;
+
+  /// Whether a person can pick it there: not while nobody is signed in, or its folder is gone. System default can be also
+  /// signed out: with no other, it is the only way back from an account whose folder is gone.
+  bool get canUse => hasLogin || isDefault && state == AccountState.signedOut;
 
   /// When it has room again, while it is at its limit.
   final DateTime? limitedUntil;

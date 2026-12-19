@@ -149,7 +149,7 @@ class WorkspaceSubscriptionUsage {
       // Agents don't start on it: what it has used elsewhere says nothing here.
       final gone = account.state == AccountState.missing;
       // Nobody is signed in to it here.
-      if (!gone && !engine.accounts.any((each) => each.canUse)) continue;
+      if (!gone && !engine.accounts.any((each) => each.hasLogin)) continue;
       // What was read before it was signed out is no figure of it now.
       final signedIn = account.state == AccountState.signedIn;
       final usage = signedIn ? usageOf(account) : null;
