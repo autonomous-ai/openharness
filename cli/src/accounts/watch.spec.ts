@@ -278,9 +278,15 @@ describe('a stop that comes while its agent is followed', () => {
     expect(lines).toEqual(['limit type not known'])
   })
 
-  it('whose telling fails is said by kind, and the next one is still told', async () => {
-    const told = vi.fn(() => { throw new TypeError('/a/path of the person\'s') })
-    const failing = createStopWatch({ onStop: told, log: (line) => { lines.push(line) } })
+  it.each<[string, () => void | Promise<void>]>([
+    ['throws', () => { throw new TypeError('/a/path of the person\'s') }],
+    ['rejects', () => Promise.reject(new TypeError('/a/path of the person\'s'))],
+  ])('whose telling %s is said by kind and not told again, and the next one is still told', async (_, fails) => {
+    // Counted here: vi.fn would handle the promise it hands on.
+    let told = 0
+    const unhandled = vi.fn()
+    process.on('unhandledRejection', unhandled)
+    const failing = createStopWatch({ onStop: () => { told++; return fails() }, log: (line) => { lines.push(line) } })
     failing.row(row())
     failing.row(other())
     await quiet()
@@ -288,9 +294,16 @@ describe('a stop that comes while its agent is followed', () => {
     watches.slice(1).forEach((each) => each.tell())
     failing.row(other())
     await quiet()
+    // No look failed, so none is made again.
+    expect(vi.getTimerCount()).toBe(0)
+    failing.row(row())
+    failing.row(other())
+    await quiet()
     failing.close()
-    expect(told).toHaveBeenCalledTimes(2)
-    expect(lines).toEqual(['transcript look failed · TypeError', 'transcript look failed · TypeError'])
+    process.off('unhandledRejection', unhandled)
+    expect(told).toBe(2)
+    expect(unhandled).not.toHaveBeenCalled()
+    expect(lines).toEqual(Array(2).fill('telling a stop failed · TypeError'))
   })
 })
 
