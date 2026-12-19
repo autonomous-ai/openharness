@@ -17,6 +17,8 @@ import 'package:harness/terminal/terminal_session.dart';
 import 'package:harness/state/terminal_pane.dart';
 import 'package:harness/usage/models_menu_controller.dart';
 import 'package:harness/usage/usage_account_key.dart';
+import 'package:harness/widgets/desktop_chrome.dart' show DesktopPill;
+import 'package:harness/widgets/swarm_switcher.dart' show SwarmSearchResults;
 import 'package:harness/ws/local_cli_discovery.dart';
 import 'package:harness/ws/ws_conn.dart';
 
@@ -96,7 +98,7 @@ class _Computer extends WsConn {
   };
 
   /// What it was asked to change.
-  final asked = <(String, _Json)>[];
+  final asked = <List<Object>>[];
   final refreshed = <String>[];
 
   @override
@@ -117,7 +119,7 @@ class _Computer extends WsConn {
     _Json payload = const {},
     Duration timeout = const Duration(seconds: 20),
   }) async {
-    if (type == 'agent_retarget') asked.add((type, payload));
+    if (type == 'agent_retarget') asked.add([type, payload]);
     if (type == 'grid_models_list') return _models;
     if (!type.startsWith('accounts_')) return const {};
     if (refuses case final error?) _refuse(type, {'error': error});
@@ -125,12 +127,12 @@ class _Computer extends WsConn {
       case 'accounts_choices':
         return const {'choices': <Object?>[]};
       case 'accounts_switch':
-        asked.add((type, payload));
+        asked.add([type, payload]);
         await thinking?.future;
         if (switched['error'] != null) _refuse(type, switched);
         return switched;
       case 'accounts_update':
-        asked.add((type, payload));
+        asked.add([type, payload]);
         await thinking?.future;
         if (refusesUse case final error?) _refuse(type, {'error': error});
         inUse['${payload['engine']}'] = payload['id'];
@@ -365,7 +367,26 @@ class _Window {
   List<String> get heading =>
       words(find.byKey(const ValueKey('model-section:Subscriptions')));
 
-  /// The rows of accounts that are listed, by name.
+  /// Moves the selection to [account]'s row, as the arrow keys do.
+  Future<void> select(String account, {String engine = 'claude'}) async {
+    final search = tester
+        .widget<SwarmSearchResults>(find.byType(SwarmSearchResults))
+        .search;
+    final id = 'model:account:$engine:${_id(account, engine: engine)}';
+    await tester.tap(find.byKey(const ValueKey('swarm-search-input')));
+    while (search.selected?.id != id) {
+      final at = search.rows.indexWhere((row) => row.id == id);
+      await tester.sendKeyEvent(
+        at > search.cursor
+            ? LogicalKeyboardKey.arrowDown
+            : LogicalKeyboardKey.arrowUp,
+      );
+      await tester.pump();
+    }
+    await settle();
+  }
+
+  /// The rows of accounts that are listed.
   int get accountRows => tester
       .widgetList(
         find.byWidgetPredicate(
@@ -577,5 +598,200 @@ void main() {
       expect(window.accountRows, 3);
       expect(find.textContaining('remaining'), findsNothing);
     });
+  });
+
+  group('from a pane\'s chip', () {
+    /// This computer with [window] on it, and a pane on System default whose chip was clicked.
+    Future<(_Computer, _Window)> opened(
+      WidgetTester tester, {
+      _Computer? computer,
+      String engine = 'claude',
+      String? model,
+    }) async {
+      final studio = computer ?? _studio();
+      final window = _Window(tester, [studio]);
+      await window.openAgent(studio, engine: engine, model: model);
+      await window.show();
+      await window.openChip();
+      return (studio, window);
+    }
+
+    testWidgets('another account of its engine switches the pane, asked once', (
+      tester,
+    ) async {
+      final (studio, window) = await opened(tester);
+      // A click on the row says what its button would do, and does nothing yet.
+      await window.tap(window.row('work'));
+      expect(studio.asked, isEmpty);
+      expect(window.buttons, ['Switch this pane', 'Refresh']);
+
+      studio.thinking = Completer();
+      await tester.tap(window.button('Switch this pane'));
+      await tester.tap(window.button('Switch this pane'));
+      await window.settle();
+      expect(window.open, isTrue);
+      studio.thinking!.complete();
+      await window.settle();
+      expect(studio.asked, [
+        [
+          'accounts_switch',
+          {'agentId': 'a1', 'to': _id('work')},
+        ],
+      ]);
+      // The pane's line tells the rest.
+      expect(window.open, isFalse);
+    });
+
+    testWidgets('Return on the row does what its button says', (tester) async {
+      final (studio, window) = await opened(tester);
+      await window.select('work');
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await window.settle();
+      expect(studio.asked, [
+        [
+          'accounts_switch',
+          {'agentId': 'a1', 'to': _id('work')},
+        ],
+      ]);
+      expect(window.open, isFalse);
+    });
+
+    testWidgets('the pane\'s own account has no button', (tester) async {
+      final (studio, window) = await opened(tester);
+      await window.tap(window.row('default'));
+      expect(window.buttons, ['Refresh']);
+      await window.select('default');
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await window.settle();
+      expect(studio.asked, isEmpty);
+      expect(find.text('Unavailable'), findsNothing);
+    });
+
+    testWidgets('an account it can\'t go on with says why', (tester) async {
+      final (studio, window) = await opened(
+        tester,
+        computer: _Computer(
+          'studio',
+          [
+            _account('default', used: 20),
+            _account('full', number: 1, name: 'Full', used: 100, limited: true),
+            _account('out', number: 2, name: 'Lab', state: 'out'),
+          ],
+          codex: [_account('default', engine: 'codex', used: 16)],
+        ),
+      );
+      for (final (row, why) in [
+        (window.row('full'), 'Limited · resets in 2h 0m'),
+        (window.row('out'), 'Not signed in'),
+        (
+          window.row('default', engine: 'codex'),
+          'Use this subscription in a Codex harness.',
+        ),
+      ]) {
+        await window.tap(row);
+        expect(window.buttons, ['Refresh'], reason: why);
+        expect(find.text(why), findsWidgets);
+      }
+      expect(studio.asked, isEmpty);
+    });
+
+    testWidgets('a pane on another computer is switched there', (tester) async {
+      final studio = _studio();
+      final book = _Computer('book', [
+        _account('default', on: 'book', used: 40),
+        _account('lab', on: 'book', number: 2, name: 'Lab', used: 12),
+      ]);
+      final window = _Window(tester, [studio, book]);
+      await window.openAgent(book);
+      await window.show();
+      await window.openChip(on: 'book');
+      await window.tap(window.row('lab', on: 'book'));
+      await window.tap(window.button('Switch this pane'));
+      expect(studio.asked, isEmpty);
+      expect(book.asked, [
+        [
+          'accounts_switch',
+          {'agentId': 'a1', 'to': _id('lab', on: 'book')},
+        ],
+      ]);
+    });
+
+    testWidgets('a Codex pane lists its accounts and offers no switch', (
+      tester,
+    ) async {
+      final studio = _Computer(
+        'studio',
+        [_account('default', used: 20)],
+        codex: [
+          _account('default', engine: 'codex', used: 16),
+          _account('work', engine: 'codex', number: 1, name: 'Work', used: 4),
+        ],
+      );
+      final (_, window) = await opened(
+        tester,
+        computer: studio,
+        engine: 'codex',
+      );
+      expect(window.said('default', engine: 'codex').first, '●');
+      expect(
+        window.said('work', engine: 'codex').last,
+        '4% used · resets in 3h 0m',
+      );
+      await window.tap(window.row('work', engine: 'codex'));
+      expect(window.buttons, ['Refresh']);
+      expect(studio.asked, isEmpty);
+    });
+
+    for (final (what, change) in [
+      (
+        'lost the focus',
+        (_Window window, _Computer on) async {
+          window.app.focusPane(
+            window.app.panes.firstWhere((pane) => pane.agentId == 'a2').id,
+          );
+        },
+      ),
+      (
+        'was closed',
+        (_Window window, _Computer on) async {
+          window.app.closePane(
+            window.app.panes.firstWhere((pane) => pane.agentId == 'a1').id,
+          );
+        },
+      ),
+      (
+        'has another engine\'s agent',
+        (_Window window, _Computer on) async {
+          await window.frame(on, engine: 'codex');
+        },
+      ),
+    ]) {
+      testWidgets('nothing changes once the pane $what', (tester) async {
+        final studio = _studio();
+        final window = _Window(tester, [studio]);
+        await window.openAgent(studio);
+        await window.openAgent(studio, id: 'a2');
+        await window.show();
+        await window.openChip();
+        await window.tap(window.row('work'));
+        final press = tester
+            .widget<DesktopPill>(
+              find.ancestor(
+                of: window.button('Switch this pane'),
+                matching: find.byType(DesktopPill),
+              ),
+            )
+            .onPressed!;
+        await change(window, studio);
+        press();
+        await window.settle();
+        if (window.open) {
+          await window.select('work');
+          await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+          await window.settle();
+        }
+        expect(studio.asked, isEmpty);
+      });
+    }
   });
 }
