@@ -36049,6 +36049,36 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
     })
   })
 
+  // The devices' own process knows no machine id, agent or question until its core says them: the open questions as it
+  // connects, then its view (services/devicesProcess.ts).
+  it.each<[string, (p: Pair) => void, (p: Pair) => void, string[]]>([
+    ['one closed while they were down, unheard on A, goes', (p) => { p.b.crossing = () => {}; closesIt(p.b) }, () => {}, []],
+    ['one still open stays, with no ring more', () => {}, (p) => asks(p.b), [FIRST.q]],
+  ])('the devices of a computer started again post no row before the core\'s first view, and every one at it: %s', async (_, down, connected, left) => {
+    let viewed = true
+    let first = (): void => {}
+    const p = await pair({ over: (machineId) => machineId === B ? { agentsRead: () => viewed, onFirstView: (run) => { first = run } } : {} })
+    await vi.advanceTimersByTimeAsync(5_000)
+    asks(p.b)
+    await settle()
+    await p.b.started.port.stop()
+    down(p)
+    viewed = false
+    vi.mocked(p.b.core.machine.id).mockImplementation(() => viewed ? B : '')
+    for (const each of [p.a, p.b]) each.asked.length = 0
+    const before = needsFrames(p.pro).length
+    await p.boot(p.b)
+    connected(p)
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(posts(p.b)).toEqual([])
+    expect(onlyRow(p.pro).text).toBe(FIRST.q)
+    viewed = true
+    first()
+    await settle()
+    for (const dial of [p.pro, p.round]) expect([rowsOn(dial).map(({ text }) => text), ringsOn(dial)]).toEqual([left, 1])
+    if (left.length > 0) expect(needsFrames(p.pro).slice(before).every((items) => items.length === 1)).toBe(true)
+  })
+
   // What crossed on the way, or never came, leaves no row missing or wrong at the host (the review, 2026-12-19).
   describe('a post that crossed another, or was lost', () => {
     const past5s = () => vi.advanceTimersByTimeAsync(5_000)
