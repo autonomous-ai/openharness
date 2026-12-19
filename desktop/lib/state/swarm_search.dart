@@ -412,6 +412,11 @@ class SwarmSearchController extends ChangeNotifier {
     required bool h24,
   }) async {
     final pane = modelsPane, warned = _warned;
+    if (_accountsCameAt case final at?
+        when clock.now().difference(at) < kDoubleTapTimeout) {
+      _accountsCameAt = clock.now();
+      return (done: false, said: null);
+    }
     if (_picking == row.id ||
         accountPick(row) == null ||
         // The second press of a double click came for the words that were on the button before.
@@ -1810,9 +1815,24 @@ class SwarmSearchController extends ChangeNotifier {
 
   void _modelsChanged() {
     if (!isModelMode) return;
+    final before = selected?.id;
     _filter();
+    // The accounts took the place of the row that was selected, or only now it is said which is the pane's, and the person
+    // has selected none: not one that a pick would go to.
+    if (isAccountRow(selected) &&
+        (selected!.id != before ||
+            !_chosen &&
+                matchQuery.trim().isEmpty &&
+                _paneAgent?.gridModel == null)) {
+      final own = rows.indexWhere(isFocusedLogin);
+      if (own >= 0) move(own - cursor);
+      if (selected!.id != before) _accountsCameAt = clock.now();
+    }
     notifyListeners();
   }
+
+  /// When the selection last went to an account by itself, or a press was held to be for what was there before.
+  DateTime? _accountsCameAt;
 
   Map<String, DshEntry> _storeEntries = {};
   Map<String, DshEntry> get storeEntries => _storeEntries;

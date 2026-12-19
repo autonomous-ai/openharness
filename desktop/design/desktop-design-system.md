@@ -1324,7 +1324,9 @@ on a row selects it, and Return does what its button says. Who opened the picker
 - **Models alone**: the heading is `New agents · Mac Studio`, `●` is the account each engine's new agents
   start on, and `Use` picks another, with the picker still open.
 
-Where the computer's Harness has no accounts, the subscriptions read as before, `12% remaining`.
+The list opens on the account in use. Where it was open before its computer had told its accounts, that one
+is selected as they come, and a press within a double click of it does nothing: it was for what was there
+before. Where the computer's Harness has no accounts, the subscriptions read as before, `12% remaining`.
 
 Count labels use neutral readable ink. Preserve focused context actions and the selected status face,
 fields, colors and shell/Powerline treatment. Companion and sharing controls follow the count;
