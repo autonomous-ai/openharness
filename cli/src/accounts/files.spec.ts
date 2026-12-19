@@ -7,9 +7,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { openTranscript } from '../engines/kit/transcriptOpen.js'
 import { canLinkFiles } from '../testing/canLinkFiles.js'
 import { notAFile } from '../testing/notAFile.js'
-import { answers, silentDisk } from '../testing/silentDisk.js'
+import { answers, silentDisk, VOLUME } from '../testing/silentDisk.js'
 import { LOOK_MS } from './answered.js'
-import { copyFile, readSettings, removePart, type FileIo } from './files.js'
+import { asideOf, copyFile, makeLink, readSettings, removePart, type FileIo } from './files.js'
 
 vi.mock('node:fs/promises', async (real) => (await import('../testing/silentDisk.js')).withSilentDisk(await real()))
 
@@ -223,13 +223,119 @@ describe('a disk that does not answer', () => {
   })
 })
 
+describe('a place that does not answer', () => {
+  let go = (): void => {}
+  afterEach(() => go())
+  const late = expect.objectContaining({ code: 'ETIMEDOUT' })
+
+  it.each(['open', 'write', 'mode', 'flush', 'close', 'look', 'rename'])('at the %s: the copy is given up, and the next one goes on', async (at) => {
+    put(10)
+    const content = put(MiB, join(dir, 'next')), opened: FileHandle[] = []
+    const until = new Promise<void>((resolve) => { go = resolve })
+    let waits = false
+    const stops = async (here: string): Promise<void> => { if (here === at) { waits = true; await until } }
+    const io: FileIo = {
+      createPart: async (path) => {
+        await stops('open')
+        const handle = await open(path, 'wx', 0o600)
+        opened.push(handle)
+        through(handle, 'write', async (write, ...piece) => { await stops('write'); return write(...piece) })
+        for (const [name, here] of [['chmod', 'mode'], ['sync', 'flush'], ['close', 'close']] as const) {
+          const real = (handle[name] as (...args: unknown[]) => Promise<void>).bind(handle)
+          Object.assign(handle, { [name]: async (...args: unknown[]) => { await stops(here); return real(...args) } })
+        }
+        if (at === 'look') Object.assign(silentDisk, { path: path, asks: ['stat'] })
+        return handle
+      },
+      rename: async (a, b) => { await stops('rename'); return rename(a, b) },
+    }
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const ends = Promise.allSettled([copyFile(from, to, { io }), copyFile(join(dir, 'next'), join(dir, 'next2'))])
+    await vi.waitFor(() => expect(waits || silentDisk.asked.length > 0).toBe(true))
+    await vi.advanceTimersByTimeAsync(LOOK_MS)
+    expect(await ends).toEqual([{ status: 'rejected', reason: late }, expect.objectContaining({ status: 'fulfilled' })])
+    expect(readFileSync(join(dir, 'next2')).equals(content)).toBe(true)
+    expect(existsSync(to)).toBe(false)
+    // Once it has answered, what was open is closed, and a copy there goes on.
+    go()
+    await answers()
+    await vi.waitFor(() => expect(opened.map((handle) => handle.fd)).toEqual([-1]))
+    await vi.waitFor(async () => expect(await copyFile(from, to)).toMatchObject({ bytes: 10 }))
+  })
+
+  it.skipIf(!canLinkFiles).each([
+    ['as it is looked at', 'lstat', () => to],
+    ['as it stands aside', 'rename', () => to],
+    ['as it comes back', 'rename', () => asideOf(to)],
+  ])('at a link Windows can\'t rename over, %s: the copy is given up, and the next one goes on', async (_, ask, place) => {
+    put(10)
+    const content = put(MiB, join(dir, 'next'))
+    symlinkSync(join(dir, 'theirs'), to)
+    Object.assign(silentDisk, { path: place(), asks: [ask] })
+    const io: FileIo = { platform: 'win32', rename: async () => { throw failed('EIO') } }
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const ends = Promise.allSettled([copyFile(from, to, { io }), copyFile(join(dir, 'next'), join(dir, 'next2'))])
+    await vi.waitFor(() => expect(silentDisk.asked).toHaveLength(1))
+    await vi.advanceTimersByTimeAsync(LOOK_MS)
+    expect(await ends).toEqual([{ status: 'rejected', reason: late }, expect.objectContaining({ status: 'fulfilled' })])
+    expect(readFileSync(join(dir, 'next2')).equals(content)).toBe(true)
+  })
+
+  it('as a link is made there: it is given up', async () => {
+    Object.assign(silentDisk, { path: part, asks: ['symlink'] })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const making = makeLink(dir, to, true).catch((error) => error)
+    await vi.waitFor(() => expect(silentDisk.asked).toHaveLength(1))
+    await vi.advanceTimersByTimeAsync(LOOK_MS)
+    expect(await making).toEqual(late)
+  })
+
+  it('a half file is not waited for either', async () => {
+    Object.assign(silentDisk, { path: part, asks: ['unlink'] })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const both = Promise.allSettled([removePart(to), removePart(join(dir, 'other'))])
+    await vi.waitFor(() => expect(silentDisk.asked).toHaveLength(1))
+    await vi.advanceTimersByTimeAsync(LOOK_MS)
+    expect(await both).toEqual([{ status: 'rejected', reason: late }, { status: 'fulfilled', value: undefined }])
+  })
+
+  // Windows lets only some accounts link to a share.
+  it.skipIf(!posix)('is asked once for all that goes there, by whatever link', async () => {
+    put(10)
+    silentDisk.path = VOLUME
+    symlinkSync(join(VOLUME, 'a'), join(dir, 'a'))
+    symlinkSync(join(VOLUME, 'b'), join(dir, 'b'))
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const both = Promise.allSettled([copyFile(from, join(dir, 'a', 'to')), makeLink(dir, join(dir, 'b', 'to'), true)])
+    await vi.waitFor(() => expect(silentDisk.asked).toHaveLength(1))
+    await vi.advanceTimersByTimeAsync(LOOK_MS)
+    expect(await both).toEqual([{ status: 'rejected', reason: late }, { status: 'rejected', reason: late }])
+    expect(silentDisk.asked).toHaveLength(1)
+  })
+})
+
+// A disk gets the same time for a flush as for any question, and a slow one is not one that doesn't answer.
+it('a large file is flushed as it is written, after 8 MB at most', async () => {
+  const content = put(20 * MiB)
+  const flushed: number[] = []
+  let written = 0
+  const { io } = handles({ part: (handle) => {
+    through(handle, 'write', (write, buffer, offset, length) => { written += length; return write(buffer, offset, length) })
+    const sync = handle.sync.bind(handle)
+    handle.sync = () => { flushed.push(written / MiB); return sync() }
+  } })
+  await copyFile(from, to, { io })
+  expect(flushed).toEqual([8, 16, 20])
+  expect(readFileSync(to).equals(content)).toBe(true)
+})
+
 describe('a source whose close', () => {
   let go = (): void => {}
   afterEach(() => go())
   it.each<[string, () => Promise<void>]>([
     ['fails', () => Promise.reject(failed('EIO'))],
     ['does not answer', () => new Promise((resolve) => { go = resolve })],
-  ])('%s is copied all the same, and the next one after it', async (_, close) => {
+  ])('%s is copied all the same, and the next one after it', async (how, close) => {
     const content = put(10)
     const { io } = handles({ from: (handle) => {
       const real = handle.close.bind(handle)
@@ -240,7 +346,8 @@ describe('a source whose close', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const both = Promise.allSettled([copyFile(from, to, { io }), copyFile(join(dir, 'other'), join(dir, 'next'))])
     await vi.waitFor(() => expect(closing).toBe(true))
-    await vi.advanceTimersByTimeAsync(LOOK_MS)
+    // Else the next one is under way by now, and its time would be over.
+    if (how === 'does not answer') await vi.advanceTimersByTimeAsync(LOOK_MS)
     expect(await both).toEqual([{ status: 'fulfilled', value: { bytes: 10, sha256: sha256(content) } }, expect.objectContaining({ status: 'fulfilled' })])
   })
 })
@@ -260,7 +367,8 @@ describe('small files, four at once', () => {
 
   it('each go through their own part of the one buffer: what one read is not written by another', async () => {
     const files = ['a', 'b', 'c', 'd', 'e', 'f'].map((name) => small(name))
-    const met = meeting(4)
+    // Two are written at once (answered.ts), as the other two wait with what they read.
+    const met = meeting(2)
     const pieces = new Set<string>()
     let [under, most] = [0, 0]
     const { io } = handles({

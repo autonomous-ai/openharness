@@ -9,9 +9,9 @@ import { readlinkSync } from 'node:fs'
 import { join, parse, resolve, sep } from 'node:path'
 import type * as FsPromises from 'node:fs/promises'
 
-const ASKS = ['lstat', 'open', 'readdir', 'readlink', 'realpath', 'stat'] as const
+const ASKS = ['lstat', 'open', 'readdir', 'readlink', 'realpath', 'rename', 'stat', 'symlink', 'unlink'] as const
 /** These ask for a link, and not for what it leads to. */
-const OF_THE_LINK = new Set<string>(['lstat', 'readlink'])
+const OF_THE_LINK = new Set<string>(['lstat', 'readlink', 'rename', 'symlink', 'unlink'])
 
 /** A volume of another computer, as this system names one. Nothing is there. */
 export const VOLUME = process.platform === 'win32' ? '\\\\computer.invalid\\share' : '/Volumes/computer.invalid'
@@ -34,8 +34,10 @@ export function withSilentDisk(actual: typeof FsPromises): typeof FsPromises {
     return asked
   }])
   async function ask(name: typeof ASKS[number], path: string, rest: unknown[]): Promise<unknown> {
-    if (silentDisk.path && silentDisk.asks.includes(name) && `${leadsTo(path, OF_THE_LINK.has(name))}${sep}`.startsWith(`${leadsTo(silentDisk.path, true)}${sep}`)) {
-      silentDisk.asked.push(`${name} ${path}`)
+    // A link is made at the second path it is given.
+    const at = name === 'symlink' ? String(rest[0]) : path
+    if (silentDisk.path && silentDisk.asks.includes(name) && `${leadsTo(at, OF_THE_LINK.has(name))}${sep}`.startsWith(`${leadsTo(silentDisk.path, true)}${sep}`)) {
+      silentDisk.asked.push(`${name} ${at}`)
       await new Promise<void>((go) => {
         silentDisk.waiting.push(go)
         silentDisk.most = Math.max(silentDisk.most, silentDisk.waiting.length)
