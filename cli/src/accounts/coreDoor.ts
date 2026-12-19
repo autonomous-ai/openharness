@@ -2,7 +2,7 @@
  * What the accounts service asks of the daemon, as any tool of this computer's owner would: over its local line
  * (agentClient/daemon.ts), opened for one request and closed after it.
  */
-import { AgentClientError, openDaemon, whereFor, type Daemon } from '../agentClient/daemon.js'
+import { AgentClientError, DEFAULT_TIMEOUT_MS, openDaemon, whereFor, type Daemon } from '../agentClient/daemon.js'
 import { LIMIT_MENU_STOP } from '../cable/limitMenu.js'
 import type { AgentView } from '../core/api.js'
 import type { AccountEngine, UsageWindow } from './types.js'
@@ -130,7 +130,24 @@ function endOf(answer: Record<string, unknown>, sessionId: string): Restarted | 
 
 const canMove = (line: Daemon): boolean => line.features?.includes('restart-home') === true
 
-export function createCoreDoor(open: () => Promise<Daemon> = () => openDaemon(whereFor(undefined))): CoreDoor {
+/** The line [connect] opens, given up after as long as a request is waited for. A core can take it and never say that it has
+ *  (on Windows, while its list of the computer's processes does not end): an add or a switch would stand there for good. */
+export async function openInTime(connect: () => Promise<Daemon>): Promise<Daemon> {
+  const opening = connect()
+  let timer: NodeJS.Timeout | undefined
+  try {
+    return await Promise.race([opening, new Promise<never>((_, reject) => {
+      timer = setTimeout(() => { reject(new AgentClientError('TIMEOUT', 'Harness did not open a line in time. Try again.')) }, DEFAULT_TIMEOUT_MS)
+    })])
+  } catch (error) {
+    // It may open yet, with nobody left to close it.
+    opening.then((late) => { late.close() }, () => {})
+    throw error
+  } finally { clearTimeout(timer) }
+}
+
+export function createCoreDoor(connect: () => Promise<Daemon> = () => openDaemon(whereFor(undefined))): CoreDoor {
+  const open = (): Promise<Daemon> => openInTime(connect)
   async function ask(type: string, payload: Record<string, unknown>): Promise<Record<string, unknown>> {
     const line = await open()
     try { return await line.request(type, payload) } finally { line.close() }

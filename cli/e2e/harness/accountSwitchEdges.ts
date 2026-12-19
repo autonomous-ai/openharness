@@ -341,7 +341,7 @@ const readOf = (engine: HomeEngine, at: Home, sessionId: string): string | null 
 /** Renamed over the old one, as an upgrade lands: an engine that starts never reads half a file. */
 const writeShim = (d: IsolatedDaemon, engine: HomeEngine, more: { firstHookGate?: string } = {}): void => {
   const file = join(d.binDir, engine)
-  writeFileSync(`${file}.new`, fakeEngineShim(engine, { ...d.engineConfig, accounts: {}, ...more }), { mode: 0o755 })
+  writeFileSync(`${file}.new`, fakeEngineShim(engine, { ...d.engineConfig, accounts: {}, lazySessionStart: true, ...more }), { mode: 0o755 })
   renameSync(`${file}.new`, file)
 }
 

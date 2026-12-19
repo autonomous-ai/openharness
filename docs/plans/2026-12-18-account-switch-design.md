@@ -261,6 +261,10 @@ One at a time on a machine. For an agent:
 A daemon that restarts midway reads the switch's saved step: before step 5 it is dropped, after it the agent's own row
 says which home it is on, and the message is sent only if it was never handed to the core.
 
+**A known limit:** Codex runs no hook before its first prompt. When the whole daemon dies just as a Codex starts in the new
+home, nobody can say which account it is on until then. The row says so, it is told nothing, and the person's next message
+settles it. Claude Code says it as it starts, and goes on by itself.
+
 **Subagents and teams.** Harnesses the agent started keep running in their own panes. Subagents inside the engine come
 back with the session, on the models its transcript and settings name. A test on each engine checks that the model asked
 for is the same before and after.

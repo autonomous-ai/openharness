@@ -169,12 +169,16 @@ describe.each<HomeEngine>(['claude', 'codex'])('%s: an agent goes on under anoth
   it('another conversation resumed there after the copy: the switch is over, with nothing closed', async () => {
     const { b, agent } = await pair(engine), running = agent.engines(), [first] = [agent.sessionId]
     agent.send('!clear')
+    // Codex says it only with the first message there. Claude Code is waited for: a message typed as it changes its conversation
+    // can be joined with the next one (#5748).
+    if (engine === 'codex') agent.send('in the new conversation')
     agent.sessionId = (await until('the new conversation', async () => { const row = await agent.row(); return row.sessionId !== first && row }, 30_000, 50)).sessionId
-    await agent.turn('in the new conversation')
+    await agent.turn('once more there')
     const { stop } = await agent.limit('five_hour'), { mark } = await agent.tap({ stop, action: 'switch' })
     await agent.shows('moving', mark)
     await copied(agent, b)
     agent.send(`!resume ${first}`)
+    if (engine === 'codex') agent.send('back in the first one')
     await until('the first conversation again', async () => (await agent.row()).sessionId === first, 30_000, 50)
     await until('the switch to be over', () => !agent.shown(mark).at(-1), 60_000, 20)
     expect(await agent.choice()).toBeUndefined()
@@ -349,6 +353,20 @@ describe.each<HomeEngine>(['claude', 'codex'])('%s: a folder that Harness made',
 })
 
 describe('claude: an agent goes on under another account', () => {
+  it('started by hand in a terminal, on an account the person added: one tap, and the same conversation on the other', async () => {
+    // One of Harness's own ran on that account before: its hooks are in the folder, and the daemon knows it.
+    const { a, b } = await pair('claude')
+    const agent = await AccountAgent.typed(on!, a), before = await agent.row()
+    // Nothing but its conversation says where it runs.
+    expect(before).toMatchObject({ engine: 'claude', claudeHome: null })
+    expect(agent.transcript(a)).toBeDefined()
+    const { stop, ...choice } = await agent.limit('five_hour')
+    expect(choice).toMatchObject({ show: 'choice', from: a.id, to: b.id })
+    expect(await agent.switched(stop)).toEqual({ show: 'moved', stop, from: a.id, to: b.id })
+    await runsOn(agent, b, before)
+    expect(['before the limit', GO_ON].map((text) => [agent.said(a, text), agent.said(b, text)])).toEqual([[1, 1], [0, 1]])
+  })
+
   it('with the limit menu open: it is closed first, by its own "stop and wait"', async () => {
     const { b, agent } = await pair('claude'), before = await agent.row(), { d } = on!
     const { stop } = await agent.limit('weekly'), keys = join(d.root, 'question-keys-claude')

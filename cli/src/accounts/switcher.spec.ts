@@ -979,6 +979,34 @@ describe('the copy and the restart', () => {
     expect(switcher.state('agent-1')).toMatchObject({ show: 'refused', why: 'went_back' })
   })
 
+  it('that can\'t be looked at once it was told to go on has moved all the same', async () => {
+    await start('b')
+    agent()
+    saying = [async () => { vi.spyOn(door, 'settled').mockRejectedValueOnce(failure('DISCONNECTED')); return 'taken' }]
+    expect(await switched()).toBe('done')
+    expect(switcher.state('agent-1')).toMatchObject({ show: 'moved', to: id('b') })
+  })
+
+  it.each<[string, 'taken' | 'unsure', boolean]>([
+    ['ends after that', 'taken', false], ['ends after that, though it was not seen to start', 'unsure', false], ['had ended before', 'taken', true],
+  ])('in another conversation where it is told to go on: the row says so until the person goes on there, when the turn of that message %s', async (_, answer, early) => {
+    await start('b')
+    agent()
+    instead = [async (_ask, as) => as(), async () => ({ refused: 'other' })]
+    saying = [async () => {
+      agents.get('agent-1')!.row = { ...rowOf(), sessionId: idOf(7) }
+      if (early) switcher.turnEnded(rowOf(), false)
+      return answer
+    }]
+    await switched()
+    const says = { show: 'refused', why: 'unsure' }
+    expect(switcher.state('agent-1')).toMatchObject(says)
+    if (!early) switcher.turnEnded(rowOf(), false)
+    expect(switcher.state('agent-1')).toMatchObject(says)
+    switcher.turnEnded(rowOf(), false)
+    expect(switcher.state('agent-1')).toBeNull()
+  })
+
   it('in another conversation, which Codex says only at its first turn: the engine is sent back, and nothing is said again', async () => {
     await codex()
     const there = rowOf()
@@ -1083,6 +1111,28 @@ describe('the copy and the restart', () => {
     expect(rowOf()).toMatchObject({ codexHome: folder('b'), transcriptPath: join(folder('b'), path) })
     expect(said).toHaveLength(1)
     expect(ends).toEqual([['codex', 'tap', 'done']])
+  })
+})
+
+describe('a limit menu that Claude Code draws after the tap', () => {
+  const MENU: Look = { state: 'asks', dialog: null, commands: 0 }
+
+  it('is closed when it is seen, and the switch goes on', async () => {
+    await start('b')
+    agent()
+    const close = vi.spyOn(door, 'closeLimitMenu').mockImplementationOnce(async () => { does(MENU); return false }).mockImplementationOnce(async () => { does(IDLE); return true })
+    expect(await switched()).toBe('done')
+    expect(close).toHaveBeenCalledTimes(2)
+    expect(restarts).toHaveLength(1)
+  })
+
+  it('that is another question stays, and nothing is closed', async () => {
+    await start('b')
+    agent()
+    does(MENU)
+    expect(await switched()).toBe('refused')
+    expect(switcher.state('agent-1')).toMatchObject({ show: 'refused', why: 'busy' })
+    expect(restarts).toEqual([])
   })
 })
 

@@ -115,6 +115,15 @@ describe('the ends of turns', () => {
     expect([lines.length, back]).toEqual([2, 1])
   })
 
+  it('a line that never says it is open is given up, and another is tried', async () => {
+    opens = [() => new Promise<void>(() => {})]
+    turns.follow(['a'])
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect([lines.length, logged]).toEqual([0, ['[accounts] turns not followed · AgentClientError TIMEOUT']])
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect([lines.length, back]).toEqual([1, 1])
+  })
+
   it('nobody followed any more: nothing is tried, and a line that opens late is closed', async () => {
     let opened!: () => void
     opens = [() => new Promise<void>((resolve) => { opened = resolve })]
