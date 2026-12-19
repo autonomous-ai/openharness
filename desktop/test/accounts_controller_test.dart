@@ -676,6 +676,8 @@ void main() {
         final f = _Fixture();
         f.controller.addListener(() {});
         f.controller.machineConnected('studio');
+        f.asked.single.answer.complete(_list([_default]));
+        async.flushMicrotasks();
         f.controller.machineGone('studio');
         f.controller.machineConnected('studio');
         expect(f.lists, hasLength(1));
@@ -711,6 +713,8 @@ void main() {
         final f = _Fixture();
         f.controller.addListener(() {});
         f.controller.machineConnected('studio');
+        f.asked.single.answer.complete(_list([_default]));
+        async.flushMicrotasks();
         f.controller.machineConnected('studio');
         f.inSight.value = false;
         f.controller.machineConnected('studio');
@@ -761,6 +765,32 @@ void main() {
         async.flushMicrotasks();
         expect(shown(), 3);
         expect(async.pendingTimers, isEmpty);
+      });
+    });
+
+    test('and whose line dropped before its list came is read at once', () {
+      fakeAsync((async) {
+        final f = _Fixture();
+        f.controller.addListener(() {});
+        f.controller.machineConnected('studio');
+        at(async, const Duration(seconds: 3));
+        f.controller.machineGone('studio');
+        f.asked.single.answer.complete(const {'error': 'UNREACHABLE'});
+        f.controller.machineConnected('studio');
+        expect(f.lists, hasLength(2));
+        // Its window here only reconnected, with no word that it went.
+        f.asked.last.answer.complete(const {'error': 'UNREACHABLE'});
+        async.flushMicrotasks();
+        f.controller.machineConnected('studio');
+        expect(f.lists, hasLength(3));
+        // Answered, the minute counts.
+        f.asked.last.answer.complete(_list([_default]));
+        async.flushMicrotasks();
+        f.controller.machineGone('studio');
+        f.controller.machineConnected('studio');
+        expect(f.lists, hasLength(3));
+        at(async, connectEvery);
+        expect(f.lists, hasLength(4));
       });
     });
 
