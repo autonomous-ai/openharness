@@ -175,7 +175,7 @@ Nothing offers a switch when this lands: no client asks, and no account is added
 | Task | 2A: accounts | 2B: the switch |
 |---|---|---|
 | 2.1 | `AccountEngine`, `Account`, `Identity`, `LimitWindow`, `UsageWindow`, `Cooldown`, `SharedAccount`, and `Heard` below | `Stop`, `SwitchWhy`, `SwitchBy`, `AccountState`, `SwitchRecord`, `SwitchEnd` |
-| 2.2 | All but 2B's | `pickedAt` by agent, `cooldowns`, `endCooldown` (with the model, for a model's week), the limits `use` sets aside, `handled`, `handle`, `switches`, `saveSwitch`, `endSwitch` |
+| 2.2 | All but 2B's | `pickedAt` by agent, `cooldowns`, the limits `use` sets aside, `handled`, `handle`, `switches`, `saveSwitch`, `endSwitch` |
 | 2.7 | `fromReading` | `cooldownOf`, `counts`, `blocked`, `nextAccount` |
 | 2.12 | `link` | The rest |
 | 2.14 | All but 2B's, with `Heard` | A limit set aside here stays aside |
@@ -349,8 +349,6 @@ interface AccountStore {
   cooldowns(now: number): Cooldown[]                           // what is chosen by: none ended, none set aside here
   limits(now: number): Cooldown[]                              // what is shown: none ended
   cool(entries: Cooldown[], now: number): Promise<Cooldown[]>  // the ones that changed anything
-  /** A reading taken [at] shows room: the cooldown with its `ended`, to be sent; null when there is none older. */
-  endCooldown(engine: AccountEngine, key: string, window: LimitWindow, at: number): Promise<Cooldown | null>
   handled(stopId: string): boolean
   handle(stop: Stop): Promise<void>
   switches(now: number): SwitchRecord[]
@@ -935,7 +933,8 @@ export function createChoices(deps: ChoiceDeps): {
   asked(agentId: string): void                    // the person wrote to that agent
   wait(agentId: string, stopId: string): boolean  // false: not the stop it shows
   answered(agentId: string, stopId: string): void // a switch took it
-  read(windows: readonly UsageWindow[], account: Account): void
+  /** Something new was read or heard: every open choice is made again. */
+  again(): void
   at(agentId: string): Choice | null
   all(): Choice[]
   close(): void
@@ -953,6 +952,11 @@ export function createChoices(deps: ChoiceDeps): {
   `wait` asks the engine nothing · a clock that jumped past the reset in a sleep clears it at the first call after · the
   same stop read again after `wait`, or after a restart, makes none; one not answered is made again from the transcript
   (2.6).
+- **As built:** readings become limits, and end them, in the exchange alone (2.14); 2.16 calls `again()` once that is
+  done, and after a sign-in, an order or a limit heard. `identity` tells the store whose it is before it answers. No
+  choice while another account's sign-in is unknown and no other is left: "every account" could be false. With no
+  account to go to, a sign-in is offered: in a folder here, else of an account signed in on another computer alone
+  (`elsewhere`, its key). `pickFor`, `onlyAgents` of the store: an agent's own pick, and the agents that are no more.
 - **Depends on:** 2.2, 2.5, 2.7. **Effort:** high.
 
 ### Task 2.16: The service, in the edge host
