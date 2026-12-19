@@ -9,6 +9,7 @@ import { managedNodePath } from '../../lib/nodeRuntime.js'
 import { hashOf } from '../../lib/log.js'
 import { storeAppAlias } from '../../lib/windows/storeAppAlias.js'
 import { probeExecFile } from '../../lib/offThreadExec.js'
+import { exitZeroOutput } from '../../lib/patientExec.js'
 import { shellSingleQuote } from '../../lib/shellQuote.js'
 import { LAUNCH_LOCATION_VARIABLES } from './nativeLocations.js'
 import type { AgentEngine } from '../types.js'
@@ -79,9 +80,12 @@ function captureEnvironment(argv: string[]): Promise<NodeJS.ProcessEnv | null> {
   probing++
   return new Promise(done => {
     try {
-      const child = probeExecFile(execFile)(argv[0], argv.slice(1), { timeout: 5_000, killSignal: 'SIGKILL', maxBuffer: 64 * 1024 }, (error, output) => {
+      const child = probeExecFile(execFile)(argv[0], argv.slice(1), { timeout: 5_000, killSignal: 'SIGKILL', maxBuffer: 64 * 1024 }, (error, stdout) => {
         probing--
-        if (error) { done(null); return }
+        // A shell that answered and exited 0 while a program its startup file left running holds its output (#5749): what
+        // was read is taken, as it proves it is whole: the marker, then JSON that parses, which one cut short never does.
+        const output = exitZeroOutput(error, stdout)
+        if (output === null) { done(null); return }
         try {
           const marker = output.lastIndexOf(ENV_MARKER)
           if (marker < 0) { done(null); return }

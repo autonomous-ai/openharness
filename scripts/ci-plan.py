@@ -215,7 +215,7 @@ WINDOWS_SPEC_FOLDER_IMPORTS = (
                                              "connectors/mcpShimSource", "connectors/store", "daemonEndpoint",
                                              "daemonRecord", "daemonSpawnLock", "engineAccount", "guestAccounts",
                                              "guestRunner", "handoffAuthority", "hookAuth", "localSocket", "localTransport", "log", "nativePaneHold",
-                                             "oneshot", "peerAccount", "processLiveness", "processSignals",
+                                             "oneshot", "patientExec", "peerAccount", "processLiveness", "processSignals",
                                              "processTable", "publishedGridConfig", "registry", "runtimeInstall",
                                              "selfUpdate", "sessionSearch/externals/support", "signOut",
                                              "terminalBackend.contract", "terminalRuntime")),

@@ -130,6 +130,8 @@ export interface GuestHelperInstallOptions {
   admin?: RunAdmin
   /** Windows: the owner's profile, `%USERPROFILE%`. */
   ownerHome?: string
+  /** Windows: a test's stand-in for reading the installed version file, to check an install Windows did not confirm. */
+  read?: (path: string) => string | null
 }
 
 export async function installGuestHelper(options: GuestHelperInstallOptions = {}): Promise<GuestHelperInstallResult> {

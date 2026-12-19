@@ -1,10 +1,10 @@
-import type { ExecFileException } from 'node:child_process'
+import { execFile, type ExecFileException } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { createServer, connect, type AddressInfo, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { ExecDone } from './patientExec.js'
+import { patientExec, type ExecDone } from './patientExec.js'
 import { lsofShowsPeer, nativeFirst, peerIsThisAccount, portHolderIsThisAccount, procNetListener, procNetOwner, runWindowsNative, WINDOWS_PEER_LOOKUPS, WINDOWS_PEER_MS, WINDOWS_PEER_NATIVE_MS, WINDOWS_PEER_QUEUE, windowsListenerQuery, windowsPeerQuery, type WindowsNativeRun, type WindowsPeerRun } from './peerAccount.js'
 import { writeExecutable } from '../testing/executableFixture.js'
 
@@ -390,6 +390,31 @@ describe('who is at the other end of a loopback connection', () => {
       // A file there that will not run is not an older build: no, and no second lookup.
       expect(await runWindowsNative(inputs, file, exec(failed('EACCES')).run)).toEqual({ status: 1, stdout: '' })
       expect(await runWindowsNative(inputs, file, exec(failed(null)).run)).toEqual({ status: 1, stdout: '' })
+    })
+
+    // The helper said its one line and exited while a process it started holds its output, as one started beside it at the
+    // same moment can on Windows (#5749): the real patientExec on a stand-in of Node's. Its whole answer, `yes` or
+    // `no: <why>` with its line's end, is taken; anything less, or an exit but 0, did not say in time.
+    it('takes the one line a helper said and exited 0 with while another process holds its output, with its end', async () => {
+      const held = (stdout: string, code = 0) => {
+        const pidFile = path.join(mkdtempSync(path.join(tmpdir(), 'held-')), 'holder')
+        const script = `const c = require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { stdio: ['ignore', 'inherit', 'inherit'] }); require('node:fs').writeFileSync(process.argv[1], String(c.pid)); c.unref(); process.stdout.write(${JSON.stringify(stdout)}); process.exitCode = ${code}`
+        const run = (_file: string, _args: readonly string[], options: object, done: ExecDone) =>
+          patientExec(execFile)(process.execPath, ['-e', script, pidFile], { ...options, timeout: 2_000 }, done)
+        const end = (): void => { try { process.kill(Number.parseInt(readFileSync(pidFile, 'utf8'), 10)) } catch { /* never started, or gone */ } }
+        return { run, end }
+      }
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const helpers = [held('yes\n'), held('no: its process is gone\r\n'), held('ye'), held('yes'), held('yes\nno\n'), held('yes\n', 1)]
+      try {
+        expect(await Promise.all(helpers.map(({ run }) => runWindowsNative(inputs, () => 'harness-pty.exe', run)))).toEqual([
+          { status: 0, stdout: 'yes\n' }, { status: 0, stdout: 'no: its process is gone\r\n' },
+          { status: null, stdout: '' }, { status: null, stdout: '' }, { status: null, stdout: '' }, { status: null, stdout: '' },
+        ])
+      } finally {
+        for (const { end } of helpers) end()
+        warn.mockRestore()
+      }
     })
 
     // The default, whole: the listeners name no lookup, so this is the path a real connection takes.

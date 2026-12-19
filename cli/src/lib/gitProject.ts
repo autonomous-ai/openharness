@@ -11,6 +11,7 @@ import { ownProcessGroup } from './windows/noWindow.js'
 import { systemProgram } from './windows/powershell.js'
 import { errorKind } from './log.js'
 import { gitPath } from './gitOnPath.js'
+import { endHeldOutput } from './patientExec.js'
 import { accountHome } from './accountHome.js'
 
 const exec = promisify(execFile)
@@ -460,14 +461,16 @@ type WorktreeAdd = { ok: true } | WorktreeAddFailure
  *  the start had given up, and the worktree registered as locked "initializing" with its branch (2026-10-27). At
  *  the timeout the whole group is killed (on Windows, git's process tree), and the result waits until no process
  *  holds git's stderr any more: until then something git started may still be writing the folder. If that takes
- *  as long again as the timeout (at most a minute), the result says it is `running`. */
+ *  as long again as the timeout (at most a minute), the result says it is `running`. A git that has exited by the
+ *  timeout, its stderr held by another process (#5749), is judged by its exit code at once: it made the worktree, or
+ *  failed `running`, as what holds its stderr may be writing the folder. */
 async function worktreeAdd(source: string, args: string[], timeout: number): Promise<WorktreeAdd> {
   let file: string
   try { file = await gitPath() } catch (error) {
     return { ok: false, reason: (error as NodeJS.ErrnoException).code ?? 'could not run git', stderr: '', timedOut: false, diskFull: false, running: false }
   }
   return new Promise(resolve => {
-    let stderr = '', timedOut = false, settled = false, waited: NodeJS.Timeout | undefined
+    let stderr = '', timedOut = false, settled = false, held = false, waited: NodeJS.Timeout | undefined
     const done = (result: WorktreeAdd) => { if (!settled) { settled = true; clearTimeout(timer); clearTimeout(waited); resolve(result) } }
     const failed = (reason: string, running = false): WorktreeAddFailure => ({ ok: false, reason, stderr, timedOut, diskFull: diskFull({ stderr }), running })
     const late = () => `timed out after ${Math.round(timeout / 1000)} s`
@@ -476,13 +479,14 @@ async function worktreeAdd(source: string, args: string[], timeout: number): Pro
     })
     child.stderr.on('data', (chunk: Buffer) => { if (stderr.length < 64 * 1024) stderr += chunk.toString() })
     const timer = setTimeout(() => {
+      if (child.exitCode !== null || child.signalCode !== null) { endHeldOutput(file, child, () => { held = true }); return }
       timedOut = true
       void stopTree(child.pid).then(problem => { if (problem) console.error(`[worktree] could not stop git and what it started: ${problem}`) })
       waited = setTimeout(() => done(failed(late(), true)), Math.min(timeout, 60_000))
     }, timeout)
     child.once('error', error => done({ ...failed((error as NodeJS.ErrnoException).code ?? 'could not run git'), diskFull: diskFull(error) }))
     child.once('close', (code, signal) => done(timedOut ? failed(late())
-      : code === 0 ? { ok: true } : failed(code === null ? `signal ${signal}` : `exit ${code}`)))
+      : code === 0 ? { ok: true } : failed(code === null ? `signal ${signal}` : `exit ${code}`, held)))
   })
 }
 
@@ -503,7 +507,9 @@ export function stopTree(pid: number | undefined): Promise<string | null> {
     taskkill.stdout.on('data', (chunk: Buffer) => { printed += chunk.length })
     taskkill.stderr.on('data', (chunk: Buffer) => { printed += chunk.length })
     taskkill.once('error', error => resolve(`taskkill ${errorKind(error)}`))
-    taskkill.once('close', code => resolve(code === 0 ? null : `taskkill exit ${code} · ${printed} B`))
+    // Its exit code is its answer, at its exit: its output's close can wait on another process that holds it (#5749),
+    // and it has no deadline of its own. What it printed is counted as far as it was read by then.
+    taskkill.once('exit', code => resolve(code === 0 ? null : `taskkill exit ${code} · ${printed} B`))
   })
 }
 

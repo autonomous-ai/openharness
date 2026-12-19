@@ -14,6 +14,7 @@ import { ProjectFolderError, projectsRoot, type GitProjectFolder } from './proje
 import { githubAliases, resolveHost } from './sshHosts.js'
 import { ownProcessGroup } from './windows/noWindow.js'
 import { gitPath } from './gitOnPath.js'
+import { endHeldOutput } from './patientExec.js'
 import { removeStaging, STAGING_PREFIX, writeCloneMarker } from './cloneStaging.js'
 import { CANCEL_CLOSE_MS, type CloneJob, type CloneProgressUpdate, type CloneRun, type ProjectClones } from './projectClones.js'
 import { progressLines, type CloneNumbers } from './cloneProgress.js'
@@ -288,9 +289,12 @@ export async function probeWayIn(url: string, options: { git?: string; env?: Nod
     const child = spawn(git, ['ls-remote', '--heads', '--', url, 'HEAD'], {
       stdio: ['ignore', 'ignore', 'pipe'], env: cloneEnvironment(options.env ?? process.env, 10), ...ownProcessGroup(),
     })
-    let diagnostic = '', late = false
+    let diagnostic = '', late = false, held = false
     let grace: ReturnType<typeof setTimeout> | undefined
     const deadline = setTimeout(() => {
+      // git answered, and another process holds its stderr (#5749): its exit code is its answer once that is closed, and a
+      // refusal's words may not all have been read. Its pid may be another process's by now (Windows reuses them): not stopped.
+      if (child.exitCode !== null || child.signalCode !== null) { endHeldOutput(git, child, () => { held = true }); return }
       late = true
       void stopTree(child.pid).then(problem => { if (problem) console.error(`[project] could not stop a probe: ${problem}`) })
       // A kill that did not end it (see [KILLED_CLOSE_MS]) still ends the start.
@@ -312,6 +316,7 @@ export async function probeWayIn(url: string, options: { git?: string; env?: Nod
       options.signal?.removeEventListener('abort', cancel)
       if (late) return reject(unreachable())
       if (code === 0) return resolve()
+      if (held) return reject(unreachable())
       const failure = cloneFailure(diagnostic)
       reject(failure instanceof RepositoryAccessError || failure instanceof RepositoryHostKeyError ? failure : unreachable())
     })
@@ -422,6 +427,9 @@ export async function cloneRepository(url: string, destination: string, gitEnv?:
       return new ProjectFolderError('CLONE_TIMEOUT', `Cloning stopped making progress${last ? ` (git's last words: ${last})` : ''}. Check the connection and retry.`)
     }
     const stall = setTimeout(() => {
+      // git exited, and another process holds its stderr (#5749): its exit code says how the clone went, once that is
+      // closed. Its pid may be another process's by now (Windows reuses them): not stopped.
+      if (child.exitCode !== null || child.signalCode !== null) { endHeldOutput(git, child); return }
       stalled = true
       void stopTree(child.pid).then(problem => { if (problem) console.error(`[project] could not stop a stalled clone: ${problem}`) })
       // A kill that did not end it (see [KILLED_CLOSE_MS]) still ends the clone.

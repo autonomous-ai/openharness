@@ -10,7 +10,7 @@
 import { execFile } from 'node:child_process'
 import type { PtyHostClient } from '../ptyHost/client.js'
 import { ptyHostBinary } from '../ptyHost/launch.js'
-import { patientExec, type ExecDone, type PatientExecOptions } from '../patientExec.js'
+import { exitZeroOutput, patientExec, type ExecDone, type PatientExecOptions } from '../patientExec.js'
 import type { ProcessRow } from '../processTable.js'
 
 /** As long as `ps` is given (processTable.ts). */
@@ -74,8 +74,11 @@ function readWithBinary(options: WindowsProcessRowsOptions): Promise<ProcessRow[
   return new Promise((resolve) => {
     try {
       run(binary, ['ps', '--json'], { timeout: WINDOWS_PS_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024, windowsHide: true }, (error, stdout) => {
-        if (error) { resolve(null); return }
-        try { resolve(windowsProcessTable(JSON.parse(stdout))) } catch { resolve(null) }
+        // Also what was read of one that exited 0 while another process holds its output (#5749): one JSON document,
+        // which one cut short never parses.
+        const answer = exitZeroOutput(error, stdout)
+        if (answer === null) { resolve(null); return }
+        try { resolve(windowsProcessTable(JSON.parse(answer))) } catch { resolve(null) }
       })
     } catch {
       resolve(null)
