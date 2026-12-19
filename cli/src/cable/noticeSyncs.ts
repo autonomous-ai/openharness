@@ -1,6 +1,7 @@
 // A dial host asks each linked computer of the account for its open cards (docs/plans/2026-12-17-notify-across-machines-design.md
-// §2): when a dial attaches here, and when that computer comes online on the live list. The request is also what wakes
-// that computer's on-demand devices, so its answer can take their start. Its cards come back restored, never ringing.
+// §2): when a dial attaches here, when that computer comes online on the live list, and when one whose cards here closed as
+// it was out of reach is heard again. The request is also what wakes that computer's on-demand devices, so its answer can
+// take their start. Its cards come back restored, never ringing.
 
 import { ACCOUNT_MACHINES_MAX, type AccountMachine } from '../lib/accountDial.js'
 import { codeOrLength } from '../lib/log.js'
@@ -50,7 +51,8 @@ export class NoticeSyncs {
    *  the real check). Owed until a sync is answered or refused. The first resend goes at once, as the session that was
    *  being made comes up; a resend that failed (true here) goes no sooner than a minute after the last send, so a
    *  machine that answers but cannot take a sync is asked once a minute at most. So does a coming online inside the
-   *  minute, and a dial's attach past NOTICE_SYNCS_MAX (#5597: either was never told). At most the 16 machines synced. */
+   *  minute, and a dial's attach past NOTICE_SYNCS_MAX (#5597: either was never told). One `lost` goes at once, as a first
+   *  resend does. At most the 16 machines synced. */
   private readonly owed = new Map<string, boolean>()
 
   constructor(private readonly deps: NoticeSyncsDeps) {}
@@ -65,6 +67,12 @@ export class NoticeSyncs {
   online(machineId: string): void {
     if (!this.deps.dialHere()) return
     if (this.deps.machines().slice(0, ACCOUNT_MACHINES_MAX).some((m) => m.machineId === machineId)) this.sync(machineId, 1)
+  }
+
+  /** [machineId] was out of reach so long that its cards and rows here were closed (RemoteNotices.lost): it is owed a sync
+   *  for when it is next heard from, as the list may never say it came online. */
+  lost(machineId: string): void {
+    if (this.deps.dialHere() && !this.owed.has(machineId)) this.owe(machineId, false)
   }
 
   /** [machineId] answered under a sealed session (the lane's `alive`): a sync it is owed goes now, inside its minute. */

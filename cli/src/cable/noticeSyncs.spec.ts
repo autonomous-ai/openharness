@@ -69,6 +69,28 @@ describe('NoticeSyncs', () => {
     expect(h.to()).toEqual(many.slice(0, 16).map(({ machineId }) => machineId))
   })
 
+  it('syncs a machine whose cards closed as it was out of reach once it is heard again, whether the list says it came online or not', async () => {
+    const h = host([machine(B), machine(C)])
+    h.syncs.lost(B)
+    h.syncs.lost(C)
+    expect(h.asks).toHaveLength(0)
+    h.syncs.alive(B)
+    h.syncs.online(C)
+    expect(h.to()).toEqual([B, C])
+    for (const { machineId, answer } of h.asks) answer({ ...OK, post: { ...OK.post, machineId } })
+    await settled()
+    h.syncs.alive(B)
+    h.syncs.alive(C)
+    expect(h.asks).toHaveLength(2)
+
+    // With no dial here nothing is owed: the next one to come asks every machine.
+    const unplugged = host([machine(B)], { dial: false })
+    unplugged.syncs.lost(B)
+    unplugged.plug(true)
+    unplugged.syncs.alive(B)
+    expect(unplugged.asks).toHaveLength(0)
+  })
+
   it('syncs a machine that comes online', () => {
     const h = host([machine(B), machine(C)], { held: { [C]: ['0000000c'] }, heldRows: { [C]: ['w0000000c'] } })
     h.syncs.online(C)

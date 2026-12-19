@@ -3144,7 +3144,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     },
     changed: (change) => part.call('dial', () => remoteChanged(change)),
     rowsChanged: (change) => part.call('dial', () => remoteRowsChanged(change)),
-    lost: farUnheard,
+    lost: (machineId) => {
+      farUnheard(machineId)
+      syncs.lost(machineId)
+    },
   })
   const syncs = new NoticeSyncs({
     machines: () => linkedMachines(machines.list().machines, linked),
