@@ -519,7 +519,8 @@ describe('RowsOut: this computer\'s own rows at the dial hosts (#5683)', () => {
     await t.answer(A.machineId, reply instanceof Error ? reply : new Error('notice_close timed out'))
     void t.rows(need(S1, 1, START))
     await t.answer(A.machineId)
-    expect(t.sent()).toEqual([{ close: [S3] }])
+    // The close may have landed too: S1, back as the host took it, is posted again.
+    expect(t.sent()).toEqual([{ close: [S3] }, rowsPost([rowCard(S1, false)])])
     await t.answer(A.machineId)
     void t.rows(need(S1, 1, START), need(S2, 2, START - 1))
     expect(t.sent()).toEqual([rowsPost([rowCard(S2, false)])])
