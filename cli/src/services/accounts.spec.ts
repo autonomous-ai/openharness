@@ -526,6 +526,14 @@ describe('an agent that stops at its limit', () => {
     expect(service.published.slice(1)).toEqual([['one', { accountState: offered() }]])
   })
 
+  it('is offered nothing once the agent is in another conversation', async () => {
+    const service = up()
+    stop(service)
+    await soon(() => expect(service.published).toHaveLength(1))
+    service.tell({ kind: 'running', session: row({ sessionId: '00000000-0000-4000-8000-000000000002', transcriptPath: join(home, 'work', 'other.jsonl') }) })
+    expect([service.published.at(-1), await choices(service)]).toEqual([['one', {}], []])
+  })
+
   it('reads what is left of each account before it chooses', async () => {
     link('third')
     people.third = signedIn(W)
@@ -709,6 +717,35 @@ describe('an agent that stops at its limit', () => {
       for (const action of ['switch', 'back']) expect(await pick({ stop: id, action })).toEqual({ error: 'STALE_STOP' })
       for (const action of ['switch', 'wait', 'back']) expect(await pick({ stop: 'x', action })).toEqual({ error: 'STALE_STOP' })
       expect(restarts).toEqual([])
+    })
+
+    it('and is in another conversation by then: the switch is over, and its choice too', async () => {
+      const id = await offeredOne()
+      let rests!: () => void
+      doing = new Promise<Look>((resolve) => { rests = () => { resolve(IDLE) } }) as unknown as Look
+      await pick({ stop: id, action: 'switch' })
+      await soon(() => expect(last()).toMatchObject({ show: 'moving' }))
+      agent = row({ sessionId: '00000000-0000-4000-8000-000000000002', transcriptPath: join(home, 'work', 'other.jsonl') })
+      service.tell({ kind: 'running', session: agent })
+      rests()
+      await soon(() => expect(service.published.at(-1)).toEqual(['one', {}]))
+      expect([restarts, await choices(service)]).toEqual([[], []])
+    })
+
+    it('and comes back in another conversation: it goes back, with its choice still there', async () => {
+      const id = await offeredOne(), before = agent
+      instead = [async (ask) => {
+        agent = { ...agent, claudeHome: ask.home, sessionId: '00000000-0000-4000-8000-000000000002' }
+        service.tell({ kind: 'running', session: agent })
+        return { ran: 'new', sessionId: null }
+      }, async (ask) => {
+        agent = before
+        service.tell({ kind: 'running', session: agent })
+        return { ran: 'new', sessionId: ask.sessionId }
+      }]
+      await pick({ stop: id, action: 'switch' })
+      await soon(() => expect(last()).toMatchObject({ show: 'refused', why: 'went_back' }))
+      expect(await choices(service)).toMatchObject([{ agentId: 'one', state: { stop: id, why: 'went_back' } }])
     })
 
     it('a second tap while the first is under way', async () => {
