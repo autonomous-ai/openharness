@@ -141,6 +141,11 @@ static void ages(void)
     assert(ht_need_age_ms(&n.row[0], got + 26u * 86400000u) == 27ull * 86400000u);
     assert(ht_need_age_ms(&n.row[0], got + 27u * 86400000u) == 28ull * 86400000u);
     assert(ht_need_age_ms(&n.row[0], got - 5u) == 86400000u);
+    // ht_since_ms's edge: a gap over UINT32_MAX - 60000 ms is a time up to a minute ahead and reads 0, 60,000 ms ahead
+    // too; 60,001 ahead is that gap, 49.7 days less a minute, and counts in full.
+    assert(ht_since_ms(1000u, 1000u) == 0 && ht_since_ms(1000u, 1001u) == 0 && ht_since_ms(1000u, 61000u) == 0);
+    assert(ht_since_ms(1000u, 61001u) == UINT32_MAX - 60000u);
+    assert(ht_since_ms(UINT32_MAX - 60000u, 0) == UINT32_MAX - 60000u && ht_since_ms(UINT32_MAX - 59999u, 0) == 0);
     assert(!ht_needs_replace(&n, r, 1, 1, got + 30u * 86400000u + 1500u));
     assert(n.row[0].age_s == 31u * 86400u + 1u && n.row[0].got_ms == got + 30u * 86400000u + 1000u);
     assert(ht_need_age_ms(&n.row[0], got + 30u * 86400000u + 1500u) == 31ull * 86400000u + 1500u);
