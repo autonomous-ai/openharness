@@ -159,18 +159,51 @@ describe('local model discovery and lifecycle', () => {
     expect(JSON.stringify(snapshot)).not.toContain('test-only-token')
   })
 
-  it('fetches only the first ranked page of popular models, like grid catalog', async () => {
-    request.mockResolvedValue(response({ models: [card('org/Model1-GGUF'), card('org/Model2-GGUF')], pagination: { page: 1, total_pages: 7 } }))
-    expect((await service.list('home')).models).toHaveLength(2)
-    expect(request).toHaveBeenCalledTimes(1)
-    expect(JSON.parse(String(request.mock.calls[0][1]?.body))).toMatchObject({ browse: true, page: 1, page_size: 50 })
+  it('includes later catalog pages once, keeping the same device and cache', async () => {
+    request.mockImplementation(async (_url, init) => {
+      const { page } = JSON.parse(String(init?.body))
+      return response({ models: page === 1 ? [card()] : [card(), card('org/Later-GGUF')], pagination: { total_pages: 2 } })
+    })
+    const snapshot = await service.list('home')
+    expect(snapshot.models.map(model => model.id)).toEqual(['org/Small-GGUF', 'org/Later-GGUF'])
+    expect(request.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).page)).toEqual([1, 2])
+    const first = request.mock.calls[0][1]!, second = request.mock.calls[1][1]!
+    expect(JSON.parse(String(first.body)).device).toEqual(JSON.parse(String(second.body)).device)
+    expect(first.signal).toBe(second.signal)
+    expect(first.headers).toEqual(second.headers)
+    await service.list('home')
+    expect(request).toHaveBeenCalledTimes(2)
+    expect(JSON.stringify(snapshot)).not.toContain('test-only-token')
   })
 
-  it('returns the first page as-is without looping pages or a pagination notice', async () => {
-    request.mockResolvedValue(response({ models: [card()], runnable_total: 100, pagination: { page: 1, total_pages: 7 } }))
+  it.each([undefined, {}, { total_pages: 0 }, { total_pages: -1 }, { total_pages: '2' }])(
+    'keeps legacy or invalid pagination to one page: %j', async pagination => {
+      request.mockImplementation(async () => response({ models: [card()], pagination }))
+      expect((await service.list('home')).models).toHaveLength(1)
+      expect(request).toHaveBeenCalledTimes(1)
+    })
+
+  it('keeps the last complete catalog when a later page fails and retries the read', async () => {
+    await service.list('home')
+    let fail = true
+    request.mockImplementation(async (_url, init) => {
+      const { page } = JSON.parse(String(init?.body))
+      if (page === 2 && fail) throw new Error('private upstream detail')
+      return response({ models: page === 1 ? [card('org/New-GGUF')] : [card('org/Later-GGUF')], pagination: { total_pages: 2 } })
+    })
+    const failed = await service.list('home', true)
+    expect(failed.models.map(model => model.id)).toEqual(['org/Small-GGUF'])
+    expect(failed.notice).toBe('Compatible models are unavailable. Try again.')
+    fail = false
+    expect((await service.list('home', true)).models.map(model => model.id)).toEqual(['org/New-GGUF', 'org/Later-GGUF'])
+  })
+
+  it('bounds pagination instead of returning an incomplete catalog', async () => {
+    request.mockImplementation(async () => response({ models: [card()], pagination: { total_pages: 101 } }))
     const snapshot = await service.list('home')
-    expect(snapshot.models).toHaveLength(1)
-    expect(snapshot.notice).toBeFalsy()
+    expect(snapshot.models).toEqual([])
+    expect(snapshot.notice).toBe('Compatible models are unavailable. Try again.')
+    expect(request).toHaveBeenCalledTimes(1)
   })
 
   it('downloads, loads and verifies without another user step', async () => {

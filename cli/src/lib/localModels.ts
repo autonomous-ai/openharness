@@ -442,26 +442,36 @@ export class LocalModels {
     if (url.protocol !== 'https:' && !(url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))) {
       throw new Error('The model catalog address is unavailable.')
     }
-    // Match `grid catalog`/`list` (cli/models.py `_fetch_pullable`): browse the
-    // catalog service's first page of ranked "popular" models for this device,
-    // not every compatible row across all pages — the picker shows one page.
+    // The popup's More models row expands the catalog it receives. Read every
+    // page so it can offer matches beyond the first page of popular models.
     // ⚠️ The machine's measured memory bandwidth and compute go too: the service estimates speed
     // from them (grid_cli/catalog/ranking.py) and, without them, assumes 150 GB/s and 4 TFLOPS for
     // any Mac — an M1 Max's 400 GB/s read as 2.7x slower than it is, and the models whose prompt it
     // then judged too slow to process were not offered at all.
     const bandwidth = num(device.mem_bandwidth_gbps), compute = num(device.compute_gflops)
     const budget = modelBudget(device)
-    const response = await this.request(url, {
-      method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ browse: true, page: 1, page_size: 50, device: {
-        device_class: device.device_class, usable_bytes: budget ?? device.usable_bytes, backend: device.backend,
-        ...(bandwidth ? { mem_bandwidth_gbps: bandwidth } : {}), ...(compute ? { compute_gflops: compute } : {}),
-      } }), signal: AbortSignal.timeout(20_000), redirect: 'error',
-    })
-    if (!response.ok) throw new Error('Compatible models are unavailable. Try again.')
-    const body = obj(await response.json())
-    if (!Array.isArray(body.models)) throw new Error('Compatible models are unavailable. Try again.')
-    return { models: body.models }
+    const signal = AbortSignal.timeout(20_000)
+    const models: Record<string, any>[] = []
+    let pages = 1
+    for (let page = 1; page <= pages; page++) {
+      const response = await this.request(url, {
+        method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ browse: true, page, page_size: 50, device: {
+          device_class: device.device_class, usable_bytes: budget ?? device.usable_bytes, backend: device.backend,
+          ...(bandwidth ? { mem_bandwidth_gbps: bandwidth } : {}), ...(compute ? { compute_gflops: compute } : {}),
+        } }), signal, redirect: 'error',
+      })
+      if (!response.ok) throw new Error('Compatible models are unavailable. Try again.')
+      const body = obj(await response.json())
+      if (!Array.isArray(body.models)) throw new Error('Compatible models are unavailable. Try again.')
+      models.push(...rows(body.models))
+      if (page === 1) {
+        pages = Math.max(1, Math.floor(num(obj(body.pagination).total_pages) ?? 1))
+        // Bound both the full read's deadline and page count. Never publish a partial catalog.
+        if (pages > 100) throw new Error('Compatible models are unavailable. Try again.')
+      }
+    }
+    return { models }
   }
 
   private async loadCatalog(force = false): Promise<void> {
