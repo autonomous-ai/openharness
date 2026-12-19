@@ -223,6 +223,26 @@ describe('a disk that does not answer', () => {
   })
 })
 
+describe('a source whose close', () => {
+  it.each<[string, () => Promise<void>]>([
+    ['fails', () => Promise.reject(failed('EIO'))],
+    ['does not answer', () => new Promise(() => {})],
+  ])('%s is copied all the same, and the next one after it', async (_, close) => {
+    const content = put(10)
+    const { io } = handles({ from: (handle) => {
+      const real = handle.close.bind(handle)
+      handle.close = async () => { await real(); closing = true; return close() }
+    } })
+    let closing = false
+    put(10, join(dir, 'other'))
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const both = Promise.allSettled([copyFile(from, to, { io }), copyFile(join(dir, 'other'), join(dir, 'next'))])
+    await vi.waitFor(() => expect(closing).toBe(true))
+    await vi.advanceTimersByTimeAsync(LOOK_MS)
+    expect(await both).toEqual([{ status: 'fulfilled', value: { bytes: 10, sha256: sha256(content) } }, expect.objectContaining({ status: 'fulfilled' })])
+  })
+})
+
 describe('small files, four at once', () => {
   const small = (name: string, bytes = 1000) => ({ name, content: put(bytes, join(dir, name)) })
   const arrived = (name: string): Buffer => readFileSync(join(dir, `${name}2`))
