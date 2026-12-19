@@ -88,6 +88,9 @@ class _Computer extends WsConn {
   /// The starts it was asked for.
   final started = <_Json>[];
 
+  /// Holds its word on where a new agent starts, when set.
+  Completer<void>? thinking;
+
   /// Every page its logins answered, and what one was handed.
   final pages = <Uri>[];
   String? handed;
@@ -124,7 +127,15 @@ class _Computer extends WsConn {
   }) async {
     final engine = '${payload['engine']}';
     switch (type) {
+      case 'route_decide':
+        return {
+          'decided': 'new',
+          'project': '$machineId\n/made/up/project',
+          'agent': 'claude',
+          'via': 'jev',
+        };
       case 'accounts_list' when payload['newAgents'] == true:
+        await thinking?.future;
         return {
           'engines': [
             for (final MapEntry(key: engine, value: id) in inUse.entries)
@@ -468,6 +479,40 @@ class _Window {
     await startAgain();
   }
 
+  /// A task said to the window alone, which makes a new agent for it: typed at ⌘B, or spoken into a dial.
+  Future<void> task(String task, {bool spoken = false}) async {
+    if (spoken) {
+      // The window comes forward first.
+      const windows = MethodChannel('window_manager');
+      final messenger = tester.binding.defaultBinaryMessenger
+        ..setMockMethodCallHandler(windows, (_) async => false);
+      addTearDown(() => messenger.setMockMethodCallHandler(windows, null));
+      await app.handleEventForTest(computers.first.machineId, {
+        'type': 'voice_route_request',
+        'payload': {'voiceId': 'a-voice', 'text': task},
+      });
+    } else {
+      await chord(tester, LogicalKeyboardKey.keyB);
+      await settle();
+      await tester.enterText(palette, task);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    }
+    await settle();
+  }
+
+  final palette = find.byWidgetPredicate(
+    (each) =>
+        each is TextField && each.decoration?.hintText == "What's up?",
+  );
+
+  Finder get box => find.byType(NewHarnessForm);
+
+  /// What New Harness has to be told.
+  String get boxTask => tester
+      .widget<TextField>(find.byKey(const ValueKey('new-harness-task')))
+      .controller!
+      .text;
+
   Future<void> startAgain() =>
       tap(find.byKey(const ValueKey('new-harness-field-start')));
 }
@@ -703,4 +748,100 @@ void main() {
       expect(window.onStrip('73%'), findsOneWidget);
     },
   );
+
+  for (final spoken in [false, true]) {
+    final how = spoken ? 'spoken into a dial' : 'typed at ⌘B';
+
+    /// Two accounts, the one in use gone, and a project with an agent in it.
+    Future<(_Window, _Computer)> gone(WidgetTester tester) async {
+      final studio = _Computer(
+        'studio',
+        claude: [
+          _account('default', used: 73),
+          _account('work', number: 1, name: 'Work', used: 4),
+        ],
+      )..inUse['claude'] = 'work';
+      studio.change('work', {'state': 'missing'});
+      final window = _Window(tester, [studio]);
+      window.app.stateOf('studio')!
+        ..agents = const [
+          Agent(
+            id: 'a0',
+            name: 'Before',
+            engine: 'claude',
+            terminalAvailable: true,
+          ),
+        ]
+        ..localProjects = const {
+          'a0': AgentProject(name: 'project', cwd: '/made/up/project'),
+        };
+      await window.app.addAgentToSwarm('studio', 'a0');
+      await window.show();
+      return (window, studio);
+    }
+
+    testWidgets(
+      'a task $how whose start is held is in New Harness with its line, and starts from there',
+      (tester) async {
+        final (window, studio) = await gone(tester);
+        await window.task('Plot signups by week', spoken: spoken);
+        expect(studio.started, isEmpty);
+        expect(window.box, findsOneWidget);
+        expect(window.boxTask, 'Plot signups by week');
+        expect(find.text(startGoneLine('Work', 1)), findsOneWidget);
+
+        studio.change('work', {'state': 'in'});
+        await window.startAgain();
+        expect(studio.started.single, containsPair('claudeHome', _home('work')));
+        expect(
+          studio.started.single,
+          containsPair('prompt', 'Plot signups by week'),
+        );
+        expect(studio.started.single, containsPair('cwd', '/made/up/project'));
+      },
+    );
+
+    testWidgets(
+      'a task $how that is held waits for what the person has open meanwhile',
+      (tester) async {
+        final (window, studio) = await gone(tester);
+        studio.thinking = Completer();
+        await window.task('Plot signups by week', spoken: spoken);
+        expect(window.box, findsNothing);
+        // A New Harness of their own, with words in it.
+        await chord(tester, LogicalKeyboardKey.keyN);
+        await window.settle();
+        await tester.enterText(
+          find.byKey(const ValueKey('new-harness-task')),
+          'Something else',
+        );
+        studio.thinking!.complete();
+        await window.settle();
+        expect(window.boxTask, 'Something else');
+        expect(find.text(startGoneLine('Work', 1)), findsOneWidget);
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await window.settle();
+        expect(window.boxTask, 'Plot signups by week');
+
+        // Closed, it is over.
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await window.settle();
+        expect(window.box, findsNothing);
+
+        // Nor over a dialog.
+        studio.thinking = Completer();
+        await window.task('Count them too', spoken: spoken);
+        await chord(tester, LogicalKeyboardKey.keyB);
+        await window.settle();
+        studio.thinking!.complete();
+        await window.settle();
+        expect(window.palette, findsOneWidget);
+        expect(window.box, findsNothing);
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await window.settle();
+        expect(window.boxTask, 'Count them too');
+        expect(studio.started, isEmpty);
+      },
+    );
+  }
 }
