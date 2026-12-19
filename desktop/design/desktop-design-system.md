@@ -312,7 +312,8 @@ and dark, each section against its own images,
 `test/goldens/elements/<section>-{light,dark}.png`, so a pull request that
 changes one element changes only its section's images: `about`, `browser-setup`,
 `browser-settings`, `browser-pane`, `desk-sync`, `device-app`, `device-max`, `harness-eye`, `pane-area`, `pane-list`, `pane-marks`, `share`,
-`agent-messages`, `copied-chip`, `share-button`, `notification-inbox`, `connections-card`, `clone-pane`, `close-children`, `accounts` and `account-note`.
+`agent-messages`, `copied-chip`, `share-button`, `notification-inbox`, `connections-card`, `clone-pane`, `close-children`, `accounts`, `account-note` and
+`models-accounts`.
 Words are left out of the comparison, since macOS and Linux smooth their edges differently; outside them
 at most 38 pixels of a section's image may differ, so a lost element fails. A
 section draws only what every host draws: the images are compared on macOS,
@@ -1132,7 +1133,7 @@ dragging, zoomed, in a phone's single-pane view, or unable to add a pane. Hover
 does not focus, resize or rebuild the terminal. Split opens New Harness directly,
 inheriting the clicked pane's agent, machine,
 and project; the pane is created only after submission. Clicking the model focuses that
-pane and opens the same Models picker as Cmd-:. The agent name opens the shared Agents picker (`&` in Cmd-P). Selection stays bound to that
+pane and opens the Models picker for it (Models' accounts, below). The agent name opens the shared Agents picker (`&` in Cmd-P). Selection stays bound to that
 harness; a closed or replaced pane cannot receive a stale selection. Long model
 names truncate and retain their full-name tooltip. Keep effort in the terminal,
 and keep the icon targets clear at narrow widths. Tab-strip close behavior is
@@ -1286,7 +1287,7 @@ the window's reset, when the figure is `—`. Percentages use neutral ink below
 as `<1%`, and 99% until it is all used; zero is `0%`, unknown `—`. Once the folder of the account in use
 is gone the figure is `—`, and the tooltip says `Work's folder is gone.` Color only the value; retain
 provider artwork. Omit an engine nobody is signed in to. Compact widths preserve whole account controls
-and expose overflow through `+N`. ⌘K ▸ Models still says what is left.
+and expose overflow through `+N`.
 
 **Accounts menu** (`WorkspaceAccountsMenu`; gallery `accounts`) — a click on a subscription opens its
 engine's accounts on this computer, `+N` every engine's. It behaves as a titlebar dropdown, 320
@@ -1296,6 +1297,25 @@ still open. Under each is its account row's line. One that is signed out, but fo
 whose folder is gone only says so. A pick that was not kept says why under its engine, or on the workspace's line once the menu
 has closed. `Manage accounts…`, last, opens Settings ▸ Accounts. With no list of accounts, the menu
 says what each reported account has used.
+
+**Models' accounts** (`SwarmSearchResults`; gallery `models-accounts`) — the Models picker lists one
+computer's accounts, named as on the Accounts page and never by an email: the name, the lab muted
+beside it, and that page's line flush right, `4% used · resets in 3h 11m`. A long name is cut before
+its lab and figures are. The one in use has an accent `●` in a column of its own, and VoiceOver hears
+`In use`. The button is in the preview, as any model's is, with `Refresh`; a click on a row selects
+it, and Return does what its button says. Who opened the picker decides what that is:
+
+- **A pane's model chip**: the heading adds `pane: Builder12 · Claude Code`, and `●` is the account that
+  pane runs on. Another of its engine's says `Switch this pane`, unless it is signed out or at its limit.
+  Where background commands would end, the preview says so and the button turns to `Switch anyway`. A
+  switch that began closes the picker, and the pane's note tells the rest; one that did not says why in
+  the preview. A pane on another model goes back with `Use` on its own account; the others say `Back to
+  Personal first`. Other engines' accounts, and a Codex pane's until `AccountEngine.switchesAgents`
+  allows it, are listed with no button. A pane on someone else's computer lists no accounts.
+- **Models alone**: the heading is `New agents · Mac Studio`, `●` is the account each engine's new agents
+  start on, and `Use` picks another, with the picker still open.
+
+Where the computer's Harness has no accounts, the subscriptions read as before, `12% remaining`.
 
 Count labels use neutral readable ink. Preserve focused context actions and the selected status face,
 fields, colors and shell/Powerline treatment. Companion and sharing controls follow the count;
