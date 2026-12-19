@@ -287,10 +287,11 @@ type Said = 'taken' | 'refused' | 'lost'
 interface RowHost {
   /** When it came here (monotonic): a row new from then may ring there, as at a dial here (NeedsDial.greeted). */
   since: number
-  /** It may hold what this computer does not know of (its first post, one whose answer never came, a sync that says
-   *  otherwise): the next post names every row, so it closes the others. */
+  /** It may hold what this computer does not know of (as it comes, or asked for a sync): the next post names every row, so
+   *  it closes the others. */
   all: boolean
-  /** By id, the card it took last, until it answered a close of it. */
+  /** By id, the card it took last, or '' for one it may hold as this computer does not know: until it answered a close of
+   *  it. */
   took: Map<string, string>
   /** By id, the `newAt` it was last sent, and whether it surely heard: one whose answer never came is sent with its sound
    *  again, which the host rings once. Kept past the row's leaving, oldest first. */
@@ -395,10 +396,13 @@ export class RowsOut {
     let said: Said = 'taken'
     while (host.changed && this.hosts.get(machineId) === host) {
       host.changed = false
-      const { close } = this.owed(host)
-      said = close.length > 0 ? await this.close(machineId, host, close) : 'taken'
-      const { post } = this.owed(host)
-      if (said === 'taken' && (post.length > 0 || host.all)) said = await this.post(machineId, host, post)
+      const { close, post } = this.owed(host)
+      if (close.length > 0) {
+        said = await this.close(machineId, host, close)
+        // What is to be posted is looked at again, as it may have changed.
+        host.changed ||= said === 'taken'
+      } else if (post.length > 0 || host.all) said = await this.post(machineId, host, post)
+      else said = 'taken'
     }
     host.asking = false
     if (this.hosts.get(machineId) !== host) return
@@ -423,7 +427,7 @@ export class RowsOut {
     const { all, took, told } = host
     const post = [...this.target.values()].map((row) => ({ ...row, sound: this.sounds(host, row) }))
       .filter(({ card, key, sound }) => all || sound || took.get(card.id) !== key)
-    const again = post.filter(({ card: { id }, newAt, sound }) => sound && (all || took.has(id)) && told.has(id) && told.get(id)!.newAt !== newAt)
+    const again = post.filter(({ card: { id }, newAt, sound }) => sound && took.has(id) && told.has(id) && told.get(id)!.newAt !== newAt)
     const gone = all ? [] : [...took.keys()].filter((id) => !this.target.has(id))
     return { close: [...gone, ...again.map(({ card }) => card.id)].slice(0, NOTICE_CARDS_MAX), post }
   }
@@ -444,13 +448,11 @@ export class RowsOut {
     }, (error: unknown) => {
       const kind = failure(error)
       this.log(`close · ${kind}`)
-      if (REFUSALS.has(kind)) return 'refused'
-      host.all = true
-      return 'lost'
+      return REFUSALS.has(kind) ? 'refused' : 'lost'
     })
   }
 
-  /** One post of [rows] to [host], every row when it is owed them all: paid once it took each of them. */
+  /** One post of [rows] to [host], every row when it is owed them all. */
   private async post(machineId: string, host: RowHost, rows: ReadonlyArray<OutRow & { sound: boolean }>): Promise<Said> {
     const { all, news } = host
     // A sync that comes meanwhile may owe it every row again.
@@ -471,11 +473,15 @@ export class RowsOut {
       if (taken.includes(id)) {
         host.took.set(id, key)
         this.tell(host, id, newAt, true)
-      } else if (lost && (sound || !host.told.has(id))) this.tell(host, id, newAt, false)
+        continue
+      }
+      // A post of every row closes none it names, taken or not.
+      if (lost || (all && dial)) host.took.set(id, '')
+      if (lost && (sound || !host.told.has(id))) this.tell(host, id, newAt, false)
     }
     if (news && rows.length > 0 && taken.length === 0) this.deps.postFailed()
     if (all && dial) for (const id of host.took.keys()) if (!rows.some(({ card }) => card.id === id)) host.took.delete(id)
-    if (lost || (all && (!dial || taken.length < rows.length))) host.all = true
+    if (all && !dial) host.all = true
     if (dial === false) this.deps.noDial(machineId)
     return dial ? 'taken' : lost ? 'lost' : 'refused'
   }

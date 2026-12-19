@@ -6,6 +6,7 @@
 
 import type { NoticeKind } from '../lib/dialNotice.js'
 import type { MenuOpt } from './limitMenu.js'
+import { QUOTA_ROW_ID } from './needs.js'
 import {
   ROW_CARD_ID, type NoticePost, type NoticePostCard, type NoticeRowCard, type NoticeSyncAnswer, type RowKind,
 } from './noticeFrames.js'
@@ -85,8 +86,8 @@ export class RemoteNotices {
   /** The cards rung here, by their row: one first shown restored (a sync's answer that crossed its post) rings at its own
    *  post, once. */
   private readonly rung = new Set<string>()
-  /** The same of each sending machine's own rows, by their id there, until it closes them: one gone with its machine's loss
-   *  or a ✕ here is posted again with its sound when the answer to its post was lost. Oldest first. */
+  /** The same of each sending machine's own rows, by their id there, until it closes them (`forgetRung`): one gone with its
+   *  machine's loss or a ✕ here is posted again with its sound when the answer to its post was lost. Oldest first. */
   private readonly rungRows = new Map<string, Set<string>>()
   /** The same for each sending machine's own rows, by their id there. */
   private readonly rowShelf = shelf<RemoteRow>()
@@ -167,7 +168,7 @@ export class RemoteNotices {
     const rung = this.rungRows.get(machineId) ?? new Set<string>()
     if (post.all) {
       const named = new Set(post.rows.map(({ id }) => id))
-      for (const id of rung) if (!named.has(id)) rung.delete(id)
+      for (const id of rung) if (!named.has(id)) forgetRung(rung, id)
       for (const row of this.rowsOf(machineId)) {
         if (named.has(row.id)) continue
         this.dropRow(row)
@@ -190,7 +191,9 @@ export class RemoteNotices {
           limited.push(card.id)
           continue
         }
-        const rings = card.sound && !post.restored && !rung.has(card.id)
+        // A menu in its quota row's place is the same need.
+        const need = card.replaces ?? card.id
+        const rings = card.sound && !post.restored && !rung.has(need)
         // A held row keeps its row, agent and first showing: the dials hold it there already.
         const fresh = remoteRow(machineId, card, was?.row ?? this.mintRow(), was?.agentId ?? this.agentOf(machineId, card.agent),
           was?.at ?? this.deps.clock(), was && !rings ? was.made : post.restored || (post.all && !card.sound) ? undefined : now)
@@ -199,7 +202,7 @@ export class RemoteNotices {
         this.rowIds.set(fresh.row, fresh)
         ;(was ? changed : added).push(fresh)
         if (rings) {
-          rung.add(card.id)
+          rung.add(need)
           if (rung.size > ROWS_RUNG_MAX) rung.delete(rung.values().next().value!)
           this.rungRows.set(machineId, rung)
           rang.push(fresh)
@@ -232,7 +235,7 @@ export class RemoteNotices {
           this.dropRow(row)
           closedRows.push(row)
         }
-        this.rungRows.get(machineId)?.delete(id)
+        forgetRung(this.rungRows.get(machineId), id)
         this.rowsAt.set(machineId, now)
         continue
       }
@@ -400,6 +403,12 @@ export class RemoteNotices {
     while (taken(id))
     return id
   }
+}
+
+/** That row closed, so it rings again as it is asked again under its id. A quota row's is a stop's alone: kept, as the menu
+ *  in its place may come after its close. */
+function forgetRung(rung: Set<string> | undefined, id: string): void {
+  if (!QUOTA_ROW_ID.test(id)) rung?.delete(id)
 }
 
 /** The newest forty closes of each machine, as many as it holds cards. */
