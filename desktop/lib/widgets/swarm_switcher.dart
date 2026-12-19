@@ -2005,6 +2005,7 @@ class _SearchRowContentState extends State<_SearchRowContent> {
             ? ValueKey('model-row-status:${row.id}')
             : null,
         maxLines: 1,
+        overflow: account == null ? null : TextOverflow.ellipsis,
         textAlign: TextAlign.right,
         style: DesktopChrome.metadata(
           color: widget.highlighted
@@ -2062,6 +2063,7 @@ class _SearchRowContentState extends State<_SearchRowContent> {
                   const SizedBox(width: _apiMarkerGap),
                 ],
                 Expanded(
+                  flex: 3,
                   child: pair != null
                       // Keep the provider distinct from its email. Both must fit the available
                       // width: an email can be much longer than the old short account key.
@@ -2078,7 +2080,8 @@ class _SearchRowContentState extends State<_SearchRowContent> {
                             ),
                             const SizedBox(width: 8),
                             Flexible(
-                              flex: 2,
+                              // A lab's name is short, and stays whole.
+                              flex: account != null ? 0 : 2,
                               child: SearchResultText(
                                 pair.second,
                                 key: ValueKey('model-row-account:${row.id}'),
@@ -2125,7 +2128,9 @@ class _SearchRowContentState extends State<_SearchRowContent> {
                   ),
                 ] else if (status ?? age case final trailing?) ...[
                   const SizedBox(width: 12),
-                  if (row.isModel && api == null && account == null)
+                  if (account != null)
+                    Flexible(flex: 2, child: trailingLabel(trailing))
+                  else if (row.isModel && api == null)
                     SizedBox(
                       width: MediaQuery.textScalerOf(context).scale(96),
                       child: trailingLabel(trailing),
