@@ -1,0 +1,216 @@
+/**
+ * When an agent's transcript is read for a stop at a limit (stops.ts): as its file changes, and at each row the core tells
+ * of its agent. Neither is trusted alone. An append, a cut and a rename over it are told differently on macOS, Linux and
+ * Windows, and one can be lost, so a look asks whether it is the same file and has the same size, and reads only then.
+ *
+ * Each has one watch, on the file: closing a folder's can hold the event loop for seconds on macOS (lib/pathToWatch.ts).
+ * 200 of them are 200 file descriptors on macOS, and on Linux 200 watches of the process's one inotify, of which a user has
+ * 8192 or more. Where the system has no more to give, or one ends by an error, one line says so and the rows' looks go on
+ * without it: one that finds no change takes 0.1 ms (200 rows: 22 ms, on macOS and Linux, 2026-12-19) and opens nothing.
+ *
+ * An error that nothing catches would end the fifteen services beside this one, on Windows the core too: every look and
+ * every watch catches its own, and says its kind.
+ */
+import { watch, type FSWatcher } from 'node:fs'
+import type { AgentView } from '../core/api.js'
+import { openTranscript, transcriptStat } from '../engines/kit/transcriptOpen.js'
+import { errorKind } from '../lib/log.js'
+import { pathToWatch } from '../lib/pathToWatch.js'
+import { answeredAt, leadsTo } from './answered.js'
+import { counts } from './rules.js'
+import { stopIn, type FoundStop } from './stops.js'
+import type { AccountEngine } from './types.js'
+
+/** How long a file has been left alone before it is looked at: a turn's end is several writes. */
+export const QUIET_MS = 300
+/** The most one read takes, from the file's end. */
+export const TAIL_BYTES = 256 * 1024
+/** How many stops of an agent are remembered as told: its transcript can be put back to before the last one. */
+const TOLD_MAX = 8
+
+/** One agent's transcript, as long as its row names it. */
+interface Transcript {
+  readonly engine: AccountEngine
+  readonly path: string
+  /** When it was first followed. A stop from before is an old one. */
+  readonly since: number
+  watcher?: FSWatcher
+  timer?: NodeJS.Timeout
+  /** Which file was at the path at the last look. */
+  file?: string
+  /** The size it was read to, and where the first line not read whole begins. */
+  size: number
+  next: number
+  /** Why its last look failed, which is said once. */
+  failed?: string
+}
+
+interface Followed {
+  row: AgentView
+  transcript?: Transcript
+  /** The times of the stops told, the newest first: with the agent's id, a stop's time is its id (stops.ts). */
+  told: number[]
+}
+
+export function createStopWatch({ onStop, log }: {
+  /** Each stop once. Of a guest's agent `stop` is null: the account is the owner's to change. */
+  onStop(found: FoundStop, row: AgentView): void
+  log(line: string): void
+}): { row(row: AgentView): void; ended(agentId: string): void; close(): void } {
+  const agents = new Map<string, Followed>()
+  /** To be looked at, one at a time: so one read is in memory at once, and hundreds of rows told together ask the disk one
+   *  question at a time. One that doesn't answer is given up (answered.ts), and the next has its turn. */
+  const due = new Set<Followed>()
+  let looking = false
+  let closed = false
+
+  /** Looks at [agent] once its file has been quiet. */
+  function soon(agent: Followed, transcript: Transcript): void {
+    // A watch can tell once more as it is closed.
+    if (agent.transcript !== transcript) return
+    clearTimeout(transcript.timer)
+    transcript.timer = setTimeout(() => {
+      transcript.timer = undefined
+      due.add(agent)
+      if (!looking) void lookAtDue()
+    }, QUIET_MS)
+  }
+
+  async function lookAtDue(): Promise<void> {
+    looking = true
+    for (const agent of due) {
+      due.delete(agent)
+      const { transcript } = agent
+      if (!transcript) continue
+      try {
+        await look(agent, transcript)
+        transcript.failed = undefined
+      } catch (error) {
+        if (agent.transcript === transcript) failed(transcript, error)
+      }
+    }
+    looking = false
+  }
+
+  async function look(agent: Followed, transcript: Transcript): Promise<void> {
+    const { engine } = transcript, { agentId } = agent.row
+    // Each time: a link on its way, as a moved `.claude` is, can be given another folder.
+    const path = await leadsTo(transcript.path)
+    const there = await answeredAt(path, () => transcriptStat(path, process.platform, { bigint: true }))
+    if (agent.transcript !== transcript) return
+    // With its birth: ext4 gives a new file the number of one just deleted.
+    const file = `${there.dev}:${there.ino}:${there.birthtimeNs}`, size = Number(there.size)
+    if (file !== transcript.file) {
+      // A watch follows the file it was given, not the one that took its name.
+      unwatch(transcript)
+      transcript.file = file
+      transcript.size = transcript.next = 0
+      // Before the read, so that what is written after it is told.
+      start(agent, transcript, path)
+    }
+    if (size === transcript.size) return
+    let read = await answeredAt(path, () => tail(path, transcript.next))
+    // What the turn wrote before its stop names its model and, for Codex, its window.
+    if (read.start > 0 && stopIn(engine, agentId, read.lines)) read = await answeredAt(path, () => tail(path, 0))
+    if (agent.transcript !== transcript) return
+    transcript.size = read.size
+    transcript.next = read.next
+    const found = stopIn(engine, agentId, read.lines)
+    if (found) tell(agent, transcript, found)
+  }
+
+  function tell(agent: Followed, { engine, since }: Transcript, found: FoundStop): void {
+    const { at, quota, stop } = found
+    if (agent.told.includes(at)) return
+    if (at < since && !(stop ? counts(stop, { pickedAt: 0, handled: false, now: Date.now() }) : (quota.resets ?? 0) > Date.now())) return
+    agent.told = [at, ...agent.told].slice(0, TOLD_MAX)
+    if (engine === 'claude' && !stop && quota.kind === 'usage') log('limit type not known')
+    onStop(agent.row.guest ? { ...found, stop: null } : found, agent.row)
+  }
+
+  /** Once for each file: one that failed is not tried at every look. It asks the disk on this thread, so only for a file
+   *  that has just answered. */
+  function start(agent: Followed, transcript: Transcript, path: string): void {
+    try {
+      const its = pathToWatch(path)
+      if (its === undefined) return
+      const watcher = watch(its, { persistent: false }, () => soon(agent, transcript))
+      transcript.watcher = watcher
+      watcher.on('error', (error) => {
+        if (transcript.watcher !== watcher) return
+        unwatch(transcript)
+        log(`transcript watch ended · ${errorKind(error)}`)
+      })
+    } catch (error) { log(`transcript watch ended · ${errorKind(error)}`) }
+  }
+
+  function unwatch(transcript: Transcript): void {
+    transcript.watcher?.close()
+    transcript.watcher = undefined
+  }
+
+  function failed(transcript: Transcript, error: unknown): void {
+    // Not there yet, or deleted: a row comes when its agent goes on.
+    if (['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')) {
+      unwatch(transcript)
+      transcript.file = undefined
+      return
+    }
+    const why = errorKind(error)
+    if (why !== transcript.failed) log(`transcript look failed · ${why}`)
+    transcript.failed = why
+  }
+
+  function drop(agent: Followed): void {
+    if (!agent.transcript) return
+    clearTimeout(agent.transcript.timer)
+    unwatch(agent.transcript)
+    agent.transcript = undefined
+  }
+
+  return {
+    /** Every row of every agent here, as the core tells it. */
+    row(row) {
+      if (closed) return
+      const { agentId, engine, transcriptPath: path } = row
+      // On a grid, an API connection or OpenRouter it is at no account's limit.
+      const its = (engine === 'claude' || engine === 'codex') && !row.grid && !row.gateway && path ? { engine, path } : null
+      let agent = agents.get(agentId)
+      if (!agent) {
+        if (!its) return
+        agents.set(agentId, agent = { row, told: [] })
+      }
+      agent.row = row
+      if (agent.transcript?.path !== its?.path) {
+        drop(agent)
+        if (its) agent.transcript = { ...its, since: Date.now(), size: 0, next: 0 }
+      }
+      // Rows can come faster than the quiet is long, so one doesn't begin it again.
+      if (agent.transcript && !agent.transcript.timer) soon(agent, agent.transcript)
+    },
+    ended(agentId) {
+      const agent = agents.get(agentId)
+      if (agent) drop(agent)
+      agents.delete(agentId)
+    },
+    close() {
+      closed = true
+      for (const agent of agents.values()) drop(agent)
+      agents.clear()
+    },
+  }
+}
+
+/** The whole lines of the file from [from] on, TAIL_BYTES of it at most, and where it was read to. The first may be cut. A
+ *  file that is shorter by now is read from its end. To its size as it was opened: one that is written meanwhile is never
+ *  chased. */
+async function tail(path: string, from: number): Promise<{ start: number; size: number; next: number; lines: string[] }> {
+  const handle = await openTranscript(path)
+  try {
+    const { size } = await handle.stat()
+    const start = Math.max(from > size ? 0 : from, size - TAIL_BYTES)
+    const { buffer, bytesRead } = await handle.read(Buffer.allocUnsafe(size - start), 0, size - start, start)
+    const whole = buffer.subarray(0, bytesRead).lastIndexOf('\n') + 1
+    return { start, size: start + bytesRead, next: start + whole, lines: buffer.toString('utf8', 0, whole).split('\n') }
+  } finally { await handle.close() }
+}
