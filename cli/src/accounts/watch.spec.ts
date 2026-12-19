@@ -395,7 +395,7 @@ describe('what a look read', () => {
     writeFileSync(path, BEFORE + REFUSED)
     writeFileSync(other().transcriptPath!, BEFORE + REFUSED)
     follow.row(row())
-    follow.row(other({ forkedFrom: 'agent-1', registeredAt: AT + 1 } as Partial<AgentView>))
+    follow.row(other({ forkedFrom: { agentId: 'agent-1' } as AgentView['forkedFrom'], registeredAt: AT + 1 }))
     await quiet()
     expect([reads.map(({ last }) => last), stops]).toEqual([[AT, null], []])
   })

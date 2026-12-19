@@ -381,6 +381,7 @@ describe('an agent at its limit', () => {
     const taken = ask()
     expect(taken).toEqual({ state: 'moving', ended: expect.any(Promise) })
     expect(switcher.state('agent-1')).toMatchObject({ show: 'moving', stop: STOP })
+    expect([switcher.by('agent-1'), switcher.by('agent-2')]).toEqual(['tap', null])
     expect(await (taken as { ended: Promise<string> }).ended).toBe('done')
     expect(did.calls).toEqual([
       'saved waiting', 'closeLimitMenu', 'settled', 'identity b', 'usage b', 'setup', 'saved copying', 'files', 'copy', 'identity b', 'saved restarting', 'restart',

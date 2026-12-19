@@ -1306,6 +1306,91 @@ describe('an agent that stops at its limit', () => {
       expect([restarts, said]).toEqual([[], []])
     })
 
+    describe('and a tool asks what it runs on, and what happened to it', () => {
+      const LIMIT = { window: '5h', resetsAt: expect.any(Number) }
+      const ask = (payload: Json = {}, asker?: Asker, closed?: AbortSignal): Promise<Json> =>
+        service.ask('accounts_list', { labels: true, agents: ['one'], ...payload }, asker, closed)
+
+      it('a stop is in the answer at once, then in an ask that was held, and so is the switch that answers it, over a restart', async () => {
+        begin()
+        writeFileSync(path, '')
+        service.tell({ kind: 'running', session: agent })
+        expect(await ask()).toEqual({ labels: true, cursor: 0, agents: [{ id: 'one', account: 'Account 1' }], events: [] })
+        const first = ask({ after: 0 })
+        // Written just now: no look of the watch's own has come to it.
+        appendFileSync(path, refused(at))
+        expect(await ask()).toMatchObject({ agents: [{ id: 'one', account: 'Account 1', limit: { ...LIMIT, next: 'Account 2' } }] })
+        const stop = { seq: 1, agentId: 'one', at, kind: 'limit', account: 'Account 1', limit: LIMIT }
+        expect(await first).toMatchObject({ cursor: 1, events: [stop] })
+        const second = ask({ after: 1 }, AWAY)
+        await soon(() => expect(last()).toEqual(offered()))
+        await pick({ stop: last().stop, action: 'switch' })
+        const moved = { seq: 2, agentId: 'one', at: expect.any(Number), kind: 'switched', account: 'Account 2', from: 'Account 1', to: 'Account 2', by: 'tap' }
+        expect(await second).toEqual({ labels: true, cursor: 2, agents: [{ id: 'one', account: 'Account 2', lastSwitch: moved }], events: [moved] })
+        // The same stop, read again by a service that has just started, in both copies of the conversation.
+        begin()
+        service.tell({ kind: 'running', session: agent })
+        expect(await ask({ agents: 'all', after: 900 })).toMatchObject({ cursor: 2, events: [stop, moved] })
+        await ask()
+        expect(await ask({ after: 0 })).toMatchObject({ cursor: 2, agents: [{ id: 'one', account: 'Account 2' }], events: [{ seq: 1 }, { seq: 2 }] })
+      })
+
+      it('its switch says who asked for it while it is under way', async () => {
+        begin()
+        writeFileSync(path, '')
+        service.tell({ kind: 'running', session: agent })
+        doing = { ...IDLE, state: 'working' }
+        await service.ask('accounts_switch', { agentId: 'one', label: 'Account 2', by: 'agent' })
+        expect((await ask()).agents).toEqual([{ id: 'one', account: 'Account 1', switching: { to: 'Account 2', by: 'agent' } }])
+        await pick({ action: 'cancel' })
+        expect(await ask({ after: 900 })).toEqual({ labels: true, cursor: 0, agents: [{ id: 'one', account: 'Account 1' }], events: [] })
+      })
+
+      it('one that ended, and another engine\'s', async () => {
+        begin()
+        service.tell({ kind: 'running', session: agent })
+        service.tell({ kind: 'running', session: row({ agentId: 'shell', engine: 'terminal', transcriptPath: null }) })
+        service.tell({ kind: 'ended', agentId: 'one' })
+        expect((await ask({ agents: 'all' })).agents).toEqual([{ id: 'shell', account: null }])
+      })
+
+      it.each<[string, Asker]>([
+        ['a guest', { local: false, owner: false, guest: 'kim@example.invalid' }],
+        ['another account on a verified machine share', { local: false, owner: true }],
+      ])('from %s is refused', async (_, asker) => {
+        begin()
+        stop(service)
+        for (const payload of [{}, { agents: 'all' }, { after: 0 }]) expect(await ask(payload, asker)).toEqual({ error: 'OWNER_REQUIRED' })
+      })
+
+      it('one whose connection closes is held no longer', async () => {
+        begin()
+        writeFileSync(path, '')
+        service.tell({ kind: 'running', session: agent })
+        const gone = new AbortController(), asked = ask({ after: 0 }, HERE, gone.signal)
+        await settled()
+        gone.abort()
+        expect(await asked).toMatchObject({ cursor: 0, events: [] })
+      })
+
+      it('holds no email, organization, plan, id, key or folder in an answer or a line', async () => {
+        for (const name of ['work', 'spare']) people[name] = signedIn(name === 'work' ? X : Y, { email: `planted.${name}@example.invalid`, organization: 'planted Org', plan: 'planted' })
+        begin()
+        await service.ask('accounts_update', { engine: 'claude', action: 'rename', id: idOf('spare'), name: 'planted@example.invalid' })
+        stop(service)
+        const answers = [await ask({ after: 0 }), await ask(), await ask({ agents: 'all' }), await ask({ agents: ['planted'] }), await ask({ agents: 'planted' })]
+        await soon(() => expect(last()).toEqual(offered()))
+        instead = [async () => { throw Object.assign(new Error('planted'), { code: 'RESTART_UNCONFIRMED' }) }]
+        await pick({ stop: last().stop, action: 'switch' })
+        answers.push(await ask({ after: 1 }), await ask())
+        expect(answers.map(({ error, cursor }) => error ?? cursor)).toEqual([1, 1, 1, 1, 'INVALID_REQUEST', 2, 2])
+        expect(answers[6].agents[0]).toMatchObject({ limit: { next: 'Account 2' }, lastSwitch: { kind: 'not_switched', to: 'Account 2' } })
+        const text = JSON.stringify(answers) + logged.join('\n')
+        expect(text).not.toMatch(/planted|@|example|accounts-service-/i)
+        for (const secret of [X, Y, idOf('work'), idOf('spare')]) expect(text).not.toContain(secret)
+      })
+    })
+
     describe('to an account by its label, as a tool asks for it', () => {
       const WORKING: Look = { ...IDLE, state: 'working' }, both = { account: 'Work', from: 'Personal' }
       /** The service's clock, beside the computer's. */
@@ -1671,6 +1756,19 @@ describe('the list by label, for the tools of the person\'s agents', () => {
     now += 1
     expect(await labelled(service)).toMatchObject([{ fiveHour: { usedPercent: 10 } }, { fiveHour: { usedPercent: 44 } }])
     expect(asks.mock.calls).toEqual([isWork])
+  })
+
+  it('asks nobody again within the minute, when each account has said what is left of it', async () => {
+    people = { 'claude default': signedIn(W), 'codex default': signedIn(X) }
+    usage = { 'claude default': { key: W, windows: [read(10)] }, 'codex default': { key: X, windows: [read(10)] } }
+    const service = started()
+    await labelled(service)
+    asked = []
+    expect(await labelled(service)).toMatchObject([{ label: 'System default', fiveHour: { usedPercent: 10 } }])
+    expect(asked).toEqual([])
+    now += MINUTE
+    await labelled(service)
+    expect(asked).toHaveLength(2)
   })
 
   it('waits 5 s for what an engine does not say, then answers by what is known, and has the rest the next time', async () => {
