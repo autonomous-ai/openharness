@@ -35763,6 +35763,24 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
     expect([p.pro, p.round].map((dial) => ringsOn(dial))).toEqual(rung)
   })
 
+  // The list may never say it came up: a live row lost, or read ready again by the list's own read (device/machineList.ts).
+  it('a linked computer heard again on the lane after over a minute has its rows and cards back, with no ring', async () => {
+    const p = await pair()
+    stopTurn(p.b)
+    await p.b.listener.notice({ text: 'Waiting · Deploy?', engine: 'claude', sessionId: `s-${B}-2` })
+    await settle()
+    const shown = () => [p.pro, p.round].map((dial) => [rowsOn(dial).map(({ text }) => text).sort(), ringsOn(dial)])
+    const before = shown()
+    expect(before[0]).toEqual([[STOPPED_LINE, 'Waiting · Deploy?'], 2])
+    const [[, [onLane]]] = p.a.fleet.calls.filter(([name]) => name === 'onLane') as Array<[string, [(event: LaneEvent) => void]]>
+    onLane({ kind: 'gone', machineId: B })
+    await vi.advanceTimersByTimeAsync(61_000)
+    expect(shown()).toEqual(before.map(([, rings]) => [[], rings]))
+    onLane({ kind: 'alive', machineId: B })
+    await settle()
+    expect(shown()).toEqual(before)
+  })
+
   // Review Focus 3: a 0.7.70 host takes no post without a card.
   it('a host that refuses a post of rows is logged once for it, and still takes this computer\'s cards', async () => {
     const p = await pair({ listed: [] })
