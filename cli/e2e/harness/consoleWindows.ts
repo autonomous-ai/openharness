@@ -12,11 +12,17 @@ import { until } from './daemon.js'
 
 /** Windows' own first programs: what leads up to one of them has been read whole. */
 const ROOTS = ['wininit.exe', 'services.exe', 'winlogon.exe']
+/**
+ * What shows a console for another program. A service of Windows starts it where Windows Terminal is the default, so there the
+ * computer's own console is a fault too. The console's PseudoConsoleWindow does not settle it: it may still be OpenConsole's
+ * when the watch sees it, the program not named yet (#5774, CI's windows-latest).
+ */
+const HOSTS = ['windowsterminal.exe', 'openconsole.exe', 'conhost.exe']
 
 /**
  * A line of the watch: the window's class, then pid, start (a FILETIME, 0 when Windows does not tell) and name of each program
  * that led to it, the last one first. [ours]: the process [self] is one of them; or they end before Windows itself, so nobody
- * can say whose it is. Windows gives a program's pid to another once it has gone, so a parent that started after its child is
+ * can say whose it is; or it is a console's host that a service started, which does not say for whom. Windows gives a program's pid to another once it has gone, so a parent that started after its child is
  * not its parent: that one has gone.
  */
 export function readWindow(line: string, self: number): { ours: boolean; says: string } {
@@ -28,6 +34,9 @@ export function readWindow(line: string, self: number): { ours: boolean; says: s
     if (child && started > child) break
     child = started
     names.push(name)
+    if (names.length === 2 && HOSTS.includes(names[0]!.toLowerCase()) && name.toLowerCase() === 'svchost.exe') {
+      return { ours: true, says: `${kind} of ${names.join(' < ')}, for a program it does not name` }
+    }
     if (pid === self) { ends = ''; break }
     if (ROOTS.includes(name.toLowerCase())) { ours = false; ends = ''; break }
   }

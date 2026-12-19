@@ -219,21 +219,21 @@ describe('the Windows dial tools', () => {
     }
     // Windows' own service starts this one: no program of this run led to it.
     const create = `${modulesByPath('CimCmdlets')}\n[void](Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $env:LINE; CurrentDirectory = $env:DIR })`
+    // Where Windows Terminal shows the consoles, it stands before the program, and for whom it is started nobody can say.
+    const TERMINAL = String.raw`\w+ of (WindowsTerminal|OpenConsole)\.exe < svchost\.exe, for a program it does not name`
     try {
-      const ours = await consoleWindowsDuring(dir, async () => {
-        cmd(shows('seen'))
-        await ended('seen')
-        cmd(`start "" cmd /d /c "${shows('left')}"`)
-        await ended('left')
-        cmd(shows('hidden'), { windowsHide: true })
-        await ended('hidden')
+      expect(await consoleWindowsDuring(dir, async () => { cmd(shows('seen')); await ended('seen') }))
+        .toMatch(new RegExp(`^(\\w+ of ping\\.exe < cmd\\.exe < node\\.exe|${TERMINAL})$`, 'im'))
+      expect(await consoleWindowsDuring(dir, async () => { cmd(`start "" cmd /d /c "${shows('left')}"`); await ended('left') }))
+        .toMatch(new RegExp(`^(\\w+ of cmd\\.exe < (gone|cmd\\.exe < node\\.exe)|${TERMINAL})$`, 'im'))
+      expect(await consoleWindowsDuring(dir, async () => { cmd(shows('hidden'), { windowsHide: true }); await ended('hidden') })).toBe('')
+      log.mockClear()
+      const theirs = await consoleWindowsDuring(dir, async () => {
         expect(await runPowershellAsync(create, { LINE: `cmd.exe /d /c "${shows('theirs')}"`, DIR: dir }, 60_000)).toMatchObject({ status: 0, stderr: '' })
         await ended('theirs')
       })
-      expect(ours.split('\n')).toEqual([
-        expect.stringMatching(/^ConsoleWindowClass of ping\.exe < cmd\.exe < node\.exe$/i), expect.stringMatching(/^ConsoleWindowClass of cmd\.exe < (gone|cmd\.exe < node\.exe)$/i),
-      ])
-      expect(log.mock.calls.flat()).toEqual([expect.stringMatching(/^\[windows\] not ours: ConsoleWindowClass of cmd\.exe < WmiPrvSE\.exe < svchost\.exe < services\.exe$/i)])
+      for (const each of theirs.split('\n').filter(Boolean)) expect(each).toMatch(new RegExp(`^${TERMINAL}$`, 'i'))
+      expect(log.mock.calls.flat()).toEqual([expect.stringMatching(/^\[windows\] not ours: \w+ of cmd\.exe < WmiPrvSE\.exe < svchost\.exe < services\.exe$/i)])
     } finally {
       log.mockRestore()
       rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
