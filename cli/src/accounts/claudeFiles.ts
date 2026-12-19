@@ -13,18 +13,20 @@ import { lstat, readdir, realpath } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import { answered, answeredAt, leadsTo } from './answered.js'
 import { orNothing, type SessionFile, type SessionFiles } from './copy.js'
+import { readSettings } from './files.js'
 
 const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const BESIDE = ['subagents', 'tool-results']
 const TASK = /^\d+\.json$/
+const HIGHEST_REMOVED = '.highwatermark'
 /** Looked at in each of a conversation's three folders. */
 const MOST = 10_000
 /** What a copy that was cut short left (files.ts). To bring it would write where the copy of its whole file does. */
 const HALF = '.harness-part'
 
 /** The files of [sessionId], from the account folder [home] into [into], which is there. Rejects for what is not that
- *  conversation's transcript, and when a folder can't be read or doesn't answer: the copy has failed then, with nothing
- *  written. */
+ *  conversation's transcript, and when a folder can't be read or doesn't answer, or the tasks are on a disk that isn't
+ *  there: the copy has failed then, with nothing written. */
 export async function claudeFiles(home: string, into: string, transcriptPath: string, sessionId: string): Promise<SessionFiles> {
   const transcript = `${sessionId}.jsonl`, project = dirname(resolve(transcriptPath))
   if (!SESSION_ID.test(sessionId) || basename(transcriptPath) !== transcript) throw notTheSession()
@@ -40,6 +42,10 @@ export async function claudeFiles(home: string, into: string, transcriptPath: st
   const leave = (why: string, count = 1): void => { left.set(why, (left.get(why) ?? 0) + count) }
   const chats = await inBoth(join('projects', basename(project)))
   const tasks = await inBoth('tasks')
+  // A link that leads nowhere is a disk that isn't there now. Gone on without them, the agent would number its tasks from 1
+  // again, and as it comes back those it removed there would pass for these (`doneTasks`).
+  const named = join(await leadsTo(home), 'tasks')
+  if (await whatIs(named)) await realOf(named)
   for (const [folder, only] of [[chats, BESIDE], [tasks], [await inBoth('file-history')]] as const) {
     const paths = [sessionId]
     // It grows as the folders in it are read.
@@ -68,17 +74,25 @@ export async function claudeFiles(home: string, into: string, transcriptPath: st
   return { transcript: inEach(chats, transcript), others, done: await doneTasks(inEach(tasks, sessionId)), isTalk }
 }
 
-/** The tasks that only the other account's folder has. Claude Code removes the file of one that is deleted, and all of them
- *  soon after the last is done: with those there again, the agent could do them again. */
+/** The tasks that only the other account's folder has and that are known to be done. Claude Code removes the file of one that is
+ *  deleted, and all of them soon after the last is done: with those there again, the agent could do them again. It keeps the
+ *  folder then, and in it the highest number it removed (2.1.353).
+ *
+ *  Without that number nothing says that one was removed here: the folder can be gone, or be on a disk that isn't there, and an
+ *  empty one can have been made anew. Each there stays then: a done one that comes back is shown again, where an open one that
+ *  is removed is lost. */
 async function doneTasks({ from, to }: SessionFile): Promise<string[]> {
   const [ours, theirs] = [await whatIs(from), await whatIs(to)]
-  // With no folder here, all are done. What a link leads to is not looked at, here or there.
-  if (!theirs?.isDirectory() || ours && !ours.isDirectory()) return []
-  // In one folder of both, a task made between the two looks at it would pass for a done one.
-  if (ours?.ino === theirs.ino && ours.dev === theirs.dev) return []
-  const left = new Set(ours && await orNothing(answeredAt(from, () => readdir(from))))
+  // What a link leads to is not looked at, here or there.
+  if (!ours?.isDirectory() || !theirs?.isDirectory()) return []
+  // Read before the names: a task made after it has a higher number, so one made between the two looks at a folder of both
+  // accounts doesn't pass for a done one.
+  const removed = Number(await orNothing(readSettings(join(from, HIGHEST_REMOVED))))
+  const left = await orNothing(answeredAt(from, () => readdir(from)))
+  if (!left) return []
+  const open = new Set(left)
   return (await orNothing(answeredAt(to, () => readdir(to, { withFileTypes: true }))) ?? [])
-    .filter((entry) => entry.isFile() && TASK.test(entry.name) && !left.has(entry.name)).map(({ name }) => join(to, name))
+    .filter((entry) => entry.isFile() && TASK.test(entry.name) && parseInt(entry.name, 10) <= removed && !open.has(entry.name)).map(({ name }) => join(to, name))
 }
 
 const whatIs = (path: string): Promise<Stats | undefined> => orNothing(answeredAt(path, () => lstat(path)))

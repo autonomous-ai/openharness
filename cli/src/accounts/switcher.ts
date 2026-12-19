@@ -482,7 +482,7 @@ export function createSwitcher(deps: SwitchDeps): {
     if (!isTold(job) || look.state === 'working' || await door.queued(agentId)) return moved
     const lines = await tailOf(row.transcriptPath!)
     // Once it went on, its last turn is another, also when nobody wrote.
-    if (stop === null ? askedSince(engine, lines, at) : stopIn(engine, agentId, lines)?.stop?.id !== stop) return moved
+    if (stop === null ? askedSince(engine, lines, at) : stopIn(engine, agentId, lines, row.model)?.stop?.id !== stop) return moved
     if (before) return unsure
     await save(job, 'saying', { said: true })
     const said = await door.say(agentId, MESSAGE, inputId)
@@ -504,10 +504,10 @@ export function createSwitcher(deps: SwitchDeps): {
 
   /** Of a Codex agent that was switched, its first turn ended in an error, as it [was] shown then. One that is neither a limit
    *  nor an overload is its server's: it refuses a conversation that another account began. */
-  async function firstTurn({ agentId, transcriptPath }: AgentView, was: Shown): Promise<void> {
+  async function firstTurn({ agentId, transcriptPath, model }: AgentView, was: Shown): Promise<void> {
     const lines = await tailOf(transcriptPath!), { state, by } = was
     if (states.get(agentId) !== was) return
-    if (stopIn('codex', agentId, lines) || codexError(lines) === 'server_overloaded') return show({ agentId, by }, null)
+    if (stopIn('codex', agentId, lines, model) || codexError(lines) === 'server_overloaded') return show({ agentId, by }, null)
     show({ agentId, by }, { ...state, show: 'refused', why: 'lab_refused' })
     deps.ended('codex', by, 'server_refused')
   }
@@ -570,8 +570,8 @@ export function createSwitcher(deps: SwitchDeps): {
   }
 
   /** How the agent's last turn ended, when that was at a limit. */
-  const lastTurn = async ({ engine, agentId, transcriptPath }: AgentView): Promise<FoundStop | null> =>
-    transcriptPath ? stopIn(engine as AccountEngine, agentId, await tailOf(transcriptPath)) : null
+  const lastTurn = async ({ engine, agentId, transcriptPath, model }: AgentView): Promise<FoundStop | null> =>
+    transcriptPath ? stopIn(engine as AccountEngine, agentId, await tailOf(transcriptPath), model) : null
 
   /** [account]'s key as it is signed in now, else the last one that was read: the agent runs on it still. Null: nobody's that
    *  is known, and then no account can be told from it. */

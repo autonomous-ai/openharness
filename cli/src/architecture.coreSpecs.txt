@@ -2,8 +2,10 @@
 # relative to cli/src: the specs beside each listed file and those that import one directly for its code.
 # The core's gate (npm run test:core) runs them. Generated: run `npx tsx scripts/gen-core-specs.ts` in cli/;
 # the gate and src/testing/coreSpecs.spec.ts fail while it is out of date.
+accounts/choices.spec.ts
 accounts/claudeSetup.spec.ts
 accounts/computers.spec.ts
+accounts/coreDoor.spec.ts
 accounts/exchange.spec.ts
 accounts/files.compare.spec.ts
 accounts/files.spec.ts
@@ -64,6 +66,7 @@ cable/hosts/rex.spec.ts
 cable/hosts/scannedApp.spec.ts
 cable/hosts/vscodeTerminals.spec.ts
 cable/hosts/zellij.spec.ts
+cable/limitMenu.spec.ts
 cable/paneDelivery.spec.ts
 cliCommand.spec.ts
 cliSecretDelete.spec.ts

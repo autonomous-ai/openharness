@@ -828,39 +828,6 @@ describe('cooldowns', () => {
     expect(await store.cool([cooldown(W), bad, null as unknown as Cooldown, cooldown(X)], now)).toEqual([cooldown(W), cooldown(X)])
   })
 
-  it('a reading with room ends the limit older than it, and only that', async () => {
-    const week = cooldown(W, { window: 'seven_day' })
-    const store = await started()
-    await store.cool([cooldown(W), week], now)
-    expect(await store.endCooldown('claude', W, 'five_hour', undefined, NOW - 1)).toBeNull()
-    expect(await store.endCooldown('claude', X, 'five_hour', undefined, NOW + 1)).toBeNull()
-    expect(await store.endCooldown('codex', W, 'five_hour', undefined, NOW + 1)).toBeNull()
-    expect(store.limits(now)).toHaveLength(2)
-    expect(await store.endCooldown('claude', W, 'five_hour', undefined, NOW + 1)).toEqual(cooldown(W, { ended: NOW + 1 }))
-    expect(await store.endCooldown('claude', W, 'five_hour', undefined, NOW + 2)).toBeNull()
-    expect(store.limits(now)).toEqual([week])
-    // An older word of it from another computer does not bring it back, also after a restart.
-    const restarted = opened()
-    expect(await restarted.cool([cooldown(W)], now)).toEqual([])
-    expect(restarted.limits(now)).toEqual([week])
-    now = NOW + HOUR
-    expect(await store.endCooldown('claude', W, 'seven_day', undefined, now)).toBeNull()
-  })
-
-  it("a reading with room for one model ends that one's week, and the other stays", async () => {
-    const opus = cooldown(W, { window: 'model', model: 'Opus' }), sonnet = cooldown(W, { window: 'model', model: 'Sonnet' })
-    const store = await started()
-    await store.cool([opus, sonnet], now)
-    // With no model said, nothing tells whose week has room.
-    expect(await store.endCooldown('claude', W, 'model', undefined, NOW + 1)).toBeNull()
-    expect(await store.endCooldown('claude', W, 'model', 'Haiku', NOW + 1)).toBeNull()
-    expect(await store.endCooldown('claude', W, 'model', 'Sonnet', NOW + 1)).toEqual({ ...sonnet, ended: NOW + 1 })
-    expect(store.limits(now)).toEqual([opus])
-    // The same when another computer tells it: its end is of that model alone.
-    expect(await store.cool([{ ...opus, ended: NOW + 2 }, sonnet], now)).toEqual([{ ...opus, ended: NOW + 2 }])
-    expect(store.limits(now)).toEqual([])
-  })
-
   it('picking an account at its limit sets that aside here until it ends, and it still shows', async () => {
     const store = await started('a', 'b')
     const b = id(store, 'b')

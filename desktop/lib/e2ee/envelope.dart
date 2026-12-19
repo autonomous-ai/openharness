@@ -111,6 +111,8 @@ const Set<String> encryptedDownTypes = {
   'accounts_update',
   'accounts_add',
   'accounts_remove',
+  'accounts_choices',
+  'accounts_switch',
   'claude_profiles_list',
   'claude_profile_link',
   // Claude Code or Codex signed in on a computer (CLI services/engineProbe.ts): its page, its redirect

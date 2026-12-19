@@ -100,9 +100,11 @@ it('a half file stays', async () => {
   expect(await coming()).toEqual([`${CHAT}.jsonl`, `${CHAT}/tool-results/1.txt`])
 })
 
-// Claude Code removes the file of a task that is deleted, and all of them soon after the last is done.
+// Claude Code removes the file of a task that is deleted, and all of them soon after the last is done. The highest number it
+// removed stays in `.highwatermark`, also with no task left (2.1.353).
 describe('a task that is done here', () => {
-  const tasks = (folder = into): string[] => Object.keys(tree(folder)).filter((path) => path.startsWith(`tasks/${ID}/`)).map((path) => path.slice(`tasks/${ID}/`.length)).sort()
+  const tasks = (folder = into): string[] => Object.keys(tree(folder)).filter((path) => path.startsWith(`tasks/${ID}/`) && path.endsWith('.json')).map((path) => path.slice(`tasks/${ID}/`.length)).sort()
+  const removedUpTo = (last: number, folder = home): void => put(`tasks/${ID}/.highwatermark`, `${last}`, folder)
   beforeEach(() => {
     put(`${CHAT}.jsonl`, lines(said('1'), said('2')))
     put(`${CHAT}.jsonl`, lines(said('1')), into)
@@ -110,14 +112,33 @@ describe('a task that is done here', () => {
   })
 
   it.each([
-    ['one is', ['2.json', '11.json'], ['11.json', '2.json']],
-    ['all are: the folder is empty', [], []],
-    ['all are: the folder is gone', undefined, []],
-  ])('does not come back on the other account: %s', async (_, ours, left) => {
-    if (ours) mkdirSync(join(home, 'tasks', ID), { recursive: true })
-    for (const name of ours ?? []) put(`tasks/${ID}/${name}`, 'ours')
+    ['one is', 10, ['2.json', '11.json'], ['11.json', '2.json']],
+    ['all are', 10, [], []],
+    ['all are, but for one made there later', 2, [], ['10.json']],
+  ])('does not come back on the other account: %s', async (_, last, ours, left) => {
+    removedUpTo(last)
+    for (const name of ours) put(`tasks/${ID}/${name}`, 'ours')
     expect(await copySession(await files())).toMatchObject({ ok: true })
     expect(tasks()).toEqual(left)
+  })
+
+  // A person's open tasks would be lost for good, where a done one that comes back is only shown again.
+  it.each<[string, () => void, string[]]>([
+    ['its folder here is gone', () => {}, []],
+    ['its folder here is empty, as one made anew', () => mkdirSync(join(home, 'tasks', ID), { recursive: true }), []],
+    ['no task was removed here yet', () => { for (const name of ['.lock', '11.json']) put(`tasks/${ID}/${name}`, '') }, ['11.json']],
+  ])('is not known: each there stays when %s', async (_, make, more) => {
+    make()
+    expect(await copySession(await files())).toMatchObject({ ok: true })
+    expect(tasks()).toEqual(['1.json', '10.json', ...more, '2.json'])
+  })
+
+  // Gone on without them, the agent would number its tasks from 1 again, and those it removes would pass for these later.
+  it('can\'t be known while all tasks here are on a disk that is not there: nothing is copied', async () => {
+    linkFolder(join(root, 'gone'), join(home, 'tasks'))
+    const before = tree(into)
+    await expect(files()).rejects.toMatchObject({ code: 'ENOENT' })
+    expect([tree(into), existsSync(join(root, 'gone'))]).toEqual([before, false])
   })
 
   it('is all that is removed there: no other name, no other folder\'s file, no link, and no other conversation\'s task', async () => {
@@ -126,12 +147,14 @@ describe('a task that is done here', () => {
     for (const path of others) put(path, 'theirs', into)
     put('elsewhere.json', 'theirs', into)
     if (canLinkFiles) symlinkSync(join(into, 'elsewhere.json'), join(into, 'tasks', ID, '4.json'))
+    removedUpTo(10)
     expect(await copySession(await files())).toMatchObject({ ok: true })
     expect(Object.keys(tree(into)).sort()).toEqual([`${CHAT}.jsonl`, 'elsewhere.json', ...others].sort())
     expect(existsSync(join(into, 'tasks', ID, '4.json'))).toBe(canLinkFiles)
   })
 
   it('stays through a link in its folder\'s place there', async () => {
+    removedUpTo(10)
     renameSync(join(into, 'tasks', ID), join(root, 'elsewhere'))
     linkFolder(join(root, 'elsewhere'), join(into, 'tasks', ID))
     expect(await copySession(await files())).toMatchObject({ ok: true })
@@ -139,7 +162,7 @@ describe('a task that is done here', () => {
   })
 
   it('can\'t be told from one that isn\'t when its folder here is a link: each there stays', async () => {
-    put('3.json', 'made-up', join(root, 'elsewhere'))
+    for (const [name, text] of [['3.json', 'made-up'], ['.highwatermark', '10']]) put(name, text, join(root, 'elsewhere'))
     linkFolder(join(root, 'elsewhere'), join(home, 'tasks', ID))
     expect(await copySession(await files())).toMatchObject({ ok: true })
     expect(tasks()).toEqual(['1.json', '10.json', '2.json'])
@@ -151,25 +174,31 @@ describe('a task that is done here', () => {
     await expect(files()).rejects.toMatchObject({ code: 'EACCES' })
   })
 
-  it.each([['here', () => home, 2], ['there', () => into, 1]])('is none to bring or to keep when the folder goes before it is read %s', async (_, account, look) => {
-    mkdirSync(join(home, 'tasks', ID), { recursive: true })
-    let looks = 0
-    disk.reading = (path) => { if (path === join(account(), 'tasks', ID) && ++looks === look) rmSync(path, { recursive: true }) }
-    expect(await copySession(await files())).toMatchObject({ ok: true })
-    expect([looks, tasks()]).toEqual([look, []])
-    expect(logged).toEqual([expect.stringMatching(/ ms$/)])
-  })
+  it.each<[string, () => string, number, string[]]>([['here: each there stays', () => home, 2, ['1.json', '10.json', '2.json']], ['there', () => into, 1, []]])(
+    'is not known when the folder goes before it is read %s', async (_, account, look, left) => {
+      removedUpTo(10)
+      let looks = 0
+      disk.reading = (path) => { if (path === join(account(), 'tasks', ID) && ++looks === look) rmSync(path, { recursive: true }) }
+      expect((await files()).done).toEqual([])
+      expect([looks, tasks()]).toEqual([look, left])
+    })
 
   it('is none when both accounts keep their tasks in one folder: what came between two looks at it is new', async () => {
     rmSync(join(into, 'tasks'), { recursive: true })
     put(`tasks/${ID}/1.json`, 'ours')
     linkFolder(join(home, 'tasks'), join(into, 'tasks'))
-    let next = 2
-    disk.reading = (path) => { if (path.endsWith(ID)) put(`tasks/${ID}/${next++}.json`, 'new') }
-    const all = await files()
-    const made = next
-    expect(await copySession(all)).toMatchObject({ ok: true })
-    expect(tasks(home)).toHaveLength(made - 1)
+    let [looks, next] = [0, 2]
+    // After each look but the last, one task is made, and another that is deleted at once.
+    disk.reading = (path) => {
+      if (!path.endsWith(ID) || ++looks === 3) return
+      const names = readdirSync(path)
+      put(`tasks/${ID}/${next}.json`, 'new')
+      removedUpTo(next + 1)
+      next += 2
+      return names
+    }
+    expect((await files()).done).toEqual([])
+    expect([looks, tasks(home)]).toEqual([3, ['1.json', '2.json', '4.json']])
   })
 })
 
@@ -258,6 +287,12 @@ describe('a folder reached by another path', () => {
       linkFolder(join(root, name), join(home, name))
     }
     expect([await coming(), await coming(join(root, `${CHAT}.jsonl`))]).toEqual([all, all])
+  })
+
+  // Nothing is ever removed for what is missing there, as it is for tasks.
+  it('is left out where that leads nowhere and it keeps only earlier versions of files', async () => {
+    linkFolder(join(root, 'gone'), join(home, 'file-history'))
+    expect(await coming()).toEqual(all)
   })
 
   it('is the other account\'s too: each file is where it keeps them', async () => {

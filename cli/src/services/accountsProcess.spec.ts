@@ -2,7 +2,7 @@ import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ACCOUNTS_REQUESTS } from '../core/api.js'
+import { ACCOUNTS_REQUESTS, type CoreApi } from '../core/api.js'
 import type { AccountsDeps } from './accounts.js'
 import { runAccountsService } from './accountsProcess.js'
 import { runServiceProcess, type ServiceProcessOptions } from './process.js'
@@ -14,17 +14,17 @@ describe('the accounts in their own process', () => {
   afterEach(() => vi.clearAllMocks())
 
   function started() {
-    let options!: ServiceProcessOptions, deps!: Partial<AccountsDeps>
+    let options!: ServiceProcessOptions, deps!: Partial<AccountsDeps>, api!: CoreApi
     const dataDirs: string[] = [], machineIds: string[] = []
     runAccountsService({
       dataDir: '/data', socketPath: '/data/daemon-1.sock', machineId: 'm', token: 't',
       run: (given) => { options = given; return { stop: vi.fn() } },
       start: (core, given) => {
-        deps = given!; dataDirs.push(core.dataDir); machineIds.push(core.daemon.machineId())
+        api = core; deps = given!; dataDirs.push(core.dataDir); machineIds.push(core.daemon.machineId())
         return { accounts_list: (_payload, asker) => ({ guest: asker.guest ?? null }) }
       },
     })
-    return { options, deps, dataDirs, machineIds }
+    return { options, deps, dataDirs, machineIds, core: () => api }
   }
 
   it('answer from this process, with the asker the core named, under the machine id the usage service has here', async () => {
@@ -51,8 +51,28 @@ describe('the accounts in their own process', () => {
     void deps.connected!.then(() => { connected = true })
     await new Promise((resolve) => setImmediate(resolve))
     expect(connected).toBe(false)
-    options.onConnected!({ query: vi.fn() } as never)
+    options.onConnected!({ query: vi.fn(async () => ({})) } as never)
     await deps.connected
+  })
+
+  it("follow the core's agents, and publish on the run they were told of", async () => {
+    const { options, core } = started()
+    const events: string[] = []
+    core().agents.follow!((event) => {
+      events.push(event.kind)
+      if (event.kind === 'running') core().agents.publishFrame!(event.session, { accountState: { show: 'none' } })
+    }, { each: true, frames: true })
+    const session = { agentId: 'a1', engine: 'claude', frameEpoch: 'core:1' }
+    const query = vi.fn(async (name: string): Promise<Record<string, unknown>> => name === 'follow_agents' ? { agents: [session] } : { ok: true })
+    options.onConnected!({ query } as never)
+    await vi.waitFor(() => expect(query).toHaveBeenCalledWith('frame_part', { agentId: 'a1', frameEpoch: 'core:1', fields: { accountState: { show: 'none' } } }))
+    expect(query).toHaveBeenCalledWith('follow_agents', { each: true, frames: true })
+    options.onEvent!({ kind: 'agent', event: { kind: 'ended', agentId: 'a1' } })
+    expect(events).toEqual(['running', 'ended'])
+    options.onDisconnected!()
+    const asked = query.mock.calls.length
+    core().agents.publishFrame!(session as never, {})
+    expect(query).toHaveBeenCalledTimes(asked)
   })
 
   it('run as a real service by default, answering every request the core routes to them', () => {

@@ -176,6 +176,23 @@ describe('frame publication in a service process', () => {
     expect(nextQuery).toHaveBeenCalledWith('frame_part', { agentId: 'a', frameEpoch: 'new-core:1', fields: {} })
   })
 
+  it('of a service with no older query: a core that has no frame parts is asked nothing else', async () => {
+    vi.useFakeTimers()
+    let heard!: (event: AgentLife) => void
+    const log = vi.fn(), publisher = createFramePublisher(null, log)
+    const api = publisher.scope(fakeCore({ agents: { follow: listener => { heard = listener; return () => {} } } }))
+    api.agents.follow!(() => {})
+    const query = vi.fn(async () => ({ error: 'UNKNOWN_QUERY' }))
+    publisher.connected({ query })
+    cleanup.push(publisher.disconnected)
+    const session = active()
+    heard({ kind: 'running', session })
+    api.agents.publishFrame!(session, { accountState: { show: 'none' } })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(query).toHaveBeenCalledOnce()
+    expect(log.mock.calls).toEqual([['[frames] FRAME_PART_UNAVAILABLE']])
+  })
+
   it('does not send a legacy fallback after the originating lifecycle ended', async () => {
     const { api, query, running, heard, legacy } = setup()
     let answer!: (value: Record<string, unknown>) => void

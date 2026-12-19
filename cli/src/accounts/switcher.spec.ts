@@ -126,6 +126,8 @@ const codexTurn = (at: number, error?: string): string => [
   { type: 'event_msg', payload: { type: 'task_complete', turn_id: 't', ...(error ? { error: { message: error === 'usage_limit_exceeded' ? "You've hit your usage limit." : 'It went wrong.', codex_error_info: error } } : {}) } },
 ].map((each) => `${JSON.stringify({ timestamp: new Date(at).toISOString(), ...each })}\n`).join('')
 
+const codexStop = (): Stop => stopIn('codex', 'agent-1', codexTurn(NOW - MINUTE, 'usage_limit_exceeded').split('\n'), null)!.stop!
+
 /** An agent under the account of [on], at its limit since a minute ago unless [lines] says what its conversation is. */
 function agent(agentId = 'agent-1', { on = 'default', n = 1, lines = limited(NOW - MINUTE) }: { on?: string; n?: number; lines?: string } = {}): AgentView {
   const transcriptPath = join(folder(on), 'projects', '-work-app', `${idOf(n)}.jsonl`)
@@ -161,7 +163,7 @@ function does(doing: Look, agentId = 'agent-1'): void {
 }
 const write = (text: string, agentId = 'agent-1'): void => { appendFileSync(rowOf(agentId).transcriptPath!, text) }
 /** The stop of an agent whose last turn ended by that limit [at]. */
-const stopOf = (agentId = 'agent-1', at = NOW - MINUTE): Stop => stopIn('claude', agentId, limited(at).split('\n'))!.stop!
+const stopOf = (agentId = 'agent-1', at = NOW - MINUTE): Stop => stopIn('claude', agentId, limited(at).split('\n'), null)!.stop!
 const STOP = stopOf().id
 
 /** The core's restart: only the conversation that was copied, of an idle agent, and only with the copy there. */
@@ -894,7 +896,7 @@ describe('the copy and the restart', () => {
 
   it('moves a Codex agent the same way', async () => {
     const path = await codex()
-    expect(await switched({ stop: { ...stopOf(), engine: 'codex' } })).toBe('done')
+    expect(await switched({ stop: codexStop() })).toBe('done')
     expect(rowOf()).toMatchObject({ codexHome: folder('b'), transcriptPath: join(folder('b'), path) })
     expect(said).toHaveLength(1)
     expect(ends).toEqual([['codex', 'tap', 'done']])
@@ -962,7 +964,7 @@ describe('the message', () => {
   it('is followed by nothing for Codex, which has no such screen', async () => {
     await codex()
     saying = [async () => { does(WORKING); return 'taken' }]
-    expect(await switched({ stop: { ...stopOf(), engine: 'codex' } })).toBe('done')
+    expect(await switched({ stop: codexStop() })).toBe('done')
     expect(did.calls.at(-1)).toBe('say')
   })
 
@@ -1011,7 +1013,7 @@ describe('the message', () => {
 })
 
 describe('the first turn after a switch', () => {
-  const stop = { ...stopOf(), engine: 'codex' as const }
+  const stop = codexStop()
   /** The turn the message began ends [with] that error, or none. */
   const turn = (with_?: string): void => {
     write(codexTurn(now + 1, with_))
