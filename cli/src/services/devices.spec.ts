@@ -13281,14 +13281,16 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           }, ['turnError', 'turnDone', 'summary'])
         })
 
+        /** The longest a turn's start trails its failure (services/devices.ts). */
+        const LATE_START_MS = 5_000
         // No frame names the turn it is of, so the window bounds the working cards it hides as it bounds the start it takes:
-        // a turn whose end never comes shows working again past QUOTA_TURN_MS, at its next card.
-        it('a working card past QUOTA_TURN_MS shows, its end never told', async () => {
+        // a turn whose end never comes shows working again past LATE_START_MS, at its next card.
+        it('a working card past LATE_START_MS shows, its end never told', async () => {
           const { port } = devices({ core: codexPane() })
           port.swarms(null)
           await plugged([OLDER], async () => {
             for (const frame of [failed('stream disconnected before completion'), turnStarted(), processing()]) port.card(frame)
-            await vi.advanceTimersByTimeAsync(QUOTA_TURN_MS)
+            await vi.advanceTimersByTimeAsync(LATE_START_MS)
             port.card(processing())
             await vi.advanceTimersByTimeAsync(0)
             expect(started()).toEqual([])
@@ -13301,7 +13303,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
 
         // Bounded: a start that never comes back, or a turn that starts after it with no end between, is the next turn's.
         it.each<[string, (port: DevicesPort) => Promise<void>]>([
-          ['its own start never came within QUOTA_TURN_MS', async () => { await vi.advanceTimersByTimeAsync(QUOTA_TURN_MS + 1) }],
+          ['its own start never came within LATE_START_MS', async () => { await vi.advanceTimersByTimeAsync(LATE_START_MS + 1) }],
           ['another start followed its own', async (port) => { port.card(turnStarted()); port.card(processing()) }],
         ])('the next turn start ends its row when %s', async (_, between) => {
           const { port } = devices({ core: codexPane() })
@@ -34310,6 +34312,29 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
         expect(heard.map((each) => each.filter(({ t }) => t === 'turn.started').length > 0)).toEqual([false, false, true, true, false, false, true, true])
         expect(rowsOf(local).map((rows) => rows.length)).toEqual([1, 1, 1, 1, 0, 0])
         expect(remote).toEqual(local)
+      })
+
+      // A start heard nowhere is no late one past the few seconds one can take, and words lost on the way are no turn's end.
+      it.each<[string, Step, number]>([
+        ['that began before A\'s dial came', () => {}, 6_000],
+        ['to whose agent words may not have arrived', (p) => {
+          works(p.b, 1)
+          p.a.undelivered({ machineId: B, type: 'message', agentId: agentOf(p.b, 1) })
+        }, 0],
+      ])('the turn after a failed one %s shows at work on A', async (_, before, wait) => {
+        const p = await pair()
+        await before(p, p.b)
+        await settle()
+        failed(p.b, 1)
+        await vi.advanceTimersByTimeAsync(1_000 + wait)
+        for (const dial of [p.pro, p.round]) dial.heard.length = 0
+        turnStarts(p.b, 1)
+        works(p.b, 1)
+        ends(p.b, 1)
+        await settle()
+        for (const dial of [p.pro, p.round]) {
+          expect(dial.heard.map(({ t }) => t).filter((t) => /^turn\.(started|done)$/.test(String(t)))).toEqual(['turn.started', 'turn.done'])
+        }
       })
 
       // A's dial hears B's rows in its sync's answer and in B's post of every row (#5714): either may be lost, and the other
