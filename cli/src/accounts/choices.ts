@@ -329,6 +329,10 @@ function createRound({ store, identity: read, reading }: ChoiceDeps): Round {
   }
 }
 
+/** The home a conversation is in. Claude Code names it as it was typed, so it is looked at, and never compared as text. */
+const homeOf = (transcriptPath: string | null): string | undefined =>
+  /^(.+)[\\/](?:projects|sessions|archived_sessions)[\\/]/.exec(transcriptPath ?? '')?.[1]
+
 /** The account [row]'s agent runs on, of [accounts], the list of its engine: by its home, and where the row has none, as of
  *  an agent started by hand, by the folder its conversation is in. Null: none of them. Rejects when that can't be told, as
  *  while a folder doesn't answer. */
@@ -337,14 +341,14 @@ export async function accountOf(row: AgentView, accounts: readonly Account[], { 
   const added = accounts.filter((account) => account.home !== null)
   const named = added.find((account) => its !== null ? account.home === its : transcriptPath && within(account.home!, transcriptPath))
   if (named) return named
-  const folder = its === null ? null : await see(its)
-  if (its === null ? !transcriptPath : !folder) return null
+  const at = its ?? homeOf(transcriptPath), folder = at && await see(at)
+  if (!folder) return null
   let silent: unknown
   for (const account of [...added, ...accounts.filter((each) => each.home === null)]) {
     const path = account.home ?? defaultFolders(engine as AccountEngine, home, await env())[0]
     try {
       const there = await see(path)
-      if (there && (folder ? isOne(there, folder) : [path, there.path, there.real].some((each) => within(each, transcriptPath!)))) return account
+      if (there && isOne(there, folder)) return account
     } catch (error) { silent = error }
   }
   if (silent) throw silent

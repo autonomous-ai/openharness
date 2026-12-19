@@ -89,9 +89,9 @@ const heldLaunch = (detail: string): Refusal => refuse('NATIVE_LAUNCH_HELD', det
 const answers = async (home: string): Promise<boolean> => !await folderNotAnswering(home)
 export const notAnswering = (): Refusal => refuse('INVALID_HOME', 'The computer this home is on does not answer. Nothing was stopped.')
 
-/** The folder [home] names, whatever links or case it is spelled with; null for none. */
-function realFolder(home: string): string | null {
-  try { return realpathSync.native(home) } catch { return null }
+/** What [path] names, whatever links or case it is spelled with; null for nothing. */
+function real(path: string): string | null {
+  try { return realpathSync.native(path) } catch { return null }
 }
 
 /** The home [engine] runs in with [environment]. Claude Code's is the one its `projects` are in, as its session store says. */
@@ -157,14 +157,16 @@ Promise<{ ok: true; into: HomeLaunch; back: HomeLaunch } | Refusal> {
 
   // The homes the two launches really run in: a row and a request may each leave the default unnamed.
   const from = homeIn(engine, old.launch.environment), to = homeIn(engine, next.launch.environment)
-  const bothAnswer = await answers(from) && await answers(to)
+  const allAnswer = await answers(from) && await answers(to) && await answers(dirname(transcriptPath))
   if (!current()) return changed()
-  if (!bothAnswer) return notAnswering()
-  const realFrom = realFolder(from), realTo = realFolder(to)
+  if (!allAnswer) return notAnswering()
+  const realFrom = real(from), realTo = real(to)
   if (realFrom !== null && realFrom === realTo) return refuse('INVALID_HOME', 'This harness already runs in that home.')
   // Codex names its rollouts by its home's real path, Claude Code its transcripts by the text it was given.
   const inside = engine === 'codex' ? realTo ?? to : to
-  const copy = transcriptIn(transcriptPath, from, inside) ?? (realFrom && transcriptIn(transcriptPath, realFrom, inside))
+  // An engine started by hand names its transcript by the home as it was typed: in other letters, or a Windows short name.
+  const copy = transcriptIn(transcriptPath, from, inside) ?? (realFrom && (transcriptIn(transcriptPath, realFrom, inside)
+    ?? transcriptIn(real(transcriptPath) ?? transcriptPath, realFrom, inside)))
   if (!copy) return unsupported('This conversation is not in the home its harness runs in.')
   if (transcriptSize(copy) !== ask.transcriptBytes) return refuse('CONVERSATION_NOT_COPIED', 'The conversation is not in that home as it was copied.')
   if (transcriptSize(transcriptPath) !== ask.transcriptBytes) return changed()

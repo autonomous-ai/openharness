@@ -346,9 +346,11 @@ describe.each(['claude', 'codex'] as const)('a %s restart into another home', (e
       await refused(row(engine, a), ask(b), 'NATIVE_LAUNCH_HELD', deps)
     })
 
-    it.each(['the new home', 'the old home', 'the default home'])('%s on a computer that does not answer, in 2 s and with no synchronous call on it', async (which) => {
+    it.each(['the new home', 'the old home', 'the default home', 'its transcript'])('%s on a computer that does not answer, in 2 s and with no synchronous call on it', async (which) => {
       const a = home(engine, 'a'), b = home(engine, 'b'), standard = home(engine, join('home', `.${engine}`))
-      const gone = which === 'the new home' ? b : which === 'the old home' ? a : standard
+      const elsewhere = join(root, 'elsewhere')
+      const gone = { 'the new home': b, 'the old home': a, 'the default home': standard }[which] ?? elsewhere
+      const session = row(engine, a, gone === elsewhere ? { transcriptPath: join(elsewhere, `${ID}.jsonl`) } : {})
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
       let asked!: () => void
       const asking = new Promise<void>((resolve) => { asked = resolve })
@@ -359,7 +361,7 @@ describe.each(['claude', 'codex'] as const)('a %s restart into another home', (e
       const deps = world()
       fixture.touched = []
       let reply: unknown
-      const waiting = prepareHomeRestart(deps, row(engine, a), ask(which === 'the default home' ? null : b), always).then((result) => { reply = result })
+      const waiting = prepareHomeRestart(deps, session, ask(which === 'the default home' ? null : b), always).then((result) => { reply = result })
       await asking
       await vi.advanceTimersByTimeAsync(FOLDER_BOUND_MS)
       await waiting
