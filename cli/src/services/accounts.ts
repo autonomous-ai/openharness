@@ -72,11 +72,16 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   })
   const seen = new Map<string, Seen>()
 
+  /** Who is signed in to the account [id]. What its engine said stands for a minute (accounts/identity.ts), and its folder
+   *  can go in that time: then the look says so, here as for a new agent's start ([newAgents]). */
+  const identityOf = (id: string): Identity =>
+    store.isThere(id) ? seen.get(id)?.identity ?? { state: 'unknown' } : { state: 'missing' }
+
   /** Whose [account]'s folder is now. One not read yet, or that can't be, is whose it was. Null: nobody's. */
   function whose({ id, key }: Account): string | null {
-    const identity = seen.get(id)?.identity
-    if (identity?.state === 'in') return identity.key
-    return !identity || identity.state === 'unknown' ? key : null
+    const identity = identityOf(id)
+    if (identity.state === 'in') return identity.key
+    return identity.state === 'unknown' ? key : null
   }
 
   /** The accounts signed in here, each once, with its last reading. */
@@ -159,7 +164,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
       engine,
       accounts: accounts.map(({ id, key: kept, number, name }, i) => {
         const key = keys[i], first = keys.indexOf(key)
-        const identity = seen.get(id)?.identity ?? { state: 'unknown' as const }
+        const identity = identityOf(id)
         const { email, organization, plan } = identity.state === 'in' ? identity : { email: null, organization: null, plan: null }
         return {
           id, key: key ?? kept, number, name, email, organization, plan, state: identity.state, inUse: id === inUse,

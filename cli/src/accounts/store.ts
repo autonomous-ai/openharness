@@ -66,6 +66,8 @@ export interface AccountStore {
   list(engine: AccountEngine): Account[]
   /** The one in use: the one picked, also once its folder has gone, or System default. */
   picked(engine: AccountEngine): { account: Account; there: boolean }
+  /** Whether the last look found the folder of the account [id]. System default has none to lose. */
+  isThere(id: string): boolean
   /** False: no such account, or its folder is gone. */
   use(engine: AccountEngine, id: string): Promise<boolean>
   /** The person read that System default's account is an added one too, and need not be told again while it is. */
@@ -225,6 +227,7 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
         ?? standard(from, engine)
       return { account: shown(folder), there: folder.home === null || folder.linked && folder.there }
     },
+    isThere: (id) => accounts.kept().folders.every((folder) => folder.id !== id || folder.home === null || folder.there),
     use: (engine, id) => change(accounts, (draft) => {
       const ofEngine = draft.folders.filter((folder) => folder.engine === engine)
       const picked = ofEngine.find((folder) => folder.id === id && folder.linked && folder.there && !folder.removed)
