@@ -72,6 +72,11 @@ Map<String, dynamic> _list(
 final _work = _account('work', key: 'w', number: 1, name: 'Work');
 final _lab = _account('lab', key: 'l', number: 2, name: 'Lab');
 final _default = _account('default');
+const _made = EngineAccount(
+  id: 'made',
+  engine: AccountEngine.claude,
+  isDefault: false,
+);
 
 typedef _Asked = ({
   String machine,
@@ -102,13 +107,20 @@ class _Fixture {
         return answer.future;
       },
       foreground: foreground,
+      inSight: inSight,
     );
   }
 
   final online = <String, bool>{};
   final asked = <_Asked>[];
   final foreground = ValueNotifier(true);
+  final inSight = ValueNotifier(true);
   late final AccountsController controller;
+
+  List<String> get lists => [
+    for (final each in asked)
+      if (each.type == 'accounts_list') each.machine,
+  ];
 
   Future<void> answer(int i, Map<String, dynamic> reply) async {
     asked[i].answer.complete(reply);
@@ -303,6 +315,43 @@ void main() {
       },
     );
 
+    test('is read to a bound, whatever a computer lists', () {
+      final many = List.generate(1000, (i) => i);
+      final claude = EngineAccounts.listFrom({
+        'engines': [
+          {
+            'engine': 'claude',
+            'accounts': [
+              for (final i in many)
+                _account(
+                  'a$i',
+                  usage: [
+                    for (final j in many)
+                      _window(1, window: 'model', model: 'm$j'),
+                  ],
+                ),
+            ],
+            'offered': [
+              for (final i in many) {'path': '/made/up/$i'},
+            ],
+            'notHere': [
+              for (final i in many)
+                {'key': 'k$i', 'computers': List.filled(1000, 'book')},
+            ],
+          },
+        ],
+      })!.single;
+      for (final length in [
+        claude.accounts.length,
+        claude.accounts.first.usage!.windows.length,
+        claude.offered.length,
+        claude.notHere.length,
+        claude.notHere.first.computers.length,
+      ]) {
+        expect(length, 64);
+      }
+    });
+
     test('with no usage has none, which is neither 0% nor 100%', () {
       final accounts = EngineAccounts.listFrom(
         _list([
@@ -375,7 +424,7 @@ void main() {
     final f = _Fixture();
     await f.has('studio', [_default, _work]);
     for (final reply in [
-      {'error': 'SERVICE_UNAVAILABLE', 'retryable': true},
+      {'error': 'UNREACHABLE'},
       <String, dynamic>{'engines': 'none'},
     ]) {
       unawaited(f.controller.refresh('studio'));
@@ -395,8 +444,248 @@ void main() {
     unawaited(f.controller.refresh('studio', id: 'default'));
     unawaited(f.controller.refresh('studio', id: 'work'));
     await f.answer(3, _list([_default, _work]));
-    await f.answer(2, {'error': 'SERVICE_UNAVAILABLE'});
+    await f.answer(2, {'error': 'UNREACHABLE'});
     expect(f.controller.statusOf('studio'), AccountsStatus.read);
+  });
+
+  group('a list overtaken by a change', () {
+    final signedOut = {..._work, 'state': 'out'};
+    final read = _account(
+      'work',
+      key: 'w',
+      number: 1,
+      name: 'Office',
+      usage: [_window(12)],
+    );
+
+    test('is read afresh once, so what it had to say is shown', () async {
+      final f = _Fixture();
+      await f.has('studio', [_default, signedOut]);
+      unawaited(f.controller.refresh('studio', id: 'work'));
+      final renamed = f.controller.rename(
+        'studio',
+        f.account('work'),
+        'Office',
+      );
+      await f.answer(
+        2,
+        _list([
+          _default,
+          {...signedOut, 'name': 'Office'},
+        ]),
+      );
+      expect(await renamed, isNull);
+      // It is from before the change, and it alone knows of the sign-in.
+      await f.answer(
+        1,
+        _list([
+          _default,
+          {...read, 'name': 'Work'},
+        ]),
+      );
+      expect(f.account('work').state, AccountState.signedOut);
+      expect(f.lists, hasLength(3));
+      await f.answer(3, _list([_default, read]));
+      expect(f.account('work').state, AccountState.signedIn);
+      expect(f.account('work').name, 'Office');
+      expect(f.lists, hasLength(3));
+    });
+
+    test(
+      'two of them are one more list, and it overtaken is another',
+      () async {
+        final f = _Fixture();
+        await f.has('studio', [_default, _work, _lab]);
+        unawaited(f.controller.refresh('studio', id: 'work'));
+        unawaited(f.controller.refresh('studio', id: 'lab'));
+        unawaited(f.controller.use('studio', f.account('work')));
+        await f.answer(3, _list([_default, _work, _lab]));
+        await f.answer(1, _list([_default, _work, _lab]));
+        await f.answer(2, _list([_default, _work, _lab]));
+        expect(f.lists, hasLength(4));
+        unawaited(f.controller.use('studio', f.account('lab')));
+        await f.answer(5, _list([_default, _work, _lab]));
+        await f.answer(4, _list([_default, _work, _lab]));
+        expect(f.lists, hasLength(5));
+        await f.answer(6, _list([_default, _work, _lab]));
+        expect(f.lists, hasLength(5));
+      },
+    );
+  });
+
+  group('a service that is not there yet', () {
+    const late = <String, dynamic>{
+      'error': 'SERVICE_UNAVAILABLE',
+      'retryable': true,
+    };
+
+    test('is asked again a moment later, and so many times only', () {
+      fakeAsync((async) {
+        final f = _Fixture();
+        var over = false;
+        f.controller.refresh('studio').then((_) => over = true);
+        void answer(Map<String, dynamic> reply) {
+          f.asked.last.answer.complete(reply);
+          async.flushMicrotasks();
+        }
+
+        answer(late);
+        expect(f.asked, hasLength(1));
+        expect(f.controller.statusOf('studio'), AccountsStatus.reading);
+        async.elapse(const Duration(seconds: 1));
+        expect(f.asked, hasLength(2));
+        answer(_list([_default, _work]));
+        expect(
+          (f.controller.statusOf('studio'), over),
+          (AccountsStatus.read, true),
+        );
+
+        unawaited(f.controller.refresh('studio', id: 'work'));
+        for (var i = 0; i < 4; i++) {
+          expect(f.asked, hasLength(3 + i));
+          expect(f.asked.last.payload, {'refresh': 'work'});
+          expect(f.controller.statusOf('studio'), AccountsStatus.read);
+          answer(late);
+          async.elapse(const Duration(seconds: 5));
+        }
+        expect(f.controller.statusOf('studio'), AccountsStatus.failed);
+        expect(f.ids(), ['default', 'work']);
+        async.elapse(const Duration(hours: 2));
+        expect(f.asked, hasLength(6));
+        expect(async.pendingTimers, isEmpty);
+      });
+    });
+
+    for (final (how, ends) in <(String, void Function(_Fixture))>[
+      ('goes', (f) => f.controller.machineGone('studio')),
+      ('is another person\'s', (f) => f.controller.reset()),
+      ('is asked no more', (f) => f.controller.dispose()),
+    ]) {
+      test('is not asked again once its computer $how', () {
+        fakeAsync((async) {
+          final f = _Fixture();
+          var over = false;
+          f.controller.refresh('studio').then((_) => over = true);
+          f.asked.single.answer.complete(late);
+          async.flushMicrotasks();
+          ends(f);
+          async.elapse(const Duration(minutes: 1));
+          expect((f.asked.length, over), (1, true));
+        });
+      });
+    }
+
+    test('is asked by the newer list alone once it has connected again', () {
+      fakeAsync((async) {
+        final f = _Fixture();
+        f.controller.addListener(() {});
+        f.controller.machineConnected('studio');
+        f.asked.single.answer.complete(late);
+        async.flushMicrotasks();
+        // Not through the minute of a reconnect.
+        async.elapse(const Duration(milliseconds: 10));
+        f.controller.remove('studio', _made);
+        f.asked.last.answer.complete({'ok': true});
+        async.flushMicrotasks();
+        expect(f.lists, hasLength(2));
+        async.elapse(const Duration(minutes: 1));
+        expect(f.lists, hasLength(2));
+      });
+    });
+  });
+
+  group('a computer that connects', () {
+    void at(FakeAsync async, Duration later) => async.elapse(later);
+
+    test('is read at once, then once a minute however often it does', () {
+      fakeAsync((async) {
+        final f = _Fixture(computers: ['studio', 'book']);
+        f.controller.addListener(() {});
+        void connects(String id) {
+          f.controller.machineGone(id);
+          f.controller.machineConnected(id);
+          async.flushMicrotasks();
+          for (final each in f.asked) {
+            if (!each.answer.isCompleted) {
+              each.answer.complete(_list([_default]));
+            }
+          }
+          async.flushMicrotasks();
+        }
+
+        connects('studio');
+        connects('book');
+        expect(f.lists, ['studio', 'book']);
+        for (var i = 0; i < 60; i++) {
+          at(async, const Duration(seconds: 5));
+          connects('studio');
+        }
+        expect(
+          f.lists.where((each) => each == 'studio').length,
+          inInclusiveRange(5, 6),
+        );
+        // The last of them is read too, though nothing connects after it.
+        at(async, const Duration(minutes: 1));
+        expect(f.controller.of('studio'), isEmpty);
+        f.asked.last.answer.complete(_list([_default]));
+        async.flushMicrotasks();
+        expect(f.controller.statusOf('studio'), AccountsStatus.read);
+        final before = f.lists.length;
+        at(async, const Duration(hours: 1));
+        expect(f.lists, hasLength(before));
+        expect(async.pendingTimers, isEmpty);
+      });
+    });
+
+    test('a person\'s own refresh is never held back', () {
+      fakeAsync((async) {
+        final f = _Fixture();
+        f.controller.addListener(() {});
+        f.controller.machineConnected('studio');
+        f.controller.machineGone('studio');
+        f.controller.machineConnected('studio');
+        expect(f.lists, hasLength(1));
+        unawaited(f.controller.refresh('studio'));
+        expect(f.lists, hasLength(2));
+        unawaited(f.controller.refresh('studio', id: 'default'));
+        expect(f.lists, hasLength(3));
+        f.controller.reset();
+        expect(async.pendingTimers, isEmpty);
+      });
+    });
+
+    test('out of sight is read on the return, once', () {
+      fakeAsync((async) {
+        final f = _Fixture(computers: ['studio', 'book']);
+        f.controller.addListener(() {});
+        f.inSight.value = false;
+        f.controller.machineConnected('book');
+        f.controller.machineConnected('book');
+        at(async, const Duration(minutes: 10));
+        expect(f.asked, isEmpty);
+        expect(async.pendingTimers, isEmpty);
+        f.inSight.value = true;
+        expect(f.lists, ['book']);
+        f.inSight.value = false;
+        f.inSight.value = true;
+        expect(f.lists, ['book']);
+      });
+    });
+
+    test('and went while it waited is not read', () {
+      fakeAsync((async) {
+        final f = _Fixture();
+        f.controller.addListener(() {});
+        f.controller.machineConnected('studio');
+        f.controller.machineConnected('studio');
+        f.inSight.value = false;
+        f.controller.machineConnected('studio');
+        f.controller.machineGone('studio');
+        f.inSight.value = true;
+        at(async, const Duration(hours: 1));
+        expect(f.lists, hasLength(1));
+      });
+    });
   });
 
   test('the app back in front reads this computer again while somebody looks, unless it just has', () {
@@ -484,7 +773,10 @@ void main() {
         expect([await work, await lab], [null, null]);
         await f.answer(2, _list([onDefault]));
         expect(f.names('book'), ['Office']);
-        // What that computer says later is the word, also another name.
+        // Once that computer has heard it, what it says later is the word, also another name.
+        await f.has('book', [
+          {...onDefault, 'name': 'Office'},
+        ]);
         await f.has('book', [
           {...onDefault, 'name': 'Studio'},
         ]);
@@ -492,6 +784,49 @@ void main() {
         expect(f.names(), [null, 'Office', null]);
       },
     );
+
+    test('is held over a computer that has not heard it, for a minute', () {
+      fakeAsync((async) {
+        final f = _Fixture(computers: ['studio', 'book']);
+        void has(String machine, List<Object?> accounts) {
+          unawaited(f.controller.refresh(machine));
+          f.asked.last.answer.complete(_list(accounts));
+          async.flushMicrotasks();
+        }
+
+        has('studio', [_default, _work]);
+        has('book', [_default, _work]);
+        unawaited(f.controller.rename('studio', f.account('work'), 'Office'));
+        f.asked.last.answer.complete(
+          _list([
+            _default,
+            {..._work, 'name': 'Office'},
+          ]),
+        );
+        async.flushMicrotasks();
+        // Asked after the change, and answered before the other computer told it.
+        has('book', [_default, _work]);
+        expect(f.names('book'), [null, 'Office']);
+        expect(f.names(), [null, 'Office']);
+        // Renamed on that one now: its own word, over the one it has not heard.
+        final book = f.claude('book').accounts.last;
+        unawaited(f.controller.rename('book', book, 'Studio'));
+        f.asked.last.answer.complete(
+          _list([
+            _default,
+            {..._work, 'name': 'Studio'},
+          ]),
+        );
+        async.flushMicrotasks();
+        expect(f.names('book'), [null, 'Studio']);
+        expect(f.names(), [null, 'Studio']);
+        // It never heard that one, so after a minute what it says is so.
+        async.elapse(const Duration(minutes: 1));
+        expect(f.names(), [null, 'Studio']);
+        has('studio', [_default, _work]);
+        expect(f.names(), [null, 'Work']);
+      });
+    });
 
     test('refused goes back, and says so', () async {
       final f = _Fixture(computers: ['studio', 'book']);
@@ -521,6 +856,25 @@ void main() {
   });
 
   group('an order', () {
+    test('is held over a computer that has not heard it', () async {
+      final f = _Fixture(computers: ['studio', 'book']);
+      await f.has('studio', [_default, _work, _lab]);
+      await f.has('book', [_default, _work, _lab]);
+      unawaited(
+        f.controller.order('studio', AccountEngine.claude, ['lab', 'work']),
+      );
+      await f.answer(2, _list([_default, _lab, _work]));
+      await f.has('book', [_default, _work, _lab]);
+      expect(f.ids('book'), ['default', 'lab', 'work']);
+      // Dragged back on that one: the newer order is everywhere's.
+      unawaited(
+        f.controller.order('book', AccountEngine.claude, ['work', 'lab']),
+      );
+      await f.answer(4, _list([_default, _work, _lab]));
+      expect(f.ids('book'), ['default', 'work', 'lab']);
+      expect(f.ids(), ['default', 'work', 'lab']);
+    });
+
     test('shows at once, also on the other computers, where what this one lacks keeps its place', () async {
       final f = _Fixture(computers: ['studio', 'book']);
       final own = _account('own', key: 'o', number: 9, name: 'Own');
@@ -710,6 +1064,35 @@ void main() {
       expect(f.ids(), ['default', 'lab']);
     });
 
+    test('that was in use leaves System default in use', () async {
+      final f = _Fixture();
+      await f.has('studio', [
+        {..._default, 'inUse': false},
+        {..._work, 'inUse': true},
+        _lab,
+      ]);
+      unawaited(f.controller.remove('studio', f.account('work')));
+      await f.answer(1, {'ok': true});
+      expect(
+        f.claude().accounts.where((each) => each.inUse).map((each) => each.id),
+        ['default'],
+      );
+      expect(f.claude().newAgents, 'default');
+      // Another one leaves it as it is.
+      await f.answer(
+        2,
+        _list([
+          {..._default, 'inUse': false},
+          {..._work, 'inUse': true},
+          _lab,
+        ]),
+      );
+      unawaited(f.controller.remove('studio', f.account('lab')));
+      await f.answer(3, {'ok': true});
+      expect(f.account('work').inUse, isTrue);
+      expect(f.account('default').inUse, isFalse);
+    });
+
     test('that was gone already is gone; one refused stays', () async {
       final f = _Fixture();
       await f.has('studio', [_default, _work, _lab]);
@@ -725,6 +1108,23 @@ void main() {
       expect(await used, isNotNull);
       expect(f.ids(), ['default', 'lab']);
     });
+  });
+
+  test('a computer with an older Harness keeps no change waiting', () async {
+    final f = _Fixture(computers: ['studio', 'old']);
+    await f.has('studio', [_default, _work]);
+    unawaited(f.controller.refresh('old'));
+    await f.answer(1, {'error': 'UNSUPPORTED'});
+    unawaited(f.controller.rename('studio', f.account('work'), 'Office'));
+    expect(f.controller.changesWaiting, 1);
+    await f.answer(
+      2,
+      _list([
+        _default,
+        {..._work, 'name': 'Office'},
+      ]),
+    );
+    expect(f.controller.changesWaiting, 0);
   });
 
   group('usageOf', () {
