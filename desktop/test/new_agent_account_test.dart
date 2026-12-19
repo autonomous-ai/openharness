@@ -622,6 +622,104 @@ void main() {
     });
   });
 
+  group('Retry on a clone tile', () {
+    /// Starts a clone there, which fails.
+    Future<void> clone({String engine = 'claude', String? codexHome}) async {
+      await f.app.probeEngines('m');
+      f.daemon.answers['agent_create'] = () async =>
+          _refused('CLONE_UNREACHABLE');
+      expect(
+        await f.create(
+          engine,
+          codexHome: codexHome,
+          project: ProjectFolderRequest.remote(
+            GitHubRepository.parse('https://github.com/acme/repo')!,
+          ),
+        ),
+        isNull,
+      );
+    }
+
+    final retry = find.byKey(const Key('clone-pane-retry'));
+    Future<void> press(WidgetTester tester) async {
+      await tester.tap(retry);
+      await tester.pump();
+      await tester.pump();
+    }
+
+    testWidgets('starts on the account in use by then, and not while it is held', (
+      tester,
+    ) async {
+      f.app.adoptSessionForTest(terminal('a0', []));
+      await mount(tester, f.app);
+      await clone();
+      await tester.pump();
+      expect(f.daemon.created, containsPair('claudeHome', '$_home/claude'));
+
+      f.daemon
+        ..asked.clear()
+        ..gone.add('work');
+      await press(tester);
+      expect(find.text(_goneLine), findsOneWidget);
+      expect(f.daemon.all('accounts_list'), contains({'newAgents': true}));
+      expect(f.daemon.all('agent_create'), isEmpty);
+
+      f.daemon.inUse['claude'] = 'default';
+      await press(tester);
+      expect(find.text(_goneLine), findsNothing);
+      expect(f.daemon.created.keys, isNot(contains('claudeHome')));
+      expect(
+        f.daemon.created,
+        containsPair('repositoryUrl', 'https://github.com/acme/repo.git'),
+      );
+
+      f.daemon
+        ..asked.clear()
+        ..gone.clear()
+        ..inUse['claude'] = 'work';
+      await press(tester);
+      expect(f.daemon.created, containsPair('claudeHome', '$_home/claude'));
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('closed while it asks for the account starts nothing', (
+      tester,
+    ) async {
+      f.app.adoptSessionForTest(terminal('a0', []));
+      await mount(tester, f.app);
+      await clone();
+      await tester.pump();
+      f.daemon.asked.clear();
+      final account = Completer<_Json>();
+      f.daemon.answers['accounts_list'] = () => account.future;
+      await press(tester);
+      expect(retry, findsNothing);
+      final tile = f.app.panes.singleWhere((pane) => pane.clone != null);
+      await f.app.requestClosePane(tile.id);
+      expect(f.app.panes, isNot(contains(tile)));
+      account.complete({
+        'engines': [
+          {'engine': 'claude', 'newAgents': 'default', 'newAgentsHome': null},
+        ],
+      });
+      await tester.pump();
+      expect(f.daemon.asks.toSet(), {'accounts_list'});
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    test('keeps a profile that was picked by hand', () async {
+      await clone(engine: 'codex', codexHome: '/made/up/mine');
+      await pumpEventQueue();
+      f.daemon.asked.clear();
+      f.app.retryClonePane(
+        f.app.panes.singleWhere((pane) => pane.clone != null).id,
+      );
+      await pumpEventQueue();
+      expect(f.daemon.all('accounts_list'), isEmpty);
+      expect(f.daemon.created, containsPair('codexHome', '/made/up/mine'));
+    });
+  });
+
   test('a copy of a harness keeps its account', () async {
     expect(await f.app.cloneAgent('m', 'a0'), isNull);
     expect(f.daemon.created, containsPair('claudeHome', '$_home/other'));
