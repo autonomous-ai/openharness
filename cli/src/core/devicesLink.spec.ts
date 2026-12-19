@@ -9,7 +9,11 @@ import { createServiceLinks } from './serviceLinks.js'
 
 const STATE: DevicesState = {
   desk: ['a1'], foreground: true, swarms: null, unread: [], focus: { voice: null, form: null }, engines: ['claude'], commanders: false,
+  questions: [],
 }
+/** A question an agent asks in its pane, and a dialog its engine waits on, as the core holds them (core/questions.ts). */
+const ASKED = { type: 'commander_question', agentId: 'a1', dbSessionId: 's1', payload: { requestId: 'r1', questions: [{ key: 'go', q: 'Deploy?', options: ['Yes', 'No'] }] } }
+const DIALOG = { type: 'commander_question', agentId: 'a2', dbSessionId: 's2', payload: { requestId: 'd1', questions: [], dialog: 'trust', line: 'Trust this folder?' } }
 
 function link(answer: Record<string, unknown> = {}) {
   const core = fakeCore()
@@ -85,7 +89,7 @@ describe('what the core tells the devices', () => {
 
   it('tells devices started in the core\'s own process the same, as calls on their port', () => {
     const { devices, sent } = link()
-    const started = { desk: vi.fn(), swarms: vi.fn(), unread: vi.fn(), windowFocus: vi.fn(), engines: vi.fn(), commanders: vi.fn() }
+    const started = { card: vi.fn(), desk: vi.fn(), swarms: vi.fn(), unread: vi.fn(), windowFocus: vi.fn(), engines: vi.fn(), commanders: vi.fn() }
     devices.started(started as never)
     expect(started.desk).toHaveBeenCalledWith(['a1'], true)
     expect(started.swarms).toHaveBeenCalledWith(null)
@@ -93,6 +97,8 @@ describe('what the core tells the devices', () => {
     expect(started.windowFocus).toHaveBeenCalledWith({ voice: null, form: null })
     expect(started.engines).toHaveBeenCalledWith(['claude'])
     expect(started.commanders).toHaveBeenCalledWith(false)
+    // No agent asks anything.
+    expect(started.card).not.toHaveBeenCalled()
     expect(sent).toEqual([])
   })
 
@@ -105,8 +111,32 @@ describe('what the core tells the devices', () => {
   it('says everything again when they connect, and nothing to stop: the master stops their process', async () => {
     const { sent, devices, port } = link()
     devices.connected()
-    expect(sent).toEqual([{ type: 'service_event', payload: { ...STATE, kind: 'state' } }])
+    const { questions: _none, ...state } = STATE
+    expect(sent).toEqual([{ type: 'service_event', payload: { ...state, kind: 'state' } }])
     await expect(port.stop()).resolves.toBeUndefined()
+  })
+
+  // Devices that start while an agent asks never heard its card: they hold no question but those told here (#5683).
+  it('says what its agents still ask after that, each question as the card that asked it, each time they connect', () => {
+    let questions: DevicesState['questions'] = [ASKED, DIALOG]
+    const sent: unknown[] = []
+    const devices = createDevicesLink({ core: fakeCore(), notify: (frame) => { sent.push(frame.payload); return true }, call: vi.fn(), state: () => ({ ...STATE, questions }) })
+    const { questions: _none, ...state } = STATE
+    devices.connected()
+    expect(sent).toEqual([{ ...state, kind: 'state' }, { kind: 'card', frame: ASKED }, { kind: 'card', frame: DIALOG }])
+    // One was answered while they were away.
+    sent.length = 0
+    questions = [DIALOG]
+    devices.connected()
+    expect(sent).toEqual([{ ...state, kind: 'state' }, { kind: 'card', frame: DIALOG }])
+  })
+
+  it('says it to devices started in the core\'s own process too, after the rest', () => {
+    const calls: unknown[][] = []
+    const started = Object.fromEntries(['card', 'desk', 'swarms', 'unread', 'windowFocus', 'engines', 'commanders']
+      .map((name) => [name, (...args: unknown[]) => { calls.push([name, ...args]) }]))
+    createDevicesLink({ core: fakeCore(), notify: () => true, call: vi.fn(), state: () => ({ ...STATE, questions: [ASKED, DIALOG] }) }).started(started as never)
+    expect(calls.slice(-3)).toEqual([['commanders', false], ['card', ASKED], ['card', DIALOG]])
   })
 })
 

@@ -2,10 +2,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Asker } from '../core/api.js'
 import type { NeedCard, PinAnswer, ReplyPin } from '../cable/notices.js'
 import { NOTICE_NAME_MAX, NOTICE_REPLY_MAX_BYTES, type NoticeAnswer, type NoticeAnswerOutcome, type NoticePostCard } from '../cable/noticeFrames.js'
-import { NOTICE_POST_WAIT_MS, NoticePosts } from '../cable/noticePosts.js'
+import { NOTICE_POST_WAIT_MS, NoticePosts, rowKindOf } from '../cable/noticePosts.js'
 import { NoticeSyncs } from '../cable/noticeSyncs.js'
 import type { SendOutcome } from '../cable/cableSession.js'
-import { answerNotice, deviceNoticeRequests, laneAsks, NOTICE_SELF_WAIT_MS, postCard, type DeviceNoticesDeps } from './devicesNotices.js'
+import type { RowKind } from '../cable/noticeFrames.js'
+import { Needs } from '../cable/needs.js'
+import { HELD_LINES } from '../cable/paneDelivery.js'
+import {
+  answerNotice, answerRow, deviceNoticeRequests, laneAsks, NOTICE_SELF_WAIT_MS, postAgent, postCard, type DeviceNoticesDeps, type RowPresses,
+} from './devicesNotices.js'
 import { FLEET_UNAVAILABLE, type LaneAnswer } from './fleet.js'
 
 const SELF = 'machine-self'
@@ -19,6 +24,10 @@ const from = (machineId: string): Asker => ({ ...own, machine: { machineId, labe
 const card = (over: Partial<NoticePostCard> = {}): NoticePostCard =>
   ({ id: ID, kind: 'waiting', line: 'Waiting · Merge it?', sound: true, agent: { id: AGENT, name: 'api', engine: 'claude', pane: true }, ...over })
 const post = (over: Record<string, unknown> = {}) => ({ kind: 'post', machineId: B, restored: false, cards: [card()], ...over })
+const ROW = 'u0a1b2c3d'
+const MENU = 'q0a1b2c3d'
+const row = { id: ROW, kind: 'quota', line: 'Usage limit · resets 3:50pm', where: 'Harness', act: 'v', sound: true,
+  agent: { id: AGENT, name: 'api', engine: 'claude', pane: true } }
 
 /** The handlers over a computer whose list holds B, C (unpinned) and itself, with each dep recorded. */
 function setup(over: Partial<DeviceNoticesDeps> = {}) {
@@ -29,7 +38,7 @@ function setup(over: Partial<DeviceNoticesDeps> = {}) {
     listed: (machineId) => [B, C, SELF].includes(machineId),
     linked: (machineId) => machineId === B,
     posted: vi.fn(() => ({ taken: [ID], limited: [], dial: true })),
-    synced: vi.fn(() => ({ post: { kind: 'post' as const, machineId: SELF, restored: true, cards: [] }, gone: [ID] })),
+    synced: vi.fn(() => ({ post: { kind: 'post' as const, machineId: SELF, restored: true, cards: [], rows: [] }, gone: [ID], goneRows: [] })),
     closed: vi.fn(() => 1),
     answered: vi.fn(async () => ({ outcome: 'sent' as const })),
     viewed: vi.fn(async () => {}),
@@ -65,14 +74,14 @@ describe('deviceNoticeRequests', () => {
   it('takes a post from a linked machine of the account', async () => {
     const { deps, requests, logs } = setup()
     expect(await requests.notice_post({ ...post(), requestId: 'r1' }, own, never)).toEqual({ taken: [ID], limited: [], dial: true })
-    expect(deps.posted).toHaveBeenCalledWith(B, { kind: 'post', machineId: B, restored: false, cards: [card()] })
+    expect(deps.posted).toHaveBeenCalledWith(B, { kind: 'post', machineId: B, restored: false, cards: [card()], rows: [] })
     expect(logs).toEqual([])
   })
 
   it('answers a sync from a linked machine of the account', async () => {
     const { deps, requests } = setup()
     expect(await requests.notice_post({ kind: 'sync', machineId: B, held: [ID] }, own, never))
-      .toEqual({ ok: true, post: { kind: 'post', machineId: SELF, restored: true, cards: [] }, gone: [ID] })
+      .toEqual({ ok: true, post: { kind: 'post', machineId: SELF, restored: true, cards: [], rows: [] }, gone: [ID], goneRows: [] })
     expect(deps.synced).toHaveBeenCalledWith(B, { kind: 'sync', machineId: B, held: [ID] })
     expect(deps.posted).not.toHaveBeenCalled()
   })
@@ -83,12 +92,12 @@ describe('deviceNoticeRequests', () => {
     let self = ''
     let land!: () => void
     const viewed = vi.fn(() => new Promise<void>((resolve) => { land = () => { self = SELF; resolve() } }))
-    const synced = vi.fn(() => ({ post: { kind: 'post' as const, machineId: self, restored: true, cards: [] }, gone: [] }))
+    const synced = vi.fn(() => ({ post: { kind: 'post' as const, machineId: self, restored: true, cards: [], rows: [] }, gone: [], goneRows: [] }))
     const { requests } = setup({ self: () => self, viewed, synced })
     const answered = requests.notice_post({ kind: 'sync', machineId: B, held: [] }, own, never)
     expect(synced).not.toHaveBeenCalled()
     land()
-    expect(await answered).toEqual({ ok: true, post: { kind: 'post', machineId: SELF, restored: true, cards: [] }, gone: [] })
+    expect(await answered).toEqual({ ok: true, post: { kind: 'post', machineId: SELF, restored: true, cards: [], rows: [] }, gone: [], goneRows: [] })
     expect(viewed).toHaveBeenCalledTimes(1)
     // Known, nothing is waited for or read again.
     expect(await requests.notice_close({ machineId: B, ids: [ID] }, own, never)).toEqual({ closed: 1 })
@@ -117,6 +126,27 @@ describe('deviceNoticeRequests', () => {
     const { deps, requests } = setup()
     expect(await requests.notice_close({ machineId: B, ids: [ID, '0a1b2c3e'] }, own, never)).toEqual({ closed: 1 })
     expect(deps.closed).toHaveBeenCalledWith(B, [ID, '0a1b2c3e'])
+  })
+
+  // A linked computer's own Needs you rows (#5683) take the cards' two paths: a post that carries them, and a close that
+  // names them.
+  it('takes a post of rows alone, and closes the rows their home names', async () => {
+    const { deps, requests } = setup()
+    expect(await requests.notice_post(post({ cards: [], rows: [row] }), own, never)).toEqual({ taken: [ID], limited: [], dial: true })
+    expect(deps.posted).toHaveBeenCalledWith(B, { kind: 'post', machineId: B, restored: false, cards: [], rows: [row] })
+    expect(await requests.notice_close({ machineId: B, ids: [ROW, ID] }, own, never)).toEqual({ closed: 1 })
+    expect(deps.closed).toHaveBeenCalledWith(B, [ROW, ID])
+  })
+
+  it('takes a post but for its rows of a later CLI\'s kinds, said once a frame in fixed words', async () => {
+    const { deps, requests, logs } = setup()
+    const later = { ...row, id: 'x0a1b2c3d', kind: 'later', line: 'words of a later CLI' }
+    const rows = [later, row, { ...later, id: 'x0a1b2c3e' }]
+    expect(await requests.notice_post(post({ rows }), own, never)).toEqual({ taken: [ID], limited: [], dial: true })
+    expect(deps.posted).toHaveBeenCalledWith(B, expect.objectContaining({ cards: [card()], rows: [row] }))
+    expect(logs).toEqual(['[device] notice · row · unknown kind'])
+    await requests.notice_post(post({ rows }), own, never)
+    expect(logs).toHaveLength(2)
   })
 
   it('answers BAD_REQUEST to a frame past its bounds, or naming another machine, logged once a kind', async () => {
@@ -168,6 +198,61 @@ describe('deviceNoticeRequests', () => {
     expect(answered).toHaveBeenCalledTimes(1)
   })
 
+  // A row's id, unlike a card's, outlives what it asked: a wait keeps it through its prompts, a queued question through the
+  // ones that follow it, a pane dialog asked again has it again. A ✕ on it is not the last one sent again.
+  describe('a ✕ on a row', () => {
+    /** This computer's rows behind the requests, every ✕ it clears counted. */
+    function rowsHere() {
+      let made = 0
+      const needs = new Needs({
+        cards: () => [], remote: () => [], remoteRows: () => [], listed: () => true, voice: () => true, clarify: () => false,
+        place: () => 'Ghostty', engineOf: () => 'claude', claimed: () => false, now: () => 0, clock: () => 0,
+        uuid: () => `${(++made).toString(16).padStart(8, '0')}-`, rules: { clarify: false },
+        times: { opened: (_key, _what, at) => at, moved: () => {}, closed: () => {} },
+      })
+      const ignore = vi.fn<RowPresses['ignore']>((id, kind) => needs.ignore(id, kind === 'wait' ? 'wait' : 'pane'))
+      const presses: RowPresses = {
+        open: (id) => {
+          const open = needs.rows(true).find((each) => each.id === id)
+          const kind = open && rowKindOf(open)
+          return kind && { kind, agentId: open.agentId }
+        },
+        pin: needs.quotaPin.bind(needs), pick: () => false, ignore,
+      }
+      const { requests } = setup({ answered: (_from, answer) => answerRow(presses, { voice: vi.fn() }, answer) })
+      const ids = () => needs.rows(true).map(({ id }) => id)
+      return { needs, ignore, ids, close: (id: string) => requests.notice_answer({ id, close: true }, own, never) }
+    }
+    const prompt = (needs: Needs, n: number) => needs.waits(new Map([[AGENT, { text: `Run ${n}`, prompt: n }]]), false, false, new Set())
+
+    it.each<[string, (needs: Needs, n: number) => void]>([
+      ['a wait\'s next prompt', prompt],
+      ['a queued question that follows', (needs, n) => { needs.pane(AGENT, `request-${n}`, `Question ${n}`, 'question', { follows: true }) }],
+      ['a pane dialog asked again', (needs) => { needs.paneClosed(AGENT); needs.pane(AGENT, 'request-1', 'A dialog', 'dialog') }],
+    ])('clears it each time it is back under its id: %s', async (_, ask) => {
+      const { needs, ids, close } = rowsHere()
+      ask(needs, 1)
+      const [id] = ids()
+      expect(await close(id)).toEqual({ outcome: 'closed' })
+      expect(ids()).toEqual([])
+      ask(needs, 2)
+      expect(ids()).toEqual([id])
+      expect(await close(id)).toEqual({ outcome: 'closed' })
+      expect(ids()).toEqual([])
+    })
+
+    // The lane's second ask of one ✕ (fleet.ts laneAsk): the row is gone as the first is read, so it finds none.
+    it('clears it once when one ✕ comes twice, answering both closed', async () => {
+      const { needs, ignore, ids, close } = rowsHere()
+      prompt(needs, 1)
+      const [id] = ids()
+      expect(await Promise.all([close(id), close(id)])).toEqual([{ outcome: 'closed' }, { outcome: 'closed' }])
+      expect(await close(id)).toEqual({ outcome: 'closed' })
+      expect(ignore).toHaveBeenCalledTimes(1)
+      expect(ids()).toEqual([])
+    })
+  })
+
   // A ✕ is no Reply sent again: within the wait after a Reply on the card it is applied, not told the Reply's outcome.
   it('applies a ✕ that comes within the wait after a Reply on the same card', async () => {
     let send!: (outcome: NoticeAnswerOutcome) => void
@@ -180,6 +265,40 @@ describe('deviceNoticeRequests', () => {
     expect(await reply).toEqual({ outcome: 'sent' })
     expect(await close).toEqual({ outcome: 'closed' })
     expect(answered).toHaveBeenLastCalledWith(B, { id: ID, close: true })
+  })
+
+  // The lane's second ask of a pick (fleet.ts laneAsk) picks once: the menu's choice is typed into the pane once.
+  it('picks once for a host\'s pick sent twice while the first waits', async () => {
+    let pick!: (outcome: NoticeAnswerOutcome) => void
+    const answered = vi.fn(() => new Promise<NoticeAnswerOutcome>((resolve) => { pick = resolve }))
+    const { requests } = setup({ answered })
+    const first = requests.notice_answer({ id: MENU, pick: 'wait' }, own, never)
+    const again = requests.notice_answer({ id: MENU, pick: 'wait' }, own, never)
+    pick({ outcome: 'sent' })
+    expect(await Promise.all([first, again])).toEqual([{ outcome: 'sent' }, { outcome: 'sent' }])
+    expect(answered).toHaveBeenCalledTimes(1)
+  })
+
+  // Upgrade types nothing, so a choice after it on the same row is the first typed (cable/needs.ts pick).
+  it('applies another choice picked on the same row', async () => {
+    const answered = vi.fn(async (): Promise<NoticeAnswerOutcome> => ({ outcome: 'sent' }))
+    const { requests } = setup({ answered })
+    await requests.notice_answer({ id: MENU, pick: 'upgrade' }, own, never)
+    await requests.notice_answer({ id: MENU, pick: 'stop' }, own, never)
+    expect(answered.mock.calls).toEqual([[B, { id: MENU, pick: 'upgrade' }], [B, { id: MENU, pick: 'stop' }]])
+  })
+
+  // A pick is no Reply sent again, nor a ✕: within the wait after either on the same row, it is applied, and the others
+  // after it are too.
+  it('keeps a pick apart from a Reply and a ✕ on the same row', async () => {
+    // Each still on its way: one kept would answer the next.
+    const answered = vi.fn((_from: string, _answer: NoticeAnswer) => new Promise<NoticeAnswerOutcome>(() => {}))
+    const { requests } = setup({ answered })
+    void requests.notice_answer({ id: MENU, reply: 'Yes' }, own, never)
+    void requests.notice_answer({ id: MENU, pick: 'stop' }, own, never)
+    void requests.notice_answer({ id: MENU, close: true }, own, never)
+    expect(answered.mock.calls.map(([, answer]) => answer))
+      .toEqual([{ id: MENU, reply: 'Yes' }, { id: MENU, pick: 'stop' }, { id: MENU, close: true }])
   })
 
   it('forgets an answer not sent, so the person may try again, and keeps one that failed as it went', async () => {
@@ -219,7 +338,7 @@ describe('answerNotice', () => {
   function desk(pinned: PinAnswer = { ok: true, pin }, sent: SendOutcome = { ok: true }, cards: NeedCard[] = [open]) {
     const notices = { open: vi.fn(() => cards), pin: vi.fn(() => pinned), ignored: vi.fn(() => true) }
     const replies = { voice: vi.fn(async () => sent) }
-    return { notices, replies, answer: (answer: NoticeAnswer) => answerNotice(notices, replies, answer) }
+    return { notices, replies, answer: (answer: Parameters<typeof answerNotice>[2]) => answerNotice(notices, replies, answer) }
   }
 
   // The host drops its row on `closed`: a card gone here is never tried again there (final review).
@@ -261,6 +380,83 @@ describe('answerNotice', () => {
   })
 })
 
+describe('answerRow', () => {
+  const pin: ReplyPin = { id: ROW, agentId: AGENT, engine: 'claude', session: 'claude:s1', line: 'Usage limit · resets 3:50pm', at: 1, quota: true }
+  /** This computer's rows, holding one of [kind] under every id, or none. */
+  function desk(kind: RowKind | null, { pinned = { ok: true, pin }, picked = true, sent = { ok: true } }:
+    { pinned?: PinAnswer; picked?: boolean; sent?: SendOutcome } = {}) {
+    const rows = {
+      open: vi.fn<RowPresses['open']>(() => kind === null ? undefined : { kind, agentId: AGENT }),
+      pin: vi.fn<RowPresses['pin']>(() => pinned), pick: vi.fn<RowPresses['pick']>(() => picked), ignore: vi.fn<RowPresses['ignore']>(() => true),
+    }
+    const replies = { voice: vi.fn(async () => sent) }
+    const pressed = () => [rows.pin, rows.pick, rows.ignore, replies.voice].filter((press) => press.mock.calls.length > 0)
+    return { rows, replies, pressed, answer: (answer: NoticeAnswer) => answerRow(rows, replies, answer) }
+  }
+
+  // The host drops its row on `closed`: a row gone here is never tried again there.
+  it.each<NoticeAnswer>([{ id: ROW, reply: 'Yes' }, { id: ROW, close: true }, { id: MENU, pick: 'wait' }])(
+    'answers closed for a row it no longer holds, pressing nothing: %j', async (press) => {
+      const { rows, pressed, answer } = desk(null)
+      expect(await answer(press)).toEqual({ outcome: 'closed' })
+      expect(rows.open).toHaveBeenCalledWith(press.id)
+      expect(pressed()).toEqual([])
+    })
+
+  it.each<RowKind>(['wait', 'question', 'menu', 'dialog', 'quota', 'stopped'])('clears a %s row for a ✕, as a dial\'s ✕ here', async (kind) => {
+    const { rows, replies, answer } = desk(kind)
+    expect(await answer({ id: ROW, close: true })).toEqual({ outcome: 'closed' })
+    expect(rows.ignore).toHaveBeenCalledWith(ROW, kind)
+    expect(replies.voice).not.toHaveBeenCalled()
+  })
+
+  // Cleared already (a dial's ✕ here came first): the row is no longer the person's to answer, so the host drops it.
+  it('answers closed for a ✕ on a row cleared already', async () => {
+    const { rows, answer } = desk('stopped')
+    rows.ignore.mockReturnValue(false)
+    expect(await answer({ id: ROW, close: true })).toEqual({ outcome: 'closed' })
+  })
+
+  it.each<[string, SendOutcome, NoticeAnswerOutcome]>([
+    ['sent', { ok: true }, { outcome: 'sent' }],
+    ['held for a busy agent', { ok: true, queued: true }, { outcome: 'held' }],
+    ['not sent', { ok: false, message: 'api did not answer.' }, { outcome: 'not sent', message: 'api did not answer.' }],
+  ])('sends a Reply on a quota row as a press here does, and says how it went: %s', async (_, sent, outcome) => {
+    const { rows, replies, answer } = desk('quota', { sent })
+    expect(await answer({ id: ROW, reply: 'Go on' })).toEqual(outcome)
+    expect(rows.pin).toHaveBeenCalledWith(ROW, AGENT)
+    expect(replies.voice).toHaveBeenCalledWith(pin, 'Go on')
+  })
+
+  // A quota row that takes no Reply now (its stop named no session, or an answer to it is on its way): it stays.
+  it.each<[PinAnswer, string]>([
+    [{ ok: false, why: 'gone' }, 'Answered elsewhere.'],
+    [{ ok: false, why: 'sending' }, 'Still sending.'],
+  ])('sends nothing for a quota row it cannot pin: %j', async (pinned, message) => {
+    const { replies, answer } = desk('quota', { pinned })
+    expect(await answer({ id: ROW, reply: 'Go on' })).toEqual({ outcome: 'not sent', message })
+    expect(replies.voice).not.toHaveBeenCalled()
+  })
+
+  it.each<[boolean, NoticeAnswerOutcome]>([[true, { outcome: 'sent' }], [false, { outcome: 'not sent' }]])(
+    'picks the menu\'s choice as a dial\'s Send here: taken %s', async (picked, outcome) => {
+      const { rows, replies, answer } = desk('menu', { picked })
+      expect(await answer({ id: MENU, pick: 'upgrade' })).toEqual(outcome)
+      expect(rows.pick).toHaveBeenCalledWith(MENU, 'upgrade')
+      expect(replies.voice).not.toHaveBeenCalled()
+    })
+
+  // The answer rule (#5640): a dial elsewhere answers a quota row's Reply, the menu's pick and a ✕, and nothing else.
+  it.each<[RowKind, NoticeAnswer]>([
+    ...(['wait', 'question', 'menu', 'dialog', 'stopped'] as const).map((kind): [RowKind, NoticeAnswer] => [kind, { id: ROW, reply: 'Yes' }]),
+    ...(['wait', 'question', 'dialog', 'quota', 'stopped'] as const).map((kind): [RowKind, NoticeAnswer] => [kind, { id: ROW, pick: 'wait' }]),
+  ])('presses nothing on a %s row for %j', async (kind, press) => {
+    const { pressed, answer } = desk(kind)
+    expect(await answer(press)).toEqual({ outcome: 'not sent', message: HELD_LINES.question })
+    expect(pressed()).toEqual([])
+  })
+})
+
 describe('laneAsks', () => {
   beforeEach(() => { vi.useFakeTimers() })
   afterEach(() => { vi.useRealTimers() })
@@ -280,11 +476,11 @@ describe('laneAsks', () => {
     const posts = new NoticePosts({
       hosts: () => [{ machineId: B, name: 'Studio' }], noDial: () => {}, ask, open: () => [], self: () => SELF, now: () => 0,
       setTimer: (ms, run) => { const timer = setTimeout(run, ms); return { cancel: () => clearTimeout(timer) } },
-      log: (line) => { logs.push(line) },
+      log: (line) => { logs.push(line) }, syncRows: () => ({ rows: [], gone: [] }),
     })
     expect(await posts.post(card())).toEqual({ taken: false, limited: false, missed: ['Studio'] })
     const syncs = new NoticeSyncs({
-      machines: () => [{ machineId: B, name: 'Studio' }], dialHere: () => true, held: () => [],
+      machines: () => [{ machineId: B, name: 'Studio' }], dialHere: () => true, held: () => [], heldRows: () => [],
       ask: (machineId, payload, timeoutMs) => ask(machineId, 'notice_post', payload, timeoutMs),
       apply: vi.fn(), self: () => SELF, now: () => 0, log: (line) => { logs.push(line) },
     })
@@ -311,5 +507,19 @@ describe('postCard', () => {
   it('cuts the agent\'s name to what a host takes', () => {
     const long = 'ạ'.repeat(NOTICE_NAME_MAX + 1)
     expect(postCard(need, long, false).agent.name).toBe('ạ'.repeat(NOTICE_NAME_MAX))
+  })
+})
+
+describe('postAgent', () => {
+  // A host refuses a longer name with the whole post (noticeFrames.ts), its rows with it.
+  it('cuts a 70-letter name to 64', () => {
+    expect(postAgent(AGENT, 'a'.repeat(70), 'claude', true)).toEqual({ id: AGENT, name: 'a'.repeat(64), engine: 'claude', pane: true })
+  })
+
+  // A host refuses an engine it does not take with the whole post: a row's agent may run any engine (needs.ts NeedRow).
+  it('names only the engines a host takes, and an agent with no name', () => {
+    expect(postAgent(AGENT, undefined, 'codex', false)).toEqual({ id: AGENT, name: 'An agent', engine: 'codex', pane: false })
+    expect(postAgent(AGENT, 'api', 'opencode', true)).toEqual({ id: AGENT, name: 'api', pane: true })
+    expect(postAgent(AGENT, 'api', undefined, true)).toEqual({ id: AGENT, name: 'api', pane: true })
   })
 })

@@ -28,7 +28,8 @@ export type DialogHostId = 'tmux' | 'wezterm' | 'kitty'
 export interface HerdrCandidate { agentId: string; engine: 'claude' | 'codex'; pane: string; working: boolean }
 
 export interface DialogLookDeps {
-  /** The process list the open scan's last look read while a dial is attached (devices.ts openScan): with none, no look. */
+  /** The process list the open scan's last look read while a dial is there for its rows (devices.ts openScan): with none,
+   *  no look. */
   processes(): Promise<readonly RunningProcess[]> | null
   /** Every process a listed agent holds: hooked or found by the scan (ObservedSource.listedPids), or Harness's own. */
   listed(): ReadonlySet<number>
@@ -38,7 +39,7 @@ export interface DialogLookDeps {
   herdr(): readonly HerdrCandidate[]
   /** A herdr pane's visible screen, cut to its bounds; null when it was not read. */
   herdrRead(pane: string): Promise<string | null>
-  /** One process's terminal as ps names it (readTtyName). */
+  /** One process's terminal as ps names it (readTtyName), where the process list names none (RunningProcess.tty). */
   tty(pid: number): Promise<string | undefined>
   hosts: Readonly<Record<DialogHostId, DialogHost>>
   /** The dialog a screen shows: the engine's own screen reader's, when not given. */
@@ -74,7 +75,7 @@ const HOSTS: readonly DialogHostId[] = ['tmux', 'wezterm', 'kitty']
 
 type Engine = 'claude' | 'codex'
 /** Why a row closed: two reads with no dialog, its process gone, a list holding it (or its pane Harness's own), the
- *  last dial gone, or herdr saying its agent works, its dialog answered. */
+ *  last dial gone, here and elsewhere, or herdr saying its agent works, its dialog answered. */
 type Closed = 'read' | 'exit' | 'listed' | 'dial' | 'working'
 
 interface BaseRecord {
@@ -157,9 +158,9 @@ export class DialogLook implements HostSource {
     }
   }
 
-  /** The last dial went or the devices stop: every row closes and every record goes; a look under way rings nothing
-   *  more, and the next look starts anew. The processes never read stay known, each while it runs: what made a process's
-   *  terminal does not change, and the next dial's first look walks none of them again. */
+  /** The last dial went, here and elsewhere, or the devices stop: every row closes and every record goes; a look under way
+   *  rings nothing more, and the next look starts anew. The processes never read stay known, each while it runs: what made
+   *  a process's terminal does not change, and the next dial's first look walks none of them again. */
   clear(): void {
     this.epoch++
     this.running = undefined
@@ -220,7 +221,7 @@ export class DialogLook implements HostSource {
     const due = [...this.records.values()]
       .filter((r) => (r.of === 'herdr' ? !r.working : codex || r.engine !== 'codex') && r.dueAt <= look.start)
       .sort((a, b) => Number(!a.row) - Number(!b.row) || a.dueAt - b.dueAt)
-    await this.findTerminals(due, names, table, look)
+    await this.findTerminals(due, names, table, new Map(rows.map((row) => [row.pid, row.tty])), look)
     const panes = await this.listPanes(due, look)
     let reads = 0
     let found = 0
@@ -310,15 +311,17 @@ export class DialogLook implements HostSource {
     r.row = undefined
   }
 
-  /** The terminal of each due process that has none yet, through a tty read that refuses past LOOK_TTYS_MAX or
-   *  LOOK_MS. One whose reads all answered and found no terminal tmux, WezTerm or kitty made is never read; one with a
+  /** The terminal of each due process that has none yet, as the list names it ([known]), else through a tty read that
+   *  refuses past LOOK_TTYS_MAX or LOOK_MS. One whose reads all answered and found no terminal tmux, WezTerm or kitty made is never read; one with a
    *  read refused or failed (ps past its 1 s under load) waits for the next look. */
   private async findTerminals(due: readonly DialogRecord[], names: readonly ProcessName[],
-    table: ReadonlyMap<number, ProcessName>, look: Look): Promise<void> {
+    table: ReadonlyMap<number, ProcessName>, known: ReadonlyMap<number, string | null | undefined>, look: Look): Promise<void> {
     for (const r of due) {
       if (r.of !== 'process' || r.terminal || !this.holds(r)) continue
       let unanswered = false
       const tty = (pid: number): Promise<string | undefined> => {
+        const named = known.get(pid)
+        if (named !== undefined) return Promise.resolve(named ?? undefined)
         if (look.ttys === LOOK_TTYS_MAX || !this.inTime(look)) {
           unanswered = true
           return Promise.reject(new Error('past the look\'s bounds'))

@@ -74,6 +74,7 @@ const STATE_MODULES: readonly string[] = [
   'dsh/viewerLedger.ts',
   'dsh/catalog.ts',
   'cable/noticeFile.ts',
+  'cable/needsFile.ts',
   'cable/dialUsageFile.ts',
   'cable/notifyMode.ts',
   'cable/dialPortVerdicts.ts',
