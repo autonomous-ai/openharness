@@ -33002,6 +33002,33 @@ describe('the cards between computers of one account', () => {
     expect(row).toMatchObject({ where: 'web · Studio', newAt: expect.any(Number) })
   })
 
+  it('moves a pane agent\'s card that came before the fleet placed it to that agent at its next event, rung once and never twice on a dial', async () => {
+    const { requests } = await linked()
+    lane(() => synced())
+    seen.fleet!.answers.machineOf = (() => '') as never
+    seen.host.watching!(true)
+    const card = farCard({ agent: { id: AGENT2, name: 'web', engine: 'claude', pane: true } })
+    await post(requests, [card])
+    const [{ id, agentId: own }] = remoteRows()
+    expect(own).toMatch(/^n[0-9a-f]{8}$/)
+    expect(calls('question')).toEqual([[own, `shown:${id}`, asQuestion('Waiting · Deploy?')]])
+    // A press on it says where its agent is, as on any card of that computer.
+    const host = seen.dial as unknown as DaemonCableHost
+    expect(await host.openAgent(own, undefined, id)).toEqual({ ok: false, line: { kind: 'on_machine', name: 'Studio' } })
+    // The list places its agent: said again by its computer, it is the one row still, and that agent's next event moves it.
+    seen.fleet!.answers.machineOf = (() => B) as never
+    await post(requests, [card], true)
+    expect(remoteRows()).toMatchObject([{ id, agentId: own }])
+    seen.fleet!.events!({ machineId: B, kind: 'processing', agentId: AGENT2, runKey: 'run-1' } as never)
+    await eventually(() => expect(calls('questionClose')).toEqual([[own, `shown:${id}`]]))
+    expect(remoteRows()).toMatchObject([{ id, agentId: AGENT2 }])
+    expect(calls('question')).toHaveLength(1)
+    // Answered on its computer, it goes from the dials here.
+    await requests.notice_close({ machineId: B, ids: [ID] }, from(B), never)
+    await eventually(() => expect(calls('questionClose').at(-1)).toEqual([AGENT2, `shown:${id}`]))
+    expect(remoteRows()).toEqual([])
+  })
+
   it('gives a pane agent\'s card a row of its own while the fleet places no agent, or fails', async () => {
     const { requests } = await linked()
     lane(() => synced())

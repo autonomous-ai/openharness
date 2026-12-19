@@ -195,9 +195,17 @@ describe('a notice on one computer rings the dials of the account\'s other', () 
 
   /** A's fleet lists B's agents every few seconds while a dial is attached here, and a card of B's pane agent hangs on
    *  that agent on A only once A's fleet places it on B (cable/remoteNotices.ts agentOf): as for an agent that has run a
-   *  while, not one made a moment before its notice. */
-  const placedOnA = (f: Fleet): Promise<unknown> =>
-    until('A\'s fleet to list B\'s agent', () => f.a.daemon.log().includes(`cable: ${f.b.machineId.slice(0, 8)} → 1 agents`) || null, 30_000, 200)
+   *  while, not one made a moment before its notice. The log says the list came; the next list read for a dial, once a
+   *  second, places its agents (fleetRouter.ts listAgentsFlat), and a notice between the two hung on no agent of B's. So
+   *  the dial asks for its list: the first answer may be of a read under way as the list came, the second is not. */
+  const placedOnA = async (f: Fleet): Promise<void> => {
+    await until('A\'s fleet to list B\'s agent', () => f.a.daemon.log().includes(`cable: ${f.b.machineId.slice(0, 8)} → 1 agents`) || null, 30_000, 200)
+    for (const read of ['a list', 'a list read since']) {
+      const since = f.dial!.messages.length
+      f.dial!.send({ t: 'agents.refresh' })
+      await f.dial!.next((m) => m.t === 'agents.end', 20_000, read, since)
+    }
+  }
 
   /** A greets its dials, and B holds its send-only lane: B read the list that names A a dial host. */
   async function attached(f: Fleet): Promise<void> {
