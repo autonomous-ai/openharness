@@ -2789,9 +2789,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   const needs: Needs = new Needs({
     cards: () => notices.needCards(),
     remote: () => remote.cards().filter(({ agentId }) => !remoteAsks(agentId))
-      .map((card) => ({ card, machine: machineName(card.machineId), newAt: remoteNewAt.get(card.row) })),
+      .map((card) => ({ card, machine: machineName(card.machineId), newAt: remoteNewAt(card) })),
     remoteRows: () => remote.remoteRows()
-      .map((row) => ({ row, machine: machineName(row.machineId), newAt: remoteNewAt.get(row.row) })),
+      .map((row) => ({ row, machine: machineName(row.machineId), newAt: remoteNewAt(row) })),
     // A session that is gone takes no words: its card waits off the rows, as it was, until it is listed again (#4829).
     listed: (card) => {
       // Never on a list, so nothing would bring it back: it keeps its row, as it did (P5).
@@ -3210,12 +3210,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
 
   // Another computer's cards on the dials here: each agent's newest as its question, rung once, and every one a row of the
   // dials that say `needs`. Named by that computer's name on this one's list, never the card's.
-  /** The rows still to ring: a card behind its agent's open question rings once that closes, if it is that agent's newest,
-   *  and a wait under a window's tab here as the tab goes (remoteWaitsShown). */
-  const remoteRings = new Set<string>()
-  /** When each rang here, monotonic, by row, that computer's own rows (#5683) among them: a dial that says `needs` rings its
-   *  row by it. */
-  const remoteNewAt = new Map<string, number>()
+  // Each card and row carries when it rang here (RemoteCard.ring): a dial that says `needs` rings its row by it. One is
+  // still to ring while its agent asks something else, if it is that agent's newest card, or under a window's tab here, a
+  // wait (remoteWaitsShown).
+  const remoteNewAt = ({ ring }: RemoteCard | RemoteRow): number | undefined => ring === 'held' ? undefined : ring
   /** Each agent's card on the dials: one question an agent, as a card here (notices.ts faces). */
   const remoteFaces = new Map<string, RemoteCard>()
   const remoteId = (card: RemoteCard): string => `${SHOWN_ONLY_PREFIX}${card.row}`
@@ -3271,11 +3269,11 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     if (!card || (remoteFaces.get(agentId)?.row === card.row && !fresh.has(card.row))) return false
     remoteFaces.set(agentId, card)
     const questions = [{ key: NOTICE_KEY, q: card.line, options: [] }]
-    if (!remoteRings.delete(card.row)) {
+    if (card.ring !== 'held') {
       inOrder(agentId, () => { void cable.hold(agentId, remoteId(card), questions) })
       return true
     }
-    remoteNewAt.set(card.row, monotonic())
+    card.ring = monotonic()
     rung((rings) => rings.waitRang(remoteWait(card), agentId, 'remote', alreadyOnScreen(agentId)))
     tally('alert', 'rule:question', 'question', 0)
     inOrder(agentId, () => { void cable.question(agentId, remoteId(card), questions) })
@@ -3302,8 +3300,6 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   }
   /** That card or row went from the dials here: the person's while its tile is in front, as at a question's close. */
   const remoteClosed = (held: RemoteCard | RemoteRow): void => {
-    remoteRings.delete(held.row)
-    remoteNewAt.delete(held.row)
     if (alreadyOnScreen(held.agentId)) rung((rings) => rings.acted(held.agentId))
     if (!ofStop(held)) rung((rings) => rings.waitClosed(remoteWait(held)))
     else if (!stopHeld(held.agent.id)) remoteStopOver(held.agent.id)
@@ -3312,7 +3308,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   const remoteTaken = ({ kind }: RemoteCard | RemoteRow, rang: boolean): void =>
     log(`[device] notice · take · ${kind} · ${rang ? 'rang' : 'quiet'}`)
   const remoteChanged = ({ rang, shown, closed }: RemoteChange): void => {
-    for (const card of rang) remoteRings.add(card.row)
+    for (const card of rang) card.ring = 'held'
     for (const card of closed) {
       remoteClosed(card)
       if (remoteFaces.get(card.agentId)?.row !== card.row) continue
@@ -3321,7 +3317,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     }
     remoteSay([...rang, ...shown, ...closed].map(({ agentId }) => agentId), new Set(shown.map(({ row }) => row)), closed.length > 0)
     // One behind its agent's open question has not rung yet.
-    for (const card of rang) remoteTaken(card, !remoteRings.has(card.row))
+    for (const card of rang) remoteTaken(card, card.ring !== 'held')
     for (const card of shown) remoteTaken(card, false)
   }
   /** Another computer's row rings here: counted, and as its turn's failure where [card], that turn's card, rang. A pane
@@ -3338,9 +3334,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     const waits = remote.remoteRows().filter(({ kind }) => kind === 'wait')
     const needed = cable.wantsNeeds()
     for (const row of needed && heldOnTab() ? [] : waits) {
-      if (!remoteRings.delete(row.row) || !needed) continue
-      remoteNewAt.set(row.row, monotonic())
-      remoteRowRang(row)
+      if (row.ring !== 'held') continue
+      row.ring = needed ? monotonic() : undefined
+      if (needed) remoteRowRang(row)
     }
     // A card one held back shows while the tab covers it, or once no dial draws it.
     if (waits.length > 0) remoteSay(waits.map(({ agentId }) => agentId))
@@ -3352,8 +3348,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     for (const row of rings) {
       if (covered && row.kind === 'wait') {
         rings.delete(row)
-        remoteRings.add(row.row)
-      } else remoteNewAt.set(row.row, monotonic())
+        row.ring = 'held'
+      } else row.ring = monotonic()
     }
     if (cable.wantsNeeds()) for (const { kind } of added) count((usage) => usage.remoteRow(kind, 'shown'))
     // One a sync's answer showed first is news as its own post rings it.
@@ -3362,7 +3358,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       const end = ofStop(row) && made !== undefined ? endNew(agentId) : undefined
       // The quota row of a stop whose turn's card the dials here were told first takes its place, as this computer's own
       // does (quotaStopped).
-      if (end && kind === 'quota') endReplaced(agentId, row.line, { id: row.row, newAt: remoteNewAt.get(row.row) }, true)
+      if (end && kind === 'quota') endReplaced(agentId, row.line, { id: row.row, newAt: remoteNewAt(row) }, true)
       // Where that card rang it is the ring the person heard, counted as the failed turn it told: the row rings no second
       // time, and a quiet one names its kind alone.
       if (end?.rang && kind === 'quota') {

@@ -32,9 +32,13 @@ export const REMOTE_ROW_ID = /^r[0-9a-f]{8}$/
  *  an answer that left its computer before the close still finds it here (Review Focus 2). */
 const CLOSED_KEEP_MS = 60_000
 
+/** When a card or row rang on the dials here, monotonic, or 'held' while it is still to ring; none for one that came quiet.
+ *  Theirs to say (services/devices.ts), and kept on it, so it goes with it. */
+interface Rung { ring?: number | 'held' }
+
 /** Another machine's card as this host shows it. [row]: its row on the dials. [agentId]: the agent it hangs on here.
  *  [at]: the wall-clock ms it was first shown. */
-export interface RemoteCard {
+export interface RemoteCard extends Rung {
   row: string; machineId: string; id: string; kind: NoticeKind; line: string; full?: string
   agentId: string; agent: NoticePostCard['agent']; sound: boolean; at: number
 }
@@ -43,7 +47,7 @@ export interface RemoteCard {
 export interface RemoteChange { rang: RemoteCard[]; shown: RemoteCard[]; closed: RemoteCard[] }
 
 /** Another machine's own Needs you row as this host shows it, its fields as RemoteCard's and its card's. */
-export interface RemoteRow {
+export interface RemoteRow extends Rung {
   row: string; machineId: string; id: string; kind: RowKind; line: string; where: string
   act: NoticeRowCard['act']; opts?: MenuOpt[]; pick?: boolean
   /** The id here of the row it took the place of, resolved once the whole post is applied, while that row is held. */
@@ -133,8 +137,8 @@ export class RemoteNotices {
     for (const card of post.cards) {
       const held = mine.get(card.id)
       if (held) {
-        // Its row, agent and first showing stay: the dials hold it there already.
-        const fresh = remoteCard(machineId, card, held.row, held.agentId, held.at)
+        // Its row, agent, first showing and ring stay: the dials hold it there already.
+        const fresh = remoteCard(machineId, card, held.row, held.agentId, held.at, held.ring)
         mine.set(card.id, fresh)
         this.rows.set(fresh.row, fresh)
         this.show(fresh, card.sound && !post.restored, rang, shown)
@@ -194,9 +198,9 @@ export class RemoteNotices {
         // A menu in its quota row's place is the same need.
         const need = card.replaces ?? card.id
         const rings = card.sound && !post.restored && !rung.has(need)
-        // A held row keeps its row, agent and first showing: the dials hold it there already.
+        // A held row keeps its row, agent, first showing and ring: the dials hold it there already.
         const fresh = remoteRow(machineId, card, was?.row ?? this.mintRow(), was?.agentId ?? this.agentOf(machineId, card.agent),
-          was?.at ?? this.deps.clock(), was && !rings ? was.made : post.restored || (post.all && !card.sound) ? undefined : now)
+          was?.at ?? this.deps.clock(), was && !rings ? was.made : post.restored || (post.all && !card.sound) ? undefined : now, was?.ring)
         const shown = this.rowIds.has(fresh.row)
         mine.set(card.id, fresh)
         this.rowShelf.machines.set(machineId, mine)
@@ -456,13 +460,14 @@ function closedSince(kept: Map<string, Map<string, number>>, machineId: string, 
 }
 
 function remoteRow(machineId: string, { id, kind, line, where, act, opts, pick, sound, agent }: NoticeRowCard, row: string,
-  agentId: string, at: number, made: number | undefined): RemoteRow {
+  agentId: string, at: number, made: number | undefined, ring: Rung['ring']): RemoteRow {
   return {
     row, machineId, id, kind, line, where, act, ...(opts !== undefined && { opts }), ...(pick !== undefined && { pick }),
-    agentId, agent, sound, at, ...(made !== undefined && { made }),
+    agentId, agent, sound, at, ...(made !== undefined && { made }), ...(ring !== undefined && { ring }),
   }
 }
 
-function remoteCard(machineId: string, { id, kind, line, full, sound, agent }: NoticePostCard, row: string, agentId: string, at: number): RemoteCard {
-  return { row, machineId, id, kind, line, ...(full !== undefined && { full }), agentId, agent, sound, at }
+function remoteCard(machineId: string, { id, kind, line, full, sound, agent }: NoticePostCard, row: string, agentId: string, at: number,
+  ring?: Rung['ring']): RemoteCard {
+  return { row, machineId, id, kind, line, ...(full !== undefined && { full }), agentId, agent, sound, at, ...(ring !== undefined && { ring }) }
 }
