@@ -27,7 +27,8 @@ import { machineListCachePath } from '../device/machineList.js'
 import { readAuthSession } from '../lib/authSession.js'
 import { dialogLine, isPersonDialog } from '../cable/dialogLines.js'
 import type { PersonDialog } from '../engines/facets/screen.js'
-import { accountLines, accountOf, agentAccounts, isOnAnother } from './agentAccounts.js'
+import { accountsFollowed, asksForNext, clockOf, eventFields, eventSaid, limitEnd, waitedSaid, waitEnds, watchedAccount, type Accounts, type Happened, type LimitEnd } from './accountEvents.js'
+import { accountLines, accountOf, agentAccounts, isOnAnother, nextAccountOf, shownOf, type AgentAccount } from './agentAccounts.js'
 import { buildContext, formatContext, type Context, type SpawnCount, type SpawnReason } from './context.js'
 import { formatNext, type NextStep } from './next.js'
 import { ON_MACHINE, PS_USAGE, SHOW_USAGE, WAIT_USAGE } from './readUsage.js'
@@ -114,6 +115,8 @@ held (what only the person can fix), background (idle, with commands it started 
 answer), idle (nothing asked of it), failed, stopped (with its last answer). With --json each line is one JSON object,
 for a program to read. The first line is how it stands now; the same state with new words, or background with a new
 number, is a new line.
+Of its account, by its label: limit (it stopped at a usage limit: which one, and when that resets; needs_person follows,
+unless it is being switched), switched (from which account to which, and who asked) and not_switched (why).
 It hears each change of a harness here as Harness pushes it, as wait does, and looks every 3 s at a cloud harness
 or a harness on another machine. A cloud harness's state is its maker's: Devin Cloud says needs_person both when it
 asks and when it has only finished, so read the words and cloud.providerStatus.
@@ -1597,7 +1600,10 @@ function pushedBy(s: Setup) {
   const lines = new Map<Daemon, { followed: string; ids: Set<string>; on: boolean; refused: boolean }>()
   let changed = false
   let wake: (() => void) | null = null
+  const cut = (): void => { changed = true; wake?.() }
   return {
+    /** Ends the sleep, or the next one, as a push does: something was heard another way (accountEvents.ts). */
+    cut,
     /** Follows [agentIds] on [daemon] (every harness there the verb waits on): true while it pushes their changes. */
     async follow(daemon: Daemon, agentIds: string[]): Promise<boolean> {
       let line = lines.get(daemon)
@@ -1608,9 +1614,7 @@ function pushedBy(s: Setup) {
       followed.followed = key
       followed.ids = new Set(agentIds)
       followed.on = await daemon.watch([...followed.ids], (agentId) => {
-        if (!followed.ids.has(agentId)) return
-        changed = true
-        wake?.()
+        if (followed.ids.has(agentId)) cut()
       }).catch((error) => {
         if (error instanceof AgentClientError) return false
         throw error
@@ -1621,14 +1625,23 @@ function pushedBy(s: Setup) {
     /** [ms], or less when a harness followed changed meanwhile: at once when it changed during the last look. */
     async sleep(ms: number): Promise<void> {
       if (!changed) {
-        const cut = new AbortController()
-        await Promise.race([s.sleep(ms, cut.signal), new Promise<void>((done) => { wake = done })])
+        const ended = new AbortController()
+        await Promise.race([s.sleep(ms, ended.signal), new Promise<void>((done) => { wake = done })])
         wake = null
-        cut.abort()
+        ended.abort()
       }
       changed = false
     },
   }
+}
+
+/** The command that moves [t] to the account [label], from where this verb runs. */
+function switchStep(env: NodeJS.ProcessEnv, t: Target, label: string, away: Away | null): string {
+  const there = t.remote ? away?.word ?? t.machineId : null
+  return step(env, 'switch', addressOf({ machineId: '', agentId: t.frame.id, name: t.frame.name ?? '', engine: '' }), {
+    flag: `--account ${shellWord(label)}${there === null ? '' : ` ${machineOption(there)}`}`,
+    arg: `account: ${JSON.stringify(label)}${there === null ? '' : `, machine: ${JSON.stringify(there)}`}`,
+  })
 }
 
 /** What to do once a wait has ended on [state], with the commands that read it, wait again, and list the stopped ones;
@@ -1662,6 +1675,7 @@ export function waitCommand(argv: readonly string[], deps: ClientDeps = {}): Pro
      *  as any other. `harness new` answers an agent before an engine's install is done, and the harness starts by itself. */
     const following: Asked[] = []
     const gave = new Map<Asked, Settled>()
+    const push = pushedBy(s), accounts = accountsFollowed(s.now, push.cut)
     try {
       const p = flags.has(PROGRAM_TOKEN_FLAG) ? (refuseAgentWithToken(o), programOf(flags, o.where.dataDir)) : null
       // The harness a program's reply typed [after] into (#4393): it is waited on from that input's turn, which has started.
@@ -1709,7 +1723,8 @@ export function waitCommand(argv: readonly string[], deps: ClientDeps = {}): Pro
       }
       const deadline = timeoutMs > 0 ? s.now() + timeoutMs : Infinity
       const settled = new Map<Target, Settled>()
-      const push = pushedBy(s)
+      /** Those that ended at their account's limit. */
+      const atLimit = new Map<Target, LimitEnd>()
       /** Looked at last as working by the daemon's word: its next change, whatever it is, is pushed. */
       const pushedNext = new Set<Target>()
       const sawWorking = new Set<Target>()
@@ -1729,7 +1744,7 @@ export function waitCommand(argv: readonly string[], deps: ClientDeps = {}): Pro
         const active = Date.parse(t.frame.updatedAt ?? '')
         return closedAt !== null && !(active > closedAt + CLOCK_SLACK_MS) ? 'closed' : state
       }
-      const look = async (t: Target, frames: Frame[]): Promise<Settled | null> => {
+      const look = async (t: Target, frames: Frame[]): Promise<Settled | 'limit' | null> => {
         background.delete(t)
         const frame = frames.find((f) => f.id === t.frame.id)
         // Not live: stopped, or gone. Asked of the full list only then. The stopped frame is the one this wait
@@ -1761,7 +1776,9 @@ export function waitCommand(argv: readonly string[], deps: ClientDeps = {}): Pro
         if (screen === 'working') { sawWorking.add(t); idle.delete(t); return null }
         // Idle with background commands still running is not done: its engine tells it when they end, and it usually
         // takes a turn to read them. Their end is pushed by nothing, so it is looked at again each interval.
-        if (running) { background.set(t, running); idle.delete(t); return null }
+        // At its limit it takes no turn, so neither they nor an answer are waited for.
+        const isAtLimit = !!accounts.now(t)?.limit
+        if (running && !isAtLimit) { background.set(t, running); idle.delete(t); return null }
         if (screen === 'needs-input') return 'needs-input'
         if (screen === 'draft' || (screen === null && stateOf(frame) !== 'idle')) { idle.delete(t); return null }
         // Idle, on two looks in a row with the same last turn: a message sent just before is typed within a look,
@@ -1773,6 +1790,7 @@ export function waitCommand(argv: readonly string[], deps: ClientDeps = {}): Pro
         const before = idle.get(t)
         const looks = before && before.turn === key ? before.looks + 1 : 1
         idle.set(t, { turn: key, looks })
+        if (isAtLimit) return looks >= 2 ? 'limit' : null
         // An input not seen taken: idle only after it was seen working, or once its last turn is the one these words asked.
         if (unconfirmed.has(t) && !sawWorking.has(t)) {
           const probe = o.ledger.toldBy({ machineId: o.where.machineId, agentId: PERSON_AGENT_ID }, { machineId: t.machineId, agentId: t.frame.id })?.probe
@@ -1784,6 +1802,19 @@ export function waitCommand(argv: readonly string[], deps: ClientDeps = {}): Pro
         // just started with a task is idle for a moment before the task is typed.
         const age = frame.createdAt ? s.now() - Date.parse(frame.createdAt) : Infinity
         return age > STARTING_MS && looks >= QUIET_LOOKS ? 'idle' : null
+      }
+      /** What [looked] ends the wait with, by where its account stands then. Null: it goes on. */
+      const ends = async (t: Target, looked: Settled | 'limit'): Promise<Settled | null> => {
+        const its = await accounts.fresh(t), end = waitEnds(looked, its)
+        if (end !== 'limit') {
+          // On its way to another account, it is looked at as if for the first time once it is there.
+          if (!end) { pushedNext.delete(t); idle.delete(t) }
+          return end
+        }
+        const engine = t.frame.engine ?? '', { limit } = its!
+        const next = asksForNext(limit!, s.now()) ? await nextAccountOf(t.daemon, engine, t.frame.id) : null
+        atLimit.set(t, limitEnd({ ...its!, limit: limit! }, engineName(engine), s.now(), next, (label) => switchStep(s.env, t, label, away)))
+        return 'needs-input'
       }
       for (;;) {
         for (const a of [...following]) {
@@ -1797,13 +1828,15 @@ export function waitCommand(argv: readonly string[], deps: ClientDeps = {}): Pro
         // Before the looks, so a change during them is kept. Pushed: the harnesses here in a pane. A cloud harness's maker
         // pushes nothing, and another machine's harnesses are not pushed here.
         const pushing = await push.follow(o.daemon, targets.filter((t) => !t.remote && t.frame.location !== 'cloud').map((t) => t.frame.id))
+        accounts.look(targets.filter((t) => !settled.has(t)))
         // One list per connection a round: every harness on this machine shares one; each named on another has its own.
         const lists = new Map<Daemon, Promise<Frame[]>>()
         for (const t of targets) {
           if (settled.has(t)) continue
           const result = await (async () => {
             if (!lists.has(t.daemon)) lists.set(t.daemon, list(t.daemon, false, true))
-            return look(t, await lists.get(t.daemon)!)
+            const looked = await look(t, await lists.get(t.daemon)!)
+            return looked && ends(t, looked)
           })().catch((error) => {
             if (error instanceof AgentClientError && error.code === 'TIMEOUT') return null
             throw error
@@ -1823,7 +1856,10 @@ export function waitCommand(argv: readonly string[], deps: ClientDeps = {}): Pro
         const quiet = pushing && !following.length && targets.every((t) => settled.has(t) || pushedNext.has(t))
         await push.sleep(Math.min(quiet ? PUSHED_BACKSTOP_MS : s.intervalMs, Math.max(0, deadline - s.now())))
       }
-      const results: Array<{ name: string; id: string; state: Settled | 'installing' | 'starting'; detail?: string; cloud?: CloudMeta; backgroundCommands?: number; namedState?: string; failure?: Failure }> = [
+      /** What each was told of its account, as lines under its own. */
+      const told = new Map<string, string[]>()
+      const results: Array<{ name: string; id: string; state: Settled | 'installing' | 'starting'; detail?: string; cloud?: CloudMeta; backgroundCommands?: number; namedState?: string; failure?: Failure }
+        & Partial<AgentAccount> & ReturnType<typeof waitedSaid>['fields']> = [
         ...targets.filter((t) => settled.has(t)).map((t) => {
           const cloud = cloudMeta(t.frame)
           // Held by its background commands at its last look, so it timed out on them.
@@ -1831,8 +1867,10 @@ export function waitCommand(argv: readonly string[], deps: ClientDeps = {}): Pro
           const named = namedStateOf(t.frame)?.sentence
           // Its launch failed on its machine: why, and exit 1. A cloud harness's failure is its maker's.
           const failure = settled.get(t) === 'failed' && t.frame.location !== 'cloud' ? failureOf(t.frame) : undefined
+          const its = accounts.now(t), waited = waitedSaid(its, accounts.news(t), engineName(t.frame.engine ?? ''))
+          told.set(t.frame.id, waited.lines)
           return { name: t.frame.name ?? t.frame.id.slice(0, 8), id: t.frame.id, state: settled.get(t)!, ...(cloud ? { cloud } : {}), ...(running ? { backgroundCommands: running } : {}),
-            ...(named ? { namedState: named } : {}), ...(failure ? { failure } : {}) }
+            ...(named ? { namedState: named } : {}), ...(failure ? { failure } : {}), ...shownOf(its), ...waited.fields }
         }),
         // Not started yet when the wait ended: said as what it waits for, which is what the agent waits on.
         ...following.filter((a) => gave.has(a)).map((a) => {
@@ -1840,8 +1878,11 @@ export function waitCommand(argv: readonly string[], deps: ClientDeps = {}): Pro
           return { name: askedName(a), id: a.row.creation.creationId, state: given === 'timeout' && a.state !== 'failed' ? a.state : given, detail: a.detail }
         }),
       ]
+      const limitOf = (r: (typeof results)[number]): LimitEnd | undefined => [...atLimit].find(([t]) => t.frame.id === r.id)?.[1]
       // A name the verbs take: quoted when it is two words, the id's start when it is a sentence (a session's title).
       const nextOf = (r: (typeof results)[number]): NextStep[] => {
+        const limit = limitOf(r)
+        if (limit) return limit.next
         const at = onAway(addressOf({ machineId: '', agentId: r.id, name: r.name, engine: '' }), away)
         return waitNext(r.state, { read: step(s.env, 'show', at), again: step(s.env, 'wait', at),
           list: step(s.env, 'ps', away ? machineOption(away.word) : '', { flag: '--all', arg: 'all: true' }) }, r.namedState)
@@ -1852,7 +1893,9 @@ export function waitCommand(argv: readonly string[], deps: ClientDeps = {}): Pro
       else for (const r of results) {
         if (r.state === 'closed') { s.out(`${r.name}: closed (you closed it)`); continue }
         const read = step(s.env, 'show', onAway(addressOf({ machineId: '', agentId: r.id, name: r.name, engine: '' }), away))
-        const next = r.state === 'idle' ? `read it: ${read}`
+        const limit = limitOf(r)
+        const next = limit ? limit.said
+          : r.state === 'idle' ? `read it: ${read}`
           : r.state === 'needs-input' ? "it waits on a question or a permission; tell the person, or answer it with harness keys"
           : r.state === 'held' ? `${r.namedState} Only the person can fix this.`
           : r.state === 'timeout' && r.backgroundCommands ? `${backgroundSaid(r.backgroundCommands)}; wait again or read it: ${read}`
@@ -1867,8 +1910,9 @@ export function waitCommand(argv: readonly string[], deps: ClientDeps = {}): Pro
           // answer is still there to read.
           : r.state === 'stopped' ? `it was stopped; its answer is kept: ${read}` : 'it is gone'
         s.out(`${r.name}: ${stateSaid(r.state)} · ${next}`)
+        for (const line of told.get(r.id) ?? []) s.out(line)
         // Gone says nothing of why: whether it was closed is in the list of the stopped ones.
-        if (r.state === 'gone') s.out(formatNext(nextOf(r))!)
+        if (r.state === 'gone' || limit) s.out(formatNext(nextOf(r))!)
       }
       const states = results.map((r) => r.state)
       // A harness its machine refused and a failed cloud harness keep 4, which clients already read.
@@ -1876,6 +1920,7 @@ export function waitCommand(argv: readonly string[], deps: ClientDeps = {}): Pro
         : results.some((r) => r.failure) ? EXIT.failed
         : states.some((x) => x === 'stopped' || x === 'gone' || x === 'failed') ? EXIT.stopped : EXIT.ok
     } finally {
+      accounts.close()
       for (const t of targets) if (t.remote) t.daemon.close()
       o.daemon.close()
     }
@@ -1909,9 +1954,11 @@ const listOrNull = (daemon: Daemon): Promise<Frame[] | null> => list(daemon, fal
 
 /**
  * One harness `watch` follows, by `wait`'s looks (the maker's state for a cloud harness; the daemon's activity, then the
- * screen, then two idle looks on one turn for one here): [say] is told each change once.
+ * screen, then two idle looks on one turn for one here), and by what happens to its account: each change is printed once.
  */
-function follower(s: Setup, o: Opened, h: Target, say: (event: WatchEvent, turn: LastTurn, running: number | null) => void) {
+function follower(s: Setup, o: Opened, h: Target, accounts: Accounts, print: { json: boolean; chars: number; machine?: string }) {
+  const say = (event: WatchEvent, turn: LastTurn, running: number | null): void => printWatch(s, print, h, event, turn, running)
+  const account = watchedAccount(accounts, h, (event, now) => printAccount(s, print, h, event, !accounts.now(h)?.switching, now), s.now)
   /** The last line said, as its event and the turn it spoke of: a line is said only when this changes. */
   let printed: string | null = null
   let sawWorking = false
@@ -1929,8 +1976,9 @@ function follower(s: Setup, o: Opened, h: Target, say: (event: WatchEvent, turn:
   let pushedNext = false
   /** The background commands the last look read: said on its `background`, `done` and `idle` lines. */
   let running: number | null = null
-  /** This round's event: null while it can't be told yet (an idle look not yet confirmed, a state unknown). */
-  const look = async (live: Frame[]): Promise<WatchEvent | null> => {
+  /** This round's event: null while it can't be told yet (an idle look not yet confirmed, a state unknown). `limit`: it is idle, and
+   *  stood at its account's limit when that was last told. */
+  const look = async (live: Frame[]): Promise<WatchEvent | 'limit' | null> => {
     pushedNext = false
     running = null
     const frame = live.find((f) => f.id === h.frame.id)
@@ -1953,7 +2001,8 @@ function follower(s: Setup, o: Opened, h: Target, say: (event: WatchEvent, turn:
     if (screen === 'working' || screen === 'draft') { sawWorking = true; idle = null; pushedNext = endPushed(frame, screen); return 'working' }
     if (screen === 'needs-input') { idle = null; pushedNext = true; return 'needs_person' }
     // Not done while they run (wait's rule); their end is pushed by nothing, so it is looked at again each interval.
-    if (running) { idle = null; return 'background' }
+    const isAtLimit = !!accounts.now(h)?.limit
+    if (running && !isAtLimit) { idle = null; return 'background' }
     if (screen === null && stateOf(frame) !== 'idle') { idle = null; return null }
     // Idle on two looks in a row with the same last turn, as `wait` decides it (#1180).
     const turn = await turnNow()
@@ -1963,6 +2012,7 @@ function follower(s: Setup, o: Opened, h: Target, say: (event: WatchEvent, turn:
     idle = { turn: key, looks }
     if (looks < 2) return null
     pushedNext = true
+    if (isAtLimit) return 'limit'
     if (sawWorking || turn?.answered) return 'done'
     const age = frame.createdAt ? s.now() - Date.parse(frame.createdAt) : Infinity
     if (age > STARTING_MS && looks >= QUIET_LOOKS) return 'idle'
@@ -1973,20 +2023,24 @@ function follower(s: Setup, o: Opened, h: Target, say: (event: WatchEvent, turn:
     target: h,
     pushedNext: (): boolean => pushedNext,
     /** One look at it in [live], its machine's live harnesses now: the event, said when it is news. */
-    async round(live: Frame[]): Promise<WatchEvent | null> {
+    async round(live: Frame[]): Promise<WatchEvent | 'limit' | null> {
       const event = await look(live).catch((error) => {
         // A round that timed out (its machine slow for a moment) is looked at again next round, as `wait` does.
         if (error instanceof AgentClientError && error.code === 'TIMEOUT') return null
         throw error
       })
+      // A limit is said before what the harness is after it, also where that was said already.
+      if (account.tell()) printed = null
       if (!event) return null
       const turn = event !== 'started' && event !== 'idle' && event !== 'background' && event !== 'held' ? await turnNow() : null
       // A `background` line is new when their number changes, a `held` one when its sentence does.
       const key = `${event}\u0000${event === 'working' ? turn?.ask ?? '' : event === 'background' ? running
         : event === 'held' ? namedStateOf(h.frame)?.sentence : keyOf(turn)}`
       if (key !== printed) {
+        const said = await account.saidAs(event)
+        if (!said) { pushedNext = false; return null }
         printed = key
-        say(event, turn, running)
+        if (said !== 'said') say(said, said === event ? turn : await turnNow(), running)
       }
       return event
     },
@@ -2014,21 +2068,22 @@ export function watchCommand(argv: readonly string[], deps: ClientDeps = {}): Pr
     const away = await machineOf(s, s.where(), machine)
     const o = await opened(s)
     let t: Target | null = null
+    const push = pushedBy(s), accounts = accountsFollowed(s.now, push.cut)
     try {
       t = await target(s, o, names[0], away)
       const h = t
       const deadline = timeoutMs > 0 ? s.now() + timeoutMs : Infinity
-      const push = pushedBy(s)
       const pushing = !h.remote && h.frame.location !== 'cloud' && await push.follow(o.daemon, [h.frame.id])
-      const f = follower(s, o, h, (event, turn, running) => printWatch(s, json, chars, h, event, turn, running))
+      const f = follower(s, o, h, accounts, { json, chars })
       for (;;) {
+        accounts.look([h])
         const live = await listOrNull(h.daemon)
         const event = live && await f.round(live)
         if (event === 'stopped') return EXIT.stopped
         if (s.now() >= deadline) return EXIT.timeout
         await push.sleep(Math.min(pushing && live && f.pushedNext() ? PUSHED_BACKSTOP_MS : s.intervalMs, Math.max(0, deadline - s.now())))
       }
-    } finally { if (t?.remote) t.daemon.close(); o.daemon.close() }
+    } finally { accounts.close(); if (t?.remote) t.daemon.close(); o.daemon.close() }
   })
 }
 
@@ -2042,6 +2097,7 @@ export function watchCommand(argv: readonly string[], deps: ClientDeps = {}): Pr
 async function watchMine(s: Setup, json: boolean, chars: number, timeoutMs: number): Promise<number> {
   const o = await opened(s)
   const lines: Daemon[] = []
+  const push = pushedBy(s), accounts = accountsFollowed(s.now, push.cut)
   try {
     const caller = o.caller
     if (!caller) throw new AgentClientError('NOT_YOURS', 'harness watch --mine follows the harnesses an agent started: run it in that agent\'s pane.')
@@ -2070,18 +2126,18 @@ async function watchMine(s: Setup, json: boolean, chars: number, timeoutMs: numb
       }
       for (const frame of ids.map((id) => named(live).find((f) => f.id === id && f.status !== 'stopped')).filter((f): f is Frame & { name: string } => !!f)) {
         const t: Target = { daemon, frame, machineId, machine: labelOf(machineId), yours: true, remote: !here }
-        followers.push(follower(s, o, t, (event, turn, running) => printWatch(s, json, chars, t, event, turn, running, t.machine)))
+        followers.push(follower(s, o, t, accounts, { json, chars, machine: t.machine }))
       }
     }
     if (!followers.length) {
       if (!json) s.out('You have no harnesses running.')
       return EXIT.ok
     }
-    const push = pushedBy(s)
     const pushing = await push.follow(o.daemon, followers.filter((f) => !f.target.remote && f.target.frame.location !== 'cloud').map((f) => f.target.frame.id))
     const deadline = timeoutMs > 0 ? s.now() + timeoutMs : Infinity
     const active = new Set(followers)
     for (;;) {
+      accounts.look([...active].map((f) => f.target))
       const listed = new Map<Daemon, Promise<Frame[] | null>>()
       /** A line to another machine that dropped, whatever it was asked (its list, a turn, a stopped row): its harnesses
        *  are no longer followed and the rest are, so one flaky relay line does not end the wait on every harness. */
@@ -2107,6 +2163,7 @@ async function watchMine(s: Setup, json: boolean, chars: number, timeoutMs: numb
       await push.sleep(Math.min(quiet ? PUSHED_BACKSTOP_MS : s.intervalMs, Math.max(0, deadline - s.now())))
     }
   } finally {
+    accounts.close()
     for (const line of lines) line.close()
     o.daemon.close()
   }
@@ -2116,9 +2173,18 @@ async function watchMine(s: Setup, json: boolean, chars: number, timeoutMs: numb
 const START_HEADER = /^\[from [^\]\n]*, the (?:agent|harness) that started you\. It reads your answer itself\.\]\n\n/
 const withoutStartHeader = (ask: string): string => ask.replace(START_HEADER, '')
 
+/** One `watch` line of its account, with the time it happened. [needsPerson]: a limit leaves it waiting for the person. */
+function printAccount(s: Setup, { json, machine }: { json: boolean; machine?: string }, t: Target, event: Happened, needsPerson: boolean, now?: number): void {
+  const name = t.frame.name ?? t.frame.id.slice(0, 8), agent = engineName(t.frame.engine ?? '')
+  s.out(json ? JSON.stringify({
+    event: event.kind, at: new Date(event.at).toISOString(), name, id: t.frame.id, ...(machine ? { machine } : {}), agent,
+    state: event.kind === 'limit' && needsPerson ? EVENT_STATES.needs_person : stateOf(t.frame), ...eventFields(event),
+  }) : `${clockOf(event.at)} ${name}${machine ? ` @${machine}` : ''}: ${eventSaid(event, agent, now)}`)
+}
+
 /** One `watch` line: a JSON object with `--json`, else the time, the harness, the event and its words. */
-function printWatch(s: Setup, json: boolean, chars: number, t: Target, event: WatchEvent,
-  turn: { ask: string | null; answer: string; tools: number } | null, running: number | null, machine?: string): void {
+function printWatch(s: Setup, { json, chars, machine }: { json: boolean; chars: number; machine?: string }, t: Target, event: WatchEvent,
+  turn: { ask: string | null; answer: string; tools: number } | null, running: number | null): void {
   const text = turn?.answer ?? ''
   const words: Record<string, unknown> = event === 'working' ? { ask: turn?.ask ? withoutStartHeader(turn.ask) : null }
     : event === 'held' ? { namedState: namedStateOf(t.frame)?.sentence }
