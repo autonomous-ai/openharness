@@ -2,6 +2,15 @@
 # relative to cli/src: the specs beside each listed file and those that import one directly for its code.
 # The core's gate (npm run test:core) runs them. Generated: run `npx tsx scripts/gen-core-specs.ts` in cli/;
 # the gate and src/testing/coreSpecs.spec.ts fail while it is out of date.
+accounts/claudeSetup.spec.ts
+accounts/computers.spec.ts
+accounts/exchange.spec.ts
+accounts/files.spec.ts
+accounts/folders.spec.ts
+accounts/identity.spec.ts
+accounts/offered.spec.ts
+accounts/setup.spec.ts
+accounts/store.spec.ts
 agentClient/commands.spec.ts
 agentClient/computerUse.spec.ts
 agentClient/daemon.spec.ts
@@ -987,6 +996,8 @@ scripts/installPs1.spec.ts
 scripts/opencodeCi.spec.ts
 serviceProcess.spec.ts
 services/accountLink.spec.ts
+services/accounts.spec.ts
+services/accountsProcess.spec.ts
 services/agentBrowser.spec.ts
 services/agentBrowser/hostTools.spec.ts
 services/agentBrowser/image.spec.ts
@@ -1057,6 +1068,7 @@ testing/dialAppEval/dialAppEval.spec.ts
 testing/dialAppEval/tierA/steps/codexStore.spec.ts
 testing/dialAppEval/tierA/steps/tmux.spec.ts
 testing/dialAppEval/tierA/world.spec.ts
+testing/fakeEngineAccounts.spec.ts
 testing/fakeEngineHelpProbe.spec.ts
 testing/fixtureStore.spec.ts
 testing/hookInstallOutcome.spec.ts
