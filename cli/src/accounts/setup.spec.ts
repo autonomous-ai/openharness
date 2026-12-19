@@ -695,6 +695,15 @@ describe('on a disk that does not answer', () => {
     expect(there('CLAUDE.md')).toBe('Be very short.')
   })
 
+  it('one skill is left out by count, and the rest comes, at the next call too', ends, async () => {
+    for (const name of ['a', 'b', 'c']) put(`skills/${name}/SKILL.md`, name)
+    silentDisk.path = join(source, 'skills/b')
+    expect(await prepare()).toEqual({ changed: 2, left: 1 })
+    put('skills/c/SKILL.md', 'Changed.')
+    expect(await prepare()).toEqual({ changed: 1, left: 1 })
+    expect([there('skills/a/SKILL.md'), there('skills/c/SKILL.md')]).toEqual(['a', 'Changed.'])
+  })
+
   it('System default\'s folder itself ends the call', ends, async () => {
     put('CLAUDE.md', 'Be short.')
     silentDisk.path = source

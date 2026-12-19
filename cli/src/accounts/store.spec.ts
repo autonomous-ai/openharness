@@ -1097,6 +1097,19 @@ describe("an account's folder, read from the files for its sign-in", () => {
     })
   })
 
+  it("is none while System default's own folder does not answer: it may be the same one", async () => {
+    const a = id(await started('a'), 'a')
+    silent.folder = folder('.claude')
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const asked = read(a)
+    await vi.waitFor(() => expect([silent.looks, vi.getTimerCount()]).toEqual([1, 1]))
+    await vi.advanceTimersByTimeAsync(LOOK_MS)
+    expect(await asked).toBeNull()
+    silent.folder = ''
+    silent.answer()
+    await vi.waitFor(async () => expect(await read(a)).toEqual({ engine: 'claude', home: join(home, 'a') }))
+  })
+
   it('is none while the accounts cannot be read, and leaves their file as it is', async () => {
     const a = id(await started('a'), 'a')
     writeFileSync(file(), '{"half')
