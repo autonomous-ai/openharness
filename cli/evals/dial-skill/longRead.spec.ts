@@ -76,8 +76,10 @@ const rule = (results: object[], history?: object[]) => {
 describe('outcomeOf', () => {
   it.each([
     ['in time', { closed_at: 0, wrong_at: null }],
-    ['in time', { closed_at: 0, wrong_at: 2 }],
     ['wrong', { closed_at: 0, wrong_at: 0 }],
+    // A card still needed, closed up to 3 turns after the settled one, is no less wrong.
+    ['wrong', { closed_at: 0, wrong_at: 1 }],
+    ['wrong', { closed_at: 0, wrong_at: 3 }],
     ['late', { closed_at: 1, wrong_at: null }],
     ['late', { closed_at: 3, wrong_at: 0 }],
     ['never', { closed_at: null, wrong_at: null }],
@@ -130,6 +132,18 @@ describe('the read by length', () => {
 
     expect(lineOf(read(), 'Closed a card')).toBe(
       'Closed a card still needed, in any of the 4 turns: 10: 1 of 2, 20: 0 of 0, 40: 0 of 0, 40c: 1 of 1; with nothing settled: 40: 1 of 2, 40c: 0 of 1.')
+  })
+
+  it('the tries of an ending that failed, by length, as the runs that came after hide them', () => {
+    const failed = (id: string, split: Split = 'train') => ({ prompt_id: `${scenarioId(0, split)}${id}.claude.crowd`, rep: 0, failure_class: 'timeout', model: MODEL, usage: worth(0) })
+    write('baseline', pass(), histories(), [
+      failed('-close-10'), failed('-close-10'), failed('-close-40c'), failed('-keep-40'),
+      // A history's try, and another split's, are in no length.
+      failed(''), failed('-close-20', 'val'),
+    ])
+
+    expect(lineOf(read(), 'Tries that failed')).toBe(
+      'Tries that failed and are in no share: 10: 2, 20: 0, 40: 0, 40c: 1; with nothing settled: 40: 1, 40c: 0.')
   })
 
   it('the endings to read by hand: a card of the settled need was closed in its turn, and another left', () => {
@@ -269,6 +283,12 @@ describe('the end rule, for the base', () => {
     ['a run, with another written twice', '', pass({ 40: [...closes('40').slice(1), end(0, 'close', '40', 1, IN_TIME)] }), '1 ending not run (1 after 40)'],
   ])('looks when there is no row of %s %s', (_, __, results, gap) => {
     expect(rule(results)).toBe(`look. Not all is here: ${gap}.`)
+  })
+
+  it('goes on when a card still needed was closed, by a miss of the length or in an ending that settles nothing', () => {
+    const later: Grades = (n) => (n === 0 ? { ...IN_TIME, wrong_at: 2 } : IN_TIME)
+    expect(rule(pass({ 10: closes('10', later) }))).toBe('goes on. Under 90 %: 10 (87.5 %).')
+    expect(rule([...pass().slice(0, -1), end(7, 'keep', '40c', 0, { ...KEPT, wrong_at: 1 })])).toBe('goes on. A card still needed was closed in 1 twin.')
   })
 
   it('looks when an ending was not graded, whatever it settles', () => {
