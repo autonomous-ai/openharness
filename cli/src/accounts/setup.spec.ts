@@ -10,12 +10,12 @@ import { prepareSetup, type SetupDeps } from './setup.js'
 import type { Account } from './types.js'
 
 /** Each file opened, each copy started, what a copy fails with, by the `/`-separated end of its path, what one waits for
- *  first, and what is done as a link is made. */
-const seen = vi.hoisted(() => ({ opened: [] as string[], copied: [] as string[], fails: {} as Record<string, string>, meanwhile: (_to: string): void | Promise<void> => {}, linking: (): void => {} }))
+ *  first, and what is done as a file is opened and as a link is made. */
+const seen = vi.hoisted(() => ({ opened: [] as string[], copied: [] as string[], fails: {} as Record<string, string>, meanwhile: (_to: string): void | Promise<void> => {}, opening: (_path: string): void => {}, linking: (): void => {} }))
 vi.mock('node:fs/promises', async (real) => (await import('../testing/silentDisk.js')).withSilentDisk(await real()))
 vi.mock('../engines/kit/transcriptOpen.js', async (real) => {
   const actual = await real<typeof import('../engines/kit/transcriptOpen.js')>()
-  return { ...actual, openTranscript: (path: string) => { seen.opened.push(path); return actual.openTranscript(path) } }
+  return { ...actual, openTranscript: (path: string) => { seen.opened.push(path); seen.opening(path); return actual.openTranscript(path) } }
 })
 vi.mock('./files.js', async (real) => {
   const actual = await real<typeof import('./files.js')>()
@@ -48,7 +48,7 @@ beforeEach(() => {
   home = join(root, 'accounts', '1')
   dataDir = join(root, 'data')
   for (const folder of [source, home, dataDir]) mkdirSync(folder, { recursive: true })
-  Object.assign(seen, { opened: [], copied: [], fails: {}, meanwhile: () => {}, linking: () => {} })
+  Object.assign(seen, { opened: [], copied: [], fails: {}, meanwhile: () => {}, opening: () => {}, linking: () => {} })
   logged = []
   for (const level of ['log', 'info', 'warn', 'error'] as const) vi.spyOn(console, level).mockImplementation((...line) => { logged.push(line.map(String).join(' ')) })
 })
@@ -345,6 +345,7 @@ describe('links in System default', () => {
       ['changed', () => put('skills/a/SKILL.md', 'The account\'s.', home)],
       ['added', () => put('skills/a/scripts/mine.sh', 'mine', home)],
       ['deleted', () => rmSync(join(home, 'skills/a/scripts/run.sh'))],
+      ['added as a folder with nothing in it', () => mkdirSync(join(home, 'skills/a/drafts'))],
       ['put in its place as a link', () => { rmSync(join(home, 'skills/a/SKILL.md')); linkFolder(root, join(home, 'skills/a/SKILL.md')) }],
     ])('leaves it when the account has a file %s there, and says so each time', async (_, changes) => {
       const all = () => ['skills/a', 'skills/a/scripts'].map((folder) => readdirSync(join(home, folder)).sort())
@@ -353,6 +354,19 @@ describe('links in System default', () => {
       moves()
       for (let i = 0; i < 2; i++) expect(await prepare()).toEqual(own)
       expect([links('skills/a'), all(), readdirSync(join(home, 'skills'))]).toEqual([null, before, ['a']])
+    })
+
+    it('loses nothing that is written there while it is looked at', async () => {
+      moves()
+      seen.opening = (path) => {
+        if (!path.startsWith(join(home, 'skills'))) return
+        seen.opening = () => {}
+        put('skills/a/notes.md', 'Written meanwhile.', home)
+      }
+      for (let i = 0; i < 3; i++) {
+        await prepare()
+        expect(there('skills/a/notes.md')).toBe('Written meanwhile.')
+      }
     })
 
     it('leaves what a link in the copy leads to as it is', async () => {
