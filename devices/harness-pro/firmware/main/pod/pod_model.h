@@ -270,8 +270,8 @@ pod_state_t pod_model_eff(const pod_model_t *, const pod_agent_t *);
 // frame), else NULL. Without: its stored question until the daemon closes it or the link drops, else "" while a status
 // alone says POD_ASKING, else NULL.
 const char *pod_model_asks(const pod_model_t *, const pod_agent_t *);
-// Advance the model's clock (never backwards), and the wall clock's base with it. Feeds that carry now_ms do it
-// themselves; the renderer calls it.
+// Advance the model's clock (never backwards), and the wall clock's base and the Needs you rows' ages with it. Feeds
+// that carry now_ms do it themselves; the renderer calls it.
 void pod_model_clock(pod_model_t *, uint32_t now_ms);
 bool pod_model_opens_on_recap(const pod_model_t *, const pod_agent_t *);
 

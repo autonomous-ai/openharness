@@ -48,7 +48,8 @@ typedef struct {
     uint8_t opts;
     uint8_t pick;      // the choice picked on this dial: 1 + its index, 0 none; of its id and key across lists
     // How long ago its agent asked (#5735): `ageS` when its id first came (0..99 days), and this Pro's clock then; each
-    // later frame walks the pair forward by the whole seconds since (age_s to 99 days at most).
+    // later frame, and the clock a day on (ht_needs_roll), walks the pair forward by the whole seconds since (age_s to 99
+    // days at most).
     uint32_t age_s, got_ms;
 } ht_need_t;
 typedef struct {
@@ -86,12 +87,17 @@ bool ht_need_proceeds(const ht_need_t *);
 // row rings.
 bool ht_needs_replace(ht_needs_t *, const ht_need_t *rows, int count, int total, uint32_t now);
 // The row's age at `now`, in ms: its age_s and the time since got_ms on this Pro's clock, across the clock's wrap (a frame
-// walks the pair forward, so that is one frame's gap, up to 49.7 days on a quiet link; a time up to a minute ahead of
-// got_ms reads 0). 64 bits: 99 days of ms do not fit 32.
+// and ht_needs_roll walk the pair forward, so that is under a day and a second; a time up to a minute ahead of got_ms
+// reads 0). 64 bits: 99 days of ms do not fit 32.
 uint64_t ht_need_age_ms(const ht_need_t *, uint32_t now);
-// The ms from `then` to `now` on this Pro's clock, up to 49.7 days: a quiet link sends no frame for weeks. A time up to
-// a minute ahead reads 0: pro_app_tick reads the clock before it takes the lock a frame lands under. Every age read
-// from a stamp (a Needs you row's, a Notices entry's) reads it so.
+// Every row whose got_ms is a day old or more at `now`: its whole seconds since move into age_s (to 99 days at most), the
+// ms left in got_ms, so the age it reads stays to the ms. The daemon sends no frame when only ages change: without this a
+// quiet link's gap would pass the 49.7 days ht_since_ms reads and the age fall back. pod_model_clock runs it.
+void ht_needs_roll(ht_needs_t *, uint32_t now);
+// The ms from `then` to `now` on this Pro's clock, across its wrap: a gap over UINT32_MAX - 60000 (49.7 days less a
+// minute) is a time up to a minute ahead and reads 0, as pro_app_tick reads the clock before it takes the lock a frame
+// lands under. Every age read from a stamp (a Needs you row's, a Notices entry's) reads it so; each keeps its gap well
+// under that (a row's rolls daily, an entry lives 6 h).
 uint32_t ht_since_ms(uint32_t now, uint32_t then);
 // The ✕ cleared the row of `id` (#5179): it leaves the list at once, `count` and `total` one less, and its send, `Again`
 // and line with it. An open page goes to the next row that does not proceed, after it first, then before it, whatever its

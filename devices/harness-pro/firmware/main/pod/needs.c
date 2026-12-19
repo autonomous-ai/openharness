@@ -61,6 +61,19 @@ uint32_t ht_since_ms(uint32_t now, uint32_t then)
     const uint32_t d = now - then;
     return d > UINT32_MAX - 60000u ? 0 : d;
 }
+// The row's pair walked to `now` from (age_s, got_ms) by the whole seconds since, the ms left in got_ms: the age it
+// reads stays to the ms, age_s to 99 days at most.
+static void walk(ht_need_t *row, uint32_t age_s, uint32_t got_ms, uint32_t now)
+{
+    const uint32_t on = ht_since_ms(now, got_ms) / 1000u;
+    row->age_s = age_s + on < HT_NEEDS_AGE_MAX_S ? age_s + on : HT_NEEDS_AGE_MAX_S;
+    row->got_ms = got_ms + on * 1000u;
+}
+void ht_needs_roll(ht_needs_t *n, uint32_t now)
+{
+    for (int i = 0; i < n->count; i++)
+        if (ht_since_ms(now, n->row[i].got_ms) >= 86400000u) walk(&n->row[i], n->row[i].age_s, n->row[i].got_ms, now);
+}
 bool ht_needs_replace(ht_needs_t *n, const ht_need_t *rows, int count, int total, uint32_t now)
 {
     char old_id[HT_NEEDS_MAX][sizeof n->row[0].id] = {{0}};
@@ -95,11 +108,8 @@ bool ht_needs_replace(ht_needs_t *n, const ht_need_t *rows, int count, int total
             if (strcmp(old_id[j], row->id)) continue;
             if (old_state[j] == HT_NEED_OPENED || old_state[j] == HT_NEED_ASIDE) row->state = old_state[j];
             row->scroll = old_scroll[j];
-            // When it asked does not move: a later frame's whole seconds would turn 4m back to 3m. Its pair walks forward
-            // by the whole seconds since, the ms left in got_ms, so the time since is one frame's gap (up to 49.7 days).
-            const uint32_t on = ht_since_ms(now, old_got[j]) / 1000u;
-            row->age_s = old_age[j] + on < HT_NEEDS_AGE_MAX_S ? old_age[j] + on : HT_NEEDS_AGE_MAX_S;
-            row->got_ms = old_got[j] + on * 1000u;
+            // When it asked does not move: a later frame's whole seconds would turn 4m back to 3m. Its pair walks on.
+            walk(row, old_age[j], old_got[j], now);
             for (int k = 0; old_pick[j] && !(picked && !strcmp(row->id, n->sending)) && k < row->opts; k++)
                 if (row->opt[k].key + 1 == old_pick[j]) row->pick = (uint8_t)(k + 1);
         }

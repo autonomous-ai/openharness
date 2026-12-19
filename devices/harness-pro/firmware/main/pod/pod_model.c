@@ -160,6 +160,7 @@ void pod_model_clock(pod_model_t *m, uint32_t now_ms) {
         m->clock_set = true;
         unread_expire(m);   // every tick that moves the clock
         wall_roll(&m->wall, now_ms);
+        ht_needs_roll(&m->needs, now_ms);   // the same for each Needs you row's age (#5735)
     }
 }
 
