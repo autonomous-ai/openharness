@@ -13,6 +13,7 @@ import 'package:harness/core/models.dart';
 import 'package:harness/screens/swarm_screen.dart';
 import 'package:harness/shared/theme/app_theme.dart' as grid;
 import 'package:harness/state/app_state.dart';
+import 'package:harness/state/swarm_search.dart';
 import 'package:harness/terminal/terminal_session.dart';
 import 'package:harness/state/terminal_pane.dart';
 import 'package:harness/usage/models_menu_controller.dart';
@@ -155,6 +156,12 @@ class _Computer extends WsConn {
     };
   }
 }
+
+_Json _refused(String why, {int? commands}) => {
+  'error': 'REFUSED',
+  'why': why,
+  'commands': ?commands,
+};
 
 /// A model that a computer of the person's serves, and that any of its agents can run on.
 const _models = {
@@ -367,11 +374,11 @@ class _Window {
   List<String> get heading =>
       words(find.byKey(const ValueKey('model-section:Subscriptions')));
 
+  SwarmSearchController get search =>
+      tester.widget<SwarmSearchResults>(find.byType(SwarmSearchResults)).search;
+
   /// Moves the selection to [account]'s row, as the arrow keys do.
   Future<void> select(String account, {String engine = 'claude'}) async {
-    final search = tester
-        .widget<SwarmSearchResults>(find.byType(SwarmSearchResults))
-        .search;
     final id = 'model:account:$engine:${_id(account, engine: engine)}';
     await tester.tap(find.byKey(const ValueKey('swarm-search-input')));
     while (search.selected?.id != id) {
@@ -740,6 +747,115 @@ void main() {
       await window.tap(window.row('work', engine: 'codex'));
       expect(window.buttons, ['Refresh']);
       expect(studio.asked, isEmpty);
+    });
+
+    for (final (answer, line) in [
+      (_refused('draft'), 'Send or clear your text first'),
+      (
+        _refused('other_copy'),
+        'Work already has another copy of this conversation',
+      ),
+      (_refused('two_panes'), 'Open in another pane. Close that one first.'),
+      (_refused('signed_out'), 'Sign in to Work first'),
+      (_refused('busy'), 'Still working. Try again.'),
+      (_refused('disk'), 'Not enough disk space to switch'),
+      (
+        _refused('lab_refused'),
+        "Claude Code can't continue this conversation on Work",
+      ),
+      (_refused('went_back'), 'Work did not start. Still on System default.'),
+      (_refused('no_room'), 'Work is at its limit'),
+      (const {'error': 'UNSUPPORTED'}, 'Update Harness on Mac Studio.'),
+      (
+        const {'error': 'SERVICE_UNAVAILABLE'},
+        "Couldn't switch the account. Try again.",
+      ),
+    ]) {
+      testWidgets('it stays open and says: $line', (tester) async {
+        final (studio, window) = await opened(tester);
+        studio.switched = answer;
+        await window.tap(window.row('work'));
+        await window.tap(window.button('Switch this pane'));
+        expect(window.open, isTrue);
+        expect(find.text(line), findsOneWidget);
+        // It can be tried again, and the line is of this row alone.
+        expect(window.buttons, ['Switch this pane', 'Refresh']);
+        await window.tap(window.row('default'));
+        expect(find.text(line), findsNothing);
+
+        studio.switched = const {'state': 'waiting'};
+        await window.tap(window.row('work'));
+        await window.tap(window.button('Switch this pane'));
+        expect(studio.asked, [
+          for (var i = 0; i < 2; i++)
+            [
+              'accounts_switch',
+              {'agentId': 'a1', 'to': _id('work')},
+            ],
+        ]);
+        expect(window.open, isFalse);
+      });
+    }
+
+    testWidgets('background commands end only on a second, separate press', (
+      tester,
+    ) async {
+      final (studio, window) = await opened(tester);
+      studio.switched = _refused('commands', commands: 2);
+      await window.tap(window.row('work'));
+      // A double click, the second after the button has its other words.
+      await tester.tap(window.button('Switch this pane'));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(window.button('Switch anyway'));
+      await window.settle();
+      expect(studio.asked, hasLength(1));
+      expect(window.open, isTrue);
+      expect(find.text('2 background commands will stop'), findsOneWidget);
+      expect(window.buttons, ['Switch anyway', 'Refresh']);
+
+      // Another row's button doesn't say it.
+      await window.tap(window.row('default'));
+      await window.tap(window.row('work'));
+      studio.switched = const {'state': 'moving'};
+      await window.tap(window.button('Switch anyway'));
+      expect(studio.asked.last, [
+        'accounts_switch',
+        {'agentId': 'a1', 'to': _id('work'), 'mayEnd': true},
+      ]);
+      expect(studio.asked, hasLength(2));
+      expect(window.open, isFalse);
+    });
+
+    testWidgets('a refusal is read out, also with the details hidden', (
+      tester,
+    ) async {
+      final (studio, window) = await opened(tester);
+      studio.switched = _refused('draft');
+      await window.select('work');
+      window.search.togglePreview();
+      await window.settle();
+      expect(window.search.hasPreview, isFalse);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await window.settle();
+      final said = find.text('Send or clear your text first');
+      expect(said, findsOneWidget);
+      expect(tester.getSemantics(said).flagsCollection.isLiveRegion, isTrue);
+    });
+
+    testWidgets('a refusal after the picker closed is said all the same', (
+      tester,
+    ) async {
+      final (studio, window) = await opened(tester);
+      studio
+        ..thinking = Completer()
+        ..switched = _refused('draft');
+      await window.tap(window.row('work'));
+      await window.tap(window.button('Switch this pane'));
+      await window.close();
+      studio.thinking!.complete();
+      await window.settle();
+      expect(find.text('Send or clear your text first'), findsOneWidget);
+      expect(window.open, isFalse);
     });
 
     for (final (what, change) in [
