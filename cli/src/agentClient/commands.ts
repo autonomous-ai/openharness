@@ -147,9 +147,12 @@ export const EXIT = { ok: 0, failed: 1, usage: 2, needsInput: 3, stopped: 4, ref
 
 /** Not a failure: the caller may not do this. It should not retry; it tells the person or does the work itself.
  *  `TELL_OFF` and `NOT_RUNNING` are `harness tell`'s and `REPLY_OFF` is `harness reply`'s: retried, they are refused
- *  the same. `NOT_IDLE` is not among them: once the harness has finished, the reply is taken. */
+ *  the same. `NOT_IDLE` is not among them: once the harness has finished, the reply is taken. The last two lines are
+ *  `harness switch`'s. */
 export const REFUSED_CODES: ReadonlySet<string> = new Set(['SPAWN_LIMIT', 'TAB_SHARED', 'TURNED_OFF', 'NOT_YOURS', 'TELL_OFF', 'NOT_RUNNING', 'REPLY_OFF',
-  'BAD_TOKEN_FILE', 'NAME_TAKEN', 'ENGINE_NOT_READY', 'CHILDREN_LIVE', 'CHILDREN_UNCHECKED'])
+  'BAD_TOKEN_FILE', 'NAME_TAKEN', 'ENGINE_NOT_READY', 'CHILDREN_LIVE', 'CHILDREN_UNCHECKED',
+  'SAME_LABEL', 'SIGNED_OUT', 'NO_ROOM', 'DRAFT', 'COMMANDS', 'TOO_SOON',
+  'ALREADY', 'TWO_PANES', 'NO_ACCOUNTS'])
 
 /** How this caller starts a harness in a tab it names: a command, or an MCP tool call. */
 export const tabStep = (env: NodeJS.ProcessEnv): string =>
@@ -168,7 +171,8 @@ const stateSaid = (state: string): string => (state === 'needs-input' ? 'needs t
 
 /** Set by `harness mcp` (mcp.ts) for the verbs it runs: their next steps are then named as its tools. */
 export const VIA_MCP_ENV = 'HARNESS_VIA_MCP'
-const TOOL_OF = { ps: 'harness_list', show: 'harness_read', wait: 'harness_wait', close: 'harness_close', tell: 'harness_tell' } as const
+const TOOL_OF = { ps: 'harness_list', show: 'harness_read', wait: 'harness_wait', close: 'harness_close', tell: 'harness_tell',
+  accounts: 'harness_accounts', switch: 'harness_switch' } as const
 
 /**
  * A next step as the caller can take it: the shell's `harness show x`, or the tool `harness mcp` offers for it. An MCP
@@ -215,7 +219,7 @@ export class UsageError extends Error {}
  *  does. */
 export const AGENTS_START_AGENTS_OFF = `Agents may not start harnesses yet. ${askThePersonFirst('agents-start-agents', 'do the work yourself.')}`
 
-const ORPHAN = 'This pane\'s harness is no longer running, so nothing here may close or start harnesses. Only the person can.'
+export const ORPHAN = 'This pane\'s harness is no longer running, so nothing here may close or start harnesses. Only the person can.'
 
 /**
  * A harness the caller asked for that has not started, as its machine says now: still on its way (`installing` while
@@ -275,7 +279,7 @@ export interface Away { word: string; machineId: string; label: string }
  * outside Harness, started `lamp-first-task` on office with `harness new claude @office`, and `show` and `wait` could
  * not reach it: they looked on the lamp alone, and only an agent's starts are recorded for them to follow.
  */
-async function machineOf(s: Setup, where: Where, word: string | null): Promise<Away | null> {
+export async function machineOf(s: Setup, where: Where, word: string | null): Promise<Away | null> {
   if (word === null) return null
   let machine: NewMachine
   try { machine = resolveNewMachine(word, await s.machines()) } catch (error) {
@@ -285,9 +289,11 @@ async function machineOf(s: Setup, where: Where, word: string | null): Promise<A
   return machine.current || machine.machineId === where.machineId ? null : { word, machineId: machine.machineId, label: machine.label }
 }
 
-/** `--machine <name>` as a shell takes it: the name quoted when it has a space (`--machine "Mac mini"`). */
-export const machineOption = (word: string): string =>
-  `--machine ${/^[\w.:-]+$/.test(word) ? word : `"${word.replace(/(["\\$`])/g, '\\$1')}"`}`
+/** [word] as a shell takes it: quoted when it has a space (`"Mac mini"`). */
+export const shellWord = (word: string): string => /^[\w.:-]+$/.test(word) ? word : `"${word.replace(/(["\\$`])/g, '\\$1')}"`
+
+/** `--machine <name>` as a shell takes it. */
+export const machineOption = (word: string): string => `--machine ${shellWord(word)}`
 
 /** A next step's harness, with the machine it was named on: `--machine office lamp-first-task`. */
 const onAway = (name: string, away: Away | null): string => (away ? `${machineOption(away.word)} ${name}` : name)
@@ -453,7 +459,7 @@ function askedLine(env: NodeJS.ProcessEnv, a: Asked, away: Away | null = null): 
 const notStarted = (env: NodeJS.ProcessEnv, a: Asked, away: Away | null = null): AgentClientError =>
   new AgentClientError(a.state === 'failed' ? 'NEVER_STARTED' : 'NOT_STARTED', askedLine(env, a, away))
 
-interface Target { daemon: Daemon; frame: Frame; machineId: string; machine: string; yours: boolean; remote: boolean }
+export interface Target { daemon: Daemon; frame: Frame; machineId: string; machine: string; yours: boolean; remote: boolean }
 
 /** A machine's harnesses by the names the verbs call them: a terminal is the person's, and an unnamed one is its id's start. */
 export const named = (frames: Frame[]) => frames.filter(isAgent).map((f) => ({ ...f, name: f.name || f.id.slice(0, 8) }))
@@ -480,7 +486,7 @@ function oneOf<T extends Frame & { name: string }>(name: string, found: T[]): T 
  * The harness [name] means: one on this machine, else one the caller started on another machine. A live harness
  * is preferred over a stopped one of the same name. With `--machine` ([away]), one on that machine (`targetAway`).
  */
-async function target(s: Setup, o: Opened, name: string, away: Away | null = null): Promise<Target> {
+export async function target(s: Setup, o: Opened, name: string, away: Away | null = null): Promise<Target> {
   if (away) return targetAway(s, o, name, away)
   // Asked for by exactly this name and not started: it, before a harness whose name merely starts so.
   const pending = askedNamed(o, name)

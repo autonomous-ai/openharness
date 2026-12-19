@@ -1,0 +1,201 @@
+/**
+ * `harness switch`: moves an agent, or the one that runs it, to another of the person's accounts on its machine
+ * (docs/plans/2026-12-18-account-switch-design.md, "Agents check quota and switch"). The service there looks the label up
+ * and answers by labels and codes alone (accounts/askByLabel.ts), and the words for them are here.
+ *
+ * No line, no JSON and no request holds an email: one typed for a label is refused before anyone is asked, and an answer
+ * that names an account by what can't be its label is no answer.
+ */
+import { isName } from '../accounts/shared.js'
+import type { SwitchWhy } from '../accounts/types.js'
+import { hour24, localOffsetMin } from '../cable/dialClock.js'
+import { resetWhen } from '../cable/quotaStop.js'
+import { engineName } from '../messages/model.js'
+import { addressOf, EXIT, machineOf, machineOption, opened, ORPHAN, REFUSED_CODES, run, shellWord, step, target, UsageError, wantsJson, words, type Away, type ClientDeps, type Opened, type Setup, type Target } from './commands.js'
+import { AgentClientError } from './daemon.js'
+import type { Frame } from './model.js'
+import type { NextStep } from './next.js'
+
+export const SWITCH_USAGE = `Usage: harness switch [<name>] --account <label> [--machine <name>] [--json]
+
+Moves an agent to another of the person's accounts on its machine: same pane, same conversation. With no name, you:
+it happens when this turn ends. Labels: harness accounts
+Anthropic or OpenAI may see moving at a limit as avoiding it, and lock an account.`
+
+/** The service holds its answer 25 s at most, and the core waits 30 s for it. */
+const ANSWER_MS = 30_000
+/** How long no agent may move one again that an agent moved (accounts/switcher.ts `HOLD_MS`). */
+const HELD_MINUTES = 10
+
+interface Said {
+  /** The agent's name; null when nobody was looked for. */
+  agent: string | null
+  result: 'switched' | 'already_there' | 'waiting' | 'switching' | 'went_back' | 'refused'
+  line: string
+  from?: string | null
+  account?: string | null
+  /** Why not. */
+  code?: string
+  next?: NextStep[]
+}
+
+/** What a line is made of: [name] is the agent's, [to] and [from] are labels, or null where the answer has none. */
+interface Facts {
+  name: string
+  engine: string
+  machine: string
+  to: string | null
+  from: string | null
+  answer: Record<string, unknown>
+  now: number
+  env: NodeJS.ProcessEnv
+  /** The command that moves it back. */
+  back: string
+}
+
+const people = 'Settings ▸ Agents ▸ Accounts'
+const notSwitched = (name: string, why: string): string => `${name} did not switch: ${why}`
+const counted = (n: number, what: string): string => `${n} ${what}${n === 1 ? '' : 's'}`
+const positive = (value: unknown): number | null => Number.isSafeInteger(value) && (value as number) > 0 ? value as number : null
+
+/** When a limit ends, as a dial and the Desktop say it. */
+const until = (at: number, now: number): string =>
+  resetWhen(at, now, { h24: hour24(), offsetMin: localOffsetMin }).replace(/[AP]M$/, (half) => half.toLowerCase())
+
+/** The line of each refusal. Null: without what its line needs it is none of the service's. */
+const REFUSALS: Record<Uppercase<SwitchWhy> | 'UNKNOWN_ACCOUNT' | 'SAME_LABEL' | 'TOO_SOON' | 'ALREADY' | 'NO_ACCOUNTS' | 'NOT_YOURS' | 'NOT_RUNNING' | 'CANCELLED' | 'UNSUPPORTED',
+  (facts: Facts) => string | null> = {
+  UNKNOWN_ACCOUNT: ({ engine, machine, env }) => `No ${engine} account has that name on ${machine}. Run: ${step(env, 'accounts')}`,
+  SAME_LABEL: ({ engine, machine }) => `Two ${engine} accounts have that name on ${machine}. Ask the person to rename one: ${people}.`,
+  SIGNED_OUT: ({ to, machine }) => to && `${to} is not signed in with a subscription on ${machine}. Ask the person: ${people}.`,
+  NO_ROOM({ to, answer: { resetsAt }, now }) {
+    const at = positive(resetsAt)
+    return to && `${to} is at its limit${at === null ? '' : ` until ${until(at, now)}`}.`
+  },
+  DRAFT: ({ name }) => `${name} has unsent text. Ask the person to send or clear it.`,
+  COMMANDS({ answer: { commands } }) {
+    const n = positive(commands)
+    return `${n === null ? 'Background commands' : counted(n, 'background command')} would stop. End ${n === 1 ? 'it' : 'them'} first.`
+  },
+  TOO_SOON({ name, answer: { minutes } }) {
+    const left = positive(minutes)
+    if (left === null) return null
+    return `An agent switched ${name} ${left < HELD_MINUTES ? `${counted(HELD_MINUTES - left, 'minute')} ago` : 'just now'}. Wait ${counted(left, 'minute')}, or ask the person.`
+  },
+  ALREADY: ({ name }) => `${name} is being switched already.`,
+  TWO_PANES: ({ name }) => `${name} is open in another pane. Close that one first.`,
+  NO_ACCOUNTS: ({ name }) => `${name} does not run on an account Harness can switch.`,
+  NOT_YOURS: ({ name }) => `${name} is not yours to switch.`,
+  // As `harness tell` says it.
+  NOT_RUNNING: ({ name }) => `${name} is no longer running: it was closed or stopped. Start a new harness with the whole task.`,
+  WENT_BACK: ({ name, to, from }) => to && `${to} did not start. ${name} is still on ${from ?? 'the account it was on'}, same conversation.`,
+  LAB_REFUSED: ({ engine, to, back }) => to && `${engine} can't continue this conversation on ${to}. Go back: ${back}`,
+  BUSY: ({ name }) => notSwitched(name, 'still working. Try again.'),
+  DISK: ({ name }) => notSwitched(name, 'not enough disk space to switch.'),
+  OTHER_COPY: ({ name, to }) => to && notSwitched(name, `${to} already has another copy of this conversation.`),
+  CANCELLED: ({ name }) => notSwitched(name, 'it was cancelled.'),
+  // It may be on either.
+  UNSURE: ({ name, to }) => to && `Couldn't switch ${name} to ${to}. Check the agent.`,
+  STOPPED: ({ name, to }) => to && `${name} stopped during the switch to ${to}. Its conversation is kept; the person can resume it.`,
+  UNSUPPORTED: ({ machine }) => `Update Harness on ${machine} to switch accounts.`,
+}
+
+/** The answers that are said in another's words: whoever is no owner there is told so by the core or by the service. */
+const SAID_AS = new Map([['OWNER_REQUIRED', 'NOT_YOURS'], ['GUEST_NOT_ALLOWED', 'NOT_YOURS'], ['NOT_YOUR_HARNESS', 'NOT_YOURS'], ['NOT_FOUND', 'NOT_RUNNING']])
+
+export function switchCommand(argv: readonly string[], deps: ClientDeps = {}): Promise<number> {
+  return run(SWITCH_USAGE, deps, wantsJson, argv, async (s) => {
+    const { names, flags, machine } = words(argv, { '--account': 'value', '--json': 'flag' })
+    const label = String(flags.get('--account') ?? '').trim(), json = flags.has('--json')
+    if (names.length > 1) throw new UsageError('Switch one harness at a time.')
+    if (!label) throw new UsageError('Name the account: --account <label>.')
+    if (label.includes('@')) {
+      return say(s, json, { agent: null, result: 'refused', code: 'UNKNOWN_ACCOUNT', line: `Use the account's label, never its email. Run: ${step(s.env, 'accounts')}` })
+    }
+    const away = await machineOf(s, s.where(), machine)
+    if (away && !names.length) throw new UsageError(`Name the harness to switch on ${away.label}.`)
+    const o = await opened(s)
+    let t: Target | null = null
+    try {
+      const own = ownTarget(o)
+      if (!names.length && !own) {
+        const named = step(s.env, 'switch', '<name>', accountOption(null))
+        return say(s, json, { agent: null, result: 'refused', code: 'NOT_IN_PANE', line: `You are not in a Harness pane. Name an agent: ${named}` })
+      }
+      if (o.orphan) throw new AgentClientError('NOT_YOURS', ORPHAN, 'ORPHAN')
+      t = names.length ? await target(s, o, names[0], away) : own!
+      const self = !!own && t.machineId === own.machineId && t.frame.id === own.frame.id
+      return say(s, json, await asked(s, t, { label, by: o.caller ? 'agent' : 'tap', ...(self ? { self } : {}) }, commandsFor(s, t, names[0], away)))
+    } finally { if (t?.remote) t.daemon.close(); o.daemon.close() }
+  })
+}
+
+/** The harness whose pane this is. Null: none, as an agent outside Harness has no pane to be moved in. */
+function ownTarget({ caller, frames, daemon, where, machine }: Opened): Target | null {
+  const frame: Frame | undefined = caller ? frames.find(({ id }) => id === caller.agentId) : undefined
+  return frame && caller ? { daemon, frame: { ...frame, name: caller.name }, machineId: where.machineId, machine, yours: false, remote: false } : null
+}
+
+/** `target` gives every harness it finds a name. */
+const nameOf = (t: Target): string => t.frame.name!
+
+interface Command { flag: string; arg: string }
+
+/** A verb about [t] as it works from where it is printed: by the name every verb gives it, or by its id where it was named by
+ *  that (another may have its name), and on its machine, whether that was typed or not. */
+function commandsFor(s: Setup, t: Target, typed: string | undefined, away: Away | null): (verb: 'wait' | 'switch', ...options: Command[]) => string {
+  const { id } = t.frame, name = nameOf(t), isByName = typed === undefined || name.toLowerCase().startsWith(typed.trim().toLowerCase())
+  const address = addressOf({ machineId: '', agentId: id, name: isByName ? name : '', engine: '' })
+  const there = t.remote ? away?.word ?? t.machineId : null
+  return (verb, ...options) => {
+    const all = there === null ? options : [...options, { flag: machineOption(there), arg: `machine: ${JSON.stringify(there)}` }]
+    return step(s.env, verb, address, { flag: all.map(({ flag }) => flag).join(' '), arg: all.map(({ arg }) => arg).join(', ') })
+  }
+}
+
+const accountOption = (label: string | null): Command => label === null ? { flag: '--account <label>', arg: 'account: "<label>"' }
+  : { flag: `--account ${shellWord(label)}`, arg: `account: ${JSON.stringify(label)}` }
+
+async function asked(s: Setup, t: Target, want: { label: string; by: 'agent' | 'tap'; self?: true }, command: ReturnType<typeof commandsFor>): Promise<Said> {
+  const name = nameOf(t)
+  // Its machine has no agent of that id to be asked about.
+  const answer: Record<string, unknown> = t.frame.location === 'cloud' ? { error: 'NO_ACCOUNTS' }
+    : await t.daemon.request('accounts_switch', { agentId: t.frame.id, ...want }, ANSWER_MS)
+  const { error, state } = answer, account = labelIn(answer.account), from = labelIn(answer.from)
+  if (error === 'SERVICE_UNAVAILABLE') throw new AgentClientError(error, 'Harness did not answer accounts_switch in time. Try again.')
+  if (error === 'INTERNAL' || error === 'SERVICE_FAILED') throw new AgentClientError(error, `Could not switch ${name}.`)
+  if (error === undefined && account) {
+    const its = { agent: name, from, account }, wait = command('wait')
+    const next = [{ run: wait, when: 'to hear how it ended' }], hear = `To hear how it ended: ${wait}`
+    // To wait for itself would be to wait for the end of its own turn: how it ended is its next message.
+    if (want.self && (state === 'waiting' || state === 'moving')) {
+      return { ...its, result: 'waiting', line: `Switches to ${account} when this turn ends, in the same conversation. Then you are told to go on.` }
+    }
+    switch (state) {
+      case 'waiting': return { ...its, result: 'waiting', next, line: `${name} switches to ${account} when its turn ends, within 30 minutes. ${hear}` }
+      case 'moving': return { ...its, result: 'switching', next, line: `${name} is still switching to ${account}. ${hear}` }
+      case 'done': return { ...its, result: 'switched', line: `${name} is on ${account} now, same conversation.` }
+      case 'already': return { ...its, result: 'already_there', line: `${name} is already on ${account}.` }
+    }
+  }
+  const facts: Facts = {
+    name, engine: engineName(t.frame.engine ?? ''), machine: t.machine, to: account, from, answer, now: s.now(), env: s.env,
+    back: command('switch', accountOption(from)),
+  }
+  const code = SAID_AS.get(String(error)) ?? String(error), line = isRefusal(code) ? REFUSALS[code](facts) : null
+  // A Harness from before labels knows no such request, or refuses its shape and moves nothing.
+  return line ? { agent: name, result: code === 'WENT_BACK' ? 'went_back' : 'refused', from, account, code, line }
+    : { agent: name, result: 'refused', code: 'UNSUPPORTED', line: REFUSALS.UNSUPPORTED(facts)! }
+}
+
+const isRefusal = (code: string): code is keyof typeof REFUSALS => Object.hasOwn(REFUSALS, code)
+
+/** Another machine's word is taken for a label only where it can be one. */
+const labelIn = (value: unknown): string | null => typeof value === 'string' && isName(value) && !value.includes('@') ? value : null
+
+function say(s: Setup, json: boolean, { agent, result, line, from = null, account = null, code, next }: Said): number {
+  if (json) s.out(JSON.stringify({ agent, result, from, account, ...(code ? { code, detail: line } : {}), ...(next ? { next } : {}) }))
+  else (code ? s.err : s.out)(line)
+  if (!code) return EXIT.ok
+  return code === 'NOT_IN_PANE' ? EXIT.usage : REFUSED_CODES.has(code) ? EXIT.refused : EXIT.failed
+}
