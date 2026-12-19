@@ -6,7 +6,7 @@
  * Mac (2026-12-19), and four wait together.
  */
 import { createHash } from 'node:crypto'
-import { open, rename, stat, unlink, type FileHandle } from 'node:fs/promises'
+import { open, rename, stat, symlink, unlink, type FileHandle } from 'node:fs/promises'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { openTranscript } from '../engines/kit/transcriptOpen.js'
 import { RENAME_TRIES, RENAME_WAIT_MS } from '../lib/secureState.js'
@@ -121,6 +121,20 @@ export function copyFile(from: string, to: string, { mode, size = Infinity, io =
       throw error
     }
   })
+}
+
+/** A link to [target] as [to], in the place of what is there. [folder]: it leads to one. On Windows that is a junction, which
+ *  anybody may make; a file's link needs a right there, and rejects with `EPERM` without it. */
+export async function makeLink(target: string, to: string, folder: boolean): Promise<void> {
+  const part = partOf(to)
+  await drop(part, process.platform)
+  try {
+    await symlink(target, part, folder ? 'junction' : 'file')
+    await onceFree(process.platform, () => rename(part, to))
+  } catch (error) {
+    await drop(part, process.platform).catch(() => {}) // The link's own failure is the answer, removed or not.
+    throw error
+  }
 }
 
 /** What a process that died in a copy to [to] left half written. */

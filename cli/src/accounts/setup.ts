@@ -7,8 +7,8 @@
  */
 import { createHash } from 'node:crypto'
 import type { Stats } from 'node:fs'
-import { lstat, mkdir, readdir, realpath, stat } from 'node:fs/promises'
-import { dirname, join, posix, relative, sep } from 'node:path'
+import { lstat, mkdir, readdir, readlink, realpath, stat, unlink } from 'node:fs/promises'
+import { dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path'
 import { openTranscript } from '../engines/kit/transcriptOpen.js'
 import { pooled } from '../lib/github.js'
 import { errorKind } from '../lib/log.js'
@@ -16,7 +16,7 @@ import { staysInside, within } from '../lib/pathContainment.js'
 import { atomicWriteFileAsync, atomicWriteJsonAsync, jsonObject, requireState } from '../lib/secureState.js'
 import { claudeSetup } from './claudeSetup.js'
 import { codexSetup } from './codexSetup.js'
-import { COPIES_AT_ONCE, copyFile, readSettings, removePart } from './files.js'
+import { COPIES_AT_ONCE, copyFile, makeLink, readSettings, removePart } from './files.js'
 import type { Account, AccountEngine } from './types.js'
 
 /** What an engine has to bring. Every path is `/`-separated, from the engine's folder. */
@@ -79,7 +79,8 @@ interface FileRecord extends Looked { hash?: string }
 interface KeysRecord extends Looked { withKey: number; hashes: Map<string, string> }
 interface SetupRecord { files: Map<string, FileRecord>; merged: Map<string, KeysRecord> }
 
-interface Found { path: string; from: string; size: number; time: number }
+/** `link`: it is one, to `target`. */
+interface Found { path: string; from: string; size: number; time: number; link?: { target: string; folder: boolean } }
 /** `cut`: the call before this one ended before it said what it wrote. */
 interface ToCopy extends Found { cut: boolean }
 interface ToMerge { file: MergedFile; from: string; look: Looked; cut: boolean }
@@ -121,7 +122,7 @@ async function bringSetup(id: string, engine: AccountEngine, home: string, part:
     else leave(errorKind(error))
   }
 
-  const found = await filesOf({ part, source, real, above: [real, realHome], most, leave, failed })
+  const found = await filesOf({ part, source, real, logins: [real, realHome], most, leave, failed })
   const files: ToCopy[] = found.flatMap((file) => {
     const was = record.files.get(file.path)
     return sameLook(was, file) ? [] : [{ ...file, cut: was?.begun === true }]
@@ -155,13 +156,18 @@ async function bringSetup(id: string, engine: AccountEngine, home: string, part:
     async function lookAt(folder: string): Promise<boolean> {
       if (!await isOpen(posix.dirname(folder))) return false
       const there = await thereOrNot(lstat(join(home, folder)))
-      if (there) return there.isDirectory()
+      // A link Harness made where System default has a folder now makes way for it.
+      const kept = record.files.get(folder)?.hash
+      if (there?.isSymbolicLink() && kept !== undefined && kept === await hashThere(join(home, folder))) {
+        await unlink(join(home, folder))
+        record.files.delete(folder)
+      } else if (there) return there.isDirectory()
       if (filled.has(folder) && !part.copied.includes(folder)) return false
       await mkdir(join(home, folder), { recursive: true, mode: 0o700 })
       return true
     }
 
-    async function bringFile({ path, from, size, time, cut }: ToCopy): Promise<void> {
+    async function bringFile({ path, from, size, time, link, cut }: ToCopy): Promise<void> {
       const was = record.files.get(path)?.hash
       const to = join(home, path)
       let hash = was ?? OWN
@@ -169,10 +175,15 @@ async function bringSetup(id: string, engine: AccountEngine, home: string, part:
         if (cut) await removePart(to)
         const there = await hashThere(to)
         if (there === was) {
-          // not a state file: the person's own, whole or not at all
-          hash = (await copyFile(from, to, { size })).sha256
+          if (link) {
+            await makeLink(link.target, to, link.folder)
+            hash = hashOfLink(link.target)
+          } else {
+            // not a state file: the person's own, whole or not at all
+            hash = (await copyFile(from, to, { size })).sha256
+          }
           changed++
-        } else if (cut && there === await hashOf(from)) hash = there
+        } else if (cut && there === (link ? hashOfLink(link.target) : await hashOf(from))) hash = there
       }
       record.files.set(path, { hash, size, time })
     }
@@ -243,47 +254,59 @@ async function bringSetup(id: string, engine: AccountEngine, home: string, part:
   return { changed, left: count }
 }
 
-/** Every file of [part]'s in System default, links followed, until it is past [most]. */
-async function filesOf({ part, source, real, above, most, leave, failed }: {
-  part: EngineSetup; source: string; real: string; above: readonly string[]; most: { files: number; bytes: number }
+/**
+ * Every file and link of [part]'s in System default, until it is past [most]. A link comes as a link, so it stays up to date
+ * and no file behind it is copied: what it leads to can be another tool's folder, its login too. [logins]: the folders that
+ * hold one, System default's and the account's.
+ */
+async function filesOf({ part, source, real, logins, most, leave, failed }: {
+  part: EngineSetup; source: string; real: string; logins: readonly string[]; most: { files: number; bytes: number }
   leave(why: string): void; failed(error: unknown): void
 }): Promise<Found[]> {
   const merged = new Set(part.merged.map(({ name }) => name))
   const stays = (path: string): boolean => merged.has(path) || part.stays(path)
+  const comes = (path: string): boolean => part.copied.includes(path.split('/')[0]) && !stays(path)
   const found: Found[] = []
   let [folders, bytes] = [0, 0]
 
-  /** Whether a link to [target] leads back to what System default's folder doesn't bring: its login is in there. */
-  function leadsBack(target: string): boolean {
+  /** Whether a link to [target] leads to a login: to what System default's folder doesn't bring, or to a folder that one of
+   *  [logins] is in. */
+  function leadsToLogin(target: string): boolean {
+    if (logins.some((folder) => within(target, folder))) return true
     const inside = relative(real, target)
-    if (!staysInside(inside)) return false
-    const names = inside.split(sep)
-    return !part.copied.includes(names[0]) || stays(names.join('/'))
+    return staysInside(inside) && !comes(inside.split(sep).join('/'))
+  }
+
+  /** What the link at [path] is to say in the account's folder. One written from where it stands, to what comes too, leads
+   *  to the account's own copy; any other leads where it leads now. */
+  async function targetOf(path: string): Promise<string> {
+    const text = await readlink(join(source, path))
+    if (isAbsolute(text)) return text
+    const inside = posix.join(posix.dirname(path), text.split(sep).join('/'))
+    return staysInside(inside) && comes(inside) ? text : resolve(dirname(join(real, path)), text)
   }
 
   /** False once it is past the files it may look at. */
-  async function visit(path: string, target: string, link: boolean, above: readonly string[]): Promise<boolean> {
+  async function visit(path: string): Promise<boolean> {
     if (stays(path)) return true
     const from = join(source, path)
     try {
-      const there = await stat(from)
-      if (link) target = await realpath(from)
-      if (link && leadsBack(target)) return true
-      if (there.isFile()) {
+      const look = await lstat(from)
+      if (look.isSymbolicLink()) {
+        const [there, target] = [await stat(from), await realpath(from)]
+        if (!there.isFile() && !there.isDirectory() || leadsToLogin(target)) return true
         if (found.length === most.files) return past()
-        if (bytes + there.size > most.bytes) leave(`past ${most.bytes / MB} MB`)
+        found.push({ path, from, size: look.size, time: look.mtimeMs, link: { target: await targetOf(path), folder: there.isDirectory() } })
+      } else if (look.isFile()) {
+        if (found.length === most.files) return past()
+        if (bytes + look.size > most.bytes) leave(`past ${most.bytes / MB} MB`)
         else {
-          bytes += there.size
-          found.push({ path, from, size: there.size, time: there.mtimeMs })
+          bytes += look.size
+          found.push({ path, from, size: look.size, time: look.mtimeMs })
         }
-      } else if (there.isDirectory()) {
-        // A folder in itself, by a link, has no end; and one that System default or the account is in holds their logins.
-        if (above.some((folder) => within(target, folder))) return true
+      } else if (look.isDirectory()) {
         if (++folders > most.files) return past()
-        const entries = (await readdir(from, { withFileTypes: true })).sort((a, b) => a.name < b.name ? -1 : 1)
-        for (const entry of entries) {
-          if (!await visit(`${path}/${entry.name}`, join(target, entry.name), entry.isSymbolicLink(), [...above, target])) return false
-        }
+        for (const name of (await readdir(from)).sort()) if (!await visit(`${path}/${name}`)) return false
       }
     } catch (error) {
       if (!NOTHING_THERE.has(codeOf(error))) failed(error)
@@ -295,7 +318,7 @@ async function filesOf({ part, source, real, above, most, leave, failed }: {
     return false
   }
 
-  for (const path of part.copied) if (!await visit(path, join(real, path), true, above)) break
+  for (const path of part.copied) if (!await visit(path)) break
   return found
 }
 
@@ -326,10 +349,14 @@ async function hashOf(path: string): Promise<string> {
   } finally { await file.close() }
 }
 
-/** Undefined: nothing is there. Null: a link or a folder, the account's own whatever it holds. */
+const hashOfLink = (target: string): string => sha256(`link:${target}`)
+
+/** Undefined: nothing is there. Null: a folder, the account's own whatever it holds. */
 async function hashThere(path: string): Promise<string | undefined | null> {
   const there = await thereOrNot(lstat(path))
-  return !there ? undefined : there.isFile() ? hashOf(path) : null
+  if (!there) return undefined
+  if (there.isSymbolicLink()) return hashOfLink(await readlink(path))
+  return there.isFile() ? hashOf(path) : null
 }
 
 async function realFolder(path: string): Promise<string | null> {
