@@ -395,7 +395,7 @@ class SwarmSearchController extends ChangeNotifier {
     if (!_takesPane(account) || isLimited(account, paneListClock.now())) {
       return null;
     }
-    return _warned?.id == row.id ? kSwitchAnyway : kSwitchPane;
+    return _warningOn(row) == null ? kSwitchPane : kSwitchAnyway;
   }
 
   /// The row whose pick has no answer yet, and how many picks there were: the last one counts.
@@ -405,24 +405,28 @@ class SwarmSearchController extends ChangeNotifier {
   /// The account whose row says that the agent's background commands will stop, and since when.
   ({String id, DateTime at})? _warned;
 
+  /// Since when [row] says so. Null: its line is gone.
+  DateTime? _warningOn(SwarmDestination row) =>
+      _warned?.id == row.id && modelUseErrorId == row.modelId
+      ? _warned!.at
+      : null;
+
   /// Does what [accountPick] says of [row], once until it is answered. [done]: it was taken, and [modelsPane] tells the rest; with none
   /// the row's mark does. [said]: why it was not, which the row's preview says too while this picker is open.
   Future<({bool done, String? said})> pickAccount(
     SwarmDestination row, {
     required bool h24,
   }) async {
-    final pane = modelsPane, warned = _warned;
+    final pane = modelsPane, warned = _warningOn(row), now = clock.now();
     if (_accountsCameAt case final at?
-        when clock.now().difference(at) < kDoubleTapTimeout) {
-      _accountsCameAt = clock.now();
+        when now.difference(at) < kDoubleTapTimeout) {
+      _accountsCameAt = now;
       return (done: false, said: null);
     }
     if (_picking == row.id ||
         accountPick(row) == null ||
         // The second press of a double click came for the words that were on the button before.
-        warned != null &&
-            warned.id == row.id &&
-            clock.now().difference(warned.at) < kDoubleTapTimeout) {
+        warned != null && now.difference(warned) < kDoubleTapTimeout) {
       return (done: false, said: null);
     }
     if (pane != null && _paneAgent!.gridModel != null) {
@@ -442,7 +446,10 @@ class SwarmSearchController extends ChangeNotifier {
             pane.machineId,
             pane.agentId,
             to: to,
-            mayEnd: warned?.id == row.id,
+            // After a minute there can be more: it is asked again, and says how many.
+            mayEnd:
+                warned != null &&
+                now.difference(warned) < const Duration(minutes: 1),
           );
     if (pick != _picks) return (done: false, said: null);
     _picking = null;
