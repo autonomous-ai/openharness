@@ -125,13 +125,20 @@ describe('a task that is done here', () => {
   // A person's open tasks would be lost for good, where a done one that comes back is only shown again.
   it.each<[string, () => void, string[]]>([
     ['its folder here is gone', () => {}, []],
-    ['all tasks here are on a disk that is not there', () => linkFolder(join(root, 'gone'), join(home, 'tasks')), []],
     ['its folder here is empty, as one made anew', () => mkdirSync(join(home, 'tasks', ID), { recursive: true }), []],
     ['no task was removed here yet', () => { for (const name of ['.lock', '11.json']) put(`tasks/${ID}/${name}`, '') }, ['11.json']],
   ])('is not known: each there stays when %s', async (_, make, more) => {
     make()
     expect(await copySession(await files())).toMatchObject({ ok: true })
     expect(tasks()).toEqual(['1.json', '10.json', ...more, '2.json'])
+  })
+
+  // Gone on without them, the agent would number its tasks from 1 again, and those it removes would pass for these later.
+  it('can\'t be known while all tasks here are on a disk that is not there: nothing is copied', async () => {
+    linkFolder(join(root, 'gone'), join(home, 'tasks'))
+    const before = tree(into)
+    await expect(files()).rejects.toMatchObject({ code: 'ENOENT' })
+    expect([tree(into), existsSync(join(root, 'gone'))]).toEqual([before, false])
   })
 
   it('is all that is removed there: no other name, no other folder\'s file, no link, and no other conversation\'s task', async () => {
@@ -280,6 +287,12 @@ describe('a folder reached by another path', () => {
       linkFolder(join(root, name), join(home, name))
     }
     expect([await coming(), await coming(join(root, `${CHAT}.jsonl`))]).toEqual([all, all])
+  })
+
+  // Nothing is ever removed for what is missing there, as it is for tasks.
+  it('is left out where that leads nowhere and it keeps only earlier versions of files', async () => {
+    linkFolder(join(root, 'gone'), join(home, 'file-history'))
+    expect(await coming()).toEqual(all)
   })
 
   it('is the other account\'s too: each file is where it keeps them', async () => {
