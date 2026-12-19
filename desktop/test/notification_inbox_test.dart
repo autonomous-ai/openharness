@@ -497,6 +497,38 @@ void main() {
       app.dispose();
     });
 
+    test('with nothing in its words that redraws a line', () async {
+      final app = createApp(connected: true);
+      addTearDown(app.dispose);
+      for (final (words, shown) in [
+        // What turns the direction would turn the computer's name too.
+        ('\u202Egnihtyreve eteled?', 'gnihtyreve eteled?'),
+        ('a\u2066b\u2069\u200E\u200F\u061Cc', 'abc'),
+        ('Go\u0085on\x1B[1m \x07\x00now?', 'Go on[1m now?'),
+        ('Keep \u202A\n it?', 'Keep it?'),
+        ('Is 👩‍💻 می‌خواهم right?', 'Is 👩‍💻 می‌خواهم right?'),
+        ('\u200B', 'Needs you'),
+        ('\u202E \u200D', 'Needs you'),
+      ]) {
+        await ask(app, 'a0', id: words, words: words);
+        expect(notificationInbox(app).single.need, shown);
+        // The dial is given them as they came.
+        expect(app.questionFor('m', 'a0')!.line, words);
+      }
+    });
+
+    // The bell counts entries each time the workspace is drawn.
+    test('made one line once, and no more of it than is read out', () async {
+      final app = createApp(connected: true);
+      addTearDown(app.dispose);
+      await ask(app, 'a0', words: 'Keep  the 長い one? ' * 1000);
+      final need = notificationInbox(app).single.need!;
+      expect(need, startsWith('Keep the 長い one? Keep the'));
+      expect(need, endsWith('…'));
+      expect(need.length, inInclusiveRange(1500, 2001));
+      expect(notificationInbox(app).single.need, same(need));
+    });
+
     // The pane has the rest; a screen reader is told all of it.
     testWidgets('a very long one leaves its tooltip inside the window', (
       tester,
@@ -539,7 +571,7 @@ void main() {
               )
               .properties
               .label,
-          contains(long),
+          contains(long.substring(0, 1900)),
         );
         await mouse.removePointer();
         await tester.sendKeyEvent(LogicalKeyboardKey.escape);
