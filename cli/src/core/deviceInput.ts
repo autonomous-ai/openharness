@@ -10,10 +10,10 @@
  */
 import { createHash } from 'node:crypto'
 import type { RegisteredSession } from '../lib/registry.js'
-import { BOX_NOT_EMPTY, PANE_WAIT_MAX_MS, type SessionInputDelivery } from '../lib/sessionInput.js'
+import { BOX_NOT_EMPTY, LEFT_IN_BOX, LEFT_UNSURE, PANE_WAIT_MAX_MS, type LeftEnd, type SessionInputDelivery } from '../lib/sessionInput.js'
 import type { LiveEvent } from '../engines/kit/events.js'
 import { isMessageHold } from '../lib/messageHolds.js'
-import { enterWithheldReason, type TerminalActionResult } from '../lib/terminalTypes.js'
+import { enterWithheldReason, terminalActionNotStarted, terminalActionPossiblyExecuted, terminalEnterWithheld, type TerminalActionResult } from '../lib/terminalTypes.js'
 import type { SubmissionReader } from '../lib/submissionReader.js'
 import type { SubmissionPolicy } from '../engines/facets/submission.js'
 const VERIFY_MS = 1500
@@ -38,6 +38,9 @@ interface Input {
   observes: number
   /** When its write was first held for a person's draft in the box ([BOX_NOT_EMPTY]), which it waits out up to PANE_WAIT_MAX_MS. */
   draftSince?: number
+  /** Typed, its Enter waiting (core/leftInBox.ts): finished where it stands, never typed again, and never expired. */
+  typed?: boolean
+  typedAt?: number
 }
 interface State {
   busy: boolean
@@ -64,6 +67,8 @@ export interface DeviceInputDeps {
   inject: (id: string, text: string) => Promise<boolean | TerminalActionResult>
   sendKey: (id: string, key: string) => Promise<boolean | TerminalActionResult>
   capture: (id: string) => Promise<string | null>
+  /** The words Harness left in an agent's box (core/leftInBox.ts). */
+  left?: { look: (agentId: string) => Promise<LeftEnd>; has: (agentId: string) => boolean; stopped: (agentId: string) => boolean }
   /** The engine's reading of its composer after a paste, from its worker; core decides on it. */
   submission: Pick<SubmissionReader, 'read' | 'policy'>
   isAwaitingUser?: (session: RegisteredSession) => Promise<boolean>
@@ -90,6 +95,8 @@ function busyMode(policy: SubmissionPolicy | undefined, session: RegisteredSessi
 const executed = (result: boolean | TerminalActionResult) => result === true || (typeof result !== 'boolean' && result.dispatch === 'executed')
 const draftHeld = (result: boolean | TerminalActionResult) => typeof result !== 'boolean' && result.state === 'failed'
   && result.dispatch === 'not_started' && result.reason === BOX_NOT_EMPTY
+const behindLeft = (result: boolean | TerminalActionResult) => typeof result !== 'boolean' && result.state === 'failed'
+  && result.dispatch === 'not_started' && (result.reason === LEFT_IN_BOX || result.reason === LEFT_UNSURE)
 const rejected = (result: boolean | TerminalActionResult) => result === false || (typeof result !== 'boolean' && (result.dispatch === 'not_started' || result.dispatch === 'rejected'))
 
 /** A separate route, used exclusively by Autonomous Device turn.send. */
@@ -193,7 +200,7 @@ export class AutonomousDeviceInput {
   }
   private expire(id: string, state: State): void {
     state.queue = state.queue.filter(item => {
-      if (item.expires > Date.now()) return true
+      if (item.typed || item.expires > Date.now()) return true
       this.delivery(id, item, 'rejected', 'queue_expired'); return false
     })
   }
@@ -251,7 +258,7 @@ export class AutonomousDeviceInput {
       this.deps.onDispatch?.(id, item.deliveryId, item.content)
       item.dispatched = true
       state.pending.push(item)
-      const result = await this.deps.inject(session.agentId, item.content)
+      const result = item.typed ? await this.finishTyped(session.agentId) : await this.deps.inject(session.agentId, item.content)
       if (this.states.get(id) !== state) return
       if (item.started) { this.finishWrite(id, state, item); return }
       // A person's draft was in the box, nothing written (#4843): it waits for the box to empty as for a dialog to close,
@@ -263,8 +270,20 @@ export class AutonomousDeviceInput {
         if (Date.now() - item.draftSince < PANE_WAIT_MAX_MS) { this.waitForUser(id, state, item); return }
         this.delivery(id, item, 'rejected', 'draft_open'); this.finishWrite(id, state, item); return
       }
+      // Words Harness left in the box, this message's or an earlier one's: it waits for them as for a dialog (#5716).
+      const left = this.deps.left
+      if (behindLeft(result) || (enterWithheldReason(result) && left?.has(session.agentId))) {
+        state.pending = state.pending.filter(next => next !== item)
+        item.dispatched = false
+        if (enterWithheldReason(result)) { item.typed = true; item.typedAt = Date.now() }
+        // The person stopped the agent meanwhile: never sent behind their Stop.
+        if (item.typed && left?.stopped(session.agentId)) {
+          this.delivery(id, item, 'unknown', 'cancelled_after_paste'); this.finishWrite(id, state, item); return
+        }
+        this.waitForUser(id, state, item); return
+      }
       if (enterWithheldReason(result)) {
-        // Typed, its Enter not pressed: something opened before it, and the Enter is never pressed later.
+        // Typed, its Enter not pressed, and the person's to send now.
         state.pending = state.pending.filter(next => next !== item)
         this.delivery(id, item, 'rejected', 'enter_withheld'); this.finishWrite(id, state, item); return
       }
@@ -290,13 +309,21 @@ export class AutonomousDeviceInput {
       if (this.states.get(id) !== state) { state.writing = false; state.release?.(); state.release = undefined }
     }
   }
-  /** Back to the queue's head, nothing written, until the person is done with the pane: looked at again `later`. */
+  /** One look at this message where it was typed: sent, waiting still, or over, as the write that typed it would have said. */
+  private async finishTyped(agentId: string): Promise<TerminalActionResult> {
+    const look = await this.deps.left!.look(agentId)
+    if (look.end === 'sent') return look.result
+    if (look.end === 'waits') return terminalActionNotStarted(look.reason)
+    return look.end === 'gone' ? terminalActionPossiblyExecuted('left_gone') : terminalEnterWithheld(look.end)
+  }
+  /** Back to the queue's head, nothing written, until the person is done with the pane: looked at again `later`. One typed is
+   *  looked at so for PANE_WAIT_MAX_MS, then when something happens to the agent ([pump]). */
   private waitForUser(id: string, state: State, item: Input): void {
     state.queue.unshift(item)
     this.status(id, item, 'waiting_for_user', 'daemon_queue')
     // Do not immediately pump the item returned to the queue.
     state.active = undefined; state.writing = false; state.release?.(); state.release = undefined
-    this.later(id, state)
+    if (item.typedAt === undefined || Date.now() - item.typedAt < PANE_WAIT_MAX_MS) this.later(id, state)
   }
   private async verify(id: string, state: State, item: Input, allowRetry = true): Promise<void> {
     try {

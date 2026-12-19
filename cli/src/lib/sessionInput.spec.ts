@@ -2385,7 +2385,7 @@ describe('SessionInputController', () => {
     it('a reading that comes back after the turn started decides nothing', async () => {
       vi.useFakeTimers()
       const sendKey = vi.fn(async () => true), onError = vi.fn()
-      const reading = held<{ draft: boolean; composer: boolean; nativeDraft: 'pending' } | null>()
+      const reading = held<{ draft: boolean; composer: boolean; nativeDraft: 'pending'; box: 'own' } | null>()
       const read = vi.fn(() => reading.promise)
       const controller = new SessionInputController({ readScreen: readInlineScreen, submission: { ...inlineSubmission, read },
         getSession: () => session('claude'), validateRuntime: async () => true, inject: async () => true, sendKey,
@@ -2394,7 +2394,7 @@ describe('SessionInputController', () => {
       await vi.advanceTimersByTimeAsync(3_100)
       expect(read).toHaveBeenCalledOnce()
       controller.onTurnStarted('s1', 'hello')
-      reading.resolve({ draft: true, composer: true, nativeDraft: 'pending' })
+      reading.resolve({ draft: true, composer: true, nativeDraft: 'pending', box: 'own' })
       await vi.advanceTimersByTimeAsync(30_000)
       expect(sendKey).not.toHaveBeenCalled()
       expect(onError).not.toHaveBeenCalled()
@@ -2452,7 +2452,7 @@ describe('SessionInputController', () => {
       vi.useFakeTimers()
       const sendKey = vi.fn(async () => true)
       // The pane holds no draft as the core would read it; the engine says its composer still holds the prompt.
-      const read = vi.fn(async () => ({ draft: true, composer: true, nativeDraft: 'pending' as const }))
+      const read = vi.fn(async () => ({ draft: true, composer: true, nativeDraft: 'pending' as const, box: 'own' as const }))
       const controller = new SessionInputController({ readScreen: readInlineScreen, submission: { ...inlineSubmission, read },
         getSession: () => session('codex'), validateRuntime: async () => true, inject: async () => true, sendKey,
         capture: async () => codexComposer(''), onError: vi.fn() })

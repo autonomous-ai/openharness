@@ -141,7 +141,7 @@ describe('the pane writer lock, at its edges', () => {
     vi.useFakeTimers()
     const sendKey = vi.fn(async () => true)
     // The draft is still there as the worker reads it: the one evidence-backed Enter.
-    const pending = lock({ sendKey, submission: { ...inlineSubmission, read: async () => ({ draft: true, composer: true, nativeDraft: 'pending' }) } })
+    const pending = lock({ sendKey, submission: { ...inlineSubmission, read: async () => ({ draft: true, composer: true, nativeDraft: 'pending', box: 'own' }) } })
     pending.device.submit('agent', 'hello', 'd1')
     await vi.advanceTimersByTimeAsync(1_600)
     expect(sendKey).toHaveBeenCalledWith('agent', 'Enter')
@@ -157,7 +157,7 @@ describe('the pane writer lock, at its edges', () => {
     }
     // The agent gone by the time the pane was read: nothing to read it for.
     let present = true
-    const read = vi.fn(async () => ({ draft: false, composer: true, nativeDraft: 'clear' as const }))
+    const read = vi.fn(async () => ({ draft: false, composer: true, nativeDraft: 'clear' as const, box: 'empty' as const }))
     const gone = lock({ sendKey, getSession: () => present ? claude : undefined, submission: { ...inlineSubmission, read }, capture: async () => { present = false; return '› ' } })
     gone.device.submit('agent', 'hello', 'd3')
     await vi.advanceTimersByTimeAsync(1_600)
@@ -166,13 +166,13 @@ describe('the pane writer lock, at its edges', () => {
   })
 
   it('drops a reading that comes back after the write was settled', async () => {
-    const reading = held<{ draft: boolean; composer: boolean; nativeDraft: 'pending' } | null>()
+    const reading = held<{ draft: boolean; composer: boolean; nativeDraft: 'pending'; box: 'own' } | null>()
     const sendKey = vi.fn(async () => true)
     const f = lock({ sendKey, submission: { ...inlineSubmission, read: () => reading.promise } })
     f.device.submit('agent', 'hello', 'd1')
     await vi.waitFor(() => expect(f.states('d1')).toEqual(['queued', 'delivered']))
     f.device.onTurnStarted('agent', 'hello')
-    reading.resolve({ draft: true, composer: true, nativeDraft: 'pending' })
+    reading.resolve({ draft: true, composer: true, nativeDraft: 'pending', box: 'own' })
     await vi.waitFor(() => expect(f.states('d1')).toEqual(['queued', 'delivered', 'started']))
     await new Promise(resolve => setTimeout(resolve, 0))
     expect(sendKey).not.toHaveBeenCalled()

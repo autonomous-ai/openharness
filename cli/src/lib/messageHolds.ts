@@ -30,11 +30,40 @@ function engineName(engine: string): string {
 }
 
 /**
- * What the person is told when their message was typed but its Enter not pressed: the engine opened
- * something between the two, which the Enter would have answered. The text waits in the composer.
+ * What the person is told when their message was typed and its Enter waits (#5716): what it waits for. Harness sends it then,
+ * on an engine whose box it reads.
+ */
+export function messageWaitsText(engine: string, hold: string): string {
+  const name = engineName(engine)
+  if (passingHold(hold)) return `${name}'s screen could not be read, so your message waits in its prompt. It is sent once the screen can be read.`
+  const [what, then] = hold === 'permission_open' ? ['asked for permission', 'Answer it']
+    : hold === 'question_open' ? ['asked you a question', 'Answer it']
+      : ['opened another screen', 'Finish it in its terminal']
+  return `${name} ${what} just as your message was typed. ${then}, and your message is sent.`
+}
+
+/** The same, once only the person can send it, or it has waited long. */
+export function messageStillWaitsText(engine: string): string {
+  return `Your message still waits in ${engineName(engine)}'s prompt. Press Enter in its terminal to send it, or clear it there.`
+}
+
+/** Their message is not typed yet: an earlier one is still in the box, and only they can send or clear it. */
+export function messageBehindText(engine: string): string {
+  return `Your message waits: ${engineName(engine)}'s prompt still holds an earlier one. Press Enter in its terminal to send that one, or clear it there.`
+}
+
+/** Their message was changed in the box before it was sent: it is theirs now. */
+export function messageChangedText(engine: string): string {
+  return `Your message was changed in ${engineName(engine)}'s prompt, so it was not sent. Press Enter in its terminal to send it.`
+}
+
+/**
+ * What the person is told when their message was typed but its Enter not pressed, on an engine whose box Harness does not
+ * read: it waits in the composer, and is theirs to send.
  */
 export function messageWithheldText(engine: string, hold: string): string {
   const name = engineName(engine)
+  if (passingHold(hold)) return `${name}'s screen could not be read as your message was typed, so it was not sent; it waits in ${name}'s prompt. Press Enter in its terminal to send the message, or clear it there.`
   const [what, then] = hold === 'permission_open' ? ['asked for permission', 'Answer the request in the app or in its terminal']
     : hold === 'question_open' ? ['asked you a question', 'Answer the question in the app or in its terminal']
       : ['opened another screen', 'Finish what\'s on its screen in its terminal']
