@@ -4569,6 +4569,19 @@ describe('harness ps and harness show: the account each harness runs on, and its
     expect(asksOf(d)).toHaveLength(2)
   })
 
+  it('--json says the reset as it says every time, in ps, ps --machines and show; null stays null', async () => {
+    const limit = { window: 'week', resetsAt: Date.parse('2026-12-21T02:00:00Z'), next: null }, iso = { ...limit, resetsAt: '2026-12-21T02:00:00.000Z' }
+    const atLimit = () => having(labelled({ id: 'bob', account: 'Work', limit }, { id: 'lead', account: 'Work', limit: { ...limit, resetsAt: null } }))
+    const limits = (rows: Array<{ limit?: unknown }>) => rows.map((row) => row.limit)
+    expect(limits(JSON.parse(await ps(['--json'], atLimit())).harnesses)).toEqual([{ ...limit, resetsAt: null }, iso])
+    const over = { ...person, others: { 'office-id': atLimit() } }
+    for (const { harnesses } of JSON.parse(await ps(['--machines', '--json'], atLimit(), over)).machines) expect(limits(harnesses)).toEqual([{ ...limit, resetsAt: null }, iso])
+    expect(JSON.parse(await show(['bob', '--json'], atLimit())).limit).toEqual(iso)
+    expect(JSON.parse(await show(['lead', '--json'], atLimit())).limit).toEqual({ ...limit, resetsAt: null })
+    // The text has the computer's own clock, as before.
+    expect(await show(['bob'], atLimit())).toMatch(/^limit: weekly limit, resets \w+ /m)
+  })
+
   it.each<[string, Record<string, unknown> | undefined, object]>([
     ['one account, System default', labelled({ id: 'lead', account: 'System default' }, { id: 'bob', account: 'System default' }), { account: 'System default' }],
     ['a local model', labelled({ id: 'lead', account: null }, { id: 'bob', account: null }), { account: null }],

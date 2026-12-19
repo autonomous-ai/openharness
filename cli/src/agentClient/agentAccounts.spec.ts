@@ -108,10 +108,13 @@ describe('what is taken of an answer', () => {
 })
 
 describe('what is said of one agent', () => {
-  it('is its account, limit and switch, each left out where it isn\'t known', () => {
+  it('is its account, limit and switch, each left out where it isn\'t known, and the reset as every time the verbs give', () => {
     const all = { account: 'Work', limit: LIMIT, switching: { to: null, by: 'auto' } } as const
-    const agents = new Map<string, LabelledAgent>([['a', { id: 'a', ...all }], ['b', { id: 'b', account: null }]])
-    expect(accountOf(agents, 'a')).toEqual(all)
+    const agents = new Map<string, LabelledAgent>([['a', { id: 'a', ...all }], ['b', { id: 'b', account: null }], ['d', { id: 'd', limit: { ...LIMIT, resetsAt: null } }]])
+    expect(accountOf(agents, 'a')).toEqual({ ...all, limit: { ...LIMIT, resetsAt: '2026-12-19T15:45:00.000Z' } })
+    expect(accountOf(agents, 'd').limit).toEqual({ ...LIMIT, resetsAt: null })
+    // The map keeps the moment itself.
+    expect(agents.get('a')!.limit!.resetsAt).toBe(RESET)
     expect(JSON.stringify(accountOf(agents, 'b'))).toBe('{"account":null}')
     for (const none of [accountOf(agents, 'c'), accountOf(null, 'a')]) expect(JSON.stringify(none)).toBe('{}')
   })
@@ -144,7 +147,7 @@ describe('the lines of show', () => {
 
   it('has the account alone with no limit, and nothing where there is none, or none known', () => {
     expect(accountLines({ account: 'Work' }, NOW)).toEqual(['account: Work'])
-    for (const its of [{}, { account: null }, { account: null, limit: limit({ window: 'other', next: null }) }, { limit: limit() }]) expect(accountLines(its, NOW)).toEqual([])
+    for (const its of [undefined, {}, { account: null }, { account: null, limit: limit({ window: 'other', next: null }) }, { limit: limit() }]) expect(accountLines(its, NOW)).toEqual([])
   })
 
   it('on System default: nothing for a person with that account alone, also at its limit; with another to go to, both', () => {
