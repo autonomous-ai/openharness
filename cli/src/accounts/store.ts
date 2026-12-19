@@ -18,8 +18,8 @@ import { ACCOUNT_MACHINES_MAX } from '../lib/accountDial.js'
 import { accountHome } from '../lib/accountHome.js'
 import { profileId, readLinkedPaths } from '../lib/claudeHomes.js'
 import { readLinkedCodexHomes } from '../lib/codexHomes.js'
-import { defaultCodexHome } from '../lib/codexProfiles.js'
 import { AtomicWriteUnconfirmed, atomicWriteJsonAsync, jsonObject, probeState, requireState } from '../lib/secureState.js'
+import { answered } from './answered.js'
 import {
   AHEAD_MAX_MS, byPlace, changeAt, dealt, fields, isName, KEY, merged, numbersOf, SHARED_MAX, sharedFrom,
 } from './shared.js'
@@ -33,8 +33,6 @@ const COOLDOWNS_MAX = 64
 /** Of one linked computer: accounts an engine, and readings of each. */
 const HEARD_ACCOUNTS_MAX = 32
 const HEARD_WINDOWS_MAX = 8
-/** How long a look waits for one folder. */
-export const LOOK_MS = 2_000
 /** For what this computer wrote itself: its clock may have been set back since, and no name goes for that. */
 const ANY_TIME = Number.MAX_SAFE_INTEGER
 
@@ -388,30 +386,9 @@ function stateFile<T>(file: string, from: (value: Record<string, unknown>) => T)
  *  [real]: the same in the folder's own case, one for all the paths to it. */
 interface Seen { home: string; path: string; real: string }
 
-/**
- * Looks at one folder: null when it isn't there. One on a volume that doesn't answer counts as gone after LOOK_MS, and
- * isn't asked again until it has answered: each question holds one of the process's few file threads, and every change
- * waits for the look before it.
- */
-function folderReader(): (home: string) => Promise<Seen | null> {
-  const silent = new Set<string>()
-  return async (home) => {
-    if (silent.has(home)) return null
-    const asked = seenAt(home)
-    let timer: NodeJS.Timeout | undefined
-    const late = new Promise<null>((resolve) => {
-      timer = setTimeout(() => {
-        silent.add(home)
-        void asked.then(() => silent.delete(home))
-        resolve(null)
-      }, LOOK_MS)
-    })
-    try { return await Promise.race([asked, late]) } finally { clearTimeout(timer) }
-  }
-}
-
-/** One for all that look at folders: one that did not answer one of them is not asked by the others. */
-export const see = folderReader()
+/** Looks at one folder: null when it isn't there. One on a volume that doesn't answer counts as gone (answered.ts): every
+ *  change waits for the look before it. */
+export const see = (home: string): Promise<Seen | null> => answered(home, () => seenAt(home)).catch(() => null)
 
 const realPathAsGiven = promisify(realpathAsGiven)
 
@@ -434,7 +411,7 @@ export const linkedFolders = (engine: AccountEngine): Set<string> =>
 /** System default's own, which are no account's. Claude Code's login with no folder named also has a file in the home
  *  itself, which no launch takes as a folder. */
 export const defaultFolders = (engine: AccountEngine, { home = accountHome(), environment = process.env }: DefaultsDeps): string[] =>
-  engine === 'claude' ? [environment.CLAUDE_CONFIG_DIR || join(home, '.claude'), home] : [defaultCodexHome(home, environment)]
+  engine === 'claude' ? [environment.CLAUDE_CONFIG_DIR || join(home, '.claude'), home] : [environment.CODEX_HOME || join(home, '.codex')]
 
 function isInside(folder: string, path: string): boolean {
   const rest = relative(folder, path)

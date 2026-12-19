@@ -8,8 +8,8 @@ import { openTranscript } from '../engines/kit/transcriptOpen.js'
 import { canLinkFiles } from '../testing/canLinkFiles.js'
 import { notAFile } from '../testing/notAFile.js'
 import { answers, silentDisk } from '../testing/silentDisk.js'
+import { LOOK_MS } from './answered.js'
 import { copyFile, readSettings, removePart, type FileIo } from './files.js'
-import { LOOK_MS } from './store.js'
 
 vi.mock('node:fs/promises', async (real) => (await import('../testing/silentDisk.js')).withSilentDisk(await real()))
 
@@ -164,11 +164,11 @@ describe('one at a time, whoever asks', () => {
 })
 
 describe('a disk that does not answer', () => {
-  /** How [asked] ended once its time was over. */
-  async function afterItsTime(asked: Promise<unknown>): Promise<unknown> {
+  /** How [asked] ended once its time was over, from when it [waits]. */
+  async function afterItsTime(asked: Promise<unknown>, waits: () => boolean): Promise<unknown> {
     let end: unknown
     asked.then((value) => { end = value }, (error) => { end = error })
-    await vi.waitFor(() => expect(vi.getTimerCount()).toBeGreaterThan(0))
+    await vi.waitFor(() => expect(waits()).toBe(true))
     await vi.advanceTimersByTimeAsync(LOOK_MS)
     await vi.waitFor(() => expect(end).toBeDefined())
     return end
@@ -181,7 +181,7 @@ describe('a disk that does not answer', () => {
     silentDisk.path = settings
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const first = readSettings(settings), next = readSettings(other)
-    expect(await afterItsTime(first)).toEqual(late)
+    expect(await afterItsTime(first, () => silentDisk.asked.length === 1)).toEqual(late)
     expect(await next).toBe('{}')
     await expect(readSettings(settings)).rejects.toEqual(late)
     expect(silentDisk.asked).toHaveLength(1)
@@ -192,17 +192,18 @@ describe('a disk that does not answer', () => {
   it.each(['open', 'read'])('a copy whose source stops at its %s is given up, and the late answer is not in the next one', async (at) => {
     put(10)
     const content = put(MiB, join(dir, 'next'))
-    let go = (): void => {}, over = (): void => {}
+    let go = (): void => {}, over = (): void => {}, waits = false
+    const stops = () => { waits = true; return until }
     const until = new Promise<void>((resolve) => { go = resolve }), came = new Promise<void>((resolve) => { over = resolve })
     const slow = handles({ from: (handle) => through(handle, 'read', async (read, ...piece) => {
-      if (at === 'read') await until
+      if (at === 'read') await stops()
       const answer = await read(...piece)
       over()
       return answer
     }) })
-    const openFrom = async (path: string) => { if (at === 'open') { await until; over() } return slow.io.openFrom!(path) }
+    const openFrom = async (path: string) => { if (at === 'open') { await stops(); over() } return slow.io.openFrom!(path) }
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    expect(await afterItsTime(copyFile(from, to, { io: { openFrom } }))).toEqual(late)
+    expect(await afterItsTime(copyFile(from, to, { io: { openFrom } }), () => waits)).toEqual(late)
     expect([existsSync(to), existsSync(part)]).toEqual([false, false])
     vi.useRealTimers()
     const { io } = handles({ from: (handle) => through(handle, 'read', async (read, ...piece) => {

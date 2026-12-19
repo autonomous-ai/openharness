@@ -11,6 +11,7 @@ import { accountHome } from '../lib/accountHome.js'
 import { profileFor } from '../lib/claudeHomes.js'
 import { discoverCodexProfiles } from '../lib/codexProfileDiscovery.js'
 import { profileLabel } from '../lib/codexProfiles.js'
+import { answered } from './answered.js'
 import { defaultFolders, linkedFolders, see, type DefaultsDeps } from './store.js'
 import type { Account, AccountEngine } from './types.js'
 
@@ -48,12 +49,13 @@ async function claudeFolders(home: string): Promise<string[]> {
   return folders.filter((_, i) => ran[i])
 }
 
-const entries = async (folder: string): Promise<string[]> => (await readdir(folder).catch(() => [])).slice(0, ENTRIES_MAX)
+const entries = async (folder: string): Promise<string[]> => (await answered(folder, () => readdir(folder)).catch(() => [])).slice(0, ENTRIES_MAX)
 
 /** Looked at first as a folder is, as one on a volume that does not answer would keep the list waiting. */
 async function hasRun(folder: string): Promise<boolean> {
   if (!await see(folder)) return false
-  const files = await Promise.all(['.claude.json', 'settings.json'].map((name) => stat(join(folder, name)).catch(() => null)))
+  const files = await Promise.all(['.claude.json', 'settings.json'].map((name) => join(folder, name))
+    .map((file) => answered(file, () => stat(file)).catch(() => null)))
   return files.some((file) => file?.isFile() === true)
 }
 

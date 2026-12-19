@@ -20,9 +20,10 @@ import { launchCodexHome, launchHomeOf } from '../lib/engineHomes.js'
 import { startEngine } from '../lib/engineProcess.js'
 import { errorKind } from '../lib/log.js'
 import { within } from '../lib/pathContainment.js'
+import { answered } from './answered.js'
 import type { CoreDoor } from './coreDoor.js'
 import { prepareSetup } from './setup.js'
-import { LOOK_MS, type AccountStore } from './store.js'
+import { see, type AccountStore } from './store.js'
 import type { Account, AccountEngine, Identity } from './types.js'
 
 export interface FoldersDeps {
@@ -190,6 +191,8 @@ export function createFolders({
     link: (engine, path) => inTurn(async () => {
       // The core says so too, but a path of another computer's, or of WSL's, is not to be looked at before.
       if (!homeIsAbsolute(path)) return { error: 'INVALID_PATH' }
+      // Nor one on a volume that doesn't answer: the core waits for the disk, and all in its process with it.
+      if (!await see(path)) return { error: 'NOT_FOUND' }
       if (await isFull(engine) && !(await Promise.all(added(engine).map((account) => isSame(account.home, path)))).includes(true)) return { error: 'TOO_MANY' }
       const linked = await door.link(engine, path)
       return 'error' in linked ? linked : { account: await store.add(engine, linked.path) }
@@ -263,13 +266,13 @@ async function uses(row: AgentView, engine: AccountEngine, real: string): Promis
 
 /** What [path] really is, in the folder's own letter case. One that isn't there, or doesn't answer, is what it says. */
 const realOf = (path: string): Promise<string> =>
-  Promise.race([realpath(path).catch(() => path), delay(LOOK_MS, path, { ref: false })])
+  answered(path, () => realpath(path)).catch(() => path)
 
 const isSame = async (a: string, b: string): Promise<boolean> => await realOf(a) === await realOf(b)
 
 async function isThere(path: string): Promise<boolean> {
   try {
-    await stat(path)
+    await answered(path, () => stat(path))
     return true
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false

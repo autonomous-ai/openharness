@@ -9,8 +9,9 @@ import { LINKED_FILE as CLAUDE_LINKED, profileId } from '../lib/claudeHomes.js'
 import { linkClaudeProfile } from '../lib/claudeProfiles.js'
 import { LINKED_FILE as CODEX_LINKED } from '../lib/codexHomes.js'
 import { linkCodexProfile } from '../lib/codexProfiles.js'
+import { LOOK_MS } from './answered.js'
 import { NAME_MAX, SHARED_MAX } from './shared.js'
-import { createAccountStore, LOOK_MS, readAccountFolder, readAccountKeys, type AccountStore } from './store.js'
+import { createAccountStore, readAccountFolder, readAccountKeys, type AccountStore } from './store.js'
 import type { AccountEngine, Cooldown, Heard, SharedAccount, UsageWindow } from './types.js'
 
 /** A folder on a volume that does not answer: a look at it ends when [answer] is called. */

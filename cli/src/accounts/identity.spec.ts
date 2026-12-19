@@ -8,8 +8,8 @@ import type { EngineStatusRun } from '../lib/engineAccount.js'
 import { accountKey } from '../lib/quotaReports.js'
 import { settingsText } from '../lib/settingsText.js'
 import { answers, silentDisk } from '../testing/silentDisk.js'
+import { LOOK_MS } from './answered.js'
 import { createIdentities } from './identity.js'
-import { LOOK_MS } from './store.js'
 import type { Account, AccountEngine } from './types.js'
 
 vi.mock('node:fs/promises', async (real) => (await import('../testing/silentDisk.js')).withSilentDisk(await real()))

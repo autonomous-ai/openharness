@@ -14,6 +14,7 @@ import { pooled } from '../lib/github.js'
 import { errorKind } from '../lib/log.js'
 import { staysInside, within } from '../lib/pathContainment.js'
 import { atomicWriteFileAsync, atomicWriteJsonAsync, jsonObject, requireState } from '../lib/secureState.js'
+import { answered } from './answered.js'
 import { claudeSetup } from './claudeSetup.js'
 import { codexSetup } from './codexSetup.js'
 import { COPIES_AT_ONCE, copyFile, makeLink, readSettings, removePart } from './files.js'
@@ -105,7 +106,7 @@ export function prepareSetup(account: Account, source: string, deps: SetupDeps):
 async function bringSetup(id: string, engine: AccountEngine, home: string, part: EngineSetup, source: string,
   { dataDir, env, most = MOST }: SetupDeps): Promise<SetupResult> {
   const started = performance.now()
-  const [real, realHome] = [await realFolder(source), await realFolder(home)]
+  const [real, realHome] = [await answered(source, () => realFolder(source)), await realFolder(home)]
   if (real === null || realHome === null) return { changed: 0, left: 0 }
   const paths: SetupFolders = { source, real, home }
   const recordFile = join(dataDir, 'accounts-setup', `${id}.json`)
@@ -131,7 +132,7 @@ async function bringSetup(id: string, engine: AccountEngine, home: string, part:
   for (const file of part.merged) {
     const from = file.from(source, env)
     try {
-      const there = await thereOrNot(stat(from))
+      const there = await thereOrNot(answered(from, () => stat(from)))
       if (!there) continue
       const [was, look] = [record.merged.get(file.name), { size: there.size, time: there.mtimeMs }]
       if (was && sameLook(was, look)) leave(WITH_KEY, was.withKey)
@@ -294,9 +295,9 @@ async function filesOf({ part, source, real, home, logins, most, leave, failed }
     if (stays(path)) return true
     const from = join(source, path)
     try {
-      const look = await lstat(from)
+      const look = await answered(source, () => lstat(from))
       if (look.isSymbolicLink()) {
-        const [there, target] = [await stat(from), await realpath(from)]
+        const [there, target] = await answered(from, () => Promise.all([stat(from), realpath(from)]))
         if (!there.isFile() && !there.isDirectory() || leadsToLogin(target)) return true
         if (found.length === most.files) return past()
         const folder = there.isDirectory()
@@ -310,7 +311,7 @@ async function filesOf({ part, source, real, home, logins, most, leave, failed }
         }
       } else if (look.isDirectory()) {
         if (++folders > most.files) return past()
-        for (const name of (await readdir(from)).sort()) if (!await visit(`${path}/${name}`)) return false
+        for (const name of (await answered(source, () => readdir(from))).sort()) if (!await visit(`${path}/${name}`)) return false
       }
     } catch (error) {
       if (!NOTHING_THERE.has(codeOf(error))) failed(error)

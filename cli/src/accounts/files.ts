@@ -11,10 +11,11 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { openTranscript } from '../engines/kit/transcriptOpen.js'
 import { RENAME_TRIES, RENAME_WAIT_MS } from '../lib/secureState.js'
 import { settingsText } from '../lib/settingsText.js'
+import { answered, isNoAnswer } from './answered.js'
 
-const PIECE = Buffer.allocUnsafe(1024 * 1024)
+const PIECE_BYTES = 1024 * 1024
 export const COPIES_AT_ONCE = 4
-const SMALL_BYTES = PIECE.length / COPIES_AT_ONCE
+const SMALL_BYTES = PIECE_BYTES / COPIES_AT_ONCE
 const SETTINGS_BYTES = 8 * 1024 * 1024
 // Windows refuses to replace or remove a file another process holds open (a scanner, a reader), for a moment.
 const HELD = new Set(['EPERM', 'EACCES', 'EBUSY'])
@@ -31,15 +32,25 @@ const partOf = (to: string): string => `${to}.harness-part`
 const codeOf = (error: unknown): string => (error as NodeJS.ErrnoException).code ?? ''
 const failure = (code: string): Error => Object.assign(new Error(code), { code })
 
+let whole = Buffer.allocUnsafe(PIECE_BYTES)
+const partsOf = (buffer: Buffer): Buffer[] =>
+  Array.from({ length: COPIES_AT_ONCE }, (_, i) => buffer.subarray(i * SMALL_BYTES, (i + 1) * SMALL_BYTES))
 /** The parts of the buffer nobody uses now. */
-const free = Array.from({ length: COPIES_AT_ONCE }, (_, i) => PIECE.subarray(i * SMALL_BYTES, (i + 1) * SMALL_BYTES))
-const asked: { alone: boolean; start: (piece: Buffer) => Promise<void> }[] = []
+const free = partsOf(whole)
+/** `start` answers whether the work may write to its piece yet. */
+const asked: { alone: boolean; start: (piece: Buffer) => Promise<boolean> }[] = []
 
 /** Runs [work] once what was asked before it has started and there is room: [alone] needs the whole buffer, so it waits for
  *  what runs to end, well or not, and the rest wait for it. */
 function inTurn<T>(alone: boolean, work: (piece: Buffer) => Promise<T>): Promise<T> {
   return new Promise((resolve, reject) => {
-    asked.push({ alone, start: (piece) => work(piece).then(resolve, reject) })
+    asked.push({ alone, start: async (piece) => {
+      try { resolve(await work(piece)) } catch (error) {
+        reject(error)
+        return isNoAnswer(error)
+      }
+      return false
+    } })
     startNext()
   })
 }
@@ -48,8 +59,10 @@ function startNext(): void {
   while (asked.length && free.length >= (asked[0].alone ? COPIES_AT_ONCE : 1)) {
     const { alone, start } = asked.shift()!
     const taken = free.splice(0, alone ? COPIES_AT_ONCE : 1)
-    void start(alone ? PIECE : taken[0]).then(() => {
-      free.push(...taken)
+    void start(alone ? whole : taken[0]).then((used) => {
+      // A read that came to no answer may come to one later, and is not to write into another's.
+      if (used) whole = Buffer.allocUnsafe(PIECE_BYTES)
+      free.push(...used ? partsOf(whole).slice(0, taken.length) : taken)
       startNext()
     })
   }
@@ -81,7 +94,8 @@ const createNew = (part: string): Promise<FileHandle> => open(part, 'wx', 0o600)
 
 async function writePart(from: string, part: string, piece: Buffer, mode: number | undefined,
   { openFrom = openTranscript, createPart = createNew, platform = process.platform }: FileIo): Promise<{ bytes: number; sha256: string }> {
-  const source = await openFrom(from)
+  const source = await answered(from, () => openFrom(from), (late) => { late.close().catch(() => {}) })
+  let reading: Promise<{ bytesRead: number }> | undefined
   try {
     const there = await source.stat()
     await drop(part, platform)
@@ -91,7 +105,7 @@ async function writePart(from: string, part: string, piece: Buffer, mode: number
     try {
       // To its size as it was opened: one that is written meanwhile is never chased.
       while (bytes < there.size) {
-        const { bytesRead } = await source.read(piece, 0, Math.min(piece.length, there.size - bytes), bytes)
+        const { bytesRead } = await answered(from, () => reading = source.read(piece, 0, Math.min(piece.length, there.size - bytes), bytes))
         if (!bytesRead) break
         hash.update(piece.subarray(0, bytesRead))
         for (let done = 0; done < bytesRead;) done += (await target.write(piece, done, bytesRead - done)).bytesWritten
@@ -103,14 +117,19 @@ async function writePart(from: string, part: string, piece: Buffer, mode: number
     } finally { await target.close() }
     if ((await stat(part)).size !== bytes) throw failure('EIO')
     return { bytes, sha256: hash.digest('hex') }
-  } finally { await source.close() }
+  } finally {
+    // A read under way holds it. One that has not answered is not waited for.
+    const closed = Promise.resolve(reading).catch(() => {}).then(() => source.close())
+    closed.catch(() => {})
+    await answered(from, () => closed)
+  }
 }
 
 /**
  * [from] as [to], whole or not at all: written beside its place as `<to>.harness-part`, flushed and its size checked, then
  * renamed. A failure leaves no part, and what was at [to] as it was. [to]'s folder is there already. `mode`: the source's
  * unless given. `size`: the source's where it is known, so that a small one is copied beside others; no two of those to one
- * name. Rejects with the system's own code (`ENOSPC`).
+ * name. Rejects with the system's own code (`ENOSPC`), and with `ETIMEDOUT` for a source that stops answering.
  */
 export function copyFile(from: string, to: string, { mode, size = Infinity, io = {} }: { mode?: number; size?: number; io?: FileIo } = {}):
   Promise<{ bytes: number; sha256: string }> {
@@ -149,13 +168,14 @@ export function removePart(to: string): Promise<void> {
 }
 
 /** A JSON or TOML file, the only kind read whole, as its text (lib/settingsText.ts). Rejects with `FILE_TOO_LARGE` past
- *  8 MB, for bytes that are not UTF-8, and with the open's own code (`ENOENT`). */
+ *  8 MB, for bytes that are not UTF-8, with `ETIMEDOUT` for a disk that doesn't answer, and with the open's own code
+ *  (`ENOENT`). */
 export function readSettings(path: string): Promise<string> {
-  return inTurn(true, async () => {
+  return inTurn(true, () => answered(path, async () => {
     const file = await openTranscript(path)
     try {
       if ((await file.stat()).size > SETTINGS_BYTES) throw failure('FILE_TOO_LARGE')
       return settingsText(await file.readFile())
     } finally { await file.close() }
-  })
+  }))
 }
