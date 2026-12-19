@@ -311,7 +311,7 @@ class SwarmSearchController extends ChangeNotifier {
 
   /// The account [modelsPane]'s agent is signed in with, as its computer lists it.
   EngineAccount? get _ownAccount => app.accounts
-      .of(modelsPane!.machineId)
+      .of(modelsPane?.machineId ?? '')
       .expand((engine) => engine.accounts)
       .where(_isPaneOwn)
       .firstOrNull;
@@ -336,6 +336,7 @@ class SwarmSearchController extends ChangeNotifier {
   String? accountPick(SwarmDestination? row) {
     final account = models?.entries[row?.modelId]?.account;
     if (account == null || !isModelMode || modelRowInUse(row!)) return null;
+    if (modelsPane == null) return account.canUse ? kUse : null;
     final agent = _paneAgent;
     if (agent == null ||
         agent.engine != account.engine.name ||
@@ -355,15 +356,14 @@ class SwarmSearchController extends ChangeNotifier {
   /// The account whose row says that the agent's background commands will stop, and since when.
   ({String id, DateTime at})? _warned;
 
-  /// Does what [accountPick] says of [row], once at a time. [done]: it was taken, and the pane tells the rest. [said]: why it
-  /// was not, which the row's preview says too while this picker is open.
+  /// Does what [accountPick] says of [row], once at a time. [done]: it was taken, and [modelsPane] tells the rest; with none
+  /// the row's mark does. [said]: why it was not, which the row's preview says too while this picker is open.
   Future<({bool done, String? said})> pickAccount(
     SwarmDestination row, {
     required bool h24,
   }) async {
     final pane = modelsPane, warned = _warned;
     if (_picking ||
-        pane == null ||
         accountPick(row) == null ||
         // The second press of a double click came for the words that were on the button before.
         warned != null &&
@@ -371,19 +371,24 @@ class SwarmSearchController extends ChangeNotifier {
             clock.now().difference(warned.at) < kDoubleTapTimeout) {
       return (done: false, said: null);
     }
-    if (_paneAgent!.gridModel != null) {
+    if (pane != null && _paneAgent!.gridModel != null) {
       unawaited(app.clearAgentGrid(pane.machineId, pane.agentId));
       return (done: true, said: null);
     }
     final to = models!.entries[row.modelId]!.account!;
     final from = _ownAccount;
     _picking = true;
-    final (:refused, :error) = await app.accounts.switchAgent(
-      pane.machineId,
-      pane.agentId,
-      to: to,
-      mayEnd: warned?.id == row.id,
-    );
+    final (:refused, :error) = pane == null
+        ? (
+            refused: null,
+            error: await app.accounts.use(models!.accountsMachineId!, to),
+          )
+        : await app.accounts.switchAgent(
+            pane.machineId,
+            pane.agentId,
+            to: to,
+            mayEnd: warned?.id == row.id,
+          );
     _picking = false;
     final said = refused == null
         ? error
@@ -616,6 +621,7 @@ class SwarmSearchController extends ChangeNotifier {
     }
     if (modelSelectionEngine == null) return 'No active harness';
     if (entry.subscription case final subscription?) {
+      if (_accountsUnknown) return null;
       if (subscription['engine'] != modelSelectionEngine) {
         return subscription['engine'] == 'claude'
             ? 'Claude only'
@@ -752,30 +758,39 @@ class SwarmSearchController extends ChangeNotifier {
     return null;
   }
 
+  /// Whether a subscription picked here may be one of this computer's accounts, for new agents: no pane changes then.
+  bool get _accountsUnknown => modelsPane == null && !models!.hasNoAccounts;
+
   bool canSelectModel(SwarmDestination? row) {
     if (isAccountRow(row)) return accountPick(row) != null;
     if (!isModelMode || modelSelectionEngine == null || row?.isModel != true) {
       return false;
     }
-    final entry = models?.entries[row!.modelId];
-    final subscription = entry?.subscription;
-    if (subscription != null) {
-      final machine = app.stateOf(_modelSelectionMachineId ?? '');
-      if (machine == null || subscription['engine'] != modelSelectionEngine) {
-        return false;
-      }
-      final available = models!.subscriptions.subscriptionFor(
-        modelSelectionEngine!,
-        local: machine.isLocalMachine,
-        machineName: machine.machine.displayName,
-      );
-      return available != null &&
-          available['status'] != 'Not signed in' &&
-          subscriptionSearchId(available) == subscriptionSearchId(subscription);
+    if (models?.entries[row?.modelId]?.subscription != null) {
+      return !_accountsUnknown && isFocusedLogin(row!);
     }
     return selectableGridModel(row) != null ||
         selectableApiModel(row) != null ||
         canStartModelForUse(row);
+  }
+
+  /// Whether [row] is the login of the harness this picker chooses a model for.
+  bool isFocusedLogin(SwarmDestination row) {
+    final subscription = models?.entries[row.modelId]?.subscription;
+    final machine = app.stateOf(_modelSelectionMachineId ?? '');
+    if (subscription == null ||
+        machine == null ||
+        subscription['engine'] != modelSelectionEngine) {
+      return false;
+    }
+    final available = models!.subscriptions.subscriptionFor(
+      modelSelectionEngine!,
+      local: machine.isLocalMachine,
+      machineName: machine.machine.displayName,
+    );
+    return available != null &&
+        available['status'] != 'Not signed in' &&
+        subscriptionSearchId(available) == subscriptionSearchId(subscription);
   }
 
   bool canStartModelForUse(SwarmDestination? row) {

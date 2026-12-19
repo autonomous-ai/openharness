@@ -278,6 +278,12 @@ class ModelSearchCatalog extends ChangeNotifier {
   /// The computer whose accounts are listed, or would be once it has told them.
   String? get accountsMachineId => _accountsOf ?? _accounts.thisComputer?.id;
 
+  /// Whether [accountsMachineId] runs a Harness from before accounts. Until it has answered, nobody knows.
+  bool get hasNoAccounts => switch (accountsMachineId) {
+    final id? => _accounts.statusOf(id) == AccountsStatus.unsupported,
+    null => true,
+  };
+
   /// The person's accounts on [accountsMachineId]. While it has told none, what was read of them on every computer, as a
   /// Harness from before accounts has it. None of someone else's.
   Iterable<ModelSearchEntry> _subscriptionEntries() sync* {

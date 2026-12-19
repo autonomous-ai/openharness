@@ -3761,6 +3761,11 @@ class _SwarmScreenState extends State<SwarmScreen> {
       _dismissSearch();
       return;
     }
+    final asks = _search?.modelsPane;
+    if (modelsPane?.agentId != asks?.agentId ||
+        modelsPane?.pane.machineId != asks?.machineId) {
+      _closeSearch();
+    }
     if (_search != null) {
       _search!.setQuery(prefix);
       _focusSearch();
@@ -6192,8 +6197,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
         final entry = search.models?.entries[row.modelId];
         return current != null
             ? entry?.gridModel?.id.toLowerCase() == current.toLowerCase()
-            : entry?.subscription?['engine'] == focused.engine &&
-                  search.canSelectModel(row);
+            : search.isFocusedLogin(row);
       });
       if (index >= 0) search.move(index - search.cursor);
     }
@@ -6846,7 +6850,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
     if (!mounted) return;
     if (!identical(_search, search)) {
       if (said != null) _showPaneActionHint(said);
-    } else if (done) {
+    } else if (done && search.modelsPane != null) {
       _closeSearch();
     } else if (said != null && !search.hasPreview) {
       search.togglePreview();
