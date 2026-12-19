@@ -820,6 +820,25 @@ describe('RemoteNotices rows', () => {
     expect(remote.heldRows(M1)).toEqual([])
   })
 
+  it('keeps when one rang, or that it is still to, as it is posted again, and forgets it as it closes', () => {
+    const { remote } = desk()
+    const [id] = rowIds(1)
+    const said = (): void => {
+      remote.post(M1, post(M1, [card('0000000a')]))
+      remote.post(M1, rowPost(M1, [rowCard(id)]))
+    }
+    const each = (): Array<RemoteCard | RemoteRow> => [...remote.cards(), ...remote.remoteRows()]
+    said()
+    expect(each().map(({ ring }) => ring)).toEqual([undefined, undefined])
+    each()[0].ring = 7
+    each()[1].ring = 'held'
+    said()
+    expect(each().map(({ ring }) => ring)).toEqual([7, 'held'])
+    remote.close(M1, ['0000000a', id])
+    said()
+    expect(each().map(({ ring }) => ring)).toEqual([undefined, undefined])
+  })
+
   it('mints row ids no card has, and card row ids no row has', () => {
     // Every other draw is the same, so each new id draws one taken already.
     const fresh = counter(0xb0000000)

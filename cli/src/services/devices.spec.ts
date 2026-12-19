@@ -34094,6 +34094,8 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
         p.a.started.port.swarms(null)
         await settle()
         expect([waits(again), ringsOn(again)]).toEqual([[['wait', 'npm test', false]], 0])
+        // It was to ring as the tab went, on dials that went first: no ring was heard, so none is counted.
+        if (which === 'b') expect(await countsOf(p.a, 'dial_r')).toEqual({ dial_remote_row_wait_shown: 1 })
         await p.stop()
       }
     })
