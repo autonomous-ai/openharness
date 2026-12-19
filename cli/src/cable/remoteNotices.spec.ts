@@ -269,18 +269,11 @@ describe('RemoteNotices', () => {
     vi.advanceTimersByTime(60_000)
     expect(remote.held(M2)).toEqual(['0000000c', '0000000d'])
     expect(vi.getTimerCount()).toBe(0)
-    const told = changes.length
 
-    // A machine with no cards here has nothing to close, but for a question of it the fleet holds open.
+    // A machine with no cards here has nothing to close.
     remote.lost('machine-3')
     expect(vi.getTimerCount()).toBe(0)
     expect(lost).toEqual([M1])
-    remote.lost('machine-3', true)
-    vi.advanceTimersByTime(59_999)
-    expect(lost).toEqual([M1])
-    vi.advanceTimersByTime(1)
-    expect(lost).toEqual([M1, 'machine-3'])
-    expect(changes).toHaveLength(told)
   })
 
   it('keeps two machines\' same card id apart', () => {

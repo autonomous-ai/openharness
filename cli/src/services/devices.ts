@@ -2536,15 +2536,21 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   const farAsks = (agentId: string): boolean => farOpen.get(agentId)?.early === false
   /** The fleet says a question's close once, unheard with no dial here or from a computer out of reach ([machineId]): one
    *  with no row here, which its computer would close, is forgotten, or it would hold back every later card of its agent.
-   *  Still open there, its row comes back as that computer does, or its core says it again as a dial comes. */
-  const farUnheard = (machineId?: string): void => {
+   *  One still open there whose row the person did not clear is told again as that computer, or a dial here, is back. The
+   *  agents they were of, whose cards wait no more. */
+  const farUnheard = (machineId?: string): string[] => {
     const rows = new Set(remote.remoteRows().filter(ofQuestion).map(({ agent }) => agent.id))
-    for (const [agentId, far] of farOpen) {
-      if ((machineId === undefined || far.machineId === machineId) && !rows.has(agentId)) farOpen.delete(agentId)
-    }
+    const over = [...farOpen].filter(([agentId, far]) => (machineId === undefined || far.machineId === machineId) && !rows.has(agentId))
+      .map(([agentId]) => agentId)
+    for (const agentId of over) farOpen.delete(agentId)
+    return over
   }
-  const remoteLost = (machineId: string): void =>
-    remote.lost(machineId, [...farOpen.values()].some((far) => far.machineId === machineId))
+  /** [machineId] is out of reach: its cards and rows here close a minute on (RemoteNotices.lost). */
+  const remoteLost = (machineId: string): void => {
+    const over = farUnheard(machineId)
+    if (over.length > 0) remoteSay(over)
+    remote.lost(machineId)
+  }
   // A remote machine's cards reach the dial through the same calls. The fleet has already noted which
   // machine the agent is on (services/fleet.ts), so a question from it can be named and, tapped, opened.
   fleet?.onEvent((event) => part.call('dial', () => {
@@ -4785,16 +4791,18 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // The first dial coming, or the last going, can turn the gate (heldOnTab) when it says appFilter: what waits is asked,
     // or closed, again. Closed as the last goes, an older dial that comes next is not asked it. A second dial coming or
     // going does not reach here: the fleet tells `watching` for the first and the last alone.
-    if (!on) part.call('dial', () => { showWaits(); farUnheard() })
+    if (!on) part.call('dial', showWaits)
     // Its questions were in its RAM: each notice still pending is asked again, or held if restored, under its id,
     // whatever source is on.
     // The last one going ends no card (Ken, 2026-12-07): the person's cards wait for the next dial. A Harness agent's
     // turn during the unplug goes unheard (the core tells turns only while a dial listens), so a plain card it would have
     // closed is held again with no ring.
     if (on && !stopped) part.call('notices', () => notices.attached())
-    // So were another computer's cards: each agent's is held again, and each linked computer asked for its open ones.
+    // So were another computer's cards: each agent's is held again, and each linked computer asked for its open ones. No
+    // close of a question there was heard meanwhile.
     if (on && !stopped) part.call('dial', () => {
       remoteFaces.clear()
+      farUnheard()
       remoteSay(remote.cards().map(({ agentId }) => agentId))
       syncs.attached()
     })

@@ -341,11 +341,10 @@ export class RemoteNotices {
 
   /** [machineId] is out of reach: its cards and rows close, with no ring, unless it is back within the minute. The
    *  minute counts from the first word of it; the lane and the list may both say so. Not remembered as closes: back, its
-   *  computer posts them again restored, and they show. [asks]: the fleet holds a question of it open, though no card or
-   *  row of it is held here. */
-  lost(machineId: string, asks = false): void {
+   *  computer posts them again restored, and they show. */
+  lost(machineId: string): void {
     if (this.losses.has(machineId)) return
-    if (!asks && !this.cardShelf.machines.has(machineId) && !this.rowShelf.machines.has(machineId)) return
+    if (!this.cardShelf.machines.has(machineId) && !this.rowShelf.machines.has(machineId)) return
     this.losses.set(machineId, this.deps.setTimer(REMOTE_LOSS_MS, () => {
       this.losses.delete(machineId)
       const closed = this.cardsOf(machineId)
