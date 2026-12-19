@@ -1,7 +1,7 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs'
 import { failedNode, nodeMigration, nodePin } from './nodeMigration.js'
 import { tmpdir } from 'os'
-import { dirname, join } from 'path'
+import { basename, dirname, join } from 'path'
 import { createHash } from 'crypto'
 import { createServer, type AddressInfo } from 'net'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -866,6 +866,28 @@ describe('the canary\'s verdicts', () => {
     // SIGTERM at 300 ms, ignored; SIGKILL two seconds on.
     expect(performance.now() - started).toBeLessThan(10_000)
   }, 20_000)
+
+  // A build that answered while a process it started holds its output, as one started beside it at the same moment can on
+  // Windows (#5749): the check waited as long as that process lived, and every later check with it (`checking`). What it
+  // said may not all have been read, so at the deadline it is no answer.
+  it('gives up at its deadline on a build whose output another process holds', async () => {
+    const pidFile = join(tempDir(), 'holder')
+    const holding = Buffer.from(`import { spawn } from 'node:child_process'\nimport { writeFileSync } from 'node:fs'
+const c = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 10000)'], { stdio: ['ignore', 'inherit', 'inherit'] })
+writeFileSync(${JSON.stringify(pidFile)}, String(c.pid)); c.unref(); console.log('9.9.9')\n`)
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    let bound: ReturnType<typeof setTimeout> | undefined
+    try {
+      expect(await Promise.race([runCanary(holding, tempDir(), '9.9.9', 1_000),
+        new Promise<never>((_, reject) => { bound = setTimeout(() => reject(new Error('still waiting after 4000 ms')), 4_000) })]))
+        .toEqual({ ok: false, problem: 'failed', ended: 'no answer within 1 s' })
+      expect(warn.mock.calls).toEqual([[`[probe] ${basename(managedNodePath())}: output held open by another process`]])
+    } finally {
+      clearTimeout(bound)
+      warn.mockRestore()
+      try { process.kill(Number.parseInt(readFileSync(pidFile, 'utf8'), 10)) } catch { /* not started, or gone */ }
+    }
+  })
 
   it('says why a canary that never ran failed', async () => {
     vi.resetModules()
