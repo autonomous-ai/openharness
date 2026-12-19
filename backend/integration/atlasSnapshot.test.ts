@@ -142,6 +142,24 @@ async function snapshot(mode: 'digest' | 'service', extra: Partial<NodeJS.Proces
   }
 }
 
+// A busy runner holds a member still for a moment; a primary that steps down for it cuts off the write under way (#5755).
+it.skipIf(process.platform === 'win32')('a member held still for a moment costs the set neither its primary nor a write', async () => {
+  const client = await MongoClient.connect(uri)
+  const second = replica.servers[1]!.instanceInfo!.instance.mongodProcess!.pid!
+  const term = async () => ((await client.db().admin().command({ replSetGetStatus: 1 })) as unknown as { term: unknown }).term
+  try {
+    const before = await term()
+    process.kill(second, 'SIGSTOP')
+    setTimeout(() => process.kill(second, 'SIGCONT'), 1_500)
+    await client.db().collection('held').insertOne({ held: true }, { writeConcern: { w: 2 } })
+    expect(await term()).toEqual(before)
+  } finally {
+    process.kill(second, 'SIGCONT')
+    await client.db().dropCollection('held')
+    await client.close()
+  }
+})
+
 describe('runSnapshot', () => {
   it('saves the cluster metrics, a slow log with shapes only and the sizes from a secondary, with API keys', async () => {
     const { result, seen, out, printed } = await snapshot('digest')
