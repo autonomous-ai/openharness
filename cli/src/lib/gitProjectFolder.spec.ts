@@ -442,14 +442,15 @@ describe('the project clone of a large repository', () => {
     expect(Date.now() - started).toBeLessThan(3000)
   }, 10_000)
 
-  /** A git that answers and exits with [code] while a process it started, in a group of its own, holds its stderr, as one
-   *  started beside it at the same moment can on Windows (#5749). The holder's pid is in [root]/escaped. */
-  async function heldGit(command: string, code: number): Promise<string> {
+  /** A git that answers, says [said] on stderr and exits with [code] while a process it started, in a group of its own,
+   *  holds its stderr, as one started beside it at the same moment can on Windows (#5749). The holder's pid is in
+   *  [root]/escaped. */
+  async function heldGit(command: string, code: number, said = ''): Promise<string> {
     const script = join(root, 'holder.js')
     await writeFile(script, `const { spawn } = require('node:child_process');
       const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 10000)'], { detached: true, stdio: ['ignore', 'ignore', 'inherit'] });
       require('node:fs').writeFileSync(${JSON.stringify(join(root, 'escaped'))}, String(child.pid)); child.unref()`)
-    return fakeGit(`"${process.execPath}" '${script}'\nexit ${code}`, command)
+    return fakeGit(`"${process.execPath}" '${script}'\n${said ? `echo '${said}' >&2\n` : ''}exit ${code}`, command)
   }
   /** [answer], or a failure once [ms] have passed with it still waiting. */
   const within = <T>(ms: number, answer: Promise<T>): Promise<T> => {
@@ -458,12 +459,27 @@ describe('the project clone of a large repository', () => {
       .finally(() => clearTimeout(bound))
   }
 
-  // A read: what it said may not all have been read, so at its deadline it fails as a probe that did not answer, with no
-  // wait for a close that never comes, and one log line of a fixed kind.
-  it('a probe that answered while another process holds its stderr fails at its deadline', async () => {
+  // Its answer is its exit code, which a held stderr does not change: GitHub let this computer in. It was failed as "Could
+  // not reach GitHub", and the person retried a start that would have gone through.
+  it('a probe that exited 0 while another process holds its stderr lets the start in, at its deadline', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     try {
       const git = await heldGit('ls-remote', 0)
+      await expect(within(3_000, probeWayIn('https://github.com/owner/repo.git', { git, deadlineMs: 500, graceMs: 20_000 })))
+        .resolves.toBeUndefined()
+      expect(warn.mock.calls).toEqual([['[probe] a command: output held open by another process']])
+    } finally {
+      warn.mockRestore()
+    }
+  }, 10_000)
+
+  // A refusal is named by its words, which may not all have been read (ssh's changed-key warning says "authentication"
+  // before "Host key verification failed"): at its deadline it fails as a probe that did not answer, with no wait for a
+  // close that never comes, and one log line of a fixed kind.
+  it('a probe refused while another process holds its stderr fails at its deadline as unreachable', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const git = await heldGit('ls-remote', 128, 'git@github.com: Permission denied (publickey).')
       const failure = await within(3_000, probeWayIn('https://github.com/owner/repo.git', { git, deadlineMs: 500, graceMs: 20_000 })
         .catch((error: unknown) => error))
       expect(failure).toMatchObject({ code: 'CLONE_UNREACHABLE' })
