@@ -1567,6 +1567,23 @@ int main(void) {
             pod_model_unread_clear(&M);
             pod_model_unread_add(&M, "f", "api-retry", "Picked the blue hero image.", 40, now - 7800000u);   // 2h10m: "3h" in 50 min
             CHECK(ph_inbox_next_ms(&N, &M, now) == 3000000u && pod_view_next_ms(&N, &M, now) == 3000000u);
+            // An entry's age reads the time since across the clock's wrap, as a Needs you row's: 26 days (past a signed 32-bit
+            // ms's 24.8) reads 26d on the list and on Home's card; one stamped a few ms after the clock read reads "now".
+            // The 6 h TTL drops an entry on the clock's next move, so the stamp is set here.
+            {
+                const uint32_t c = M.clock_ms;
+                ph_notice_line_t line[1];
+                pod_model_unread_clear(&M);
+                pod_model_unread_add(&M, "f", "api-retry", "Picked the blue hero image.", 40, c);
+                ((pod_unread_t *)pod_model_unread_find(&M, "f"))->at_ms = c - 26u * 86400000u;
+                fresh(); ph_view_inbox(&F, &N, &M, c);
+                CHECK(text_run("26d") && !text_run("now"));
+                CHECK(ph_notices_top(&M, 1, line) == 1 && !strcmp(line[0].age, "26d"));
+                ((pod_unread_t *)pod_model_unread_find(&M, "f"))->at_ms = c + 5u;
+                fresh(); ph_view_inbox(&F, &N, &M, c);
+                CHECK(text_run("now"));
+                CHECK(ph_notices_top(&M, 1, line) == 1 && !strcmp(line[0].age, "now"));
+            }
             pod_model_unread_clear(&M);
             CHECK(ph_inbox_next_ms(&N, &M, now) == 60000u);   // nothing aged on screen: the model's own changes redraw it
             pod_model_question(&M, "q", "Delete 14 old files?");
