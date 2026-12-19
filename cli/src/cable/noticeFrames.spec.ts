@@ -24,6 +24,9 @@ const ROW = { id: 'u0a1b2c3d', kind: 'quota', line: 'Usage limit · resets 3:50p
 const VI = 'ạ'
 const EMOJI = '🙂'
 
+/** A row of a kind a later CLI made, its other fields that CLI's own. */
+const LATER = { id: 'x0a1b2c3d', kind: 'later', line: 7, act: 'z', more: { deep: true } }
+
 const MALFORMED = { refused: 'malformed' }
 const MISMATCH = { refused: 'mismatch' }
 
@@ -234,6 +237,23 @@ describe('parseNoticePost', () => {
     // B started again with no row left (Builder's call 1): A closes those it holds from before.
     { name: 'reads a post that B holds no row', payload: post({ cards: [], rows: [], all: true }), want: { ...parsed([]), all: true } },
 
+    { name: 'leaves out a row of a later CLI\'s kind, and it alone', payload: post({ rows: [LATER, ROW, LATER] }),
+      want: { ...parsed(undefined, false, [ROW]), skipped: true } },
+    { name: 'reads a post of a later CLI\'s row alone as one of none', payload: post({ cards: [], rows: [LATER] }),
+      want: { ...parsed([]), skipped: true } },
+    { name: 'leaves it out of a post of every row', payload: post({ cards: [], rows: [LATER, ROW], all: true }),
+      want: { ...parsed([], false, [ROW]), skipped: true, all: true } },
+    { name: 'leaves out a kind that names an object\'s own', payload: post({ rows: [{ ...ROW, kind: 'constructor' }] }),
+      want: { ...parsed(), skipped: true } },
+    { name: 'leaves out a kind of 32 letters', payload: post({ rows: [{ ...ROW, kind: 'k'.repeat(32) }] }), want: { ...parsed(), skipped: true } },
+    { name: 'refuses a kind of 33 letters', payload: post({ rows: [{ ...ROW, kind: 'k'.repeat(33) }] }), want: MALFORMED },
+    { name: 'refuses an empty kind', payload: post({ rows: [{ ...ROW, kind: '' }] }), want: MALFORMED },
+    { name: 'refuses a kind that is not text', payload: post({ rows: [{ ...ROW, kind: 7 }] }), want: MALFORMED },
+    { name: 'refuses a row with no kind', payload: post({ rows: [{ ...ROW, kind: undefined }] }), want: MALFORMED },
+    { name: 'refuses a row that is not an object', payload: post({ rows: ['later'] }), want: MALFORMED },
+    { name: 'refuses a known kind\'s bad field beside a later CLI\'s row', payload: post({ rows: [LATER, { ...ROW, act: 'm' }] }), want: MALFORMED },
+    { name: 'counts a later CLI\'s rows among the forty', payload: post({ rows: Array(41).fill(LATER) }), want: MALFORMED },
+
     { name: 'refuses an unknown kind', payload: post({ kind: 'reset' }), want: MALFORMED },
     { name: 'refuses a frame with no kind', payload: post({ kind: undefined }), want: MALFORMED },
     { name: 'refuses another machine\'s post', payload: post({ machineId: 'machine-c' }), want: MISMATCH },
@@ -381,6 +401,9 @@ describe('parseNoticeSyncAnswer', () => {
       want: read([], [], [], rowIds(40)) },
     { name: 'refuses an all in its post, which gone rows stand for', payload: { ok: true, post: restored({ cards: [], rows: [], all: true }), gone: [] },
       want: null },
+    { name: 'leaves out a row of a later CLI\'s kind, its cards and other rows read', payload: { ok: true, post: restored({ rows: [LATER, ROW] }), gone: [], goneRows: [] },
+      want: { post: { ...read([card], [], [ROW]).post, skipped: true }, gone: [], goneRows: [] } },
+    { name: 'refuses a row whose kind is not text', payload: { ok: true, post: restored({ rows: [{ ...ROW, kind: 7 }] }), gone: [] }, want: null },
     { name: 'refuses a row past its bounds', payload: { ok: true, post: restored({ rows: [{ ...ROW, act: 'm' }] }), gone: [] }, want: null },
     { name: 'refuses rows past forty', payload: { ok: true, post: restored({ rows: rowIds(41).map((id) => ({ ...ROW, id, kind: 'wait', act: '' })) }), gone: [] },
       want: null },

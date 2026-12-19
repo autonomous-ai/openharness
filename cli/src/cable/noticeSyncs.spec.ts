@@ -142,6 +142,16 @@ describe('NoticeSyncs', () => {
     ])
   })
 
+  it('applies an answer but for its rows of a later CLI\'s kinds, said once in fixed words', async () => {
+    const h = host([machine(B)])
+    h.syncs.online(B)
+    const later = { id: 'x0000000a', kind: 'later', line: 'words of a later CLI' }
+    h.asks[0].answer({ ...OK, post: { ...OK.post, cards: [card('0000000b')], rows: [later, { ...later, id: 'x0000000b' }] } })
+    await settled()
+    expect(h.apply).toHaveBeenCalledWith(B, expect.objectContaining({ post: expect.objectContaining({ cards: [card('0000000b')], rows: [] }) }))
+    expect(h.log.mock.calls).toEqual([['[device] notice · sync · ok'], ['[device] notice · row · unknown kind']])
+  })
+
   it('ignores an answer it cannot read, and an older CLI\'s, logging each by its kind', async () => {
     const names = ['b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j']
     const h = host(names.map((n) => machine(`machine-${n}`)))

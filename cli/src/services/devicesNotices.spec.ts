@@ -138,6 +138,17 @@ describe('deviceNoticeRequests', () => {
     expect(deps.closed).toHaveBeenCalledWith(B, [ROW, ID])
   })
 
+  it('takes a post but for its rows of a later CLI\'s kinds, said once a frame in fixed words', async () => {
+    const { deps, requests, logs } = setup()
+    const later = { ...row, id: 'x0a1b2c3d', kind: 'later', line: 'words of a later CLI' }
+    const rows = [later, row, { ...later, id: 'x0a1b2c3e' }]
+    expect(await requests.notice_post(post({ rows }), own, never)).toEqual({ taken: [ID], limited: [], dial: true })
+    expect(deps.posted).toHaveBeenCalledWith(B, expect.objectContaining({ cards: [card()], rows: [row] }))
+    expect(logs).toEqual(['[device] notice · row · unknown kind'])
+    await requests.notice_post(post({ rows }), own, never)
+    expect(logs).toHaveLength(2)
+  })
+
   it('answers BAD_REQUEST to a frame past its bounds, or naming another machine, logged once a kind', async () => {
     const { deps, requests, logs } = setup()
     const ids = Array.from({ length: 41 }, (_, k) => k.toString(16).padStart(8, '0'))
