@@ -237,6 +237,43 @@ void main() {
         expect(signInEnabled(tester), isTrue);
         await close(tester, app);
       });
+
+      testWidgets('iOS offers the emailed code: the field asks for it', (
+        tester,
+      ) async {
+        final (:app, codes: _) = await atCode(tester);
+        expect(
+          tester.widget<TextField>(find.byType(TextField)).autofillHints,
+          contains(AutofillHints.oneTimeCode),
+        );
+        await close(tester, app);
+      });
+
+      testWidgets('Paste puts a copied 123-456 in as all six digits', (
+        tester,
+      ) async {
+        final messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        messenger.setMockMethodCallHandler(SystemChannels.platform, (
+          call,
+        ) async {
+          if (call.method == 'Clipboard.getData') return {'text': '123-456'};
+          if (call.method == 'Clipboard.hasStrings') return {'value': true};
+          return null;
+        });
+        addTearDown(
+          () =>
+              messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+        );
+        final (:app, :codes) = await atCode(tester);
+        await tester.showKeyboard(find.byType(TextField));
+        await tester
+            .state<EditableTextState>(find.byType(EditableText))
+            .pasteText(SelectionChangedCause.toolbar);
+        await frames(tester);
+        expect(codes, ['123456']);
+        await close(tester, app);
+      });
     });
   });
 
