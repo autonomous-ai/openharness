@@ -2,8 +2,8 @@
  * What the accounts service asks of the daemon, as any tool of this computer's owner would: over its local line
  * (agentClient/daemon.ts), opened for one request and closed after it.
  */
-import { AgentClientError, DEFAULT_TIMEOUT_MS, openDaemon, whereFor, type Daemon } from '../agentClient/daemon.js'
-import { LIMIT_MENU_STOP, limitMenuWait } from '../cable/limitMenu.js'
+import { AgentClientError, DEFAULT_TIMEOUT_MS, openDaemon, whereFor, type Asked, type Daemon } from '../agentClient/daemon.js'
+import { limitMenuAnswer } from '../cable/limitMenu.js'
 import type { AgentView } from '../core/api.js'
 import type { AccountEngine, UsageWindow } from './types.js'
 
@@ -24,8 +24,9 @@ export interface CoreDoor {
   look(row: AgentView): Promise<Look>
   /** The first look that is neither `working` nor `unreadable`. It ends with [signal]. WATCHES at once: one more waits its turn. */
   settled(row: AgentView, signal: AbortSignal): Promise<Look>
-  /** Closes Claude Code's usage-limit menu, and waits until the core has let go of its question, MENU_GONE_MS at most. False
-   *  when it wasn't there, or is still. */
+  /** Closes Claude Code's usage-limit menu, and waits until the core has let go of its question, MENU_MS at most. One that the
+   *  core hasn't read yet is waited for as long. False when it wasn't there, or is still: a question that isn't the menu by
+   *  all its rows is never answered. */
   closeLimitMenu(row: AgentView): Promise<boolean>
   /** Has Claude Code wait at that menu, and go on by itself once the limit resets. [rows]: the menu's, as a client was told them.
    *  False: the pane doesn't show it, and nothing was pressed. Rejects when the answer wasn't taken. */
@@ -58,8 +59,9 @@ export const WATCHES = 8
 const LOOK_AGAIN_MS = [1_000, 5_000, 25_000]
 /** The core checks first, then has 85 s for both homes (core/agents/restartHome.ts). */
 export const RESTART_MS = 120_000
-/** The core keeps a question until it missed it on the screen twice, 1.5 s apart (lib/questionController.ts). */
-const MENU_GONE_MS = 10_000
+/** How long the core has to see the menu come, and go: it reads the pane every 1.5 s, and keeps a question until it missed it
+ *  twice (lib/questionController.ts). */
+const MENU_MS = 10_000
 /** When a restart that gave no answer is asked about. A daemon that went down takes seconds to be back. */
 const STATUS_MS = [0, 1_000, 2_000, 4_000, 8_000, 16_000, 32_000, 60_000]
 /** How long the core waits for the words to be typed, and again for their turn to begin (core/deliveries.ts). An engine that
@@ -91,6 +93,16 @@ async function until<T>(signal: AbortSignal, work: Promise<T>): Promise<T> {
     if (signal.aborted) stop()
   })
   try { return await Promise.race([ended, work]) } finally { signal.removeEventListener('abort', stop) }
+}
+
+/** It asks something with no dialog's name, as the limit menu has none. */
+const asksUnnamed = ({ state, dialog }: Look): boolean => state === 'asks' && dialog === null
+
+/** The rows of the one question that [payload] asks. None when an answer to it can be any text, as to an agent's own. */
+function rowsOf({ questions }: Record<string, unknown>): string[] {
+  const [first, ...more] = Array.isArray(questions) ? questions as Array<{ options?: unknown; multi?: unknown; canText?: unknown } | null> : []
+  const { options, multi, canText } = first ?? {}
+  return more.length || multi || canText || !Array.isArray(options) ? [] : options.filter((each): each is string => typeof each === 'string')
 }
 
 async function lookOn(line: Daemon, { agentId, sessionId, registeredAt }: AgentView): Promise<Look> {
@@ -149,8 +161,8 @@ export async function openInTime(connect: () => Promise<Daemon>): Promise<Daemon
   } finally { clearTimeout(timer) }
 }
 
-export function createCoreDoor(connect: () => Promise<Daemon> = () => openDaemon(whereFor(undefined))): CoreDoor {
-  const open = (): Promise<Daemon> => openInTime(connect)
+export function createCoreDoor(connect: (asked?: Asked) => Promise<Daemon> = (asked) => openDaemon(whereFor(undefined), undefined, undefined, asked)): CoreDoor {
+  const open = (asked?: Asked): Promise<Daemon> => openInTime(() => connect(asked))
   async function ask(type: string, payload: Record<string, unknown>): Promise<Record<string, unknown>> {
     const line = await open()
     try { return await line.request(type, payload) } finally { line.close() }
@@ -176,7 +188,7 @@ export function createCoreDoor(connect: () => Promise<Daemon> = () => openDaemon
   }
 
   /** The first look that [is] so. */
-  async function follow(line: Daemon, row: AgentView, signal: AbortSignal, is: (look: Look) => boolean): Promise<Look> {
+  async function follow(line: Daemon, row: AgentView, signal: AbortSignal, is: (look: Look) => boolean | Promise<boolean>): Promise<Look> {
     let changed = false, broken: AgentClientError | null = null, wake = () => {}
     const heard = (agentId: string) => { if (agentId === row.agentId) { changed = true; wake() } }
     const lost = (error: AgentClientError) => { broken = error; wake() }
@@ -200,12 +212,12 @@ export function createCoreDoor(connect: () => Promise<Daemon> = () => openDaemon
       if (changed) again = 0
       changed = false
       const seen = await until(signal, lookOn(line, row))
-      if (is(seen)) return seen
+      if (await until(signal, Promise.resolve(is(seen)))) return seen
       await next(LOOK_AGAIN_MS[again])
     }
   }
 
-  async function watched(row: AgentView, signal: AbortSignal, is: (look: Look) => boolean): Promise<Look> {
+  async function watched(row: AgentView, signal: AbortSignal, is: (look: Look) => boolean | Promise<boolean>): Promise<Look> {
     await enter(signal)
     try {
       const opening = open()
@@ -219,6 +231,23 @@ export function createCoreDoor(connect: () => Promise<Daemon> = () => openDaemon
     } finally { leave() }
   }
 
+  /** [watched], for MENU_MS at most. Null: not in that time. */
+  async function watchedMenu(row: AgentView, is: (look: Look) => boolean | Promise<boolean>): Promise<Look | null> {
+    const over = new AbortController(), timer = setTimeout(() => { over.abort() }, MENU_MS)
+    try { return await watched(row, over.signal, is) } catch (error) {
+      if (over.signal.aborted) return null
+      throw error
+    } finally { clearTimeout(timer) }
+  }
+
+  /** The rows of the question that the agent stands at, as a line is told them as it opens. `untold`: it asks, and the core
+   *  hasn't read what yet. Null: it asks nothing, or at a dialog that has a name. */
+  async function asking(row: AgentView): Promise<readonly string[] | 'untold' | null> {
+    let rows: readonly string[] | 'untold' = 'untold'
+    const line = await open((agentId, payload) => { if (agentId === row.agentId) rows = rowsOf(payload) })
+    try { return asksUnnamed(await lookOn(line, row)) ? rows : null } finally { line.close() }
+  }
+
   return {
     async look(row) {
       const line = await open()
@@ -228,17 +257,19 @@ export function createCoreDoor(connect: () => Promise<Daemon> = () => openDaemon
     async closeLimitMenu(row) {
       // Another engine's question of the same words would be an agent's own.
       if (row.engine !== 'claude') return false
-      const { ok } = await ask('question_response', { agentId: row.agentId, answers: LIMIT_MENU_STOP, requestId: '' })
+      let rows = await asking(row)
+      // Followed first, so that one the core reads from now on is told of.
+      if (rows === 'untold') await watchedMenu(row, async () => (rows = await asking(row)) !== 'untold')
+      const stop = rows && rows !== 'untold' && limitMenuAnswer(rows, 'stop')
+      if (!stop) return false
+      const { ok } = await ask('question_response', { agentId: row.agentId, ...stop, requestId: '' })
       if (ok !== true) return false
-      const over = new AbortController(), timer = setTimeout(() => { over.abort() }, MENU_GONE_MS)
-      // One that is on the screen has a name.
-      const isGone = ({ state, dialog }: Look): boolean => state !== 'asks' || dialog !== null
       // When that can't be seen, the next look says what there is.
-      try { await watched(row, over.signal, isGone).catch(() => {}) } finally { clearTimeout(timer) }
+      await watchedMenu(row, (look) => !asksUnnamed(look)).catch(() => {})
       return true
     },
     async waitAtLimitMenu(agentId, rows) {
-      const wait = limitMenuWait(rows)
+      const wait = limitMenuAnswer(rows, 'wait')
       if (!wait) return false
       const { ok, error } = await ask('question_response', { agentId, ...wait, requestId: '' })
       if (ok === true) return true

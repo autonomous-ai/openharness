@@ -94,8 +94,13 @@ export async function connectSocket(where: Where, options: LocalDaemonOptions = 
 
 export const DEFAULT_TIMEOUT_MS = 20_000
 
-/** Opens a line to [machineId] (this machine when left out) through [where]'s daemon. */
-export async function openDaemon(where: Where, machineId: string = where.machineId, connect: Connect = connectSocket): Promise<Daemon> {
+/** A question that was open as a line opened: the harness that asks it, and the question with its words. */
+export type Asked = (agentId: string, payload: Record<string, unknown>) => void
+
+/** Opens a line to [machineId] (this machine when left out) through [where]'s daemon. [asked] is told each question that is
+ *  open then, before any request is answered: the daemon says their words as a line opens and never after
+ *  (localWsServer.ts; a watch is pushed that one was asked). */
+export async function openDaemon(where: Where, machineId: string = where.machineId, connect: Connect = connectSocket, asked?: Asked): Promise<Daemon> {
   if (!where.machineId) throw new AgentClientError('NOT_SIGNED_IN', 'This computer has no Harness machine id yet. Run `harness login`.')
   const socket = await connect(where)
   return new Promise((resolveOpen, rejectOpen) => {
@@ -168,6 +173,7 @@ export async function openDaemon(where: Where, machineId: string = where.machine
       if (!entry) {
         // A question's own requestId is the daemon's, never one of ours.
         const agentId = frame.agentId ?? frame.payload?.agentId
+        if (frame.type === 'commander_question' && typeof agentId === 'string' && frame.payload?.questions) asked?.(agentId, frame.payload)
         if (heard && PUSHED.has(frame.type ?? '') && typeof agentId === 'string' && agentId) heard(agentId, { type: frame.type!, payload: frame.payload ?? {} })
         return
       }

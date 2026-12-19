@@ -678,7 +678,7 @@ export function dropParts(files: SessionFiles): Promise<void>
 ### Task 2.12: The door to the core
 
 - **Files:** `src/accounts/coreDoor.ts`, `coreDoor.spec.ts`; `src/agentClient/daemon.ts` (`Daemon.features: readonly
-  string[]`, from the `connected` frame), `daemon.spec.ts`; `src/cable/limitMenu.ts` (`LIMIT_MENU_STOP`),
+  string[]`, from the `connected` frame), `daemon.spec.ts`; `src/cable/limitMenu.ts` (`limitMenuAnswer`),
   `limitMenu.spec.ts`.
 - **Produces:**
 
@@ -702,10 +702,12 @@ export function createCoreDoor(open?: typeof openDaemon): CoreDoor
 ```
 
 - **Code:** a line is `openDaemon(whereFor(undefined))`, as the home bridge opens one from the edge host.
-  `closeLimitMenu` sends `question_response` with `answers: { 'What do you want to do?': 'Stop and wait for' }`
-  (`LIMIT_MENU_STOP`) and no request id: the core types it only into a dialog with that very question, and a tool is
-  never sent a question's words. `settled` watches that one agent with `agents_watch` (8 at most at once) and looks
-  again at each change. `restart` waits 120 s, then asks `agent_create_status` with the same `creationId`.
+  `closeLimitMenu` reads the rows of the question that is open from what the daemon tells each line as it opens, and
+  answers only when all of them are the menu's: `question_response` with its first row, every row it read
+  (`limitMenuAnswer`) and no request id, so the core types it only where the pane still shows those very rows. An agent's
+  own question in the same words is never answered. A menu the core hasn't read yet is waited for, 10 s at most.
+  `settled` watches that one agent with `agents_watch` (8 at most at once) and looks again at each change. `restart` waits
+  120 s, then asks `agent_create_status` with the same `creationId`.
 - **Red**, over a fake daemon: no feature named: `{ refused: 'unsupported' }` and no `agent_restart` sent · each refusal
   and end of N3 and N4 · a lost answer found by its `creationId` and no second restart · `input_ack` `unknown` and
   `timeout` are `unsure` · every line opened is closed, also on a throw.

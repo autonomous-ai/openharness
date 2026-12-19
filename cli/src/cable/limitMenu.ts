@@ -31,17 +31,15 @@ const QUESTION = /^What do you want to do\?$/
 // time that changes. A wrapped row reaches here with its lines joined, so spaces are read as any run of white space.
 const STOP = /^Stop and wait for (?:the )?limit to reset\b/i
 const UPGRADE = /^Upgrade your plan\b/i
-/** The answer that closes the menu: its question, and how its first row begins in each wording. With no request id the core
- *  types it only into a dialog of this very question (lib/questionController.ts). */
-export const LIMIT_MENU_STOP: Readonly<Record<string, string>> = { 'What do you want to do?': 'Stop and wait for' }
 const WAIT = /^Wait here, then continue\b/i
-/** The answer that has Claude Code wait there and go on by itself: the second of the menu's [rows], as they were read. Null: they
- *  are no such menu's. It names every row, so the core types it only where the pane shows those very ones. By that row's
- *  beginning alone, it would be typed into an agent's own question of the same words that takes any text. */
-export function limitMenuWait(rows: readonly string[]) {
+/** The answer that picks [key] of the menu's [rows], as they were read: its first has Claude Code stop, its second wait there
+ *  and go on by itself. Null: they are no such menu's. It names every row, so the core types it only where the pane shows those
+ *  very ones (lib/questionController.ts). By that row's beginning alone, it would be typed into an agent's own question of the
+ *  same words. */
+export function limitMenuAnswer(rows: readonly string[], key: 'stop' | 'wait') {
   const q = 'What do you want to do?', labels = limitMenu({ q, options: rows }, 0)?.labels
   if (!labels || !WAIT.test(plain(labels.wait))) return null
-  return { answers: { [q]: labels.wait }, expectedQuestions: [{ key: q, q, options: [...rows], multi: false }] }
+  return { answers: { [q]: labels[key] }, expectedQuestions: [{ key: q, q, options: [...rows], multi: false }] }
 }
 const WAIT_AT = /\bcontinue automatically at (.+?)\.?$/i
 
