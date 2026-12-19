@@ -97,6 +97,9 @@ class _Computer extends WsConn {
   /// Why it takes no pick.
   String? refusesUse;
 
+  /// The account whose folder the folder `link` leads to, by a name of [_folder]. Null: it doesn't say.
+  String? linked;
+
   late final inUse = {
     if (claude.isNotEmpty) 'claude': claude.first['id'],
     if (codex.isNotEmpty) 'codex': codex.first['id'],
@@ -126,6 +129,15 @@ class _Computer extends WsConn {
   }) async {
     if (type == 'agent_retarget') asked.add([type, payload]);
     if (type == 'grid_models_list') return _models;
+    if (type == 'claude_profiles_list' && linked != null) {
+      return {
+        'profiles': [
+          for (final path in payload['observedPaths'] as List)
+            if (path == _folder('link'))
+              {'path': path, 'id': _id(linked!, on: machineId)},
+        ],
+      };
+    }
     if (!type.startsWith('accounts_')) return const {};
     if (refuses case final error?) _refuse(type, {'error': error});
     switch (type) {
@@ -1030,6 +1042,83 @@ void main() {
         ]);
         expect(window.open, isFalse);
       });
+    }
+
+    testWidgets('a folder that is a link is the account it leads to', (
+      tester,
+    ) async {
+      final studio = _studio()..linked = 'work';
+      final window = _Window(tester, [studio]);
+      await window.openAgent(studio, account: 'link');
+      await window.show();
+      await window.openChip();
+      expect(window.said('work').first, '●');
+      await window.tap(window.row('work'));
+      expect(window.buttons, ['Refresh']);
+      await window.tap(window.row('default'));
+      expect(window.buttons, ['Switch this pane', 'Refresh']);
+      await window.close();
+
+      await window.frame(studio, account: 'link', model: 'qwen-local');
+      await window.openChip();
+      expect(window.accountRows, 3);
+      await window.tap(window.row('default'));
+      expect(find.text('Back to Work first'), findsOneWidget);
+      await window.tap(window.row('work'));
+      await window.tap(window.button('Use'));
+      expect(studio.asked, [
+        [
+          'agent_retarget',
+          {'agentId': 'a1', 'clearGrid': true},
+        ],
+      ]);
+    });
+
+    for (final engine in ['claude', 'codex']) {
+      testWidgets(
+        'a $engine pane whose account can\'t be told goes back to its own all the same',
+        (tester) async {
+          final studio = _studio();
+          final window = _Window(tester, [studio]);
+          await window.openAgent(studio, engine: engine, account: 'link');
+          await window.show();
+          await window.openChip();
+          expect(find.text('●'), findsNothing);
+          expect(find.text('Its own account'), findsNothing);
+          await window.close();
+
+          await window.frame(
+            studio,
+            engine: engine,
+            account: 'link',
+            model: 'qwen-local',
+          );
+          await window.openChip();
+          expect(find.text('●'), findsNothing);
+          final own = find.byKey(ValueKey('model:account:$engine:'));
+          expect(window.words(own), [
+            'Its own account',
+            engine == 'claude' ? 'Anthropic' : 'OpenAI',
+          ]);
+          expect(window.accountRows, 4);
+          await window.tap(window.row('default', engine: engine));
+          expect(window.buttons, ['Refresh']);
+          expect(
+            find.text('Back to its own account first'),
+            engine == 'claude' ? findsOneWidget : findsNothing,
+          );
+          await window.tap(own);
+          expect(window.buttons, ['Use', 'Refresh']);
+          await window.tap(window.button('Use'));
+          expect(studio.asked, [
+            [
+              'agent_retarget',
+              {'agentId': 'a1', 'clearGrid': true},
+            ],
+          ]);
+          expect(window.open, isFalse);
+        },
+      );
     }
 
     for (final (what, change) in [
