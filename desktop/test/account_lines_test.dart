@@ -454,7 +454,8 @@ void main() {
           SwitchWhy.commands: '2 background commands will stop',
           SwitchWhy.otherCopy:
               'Work already has another copy of this conversation',
-          SwitchWhy.twoPanes: 'Open in another pane. Close that one first.',
+          SwitchWhy.twoPanes:
+              'This conversation is open in another pane. Close it first.',
           SwitchWhy.signedOut: 'Sign in to Work on Mac Studio',
           SwitchWhy.busy: 'Still working. Try again.',
           SwitchWhy.disk: 'Not enough disk space to switch',

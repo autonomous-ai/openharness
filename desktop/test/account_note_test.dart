@@ -400,7 +400,7 @@ void main() {
       ),
       (
         _refused('two_panes'),
-        'Open in another pane. Close that one first.',
+        'This conversation is open in another pane. Close it first.',
         ['Switch to Work', 'Dismiss'],
       ),
       (
