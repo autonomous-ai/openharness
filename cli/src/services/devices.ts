@@ -82,6 +82,7 @@ import { ORCA_CHAT_TIMEOUT_MS, OrcaChatSource } from '../cable/hosts/orcaChatSou
 import { firstOuter, type NestedLookup } from '../cable/hosts/outer.js'
 import { readRecord } from '../cable/hosts/record.js'
 import { HostRegistry, type HostEntry } from '../cable/hosts/registry.js'
+import { scanViews } from '../cable/hosts/scanView.js'
 import { appRoots, learnApps, readBundleId, readMadeBy, readProcessNames, readPtyOwner, readTtyName, readWindowsProcesses, readWindowsPtyOwner, scanLearnsApps } from '../cable/hosts/scannedApp.js'
 import { type DialogHost, SCREEN_BOUNDS } from '../cable/hosts/screenRead.js'
 import { createScrollLines } from '../cable/hosts/scrollLines.js'
@@ -149,8 +150,8 @@ import { maskSecrets } from '../lib/secretMask.js'
 import { ptyHostBinary } from '../lib/ptyHost/launch.js'
 import { OpenSessions, SessionRows } from '../lib/sessionSearch/external.js'
 import { externalProviders } from '../lib/sessionSearch/externals/index.js'
-import { fileStamp, listProcesses, processAlive, processView } from '../lib/sessionSearch/externals/support.js'
-import type { ProcessView, RunningProcess } from '../lib/sessionSearch/externals/types.js'
+import { fileStamp, listProcesses, processAlive, processTtys, processView } from '../lib/sessionSearch/externals/support.js'
+import type { RunningProcess } from '../lib/sessionSearch/externals/types.js'
 import { setVoiceRouterDeviceConnected, setVoiceRouterSessions, shutdownVoiceRouter } from '../lib/voiceRouter.js'
 import { storePackageFolder, storePackageLook } from '../lib/windows/storePackage.js'
 import { createTally, createTierDecider, type Tier, type TierDecision, type TierInput } from '../lib/notifyTier.js'
@@ -445,20 +446,8 @@ function openScan(
     orca: () => orcaHomes.get(),
   })
   const providers = externalProviders(undefined, places)
-  // Each look's own view, as OpenSessions makes one (its readers and list are its defaults'), whose one list it reads
-  // (support.ts processView) is told.
-  const view = (): ProcessView => {
-    const seen = processView(undefined, processAlive, listProcesses)
-    return {
-      ...seen,
-      list: () => {
-        const list = seen.list()
-        listed(list)
-        return list
-      },
-    }
-  }
-  return { places, providers, open: new OpenSessions({ providers, log, view }) }
+  const looks = scanViews({ view: () => processView(undefined, processAlive, listProcesses), ttys: processTtys }, listed)
+  return { places, providers, open: new OpenSessions({ providers, log, ...looks }) }
 }
 
 /** This computer's agents outside a pane, read with the open scan's readers, and how the dial's voice and tap reach

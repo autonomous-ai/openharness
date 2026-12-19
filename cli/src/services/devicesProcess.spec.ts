@@ -7,6 +7,7 @@ import { createDeviceHookCalls } from '../core/deviceHookCalls.js'
 import { createDevicesLink, type DevicesState } from '../core/devicesLink.js'
 import { createServiceLinks } from '../core/serviceLinks.js'
 import { devicesListenerPath } from '../devices/listenerPath.js'
+import * as processTable from '../lib/processTable.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import { fakeCore } from '../testing/fakeCore.js'
 import type { DevicesDeps } from './devices.js'
@@ -99,6 +100,15 @@ describe('the devices in their own process', () => {
     expect([...f.deps().faults!]).toEqual(['dial', 'fleet.knows'])
     // The Devices tab's requests are the devices' own, beside what only the core asks.
     expect(Object.keys(f.options().requests).sort()).toEqual(['harness_devices_list', 'inboxPoll', 'routeSend', 'routeTask', 'stepFocus'])
+  })
+
+  it('read the process table with one command on macOS, and as the daemon does elsewhere', () => {
+    const install = vi.spyOn(processTable, 'setProcessTableSource').mockImplementation(() => {})
+    setup({ platform: 'linux' })
+    setup({ platform: 'win32' })
+    expect(install).not.toHaveBeenCalled()
+    setup({ platform: 'darwin' })
+    expect(install).toHaveBeenCalledOnce()
   })
 
   it('read no serials, dial or faults without them', () => {

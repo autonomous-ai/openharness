@@ -34,6 +34,9 @@ const run = patientExec(execFile)
 export interface ProcessRow extends ProcessIdentity {
   parentPid: number
   args: string
+  /** The terminal it runs on as `ps` names it (`ttys004`), null for none: only where the read gives it
+   *  (macProcessRows.ts). */
+  tty?: string | null
   /** Kernel argv boundaries, when available. Native control must not parse prompt text as flags. */
   nativeArgv?: readonly string[]
   /** Ephemeral evidence only; never persisted or sent to another machine. */
@@ -460,18 +463,25 @@ export async function readProcessRows(os: NodeJS.Platform = process.platform): P
  * nothing. So a second read, `comm` last, runs beside the first (44 ms beside its 63 ms). Empty when it fails:
  * the rows then stay as the table gave them.
  */
-function readCommandPaths(): Promise<ReadonlyMap<number, { startMarker: string; comm: string }>> {
+function readCommandPaths(): Promise<ReadonlyMap<number, CommandPathRead>> {
   return new Promise((resolve) => {
     run('ps', ['-axo', 'pid=,lstart=,comm='], { timeout: 3000, env: psEnv() }, (err, stdout) => {
-      const paths = new Map<number, { startMarker: string; comm: string }>()
-      if (err) { resolve(paths); return }
-      for (const line of stdout.split('\n')) {
-        const match = /^\s*(\d+)\s+(\S+\s+\S+\s+\d{1,2}\s+\d{1,2}:\d{2}:\d{2}\s+\d{4})\s+(.+?)\s*$/.exec(line)
-        if (match) paths.set(Number(match[1]), { startMarker: match[2], comm: match[3] })
-      }
-      resolve(paths)
+      resolve(parseCommandPaths(err ? '' : stdout))
     })
   })
+}
+
+/** A process's whole `comm` and the start it was read with. */
+export interface CommandPathRead { startMarker: string; comm: string }
+
+/** `ps -o pid=,lstart=,comm=` output by pid. */
+export function parseCommandPaths(stdout: string): Map<number, CommandPathRead> {
+  const paths = new Map<number, CommandPathRead>()
+  for (const line of stdout.split('\n')) {
+    const match = /^\s*(\d+)\s+(\S+\s+\S+\s+\d{1,2}\s+\d{1,2}:\d{2}:\d{2}\s+\d{4})\s+(.+?)\s*$/.exec(line)
+    if (match) paths.set(Number(match[1]), { startMarker: match[2], comm: match[3] })
+  }
+  return paths
 }
 
 /**
@@ -490,7 +500,7 @@ function cutComm(comm: string): string | null {
  * row's `executable` is that path cut; otherwise [row] itself. A pid that went to another process, or a process
  * that ran another program, between the two reads must not be matched as that program.
  */
-function withCommandPath(row: ProcessRow, read: { startMarker: string; comm: string } | undefined): ProcessRow {
+export function withCommandPath(row: ProcessRow, read: CommandPathRead | undefined): ProcessRow {
   if (!read || read.startMarker !== row.startMarker || cutComm(read.comm) !== row.executable) return row
   // Owns its storage, as `parseProcessRow`'s fields do: a slice would keep the whole `ps` output alive.
   return { ...row, commandPath: Buffer.from(read.comm, 'utf16le').toString('utf16le') }

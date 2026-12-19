@@ -247,6 +247,7 @@ export async function listProcesses(
     const generation = row.startTicks !== undefined ? `linux:${row.startTicks}` : started !== undefined ? `ps:${started}` : undefined
     return { pid: row.pid, ppid: row.parentPid, executable: row.executable, args: row.args,
       ...(row.commandPath !== undefined ? { commandPath: row.commandPath } : {}),
+      ...(row.tty !== undefined ? { tty: row.tty } : {}),
       ...(started !== undefined ? { started } : {}),
       ...(windowsStartTime(row.startMarker) !== null ? { startMarker: row.startMarker } : {}),
       ...(row.nativeArgv ? { nativeArgv: row.nativeArgv } : {}),

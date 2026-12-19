@@ -385,6 +385,16 @@ describe('DialogLook', () => {
     expect([...read].sort()).toEqual(agents.map((agent) => `%${agent.pid}`).sort())
   })
 
+  it('takes the terminals the process list names from it, and asks for none of them', async () => {
+    const w = world()
+    inTmux(w, { ...mac(100, 10, CLAUDE), tty: 'ttys100' }, IDLE)
+    w.rows![0] = { ...w.rows![0], tty: null }
+    const r = rig(w)
+    await r.look.look()
+    expect(r.calls.reads).toEqual(['%100'])
+    expect(r.calls.tty).toEqual([])
+  })
+
   it('a look reads nothing once 20 s have passed since it began', async () => {
     expect(LOOK_MS).toBe(20_000)
     const w = world()

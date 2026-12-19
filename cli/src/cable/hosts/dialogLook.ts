@@ -39,7 +39,7 @@ export interface DialogLookDeps {
   herdr(): readonly HerdrCandidate[]
   /** A herdr pane's visible screen, cut to its bounds; null when it was not read. */
   herdrRead(pane: string): Promise<string | null>
-  /** One process's terminal as ps names it (readTtyName). */
+  /** One process's terminal as ps names it (readTtyName), where the process list names none (RunningProcess.tty). */
   tty(pid: number): Promise<string | undefined>
   hosts: Readonly<Record<DialogHostId, DialogHost>>
   /** The dialog a screen shows: the engine's own screen reader's, when not given. */
@@ -221,7 +221,7 @@ export class DialogLook implements HostSource {
     const due = [...this.records.values()]
       .filter((r) => (r.of === 'herdr' ? !r.working : codex || r.engine !== 'codex') && r.dueAt <= look.start)
       .sort((a, b) => Number(!a.row) - Number(!b.row) || a.dueAt - b.dueAt)
-    await this.findTerminals(due, names, table, look)
+    await this.findTerminals(due, names, table, new Map(rows.map((row) => [row.pid, row.tty])), look)
     const panes = await this.listPanes(due, look)
     let reads = 0
     let found = 0
@@ -311,15 +311,17 @@ export class DialogLook implements HostSource {
     r.row = undefined
   }
 
-  /** The terminal of each due process that has none yet, through a tty read that refuses past LOOK_TTYS_MAX or
-   *  LOOK_MS. One whose reads all answered and found no terminal tmux, WezTerm or kitty made is never read; one with a
+  /** The terminal of each due process that has none yet, as the list names it ([known]), else through a tty read that
+   *  refuses past LOOK_TTYS_MAX or LOOK_MS. One whose reads all answered and found no terminal tmux, WezTerm or kitty made is never read; one with a
    *  read refused or failed (ps past its 1 s under load) waits for the next look. */
   private async findTerminals(due: readonly DialogRecord[], names: readonly ProcessName[],
-    table: ReadonlyMap<number, ProcessName>, look: Look): Promise<void> {
+    table: ReadonlyMap<number, ProcessName>, known: ReadonlyMap<number, string | null | undefined>, look: Look): Promise<void> {
     for (const r of due) {
       if (r.of !== 'process' || r.terminal || !this.holds(r)) continue
       let unanswered = false
       const tty = (pid: number): Promise<string | undefined> => {
+        const named = known.get(pid)
+        if (named !== undefined) return Promise.resolve(named ?? undefined)
         if (look.ttys === LOOK_TTYS_MAX || !this.inTime(look)) {
           unanswered = true
           return Promise.reject(new Error('past the look\'s bounds'))
