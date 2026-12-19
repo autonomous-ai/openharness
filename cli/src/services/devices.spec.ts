@@ -35169,18 +35169,27 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
     /** What A's lane hears of B. */
     const laneOnA = (p: Pair, kind: 'gone' | 'alive') =>
       (p.a.fleet.calls.find(([name]) => name === 'onLane') as [string, [(event: LaneEvent) => void]])[1][0]({ kind, machineId: B })
+    const bOut = (p: Pair) => {
+      p.b.way = async () => LOST
+      p.b.crossing = () => {}
+      laneOnA(p, 'gone')
+    }
+    const bBack = async (p: Pair): Promise<Dial[]> => {
+      p.b.way = (_ask, go) => go()
+      laneOnA(p, 'alive')
+      return [p.pro, p.round]
+    }
     // A hears the fleet only while it has a dial and B is in reach, and B's core never says a close twice.
     it.each<[string, (p: Pair) => unknown, (p: Pair) => Promise<Dial[]>]>([
       ['B out of reach over a minute', async (p) => {
-        p.b.way = async () => LOST
-        p.b.crossing = () => {}
-        laneOnA(p, 'gone')
+        bOut(p)
         await vi.advanceTimersByTimeAsync(61_000)
-      }, async (p) => {
-        p.b.way = (_ask, go) => go()
-        laneOnA(p, 'alive')
-        return [p.pro, p.round]
-      }],
+      }, bBack],
+      ['B out of reach a moment, its row ignored on the Pro before', async (p) => {
+        await ignoredOnPro(p, p.b)
+        await settle()
+        bOut(p)
+      }, bBack],
       ['A with no dial, its row ignored on the Pro before', async (p) => {
         await ignoredOnPro(p, p.b)
         await settle()
@@ -35207,6 +35216,23 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
           ?? (frames(dial).at(-1)?.questions as Array<{ q: string }> | undefined)?.map(({ q }) => q)
         expect(rung).toEqual(['Pick a colour'])
       }
+    })
+
+    it('a card that waited behind it rings as B goes out of reach, its row ignored on the Pro before', async () => {
+      const p = await pair()
+      await past5s()
+      asks(p.b)
+      await settle()
+      await ignoredOnPro(p, p.b)
+      card(p, p.b)
+      await settle()
+      expect([rowsOn(p.pro), ringsOn(p.pro)]).toEqual([[], 1])
+      bOut(p)
+      closesIt(p.b)
+      await settle()
+      await bBack(p)
+      await settle()
+      for (const dial of [p.pro, p.round]) expect([onlyRow(dial).text, ringsOn(dial)]).toEqual(['Pick a colour', 2])
     })
 
     it('an answer to A\'s sync that left its computer before its frame\'s close does not bring its row back', async () => {
