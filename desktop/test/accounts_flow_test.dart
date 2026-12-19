@@ -1,6 +1,6 @@
 /// The accounts (#5661) from one end to the other, through the window as a person uses it: an account added to another
 /// computer and signed in from the browser here, then on this computer one added, named, moved, used for new agents,
-/// gone, and removed. The computers answer as their accounts service (cli/src/services/accounts.ts) and sign-in
+/// gone, and removed; and one of another computer used for the new agents there. The computers answer as their accounts service (cli/src/services/accounts.ts) and sign-in
 /// (cli/src/lib/engineSignIn.ts) do, and keep what they are told.
 library;
 
@@ -402,6 +402,17 @@ class _Window {
     await tap(find.text(item));
   }
 
+  /// Has new agents on the other computer start on [id], on the Accounts page.
+  Future<void> useElsewhere(String id, String name) async {
+    await openAccounts();
+    if (row(id).evaluate().isEmpty) {
+      await tap(find.byKey(const ValueKey('accounts-other-machines')));
+    }
+    await choose(id, name, 'Use');
+    expect(inRow(id, 'Active'), findsOneWidget);
+    await leaveSettings();
+  }
+
   /// Drags [id] by its handle over [to].
   Future<void> drag(String id, {required String over}) async {
     final drag = await tester.startGesture(
@@ -437,9 +448,13 @@ class _Window {
   }
 
   /// A new agent in a tab of its own, where the status bar stays in reach.
-  Future<void> newAgent(String task) async {
+  Future<void> newAgent(String task, {String? on}) async {
     await chord(tester, LogicalKeyboardKey.keyT);
     await settle();
+    if (on != null) {
+      await tap(find.byKey(const ValueKey('new-harness-field-machine')));
+      await tap(find.byKey(ValueKey('new-harness-machine-option-$on')));
+    }
     // A folder of their own: a new one would be made in this computer's home.
     tester
         .widget<NewHarnessForm>(find.byType(NewHarnessForm))
@@ -644,6 +659,48 @@ void main() {
       await window.tap(find.widgetWithText(FilledButton, 'Remove'));
       expect(window.row('new-claude'), findsNothing);
       expect(studio.claude.map((each) => each['id']), ['default', 'work']);
+    },
+  );
+
+  testWidgets(
+    'new agents on another computer start on the account used there, and wait while its folder is gone',
+    (tester) async {
+      final studio = _Computer(
+        'studio',
+        claude: [_account('default', used: 73)],
+      );
+      final book = _Computer(
+        'book',
+        claude: [
+          _account('book-default', used: 40),
+          _account('work', number: 1, name: 'Work', used: 4),
+          _account('lab', number: 2, name: 'Lab', used: 12),
+        ],
+      );
+      final window = _Window(tester, [studio, book]);
+      await window.show();
+
+      await window.useElsewhere('work', 'Work');
+      await window.newAgent('First', on: 'book');
+      expect(book.started.single, containsPair('claudeHome', _home('work')));
+
+      // Its folder is deleted: the next one is held, and nothing is started elsewhere.
+      book.change('work', {'state': 'missing'});
+      await window.newAgent('Second', on: 'book');
+      expect(find.text(startGoneLine('Work', 1)), findsOneWidget);
+      expect(book.started, hasLength(1));
+
+      // Another is picked there, and what was typed starts on it.
+      await window.useElsewhere('lab', 'Lab');
+      await window.startAgain();
+      expect(book.started, hasLength(2));
+      expect(book.started.last, containsPair('claudeHome', _home('lab')));
+      expect(book.started.last, containsPair('prompt', 'Second'));
+
+      // This computer's own are as they were.
+      expect(studio.started, isEmpty);
+      expect(studio.inUse['claude'], 'default');
+      expect(window.onStrip('73%'), findsOneWidget);
     },
   );
 }

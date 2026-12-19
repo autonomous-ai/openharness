@@ -164,6 +164,11 @@ class _Service {
           for (final id in payload['ids'] as List)
             claude.firstWhere((each) => each['id'] == id),
         ];
+      case 'accounts_update' when payload['action'] == 'use':
+        claude = [
+          for (final each in claude)
+            {...each, 'inUse': each['id'] == payload['id']},
+        ];
       case 'accounts_update':
         claude = [
           for (final each in claude)
@@ -898,7 +903,7 @@ void main() {
   });
 
   group('⋯', () {
-    both('has what can be done, and System default has none', (
+    both('has what can be done, and System default in use has none', (
       tester,
       here,
     ) async {
@@ -918,7 +923,7 @@ void main() {
       // The computer signs no System default in.
       expect(desk.within('default', find.text('Sign in')), findsNothing);
       await desk.menu('work', 'Work');
-      for (final item in ['Rename', 'Sign in again', 'Remove…']) {
+      for (final item in ['Use', 'Rename', 'Sign in again', 'Remove…']) {
         expect(find.text(item), findsOneWidget, reason: item);
       }
       expect(
@@ -931,6 +936,114 @@ void main() {
       await desk.menu('gone', 'Gone');
       expect(find.text('Rename'), findsOneWidget);
       expect(find.text('Sign in again'), findsNothing);
+    });
+
+    both(
+      'Use is first, for new agents from the press on, and System default has it alone',
+      (tester, here) async {
+        final service = _Service()..hold['accounts_update'] = Completer<void>();
+        final desk = _Desk(tester, service, here: here);
+        await desk.show();
+        desk.has('default', 'Active');
+        await desk.menu('work', 'Work');
+        expect(
+          tester.getTopLeft(find.text('Use')).dy,
+          lessThan(tester.getTopLeft(find.text('Rename')).dy),
+        );
+        await desk.tap(find.text('Use'));
+        // Before its computer has answered.
+        desk.has('work', 'Active');
+        expect(desk.within('default', find.text('Active')), findsNothing);
+        service.hold.remove('accounts_update')!.complete();
+        await desk.settle();
+        desk.has('work', 'Active');
+        expect(service.of('accounts_update').single, {
+          'type': 'accounts_update',
+          'engine': 'claude',
+          'action': 'use',
+          'id': 'work',
+        });
+        await desk.menu('work', 'Work');
+        expect(find.text('Use'), findsNothing);
+        await desk.key(LogicalKeyboardKey.escape);
+
+        await desk.menu('default', 'System default');
+        expect(find.text('Use'), findsOneWidget);
+        for (final item in ['Rename', 'Sign in again', 'Remove…']) {
+          expect(find.text(item), findsNothing, reason: item);
+        }
+        await desk.tap(find.text('Use'));
+        desk.has('default', 'Active');
+        expect(
+          service.of('accounts_update').last,
+          containsPair('id', 'default'),
+        );
+        expect(
+          desk.within('default', find.byTooltip('More for System default')),
+          findsNothing,
+        );
+      },
+    );
+
+    both('Use that is refused goes back and says why under the rows', (
+      tester,
+      here,
+    ) async {
+      final held = Completer<void>();
+      final service = _Service()
+        ..hold['accounts_update'] = held
+        ..refuse['accounts_update'] = {'error': 'INTERNAL'};
+      final desk = _Desk(tester, service, here: here);
+      await desk.show();
+      const line = "Couldn't save that. Try again.";
+      await desk.choose('work', 'Work', 'Use');
+      desk.has('work', 'Active');
+      held.complete();
+      await desk.settle();
+      desk.has('default', 'Active');
+      expect(desk.within('work', find.text('Active')), findsNothing);
+      expect(find.text(line), findsOneWidget);
+      expect(
+        tester.getTopLeft(find.text(line)).dy,
+        greaterThan(tester.getBottomLeft(desk.row('work')).dy - 1),
+      );
+      service.refuse.clear();
+      await desk.choose('work', 'Work', 'Use');
+      desk.has('work', 'Active');
+      expect(find.text(line), findsNothing);
+    });
+
+    both('Use is there for one that could be used alone', (tester, here) async {
+      final service = _Service(
+        claude: [
+          _default('out'),
+          _work(),
+          _account('off', number: 2, name: 'Off', state: 'out'),
+          _account('gone', number: 3, name: 'Gone', state: 'missing'),
+          _account('api', number: 4, name: 'Api', state: 'apiKey'),
+          _account('far', number: 5, name: 'Far', state: 'unknown'),
+        ],
+      );
+      final desk = _Desk(tester, service, here: here);
+      await desk.show();
+      for (final (id, name, use) in const [
+        ('off', 'Off', false),
+        ('gone', 'Gone', false),
+        ('api', 'Api', true),
+        ('far', 'Far', true),
+      ]) {
+        await desk.menu(id, name);
+        expect(find.text('Rename'), findsOneWidget);
+        expect(find.text('Use'), use ? findsOneWidget : findsNothing);
+        await desk.key(LogicalKeyboardKey.escape);
+      }
+      await desk.choose('work', 'Work', 'Use');
+      desk.has('work', 'Active');
+      // Nobody is signed in to it.
+      expect(
+        desk.within('default', find.byTooltip('More for System default')),
+        findsNothing,
+      );
     });
 
     both('Rename takes a name, an email too, and none', (tester, here) async {
@@ -1225,10 +1338,10 @@ void main() {
     more().requestFocus();
     await desk.settle();
     for (final (downs, ids) in [
-      // Rename, Sign in again, Move up, Move down.
-      (3, ['b', 'c', 'a']),
-      (2, ['b', 'a', 'c']),
-      (2, ['a', 'b', 'c']),
+      // Use, Rename, Sign in again, Move up, Move down.
+      (4, ['b', 'c', 'a']),
+      (3, ['b', 'a', 'c']),
+      (3, ['a', 'b', 'c']),
     ]) {
       await desk.key(LogicalKeyboardKey.enter);
       for (var i = 0; i < downs; i++) {
@@ -1297,6 +1410,10 @@ void main() {
     await desk.key(LogicalKeyboardKey.enter);
     await desk.key(LogicalKeyboardKey.escape);
     expect(find.text('Remove…'), findsNothing);
+    expect(focused(), control);
+    // It is the first while it can be chosen.
+    await choose(0);
+    desk.has('work', 'Active');
     expect(focused(), control);
     await choose(0);
     expect(find.text('Rename Account'), findsOneWidget);
