@@ -15,6 +15,7 @@ import 'package:xterm/xterm.dart' show TerminalTheme;
 
 import '../core/web_build_version.dart' show webPageVersion;
 import '../ws/ws_conn.dart' show declaredAppVersion;
+import '../accounts/accounts_controller.dart';
 import '../agent_messages/agent_messages_view.dart';
 import '../agent_messages/shared_tab_dialogs.dart';
 import '../agent_messages/shared_tab_placement.dart' show plainSharedText;
@@ -3475,19 +3476,23 @@ class _SwarmScreenState extends State<SwarmScreen> {
     }
   }
 
-  Future<void> _settings([SettingsSection? section, String? accountsOn]) =>
-      _dialog(
-        () => showSettingsScreen(
-          context,
-          app,
-          initialSection: section,
-          accountsOn: accountsOn,
-          experimentalFeatures: _experimentalFeatures,
-          onCustomize: _showCustomizePane,
-          source: 'swarm',
-          compactBelow: widget.chrome?.compactBelow ?? 0,
-        ),
-      );
+  Future<void> _settings([
+    SettingsSection? section,
+    String? accountsOn,
+    SignInAsked? signInTo,
+  ]) => _dialog(
+    () => showSettingsScreen(
+      context,
+      app,
+      initialSection: section,
+      accountsOn: accountsOn,
+      signInTo: signInTo,
+      experimentalFeatures: _experimentalFeatures,
+      onCustomize: _showCustomizePane,
+      source: 'swarm',
+      compactBelow: widget.chrome?.compactBelow ?? 0,
+    ),
+  );
 
   void _titlebarCoverChanged() {
     if (mounted && _menuHost) _syncNative();
@@ -6092,9 +6097,9 @@ class _SwarmScreenState extends State<SwarmScreen> {
     }
     // With no list it shows what the subscriptions have used.
     if (app.accounts.here.isEmpty) unawaited(_modelsMenu!.refresh());
-    final manage = await _titlebarDropdownFor<bool>(
+    final opens = await _titlebarDropdownFor<({SignInAsked? signInTo})>(
       'subscriptions',
-      (onOpen) => showPaneMenu<bool>(
+      (onOpen) => showPaneMenu<({SignInAsked? signInTo})>(
         context: context,
         position: RelativeRect.fromLTRB(
           at.dx,
@@ -6112,12 +6117,14 @@ class _SwarmScreenState extends State<SwarmScreen> {
           accounts: app.accounts,
           subscriptions: _modelsMenu!,
           engine: engine,
-          onManage: () => close(true),
+          onManage: () => close((signInTo: null)),
+          onSignIn: (asked) => close((signInTo: asked)),
           onRefused: _showPaneActionHint,
         ),
       ),
     );
-    if (manage == true && mounted) await _settings(SettingsSection.accounts);
+    if (opens == null || !mounted) return;
+    await _settings(SettingsSection.accounts, null, opens.signInTo);
   }
 
   void _togglePaneModels() => _toggleModels();

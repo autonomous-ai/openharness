@@ -13,6 +13,13 @@ import 'accounts_models.dart';
 /// One of the person's own computers. [online]: it can be asked now.
 typedef AccountsComputer = ({String id, String name, bool here, bool online});
 
+/// An account of another computer's that the person asked to sign in to on [computer].
+typedef SignInAsked = ({
+  AccountsComputer computer,
+  AccountEngine engine,
+  AccountElsewhere account,
+});
+
 /// Sends one request to a computer. A refusal is its answer's `error`; it never throws.
 typedef AccountsAsk = Future<Map<String, dynamic>> Function(
   String machineId,

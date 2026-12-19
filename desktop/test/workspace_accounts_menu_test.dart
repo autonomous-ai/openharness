@@ -952,6 +952,7 @@ void main() {
                     subscriptions: f.rows,
                     engine: null,
                     onManage: () => close(null),
+                    onSignIn: (_) {},
                     onRefused: (_) {},
                   ),
                 ),

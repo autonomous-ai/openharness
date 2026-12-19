@@ -369,17 +369,6 @@ class _PaneMenuActionState extends State<PaneMenuAction> {
   }
 }
 
-/// A line that states something rather than offering it — no hover, no tap.
-Widget paneMenuEmpty(String text) => Padding(
-  padding: const EdgeInsets.fromLTRB(
-    kPaneMenuInset + kPaneMenuRowPadding,
-    5,
-    kPaneMenuInset + kPaneMenuRowPadding,
-    6,
-  ),
-  child: Text(text, style: AppType.body(color: AppColors.textSoft)),
-);
-
 /// A section label. Non-interactive and short, so the groups read as groups rather than as
 /// entries someone failed to make clickable.
 ///

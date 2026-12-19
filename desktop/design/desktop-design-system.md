@@ -1180,7 +1180,9 @@ no bar, as one with no reset named is after an hour. At its limit the line is
 no name, or an email for one, also says its number, `Account 3`. One that is
 another row's too says `Same account as Work` under it; where that is System
 default, `Dismiss` takes the line away for good. One signed in on another computer
-only is a row with `Sign in to Work on Mac Studio` and `Sign in`.
+only is a row with `Sign in to Work on Mac Studio` and `Sign in`. In the status
+bar's menu that line is a row of its own, which opens this page with the same
+sign-in begun; one that could not begin says why beside `Add account`.
 
 Under `This machine`, each engine has its heading with `Add account` at the right,
 then System default, the count and Search, and the added accounts, which a grip on

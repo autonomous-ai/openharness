@@ -12,8 +12,8 @@ import 'pane_list.dart';
 import 'pane_menu.dart';
 import 'workspace_subscription_usage.dart';
 
-/// What a click on the status bar's subscriptions opens: this computer's accounts with what is used of each, and a pick
-/// for new agents. Where there is no list of accounts, what its subscriptions have used.
+/// What a click on the status bar's subscriptions opens: this computer's accounts with what is used of each, a pick for
+/// new agents, and a sign-in to those that only other computers have. Where there is no list of accounts, what its subscriptions have used.
 class WorkspaceAccountsMenu extends StatefulWidget {
   const WorkspaceAccountsMenu({
     super.key,
@@ -21,6 +21,7 @@ class WorkspaceAccountsMenu extends StatefulWidget {
     required this.subscriptions,
     required this.engine,
     required this.onManage,
+    required this.onSignIn,
     required this.onRefused,
   });
 
@@ -30,6 +31,9 @@ class WorkspaceAccountsMenu extends StatefulWidget {
   /// The one clicked, or null for all.
   final String? engine;
   final VoidCallback onManage;
+
+  /// Signs in to an account that only other computers have.
+  final void Function(SignInAsked asked) onSignIn;
 
   /// Told why a pick was not kept, when the menu has closed before the answer.
   final void Function(String error) onRefused;
@@ -106,7 +110,17 @@ class _WorkspaceAccountsMenuState extends State<WorkspaceAccountsMenu> {
         ),
       ),
     for (final account in engine.notHere)
-      paneMenuEmpty(signInOnLine(account, computer.name)),
+      paneMenuItem(
+        onTap: () => widget.onSignIn((
+          computer: computer,
+          engine: engine.engine,
+          account: account,
+        )),
+        child: PaneMenuRow(
+          selected: false,
+          title: signInOnLine(account, computer.name),
+        ),
+      ),
     if (_refused case (final of, final error) when of == engine.engine)
       Semantics(
         liveRegion: true,

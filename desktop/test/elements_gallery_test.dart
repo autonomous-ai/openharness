@@ -1519,6 +1519,7 @@ class _AccountsElements extends StatelessWidget {
             subscriptions: app.modelsMenu,
             engine: 'claude',
             onManage: () {},
+            onSignIn: (_) {},
             onRefused: (_) {},
           ),
         ),

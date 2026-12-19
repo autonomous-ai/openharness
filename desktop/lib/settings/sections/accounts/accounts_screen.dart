@@ -15,12 +15,20 @@ import 'sign_in_panel.dart';
 
 /// The accounts, with what the person does there: adds one, signs in to it, uses, renames and removes it.
 class AccountsScreen extends StatefulWidget {
-  const AccountsScreen({super.key, required this.notifier, this.opensOn});
+  const AccountsScreen({
+    super.key,
+    required this.notifier,
+    this.opensOn,
+    this.signInTo,
+  });
 
   final AppNotifier notifier;
 
   /// The computer whose accounts it opens on, by its id.
   final String? opensOn;
+
+  /// The account it begins to sign in to as it opens, as that row's `Sign in` does.
+  final SignInAsked? signInTo;
 
   @override
   State<AccountsScreen> createState() => _AccountsScreenState();
@@ -37,6 +45,23 @@ class _AccountsScreenState extends State<AccountsScreen> {
 
   /// Why the last one was not added, beside its button.
   ((String, AccountEngine), String)? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.signInTo case (:final computer, :final engine, :final account)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        unawaited(
+          _fromButton(
+            computer,
+            engine,
+            () => _signIn(computer, engine, AccountNotHere(account)),
+          ),
+        );
+      });
+    }
+  }
 
   Future<String?> _once(Future<String?> Function() start) async {
     if (_busy) return null;
@@ -124,7 +149,7 @@ class _AccountsScreenState extends State<AccountsScreen> {
     return (await _add(computer, engine, path: path)).error;
   }
 
-  /// An error of `Add account` is said beside it.
+  /// An error of `Add account`, or of the sign-in the page began, is said beside that button.
   Future<void> _fromButton(
     AccountsComputer computer,
     AccountEngine engine,

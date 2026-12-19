@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 
+import '../accounts/accounts_controller.dart';
 import '../state/app_state.dart';
 import 'experimental_features.dart';
 import 'sections/about_section.dart';
@@ -27,6 +28,7 @@ class SettingsBody extends StatelessWidget {
     required this.notifier,
     this.experimentalFeatures,
     this.accountsOn,
+    this.signInTo,
   });
 
   final SettingsSection section;
@@ -35,6 +37,9 @@ class SettingsBody extends StatelessWidget {
 
   /// The computer whose accounts the Accounts page opens on, by its id.
   final String? accountsOn;
+
+  /// The sign-in that the Accounts page begins as it opens.
+  final SignInAsked? signInTo;
 
   @override
   Widget build(BuildContext context) {
@@ -45,6 +50,7 @@ class SettingsBody extends StatelessWidget {
       SettingsSection.accounts => AccountsScreen(
         notifier: notifier,
         opensOn: accountsOn,
+        signInTo: signInTo,
       ),
       SettingsSection.customize => throw StateError(
         'Customization opens over the workspace.',

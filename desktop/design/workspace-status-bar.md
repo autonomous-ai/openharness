@@ -271,9 +271,10 @@ stands until its window's reset, from an hour on with its age, `61% · 2h`; then
 no reset named is after an hour. Once the folder of the account in use is gone, the value is `—` and the
 tooltip says `Work's folder is gone.` in place of its name and usage: no new agent starts until another
 is picked or it is back. A click opens that engine's accounts above the footer, no longer Models: what
-is used of each, a pick for new agents, and `Manage accounts…` for Settings ▸ Accounts. At narrow
-widths, keep whole icon/value pairs; `+N` opens every engine's accounts. Do not invent account or usage
-readings.
+is used of each, a pick for new agents, and `Manage accounts…` for Settings ▸ Accounts. `Sign in to Work
+on Mac Studio`, for an account that only another computer has, opens that page with its sign-in begun.
+At narrow widths, keep whole icon/value pairs; `+N` opens every engine's accounts. Do not invent account
+or usage readings.
 
 For the model label, prefer
 its local model ID or the daemon's observed subscription model (`selectedModel`),
