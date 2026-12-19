@@ -53,15 +53,13 @@ static int collect(const pod_model_t *m, item_t out[MAX_ITEMS])
 
 int ph_inbox_pitch(void) { return PITCH; }
 
-// An item's age at now_ms in ms, as its row writes it: a Needs you row's (ht_need_age_ms), an entry's (a time ahead of now
-// reads 0). False: none, an asking agent's question.
+// An item's age at now_ms in ms, as its row writes it: a Needs you row's (ht_need_age_ms), an entry's (ht_since_ms).
+// False: none, an asking agent's question.
 static bool item_age(const item_t *it, uint32_t now_ms, uint64_t *ms)
 {
     if (it->need) *ms = ht_need_age_ms(it->need, now_ms);
-    else if (it->u) {
-        const int32_t d = (int32_t)(now_ms - it->u->at_ms);
-        *ms = d > 0 ? (uint64_t)d : 0;
-    } else return false;
+    else if (it->u) *ms = ht_since_ms(now_ms, it->u->at_ms);
+    else return false;
     return true;
 }
 // Its words, "4m"; "" with none.

@@ -89,6 +89,10 @@ bool ht_needs_replace(ht_needs_t *, const ht_need_t *rows, int count, int total,
 // walks the pair forward, so that is one frame's gap, up to 49.7 days on a quiet link; a time up to a minute ahead of
 // got_ms reads 0). 64 bits: 99 days of ms do not fit 32.
 uint64_t ht_need_age_ms(const ht_need_t *, uint32_t now);
+// The ms from `then` to `now` on this Pro's clock, up to 49.7 days: a quiet link sends no frame for weeks. A time up to
+// a minute ahead reads 0: pro_app_tick reads the clock before it takes the lock a frame lands under. Every age read
+// from a stamp (a Needs you row's, a Notices entry's) reads it so.
+uint32_t ht_since_ms(uint32_t now, uint32_t then);
 // The ✕ cleared the row of `id` (#5179): it leaves the list at once, `count` and `total` one less, and its send, `Again`
 // and line with it. An open page goes to the next row that does not proceed, after it first, then before it, whatever its
 // state; that one is open now and came by itself. With none no page is open: the caller closes the screen to what is under
