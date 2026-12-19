@@ -89,4 +89,26 @@ describe('the accounts', () => {
     client.close()
     expect(d.log()).not.toMatch(/example\.invalid|Organization of|org-(?:ada|grace)|account-(?:ada|grace)|added-(?:claude|codex)-folder/)
   })
+
+  it('one that a running agent is on is not removed, and the agent is named once', async () => {
+    const d = daemon = await IsolatedDaemon.create()
+    onTestFailed(() => { console.log(`---- daemon log\n${d.log().split('\n').slice(-80).join('\n')}`) })
+    writeFileSync(join(d.binDir, 'claude'), fakeEngineShim('claude', { ...d.engineConfig, accounts: {} }), { mode: 0o755 })
+    const path = join(d.env.HOME!, FOLDERS.claude), cwd = join(d.projectsDir, 'account')
+    for (const folder of [path, cwd]) mkdirSync(folder, { recursive: true })
+    writeFileSync(join(path, 'fake-account.json'), JSON.stringify({ email: 'grace@example.invalid', orgId: 'org-grace', subscriptionType: 'pro' }))
+    await d.start()
+    const client = await LocalClient.connect(d)
+    const { id } = await until('the account added', async () =>
+      (await client.request('accounts_add', { engine: 'claude', path }, 60_000)).account, 60_000)
+
+    const created = await client.request('agent_create', { engine: 'claude', cwd, bypassPermission: true, claudeHome: path }, 90_000)
+    expect(created.error, JSON.stringify(created)).toBeUndefined()
+    const agentId: string = created.agent.id
+    // From here on the core has a record of it to resume from, beside its running row.
+    await until('the agent on its conversation', async () =>
+      (await client.request<{ agents: Json[] }>('agents_list', {}, 30_000)).agents.some((agent) => agent.id === agentId && agent.sessionId), 60_000)
+    expect(await client.request('accounts_remove', { id }, 60_000)).toMatchObject({ error: 'IN_USE', agents: [agentId] })
+    client.close()
+  })
 })

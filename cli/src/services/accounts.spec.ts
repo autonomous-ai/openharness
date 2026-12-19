@@ -467,6 +467,26 @@ describe('an account', () => {
     expect(await service.ask('accounts_remove', { id: 'x' })).toEqual({ error: 'NOT_FOUND' })
   })
 
+  // The core lists a running agent twice: as it is now, then as it was saved to resume from (core/agents/bind.ts).
+  it('that a running agent uses is held by it once', async () => {
+    link('work')
+    const there = { claudeHome: join(home, 'work') }
+    const service = started({ rows: async () => [agent('a1', there), agent('a2', there), agent('a1', { ...there, active: false }), agent('a3', { ...there, active: false })] })
+    expect(await service.ask('accounts_remove', { id: idOf('work') })).toEqual({ error: 'IN_USE', agents: ['a1', 'a2', 'a3'] })
+  })
+
+  it('that a running agent has moved off is not held by what was saved of it before', async () => {
+    link('work')
+    const service = started({ rows: async () => [agent('a1', { claudeHome: folder('other') }), agent('a1', { claudeHome: join(home, 'work'), active: false })] })
+    expect(await service.ask('accounts_remove', { id: idOf('work') })).toEqual({ ok: true })
+  })
+
+  it('that a conversation uses whose engine has ended is held by it, also while its pane is a shell under the same id', async () => {
+    link('work')
+    const service = started({ rows: async () => [agent('a1', { engine: 'terminal' }), agent('a1', { claudeHome: join(home, 'work'), active: false })] })
+    expect(await service.ask('accounts_remove', { id: idOf('work') })).toEqual({ error: 'IN_USE', agents: ['a1'] })
+  })
+
   it("is in use by what the core lists, in the core's own process", async () => {
     link('work')
     const core = fakeCore({ dataDir: join(root, 'data'), daemon: { machineId: () => '' }, agents: { all: () => [agent('a3', { claudeHome: join(home, 'work') })] } })
