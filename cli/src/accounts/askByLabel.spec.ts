@@ -208,11 +208,11 @@ describe('an ask by a label', () => {
     expect(await ask()).toEqual({ error: 'ALREADY', ...both })
   })
 
-  it('is held by the minute, rounded up, and a person\'s is not', async () => {
+  it('is held by the minute, rounded up, and says how long ago it was, and a person\'s is not', async () => {
     until = NOW + 5 * MINUTE + 1
-    expect(await ask()).toEqual({ error: 'TOO_SOON', ...both, minutes: 6 })
+    expect(await ask()).toEqual({ error: 'TOO_SOON', ...both, minutes: 6, ago: 4 })
     until = NOW + 1
-    expect(await ask()).toEqual({ error: 'TOO_SOON', ...both, minutes: 1 })
+    expect(await ask()).toEqual({ error: 'TOO_SOON', ...both, minutes: 1, ago: 9 })
     doing = { ...doing, state: 'working' }
     expect(await ask({ by: 'tap' })).toEqual({ state: 'waiting', ...both })
     expect(wanted).toMatchObject([{ by: 'tap', mayEnd: false, self: false }])

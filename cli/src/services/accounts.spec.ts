@@ -1574,7 +1574,7 @@ describe('an agent that stops at its limit', () => {
         await named()
         expect(await ask()).toEqual({ state: 'done', ...both })
         ahead = 4 * MINUTE
-        expect(await ask({ label: 'Personal' })).toEqual({ error: 'TOO_SOON', account: 'Personal', from: 'Work', minutes: 6 })
+        expect(await ask({ label: 'Personal' })).toEqual({ error: 'TOO_SOON', account: 'Personal', from: 'Work', minutes: 6, ago: 4 })
         expect(restarts).toHaveLength(1)
         expect(await ask({ label: 'Personal', by: 'tap' })).toEqual({ state: 'done', account: 'Personal', from: 'Work' })
         // A person's is none that counts.
@@ -1592,7 +1592,7 @@ describe('an agent that stops at its limit', () => {
         turns.end('one')
         await isOver()
         doing = WORKING
-        expect(await ask({ self: true, label: 'Personal' })).toMatchObject({ error: 'TOO_SOON', minutes: 10 })
+        expect(await ask({ self: true, label: 'Personal' })).toMatchObject({ error: 'TOO_SOON', minutes: 10, ago: 0 })
         expect([restarts.length, said]).toEqual([1, [said1]])
         ahead = 10 * MINUTE
         expect(await ask({ self: true, label: 'Personal' })).toEqual({ state: 'waiting', account: 'Personal', from: 'Work' })
