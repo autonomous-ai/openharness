@@ -78,11 +78,12 @@ const nth = (n: number, over: Partial<NeedRow> = {}): NeedRow =>
 
 interface Item { id: string; name: string; machine: string; engine: string; text: string; where: string; ageS: number; ring?: true; take?: true }
 const who = (agentId: string) => ({ name: `Agent ${agentId}`, machine: 'Mac' })
-/** A dial greeted at [greetedAt], and its frames: [at] is how long past CLOCK, and past the monotonic 0, it is asked for. */
-function dial(greetedAt: number | undefined = 0, picks = false) {
+/** A dial greeted at [greetedAt], and its frames: [at] is how long past CLOCK, and past the monotonic 0, it is asked for.
+ *  [ages]: it says `needsAge` (#5735). */
+function dial(greetedAt: number | undefined = 0, picks = false, ages = false) {
   const of = new NeedsDial()
   if (greetedAt !== undefined) of.greeted(greetedAt)
-  const frame = (rows: NeedRow[], at = 60_000, always = false, names = who) => of.frame(rows, names, at, CLOCK + at, always, picks)
+  const frame = (rows: NeedRow[], at = 60_000, always = false, names = who) => of.frame(rows, names, at, CLOCK + at, always, picks, ages)
   const items = (rows: NeedRow[], at = 60_000, names = who): Item[] | undefined =>
     frame(rows, at, false, names)?.items as Item[] | undefined
   /** Each row of the next frame by its id, with `r` and `t` for its ring and take. */
@@ -1328,6 +1329,23 @@ describe("a dial's frame", () => {
       expect(dial().items([row()], ms)?.[0].ageS).toBe(age)
     })
 
+  // A dial that says needsAge draws an age past a day (#5735): it is told the real one, up to 99 days.
+  const DAY_MS = 86_400_000
+  it.each([[25, 2_160_000], [50, 4_320_000], [99, 8_553_600], [100, 8_553_600], [400, 8_553_600]])(
+    'says a row of %d days is %d s old to a dial that says needsAge', (days, age) => {
+      expect(dial(0, false, true).items([row()], days * DAY_MS)?.[0].ageS).toBe(age)
+    })
+
+  it.each([25, 50, 100])('says a row of %d days is a day old to a dial that does not say needsAge', (days) => {
+    expect(dial().items([row()], days * DAY_MS)?.[0].ageS).toBe(86_400)
+  })
+
+  it('says the same ages to a dial that says needsAge under a day', () => {
+    for (const ms of [-5_000, 999, 1_000, 86_400_000]) {
+      expect(dial(0, false, true).items([row()], ms)?.[0].ageS).toBe(dial().items([row()], ms)?.[0].ageS)
+    }
+  })
+
   it('is not sent again when nothing but the ages and the ring changed', () => {
     const { frame } = dial()
     expect(frame([row()])).toBeDefined()
@@ -1660,31 +1678,33 @@ describe('the eight a frame holds', () => {
 })
 
 describe("a frame's bytes", () => {
-  /** Eight rows with every field as wide as it can be, in a frame. */
-  const widest = (over: Partial<NeedRow> = {}) => dial().frame(Array.from({ length: 8 }, (_, n) => row({
+  /** Eight rows with every field as wide as it can be, in a frame; [ages], to a dial that says needsAge (#5735), whose
+   *  ages are as wide as they can be too. */
+  const widest = (over: Partial<NeedRow> = {}, ages = false) => dial(0, false, ages).frame(Array.from({ length: 8 }, (_, n) => row({
     id: `${n}${'"'.repeat(14)}`, agentId: '"'.repeat(47), engine: '"'.repeat(11), text: '"'.repeat(239), where: '"'.repeat(23), act: 'vc', at: 0,
     newAt: 999_999_999_999, ...over,
   })), 60_000, false, () => ({ name: '"'.repeat(39), machine: '"'.repeat(39) }))
 
-  it('are within the cap with every field as wide as it can be, so no row is left out', () => {
-    const frame = widest()
-    expect(frame?.items).toHaveLength(8)
-    expect(frame?.items).toMatchObject(Array(8).fill({
-      ageS: 86_400, text: '"'.repeat(239), ring: true, take: true,
-    }))
-    for (const item of frame!.items) expect(item).not.toHaveProperty('once')
-    expect(Buffer.byteLength(JSON.stringify(frame))).toBeLessThanOrEqual(7_936)
-  })
+  it.each([[false, 86_400], [true, 8_553_600]])(
+    'are within the cap with every field as wide as it can be, so no row is left out (needsAge %s)', (ages, ageS) => {
+      const frame = widest({}, ages)
+      expect(frame?.items).toHaveLength(8)
+      expect(frame?.items).toMatchObject(Array(8).fill({
+        ageS, text: '"'.repeat(239), ring: true, take: true,
+      }))
+      for (const item of frame!.items) expect(item).not.toHaveProperty('once')
+      expect(Buffer.byteLength(JSON.stringify(frame))).toBeLessThanOrEqual(7_936)
+    })
 
   // A menu row's text is the daemon's own line, so its choices, the daemon's own words too, fit in what its text leaves
   // (#5326): eight menu rows with every other field at its widest stay within the cap.
-  it('are within the cap with eight usage-limit menus', () => {
+  it.each([false, true])('are within the cap with eight usage-limit menus (needsAge %s)', (ages) => {
     const opts = [{ key: 'stop', label: 'Stop and wait' }, { key: 'wait', label: 'Wait, then continue at Dec 17 12:50 PM' },
       { key: 'upgrade', label: 'Upgrade' }] as const
-    const frame = widest({ act: 'm', text: 'Not sent: the menu closed on your computer.', opts: [...opts] })
+    const frame = widest({ act: 'm', text: 'Not sent: the menu closed on your computer.', opts: [...opts] }, ages)
     expect(frame?.items).toHaveLength(8)
     expect(frame?.items).toMatchObject(Array(8).fill({ act: 'm', opts }))
-    expect(Buffer.byteLength(JSON.stringify(frame))).toBeLessThanOrEqual(Buffer.byteLength(JSON.stringify(widest())))
+    expect(Buffer.byteLength(JSON.stringify(frame))).toBeLessThanOrEqual(Buffer.byteLength(JSON.stringify(widest({}, ages))))
   })
 
   // The whole text stays in the daemon: a dial asks for it by needs.text (PM, 2026-12-02).
