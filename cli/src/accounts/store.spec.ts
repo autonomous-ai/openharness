@@ -842,6 +842,27 @@ describe('what linked computers last said of who is signed in there', () => {
     expect(store.elsewhere()).toEqual([dell, heard('mac', { accounts: [] })])
   })
 
+  it("keeps the newest reading of each window while the account is in what that computer says, which has none after a restart", async () => {
+    const store = await started()
+    const says = async (...windows: UsageWindow[]) => {
+      await store.heard(heard('mac', { at: now, accounts: [{ engine: 'claude', key: W, windows }] }))
+      return store.elsewhere()[0].accounts[0].windows
+    }
+    const week = reading({ window: 'seven_day', usedPercent: 20, resetsAt: NOW + DAY })
+    await says(reading({ usedPercent: 70 }), week)
+    expect(await says()).toEqual([reading({ usedPercent: 70 }), week])
+    expect(await says(reading({ at: NOW - 1 }))).toEqual([reading({ usedPercent: 70 }), week])
+    expect(await says(reading({ usedPercent: 80, at: NOW + 1 }))).toEqual([reading({ usedPercent: 80, at: NOW + 1 }), week])
+    // Said no more, one goes with its reset: a model's week may have another name since.
+    now = NOW + HOUR
+    expect(await says()).toEqual([week])
+    // From the future since this computer's clock was set back: nothing would ever be newer.
+    now = NOW - HOUR
+    expect(await says(reading({ window: 'seven_day', at: now }))).toEqual([reading({ window: 'seven_day', at: now })])
+    await store.heard(heard('mac', { accounts: [] }))
+    expect(await says()).toEqual([])
+  })
+
   it('goes for a computer that is not linked any more', async () => {
     const store = await started()
     for (const machineId of ['mac', 'dell', 'pi']) await store.heard(heard(machineId))

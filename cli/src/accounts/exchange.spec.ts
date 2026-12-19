@@ -523,6 +523,17 @@ describe('the newest reading', () => {
     for (const each of [studio, macbook]) expect(percent(each, W)).toEqual([['five_hour', 70]])
   })
 
+  it('stays the one taken there when that computer\'s service starts again and has none yet', async () => {
+    const studio = computer('studio'), macbook = computer('macbook')
+    studio.signed = [account(W, reading(40, NOW))]
+    macbook.signed = [account(W, reading(70, NOW + 5 * MINUTE))]
+    now = NOW + 6 * MINUTE
+    await studio.exchange.ask()
+    macbook.signed = [account(W)]
+    await studio.exchange.ask()
+    expect(percent(studio, W)).toEqual([['five_hour', 70]])
+  })
+
   it('is each window\'s own', async () => {
     const studio = computer('studio'), macbook = computer('macbook')
     const week = { window: 'seven_day' as const, resetsAt: NOW + 3 * DAY }
