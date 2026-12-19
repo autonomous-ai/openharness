@@ -711,10 +711,16 @@ function Restart-HarnessDaemon {
   }
   # Not piped, and not left as the function's output (which a caller's `$null =` would capture through a pipe too):
   # the daemon `harness start` leaves running inherits the handles that command writes to, and a pipe read here would
-  # not end until the daemon did (seen on the VM). Start-Process -NoNewWindow gives it this window's own, and waits
-  # for that one process only. Reading Handle first keeps ExitCode readable once it has exited.
-  $start = Start-Process -FilePath $Command -ArgumentList 'start' -NoNewWindow -PassThru
-  $null = $start.Handle
+  # not end until the daemon did (seen on the VM). Started with no shell and nothing redirected, it gets this window's
+  # own, and only that one process is waited for. Process.Start keeps the handle it was started with, so its exit code
+  # is there however soon it ends: Windows PowerShell 5.1's Start-Process hands back a process found again by its id,
+  # with that handle closed, and a start that ended before the installer looked read as one that did not (#5754).
+  $info = New-Object Diagnostics.ProcessStartInfo
+  $info.FileName = $Command
+  $info.Arguments = 'start'
+  $info.UseShellExecute = $false
+  $info.WorkingDirectory = (Get-Location -PSProvider FileSystem).ProviderPath
+  $start = [Diagnostics.Process]::Start($info)
   $start.WaitForExit()
   $started = $start.ExitCode -eq 0
   if ($started) {
