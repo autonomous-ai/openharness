@@ -1100,6 +1100,21 @@ describe.runIf(windows)('install.ps1, run again over a live install', { timeout:
     expect(harness.calls()).toEqual(['status', 'stop', 'start', 'status'])
   })
 
+  it('reads the exit code of a `harness start` that ended before the installer looked at it (#5754)', async () => {
+    // Windows PowerShell 5.1's Start-Process hands back a process it found again by its id, having closed the handle it
+    // started it with: once the process has ended, nothing holds what it exited with. On a loaded runner the fake's
+    // `start` ended that soon (run 50499106490), and a start that worked read as one that did not. This stand-in returns
+    // only after the process has gone, which a slow return can always do.
+    const harness = fakeHarness('running - backend connected')
+    const late = `function Start-Process {
+        $p = Microsoft.PowerShell.Management\\Start-Process @args
+        while (Get-Process -Id $p.Id -ErrorAction SilentlyContinue) { Start-Sleep -Milliseconds 20 }
+        $p }`
+    const run = await ps(`${late}; Restart-HarnessDaemon -Command '${harness.command}' -Before '1.0.0' -After '1.0.1'`)
+    expect(last(run.stdout), `calls ${harness.calls().join(' ')}; stdout ${run.stdout}; stderr ${run.stderr}`).toBe('True')
+    expect(harness.calls()).toEqual(['status', 'stop', 'start', 'status'])
+  })
+
   it('goes on once `harness start` has started the daemon, which holds the handles it was given for as long as it runs', async () => {
     // The daemon `harness start` leaves running inherits that command's output handles (seen on the VM: the installer
     // waited on `harness start | ForEach-Object` for as long as the new daemon ran). Here a process left behind holds
