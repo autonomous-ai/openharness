@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  AGENT_CONFIG, claudeArgs, deniedReads, killAgents, killWorkingIn, profileFault, runAgent, runFollowUp, settingsFor, signIns, spawnGroup, type AgentConfig,
+  AGENT_CONFIG, claudeArgs, deniedReads, killAgents, killWorkingIn, profileFault, runAgent, runFollowUp, runTurn, settingsFor, signIns, spawnGroup, type AgentConfig,
 } from './lib/agents.js'
 import { gradeRun, rungOf } from './lib/grade.js'
 import type { Judge } from './lib/judge.js'
@@ -125,6 +125,17 @@ describe('claudeArgs', () => {
     expect(claudeArgs(AGENT_CONFIG, staged(), 'Fix it.', { id, resume: true })).toEqual([...plain.slice(0, at), '--resume', id, ...plain.slice(at + 1)])
     expect(plain).not.toContain('--session-id')
     expect(plain).not.toContain('--resume')
+  })
+
+  it('a fork resumes one id and runs under another; without one the arguments are as before', () => {
+    const [id, fork] = [randomUUID(), randomUUID()]
+    const resumed = claudeArgs(AGENT_CONFIG, staged(), 'Go on.', { id, resume: true })
+    const after = resumed.indexOf(id) + 1
+
+    expect(claudeArgs(AGENT_CONFIG, staged(), 'Go on.', { id, resume: true, fork }))
+      .toEqual([...resumed.slice(0, after), '--fork-session', '--session-id', fork, ...resumed.slice(after)])
+    expect(resumed).not.toContain('--fork-session')
+    expect(resumed).not.toContain('--session-id')
   })
 
   it('holds no bound of its own: the runner gives each run its share of --timeout-s', () => {
@@ -359,6 +370,18 @@ process.stdout.write(fs.readFileSync(${JSON.stringify(SAMPLE)}))`)
     await expect(runAgent('claude', need, staged(), config(bin))).rejects.toMatchObject({ model: 'claude-opus-5-5', usage: { input_tokens: 7, output_tokens: 3 } })
   })
 
+  it("rejects a failed compaction with its session's usage, as its own is zero though it was billed", async () => {
+    const events = [
+      { type: 'system', subtype: 'init', session_id: 's', model: 'claude-opus-5-5' },
+      { type: 'result', subtype: 'error_during_execution', is_error: true, usage: { input_tokens: 0, output_tokens: 0 },
+        modelUsage: { 'claude-opus-5-5': { inputTokens: 7, outputTokens: 3 } } },
+    ]
+    const bin = fake('claude', `process.stdout.write(${JSON.stringify(events.map((e) => `${JSON.stringify(e)}\n`).join(''))}); process.exitCode = 1`)
+
+    await expect(runTurn('claude', '/compact', staged(), config(bin), { id: randomUUID(), resume: true }))
+      .rejects.toMatchObject({ usage: { input_tokens: 0, output_tokens: 0 }, session_usage: { input_tokens: 7, output_tokens: 3 } })
+  })
+
   it('rejects a timed-out run with the model its stream reported', async () => {
     const bin = shellAgent(`echo '{"type":"assistant","parent_tool_use_id":null,"message":{"model":"claude-opus-5-5","content":[]}}'\n/bin/sleep 600`)
 
@@ -435,6 +458,27 @@ else process.stdout.write(fs.readFileSync(${JSON.stringify(SAMPLE)}))`)
     expect(existsSync(join(folder, `${id}.jsonl`))).toBe(true)
     unstage(st)
     expect(existsSync(folder)).toBe(false)
+  })
+})
+
+describe('runTurn', () => {
+  it('gives Claude the text and the session, and a stand-in its calls', async () => {
+    const [argvs, rung, calls] = [join(root, 'argv.jsonl'), join(root, 'rung.jsonl'), [['device', 'notify', 'Pick one'], ['device', 'notify', '--done', 'card-1']]]
+    const log = (file: string): string => `require('node:fs').appendFileSync(${JSON.stringify(file)}, JSON.stringify(process.argv.slice(2)) + '\\n')`
+    const bin = fake('claude', `${log(argvs)}\nprocess.stdout.write(require('node:fs').readFileSync(${JSON.stringify(SAMPLE)}))`)
+    fake(join('bin', 'harness'), log(rung))
+    const [st, session] = [staged(), { id: randomUUID(), resume: true, fork: randomUUID() }]
+    const logged = (file: string): unknown[] => readFileSync(file, 'utf8').trim().split('\n').map((line) => JSON.parse(line))
+
+    expect(await runTurn('claude', 'Use Postgres.', st, config(bin), session, calls)).toEqual(parseClaudeStream(readFileSync(SAMPLE, 'utf8')))
+    expect(logged(argvs)).toEqual([claudeArgs(config(bin), st, 'Use Postgres.', session)])
+    expect(existsSync(rung)).toBe(false)
+
+    expect(await runTurn('oracle', 'Use Postgres.', st, config(bin), session, calls)).toMatchObject({ answer: '', model: null, status: 'ok' })
+    expect(await runTurn('null', 'Use Postgres.', st, config(bin), session)).toMatchObject({ answer: '', model: null, status: 'ok' })
+    expect(logged(rung)).toEqual(calls)
+    expect(logged(argvs)).toHaveLength(1)
+    await expect(runTurn('codex', 'Use Postgres.', st, config(bin), session, calls)).rejects.toThrow(/codex/)
   })
 })
 
