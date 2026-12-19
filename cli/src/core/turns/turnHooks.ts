@@ -45,8 +45,8 @@ export const SUBAGENT_TIMEOUT_MS = 600_000
 /** A failed or cancelled turn's end: no recap follows it (lib/commander.ts). */
 const abortedEnd = (): LiveEvent => ({ type: 'turn_ended', payload: { aborted: true } })
 
-/** A failed turn's card (core/turns/funnel.ts announceTurnAborted), and its engine's name. Null: a usage limit's, no card. */
-interface Failure { engine: string; card: string | null }
+/** A failed turn's card (core/turns/funnel.ts announceTurnAborted), and its engine's name. */
+interface Failure { engine: string; card: string }
 
 /** What a session's hooks have said of its turn. One a session. When the daemon read or heard something (`held.at`,
  *  `hookAt`, `progressAt`) is on the monotonic clock: it times the waits, which a wall clock set back would stretch. */
@@ -125,7 +125,6 @@ export function createTurnHooks({
    *  (lib/commander.ts), so no recap follows to ring it finished too. Only with its end: a card for an end gone on
    *  already would ring that turn twice. */
   const failedEnd = (sessionId: string, { engine, card }: Failure): LiveEvent => {
-    if (card === null) return { type: 'turn_ended', payload: { limit: true } }
     announceTurnAborted(sessionId, engine, card)
     return abortedEnd()
   }
@@ -284,7 +283,7 @@ export function createTurnHooks({
       const failed = (error: unknown): void => {
         console.error(`[hooks] ${session.engine} stop hook failed:`, errorKind(error))
       }
-      const failure = (card: string | null | undefined): Failure | undefined => card === undefined ? undefined : { engine: session.engine, card }
+      const failure = (card: string | undefined): Failure | undefined => card === undefined ? undefined : { engine: session.engine, card }
       const context: HookTurnContext = { ...hookTurns, heldBeforeHook,
         turnState: id => current() ? hookTurns.turnState(id) : undefined,
         closeTurn: (id, identity) => current() && hookTurns.closeTurn(id, identity),

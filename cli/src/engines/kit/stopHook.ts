@@ -9,14 +9,13 @@ import type { HookStop, HookTurnContext } from '../facets/hooks.js'
 import type { LiveTurn } from '../facets/live.js'
 
 /** A failure's card, by its kind (Claude Code's StopFailure `error`); any other kind is an API error. A quota stop
- *  (`rate_limit`) has none (null): the harness-device plugin's quota report gives it its own row, and its turn's end says
- *  `limit`, so no app is told it finished (#5766). */
+ *  (`rate_limit`) has none: the harness-device plugin's quota report gives it its own row. */
 const FAILURE_CARDS = new Map([
   ['server_error', 'API overloaded or down'], ['authentication_failed', 'Signed out: run /login'],
 ])
-const failureCard = (status: string | undefined, reason: string | undefined): string | null | undefined =>
-  status !== 'error' || reason === undefined ? undefined
-    : reason === 'rate_limit' ? null : FAILURE_CARDS.get(reason) ?? 'API error'
+const failureCard = (status: string | undefined, reason: string | undefined): string | undefined =>
+  status !== 'error' || reason === undefined || reason === 'rate_limit' ? undefined
+    : FAILURE_CARDS.get(reason) ?? 'API error'
 
 /** Capture the arrival's turn before the first await: a drain can open the next turn. */
 export async function closeTurnOnStop(
@@ -86,7 +85,7 @@ export async function closeTurnOnStop(
   const st = turnState(sessionId)
   if (st?.turnOpen && ofIt(st) && closeTurn(sessionId, st.identity)) {
     console.log(`[turn] ${sid(sessionId)} force-closed by ${hook} hook (after grace)`)
-    if (card) announceTurnAborted(sessionId, card)
-    emit(sessionId, [{ type: 'turn_ended', payload: card === undefined ? {} : card === null ? { limit: true } : { aborted: true } }])
+    if (card !== undefined) announceTurnAborted(sessionId, card)
+    emit(sessionId, [{ type: 'turn_ended', payload: card === undefined ? {} : { aborted: true } }])
   } else leftAsLater(st)
 }

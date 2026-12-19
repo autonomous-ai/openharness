@@ -13,7 +13,7 @@
  *   turn_ended (no device)  → local recap + desktop notification when notifyWithoutDevice is on
  *   turn_ended (empty text) → {kind:'done'}                          (clear busy)
  *   turn_ended (quiet)      → {kind:'done'}, and the apps a silent tier alone (no recap, no notification)
- *   turn_ended (limit)      → the device's cards as any end's, and the apps a silent tier with no notification
+ *   turn_ended (refused)    → the device's cards as any end's, and the apps a silent tier with no notification
  *
  * Every frame carries top-level `agentId` + `dbSessionId` (= the tmux session id). The recap
  * writer (`summarize`) is injected so it's unit-testable with a stub; the daemon's is an excerpt. Mirrors the hosted runtime's
@@ -154,8 +154,8 @@ interface SessionState {
   /** The turn's end was said quiet (`ingest`'s `quiet`): set at that end, so a held end keeps it until it is
    *  let go; cleared by the next turn_started, so it never reaches the turn after. */
   quiet: boolean
-  /** The turn was refused at its account's usage limit (`turn_ended`'s `limit`): it did not finish, so the apps are told
-   *  no Finished. The dial's card stays as any end's: its limit row is made from it (services/devices.ts). */
+  /** The turn was refused at its account's usage limit (`limit`, on Claude Code's last words or on Codex's end): it did not
+   *  finish, so the apps are told no Finished. The dial's card stays as any end's: its limit row is made from it (services/devices.ts). */
   limit: boolean
   /** The person's questions as they were before this turn's own was recorded: what a quiet end puts back. */
   asksBefore: string[] | undefined
@@ -514,6 +514,8 @@ export class CommanderMirror {
             if (st.lastAssistantText) st.lastAssistantText += '\n\n'
           }
           st.playerTextContinues = true
+          // The agent's last words decide: what it says after a refusal is work again.
+          st.limit = e.payload.limit === true
           const reply = st.playerUpdate + e.payload.content
           st.playerUpdateCut ||= reply.length > 4096
           st.playerUpdate = reply.slice(-4096)
