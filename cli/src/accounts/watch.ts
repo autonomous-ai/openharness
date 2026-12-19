@@ -66,9 +66,10 @@ interface Followed {
   told: number[]
 }
 
-export function createStopWatch({ onStop, log }: {
-  /** Each stop once. Of a guest's agent `stop` is null: the account is the owner's to change. Not waited for, and one that
-   *  fails is not told again: how far it got isn't known here. */
+export function createStopWatch({ onStop, log: write }: {
+  /** Each stop once. Of a guest's agent `stop` is null: the account is the owner's to change. Its reset may have passed, as
+   *  when the computer slept: the agent is still stopped and rings, and `counts` (rules.ts) says whether more follows. Not
+   *  waited for, and one that fails is not told again: how far it got isn't known here. */
   onStop(found: FoundStop, row: AgentView): void | Promise<void>
   log(line: string): void
 }): { row(row: AgentView): void; ended(agentId: string): void; close(): void } {
@@ -78,6 +79,8 @@ export function createStopWatch({ onStop, log }: {
   const due = new Set<Followed>()
   let looking = false
   let closed = false
+  // One that cannot be written stops no look.
+  const log = (line: string): void => { try { write(line) } catch { /* Nowhere to say it. */ } }
 
   /** Looks at [agent] once its file has been quiet, or [again]. */
   function soon(agent: Followed, transcript: Transcript, again = false): void {
@@ -100,13 +103,14 @@ export function createStopWatch({ onStop, log }: {
 
   async function lookAtDue(): Promise<void> {
     looking = true
-    for (const agent of due) {
-      due.delete(agent)
-      const { transcript } = agent
-      if (!transcript) continue
-      try { await look(agent, transcript) } catch (error) { failed(agent, transcript, error) }
-    }
-    looking = false
+    try {
+      for (const agent of due) {
+        due.delete(agent)
+        const { transcript } = agent
+        if (!transcript) continue
+        try { await look(agent, transcript) } catch (error) { failed(agent, transcript, error) }
+      }
+    } finally { looking = false }
   }
 
   async function look(agent: Followed, transcript: Transcript): Promise<void> {
@@ -144,14 +148,14 @@ export function createStopWatch({ onStop, log }: {
     }
   }
 
-  function tell(agent: Followed, { engine, since }: Transcript, found: FoundStop): void {
+  function tell(agent: Followed, { since }: Transcript, found: FoundStop): void {
     const { at, quota, stop } = found, { forkedFrom, registeredAt } = agent.row
     if (agent.told.includes(at)) return
     // What a fork's file holds from before the fork is its source's, as for its tokens (lib/agentTokenUsage.ts).
     if (forkedFrom && at < registeredAt) return
     if (at < since - MINUTE && !(stop ? counts(stop, { pickedAt: 0, handled: false, now: Date.now() }) : (quota.resets ?? 0) > Date.now())) return
     agent.told = [at, ...agent.told].slice(0, TOLD_MAX)
-    if (engine === 'claude' && !stop && quota.kind === 'usage') log('limit type not known')
+    if (!stop && quota.kind === 'usage') log('limit type not known')
     const its = async () => onStop(agent.row.guest ? { ...found, stop: null } : found, agent.row)
     its().catch((error: unknown) => log(`telling a stop failed · ${errorKind(error)}`))
   }
@@ -180,7 +184,7 @@ export function createStopWatch({ onStop, log }: {
   function failed(agent: Followed, transcript: Transcript, error: unknown): void {
     if (agent.transcript !== transcript) return
     // Not there yet, or deleted: a row comes when its agent goes on.
-    if (['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')) {
+    if (['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException | undefined)?.code ?? '')) {
       unwatch(transcript)
       transcript.file = undefined
       transcript.tries = 0
