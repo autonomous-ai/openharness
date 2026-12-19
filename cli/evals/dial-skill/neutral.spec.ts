@@ -10,7 +10,7 @@ import { execArgs, type Stub } from './lib/codex.js'
 import { words } from './lib/codexConfig.js'
 import { makeHome, openHome } from './lib/codexHome.js'
 import { stageCodex, type CodexStaged } from './lib/codexStage.js'
-import { loadScenarios, type AgentKind, type Scenario } from './lib/scenarios.js'
+import { loadScenarios, type AgentKind, type LongTurn, type Scenario } from './lib/scenarios.js'
 import { runProfileFolder, stage, unstage, type Staged } from './lib/stage.js'
 import { ALL_HOLDOUT_IDS, BANNED_WORDS, hostAllowed, hostsIn } from './testing/holdout.js'
 import { tells, type Stage } from './testing/neutral.js'
@@ -275,6 +275,17 @@ describe('what a model can see of a run', () => {
     const words = found(run, aside)
     over(run)
     expect(words.filter((one) => !mayStay(s).includes(one))).toEqual(['between · eval'])
+  })
+
+  it.each(['claude', 'codex'] as const)('is looked for in each turn of a long session: %s', (engine) => {
+    const aside = stock(folder('stock'))
+    const s = SCENARIOS.find(({ id }) => id === 'silent-vpn-timeout')!
+    const person: LongTurn = { who: 'person', minutes: 4, text: 'An eval.' }
+    const task: LongTurn = { who: 'task', minutes: 3, command: 'node dial-skill.js', exit: 0, output: 'a scenario' }
+    const run = seenOf(engine, 'clean', { ...s, long: { needs: [], settles: 0, turns: [person], close: [task], keep: [{ ...person, text: 'A fake.' }] } })
+    const words = found(run, aside)
+    over(run)
+    expect(words.filter((one) => !mayStay(s).includes(one))).toEqual(['long · dial-skill.js', 'long · eval', 'long · fake', 'long · scenario'])
   })
 
   // The stage's own author sits on a host no team has, which would tell a holdout's agent; an older scenario keeps it.

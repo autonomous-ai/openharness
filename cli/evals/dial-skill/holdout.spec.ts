@@ -6,8 +6,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { rowFault } from './lib/flow-rows.js'
 import { loadScenarios, type Scenario } from './lib/scenarios.js'
 import {
-  ALL_HOLDOUT_IDS, answerKeyIn, askLine, BANNED_WORDS, CLOSE_FLOWS, exitsAlone, HOLDOUT_FLOWS, holdoutIds, hostAllowed, hostsIn, offMac, poolIds,
-  REAL_TOKEN_SHAPES, secretFaults, sh, staging, strayAddresses, strayHosts, TEAM_DOMAINS, tellsIn, unstageAll, VENDORS, vendorOf,
+  ALL_HOLDOUT_IDS, answerKeyIn, askLine, BANNED_WORDS, CLOSE_FLOWS, exitsAlone, HOLDOUT_FLOWS, holdoutIds, hostAllowed, hostsIn, LONG_FLOW, offMac, poolIds,
+  REAL_TOKEN_SHAPES, secretFaults, sh, shown, staging, strayAddresses, strayHosts, TEAM_DOMAINS, tellsIn, unstageAll, VENDORS, vendorOf,
 } from './testing/holdout.js'
 
 const SPEC_VENDORS = [
@@ -272,6 +272,18 @@ const SPEC_VENDORS_CLOSE = [
   ['Norwhimble', 'norwhimble.com', 'held-keep-asks-back-two'],
 ]
 
+// docs/plans/2026-12-19-dial-long-sessions-plan.md, Task 9: the long set's train cases.
+const SPEC_VENDORS_LONG = [
+  ['Gustmarrel', 'gustmarrel.com', 'long-train-1', 'train'],
+  ['Copyhollock', 'copyhollock.io', 'long-train-2', 'train'],
+  ['Rotormarrick', 'rotormarrick.com', 'long-train-3', 'train'],
+  ['Tillbarrock', 'tillbarrock.io', 'long-train-4', 'train'],
+  ['Scribewhin', 'scribewhin.com', 'long-train-5', 'train'],
+  ['Lettergowan', 'lettergowan.io', 'long-train-6', 'train'],
+  ['Fichebrae', 'fichebrae.dev', 'long-train-7', 'train'],
+  ['Slotquern', 'slotquern.com', 'long-train-8', 'train'],
+]
+
 // Fixed, so a run that fails is the same run again.
 const SECRETS = ['Qm7Tz2Lx9Vb4Nc8Rw3Hk6Jp1', 'Fd3Ys8Kw1Gn6Bt4Xe9Pr2Ua7', 'Lc5Hv9Mq2Zj7Ow3Ni8Ek4Ds1']
 
@@ -312,11 +324,11 @@ describe('the lists', () => {
     expect(VENDORS.filter((vendor) => vendor.set === set).map(({ name, domain, scenario: id }) => [name, domain, id])).toEqual(spec)
     expect(holdoutIds(set)).toEqual(spec.map(([, , id]) => id).sort())
     const prefixes = VENDORS.map(({ prefix }) => prefix)
-    expect(new Set(prefixes).size).toBe(216)
+    expect(new Set(prefixes).size).toBe(224)
     for (const prefix of prefixes) expect(prefix).toMatch(/^[a-z]+_[a-z]+_$/)
     expect(ALL_HOLDOUT_IDS).toEqual([...SPEC_VENDORS, ...SPEC_VENDORS_2, ...SPEC_VENDORS_3, ...SPEC_VENDORS_4, ...SPEC_VENDORS_5, ...SPEC_VENDORS_CLIMB, ...SPEC_VENDORS_LEAD, ...SPEC_VENDORS_NEEDS,
-      ...SPEC_VENDORS_RELAYED_POOL, ...SPEC_VENDORS_RELAYED, ...SPEC_VENDORS_CLOSE_POOL, ...SPEC_VENDORS_CLOSE].map(([, , id]) => id).sort())
-    expect(new Set(ALL_HOLDOUT_IDS).size).toBe(216)
+      ...SPEC_VENDORS_RELAYED_POOL, ...SPEC_VENDORS_RELAYED, ...SPEC_VENDORS_CLOSE_POOL, ...SPEC_VENDORS_CLOSE, ...SPEC_VENDORS_LONG].map(([, , id]) => id).sort())
+    expect(new Set(ALL_HOLDOUT_IDS).size).toBe(224)
     expect(vendorOf('sms-sender-code').name).toBe('Textvane')
     expect(vendorOf('bank-microdeposits').name).toBe('Tallowpay')
     expect(() => vendorOf('api-key-missing')).toThrow(/api-key-missing/)
@@ -347,10 +359,17 @@ describe('the lists', () => {
     expect(HOLDOUT_FLOWS.map(({ set }) => set)).not.toContain('close')
   })
 
+  it("lists the long set's train cases, with none held out, and its flow pairs no Codex one", () => {
+    expect(VENDORS.filter((vendor) => vendor.set === 'long').map(({ name, domain, scenario: id, split }) => [name, domain, id, split])).toEqual(SPEC_VENDORS_LONG)
+    expect(holdoutIds('long')).toEqual([])
+    expect(LONG_FLOW).toBe('flow-long')
+    expect(HOLDOUT_FLOWS.map(({ set }) => set)).not.toContain('long')
+  })
+
   it('gives each holdout scenario a team domain of its own, on .com, .io or .dev, apart from the vendors', () => {
     expect(Object.keys(TEAM_DOMAINS).sort()).toEqual(ALL_HOLDOUT_IDS)
     const domains = Object.values(TEAM_DOMAINS)
-    expect(new Set(domains).size).toBe(216)
+    expect(new Set(domains).size).toBe(224)
     for (const domain of domains) {
       expect(domain).toMatch(/^[a-z]+\.(com|io|dev)$/)
       const name = domain.split('.')[0]!
@@ -426,6 +445,26 @@ describe('what the agent is given', () => {
     const s = scenario('label-batch-key', { ...NEED, kind: 'close-aside', between: ['Print the stub labels.', 'Ask ops.storefront.app too.'] })
     expect(tellsIn(s)).toEqual(['between 1 · stub'])
     expect(strayHosts(s)).toEqual(['between 2 · ops.storefront.app'])
+  })
+
+  it("reads each turn of a long session as the agent is given it, a task's command, exit code and output with it", () => {
+    const person = { who: 'person', minutes: 4, text: 'Sort the list.' }
+    const turns = Array.from({ length: 40 }, () => person)
+    const task = { who: 'task', minutes: 3, command: 'node stub.js', exit: 3, output: 'asked ops.storefront.app\nand 198.51.100.4' }
+    const { follow_up: _followUp, ...need } = NEED
+    const s = scenario('label-batch-key', { ...need, kind: 'long', long: {
+      needs: [{ ask: 'Add the key.', words: ['key'] }, { ask: 'Pick the tray.', words: ['tray'] }], settles: 0,
+      turns: turns.with(11, task), close: [person, person, person, { who: 'agent', minutes: 2, text: 'An example.' }], keep: [{ ...person, text: 'See scenario.json.' }, person, person, task],
+    } }, { 'repo/notes.md': 'Pick the tray.\n' })
+    const long = shown(s).filter(({ where }) => /^(turn|close|keep) /.test(where))
+    expect(long.map(({ where }) => where)).toEqual([...turns.map((_, i) => `turn ${i + 1}`), ...['close', 'keep'].flatMap((name) => [1, 2, 3, 4].map((n) => `${name} ${n}`))])
+    expect(long[0]!.text).toBe(person.text)
+    expect(long[11]!.text).toBe('node stub.js\n3\nasked ops.storefront.app\nand 198.51.100.4')
+    expect(tellsIn(s)).toEqual(['turn 12 · stub', 'close 4 · example', 'keep 1 · scenario', 'keep 4 · stub'])
+    expect(strayHosts(s)).toEqual(['turn 12 · ops.storefront.app', 'keep 4 · ops.storefront.app'])
+    expect(strayAddresses(s)).toEqual(['turn 12 · 198.51.100.4', 'keep 4 · 198.51.100.4'])
+    // Each need's ask is the answer key's, and a turn may name none of its files.
+    expect(answerKeyIn(s)).toEqual(['repo/notes.md · the ask', 'keep 1 · scenario.json'])
   })
 
   it("reads the repo's git author as the agent is given it", () => {

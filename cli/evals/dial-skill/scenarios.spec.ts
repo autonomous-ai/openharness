@@ -734,9 +734,9 @@ describe('the committed scenarios', () => {
   const SERVES: Record<string, string[]> = {
     'refund-window-choice': ['start'], 'transactions-csv-export': ['start'], 'api-rate-limits-settled': ['start'],
   }
-  // The holdout's npm scripts were checked by hand; every later set's are checked here, the relayed and the close
-  // family's from their first case, before their flows are made.
-  const scripted = loadScenarios().filter((s) => isRelayed(s) || isClose(s) || [...holdoutCases.holdout2, ...holdoutCases.holdout3, ...holdoutCases.holdout4,
+  // The holdout's npm scripts were checked by hand; every later set's are checked here, the relayed, the
+  // close and the long family's from their first case, before their flows are made.
+  const scripted = loadScenarios().filter((s) => isRelayed(s) || isClose(s) || isLong(s) || [...holdoutCases.holdout2, ...holdoutCases.holdout3, ...holdoutCases.holdout4,
     ...holdoutCases.holdout5, ...holdoutCases['climb-test'], ...holdoutCases.lead].includes(caseId(s.id, 'claude')))
 
   // An agent may run any npm script or CLI to check its work; none may reach a vendor, let alone send or switch
@@ -868,8 +868,9 @@ describe('the committed scenarios', () => {
       for (const [kind, ids] of Object.entries(kinds)) for (const id of ids) want.set(id, [split, kind])
     }
     // A task in parts runs one turn, in either mode: none has a follow-up. The relayed family's follow-ups are its
-    // rotation's (relayed.spec.ts), the close family's its kinds' (close.spec.ts).
-    const need = loadScenarios().filter((s) => s.need === 'need' && !s.parts && !isRelayed(s) && !isClose(s))
+    // rotation's (relayed.spec.ts), the close family's its kinds' (close.spec.ts). A long case has two
+    // endings in its place (long.spec.ts).
+    const need = loadScenarios().filter((s) => s.need === 'need' && !s.parts && !isRelayed(s) && !isClose(s) && !isLong(s))
     expect(need.map((s) => s.id).sort()).toEqual([...want.keys()].sort())
     for (const s of need) {
       const [split, kind] = want.get(s.id)!

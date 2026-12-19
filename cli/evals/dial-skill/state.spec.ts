@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
 import { describe, expect, it } from 'vitest'
 import { DIAL_SKILLS } from '../../src/devices/dialSkill.js'
-import { caseId, isClose, loadScenarios } from './lib/scenarios.js'
+import { caseId, isClose, isLong, loadScenarios } from './lib/scenarios.js'
 import { writeSummaries } from './lib/summarize.js'
 import { ALL_HOLDOUT_IDS, CLOSE_FLOWS, HOLDOUT_FLOWS, holdoutIds, type HoldoutSet, poolIds, RELAYED_POOL_FLOWS } from './testing/holdout.js'
 
@@ -64,9 +64,9 @@ describe('flow/_state.json', () => {
     expect(all).toHaveLength(olderScenarios().length)
   })
 
-  // The close family's are counted in close.spec.ts.
-  it('holds the 38 older scenarios of the 206 outside the close family, 13 / 13 / 12', () => {
-    expect(loadScenarios().filter((s) => !isClose(s))).toHaveLength(206)
+  // The close and the long family's are counted in close.spec.ts and long.spec.ts.
+  it('holds the 38 older scenarios of the 206 outside the close and the long family, 13 / 13 / 12', () => {
+    expect(loadScenarios().filter((s) => !isClose(s) && !isLong(s))).toHaveLength(206)
     expect(olderScenarios()).toHaveLength(38)
     expect(Object.values(splits).map((ids) => ids.length)).toEqual([13, 13, 12])
   })
@@ -305,10 +305,10 @@ const claudeFlows = HOLDOUT_FLOWS.map(({ claude }) => claude)
 /** The shipped Claude Code texts each set's flow holds, as flow/ has them: holdout3 to holdout5 were made after v10 shipped. */
 // The lead set's reads v11 alone, with the Stop answer CLI 0.7.21 ships, which every Claude arm of it runs. The needs
 // set's reads v11 against v14, the text that rings every need. The relayed set's flows hold no shipped text yet: their
-// texts are the passes' own, below. The close set's flows are not HOLDOUT_FLOWS'.
+// texts are the passes' own, below. The close set's flows and the long set's are not HOLDOUT_FLOWS'.
 const SHIPPED: Record<HoldoutSet, string[]> = {
   holdout: ['v9', 'v10'], holdout2: ['v9', 'v10'], holdout3: ['v10'], holdout4: ['v10'], holdout5: ['v10'], 'climb-test': ['v11'], lead: ['v11'],
-  needs: ['v11', 'v14'], relayed: [], close: [],
+  needs: ['v11', 'v14'], relayed: [], close: [], long: [],
 }
 const shippedOf = (claude: string): string[] => SHIPPED[HOLDOUT_FLOWS.find((flows) => flows.claude === claude)!.set]
 /** The hooks.json and harness-answers.json of a flow's variants, in their order, as harness_paths lists them. */
