@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { canLinkFiles } from '../testing/canLinkFiles.js'
 import { notAFile } from '../testing/notAFile.js'
-import { answers, silentDisk } from '../testing/silentDisk.js'
+import { answers, silentDisk, VOLUME } from '../testing/silentDisk.js'
 import { prepareSetup, type SetupDeps } from './setup.js'
 import type { Account } from './types.js'
 
@@ -683,8 +683,9 @@ describe('on a disk that does not answer', () => {
     put('CLAUDE.md', 'Be short.')
     put('settings.json', '{"model":"a-model"}')
     mkdirSync(join(source, 'skills'))
-    linkFolder(root, join(source, 'skills/away'))
-    Object.assign(silentDisk, { path: join(source, 'skills/away'), asks: ['stat', 'realpath'] })
+    put('dotfiles/a/SKILL.md', 'A skill.', person)
+    linkFolder(join(person, 'dotfiles/a'), join(source, 'skills/away'))
+    Object.assign(silentDisk, { path: join(person, 'dotfiles/a'), asks: ['stat', 'realpath'] })
     expect(await prepare()).toEqual({ changed: 2, left: 1 })
     answers()
     put('CLAUDE.md', 'Be very short.')
@@ -716,6 +717,21 @@ describe('on a disk that does not answer', () => {
     answers()
     put('CLAUDE.md', 'Be very short.')
     expect(await prepare()).toEqual({ changed: 0, left: 0 })
+  })
+
+  it.skipIf(!posix)('five links that lead to one volume hold one file thread, and the rest comes', ends, async () => {
+    put('CLAUDE.md', 'Be short.')
+    put('skills/z/SKILL.md', 'Last.')
+    for (const name of ['a', 'b', 'c', 'd', 'e']) symlinkSync(join(VOLUME, name), join(source, 'skills', name))
+    silentDisk.path = VOLUME
+    expect(await prepare()).toEqual({ changed: 2, left: 5 })
+    expect([there('skills/z/SKILL.md'), silentDisk.most]).toEqual(['Last.', 1])
+  })
+
+  it('the account\'s own folder ends the call', ends, async () => {
+    put('CLAUDE.md', 'Be short.')
+    silentDisk.path = home
+    await expect(prepare()).rejects.toMatchObject({ code: 'ETIMEDOUT' })
   })
 
   it('one skill is left out by count, and the rest comes, at the next call too', ends, async () => {

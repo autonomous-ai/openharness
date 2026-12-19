@@ -13,7 +13,7 @@ import { linkCodexProfile } from '../lib/codexProfiles.js'
 import { CLAUDE_ENV } from '../lib/engineAccount.js'
 import { startEngine, type EngineProcess, type EngineStart } from '../lib/engineProcess.js'
 import { EngineSignIns, startEngineLogin, type EngineLogin } from '../lib/engineSignIn.js'
-import { answers, silentDisk } from '../testing/silentDisk.js'
+import { answers, silentDisk, VOLUME } from '../testing/silentDisk.js'
 import { readSettings } from './files.js'
 import { createFolders, type FoldersDeps } from './folders.js'
 import { createIdentities } from './identity.js'
@@ -428,6 +428,14 @@ describe('an account removed', () => {
     void all.read(other)
     expect(await folders({ identities: all, signOutMs: 10_000 }).remove(account.id, [])).toEqual({ ok: true })
     expect([signedIn(account.home), added('claude').map(({ id }) => id)]).toEqual([false, [other.id]])
+  }, SLOW)
+
+  it('with four others on one volume that does not answer: it is on the list, and that volume holds one file thread', async () => {
+    const account = await made()
+    writeFileSync(CLAUDE_LINKED, JSON.stringify([...['a', 'b', 'c', 'd'].map((name) => join(VOLUME, name)), account.home]), { mode: 0o600 })
+    silentDisk.path = VOLUME
+    await store.look()
+    expect([added('claude').map(({ home }) => home), silentDisk.most]).toEqual([[account.home], 1])
   }, SLOW)
 
   // Each question holds one of the process's four file threads for as long as it has no answer.
