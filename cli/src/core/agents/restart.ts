@@ -298,7 +298,7 @@ export function createAgentRestarter({
     const releaseRoute = agentReconciler.holdRoute(routeKey, null)
     try {
       // The row as it is now: its mode may have been read off its process while the launch was prepared (launchAuthority.ts).
-      const row = registry.byAgent(session.agentId) ?? session
+      const row = registry.byAgent(session.agentId)!
       const restartPermission = await downgradedPermission(row,
         await bypassPermissionFor(row, () => liveBypassPermission(session)), 'restart', built.overrides.native)
       if (restartPermission.nativeHold || built.overrides.native?.current() === false) return { ok: false, error: 'NATIVE_LAUNCH_HELD', detail: restartPermission.nativeHold ?? 'Waiting for fresh executable and hook evidence.' }

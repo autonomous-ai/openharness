@@ -1,10 +1,10 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { RegisteredSession } from '../lib/registry.js'
 import { LEFT_IN_BOX, LEFT_UNSURE } from '../lib/sessionInput.js'
 import { inlineSubmission } from '../testing/inlineSubmission.js'
 import { readInlineScreen } from '../testing/inlineScreen.js'
 import { terminalEnterWithheld, type SubmitOptions, type TerminalActionResult } from '../lib/terminalTypes.js'
-import { messageWriter } from './input.js'
+import { createInput, messageWriter, type InputDeps } from './input.js'
 import { LeftInBox } from './leftInBox.js'
 
 const ok: TerminalActionResult = { state: 'succeeded', dispatch: 'executed', value: undefined } as never
@@ -19,8 +19,8 @@ const permission = ['● Bash(rm x)', '', rule, ' Bash command', '', '   rm x', 
 function agent(engine: 'claude' | 'codex') {
   const t = { box: '', dialog: null as string | null, readable: true, sent: [] as string[], keys: [] as string[],
     session: { agentId: 'a1', engine, sessionId: 's1', boundAt: 1, processIdentity: { pid: 1, startMarker: 'one' }, runtimes: [] } as unknown as RegisteredSession,
-    enterLease: true }
-  const press = (): void => { if (t.box) t.sent.push(t.box); t.box = '' }
+    enterLease: true, deaf: false }
+  const press = (): void => { if (t.deaf) return; if (t.box) t.sent.push(t.box); t.box = '' }
   const deps = {
     readScreen: readInlineScreen, submission: inlineSubmission, resolve: () => t.session,
     terminal: {
@@ -28,7 +28,7 @@ function agent(engine: 'claude' | 'codex') {
       captureTerminal: async () => !t.readable ? null : t.dialog ?? screens[engine](...t.box.split('\n')),
       keyTerminalAction: async (_id: string, key: string): Promise<TerminalActionResult> => {
         if (!t.enterLease) return { state: 'failed', dispatch: 'not_started', reason: 'lease' } as never
-        t.keys.push(key); press(); return ok
+        t.keys.push(key); if (key === 'Enter') press(); return ok
       },
       submitTerminalAction: async (_id: string, text: string, options?: SubmitOptions): Promise<TerminalActionResult> => {
         t.box += text
@@ -42,7 +42,7 @@ function agent(engine: 'claude' | 'codex') {
   let during: (() => void) | undefined
   const left = new LeftInBox(deps as never)
   const write = messageWriter(deps as never, left)
-  return { t, left, write, whileTyping: (run?: () => void) => { during = run } }
+  return { t, left, write, deps, whileTyping: (run?: () => void) => { during = run } }
 }
 
 describe.each(['claude', 'codex'] as const)('%s: words left in the box (#5716)', (engine) => {
@@ -149,6 +149,31 @@ describe.each(['claude', 'codex'] as const)('%s: words left in the box (#5716)',
     expect(a.t.sent).toEqual(['the first ask', 'another', 'the next ask'])
   })
 
+  it('waits while nothing reads its box, and while the engine folds it past proof', async () => {
+    const a = await leave()
+    a.t.readable = true
+    const read = vi.spyOn(inlineSubmission, 'read')
+    read.mockRejectedValueOnce(new Error('worker down')).mockResolvedValueOnce(null)
+    expect(await a.left.look('a1')).toEqual({ end: 'waits', reason: LEFT_IN_BOX })
+    expect(await a.left.look('a1')).toEqual({ end: 'waits', reason: LEFT_IN_BOX })
+    read.mockResolvedValueOnce({ draft: false, composer: true, nativeDraft: 'clear', box: 'maybe' })
+    expect(await a.left.look('a1')).toEqual({ end: 'waits', reason: LEFT_UNSURE })
+    // Its agent forgotten while the box was read: nothing is pressed.
+    read.mockImplementationOnce(async () => { a.left.forget('a1'); return { draft: true, composer: true, nativeDraft: 'pending', box: 'own' } })
+    expect(await a.left.look('a1')).toEqual({ end: 'gone' })
+    read.mockRestore()
+    expect(a.t.keys).toEqual([])
+  })
+
+  it('is lost with its agent', async () => {
+    const a = await leave()
+    a.t.session = undefined as never
+    expect(await a.left.look('a1')).toEqual({ end: 'lost' })
+    a.left.stop('a1')
+    a.left.keep('a1', 'nobody is there')
+    expect(a.left.has('a1')).toBe(false)
+  })
+
   it('logs each wait once, by its kind and never its text', async () => {
     const a = await leave('words nobody may log')
     const said: string[] = []
@@ -165,4 +190,83 @@ it('keeps nothing for an engine whose box is not read', () => {
   const left = new LeftInBox({ submission: inlineSubmission } as never)
   left.typed({ agentId: 'a1', engine: 'gemini' } as never, 'words')
   expect(left.has('a1')).toBe(false)
+})
+
+/** Both routes over one memory, as the core builds them: the person's messages and the dial's. */
+describe('the two routes into one box', () => {
+  const build = () => {
+    const a = agent('codex')
+    const said: string[] = [], events: string[] = []
+    const { input, deviceInput } = createInput({ ...a.deps, terminal: { ...a.deps.terminal, pinTerminalControl: () => () => {} },
+      byAgent: () => a.t.session, deliveries: { settled: () => {}, canWrite: () => true }, agentIdFor: (id: string) => id, emit: () => {}, openTurn: async () => [],
+      device: () => ({ delivery: (e: { deliveryId: string; state: string }) => { events.push(`${e.deliveryId} ${e.state}`) }, inputDispatched: () => {}, inputStatus: () => {}, agentGone: () => {} }),
+      clients: { send: (f: { payload: { message: string } }) => { said.push(f.payload.message) }, sendCommander: () => {} },
+    } as unknown as InputDeps)
+    return { ...a, input, deviceInput, said, events }
+  }
+  const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
+  beforeEach(() => { vi.useFakeTimers() })
+  afterEach(() => { vi.useRealTimers() })
+
+  it('a person\'s message left there is sent before the dial\'s, each alone', async () => {
+    const r = build()
+    r.whileTyping(() => { r.t.readable = false })
+    r.input.submit('a1', 'from the app')
+    await pass(5_000)
+    r.whileTyping()
+    r.deviceInput.submit('a1', 'from the dial', 'd1')
+    await pass(3_000)
+    expect(r.t).toMatchObject({ box: 'from the app', sent: [] })
+    r.t.readable = true
+    await pass(2_000)
+    expect(r.t.sent).toEqual(['from the app'])
+    // The engine took it up; the dial's goes in after it.
+    r.input.onTurnStarted('a1', 'from the app')
+    await pass(5_000)
+    expect(r.t.sent).toEqual(['from the app', 'from the dial'])
+    r.input.forget('a1'); r.deviceInput.forget('a1')
+  })
+
+  it('the dial\'s left there is sent before a person\'s, each alone', async () => {
+    const r = build()
+    r.whileTyping(() => { r.t.readable = false })
+    r.deviceInput.submit('a1', 'from the dial', 'd1')
+    await pass(5_000)
+    r.whileTyping()
+    r.input.submit('a1', 'from the app')
+    await pass(3_000)
+    expect(r.t).toMatchObject({ box: 'from the dial', sent: [] })
+    r.t.readable = true
+    await pass(5_000)
+    expect(r.t.sent).toEqual(['from the dial', 'from the app'])
+    r.input.forget('a1'); r.deviceInput.forget('a1')
+  })
+
+  it('a Stop ends the dial\'s too, and nothing is sent behind it', async () => {
+    const r = build()
+    r.whileTyping(() => { r.t.readable = false })
+    r.deviceInput.submit('a1', 'from the dial', 'd1')
+    await pass(5_000)
+    r.whileTyping()
+    r.input.cancel('a1')
+    r.t.readable = true
+    await pass(5_000)
+    expect(r.t).toMatchObject({ box: 'from the dial', sent: [] })
+    expect(r.events.at(-1)).toBe('d1 unknown')
+    r.input.forget('a1'); r.deviceInput.forget('a1')
+  })
+
+  it('one the engine never took is kept, and its Enter goes before the next message', async () => {
+    const r = build()
+    r.t.deaf = true
+    r.input.submit('a1', 'never taken')
+    await pass(60_000)
+    expect(r.said).toEqual(['The agent did not accept the message. Please try again.'])
+    expect(r.t.box).toBe('never taken')
+    r.t.deaf = false
+    r.deviceInput.submit('a1', 'the next one', 'd1')
+    await pass(5_000)
+    expect(r.t.sent).toEqual(['never taken', 'the next one'])
+    r.input.forget('a1'); r.deviceInput.forget('a1')
+  })
 })

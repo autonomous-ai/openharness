@@ -36,18 +36,15 @@ export class LeftInBox {
   constructor(private readonly deps: LeftInBoxDeps) {}
 
   /** [text] was typed into [session]'s box and its Enter not pressed. */
-  typed(session: RegisteredSession, text: string): void {
+  typed(session: RegisteredSession, text: string, givenUp = false): void {
     if (!this.deps.submission.policy(session.engine)) return
-    this.left.set(session.agentId, { text, session: structuredClone(session), stopped: false, givenUp: false })
+    this.left.set(session.agentId, { text, session: structuredClone(session), stopped: false, givenUp })
   }
 
   /** [text] was typed and its Enter pressed, but never seen taken: it may still be in the box. One waiting there stays the one kept. */
   keep(agentId: string, text: string): void {
     const session = this.deps.resolve(agentId)
-    if (!session || this.left.has(agentId)) return
-    this.typed(session, text)
-    const entry = this.left.get(agentId)
-    if (entry) entry.givenUp = true
+    if (session && !this.left.has(agentId)) this.typed(session, text, true)
   }
 
   stop(agentId: string): void {
@@ -73,10 +70,10 @@ export class LeftInBox {
     const entry = this.left.get(agentId)
     if (!entry) return { end: 'gone' }
     const now = this.deps.resolve(agentId)
-    if (!now) return this.ended(agentId, entry, { end: 'lost' }, 'agent gone')
+    if (!now) return this.ended(agentId, { end: 'lost' }, 'agent gone')
     const session = launchBound(entry.session, now)
     if (JSON.stringify(session.processIdentity) !== JSON.stringify(now.processIdentity) || session.engine !== now.engine) {
-      return this.ended(agentId, entry, { end: 'lost' }, 'another process')
+      return this.ended(agentId, { end: 'lost' }, 'another process')
     }
     const capture = await this.deps.terminal.captureTerminal(agentId)
     const screen = capture === null ? null : await this.deps.readScreen(now, capture)
@@ -85,18 +82,18 @@ export class LeftInBox {
     if (hold && hold !== 'popup_open') return this.waits(agentId, entry, LEFT_IN_BOX, hold)
     const box = (await this.deps.submission.read(now, capture!, entry.text).catch(() => null))?.box ?? 'unreadable'
     if (this.left.get(agentId) !== entry) return { end: 'gone' }
-    if (box === 'empty') return this.ended(agentId, entry, { end: 'gone' }, 'gone')
-    if (box === 'other') return this.ended(agentId, entry, { end: 'theirs' }, 'the person\'s')
+    if (box === 'empty') return this.ended(agentId, { end: 'gone' }, 'gone')
+    if (box === 'other') return this.ended(agentId, { end: 'theirs' }, 'the person\'s')
     if (box === 'unreadable') return this.waits(agentId, entry, LEFT_IN_BOX, 'screen_unreadable')
     if (entry.stopped) return this.waits(agentId, entry, LEFT_UNSURE, 'stopped')
     if (box === 'maybe') return this.waits(agentId, entry, LEFT_UNSURE, 'not provably its own')
     const result = await this.deps.terminal.keyTerminalAction(agentId, 'Enter')
     if (result.dispatch === 'not_started') return this.waits(agentId, entry, LEFT_IN_BOX, 'terminal_lease')
-    return this.ended(agentId, entry, { end: 'sent', result }, 'sent')
+    return this.ended(agentId, { end: 'sent', result }, 'sent')
   }
 
-  private ended(agentId: string, entry: Left, end: LeftEnd, what: string): LeftEnd {
-    if (this.left.get(agentId) === entry) this.left.delete(agentId)
+  private ended(agentId: string, end: LeftEnd, what: string): LeftEnd {
+    this.left.delete(agentId)
     console.log(`[inject] ${sid(agentId)} left in box · ${what}`)
     return end
   }

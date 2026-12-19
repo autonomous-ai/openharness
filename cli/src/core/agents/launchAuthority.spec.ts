@@ -56,6 +56,13 @@ describe('launch preparation authority', () => {
       expect(current()).toBe(true)
     })
 
+  it('revokes a mode learned with its yes/no turned off', () => {
+    const row = Object.assign(agent(), { bypassPermission: true })
+    const current = createLaunchAuthority({ byAgent: () => row, revision: () => 1, cancelled: () => false })(row.agentId)
+    Object.assign(row, { permissionMode: 'plan', bypassPermission: undefined })
+    expect(current()).toBe(false)
+  })
+
   it('revokes a mode that appears with no process running to read it off', () => {
     const row = Object.assign(agent(), { processIdentity: null })
     const current = createLaunchAuthority({ byAgent: () => row, revision: () => 1, cancelled: () => false })(row.agentId)
