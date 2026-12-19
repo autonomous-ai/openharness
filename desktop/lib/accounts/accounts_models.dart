@@ -116,11 +116,12 @@ class AgentAccountState {
       stop != null &&
       (isOffer || show == AgentAccountShow.refused && why != SwitchWhy.stopped);
 
-  /// Whether the line about it names the [commands], so that a tap under it may end them.
-  bool get saysCommands =>
-      commands > 0 &&
-      (why == SwitchWhy.commands ||
-          why == null && show == AgentAccountShow.choice);
+  /// How many background commands a tap under the line about it may end: the [commands], where it names them.
+  int get mayEnd =>
+      why == SwitchWhy.commands ||
+          why == null && show == AgentAccountShow.choice
+      ? commands
+      : 0;
 
   /// Whether a tap under [other] answers this too: it is the same but for when the limit ends and how many [commands] run.
   bool isAnsweredAs(AgentAccountState other) =>

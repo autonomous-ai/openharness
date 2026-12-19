@@ -573,7 +573,8 @@ class AccountsController extends ChangeNotifier {
   }
 
   /// The person's [tap] under [shown]. One that comes after the agent went on, or while another is on its way, is none.
-  Future<void> answer(AccountChoice shown, SwitchTap tap) async {
+  /// [mayEnd]: how many background commands the line said as they pressed, where that isn't what [shown] says.
+  Future<void> answer(AccountChoice shown, SwitchTap tap, {int? mayEnd}) async {
     final AccountChoice(:machineId, :agentId, :state) = shown;
     final id = (machine: machineId, agent: agentId), agent = _agents[id];
     if (agent == null || agent.held || !agent.state.isAnsweredAs(state)) {
@@ -590,11 +591,8 @@ class AccountsController extends ChangeNotifier {
         SwitchTap.go => {'stop': stop, 'action': 'switch'},
         _ => {'stop': stop, 'action': tap.name},
       },
-      // As many as the line said: more are asked about first.
-      if (tap == SwitchTap.go &&
-          state.saysCommands &&
-          agent.state.commands <= state.commands)
-        'mayEnd': true,
+      // Where more run by now, nothing ends, and the line says the new count.
+      if (tap == SwitchTap.go) ..._ending(mayEnd ?? state.mayEnd),
     });
     // It went on by itself meanwhile.
     if (!identical(_agents[id], agent)) return;
@@ -603,16 +601,20 @@ class AccountsController extends ChangeNotifier {
     _changed();
   }
 
-  /// Switches [agentId] to the account [to] of its computer. [mayEnd]: the person was told that its background commands will stop.
+  static Map<String, int> _ending(int mayEnd) => {
+    if (mayEnd > 0) 'mayEnd': mayEnd,
+  };
+
+  /// Switches [agentId] to the account [to] of its computer. [mayEnd]: how many background commands the person was told will stop.
   Future<SwitchAnswer> switchAgent(
     String machineId,
     String agentId, {
     required EngineAccount to,
-    bool mayEnd = false,
+    int mayEnd = 0,
   }) async => to.engine.switchesAgents
       ? await _switch(
           (machine: machineId, agent: agentId),
-          {'to': to.id, if (mayEnd) 'mayEnd': true},
+          {'to': to.id, ..._ending(mayEnd)},
         )
       : (refused: null, error: switchError(const {}, _nameOf(machineId)));
 

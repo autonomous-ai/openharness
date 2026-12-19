@@ -2,6 +2,8 @@
 /// ended (docs/plans/2026-12-18-account-switch-plan.md, task 4.6). [PaneNote] draws it.
 library;
 
+import 'dart:async';
+
 import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
 
@@ -12,7 +14,7 @@ import '../widgets/pane_note.dart';
 import 'account_lines.dart';
 import 'accounts_models.dart';
 
-class AccountNote extends StatelessWidget {
+class AccountNote extends StatefulWidget {
   const AccountNote({
     super.key,
     required this.notifier,
@@ -29,10 +31,22 @@ class AccountNote extends StatelessWidget {
   final VoidCallback onResized;
 
   @override
+  State<AccountNote> createState() => _AccountNoteState();
+}
+
+class _AccountNoteState extends State<AccountNote> {
+  AppNotifier get notifier => widget.notifier;
+  MachineState get machine => widget.machine;
+  Agent get agent => widget.agent;
+
+  /// How many background commands the line said as the pointer went down on it. More can run by the release, and be on the line.
+  int? _mayEnd;
+
+  @override
   Widget build(BuildContext context) =>
       NotificationListener<SizeChangedLayoutNotification>(
         onNotification: (_) {
-          onResized();
+          widget.onResized();
           return true;
         },
         child: SizeChangedLayoutNotifier(
@@ -69,7 +83,7 @@ class AccountNote extends StatelessWidget {
           h24: MediaQuery.alwaysUse24HourFormatOf(context),
         );
     if (line == null) return const SizedBox.shrink();
-    return PaneNote(
+    final note = PaneNote(
       icon: switch (choice.state.show) {
         AgentAccountShow.waiting ||
         AgentAccountShow.moving ||
@@ -88,12 +102,19 @@ class AccountNote extends StatelessWidget {
           ),
       ],
     );
+    return Listener(
+      onPointerDown: (_) => _mayEnd = choice.state.mayEnd,
+      // After the tap itself, which this event also makes.
+      onPointerUp: (_) => scheduleMicrotask(() => _mayEnd = null),
+      onPointerCancel: (_) => _mayEnd = null,
+      child: note,
+    );
   }
 
   List<(String, VoidCallback)> _actions(AccountChoice choice) {
     final AccountChoice(:state, :machineId, :agentId) = choice;
     (String, VoidCallback) tap(String label, SwitchTap tap) =>
-        (label, () => notifier.accounts.answer(choice, tap));
+        (label, () => notifier.accounts.answer(choice, tap, mayEnd: _mayEnd));
     final leave = tap(
       state.stop == null || state.why == SwitchWhy.unsure ? kDismiss : kWait,
       state.stop == null ? SwitchTap.cancel : SwitchTap.wait,

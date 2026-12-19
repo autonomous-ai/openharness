@@ -408,14 +408,12 @@ class SwarmSearchController extends ChangeNotifier {
   String? _picking;
   int _picks = 0;
 
-  /// The account whose row says that the agent's background commands will stop, and since when.
-  ({String id, DateTime at})? _warned;
+  /// The account whose row says how many of the agent's background commands will stop, and since when.
+  ({String id, int commands, DateTime at})? _warned;
 
-  /// Since when [row] says so. Null: its line is gone.
-  DateTime? _warningOn(SwarmDestination row) =>
-      _warned?.id == row.id && modelUseErrorId == row.modelId
-      ? _warned!.at
-      : null;
+  /// What [row] says of them. Null: its line is gone.
+  ({String id, int commands, DateTime at})? _warningOn(SwarmDestination row) =>
+      _warned?.id == row.id && modelUseErrorId == row.modelId ? _warned : null;
 
   /// Does what [accountPick] says of [row], once until it is answered. [done]: it was taken, and [modelsPane] tells the rest; with none
   /// the row's mark does. [said]: why it was not, which the row's preview says too while this picker is open.
@@ -432,7 +430,7 @@ class SwarmSearchController extends ChangeNotifier {
     if (_picking == row.id ||
         accountPick(row) == null ||
         // The second press of a double click came for the words that were on the button before.
-        warned != null && now.difference(warned) < kDoubleTapTimeout) {
+        warned != null && now.difference(warned.at) < kDoubleTapTimeout) {
       return (done: false, said: null);
     }
     if (pane != null && _paneAgent!.gridModel != null) {
@@ -452,10 +450,7 @@ class SwarmSearchController extends ChangeNotifier {
             pane.machineId,
             pane.agentId,
             to: to,
-            // After a minute there can be more: it is asked again, and says how many.
-            mayEnd:
-                warned != null &&
-                now.difference(warned) < const Duration(minutes: 1),
+            mayEnd: warned?.commands ?? 0,
           );
     if (pick != _picks) return (done: false, said: null);
     _picking = null;
@@ -478,8 +473,8 @@ class SwarmSearchController extends ChangeNotifier {
     if (!_disposed) {
       modelUseErrorId = said == null ? null : row.modelId;
       modelUseError = said;
-      _warned = refused?.saysCommands == true
-          ? (id: row.id, at: clock.now())
+      _warned = refused != null && refused.mayEnd > 0
+          ? (id: row.id, commands: refused.mayEnd, at: clock.now())
           : null;
       notifyListeners();
     }
