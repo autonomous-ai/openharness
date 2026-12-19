@@ -1,0 +1,104 @@
+/**
+ * A session's files, copied into the folder of the account it goes on under (docs/plans/2026-12-18-account-switch-design.md,
+ * "The switch"). Which files those are is each engine's own part's to say: claudeFiles.ts.
+ *
+ * Nothing is written before everything that is there already was checked, and the transcript comes last. So a copy that ends
+ * in the middle, or a process that does, leaves the transcript that was there, or none, with some of the files beside it
+ * newer. The older transcript can be resumed with those: each result and each earlier version of a file has a name of its
+ * own, and the rest only went on. With no transcript nothing lists them. The next copy carries on from there.
+ */
+import { lstat, mkdir, realpath } from 'node:fs/promises'
+import { dirname } from 'node:path'
+import { pooled } from '../lib/github.js'
+import { errorKind } from '../lib/log.js'
+import { answeredAt, leadsTo } from './answered.js'
+import { COPIES_AT_ONCE, copyFile, linesFrom, removePart, sameFor } from './files.js'
+
+/** `from`, `to`: with no link on their way (`leadsTo`, answered.ts). `upTo`: one already there stays when its first [upTo]
+ *  bytes are ours, as a fork's parent is read no further. */
+export interface SessionFile { from: string; to: string; upTo?: number }
+
+/** `isTalk`: whether a line of a transcript is of the conversation, not what the engine keeps beside it. */
+export interface SessionFiles { transcript: SessionFile; others: SessionFile[]; isTalk(line: string): boolean }
+
+/** `bytes`: the transcript's size as copied, which the restart names. `total`: all that was written. */
+type SessionCopied =
+  | { ok: true; bytes: number; total: number; ms: number }
+  | { ok: false; why: 'other_copy' | 'disk' | 'failed' }
+
+const OTHER_COPY = 'OTHER_COPY'
+const WHY: Record<string, 'other_copy' | 'disk'> = { [OTHER_COPY]: 'other_copy', ENOSPC: 'disk', EDQUOT: 'disk' }
+
+const codeOf = (error: unknown): string => String((error as NodeJS.ErrnoException).code)
+const failure = (code: string): Error => Object.assign(new Error(code), { code })
+
+/** What [asked] finds, undefined where nothing is. */
+export function orNothing<T>(asked: Promise<T>): Promise<T | undefined> {
+  return asked.catch((error) => {
+    if (codeOf(error) !== 'ENOENT') throw error
+    return undefined
+  })
+}
+
+/** Copies a session. A transcript already there is replaced only when the conversation in it is the beginning of this one,
+ *  else nothing is written (`other_copy`). A file beside it is replaced whatever it holds, and one that is only there stays. */
+export async function copySession({ transcript, others, isTalk }: SessionFiles): Promise<SessionCopied> {
+  const started = performance.now()
+  const took = (): number => Math.round(performance.now() - started)
+  try {
+    const ours = await look(transcript, isTalk)
+    const beside: (SessionFile & Looked)[] = []
+    for (const file of others) beside.push({ ...file, ...await look(file, file.upTo === undefined ? undefined : isTalk) })
+    const files = beside.filter(({ stays }) => !stays)
+    const folders = new Set([...ours.stays ? [] : [transcript], ...files].map(({ to }) => dirname(to)))
+    for (const folder of folders) await answeredAt(folder, () => mkdir(folder, { recursive: true, mode: 0o700 }))
+
+    let [written, total] = [0, 0]
+    const copy = async ({ from, to, size }: SessionFile & Looked): Promise<number> => {
+      const { bytes } = await copyFile(from, to, { size })
+      written++
+      total += bytes
+      return bytes
+    }
+    let failed: unknown
+    // Those under way are waited for: the next try writes the same half files.
+    await pooled(files, COPIES_AT_ONCE, async (file) => { if (!failed) await copy(file).catch((error) => { failed ??= error }) })
+    if (failed) throw failed
+    const bytes = ours.stays ? ours.size : await copy({ ...transcript, ...ours })
+    console.log(`[accounts] session copied · ${written} files · ${(total / 1024 / 1024).toFixed(1)} MB · ${took()} ms`)
+    return { ok: true, bytes, total, ms: took() }
+  } catch (error) {
+    console.log(`[accounts] session not copied (${errorKind(error)}) · ${took()} ms`)
+    return { ok: false, why: WHY[codeOf(error)] ?? 'failed' }
+  }
+}
+
+/** `size`: of the one to copy. `stays`: what is there is as good. */
+interface Looked { size: number; stays: boolean }
+
+/** Whether [file] is to be copied. Rejects when it can't be, and when the one there has a line that [isTalk], given for a
+ *  transcript, and ours has not. */
+async function look({ from, to, upTo = Infinity }: SessionFile, isTalk?: SessionFiles['isTalk']): Promise<Looked> {
+  const source = await answeredAt(from, () => lstat(from))
+  // A link's target can be anything, a login too.
+  if (!source.isFile()) throw failure('NOT_A_FILE')
+  const { size } = source
+  const there = await orNothing(answeredAt(to, () => lstat(to)))
+  if (!there) return { size, stays: false }
+  // It can be a link itself.
+  const at = await leadsTo(to)
+  // The same file, where the person has both accounts' conversations in one folder: the engine still writes in it.
+  if (await realOf(from) === await realOf(at)) return { size, stays: true }
+  const same = await sameFor(from, at)
+  if (same >= upTo || same === size && same === there.size) return { size, stays: true }
+  // A line too long to read counts as talk.
+  if (isTalk) for await (const line of linesFrom(at, same)) if (line === null || isTalk(line)) throw failure(OTHER_COPY)
+  return { size, stays: false }
+}
+
+const realOf = (path: string): Promise<string> => answeredAt(path, () => realpath(path))
+
+/** Removes what a process that died left half written. */
+export async function dropParts({ transcript, others }: SessionFiles): Promise<void> {
+  for (const { to } of [transcript, ...others]) await removePart(to)
+}
