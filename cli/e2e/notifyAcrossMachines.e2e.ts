@@ -14,10 +14,11 @@
  *   A's dial syncs B again, both ends logging it (#5597, the real check);
  * - each of B's own Needs you rows reaches A's dial that says `needs` as the row it is for an agent on A, B's name in its
  *   place, rung once, gone once the need ends on B, and logged by its kind alone on both ends (#5683,
- *   docs/plans/2026-12-18-remote-needs-rows-design.md): in B's Harness panes, a turn stopped mid-turn, a dialog, and
- *   a question, one need with its frame on each of A's dials, which ✕ on its row leaves open; outside them, a permission
- *   prompt, which ✕ on A hides until the next prompt, and a startup dialog in a person's own tmux, which B looks for while
- *   it holds its lane to A, with no dial of its own;
+ *   docs/plans/2026-12-18-remote-needs-rows-design.md): in B's Harness panes, a turn stopped mid-turn, a dialog, a
+ *   question, one need with its frame on each of A's dials, which ✕ on its row leaves open, and Codex's usage limit in a new
+ *   agent's first turn, one need with its failed turn, whose Reply spoken on A reaches B's agent; outside them, a
+ *   permission prompt, which ✕ on A hides until the next prompt, and a startup dialog in a person's own tmux, which B looks
+ *   for while it holds its lane to A, with no dial of its own;
  * - on the real backend (harness/realBackend.ts, only with HARNESS_E2E_SERVICES_DIR), two computers that trust each other
  *   by the account's own device key log: ✕ on A's dial clears B's card everywhere and B's agent is told nothing, `notify`
  *   on B answers `no dial` once A's is unplugged, and rings it again, once, when it is back, at once inside A's
@@ -30,6 +31,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFailed } from 'vitest'
 import { heardClip } from '../src/cable/__fixtures__/heardClip.js'
+import { QUOTA_CASES } from '../src/cable/__fixtures__/quotaStops.js'
 import { dialogLine } from '../src/cable/dialogLines.js'
 import { STOPPED_LINE } from '../src/cable/needs.js'
 import { MIN_CLAUDE } from '../src/devices/claudePlugin.js'
@@ -90,6 +92,14 @@ const rings = (dial: FakeDial, since: number, until = dial.messages.length): Arr
 /** The first needs frame since [since] without that row. */
 const rowGone = (dial: FakeDial, id: unknown, since: number, what = 'the row gone on A'): Promise<DialMessage> =>
   dial.next((m) => m.t === 'needs' && !rowsOf(m).some((row) => row.id === id), 30_000, what, since)
+/** A Reply spoken into that row: the dial's answer to its words. */
+const speak = (dial: FakeDial, agentId: string, replyId: unknown, uploadId: string): Promise<DialMessage> => {
+  const since = dial.messages.length
+  dial.send({ t: 'voice.begin', agentId, replyId, uploadId, sr: 16_000, lang: 'en' })
+  for (const frame of heardClip()) dial.audio(frame)
+  dial.send({ t: 'voice.end', uploadId })
+  return dial.next((m) => (m.t === 'voice.transcript' || m.t === 'voice.error') && m.uploadId === uploadId, 60_000, 'the answer to the Reply', since)
+}
 
 const agentRow = async (client: LocalClient, agentId: string) =>
   ((await client.request<{ agents: Array<Record<string, any>> }>('agents_list', { includeStopped: true }, 30_000)).agents)
@@ -165,13 +175,14 @@ describe('a notice on one computer rings the dials of the account\'s other', () 
   const devicesOnB = (f: Fleet): Promise<number[]> =>
     until('B\'s devices to start', () => { const pids = f.b.daemon.servicePids('devices'); return pids.length > 0 ? pids : null }, 60_000, 200)
 
-  /** A Claude Code agent in a Harness pane on B, bound to its conversation, its pane, and how its shell calls the daemon. */
-  async function agentOnB(f: Computers): Promise<{ agentId: string; sessionId: string; tmuxPane: string; window: LocalClient; caller: Record<string, string>; cwd: string }> {
+  /** A Claude Code agent, or [engine]'s, in a Harness pane on B, bound to its conversation, its pane, and how a Claude
+   *  Code's shell calls the daemon. */
+  async function agentOnB(f: Computers, engine: 'claude' | 'codex' = 'claude'): Promise<{ agentId: string; sessionId: string; tmuxPane: string; window: LocalClient; caller: Record<string, string>; cwd: string }> {
     const window = await LocalClient.connect(f.b.daemon, { machineId: f.b.machineId })
     windows.push(window)
     const cwd = join(f.b.daemon.projectsDir, 'lives-on-b')
     mkdirSync(cwd, { recursive: true })
-    const created = await window.request('agent_create', { engine: 'claude', cwd, bypassPermission: true }, 90_000)
+    const created = await window.request('agent_create', { engine, cwd, bypassPermission: true }, 90_000)
     expect(created.error, JSON.stringify(created)).toBeUndefined()
     const agentId = String(created.agent.id)
     const bound = await until('the agent on B to bind its conversation', async () => {
@@ -260,11 +271,7 @@ describe('a notice on one computer rings the dials of the account\'s other', () 
     // A Reply spoken into the row on A reaches B's agent as its next prompt, and the card goes from A's dials.
     const started = window.next((frame) => frame.type === 'turn_started' && frame.agentId === agentId && String(frame.payload?.userMessage ?? '').includes(WORDS), 60_000, 'the Reply as B\'s agent\'s prompt')
     const pressedNeeds = needs.messages.length
-    needs.send({ t: 'voice.begin', agentId, replyId: row.id, uploadId: 'reply-1', sr: 16_000, lang: 'en' })
-    for (const frame of heardClip()) needs.audio(frame)
-    needs.send({ t: 'voice.end', uploadId: 'reply-1' })
-    const heard = await needs.next((m) => (m.t === 'voice.transcript' || m.t === 'voice.error') && m.uploadId === 'reply-1', 60_000, 'the answer to the Reply', pressedNeeds)
-    expect(heard).toMatchObject({ t: 'voice.transcript', agentId, text: WORDS })
+    expect(await speak(needs, agentId, row.id, 'reply-1')).toMatchObject({ t: 'voice.transcript', agentId, text: WORDS })
     expect(String((await started).payload?.userMessage)).toContain(`> ${JSON.stringify(waiting(LINE))}`)
     await dial.next((m) => m.t === 'question.close' && m.agentId === agentId && m.id === question.id, 30_000, 'the card closed on A', pressed)
     await rowGone(needs, row.id, pressedNeeds)
@@ -593,6 +600,36 @@ describe('a notice on one computer rings the dials of the account\'s other', () 
       await rowGone(needs, next.row.id, (await answer(next))[1]!)
       expect(closes(next.since)).toEqual(next.frames.map(({ id }) => [id]))
       await crossed(f, 'question', [...takes, 'rang'], [QUESTION, ...rows.map(({ id }) => id)], [agentId, sessionId])
+    }, 300_000)
+
+    it('a new Codex agent in a pane on B, its first turn failed at its usage limit, is one row and one ring on A, and a Reply spoken there reaches it', async () => {
+      const { f, needs } = await linked()
+      f.backend.speech = WORDS
+      const { agentId, sessionId, window } = await agentOnB(f, 'codex')
+      await placedOnA(f)
+      const usage = QUOTA_CASES.find((c) => c.row === 'Codex no time')!
+
+      // The agent's first turn, failed in the moment it starts: before B's devices, with no dial, have it in the core's list.
+      const since = needs.messages.length
+      window.send('message', { agentId, content: '!fail usage' })
+      const row = await needsRow(needs, (each) => each.agentId === agentId, 'the usage row from B', since)
+      expect(row).toMatchObject({ id: expect.stringMatching(ROW), engine: 'codex', text: usage.line, kind: 'pane', act: 'v', where: onB(f) })
+
+      const pressed = needs.messages.length
+      const started = window.next((frame) => frame.type === 'turn_started' && frame.agentId === agentId && String(frame.payload?.userMessage ?? '').includes(WORDS),
+        60_000, 'the Reply as B\'s agent\'s prompt')
+      expect(await speak(needs, agentId, row.id, 'reply-1')).toMatchObject({ t: 'voice.transcript', agentId, text: WORDS })
+      await started
+      await rowGone(needs, row.id, pressed)
+
+      // The stop comes by two ways: its row on B's lane, and its failed turn's card on A's fleet. Whichever is first rings,
+      // and the other is told quiet in its place. The Reply's own answer, behind both on its agent's order, is the barrier.
+      const answer = await needs.next((m) => m.t === 'summary' && m.agentId === agentId && String(m.text).includes(WORDS), 60_000, 'the Reply\'s answer', pressed)
+      const told = needs.messages.indexOf(answer)
+      expect(rings(needs, since, told)).toHaveLength(1)
+      const entries = needs.messages.slice(since).filter((m) => m.t === 'needs').flatMap(rowsOf)
+      expect([...new Set(entries.map(({ id }) => id))]).toEqual([row.id])
+      await crossed(f, 'quota', [rowRang(needs, row.id, since).length > 0 ? 'rang' : 'quiet'], [usage.line, usage.text, WORDS, row.id], [agentId, sessionId])
     }, 300_000)
 
     it('a permission prompt outside a pane on B is a wait on A, rung once; ✕ there hides it on B too, until a new prompt brings it back with no ring', async () => {

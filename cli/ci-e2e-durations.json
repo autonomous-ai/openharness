@@ -116,7 +116,7 @@
     "e2e/modelsOnDemand.e2e.ts": 25200,
     "e2e/noSocket.e2e.ts": 2000,
     "e2e/nodeReferences.e2e.ts": 2700,
-    "e2e/notifyAcrossMachines.e2e.ts": 751600,
+    "e2e/notifyAcrossMachines.e2e.ts": 769800,
     "e2e/notifyTier.e2e.ts": 4100,
     "e2e/openclawShow.e2e.ts": 1197500,
     "e2e/orphan.e2e.ts": 11200,
