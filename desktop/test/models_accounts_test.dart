@@ -1105,6 +1105,39 @@ void main() {
       expect(window.open, isFalse);
     });
 
+    for (final (what, forgets) in [
+      (
+        'once the line that says how many is gone',
+        // As another model's Use does when it begins.
+        (_Window window) async => window.search
+          ..modelUseErrorId = null
+          ..modelUseError = null,
+      ),
+      (
+        'a minute later, when there can be more',
+        (_Window window) => window.tester.pump(const Duration(minutes: 1)),
+      ),
+    ]) {
+      testWidgets('background commands end on no press $what', (tester) async {
+        final (studio, window) = await opened(tester);
+        studio.switched = _refused('commands', commands: 2);
+        await window.tap(window.row('work'));
+        await window.tap(window.button('Switch this pane'));
+        await forgets(window);
+        await window.tap(window.row('default'));
+        await window.tap(window.row('work'));
+        studio.switched = _refused('commands', commands: 5);
+        await window.tap(window.button(window.buttons.first));
+        expect(studio.asked.last, [
+          'accounts_switch',
+          {'agentId': 'a1', 'to': _id('work')},
+        ]);
+        expect(studio.asked, hasLength(2));
+        expect(find.text('5 background commands will stop'), findsOneWidget);
+        expect(window.buttons, ['Switch anyway', 'Refresh']);
+      });
+    }
+
     testWidgets('a refusal is read out, also with the details hidden', (
       tester,
     ) async {
