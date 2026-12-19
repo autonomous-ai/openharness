@@ -34165,6 +34165,20 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
           expect(await countsOf(p.a, 'dial_ring_')).toEqual({ ...WAIT, dial_ring_wait_remote: 2 })
         })
 
+        // Told again, a menu still held is not counted, and the oldest, forgotten past 64 agents, is: 65 rings and one.
+        it('a stop counted is kept for 64 agents, the oldest forgotten first', async () => {
+          const p = await settled()
+          p.b.way = async () => ({ ok: false, error: 'UNSUPPORTED' })
+          const asked = (n: number) =>
+            p.b.card({ type: 'commander_question', agentId: `b${n}`, payload: { requestId: `m_${n}`, questions: [MENU_Q] } })
+          for (let n = 0; n <= 64; n++) asked(n)
+          await past5s()
+          asked(1)
+          asked(0)
+          await past5s()
+          expect(await countsOf(p.a, 'dial_ring_wait_')).toEqual({ dial_ring_wait_remote: 66 })
+        })
+
         // The stop goes on past its menu: its quota row stays until the agent's next turn.
         it('a menu closed while its quota row stays clears nothing', async () => {
           const p = await settled()
