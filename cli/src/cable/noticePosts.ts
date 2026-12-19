@@ -458,6 +458,7 @@ export class RowsOut {
 
   /** One close of [ids] at [host]. */
   private close(machineId: string, host: RowHost, ids: string[]): Promise<Said> {
+    this.closing(host, ids)
     return this.deps.ask(machineId, 'notice_close', { machineId: this.deps.self(), ids }, NOTICE_POST_WAIT_MS).then(() => {
       for (const id of ids) host.took.delete(id)
       return 'taken'
@@ -474,6 +475,8 @@ export class RowsOut {
   /** One post of [rows] to [host], every row when it is owed them all. */
   private async post(machineId: string, host: RowHost, rows: ReadonlyArray<OutRow & { sound: boolean }>): Promise<Said> {
     const { all, news } = host
+    const named = new Set(rows.map(({ card }) => card.id))
+    if (all) this.closing(host, [...host.told.keys()].filter((id) => !named.has(id)))
     // A sync that comes meanwhile may owe it every row again.
     host.all = false
     host.news = false
@@ -500,13 +503,22 @@ export class RowsOut {
       if (lost && sound) this.tell(host, id, newAt, false)
     }
     if (news && rows.length > 0 && taken.length === 0) this.deps.postFailed()
-    if (all && dial) for (const id of host.took.keys()) if (!rows.some(({ card }) => card.id === id)) host.took.delete(id)
+    if (all && dial) for (const id of host.took.keys()) if (!named.has(id)) host.took.delete(id)
     if (all && !dial) host.all = true
     // Owed every row, it closes what is forgotten here as it takes them.
     if (host.all) forget(host.took, (id) => this.target.has(id))
     forget(host.told, (id) => host.took.has(id))
     if (dial === false) this.deps.noDial(machineId)
     return dial ? 'taken' : lost ? 'lost' : 'refused'
+  }
+
+  /** [host] is asked to close those rows, and forgets with each whether it rang: one that comes back as it was (a wait the
+   *  person cleared) sounds no more. A quota row never does, and its menu may still sound for it (RemoteNotices.forgetRung). */
+  private closing({ told }: RowHost, ids: readonly string[]): void {
+    for (const id of ids) {
+      const last = told.get(id)
+      if (last && !QUOTA_ROW_ID.test(id)) last.heard = true
+    }
   }
 
   private tell({ told }: RowHost, id: string, newAt: number | undefined, heard: boolean): void {
