@@ -84,8 +84,14 @@ function openIndex(core: CoreApi, readers: ReturnType<typeof createExternalSessi
       catalogMetadata: () => {
         const entries = new Map<string, ExternalHit>(readers.sessions.list().flatMap(s =>
           [s.sessionId, ...(s.aliases ?? [])].map(id => [id, { title: s.title, cwd: s.cwd, origin: s.origin }] as const)))
-        for (const s of core.agents.all()) if (s.sessionId) entries.set(s.sessionId,
-          { title: titleOf(s), cwd: s.cwd || '', origin: 'harness' })
+        // The running rows come first, then the saved stopped records: a resumed harness is in both, and the running
+        // row says what it is now (#5730).
+        const harness = new Set<string>()
+        for (const s of core.agents.all()) {
+          if (!s.sessionId || harness.has(s.sessionId)) continue
+          harness.add(s.sessionId)
+          entries.set(s.sessionId, { title: titleOf(s), cwd: s.cwd || '', origin: 'harness' })
+        }
         return entries
       },
       sources: () => {

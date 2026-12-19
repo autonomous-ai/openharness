@@ -111,6 +111,16 @@ describe('the session search service', () => {
     ])
   })
 
+  // `agents.all()` is the running rows, then every saved stopped record (core/api.ts): a resumed harness keeps the record
+  // its stop saved, so both name its conversation (#5730).
+  it('catalog metadata takes a running harness\'s title and folder over its own saved stopped record', () => {
+    const { index } = setup([
+      row({ agentId: 'a1', sessionId: 's1', cwd: '/work/now', title: 'Renamed while running' }),
+      row({ agentId: 'a1', sessionId: 's1', cwd: '/work/then', title: 'Title at its stop' }),
+    ])
+    expect(index.opts.catalogMetadata!().get('s1')).toEqual({ title: 'Renamed while running', cwd: '/work/now', origin: 'harness' })
+  })
+
   describe('the requests it answers', () => {
     const index = () => {
       const searched: Array<[string, unknown]> = []
