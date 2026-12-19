@@ -107,7 +107,7 @@ interface Job {
   /** The core was asked to restart it, or is about to be: from here on only its end says where the agent runs. */
   closing?: boolean
   /** It runs on the account it goes to, in its conversation. */
-  moved?: true
+  moved?: boolean
   finish(end: SwitchEnd): void
 }
 
@@ -381,15 +381,17 @@ export function createSwitcher(deps: SwitchDeps): {
       const there = await rowOf(agentId)
       return { on: await settledOn(there, [from, to], launch), gone: !there }
     }
-    let end = await settled()
+    let end = await settled(), path: string | undefined
     // It was being sent back.
     if (step === 'restarting' && said && end.on === to) throw refused(job, 'unsure')
     if (step === 'restarting' && !said && end.on !== to && !end.gone && now() - at < WAIT_MS) {
       // The core answers an id it knows with that one's end. One it was never asked for is made now.
-      const { size } = await answered(row.transcriptPath!, () => stat(row.transcriptPath!)), asked = await restart(job, to, way, size)
+      const { size } = await answered(row.transcriptPath!, () => stat(row.transcriptPath!))
+      path = (await filesOf(row, from, to, launch)).transcript.to
+      const asked = await restart(job, to, way, size)
       end = 'on' in asked ? asked : await settled()
     }
-    return landed(job, way, end)
+    return landed(job, way, end, path)
   }
 
   const defaultFolder = (engine: AccountEngine, launch: NodeJS.ProcessEnv): string => defaultFolders(engine, home, launch)[0]
@@ -437,7 +439,7 @@ export function createSwitcher(deps: SwitchDeps): {
   const settledOn = async (row: AgentView | null, accounts: readonly Account[], launch: NodeJS.ProcessEnv): Promise<Account | null> =>
     row && (!row.launch || row.launch.state === 'ready' && !row.launch.home) ? whichOf(accounts, row, launch) : null
 
-  /** The core is done. The agent has to be on the account it goes to, in the copy at [path], which a record doesn't name. */
+  /** The core is done. The agent has to be on the account it goes to, in the copy at [path]. Without it nobody knows here where that is. */
   async function landed(job: Job, way: Way, { on, gone }: Landed, path?: string): Promise<Over> {
     const { agentId, by, stop, at } = job.record
     if (on === way.from) throw refused(job, 'went_back')
@@ -508,18 +510,21 @@ export function createSwitcher(deps: SwitchDeps): {
    *  one at [path] is now. */
   async function sendBack(job: Job, row: AgentView, way: Way, path: string): Promise<Landed> {
     const { from, to, launch } = way, stays = { on: to, gone: false }, { sessionId } = job.row
+    let bytes: number
     try {
       const copied = await copy({ ...row, sessionId, transcriptPath: path }, { from: to, to: from, launch })
       if (!copied.ok) return stays
+      bytes = copied.bytes
       // It is told nothing after this, whatever is known of it.
       await save(job, job.record.step, { said: true, creationId: randomUUID() })
-      job.row = { ...row, sessionId }
-      const end = await restart(job, from, way, copied.bytes)
-      return 'on' in end ? end : stays
     } catch (error) {
       log(`[accounts] ${row.engine} agent not sent back · ${errorKind(error)}`)
       return stays
     }
+    job.row = { ...row, sessionId }
+    job.moved = false
+    const end = await restart(job, from, way, bytes)
+    return 'on' in end ? end : stays
   }
 
   const rowOf = async (agentId: string): Promise<AgentView | null> => (await deps.live()).find((row) => row.agentId === agentId) ?? null
@@ -625,7 +630,8 @@ export function createSwitcher(deps: SwitchDeps): {
   }
 
   /** Whether the account [id] can take an agent [from] another. [back]: whatever its limit. */
-  async function fits(id: string, from: Whose, engine: AccountEngine, back: boolean): Promise<{ no: { why: SwitchWhy; until?: number } | null; spent: Cooldown[] }> {
+  async function fits(id: string, from: Whose, engine: AccountEngine, back: boolean):
+    Promise<{ no: { why: SwitchWhy; until?: number } | null; spent: Cooldown[] }> {
     const to = store.list(engine).find((account) => account.id === id)
     if (!to) return { no: { why: 'signed_out' }, spent: [] }
     const it = await afresh(to), { identity } = it, spent = limitsOf(it)
@@ -700,10 +706,11 @@ export function createSwitcher(deps: SwitchDeps): {
     async resume(rows) {
       for (const record of store.switches(now())) {
         const { agentId, step, named } = record, job = jobs.get(agentId), row = rows.find((each) => each.agentId === agentId)
+        const closing = step === 'restarting' || step === 'saying'
         // Its turn may have ended while the core was away.
         if (job) wake(job)
         else if (!row) await forget(agentId)
-        else enqueue(take(row, record, named && step === 'waiting' ? 'waiting' : 'moving', { left: true, closing: step === 'restarting' || step === 'saying' }).job)
+        else enqueue(take(row, record, named && step === 'waiting' ? 'waiting' : 'moving', { left: true, closing }).job)
       }
     },
     cancel,
