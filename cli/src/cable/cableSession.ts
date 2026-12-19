@@ -39,11 +39,13 @@ import { PassageCarry, withCarriedPassage, type CarryRead } from './passageCarry
 import { VoiceDraft, type DraftPin } from './voiceDraft.js'
 import { dialText, noticeSummary } from './dialText.js'
 import { isMenuKey, type MenuKey } from './limitMenu.js'
-import { DIALOG_ROW_ID, NeedsDial, QUOTA_ROW_ID, STOPPED_ROW_ID, type NeedRow, type QuotaNew } from './needs.js'
+import { NeedsDial, QUOTA_ROW_ID, type NeedRow, type QuotaNew } from './needs.js'
 import { CLOCK_EVERY_MS, clockFrame } from './dialClock.js'
 import type { ReplyPin } from './notices.js'
 import { QuestionInbox, SHOWN_ONLY_PREFIX, type ReviewedAnswer, type AnswerReceipt, type QuestionSpeech } from './questionInbox.js'
 import { NOTICE_CARD_ID } from '../lib/dialNotice.js'
+import type { RowKind } from './noticeFrames.js'
+import { rowKindOf } from './noticePosts.js'
 import { REMOTE_ROW_ID } from './remoteNotices.js'
 import { notificationReadToken, type UnreadNotification } from '../lib/notificationRead.js'
 import { semverGt } from '../lib/selfUpdate.js'
@@ -2467,10 +2469,10 @@ export class CableSession {
         // The round dial opens a pane row by this read, and a quota stop's row (#5343), a dialog's (#5479) or a stopped
         // turn's (#5545) is one with no question: its line is the answer, shown where a read failed. A question open beside
         // it is read, as the answer acts on it alone, and a quota or dialog row before a stop's: a shell taken again keeps
-        // the stop's row until a list reads it.
+        // the stop's row until a list reads it. Another computer's row is read as the kind it is there (#5683).
         const rows = state.ok || !this.needs ? [] : this.host.needRows!().filter((row) => row.agentId === agentId)
-        const lined = rows.find((row) => QUOTA_ROW_ID.test(row.id) || DIALOG_ROW_ID.test(row.id))
-          ?? rows.find((row) => STOPPED_ROW_ID.test(row.id))
+        const ofKind = (...kinds: Array<RowKind | undefined>) => rows.find((row) => kinds.includes(row.remote ?? rowKindOf(row)))
+        const lined = ofKind('quota', 'dialog') ?? ofKind('stopped')
         const { name, engine, machine } = this.whoIs(agentId)
         await this.send({ t: 'question.state', agentId, requestId, name, engine, machine,
           ...(lined ? { ok: false, error: lined.text } : state) })
@@ -4910,12 +4912,12 @@ export class CableSession {
    * time. Marked before the first wait, so the rows' frame the devices send next reads it. One whose firmware is older than
    * `needs` gets no row: it is told the failed turn in the row's words, which takes the place of the card it was told (its
    * drawer keeps one row an agent, round ui_turn_error and Pro pod_model_unread_add), within the 30 s its beep is
-   * coalesced in.
+   * coalesced in. Another computer's row has no [line]: that dial was told its card, and is told the stop once (#5683).
    */
-  async quotaReplaced(agentId: string, row: QuotaNew, ends: boolean): Promise<void> {
+  async quotaReplaced(agentId: string, row: Pick<QuotaNew, 'id'> & Partial<QuotaNew>, ends: boolean): Promise<void> {
     const rang = this.endsTold.get(agentId)
     this.endsTold.delete(agentId)
-    if (!this.needs) return this.turnError(agentId, row.line)
+    if (!this.needs) return row.line === undefined ? undefined : this.turnError(agentId, row.line)
     if (!ends || rang === undefined) return
     if (rang && row.newAt !== undefined) this.needsDial.rang(row.id, row.newAt)
     await this.agentSeen(agentId)

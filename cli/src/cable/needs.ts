@@ -7,10 +7,11 @@ import { NOTICE_FULL_MAX_BYTES } from '../lib/dialNotice.js'
 import { dialText, noticeSummary } from './dialText.js'
 import { isMenuKey, MENU_LINES, type MenuKey, type MenuOpt } from './limitMenu.js'
 import type { NeedsFile } from './needsFile.js'
+import type { RowKind } from './noticeFrames.js'
 import { clarifies, type NoticeRules } from './noticeRules.js'
 import { REPLY_SESSION, type NeedCard, type PinAnswer, type ReplyPin } from './notices.js'
 import type { ReviewQuestion } from './questionInbox.js'
-import type { RemoteCard } from './remoteNotices.js'
+import type { RemoteCard, RemoteRow } from './remoteNotices.js'
 import { roundDrawable } from './roundGlyphs.js'
 
 export interface NeedRow {
@@ -22,6 +23,8 @@ export interface NeedRow {
   /** The wall clock it is from, in ms. */
   at: number
   kind: 'card' | 'wait' | 'pane'
+  /** What another computer's own row is there (#5683), as its id here names no kind (rowKindOf). No frame carries it. */
+  remote?: RowKind
   /** `m`: Claude Code's usage-limit menu, a row of [opts] to pick, then Send (`needs.pick`, #5326). */
   act: '' | 'v' | 'vc' | 'm'
   /** The menu's choices, on an `m` row alone. */
@@ -48,11 +51,15 @@ export interface NeedRow {
 /** Another computer's card shown here (cable/remoteNotices.ts, #5597): [machine] is that computer's name on this one's
  *  list, never the card's; [newAt] when it rang here. */
 export interface RemoteNeed { card: RemoteCard; machine: string; newAt?: number }
+/** Another computer's own Needs you row shown here (#5683): [machine] and [newAt] as a RemoteNeed's. */
+export interface RemoteRowNeed { row: RemoteRow; machine: string; newAt?: number }
 
 export interface NeedsDeps {
   cards(): NeedCard[]
   /** The account's other computers' cards shown here, none behind its agent's open question. */
   remote(): RemoteNeed[]
+  /** The account's other computers' own rows shown here (#5683). */
+  remoteRows(): RemoteRowNeed[]
   /** Whether that card's agent is on a list now and its session has not ended: a card of a session that is gone has no
    *  row until it is listed again, when it is back as it was (#4829). Asked of cards alone. */
   listed(card: NeedCard): boolean
@@ -108,8 +115,15 @@ export type MenuPick = { key: 'upgrade'; agentId: string }
  *  is older than `needs` is told as its failed turn's words. */
 export interface QuotaNew { id: string; newAt?: number; line: string }
 
+/** A pane question's row id, the usage-limit menu's among them: `q` and 8 hex, apart from the other rows' ids. */
+export const QUESTION_ROW_ID = /^q[0-9a-f]{8}$/
+const requestHex = (requestId: string): string => createHash('sha256').update(requestId).digest('hex').slice(0, 8)
+/** That id, by the question's request alone: the account's other computers, told both, know its row by it (#5683). */
+export const questionRowId = (requestId: string): string => `q${requestHex(requestId)}`
 /** A stopped turn's row id (#5545): `s` and 8 hex, apart from the other rows' ids. */
 export const STOPPED_ROW_ID = /^s[0-9a-f]{8}$/
+/** An outside agent's wait's row (Needs.waits). */
+export const WAIT_ROW_ID = /^w[0-9a-f]{8}$/
 /** A stopped turn's row text, and the older dials' `turn.error` words for it. */
 export const STOPPED_LINE = 'Stopped mid-turn'
 /** The stopped rows kept, as the devices keep failed turns (FAILED_KEPT): a row outlives its agent, so this bounds them. */
@@ -140,8 +154,9 @@ type Routes = Map<string, { at: number; takes: boolean }>
 /** [hidden]: the person cleared its row from a dial (needs.ignore), until its prompt is over. */
 interface Asked { id: string; text: string; at: number; newAt?: number; hidden?: true }
 /** [prompt]: how many prompts its hook asked. The entry lives while its agent waits, through prompts with the same words
- *  too, so this tells the next prompt, which ends the mark. */
-interface Wait extends Asked { prompt: number }
+ *  too, so this tells the next prompt, which ends the mark. [came]: its [newAt] on the account's dials elsewhere, which no
+ *  window here covers. */
+interface Wait extends Asked { prompt: number; came?: number }
 /** The mark goes with the entry: another request is another entry. [picked]: a pick of stop or wait is on its way, or came
  *  back: the pane types once, so the row takes none after it. */
 interface Pane extends Asked { request: string; menu?: PaneMenu; picked?: 'sending' | 'done'; replaces?: string }
@@ -157,7 +172,7 @@ export class Needs {
   /** What each outside agent's hook says it waits on, its row kept through a window's tab that covers it. */
   private readonly open = new Map<string, Wait>()
   private shown = false
-  /** Each agent's newest pane question: this computer's alone, as another's takes no row (P22). */
+  /** Each agent's newest pane question: this computer's alone, as another's row is the one it posts (remoteRows). */
   private readonly panes = new Map<string, Pane>()
   /** Each agent's quota stop, by the devices' agent id. Not in [panes]: a pane question's close and its agent's next
    *  question replace that map's entry, and a quota stop stays beside them until its agent's next turn (#5343). */
@@ -169,6 +184,9 @@ export class Needs {
   private readonly clarifies: Routes = new Map()
   /** When the first dial came, of any kind. None: no dial is there. */
   private attachedAt?: number
+  /** By a remote row's id here: the newAt it took from the quota row whose place it took, kept while it is held. A menu
+   *  here keeps its quota row's after that row goes (pane), so a dial that rang that row never rings the menu for it. */
+  private readonly took = new Map<string, number | undefined>()
 
   constructor(private readonly deps: NeedsDeps) {}
 
@@ -185,7 +203,10 @@ export class Needs {
       if (wait.prompt !== prompt) delete wait.hidden
       wait.text = text
       wait.prompt = prompt
-      if (!quiet.has(agentId) && (shown || unheard)) wait.newAt ??= this.deps.now()
+      if (!quiet.has(agentId)) {
+        wait.came ??= this.deps.now()
+        if (shown || unheard) wait.newAt ??= this.deps.now()
+      }
       this.open.set(agentId, wait)
     }
     this.shown = shown
@@ -218,7 +239,7 @@ export class Needs {
       this.deps.times.moved(`q:${agentId}`, requestId)
       return 'kept'
     }
-    const id = `${kind === 'dialog' ? 'd' : 'q'}${createHash('sha256').update(requestId).digest('hex').slice(0, 8)}`
+    const id = kind === 'dialog' ? `d${requestHex(requestId)}` : questionRowId(requestId)
     const now = this.deps.now()
     const quota = menu && this.quotas.get(agentId)
     if (quota) quota.menu = true
@@ -372,8 +393,9 @@ export class Needs {
     return false
   }
 
-  /** Every row, oldest first. */
-  rows(): NeedRow[] {
+  /** Every row, oldest first. [elsewhere]: as the account's dials on other computers are told this computer's own (#5683):
+   *  each wait, though a window's tab covers it here. */
+  rows(elsewhere = false): NeedRow[] {
     const { deps } = this
     const now = deps.now()
     for (const routes of [this.voices, this.clarifies]) {
@@ -381,7 +403,28 @@ export class Needs {
     }
     const cards = deps.cards().filter((card) => deps.listed(card)).map((card) => this.cardRow(card))
     const remote = deps.remote().map((need) => remoteRow(need))
-    return [...cards, ...remote, ...this.waitRows(), ...this.paneRows()].sort((a, b) => a.at - b.at)
+    return [...cards, ...remote, ...this.remoteRows(), ...this.waitRows(elsewhere), ...this.paneRows()].sort((a, b) => a.at - b.at)
+  }
+
+  /** Another computer's own rows (#5683), each the row it is there, with the buttons it has there: only where it is
+   *  names that computer. Its line is drawn as that computer holds it, already as a dial keeps it. A window's tab here
+   *  covers a wait of its as one of this computer's. */
+  private remoteRows(): NeedRow[] {
+    const needs = this.deps.remoteRows()
+    const held = new Map(needs.map((need) => [need.row.row, need]))
+    for (const id of this.took.keys()) if (!held.has(id)) this.took.delete(id)
+    return needs.filter(({ row }) => this.shown || row.kind !== 'wait').map(({ row, machine, newAt }): NeedRow => {
+      // The row it took the place of is named until it goes, and held only until then (remoteNotices.ts).
+      const replaced = row.replaces === undefined ? undefined : held.get(row.replaces)
+      if (replaced) this.took.set(row.row, replaced.newAt)
+      return {
+        id: row.row, agentId: row.agentId, engine: row.agent.engine ?? '', text: row.line, at: row.at,
+        kind: row.kind === 'wait' ? 'wait' : 'pane', remote: row.kind, act: row.act, ...(row.opts && { opts: row.opts }),
+        ...(row.pick !== undefined && { pick: row.pick }), ...(row.replaces !== undefined && { replaces: row.replaces }),
+        where: dialText(row.where ? `${row.where} · ${machine}` : machine, WHERE_MAX),
+        newAt: this.took.has(row.row) ? this.took.get(row.row) : newAt, takes: true,
+      }
+    })
   }
 
   private cardRow(card: NeedCard): NeedRow {
@@ -400,10 +443,10 @@ export class Needs {
     }
   }
 
-  private waitRows(): NeedRow[] {
-    if (!this.shown) return []
+  private waitRows(elsewhere: boolean): NeedRow[] {
+    if (!this.shown && !elsewhere) return []
     return [...this.open].filter(([, { hidden }]) => !hidden).map(([agentId, wait]) =>
-      this.prompt('wait', agentId, '', { ...wait, text: roundDrawable(wait.text) }))
+      this.prompt('wait', agentId, '', { ...wait, text: roundDrawable(wait.text), newAt: elsewhere ? wait.came : wait.newAt }))
   }
 
   private paneRows(): NeedRow[] {
@@ -462,7 +505,7 @@ function remoteRow({ card, machine, newAt }: RemoteNeed): NeedRow {
 const ID_MAX = 15
 const AGENT_MAX = 47
 const ENGINE_MAX = 11
-const WHERE_MAX = 23
+export const WHERE_MAX = 23
 const NEEDS_ROWS = 8
 const TOTAL_MAX = 999
 const DAY_S = 86_400

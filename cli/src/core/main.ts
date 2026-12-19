@@ -1037,7 +1037,8 @@ async function runForeground(session: AuthSession | null): Promise<void> {
       dialWatching = watching
       // A dial attaching is shown what is still being asked and what is still working, as a device joining
       // through the backend is (onCommanderJoin): one whose devices' process restarted comes back to tiles
-      // mid-turn, and to a question nobody has answered yet.
+      // mid-turn, and to a question nobody has answered yet. The devices were told each question as they connected, but
+      // keep none for a dial that comes later; a dial that had it already is not asked it twice (cableSession.ts).
       // The working tiles are the recaps' to say: asked, and sent to the dial when they answer.
       if (attached) for (const frame of asking.openQuestionFrames()) ports.devices?.card(frame)
       if (attached) void mirror.liveCards().then((cards) => { for (const frame of cards) ports.devices?.card(frame) })
@@ -1699,7 +1700,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     notify: (frame) => serviceLinks.notify('devices', frame),
     call: (type, payload, waitMs) => serviceLinks.call('devices', type, payload, waitMs),
     state: () => ({ desk: appPaneAgents, foreground: appWindowForeground, swarms: appSwarmsLatest, unread: appUnreadLatest,
-      focus: windowFocus(), engines: registry.active().map((agent) => agent.engine), commanders: backend.hasCommander() }),
+      focus: windowFocus(), engines: registry.active().map((agent) => agent.engine), commanders: backend.hasCommander(), questions: asking.openQuestionFrames() }),
   })
   // The Wi-Fi device in the devices' process (core/wifiLink.ts): its sessions' requests and what the agents do,
   // in order; on each connection, what the core holds for it (core/wifi.ts).

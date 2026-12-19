@@ -32,6 +32,8 @@ import { runServiceProcess, type CoreConnection, type ServiceProcess, type Servi
 import { processCoreApi, UNASKED } from './processCoreApi.js'
 import { turnsLink } from './turnsLink.js'
 import { harnessdEnv } from '../lib/harnessdEnv.js'
+import { macProcessRows } from '../lib/macProcessRows.js'
+import { setProcessTableSource } from '../lib/processTable.js'
 
 /** An agent as the core lists it for the dial: with the name the apps show and the model it runs. */
 type Viewed = RegisteredSession & { displayName?: string; runtimeProfile?: string | null }
@@ -82,6 +84,8 @@ function faultsOf(value: string | undefined): ReadonlySet<string> {
 
 export function runDevicesService(options: DevicesServiceOptions): ServiceProcess {
   const processEnv = options.processEnv ?? harnessdEnv()
+  // Its scans read every process once a minute and more: with one command where the daemon's own read runs two (#5683).
+  if ((options.platform ?? process.platform) === 'darwin') setProcessTableSource(macProcessRows())
   let core: CoreConnection | null = null
   /** Whether a dial watches, as the cable last said: told again to every core this process connects to.
    *  A dial says hello as soon as its port opens, which is often before a core that just started has
