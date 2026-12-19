@@ -1,0 +1,1200 @@
+/// Settings ▸ Agents ▸ Accounts (#5661), what a person does there: adds an account, signs in to it, renames and removes
+/// it. Each on this computer and on another, over a machine that answers as the accounts service
+/// (cli/src/services/accounts.ts, cli/src/accounts/folders.ts) and the sign-in (cli/src/services/engineProbe.ts) do.
+/// `HARNESS_ACCOUNTS_CAPTURE_DIR` writes what it draws.
+library;
+
+import 'dart:async';
+import 'dart:io';
+
+import 'package:file_selector_platform_interface/file_selector_platform_interface.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:harness/accounts/account_sign_in.dart';
+import 'package:harness/auth/auth_session.dart';
+import 'package:harness/core/config.dart';
+import 'package:harness/core/models.dart';
+import 'package:harness/core/open_in_browser.dart';
+import 'package:harness/settings/sections/accounts/sign_in_panel.dart';
+import 'package:harness/settings/settings_body.dart';
+import 'package:harness/settings/settings_section.dart';
+import 'package:harness/shared/theme/app_theme.dart' as grid;
+import 'package:harness/state/app_state.dart';
+import 'package:harness/ws/ws_conn.dart';
+
+import 'support/capture.dart';
+
+typedef _Json = Map<String, dynamic>;
+
+const _computer = 'Mac Studio';
+const _starting = <String, dynamic>{'state': 'starting'};
+const _done = <String, dynamic>{'state': 'done'};
+
+/// They name no port to wait on: on another computer Claude's goes on by its code and Codex's by a one-time one.
+const _claudePage = <String, dynamic>{
+  'state': 'page',
+  'url': 'https://claude.com/cai/oauth/authorize?state=the-state',
+  'codeUrl': 'https://claude.ai/oauth/authorize?z-made-up',
+};
+const _codexPage = <String, dynamic>{
+  'state': 'page',
+  'url': 'https://auth.openai.com/oauth/authorize?state=the-state',
+};
+const _devicePage = <String, dynamic>{
+  'state': 'page',
+  'url': 'https://auth.openai.com/codex/device',
+  'userCode': 'ABCD-12345',
+};
+
+final _captureDir = Platform.environment['HARNESS_ACCOUNTS_CAPTURE_DIR'];
+
+_Json _account(
+  String id, {
+  String? key,
+  int? number,
+  String? name,
+  String state = 'in',
+  double? used,
+}) => {
+  'id': id,
+  'key': key,
+  'number': number,
+  'name': name,
+  'email': state == 'in' ? '$id@example.invalid' : null,
+  'organization': null,
+  'plan': state == 'in' ? 'max' : null,
+  'state': state,
+  'inUse': number == null,
+  'limitedUntil': null,
+  'usage': [
+    if (used != null)
+      {
+        'window': 'five_hour',
+        'usedPercent': used,
+        'at': DateTime.now().millisecondsSinceEpoch,
+      },
+  ],
+};
+
+_Json _default([String state = 'in']) =>
+    _account('default', key: 'd', state: state);
+_Json _work({String state = 'in', String? name = 'Work'}) =>
+    _account('work', key: 'w', number: 1, name: name, state: state, used: 61);
+
+/// The computer's accounts service and its sign-in.
+class _Service {
+  _Service({List<_Json>? claude, this.codex = const []})
+    : claude = claude ?? [_default(), _work()];
+
+  List<_Json> claude, codex;
+  List<_Json> offered = [], notHere = [];
+  final asked = <_Json>[];
+  final limits = <String, Duration>{};
+
+  /// The refusal of each request, and the answer to one held until it completes.
+  final refuse = <String, _Json>{};
+  final hold = <String, Completer<void>>{};
+
+  /// Requests that nothing answers.
+  final silent = <String>{};
+
+  _Json Function(_Json payload) signIn = (_) => _starting;
+  int _added = 0;
+
+  List<_Json> of(String type) => [
+    for (final each in asked)
+      if (each['type'] == type) each,
+  ];
+  List<_Json> get signIns => of('engine_sign_in');
+  int get cancels => signIns.where((each) => each['cancel'] == true).length;
+
+  Future<_Json> answer(String type, _Json payload, Duration limit) async {
+    asked.add({'type': type, ...payload});
+    limits[type] = limit;
+    await hold[type]?.future;
+    if (silent.contains(type)) throw TimeoutException(type);
+    if (refuse[type] case final refusal?) _refuse(type, refusal);
+    switch (type) {
+      case 'engine_sign_in':
+        final answer = payload['cancel'] == true
+            ? const {'state': 'cancelled'}
+            : signIn(payload);
+        if (answer['error'] != null) _refuse(type, answer);
+        return answer;
+      case 'accounts_add':
+        final account = _account(
+          'new${++_added}',
+          state: payload['path'] == null ? 'out' : 'in',
+          number: payload['path'] == null ? null : 7,
+        );
+        if (payload['engine'] == 'codex') {
+          codex = [...codex, account];
+        } else {
+          claude = [...claude, account];
+        }
+        return {'account': account};
+      case 'accounts_remove':
+        claude = [
+          for (final each in claude)
+            if (each['id'] != payload['id']) each,
+        ];
+        return {'ok': true};
+      case 'accounts_update':
+        claude = [
+          for (final each in claude)
+            {...each, if (each['id'] == payload['id']) 'name': payload['name']},
+        ];
+    }
+    return {
+      'engines': [
+        {
+          'engine': 'claude',
+          'accounts': claude,
+          'offered': offered,
+          'notHere': notHere,
+        },
+        if (codex.isNotEmpty) {'engine': 'codex', 'accounts': codex},
+      ],
+    };
+  }
+
+  /// As the connection has it: the whole answer is the failure's payload.
+  Never _refuse(String type, _Json refusal) => throw WsRequestFailure(
+    responseType: '${type}_result',
+    code: refusal['error'] as String,
+    detail: refusal['detail'] as String?,
+    payload: refusal,
+  );
+}
+
+class _Daemon extends WsConn {
+  _Daemon(String id, this.service)
+    : super(
+        wsBaseUrl: 'ws://fixture.invalid',
+        autonomousEnv: 'test',
+        machineId: id,
+        accessTokenProvider: (_, _) async => '',
+        onAuthFailure: (_) {},
+        onEvent: (_) {},
+        onStatus: (_) {},
+      );
+
+  final _Service service;
+
+  @override
+  bool get isReady => true;
+
+  @override
+  Future<void> waitUntilReady({required Duration timeout}) async {}
+
+  @override
+  Future<_Json> request(
+    String type, {
+    _Json payload = const {},
+    Duration timeout = const Duration(seconds: 20),
+  }) => service.answer(type, payload, timeout);
+}
+
+/// The system's folder panel.
+class _Folders extends FileSelectorPlatform {
+  String? picked = '/made/up/folder';
+  Completer<void>? hold;
+  int opened = 0;
+
+  @override
+  Future<String?> getDirectoryPath({
+    String? initialDirectory,
+    String? confirmButtonText,
+  }) async {
+    opened++;
+    await hold?.future;
+    return picked;
+  }
+}
+
+/// Settings on its Accounts page, over the workspace, with one computer.
+class _Desk {
+  _Desk(this.tester, this.service, {required this.here, MachineShare? share}) {
+    app = AppNotifier(
+      config: AppConfig.dev,
+      authSession: AuthSession(),
+      configStore: null,
+      connectionForTest: (id) => _Daemon(id, service),
+    );
+    addTearDown(app.dispose);
+    final machine = Machine(
+      machineId: 'computer-b',
+      name: _computer,
+      authMode: MachineAuthMode.remote,
+      status: 'online',
+      machineShare: share,
+    );
+    app.machines.add(machine);
+    state = MachineState(machine)
+      ..nodeOnline = true
+      ..localOnly = here
+      ..connectionStatus = ConnectionStatus.connected
+      ..agents = const [
+        Agent(id: 'a1', name: 'Fix the login', engine: 'claude'),
+      ];
+    app.machineStates['computer-b'] = state;
+    FileSelectorPlatform.instance = folders;
+    final browser = browserOpener;
+    browserOpener = (page) async {
+      opened.add(page);
+      return true;
+    };
+    addTearDown(() => browserOpener = browser);
+  }
+
+  final WidgetTester tester;
+  final _Service service;
+  final bool here;
+  final folders = _Folders();
+  final opened = <Uri>[];
+  late final AppNotifier app;
+  late final MachineState state;
+
+  Future<void> show({
+    Size size = const Size(1000, 800),
+    Brightness brightness = Brightness.dark,
+    double text = 1,
+  }) async {
+    final before = grid.AppTheme.brightness.value;
+    grid.AppTheme.brightness.value = brightness;
+    addTearDown(() => grid.AppTheme.brightness.value = before);
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = size;
+    addTearDown(tester.view.reset);
+    // Whatever a test leaves open closes with it, its timers too.
+    addTearDown(() => tester.pumpWidget(const SizedBox()));
+    final navigator = GlobalKey<NavigatorState>();
+    await tester.pumpWidget(
+      MaterialApp(
+        debugShowCheckedModeBanner: false,
+        navigatorKey: navigator,
+        theme: grid.buildAppTheme(brightness: brightness),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context)
+              .copyWith(textScaler: TextScaler.linear(text)),
+          child: grid.BrightnessScope(child: child!),
+        ),
+        home: const Scaffold(),
+      ),
+    );
+    unawaited(
+      navigator.currentState!.push(
+        PageRouteBuilder<void>(
+          transitionDuration: Duration.zero,
+          reverseTransitionDuration: Duration.zero,
+          pageBuilder: (_, _, _) => Scaffold(
+            body: SettingsBody(
+              section: SettingsSection.accounts,
+              notifier: app,
+            ),
+          ),
+        ),
+      ),
+    );
+    await settle();
+    leave = () => navigator.currentState!.popUntil((route) => route.isFirst);
+  }
+
+  /// Leaves Settings and everything over it, as a notice that opens the workspace does.
+  late void Function() leave;
+
+  /// Not `pumpAndSettle`: an open sign-in looks every 2 s, and a field's caret blinks.
+  Future<void> settle() async {
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+  }
+
+  Future<void> tap(Finder what) async {
+    await tester.ensureVisible(what);
+    await tester.pump();
+    await tester.tap(what);
+    await settle();
+  }
+
+  Future<void> key(LogicalKeyboardKey key) async {
+    await tester.sendKeyEvent(key);
+    await settle();
+  }
+
+  Finder row(String id) => find.byKey(ValueKey('account:$id'));
+  Finder within(String id, Finder what) =>
+      find.descendant(of: row(id), matching: what);
+  void has(String id, String text) => expect(
+    within(id, find.textContaining(text)),
+    findsOneWidget,
+    reason: text,
+  );
+
+  /// Opens the ⋯ of [id].
+  Future<void> menu(String id, String name) =>
+      tap(within(id, find.byTooltip('More for $name')));
+
+  Future<void> choose(String id, String name, String item) async {
+    await menu(id, name);
+    await tap(find.text(item));
+  }
+
+  Future<void> add([String? item]) async {
+    await tap(find.text('Add account').first);
+    if (item != null) await tap(inMenu(item));
+  }
+
+  Finder inMenu(String item) => find
+      .descendant(
+        of: find.byWidgetPredicate(
+          (each) => '${each.runtimeType}' == 'AppMenuItem',
+        ),
+        matching: find.text(item),
+      )
+      .first;
+
+  Finder get panel => find.byType(SignInPanel);
+  Finder button(String label) => find.ancestor(
+    of: find.text(label),
+    matching: find.byWidgetPredicate((each) => each is ButtonStyleButton),
+  );
+  bool enabled(String label) =>
+      tester.widget<ButtonStyleButton>(button(label)).enabled;
+
+  /// The computer goes off, as the app hears it.
+  Future<void> goOff() async {
+    state
+      ..nodeOnline = false
+      ..connectionStatus = ConnectionStatus.disconnected;
+    app.accounts.machineGone('computer-b');
+    app.notifyListeners();
+    await settle();
+  }
+}
+
+void main() {
+  setUpAll(() => loadCaptureFonts(_captureDir));
+
+  /// [body] on this computer, and on another.
+  void both(
+    String what,
+    Future<void> Function(WidgetTester tester, bool here) body,
+  ) {
+    for (final here in [true, false]) {
+      testWidgets(
+        '$what, ${here ? 'here' : 'on another computer'}',
+        (tester) => body(tester, here),
+      );
+    }
+  }
+
+  group('Add account', () {
+    both('offers a sign-in and the folders found there', (tester, here) async {
+      final service = _Service()
+        ..offered = [
+          {'path': '/made/up/.claude-lab', 'label': 'lab'},
+        ];
+      final desk = _Desk(tester, service, here: here);
+      await desk.show();
+      await desk.add();
+      expect(desk.inMenu('Sign in'), findsOneWidget);
+      expect(desk.inMenu('lab'), findsOneWidget);
+      expect(find.text('Use a folder…'), here ? findsOneWidget : findsNothing);
+      expect(find.text('Use a folder'), here ? findsNothing : findsOneWidget);
+      await desk.tap(desk.inMenu('lab'));
+      expect(service.of('accounts_add').single, {
+        'type': 'accounts_add',
+        'engine': 'claude',
+        'path': '/made/up/.claude-lab',
+      });
+      desk.has('new1', 'Account 7');
+      expect(desk.panel, findsNothing);
+    });
+
+    both('with no folder found, offers none', (tester, here) async {
+      final desk = _Desk(tester, _Service(), here: here);
+      await desk.show();
+      await desk.add();
+      expect(desk.inMenu('Sign in'), findsOneWidget);
+      expect(
+        find.textContaining('Use a folder'),
+        here ? findsOneWidget : findsNothing,
+      );
+    });
+
+    testWidgets('a folder is picked in the system\'s own panel', (
+      tester,
+    ) async {
+      final service = _Service();
+      final desk = _Desk(tester, service, here: true);
+      desk.folders.picked = null;
+      await desk.show();
+      await desk.add('Use a folder…');
+      expect(desk.folders.opened, 1);
+      expect(service.of('accounts_add'), isEmpty);
+
+      desk.folders
+        ..picked = '/made/up/folder'
+        ..hold = Completer();
+      await desk.add('Use a folder…');
+      // A press while the panel is open opens no second one.
+      await desk.add('Use a folder…');
+      desk.folders.hold!.complete();
+      await desk.settle();
+      expect(desk.folders.opened, 2);
+      expect(service.of('accounts_add').single['path'], '/made/up/folder');
+      expect(desk.row('new1'), findsOneWidget);
+    });
+
+    both('signs in to one new account, however often it is pressed', (
+      tester,
+      here,
+    ) async {
+      final service = _Service()..hold['accounts_add'] = Completer();
+      final desk = _Desk(tester, service, here: here);
+      await desk.show();
+      await desk.add();
+      final item = desk.inMenu('Sign in');
+      await tester.tap(item);
+      await tester.tap(item, warnIfMissed: false);
+      await desk.settle();
+      expect(service.of('accounts_add'), hasLength(1));
+      expect(desk.enabled('Adding…'), isFalse);
+      expect(desk.panel, findsNothing);
+
+      service
+        ..signIn = ((_) => _claudePage)
+        ..hold.remove('accounts_add')!.complete();
+      await desk.settle();
+      expect(desk.panel, findsOneWidget);
+      expect(find.text('Add Claude Code account · $_computer'), findsOneWidget);
+      expect(service.of('accounts_add').single['creationId'], isNotEmpty);
+      expect(service.signIns.first['account'], 'new1');
+      expect(service.signIns.first['start'], isTrue);
+      expect(service.signIns.first, isNot(contains('engine')));
+      expect(service.limits['engine_sign_in'], const Duration(seconds: 40));
+      expect(desk.opened, hasLength(1));
+      expect(
+        find.text(
+          here
+              ? 'Use the account you want to add.'
+              : 'Paste the code from the page',
+        ),
+        findsOneWidget,
+      );
+
+      // Signed in: that account is read afresh.
+      service
+        ..claude = [
+          _default(),
+          _work(),
+          _account('new1', key: 'n', number: 2, used: 12),
+        ]
+        ..signIn = (_) => _done;
+      service.asked.clear();
+      await tester.pump(AccountSignIn.lookEvery);
+      await desk.settle();
+      expect(desk.panel, findsNothing);
+      expect(service.of('accounts_list').last['refresh'], 'new1');
+      desk
+        ..has('new1', 'Account 2')
+        ..has('new1', 'new1@example.invalid')
+        ..has('new1', '12% used');
+      expect(service.cancels, 0);
+      expect(desk.enabled('Add account'), isTrue);
+    });
+
+    both('one that is there already says whose it is', (tester, here) async {
+      final service = _Service()..signIn = (_) => _done;
+      final desk = _Desk(tester, service, here: here);
+      service.hold['engine_sign_in'] = Completer();
+      await desk.show();
+      await desk.add('Sign in');
+      service
+        ..claude = [
+          _default(),
+          _work(),
+          {..._account('new1', key: 'w', number: 1), 'sameAs': 'work'},
+        ]
+        ..hold.remove('engine_sign_in')!.complete();
+      await desk.settle();
+      desk.has('new1', 'Same account as Work');
+    });
+
+    both('cancelled, the row stays and can be signed in to', (
+      tester,
+      here,
+    ) async {
+      final service = _Service()..signIn = (_) => _claudePage;
+      final desk = _Desk(tester, service, here: here);
+      await desk.show();
+      await desk.add('Sign in');
+      await desk.tap(find.text('Cancel'));
+      expect(desk.panel, findsNothing);
+      expect(service.cancels, 1);
+      desk.has('new1', 'Sign in to see usage');
+
+      // Nobody has been signed in there yet, so it is still an account being added.
+      await desk.tap(desk.within('new1', find.text('Sign in')));
+      expect(find.text('Add Claude Code account · $_computer'), findsOneWidget);
+      expect(service.of('accounts_add'), hasLength(1));
+      expect(service.signIns.last['account'], 'new1');
+    });
+
+    for (final (code, line) in const [
+      ('NOT_FOUND', "That isn't a folder."),
+      ('INVALID_PATH', "Harness can't use that folder."),
+      ('TOO_MANY', 'Claude Code has 32 accounts already.'),
+      ('FAILED', "Couldn't add the account. Try again."),
+    ]) {
+      both('$code says its line, until the next try', (tester, here) async {
+        final service = _Service()
+          ..offered = [
+            {'path': '/made/up/.claude-lab', 'label': 'lab'},
+          ]
+          ..refuse['accounts_add'] = {'error': code};
+        final desk = _Desk(tester, service, here: here);
+        await desk.show();
+        final button = tester.getRect(find.text('Add account')).right;
+        await desk.add('lab');
+        expect(find.text(line), findsOneWidget);
+        // Beside the button that was pressed, which has not moved.
+        expect(tester.getRect(find.text('Add account')).right, button);
+        expect(
+          tester.getTopLeft(find.text(line)).dy,
+          lessThan(tester.getTopLeft(desk.row('default')).dy),
+        );
+        await desk.add('Sign in');
+        expect(find.text(line), findsOneWidget);
+        expect(desk.panel, findsNothing);
+        service.refuse.clear();
+        await desk.add('lab');
+        expect(find.text(line), findsNothing);
+        expect(desk.row('new1'), findsOneWidget);
+      });
+    }
+  });
+
+  group('Sign in', () {
+    both('on a row that is signed out names the account', (tester, here) async {
+      final service = _Service(
+        claude: [
+          _default(),
+          _work(state: 'out'),
+        ],
+      )..signIn = (_) => _claudePage;
+      final desk = _Desk(tester, service, here: here);
+      await desk.show();
+      final button = desk.within('work', find.text('Sign in'));
+      await tester.tap(button);
+      await tester.tap(button, warnIfMissed: false);
+      await desk.settle();
+      expect(desk.panel, findsOneWidget);
+      expect(find.text('Sign in to Work · $_computer'), findsOneWidget);
+      expect(find.text('Use the account you want to add.'), findsNothing);
+      if (here) expect(find.text('Use Work.'), findsOneWidget);
+      expect(service.of('accounts_add'), isEmpty);
+      expect(service.signIns.where((each) => each['start'] == true).length, 1);
+    });
+
+    both('again asks first where Codex would sign the account out', (
+      tester,
+      here,
+    ) async {
+      const warning = 'This signs Team out until you finish.';
+      final service =
+          _Service(
+              codex: [
+                _default(),
+                _account('team', key: 't', number: 1, name: 'Team'),
+                _account(
+                  'gone',
+                  key: 'g',
+                  number: 2,
+                  name: 'Gone',
+                  state: 'out',
+                ),
+              ],
+            )
+            ..signIn = (payload) =>
+                payload['device'] == true ? _devicePage : _codexPage;
+      final desk = _Desk(tester, service, here: here);
+      await desk.show(size: const Size(1000, 1200));
+
+      await desk.choose('team', 'Team', 'Sign in again');
+      expect(find.text(warning), findsOneWidget);
+      expect(service.signIns, isEmpty);
+      await desk.tap(find.text('Cancel'));
+      expect(find.text(warning), findsNothing);
+      expect(service.signIns, isEmpty);
+
+      await desk.choose('team', 'Team', 'Sign in again');
+      await desk.tap(find.widgetWithText(FilledButton, 'Sign in'));
+      expect(find.text('Sign in to Team · $_computer'), findsOneWidget);
+      expect(service.signIns.first['account'], 'team');
+      // Left there, it is signed out now, and its row says so.
+      service.codex[1] = {...service.codex[1], 'state': 'out'};
+      await desk.tap(find.text('Cancel'));
+      expect(service.of('accounts_list').last['refresh'], 'team');
+      desk.has('team', 'Sign in to see usage');
+
+      // One that is signed out already loses nothing, nor does one of Claude Code's.
+      await desk.choose('gone', 'Gone', 'Sign in again');
+      expect(find.text('Sign in to Gone · $_computer'), findsOneWidget);
+      await desk.tap(find.text('Cancel'));
+      service.signIn = (_) => _claudePage;
+      await desk.choose('work', 'Work', 'Sign in again');
+      expect(find.text('Sign in to Work · $_computer'), findsOneWidget);
+    });
+
+    both('to an account of another computer adds it here once', (
+      tester,
+      here,
+    ) async {
+      final service = _Service()
+        ..notHere = [
+          {'key': 't', 'number': 4, 'name': 'Team', 'computers': <String>[]},
+        ]
+        ..signIn = ((_) => _claudePage)
+        ..hold['accounts_add'] = Completer();
+      final desk = _Desk(tester, service, here: here);
+      await desk.show();
+      final signIn = find.descendant(
+        of: find.byKey(const ValueKey('account-elsewhere:t')),
+        matching: find.text('Sign in'),
+      );
+      await tester.tap(signIn);
+      await tester.tap(signIn, warnIfMissed: false);
+      await desk.settle();
+      await tester.tap(signIn, warnIfMissed: false);
+      service.hold.remove('accounts_add')!.complete();
+      await desk.settle();
+      expect(service.of('accounts_add'), hasLength(1));
+      expect(desk.panel, findsOneWidget);
+      expect(find.text('Sign in to Team · $_computer'), findsOneWidget);
+      expect(service.signIns.first['account'], 'new1');
+
+      // Left and pressed again, it is the same folder.
+      await desk.tap(find.text('Cancel'));
+      await desk.tap(signIn);
+      expect(service.of('accounts_add'), hasLength(1));
+      expect(service.signIns.last['account'], 'new1');
+      await desk.tap(find.text('Cancel'));
+
+      // Its folder removed since, there is a new one to make.
+      service.claude = [_default(), _work()];
+      unawaited(desk.app.accounts.refresh('computer-b'));
+      await desk.settle();
+      await desk.tap(signIn);
+      expect(service.of('accounts_add'), hasLength(2));
+      expect(service.signIns.last['account'], 'new2');
+    });
+
+    testWidgets('that could not be added says so under its row', (
+      tester,
+    ) async {
+      final service = _Service()
+        ..notHere = [
+          {'key': 't', 'number': 4, 'name': 'Team', 'computers': <String>[]},
+        ]
+        ..refuse['accounts_add'] = {'error': 'TOO_MANY'};
+      final desk = _Desk(tester, service, here: true);
+      await desk.show();
+      final row = find.byKey(const ValueKey('account-elsewhere:t'));
+      await desk.tap(find.descendant(of: row, matching: find.text('Sign in')));
+      final line = find.text('Claude Code has 32 accounts already.');
+      expect(line, findsOneWidget);
+      expect(
+        tester.getTopLeft(line).dy,
+        greaterThan(tester.getTopLeft(row).dy),
+      );
+      expect(desk.panel, findsNothing);
+    });
+
+    both('refused says why, and one with no answer is asked again', (
+      tester,
+      here,
+    ) async {
+      final service = _Service(
+        claude: [
+          _default(),
+          _work(state: 'out'),
+        ],
+      )..signIn = (_) => const {'error': 'INVALID_REQUEST'};
+      final desk = _Desk(tester, service, here: here);
+      await desk.show();
+      await desk.tap(desk.within('work', find.text('Sign in')));
+      expect(find.text('Update Harness on $_computer.'), findsOneWidget);
+      service.signIn = (_) => const {
+        'error': 'SIGN_IN_FAILED',
+        'detail': 'Claude did not take it. Try again.',
+      };
+      await desk.tap(find.text('Try again'));
+      expect(find.text('Claude did not take it. Try again.'), findsOneWidget);
+
+      service.silent.add('engine_sign_in');
+      await desk.tap(find.text('Try again'));
+      expect(find.text('Opening the sign-in page…'), findsOneWidget);
+      service
+        ..silent.clear()
+        ..signIn = (_) => _claudePage;
+      await tester.pump(AccountSignIn.lookEvery);
+      await desk.settle();
+      expect(find.text('Waiting for $_computer…'), findsOneWidget);
+
+      service.silent.add('engine_sign_in');
+      await desk.tap(find.text('Cancel'));
+      await desk.tap(desk.within('work', find.text('Sign in')));
+      await tester.pump(AccountSignIn.opensWithin);
+      await desk.settle();
+      expect(find.text("$_computer isn't reachable."), findsOneWidget);
+    });
+  });
+
+  group('⋯', () {
+    both('has what can be done, and System default has none', (
+      tester,
+      here,
+    ) async {
+      final service = _Service(
+        claude: [
+          _default('out'),
+          _work(),
+          _account('gone', number: 2, name: 'Gone', state: 'missing'),
+        ],
+      );
+      final desk = _Desk(tester, service, here: here);
+      await desk.show();
+      expect(
+        desk.within('default', find.byTooltip('More for System default')),
+        findsNothing,
+      );
+      // The computer signs no System default in.
+      expect(desk.within('default', find.text('Sign in')), findsNothing);
+      await desk.menu('work', 'Work');
+      for (final item in ['Rename', 'Sign in again', 'Remove…']) {
+        expect(find.text(item), findsOneWidget, reason: item);
+      }
+      expect(
+        tester.widget<Text>(find.text('Remove…')).style!.color,
+        grid.buildAppTheme(brightness: Brightness.dark).colorScheme.error,
+      );
+      await desk.key(LogicalKeyboardKey.escape);
+      expect(find.text('Remove…'), findsNothing);
+      // There is no folder to sign in to.
+      await desk.menu('gone', 'Gone');
+      expect(find.text('Rename'), findsOneWidget);
+      expect(find.text('Sign in again'), findsNothing);
+    });
+
+    both('Rename takes a name, an email too, and none', (tester, here) async {
+      final service = _Service();
+      final desk = _Desk(tester, service, here: here);
+      await desk.show();
+      const field = Key('account-rename-input');
+      Future<void> rename(String name, String now) async {
+        await desk.choose('work', now, 'Rename');
+        await tester.enterText(find.byKey(field), name);
+        await desk.tap(find.text('Save'));
+      }
+
+      await desk.choose('work', 'Work', 'Rename');
+      expect(find.text('Rename Account'), findsOneWidget);
+      expect(
+        tester.widget<TextField>(find.byKey(field)).controller!.text,
+        'Work',
+      );
+      // As it was: nothing to keep.
+      await desk.tap(find.text('Save'));
+      expect(find.byKey(field), findsNothing);
+      expect(service.of('accounts_update'), isEmpty);
+
+      await rename('  Office\t ', 'Work');
+      expect(service.of('accounts_update').single, {
+        'type': 'accounts_update',
+        'engine': 'claude',
+        'action': 'rename',
+        'id': 'work',
+        'name': 'Office',
+      });
+      desk.has('work', 'Office');
+
+      await rename('me@example.invalid', 'Office');
+      desk.has('work', 'me@example.invalid · Account 1');
+
+      await rename('   ', 'Account 1');
+      await desk.choose('work', 'Account 1', 'Rename');
+      expect(find.text('Account 1 · $_computer'), findsOneWidget);
+      await desk.key(LogicalKeyboardKey.escape);
+      expect(service.of('accounts_update').last, containsPair('name', null));
+      expect(desk.within('work', find.text('Account 1')), findsOneWidget);
+    });
+
+    testWidgets('Rename holds 64 characters as the computer counts them', (
+      tester,
+    ) async {
+      final service = _Service();
+      final desk = _Desk(tester, service, here: true);
+      await desk.show();
+      await desk.choose('work', 'Work', 'Rename');
+      final field = find.byKey(const Key('account-rename-input'));
+      await tester.enterText(field, 'n' * 70);
+      await tester.pump();
+      expect(tester.widget<TextField>(field).controller!.text, 'n' * 64);
+      // Eleven of these are 77 there.
+      await tester.enterText(field, '👨‍👩‍👧‍👦' * 11);
+      await desk.tap(find.text('Save'));
+      expect(find.text('Use at most 64 characters.'), findsOneWidget);
+      expect(service.of('accounts_update'), isEmpty);
+    });
+
+    both('Rename that is refused says so in its dialog', (tester, here) async {
+      final service = _Service()
+        ..refuse['accounts_update'] = {'error': 'NOT_FOUND'};
+      final desk = _Desk(tester, service, here: here);
+      await desk.show();
+      await desk.choose('work', 'Work', 'Rename');
+      await tester.enterText(
+        find.byKey(const Key('account-rename-input')),
+        'Office',
+      );
+      await desk.tap(find.text('Save'));
+      expect(find.text('That account was removed.'), findsOneWidget);
+      expect(find.text('Rename Account'), findsOneWidget);
+    });
+
+    both('Remove… asks, removes, and says what stood in the way', (
+      tester,
+      here,
+    ) async {
+      const said =
+          'Its conversations stay on disk, and a folder Harness made is signed out.';
+      final service = _Service();
+      final desk = _Desk(tester, service, here: here);
+      await desk.show();
+      await desk.choose('work', 'Work', 'Remove…');
+      expect(find.text('Remove Work?'), findsOneWidget);
+      expect(find.text(said), findsOneWidget);
+      // Enter on a dialog that just opened removes nothing.
+      await desk.key(LogicalKeyboardKey.enter);
+      expect(find.text('Remove Work?'), findsNothing);
+      expect(service.of('accounts_remove'), isEmpty);
+
+      await desk.choose('work', 'Work', 'Remove…');
+      final remove = desk.button('Remove');
+      expect(
+        tester
+            .widget<ButtonStyleButton>(remove)
+            .style!
+            .backgroundColor!
+            .resolve({}),
+        grid.dangerButtonStyle().backgroundColor!.resolve({}),
+      );
+      for (final (refusal, line) in <(_Json, String)>[
+        (
+          {
+            'error': 'IN_USE',
+            'agents': ['a1', 'a2', 'a3'],
+          },
+          'Work is in use by Fix the login and 2 more.',
+        ),
+        (
+          {'error': 'SIGN_OUT_FAILED'},
+          'Work is still signed in, so it stays. Try again.',
+        ),
+      ]) {
+        service.refuse['accounts_remove'] = refusal;
+        await desk.tap(remove);
+        expect(find.text(line), findsOneWidget);
+        expect(desk.row('work'), findsOneWidget);
+      }
+
+      service
+        ..refuse.clear()
+        ..asked.clear()
+        ..hold['accounts_remove'] = Completer();
+      await tester.tap(remove);
+      await tester.tap(remove, warnIfMissed: false);
+      await desk.settle();
+      expect(find.text('Removing…'), findsOneWidget);
+      expect(remove, findsNothing);
+      service.hold.remove('accounts_remove')!.complete();
+      await desk.settle();
+      expect(service.of('accounts_remove').single['id'], 'work');
+      expect(find.text('Remove Work?'), findsNothing);
+      expect(desk.row('work'), findsNothing);
+    });
+  });
+
+  testWidgets('a machine shared by someone else has none of it', (
+    tester,
+  ) async {
+    final service = _Service();
+    final desk = _Desk(
+      tester,
+      service,
+      here: false,
+      share: const MachineShare(
+        ownerName: 'Grace',
+        ownerEmail: 'grace@example.invalid',
+        via: 'email',
+        added: true,
+      ),
+    );
+    await desk.show();
+    expect(find.text('Add account'), findsNothing);
+    expect(service.asked, isEmpty);
+  });
+
+  group('left in the middle', () {
+    both('of an add, no panel opens and nothing is signed in', (
+      tester,
+      here,
+    ) async {
+      final service = _Service()..hold['accounts_add'] = Completer();
+      final desk = _Desk(tester, service, here: here);
+      await desk.show();
+      await desk.add('Sign in');
+      desk.leave();
+      await desk.settle();
+      service.hold.remove('accounts_add')!.complete();
+      await desk.settle();
+      expect(desk.panel, findsNothing);
+      expect(service.signIns, isEmpty);
+      expect(service.of('accounts_add'), hasLength(1));
+      expect(tester.takeException(), isNull);
+    });
+
+    both('of a sign-in, it is cancelled once and asked nothing more', (
+      tester,
+      here,
+    ) async {
+      final service = _Service()..signIn = (_) => _claudePage;
+      final desk = _Desk(tester, service, here: here);
+      await desk.show();
+      await desk.add('Sign in');
+      desk.leave();
+      await desk.settle();
+      expect(desk.panel, findsNothing);
+      expect(service.cancels, 1);
+      final asked = service.signIns.length;
+      await tester.pump(AccountSignIn.lasts);
+      expect(service.signIns, hasLength(asked));
+      expect(tester.takeException(), isNull);
+    });
+
+    both('of a remove and of a rename, they go on by themselves', (
+      tester,
+      here,
+    ) async {
+      final service = _Service()
+        ..hold['accounts_remove'] = Completer()
+        ..hold['accounts_update'] = Completer();
+      final desk = _Desk(tester, service, here: here);
+      await desk.show();
+      await desk.choose('work', 'Work', 'Rename');
+      await tester.enterText(
+        find.byKey(const Key('account-rename-input')),
+        'Office',
+      );
+      await desk.tap(find.text('Save'));
+      await desk.key(LogicalKeyboardKey.escape);
+      await desk.choose('work', 'Office', 'Remove…');
+      await desk.tap(desk.button('Remove'));
+      desk.leave();
+      await desk.settle();
+      service.hold.remove('accounts_remove')!.complete();
+      service.hold.remove('accounts_update')!.complete();
+      await desk.settle();
+      expect(service.of('accounts_remove'), hasLength(1));
+      expect(service.of('accounts_update'), hasLength(1));
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  testWidgets('a computer that goes off under each of them', (tester) async {
+    final service = _Service()..signIn = (_) => _claudePage;
+    final desk = _Desk(tester, service, here: false);
+    await desk.show();
+    await desk.choose('work', 'Work', 'Remove…');
+    await desk.goOff();
+    await desk.tap(desk.button('Remove'));
+    expect(
+      find.descendant(
+        of: find.byType(Dialog),
+        matching: find.textContaining("$_computer isn't reachable."),
+      ),
+      findsOneWidget,
+    );
+    expect(service.of('accounts_remove'), isEmpty);
+    await desk.tap(find.text('Cancel'));
+    expect(find.text('Add account'), findsNothing);
+    expect(find.text("$_computer isn't reachable."), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('by keys alone, focus comes back to where it was', (
+    tester,
+  ) async {
+    final service = _Service()..signIn = (_) => _claudePage;
+    final desk = _Desk(tester, service, here: true);
+    await desk.show();
+    FocusNode focused() => FocusManager.instance.primaryFocus!;
+    Future<void> focus(Finder what) async {
+      Focus.of(tester.element(what)).requestFocus();
+      await desk.settle();
+    }
+
+    final more = desk.within(
+      'work',
+      find.descendant(
+        of: find.byTooltip('More for Work'),
+        matching: find.byType(Icon),
+      ),
+    );
+    await focus(more);
+    final control = focused();
+    Future<void> choose(int item) async {
+      await desk.key(LogicalKeyboardKey.enter);
+      expect(find.text('Remove…'), findsOneWidget);
+      for (var i = 0; i < item; i++) {
+        await desk.key(LogicalKeyboardKey.arrowDown);
+      }
+      await desk.key(LogicalKeyboardKey.enter);
+      expect(find.text('Remove…'), findsNothing);
+    }
+
+    await desk.key(LogicalKeyboardKey.enter);
+    await desk.key(LogicalKeyboardKey.escape);
+    expect(find.text('Remove…'), findsNothing);
+    expect(focused(), control);
+    await choose(0);
+    expect(find.text('Rename Account'), findsOneWidget);
+    await desk.key(LogicalKeyboardKey.escape);
+    expect(focused(), control);
+    await choose(1);
+    expect(desk.panel, findsOneWidget);
+    await desk.key(LogicalKeyboardKey.escape);
+    expect(desk.panel, findsNothing);
+    expect(focused(), control);
+    await choose(2);
+    expect(find.text('Remove Work?'), findsOneWidget);
+    await desk.key(LogicalKeyboardKey.escape);
+    expect(focused(), control);
+
+    // The button that can't be pressed while it adds has it back too.
+    await focus(find.text('Add account'));
+    await desk.key(LogicalKeyboardKey.enter);
+    await desk.key(LogicalKeyboardKey.enter);
+    expect(desk.panel, findsOneWidget);
+    await desk.key(LogicalKeyboardKey.escape);
+    expect(Focus.of(tester.element(find.text('Add account'))), focused());
+  });
+
+  testWidgets('every control has a name', (tester) async {
+    final semantics = tester.ensureSemantics();
+    final desk = _Desk(tester, _Service(), here: true);
+    await desk.show();
+    await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+    await desk.menu('work', 'Work');
+    await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+    // Not the guideline in a dialog: the app's own veil is a target with no name.
+    void named(List<String> names) {
+      for (final name in names) {
+        expect(find.bySemanticsLabel(name), findsWidgets, reason: name);
+      }
+    }
+
+    named(['Rename', 'Sign in again', 'Remove…']);
+    await desk.tap(find.text('Rename'));
+    named(['Account name', 'Cancel', 'Save']);
+    await desk.key(LogicalKeyboardKey.escape);
+    await desk.choose('work', 'Work', 'Remove…');
+    named(['Remove Work?', 'Cancel', 'Remove']);
+    semantics.dispose();
+  });
+
+  for (final (size, text) in const [
+    (Size(555, 560), 2.0),
+    (Size(360, 700), 2.0),
+    (Size(360, 700), 1.0),
+  ]) {
+    testWidgets('lays out at $size with ${text}x text', (tester) async {
+      final name = 'n' * 64;
+      final service =
+          _Service(
+              claude: [
+                _default(),
+                _work(name: name),
+              ],
+            )
+            ..offered = [
+              {'path': '/made/up/${'deep/' * 20}', 'label': 'l' * 40},
+            ]
+            ..refuse['accounts_add'] = {'error': 'TOO_MANY'}
+            ..refuse['accounts_remove'] = {'error': 'SIGN_OUT_FAILED'};
+      for (final here in [true, false]) {
+        final desk = _Desk(tester, service, here: here);
+        await desk.show(size: size, text: text);
+        await desk.add('l' * 40);
+        expect(
+          find.text('Claude Code has 32 accounts already.'),
+          findsOneWidget,
+        );
+        await desk.choose('work', name, 'Rename');
+        await desk.key(LogicalKeyboardKey.escape);
+        await desk.choose('work', name, 'Remove…');
+        await desk.tap(desk.button('Remove'));
+        expect(find.textContaining('is still signed in'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox());
+      }
+    });
+  }
+
+  for (final brightness in Brightness.values) {
+    testWidgets('as it looks, ${brightness.name}', (tester) async {
+      final service = _Service()
+        ..offered = [
+          {'path': '/Users/ada/.claude-lab', 'label': 'lab'},
+          {'path': '/Users/ada/.claude-team', 'label': 'team'},
+        ];
+      Future<void> capture(String name) => captureWindow(
+        tester,
+        _captureDir,
+        'accounts-$name-${brightness.name}',
+      );
+      final desk = _Desk(tester, service, here: true);
+      await desk.show(brightness: brightness, size: const Size(900, 560));
+      await desk.add();
+      await capture('add-menu');
+      await desk.key(LogicalKeyboardKey.escape);
+      await desk.menu('work', 'Work');
+      await capture('menu');
+      await desk.tap(find.text('Rename'));
+      await capture('rename');
+      await desk.key(LogicalKeyboardKey.escape);
+      await desk.choose('work', 'Work', 'Remove…');
+      await capture('remove');
+      service.refuse['accounts_remove'] = {
+        'error': 'IN_USE',
+        'agents': ['a1', 'a2', 'a3'],
+      };
+      await desk.tap(desk.button('Remove'));
+      await capture('remove-in-use');
+      await desk.tap(find.text('Cancel'));
+      service.refuse['accounts_add'] = {'error': 'TOO_MANY'};
+      await desk.add('lab');
+      await capture('add-refused');
+      await tester.pumpWidget(const SizedBox());
+
+      final other = _Desk(tester, service, here: false);
+      await other.show(brightness: brightness, size: const Size(900, 560));
+      await other.add();
+      await capture('add-menu-other-computer');
+    });
+  }
+}
