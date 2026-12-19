@@ -364,13 +364,15 @@ describe('RowsOut: this computer\'s own rows at the dial hosts (#5683)', () => {
   function rowsOut(hosts: readonly AccountMachine[] = [A]) {
     const w = wire(hosts)
     const refused: RowKind[] = []
-    const counted: Array<[readonly RowKind[], boolean]> = []
+    const counted: Array<RowKind | 'failed'> = []
     const offline = new Set<string>()
     const out = new RowsOut({
       ...w.deps,
       agent: ({ agentId }) => ({ id: agentId, name: 'api', engine: 'claude', pane: true }),
       refused: (kind) => refused.push(kind),
-      rowsPosted: (kinds, taken) => { counted.push([kinds, taken]) },
+      rowPosted: (kind) => { counted.push(kind) },
+      postFailed: () => { counted.push('failed') },
+      ...{ rowsPosted: () => {} },
       offline: (machineId) => offline.has(machineId),
     })
     /** The rows as they are from now, told to the hosts. */
@@ -891,38 +893,76 @@ describe('RowsOut: this computer\'s own rows at the dial hosts (#5683)', () => {
     })
   })
 
-  it('logs each outcome once a kind, an empty post of every row as all, with no id, text or name', async () => {
-    const t = rowsOut()
+  it('logs each outcome once a change, whatever hosts and tries say it, an empty post of every row as all, with no id, text or name', async () => {
+    const t = rowsOut([A, C])
+    const logged = () => t.logs.splice(0).map((line) => line.replace('[device] row · ', ''))
     void t.rows(need(S1, 1, START), need(S2, 2, START), need(U1, 3, START, { text: quotaCard.line, act: 'v' }))
-    await t.answer(A.machineId, { taken: [S1], limited: [U1], dial: true })
-    expect(t.logs.splice(0)).toEqual(['stopped · taken', 'stopped · missed', 'quota · limited'].map((line) => `[device] row · post · ${line}`))
-    void t.rows()
+    for (const { machineId } of [A, C]) await t.answer(machineId, { taken: [S1], limited: [U1], dial: true })
+    expect(logged()).toEqual(['post · stopped · taken', 'post · stopped · missed', 'post · quota · limited'])
+    await vi.advanceTimersByTimeAsync(1_000)
     await t.answer(A.machineId, new Error(`words of ${A.name}`))
-    void t.rows(need(S1, 1, START, { text: 'Stopped again' }), need(S2, 2, START))
-    await t.answer(A.machineId, { taken: [], limited: [], dial: false })
+    await t.answer(C.machineId, new Error('UNSUPPORTED'))
+    for (const s of [2, 4, 8]) {
+      await vi.advanceTimersByTimeAsync(s * 1_000)
+      await t.answer(A.machineId, new Error(`words of ${A.name}`))
+    }
+    expect(logged()).toEqual(['stopped · error', 'quota · error', 'stopped · UNSUPPORTED', 'quota · UNSUPPORTED'].map((line) => `post · ${line}`))
+    t.state.hosts = [A]
     void t.rows()
     await t.answer(A.machineId, { taken: 'all' })
-    void t.rows(need(S1, 1, START))
-    void t.rows()
-    await t.answer(A.machineId, new Error('UNSUPPORTED'))
-    await t.answer(A.machineId)
+    await vi.advanceTimersByTimeAsync(16_000)
+    await t.answer(A.machineId, { taken: [], limited: [], dial: false })
     void t.rows(need(S1, 1, START))
     await t.answer(A.machineId)
     void t.rows()
     await t.answer(A.machineId, new Error('DEPLOY_TO_ACME'))
-    expect(t.logs).toEqual([
-      'post · all · error', 'post · stopped · no dial', 'post · all · malformed', 'post · stopped · UNSUPPORTED', 'post · all · taken',
-      'post · stopped · taken', 'close · error',
-    ].map((line) => `[device] row · ${line}`))
+    expect(logged()).toEqual(['post · all · malformed', 'post · all · no dial', 'post · stopped · taken', 'close · error'])
   })
 
-  it('tells the counts once a post with rows, and none for an empty post of every row', async () => {
-    const t = rowsOut()
-    await t.settled()
-    void t.rows(need(S1, 1, START), need(U1, 2, START, { text: quotaCard.line, act: 'v' }))
-    await t.answer(A.machineId, { taken: [S1], limited: [U1], dial: true })
-    void t.rows(need(S1, 1, START), need(U1, 2, START, { text: quotaCard.line, act: 'v', where: 'Moved' }))
-    await t.answer(A.machineId, new Error('UNSUPPORTED'))
-    expect(t.counted).toEqual([[['stopped', 'quota'], true], [['quota'], false]])
+  it('counts a row as it is new or changed, however many hosts it goes to, however often and in a post of every row', async () => {
+    const t = rowsOut([A, C])
+    const quota = (more: Partial<NeedRow> = {}) => need(U1, 2, START, { text: quotaCard.line, act: 'v', ...more })
+    void t.rows(need(S1, 1, START), quota())
+    expect(t.counted.splice(0)).toEqual(['stopped', 'quota'])
+    await t.answer(A.machineId)
+    await t.answer(C.machineId, { taken: [S1], limited: [U1], dial: true })
+    await vi.advanceTimersByTimeAsync(1_000)
+    await t.answer(C.machineId)
+    t.out.synced(A.machineId, [need(S1, 1, START), quota()], [])
+    await t.answer(A.machineId)
+    t.state.hosts = [A]
+    void t.rows(need(S1, 1, START), quota())
+    t.state.hosts = [A, C]
+    void t.rows(need(S1, 1, START), quota())
+    await t.answer(C.machineId)
+    expect(t.counted).toEqual([])
+    void t.rows(quota({ where: 'Moved' }), need(S3, 3, START))
+    expect(t.counted).toEqual(['quota', 'stopped'])
+  })
+
+  it('counts a post with rows that a host took none of as failed, once, not its tries after', async () => {
+    const t = rowsOut([A, C])
+    // With no row in it, it is none.
+    void t.rows()
+    await t.answer(A.machineId, { taken: [], limited: [], dial: false })
+    await t.answer(C.machineId)
+    void t.rows(need(S1, 1, START))
+    await t.answer(A.machineId, { taken: [], limited: [S1], dial: true })
+    await t.answer(C.machineId, new Error('UNSUPPORTED'))
+    expect(t.counted.splice(0)).toEqual(['stopped', 'failed', 'failed'])
+    await vi.advanceTimersByTimeAsync(1_000)
+    await t.answer(A.machineId, new Error('notice_post timed out'))
+    t.out.synced(C.machineId, [need(S1, 1, START)], [])
+    await t.answer(C.machineId, new Error('UNSUPPORTED'))
+    // Nor the rows still owed as another goes.
+    void t.rows()
+    for (const { machineId } of [A, C]) await t.answer(machineId)
+    expect(t.counted).toEqual([])
+    void t.rows(need(S1, 1, START), need(S2, 2, START))
+    await t.answer(A.machineId, { taken: [S1], limited: [S2], dial: true })
+    await t.answer(C.machineId)
+    await vi.advanceTimersByTimeAsync(1_000)
+    await t.answer(A.machineId, { taken: [], limited: [S2], dial: true })
+    expect(t.counted).toEqual(['stopped', 'stopped'])
   })
 })

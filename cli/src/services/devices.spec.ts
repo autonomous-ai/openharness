@@ -34326,9 +34326,9 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
         ['Claude Code, its row first', 'full', [PRO], claude(true), WAIT, RANG],
         ['Claude Code, its card first, which rang', 'full', [PRO], claude(false), FAILED, ROW],
         ['Claude Code, its card first, which is silent in Needs you', 'you', [PRO], claude(false), WAIT, RANG],
-        ['Codex, its row first, to a dial with no rows', 'you', [OLDER], codex(true), FAILED, ROW],
-        ['Codex, its card first, to a dial with no rows', 'you', [OLDER], codex(false), FAILED, ROW],
-        ['Claude Code, its row first, to a dial with no rows', 'you', [OLDER], claude(true), FAILED, ROW],
+        ['Codex, its row first, to a dial with no rows', 'you', [OLDER], codex(true), FAILED, {}],
+        ['Codex, its card first, to a dial with no rows', 'you', [OLDER], codex(false), FAILED, {}],
+        ['Claude Code, its row first, to a dial with no rows', 'you', [OLDER], claude(true), FAILED, {}],
       ])('counts one ring on A, the one heard, and none on B: %s', async (_, mode, dials, stop, ring, row) => {
         const p = await pair({ dials })
         p.a.listener.notify(mode)
@@ -35562,11 +35562,11 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
       stopTurn(p.b)
       await settle()
       expect(said(p.a, '[device] notice · take')).toEqual(['[device] notice · take · stopped · quiet'])
-      expect(await countsOf(p.a, 'dial_remote_row_')).toEqual({ dial_remote_row_stopped_shown: 1 })
+      expect(await countsOf(p.a, 'dial_remote_row_')).toEqual({})
       expect(await countsOf(p.a, 'dial_ring_')).toEqual({})
     })
 
-    it('a row is counted at each post that carries it, new or changed', async () => {
+    it('a row is counted as it is new or changed, not again in a post of every row', async () => {
       const p = await pair()
       stopTurn(p.b)
       await settle()
@@ -35576,14 +35576,20 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
       expect(rowPosts(p.b).map((rows) => rows.map(({ sound }) => sound))).toEqual([[true], [false, true]])
       expect(rowsOn(p.pro)).toHaveLength(2)
       expect(ringsOn(p.pro)).toBe(2)
+      await p.listed()
+      await p.listed(A)
+      await settle()
+      expect(posts(p.b).at(-1)).toMatchObject({ all: true, rows: [{}, {}] })
       expect(await countsOf(p.b, 'dial_row_post_')).toEqual({ dial_row_post_stopped: 3 })
     })
 
-    it('a post no host took is counted as failed, once', async () => {
+    it.each([['its host without a dial', false], ['its link down', true]])('a post no host took is counted as failed, once: %s', async (_, lost) => {
       const p = await pair()
-      await p.unplug(p.a, [p.pro, p.round])
+      if (lost) p.b.way = async () => LOST
+      else await p.unplug(p.a, [p.pro, p.round])
       stopTurn(p.b)
       await settle()
+      await vi.advanceTimersByTimeAsync(600_000)
       expect(await countsOf(p.b, 'dial_row_post_')).toEqual({ dial_row_post_stopped: 1, dial_row_post_failed: 1 })
     })
   })
