@@ -278,7 +278,7 @@ describe('whose account it is', () => {
   })
 
   it('no home: System default, whose folder Codex\'s row may name', async () => {
-    await signIn('codex default', C)
+    await signIn('codex default', C); await signIn('codex work', B)
     await stopped('one', {}, { claudeHome: null, transcriptPath: join(home, '.claude', 'projects', 'p', 'one.jsonl') })
     await stopped('two', { engine: 'codex' }, { engine: 'codex', claudeHome: null, codexHome: join(home, '.codex'), transcriptPath: null })
     expect(choices.all().map((each) => each.state.from)).toEqual([idOf('default'), idOf('codex default')])
@@ -395,24 +395,19 @@ describe('a later reading', () => {
   })
 })
 
+describe('a person with one account', () => {
+  it.each<[AccountEngine, string]>([['claude', 'default'], ['codex', 'codex default']])('of %s is shown nothing: the agent rings as it always did', async (engine, name) => {
+    await signIn(name, A)
+    await stopped('one', { engine }, { engine, claudeHome: null, codexHome: null, transcriptPath: join(home, `.${engine}`, 'sessions', 'one.jsonl') })
+    expect([choices.all(), allLimited, changed]).toEqual([[], [], []])
+    // Their other computers are told of the limit all the same.
+    expect(cooled).toEqual([[cooling(A, { engine, until: NOW + 3 * HOUR })]])
+  })
+})
+
 describe('no account is left', () => {
   beforeEach(async () => { await signIn('default', D); await signIn('a', A) })
   const defaultLimited = (until = NOW + 2 * HOUR) => store.cool([cooling(D, { until })], now)
-
-  it('nothing for a person with one account: the agent rings as it always did', async () => {
-    const only = mkdtempSync(join(root, 'one-'))
-    for (const name of ['.claude', 'data']) mkdirSync(join(only, name), { mode: 0o700 })
-    store = createAccountStore(join(only, 'data'), { machineId: 'machine-1', now: () => now, home: only, env: async () => ({}) })
-    const its = store.list('claude')[0]
-    await store.setKey(its.id, A)
-    people = { default: signedIn(A) }
-    choices.close()
-    opened({ home: only, keys: () => readAccountKeys(join(only, 'data')) })
-    await choices.stopped(found('one'), row('one', { claudeHome: null, transcriptPath: join(only, '.claude', 'projects', 'p', 'one.jsonl') }))
-    expect([choices.all(), allLimited, changed]).toEqual([[], [], []])
-    // Their other computers are told of the limit all the same.
-    expect(cooled).toEqual([[cooling(A, { until: NOW + 3 * HOUR, hitAt: now })]])
-  })
 
   it('none, with the first reset, and that is counted once a stop', async () => {
     await defaultLimited()
@@ -455,8 +450,8 @@ describe('no account is left', () => {
   })
 
   it('a Codex agent is offered no Codex', async () => {
-    await signIn('codex default', C)
-    readings[C] = [five(10)]
+    await signIn('codex default', C); await signIn('codex work', B)
+    readings = { [C]: [five(10)], [B]: [five(100)] }
     await stopped('one', { engine: 'codex' }, { engine: 'codex', claudeHome: null, codexHome: join(home, '.codex') })
     expect(choices.at('one')).toMatchObject({ codex: false, state: { show: 'none', from: idOf('codex default') } })
     expect(allLimited).toEqual(['codex'])
