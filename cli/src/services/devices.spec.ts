@@ -1002,7 +1002,7 @@ interface Dial {
  *  session's frames read, so no spec gives the devices another. Each one's end goes to [ends] as it opens. */
 const dialsOn = async (
   on: Pick<typeof seen, 'dial' | 'cable'>, hellos: ReadonlyArray<Record<string, unknown>>, ends: Array<() => Promise<void>>,
-  also: ReadonlyArray<'summary' | 'turnDone' | 'turnError'> = [],
+  also: ReadonlyArray<'summary' | 'turnDone' | 'turnStarted' | 'turnError'> = [],
 ): Promise<Dial[]> => {
   const { dial, cable } = on
   const sessions: CableSession[] = []
@@ -27323,6 +27323,7 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
       it('another computer\'s failed turn whose next turn starts at 3 s cleared', async () => {
         const { port } = start({ now: () => Date.now() })
         seen.host.watching!(true)
+        far({ kind: 'processing' })
         far({ kind: 'error' })
         await vi.advanceTimersByTimeAsync(3_000)
         far({ kind: 'processing' })
@@ -27334,6 +27335,7 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
       it('another computer\'s failed turn whose next turn starts at 3 s, its tile on the window in front, did not clear', async () => {
         const { port } = start({ now: () => Date.now() })
         seen.host.watching!(true)
+        far({ kind: 'processing' })
         far({ kind: 'error' })
         await vi.advanceTimersByTimeAsync(3_000)
         port.desk(['far'], true)
@@ -33452,7 +33454,7 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
     const lists = async () => { for (const side of [a, b]) await side.fleet.deps.machines.refresh() }
     const plug: Pair['plug'] = async (on, hellos) => {
       connected(on, hellos.length > 0)
-      return dialsOn(on, hellos, ends, ['summary', 'turnDone', 'turnError'])
+      return dialsOn(on, hellos, ends, ['summary', 'turnStarted', 'turnDone', 'turnError'])
     }
     const unplug: Pair['unplug'] = async (on, dials) => {
       for (const dial of dials) await dial.pull()
@@ -33481,7 +33483,7 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
   /** The fields parity compares, of a needs frame's row: all but its id, agent, names, place and age. */
   const twin = ({ kind, act, text, opts, ring, take }: Item) => ({ kind, act, text, opts, ring, take })
   /** What a dial is told beside its rows: each card and its end, all but whose it is. */
-  const CARDS: readonly unknown[] = ['turn.error', 'summary', 'question', 'question.close', 'notif.seen']
+  const CARDS: readonly unknown[] = ['turn.started', 'turn.error', 'summary', 'question', 'question.close', 'notif.seen']
   const cardsOf = (heard: Dial['heard']) => heard.filter(({ t }) => CARDS.includes(t))
     .map(({ agentId: _agent, name: _name, engine: _engine, machine: _machine, seq: _seq, ...card }) => card)
   /** A dial's last rows after a step, by twin, and what that step told it: its cards, and how many rows it rang. */
@@ -33660,7 +33662,7 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
         for (const dial of [p.pro, p.round]) {
           expect(sounds(dial.heard)).toEqual(['turn.error'])
           // The card's news goes as the row comes: one entry.
-          expect(cardsOf(dial.heard).map(({ t }) => t)).toEqual(['turn.error', 'notif.seen'])
+          expect(cardsOf(dial.heard).map(({ t }) => t)).toEqual(['turn.started', 'turn.error', 'notif.seen'])
           expect(onlyRow(dial)).toMatchObject({ kind: 'pane', act: 'v', text: LIMIT, take: true })
         }
         expect(p.a.host.newsKept!(agentOf(p.b, 7))).toBe(false)
@@ -33716,6 +33718,49 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
         expect(errorsOn(p.round)).toEqual(errorsOn(p.pro))
       })
 
+      // As a turn's start on one computer ends its row: B's own close of it may be lost on the way.
+      it('its agent\'s next turn ends the stop though the row\'s close was lost: that turn\'s failure is told as it is', async () => {
+        const p = await pair()
+        p.b.way = async (ask, go) => ask.type === 'notice_close' ? { ok: false, error: 'TIMEOUT' } : go()
+        works(p.b, 1)
+        reported(p.b, 1)
+        await settle()
+        // A sub-agent of that turn still at work starts none.
+        ofAgent(p.b, 1, { kind: 'processing', text: 'Working', subagent: true })
+        ends(p.b, 1)
+        await settle()
+        expect(errorsOn(p.round)).toEqual([])
+        turnStarts(p.b, 1)
+        works(p.b, 1)
+        failed(p.b, 1)
+        await settle()
+        for (const dial of [p.pro, p.round]) expect(errorsOn(dial)).toEqual(['The server is overloaded'])
+        // The row itself goes at the next sync.
+        expect(onlyRow(p.pro)).toMatchObject({ text: LIMIT })
+      })
+
+      // The core tells a failure as it reads it, and the recaps that turn's start, working cards and end a round trip later.
+      it('a Codex turn told failed before its start: its late cards start no turn and leave the stop, as if its agent ran on A', async () => {
+        const heard: Dial['heard'][] = []
+        const starts = (on: Side) => {
+          ofAgent(on, 7, { kind: 'turn_started' })
+          works(on, 7)
+          works(on, 7)
+        }
+        const steps: Step[] = [
+          (_p, on) => ofAgent(on, 7, { kind: 'error', text: deviceErrorText(USAGE, 'codex') }),
+          (_p, on) => starts(on), (_p, on) => ends(on, 7),
+          (p) => { heard.push(p.pro.heard.slice(), p.round.heard.slice()) },
+          (_p, on) => starts(on),
+          (p) => { heard.push(p.pro.heard, p.round.heard) },
+        ]
+        const { local, remote } = await parity(steps)
+        // At work on no dial until its next turn, which is over with the stop.
+        expect(heard.map((each) => each.filter(({ t }) => t === 'turn.started').length > 0)).toEqual([false, false, true, true, false, false, true, true])
+        expect(rowsOf(local).map((rows) => rows.length)).toEqual([1, 1, 1, 1, 0, 0])
+        expect(remote).toEqual(local)
+      })
+
       it('a row a sync brought is no news: a card after it is told as it is, and it leaves one before it', async () => {
         const p = await pair({ dials: [] })
         reported(p.b, 1)
@@ -33744,6 +33789,10 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
         expect(errorsOn(p.pro)).toEqual([WORDS_LOST, WORDS_LOST])
         expect(cardsOf(p.pro.heard).map(({ t }) => t)).toEqual(['turn.error', 'turn.error'])
         expect(ringsOn(p.pro)).toBe(1)
+        // Nor did a turn fail whose start is to come: the next working card is its agent at work.
+        works(p.b, 1)
+        await settle()
+        expect(p.pro.heard.map(({ t }) => t)).toContain('turn.started')
       })
 
       // The ring the person heard, once.
@@ -34060,7 +34109,7 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
           ['its turn\'s card, which rang, then its quota row and its menu', 'full', [PRO], [turn, quota, menu], FAILED],
           ['its turn\'s card, which rang, then its menu and its quota row', 'full', [PRO], [turn, menu, quota], FAILED],
           ['its menu and its quota row, to a dial with no rows', 'you', [OLDER], [quota, menu], WAIT],
-          ['its quota row and its turn\'s card, then its menu, to a dial with no rows', 'you', [OLDER], [quota, turn, menu], FAILED],
+          ['its quota row and its turn\'s card, then its menu, to a dial with no rows', 'you', [OLDER], [(p) => works(p.b, 1), quota, (p) => ends(p.b, 1), menu], FAILED],
         ])('one ring on A: %s', async (_, mode, dials, made, ring) => {
           const p = await settled({ dials })
           p.a.listener.notify(mode)
@@ -34101,6 +34150,19 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
           asks(p.b)
           await settle()
           expect(await countsOf(p.a, 'dial_ring_')).toEqual({ ...WAIT, dial_ring_wait_remote: 3, dial_ring_wait_remote_cleared_5s: 2 })
+        })
+
+        it('the next stop\'s menu is a ring of its own though the first one\'s close was lost', async () => {
+          const p = await settled()
+          p.b.way = async () => ({ ok: false, error: 'UNSUPPORTED' })
+          for (let n = 0; n < 2; n++) {
+            works(p.b, 1)
+            ends(p.b, 1)
+            asks(p.b)
+            await past5s()
+            await settle()
+          }
+          expect(await countsOf(p.a, 'dial_ring_')).toEqual({ ...WAIT, dial_ring_wait_remote: 2 })
         })
 
         // The stop goes on past its menu: its quota row stays until the agent's next turn.

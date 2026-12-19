@@ -591,6 +591,19 @@ describe('RemoteNotices rows', () => {
     expect(rowChanges).toHaveLength(2)
   })
 
+  it('makes no row of an agent news once its next turn started, however often posted again', () => {
+    const { remote, rowChanges } = desk()
+    remote.post(M1, rowPost(M1, [rowCard('s00000001'), rowCard('s00000002', { agent: { ...PANE, id: OUTSIDE.id, pane: false } })]))
+    const [mine, other] = remote.remoteRows()
+    remote.turnStarted(mine.agentId)
+    remote.post(M1, rowPost(M1, [rowCard('s00000001')]))
+    expect(remote.remoteRow(mine.row)).not.toHaveProperty('made')
+    expect(remote.remoteRow(other.row)).toHaveProperty('made', 0)
+    // It is shown as it was.
+    expect(remote.heldRows(M1)).toEqual(['s00000001', 's00000002'])
+    expect(rowChanges).toHaveLength(2)
+  })
+
   it('drops a row the person cleared at once, gives it back, and remembers its close', () => {
     const { remote, rowChanges } = desk()
     remote.post(M1, rowPost(M1, [rowCard('s00000001')]))
