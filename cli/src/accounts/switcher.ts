@@ -440,7 +440,7 @@ export function createSwitcher(deps: SwitchDeps): {
   const settledOn = async (row: AgentView | null, accounts: readonly Account[], launch: NodeJS.ProcessEnv): Promise<Account | null> =>
     row && (!row.launch || row.launch.state === 'ready' && !row.launch.home) ? whichOf(accounts, row, launch) : null
 
-  /** The core is done. The agent has to be on the account it goes to, in the copy at [path]. Without it nobody knows here where that is. */
+  /** The core is done. The agent has to be on the account it goes to, in the copy at [path], where that is known. */
   async function landed(job: Job, way: Way, { on, gone }: Landed, path?: string): Promise<Over> {
     const { agentId, by, stop, at } = job.record
     if (on === way.from) throw refused(job, 'went_back')
@@ -528,14 +528,16 @@ export function createSwitcher(deps: SwitchDeps): {
     return 'on' in end ? end : stays
   }
 
-  const rowOf = async (agentId: string): Promise<AgentView | null> => (await deps.rows()).find((row) => row.agentId === agentId) ?? null
+  /** Those that run. */
+  const live = async (): Promise<AgentView[]> => (await deps.rows()).filter(({ active }) => active)
+  const rowOf = async (agentId: string): Promise<AgentView | null> => (await live()).find((row) => row.agentId === agentId) ?? null
   /** Whether another agent has that conversation open. */
   const isOpenTwice = ({ agentId, sessionId }: AgentView, rows: readonly AgentView[]): boolean =>
     rows.some((row) => row.agentId !== agentId && sessionId !== null && row.sessionId === sessionId)
 
   /** Looks for the agent again. With another conversation by now, or with no engine, its switch is over and its choice too. */
   async function here(job: Job): Promise<void> {
-    const rows = await deps.rows(), row = rows.find(({ agentId }) => agentId === job.record.agentId)
+    const rows = await live(), row = rows.find(({ agentId }) => agentId === job.record.agentId)
     if (!row || row.sessionId !== job.row.sessionId) throw new Over('refused', null)
     if (isOpenTwice(row, rows)) throw refused(job, 'two_panes')
     job.row = row
@@ -670,7 +672,7 @@ export function createSwitcher(deps: SwitchDeps): {
         if (state === 'draft') return { why: 'draft' }
         if (state === 'unknown') return { why: 'busy' }
         if (commands && !mayEnd) return { why: 'commands', commands }
-        if (isOpenTwice(row, await deps.rows())) return { why: 'two_panes' }
+        if (isOpenTwice(row, await live())) return { why: 'two_panes' }
         await store.look()
         const from = await whichOf(store.list(to.engine), row, await deps.env()), key = from && await keyOf(from)
         if (!key) return { why: 'busy' }
