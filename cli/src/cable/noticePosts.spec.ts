@@ -372,7 +372,6 @@ describe('RowsOut: this computer\'s own rows at the dial hosts (#5683)', () => {
       refused: (kind) => refused.push(kind),
       rowPosted: (kind) => { counted.push(kind) },
       postFailed: () => { counted.push('failed') },
-      ...{ rowsPosted: () => {} },
       offline: (machineId) => offline.has(machineId),
     })
     /** The rows as they are from now, told to the hosts. */

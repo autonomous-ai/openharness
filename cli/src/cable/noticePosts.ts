@@ -268,9 +268,10 @@ export interface RowsOutDeps extends DialHostsDeps {
   /** A row of [kind] the wire would refuse (an agent id that is no UUID, a line past its bound) is left out: told once
    *  while it stays out, so the others still go (Review Focus 2). */
   refused(kind: RowKind): void
-  /** Once a post with rows was answered or failed: a kind per row card in it, and whether the host took one of them (the
-   *  leader's answer 2). */
-  rowsPosted(kinds: readonly RowKind[], taken: boolean): void
+  /** A row of [kind] is new, or its card changed, and goes to the hosts: once, however many and however often. */
+  rowPosted(kind: RowKind): void
+  /** A host took none of the rows in its first post since the rows changed, or since it came: its tries after tell none. */
+  postFailed(): void
   /** The live list shows that host offline. */
   offline(machineId: string): boolean
 }
@@ -297,6 +298,8 @@ interface RowHost {
   /** A close or a post of it is on its way, and whether the rows changed since it went. */
   asking: boolean
   changed: boolean
+  /** No post went to it since a row was new or changed, or since it came (`postFailed`). */
+  news: boolean
   /** The link to it is down (`link`). */
   down: boolean
   /** What it is owed goes again after [wait], by [timer]. */
@@ -321,6 +324,8 @@ export class RowsOut {
   private target: ReadonlyMap<string, OutRow> = new Map()
   /** The rows the wire refused at the last look, each told once. */
   private refusedIds = new Set<string>()
+  /** Says each outcome once until the rows or the hosts change, whatever is tried again meanwhile. */
+  private log = (_kind: string): void => {}
 
   constructor(private readonly deps: RowsOutDeps) {}
 
@@ -329,11 +334,11 @@ export class RowsOut {
   changed(rows: readonly NeedRow[]): Promise<unknown> | undefined {
     const was = this.target
     this.target = this.targetOf(rows)
-    const moved = was.size !== this.target.size || [...this.target].some(([id, { key, newAt }]) => {
-      const before = was.get(id)
-      return before?.key !== key || before.newAt !== newAt
-    })
+    const news = [...this.target.values()].filter(({ card, key }) => was.get(card.id)?.key !== key)
+    const moved = news.length > 0 || was.size !== this.target.size || [...this.target].some(([id, { newAt }]) => was.get(id)!.newAt !== newAt)
     const listed = new Set(hostsOf(this.deps).map(({ machineId }) => machineId))
+    if (moved || [...listed].some((machineId) => !this.hosts.has(machineId))) this.log = logger(this.deps, 'row')
+    if (listed.size > 0) for (const { card } of news) this.deps.rowPosted(card.kind)
     const left: Array<Promise<unknown>> = []
     for (const [machineId, host] of this.hosts) {
       if (listed.has(machineId)) continue
@@ -343,12 +348,14 @@ export class RowsOut {
       if (close.length > 0) left.push(this.close(machineId, host, close))
     }
     for (const machineId of listed) {
-      if (!this.hosts.has(machineId)) {
-        this.hosts.set(machineId, {
-          since: this.deps.now(), all: true, took: new Map(), told: new Map(), asking: false, changed: false, down: false, wait: ROWS_RETRY_MS,
-        })
-      } else if (!moved) continue
-      void this.bring(machineId, this.hosts.get(machineId)!)
+      const held = this.hosts.get(machineId)
+      const host = held ?? {
+        since: this.deps.now(), all: true, took: new Map(), told: new Map(), asking: false, changed: false, news: true, down: false,
+        wait: ROWS_RETRY_MS,
+      }
+      this.hosts.set(machineId, host)
+      host.news ||= news.length > 0
+      if (!held || moved) void this.bring(machineId, host)
     }
     return left.length > 0 ? Promise.all(left) : undefined
   }
@@ -436,7 +443,7 @@ export class RowsOut {
       return 'taken'
     }, (error: unknown) => {
       const kind = failure(error)
-      logger(this.deps, 'row · close')(kind)
+      this.log(`close · ${kind}`)
       if (REFUSALS.has(kind)) return 'refused'
       host.all = true
       return 'lost'
@@ -445,9 +452,10 @@ export class RowsOut {
 
   /** One post of [rows] to [host], every row when it is owed them all: paid once it took each of them. */
   private async post(machineId: string, host: RowHost, rows: ReadonlyArray<OutRow & { sound: boolean }>): Promise<Said> {
-    const { all } = host
+    const { all, news } = host
     // A sync that comes meanwhile may owe it every row again.
     host.all = false
+    host.news = false
     const payload = {
       kind: 'post', machineId: this.deps.self(), restored: false, cards: [], rows: rows.map(({ card, sound }) => ({ ...card, sound })),
       ...(all && { all: true }),
@@ -457,16 +465,15 @@ export class RowsOut {
     // It may have taken them, its answer lost.
     const lost = typeof answer === 'string' && !REFUSALS.has(answer)
     const { taken, dial } = typeof answer === 'string' ? { taken: [] as string[], dial: undefined } : answer
-    const log = logger(this.deps, 'row · post')
-    if (rows.length === 0) log(`all · ${typeof answer === 'string' ? answer : dial ? 'taken' : 'no dial'}`)
+    if (rows.length === 0) this.log(`post · all · ${typeof answer === 'string' ? answer : dial ? 'taken' : 'no dial'}`)
     for (const { card: { id, kind }, key, newAt, sound } of rows) {
-      log(`${kind} · ${rowOutcome(answer, id)}`)
+      this.log(`post · ${kind} · ${rowOutcome(answer, id)}`)
       if (taken.includes(id)) {
         host.took.set(id, key)
         this.tell(host, id, newAt, true)
       } else if (lost && (sound || !host.told.has(id))) this.tell(host, id, newAt, false)
     }
-    if (rows.length > 0) this.deps.rowsPosted(rows.map(({ card }) => card.kind), taken.length > 0)
+    if (news && rows.length > 0 && taken.length === 0) this.deps.postFailed()
     if (all && dial) for (const id of host.took.keys()) if (!rows.some(({ card }) => card.id === id)) host.took.delete(id)
     if (lost || (all && (!dial || taken.length < rows.length))) host.all = true
     if (dial === false) this.deps.noDial(machineId)

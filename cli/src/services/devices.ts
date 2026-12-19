@@ -2953,10 +2953,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     hosts: () => stopped ? [] : hosts(),
     agent: rowAgent,
     refused: (kind) => log(`[device] row · post · ${kind} · refused`),
-    rowsPosted: (kinds, taken) => count((usage) => {
-      for (const kind of kinds) usage.rowPosted(kind)
-      if (!taken) usage.rowPostFailed()
-    }),
+    rowPosted: (kind) => count((usage) => usage.rowPosted(kind)),
+    postFailed: () => count((usage) => usage.rowPostFailed()),
     offline: (machineId) => machines.find(machineId)?.state === 'offline',
   })
   /** While this computer has a dial host elsewhere, its rows are told to it at each change of them (holdLane). */
@@ -3292,7 +3290,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
         remoteRings.add(row.row)
       } else remoteNewAt.set(row.row, monotonic())
     }
-    for (const { kind } of added) count((usage) => usage.remoteRow(kind, 'shown'))
+    if (cable.wantsNeeds()) for (const { kind } of added) count((usage) => usage.remoteRow(kind, 'shown'))
     // One a sync's answer showed first is news as its own post rings it.
     for (const row of new Set([...added, ...rang])) {
       const { agentId, agent, kind, made } = row

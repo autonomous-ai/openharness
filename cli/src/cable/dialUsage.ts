@@ -92,9 +92,11 @@ export interface DialUsage {
   /** On the dial host, a linked computer's row of that kind was shown, rang or closed (#5683): counted by kind alone. No
    *  state, no dial needed. */
   remoteRow(kind: DialRemoteRowKind, what: 'shown' | 'rang' | 'closed'): void
-  /** On the agent's computer, a new or changed row card of that kind went out in a post (#5683): once a row card. */
+  /** On the agent's computer, a row of that kind that is new or changed goes to the dial hosts (#5683): once, however many
+   *  and however often. */
   rowPosted(kind: DialRemoteRowKind): void
-  /** On the agent's computer, a post of its rows no host took (#5683): once a post. */
+  /** On the agent's computer, a dial host took none of its rows in the first post after a change (#5683): its tries after
+   *  count none. */
   rowPostFailed(): void
   /** The devices' 3 s check ended an outside agent's wait, by its approved command's process or its transcript: counted
    *  once a wait, at its end. No state, no dial needed. */
