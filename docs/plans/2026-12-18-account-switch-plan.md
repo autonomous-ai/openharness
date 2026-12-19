@@ -462,8 +462,10 @@ export function modelIs(limit: string, model: string): boolean  // 'Opus 5.5' an
 - **As built:** `model` is null when the turn began before the lines that were read: the caller then takes the row's.
   A stop doesn't say which account was signed in: its time is compared with the sign-in's before an account is cooled.
   Codex's time is the turn's `completed_at`, as a fork writes its history again with the time of the copy. A limit that
-  names a model is never the account's window: Codex's `limit_name` gives the model, else `stop` is null. `modelIs` goes
-  by the family, and by the version when the limit names one; `opusplan` is no Opus agent.
+  names a model is never the account's window: Codex's `limit_name` gives the model, and only beside a spent window and
+  when it is the model the turn ran (or the turn's isn't known); any other name makes `stop` null. `modelIs` goes by the
+  family, and by the version when the limit names one; `opusplan` is no Opus agent. A Codex stop's id goes by its whole
+  second (`whichStop`), as a copy keeps no more of it.
 - **Depends on:** 2.1. **Effort:** high.
 
 ### Task 2.6: When a transcript is read
@@ -484,9 +486,12 @@ export function modelIs(limit: string, model: string): boolean  // 'Opus 5.5' an
   no file · a watch that errors (its folder deleted, no more watches to be had) is closed with one log line, and the
   row's looks go on · a disk that doesn't answer is given up, and the next agent has its turn · `close` leaves no watch
   and no timer.
-- **As built:** a look that failed, or a watch that ended, is tried again by itself, six times in 27 minutes; then a row
-  or a change brings the next. `onStop` may answer a promise: it isn't waited for, a failure is logged by kind, and the
-  stop is not told again. Old is from over a minute before the path was first followed. A fork isn't told a stop from
+- **As built:** a look that failed, or a watch that ended, is tried again by itself, six times in 27 minutes, and rows
+  put no try off; then a row or a change brings the next look, and each row's look starts an ended watch once. The six
+  come back once the watch has stood for a minute and a look was fine. A file is read whenever its watch is started.
+  `onStop` may answer a promise: it isn't waited for, a failure is logged by kind, and the
+  stop is not told again. Old is from before the path was first followed, or over a minute before for an agent
+  registered within that minute. A fork isn't told a stop from
   before its `registeredAt`. One first seen after its reset is told, and the caller asks `counts`. `limit type not known`
   is logged for Codex too.
 - **The caller (2.23)** looks whether a stop was `handled`, by its id, before it cools an account: the copy of a
@@ -582,7 +587,9 @@ export function dropParts(files: SessionFiles): Promise<void>
   `claudeFiles` rejects for a wrong id or place, a disk that doesn't answer and a folder that is gone: for the switch
   that is `failed`. A link in the conversation's own folders is left out and counted, as it could lead to a login or have
   both accounts write one file; one above them is followed.
-  Claude Code removes a finished task's file, so the `<n>.json` that only the other account has go there too.
+  Claude Code removes a finished task's file and keeps the highest number it removed (`tasks/<id>/.highwatermark`,
+  2.1.353). So an `<n>.json` that only the other account has goes there too, up to that number. Without our folder or
+  that number none goes: the folder can be on a disk that isn't there. Nor does one where both share the transcript.
   Just before the transcript is put in place, the one there is looked at again: changed meanwhile is `other_copy`, and
   the next try judges it anew.
 - **The switch (2.13)** takes the transcript's size before it calls `claudeFiles`, and copies again when `bytes` differs:
