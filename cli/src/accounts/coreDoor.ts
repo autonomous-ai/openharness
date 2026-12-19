@@ -7,9 +7,10 @@ import { LIMIT_MENU_STOP } from '../cable/limitMenu.js'
 import type { AgentView } from '../core/api.js'
 import type { AccountEngine, UsageWindow } from './types.js'
 
-/** What an agent does now. `asks`: it waits on the person, at the dialog of that code when it has one. `unknown`: it can't
- *  be read, or is no longer the agent of that row. `commands`: how many background commands an idle one runs. */
-export interface Look { state: 'idle' | 'working' | 'asks' | 'draft' | 'unknown'; dialog: string | null; commands: number }
+/** What an agent does now. `asks`: it waits on the person, at the dialog of that code when it has one. `unreadable`: the core
+ *  can't read it, as for a second after its own start. `unknown`: it is no longer the agent of that row. `commands`: how many
+ *  background commands an idle one runs. */
+export interface Look { state: 'idle' | 'working' | 'asks' | 'draft' | 'unreadable' | 'unknown'; dialog: string | null; commands: number }
 
 /** What runs after a restart was asked for. `none`: no engine, as last seen; the core may start the old one again by itself.
  *  `refused`: nothing was closed. `changed`: the conversation is not the one that was copied, or the agent was used or
@@ -21,7 +22,7 @@ export type Restarted =
 /** Each rejects when the daemon can't be asked. */
 export interface CoreDoor {
   look(row: AgentView): Promise<Look>
-  /** The first look that is not `working`. It ends with [signal]. WATCHES at once: one more waits its turn. */
+  /** The first look that is neither `working` nor `unreadable`. It ends with [signal]. WATCHES at once: one more waits its turn. */
   settled(row: AgentView, signal: AbortSignal): Promise<Look>
   /** Closes Claude Code's usage-limit menu, and waits until the core has let go of its question, MENU_GONE_MS at most. False
    *  when it wasn't there, or is still. */
@@ -64,7 +65,9 @@ const STATUS_MS = [0, 1_000, 2_000, 4_000, 8_000, 16_000, 32_000, 60_000]
  *  just started takes its time. */
 const SAY_MS = 60_000
 
-const STATES = new Map<unknown, Look['state']>([['idle', 'idle'], ['working', 'working'], ['needs_input', 'asks'], ['draft', 'draft']])
+const STATES = new Map<unknown, Look['state']>([
+  ['idle', 'idle'], ['working', 'working'], ['needs_input', 'asks'], ['draft', 'draft'], ['unknown', 'unreadable'],
+])
 type Refused = Extract<Restarted, { refused: string }>['refused']
 const REFUSALS = new Map<unknown, Refused>([['AGENT_CHANGED', 'changed'], ['CONVERSATION_NOT_COPIED', 'changed']])
 const NOT_IDLE = new Map<unknown, Refused>([
@@ -202,7 +205,7 @@ export function createCoreDoor(open: () => Promise<Daemon> = () => openDaemon(wh
       const line = await open()
       try { return await lookOn(line, row) } finally { line.close() }
     },
-    settled: (row, signal) => watched(row, signal, ({ state }) => state !== 'working'),
+    settled: (row, signal) => watched(row, signal, ({ state }) => state !== 'working' && state !== 'unreadable'),
     async closeLimitMenu(row) {
       // Another engine's question of the same words would be an agent's own.
       if (row.engine !== 'claude') return false

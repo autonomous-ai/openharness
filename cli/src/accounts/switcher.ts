@@ -445,6 +445,8 @@ export function createSwitcher(deps: SwitchDeps): {
     // It was being sent back.
     if (step === 'restarting' && said && end.on === to) throw refused(job, 'unsure')
     if (step === 'restarting' && !said && end.on !== to && !end.gone && now() - at < WAIT_MS) {
+      // A core that has only just started restarts no agent before it can read it. One with a restart under way is on neither.
+      if (end.on) await atRest(job)
       // The core answers an id it knows with that one's end. One it was never asked for is made now.
       const { size } = await answered(row.transcriptPath!, () => stat(row.transcriptPath!))
       path = (await filesOf(row, from, to, launch)).transcript.to
@@ -638,13 +640,15 @@ export function createSwitcher(deps: SwitchDeps): {
     await here(job)
     const { row } = job
     await door.closeLimitMenu(row)
-    const atRest = (): Promise<Look | null> => named && turns === seen ? door.look(row)
-      // It stands at its limit, or its turn is over: it only has to come to rest.
-      : inTime(SETTLE_MS, (signal) => door.settled(row, signal), job.gone.signal)
-    let look = await atRest()
+    const doing = async (): Promise<Look | null> => {
+      const look = named && turns === seen ? await door.look(row) : null
+      // It stands at its limit, or its turn is over: it only has to come to rest. Or the core has only just started.
+      return !look || look.state === 'unreadable' ? atRest(job) : look
+    }
+    let look = await doing()
     if (look?.state === 'draft') {
       await typed(job)
-      look = await atRest()
+      look = await doing()
     }
     job.gone.signal.throwIfAborted()
     const state = look?.state ?? 'working'
@@ -653,13 +657,16 @@ export function createSwitcher(deps: SwitchDeps): {
     }
     if (state === 'draft') throw refused(job, 'draft')
     if (state !== 'idle') {
-      // It can't be read, or it is no longer the agent of that row.
+      // It doesn't come to rest, or it is no longer the agent of that row.
       await here(job)
       if (named && job.waited) return park(job)
       throw refused(job, 'busy')
     }
     if (look?.commands && !mayEnd) throw refused(job, 'commands', { commands: look.commands })
   }
+
+  /** The agent once it doesn't work and can be read. Null: not in SETTLE_MS. */
+  const atRest = (job: Job): Promise<Look | null> => inTime(SETTLE_MS, (signal) => door.settled(job.row, signal), job.gone.signal)
 
   /** Once a message that is being typed has reached the engine. */
   const typed = (job: Job): Promise<unknown> => inTime(TYPED_MS, () => new Promise(() => {}), job.gone.signal)
@@ -773,7 +780,7 @@ export function createSwitcher(deps: SwitchDeps): {
       try {
         const { state, commands } = await door.look(row)
         if (state === 'draft') return { why: 'draft' }
-        if (state === 'unknown') return { why: 'busy' }
+        if (state === 'unknown' || state === 'unreadable') return { why: 'busy' }
         if (commands && !mayEnd) return { why: 'commands', commands }
         if (isOpenTwice(row, await live())) return { why: 'two_panes' }
         await store.look()
