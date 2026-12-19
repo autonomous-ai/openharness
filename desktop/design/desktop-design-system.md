@@ -1171,8 +1171,11 @@ its email, organization and plan. Right, in a 300-point column: `61% used ·
 resets in 3h 11m` over its Usage bar, then refresh and ⋯. With no figure the
 line says why and no bar is drawn: `Sign in to see usage`, with `Sign in` in
 place of refresh, `Uses an API key`, `Missing`, `Couldn't check the sign-in`.
-One nobody has read says nothing, never 0%. At its limit the line is `Limited ·
-resets in 2h 5m` in `usageCritical`. An account with no name, or an email for
+One nobody has read says nothing, never 0%. The last figure stands until its
+window's reset, from an hour on with its age in place of the reset, `61% used · 2h
+ago`; then it is `Usage unavailable`, with no bar, as one with no reset named is
+after an hour. At its limit the line is `Limited · resets in 2h 5m` in
+`usageCritical`, until that reset. An account with no name, or an email for
 one, also says its number, `Account 3`. One that is another row's too says
 `Same account as Work` under it; where that is System default, `Dismiss` takes
 the line away for good. One signed in on another computer only is a row with
@@ -1181,9 +1184,12 @@ the line away for good. One signed in on another computer only is a row with
 Under `This device`, each engine has its heading with `Add account` at the
 right, then System default, the count and Search, and the added accounts, which
 a grip on the left drags into order. One alone has no grip, nor do rows a search
-found. ⋯ is `Rename`, `Sign in again` and, in red, `Remove…`, which asks first;
-System default has neither ⋯ nor `Sign in`. The other computers are folded
-under `Other machines`, their names beside it, with the same rows.
+found. ⋯ is `Rename`, `Sign in again`, `Move up` and `Move down`, which order as
+the drag does, each only where the account can go that way and neither in a
+search, and, in red, `Remove…`, which asks first; System default has neither ⋯
+nor `Sign in`. The other computers are folded under `Other machines`, their
+names beside it, with the same rows. `Add Claude account…` in New Harness for
+one of them opens the page with it unfolded and in view.
 
 **Usage bar** (`UsageBar`) — what is used, as a share: 5 points tall, 3-point
 corners, `accent` over `recess`, and each colour fills the height. The account
@@ -1207,6 +1213,11 @@ What it waits for is a muted line beside the one button that leaves: Cancel, or
 Close once it is finishing or failed. Escape does the same; a click outside does
 nothing, as the person comes back from the browser by one. Copy buttons read
 `Copied` in place. It closes by itself once signed in, and the row says who came.
+One closed while finishing goes on, and its row says how it ended. An account
+removed meanwhile is `That account was removed.` with Close alone. A page that is
+not the engine's own login never opens: `That sign-in page isn't Claude's. Try
+again.`, or, where a newer Harness may know it, `Update Harness on this computer,
+then try again.`
 
 **Show Agent Messages rows** (`AgentMessagesView`) — one row per message,
 newest last: the time (`14:02` today, `Oct 9 14:02` before) in an 88-point
@@ -1239,11 +1250,12 @@ set up Grid, download models or create harnesses. CPU/RAM/GPU/storage remain in 
 Each engine has its authentic provider icon and the percentage used of the account in use on this
 computer. Until this computer has told its accounts, and where its Harness has none, each distinct
 account the computers report has one instead. The account's name, what is used and each window with
-its reset stay in the tooltip. Percentages use neutral ink below 80%, `usageLow` amber at 80–94%, and
-`usageCritical` red at 95% or more and at a limit. Say a fraction as `<1%`, and 99% until it is all
-used; zero is `0%`, unknown `—`. Color only the value; retain provider artwork. Omit an engine nobody
-is signed in to. Compact widths preserve whole account controls and expose overflow through `+N`.
-⌘K ▸ Models still says what is left.
+its reset stay in the tooltip, with the reading's age from 2 minutes. From an hour on the bar says
+the age too, `61% · 2h`, until the window's reset, when the figure is `—`. Percentages use neutral
+ink below 80%, `usageLow` amber at 80–94%, and `usageCritical` red at 95% or more and at a limit. Say
+a fraction as `<1%`, and 99% until it is all used; zero is `0%`, unknown `—`. Color only the value;
+retain provider artwork. Omit an engine nobody is signed in to. Compact widths preserve whole account
+controls and expose overflow through `+N`. ⌘K ▸ Models still says what is left.
 
 **Accounts menu** (`WorkspaceAccountsMenu`; gallery `accounts`) — a click on a subscription opens its
 engine's accounts on this computer, `+N` every engine's. It behaves as a titlebar dropdown, 320

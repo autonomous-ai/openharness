@@ -262,13 +262,15 @@ The footer shows the subscription allowance **used**, with one provider icon and
 engine: the account in use on this computer, by the fuller of its 5-hour and weekly windows. Until
 this computer has told its accounts, and where its Harness has none, it shows one per deduplicated
 account the computers report, by the limiting window Models uses. Round whole percentages, but say a
-fraction as `<1%` and 99% until it is all used; show unknown as `—`. Below 80% is neutral, 80–94% uses
-`usageLow`, and 95% or more, or an account at its limit, uses `usageCritical`.
-Only percentages change color; provider icons retain their real artwork. Each tooltip names
-its account and says what is used and when each window resets. A click opens that engine's accounts
-above the footer, no longer Models: what is used of each, a pick for new agents, and
-`Manage accounts…` for Settings ▸ Accounts. At narrow widths, keep whole icon/value pairs; `+N`
-opens every engine's accounts. Do not invent account or usage readings.
+fraction as `<1%` and 99% until it is all used; show unknown as `—`. Below 80% is neutral, 80–94%
+uses `usageLow`, and 95% or more, or an account at its limit, uses `usageCritical`. Only percentages
+change color; provider icons retain their real artwork. Each tooltip names its account and says what
+is used, when each window resets and, from 2 minutes, how old the reading is (`Read 12 min ago`). The
+last figure stands until its window's reset, from an hour on with its age, `61% · 2h`; then it is
+`—`, as one with no reset named is after an hour. A click opens that engine's accounts above the
+footer, no longer Models: what is used of each, a pick for new agents, and `Manage accounts…` for
+Settings ▸ Accounts. At narrow widths, keep whole icon/value pairs; `+N` opens every engine's
+accounts. Do not invent account or usage readings.
 
 For the model label, prefer
 its local model ID or the daemon's observed subscription model (`selectedModel`),
