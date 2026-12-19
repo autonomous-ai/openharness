@@ -108,6 +108,7 @@ import { RECORDED_HERDR } from '../testing/recordedHerdr.js'
 import { RECORDED_KITTY } from '../testing/recordedKitty.js'
 import { RECORDED_ORCA_AGENTS, RECORDED_ORCA_WORKTREES } from '../testing/recordedOrca.js'
 import { RECORDED_WEZTERM } from '../testing/recordedWezterm.js'
+import { random } from '../testing/seeded.js'
 import type { Fleet, FleetDeps, LaneEvent } from './fleet.js'
 import type { DevicesDeps } from './devices.js'
 import {
@@ -36324,6 +36325,134 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
         expect(rowsOn(dial)).toHaveLength(2)
         expect(ringsOn(dial)).toBe(2)
       }
+    })
+  })
+
+  // B's questions over random orders of what they do, of the two ways they come (their rows' and the fleet's words), of A's
+  // dials and of B's devices: in the end A shows what B's core holds open. Both ends of the rows alone, over far more of
+  // them: cable/noticeRows.spec.ts. Seeded, so a failure is the same each run.
+  describe('the questions of a linked computer, in any order', () => {
+    const SEEDS = 8
+    /** How often each step comes, and what part of what the computers ask each other is lost, half of it once it arrived.
+     *  [from]: the first of its seeds, a run of them of which some went wrong as this was written. */
+    interface Profile { from: number; lost: number; steps: Record<string, number> }
+    const QUESTIONS = { ask: 5, queue: 4, shut: 4, works: 2 }
+    const PROFILES: Record<string, Profile> = {
+      'nothing lost': { from: 95, lost: 0, steps: QUESTIONS },
+      'what they ask each other lost': { from: 32, lost: 0.3, steps: QUESTIONS },
+      'and dials and devices that come and go': { from: 19, lost: 0.3, steps: { ...QUESTIONS, replug: 2, restart: 1 } },
+    }
+    interface Question { requestId: string; text: string; queued: boolean }
+
+    /** The order of [seed] run to its end: what went wrong, in words. */
+    const run = async ({ lost, steps }: Profile, seed: number): Promise<string[]> => {
+      const chance = random(seed)
+      const pick = (n: number) => Math.floor(chance() * n)
+      const p = await pair({ unplaced: true })
+      const open = new Map<number, Question>()
+      /** How often each question was asked, and every dial A ever had. */
+      const asked = new Map<string, number>()
+      const all = [[p.pro, p.round]]
+      let [losing, slow] = [lost, 2_000]
+      /** A way that keeps its order: how long the next thing on it takes. */
+      const inOrder = () => {
+        let at = 0
+        return () => (at = Math.max(at, Date.now() + pick(slow))) - Date.now()
+      }
+      for (const side of [p.a, p.b]) {
+        const next = inOrder()
+        side.way = async (_ask, go) => {
+          const x = chance()
+          await new Promise((resolve) => { setTimeout(resolve, next()) })
+          if (x < losing / 2) return LOST
+          const answer = await go()
+          return x < losing ? LOST : answer
+        }
+      }
+      const word = inOrder()
+      // Gone with the session A's dials had, which the next one's does not bring.
+      p.b.crossing = (go) => {
+        const { length } = all
+        setTimeout(() => { if (all.length === length) go() }, word())
+      }
+      const frame = (n: number, { requestId, text, queued }: Question) => ({ type: 'commander_question', agentId: agentOf(p.b, n),
+        payload: { requestId, questions: [{ ...FIRST, q: text }], ...(queued && { queued }) } })
+      // Its core says a question again as a dial comes to watch it, and as its devices connect.
+      const tell = (to: (frame: Payload) => void) => { for (const [n, question] of open) to(frame(n, question)) }
+      const shut = (n: number) => {
+        const was = open.get(n)
+        if (!was || !open.delete(n)) return
+        p.b.card({ type: 'commander_question_close', agentId: agentOf(p.b, n), payload: { requestId: was.requestId } })
+      }
+      const asks = (n: number, requestId: string, queued: boolean) => {
+        const question = { requestId, text: `Asks ${requestId}`, queued }
+        open.set(n, question)
+        asked.set(question.text, (asked.get(question.text) ?? 0) + 1)
+        p.b.card(frame(n, question))
+      }
+      const step: Record<string, (n: number) => unknown> = {
+        // One of two prompts, over another with no close; the same one again only once it was closed.
+        ask: (n) => {
+          const id = `r_${n}_${pick(2)}`
+          if (open.get(n)?.requestId === id) shut(n)
+          asks(n, id, false)
+        },
+        // It follows the turn's queued one before it, with no close either, and waits for one that stops the agent.
+        queue: (n) => {
+          if (open.get(n)?.queued === false) shut(n)
+          asks(n, `qu_${n}_${asked.size}`, true)
+        },
+        shut,
+        // Its turn's card is the first A's fleet may hear of an agent.
+        works: (n) => works(p.b, n),
+        replug: async () => {
+          await p.unplug(p.a, all.at(-1)!)
+          all.push([])
+          await vi.advanceTimersByTimeAsync(pick(slow))
+          all[all.length - 1] = await p.plug(p.a, [PRO, ROUND])
+          tell(p.b.card)
+        },
+        restart: async () => {
+          await p.b.started.port.stop()
+          await vi.advanceTimersByTimeAsync(pick(slow))
+          await p.boot(p.b)
+          tell((each) => p.b.started.port.card(each))
+        },
+      }
+      const bag = Object.entries(steps).flatMap(([name, times]) => Array<string>(times).fill(name))
+      for (let left = 8 + pick(12); left > 0; left--) {
+        await step[bag[pick(bag.length)]](1 + pick(3))
+        await vi.advanceTimersByTimeAsync(pick(2) ? pick(400) : pick(8_000))
+      }
+
+      // Nothing is lost any more: what was goes again by itself, A's sync as B is next heard, a minute apart.
+      ;[losing, slow] = [0, 100]
+      await p.listed(A)
+      const heard = (p.a.fleet.calls.filter(([name]) => name === 'onLane') as Array<[string, [(event: LaneEvent) => void]]>).at(-1)![1][0]
+      for (const _ of [1, 2]) {
+        heard({ kind: 'alive', machineId: B })
+        await vi.advanceTimersByTimeAsync(65_000)
+      }
+      const want = [...open].map(([n, { text }]) => `${agentOf(p.b, n)} ${text}`).sort()
+      const wrong: string[] = []
+      for (const dial of all.at(-1)!) {
+        const shown = rowsOn(dial).map(({ agentId, text }) => `${agentId} ${text}`).sort()
+        if (shown.join() !== want.join()) wrong.push(`shows [${shown.join()}], not [${want.join()}]`)
+      }
+      for (const which of [0, 1]) for (const [text, times] of asked) {
+        const rings = all.flatMap((dials) => needsFrames(dials[which]).flat()).filter((item) => item.ring && item.text === text).length
+        if (rings > times) wrong.push(`rang "${text}" ${rings} times, asked ${times}`)
+      }
+      await p.stop()
+      return wrong
+    }
+
+    it.each(Object.entries(PROFILES))('A shows each one B\'s core holds open on its own agent, and no other, rung once: %s', async (_, profile) => {
+      const wrong: string[] = []
+      for (let seed = profile.from; seed < profile.from + SEEDS; seed++) {
+        for (const what of await run(profile, seed)) wrong.push(`seed ${seed}: ${what}`)
+      }
+      expect(wrong).toEqual([])
     })
   })
 

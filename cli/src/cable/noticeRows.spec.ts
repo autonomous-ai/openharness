@@ -7,6 +7,7 @@ import type { NeedRow } from './needs.js'
 import { parseNoticeClose, parseNoticePost, parseNoticeSyncAnswer, type NoticeSync } from './noticeFrames.js'
 import { RowsOut } from './noticePosts.js'
 import { RemoteNotices, type RemoteRow } from './remoteNotices.js'
+import { random } from '../testing/seeded.js'
 
 const SEEDS = 250
 const B = 'machine-b'
@@ -27,16 +28,6 @@ const PROFILES: Record<string, Profile> = {
   'lost and late': { hosts: 1, ms: 1_000, steps: { ...ROW_STEPS, ...SYNC_STEPS, ...LOSSES } },
   'dials and links that come and go': { hosts: 1, ms: 1_000, steps: { ...ROW_STEPS, ...SYNC_STEPS, ...COMES_AND_GOES } },
   'two hosts, all of it': { hosts: 2, ms: 300, steps: { ...ROW_STEPS, ...SYNC_STEPS, ...LOSSES, ...COMES_AND_GOES } },
-}
-
-/** mulberry32. */
-function random(seed: number): () => number {
-  return () => {
-    seed = seed + 0x6D2B79F5 | 0
-    let t = Math.imul(seed ^ seed >>> 15, 1 | seed)
-    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t
-    return ((t ^ t >>> 14) >>> 0) / 4294967296
-  }
 }
 
 const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T
