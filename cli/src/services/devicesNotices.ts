@@ -7,9 +7,9 @@
 import type { Asker, ServiceRequest } from '../core/api.js'
 import type { SendOutcome } from '../cable/cableSession.js'
 import {
-  NOTICE_CARDS_MAX, NOTICE_NAME_MAX, noticeSender, parseNoticeAnswer, parseNoticeClose, parseNoticePost, type NoticeAnswer,
-  type NoticeAnswerOutcome, type NoticePost, type NoticePostAnswer, type NoticePostCard, type NoticeRefusal, type NoticeSync,
-  type NoticeSyncAnswer, type RowKind,
+  NOTICE_CARDS_MAX, NOTICE_NAME_MAX, noticeSender, parseNoticeAnswer, parseNoticeClose, parseNoticePost, ROW_CARD_ID,
+  type NoticeAnswer, type NoticeAnswerOutcome, type NoticePost, type NoticePostAnswer, type NoticePostCard, type NoticeRefusal,
+  type NoticeSync, type NoticeSyncAnswer, type RowKind,
 } from '../cable/noticeFrames.js'
 import { NOTICE_POST_WAIT_MS } from '../cable/noticePosts.js'
 import type { NeedCard, Notices, PinAnswer } from '../cable/notices.js'
@@ -92,8 +92,13 @@ export function deviceNoticeRequests(deps: DeviceNoticesDeps): Record<'notice_po
    * (cable/replySends.ts). Another host's answer to the card is its own: the card's state answers it. So is a ✕ after a
    * Reply, or a Reply after a ✕, and a pick beside either on a row (#5683): each kind is kept apart, and each choice
    * picked, as one may follow another that typed nothing.
+   *
+   * A ✕ on a row is never kept: the row may be back under its id with its agent's next prompt (cable/needs.ts), and a ✕
+   * then is another one. The same ✕ twice needs no keeping: the first clears the row as it is read, with no wait
+   * (answerRow), so the second finds none and is answered closed too.
    */
   const answerOnce = (from: string, answer: NoticeAnswer): Promise<NoticeAnswerOutcome> => {
+    if ('close' in answer && ROW_CARD_ID.test(answer.id)) return deps.answered(from, answer)
     const now = deps.now()
     for (const [key, { at }] of answers) if (now - at >= NOTICE_POST_WAIT_MS) answers.delete(key)
     const key = `${from} ${answer.id} ${'close' in answer ? 'close' : 'pick' in answer ? `pick ${answer.pick}` : 'reply'}`
