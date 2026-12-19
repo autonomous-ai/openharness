@@ -221,12 +221,14 @@ uint32_t ph_inbox_next_ms(const pod_nav_t *nav, const pod_model_t *m, uint32_t n
     const int n = collect(m, it), max = n > SHOWN ? n - SHOWN : 0;
     const pod_frame_t *fr = nav->depth ? &nav->stack[nav->depth - 1] : NULL;
     const int scroll = fr ? fr->scroll : 0, first = scroll < 0 ? 0 : scroll > max ? max : scroll;
-    uint32_t next = 60000;   // nothing visible has an age: the model's own changes redraw it
+    uint32_t next = UINT32_MAX;
+    bool aged = false;
     for (int i = first; i < n && i < first + SHOWN; i++) {
         uint64_t age;
         if (!item_age(&it[i], now_ms, &age)) continue;   // an asking agent's "asks" has no clock
         const uint32_t ms = pod_age_next_ms(age);
         if (ms < next) next = ms;
+        aged = true;
     }
-    return next;
+    return aged ? next : 60000;   // nothing visible has an age: the model's own changes redraw it
 }

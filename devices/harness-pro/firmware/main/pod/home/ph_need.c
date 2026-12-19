@@ -187,8 +187,7 @@ uint32_t ph_need_next_ms(const pod_nav_t *nav, const pod_model_t *m, uint32_t no
 {
     const pod_card_t *c = &nav->card;
     if (c->replying) return ph_talk_scene_next_ms(c->reply_engine, c->reply_name, c->reply_sending, c->reply_ms, now_ms);
-    // Only the age moves by itself: its next turnover, a minute at most. A model change or a touch redraws the rest.
+    // Only the age moves by itself: its next turnover. A model change or a touch redraws the rest.
     const ht_need_t *row = ht_needs_page(&m->needs);
-    const uint32_t edge = row ? pod_age_next_ms(ht_need_age_ms(row, now_ms)) : 60000;
-    return edge < 60000 ? edge : 60000;
+    return row ? pod_age_next_ms(ht_need_age_ms(row, now_ms)) : 60000;
 }
