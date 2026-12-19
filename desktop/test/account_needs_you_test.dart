@@ -202,7 +202,10 @@ class _Window {
   }
 
   /// What its entry says under the agent's name, in the list, its tooltip and to a screen reader.
-  Future<String> said(WidgetTester tester) async {
+  Future<String> said(
+    WidgetTester tester, {
+    String state = 'Needs input',
+  }) async {
     // What the window reads of an agent as a frame comes waits a moment.
     await tester.pump(const Duration(milliseconds: 100));
     await tester.pump();
@@ -219,10 +222,7 @@ class _Window {
     );
     final [...need, where] = line.split(' · ');
     expect(about, ['Builder', where, ...need].join('\n'));
-    expect(
-      find.bySemanticsLabel('Builder, Needs input, $line'),
-      findsOneWidget,
-    );
+    expect(find.bySemanticsLabel('Builder, $state, $line'), findsOneWidget);
     return line;
   }
 
@@ -588,6 +588,28 @@ void main() {
       expect(await w.said(tester), question);
       expect(w.alerts, 1);
       await w.account(null);
+      expect(await w.said(tester), question);
+    });
+
+    testWidgets('the limit while the link is lost, then the question again', (
+      tester,
+    ) async {
+      final w = window();
+      await w.account(_choice);
+      await w.account({..._choice, 'show': 'moving'});
+      await w.account(notMade);
+      await w.question('edit', words: 'May it edit login.ts?');
+      await w.open(tester);
+      expect(await w.said(tester), question);
+      w.app.connectionStatusForTest('m', ConnectionStatus.reconnecting);
+      // It can't be opened now, and says what it needs all the same.
+      expect(await w.said(tester, state: 'Needs input · Offline'), limit);
+      expect(tester.widget<InkWell>(_Window._row).onTap, isNull);
+      w.app.machineStates['m']!
+        ..nodeOnline = true
+        ..connectionStatus = ConnectionStatus.connected;
+      await w.account(notMade);
+      await w.question('edit', words: 'May it edit login.ts?');
       expect(await w.said(tester), question);
     });
 

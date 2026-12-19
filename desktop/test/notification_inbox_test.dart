@@ -462,9 +462,17 @@ void main() {
         'Run the tests now? · Test host  harness  main',
       );
       expect(find.byKey(const ValueKey('notification:b/b0')), findsNothing);
+      // A late close of the first takes nothing of the next.
+      await close(app, 'a0');
+      await tester.pumpAndSettle();
+      expect(
+        said(tester, 'a0'),
+        'Run the tests now? · Test host  harness  main',
+      );
       expect(find.textContaining('Delete the old table?'), findsNothing);
       // A result that came after the question leaves where alone.
       app.agentUnread.mark('m', 'a1', AlertKind.done);
+      expect(said(tester, 'a1'), 'Trust this folder? · Test host');
       await close(app, 'a1');
       await tester.pumpAndSettle();
       expect(said(tester, 'a1'), 'Test host');
@@ -590,6 +598,15 @@ void main() {
         expect(box.width, lessThanOrEqualTo(420));
         expect(box.top, greaterThanOrEqualTo(0));
         expect(box.bottom, lessThanOrEqualTo(size.height));
+        final entry = tester.renderObject<RenderParagraph>(
+          find.descendant(of: row('a0'), matching: find.byType(RichText)).at(1),
+        );
+        expect(entry.text.toPlainText(), startsWith('長い質問です'));
+        expect(
+          entry.size.height,
+          entry.getMaxIntrinsicHeight(entry.size.width),
+          reason: 'the entry has its one line whole, at twice the size too',
+        );
         if (scale == 1) {
           final line = find
               .descendant(
