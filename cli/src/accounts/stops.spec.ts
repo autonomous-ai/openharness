@@ -270,6 +270,44 @@ describe('Codex\'s stop', () => {
     })
   })
 
+  describe('a model\'s own limit is never the account\'s', () => {
+    const resetsAt = CODEX_AT + 4 * DAY + 889
+    const limits = (name: unknown): Json => ({ limit_name: name, primary: room(300), secondary: spent(10_080, resetsAt) })
+    const named = (name: string): string => `You’ve hit your usage limit for ${name}. Switch to another model now, or try again later.`
+    const long = 'x'.repeat(65)
+
+    it('in words nobody has seen, it is the one named beside the windows', () => {
+      expect(codex(codexStop('New words.', limits('gpt-5.2-codex-sonic')))).toMatchObject({
+        quota: { kind: 'model', limit: 'gpt-5.2-codex-sonic', resets: resetsAt }, stop: { window: 'model', model: 'gpt-5.2-codex-sonic', resetsAt },
+      })
+      expect(codex(codexStop(`${HIT} Try again later.`, limits(' gpt-5.2-codex-sonic ')))?.stop).toMatchObject({ window: 'model', model: 'gpt-5.2-codex-sonic' })
+    })
+
+    it('under a name the dial can\'t show, it is that model\'s, and the quota is a plain one', () => {
+      expect(codex(codexStop(named('GPT-5.3 Codex (Spark)'), limits('GPT-5.3 Codex (Spark)')))).toMatchObject({
+        quota: { kind: 'usage', resets: resetsAt }, stop: { window: 'model', model: 'GPT-5.3 Codex (Spark)', resetsAt },
+      })
+    })
+
+    it('under a name that isn\'t given there, or can\'t be kept, it is no stop', () => {
+      for (const [words, name] of [[named('GPT-5.3 Codex (Spark)'), null], [named(long), undefined], [named(long), long], ['New words.', long], ['New words.', 'a\nb'],
+        [named('GPT-5.3 Codex (Spark)'), 'codex']] as const) {
+        expect(codex(codexStop(words, limits(name)))).toMatchObject({ quota: { kind: 'usage', resets: resetsAt }, stop: null })
+      }
+    })
+
+    // As Codex's own words for them name no model (protocol/src/error.rs).
+    it.each(['codex', 'Codex', 'gpt-reserve', '', ' ', null, 7])('and %j beside the windows is no model: it is the account\'s', (name) => {
+      for (const words of ['New words.', `${HIT} Try again later.`]) {
+        expect(codex(codexStop(words, limits(name)))).toMatchObject({ quota: { kind: 'usage' }, stop: { window: 'seven_day', model: null, resetsAt } })
+      }
+    })
+
+    it('nor do words after the sentence make it a model\'s', () => {
+      expect(codex(codexStop(`${HIT} Upgrade to raise your usage limit for Codex, or try again later.`, limits(null)))?.stop).toMatchObject({ window: 'seven_day' })
+    })
+  })
+
   it('credits and a spend cap have their quota and no stop, whatever the windows say', () => {
     const limits = { primary: spent(300, CODEX_AT + HOUR), secondary: room(10_080) }
     expect(codex(codexStop('Your workspace is out of credits. Add credits to continue.', limits))).toMatchObject({ quota: { kind: 'credits' }, stop: null })
