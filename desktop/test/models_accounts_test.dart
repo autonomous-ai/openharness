@@ -5,6 +5,7 @@ library;
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/auth/auth_session.dart';
@@ -24,6 +25,7 @@ import 'package:harness/widgets/swarm_switcher.dart' show SwarmSearchResults;
 import 'package:harness/ws/local_cli_discovery.dart';
 import 'package:harness/ws/ws_conn.dart';
 
+import 'support/real_fonts.dart';
 import 'swarm_interactions_test.dart' show chord;
 
 typedef _Json = Map<String, dynamic>;
@@ -360,13 +362,17 @@ class _Window {
       .evaluate()
       .isNotEmpty;
 
+  String idOf(
+    String account, {
+    String on = 'studio',
+    String engine = 'claude',
+  }) => 'model:account:$engine:${_id(account, on: on, engine: engine)}';
+
   Finder row(
     String account, {
     String on = 'studio',
     String engine = 'claude',
-  }) => find.byKey(
-    ValueKey('model:account:$engine:${_id(account, on: on, engine: engine)}'),
-  );
+  }) => find.byKey(ValueKey(idOf(account, on: on, engine: engine)));
 
   /// The words of a row, from left to right.
   List<String> said(
@@ -390,7 +396,7 @@ class _Window {
 
   /// Moves the selection to [account]'s row, as the arrow keys do.
   Future<void> select(String account, {String engine = 'claude'}) async {
-    final id = 'model:account:$engine:${_id(account, engine: engine)}';
+    final id = idOf(account, engine: engine);
     await tester.tap(find.byKey(const ValueKey('swarm-search-input')));
     while (search.selected?.id != id) {
       final at = search.rows.indexWhere((row) => row.id == id);
@@ -442,6 +448,9 @@ _Computer _studio() => _Computer(
 );
 
 void main() {
+  // Widths are measured here.
+  setUpAll(loadRealFonts);
+
   group('what is listed', () {
     testWidgets(
       'a pane\'s chip lists the accounts of its computer, and marks the pane\'s own',
@@ -496,6 +505,95 @@ void main() {
         expect(window.said('work').first, 'Work');
         expect(window.said('default', engine: 'codex').first, '●');
         expect(window.accountRows, 3);
+      },
+    );
+
+    for (final textScale in [1.0, 2.0]) {
+      testWidgets(
+        'a long name is cut before its lab and figures are (×$textScale)',
+        (tester) async {
+          final studio = _Computer('studio', [
+            _account('default', name: 'Personal', used: 73),
+            _account(
+              'long',
+              number: 1,
+              name: 'The account of the lab on the third floor, next to the stairs',
+              state: 'unknown',
+            ),
+          ]);
+          final window = _Window(tester, [studio]);
+          await window.openAgent(studio);
+          tester.platformDispatcher.textScaleFactorTestValue = textScale;
+          addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+          await window.show();
+          await window.openChip();
+          final row = window.row('long');
+          bool cut(Finder text) => tester
+              .renderObject<RenderParagraph>(
+                find.descendant(of: text, matching: find.byType(RichText)),
+              )
+              .didExceedMaxLines;
+          Finder says(String words) =>
+              find.descendant(of: row, matching: find.text(words));
+          // An everyday name is whole.
+          if (textScale == 1) {
+            expect(
+              cut(
+                find.descendant(
+                  of: window.row('default'),
+                  matching: find.text('System default · Personal'),
+                ),
+              ),
+              isFalse,
+            );
+          }
+          // Twice as large, there is no room for all of it: nothing overflows.
+          expect(cut(says("Couldn't check the sign-in")), textScale > 1);
+          expect(
+            cut(
+              find.descendant(
+                of: row,
+                matching: find.byKey(
+                  ValueKey('model-row-account:${window.idOf('long')}'),
+                ),
+              ),
+            ),
+            isFalse,
+          );
+        },
+      );
+    }
+
+    testWidgets(
+      'a row is read with its lab, its figures and whether it is in use',
+      (tester) async {
+        final semantics = tester.ensureSemantics();
+        final studio = _studio();
+        final window = _Window(tester, [studio]);
+        await window.openAgent(studio, account: 'work');
+        await window.show();
+        await window.openChip();
+        expect(
+          find.bySemanticsLabel(
+            'Work\nAnthropic · Mac Studio · 4% used · resets in 3h 0m, In use',
+          ),
+          findsOneWidget,
+        );
+        final other = find.bySemanticsLabel(
+          'System default · Personal\n'
+          'Anthropic · Mac Studio · 73% used · resets in 3h 0m',
+        );
+        expect(other, findsOneWidget);
+        await window.tap(other);
+        expect(
+          tester.getSemantics(window.button('Switch this pane')),
+          isSemantics(
+            label: 'Switch this pane',
+            isButton: true,
+            isFocused: true,
+          ),
+        );
+        semantics.dispose();
       },
     );
 
