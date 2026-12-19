@@ -2,6 +2,8 @@
 /// from the frames its computer sends.
 library;
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -66,6 +68,9 @@ class _Computer extends WsConn {
   bool codex = false;
   String name = 'Work';
 
+  /// Holds what its accounts are called, when set.
+  Completer<void>? reading;
+
   /// Whose accounts it has.
   String engine = 'claude';
 
@@ -88,6 +93,7 @@ class _Computer extends WsConn {
   }) async {
     if (!type.startsWith('accounts_')) return const {};
     asked.add((type, payload));
+    if (type != 'accounts_switch') await reading?.future;
     return switch (type) {
       'accounts_choices' => {
         'choices': [
@@ -316,6 +322,20 @@ void main() {
       {AppType.sansFamily},
     );
     expect(tester.getSize(pane.note).height, kPaneNoteHeight);
+  });
+
+  testWidgets('no switch is offered before it says to which account', (
+    tester,
+  ) async {
+    final pane = _Pane(tester);
+    final reading = pane.computer.reading = Completer();
+    await pane.open(_choice());
+    expect(pane.line, 'This account hit its limit (resets 3:45 pm)');
+    expect(pane.buttons, ['Wait']);
+    reading.complete();
+    await pane.settle();
+    expect(pane.line, 'System default hit its limit (resets 3:45 pm)');
+    expect(pane.buttons, ['Switch to Work', 'Wait']);
   });
 
   testWidgets('Wait is sent, and the line goes with the frame', (tester) async {
