@@ -41,7 +41,8 @@ the one the agent runs on.
 | That account picked by name | Refused as `signed_out`, with that line. Nothing is copied and no other account is taken |
 
 - The same goes for an account added here and signed out. The line takes the place of `Sign in to <B> first`.
-- The name is the person's own, else `Account 2`. No email crosses between computers, as approved.
+- The name is the person's own, else `Account 2`. `accounts_sync` carries no email: computers tell each other
+  the key alone. The list a person sees on another of their screens has it, as they pick an account by it.
 - Once the person signs in here, an open choice offers the account.
 - Automatic switching (part 5) never waits for a sign-in: it shows the same line.
 
@@ -125,8 +126,10 @@ The approved design's section covers the rest. New is **what each linked compute
 - **Compatibility:** nothing released has `accounts_sync`, so there is no older form. Unknown fields are ignored, so 2B
   can add to it.
 - **Rollback:** an older release doesn't read the file.
-- **Audience:** the owner's own linked computers, sealed. A key is a hash. No email, organization, folder or login
-  crosses, and what a guest may see has no name and no key. The PM allowed readings to cross by account key.
+- **Audience:** the owner's own linked computers, sealed. A key is a hash. `accounts_sync` carries no email,
+  organization, folder or login, and what a guest may see has no name and no key. The PM allowed readings to cross by
+  account key. `accounts_list` is another matter: it is the person's own screen, on whichever of their computers, so it
+  shows the email and organization, sealed too.
 
 ## On the person's other computers
 

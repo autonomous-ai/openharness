@@ -492,7 +492,8 @@ Harness made out with the engine's own logout. It deletes no folder.
 | `cli/data/accounts-setup/<id>.json` | Hashes of what Harness wrote in a folder it made, never the content |
 
 **What comes from System default.** Only into a folder Harness made, as it makes it: 10,000 files and 200 MB at most.
-What the account changed or deleted itself stays so.
+What the account changed or deleted itself stays so. A link comes as a link to the same place, never as the files behind
+it; on Windows a link to a file needs a right, and is left out without it.
 
 | | Claude Code | Codex |
 |---|---|---|

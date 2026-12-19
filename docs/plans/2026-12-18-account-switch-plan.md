@@ -101,8 +101,8 @@ Input the spec does not name and that is most likely to bite. Each is a test in 
 
 1. **The laptop slept past the reset.** The choice is gone at the wake, and a tap on a stale row answers `STALE_STOP`
    and closes nothing (2.23, 2.16).
-2. **Skills and agents that are links**, as people who keep dotfiles have them: what they point at is copied; a link
-   loop or a dead link is skipped, and the rest still comes (2.10).
+2. **Skills and agents that are links**, as people who keep dotfiles have them: the link comes, to the same place; a
+   link loop or a dead link is skipped, and the rest still comes (2.10).
 3. **An account folder moved or deleted by hand** while it is the account in use: shown as missing, skipped, and a new
    agent starts on System default (2.2, 4.7).
 4. **The disk fills during the copy:** no half file under the real name, nothing closed, the row says why (2.24, 2.8).
