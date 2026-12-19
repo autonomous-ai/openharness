@@ -55,6 +55,8 @@ export interface Choices {
   asked(agentId: string): void
   /** That agent is in this conversation now. A stop of another one is over. */
   isIn(agentId: string, sessionId: string): void
+  /** It runs again: the stop it ended at is told once more, and counts. */
+  back(agentId: string): void
   /** The person's `Wait`. False: not the stop it shows. */
   wait(agentId: string, stopId: string): boolean
   /** A switch took it. */
@@ -260,6 +262,7 @@ export function createChoices(deps: ChoiceDeps): Choices {
       const its = open.get(agentId)
       if (its && its.row.sessionId !== sessionId) end(its)
     },
+    back(agentId) { done.delete(agentId) },
     wait(agentId, stopId) {
       sweep()
       if (open.get(agentId)?.shown?.stop.id !== stopId) return false

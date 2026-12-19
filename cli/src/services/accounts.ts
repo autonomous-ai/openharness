@@ -284,6 +284,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
 
   core.agents.follow?.((event) => {
     if (event.kind === 'running' && isEngine(event.session.engine)) {
+      if (!running.has(event.session.agentId)) choices.back(event.session.agentId)
       running.set(event.session.agentId, event.session)
       inConversation(event.session.agentId)
       watch.row(event.session)
