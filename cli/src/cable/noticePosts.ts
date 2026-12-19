@@ -477,11 +477,12 @@ export class RowsOut {
       .then((reply) => parseNoticePostAnswer(reply) ?? 'malformed', failure)
     // It may have taken them, its answer lost.
     const lost = typeof answer === 'string' && !REFUSALS.has(answer)
-    const { taken, dial } = typeof answer === 'string' ? { taken: [] as string[], dial: undefined } : answer
+    const { taken, limited, dial } = typeof answer === 'string' ? { taken: [] as string[], limited: [] as string[], dial: undefined } : answer
     if (rows.length === 0) this.log(`post · all · ${typeof answer === 'string' ? answer : dial ? 'taken' : 'no dial'}`)
     for (const { card: { id, kind }, key, newAt, sound } of rows) {
       this.log(`post · ${kind} · ${rowOutcome(answer, id)}`)
-      if (taken.includes(id)) {
+      // One it left out, of a kind its CLI does not know, it would leave out of the next too: nothing more is owed of it.
+      if (taken.includes(id) || (dial && !limited.includes(id))) {
         host.took.set(id, key)
         this.tell(host, id, newAt, true)
         continue
