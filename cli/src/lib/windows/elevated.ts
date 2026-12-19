@@ -85,6 +85,8 @@ export function uacPromptScript(elevated: string): string {
     modulesByPath('Microsoft.PowerShell.Management'),
     'try {',
     `  $p = Start-Process -FilePath ${ps(powershellPath())} -Verb RunAs -Wait -PassThru -WindowStyle Hidden -ArgumentList ${ps(`-NoProfile -ExecutionPolicy Bypass -File "${elevated}"`)}`,
+    // As in ELEVATED_PS1: a code Windows did not keep is never `exit $null`, which ends with 0.
+    `  if ($null -eq $p.ExitCode) { exit ${NOT_CONFIRMED} }`,
     '  exit $p.ExitCode',
     '} catch {',
     `  if ($_.Exception.NativeErrorCode -eq ${UAC_CANCELLED} -or $_.Exception.InnerException.NativeErrorCode -eq ${UAC_CANCELLED}) { exit ${UAC_CANCELLED} }`,
