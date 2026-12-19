@@ -15,6 +15,8 @@
  * - each of B's own Needs you rows reaches A's dial that says `needs` as the row it is for an agent on A, B's name in its
  *   place, rung once, gone once the need ends on B, and logged by its kind alone on both ends (#5683,
  *   docs/plans/2026-12-18-remote-needs-rows-design.md): in B's Harness panes, a turn stopped mid-turn and a dialog;
+ *   outside them, a permission prompt, which ✕ on A hides until the next prompt, and a startup dialog in a person's own
+ *   tmux, which B looks for while it holds its lane to A, with no dial of its own;
  * - on the real backend (harness/realBackend.ts, only with HARNESS_E2E_SERVICES_DIR), two computers that trust each other
  *   by the account's own device key log: ✕ on A's dial clears B's card everywhere and B's agent is told nothing, `notify`
  *   on B answers `no dial` once A's is unplugged, and rings it again, once, when it is back, at once inside A's
@@ -36,6 +38,8 @@ import { Desk, untilUnplugged } from './harness/desk.js'
 import { FakeDial, type DialMessage } from './harness/fakeDial.js'
 import { fileBundle } from './harness/fileBundle.js'
 import { startFleet, type Fleet, type FleetOptions } from './harness/fleet.js'
+import { Outside } from './harness/outsideAgent.js'
+import { InOwnTmux } from './harness/ownTmux.js'
 import { account, signIn, startRealBackend, type RealBackend } from './harness/realBackend.js'
 
 // The daemons and the commands on a build: from the sources the CLI carries no Claude Code plugin to set up.
@@ -94,8 +98,10 @@ describe('a notice on one computer rings the dials of the account\'s other', () 
   let fleet: Fleet | undefined
   const children: ChildProcess[] = []
   const windows: LocalClient[] = []
+  const outside: Outside[] = []
   afterEach(async () => {
     for (const window of windows.splice(0)) window.close()
+    for (const engine of outside.splice(0)) await engine.close()
     for (const child of children.splice(0)) if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
     await fleet?.close()
     fleet = undefined
@@ -134,13 +140,14 @@ describe('a notice on one computer rings the dials of the account\'s other', () 
     return f
   }
 
-  /** A command of the CLI's, on [d], with its environment and [env] beside it: its exit, what it printed, and how long
-   *  it took, ms. */
-  async function harness(d: IsolatedDaemon, words: string[], cwd: string, env: Record<string, string> = {}): Promise<{ code: number | null; out: string; err: string; ms: number }> {
+  /** A command of the CLI's, on [d], with its environment and [env] beside it, and [input] on its stdin: its exit, what it
+   *  printed, and how long it took, ms. */
+  async function harness(d: IsolatedDaemon, words: string[], cwd: string, env: Record<string, string> = {}, input = ''): Promise<{ code: number | null; out: string; err: string; ms: number }> {
     mkdirSync(cwd, { recursive: true })
     const began = Date.now()
-    const child = spawn(process.execPath, [bundle.path, ...words], { cwd, env: { ...d.env, TMUX_PANE: '', ...env }, stdio: ['ignore', 'pipe', 'pipe'] })
+    const child = spawn(process.execPath, [bundle.path, ...words], { cwd, env: { ...d.env, TMUX_PANE: '', ...env }, stdio: ['pipe', 'pipe', 'pipe'] })
     children.push(child)
+    child.stdin!.end(input)
     let out = '', err = ''
     child.stdout!.on('data', (chunk: Buffer) => { out += chunk.toString('utf8') })
     child.stderr!.on('data', (chunk: Buffer) => { err += chunk.toString('utf8') })
@@ -426,6 +433,8 @@ describe('a notice on one computer rings the dials of the account\'s other', () 
       await laneReady(f)
       return { f, needs: f.secondDial! }
     }
+    /** The open scan's period on B (devices.ts OPEN_SCAN_MS), and room for the dialog look's reads after it. */
+    const LOOK_MS = 90_000
     /** What ends every place on A: B's name. */
     const onB = (f: Fleet) => expect.stringMatching(new RegExp(`. · ${f.b.name}$`))
 
@@ -512,6 +521,103 @@ describe('a notice on one computer rings the dials of the account\'s other', () 
       const gone = await close({ row })
       expect(rings(needs, since, gone)).toHaveLength(1)
       await crossed(f, 'dialog', takes, [line, ...rows.map(({ id }) => id)], [agentId, sessionId])
+    }, 300_000)
+
+    it('a permission prompt outside a pane on B is a wait on A, rung once; ✕ there hides it on B too, until a new prompt brings it back with no ring', async () => {
+      const { f, needs } = await linked()
+      const { daemon } = f.b
+      await daemon.hooksInstalled(['claude'])
+      // A's dial put Harness's plugin in Claude Code on B: its PermissionRequest hook, `harness device claude asked`, tells
+      // of a prompt only where the plugin is on.
+      const home = dirname(daemon.env.CLAUDE_PROJECTS_DIR!)
+      const settings = join(home, 'settings.json')
+      await until('the plugin on in B\'s Claude Code', () =>
+        JSON.parse(readFileSync(settings, 'utf8')).enabledPlugins?.['harness-device@openharness'] === true || null, 60_000, 100)
+      const engine = await Outside.start(daemon, 'fix-login', { TERM_PROGRAM: 'ghostty' })
+      outside.push(engine)
+      const cwd = join(daemon.projectsDir, engine.folder)
+      const ASKED = 'printf hi'
+      /** That hook, as a Claude Code of that folder runs it beside a prompt: the fake engine runs its settings' hooks, not
+       *  a plugin's. */
+      const asks = async (): Promise<void> => {
+        const run = await harness(daemon, ['device', 'claude', 'asked'], cwd, { CLAUDE_CONFIG_DIR: home }, JSON.stringify({ session_id: engine.sessionId, cwd,
+          hook_event_name: 'PermissionRequest', permission_mode: 'default', tool_name: 'Bash', tool_input: { command: ASKED, description: 'Say hi' } }))
+        expect(run, run.err).toMatchObject({ code: 0, out: '' })
+      }
+      const isWait = (row: Row) => row.text === ASKED
+
+      const since = needs.messages.length
+      engine.type(`!permit ${ASKED}`)
+      await until('its permission dialog', () => engine.ran(daemon, 'PermissionRequest'), 30_000, 100)
+      await asks()
+      const row = await needsRow(needs, isWait, 'the wait from B', since)
+      expect(row).toMatchObject({ id: expect.stringMatching(ROW), name: engine.folder, machine: f.b.name, engine: 'claude', kind: 'wait', act: '', where: onB(f), ring: true, take: true })
+
+      const pressed = needs.messages.length
+      needs.send({ t: 'needs.ignore', id: row.id })
+      const gone = needs.messages.indexOf(await rowGone(needs, row.id, pressed))
+      // A new prompt while that one waits, with the same words. B posts a row only when it is another than it last posted,
+      // so it comes back on A only where B had hidden it too. Nothing tells when A's ✕ reached B, and a prompt asked before
+      // it did is hidden with the first: one more is asked then.
+      const back = await until('the wait back on A', async () => {
+        await asks()
+        return needsRow(needs, isWait, 'the wait back', gone, 5_000).catch(() => null)
+      }, 60_000)
+      expect(back).toMatchObject({ name: engine.folder, kind: 'wait', act: '', where: onB(f) })
+
+      // Allowed in its own terminal, its turn goes to its end.
+      const answered = needs.messages.length
+      engine.type('')
+      await rowGone(needs, back.id, answered)
+      expect(rings(needs, since)).toHaveLength(1)
+      await crossed(f, 'wait', ['rang', 'quiet'], [ASKED, row.id, back.id], [engine.id, engine.sessionId])
+    }, 300_000)
+
+    it('a Claude Code at its trust dialog in a person\'s own tmux on B, which has no dial, is a row on A, rung once, gone once it is answered', async () => {
+      const { f, needs } = await linked({ trustPromptB: true })
+      const { daemon } = f.b
+      await daemon.hooksInstalled(['claude'])
+      const line = dialogLine('trust')
+      /** Words of the fake's trust screen (harness/fakeEngine.mjs) that the row's line does not have. */
+      const MARKER = 'Quick safety check'
+      /** Each look's line in B's log: what it found at a dialog and read. */
+      const looks = (): string[] => [...daemon.log().matchAll(/\[dialogs\] look · (\d+ found · \d+ read)/g)].map(([, said]) => said!)
+
+      /** Claude Code at that dialog, started in a tmux session and a folder of its own, and its row on A. */
+      const start = async (name: string): Promise<{ since: number; pane: string; row: Row }> => {
+        const since = needs.messages.length
+        const pane = await InOwnTmux.atDialog(daemon, name, name, 'claude')
+        return { since, pane, row: await needsRow(needs, (each) => each.text === line, 'the dialog from B', since, LOOK_MS) }
+      }
+      /** Answered in the pane (Claude Code highlights `No, exit` first): its SessionStart lists it on B. */
+      const answer = async ({ pane, row }: { pane: string; row: Row }): Promise<void> => {
+        const pressed = needs.messages.length
+        await daemon.tmux.run('send-keys', '-t', pane, 'Down')
+        await daemon.tmux.run('send-keys', '-t', pane, 'Enter')
+        await rowGone(needs, row.id, pressed)
+      }
+      // B looks once as its lane opens, and says nothing of a look that read nothing. One started in time for that look is
+      // quiet, as one that may have stood before the lane (needs.ts PANE_SETTLE_MS): the next is for the look after it.
+      const rows: Row[] = []
+      let dialog = await start('person')
+      rows.push(dialog.row)
+      if (!dialog.row.ring) {
+        await answer(dialog)
+        dialog = await start('person-again')
+        rows.push(dialog.row)
+      }
+      const { since, row } = dialog
+      expect(row).toMatchObject({ id: expect.stringMatching(ROW), machine: f.b.name, engine: 'claude', kind: 'pane', act: '', where: onB(f), ring: true, take: true })
+
+      // Read again at B's next look while it shows: the row A holds, with no second ring.
+      const read = looks().length
+      await until('B\'s next look', () => looks().length > read || null, LOOK_MS, 500)
+      expect(looks().at(-1)).toBe('1 found · 1 read')
+
+      await answer(dialog)
+      expect(rings(needs, since)).toHaveLength(1)
+      expect(JSON.stringify(needs.messages)).not.toContain(MARKER)
+      await crossed(f, 'dialog', rows.map(({ ring }) => ring ? 'rang' : 'quiet'), [line, MARKER, ...rows.map(({ id }) => id)], rows.map(({ agentId }) => String(agentId)))
     }, 300_000)
   })
 

@@ -49,6 +49,8 @@ export interface FleetOptions {
   /** What both daemons run, and B's fake Claude Code's version. */
   scriptPath?: string
   claudeVersionB?: string
+  /** B's fake engines ask whether to trust a folder their config has no answer for (IsolatedDaemon's `trustPrompt`). */
+  trustPromptB?: boolean
   backend?: FakeBackendOptions
 }
 
@@ -173,7 +175,7 @@ export async function startFleet(options: FleetOptions = {}): Promise<Fleet> {
       const own: DaemonOptions['env'] = index === 0
         ? { ...(dial ? { CABLE_DISABLE: 'false', HARNESSD_TEST_DIAL_PORT: dial.path } : {}), ...options.envA }
         : { ...options.envB }
-      const daemon = await signedInDaemon(backend, spec, own, options.scriptPath, undefined, index === 1 ? options.claudeVersionB : undefined)
+      const daemon = await signedInDaemon(backend, spec, own, options.scriptPath, index === 1 ? options.trustPromptB : undefined, index === 1 ? options.claudeVersionB : undefined)
       created.push(daemon)
       machines.push({ ...spec, daemon })
     }
