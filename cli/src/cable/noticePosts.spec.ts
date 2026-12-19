@@ -610,6 +610,23 @@ describe('RowsOut: this computer\'s own rows at the dial hosts (#5683)', () => {
     }
   })
 
+  // A wait the person cleared comes back as it was with its agent's next prompt, never new (Needs.waits). A host forgets
+  // whether a row rang as it closes it (RemoteNotices.forgetRung), and the answer may not say that it did.
+  it.each<[string, boolean, Error | undefined]>([
+    ['a close', false, undefined], ['a close, its answer lost', false, new Error('notice_close timed out')],
+    ['a post of every other row', true, undefined], ['a post of every other row, its answer lost', true, new Error('notice_post timed out')],
+  ])('sounds a row that went no more as it comes back as it was, the answer to its first post lost: after %s', async (_, all, lost) => {
+    const t = rowsOut()
+    if (!all) await t.settled()
+    void t.rows(need(S1, 1, START))
+    await t.answer(A.machineId, new Error('notice_post timed out'))
+    void t.rows()
+    await t.answer(A.machineId, lost)
+    t.sent()
+    void t.rows(need(S1, 1, START))
+    expect(t.sent()).toEqual([rowsPost([rowCard(S1, false)], all && lost !== undefined)])
+  })
+
   // Its id is a hash of what asks: a prompt asked again, a wait a tab gave back. The host rings a row it holds no more, nor
   // one it may hold, its answer lost.
   it.each<[string, Error | undefined]>([['a host holds it', undefined], ['its post was lost', new Error('notice_post timed out')]])(
