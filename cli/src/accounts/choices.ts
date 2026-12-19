@@ -53,6 +53,8 @@ export interface Choices {
   stopped(found: FoundStop, row: AgentView): Promise<void>
   /** The person wrote to that agent, or it is no more. */
   asked(agentId: string): void
+  /** That agent is in this conversation now. A stop of another one is over. */
+  isIn(agentId: string, sessionId: string): void
   /** The person's `Wait`. False: not the stop it shows. */
   wait(agentId: string, stopId: string): boolean
   /** A switch took it. */
@@ -253,6 +255,10 @@ export function createChoices(deps: ChoiceDeps): Choices {
       sweep()
       done.set(agentId, now())
       end(open.get(agentId))
+    },
+    isIn(agentId, sessionId) {
+      const its = open.get(agentId)
+      if (its && its.row.sessionId !== sessionId) end(its)
     },
     wait(agentId, stopId) {
       sweep()

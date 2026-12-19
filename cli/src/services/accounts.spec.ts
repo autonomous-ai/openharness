@@ -734,14 +734,14 @@ describe('an agent that stops at its limit', () => {
 
     it('and comes back in another conversation: it goes back, with its choice still there', async () => {
       const id = await offeredOne(), before = agent
-      instead = [async (ask) => {
-        agent = { ...agent, claudeHome: ask.home, sessionId: '00000000-0000-4000-8000-000000000002' }
+      instead = [async () => {
+        agent = { ...agent, claudeHome: join(home, 'spare'), sessionId: '00000000-0000-4000-8000-000000000002' }
         service.tell({ kind: 'running', session: agent })
         return { ran: 'new', sessionId: null }
-      }, async (ask) => {
+      }, async () => {
         agent = before
         service.tell({ kind: 'running', session: agent })
-        return { ran: 'new', sessionId: ask.sessionId }
+        return { ran: 'new', sessionId: SESSION }
       }]
       await pick({ stop: id, action: 'switch' })
       await soon(() => expect(last()).toMatchObject({ show: 'refused', why: 'went_back' }))

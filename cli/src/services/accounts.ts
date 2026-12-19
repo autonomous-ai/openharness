@@ -120,6 +120,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
       // No more than so many are followed: those that wait need it, and then the last ones.
       const waits = (id: string): number => switcher.state(id)?.show === 'waiting' ? 0 : 1
       turns.follow([...switched].reverse().sort((a, b) => waits(a) - waits(b)))
+      inConversation(agentId)
       mark(agentId)
     },
     // Counted with the dials' part (3.2).
@@ -272,9 +273,16 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     core.agents.publishFrame?.(row, state ? { accountState: state } : {})
   }
 
+  /** A choice is for the conversation its agent is in. While a switch is under way, only its end says which that is. */
+  function inConversation(agentId: string): void {
+    const sessionId = running.get(agentId)?.sessionId
+    if (sessionId && switcher.state(agentId)?.show !== 'moving') choices.isIn(agentId, sessionId)
+  }
+
   core.agents.follow?.((event) => {
     if (event.kind === 'running' && isEngine(event.session.engine)) {
       running.set(event.session.agentId, event.session)
+      inConversation(event.session.agentId)
       watch.row(event.session)
       mark(event.session.agentId)
       switcher.back(event.session)
