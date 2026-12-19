@@ -130,11 +130,54 @@ void main() {
 
     await tester.drag(mic, const Offset(0, 60));
     await tester.pump();
+    expect(backend.calls.last.cancel.isCancelled, isTrue);
     again.complete('never mind');
     await tester.pumpAndSettle();
 
     expect(sentTurns(), isEmpty);
     expect(voice.isIdle, isTrue);
+    expect(voice.notice, isNull);
+  });
+
+  testWidgets('VoiceOver can cancel a take while it is heard again', (
+    tester,
+  ) async {
+    final handle = tester.ensureSemantics();
+    await pumpFab(tester);
+    backend.offersFallback = true;
+    final first = backend.pending = Completer<String>();
+    await tester.tap(mic);
+    await tester.pump();
+    await tester.tap(mic);
+    await tester.pump();
+    backend.pending = Completer<String>();
+    first.complete('');
+    await tester.pump();
+    expect(voice.tryingAgain, isTrue);
+
+    final node = tester.getSemantics(find.byType(VoiceMicButton));
+    expect(
+      node.getSemanticsData().customSemanticsActionIds,
+      contains(
+        CustomSemanticsAction.getIdentifier(
+          const CustomSemanticsAction(label: 'Cancel'),
+        ),
+      ),
+    );
+    expect(node.getSemanticsData().hasAction(SemanticsAction.dismiss), isTrue);
+    node.owner!.performAction(
+      node.id,
+      SemanticsAction.customAction,
+      CustomSemanticsAction.getIdentifier(
+        const CustomSemanticsAction(label: 'Cancel'),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(backend.calls.last.cancel.isCancelled, isTrue);
+    expect(sentTurns(), isEmpty);
+    expect(voice.isIdle, isTrue);
+    handle.dispose();
   });
 
   testWidgets('a send that cannot land keeps the words for the next tap', (

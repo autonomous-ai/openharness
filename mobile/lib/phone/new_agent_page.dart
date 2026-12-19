@@ -304,8 +304,13 @@ class _NewAgentPageState extends State<NewAgentPage> {
     final voice =
         _voiceIfAny ??
         (_ownVoice = VoiceInputController(
-          transcriber: (wav, lang, {required fallback}) => widget.notifier.api
-              .transcribeVoice(wav, lang: lang, fallback: fallback),
+          transcriber: (wav, lang, {required fallback, required cancel}) =>
+              widget.notifier.api.transcribeVoice(
+                wav,
+                lang: lang,
+                fallback: fallback,
+                cancel: cancel,
+              ),
         ));
     if (widget.voice == null) setState(() {});
     if (voice.status == VoiceInputStatus.listening) {

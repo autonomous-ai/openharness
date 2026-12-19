@@ -83,7 +83,8 @@ class SampleRuntime implements SampleHarnessHost {
   /// Voice input for the sample's pager: a microphone that records nothing, heard as
   /// [transcriber] says.
   VoiceInputController voiceController() => VoiceInputController(
-    transcriber: (_, _, {required fallback}) => transcriber.transcribe(),
+    transcriber: (_, _, {required fallback, required cancel}) =>
+        transcriber.transcribe(),
     recorder: SampleVoiceRecorder(every: every),
   );
 

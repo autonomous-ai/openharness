@@ -257,6 +257,7 @@ void main() {
       );
 
       voice.dispose();
+      expect(backend.calls.last.cancel.isCancelled, isTrue);
       again.complete('never mind');
       await submitting;
       expect(delivered, isEmpty);
@@ -289,12 +290,14 @@ void main() {
       );
 
       voice.clear();
+      expect(backend.calls.last.cancel.isCancelled, isTrue);
       again.complete('never mind');
       await submitting;
 
       expect(delivered, isEmpty);
       expect(voice.transcript, isEmpty);
       expect(voice.isIdle, isTrue);
+      expect(voice.notice, isNull);
     });
 
     test('a silent take is still said so, and nothing is uploaded', () async {
@@ -405,11 +408,13 @@ void main() {
     await Future<void>.delayed(Duration.zero);
 
     voice.clear();
+    expect(backend.calls.single.cancel.isCancelled, isTrue);
     backend.pending!.complete('never mind');
     await stopping;
 
     expect(voice.transcript, isEmpty);
     expect(voice.isIdle, isTrue);
+    expect(voice.notice, isNull, reason: 'a call called off is no failure');
   });
 
   test('clearing while recording throws the recording away', () async {

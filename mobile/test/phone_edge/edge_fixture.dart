@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:dio/dio.dart' show CancelToken;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -321,6 +322,7 @@ class EdgeApi extends ApiClient {
     Uint8List wav, {
     required String lang,
     bool fallback = false,
+    CancelToken? cancel,
   }) async => (transcript: '', fallback: false);
 }
 

@@ -487,11 +487,13 @@ class ApiClient {
   /// `lib/deepgramWav.ts`); anything else is transcribed as English there.
   ///
   /// The answer's `fallback` says the backend offers a second transcriber for this clip; with
-  /// [fallback] the clip goes to that one first (`fallback=1`).
+  /// [fallback] the clip goes to that one first (`fallback=1`). [cancel] stops the upload, and
+  /// the backend's work on it, once nobody waits for the words.
   Future<({String transcript, bool fallback})> transcribeVoice(
     Uint8List wav, {
     required String lang,
     bool fallback = false,
+    CancelToken? cancel,
   }) async {
     final body = multipartFileBody(
       field: 'file',
@@ -504,6 +506,7 @@ class ApiClient {
       '/api/voice/stt',
       queryParameters: {'lang': lang, if (fallback) 'fallback': '1'},
       data: body.bytes,
+      cancelToken: cancel,
       options: Options(
         contentType: body.contentType,
         // A take can run five minutes — megabytes on a phone connection — and

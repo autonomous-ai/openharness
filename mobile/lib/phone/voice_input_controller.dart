@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math';
 
+import 'package:dio/dio.dart' show CancelToken, DioException;
 import 'package:flutter/foundation.dart';
 
 import 'package:harness_mobile/logging/app_log.dart';
@@ -16,6 +17,7 @@ typedef VoiceTranscriber =
       Uint8List wav,
       String lang, {
       required bool fallback,
+      required CancelToken cancel,
     });
 
 enum VoiceInputStatus {
@@ -109,6 +111,10 @@ class VoiceInputController extends ChangeNotifier {
   bool _disposed = false;
   Timer? _takeLimit;
 
+  /// The take's uploads to the backend, which [_abandonTake] stops: a take nobody waits for
+  /// must not keep minutes of audio going up, nor the backend transcribing it.
+  CancelToken? _upload;
+
   /// Clears [notice] once [noticeLinger] has passed — see [_restartNoticeTimer].
   Timer? _noticeLimit;
 
@@ -133,7 +139,8 @@ class VoiceInputController extends ChangeNotifier {
   String? get notice => _notice;
 
   /// An empty take is with the backend's second transcriber — the one wait a swipe down on the
-  /// mic can call off, as it can a take being recorded: it runs up to 90 s.
+  /// mic can call off, as it can a take being recorded: it runs as long as the backend's 110 s
+  /// budget, inside the call's 3-minute receive timeout.
   bool get tryingAgain =>
       _status == VoiceInputStatus.transcribing &&
       _notice == VoiceNotice.tryingAgain;
@@ -436,7 +443,13 @@ class VoiceInputController extends ChangeNotifier {
         return _Take.failed;
       }
       final language = _language.value;
-      var answer = await transcriber(recording.wav, language, fallback: false);
+      final cancel = _upload = CancelToken();
+      var answer = await transcriber(
+        recording.wav,
+        language,
+        fallback: false,
+        cancel: cancel,
+      );
       // A heard take that came back empty goes up once more, to the second transcriber the
       // backend offers for it — as the daemon's `again` does for the devices (#5723).
       if (answer.transcript.isEmpty && answer.fallback && take == _take) {
@@ -445,7 +458,12 @@ class VoiceInputController extends ChangeNotifier {
           VoiceInputStatus.transcribing,
           notice: VoiceNotice.tryingAgain,
         );
-        answer = await transcriber(recording.wav, language, fallback: true);
+        answer = await transcriber(
+          recording.wav,
+          language,
+          fallback: true,
+          cancel: cancel,
+        );
       }
       final words = answer.transcript;
       // The count, never the words: a transcript is what someone said.
@@ -458,6 +476,10 @@ class VoiceInputController extends ChangeNotifier {
       );
       return words.isEmpty ? _Take.failed : _Take.heard;
     } catch (error) {
+      // A take called off stopped its own upload: no failure, and no notice below.
+      if (error is DioException && CancelToken.isCancel(error)) {
+        return _Take.failed;
+      }
       // ⚠️ Every throwable, not only [Exception]: a reply of an unexpected shape
       // fails as a TypeError, and one that escaped would leave the status on
       // `transcribing` — the mic busy, for good, until the pager is closed.
@@ -502,6 +524,8 @@ class VoiceInputController extends ChangeNotifier {
 
   void _abandonTake() {
     _take++;
+    _upload?.cancel();
+    _upload = null;
     _takeLimit?.cancel();
     _takeClock?.stop();
     if (_pretending != null) {
@@ -534,7 +558,8 @@ class VoiceInputController extends ChangeNotifier {
   /// Everything else is transient and goes.
   ///
   /// ⚠️ **So does [VoiceNotice.tryingAgain] stay, while the take is transcribing.** It says why
-  /// the mic is still busy, for as long as the second transcriber takes — up to 90 s.
+  /// the mic is still busy, for as long as the second transcriber takes — the backend's 110 s
+  /// budget, inside the call's 3-minute receive timeout.
   void _restartNoticeTimer() {
     _noticeLimit?.cancel();
     _noticeLimit = null;

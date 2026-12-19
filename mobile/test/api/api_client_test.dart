@@ -427,6 +427,22 @@ void main() {
       },
     );
 
+    test('a call called off stops before it goes up', () async {
+      final cancel = CancelToken()..cancel();
+      await expectLater(
+        client(_Tokens(['t']))
+            .transcribeVoice(Uint8List(4), lang: 'en', cancel: cancel),
+        throwsA(
+          isA<DioException>().having(
+            (e) => e.type,
+            'type',
+            DioExceptionType.cancel,
+          ),
+        ),
+      );
+      expect(backend.requests, isEmpty);
+    });
+
     test('no transcript is an empty one', () async {
       backend.answer = (_, _) => (status: 200, body: ok(<String, Object?>{}));
       expect(

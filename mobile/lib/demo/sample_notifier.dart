@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:dio/dio.dart' show CancelToken;
 import 'package:harness_mobile/api/api_client.dart';
 import 'package:harness_mobile/auth/auth_session.dart';
 import 'package:harness_mobile/core/config.dart';
@@ -109,6 +110,7 @@ class SampleApiClient extends ApiClient {
     Uint8List wav, {
     required String lang,
     bool fallback = false,
+    CancelToken? cancel,
   }) => transcribe();
 }
 

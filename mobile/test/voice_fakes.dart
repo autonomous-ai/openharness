@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:dio/dio.dart' show CancelToken;
 import 'package:harness_mobile/core/local_key_value_store.dart';
 import 'package:harness_mobile/phone/voice_recorder.dart';
 
@@ -50,10 +51,12 @@ class FakeVoiceRecorder implements VoiceRecorder {
 
 /// The backend's `/api/voice/stt`: answers each recording with the next of
 /// [replies], or with [pending] held open until the test completes it — every
-/// answer offering the second transcriber when [offersFallback] says so.
+/// answer offering the second transcriber when [offersFallback] says so. A
+/// held call its token cancels fails as Dio fails it.
 class FakeTranscriber {
   final List<String> replies = [];
-  final List<({int bytes, String lang, bool fallback})> calls = [];
+  final List<({int bytes, String lang, bool fallback, CancelToken cancel})>
+  calls = [];
   Completer<String>? pending;
   bool fails = false;
   bool offersFallback = false;
@@ -62,12 +65,21 @@ class FakeTranscriber {
     Uint8List wav,
     String lang, {
     required bool fallback,
+    required CancelToken cancel,
   }) async {
-    calls.add((bytes: wav.length, lang: lang, fallback: fallback));
+    calls.add((
+      bytes: wav.length,
+      lang: lang,
+      fallback: fallback,
+      cancel: cancel,
+    ));
     if (fails) throw Exception('HTTP 502');
     final held = pending;
     final words = held != null
-        ? await held.future
+        ? await Future.any([
+            held.future,
+            cancel.whenCancel.then<String>((error) => throw error),
+          ])
         : replies.isEmpty
         ? ''
         : replies.removeAt(0);
