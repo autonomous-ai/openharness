@@ -713,6 +713,55 @@ void main() {
       expect(f.daemon.created.keys, isNot(contains('codexHome')));
     });
 
+    for (final (how, breaks, mends) in <
+      (String, void Function(_Fixture), void Function(_Fixture))
+    >[
+      (
+        'could not be read',
+        (f) =>
+            f.daemon.answers['accounts_list'] = () async =>
+                _refused('INTERNAL'),
+        (f) => f.daemon.answers.clear(),
+      ),
+      (
+        'was away',
+        (f) =>
+            f.app.stateOf('m')!.connectionStatus =
+                ConnectionStatus.disconnected,
+        (f) =>
+            f.app.stateOf('m')!.connectionStatus = ConnectionStatus.connected,
+      ),
+    ]) {
+      test("whose computer $how doesn't take the last start's", () async {
+        await f.app.agentPreference.remember(
+          'codex',
+          setup: const LaunchSetup(
+            engine: 'codex',
+            profileMachineId: 'm',
+            profile: LocalCodexProfile('/made/up/last', 'Last'),
+          ),
+        );
+        breaks(f);
+        final before = await open('codex');
+        mends(f);
+        final after = await open('codex');
+        breaks(f);
+        await f.app.accounts.refresh('m');
+        f.app.accounts.machineGone('m');
+        expect(after.profileLabel, isNot('Last'));
+        mends(f);
+        await f.app.accounts.refresh('m');
+        for (final box in [before, after]) {
+          expect(box.profileLabel, 'Work');
+        }
+        expect(
+          (await before.create(), before.error),
+          (NewHarnessOutcome.created, null),
+        );
+        expect(f.daemon.created, containsPair('codexHome', '$_home/codex'));
+      });
+    }
+
     for (final (remembered, unsupported, label, home) in [
       (
         const LocalCodexProfile('/made/up/last', 'Last'),
