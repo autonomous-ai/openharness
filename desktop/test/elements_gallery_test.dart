@@ -6,6 +6,8 @@ import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness/accounts/account_sign_in.dart';
+import 'package:harness/accounts/redirect_catcher.dart';
 import 'package:harness/agent_messages/agent_messages.dart';
 import 'package:harness/agent_messages/agent_messages_view.dart';
 import 'package:harness/agent_messages/pane_message_mark.dart';
@@ -19,6 +21,8 @@ import 'package:harness/connectors/connectors_controller.dart';
 import 'package:harness/core/config.dart';
 import 'package:harness/core/models.dart';
 import 'package:harness/notify/alert_sounds.dart';
+import 'package:harness/settings/sections/accounts/accounts_screen.dart';
+import 'package:harness/settings/sections/accounts/sign_in_panel.dart';
 import 'package:harness/settings/sections/connectors_section.dart';
 import 'package:harness/widgets/notification_inbox.dart';
 import 'package:harness/devices/device_app.dart';
@@ -54,7 +58,9 @@ import 'package:harness/widgets/layout_palette.dart';
 import 'package:harness/widgets/pane_grid.dart';
 import 'package:harness/widgets/pane_list.dart';
 import 'package:harness/widgets/web_pane_panel.dart';
+import 'package:harness/widgets/workspace_accounts_menu.dart';
 import 'package:harness/widgets/workspace_share_button.dart';
+import 'package:harness/widgets/workspace_subscription_usage.dart';
 import 'package:harness/ws/ws_conn.dart';
 
 import 'support/device_app.dart';
@@ -380,10 +386,13 @@ Future<Future<void> Function()> _show(
   final closeApp = createApp();
   addTearDown(closeApp.dispose);
   closeApp.stateOf('m')!.localOnly = true;
+  final accountsApp = _accountsApp();
+  addTearDown(accountsApp.dispose);
+  final signIns = _signIns();
   tester.view.devicePixelRatio = 1;
   await _decodePictures(tester, rootBundle);
   // Taller than the gallery needs: each section is its own image, so the page's height is in none of them.
-  tester.view.physicalSize = const Size(760, 10900);
+  tester.view.physicalSize = const Size(760, 13600);
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
     MaterialApp(
@@ -406,10 +415,18 @@ Future<Future<void> Function()> _show(
           connectorsApp: connectorsApp,
           connectors: connectors,
           closeApp: closeApp,
+          accountsApp: accountsApp,
+          signIns: signIns,
         ),
       ),
     ),
   );
+  await tester.pump();
+  await tester.pump();
+  // The accounts come in a frame of their own. They count by the Lists' clock, which tells every List of a new minute
+  // as one more listens: it hears of one here, outside a frame, as a List can't be told while one is built.
+  await accountsApp.accounts.refreshAll();
+  paneListClock.didChangeAppLifecycleState(AppLifecycleState.resumed);
   await tester.pump();
   await tester.pump();
   // Main left past 20, its right column scrolled a row and a half.
@@ -736,6 +753,8 @@ class _Gallery extends StatelessWidget {
     required this.connectorsApp,
     required this.connectors,
     required this.closeApp,
+    required this.accountsApp,
+    required this.signIns,
   });
 
   /// Where Browser settings reads Faye's.
@@ -778,6 +797,12 @@ class _Gallery extends StatelessWidget {
 
   /// This computer, where the closing agent runs.
   final AppNotifier closeApp;
+
+  /// Two computers and the accounts of this one, in every state a row draws.
+  final AppNotifier accountsApp;
+
+  /// The sign-in panel's steps, with the account each names and its height. Their panels dispose them.
+  final List<(AccountSignIn, String?, double)> signIns;
 
   /// Each section's boundary is keyed this prefix and its id, the name of its images.
   static const sectionPrefix = 'elements/';
@@ -1399,10 +1424,289 @@ class _Gallery extends StatelessWidget {
               ),
             ],
           ),
+          section(
+            'accounts',
+            'Accounts: System default in use, one with its usage, one signed '
+                'out, one at its limit, one that is System default\'s too, and '
+                'one signed in on another computer only; the sign-in panel\'s '
+                'steps; the status bar\'s subscriptions and the menu a click '
+                'opens',
+            [
+              ListenableBuilder(
+                listenable: accountsApp.accounts,
+                builder: (context, _) => accountsApp.accounts.here.isEmpty
+                    ? const SizedBox()
+                    : _AccountsElements(
+                        app: accountsApp,
+                        signIns: signIns,
+                        foreground: headerTitle.color!,
+                      ),
+              ),
+            ],
+          ),
         ],
       ),
     );
   }
+}
+
+/// Settings ▸ Accounts, its sign-in panel and the status bar's way to them.
+class _AccountsElements extends StatelessWidget {
+  const _AccountsElements({
+    required this.app,
+    required this.signIns,
+    required this.foreground,
+  });
+
+  final AppNotifier app;
+
+  final List<(AccountSignIn, String?, double)> signIns;
+
+  /// The status bar's ink.
+  final Color foreground;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      SizedBox(width: 720, height: 960, child: AccountsScreen(notifier: app)),
+      // Nothing here takes the focus: the page has one, and the Close warning's Cancel is drawn with it.
+      ExcludeFocus(
+        child: Wrap(
+          children: [
+            for (final (signIn, account, height) in signIns)
+              SizedBox(
+                width: 360,
+                height: height,
+                child: SignInPanel(
+                  signIn: signIn,
+                  machineName: 'Mac Studio',
+                  accountName: account,
+                ),
+              ),
+          ],
+        ),
+      ),
+      const SizedBox(height: 16),
+      ColoredBox(
+        color: grid.AppTheme.palette.value.workspace,
+        child: SizedBox(
+          width: WorkspaceAccountsMenu.width,
+          child: WorkspaceSubscriptionStrip(
+            usage: WorkspaceSubscriptionUsage.of(
+              app.accounts,
+              const [],
+              DateTime.now(),
+            ),
+            foreground: foreground,
+            surface: grid.AppTheme.palette.value.workspace,
+            onOpen: (_, _) {},
+          ),
+        ),
+      ),
+      const SizedBox(height: 8),
+      // The menu's surface without its shadow, which a test draws as a black frame.
+      Material(
+        color: grid.AppMenu.fill,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(grid.AppMenu.panelRadius),
+          side: BorderSide(color: grid.AppMenu.rim),
+        ),
+        child: SizedBox(
+          width: WorkspaceAccountsMenu.width,
+          child: WorkspaceAccountsMenu(
+            accounts: app.accounts,
+            subscriptions: app.modelsMenu,
+            engine: 'claude',
+            onManage: () {},
+            onRefused: (_) {},
+          ),
+        ),
+      ),
+    ],
+  );
+}
+
+/// This computer, Mac Studio, and a MacBook Pro. No account is read yet.
+AppNotifier _accountsApp() {
+  final app = AppNotifier(
+    config: AppConfig.dev,
+    authSession: AuthSession(),
+    configStore: null,
+    connectionForTest: _AccountsDaemon.new,
+  );
+  for (final (id, name) in [('m', 'Mac Studio'), ('m2', 'MacBook Pro')]) {
+    final machine = Machine(
+      machineId: id,
+      name: name,
+      authMode: MachineAuthMode.remote,
+      status: 'online',
+    );
+    app.machines.add(machine);
+    app.machineStates[id] = MachineState(machine)
+      ..nodeOnline = true
+      ..localOnly = id == 'm'
+      ..connectionStatus = ConnectionStatus.connected;
+  }
+  return app;
+}
+
+/// A computer as its accounts service answers: made-up people, nobody's login.
+class _AccountsDaemon extends WsConn {
+  _AccountsDaemon(String id)
+    : super(
+        wsBaseUrl: 'ws://fixture.invalid',
+        autonomousEnv: 'test',
+        machineId: id,
+        accessTokenProvider: (_, _) async => '',
+        onAuthFailure: (_) {},
+        onEvent: (_) {},
+        onStatus: (_) {},
+      );
+
+  @override
+  bool get isReady => true;
+
+  @override
+  Future<void> waitUntilReady({required Duration timeout}) async {}
+
+  @override
+  Future<Map<String, dynamic>> request(
+    String type, {
+    Map<String, dynamic> payload = const {},
+    Duration timeout = const Duration(seconds: 20),
+  }) async => {
+    'engines': [
+      if (type.startsWith('accounts_') && machineId == 'm') ...[
+        {
+          'engine': 'claude',
+          'newAgents': 'default',
+          'sameAsDefault': 'same',
+          'accounts': [
+            _account('default', name: 'Personal', email: 'ada', used: 4),
+            _account('work', number: 1, name: 'Work', email: 'grace', used: 61),
+            _account('lab', number: 2, name: 'Lab', state: 'out'),
+            _account(
+              'full',
+              number: 3,
+              email: 'alan',
+              used: 100,
+              limited: true,
+            ),
+            _account('same', number: 4, email: 'ada', sameAs: 'default'),
+          ],
+          'notHere': [
+            {
+              'key': 'studio',
+              'number': 5,
+              'name': 'Studio',
+              'computers': ['m2'],
+            },
+          ],
+        },
+        {
+          'engine': 'codex',
+          'newAgents': 'default',
+          'accounts': [_account('default', email: 'ada', used: 84)],
+        },
+      ],
+    ],
+  };
+
+  static Map<String, dynamic> _account(
+    String id, {
+    int? number,
+    String? name,
+    String? email,
+    String state = 'in',
+    double? used,
+    bool limited = false,
+    String? sameAs,
+  }) {
+    final now = DateTime.now();
+    // Not a whole minute ahead, so that a slow run reads the same.
+    final resets = now
+        .add(const Duration(hours: 3, minutes: 11, seconds: 50))
+        .millisecondsSinceEpoch;
+    return {
+      'id': id,
+      'key': '$id-${email ?? ''}',
+      'number': number,
+      'name': name,
+      'email': email == null ? null : '$email@example.invalid',
+      'organization': email == null ? null : 'Example Org',
+      'plan': email == null ? null : 'max',
+      'state': state,
+      'inUse': id == 'default',
+      'limitedUntil': limited ? resets : null,
+      'sameAs': sameAs,
+      'usage': [
+        if (used != null)
+          {
+            'window': 'five_hour',
+            'usedPercent': used,
+            'resetsAt': resets,
+            'at': now.millisecondsSinceEpoch,
+          },
+      ],
+    };
+  }
+}
+
+/// A sign-in at each step of its panel, with the account it signs in to again: the page opening, its redirect waited
+/// for, a code to paste, a code to enter, finishing, and failed; and how tall each is drawn, two to a row.
+List<(AccountSignIn, String?, double)> _signIns() {
+  const claude = {
+    'state': 'page',
+    'url': 'https://claude.com/cai/oauth/authorize?state=made-up',
+    'codeUrl': 'https://claude.ai/oauth/authorize?made-up',
+  };
+  AccountSignIn signIn(
+    Map<String, dynamic> answer, {
+    String engine = 'claude',
+    bool portTaken = false,
+  }) => AccountSignIn(
+    engine: engine,
+    accountId: 'account',
+    here: false,
+    ask: (payload) async => payload['device'] == true
+        ? const {
+            'state': 'page',
+            'url': 'https://auth.openai.com/codex/device',
+            'userCode': 'ABCD-12345',
+          }
+        : answer,
+    open: (_) async => true,
+    listen: (_) async => portTaken ? null : _Port(),
+  );
+  return [
+    (signIn(const {'state': 'starting'}), null, 300),
+    (signIn(claude), null, 300),
+    (signIn(claude, portTaken: true), null, 390),
+    (
+      signIn(
+        const {
+          'state': 'page',
+          'url': 'https://auth.openai.com/oauth/authorize?state=made-up',
+        },
+        engine: 'codex',
+        portTaken: true,
+      ),
+      null,
+      390,
+    ),
+    (signIn(const {'state': 'checking'}), null, 250),
+    (signIn(const {'error': 'ENGINE_UNAVAILABLE'}), 'Work', 250),
+  ];
+}
+
+/// A port no redirect comes to.
+class _Port implements RedirectCatcher {
+  @override
+  Future<String> get caught => Completer<String>().future;
+
+  @override
+  Future<void> close() async {}
 }
 
 /// lead's review, delivered to api, then its build for qa, queued with the
