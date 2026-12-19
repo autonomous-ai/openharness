@@ -419,7 +419,7 @@ static void welcome(void)
 #define NEEDS_ELL "\\u2026"   // U+2026 as a \u escape, 3 B once parsed
 
 // The worst `needs` frame the daemon sends: 8 rows, every field at its limit in three-byte letters (each sent as a \u
-// escape), a `once` of 999999999999 and a `total` of 999. The caller frees it.
+// escape), an `ageS` of 99 days (8553600), a `once` of 999999999999 and a `total` of 999. The caller frees it.
 static char *needs_worst_frame(void)
 {
     char *s = NULL;
@@ -431,7 +431,7 @@ static char *needs_worst_frame(void)
         char *id = repeat(NEEDS_ELL, 4), *agent = repeat(NEEDS_ELL, 15), *name = repeat(NEEDS_ELL, 13);
         char *engine = repeat(NEEDS_ELL, 3), *text = repeat(NEEDS_ELL, 79), *where = repeat(NEEDS_ELL, 7);
         fprintf(f, "%s{\"id\":\"%sr%dx\",\"agentId\":\"%sab\",\"name\":\"%s\",\"machine\":\"%s\",\"engine\":\"%sab\","
-                   "\"text\":\"%sab\",\"where\":\"%sab\",\"ageS\":86400,\"kind\":\"card\",\"act\":\"vc\",\"ring\":true,"
+                   "\"text\":\"%sab\",\"where\":\"%sab\",\"ageS\":8553600,\"kind\":\"card\",\"act\":\"vc\",\"ring\":true,"
                    "\"take\":true,\"once\":999999999999,\"app\":\"app-%011d\"}",
                 i ? "," : "", id, i, agent, name, name, engine, text, where, i);
         free(id); free(agent); free(name); free(engine); free(text); free(where);
