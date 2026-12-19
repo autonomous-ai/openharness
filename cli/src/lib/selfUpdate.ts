@@ -28,7 +28,7 @@ import { MINIMUM_NODE_MAJOR, managedNodePath, nodeMajorOf, nodeVersionOf } from 
 import { atomicWriteFile, jsonArray, readState, requireState } from './secureState.js'
 import { NODE_TRIES, failedNode, nodeTries, recordNodeMigration, recordNodePin, type NodeMigration } from './nodeMigration.js'
 import type { NodeMigrationReason } from './runtimeInstall.js'
-import { patientDeadline } from './patientExec.js'
+import { endHeldOutput, patientDeadline } from './patientExec.js'
 import { removeQuietly } from './removePath.js'
 import { PTY_PROTOCOL } from './ptyHost/protocol.js'
 import { currentCli } from './windows/installLayout.js'
@@ -346,14 +346,15 @@ function runWithin(node: string, args: string[], timeoutMs: number): Promise<{ f
   // outlives it is sent SIGTERM, and SIGKILL [CANARY_KILL_GRACE_MS] later: one that ignores SIGTERM held
   // the check open for good, and with it every later check (`checking`), a fixed release's included.
   return new Promise<{ failure: string | null; stdout: string }>((resolve) => {
-    let timedOut = false
+    let timedOut = false, held = false
     let grace: ReturnType<typeof setTimeout> | undefined
     let cancel = (): void => {}
     const child = execFile(node, args, { encoding: 'utf8' }, (error, stdout) => {
       cancel()
       clearTimeout(grace)
-      // An answer is an answer, even one that raced the kill.
-      if (!error) { resolve({ failure: null, stdout }); return }
+      // An answer is an answer, even one that raced the kill; not one whose output another process held, as what it said
+      // may not all have been read (#5749).
+      if (!error && !held) { resolve({ failure: null, stdout }); return }
       const failed = error as NodeJS.ErrnoException & { signal?: NodeJS.Signals | null; code?: number | string }
       resolve({
         failure: timedOut ? `no answer within ${timeoutMs >= 1000 ? `${Math.round(timeoutMs / 1000)} s` : `${timeoutMs} ms`}`
@@ -367,6 +368,7 @@ function runWithin(node: string, args: string[], timeoutMs: number): Promise<{ f
       timedOut = true
       child.kill('SIGTERM')
       grace = setTimeout(() => child.kill('SIGKILL'), CANARY_KILL_GRACE_MS)
+      endHeldOutput(node, child, () => { held = true })
     })
   })
 }
