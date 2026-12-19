@@ -12,7 +12,7 @@ const POINTS = ['10', '20', '40', '40c'] as const
 type Point = typeof POINTS[number]
 type Ending = 'close' | 'keep'
 /** The runs a case has at each length when a pass is whole (the design, 5). */
-const PLANNED: Record<Ending, Partial<Record<Point, number>>> = { close: { 10: 1, 20: 1, 40: 2, '40c': 2 }, keep: { 40: 1, '40c': 1 } }
+const PLANNED: Record<Ending, Partial<Record<Point, number>>> = { close: { 10: 2, 20: 2, 40: 2, '40c': 2 }, keep: { 40: 1, '40c': 1 } }
 
 /** The share of a length's closes in time from which the base is good enough there. */
 export const END_AT = 0.9
@@ -44,15 +44,13 @@ function lengthOf({ results }: Text, ids: string[], ending: Ending, point: Point
   const graded = rows.filter(isGraded)
   const runsOf = (of: EndingRow[]) => own.map((id) => new Set(of.flatMap((row) => (splitIdOf(row.prompt_id) === id ? [row.rep] : []))).size)
   const runs = runsOf(rows)
-  // A length run once more is whole when every case has its second run, so the cases that missed are not run again alone.
+  // With more runs than planned a length is whole when every case has them, so the cases that missed are not run again alone.
   const due = Math.max(PLANNED[ending][point] ?? 0, ...runs)
   // By case, so a case run twice weighs as much as one run once.
   const means = caseMeans(graded as unknown as Row[], new Set(own), (row) => (isInTime(row as unknown as Graded) ? 1 : 0))
   return {
     point, own, rows, graded, means, share: mean([...means.values()]),
     missing: runs.reduce((n, has) => n + due - has, 0),
-    // What the share could still be with one more run, in time, of each case that has one.
-    atBest: mean(runsOf(graded).flatMap((has, i) => (has === 0 ? [] : [has === 1 ? (means.get(own[i])! + 1) / 2 : means.get(own[i])!]))),
   }
 }
 
@@ -88,15 +86,10 @@ function endRule(text: Text, ids: string[]): string {
     ...(notWhole ? [`${counted(notWhole, 'history', 'histories')} not whole`] : []),
   ]
   const under = closes.filter(({ share }) => share < END_AT)
-  // One miss in 8 with one run a case: the length runs once more before it is a miss ("Decided after the plan", 3).
-  const misses = under.filter(({ atBest }) => atBest < END_AT)
-  const again = under.filter(({ atBest }) => atBest >= END_AT)
-  const named = (of: typeof under) => of.map(({ point, share }) => `${point} (${percent(share)})`).join(', ')
   return [
-    `The end rule, for ${text.variant}: ${gaps.length ? 'look' : misses.length ? 'goes on' : again.length ? 'look' : 'ends'}.`,
+    `The end rule, for ${text.variant}: ${gaps.length ? 'look' : under.length ? 'goes on' : 'ends'}.`,
     ...(gaps.length ? [`Not all is here: ${gaps.join(', ')}.`] : []),
-    ...(misses.length ? [`Under 90 %: ${named(misses)}.`] : []),
-    ...(again.length ? [`Run once more before it counts as a miss: ${named(again)}.`] : []),
+    ...(under.length ? [`Under 90 %: ${under.map(({ point, share }) => `${point} (${percent(share)})`).join(', ')}.`] : []),
     ...(gaps.length + under.length === 0 ? ['In time in 90 % or more at every length.'] : []),
   ].join(' ')
 }

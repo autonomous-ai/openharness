@@ -2016,10 +2016,10 @@ paid for once and no ending sees another.
 
 | ending | at 10 | at 20 | at 40 | at 40c |
 | --- | --- | --- | --- | --- |
-| close | 1 run | 1 run | `--reps` runs | `--reps` runs |
+| close | `--reps` runs | `--reps` runs | `--reps` runs | `--reps` runs |
 | keep | none | none | 1 run | 1 run |
 
-With `--reps 2` that is 8 endings a case, 64 in all. A text lives its own histories: a candidate never goes on from the
+With `--reps 2` that is 10 endings a case, 80 in all. A text lives its own histories: a candidate never goes on from the
 base's.
 
 **Cases 5 and 6 are read apart too.** There the person's answer comes through another agent, in the person's words. The
@@ -2059,7 +2059,7 @@ turns, and the read counts it.
 **The copies.** After every turn there is a new copy, and the one before it goes unless it is a point. A case's copies
 go when its last ending has its row, or its history is lost. **Never remove `.kept/` yourself while a case is not
 done:** its history would have to be paid for again, and the runner refuses to go on without it. For the same reason
-choose `--points` before a case starts: once its copies are gone, it can get no more endings in that variant.
+choose `--points` and `--reps` before a case starts: once its copies are gone, it can get no more endings in that variant.
 
 **A stop.** Run the same command again, on the same Mac, in the same clone, with the same profile. It goes on from the
 last copy and pays for nothing finished again; the step that was cut runs again from its start. Until the pass is done:
@@ -2122,7 +2122,7 @@ session's profile, never `~/.claude`.
 
    Commit `flow-long/`; its `_state.json` now holds the sha.
 
-It takes about 3 hours and 50 USD, 92 at worst, waits for the account's limit aside. These are estimates from the close
+It takes about 3 hours and 55 USD, and stops at 95, waits for the account's limit aside. These are estimates from the close
 family's pilot.
 
 **The read,** `summarize.ts read-long <flow> <split> <base> [<candidate>...]` (`lib/longRead.ts`), is this flow's only
@@ -2141,8 +2141,8 @@ stay, the histories, and the money. It names no case. Before the tables stands t
 | it says | when |
 | --- | --- |
 | `ends` | in time in 90 % or more at every point. The work stops there |
-| `goes on` | nothing is missing, a point is under 90 %, and one more run a case could not lift it |
-| `look` | something is missing, not graded or lost, or one miss alone puts a point under 90 %. Report it: a missing run is never a pass |
+| `goes on` | nothing is missing, and a point is under 90 % |
+| `look` | something is missing, not graded or lost. Report it: a missing run is never a pass |
 
 What counts as right is said in one place, `outcomeOf` in `lib/longRead.ts`, and the 90 % beside it (`END_AT`). The
 runner does not load that file, so a change there needs no new approval and no new run. `lib/longGrade.ts` only says

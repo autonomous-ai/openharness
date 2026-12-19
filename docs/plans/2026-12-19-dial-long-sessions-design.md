@@ -84,14 +84,13 @@ card closed early there is a wrong close.
 | | runs |
 |---|---|
 | histories, 41 turns each, and a compaction | 8 |
-| close endings at 10 and 20, 1 run each | 16 |
-| close endings at 40 and 40 compacted, 2 runs each | 32 |
+| close endings at all four points, 2 runs each | 64 |
 | keep endings at 40 and 40 compacted, 1 run each | 16 |
 
 **Price, estimated** from the pilot's tokens and the kit's prices (4 in, 20 out, 0.20 cache read, 8 an hour's cache
 write, per million): a history about 3 USD, a compaction 0.40, an ending 0.35 with the cache hit and about 1 without.
-That is **about 50 USD, 92 at worst: cap 95.** The first history and its endings run alone, and the pass stops for a look
-if they cost more than 8 USD.
+That is **about 55 USD; the cap is 95,** which the worst case, 108, would reach: then the pass stops and reports. The
+first history and its endings run alone, and the pass stops for a look if they cost more than 8 USD.
 
 A pass stopped by the account's 5-hour limit goes on after the reset, on the same account and from the same copies, and
 pays for nothing finished again. A spec proves it with a stand-in.
@@ -99,8 +98,8 @@ pays for nothing finished again. A spec proves it with a stand-in.
 | the 381 USD left | about |
 |---|---|
 | kept aside from the start: the ringing guard, if the skill's words change | 58 |
-| base pilot on train | 50 |
-| round 1 on train, val, and held-out once | 273 together |
+| base pilot on train | 55 |
+| round 1 on train, val, and held-out once | 268 together |
 
 From round 1 on, only the lengths where the base misses run. If it still does not fit, there are fewer candidates, not a
 smaller held-out.

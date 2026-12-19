@@ -33,9 +33,8 @@ export function stepsOf(points: readonly Point[], reps: number): Step[] {
     const compacted = point === '40c'
     for (; n <= (compacted ? 40 : Number(point)); n++) steps.push({ do: 'turn', n })
     if (compacted) steps.push({ do: 'compact' })
-    const late = compacted || point === '40'
-    for (let rep = 0; rep < (late ? reps : 1); rep++) steps.push({ do: 'end', point, ending: 'close', rep })
-    if (late) steps.push({ do: 'end', point, ending: 'keep', rep: 0 })
+    for (let rep = 0; rep < reps; rep++) steps.push({ do: 'end', point, ending: 'close', rep })
+    if (compacted || point === '40') steps.push({ do: 'end', point, ending: 'keep', rep: 0 })
   }
   return steps
 }

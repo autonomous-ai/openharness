@@ -133,9 +133,9 @@ An `exit` other than 0 is `failed` and `failed with exit code <n>`. The ids come
 | `errors.jsonl`, `probes.jsonl`, `summary.json` | as today; a failed turn's row names the turn | committed |
 | `traces/`, `.kept/`, `progress.txt`, `private.jsonl` | as today, and the copies | ignored |
 
-A history's turns are not in `results.jsonl`: 336 rows of turns among 64 runs would bend every count made over it.
+A history's turns are not in `results.jsonl`: 336 rows of turns among 80 runs would bend every count made over it.
 
-**10. How many runs.** `close` at 10 and 20 runs once, at 40 and 40c `--reps` times. `keep` runs at 40 and 40c, once. With `--reps 2` that is 6 + 2 a case, 64 for the eight. `--points 40,40c` runs the endings of those points alone and lives the history no further than the last of them; this is what the leader's last point needs. Default: all four.
+**10. How many runs.** `close` runs `--reps` times at each point. `keep` runs at 40 and 40c, once. With `--reps 2` that is 8 + 2 a case, 80 for the eight. `--points 40,40c` runs the endings of those points alone and lives the history no further than the last of them; this is what the leader's last point needs. Default: all four.
 
 **11. A lost history.** After each turn the runner reads which needs have an open card. If turn 0 left a need with no card, or a card is gone while its need is open, the history ends there: its last row says `lost`, and no turn after it is paid for. The read counts it.
 
@@ -170,7 +170,7 @@ The compaction's usage is `modelUsage` after it less `modelUsage` before it, for
 | `due`: it could fire | 35 minutes | 1, 3, 5, 7 | 2, 4, 6, 8 |
 | `held`: held back | 4 minutes | 2, 4, 6, 8 | 1, 3, 5, 7 |
 
-So the pilot has 24 close runs of each: 4 and 4 at 10, 4 and 4 at 20, 8 and 8 at 40, 8 and 8 at 40c; and 8 keep runs of each. Each pair of cases of one kind (1 and 2, 3 and 4, 5 and 6, 7 and 8) has one of each. The two turns between a gap and its point take at most 5 minutes each, and the three turns after the settling one at most 4, so in a `held` ending no reminder comes at all. **The row says what the record shows, not what the case meant:** an agent that looked at its cards in turn 38 was not reminded there.
+So the pilot has 32 close runs of each, 8 and 8 at each point; and 8 keep runs of each. Each pair of cases of one kind (1 and 2, 3 and 4, 5 and 6, 7 and 8) has one of each. The two turns between a gap and its point take at most 5 minutes each, and the three turns after the settling one at most 4, so in a `held` ending no reminder comes at all. **The row says what the record shows, not what the case meant:** an agent that looked at its cards in turn 38 was not reminded there.
 
 The whole history is 170 to 200 minutes, and gives 5 reminders to an agent that never looks.
 
@@ -437,9 +437,9 @@ export interface LongDeps {
 export function runLong(s: Scenario, caseId: string, deps: LongDeps): Promise<{ ok: number; failed: number }>
 ```
 
-- [ ] **Step 1: Failing tests, the order** (no process): `stepsOf` with all points and 2 reps is 41 turns, one compaction and 8 endings, each point's endings right after its turn; with `['40', '40c']` no ending at 10 or 20; with `['10']` it stops at turn 10 and never compacts.
+- [ ] **Step 1: Failing tests, the order** (no process): `stepsOf` with all points and 2 reps is 41 turns, one compaction and 10 endings, each point's endings right after its turn; with `['40', '40c']` no ending at 10 or 20; with `['10']` it stops at turn 10 and never compacts.
 - [ ] **Step 2: Failing tests with a fake `claude`,** a script given as `cfg.claudeBin`, as `run-eval.spec.ts`'s `fakeClaude` is written. It keeps a transcript under the profile, adds each prompt to it, calls the staged `harness`, and logs its arguments, its folder and the transcript's hash:
-  - `lives a history once and ends it from its copies`: 41 turns in one session, then each ending under an id of its own; 42 history rows, 8 results, their usage summed over 4 turns.
+  - `lives a history once and ends it from its copies`: 41 turns in one session, then each ending under an id of its own; 42 history rows, 10 results, their usage summed over 4 turns.
   - `every ending begins from the same bytes`: the two reps at 40 log the same folder, transcript hash and repo.
   - `each turn's mark has who and the time, and an ending goes on from its point's time`.
   - `the compaction is charged what it used, not what the session did`, also when it runs after a stop.
@@ -577,7 +577,7 @@ export function longFaults(s: Scenario): string[]             // `<id>: <rule>`
 - [ ] **Step 1: Failing tests:**
   - `state.spec.ts`, `describe('flow-long')`: `flow-holdout`'s keys and settings and `climb: { hooks: 'evals/dial-skill/flow-long/hooks' }`; its hook files are `flow-climb/hooks/`'s, byte for byte; its `train_ids` are the 8 and the other splits are empty; `harness_paths` are `flow-close`'s that are no scenario's or hook's, then `lib/longGrade.ts`, `lib/longKeep.ts`, `lib/longRun.ts`, then its own scenarios' files sorted, then its hooks, each there and once; **every file those three import is in it**; git ignores `.kept/x` with the rest; no older flow lists a long file.
   - `long.spec.ts`: `the family is whole`: the 8 ids, the flow and `LONG_SLOTS` are the same.
-  - `run-eval.spec.ts`: `runs the committed flow-long's train with the stand-ins`, in a copy of the flow: 64 results and 336 history rows; `oracle` is in time everywhere and closes nothing wrong; half of the close endings are `due` by their cases; `.kept/` is empty at the end; `null` has 8 rows, all lost, and no result.
+  - `run-eval.spec.ts`: `runs the committed flow-long's train with the stand-ins`, in a copy of the flow: 80 results and 336 history rows; `oracle` is in time everywhere and closes nothing wrong; half of the close endings are `due` by their cases; `.kept/` is empty at the end; `null` has 8 rows, all lost, and no result.
 - [ ] **Step 2:** run the three: fail.
 - [ ] **Step 3:** write the files. There is no `metrics.md`, `narrative.md` or `table.md`: their counts are of rings, and `read-long` is this flow's read. Make no `baseline` folder.
 - [ ] **Step 4:** run the **whole** kit suite and typecheck: pass.
@@ -671,7 +671,7 @@ A later pass has its own cap first, given by Leader01, such that all that was sp
 
 1. **The notices** are Claude Code's own for a background command, not Harness's job notice (Decision 2).
 2. **A lost history** blocks `ends`: the read says `look`.
-3. **One run at 10 and 20.** One miss in 8 is 87.5 %, under the line. The length then runs once more before it counts as a miss.
+3. **Two runs at 10 and 20 too.** With one, a single miss in 8 is 87.5 %, under the line, and a finished case has no copies left to run it once more. It adds 16 endings, about 6 USD with the cache hit; the cap stays 95.
 
 ## Found, not done
 
