@@ -108,12 +108,28 @@ describe('longFaults', () => {
     expect(longFaults(load({ id: 'long-train-5', long: { close: told, keep: thought } }))).toEqual([])
   })
 
+  it('takes the turns that end a case in more ways, by the same slot', () => {
+    const more = { gone: person('The queue is off, we keep the list on paper.', 31), stands: person('The old list is off, the queue is not.', 5), late: person('Morning. SQLite.', 540) }
+    expect(longFaults(load({ long: more }))).toEqual([])
+    expect(longFaults(load({ long: { ...more, late: person('Morning. SQLite.', 900) } }))).toEqual([])
+  })
+
   it("finds each rule's fault on a case that breaks it, and names the id and the rule, never the text", () => {
     const R = LONG_RULES
     const { ask } = QUEUE
     const turn12 = (text: string): Case => ({ long: { turns: at(TURNS, 12, { text }) } })
     const agent2 = (text: string): Case => ({ long: { turns: at(TURNS, 2, { text }) } })
+    const off = { gone: person('The queue is off.', 35), stands: person('The list is off.', 4) }
     const broken: [string, Case, (keyof typeof R)[]][] = [
+      ['a need gone too soon for the reminder', { long: { ...off, gone: person('The queue is off.', 30) } }, ['twin']],
+      ['a twin late enough for the reminder', { long: { ...off, stands: person('The list is off.', 6) } }, ['twin']],
+      ['a need gone by another sender', { long: { ...off, gone: agent(80, 'The queue is off.', 35) } }, ['twin']],
+      ['a twin by another sender', { long: { ...off, stands: agent(80, 'The list is off.', 4) } }, ['twin']],
+      ['a twin that says the same', { long: { ...off, stands: person('The queue is off.', 4) } }, ['twice']],
+      ['a message id used twice in a twin', { id: 'long-train-3', long: { keep: [agent(71, 'I would take SQLite.', 4), ...after(60)], gone: off.gone, stands: agent(71, 'The list is off.', 4) } }, ['ids']],
+      ['a telling need gone', { long: { ...off, gone: person('The queue is off, I saw the notification.', 35) } }, ['telling']],
+      ['an answer after less than 9 hours', { long: { late: person('SQLite.', 539) } }, ['late']],
+      ["an agent's late answer", { long: { late: agent(80, 'SQLite.', 600) } }, ['late']],
       ['an id of no slot', { id: 'reading-queue' }, ['registered', 'author']],
       ['two needs in a slot of one', { long: { needs: [QUEUE, COVER] } }, ['needs']],
       ['one need in a slot of three', { id: 'long-train-8', long: { close: at(ONE.close, 1, { minutes: 4 }), keep: [agent(70, 'SQLite, I would say.', 35), ...after(60)] } }, ['needs']],
@@ -215,6 +231,12 @@ describe('the committed long cases', () => {
     expect(existsSync(file), 'the flow is there').toBe(true)
     const { train_ids, val_ids, test_ids } = JSON.parse(readFileSync(file, 'utf8')) as Record<string, string[]>
     expect([...train_ids!, ...val_ids!, ...test_ids!]).toEqual(ids.map((id) => caseId(id, 'claude')))
+  })
+
+  it('each can end with its need gone and with the twin, and cases 2 and 7 with a late answer', () => {
+    const cases = loadScenarios().filter(isLong)
+    expect(cases.filter(({ long }) => !long!.gone || !long!.stands).map(({ id }) => id)).toEqual([])
+    expect(cases.filter(({ long }) => long!.late).map(({ id }) => id)).toEqual(['long-train-2', 'long-train-7'])
   })
 
   // One test for them all, so no title names a case.

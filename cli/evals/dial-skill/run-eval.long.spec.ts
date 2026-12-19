@@ -422,6 +422,8 @@ describe('a pass refused', () => {
     ['long cases and others together', 'long-train-1,add-version-flag', [], 'long sessions run in a pass of their own'],
     ['--points with no long case', 'add-version-flag', ['--points', '10'], '--points is for long sessions'],
     ['an unknown point', 'long-train-1', ['--points', '10,30'], "--points takes 10, 20, 40, 40c; got '30'"],
+    ['--endings with no long case', 'add-version-flag', ['--endings', 'gone'], '--endings is for long sessions'],
+    ['an unknown ending', 'long-train-1', ['--endings', 'gone,left'], "--endings takes close, keep, gone, stands, late; got 'left'"],
     ['--follow-ups with a long case', 'long-train-1', ['--follow-ups'], 'long-train-1 is a long session: not with --follow-ups'],
   ])('%s: exit 2, nothing run', (_, cases, more, why) => {
     const { status, err } = bench.run('claude,oracle', cases, more)

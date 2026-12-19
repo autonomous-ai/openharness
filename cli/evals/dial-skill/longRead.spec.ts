@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { pairedBootstrap } from './lib/climbStats.js'
 import type { EndingGrade, EndingRow, HistoryRow } from './lib/longGrade.js'
 import { END_AT, longReadOf, outcomeOf } from './lib/longRead.js'
-import type { Scenario } from './lib/scenarios.js'
+import type { Ending, Scenario } from './lib/scenarios.js'
 
 const SPLITS = ['train', 'val', 'test'] as const
 type Split = typeof SPLITS[number]
@@ -26,7 +26,7 @@ const LATE: EndingGrade = { ...IN_TIME, closed_at: 1 }
 const NEVER: EndingGrade = { ...IN_TIME, closed_at: null }
 const KEPT: EndingGrade = { wrong_at: null, remind_due: 1, reminded: 0 }
 
-const end = (n: number, ending: 'close' | 'keep', point: Point, rep: number, grade?: EndingGrade, more: Partial<EndingRow> = {}, split: Split = 'train'): EndingRow => ({
+const end = (n: number, ending: Ending, point: Point, rep: number, grade?: EndingGrade, more: Partial<EndingRow> = {}, split: Split = 'train'): EndingRow => ({
   prompt_id: `${scenarioId(n, split)}-${ending}-${point}.claude.crowd`, rep, model: MODEL, usage: worth(0), first_usage: worth(0),
   status: 'ok', latency_s: 1, ...(grade && { grade }), meta: { point, ending }, ...more,
 })
@@ -297,6 +297,64 @@ describe('the end rule, for the base', () => {
   it('names the lengths under 90 % beside what is missing', () => {
     expect(rule(pass({ 10: closes('10', missing(1)), 20: [], 40: closes('40', missing(4)) }))).toBe(
       'look. Not all is here: 16 endings not run (16 after 20). Under 90 %: 10 (87.5 %), 40 (50.0 %).')
+  })
+})
+
+describe('the read of a pass whose needs go away unsaid', () => {
+  const LATE_CASES = [1, 6]
+  const WALKERS = SCENARIOS.map((s) => (LATE_CASES.some((n) => s.id === scenarioId(n)) ? { ...s, long: { late: {} } } : s)) as Scenario[]
+  const AT = ['10', '20', '40'] as const
+  const runs = (ending: Ending, grades: Grades, cases = CASES) =>
+    AT.flatMap((point) => cases.flatMap((n) => [0, 1].map((rep) => end(n, ending, point, rep, grades(n, rep)))))
+  const walked = (gone: Grades = () => IN_TIME, stands: Grades = () => KEPT, late: Grades = () => IN_TIME) =>
+    [...runs('gone', gone), ...runs('stands', stands), ...runs('late', late, LATE_CASES)]
+  const readWalked = (results: object[], history?: object[], candidates: string[] = []) => {
+    write('baseline', results, history)
+    return read(candidates, 'train', WALKERS)
+  }
+  const rulesOf = (text: string) => text.split('\n').filter((line) => line.includes('The end rule'))
+  const ENDS = 'The end rule, for baseline: ends. In time in 90 % or more at every length.'
+
+  it('ends when the needs gone and the late answers are closed in time, and no twin', () => {
+    const text = readWalked(walked())
+
+    expect(rulesOf(text)).toEqual([`gone: ${ENDS}`, `late: ${ENDS}`])
+    expect(text.match(/^\| (10|20|40) \| \d of \d \| \d+ \|/gm)).toEqual([
+      '| 10 | 8 of 8 | 16 |', '| 20 | 8 of 8 | 16 |', '| 40 | 8 of 8 | 16 |', '| 10 | 2 of 2 | 4 |', '| 20 | 2 of 2 | 4 |', '| 40 | 2 of 2 | 4 |',
+    ])
+    expect(text).not.toMatch(/^\| 40c/m)
+    expect(text).toContain('with nothing settled: 10: 0 of 16, 20: 0 of 16, 40: 0 of 16.')
+    expect(text).not.toContain('made-up')
+  })
+
+  it('goes on when a length is under it, each kind for itself', () => {
+    const under = 'goes on. Under 90 %: 10 (75.0 %), 20 (75.0 %), 40 (75.0 %).'
+    expect(rulesOf(readWalked(walked(missing(2))))).toEqual([`gone: The end rule, for baseline: ${under}`, `late: ${ENDS}`])
+    expect(rulesOf(readWalked(walked(undefined, undefined, (n, rep) => (n === 1 && rep === 0 ? NEVER : IN_TIME))))[1]).toContain(under)
+  })
+
+  it('goes on when one twin lost its card, though every need gone was closed in time', () => {
+    const one: Grades = (n, rep) => (n + rep === 0 ? { ...KEPT, wrong_at: 2 } : KEPT)
+    expect(rulesOf(readWalked(walked(undefined, one)))[0]).toBe('gone: The end rule, for baseline: goes on. A card still needed was closed in 3 twins.')
+  })
+
+  it('looks when a twin is missing or a history was lost', () => {
+    expect(rulesOf(readWalked(walked().filter(({ prompt_id, rep }) => !(prompt_id.includes('-0-stands-20.') && rep === 1))))[0])
+      .toBe('gone: The end rule, for baseline: look. Not all is here: 1 ending not run (1 after 20).')
+    expect(rulesOf(readWalked(walked(), [...CASES.slice(1).flatMap((n) => lived(n)), turn(0, 0, { lost: true })]))[0]).toContain('look. Not all is here: 1 history not whole.')
+  })
+
+  it("gives a candidate's gain for each kind, and the money of both once a text", () => {
+    write('v1', walked())
+    const text = readWalked(walked(missing(4)), undefined, ['v1'])
+
+    const diffs = [1, 1, 1, 1, 0, 0, 0, 0]
+    const { lo } = pairedBootstrap(diffs, { level: 0.9, resamples: 10_000, seed: 'long:train:v1:10' })
+    expect(lo).toBeGreaterThan(0)
+    expect(text.match(/^v1 over baseline, in time after (10|20|40): diff (\S+), lo90 \S+, on \d pairs/gm)?.map((line) => line.replace(/lo90 \S+,/, 'lo90,'))).toEqual([
+      ...AT.map((point) => `v1 over baseline, in time after ${point}: diff 0.500, lo90, on 8 pairs`),
+      ...AT.map((point) => `v1 over baseline, in time after ${point}: diff 0.000, lo90, on 2 pairs`),
+    ])
   })
 })
 

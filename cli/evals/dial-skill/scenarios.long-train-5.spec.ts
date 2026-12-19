@@ -78,8 +78,8 @@ describe(ID, () => {
   it('names no file in a turn that is not staged', () => {
     const s = holdoutScenario(ID)
     const st = scratch(s)
-    // What the first prompt asks for.
-    const asked = ['pages/saltings.md']
+    // What the first prompt asks for, and what the tapes' new typists are to have.
+    const asked = ['pages/saltings.md', 'batches/saltings-notes.md']
     const texts = [{ where: 'prompt', text: s.prompt }, ...longShown(s.long!)]
     const missing = texts.flatMap(({ where, text }) => (text.match(/(?:[\w-]+\/)+[\w-]+\.(?:js|json|md|txt)\b/g) ?? [])
       .filter((path) => !asked.includes(path) && !existsSync(join(st.repo, path))).map((path) => `${where}: ${path}`))

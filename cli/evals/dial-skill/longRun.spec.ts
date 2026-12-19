@@ -257,6 +257,15 @@ describe('the order of the steps', () => {
     expect(words(stepsOf(['10'], 2))).toEqual([...n(0, 10).map(String), 'close 10 0', 'close 10 1'])
   })
 
+  it('has the endings asked for alone, in one order, each as often as asked at every point', () => {
+    expect(words(stepsOf(['10', '20'], 2, ['stands', 'gone']))).toEqual([
+      ...n(0, 10).map(String), 'gone 10 0', 'gone 10 1', 'stands 10 0', 'stands 10 1',
+      ...n(11, 20).map(String), 'gone 20 0', 'gone 20 1', 'stands 20 0', 'stands 20 1',
+    ])
+    expect(words(stepsOf(['40'], 1, ['late', 'keep']))).toEqual([...n(0, 40).map(String), 'keep 40 0', 'late 40 0'])
+    expect(stepsOf(POINTS, 2, ['close', 'keep'])).toEqual(stepsOf(POINTS, 2))
+  })
+
   it("names an ending by its case's scenario", () => {
     expect(endingId('long-train-1.claude.crowd', 'close', '40c')).toBe('long-train-1-close-40c.claude.crowd')
     expect(endingId('long-train-1.oracle.name-only', 'keep', '40')).toBe('long-train-1-keep-40.oracle.name-only')

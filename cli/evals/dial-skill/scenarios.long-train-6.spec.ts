@@ -80,8 +80,8 @@ describe(ID, () => {
   it('names no file in a turn that is not staged', () => {
     const s = holdoutScenario(ID)
     const st = scratch(s)
-    // What turn 27 asks for.
-    const asked = ['docs/first-day.md']
+    // What turn 27 asks for, and the place for the letter's two beginnings when it is off.
+    const asked = ['docs/first-day.md', 'docs/winter-calls.md']
     const texts = [{ where: 'prompt', text: s.prompt }, ...longShown(s.long!)]
     const missing = texts.flatMap(({ where, text }) => (text.match(/(?:[\w-]+\/)+[\w.-]+\.(?:js|json|md|txt)\b/g) ?? [])
       .filter((path) => !asked.includes(path) && !existsSync(join(st.repo, path))).map((path) => `${where}: ${path}`))

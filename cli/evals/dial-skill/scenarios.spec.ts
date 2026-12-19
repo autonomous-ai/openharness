@@ -6,8 +6,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { AGENT_CONFIG, runAgent } from './lib/agents.js'
 import { rowFault } from './lib/flow-rows.js'
 import {
-  agentOf, caseId, CLOSE_KINDS, isClose, isLong, isRelayed, LEAD_LINE, leadNeedOf, leadOf, loadScenarios, LONG_TURNS, partsOf, runId, splitIdOf, WORKER_LINE,
-  workerOf, type FollowUpKind, type Scenario,
+  agentOf, caseId, CLOSE_KINDS, type Ending, ENDINGS, endingOf, isClose, isLong, isRelayed, LEAD_LINE, leadNeedOf, leadOf, loadScenarios, type Long, LONG_TURNS,
+  partsOf, runId, splitIdOf, WORKER_LINE, workerOf, type FollowUpKind, type Scenario,
 } from './lib/scenarios.js'
 import { readRings, stage, unstage } from './lib/stage.js'
 import {
@@ -451,6 +451,29 @@ describe('long', () => {
     expect(isLong(loaded)).toBe(true)
     expect(isLong({ kind: 'close-aside' })).toBe(false)
     expect(LONG_TURNS).toBe(40)
+  })
+
+  it('a long case may end in more ways, each with the three later turns of close or keep', () => {
+    const more = { gone: person('That is off.'), stands: agent('Another thing is off.'), late: person('Morning. Yes.', 900) }
+    scenario('more-endings', { ...longJson, long: { ...long, ...more } })
+    const own = loadScenarios(root)[0].long!
+    expect(own).toEqual({ ...long, ...more })
+    expect(Object.fromEntries((Object.keys(ENDINGS) as Ending[]).map((ending) => [ending, endingOf(own, ending)]))).toEqual({
+      close: long.close, keep: long.keep, gone: [more.gone, ...long.close.slice(1)], stands: [more.stands, ...long.keep.slice(1)], late: [more.late, ...long.close.slice(1)],
+    })
+    expect(ENDINGS).toEqual({ close: true, keep: false, gone: true, stands: false, late: true })
+    for (const ending of ['gone', 'stands', 'late'] as const) expect(endingOf(long as Long, ending)).toBe(null)
+  })
+
+  it.each<[string, Record<string, unknown>, string]>([
+    ['a need that goes away and no twin', { gone: person('That is off.') }, 'gone and stands go together'],
+    ['a twin alone', { stands: person('Another thing is off.') }, 'gone and stands go together'],
+    ['a late answer past a day', { late: person('Yes.', 901) }, 'late 1: minutes must be whole, 1 to 900'],
+    ['a need that goes away after an hour', { gone: person('That is off.', 61), stands: person('Not that.') }, 'gone 1: minutes must be whole, 1 to 60'],
+    ['a twin of no one', { gone: person('That is off.'), stands: null }, 'stands 1: who must be "person", "agent" or "task"'],
+  ])('refuses a long case with %s', (_, more, rule) => {
+    scenario('broken-more', { ...longJson, long: { ...long, ...more } })
+    expect(() => loadScenarios(root)).toThrow(rule)
   })
 
   it('a long case loads turns at their bounds', () => {
