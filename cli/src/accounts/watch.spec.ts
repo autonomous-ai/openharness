@@ -807,6 +807,27 @@ describe('a watch that ends', () => {
     expect([watches, lines]).toEqual([[], []])
   })
 
+  /** [written] comes once the file was asked its size, and before the watch that look starts. */
+  const asItStarts = (written: string): void => {
+    vi.mocked(pathToWatch).mockImplementationOnce((at) => { appendFileSync(at, written); return at })
+  }
+  it('what is written as it is started again, before it stands: the stop is told', async () => {
+    follow.row(row())
+    await quiet()
+    watches[0].fail('EPERM')
+    asItStarts(REFUSED)
+    await passed(wait(1))
+    expect([stops.length, vi.getTimerCount()]).toEqual([1, 0])
+  })
+
+  it('what is written so in a new file that was empty: the stop is told', async () => {
+    writeFileSync(path, '')
+    asItStarts(BEFORE + REFUSED)
+    follow.row(row())
+    await quiet()
+    expect([stops.length, vi.getTimerCount()]).toEqual([1, 0])
+  })
+
   it('after it was closed: nobody is told', async () => {
     follow.row(row())
     await quiet()
