@@ -2,12 +2,17 @@
 /// gone on every window once it is answered, wherever that was.
 library;
 
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/accounts/accounts_models.dart';
 import 'package:harness/core/models.dart';
 import 'package:harness/notify/alert_sounds.dart';
 import 'package:harness/state/app_state.dart';
 import 'package:harness/state/notification_inbox.dart';
+import 'package:harness/widgets/notification_inbox.dart';
 import 'package:harness/ws/ws_conn.dart';
 
 import 'swarm_state_test.dart' show createApp;
@@ -31,6 +36,10 @@ class _Daemon extends WsConn {
 
   final sent = <(String, _Json)>[];
 
+  /// Its accounts, each by its id and the person's name for it, once [reading] completes.
+  Map<String, String?> accounts = const {};
+  Completer<void>? reading;
+
   @override
   bool get isReady => true;
 
@@ -42,12 +51,28 @@ class _Daemon extends WsConn {
     String type, {
     _Json payload = const {},
     Duration timeout = const Duration(seconds: 20),
-  }) async => type == 'accounts_switch'
-      ? throw WsRequestFailure(
-          responseType: '${type}_result',
-          code: 'STALE_STOP',
-        )
-      : const {};
+  }) async {
+    if (type == 'accounts_switch') {
+      throw WsRequestFailure(
+        responseType: '${type}_result',
+        code: 'STALE_STOP',
+      );
+    }
+    if (type != 'accounts_list' || accounts.isEmpty) return const {};
+    await reading?.future;
+    return {
+      'engines': [
+        for (final engine in ['claude', 'codex'])
+          {
+            'engine': engine,
+            'accounts': [
+              for (final MapEntry(key: id, value: name) in accounts.entries)
+                {'id': id, 'key': id, 'name': name, 'state': 'in'},
+            ],
+          },
+      ],
+    };
+  }
 
   @override
   Future<bool> sendTerminalFrame(String type, _Json payload) async {
@@ -57,7 +82,7 @@ class _Daemon extends WsConn {
 }
 
 class _Window {
-  _Window({WsConn? daemon}) {
+  _Window({_Daemon? daemon}) {
     app = createApp(
       connectionForTest: daemon == null ? null : (_) => daemon,
       connected: daemon != null,
@@ -109,6 +134,48 @@ class _Window {
       ],
     },
   });
+
+  static final _row = find.byKey(const ValueKey('notification:m/a1'));
+
+  /// Opens Needs you.
+  Future<void> open(WidgetTester tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: NotificationInbox(
+            app: app,
+            onOpen: (_) async => false,
+            onClose: () {},
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+  }
+
+  /// What its entry says under the agent's name, in the list, its tooltip and to a screen reader.
+  Future<String> said(WidgetTester tester) async {
+    // What the window reads of an agent as a frame comes waits a moment.
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump();
+    final line = tester
+        .widgetList<Text>(
+          find.descendant(of: _row, matching: find.byType(Text)),
+        )
+        .elementAt(1)
+        .data!;
+    final about = tester
+        .widget<Tooltip>(
+          find.descendant(of: _row, matching: find.byType(Tooltip)).first,
+        )
+        .message;
+    expect(about, 'Builder\n$line');
+    expect(
+      find.bySemanticsLabel('Builder, Needs input, $line'),
+      findsOneWidget,
+    );
+    return line;
+  }
 
   Future<void> closed(String id) => app.handleEventForTest('m', {
     'type': 'commander_question_close',
@@ -250,6 +317,89 @@ void main() {
       await w.question('q');
       expect(w.inbox, isEmpty);
       expect(w.alerts, 1);
+    });
+  });
+
+  group('its entry says the limit first, then where', () {
+    for (final (engine, lab) in [
+      ('claude', 'Claude Code'),
+      ('codex', 'Codex'),
+    ]) {
+      testWidgets('of a $lab agent, until it is answered', (tester) async {
+        final w = _Window(
+          daemon: _Daemon()..accounts = {'default': 'Ada', 'work': 'Work'},
+        );
+        const limit = 'System default hit its limit · Test host';
+        await w.account(_choice, engine: engine);
+        await w.open(tester);
+        expect(await w.said(tester), limit);
+        await w.account({
+          ..._choice,
+          'commands': 2,
+          'resetsAt': DateTime.now()
+              .add(const Duration(hours: 2))
+              .millisecondsSinceEpoch,
+        }, engine: engine);
+        expect(await w.said(tester), limit);
+        // The engine's own question is about it as well.
+        await w.question('q');
+        expect(await w.said(tester), limit);
+        await w.account({..._choice, 'show': 'none'}, engine: engine);
+        expect(
+          await w.said(tester),
+          'Every $lab account is at its limit · Test host',
+        );
+        await w.account({
+          ..._choice,
+          'show': 'refused',
+          'why': 'went_back',
+        }, engine: engine);
+        expect(await w.said(tester), limit);
+        await w.account({
+          ..._choice,
+          'from': 'work',
+          'stop': 'stop-2',
+        }, engine: engine);
+        expect(await w.said(tester), 'Work hit its limit · Test host');
+      });
+    }
+
+    testWidgets('before its name is known it is this account', (tester) async {
+      final reading = Completer<void>();
+      final w = _Window(
+        daemon: _Daemon()
+          ..accounts = {'default': null}
+          ..reading = reading,
+      );
+      await w.account(_choice);
+      await w.open(tester);
+      expect(await w.said(tester), 'This account hit its limit · Test host');
+      reading.complete();
+      expect(await w.said(tester), 'System default hit its limit · Test host');
+    });
+
+    testWidgets('a long one is cut at its end', (tester) async {
+      final name = 'The account of the lab ' * 6;
+      final w = _Window(
+        daemon: _Daemon()..accounts = {'default': null, 'long': name},
+      );
+      await w.account({..._choice, 'from': 'long'});
+      await w.open(tester);
+      final line = await w.said(tester);
+      expect(line, endsWith(' hit its limit · Test host'));
+      final drawn = tester.renderObject<RenderParagraph>(
+        find.descendant(of: find.text(line), matching: find.byType(RichText)),
+      );
+      expect(drawn.didExceedMaxLines, isTrue);
+      expect(drawn.overflow, TextOverflow.ellipsis);
+    });
+
+    testWidgets('a question at no limit says where alone', (tester) async {
+      final w = _Window(daemon: _Daemon());
+      await w.account(null);
+      await w.question('q');
+      await w.open(tester);
+      expect(await w.said(tester), 'Test host');
     });
   });
 
