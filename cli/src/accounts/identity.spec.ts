@@ -34,8 +34,8 @@ beforeEach(() => {
   logged = []
   for (const level of ['log', 'info', 'warn', 'error'] as const) vi.spyOn(console, level).mockImplementation((...line) => { logged.push(line.map(String).join(' ')) })
 })
-afterEach(() => {
-  answers()
+afterEach(async () => {
+  await answers()
   vi.useRealTimers()
   vi.restoreAllMocks()
   rmSync(root, { recursive: true, force: true })

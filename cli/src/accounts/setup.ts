@@ -13,7 +13,7 @@ import { pooled } from '../lib/github.js'
 import { errorKind } from '../lib/log.js'
 import { staysInside, within } from '../lib/pathContainment.js'
 import { atomicWriteFileAsync, atomicWriteJsonAsync, jsonObject, requireState } from '../lib/secureState.js'
-import { answered } from './answered.js'
+import { answered, answeredAt } from './answered.js'
 import { claudeSetup } from './claudeSetup.js'
 import { codexSetup } from './codexSetup.js'
 import { COPIES_AT_ONCE, copyFile, hashOf, makeLink, readSettings, removePart } from './files.js'
@@ -105,7 +105,7 @@ export function prepareSetup(account: Account, source: string, deps: SetupDeps):
 async function bringSetup(id: string, engine: AccountEngine, home: string, part: EngineSetup, source: string,
   { dataDir, env, most = MOST }: SetupDeps): Promise<SetupResult> {
   const started = performance.now()
-  const [real, realHome] = [await answered(source, () => realFolder(source)), await realFolder(home)]
+  const [real, realHome] = [await answered(source, () => realFolder(source)), await answered(home, () => realFolder(home))]
   if (real === null || realHome === null) return { changed: 0, left: 0 }
   const paths: SetupFolders = { source, real, home }
   const recordFile = join(dataDir, 'accounts-setup', `${id}.json`)
@@ -322,7 +322,7 @@ async function filesOf({ part, source, real, home, logins, most, leave, failed }
    *  to the account's own copy; any other leads where it leads now. A [folder]'s is a junction on Windows, which says a
    *  whole path whatever it is given: it is given that, to be known again. */
   async function targetOf(path: string, folder: boolean): Promise<string> {
-    const from = join(source, path), text = await answered(from, () => readlink(from))
+    const from = join(real, path), text = await answeredAt(from, () => readlink(from))
     const whole = folder && process.platform === 'win32'
     if (isAbsolute(text)) return whole ? resolve(text) : text
     const inside = posix.join(posix.dirname(path), text.split(sep).join('/'))
@@ -333,11 +333,11 @@ async function filesOf({ part, source, real, home, logins, most, leave, failed }
   /** False once it is past the files it may look at. */
   async function visit(path: string): Promise<boolean> {
     if (stays(path)) return true
-    const from = join(source, path)
+    const from = join(real, path)
     try {
-      const look = await answered(from, () => lstat(from))
+      const look = await answeredAt(from, () => lstat(from))
       if (look.isSymbolicLink()) {
-        const [there, target] = await answered(from, () => Promise.all([stat(from), realpath(from)]))
+        const [there, target] = await answered(from, async () => [await stat(from), await realpath(from)] as const)
         if (!there.isFile() && !there.isDirectory() || leadsToLogin(target)) return true
         if (found.length === most.files) return past()
         const folder = there.isDirectory()
@@ -351,7 +351,7 @@ async function filesOf({ part, source, real, home, logins, most, leave, failed }
         }
       } else if (look.isDirectory()) {
         if (++folders > most.files) return past()
-        for (const name of (await answered(from, () => readdir(from))).sort()) if (!await visit(`${path}/${name}`)) return false
+        for (const name of (await answeredAt(from, () => readdir(from))).sort()) if (!await visit(`${path}/${name}`)) return false
       }
     } catch (error) {
       if (!NOTHING_THERE.has(codeOf(error))) failed(error)

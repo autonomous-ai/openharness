@@ -53,7 +53,7 @@ beforeEach(() => {
   for (const level of ['log', 'info', 'warn', 'error'] as const) vi.spyOn(console, level).mockImplementation((...line) => { logged.push(line.map(String).join(' ')) })
 })
 afterEach(async () => {
-  answers()
+  await answers()
   // A test that failed as a copy waited leaves its call under way, and the next test's would be answered by it.
   for (const open of held.splice(0)) open()
   await Promise.allSettled(asked.splice(0))

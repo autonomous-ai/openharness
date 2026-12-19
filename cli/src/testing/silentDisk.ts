@@ -1,6 +1,6 @@
 /**
  * A disk that doesn't answer, as a network volume whose computer is off: whoever asks for [path], or for anything below
- * it, by whatever link, waits until [answers]. [asks]: which of its questions do. `most`: how many waited at once, each on
+ * it, by whatever link, waits until [answers], whose promise ends once each has its answer. [asks]: which of its questions do. `most`: how many waited at once, each on
  * a file thread of the process. In a spec:
  * `vi.mock('node:fs/promises', async (real) => (await import('../testing/silentDisk.js')).withSilentDisk(await real()))`.
  * So nothing that asks for a file with that module is imported here.
@@ -17,14 +17,23 @@ const OF_THE_LINK = new Set<string>(['lstat', 'readlink'])
 export const VOLUME = process.platform === 'win32' ? '\\\\computer.invalid\\share' : '/Volumes/computer.invalid'
 
 export const silentDisk = { path: '', asks: ASKS as readonly string[], asked: [] as string[], waiting: [] as (() => void)[], most: 0 }
+const under = new Set<Promise<unknown>>()
 
-export function answers(): void {
+export async function answers(): Promise<void> {
   Object.assign(silentDisk, { path: '', asks: ASKS, asked: [], most: 0 })
   for (const go of silentDisk.waiting.splice(0)) go()
+  while (under.size) await Promise.allSettled(under)
 }
 
 export function withSilentDisk(actual: typeof FsPromises): typeof FsPromises {
-  const asks = ASKS.map((name) => [name, async (path: string, ...rest: unknown[]) => {
+  const asks = ASKS.map((name) => [name, (path: string, ...rest: unknown[]) => {
+    const asked = ask(name, path, rest)
+    under.add(asked)
+    const over = (): void => { under.delete(asked) }
+    asked.then(over, over)
+    return asked
+  }])
+  async function ask(name: typeof ASKS[number], path: string, rest: unknown[]): Promise<unknown> {
     if (silentDisk.path && silentDisk.asks.includes(name) && `${leadsTo(path, OF_THE_LINK.has(name))}${sep}`.startsWith(`${leadsTo(silentDisk.path, true)}${sep}`)) {
       silentDisk.asked.push(`${name} ${path}`)
       await new Promise<void>((go) => {
@@ -33,7 +42,7 @@ export function withSilentDisk(actual: typeof FsPromises): typeof FsPromises {
       })
     }
     return (actual[name] as (...args: unknown[]) => Promise<unknown>)(path, ...rest)
-  }])
+  }
   return { ...actual, ...Object.fromEntries(asks) }
 }
 

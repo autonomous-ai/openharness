@@ -4,13 +4,13 @@
  * folder another app manages is not offered: it is added by its path. Those lists wait for the disk, which nothing of the
  * accounts service may (files.guard.spec.ts).
  */
-import { readdir, stat } from 'node:fs/promises'
+import { access, lstat, open, readdir, realpath, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { harnessPath } from '../config/harnessHome.js'
 import { profileFor } from '../lib/claudeHomes.js'
-import { discoverCodexProfiles } from '../lib/codexProfileDiscovery.js'
+import { discoverCodexProfiles, type DiscoveryFs } from '../lib/codexProfileDiscovery.js'
 import { profileLabel } from '../lib/codexProfiles.js'
-import { answered } from './answered.js'
+import { answered, answeredAt, close, leadsTo } from './answered.js'
 import { defaultFolders, linkedFolders, see } from './store.js'
 import type { Account, AccountEngine } from './types.js'
 
@@ -20,13 +20,32 @@ export interface Offered { path: string; label: string }
 const OFFERED_MAX = 32
 const ENTRIES_MAX = 512
 
+/** The disk as Codex's search asks it. It looks at each command on PATH, so only those that are a link are followed. */
+const DISK: DiscoveryFs = {
+  readdir: (path) => answered(path, () => readdir(path)),
+  access: (path) => answered(path, () => access(path)),
+  stat: async (path) => {
+    const there = await answeredAt(path, () => lstat(path))
+    return there.isSymbolicLink() ? answered(path, () => stat(path)) : there
+  },
+  realpath: (path) => answered(path, () => realpath(path)),
+  open: async (path) => {
+    const place = await leadsTo(path)
+    const file = await answeredAt(place, () => open(path, 'r'), (late) => { void close(place, late) })
+    return {
+      read: (...piece) => answeredAt(place, () => file.read(...piece)),
+      close: () => close(place, file),
+    }
+  },
+}
+
 /** [added]: the engine's accounts. Neither one of theirs is offered, by whatever path, nor System default's folder. */
 export async function offeredFolders(
   engine: AccountEngine, added: readonly Account[], { home, environment }: { home: string; environment: NodeJS.ProcessEnv },
 ): Promise<Offered[]> {
   const taken = await Promise.all([...added.flatMap((account) => account.home ?? []), ...defaultFolders(engine, home, environment)].map(see))
   const reals = new Set(taken.flatMap((each) => each?.real ?? []))
-  const named = engine === 'claude' ? await claudeFolders(home) : (await discoverCodexProfiles({ home, environment: defined(environment) })).paths
+  const named = engine === 'claude' ? await claudeFolders(home) : (await discoverCodexProfiles({ home, environment: defined(environment) }, { fs: DISK })).paths
   const offered: Offered[] = []
   for (const each of await Promise.all([...linkedFolders(engine), ...named].map(see))) {
     if (!each || reals.has(each.real)) continue

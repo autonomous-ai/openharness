@@ -12,7 +12,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { openTranscript } from '../engines/kit/transcriptOpen.js'
 import { RENAME_TRIES, RENAME_WAIT_MS } from '../lib/secureState.js'
 import { settingsText } from '../lib/settingsText.js'
-import { answered, isNoAnswer } from './answered.js'
+import { answered, answeredAt, close, isNoAnswer } from './answered.js'
 
 const PIECE_BYTES = 1024 * 1024
 export const COPIES_AT_ONCE = 4
@@ -117,21 +117,15 @@ type Pieces = (piece: Buffer, take?: (length: number) => Promise<void>) => Promi
 
 /** [work] with [from] open, each question to its disk given its time. */
 async function reading<T>(from: string, openFrom: (path: string) => Promise<FileHandle>, work: (there: Stats, each: Pieces) => Promise<T>): Promise<T> {
-  const source = await answered(from, () => openFrom(from), (late) => { late.close().catch(() => {}) })
-  let asked: Promise<unknown> | undefined
-  const ask = <A>(question: () => Promise<A>): Promise<A> => answered(from, () => {
-    const answer = question()
-    asked = answer
-    return answer
-  })
+  const source = await answeredAt(from, () => openFrom(from), (late) => { void close(from, late) })
   try {
-    const there = await ask(() => source.stat())
+    const there = await answeredAt(from, () => source.stat())
     return await work(there, async (piece, take) => {
       const hash = createHash('sha256')
       let bytes = 0
       // To its size as it was opened: one that is written meanwhile is never chased.
       while (bytes < there.size) {
-        const { bytesRead } = await ask(() => source.read(piece, 0, Math.min(piece.length, there.size - bytes), bytes))
+        const { bytesRead } = await answeredAt(from, () => source.read(piece, 0, Math.min(piece.length, there.size - bytes), bytes))
         if (!bytesRead) break
         hash.update(piece.subarray(0, bytesRead))
         await take?.(bytesRead)
@@ -139,22 +133,17 @@ async function reading<T>(from: string, openFrom: (path: string) => Promise<File
       }
       return { bytes, sha256: hash.digest('hex') }
     })
-  } finally {
-    // What is under way holds it. One that has not answered is not waited for, and what was read stands, closed or not.
-    const closed = Promise.resolve(asked).catch(() => {}).then(() => source.close())
-    closed.catch(() => {})
-    await answered(from, () => closed).catch(() => {})
-  }
+  } finally { await close(from, source) }
 }
 
-/** The hash of what [path] holds, as a copy of it answers it. */
+/** The hash of what [path] holds, as a copy of it answers it. No link is on its way either. */
 export function hashOf(path: string): Promise<string> {
   return inTurn(false, (piece) => reading(path, openTranscript, async (_, each) => (await each(piece)).sha256))
 }
 
 /**
- * [from] as [to], whole or not at all: written beside its place as `<to>.harness-part`, flushed and its size checked, then
- * renamed. A failure leaves no part, and what was at [to] as it was. [to]'s folder is there already. `mode`: the source's
+ * [from], which has no link on its way, as [to], whole or not at all: written beside its place as `<to>.harness-part`,
+ * flushed and its size checked, then renamed. A failure leaves no part, and what was at [to] as it was. [to]'s folder is there already. `mode`: the source's
  * unless given. `size`: the source's where it is known, so that a small one is copied beside others; no two of those to one
  * name. Rejects with the system's own code (`ENOSPC`), and with `ETIMEDOUT` for a source that stops answering.
  */

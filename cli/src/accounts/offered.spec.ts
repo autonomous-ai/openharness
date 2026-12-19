@@ -21,8 +21,8 @@ beforeEach(() => {
   mkdirSync(home)
   environment = { PATH: join(root, 'bin') }
 })
-afterEach(() => {
-  answers()
+afterEach(async () => {
+  await answers()
   rmSync(root, { recursive: true, force: true })
   for (const file of [CLAUDE_LINKED, CODEX_LINKED]) rmSync(file, { force: true })
 })
@@ -100,7 +100,8 @@ it.skipIf(process.platform === 'win32')("holds two file threads at most, also wh
     linkCodexProfile(join(dead, name))
     symlinkSync(join(dead, `${name}.sh`), join(environment.PATH, name))
   }
-  silentDisk.path = dead
+  // Each is there by its name, and is asked for what it is.
+  Object.assign(silentDisk, { path: dead, asks: ['stat'] })
   await offered('codex')
   expect(silentDisk.most).toBe(2)
 }, 10_000)

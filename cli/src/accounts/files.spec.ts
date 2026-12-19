@@ -22,8 +22,8 @@ beforeEach(() => {
   to = join(dir, 'to')
   part = join(dir, 'to.harness-part')
 })
-afterEach(() => {
-  answers()
+afterEach(async () => {
+  await answers()
   vi.useRealTimers()
   rmSync(dir, { recursive: true, force: true })
 })
@@ -224,14 +224,16 @@ describe('a disk that does not answer', () => {
 })
 
 describe('a source whose close', () => {
+  let go = (): void => {}
+  afterEach(() => go())
   it.each<[string, () => Promise<void>]>([
     ['fails', () => Promise.reject(failed('EIO'))],
-    ['does not answer', () => new Promise(() => {})],
+    ['does not answer', () => new Promise((resolve) => { go = resolve })],
   ])('%s is copied all the same, and the next one after it', async (_, close) => {
     const content = put(10)
     const { io } = handles({ from: (handle) => {
       const real = handle.close.bind(handle)
-      handle.close = async () => { await real(); closing = true; return close() }
+      handle.close = async () => { await real(); if (!closing) { closing = true; await close() } }
     } })
     let closing = false
     put(10, join(dir, 'other'))
@@ -262,16 +264,16 @@ describe('small files, four at once', () => {
     const pieces = new Set<string>()
     let [under, most] = [0, 0]
     const { io } = handles({
-      from: (handle) => through(handle, 'read', async (read, buffer, ...piece) => {
-        const answer = await read(buffer, ...piece)
+      part: (handle) => through(handle, 'write', async (write, buffer, ...piece) => {
         pieces.add(`${buffer.byteOffset} of ${buffer.buffer.byteLength}`)
         await met()
-        return answer
+        return write(buffer, ...piece)
       }),
     })
     await Promise.all(files.map(({ name }) => copyFile(join(dir, name), join(dir, `${name}2`), {
       size: 1000,
       io: {
+        ...io,
         openFrom: (path) => { most = Math.max(most, ++under); return io.openFrom!(path) },
         rename: async (a, b) => { await rename(a, b); under-- },
       },

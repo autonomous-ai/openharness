@@ -14,8 +14,8 @@ const posix = process.platform !== 'win32'
 const late = { status: 'rejected', reason: expect.objectContaining({ code: 'ETIMEDOUT' }) }
 let dir = ''
 beforeEach(() => { dir = realpathSync(mkdtempSync(join(tmpdir(), 'accounts-answered-'))) })
-afterEach(() => {
-  answers()
+afterEach(async () => {
+  await answers()
   rmSync(dir, { recursive: true, force: true })
 })
 const folder = (name: string): string => { mkdirSync(join(dir, name)); return join(dir, name) }
@@ -76,7 +76,7 @@ describe('one volume that does not answer', () => {
 
 it('with several that do not answer, a healthy folder is missed until one has', async () => {
   for (const name of ['a', 'b', 'c']) folder(name)
-  silentDisk.path = dir
+  Object.assign(silentDisk, { path: dir, asks: ['stat'] })
   const asked = Promise.allSettled(['a', 'b', 'c'].map((name) => answered(join(dir, name), () => stat(join(dir, name)))))
   expect(await asked).toEqual([late, late, late])
   expect(silentDisk.most).toBe(2)

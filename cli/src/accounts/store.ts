@@ -18,6 +18,7 @@ import { ACCOUNT_MACHINES_MAX } from '../lib/accountDial.js'
 import { accountHome } from '../lib/accountHome.js'
 import { profileId, readLinkedPaths } from '../lib/claudeHomes.js'
 import { readLinkedCodexHomes } from '../lib/codexHomes.js'
+import { NETWORK_ERRORS } from '../lib/folderCheck.js'
 import { warmLoginShellEnvironment } from '../lib/loginShellEnv.js'
 import { AtomicWriteUnconfirmed, atomicWriteJsonAsync, jsonObject, probeState, requireState } from '../lib/secureState.js'
 import { answered } from './answered.js'
@@ -384,19 +385,21 @@ interface Seen { home: string; path: string; real: string }
 /** Looks at one folder: null when it isn't there. One on a volume that doesn't answer counts as gone (answered.ts): every
  *  change waits for the look before it. */
 export const see = (home: string): Promise<Seen | null> => ask(home).catch(() => null)
-const ask = (home: string): Promise<Seen | null> => answered(home, () => seenAt(home))
+const ask = async (home: string): Promise<Seen | null> =>
+  // On Windows it also keeps a network path from being asked for.
+  homeIsAbsolute(home) ? answered(home, () => seenAt(home)) : null
 
 const realPathAsGiven = promisify(realpathAsGiven)
 
 async function seenAt(home: string): Promise<Seen | null> {
-  // On Windows it also keeps a network path from being asked for.
-  if (!homeIsAbsolute(home)) return null
   try {
     if (!(await stat(home)).isDirectory()) return null
     const path = await realPathAsGiven(home)
     // Some Windows drives can't say a folder's own case.
     return { home, path, real: await realpath(home).catch(() => path) }
-  } catch {
+  } catch (error) {
+    // Windows remembers for a while that a computer didn't answer, and says so at once.
+    if (NETWORK_ERRORS.has((error as NodeJS.ErrnoException).code ?? '')) throw error
     return null
   }
 }

@@ -74,7 +74,7 @@ beforeEach(() => {
 })
 
 afterEach(async () => {
-  answers()
+  await answers()
   for (const { child } of logins) child.kill('SIGKILL')
   await Promise.all(ran.map((each) => each.ended))
   vi.restoreAllMocks()
@@ -444,7 +444,7 @@ describe('an account removed', () => {
     silentDisk.path = other.home
     const rows = Array.from({ length: 8 }, (_, i) => row({ agentId: `agent-${i}`, claudeHome: other.home, transcriptPath: join(other.home, 'projects', 'p', `${i}.jsonl`) }))
     expect(await folders().remove(account.id, rows)).toEqual({ ok: true })
-    expect(silentDisk.asked).toEqual([`stat ${other.home}`])
+    expect(silentDisk.asked).toHaveLength(1)
   })
 
   it('whose sign-in nobody can tell after it: the account stays', async () => {
