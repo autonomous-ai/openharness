@@ -1,0 +1,477 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Phone voice: words while you speak (#5723)</title>
+<style>
+  /* Tim's phone look, from mobile/lib/phone (tty.dart, voice_mic_face.dart) and terminal_theme.dart. */
+  :root {
+    --mono: "SF Mono", ui-monospace, Menlo, Monaco, monospace;
+    --sans: -apple-system, "SF Pro Text", system-ui, sans-serif;
+  }
+  body[data-theme="dark"] {
+    --ground: #181818; --text: #ffffff; --dim: #666666; --faint: #939393; --selected: #353535;
+    --card: #1e1e1e; --panel: #141414; --green: #0dbc79; --red: #cd3131; --yellow: #e5e510; --cyan: #11a8cd;
+    --blue: #3b8eea; --onfill: #000000; --page: #0e0e0e; --pagetext: #e8e8e8; --pagefaint: #9a9a9a; --rule: #2a2a2a;
+    --scrim: rgba(0,0,0,.55);
+  }
+  body[data-theme="light"] {
+    --ground: #ffffff; --text: #1f2328; --dim: #57606a; --faint: #626569; --selected: #e9eaeb;
+    --card: #ffffff; --panel: #f3f3f1; --green: #116329; --red: #cf222e; --yellow: #7a4e00; --cyan: #1b7c83;
+    --blue: #0969da; --onfill: #ffffff; --page: #f2f2ef; --pagetext: #1f1f1d; --pagefaint: #66665f; --rule: #dcdcd6;
+    --scrim: rgba(0,0,0,.28);
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--page); color: var(--pagetext); font-family: var(--sans); }
+  header.top { position: sticky; top: 0; z-index: 10; background: var(--page); border-bottom: 1px solid var(--rule);
+    padding: 14px 28px; display: flex; gap: 18px; align-items: center; flex-wrap: wrap; }
+  header.top h1 { font-size: 17px; margin: 0; font-weight: 650; }
+  header.top .sub { color: var(--pagefaint); font-size: 13px; }
+  .seg { display: inline-flex; border: 1px solid var(--rule); border-radius: 8px; overflow: hidden; }
+  .seg button { font: 13px var(--sans); background: none; color: var(--pagetext); border: 0; padding: 6px 12px; cursor: pointer; }
+  .seg button.on { background: var(--pagetext); color: var(--page); }
+  .spacer { flex: 1; }
+  main { padding: 8px 28px 60px; }
+  section.dir { margin-top: 26px; }
+  section.dir h2 { font-size: 20px; margin: 0 0 4px; display: flex; gap: 10px; align-items: baseline; }
+  section.dir h2 .tag { font-size: 12px; font-weight: 600; color: var(--onfill); background: var(--green);
+    border-radius: 999px; padding: 2px 9px; }
+  section.dir p.lede { margin: 0 0 4px; color: var(--pagefaint); font-size: 14px; max-width: 980px; line-height: 1.45; }
+  .row { display: flex; flex-wrap: wrap; gap: 18px 16px; margin-top: 14px; }
+  .cell { width: 250px; }
+  .cell .cap { font-size: 12.5px; font-weight: 600; margin: 0 0 6px; height: 34px; line-height: 1.35; }
+  .cell .cap span { display: block; font-weight: 400; color: var(--pagefaint); }
+  .holder { width: 250px; height: 534px; position: relative; }
+  .holder .phone { transform: scale(0.611); transform-origin: top left; position: absolute; top: 0; left: 0; }
+  .pick { margin-top: 30px; padding: 14px 18px; border: 1px solid var(--rule); border-radius: 12px; max-width: 980px;
+    font-size: 14px; line-height: 1.5; }
+  .pick b { font-weight: 650; }
+
+  /* The phone */
+  .phone { width: 410px; height: 864px; border-radius: 58px; background: #0a0a0a; padding: 10px; }
+  .screen { width: 390px; height: 844px; border-radius: 48px; overflow: hidden; position: relative; background: var(--ground);
+    color: var(--text); font-family: var(--mono); }
+  .sb { position: absolute; top: 0; left: 0; right: 0; height: 50px; display: flex; justify-content: space-between;
+    align-items: center; padding: 6px 32px 0 40px; font: 600 15px var(--sans); color: var(--text); z-index: 3; }
+  .island { position: absolute; top: 11px; left: 50%; width: 120px; height: 34px; margin-left: -60px; border-radius: 20px;
+    background: #000; z-index: 4; }
+  .title { position: absolute; top: 54px; left: 12px; right: 12px; font-size: 13px; line-height: 16px; z-index: 2; }
+  .title .n { font-weight: 700; }
+  .title .f { color: var(--faint); }
+  .term { position: absolute; top: 112px; left: 12px; right: 12px; font-size: 12px; line-height: 14.4px; white-space: pre;
+    color: var(--text); }
+  .term .g { color: var(--green); } .term .f { color: var(--faint); } .term .d { color: var(--dim); }
+  .term .c { color: var(--cyan); }
+  .box { position: absolute; left: 12px; right: 12px; border: 1px solid var(--dim); border-radius: 6px; padding: 6px 8px;
+    font-size: 12px; line-height: 14.4px; }
+  .home { position: absolute; bottom: 8px; left: 50%; width: 134px; margin-left: -67px; height: 5px; border-radius: 3px;
+    background: var(--text); opacity: .85; z-index: 6; }
+
+  /* The mic: 72pt, at rest an outline on the ground; recording, green with live bars. */
+  .micwrap { position: absolute; left: 50%; bottom: 40px; width: 100px; height: 100px; margin-left: -50px; z-index: 5; }
+  .halo { position: absolute; left: 50%; top: 50%; border-radius: 50%; background: var(--green); opacity: .28;
+    transform: translate(-50%, -50%); }
+  .mic { position: absolute; left: 14px; top: 14px; width: 72px; height: 72px; border-radius: 50%; display: flex;
+    align-items: center; justify-content: center; }
+  .mic.glass { background: var(--ground); border: 1.5px solid var(--dim); color: var(--text); }
+  .mic.accent { background: var(--green); color: var(--onfill); }
+  .mic.warn { background: var(--yellow); color: var(--onfill); }
+  .mic svg { width: 28px; height: 28px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round;
+    stroke-linejoin: round; }
+  .bars { display: flex; gap: 4px; align-items: center; height: 30px; }
+  .bars i { display: block; width: 4px; border-radius: 2px; background: currentColor; }
+  .arc { position: absolute; inset: 4px; border-radius: 50%; border: 2.25px solid transparent; border-top-color: currentColor; }
+  .badge { position: absolute; top: 1px; right: 1px; width: 13px; height: 13px; border-radius: 50%; background: #e5a50a;
+    border: 2px solid var(--ground); }
+  .tap { position: absolute; left: 50%; top: 50%; border-radius: 50%; border: 2px solid var(--text);
+    transform: translate(-50%, -50%); }
+  .hint { position: absolute; bottom: 64px; font-size: 11px; color: var(--faint); z-index: 6; white-space: nowrap; }
+
+  /* The one status line above the mic (TtySize.meta, lowercase, at most 40 characters). */
+  .status { position: absolute; left: 0; right: 0; bottom: 146px; text-align: center; font-size: 12px; z-index: 5;
+    white-space: nowrap; }
+  .actions { position: absolute; left: 0; right: 0; display: flex; justify-content: center; gap: 8px; z-index: 5; }
+  .btn { font: 13px var(--mono); border: 1px solid var(--dim); color: var(--text); background: var(--ground);
+    border-radius: 999px; padding: 6px 13px; white-space: nowrap; }
+  .btn.go { background: var(--green); border-color: var(--green); color: var(--onfill); }
+
+  /* Words: settled in the text colour; unsettled faint, dotted underline, and they may still change. */
+  .w .u { color: var(--faint); text-decoration: underline dotted; text-underline-offset: 3px; }
+  .w .x { color: var(--dim); text-decoration: line-through; }
+  .caret { display: inline-block; width: 7px; height: 14px; background: var(--text); vertical-align: -2px; margin-left: 1px; }
+  .rec { color: var(--red); }
+
+  /* A: a caption card above the mic */
+  .cap-card { position: absolute; left: 14px; right: 14px; bottom: 168px; background: var(--card); border: 1px solid var(--dim);
+    border-radius: 14px; padding: 9px 12px 10px; z-index: 5; }
+  body[data-theme="dark"] .cap-card { border-color: #3a3a3a; box-shadow: 0 6px 24px rgba(0,0,0,.5); }
+  body[data-theme="light"] .cap-card { border-color: #d0d7de; box-shadow: 0 6px 20px rgba(0,0,0,.10); }
+  .cap-meta { display: flex; justify-content: space-between; font-size: 11px; color: var(--faint); margin-bottom: 5px; }
+  .cap-words { font-size: 15px; line-height: 21px; max-height: 84px; overflow: hidden; display: flex; flex-direction: column;
+    justify-content: flex-end; }
+  .cap-words.long { -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 30px); mask-image: linear-gradient(to bottom, transparent 0, #000 30px); }
+  .cap-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 9px; }
+
+  /* B: in the terminal's prompt, lifted clear of the mic while a take is live */
+  .pbox { position: absolute; left: 12px; right: 12px; bottom: 168px; border: 1px solid var(--dim); border-radius: 6px;
+    padding: 6px 8px; font-size: 13px; line-height: 17px; background: var(--ground); z-index: 4; }
+  .pbox .pw { max-height: 85px; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; }
+  .pbox .pw.long { -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 26px); mask-image: linear-gradient(to bottom, transparent 0, #000 26px); }
+  .pmeta { position: absolute; left: 14px; right: 14px; font-size: 11px; color: var(--faint); display: flex;
+    justify-content: space-between; z-index: 4; }
+
+  /* C: a sheet that rises over the terminal */
+  .scrim { position: absolute; inset: 0; background: var(--scrim); z-index: 4; }
+  .sheet { position: absolute; left: 0; right: 0; bottom: 0; height: 470px; background: var(--card); border-radius: 22px 22px 0 0;
+    z-index: 5; padding: 8px 20px 0; }
+  body[data-theme="dark"] .sheet { border-top: 1px solid #333; }
+  .grab { width: 38px; height: 5px; border-radius: 3px; background: var(--dim); margin: 0 auto 10px; opacity: .6; }
+  .sh-head { display: flex; justify-content: space-between; align-items: center; font-size: 12px; color: var(--faint); }
+  .sh-head .cx { color: var(--text); font-size: 13px; }
+  .sh-words { margin-top: 12px; height: 196px; overflow: hidden; font-size: 17px; line-height: 26px; display: flex;
+    flex-direction: column; justify-content: flex-end; }
+  .sh-words.long { -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 40px); mask-image: linear-gradient(to bottom, transparent 0, #000 40px); }
+  .more { display: inline-block; font-size: 11px; color: var(--faint); border: 1px solid var(--dim); border-radius: 999px;
+    padding: 1px 8px; }
+  .ph { color: var(--faint); }
+</style>
+</head>
+<body data-theme="dark">
+<header class="top">
+  <div>
+    <h1>Phone voice: the words show while you speak</h1>
+    <div class="sub">#5723 · mockup only · iPhone, Tim's terminal look · a Vietnamese sample, and one long take · every frame plays</div>
+  </div>
+  <div class="spacer"></div>
+  <div class="seg" id="theme"><button data-v="dark" class="on">Dark</button><button data-v="light">Light</button></div>
+  <div class="seg" id="mode"><button data-v="tap" class="on">Tap to talk</button><button data-v="hold">Hold to talk</button></div>
+</header>
+<main id="main"></main>
+
+<script>
+"use strict";
+const SHORT = "Sửa lỗi đăng nhập trên trang web, rồi chạy lại các bài test và báo cho tôi kết quả nhé.".split(" ");
+const LONG = ("Được rồi, mình muốn đổi cách trang đăng nhập xử lý khi token hết hạn. Hiện tại người dùng bị đẩy ra ngoài " +
+  "giữa chừng và mất hết những gì họ đang gõ. Thay vào đó hãy làm mới token ở nền, giữ nguyên trang, và chỉ hỏi đăng " +
+  "nhập lại khi làm mới thất bại hai lần liên tiếp. Nhớ viết test cho trường hợp mạng chậm, trường hợp hai tab cùng làm " +
+  "mới một lúc, và trường hợp máy chủ trả về lỗi năm trăm. Xong thì chạy toàn bộ test, đừng đẩy lên nhánh chính, chỉ " +
+  "mở một PR nháp và gửi link cho mình.").split(" ");
+// How a word may first come back before it settles (Deepgram's interim results rewrite in place).
+const INTERIM = { "nhập": "nhạp", "kết": "kế", "test": "tét", "token": "tô-ken", "lỗi": "lối", "nháp": "náp", "tab": "táp" };
+const WPS = 4.2;          // spoken syllables a second
+const UNSETTLED = 3;      // the newest words still open to change
+
+const P = new URLSearchParams(location.search);
+const STILL = P.get("still") === "1";
+let mode = P.get("mode") === "hold" ? "hold" : "tap";
+document.body.dataset.theme = P.get("theme") === "light" ? "light" : "dark";
+
+const esc = s => s.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+const clock = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+const voice = t => 0.38 + 0.42 * Math.abs(Math.sin(t * 7.3) * Math.sin(t * 2.3 + 1));
+const room = t => 0.04 + 0.03 * Math.abs(Math.sin(t * 3.1));
+
+/** The words heard [t] seconds into speaking [words]: settled, then the newest few unsettled. */
+function heard(words, t, { settleAll = false } = {}) {
+  const n = Math.max(0, Math.min(words.length, Math.floor(t * WPS)));
+  const done = n >= words.length && t * WPS > words.length + 2.5;   // a pause: the utterance is final
+  const open = settleAll || done ? 0 : Math.min(UNSETTLED, n);
+  const settled = words.slice(0, n - open);
+  const unsettled = words.slice(n - open, n).map((w, i, a) => {
+    const fresh = i === a.length - 1 && (t * WPS - n) < 0.6;
+    const bare = w.replace(/[,.]/g, "");
+    return fresh && INTERIM[bare] ? w.replace(bare, INTERIM[bare]) : w;
+  });
+  return { settled, unsettled, count: n, speaking: n < words.length };
+}
+const wordsHtml = (w, cls = "") =>
+  `<span class="w">${esc(w.settled.join(" "))}${w.settled.length && w.unsettled.length ? " " : ""}` +
+  `<span class="${cls || "u"}">${esc(w.unsettled.join(" "))}</span></span>`;
+
+// ---- The states: each says what is true [t] seconds in; the directions only draw it. ----
+// m = { clock, level, face, words, placeholder, status: {text, color}, actions: [[label, go]], tap, gone, sent, hint, long, total }
+const STATES = [
+  { id: "story", name: "The whole take", sub: "listen, words, stop, sent", D: 2.6 + SHORT.length / WPS + 3 + 5.5 },
+  { id: "listen", name: "1 · Listening", sub: "before the first word", D: 5 },
+  { id: "words", name: "2 · Words arrive", sub: "unsettled, then settled", D: 1 + SHORT.length / WPS + 4 },
+  { id: "long", name: "3 · A long take", sub: "older words scroll away", D: LONG.length / (WPS * 1.6) + 3 },
+  { id: "nowords", name: "4 · Speaking, no words", sub: "said within 3 s, not at the end", D: 10 },
+  { id: "nosound", name: "5 · No sound from the mic", sub: "said within 3 s", D: 7 },
+  { id: "offline", name: "6 · The network drops", sub: "what was heard stays", D: 12 },
+  { id: "send", name: "7 · Stop, final words, sent", sub: "final ~0.5 s after the stop", D: 6.5 },
+  { id: "cancel", name: "8 · Cancel", sub: "and undo it", D: 9 },
+  { id: "recover", name: "9 · Recover a failed take", sub: "without speaking again", D: 9 },
+];
+const STILL_AT = { story: 4.6, listen: 3.4, words: 3.6, long: 14, nowords: 7.2, nosound: 4.2, offline: 9.5, send: 2.7,
+  cancel: 3.6, recover: 1.5 };
+
+function model(id, t) {
+  const rec = { face: "listening" };
+  switch (id) {
+    case "listen": {
+      const talking = t > 2.4;
+      return { ...rec, clock: t, level: t < 0.5 ? 0 : talking ? voice(t) : room(t), words: null,
+        placeholder: talking ? "hearing you…" : "listening…", tap: t < 0.35 ? t : null };
+    }
+    case "words": {
+      const w = heard(SHORT, t - 1);
+      return { ...rec, clock: t, level: t > 1 && w.speaking ? voice(t) : room(t), words: w.count ? w : null,
+        placeholder: "hearing you…" };
+    }
+    case "long": {
+      const w = heard(LONG, t * 1.6);
+      return { ...rec, clock: 226 + t, level: voice(t), words: w, long: true, total: w.count };
+    }
+    case "nowords": {
+      const s = t > 6 ? { text: "no words yet · audio is kept", color: "yellow" }
+        : t > 3 ? { text: "hearing you · no words yet", color: "yellow" } : null;
+      return { ...rec, clock: t, level: voice(t), words: null, placeholder: "hearing you…", status: s };
+    }
+    case "nosound": {
+      return { ...rec, clock: t, level: 0, words: null, placeholder: "listening…",
+        status: t > 2.8 ? { text: "no sound from the mic · check its input", color: "yellow" } : null };
+    }
+    case "offline": {
+      const drop = 4.4, stop = 8.4;
+      if (t < drop) { const w = heard(SHORT, t); return { ...rec, clock: t, level: voice(t), words: w }; }
+      const w = heard(SHORT, drop, { settleAll: true });
+      if (t < stop) return { ...rec, clock: t, level: voice(t), words: w, more: true,
+        status: { text: "offline · still recording", color: "red" } };
+      return { face: "retry", clock: stop, level: 0, words: w, more: true, tap: t - stop < 0.35 ? t - stop : null,
+        status: { text: "offline · the whole take is kept", color: "yellow" },
+        actions: [["Copy"], ["Retry", true]] };
+    }
+    case "send": {
+      const all = heard(SHORT, 99); const open = { settled: SHORT.slice(0, -3), unsettled: SHORT.slice(-3), count: SHORT.length };
+      if (t < 1.0) return { ...rec, clock: 5.4 + t, level: voice(t), words: open, hint: mode === "hold" ? "release to send" : "tap to send" };
+      if (t < 1.6) return { face: "busy", clock: 6.4, level: 0, words: t < 1.5 ? open : all, tap: t - 1 < 0.35 ? t - 1 : null };
+      if (t < 2.3) return { face: "sending", clock: 6.4, level: 0, words: all };
+      if (t < 3.2) return { face: "sent", clock: 6.4, level: 0, words: all, sent: true, gone: (t - 2.3) / 0.9,
+        status: { text: "✓ sent", color: "green" } };
+      return { face: "talk", level: 0, words: null, gone: 1, sent: true, after: true };
+    }
+    case "cancel": {
+      if (t < 2.6) { const w = heard(SHORT, t); return { ...rec, clock: t, level: voice(t), words: w,
+        hint: mode === "hold" ? "slide away to cancel" : "swipe down to cancel" }; }
+      const kept = heard(SHORT, 2.6, { settleAll: true });
+      if (t < 3.2) return mode === "hold"
+        ? { face: "cancelling", clock: 2.6, level: 0, words: kept, hint: "let go to cancel" }
+        : { ...rec, clock: 2.6, level: 0, words: kept, swipe: (t - 2.6) / 0.6 };
+      if (t < 6.2) return { face: "talk", level: 0, words: null, status: { text: "cancelled", color: "faint" },
+        actions: [["Undo", true]], tap: t > 5.85 ? t - 5.85 : null, tapOnAction: true };
+      return { face: "retry", level: 0, words: kept, held: true, status: { text: "back · not sent", color: "faint" },
+        actions: [["Clear"], ["Send", true]] };
+    }
+    case "recover": {
+      if (t < 2.6) return { face: "retry", level: 0, words: null, status: { text: "couldn't transcribe · audio kept", color: "red" },
+        take: "0:42", placeholder: "0:42 of speech · kept on this phone", actions: [["Delete"], ["Retry", true]], tap: t > 2.25 ? t - 2.25 : null, tapOnAction: true };
+      if (t < 4.2) return { face: "busy", level: 0, words: null, placeholder: "transcribing 0:42…", take: "0:42" };
+      if (t < 7.4) return { face: "retry", level: 0, words: heard(SHORT, 99), take: "0:42", held: true,
+        status: { text: "transcribed · not sent", color: "faint" }, actions: [["Edit"], ["Send", true]],
+        tap: t > 7.05 ? t - 7.05 : null, tapOnAction: true };
+      return { face: "sent", level: 0, words: heard(SHORT, 99), sent: true, gone: Math.min(1, (t - 7.4) / 0.9),
+        status: { text: "✓ sent", color: "green" } };
+    }
+    case "story": {
+      if (t < 2.6) return model("listen", t);
+      const speak = SHORT.length / WPS + 3;
+      if (t < 2.6 + speak) return model("words", t - 2.6 + 1);
+      return model("send", Math.max(0, t - 2.6 - speak) + 0.2);
+    }
+  }
+}
+
+// ---- Drawing ----
+const SVG = {
+  mic: '<svg viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/></svg>',
+  up: '<svg viewBox="0 0 24 24"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg>',
+  check: '<svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>',
+  x: '<svg viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>',
+};
+function mic(m, T) {
+  const face = m.face, lv = m.level || 0;
+  const fill = face === "listening" ? "accent" : face === "cancelling" ? "warn" : "glass";
+  let glyph;
+  if (face === "listening") {
+    glyph = '<div class="bars">' + [0.55, 0.85, 1, 0.8, 0.5].map((w, i) =>
+      `<i style="height:${(5 + 25 * Math.min(1, lv * w * (0.75 + 0.5 * Math.abs(Math.sin(T * 9 + i)))) ).toFixed(1)}px"></i>`).join("") + "</div>";
+  } else if (face === "busy") {
+    glyph = '<div class="bars">' + [0, 1, 2].map(i => `<i style="height:5px;width:5px;border-radius:50%;opacity:${(0.35 + 0.65 * Math.abs(Math.sin(T * 3 + i * 0.7))).toFixed(2)}"></i>`).join("") + "</div>";
+  } else if (face === "sending" || face === "retry") glyph = SVG.up;
+  else if (face === "sent") glyph = SVG.check;
+  else if (face === "cancelling") glyph = SVG.x;
+  else glyph = SVG.mic;
+  const spins = face === "busy" || face === "sending";
+  const halo = face === "listening" ? 72 + 28 * Math.min(1, lv) : 0;
+  const tap = m.tap != null && !m.tapOnAction ? `<div class="tap" style="width:${72 + m.tap * 90}px;height:${72 + m.tap * 90}px;opacity:${(1 - m.tap / 0.35).toFixed(2)}"></div>` : "";
+  const swipe = m.swipe != null ? `transform:translateY(${(m.swipe * 46).toFixed(1)}px);opacity:${(1 - m.swipe * 0.7).toFixed(2)}` : "";
+  return `<div class="micwrap">${halo ? `<div class="halo" style="width:${halo}px;height:${halo}px"></div>` : ""}` +
+    `<div class="mic ${fill}" style="${swipe}">${spins ? `<div class="arc" style="transform:rotate(${(T * 420) % 360}deg)"></div>` : ""}${glyph}` +
+    `${face === "retry" ? '<div class="badge"></div>' : ""}</div>${tap}</div>` +
+    (m.hint ? `<div class="hint" style="left:${mode === "hold" ? 262 : 252}px">${m.hint}</div>` : "") +
+    (m.swipe != null ? `<div class="hint" style="left:254px;color:var(--text)">↓</div>` : "");
+}
+const color = c => `var(--${c})`;
+const status = (m, bottom = 146) => m.status ? `<div class="status" style="bottom:${bottom}px;color:${color(m.status.color)}">${esc(m.status.text)}</div>` : "";
+function actionsHtml(m, bottom, T) {
+  if (!m.actions) return "";
+  const pulse = m.tapOnAction && m.tap != null ? ` style="outline:2px solid var(--text);outline-offset:${(2 + m.tap * 18).toFixed(1)}px"` : "";
+  return `<div class="actions" style="bottom:${bottom}px">` + m.actions.map(([l, go], i, a) =>
+    `<span class="btn ${go ? "go" : ""}"${i === a.length - 1 ? pulse : ""}>${l}</span>`).join("") + "</div>";
+}
+const recLine = m => m.clock != null && ["listening", "cancelling"].includes(m.face)
+  ? `<span><span class="rec">●</span> ${clock(m.clock)}</span>` : m.take ? `<span>take ${m.take}</span>` : `<span></span>`;
+
+function chrome(extraTerm = "") {
+  return `<div class="sb"><span>9:41</span><span>􀙇 ▮▮▮</span></div><div class="island"></div>` +
+    `<div class="title"><div class="n">fix-login</div><div class="f">studio:web</div><div class="f">⑂ fix/login-refresh</div></div>` +
+    `<div class="term">` +
+`<span class="f">&gt; fix the login refresh bug</span>
+
+● I'll look at how the session refreshes.
+
+● Read(<span class="c">src/auth/session.ts</span>)
+  <span class="f">⎿  Read 212 lines</span>
+
+● Found it: two requests can both see an
+  expired token and refresh at once.
+
+● Update(<span class="c">src/auth/session.ts</span>)
+  <span class="f">⎿  Updated session.ts with 14 additions</span>
+
+● Bash(npm test -- auth)
+  <span class="f">⎿</span>  <span class="g">48 passed</span>, 0 failed
+
+● The refresh no longer races the first
+  request. Want me to open a PR?
+${extraTerm}</div>`;
+}
+const afterSend = `
+<span class="f">&gt; ${esc(SHORT.join(" ").slice(0, 44))}…</span>
+
+<span class="g">●</span> On it: fixing the login error first.`;
+
+const DRAW = {
+  // A: the words in a caption card above the mic; the terminal keeps the whole screen.
+  A(m, T) {
+    let card = "";
+    const show = m.words || m.placeholder || m.take;
+    if (show && !(m.gone >= 1)) {
+      const op = m.gone ? 1 - m.gone : 1, lift = m.gone ? -m.gone * 30 : 0;
+      const body = m.words ? wordsHtml(m.words) + (m.face === "listening" && Math.floor(T * 2) % 2 ? '<span class="caret"></span>' : "")
+        : `<span class="ph">${esc(m.placeholder || "")}</span>`;
+      const right = m.long ? `<span>${m.total} words · tap for all</span>` : m.more ? `<span>heard so far</span>` : m.held ? `<span>kept · not sent</span>` : `<span>vi</span>`;
+      card = `<div class="cap-card" style="opacity:${op};transform:translateY(${lift}px)">` +
+        `<div class="cap-meta">${recLine(m)}${right}</div>` +
+        `<div class="cap-words ${m.long ? "long" : ""}"><div>${body}</div></div>` +
+        (m.actions ? `<div class="cap-foot">${m.actions.map(([l, go], i, a) => `<span class="btn ${go ? "go" : ""}"${i === a.length - 1 && m.tapOnAction && m.tap != null ? ` style="outline:2px solid var(--text);outline-offset:${(2 + m.tap * 18).toFixed(1)}px"` : ""}>${l}</span>`).join("")}</div>` : "") +
+        `</div>`;
+    } else if (m.actions) card = actionsHtml(m, 172, T);
+    return chrome(m.after ? afterSend : "") + card + status(m) + mic(m, T) + '<div class="home"></div>';
+  },
+  // B: the words typed into the terminal's own prompt, lifted clear of the mic while the take is live.
+  B(m, T) {
+    let box = "";
+    const live = m.words || m.placeholder || m.take;
+    if (live && !(m.gone >= 1)) {
+      const body = m.words ? wordsHtml(m.words) : `<span class="ph">${esc(m.placeholder || "")}</span>`;
+      const caret = m.face === "listening" && Math.floor(T * 2) % 2 ? '<span class="caret"></span>' : "";
+      const op = m.gone ? 1 - m.gone : 1;
+      box = `<div class="pmeta" style="bottom:${m.words && m.words.count > 30 || m.long ? 268 : 238}px">${recLine(m)}${m.long ? `<span>${m.total} words · scroll up for all</span>` : m.more ? "<span>heard so far</span>" : m.held ? "<span>kept · not sent</span>" : "<span></span>"}</div>` +
+        `<div class="pbox" style="opacity:${op}"><div class="pw ${m.long ? "long" : ""}"><div>&gt; ${body}${caret}</div></div></div>`;
+    }
+    const acts = m.actions ? actionsHtml(m, live && !(m.gone >= 1) ? 120 + 46 : 172, T) : "";
+    const st = m.actions && live && !(m.gone >= 1) ? status(m, 146) : status(m);
+    // With actions, the status sits above them; nudge the box up to make room.
+    const boxUp = m.actions && live && !(m.gone >= 1) ? box.replace('class="pbox" style="', 'class="pbox" style="bottom:204px;').replace(/bottom:(238|268)px">/, (s, b) => `bottom:${+b + 36}px">`) : box;
+    return chrome(m.after ? afterSend : "") + boxUp + (m.actions && live && !(m.gone >= 1) ? `<div class="status" style="bottom:176px;color:${m.status ? color(m.status.color) : "inherit"}">${m.status ? esc(m.status.text) : ""}</div>` + acts.replace(/bottom:\d+px/, "bottom:140px") : acts + st) +
+      mic(m, T) + '<div class="home"></div>';
+  },
+  // C: a sheet rises over the terminal and holds the whole take.
+  C(m, T) {
+    const open = (m.words || m.placeholder || m.take) && !(m.gone >= 1);
+    let sheet = "";
+    if (open) {
+      const op = m.gone ? 1 - m.gone : 1, drop = m.gone ? m.gone * 120 : 0;
+      const body = m.words ? wordsHtml(m.words) + (m.face === "listening" && Math.floor(T * 2) % 2 ? '<span class="caret" style="height:18px"></span>' : "")
+        : `<span class="ph">${esc(m.placeholder || (m.status ? "" : ""))}</span>`;
+      sheet = `<div class="scrim" style="opacity:${op}"></div><div class="sheet" style="opacity:${op};transform:translateY(${drop}px)">` +
+        `<div class="grab"></div><div class="sh-head">${recLine(m)}<span class="cx">${m.face === "listening" ? "Cancel" : ""}</span></div>` +
+        (m.long ? `<div style="margin-top:8px"><span class="more">↑ ${m.total - 40} more words</span></div>` : "") +
+        `<div class="sh-words ${m.long ? "long" : ""}" style="${m.long ? "height:172px" : ""}"><div>${body}</div></div>` +
+        `</div>` + (m.actions ? actionsHtml(m, 172, T).replace('class="actions"', 'class="actions" style="z-index:6"') : "") +
+        (m.status ? `<div class="status" style="z-index:6;bottom:146px;color:${color(m.status.color)}">${esc(m.status.text)}</div>` : "");
+      sheet = sheet.replace('class="actions" style="z-index:6" style="bottom:172px"', 'class="actions" style="z-index:6;bottom:172px"');
+    } else if (m.actions) sheet = actionsHtml(m, 172, T) + status(m);
+    else sheet = status(m);
+    return chrome(m.after ? afterSend : "") + sheet + mic(m, T) + '<div class="home"></div>';
+  },
+};
+
+const DIRS = [
+  { k: "A", name: "A · Captions above the mic", pick: true,
+    lede: "The words run in a small card just above the mic, as captions do. The terminal keeps the whole screen; " +
+      "the card holds the last three lines, and older ones fade up and away (tap the card for the whole take). " +
+      "Unsettled words are faint and dotted until they settle." },
+  { k: "B", name: "B · In the terminal's prompt",
+    lede: "The words are typed, live, into the agent's own prompt, the way Apple's dictation and Gboard write into a text field: " +
+      "what you see is what will be sent. The prompt lifts clear of the mic while a take is live and grows to five lines." },
+  { k: "C", name: "C · A sheet over the terminal",
+    lede: "A sheet rises and holds the whole take in large type, as Otter and Wispr Flow show a running transcript. " +
+      "The easiest to read and to edit, but it covers the agent while you speak." },
+];
+
+// ---- The page ----
+const main = document.getElementById("main");
+const only = P.get("dir");
+const frames = [];
+for (const d of DIRS) {
+  if (only && only !== d.k) continue;
+  const sec = document.createElement("section");
+  sec.className = "dir";
+  sec.innerHTML = `<h2>${d.name}${d.pick ? '<span class="tag">My pick</span>' : ""}</h2><p class="lede">${d.lede}</p><div class="row"></div>`;
+  const row = sec.querySelector(".row");
+  for (const s of STATES) {
+    const cell = document.createElement("div");
+    cell.className = "cell";
+    cell.innerHTML = `<div class="cap">${s.name}<span>${s.sub}</span></div><div class="holder"><div class="phone"><div class="screen"></div></div></div>`;
+    row.appendChild(cell);
+    frames.push({ el: cell.querySelector(".screen"), d: d.k, s, last: "" });
+  }
+  main.appendChild(sec);
+}
+if (!only) {
+  const pick = document.createElement("div");
+  pick.className = "pick";
+  pick.innerHTML = "<b>My pick: A, captions above the mic.</b> It shows the words where the eye already is (on the mic), " +
+    "keeps the terminal on the whole screen, and works the same over every agent's prompt.<br>" +
+    "<b>In every direction:</b> the phone keeps the take's audio until it is sent, so a take that failed is retried from it, " +
+    "never said again. <b>Speaking, no words</b> is said after 3 s of voice with no words; <b>no sound</b> after 3 s of silence. " +
+    "Words stream over the backend's <code>/api/voice-stream-ws</code> (#5666); the clip upload stays as the fallback.";
+  main.appendChild(pick);
+}
+
+const start = performance.now();
+function tick() {
+  const T = (performance.now() - start) / 1000;
+  for (const f of frames) {
+    const t = STILL ? STILL_AT[f.s.id] : T % f.s.D;
+    const html = DRAW[f.d](model(f.s.id, t), STILL ? 1.2 : T);
+    if (html !== f.last) { f.el.innerHTML = html; f.last = html; }
+  }
+}
+tick();
+if (!STILL) setInterval(tick, 90);
+
+for (const [id, set] of [["theme", v => { document.body.dataset.theme = v; }], ["mode", v => { mode = v; }]]) {
+  const seg = document.getElementById(id);
+  const cur = id === "theme" ? document.body.dataset.theme : mode;
+  seg.querySelectorAll("button").forEach(b => {
+    b.classList.toggle("on", b.dataset.v === cur);
+    b.onclick = () => { seg.querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b)); set(b.dataset.v); for (const f of frames) f.last = ""; tick(); };
+  });
+}
+</script>
+</body>
+</html>
