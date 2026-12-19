@@ -5,7 +5,6 @@ library;
 import 'dart:async';
 
 import 'package:fake_async/fake_async.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/accounts/accounts_controller.dart';
 import 'package:harness/accounts/accounts_models.dart';
@@ -396,13 +395,11 @@ void main() {
         await f.tap(SwitchTap.go);
         await f.answer('accounts_switch', const {'error': 'STALE_STOP'});
         expect(f.choice(), isNull);
-        expect(f.controller.isOver('studio', 'a1'), isTrue);
         f.frame(_choice);
         expect(f.choice(), isNull);
         // The next one is told.
         f.frame(_state(AgentAccountShow.choice, stop: 'stop-2', to: 'lab'));
         expect(f.choice(), isNotNull);
-        expect(f.controller.isOver('studio', 'a1'), isFalse);
       },
     );
 

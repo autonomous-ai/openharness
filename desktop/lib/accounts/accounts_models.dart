@@ -91,6 +91,27 @@ class AgentAccountState {
     );
   }
 
+  /// Whether the person is asked what to do at a limit.
+  bool get isOffer =>
+      show == AgentAccountShow.choice || show == AgentAccountShow.none;
+
+  /// Whether the line about it names the [commands], so that a tap under it may end them.
+  bool get saysCommands =>
+      commands > 0 &&
+      (why == SwitchWhy.commands ||
+          why == null && show == AgentAccountShow.choice);
+
+  /// The same, about [to] when it names none itself.
+  AgentAccountState withTo(String? to) => AgentAccountState(
+    show: show,
+    stop: stop,
+    why: why,
+    from: from,
+    to: this.to ?? to,
+    resetsAt: resetsAt,
+    commands: commands,
+  );
+
   Object get _all => (show, stop, why, from, to, resetsAt, commands);
 
   @override
@@ -99,6 +120,43 @@ class AgentAccountState {
 
   @override
   int get hashCode => _all.hashCode;
+}
+
+/// What a person can answer about an agent's account. [go]: switch it. [cancel]: not the switch that waits, or the line of
+/// one that was not made is read.
+enum SwitchTap { go, wait, back, cancel }
+
+/// What an agent's pane shows its owner of the account, as `AccountsController.choice` has it now.
+class AccountChoice {
+  const AccountChoice({
+    required this.machineId,
+    required this.agentId,
+    required this.state,
+    this.from,
+    this.to,
+    this.codex = false,
+    this.signsIn = false,
+    this.busy = false,
+    this.error,
+  });
+
+  final String machineId, agentId;
+  final AgentAccountState state;
+
+  /// What the two accounts are called, or null for one that can't be named without an email.
+  final String? from, to;
+
+  /// Codex is signed in there with room, where no account of the agent's own engine is left.
+  final bool codex;
+
+  /// Somebody has to sign in to [to] before anything can switch to it.
+  final bool signsIn;
+
+  /// An answer is on its way, or the agent has not said yet what came of it.
+  final bool busy;
+
+  /// Why the last answer was not taken.
+  final String? error;
 }
 
 /// The account's two limits, and one model's own weekly one.
