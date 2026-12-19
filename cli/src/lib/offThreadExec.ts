@@ -20,7 +20,7 @@
  */
 import type { ExecFileException } from 'node:child_process'
 import { Worker } from 'node:worker_threads'
-import { HELD_MS, MAX_WINDOWS } from './patientExec.js'
+import { HELD_MS, MAX_WINDOWS, reportOutputHeld } from './patientExec.js'
 
 export interface ProbeOptions {
   timeout?: number
@@ -29,8 +29,11 @@ export interface ProbeOptions {
   env?: NodeJS.ProcessEnv
   cwd?: string
 }
-/** `timedOut`: the worker killed the child for its timeout. Only the worker path reports it. */
-export type ProbeDone = (error: ExecFileException | null, stdout: string, stderr: string, outcome?: { timedOut: boolean }) => void
+/**
+ * `timedOut`: the worker killed the child for its timeout. `outputHeld`: past it, another process still held the child's
+ * output open, so the call failed with none of it. Only the worker path reports them.
+ */
+export type ProbeDone = (error: ExecFileException | null, stdout: string, stderr: string, outcome?: { timedOut: boolean; outputHeld: boolean }) => void
 export interface ProbeChild {
   kill(signal?: NodeJS.Signals): boolean
   readonly killed?: boolean
@@ -43,6 +46,7 @@ interface Reply {
   stderr: string
   error: { message: string; code?: unknown; killed?: boolean; signal?: unknown; cmd?: string } | null
   timedOut: boolean
+  outputHeld: boolean
   killed: boolean
 }
 
@@ -55,6 +59,8 @@ interface Reply {
 // before the child's exit was read and reported an answered child as success with nothing in it (found in
 // review, 2026-10-15). The window runs in slices of at most HELD_MS, as there: a late slice gets the window
 // again; the last one on time kills from the check phase, after an answer that landed in the same instant is read.
+// A pipe another process holds open past the deadline is closed as patientExec.ts closes it (#5749); the main thread
+// logs it, once a call.
 // Built when the worker starts, not at load: patientExec.ts imports this module, so its constants are not
 // initialised yet while this one loads.
 const workerSource = (): string => `
@@ -80,19 +86,35 @@ const children = new Map()
 parentPort.on('message', (m) => {
   if (m.kill !== undefined) { const child = children.get(m.kill); if (child) child.kill(m.signal); return }
   const { timeout = 0, killSignal = 'SIGTERM', ...options } = m.options
-  let child, timedOut = false, cancel = () => {}
+  let child, timedOut = false, outputHeld = false, cancel = () => {}
   const reply = (error, stdout, stderr) => {
     cancel()
     children.delete(m.id)
-    parentPort.postMessage({ id: m.id, stdout: String(stdout ?? ''), stderr: String(stderr ?? ''), timedOut,
+    // What was read may not be all of it: a timeout, with none of it, even for an exit 0.
+    if (outputHeld) {
+      stdout = stderr = ''
+      error = { message: m.file + ' did not answer within ' + timeout + ' ms', code: 'ETIMEDOUT', killed: true, signal: killSignal }
+    }
+    parentPort.postMessage({ id: m.id, stdout: String(stdout ?? ''), stderr: String(stderr ?? ''), timedOut, outputHeld,
       killed: Boolean(child && child.killed), error: error
         ? { message: error.message, code: error.code, killed: error.killed, signal: error.signal, cmd: error.cmd } : null })
   }
+  // One turn after the deadline and the child's exit, as patientExec.ts: an output that ended is whole and left alone.
+  const endHeldOutput = () => setImmediate(() => {
+    for (const output of [child.stdout, child.stderr]) {
+      if (output && !output.readableEnded && !output.destroyed) { outputHeld = true; output.destroy() }
+    }
+  })
   try {
     child = execFile(m.file, m.args, options, reply)
     if (child.stdin) child.stdin.end()
     children.set(m.id, child)
-    if (timeout > 0) cancel = deadline(timeout, () => { timedOut = true; child.kill(killSignal) })
+    if (timeout > 0) cancel = deadline(timeout, () => {
+      timedOut = true
+      child.kill(killSignal)
+      if (child.exitCode === null && child.signalCode === null) child.once('exit', endHeldOutput)
+      else endHeldOutput()
+    })
   } catch (error) { reply(error, '', '') }
 })
 `
@@ -104,7 +126,7 @@ let enabled = false
 let fallen = false
 let worker: Worker | null = null
 let nextId = 0
-type Pending = (error: ExecFileException | null, stdout: string, stderr: string, outcome: { timedOut: boolean; killed: boolean }) => void
+type Pending = (error: ExecFileException | null, stdout: string, stderr: string, outcome: { timedOut: boolean; outputHeld: boolean; killed: boolean }) => void
 const pending = new Map<number, Pending>()
 const deaths: number[] = []
 
@@ -149,7 +171,7 @@ function settle(): void {
 function failAll(reason: string): void {
   for (const [id, done] of [...pending]) {
     pending.delete(id)
-    done(Object.assign(new Error(reason), { code: 'EWORKER' }) as ExecFileException, '', '', { timedOut: false, killed: false })
+    done(Object.assign(new Error(reason), { code: 'EWORKER' }) as ExecFileException, '', '', { timedOut: false, outputHeld: false, killed: false })
   }
 }
 
@@ -161,7 +183,7 @@ function start(): Worker {
     pending.delete(reply.id)
     settle()
     const error = reply.error ? Object.assign(new Error(reply.error.message), reply.error) as ExecFileException : null
-    done(error, reply.stdout, reply.stderr, { timedOut: reply.timedOut, killed: reply.killed })
+    done(error, reply.stdout, reply.stderr, { timedOut: reply.timedOut, outputHeld: reply.outputHeld, killed: reply.killed })
   })
   // An uncaught error in the worker ends it; `exit` follows and does the accounting.
   started.on('error', () => {})
@@ -190,7 +212,8 @@ export function execFileOffThread(file: string, args: readonly string[], options
   pending.set(id, (error, stdout, stderr, outcome) => {
     // As ChildProcess.killed: true once the child was sent a signal, whoever sent it.
     killed = outcome.killed
-    done(error, stdout, stderr, { timedOut: outcome.timedOut })
+    if (outcome.outputHeld) reportOutputHeld(file)
+    done(error, stdout, stderr, { timedOut: outcome.timedOut, outputHeld: outcome.outputHeld })
   })
   const target = worker ?? (worker = start())
   settle()
