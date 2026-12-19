@@ -145,6 +145,22 @@ class _Window {
     'payload': const <String, dynamic>{},
   });
 
+  /// Its turn ended, with [payload]: empty where it went well, `limit` where it was refused at one (#5766).
+  Future<void> turnEnded([_Json payload = const {}]) => app.handleEventForTest(
+    'm',
+    {'type': 'turn_ended', 'agentId': 'a1', 'payload': payload},
+  );
+
+  /// The person, a queued message or a teammate has it begin a turn, which that limit refuses: [state] is told after its
+  /// end, or before.
+  Future<void> refusedAgain(_Json state, {bool endFirst = true}) async {
+    await turnStarted();
+    await account(null);
+    if (endFirst) await turnEnded(const {'limit': true});
+    await account(state);
+    if (!endFirst) await turnEnded(const {'limit': true});
+  }
+
   static final _row = find.byKey(const ValueKey('notification:m/a1'));
 
   /// Opens Needs you.
@@ -503,6 +519,149 @@ void main() {
       await w.question('q');
       await w.open(tester);
       expect(await w.said(tester), 'Test host');
+    });
+  });
+
+  group('a turn refused again at the same limit', () {
+    final resetsAt = DateTime.now()
+        .add(const Duration(hours: 2))
+        .millisecondsSinceEpoch;
+    _Json at(int stop, {bool alone = false}) =>
+        {..._choice, 'stop': 'stop-$stop', 'resetsAt': resetsAt}
+          ..removeWhere((key, _) => alone && key == 'to');
+
+    for (final alone in [true, false]) {
+      test(
+        'is its entry again and no alert, ${alone ? 'with one account' : 'with several'}',
+        () async {
+          for (final (what, then) in <(String, Future<void> Function(_Window))>[
+            ('unread', (w) async {}),
+            ('read', (w) async => w.app.readAgentNotification('m', 'a1')),
+            ('answered', (w) => w.account(null)),
+          ]) {
+            final w = _Window();
+            await w.account(at(1, alone: alone));
+            await w.turnEnded(const {'limit': true});
+            for (final stop in [2, 3, 4]) {
+              await then(w);
+              await w.refusedAgain(
+                at(stop, alone: alone),
+                endFirst: stop.isEven,
+              );
+              expect(w.inbox, _entry, reason: '$what, $stop');
+              expect(w.alerts, 1, reason: '$what, $stop');
+            }
+            await w.account(null);
+            expect(w.inbox, isEmpty);
+            expect(w.app.agentUnread.count, 0);
+          }
+        },
+      );
+    }
+
+    test('nor does one that nothing was told between, or that ended in another way', () async {
+      final w = _Window();
+      await w.account(at(1));
+      await w.account(at(2));
+      for (final end in <_Json>[
+        {'aborted': true},
+        {'error': 'made up'},
+      ]) {
+        await w.turnStarted();
+        await w.turnEnded(end);
+      }
+      // A subagent's end and a turn of the history say nothing of this one.
+      for (final each in ['subagent', 'replay']) {
+        await w.app.handleEventForTest('m', {
+          'type': 'turn_ended',
+          'agentId': 'a1',
+          each: true,
+          'payload': const <String, dynamic>{},
+        });
+      }
+      await w.refusedAgain(at(3));
+      expect(w.inbox, _entry);
+      expect(w.alerts, 1);
+    });
+
+    test('alerts after a turn that ended well', () async {
+      final w = _Window();
+      await w.account(at(1));
+      await w.account(null);
+      await w.turnStarted();
+      await w.turnEnded();
+      await w.refusedAgain(at(2));
+      expect(w.alerts, 2);
+      await w.refusedAgain(at(3));
+      expect(w.inbox, _entry);
+      expect(w.alerts, 2);
+    });
+
+    test(
+      'at another limit it alerts: another account\'s, or another reset',
+      () async {
+        final w = _Window();
+        await w.account(at(1));
+        await w.refusedAgain({...at(2), 'from': 'work', 'to': 'default'});
+        expect(w.alerts, 2);
+        await w.refusedAgain({
+          ...at(3),
+          'from': 'work',
+          'resetsAt': resetsAt + const Duration(days: 4).inMilliseconds,
+        });
+        expect(w.inbox, _entry);
+        expect(w.alerts, 3);
+      },
+    );
+
+    test(
+      'a switch that was not made for want of room is no other limit',
+      () async {
+        final w = _Window();
+        await w.account(at(1));
+        await w.account({
+          ...at(1),
+          'show': 'refused',
+          'why': 'no_room',
+          'resetsAt': resetsAt + 1000,
+        });
+        await w.refusedAgain(at(2));
+        expect(w.alerts, 1);
+      },
+    );
+
+    test('nor does the engine\'s menu for it, whichever comes first', () async {
+      for (final stopFirst in [true, false]) {
+        final w = _Window();
+        // Its id is made of its words, which say the same reset.
+        await w.account(at(1));
+        await w.question('menu');
+        for (final stop in [2, 3]) {
+          await w.closed('menu');
+          await w.turnStarted();
+          await w.account(null);
+          if (stopFirst) await w.account(at(stop));
+          await w.question('menu');
+          await w.turnEnded(const {'limit': true});
+          await w.account(at(stop));
+          expect(w.inbox, _entry);
+          expect(w.alerts, 1, reason: 'the menu $stop, $stopFirst');
+        }
+        // What the agent asks for itself is news.
+        await w.closed('menu');
+        await w.turnStarted();
+        await w.question('may it edit');
+        expect(w.alerts, 2);
+      }
+    });
+
+    test('a window opened since alerts once', () async {
+      final w = _Window();
+      await w.account(null);
+      await w.refusedAgain(at(2));
+      await w.refusedAgain(at(3));
+      expect(w.inbox, _entry);
+      expect(w.alerts, 1);
     });
   });
 
