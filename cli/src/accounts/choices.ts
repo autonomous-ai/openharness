@@ -176,13 +176,14 @@ export function createChoices(deps: ChoiceDeps): Choices {
   }
 
   /** The first account that isn't signed in here and isn't known to be at its limit: in a folder here, else one that another
-   *  computer is signed in to. One that was never added anywhere has no name to ask for it by. */
+   *  computer is signed in to. One that was never added anywhere has no name to ask for it by, and a folder here that nobody
+   *  ever signed in to, as a cancelled sign-in leaves, is no account yet. */
   function toSignIn(engine: AccountEngine, candidates: readonly Candidate[], isOut: (key: string) => boolean): { to?: string; elsewhere?: string } | null {
     // Where that can't be told, it may be.
     const here = new Set(candidates.map(({ account, identity }) => identity.state === 'in' ? identity.key : identity.state === 'unknown' ? account.key : null))
     const may = (key: string): boolean => !here.has(key) && !isOut(key)
     const folder = candidates.find(({ account, identity }) =>
-      account.home !== null && identity.state === 'out' && (account.key === null || may(account.key)))
+      account.home !== null && identity.state === 'out' && account.key !== null && may(account.key))
     if (folder) return { to: folder.account.id }
     const there = new Set(store.elsewhere().flatMap(({ accounts }) => accounts.filter((each) => each.engine === engine).map((each) => each.key)))
     const [first] = store.shared().filter((each) => each.engine === engine && there.has(each.key) && may(each.key)).sort(byPlace)

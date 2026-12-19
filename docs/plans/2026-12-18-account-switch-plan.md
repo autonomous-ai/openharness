@@ -55,7 +55,7 @@ verbs (part 6). The core is changed by part 1 alone; one file here talks to it.
   | Where | Line |
   |---|---|
   | The choice | `<A> hit its limit (resets 3:45 pm)` · `Switch to <B>` · `Wait` |
-  | The choice with `signed_out`: the account is added here and signed out, or on another computer only | `<A> hit its limit (resets 3:45 pm) · Sign in to <B> on <computer>` · `Sign in` · `Wait`. `<computer>`: the agent's |
+  | The choice with `signed_out`: the account was signed in here and is signed out, or is on another computer only. Never a folder that nobody has signed in to, as a cancelled `Add account` leaves | `<A> hit its limit (resets 3:45 pm) · Sign in to <B> on <computer>` · `Sign in` · `Wait`. `<computer>`: the agent's |
   | `none` | `Every Claude Code account is at its limit · first reset 3:45 pm (<A>)` · `Wait` · `Use Codex` |
   | `waiting`; `moving` | `Switches to <B> when this turn ends` · `Cancel`; `Switching to <B>…` |
   | `moved`, at a limit; not at one | `Switched from <A> (limit) to <B> · same conversation`; `Switched from <A> to <B> · same conversation` |

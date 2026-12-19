@@ -765,8 +765,9 @@ describe('an agent that stops at its limit', () => {
   })
 
   it('a sign-in seen by a list changes it too', async () => {
-    people.spare = { state: 'out' }
     const service = up()
+    await list(service)
+    people.spare = { state: 'out' }
     stop(service)
     await soon(() => expect(service.published.at(-1)?.[1].accountState).toMatchObject({ show: 'choice', why: 'signed_out', to: idOf('spare') }))
     people.spare = signedIn(Y)
@@ -972,6 +973,7 @@ describe('an agent that stops at its limit', () => {
 
     it('not for another stop, nor for one whose choice is a sign-in or none', async () => {
       expect(await (begin(), pick({ stop: 'x', action: 'switch' }))).toEqual({ error: 'STALE_STOP' })
+      await list(service)
       people.spare = { state: 'out' }
       const id = await offeredOne()
       for (const action of ['switch', 'back']) expect(await pick({ stop: id, action })).toEqual({ error: 'STALE_STOP' })
