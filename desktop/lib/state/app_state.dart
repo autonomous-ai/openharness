@@ -12386,7 +12386,7 @@ class AppNotifier extends ChangeNotifier {
       }
       machine._accountStops[agent.id] = _AccountStop(
         state.stop!,
-        isRead: questionNotificationRead(machineId, agent.id),
+        isRead: state.isOffer && questionNotificationRead(machineId, agent.id),
         takesQuestions: state.isOffer,
       );
       // The engine may have asked about this same limit already.
