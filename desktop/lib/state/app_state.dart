@@ -489,7 +489,8 @@ Map<String, dynamic> eventWithClearPayload(
 /// An agent's stop at its account's limit that the person is asked about. Kept once it is over, so that the same one, told
 /// again by a service that restarted, alerts nobody twice.
 class _AccountStop {
-  _AccountStop(this.id, {required this.isRead});
+  _AccountStop(this.id, {required this.isRead, required this.takesQuestions})
+    : hasQuestion = takesQuestions;
 
   final String id;
   bool isOpen = true, isRead;
@@ -499,10 +500,10 @@ class _AccountStop {
 
   /// Whether the engine's question would be about this limit, until a switch was asked for or a turn began. Then the
   /// agent has gone on, though the stop has no answer, and asks for itself.
-  bool takesQuestions = true;
+  bool takesQuestions;
 
   /// Whether the question that is open, or was last, is about it.
-  bool hasQuestion = true;
+  bool hasQuestion;
 }
 
 class MachineState {
@@ -12386,7 +12387,8 @@ class AppNotifier extends ChangeNotifier {
       machine._accountStops[agent.id] = _AccountStop(
         state.stop!,
         isRead: questionNotificationRead(machineId, agent.id),
-      )..takesQuestions = state.isOffer;
+        takesQuestions: state.isOffer,
+      );
       // The engine may have asked about this same limit already.
       if (questionFor(machineId, agent.id) == null) {
         _raiseAlert(machine, agent.id, AlertKind.needsYou);
