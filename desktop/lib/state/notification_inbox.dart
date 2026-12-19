@@ -44,6 +44,10 @@ List<InboxNotification> notificationInbox(AppNotifier app) {
       kinds[(row.machineId, row.agent.id)] = AlertKind.needsYou;
     }
   }
+  // A stop at a limit is asked about again, with no new mark, when its switch was not made.
+  for (final agent in app.unreadAccountStops) {
+    kinds[agent] = AlertKind.needsYou;
+  }
   return [
     for (final entry in kinds.entries)
       ?_notification(app, entry.key.$1, entry.key.$2, entry.value),
@@ -58,10 +62,12 @@ InboxNotification? _notification(
 ) {
   final machine = app.stateOf(machineId);
   final agent = machine?.agents.where((a) => a.id == agentId).firstOrNull;
-  final question = app.questionFor(machineId, agentId);
+  final asks =
+      app.questionFor(machineId, agentId) != null ||
+      app.unreadAccountStop(machineId, agentId) != null;
   // A question that closed is no longer a notification to answer.
-  if (kind == AlertKind.needsYou && question == null) return null;
-  final current = question != null ? AlertKind.needsYou : kind;
+  if (kind == AlertKind.needsYou && !asks) return null;
+  final current = asks ? AlertKind.needsYou : kind;
   final project = agent == null ? null : machine?.projectOf(agent);
   final branch = agent?.gitContext?.branchLabel ?? project?.shownBranch;
   return InboxNotification(
@@ -85,7 +91,11 @@ Future<bool> openInboxNotification(
   InboxNotification row,
 ) async {
   final readToken = app.agentUnread.readTokenFor(row.machineId, row.agentId);
-  final questionId = app.questionFor(row.machineId, row.agentId)?.requestId;
+  (String?, String?) asked() => (
+    app.questionFor(row.machineId, row.agentId)?.requestId,
+    app.unreadAccountStop(row.machineId, row.agentId),
+  );
+  final shown = asked();
   final destination = swarmDestinations(app)
       .where(
         (item) =>
@@ -103,7 +113,7 @@ Future<bool> openInboxNotification(
   // until the daemon confirms an answer, independently of unread state.
   if (opened &&
       app.agentUnread.readTokenFor(row.machineId, row.agentId) == readToken &&
-      app.questionFor(row.machineId, row.agentId)?.requestId == questionId) {
+      asked() == shown) {
     app.readAgentNotification(row.machineId, row.agentId, readToken: readToken);
   }
   return opened;

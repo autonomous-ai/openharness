@@ -95,6 +95,11 @@ class AgentAccountState {
   bool get isOffer =>
       show == AgentAccountShow.choice || show == AgentAccountShow.none;
 
+  /// Whether a stop has no answer yet: also where a switch was not made after all.
+  bool get asks =>
+      stop != null &&
+      (isOffer || show == AgentAccountShow.refused && why != SwitchWhy.stopped);
+
   /// Whether the line about it names the [commands], so that a tap under it may end them.
   bool get saysCommands =>
       commands > 0 &&

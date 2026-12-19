@@ -486,6 +486,15 @@ Map<String, dynamic> eventWithClearPayload(
   Map<String, dynamic> payload,
 ) => {...frame, 'type': type, 'payload': payload};
 
+/// An agent's stop at its account's limit that the person is asked about. Kept once it is over, so that the same one, told
+/// again by a service that restarted, alerts nobody twice.
+class _AccountStop {
+  _AccountStop(this.id, {required this.isRead});
+
+  final String id;
+  bool isOpen = true, isRead;
+}
+
 class MachineState {
   Machine machine;
 
@@ -629,6 +638,9 @@ class MachineState {
   /// At most one per agent: a pane shows one dialog at a time, and the daemon
   /// re-announces the same open question rather than queueing a second.
   final Map<String, PendingQuestion> blockedAgents = {};
+
+  /// The last stop of each agent at its account's limit. A dropped line takes none away.
+  final _accountStops = <String, _AccountStop>{};
   final Map<String, String> sessionAgentIds = {};
   // Turn events can arrive while the initial agents_list RPC is still in
   // flight. Retain session correlation until that snapshot binds the row.
@@ -5424,8 +5436,15 @@ class AppNotifier extends ChangeNotifier {
   void _announceUnreadToDial() {
     final pool = _pool;
     if (pool == null) return;
+    final marks = agentUnread.newestFirst.where(
+      // The dial has a stop at a limit from its own service.
+      (mark) =>
+          mark.kind != AlertKind.needsYou ||
+          questionFor(mark.machineId, mark.agentId) != null ||
+          unreadAccountStop(mark.machineId, mark.agentId) == null,
+    );
     final items = [
-      for (final mark in agentUnread.newestFirst.take(8))
+      for (final mark in marks.take(8))
         {
           'agentId': mark.agentId,
           'machineId': mark.machineId,
@@ -12309,6 +12328,12 @@ class AppNotifier extends ChangeNotifier {
         timeout: const Duration(seconds: 40),
       );
     } on WsRequestFailure catch (failure) {
+      final agentId = payload['agentId'];
+      if (failure.code == 'STALE_STOP' &&
+          agentId is String &&
+          unreadAccountStop(machineId, agentId) == payload['stop']) {
+        readAgentNotification(machineId, agentId);
+      }
       return {...failure.payload, 'error': failure.code};
     } catch (_) {
       return const {'error': 'UNREACHABLE'};
@@ -12317,10 +12342,57 @@ class AppNotifier extends ChangeNotifier {
 
   /// [agent]'s frame came, with what it says of its account.
   void _agentAccountRead(MachineState machine, Agent agent) {
-    final state = agent.accountState;
-    if (!machine.isOwnComputer || state == null && _accounts == null) return;
-    accounts.agentRead(machine.machine.machineId, agent.id, state);
+    if (!machine.isOwnComputer) return;
+    final machineId = machine.machine.machineId, state = agent.accountState;
+    if (state != null || _accounts != null) {
+      accounts.agentRead(machineId, agent.id, state);
+    }
+    final known = machine._accountStops[agent.id];
+    if (state != null && state.asks) {
+      if (known?.id == state.stop) {
+        known!.isOpen = true;
+        return;
+      }
+      machine._accountStops[agent.id] = _AccountStop(
+        state.stop!,
+        isRead: questionNotificationRead(machineId, agent.id),
+      );
+      // The engine may have asked about this same limit already.
+      if (questionFor(machineId, agent.id) == null) {
+        _raiseAlert(machine, agent.id, AlertKind.needsYou);
+      }
+      return;
+    }
+    if (known == null || !known.isOpen) return;
+    known.isOpen = false;
+    // It was answered: should that come to nothing, it is asked again.
+    if (state != null) known.isRead = false;
+    // And so was the engine's own question, which can stay on its screen.
+    _readQuestion(machineId, agent.id);
+    if (agentUnread.kindFor(machineId, agent.id) == AlertKind.needsYou) {
+      _forgetUnread(machineId, agent.id);
+    }
   }
+
+  void _agentAccountGone(MachineState machine, String agentId) {
+    machine._accountStops.remove(agentId);
+    _accounts?.agentGone(machine.machine.machineId, agentId);
+  }
+
+  /// The stop at a limit that this agent's person has still to look at, or null.
+  String? unreadAccountStop(String machineId, String agentId) =>
+      switch (machineStates[machineId]?._accountStops[agentId]) {
+        _AccountStop(isOpen: true, isRead: false, :final id) => id,
+        _ => null,
+      };
+
+  /// The agents, by machine, with such a stop.
+  Iterable<(String, String)> get unreadAccountStops => [
+    for (final MapEntry(key: machineId, value: machine)
+        in machineStates.entries)
+      for (final agentId in machine._accountStops.keys)
+        if (unreadAccountStop(machineId, agentId) != null) (machineId, agentId),
+  ];
 
   void _usageMachineConnected(String machineId) {
     _modelsMenu?.machineConnected(machineId);
@@ -13381,7 +13453,7 @@ class AppNotifier extends ChangeNotifier {
     )) {
       _agentRenames.remove((machine.machine.machineId, old.id));
       sessionPreviews.removeAgent(machine.machine.machineId, old.id);
-      _accounts?.agentGone(machine.machine.machineId, old.id);
+      _agentAccountGone(machine, old.id);
     }
     for (final agent in agents) {
       sessionPreviews.retainAgent(
@@ -13477,7 +13549,6 @@ class AppNotifier extends ChangeNotifier {
       return false;
     }
     agent = retainNewerGitContext(agent, previous);
-    _agentAccountRead(machine, agent);
     // Discovery repeatedly sends the same snapshot. Preserve the existing
     // object (pane presentation keys include it), and do not refetch previews
     // or invalidate the workspace for a snapshot with no new information.
@@ -13488,6 +13559,7 @@ class AppNotifier extends ChangeNotifier {
         !machine.pendingProcessingSessions.contains(agent.sessionId)) {
       // The layout can change independently of the agent snapshot: a newly
       // opened terminal still needs its viewer, and an orphaned viewer must go.
+      _agentAccountRead(machine, agent);
       return _syncViewerPane(machine, previous);
     }
     if (index == -1) {
@@ -13495,6 +13567,7 @@ class AppNotifier extends ChangeNotifier {
     } else {
       machine.agents = [...machine.agents]..[index] = agent;
     }
+    _agentAccountRead(machine, agent);
     _reconcileAgentActivity(machine, agent, previous);
     if (previous?.name != agent.name) _recordAgentName(machine, agent);
     _syncAgentName(machine, agent);
@@ -13689,7 +13762,7 @@ class AppNotifier extends ChangeNotifier {
     _agentRenames.remove((machine.machine.machineId, agentId));
     machine._agentNames.remove(agentId);
     sessionPreviews.removeAgent(machine.machine.machineId, agentId);
-    _accounts?.agentGone(machine.machine.machineId, agentId);
+    _agentAccountGone(machine, agentId);
     machine.agents = machine.agents
         .where((agent) => agent.id != agentId)
         .toList();
@@ -14186,20 +14259,25 @@ class AppNotifier extends ChangeNotifier {
         agentUnread.readTokenFor(machineId, agentId) != readToken) {
       return;
     }
-    final question = questionFor(machineId, agentId);
-    if (question != null) {
-      final key = AgentUnread.keyFor(machineId, agentId);
-      _readQuestionNotifications
-        ..remove(key)
-        ..[key] = question.requestId;
-      while (_readQuestionNotifications.length > AgentUnread.capacity) {
-        _readQuestionNotifications.remove(
-          _readQuestionNotifications.keys.first,
-        );
-      }
-    }
+    final stop = machineStates[machineId]?._accountStops[agentId];
+    stop?.isRead = true;
+    final asked = _readQuestion(machineId, agentId) || stop != null;
     _forgetUnread(machineId, agentId);
-    if (question != null) notifyListeners();
+    if (asked) notifyListeners();
+  }
+
+  /// This agent's open question has been looked at. False: it has none.
+  bool _readQuestion(String machineId, String agentId) {
+    final question = questionFor(machineId, agentId);
+    if (question == null) return false;
+    final key = AgentUnread.keyFor(machineId, agentId);
+    _readQuestionNotifications
+      ..remove(key)
+      ..[key] = question.requestId;
+    while (_readQuestionNotifications.length > AgentUnread.capacity) {
+      _readQuestionNotifications.remove(_readQuestionNotifications.keys.first);
+    }
+    return true;
   }
 
   bool questionNotificationRead(String machineId, String agentId) {
@@ -23399,7 +23477,13 @@ class AppNotifier extends ChangeNotifier {
               _readQuestionNotifications.remove(
                 AgentUnread.keyFor(machineId, agentId),
               );
-              _raiseAlert(machine, agentId, AlertKind.needsYou);
+              // At a limit it is about that one, which has alerted already.
+              final stop = machine._accountStops[agentId];
+              if (stop == null || !stop.isOpen) {
+                _raiseAlert(machine, agentId, AlertKind.needsYou);
+              } else if (stop.isRead) {
+                _readQuestion(machineId, agentId);
+              }
             }
           }
         }
@@ -23418,7 +23502,8 @@ class AppNotifier extends ChangeNotifier {
               AgentUnread.keyFor(machineId, agentId),
             );
             // An old question close cannot erase a newer completed result.
-            if (agentUnread.kindFor(machineId, agentId) == AlertKind.needsYou) {
+            if (agentUnread.kindFor(machineId, agentId) == AlertKind.needsYou &&
+                unreadAccountStop(machineId, agentId) == null) {
               _forgetUnread(machineId, agentId);
             }
           }
