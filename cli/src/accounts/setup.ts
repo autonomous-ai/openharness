@@ -171,13 +171,16 @@ async function bringSetup(id: string, engine: AccountEngine, home: string, part:
     const below = (folder: string): Map<string, string> => new Map([...record.files]
       .flatMap(([path, { hash }]) => hash !== undefined && path.startsWith(`${folder}/`) ? [[path, hash]] : []))
 
-    /** Whether all that is below [folder] is as Harness wrote it, with nothing beside it and nothing gone. */
-    async function isAsWritten(folder: string): Promise<boolean> {
+    /** Whether the folder copied as [folder], which is [at] now, is as Harness wrote it: nothing beside it, no empty folder
+     *  either, and nothing gone. */
+    async function isAsWritten(folder: string, at = join(home, folder)): Promise<boolean> {
       const wrote = below(folder)
-      for (const entry of await readdir(join(home, folder), { recursive: true, withFileTypes: true })) {
-        if (entry.isDirectory()) continue
-        const at = join(entry.parentPath, entry.name), path = relative(home, at).split(sep).join('/')
-        if (await hashThere(at) !== wrote.get(path)) return false
+      if (!wrote.size) return false
+      const entries = await readdir(at, { recursive: true, withFileTypes: true })
+      const filled = new Set(entries.map(({ parentPath }) => parentPath))
+      for (const entry of entries) {
+        const there = join(entry.parentPath, entry.name), path = `${folder}/${relative(at, there).split(sep).join('/')}`
+        if (entry.isDirectory() ? !filled.has(there) : await hashThere(there) !== wrote.get(path)) return false
         wrote.delete(path)
       }
       return wrote.size === 0
@@ -186,10 +189,15 @@ async function bringSetup(id: string, engine: AccountEngine, home: string, part:
     /** Puts the link at [path] in the place of the folder that was copied there. The copy is whole beside it until the link
      *  is there, and back at the next call when this one is cut short: a half of it would look like the account's doing. */
     async function replaceFolder(path: string, { target, folder }: NonNullable<Found['link']>): Promise<void> {
-      if (!await isAsWritten(path)) throw Object.assign(new Error('OWN_FOLDER'), { code: 'OWN_FOLDER' })
+      const own = Object.assign(new Error('OWN_FOLDER'), { code: 'OWN_FOLDER' })
+      if (!await isAsWritten(path)) throw own
       const to = join(home, path), aside = asideOf(to)
       await rename(to, aside)
-      try { await makeLink(target, to, folder) } catch (error) {
+      try {
+        // Again, as an agent may have written there meanwhile. It finds nothing by that name any more.
+        if (!await isAsWritten(path, aside)) throw own
+        await makeLink(target, to, folder)
+      } catch (error) {
         await rename(aside, to)
         throw error
       }
