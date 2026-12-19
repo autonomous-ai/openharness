@@ -5281,8 +5281,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     }
     if (ran.payload?.kind === 'turn_started' && ran.agentId) {
       const agentId = ran.agentId
-      // A start no device streams (lib/commander.ts emit) reads no engine and no tokens, as before it was told (#5681).
-      if (!ran.payload.unstreamed) turnEngine(agentId)
+      // A start no device streams (lib/commander.ts emit) reads no tokens, as before it was told (#5681), and its engine only
+      // for the rows of a dial elsewhere, which streams no computer but the one it draws (#5683).
+      if (rowsDial || !ran.payload.unstreamed) turnEngine(agentId)
       const over = behindEnd(agentId, 'start')
       // Its other card goes, as before 2026-11-27; its waiting cards stay until it closes them. Only the core knows who
       // started the turn, so the other card may go at another session's message (rule 5).
