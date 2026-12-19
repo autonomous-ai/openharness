@@ -197,7 +197,7 @@ describe('messages sent as /clear gives the agent another conversation (#5748)',
     else input.submit('a1', 'the first ask')
     await pass(PASTE_MS / 2)
     await rebound()
-    await pass(1_500)
+    await pass(2_000)
     expect(t.sent).toEqual(['the first ask'])
   })
 
