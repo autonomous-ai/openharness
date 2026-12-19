@@ -374,7 +374,7 @@ describe('the account an agent is on', () => {
     logged = []
     expect(await on(service)).toEqual({ error: 'NOT_KNOWN_YET' })
     expect(logged).toEqual([])
-    row = agent({ engine, transcriptPath: join(home, its, 'one.jsonl') })
+    row = agent({ engine, transcriptPath: join(home, its, engine === 'codex' ? 'sessions' : 'projects', 'one.jsonl') })
     expect(await on(service)).toEqual({ agentId: 'a1', account: idOf(name) })
   })
 
