@@ -18,14 +18,14 @@ typedef AddAccountSlot = Widget Function(
   EngineAccounts engine,
 );
 
-/// The ⋯ of one account.
-typedef AccountMenuSlot = Widget Function(
+/// The ⋯ of one account. Null: there is nothing to do with it.
+typedef AccountMenuSlot = Widget? Function(
   AccountsComputer computer,
   EngineAccount account,
 );
 
-/// Signs in to [account] on [computer].
-typedef AccountSignInSlot = void Function(
+/// Signs in to [account] on [computer]. Answers the error to show under the rows, or null.
+typedef AccountSignInSlot = Future<String?> Function(
   AccountsComputer computer,
   AccountEngine engine,
   AccountToSignIn account,
@@ -36,6 +36,7 @@ typedef AccountSlots = ({
   AddAccountSlot? addAccount,
   AccountMenuSlot? menu,
   AccountSignInSlot? onSignIn,
+  bool adding,
 });
 
 /// One computer's accounts, by engine, or why they can't be shown. Nothing for one whose Harness has no accounts.
@@ -173,6 +174,10 @@ class _EngineState extends State<_Engine> {
     if (mounted) setState(() => _error = error);
   }
 
+  void _signIn(AccountToSignIn account) => unawaited(
+    _change(widget.slots.onSignIn!(widget.computer, _engine, account)),
+  );
+
   void _move(int from, int to) {
     final ids = [..._ids];
     ids.insert(to, ids.removeAt(from));
@@ -288,13 +293,10 @@ class _EngineState extends State<_Engine> {
               key: ValueKey('account-elsewhere:${account.key}'),
               account: account,
               computer: computer.name,
+              adding: slots.adding,
               onSignIn: slots.onSignIn == null
                   ? null
-                  : () => slots.onSignIn!(
-                      computer,
-                      _engine,
-                      AccountNotHere(account),
-                    ),
+                  : () => _signIn(AccountNotHere(account)),
             ),
           if (_error case final error?)
             Semantics(
@@ -327,9 +329,11 @@ class _EngineState extends State<_Engine> {
                 _change(widget.accounts.dismiss(computer.id, _engine)),
               )
             : null,
-        onSignIn: slots.onSignIn == null
+        // The computer signs in to an added account alone.
+        onSignIn: slots.onSignIn == null || account.isDefault
             ? null
-            : () => slots.onSignIn!(computer, _engine, AccountHere(account)),
+            : () => _signIn(AccountHere(account)),
+        adding: slots.adding,
         menu: slots.menu?.call(computer, account),
       ),
     );

@@ -4,6 +4,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 
 import 'account_lines.dart';
+import 'account_sign_in.dart';
 import 'accounts_models.dart';
 
 /// One of the person's own computers. [online]: it can be asked now.
@@ -60,6 +61,11 @@ class AccountsController extends ChangeNotifier {
 
   /// The id of an add that has not answered an account yet, so that asking again goes on with the same folder.
   final _adding = <(String, AccountEngine), String>{};
+
+  /// The folder added on a computer for an account of another one's, by that account's key. [asked]: it is in every list
+  /// asked for later.
+  final _addedFor =
+      <(String, AccountEngine, String), ({String id, int asked})>{};
 
   /// Counts every question, so that of two answers the one asked for later is told.
   int _asked = 0;
@@ -143,11 +149,21 @@ class AccountsController extends ChangeNotifier {
 
   /// Adds the account in [path], or with none a new one in a folder Harness makes, not signed in yet. Asked twice before
   /// it has answered, or again after an error, a new one is still one account.
+  ///
+  /// [forKey]: for that account, which is signed in on other computers only. Asked again while nobody has signed in to the
+  /// folder made for it, it is that one.
   Future<({String? id, String? error})> add(
     String machineId,
     AccountEngine engine, {
     String? path,
+    String? forKey,
   }) async {
+    if (forKey != null) {
+      final made = _addedFor[(machineId, engine, forKey)];
+      if (made != null && _isUnused(machineId, made)) {
+        return (id: made.id, error: null);
+      }
+    }
     final payload = {
       'engine': engine.name,
       if (path != null)
@@ -168,10 +184,39 @@ class AccountsController extends ChangeNotifier {
         return (id: null, error: addError(answer, engine, _nameOf(machineId)));
       }
       if (path == null) _adding.remove((machineId, engine));
+      if (forKey != null) {
+        _addedFor[(machineId, engine, forKey)] = (id: id, asked: ++_asked);
+      }
       _readAfresh(machineId);
       return (id: id, error: null);
     }
   }
+
+  /// Whether nobody has signed in to the folder [made], which is there still.
+  bool _isUnused(String machineId, ({String id, int asked}) made) {
+    final machine = _machines[machineId];
+    final account = machine?.engines
+        .expand((engine) => engine.accounts)
+        .where((account) => account.id == made.id)
+        .firstOrNull;
+    return account == null
+        ? machine == null || machine.asked < made.asked
+        : account.key == null;
+  }
+
+  /// Signs the account [id] of [machineId] in, once started. Whoever it is given to disposes it.
+  AccountSignIn signIn(String machineId, AccountEngine engine, String id) =>
+      AccountSignIn(
+        engine: engine.name,
+        accountId: id,
+        here: computers.any((each) => each.id == machineId && each.here),
+        ask: (payload) async {
+          final answer = await _ask(machineId, 'engine_sign_in', payload);
+          return answer['error'] == 'UNREACHABLE'
+              ? const {'error': 'UNAVAILABLE'}
+              : answer;
+        },
+      );
 
   /// Takes [account] out of Harness, signed out first when Harness made its folder.
   Future<String?> remove(String machineId, EngineAccount account) async {
@@ -225,6 +270,7 @@ class AccountsController extends ChangeNotifier {
     _machines.clear();
     _changes.clear();
     _adding.clear();
+    _addedFor.clear();
     _changed();
   }
 

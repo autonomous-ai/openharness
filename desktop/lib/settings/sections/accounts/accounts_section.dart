@@ -27,6 +27,7 @@ class AccountsSection extends StatefulWidget {
     this.addAccount,
     this.menu,
     this.onSignIn,
+    this.adding = false,
     this.clock,
   });
 
@@ -40,6 +41,9 @@ class AccountsSection extends StatefulWidget {
 
   /// What `Sign in` does, on a row that is signed out or on another computer only.
   final AccountSignInSlot? onSignIn;
+
+  /// An account is being added: no sign-in starts meanwhile.
+  final bool adding;
 
   /// What the resets are counted by; [paneListClock] unless a test gives one.
   final MinuteClock? clock;
@@ -84,6 +88,7 @@ class _AccountsSectionState extends State<AccountsSection> {
           addAccount: widget.addAccount,
           menu: widget.menu,
           onSignIn: widget.onSignIn,
+          adding: widget.adding,
         );
         final here = _computers.where((each) => each.here);
         final others = [

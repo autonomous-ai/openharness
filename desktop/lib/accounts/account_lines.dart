@@ -11,6 +11,15 @@ const kDismiss = 'Dismiss';
 const kTryAgain = 'Try again';
 const kOtherMachines = 'Other machines';
 const kSearchAccounts = 'Search';
+const kAddAccount = 'Add account';
+const kAdding = 'Adding…';
+const kUseFolder = 'Use a folder';
+const kRename = 'Rename';
+const kSignInAgain = 'Sign in again';
+const kRemove = 'Remove';
+const kRemoving = 'Removing…';
+const kRenameAccount = 'Rename Account';
+const kAccountName = 'Account name';
 const kNoAccountsMatch = 'No accounts match';
 
 const _systemDefault = 'System default';
@@ -35,6 +44,9 @@ String _title(String? name, int? number) {
 
 String _name(String? name, int? number) =>
     name != null && !name.contains('@') ? name : ['Account', ?number].join(' ');
+
+String elsewhereName(AccountElsewhere account) =>
+    _name(account.name, account.number);
 
 /// Who is signed in there, for the account's owner alone.
 String? identityLine(EngineAccount account) {
@@ -84,7 +96,26 @@ String _percent(double used) {
 }
 
 String signInOnLine(AccountElsewhere account, String computer) =>
-    'Sign in to ${_name(account.name, account.number)} on $computer';
+    'Sign in to ${elsewhereName(account)} on $computer';
+
+/// In the sign-in panel, for an account that is one already: a browser may be signed in to another.
+String useAccountLine(String name) => 'Use $name.';
+
+/// Codex signs a folder out before its page opens.
+String signsOutLine(String name) => 'This signs $name out until you finish.';
+
+String menuLabel(EngineAccount account) => 'More for ${accountName(account)}';
+
+String removeTitle(EngineAccount account) => 'Remove ${accountName(account)}?';
+
+/// True of a folder Harness made and of one the person linked: a list doesn't tell them apart.
+const kRemoveLine =
+    'Its conversations stay on disk, and a folder Harness made is signed out.';
+
+const kNameTooLong = 'Use at most $kNameMax characters.';
+
+/// Of an account's name, in code points, as the computer counts them (cli/src/accounts/shared.ts `isName`).
+const kNameMax = 64;
 
 String refreshLabel(EngineAccount account) => 'Refresh ${accountName(account)}';
 

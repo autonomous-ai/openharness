@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../../accounts/account_lines.dart';
 import '../../../accounts/account_sign_in.dart';
 import '../../../shared/theme/app_theme.dart' as grid;
 import '../../../shared/widgets/app_dialog.dart';
@@ -201,10 +202,10 @@ class _SignInPanelState extends State<SignInPanel> {
         gap,
         Text('Sign in in your browser', style: body),
         const SizedBox(height: 4),
-        Text(
-          'Use the account you want to add.',
-          style: body.copyWith(color: DesktopChrome.muted),
-        ),
+        Text(switch (widget.accountName) {
+          final name? => useAccountLine(name),
+          null => 'Use the account you want to add.',
+        }, style: body.copyWith(color: DesktopChrome.muted)),
         ...notOpened,
         gap,
         _Buttons([

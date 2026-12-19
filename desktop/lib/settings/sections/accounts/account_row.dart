@@ -21,6 +21,7 @@ class AccountRow extends StatefulWidget {
     this.onDismiss,
     this.onSignIn,
     this.menu,
+    this.adding = false,
   });
 
   final EngineAccount account;
@@ -42,6 +43,9 @@ class AccountRow extends StatefulWidget {
   /// Signs in to it; offered while it is signed out. Null: nothing is drawn for it, nor for [menu].
   final VoidCallback? onSignIn;
   final Widget? menu;
+
+  /// An account is being added, and no sign-in starts meanwhile.
+  final bool adding;
 
   @override
   State<AccountRow> createState() => _AccountRowState();
@@ -77,7 +81,7 @@ class _AccountRowState extends State<AccountRow> {
           : null,
       actions: [
         if (signIn != null)
-          _SignIn(signIn)
+          _SignIn(widget.adding ? null : signIn)
         else
           AppIconButton(
             icon: AppIcons.refreshCw,
@@ -112,24 +116,26 @@ class AccountElsewhereRow extends StatelessWidget {
     required this.account,
     required this.computer,
     this.onSignIn,
+    this.adding = false,
   });
 
   final AccountElsewhere account;
   final String computer;
   final VoidCallback? onSignIn;
+  final bool adding;
 
   @override
   Widget build(BuildContext context) => _Row(
     title: elsewhereTitle(account),
     line: signInOnLine(account, computer),
-    actions: [if (onSignIn case final signIn?) _SignIn(signIn)],
+    actions: [if (onSignIn case final signIn?) _SignIn(adding ? null : signIn)],
   );
 }
 
 class _SignIn extends StatelessWidget {
   const _SignIn(this.onPressed);
 
-  final VoidCallback onPressed;
+  final VoidCallback? onPressed;
 
   @override
   Widget build(BuildContext context) =>

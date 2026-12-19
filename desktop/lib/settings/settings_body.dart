@@ -5,7 +5,7 @@ import '../state/app_state.dart';
 import 'experimental_features.dart';
 import 'sections/about_section.dart';
 import 'sections/account_section.dart';
-import 'sections/accounts/accounts_section.dart';
+import 'sections/accounts/accounts_screen.dart';
 import 'sections/connectors_section.dart';
 import 'sections/debug_section.dart';
 import 'sections/experimental_section.dart';
@@ -38,7 +38,7 @@ class SettingsBody extends StatelessWidget {
       SettingsSection.account => AccountSection(notifier: notifier),
       SettingsSection.usage => UsageSection(subscriptions: notifier.modelsMenu),
       SettingsSection.connectors => ConnectorsSection(notifier: notifier),
-      SettingsSection.accounts => AccountsSection(notifier: notifier),
+      SettingsSection.accounts => AccountsScreen(notifier: notifier),
       SettingsSection.customize => throw StateError(
         'Customization opens over the workspace.',
       ),

@@ -522,8 +522,10 @@ void main() {
       );
       final signedIn = <(String, AccountEngine, AccountToSignIn)>[];
       await f.show(
-        onSignIn: (computer, engine, account) =>
-            signedIn.add((computer.name, engine, account)),
+        onSignIn: (computer, engine, account) async {
+          signedIn.add((computer.name, engine, account));
+          return null;
+        },
       );
       final team = find.byKey(const ValueKey('account-elsewhere:t'));
       for (final text in ['Team', 'Sign in to Team on Mac Studio']) {
@@ -737,7 +739,7 @@ void main() {
             OutlinedButton(onPressed: () {}, child: const Text('Add account')),
         menu: (_, _) =>
             AppIconButton(icon: AppIcons.ellipsis, onPressed: () {}),
-        onSignIn: (_, _, _) {},
+        onSignIn: (_, _, _) async => null,
       );
       await tester.scrollUntilVisible(
         find.text('Other machines'),
