@@ -155,9 +155,9 @@ message after it. It needs no entry in the core's list of turn deliverers.
 ### The account new agents use
 
 The service keeps each engine's account in use on this machine. Clients read it and pass its folder in `agent_create`,
-as the Desktop's account picker does today. With the service down, or none picked, a new agent uses System default. With
-the automatic setting on, a new agent skips an account that is cooling down and takes the next; the pick itself does not
-change.
+as the Desktop's account picker does today. With none picked, a new agent uses System default. With the service down, or
+the picked folder gone, the Desktop holds the start with a line, never on System default by itself. With the automatic
+setting on, a new agent skips an account that is cooling down and takes the next; the pick itself does not change.
 
 ### Seeing the limit
 

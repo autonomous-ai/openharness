@@ -405,7 +405,7 @@ class AgentCreationAttempt {
   /// on its own models starts on the account in use on its machine.
   bool accountPicked = false;
 
-  /// The folder of the account in use as this attempt was sent, or none. The same for every try of one attempt.
+  /// The folder of the account in use, or none, once its machine has said. The same for every try of one attempt.
   ({String? folder})? _accountInUse;
   bool _onAccountInUse = false;
 
@@ -422,6 +422,9 @@ class AgentCreationAttempt {
   bool get canCancelPending => _awaitingConfirmation && _holdReason != null;
   bool get canFollowPending =>
       _awaitingConfirmation && (_starting || _holdReason != null);
+
+  /// [refusal] of a start that is held for its account ([AppNotifier._askAccountInUse]).
+  static const accountHeld = 'ACCOUNT_HELD';
 
   /// The machine's code for a request it refused before launching anything,
   /// such as `SESSION_BUSY_IN_TERMINAL`: what a caller can offer next.
@@ -15761,6 +15764,23 @@ class AppNotifier extends ChangeNotifier {
   Future<bool> discardLocalWorktree(String folder, {bool keepBranch = false}) =>
       discardPreparedWorktree(folder, keepBranch: keepBranch);
 
+  /// Learns the folder [creation] starts in, that of the account in use at [machineId]. The line to show when it is held
+  /// instead: the same attempt asks again.
+  Future<String?> _askAccountInUse(
+    AgentCreationAttempt creation,
+    String machineId,
+    String engine,
+  ) async {
+    if (creation._accountInUse != null) return null;
+    final start = await accounts.startOfNewAgent(machineId, engine);
+    if (start.held case final held?) {
+      creation._refusal = AgentCreationAttempt.accountHeld;
+      return held;
+    }
+    creation._accountInUse = (folder: start.folder);
+    return null;
+  }
+
   Future<String?> _createAgentWithReceipt(AgentCreationAttempt creation) async {
     // Only this answer says whether it is starting; one that never reaches
     // the machine (it went offline) must not be followed as if it were.
@@ -15825,6 +15845,24 @@ class AppNotifier extends ChangeNotifier {
       }
     }
     var launchChoices = choices;
+    // Before anything is made for it, as a start that is held makes nothing.
+    if (!creation.awaitingConfirmation && creation._onAccountInUse) {
+      final engine = choices['engine'] as String;
+      final held = await _askAccountInUse(creation, machineId, engine);
+      final moved = creation.background
+          ? null
+          : _creationPlacementError(targetId, split, placement: placement);
+      if (moved != null) return creation._complete(moved);
+      if (_disposed || machineStates[machineId] != machine) {
+        return creation._complete(
+          'The selected machine changed. Choose the machine again.',
+        );
+      }
+      if (held != null) return held;
+      if (creation._accountInUse?.folder case final folder?) {
+        launchChoices = {...choices, '${engine}Home': folder};
+      }
+    }
     // A repository is cloned by the machine's own daemon, this computer's
     // included, while its tile shows the clone (#5664).
     final repositoryUrl = choices['repositoryUrl'];
@@ -15887,7 +15925,7 @@ class AppNotifier extends ChangeNotifier {
           'The selected machine changed. Choose the machine again.',
         );
       }
-      launchChoices = Map.of(choices)
+      launchChoices = Map.of(launchChoices)
         ..remove('projectSource')
         ..remove('repositoryUrl')
         ..remove('projectName')
@@ -15896,7 +15934,10 @@ class AppNotifier extends ChangeNotifier {
         ..['cwd'] = creation._preparedFolder;
     }
     if (!machine.isLocalMachine && creation._remoteProjectName != null) {
-      launchChoices = {...choices, 'projectName': creation._remoteProjectName};
+      launchChoices = {
+        ...launchChoices,
+        'projectName': creation._remoteProjectName,
+      };
     }
     final canAdvanceProject =
         !machine.isLocalMachine &&
@@ -15926,24 +15967,6 @@ class AppNotifier extends ChangeNotifier {
             'The selected machine changed. Choose the machine again.',
           );
         }
-      }
-    }
-    if (!creation.awaitingConfirmation && creation._onAccountInUse) {
-      final engine = choices['engine'] as String;
-      final known = creation._accountInUse ??= (
-        folder: await accounts.folderForNewAgents(machineId, engine),
-      );
-      final moved = creation.background
-          ? null
-          : _creationPlacementError(targetId, split, placement: placement);
-      if (moved != null) return creation._complete(moved);
-      if (_disposed || machineStates[machineId] != machine) {
-        return creation._complete(
-          'The selected machine changed. Choose the machine again.',
-        );
-      }
-      if (known.folder case final folder?) {
-        launchChoices = {...launchChoices, '${engine}Home': folder};
       }
     }
     // Start closes the form at once: the tile follows the clone and the
@@ -18053,6 +18076,22 @@ class AppNotifier extends ChangeNotifier {
     final folder = source.project?.cwd ?? machine.projectOf(source)?.cwd;
     if (folder == null) {
       return 'This harness has no project folder to open with another agent.';
+    }
+    // Before the source is stopped, and afresh until its replacement was asked for.
+    if (source.dsh != 'autonomous/pair' &&
+        change.profile == null &&
+        (change.engine == 'claude' || change.engine == 'codex') &&
+        change.creation._choices == null) {
+      change.creation._accountInUse = null;
+      final held = await _askAccountInUse(
+        change.creation,
+        machineId,
+        change.engine,
+      );
+      if (!_machineWorkCurrent(machine, change.revision)) {
+        return 'This switch is no longer active.';
+      }
+      if (held != null) return held;
     }
     if (source.dsh != 'autonomous/pair' &&
         takesHandoff(change.engine) &&

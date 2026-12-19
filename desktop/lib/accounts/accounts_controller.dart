@@ -53,9 +53,9 @@ class AccountsController extends ChangeNotifier {
   /// What the window calls an agent, or null for one it doesn't list.
   final String? Function(String machineId, String agentId)? _agentName;
 
-  /// Before each further try of a request whose service did not answer. It may have connected a moment after this app, or
-  /// be copying a large setup for an add, for longer than the daemon waits for it: the same request again answers that
-  /// same account.
+  /// Before each further try of a request whose service did not answer: a list, an add, or where a new agent starts. It
+  /// may have connected a moment after this app, or be copying a large setup for an add, for longer than the daemon waits
+  /// for it: the same request again answers that same account.
   static const _waits = [
     Duration(seconds: 1),
     Duration(seconds: 3),
@@ -63,7 +63,7 @@ class AccountsController extends ChangeNotifier {
   ];
 
   /// How long a new agent waits to be told its account's folder.
-  static const folderWait = Duration(seconds: 2);
+  static const startWait = Duration(seconds: 10);
 
   /// Back in front sooner than this after the last list, the app does not ask again.
   static const freshFor = Duration(minutes: 5);
@@ -161,38 +161,73 @@ class AccountsController extends ChangeNotifier {
     return null;
   }
 
-  /// The folder a new agent of [engine] starts in at [machineId]: that of the account in use there. Null for System
-  /// default, which needs none, and where that computer doesn't say in [folderWait], or no longer has the folder.
-  Future<String?> folderForNewAgents(String machineId, String engine) async {
-    final wait = Completer<String?>();
-    final timer = Timer(folderWait, () => wait.complete());
-    unawaited(
-      _folderForNewAgents(
-        machineId,
-        engine,
-      ).then((folder) => wait.isCompleted ? null : wait.complete(folder)),
-    );
-    final folder = await wait.future;
-    timer.cancel();
-    return folder;
+  /// Where a new agent of [engine] starts at [machineId]: in the folder of the account in use there, or in none for
+  /// System default. [held]: it doesn't, and why. Asked at each start, as another may have been picked since, and never
+  /// System default in place of an account that can't be told. Someone else's computer isn't asked.
+  Future<({String? folder, String? held})> startOfNewAgent(
+    String machineId,
+    String engine,
+  ) async {
+    if (!computers.any((each) => each.id == machineId)) {
+      return (folder: null, held: null);
+    }
+    final since = clock.stopwatch()..start();
+    for (final wait in [..._waits, null]) {
+      // Also while it reconnects, as the start itself is: the question waits for the line.
+      final answer = await _request(machineId, 'accounts_list', const {
+        'newAgents': true,
+      }).timeout(startWait - since.elapsed, onTimeout: () => _unreachable);
+      final start = _startIn(answer, machineId, engine);
+      if (start != null) return start;
+      if (_disposed || wait == null || since.elapsed + wait >= startWait) break;
+      await Future<void>.delayed(wait);
+    }
+    return (folder: null, held: startUnreadLine(_nameOf(machineId)));
   }
 
-  Future<String?> _folderForNewAgents(String machineId, String engine) async {
-    if (!_canAsk(machineId)) return null;
-    if (statusOf(machineId) == AccountsStatus.reading) await refresh(machineId);
-    final account = forNewAgents(machineId, engine);
-    if (account == null || account.isDefault) return null;
-    final answer = await _ask(machineId, '${engine}_profiles_list', const {
-      'observedPaths': <String>[],
-    });
-    final profiles = answer['profiles'];
-    if (profiles is! List) return null;
-    for (final profile in profiles.whereType<Map<Object?, Object?>>()) {
-      if (profile['id'] != account.id) continue;
-      final path = profile['path'];
-      return path is String && profile['default'] != true ? path : null;
+  /// What [answer] says of a new agent of [engine], or null when it doesn't say.
+  ({String? folder, String? held})? _startIn(
+    Map<String, dynamic> answer,
+    String machineId,
+    String engine,
+  ) {
+    // A Harness from before accounts, where nobody can have picked one. `E2EE_REQUIRED`: the one on this computer is too,
+    // and sent the question on as it came.
+    if (answer['error'] case 'UNSUPPORTED' || 'E2EE_REQUIRED') {
+      return (folder: null, held: null);
     }
-    return null;
+    final engines = answer['engines'];
+    if (engines is! List) return null;
+    final said = engines
+        .whereType<Map<Object?, Object?>>()
+        .where((each) => each['engine'] == engine)
+        .firstOrNull;
+    final id = said?['newAgents'];
+    if (said == null || id is! String) return null;
+    if (said['missing'] == true) {
+      // What is shown of it may be from before.
+      if (_machines.containsKey(machineId)) _readAfresh(machineId);
+      final name = said['name'], number = said['number'];
+      return (
+        folder: null,
+        held: startGoneLine(
+          name is String ? name : null,
+          number is int ? number : null,
+        ),
+      );
+    }
+    if (said.containsKey('newAgentsHome')) {
+      final home = said['newAgentsHome'];
+      if (home is! String?) return null;
+      return (folder: home, held: null);
+    }
+    // One that can't say the folder answers its whole list, System default first.
+    final accounts = said['accounts'];
+    if (accounts is! List || accounts.isEmpty) return null;
+    final standard = accounts.first;
+    return standard is Map && standard['id'] == id
+        ? (folder: null, held: null)
+        : (folder: null, held: updateLine(_nameOf(machineId)));
   }
 
   /// [report]: what [machineId] answered to a `usage_read`, which says whose each reading is.

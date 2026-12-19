@@ -133,6 +133,18 @@ String unreachableLine(String computer) => "$computer isn't reachable.";
 String unreadLine(String computer) =>
     "Couldn't read the accounts on $computer.";
 
+String folderGoneLine(String? name, int? number) =>
+    "${_name(name, number)}'s folder is gone.";
+
+/// Why a new agent was not started: the folder of the account in use is gone.
+String startGoneLine(String? name, int? number) =>
+    '${folderGoneLine(name, number)} Choose another account.';
+
+/// Why a new agent was not started: its account isn't known.
+String startUnreadLine(String computer) => '${unreadLine(computer)} Try again.';
+
+String updateLine(String computer) => 'Update Harness on $computer.';
+
 /// Why an account was not added. [answer]: the refusal.
 String addError(
   Map<String, dynamic> answer,
@@ -187,6 +199,6 @@ String updateError(Map<String, dynamic> answer, String computer) =>
 String? _computerError(Map<String, dynamic> answer, String computer) =>
     switch (answer['error']) {
       'UNREACHABLE' => unreachableLine(computer),
-      'UNSUPPORTED' => 'Update Harness on $computer.',
+      'UNSUPPORTED' => updateLine(computer),
       _ => null,
     };

@@ -145,10 +145,11 @@ class WorkspaceSubscriptionUsage {
     final accounts = <WorkspaceSubscriptionAccount>[];
     for (final engine in engines) {
       final account = engine.accounts.where((each) => each.inUse).firstOrNull;
+      if (account == null) continue;
+      // Agents don't start on it: what it has used elsewhere says nothing here.
+      final gone = account.state == AccountState.missing;
       // Nobody is signed in to it here.
-      if (account == null || !engine.accounts.any((each) => each.canUse)) {
-        continue;
-      }
+      if (!gone && !engine.accounts.any((each) => each.canUse)) continue;
       // What was read before it was signed out is no figure of it now.
       final signedIn = account.state == AccountState.signedIn;
       final usage = signedIn ? usageOf(account) : null;
@@ -161,8 +162,10 @@ class WorkspaceSubscriptionUsage {
           name: engine.engine.label,
           figure: _figure(used),
           tone: limited ? WorkspaceUsageTone.exhausted : _tone(used),
-          about: [accountName(account)],
-          note: usageLine(account, usage, now) ?? kUsageUnavailable,
+          about: [if (!gone) accountName(account)],
+          note: gone
+              ? folderGoneLine(account.name, account.number)
+              : usageLine(account, usage, now) ?? kUsageUnavailable,
           limits: [
             // Any other line says its age itself.
             if (limited && shown != null) ?readAgeLine(shown.at, now),

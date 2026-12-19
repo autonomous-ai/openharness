@@ -72,6 +72,7 @@ verbs (part 6). The core is changed by part 1 alone; one file here talks to it.
   | `Remove…`: `IN_USE`; `SIGN_OUT_FAILED` | `<A> is in use by <agent> and 2 more.`; `<A> is still signed in, so it stays. Try again.` |
   | `Use a folder…`: `NOT_FOUND`; `INVALID_PATH` | `That isn't a folder.`; `Harness can't use that folder.` |
   | `TOO_MANY` | `Claude Code has 32 accounts already.` |
+  | A new agent is held: the folder is gone; no answer; an older Harness there | `<A>'s folder is gone. Choose another account.`; `Couldn't read the accounts on Mac Studio. Try again.`; `Update Harness on Mac Studio.` |
   | The phone's Accounts page | `Add, sign in or remove on a computer.` |
   | The sign-in panel, beyond the spec's sketch | `Opening the sign-in page…`; `Finishing…`; `Could not open the browser. Copy the link.`; for `Sign in again`, the title `Sign in to <A> · Mac Studio` |
   | It failed, with `Try again` · `Close` | What the engine's refusal says today (`detail`); `Claude Code isn't installed on Mac Studio.`; `Harness can't start Claude Code on Mac Studio.`; `The sign-in ended on Mac Studio.`; `Too many sign-ins. Wait a minute.`; `Mac Studio isn't reachable.`; `Update Harness on Mac Studio.` |
@@ -104,7 +105,7 @@ Input the spec does not name and that is most likely to bite. Each is a test in 
 2. **Skills and agents that are links**, as people who keep dotfiles have them: the link comes, to the same place; a
    link loop or a dead link is skipped, and the rest still comes (2.10).
 3. **An account folder moved or deleted by hand** while it is the account in use: shown as missing, skipped, and a new
-   agent starts on System default (2.2, 4.7).
+   agent on the Desktop is held with a line, never started on System default by itself (2.2, 4.7).
 4. **The disk fills during the copy:** no half file under the real name, nothing closed, the row says why (2.24, 2.8).
 5. **One folder reached by two paths** (`~/.claude` a link, `/tmp` against `/private/tmp`, another letter case on macOS
    or Windows): one account, and never a "switch" from a folder to itself (2.2).
@@ -331,7 +332,8 @@ interface AccountStore {
   look(): Promise<void>
   /** System default first, then linked folders in order, without the removed. */
   list(engine: AccountEngine): Account[]
-  inUse(engine: AccountEngine): Account                        // System default when none, gone or missing
+  /** The one picked, also once its folder is gone (`there: false`), or System default. */
+  picked(engine: AccountEngine): { account: Account; there: boolean }
   use(engine: AccountEngine, id: string, at: number): Promise<boolean>   // also sets that key's cooldowns aside here
   /** These two and `setKey` answer the records they changed, to be sent (2.14). Null: no such account, or System
    *  default, which takes no name and no place. */
@@ -369,8 +371,8 @@ export function readAccountKeys(dataDir: string): Readonly<Record<string, string
 - **Red** (`createAccountStore is not a function`): `order(['b','a'])` with `c` linked lists `default, b, a, c`, and an
   unknown id changes nothing · a removed folder no longer lists, though it is still linked; linked again and signed in
   as the same account, it has its name, place and number again · two paths to one real folder are one account, also by
-  another letter case where the file system ignores it · `inUse` of a deleted folder is System default, and the folder
-  still lists · 65 cooldowns keep the 64 that end last; `until` 32 days ahead is dropped · for one key and window the
+  another letter case where the file system ignores it · one picked whose folder is deleted stays picked, not `there`,
+  and still lists · 65 cooldowns keep the 64 that end last; `until` 32 days ahead is dropped · for one key and window the
   later `until` wins, an `ended` at or after its `hitAt` beats it, whichever comes first, and a later stop beats that ·
   `use(b)` hides `b`'s cooldown here until its `until`, also after the same one is heard again, and `limits` still has
   it · a switch 25 h old is gone · a file that cannot be parsed is set aside by `readState` and lists System default ·
@@ -930,6 +932,7 @@ export function createChoices(deps: ChoiceDeps): {
 | Request | Takes | Answers |
 |---|---|---|
 | `accounts_list` | `{ refresh?: id }` | `{ engines: [{ engine, accounts: [{ id, key, number, name, email, organization, plan, state, inUse, limitedUntil, usage, sameAs?: id }], newAgents: id, offered: [{ path, label }], sameAsDefault?: id, left? }] }`; with `labels: true`, 6.1's and 6.10's, and nothing of this one |
+| `accounts_list`, for an app about to start an agent | `{ newAgents: true }` | `{ engines: [{ engine, newAgents: id, newAgentsHome: path \| null }] }`, null for System default, from the store alone; a picked folder that is gone: `{ engine, newAgents: id, missing: true, name, number }` |
 | `accounts_update` | `{ engine, action: 'order' \| 'rename' \| 'use' \| 'dismiss', … }` | the list |
 | `accounts_add` | `{ engine, creationId }` for a new folder, `{ engine, path }` for one that is there | `{ account }` or 2.15's errors |
 | `accounts_remove` | `{ id }` | `{ ok }` or 2.15's errors |
@@ -1389,8 +1392,8 @@ class AccountSignIn extends ChangeNotifier {
   the Accounts screen), `desktop/lib/state/new_harness.dart`, `desktop/lib/widgets/new_agent_dialog.dart`;
   `desktop/test/agent_change_test.dart`, `new_agent_codex_profile_test.dart`, `claude_account_folder_test.dart`.
 - **Red:** a create with no account picked carries `newAgents`' folder, System default's carries none · one picked by
-  hand wins · the list slow, failing, `UNSUPPORTED` or naming a folder that is gone: no folder, and the create is not
-  held for it.
+  hand wins · the folder gone, or no answer after a few tries in 10 s: held with its line of "Copy, exact", and nothing
+  is created · `UNSUPPORTED`: no folder, and it starts.
 - **Depends on:** 4.1, 4.5 (both edit `swarm_search.dart`). **Effort:** high.
 
 ### Task 4.8: `harness new` and `harness ensure` use it too
