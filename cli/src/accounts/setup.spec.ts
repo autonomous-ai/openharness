@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -9,8 +9,9 @@ import { answers, silentDisk } from '../testing/silentDisk.js'
 import { prepareSetup, type SetupDeps } from './setup.js'
 import type { Account } from './types.js'
 
-/** Each file opened, each copy started, what a copy fails with, by the `/`-separated end of its path, and what one waits for first. */
-const seen = vi.hoisted(() => ({ opened: [] as string[], copied: [] as string[], fails: {} as Record<string, string>, meanwhile: (_to: string): void | Promise<void> => {} }))
+/** Each file opened, each copy started, what a copy fails with, by the `/`-separated end of its path, what one waits for
+ *  first, and what is done as a link is made. */
+const seen = vi.hoisted(() => ({ opened: [] as string[], copied: [] as string[], fails: {} as Record<string, string>, meanwhile: (_to: string): void | Promise<void> => {}, linking: (): void => {} }))
 vi.mock('node:fs/promises', async (real) => (await import('../testing/silentDisk.js')).withSilentDisk(await real()))
 vi.mock('../engines/kit/transcriptOpen.js', async (real) => {
   const actual = await real<typeof import('../engines/kit/transcriptOpen.js')>()
@@ -28,6 +29,7 @@ vi.mock('./files.js', async (real) => {
       return actual.copyFile(from, to, options)
     },
     makeLink: async (...[target, to, folder]: Parameters<typeof actual.makeLink>) => {
+      seen.linking()
       const code = failsAt(to)
       if (code) throw Object.assign(new Error(code), { code })
       return actual.makeLink(target, to, folder)
@@ -46,7 +48,7 @@ beforeEach(() => {
   home = join(root, 'accounts', '1')
   dataDir = join(root, 'data')
   for (const folder of [source, home, dataDir]) mkdirSync(folder, { recursive: true })
-  Object.assign(seen, { opened: [], copied: [], fails: {}, meanwhile: () => {} })
+  Object.assign(seen, { opened: [], copied: [], fails: {}, meanwhile: () => {}, linking: () => {} })
   logged = []
   for (const level of ['log', 'info', 'warn', 'error'] as const) vi.spyOn(console, level).mockImplementation((...line) => { logged.push(line.map(String).join(' ')) })
 })
@@ -310,6 +312,80 @@ describe('links in System default', () => {
     expect([there('skills/moved/SKILL.md'), links('skills/own'), there('skills/folder/SKILL.md'), there('CLAUDE.md')]).toEqual(['two', root, 'A folder now.', 'A file now.'])
     expect([links('skills/folder'), links('CLAUDE.md')]).toEqual([null, null])
     expect(readFileSync(join(person, 'dotfiles/one/SKILL.md'), 'utf8')).toBe('one')
+  })
+
+  describe('in the place of a folder that was copied', () => {
+    beforeEach(async () => {
+      put('skills/a/SKILL.md', 'First.')
+      put('skills/a/scripts/run.sh', 'run')
+      expect(await prepare()).toEqual({ changed: 2, left: 0 })
+    })
+    /** The person keeps it with their dotfiles from now on. */
+    const moves = () => {
+      mkdirSync(join(person, 'dotfiles'))
+      renameSync(join(source, 'skills/a'), join(person, 'dotfiles/a'))
+      linkFolder(join(person, 'dotfiles/a'), join(source, 'skills/a'))
+    }
+    const own = { changed: 0, left: 1 }
+
+    it('takes it, as it is all Harness\'s, and follows it from there, also back into a folder', async () => {
+      moves()
+      expect(await prepare()).toEqual({ changed: 1, left: 0 })
+      expect([links('skills/a'), readdirSync(join(home, 'skills'))]).toEqual([join(person, 'dotfiles/a'), ['a']])
+      put('a/SKILL.md', 'Second.', join(person, 'dotfiles'))
+      expect(there('skills/a/SKILL.md')).toBe('Second.')
+      expect(await prepare()).toEqual({ changed: 0, left: 0 })
+      rmSync(join(source, 'skills/a'))
+      put('skills/a/SKILL.md', 'Third.')
+      expect(await prepare()).toEqual({ changed: 1, left: 0 })
+      expect([links('skills/a'), there('skills/a/SKILL.md'), readFileSync(join(person, 'dotfiles/a/SKILL.md'), 'utf8')]).toEqual([null, 'Third.', 'Second.'])
+    })
+
+    it.each<[string, () => void]>([
+      ['changed', () => put('skills/a/SKILL.md', 'The account\'s.', home)],
+      ['added', () => put('skills/a/scripts/mine.sh', 'mine', home)],
+      ['deleted', () => rmSync(join(home, 'skills/a/scripts/run.sh'))],
+      ['put in its place as a link', () => { rmSync(join(home, 'skills/a/SKILL.md')); linkFolder(root, join(home, 'skills/a/SKILL.md')) }],
+    ])('leaves it when the account has a file %s there, and says so each time', async (_, changes) => {
+      changes()
+      const before = readdirSync(join(home, 'skills/a'), { recursive: true }).sort()
+      moves()
+      for (let i = 0; i < 2; i++) expect(await prepare()).toEqual(own)
+      expect([links('skills/a'), readdirSync(join(home, 'skills/a'), { recursive: true }).sort(), readdirSync(join(home, 'skills'))]).toEqual([null, before, ['a']])
+    })
+
+    it('does not come back where the account deleted it', async () => {
+      rmSync(join(home, 'skills/a'), { recursive: true })
+      moves()
+      for (let i = 0; i < 2; i++) await prepare()
+      expect(readdirSync(join(home, 'skills'))).toEqual([])
+    })
+
+    it('that can not be made leaves the copy whole, and is made the next time', async () => {
+      moves()
+      seen.fails['skills/a'] = 'EPERM'
+      expect(await prepare()).toEqual(own)
+      expect([there('skills/a/SKILL.md'), there('skills/a/scripts/run.sh'), readdirSync(join(home, 'skills'))]).toEqual(['First.', 'run', ['a']])
+      seen.fails = {}
+      expect(await prepare()).toEqual({ changed: 1, left: 0 })
+      expect(links('skills/a')).toBe(join(person, 'dotfiles/a'))
+    })
+
+    it('comes also when the process ended as the copy made way, which is not the account\'s doing', async () => {
+      moves()
+      const left = () => readdirSync(join(home, 'skills')).sort()
+      let during: string[] = [], kept = ''
+      // What is there as the link is being made is what the end of the process there leaves.
+      seen.linking = () => { during = left(); kept = readFileSync(recordFile(), 'utf8'); cpSync(join(home, 'skills'), join(root, 'then'), { recursive: true }) }
+      await prepare()
+      seen.linking = () => {}
+      rmSync(join(home, 'skills'), { recursive: true })
+      renameSync(join(root, 'then'), join(home, 'skills'))
+      writeFileSync(recordFile(), kept)
+      expect([left(), during.includes('a')]).toEqual([during, false])
+      expect(await prepare()).toEqual({ changed: 1, left: 0 })
+      expect([links('skills/a'), left()]).toEqual([join(person, 'dotfiles/a'), ['a']])
+    })
   })
 
   it('one that can\'t be made is counted as left out, and the rest comes', async () => {
@@ -577,11 +653,11 @@ describe('what is left out', () => {
 describe('on a disk that does not answer', () => {
   const ends = { timeout: 10_000 }
 
-  it.skipIf(!posix)('what a link leads to, and the settings, are left out by count, and the rest comes', ends, async () => {
+  it('what a link leads to, and the settings, are left out by count, and the rest comes', ends, async () => {
     put('CLAUDE.md', 'Be short.')
     put('settings.json', '{"model":"a-model"}')
     mkdirSync(join(source, 'skills'))
-    symlinkSync(root, join(source, 'skills/away'))
+    linkFolder(root, join(source, 'skills/away'))
     Object.assign(silentDisk, { path: join(source, 'skills/away'), asks: ['stat', 'realpath'] })
     expect(await prepare()).toEqual({ changed: 2, left: 1 })
     answers()
