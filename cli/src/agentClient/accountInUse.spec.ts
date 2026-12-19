@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { accountInUse } from './accountInUse.js'
+import { accountByLabel, accountInUse } from './accountInUse.js'
+import { AgentClientError } from './daemon.js'
 
 type Json = Record<string, unknown>
 
@@ -54,5 +55,69 @@ describe('the account in use', () => {
     await expect(accountInUse(machine(engines({ missing: true, ...said })), 'claude')).rejects.toThrow(new Error(`${label}'s folder is gone. Choose another account.`))
     // The other engine's account is there.
     expect(await accountInUse(machine(engines({ missing: true, ...said }, { newAgentsHome: TEAM })), 'codex')).toEqual({ codexHome: TEAM })
+  })
+})
+
+describe('the account of a label', () => {
+  const at = { machine: 'Mac Studio', env: {}, now: () => 0 }
+  const UPDATE = 'Update Harness on Mac Studio to switch accounts.', UNREAD = 'Couldn\'t read the accounts on Mac Studio. Try again.'
+
+  it('is asked of the machine by its label, for as long as the core waits for one to be read, and is its folder', async () => {
+    const claude = machine({ labels: true, account: 'Work', claudeHome: WORK }), codex = machine({ labels: true, account: 'Team 🦊', codexHome: TEAM })
+    expect(await accountByLabel(claude, 'claude', 'wORK', at)).toEqual({ claudeHome: WORK })
+    expect(await accountByLabel(codex, 'codex', 'Team 🦊', at)).toEqual({ codexHome: TEAM })
+    expect([...claude.asked, ...codex.asked]).toEqual([
+      ['accounts_list', { labels: true, engine: 'claude', start: 'wORK' }, 30_000], ['accounts_list', { labels: true, engine: 'codex', start: 'Team 🦊' }, 30_000],
+    ])
+  })
+
+  it('is no folder for System default, when the machine says that it is that one', async () => {
+    expect(await accountByLabel(machine({ labels: true, account: 'System default' }), 'claude', 'system default', at)).toEqual({})
+  })
+
+  it('asks nothing for an engine with no accounts, nor where none may be asked for', async () => {
+    const any = machine({ labels: true, account: 'Work', claudeHome: WORK })
+    for (const [engine, name] of [['opencode', 'OpenCode'], ['terminal', 'Terminal'], ['devin-cloud', 'devin-cloud']]) {
+      await expect(accountByLabel(any, engine, 'Work', at)).rejects.toMatchObject({ code: 'NO_ACCOUNTS', message: `${name} does not run on an account Harness can switch.` })
+    }
+    await expect(accountByLabel(any, 'claude', 'Work', { ...at, not: 'NOT_YOURS' })).rejects.toMatchObject({ code: 'NOT_YOURS', message: 'Only Mac Studio\'s owner can choose its accounts. Leave the account out.' })
+    await expect(accountByLabel(any, 'claude', 'Work', { ...at, not: 'UNSUPPORTED' })).rejects.toMatchObject({ code: 'UNSUPPORTED', message: UPDATE })
+    expect(any.asked).toEqual([])
+  })
+
+  it.each<[string, Json]>([
+    ['it knows no such request', { error: 'UNSUPPORTED' }],
+    ['it refuses the request', { error: 'INVALID_REQUEST' }],
+    ['a code every object has', { error: 'constructor' }],
+    ['every account there is, as part 2 lists them', { engines: [{ engine: 'claude', accounts: [{ email: 'planted@example.invalid' }], newAgentsHome: WORK }] }],
+    ['every account by its label, as one that knows no start', { labels: true, engines: [] }],
+    ['another account', { labels: true, account: 'Spare', claudeHome: TEAM }],
+    ['an account by what is no label', { labels: true, account: 'planted@example.invalid', claudeHome: WORK }],
+    ['no folder', { labels: true, account: 'Work' }],
+    ['a folder that is none', { labels: true, account: 'Work', claudeHome: '' }],
+    ['the other engine\'s', { labels: true, account: 'Work', codexHome: TEAM }],
+    ['a folder that doesn\'t say whose', { labels: true, claudeHome: WORK }],
+    ['a refusal without its account', { error: 'SIGNED_OUT' }],
+    ['nothing', {}],
+  ])('that an older Harness can\'t name is to be updated, and is never another account: %s', async (_, answer) => {
+    await expect(accountByLabel(machine(answer), 'claude', 'Work', at)).rejects.toMatchObject({ code: 'UNSUPPORTED', message: UPDATE })
+  })
+
+  it('a folder for System default is none of its answers', async () => {
+    await expect(accountByLabel(machine({ labels: true, account: 'System default', claudeHome: WORK }), 'claude', 'System default', at)).rejects.toMatchObject({ code: 'UNSUPPORTED' })
+  })
+
+  it.each<[string, Json | (() => Promise<Json>), string]>([
+    ['nobody can say who is signed in', { error: 'BUSY', account: 'Work' }, 'BUSY'],
+    ['the service is down', { error: 'SERVICE_UNAVAILABLE' }, 'SERVICE_UNAVAILABLE'],
+    ['the service failed', { error: 'SERVICE_FAILED', detail: WORK }, 'SERVICE_FAILED'],
+    ['accounts it can\'t read', { error: 'INTERNAL' }, 'INTERNAL'],
+    ['no answer in time', async () => { throw new AgentClientError('TIMEOUT', `no answer about ${WORK}`) }, 'SERVICE_UNAVAILABLE'],
+  ])('that could not be read is asked for again, and nothing is taken in its place: %s', async (_, answer, code) => {
+    await expect(accountByLabel(machine(answer), 'claude', 'Work', at)).rejects.toMatchObject({ code, message: UNREAD })
+  })
+
+  it('a line that went says so itself', async () => {
+    await expect(accountByLabel(machine(async () => { throw new Error('The connection closed.') }), 'claude', 'Work', at)).rejects.toThrow(new Error('The connection closed.'))
   })
 })

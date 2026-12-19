@@ -24,8 +24,6 @@ Anthropic or OpenAI may see moving at a limit as avoiding it, and lock an accoun
 
 /** The service holds its answer 25 s at most, and the core waits 30 s for it. */
 export const ANSWER_MS = 30_000
-/** How long no agent may move one again that an agent moved (accounts/switcher.ts `HOLD_MS`). */
-const HELD_MINUTES = 10
 
 interface Said {
   /** The agent's name; null when nobody was looked for. */
@@ -39,16 +37,19 @@ interface Said {
   next?: NextStep[]
 }
 
-/** What a line is made of: [name] is the agent's, [to] and [from] are labels, or null where the answer has none. */
-interface Facts {
+/** What a line is made of: [name] is the agent's, [to] a label, or null where the answer has none. */
+interface LabelFacts {
   name: string
   engine: string
   machine: string
   to: string | null
-  from: string | null
   answer: Record<string, unknown>
   now: number
   env: NodeJS.ProcessEnv
+}
+interface Facts extends LabelFacts {
+  /** A label too. */
+  from: string | null
   /** The command that moves it back. */
   back: string
 }
@@ -70,9 +71,11 @@ export const CANT_MOVE = {
   NOT_RUNNING: (name: string) => `${name} is no longer running: it was closed or stopped. Start a new harness with the whole task.`,
 }
 
-/** The line of each refusal. Null: without what its line needs it is none of the service's. */
-const REFUSALS: Record<Uppercase<SwitchWhy> | 'UNKNOWN_ACCOUNT' | 'SAME_LABEL' | 'TOO_SOON' | 'ALREADY' | 'NO_ACCOUNTS' | 'NOT_YOURS' | 'NOT_RUNNING' | 'CANCELLED' | 'UNSUPPORTED',
-  (facts: Facts) => string | null> = {
+export const neverEmail = (env: NodeJS.ProcessEnv): string => `Use the account's label, never its email. Run: ${step(env, 'accounts')}`
+
+/** The refusals of a label, which a new agent has too (accountInUse.ts), and their lines. Null: without what its line needs it is
+ *  none of the service's. */
+export const LABEL_REFUSALS: Record<'UNKNOWN_ACCOUNT' | 'SAME_LABEL' | 'SIGNED_OUT' | 'NO_ROOM' | 'NO_ACCOUNTS' | 'UNSUPPORTED', (facts: LabelFacts) => string | null> = {
   UNKNOWN_ACCOUNT: ({ engine, machine, env }) => `No ${engine} account has that name on ${machine}. Run: ${step(env, 'accounts')}`,
   SAME_LABEL: ({ engine, machine }) => `Two ${engine} accounts have that name on ${machine}. Ask the person to rename one: ${people}.`,
   SIGNED_OUT: ({ to, machine }) => to && `${to} is not signed in with a subscription on ${machine}. Ask the person: ${people}.`,
@@ -80,19 +83,26 @@ const REFUSALS: Record<Uppercase<SwitchWhy> | 'UNKNOWN_ACCOUNT' | 'SAME_LABEL' |
     const at = positive(resetsAt)
     return to && `${to} is at its limit${at === null ? '' : ` until ${until(at, now)}`}.`
   },
+  NO_ACCOUNTS: ({ name }) => CANT_MOVE.NO_ACCOUNTS(name),
+  UNSUPPORTED: ({ machine }) => `Update Harness on ${machine} to switch accounts.`,
+}
+
+/** The line of each refusal, as above. */
+const REFUSALS: Record<Uppercase<SwitchWhy> | keyof typeof LABEL_REFUSALS | 'TOO_SOON' | 'ALREADY' | 'NOT_YOURS' | 'NOT_RUNNING' | 'CANCELLED',
+  (facts: Facts) => string | null> = {
+  ...LABEL_REFUSALS,
   DRAFT: ({ name }) => `${name} has unsent text. Ask the person to send or clear it.`,
   COMMANDS({ answer: { commands } }) {
     const n = positive(commands)
     return `${n === null ? 'Background commands' : counted(n, 'background command')} would stop. End ${n === 1 ? 'it' : 'them'} first.`
   },
-  TOO_SOON({ name, answer: { minutes } }) {
-    const left = positive(minutes)
-    if (left === null) return null
-    return `An agent switched ${name} ${left < HELD_MINUTES ? `${counted(HELD_MINUTES - left, 'minute')} ago` : 'just now'}. Wait ${counted(left, 'minute')}, or ask the person.`
+  TOO_SOON({ name, answer: { minutes, ago } }) {
+    const left = positive(minutes), since = ago === 0 ? 0 : positive(ago)
+    if (left === null || since === null) return null
+    return `An agent switched ${name} ${since ? `${counted(since, 'minute')} ago` : 'just now'}. Wait ${counted(left, 'minute')}, or ask the person.`
   },
   ALREADY: ({ name }) => `${name} is being switched already.`,
   TWO_PANES: ({ name }) => `${name} is open in another pane. Close that one first.`,
-  NO_ACCOUNTS: ({ name }) => CANT_MOVE.NO_ACCOUNTS(name),
   NOT_YOURS: ({ name }) => CANT_MOVE.NOT_YOURS(name),
   NOT_RUNNING: ({ name }) => CANT_MOVE.NOT_RUNNING(name),
   WENT_BACK: ({ name, to, from }) => to && `${to} did not start. ${name} is still on ${from ?? 'the account it was on'}, same conversation.`,
@@ -104,7 +114,6 @@ const REFUSALS: Record<Uppercase<SwitchWhy> | 'UNKNOWN_ACCOUNT' | 'SAME_LABEL' |
   // It may be on either.
   UNSURE: ({ name, to }) => to && `Couldn't switch ${name} to ${to}. Check the agent.`,
   STOPPED: ({ name, to }) => to && `${name} stopped during the switch to ${to}. Its conversation is kept; the person can resume it.`,
-  UNSUPPORTED: ({ machine }) => `Update Harness on ${machine} to switch accounts.`,
 }
 
 /** The answers that are said in another's words: whoever is no owner there is told so by the core or by the service. */
@@ -117,7 +126,7 @@ export function switchCommand(argv: readonly string[], deps: ClientDeps = {}): P
     if (names.length > 1) throw new UsageError('Switch one harness at a time.')
     if (!label) throw new UsageError('Name the account: --account <label>.')
     if (label.includes('@')) {
-      return say(s, json, { agent: null, result: 'refused', code: 'UNKNOWN_ACCOUNT', line: `Use the account's label, never its email. Run: ${step(s.env, 'accounts')}` })
+      return say(s, json, { agent: null, result: 'refused', code: 'UNKNOWN_ACCOUNT', line: neverEmail(s.env) })
     }
     const away = await machineOf(s, s.where(), machine)
     if (away && !names.length) throw new UsageError(`Name the harness to switch on ${away.label}.`)

@@ -4,11 +4,12 @@ import { openLocalWs } from './localTransport.js'
 import { statSync } from 'node:fs'
 import { readdir, readFile, realpath } from 'node:fs/promises'
 import { dirname, isAbsolute, join, posix, resolve, win32 } from 'node:path'
-import { accountInUse } from '../agentClient/accountInUse.js'
-import { addressOf, atMachineRefusal, EXIT, machineOption, refusalNext, REFUSED_CODES, step, VIA_MCP_ENV } from '../agentClient/commands.js'
+import { accountByLabel, accountInUse } from '../agentClient/accountInUse.js'
+import { addressOf, atMachineRefusal, EXIT, machineNameOf, machineOption, refusalNext, REFUSED_CODES, step, VIA_MCP_ENV } from '../agentClient/commands.js'
 import { AgentClientError } from '../agentClient/daemon.js'
 import { pickTab, place, placedLine, tabWord, type DeskDoor, type Refused } from '../agentClient/deskTab.js'
 import { ProgramRecords, readProgramToken } from '../agentClient/program.js'
+import { accountOption, neverEmail } from '../agentClient/switch.js'
 import { formatNext, type NextStep } from '../agentClient/next.js'
 import { folderTrust } from '../engines/launchPrep.js'
 import { ENGINES, type AgentEngine } from '../engines/types.js'
@@ -56,6 +57,8 @@ export interface NewArgs {
   acuLimit: number | null
   /** The model to launch with, as the engine names it (`haiku`, `gpt-5.4-mini`); the machine checks it (lib/launchModel.ts). */
   model: string | null
+  /** The label of the account to start on (agentClient/accountInUse.ts); the one in use when none was named. */
+  account?: string
   /** The desk tab to open it in, by its name or the start of its id (agentClient/deskTab.ts); null when none was named. */
   tab: string | null
   /** OpenClaw's `--local` state folder, absolute: its runtime and tools run in the pane's process, on that folder. */
@@ -89,6 +92,7 @@ export const NEW_USAGE = [
   '                   harness new codex -- fix the flaky login test',
   '  --name <n>     the harness\'s name until the agent titles its session',
   '  --model <m>    the model it launches with, as the agent names it: haiku, opus, gpt-5.4-mini',
+  '  --account <a>  the account it starts on, by its label (harness accounts); the one in use when left out',
   '  --tab <name>   open it in that tab of yours, by its name or the start of its id',
   '  --local <dir>  OpenClaw only: run it and its tools in this process, on the state folder <dir> (you make it)',
   '  --repo <r>    a cloud coding agent\'s GitHub repository: owner/name or https://github.com/owner/name',
@@ -125,6 +129,7 @@ export function parseNewArgs(argv: string[], env: { cwd: string; home: string; p
   let repo: string | null = null
   let acuLimit: number | null = null
   let model: string | null = null
+  let account: string | undefined
   let tab: string | null = null
   let local: string | null = null
   let programTokenFile: string | null = null
@@ -154,6 +159,12 @@ export function parseNewArgs(argv: string[], env: { cwd: string; home: string; p
       model = value(word, i).trim()
       if (!model) throw new NewUsageError('--model needs a value.')
       i++
+    }
+    // With `=` too, as `harness switch` takes it: an unknown option is repeated, and this one may hold an email.
+    else if (word === '--account' || word.startsWith('--account=')) {
+      account = (word === '--account' ? value(word, i) : word.slice('--account='.length)).trim()
+      if (!account) throw new NewUsageError('--account needs a value.')
+      if (word === '--account') i++
     }
     else if (word === '--tab') {
       tab = value(word, i).trim()
@@ -256,7 +267,7 @@ export function parseNewArgs(argv: string[], env: { cwd: string; home: string; p
   if (programTokenFile !== null) programTokenFile = path.resolve(env.cwd, programTokenFile)
   refuse(refusedFlag('--program-token-file', programTokenFile, platform))
   if (machine === null) refuse(refusedFolder(cwd, platform))
-  return { agent: words[0] ?? 'claude', machine, cwd, projectName, mode, prompt, name, repo, acuLimit, model, tab, local, programTokenFile, json }
+  return { agent: words[0] ?? 'claude', machine, cwd, projectName, mode, prompt, name, repo, acuLimit, model, account, tab, local, programTokenFile, json }
 }
 
 /** The `agent_create` payload for [args]: the same fields the app's box sends. [baseEngine] is the
@@ -429,10 +440,11 @@ export interface NewOrigin {
 export const AGENT_ANSWER_MS = 40_000
 
 const ACCOUNT_REFUSED = 'The machine can\'t start an agent on the account in use. Choose another account.'
+const NAMED_REFUSED = 'The machine can\'t start an agent on that account. Choose another account.'
 const ERRORS: Record<string, string> = {
   INVALID_CWD: 'That folder does not exist on the machine.',
   INVALID_ENGINE: 'That agent is not one this machine knows.',
-  // `harness new` names no home but the account in use's (agentClient/accountInUse.ts).
+  // `harness new` names no home but an account's (agentClient/accountInUse.ts).
   INVALID_CLAUDE_HOME: ACCOUNT_REFUSED,
   INVALID_CODEX_HOME: ACCOUNT_REFUSED,
   INVALID_DSH: 'That harness is not in the machine\'s catalog, or does not run on that engine.',
@@ -498,20 +510,27 @@ export async function trustAsked(engine: string, cwd: string, home: string, envi
 /** [path] under [home] as `~/…`. */
 const tildeOf = (path: string, home: string): string => (path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path)
 
+/** The account [args] name, as it stays in a command that is to be run instead: without it, that one starts on another. */
+const accountStep = (args: NewArgs): { flag: string; arg: string } => {
+  if (args.account === undefined) return { flag: '', arg: '' }
+  const { flag, arg } = accountOption(args.account)
+  return { flag: ` ${flag}`, arg: `, ${arg}` }
+}
+
 /** How the caller starts [args] in a new project [project] instead: the shell's words, or the tool `harness mcp` offers. */
 function projectStep(args: NewArgs, project: string, env: NodeJS.ProcessEnv): string {
-  if (env[VIA_MCP_ENV] === '1') return `harness_start (project: "${project}", …)`
+  if (env[VIA_MCP_ENV] === '1') return `harness_start (project: "${project}"${accountStep(args).arg}, …)`
   const name = args.name === null ? '' : ` --name ${/^[\w.-]+$/.test(args.name) ? args.name : JSON.stringify(args.name)}`
-  return `harness new ${args.agent} ${project}${name} -- …`
+  return `harness new ${args.agent} ${project}${name}${accountStep(args).flag} -- …`
 }
 
 /** How the caller starts [args] in the existing [folder] instead: the shell's words, or the tool `harness mcp` offers. */
 function folderStep(args: NewArgs, folder: string, env: NodeJS.ProcessEnv): string {
-  if (env[VIA_MCP_ENV] === '1') return `harness_start (folder: "${folder}"${args.machine === null ? '' : `, machine: "${args.machine}"`}, …)`
+  if (env[VIA_MCP_ENV] === '1') return `harness_start (folder: "${folder}"${args.machine === null ? '' : `, machine: "${args.machine}"`}${accountStep(args).arg}, …)`
   const name = args.name === null ? '' : ` --name ${/^[\w.-]+$/.test(args.name) ? args.name : JSON.stringify(args.name)}`
   const machine = args.machine === null ? '' : ` ${machineOption(args.machine)}`
   // Quoted, `~/` still means the home: parseNewArgs reads it, not the shell.
-  return `harness new ${args.agent}${machine} ${/^[\w./~-]+$/.test(folder) ? folder : JSON.stringify(folder)}${name}${args.prompt ? ' -- …' : ''}`
+  return `harness new ${args.agent}${machine} ${/^[\w./~-]+$/.test(folder) ? folder : JSON.stringify(folder)}${name}${accountStep(args).flag}${args.prompt ? ' -- …' : ''}`
 }
 
 /**
@@ -527,6 +546,11 @@ function projectExists(args: NewArgs, folder: string | null, at: { local: boolea
   const shown = at.local ? tildeOf(folder, at.home) : folder
   return `${called} already exists on ${at.machine}: ${shown}. Choose another name for the new project, or start in that folder: `
     + folderStep(args, shown, env)
+}
+
+/** A request the machine refused, with all it answered: what is said of it may be another's words than these. */
+class RequestRefused extends Error {
+  constructor(message: string, readonly answer: Record<string, unknown>) { super(message) }
 }
 
 /** One loopback session with the daemon: select the machine, then ask, one request at a time. */
@@ -568,7 +592,7 @@ export function daemonSession(deps: Pick<NewCommandDeps, 'port' | 'connect' | 't
             // Nothing answers on a line that has gone: the one asked before may have been done without its answer.
             if (lost) { fail(lost); return }
             const requestId = randomUUID()
-            const timer = setTimeout(() => { waiting.delete(requestId); fail(new Error(`Harness did not answer ${type} in time.`)) }, Math.min(timeoutMs, deps.timeoutMs ?? 90_000))
+            const timer = setTimeout(() => { waiting.delete(requestId); fail(new AgentClientError('TIMEOUT', `Harness did not answer ${type} in time.`)) }, Math.min(timeoutMs, deps.timeoutMs ?? 90_000))
             waiting.set(requestId, { done, fail, timer })
             socket.send(JSON.stringify({ type, payload: { ...payload, requestId } }))
           }),
@@ -583,7 +607,7 @@ export function daemonSession(deps: Pick<NewCommandDeps, 'port' | 'connect' | 't
       if (frame.payload.error != null) {
         const code = String(frame.payload.error)
         const detail = typeof frame.payload.detail === 'string' && frame.payload.detail ? ` (${frame.payload.detail})` : ''
-        entry.fail(new Error(`${ERRORS[code] ?? code}${detail}`))
+        entry.fail(new RequestRefused(`${ERRORS[code] ?? code}${detail}`, frame.payload))
       } else entry.done(frame.payload)
     })
   })
@@ -618,7 +642,10 @@ export async function newCommand(deps: NewCommandDeps): Promise<number> {
   const env = deps.env ?? process.env
   const clock = deps.now ?? Date.now
   const began = clock()
+  /** The folder of the account it starts on, which is in nothing this prints. */
+  let accountFolder: string | undefined
   try {
+    if (args.account?.includes('@')) throw new AgentClientError('UNKNOWN_ACCOUNT', neverEmail(env))
     // A program's own harness (#4393): its token read first, so a file that proves nothing starts nothing.
     const program = args.programTokenFile !== null ? readProgramToken(args.programTokenFile) : null
     const origin = (await deps.origin?.()) ?? null
@@ -704,13 +731,20 @@ export async function newCommand(deps: NewCommandDeps): Promise<number> {
       const engine = store ? baseEngine : args.agent
       // Someone else's machine keeps its accounts to itself. This computer's Harness from before `restart-home` has none;
       // another machine doesn't say what it can do, so it is asked.
-      const account = theirs || (local && !session.features.includes('restart-home')) ? {} : await accountInUse(session, engine)
+      const without = theirs ? 'NOT_YOURS' : local && !session.features.includes('restart-home') ? 'UNSUPPORTED' : undefined
+      const account = args.account === undefined ? without ? {} : await accountInUse(session, engine)
+        // Asked as another machine's agents are (agentClient/daemon.ts): a refusal is an answer, which says why.
+        : await accountByLabel({ request: (...asked) => session.request(...asked).catch((error: unknown) => {
+          if (error instanceof RequestRefused) return error.answer
+          throw error
+        }) }, engine, args.account, { machine: local ? machineNameOf(deps.dataDir ?? config.ADAPTER_DATA_DIR) : machineLabel, not: without, now: clock, env })
+      accountFolder = account.claudeHome ?? account.codexHome
       // An agent naming a folder Harness did not make: its engine may stop on a question only the person can answer.
       // Read here, where the engine's settings are; another machine's are not, and the person at a terminal is there
       // to answer it.
       let trustNote: string | null = null
       if (origin && local && cwd !== null) {
-        const asks = await trustAsked(engine, cwd, deps.home, env, account.claudeHome ?? account.codexHome)
+        const asks = await trustAsked(engine, cwd, deps.home, env, accountFolder)
         const project = projectFolderSlug(args.name ?? '') ?? 'review'
         const instead = projectStep(args, project, env)
         // Empty, it holds nothing the new harness needs: a project of its own does the same with no one asked. A store
@@ -818,8 +852,7 @@ export async function newCommand(deps: NewCommandDeps): Promise<number> {
           : `Harness could not confirm the harness started (${String(result.state)}). Check with \`${psThere}\` before starting another.`)
       }
       const agent = { ...result.agent as Record<string, unknown> | undefined }
-      // An account's folder is in nothing this prints.
-      if (account.claudeHome ?? account.codexHome) { delete agent.claudeHome; delete agent.codexHome }
+      if (args.account !== undefined || accountFolder) { delete agent.claudeHome; delete agent.codexHome }
       // Recorded as the program's (agentClient/program.ts), by its id: a restart, a sign-in or a sign-out keeps it.
       if (program && typeof agent.id === 'string' && agent.id) {
         const at = clock()
@@ -876,12 +909,16 @@ export async function newCommand(deps: NewCommandDeps): Promise<number> {
       return 0
     } finally { session.close() }
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error)
+    const said = error instanceof Error ? error.message : String(error)
+    const words = args.account === undefined ? said : said.replace(ACCOUNT_REFUSED, NAMED_REFUSED)
+    // The machine's own words of a start that failed may have it.
+    const message = accountFolder ? words.replaceAll(accountFolder, '…') : words
     // Refused (a limit, the person's setting, a pane whose harness is gone): not a failure to retry.
     const refused = error instanceof AgentClientError && REFUSED_CODES.has(error.code) ? error : null
     if (args.json) {
       deps.output(JSON.stringify({ ok: false, error: message,
-        ...(refused ? { code: refused.code, ...(refused.reason ? { reason: refused.reason } : {}), next: refusalNext(env, refused) } : {}) }))
+        ...(refused ? { code: refused.code, ...(refused.reason ? { reason: refused.reason } : {}), next: refusalNext(env, refused) }
+          : args.account !== undefined && error instanceof AgentClientError ? { code: error.code } : {}) }))
     } else {
       deps.error(message)
       const next = refused && formatNext(refusalNext(env, refused))

@@ -58,7 +58,7 @@ export interface SwitchDeps {
 /** How long one picked by name waits for its agent's turn to end. */
 const WAIT_MS = 30 * 60_000
 /** How long no agent may move one again that an agent had moved, so that two of them go no rounds. */
-const HOLD_MS = 10 * 60_000
+export const HOLD_MS = 10 * 60_000
 /** Who goes first. */
 const RANK: Record<SwitchBy, number> = { tap: 0, agent: 1, auto: 2 }
 const MESSAGE = 'Continue where you left off. Use the same models as before, subagents too.'
@@ -192,6 +192,8 @@ export function createSwitcher(deps: SwitchDeps): {
   ask(want: Want): { state: 'waiting' | 'moving'; ended: Promise<SwitchEnd> } | { error: 'ALREADY' }
   /** What such an ask finds under way for that agent. `same`: what it asks for. Null: nothing, or one whose place it takes. */
   meets(agentId: string, want: Omit<Want, 'row' | 'stop'>): 'same' | 'ALREADY' | null
+  /** Whether [to] can take a new agent: as [check] has it, but for an agent that is to leave another account. Changes nothing. */
+  takesNew(to: Account): Promise<{ why: SwitchWhy; until?: number } | null>
   /** Until when no agent may move that one, as an agent's ask had it restarted. Null: one may, as it does when its account is at
    *  its limit. A person always may. */
   heldUntil(row: AgentView): Promise<number | null>
@@ -886,6 +888,7 @@ export function createSwitcher(deps: SwitchDeps): {
         return { why: 'busy' }
       }
     },
+    takesNew: async (to) => (await fits(to.id, { key: null, model: null }, to.engine, false)).no,
     async next(engine, from) {
       await store.look()
       return (await choose(engine, from)).next

@@ -98,6 +98,7 @@ export const TOOLS: Tool[] = [
       agent: { type: 'string', enum: [...STARTABLE_AGENTS], description: 'The agent to run: Claude Code (default), Codex, or another harness engine (opencode, pi, cursor, …).' },
       machine: { type: 'string', description: 'Another of the person\'s machines, by name, to run it there.' },
       model: { type: 'string', description: 'The model it launches with, as the agent names it (haiku, opus, gpt-5.4-mini); its own default when left out.' },
+      account: { type: 'string', description: 'The person\'s account to start it on, by its label from harness_accounts, never an email. Left out: the one in use.' },
       tab: { type: 'string', description: 'The tab to open it in, by its name or the start of its id. Left out: beside you.' },
     }, ['task', 'name']),
     // Starting a harness only adds one, on the person's own machines. Said so, Codex runs it without asking: a tool
@@ -113,7 +114,8 @@ export const TOOLS: Tool[] = [
       const folder = str(a.folder), project = str(a.project)
       const where = folder ? [isAbsolute(folder) || folder.startsWith('~') ? folder : resolve(cwd, folder)] : []
       return ['new', str(a.agent) || 'claude', ...(str(a.machine) ? ['--machine', str(a.machine)] : []), ...(str(a.model) ? ['--model', str(a.model)] : []),
-        ...(str(a.tab) ? ['--tab', str(a.tab)] : []), ...where,
+        // One that is no word is passed on to be refused: dropped, it would start on another account.
+        ...(a.account ? ['--account', str(a.account)] : []), ...(str(a.tab) ? ['--tab', str(a.tab)] : []), ...where,
         ...(project || !folder ? ['--new', ...(project ? [project] : [])] : []),
         '--name', str(a.name), '--task', typeof a.task === 'string' ? a.task : '']
     },
