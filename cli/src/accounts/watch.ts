@@ -35,12 +35,14 @@ export const TAIL_BYTES = 256 * 1024
 const TRIES_MAX = 6
 /** How many stops of an agent are remembered as told: its transcript can be put back to before the last one. */
 const TOLD_MAX = 8
+const MINUTE = 60_000
 
 /** One agent's transcript, as long as its row names it. */
 interface Transcript {
   readonly engine: AccountEngine
   readonly path: string
-  /** When it was first followed. A stop from before is an old one. */
+  /** When it was first followed. A stop from over a minute before is an old one: a new agent's first prompt can be refused
+   *  before the core says which file is its own. */
   readonly since: number
   watcher?: FSWatcher
   timer?: NodeJS.Timeout
@@ -146,7 +148,7 @@ export function createStopWatch({ onStop, log }: {
     if (agent.told.includes(at)) return
     // What a fork's file holds from before the fork is its source's, as for its tokens (lib/agentTokenUsage.ts).
     if (forkedFrom && at < registeredAt) return
-    if (at < since && !(stop ? counts(stop, { pickedAt: 0, handled: false, now: Date.now() }) : (quota.resets ?? 0) > Date.now())) return
+    if (at < since - MINUTE && !(stop ? counts(stop, { pickedAt: 0, handled: false, now: Date.now() }) : (quota.resets ?? 0) > Date.now())) return
     agent.told = [at, ...agent.told].slice(0, TOLD_MAX)
     if (engine === 'claude' && !stop && quota.kind === 'usage') log('limit type not known')
     const its = async () => onStop(agent.row.guest ? { ...found, stop: null } : found, agent.row)
