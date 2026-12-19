@@ -94,15 +94,28 @@ class _Service {
     return {
       'engines': [
         {
-          'engine': 'claude',
-          'accounts': claude,
-          'newAgents': claude.first['id'],
+          ..._inUse('claude', claude),
           'offered': <Object?>[],
           'sameAsDefault': ?sameAsDefault,
           'notHere': notHere,
         },
         if (codex.isNotEmpty)
-          {'engine': 'codex', 'accounts': codex, 'notHere': <Object?>[]},
+          {..._inUse('codex', codex), 'notHere': <Object?>[]},
+      ],
+    };
+  }
+
+  /// Of every engine one account is in use: System default until another is picked.
+  static _Json _inUse(String engine, List<_Json> accounts) {
+    final used = accounts.firstWhere(
+      (each) => each['inUse'] == true,
+      orElse: () => accounts.first,
+    )['id'];
+    return {
+      'engine': engine,
+      'newAgents': used,
+      'accounts': [
+        for (final each in accounts) {...each, 'inUse': each['id'] == used},
       ],
     };
   }
