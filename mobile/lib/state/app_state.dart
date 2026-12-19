@@ -92,6 +92,7 @@ import '../usage/remote_usage.dart';
 import '../usage/usage_accounts.dart';
 import '../usage/usage_summary.dart';
 import '../phone/phone_name_store.dart';
+import '../phone/voice_input_controller.dart';
 import '../phone/voice_stream.dart';
 import '../viewer/device_log.dart';
 import '../viewer/device_history.dart';
@@ -2647,6 +2648,8 @@ class AppNotifier extends ChangeNotifier {
     // sign-in code: held for the sign-in it asked for, not the one after this.
     pendingPairing = null;
     pendingComputerSignIn = null;
+    // A take's kept audio is this person's voice: it goes with the session (#5723, design §1).
+    VoiceInputController.forgetKeptTakes();
     // The Settings row's usage figure was this account's — see [lastUsageSummary]. Here, before the
     // awaits below: a sign-in started meanwhile ends this early, and must not inherit the figure.
     lastUsageSummary.value = null;

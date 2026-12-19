@@ -280,7 +280,10 @@ class FakeRecorder implements VoiceRecorder {
   Future<bool> allowed() async => true;
 
   @override
-  Future<void> start(void Function(Uint8List pcm) onPcm) async {}
+  Future<void> start(
+    void Function(Uint8List pcm) onPcm, {
+    VoidCallback? onInterrupted,
+  }) async {}
 
   @override
   Future<VoiceTake?> stop() async => null;

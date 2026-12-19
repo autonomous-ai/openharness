@@ -11,6 +11,8 @@ import 'voice_fakes.dart';
 /// A take streamed while it is spoken, and the fallback order when the stream cannot give its words
 /// (#5723, design §3): the words are sent once, whichever way they came.
 void main() {
+  // The controller watches the app's lifecycle: a take ends when the app is left.
+  TestWidgetsFlutterBinding.ensureInitialized();
   late FakeVoiceRecorder recorder;
   late FakeTranscriber batch;
   late FakeVoiceStreamBackend backend;

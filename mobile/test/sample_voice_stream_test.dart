@@ -9,6 +9,8 @@ import 'package:harness_mobile/phone/voice_input_controller.dart';
 /// Sample mode's takes stream as real ones do (#5723): the design's Vietnamese sample arrives word
 /// by word, the newest open and sometimes misheard, and the whole sentence is sent at the stop.
 void main() {
+  // The controller watches the app's lifecycle: a take ends when the app is left.
+  TestWidgetsFlutterBinding.ensureInitialized();
   test('a Vietnamese sample take: listening, words arriving, settled, sent', () {
     fakeAsync((async) {
       final transcriber = SampleTranscriber(

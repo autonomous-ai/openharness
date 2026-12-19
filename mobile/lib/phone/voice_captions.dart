@@ -2,9 +2,11 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 
 import 'tty.dart';
 import 'tty_controls.dart' show TtySize;
+import 'voice_bar_line.dart' show voiceStatus;
 import 'voice_input_controller.dart';
 import 'voice_mic_fab.dart';
 
@@ -17,17 +19,33 @@ import 'voice_mic_fab.dart';
 /// and the language it is heard in.
 ///
 /// Shown from the mic's opening until the take's words are sent; a send that lands lifts it away
-/// over [VoiceMicFab.sentHold], beside the mic's tick.
+/// over [VoiceMicFab.sentHold], beside the mic's tick. A take that failed, was cut off or was
+/// brought back stays on it, kept, with its buttons — Retry or Send, Copy, Delete — and one just
+/// called off leaves Undo in its place while its line shows.
 class VoiceCaptionsCard extends StatefulWidget {
-  const VoiceCaptionsCard({super.key, required this.voice});
+  const VoiceCaptionsCard({super.key, required this.voice, this.deliver});
 
   final VoiceInputController voice;
 
-  /// The card's corner radius and its inner margins, as the mockup draws them.
+  /// Where Retry and Send send a kept take's words: the page's own send. Null, they do nothing.
+  final Future<bool> Function(String text)? deliver;
+
+  /// The card's corner radius, as the mockup draws it.
   static const double radius = 14;
 
   /// How many lines of words show before the oldest fade up.
   static const int lines = 3;
+
+  /// Whether the card, or Undo in its place, is on screen for [voice] — what the line under it keeps
+  /// its height for.
+  static bool shows(VoiceInputController voice) =>
+      _taking(voice) || voice.kept != null;
+
+  static bool _taking(VoiceInputController voice) =>
+      voice.status == VoiceInputStatus.starting ||
+      voice.status == VoiceInputStatus.listening ||
+      voice.status == VoiceInputStatus.transcribing ||
+      voice.isSending;
 
   @override
   State<VoiceCaptionsCard> createState() => _VoiceCaptionsCardState();
@@ -46,11 +64,14 @@ class _VoiceCaptionsCardState extends State<VoiceCaptionsCard>
     duration: VoiceMicFab.sentHold,
   )..addStatusListener((_) => mounted ? setState(() {}) : null);
 
-  /// Ticks the take's clock while it is recorded.
+  /// Ticks the card's clocks — the take's, the second try's — while one runs.
   Timer? _clock;
 
   /// The whole take, tapped open.
   bool _expanded = false;
+
+  /// Copy was just tapped: its label says so for a moment.
+  Timer? _copied;
 
   bool _wasSending = false;
   _Shown? _last;
@@ -76,15 +97,12 @@ class _VoiceCaptionsCardState extends State<VoiceCaptionsCard>
   void dispose() {
     voice.removeListener(_onVoice);
     _clock?.cancel();
+    _copied?.cancel();
     _leaving.dispose();
     super.dispose();
   }
 
-  bool get _live =>
-      voice.status == VoiceInputStatus.starting ||
-      voice.status == VoiceInputStatus.listening ||
-      voice.status == VoiceInputStatus.transcribing ||
-      voice.isSending;
+  bool get _taking => VoiceCaptionsCard._taking(voice);
 
   void _onVoice() {
     _follow();
@@ -93,7 +111,11 @@ class _VoiceCaptionsCardState extends State<VoiceCaptionsCard>
 
   _Shown _shownNow() => (
     words: voice.words,
-    placeholder: voice.heardVoice ? 'hearing you…' : 'listening…',
+    placeholder: voice.retrying
+        ? 'transcribing ${_clockOf(voice.kept?.length ?? Duration.zero)}…'
+        : voice.heardVoice
+        ? 'hearing you…'
+        : 'listening…',
     language: voice.language,
   );
 
@@ -103,14 +125,16 @@ class _VoiceCaptionsCardState extends State<VoiceCaptionsCard>
   /// A take's final words and the send that lands can come in one frame, and the card then lifted
   /// away the words it last drew: the take's unsettled tail, not what was sent.
   void _follow() {
-    if (_live) _last = _shownNow();
-    final listening = voice.status == VoiceInputStatus.listening;
-    if (listening && _clock == null) {
+    if (_taking) _last = _shownNow();
+    final ticking =
+        voice.status == VoiceInputStatus.listening ||
+        voice.status == VoiceInputStatus.transcribing;
+    if (ticking && _clock == null) {
       _clock = Timer.periodic(
         const Duration(milliseconds: 500),
         (_) => mounted ? setState(() {}) : null,
       );
-    } else if (!listening) {
+    } else if (!ticking) {
       _clock?.cancel();
       _clock = null;
     }
@@ -131,9 +155,15 @@ class _VoiceCaptionsCardState extends State<VoiceCaptionsCard>
 
   @override
   Widget build(BuildContext context) {
+    final kept = voice.kept;
+    if (!_taking && kept != null) {
+      return kept.why == VoiceKeptWhy.cancelled
+          ? Center(child: _pill('Undo', go: true, onTap: voice.undo))
+          : _card(context, _keptShown(kept), kept: kept);
+    }
     final leaving = _leaving.isAnimating;
-    if (!_live && !leaving) return const SizedBox.shrink();
-    final shown = _live ? _shownNow() : _last;
+    if (!_taking && !leaving) return const SizedBox.shrink();
+    final shown = _taking ? _shownNow() : _last;
     if (shown == null) return const SizedBox.shrink();
     final card = _card(context, shown);
     if (!leaving) return card;
@@ -155,7 +185,26 @@ class _VoiceCaptionsCardState extends State<VoiceCaptionsCard>
     );
   }
 
-  Widget _card(BuildContext context, _Shown shown) {
+  _Shown _keptShown(VoiceKept kept) => (
+    words: (settled: kept.words, unsettled: ''),
+    placeholder: '${_clockOf(kept.length)} of speech · kept on this phone',
+    language: switch (kept.why) {
+      VoiceKeptWhy.back => 'kept · not sent',
+      _ when kept.words.isNotEmpty => 'heard so far',
+      _ => voice.language,
+    },
+  );
+
+  /// The one line inside the card, under the words, while a wait runs that the mic alone does not
+  /// explain: the second transcriber (up to about 90 s), or a kept take transcribed again.
+  String? get _waitLine {
+    if (voice.tryingAgain) {
+      return 'trying again · ${_clockOf(voice.waitedAgain)} · audio is kept';
+    }
+    return null;
+  }
+
+  Widget _card(BuildContext context, _Shown shown, {VoiceKept? kept}) {
     final tty = Tty.of(context);
     final words = shown.words;
     final settled = words.settled;
@@ -189,19 +238,21 @@ class _VoiceCaptionsCardState extends State<VoiceCaptionsCard>
     final count = empty ? 0 : _wordCount('$settled $unsettled');
     final listening = voice.status == VoiceInputStatus.listening;
     final meta = tty.style(size: TtySize.meta, color: tty.faint);
+    final wait = kept == null ? _waitLine : null;
     return LayoutBuilder(
       builder: (context, box) {
         const padding = EdgeInsets.fromLTRB(12, 9, 12, 10);
         final width = math.max(0.0, box.maxWidth - padding.horizontal - 2);
+        final scaler = MediaQuery.textScalerOf(context);
         final painter = TextPainter(
           text: span,
           textDirection: Directionality.of(context),
-          textScaler: MediaQuery.textScalerOf(context),
+          textScaler: scaler,
         )..layout(maxWidth: width);
         final height = painter.height;
         painter.dispose();
         // Three whole lines, and a fourth fading up into the card's top edge.
-        final window = lineHeight * (VoiceCaptionsCard.lines + 1);
+        final window = scaler.scale(lineHeight) * (VoiceCaptionsCard.lines + 1);
         final long = height > window + 0.5;
         final text = Text.rich(
           span,
@@ -239,6 +290,19 @@ class _VoiceCaptionsCardState extends State<VoiceCaptionsCard>
         } else {
           body = SizedBox(width: double.infinity, child: text);
         }
+        final Widget left = listening
+            ? Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  ExcludeSemantics(
+                    child: Text('●', style: meta.copyWith(color: tty.red)),
+                  ),
+                  Text(' ${_clockOf(voice.takeLength)}', style: meta),
+                ],
+              )
+            : kept != null
+            ? Text('take ${_clockOf(kept.length)}', style: meta)
+            : const SizedBox.shrink();
         final card = DecoratedBox(
           decoration: BoxDecoration(
             color: Color.alphaBlend(
@@ -268,10 +332,7 @@ class _VoiceCaptionsCardState extends State<VoiceCaptionsCard>
               children: [
                 Row(
                   children: [
-                    if (listening) ...[
-                      Text('●', style: meta.copyWith(color: tty.red)),
-                      Text(' ${_clockOf(voice.takeLength)}', style: meta),
-                    ],
+                    left,
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
@@ -288,6 +349,18 @@ class _VoiceCaptionsCardState extends State<VoiceCaptionsCard>
                 ),
                 const SizedBox(height: 5),
                 body,
+                if (wait != null) ...[
+                  const SizedBox(height: 6),
+                  Semantics(
+                    liveRegion: true,
+                    child: Text(
+                      wait,
+                      key: const ValueKey('voice-captions-wait'),
+                      style: meta.copyWith(color: tty.yellow),
+                    ),
+                  ),
+                ],
+                if (kept != null) _buttons(kept),
               ],
             ),
           ),
@@ -306,6 +379,84 @@ class _VoiceCaptionsCardState extends State<VoiceCaptionsCard>
       },
     );
   }
+
+  /// A kept take's buttons, at the card's foot: Delete, Copy when words were heard, and Retry — or
+  /// Send, for a take brought back with Undo, which never failed.
+  Widget _buttons(VoiceKept kept) {
+    final deliver = widget.deliver;
+    final send = deliver == null
+        ? null
+        : () => unawaited(voice.retryKept(deliver));
+    // A wrap, not a row: at a large text size the three may not fit one line.
+    return Padding(
+      padding: const EdgeInsets.only(top: 4),
+      child: SizedBox(
+        width: double.infinity,
+        child: Wrap(
+          alignment: WrapAlignment.end,
+          spacing: 8,
+          children: [
+            _pill('Delete', onTap: voice.deleteKept),
+            if (kept.words.isNotEmpty)
+              _pill(
+                _copied == null ? 'Copy' : 'Copied',
+                onTap: () => _copy(kept),
+              ),
+            _pill(
+              kept.why == VoiceKeptWhy.back ? 'Send' : 'Retry',
+              go: true,
+              onTap: send,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _copy(VoiceKept kept) {
+    unawaited(Clipboard.setData(ClipboardData(text: kept.words)));
+    _copied?.cancel();
+    setState(() {
+      _copied = Timer(const Duration(milliseconds: 1500), () {
+        if (mounted) setState(() => _copied = null);
+      });
+    });
+  }
+
+  /// One of the card's buttons: a capsule, the terminal's green for the one that goes on, drawn 30
+  /// tall in a 44-point target.
+  Widget _pill(String label, {bool go = false, VoidCallback? onTap}) {
+    final tty = Tty.of(context);
+    return Semantics(
+      button: true,
+      enabled: onTap != null,
+      label: label,
+      excludeSemantics: true,
+      child: GestureDetector(
+        key: ValueKey('voice-captions-$label'),
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 7),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 6),
+            decoration: BoxDecoration(
+              color: go ? tty.green : tty.ground,
+              border: Border.all(color: go ? tty.green : tty.dim),
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: Text(
+              label,
+              style: tty.style(
+                size: TtySize.meta,
+                color: go ? tty.onFill(Colors.black) : tty.text,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 int _wordCount(String text) =>
@@ -313,3 +464,54 @@ int _wordCount(String text) =>
 
 String _clockOf(Duration length) =>
     '${length.inMinutes}:${(length.inSeconds % 60).toString().padLeft(2, '0')}';
+
+/// The voice's one status line on a page that has no line of its own above its mic — the new-agent
+/// page's field, Chat's composer: what [voiceStatus] says on the terminal page, said the same way,
+/// and announced when it changes.
+class VoiceStatusText extends StatelessWidget {
+  const VoiceStatusText({super.key, required this.voice});
+
+  final VoiceInputController voice;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: voice,
+    builder: (context, _) {
+      final tty = Tty.of(context);
+      final said = voiceStatus(voice, tty);
+      if (said == null) return const SizedBox.shrink();
+      return Semantics(
+        liveRegion: true,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          child: Text(
+            said.text,
+            key: const ValueKey('voice-status'),
+            textAlign: TextAlign.center,
+            maxLines: 2,
+            style: tty.style(size: TtySize.meta, color: said.color),
+          ),
+        ),
+      );
+    },
+  );
+}
+
+/// The captions card and the voice's line under it, for a mic with no line of its own above it:
+/// the new-agent page's field, Chat's composer. The terminal page stands the card on its own line.
+class VoiceCaptions extends StatelessWidget {
+  const VoiceCaptions({super.key, required this.voice, this.deliver});
+
+  final VoiceInputController voice;
+  final Future<bool> Function(String text)? deliver;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    mainAxisSize: MainAxisSize.min,
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      VoiceCaptionsCard(voice: voice, deliver: deliver),
+      VoiceStatusText(voice: voice),
+    ],
+  );
+}

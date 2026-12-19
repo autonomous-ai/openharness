@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:math';
 
-import 'package:dio/dio.dart' show CancelToken, DioException;
+import 'package:dio/dio.dart' show CancelToken, DioException, DioExceptionType;
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart'
+    show AppLifecycleState, WidgetsBinding, WidgetsBindingObserver;
 
 import 'package:harness_mobile/logging/app_log.dart';
 
@@ -54,7 +56,7 @@ enum VoiceInputStatus {
 /// Owned by `AgentSwipeHost`, not by a page, for the reason the keyboard is one
 /// screen-wide fact in `terminal_page.dart`: swiping to the next agent must not
 /// drop what was said. What is SENT goes to whichever page's mic is pressed.
-class VoiceInputController extends ChangeNotifier {
+class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
   VoiceInputController({
     required this.transcriber,
     VoiceRecorder? recorder,
@@ -62,7 +64,30 @@ class VoiceInputController extends ChangeNotifier {
     VoiceStreamDial? stream,
   }) : _recorder = recorder ?? MicVoiceRecorder(),
        _language = language ?? voiceLanguageStore,
-       _dial = stream;
+       _dial = stream {
+    _alive.add(this);
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  /// Every controller alive, for [forgetKeptTakes].
+  static final Set<VoiceInputController> _alive = {};
+
+  /// Signing out: every kept take goes, as the account's other data does (design §1).
+  static void forgetKeptTakes() {
+    for (final voice in _alive) {
+      voice._dropKept();
+    }
+  }
+
+  /// How long voice must run with no new word before the card says so, and then that the audio is
+  /// kept; and how long under [silencePeak] before it says no sound reaches the mic (#5723).
+  static const noWordsAfter = Duration(seconds: 3);
+  static const noWordsKeptAfter = Duration(seconds: 6);
+  static const noSoundAfter = Duration(seconds: 3);
+
+  /// A take whose microphone stops delivering for this long has been ended from outside: a
+  /// headset pulled out stops the audio engine with no event of its own.
+  static const stallAfter = Duration(seconds: 2);
 
   /// Below this, a take is silence rather than quiet speech: digital zero, or
   /// the hiss of an input nobody is speaking into. Speech peaks in the
@@ -119,6 +144,28 @@ class VoiceInputController extends ChangeNotifier {
   /// The take has carried a voice: a buffer above [silencePeak].
   bool _heardVoice = false;
 
+  /// Audio time, in ms, of voice since the take's last new word, and of silence in a row: what the
+  /// live lines are timed by ([liveLine]).
+  int _voicedSinceWord = 0;
+  int _silentFor = 0;
+  int _wordCount = 0;
+
+  /// Ends the take as cut off when the microphone stops delivering; armed by its first buffer.
+  Timer? _stall;
+
+  /// The take's audio once the recorder has handed it over, until the take is done with it: what
+  /// a take called off mid-transcription is kept from.
+  VoiceTake? _recording;
+
+  /// The one take kept on this phone ([kept]).
+  VoiceKept? _kept;
+
+  /// A kept take is being transcribed again ([retryKept]).
+  bool _retrying = false;
+
+  /// Runs while a take is with the second transcriber, for the card's line.
+  Stopwatch? _againClock;
+
   /// A code from `voiceLanguages`, read as a take starts, for its stream, and again for the batch
   /// path at its stop.
   final ValueListenable<String> _language;
@@ -167,6 +214,38 @@ class VoiceInputController extends ChangeNotifier {
   VoiceInputStatus get status => _status;
   String get transcript => _heard;
   String? get notice => _notice;
+
+  /// The last take that failed, was cut off or was called off, with its audio, in memory only
+  /// (design §1): Retry transcribes it again without speaking again. Gone once sent, on Delete,
+  /// when Undo's window ends, when a new take starts, at sign-out, or with the app.
+  VoiceKept? get kept => _kept;
+
+  /// A take just called off: [undo] brings it back while its line shows.
+  bool get undoable => _kept?.why == VoiceKeptWhy.cancelled;
+
+  /// [kept] is being transcribed again.
+  bool get retrying => _retrying && _status == VoiceInputStatus.transcribing;
+
+  /// How long the second transcriber has had the take.
+  Duration get waitedAgain => _againClock?.elapsed ?? Duration.zero;
+
+  /// What is true of the take while it records, said at once and gone when it stops being true:
+  /// the live words paused, no sound reaching the mic, or a voice with no words.
+  String? get liveLine {
+    if (_status != VoiceInputStatus.listening || _pretending != null) {
+      return null;
+    }
+    if (_stream?.down ?? false) return VoiceNotice.livePaused;
+    if (_silentFor >= noSoundAfter.inMilliseconds) return VoiceNotice.noSound;
+    if (_stream == null) return null;
+    if (_voicedSinceWord >= noWordsKeptAfter.inMilliseconds) {
+      return VoiceNotice.noWordsKept;
+    }
+    if (_voicedSinceWord >= noWordsAfter.inMilliseconds) {
+      return VoiceNotice.noWordsYet;
+    }
+    return null;
+  }
 
   /// An empty take is with the backend's second transcriber — the one wait a swipe down on the
   /// mic can call off, as it can a take being recorded: it runs as long as the backend's 110 s
@@ -218,7 +297,167 @@ class VoiceInputController extends ChangeNotifier {
     _abandonTake();
     _heard = '';
     _words = _noWords;
+    _kept = null;
     _setStatus(VoiceInputStatus.idle);
+  }
+
+  /// The person calls the take off — a swipe down on the mic, a hold slid off it. Nothing is sent;
+  /// the take is kept for [undo] while its line shows, with what was heard of it.
+  void cancel() {
+    if (_disposed) return;
+    final listening =
+        _status == VoiceInputStatus.listening && _pretending == null;
+    final recording = _recording;
+    final heard = _wordsSoFar;
+    // Not [clear]: that throws the microphone's audio away, and this keeps it.
+    _abandonTake(stopMic: !listening);
+    _heard = '';
+    _words = _noWords;
+    _kept = null;
+    _setStatus(VoiceInputStatus.idle);
+    if (recording != null) {
+      _keep(recording, heard, VoiceKeptWhy.cancelled);
+    } else if (listening) {
+      _keepFromMic(heard, VoiceKeptWhy.cancelled);
+    }
+  }
+
+  /// Brings back the take just called off, to be sent or deleted.
+  void undo() {
+    final kept = _kept;
+    if (kept == null || kept.why != VoiceKeptWhy.cancelled) return;
+    _keep(kept._recording, kept.words, VoiceKeptWhy.back);
+  }
+
+  /// Deletes the kept take, audio and all.
+  void deleteKept() {
+    if (_kept == null) return;
+    _dropKept();
+  }
+
+  /// Transcribes the kept take again, whole, through the batch path — and sends its words, as a
+  /// finished take is sent. A failure keeps it, for another try.
+  Future<void> retryKept(Future<bool> Function(String text) deliver) async {
+    final kept = _kept;
+    if (kept == null || _isSending || _disposed) return;
+    if (_status != VoiceInputStatus.idle &&
+        _status != VoiceInputStatus.unavailable) {
+      return;
+    }
+    final take = ++_take;
+    _retrying = true;
+    // In hand, as a take's audio is while it is transcribed: called off now, it is kept for Undo.
+    _recording = kept._recording;
+    _words = (settled: kept.words, unsettled: '');
+    _setStatus(VoiceInputStatus.transcribing);
+    final cancel = _upload = CancelToken();
+    try {
+      final language = _language.value;
+      final words = await _batch(kept._recording.wav, language, cancel, take);
+      if (take != _take) return;
+      _retrying = false;
+      _recording = null;
+      if (words.isEmpty) {
+        _keep(
+          kept._recording,
+          kept.words,
+          VoiceKeptWhy.failed,
+          line: VoiceNotice.noWordsHeard,
+        );
+        return;
+      }
+      _kept = null;
+      _heard = _joinWords(_heard, words);
+      _words = (settled: words, unsettled: '');
+      _setStatus(VoiceInputStatus.idle);
+      await submit(deliver);
+    } catch (error) {
+      if (error is DioException && CancelToken.isCancel(error)) return;
+      appLog.warn('voice', 'retry failed', error: error);
+      if (take != _take) return;
+      _retrying = false;
+      _recording = null;
+      _keep(
+        kept._recording,
+        kept.words,
+        _offline(error) ? VoiceKeptWhy.offline : VoiceKeptWhy.failed,
+      );
+    }
+  }
+
+  /// What the take has heard so far, settled or not.
+  String get _wordsSoFar => _joinWords(_words.settled, _words.unsettled);
+
+  /// Keeps [recording] as the one kept take, with [heard] and the line that says why.
+  void _keep(
+    VoiceTake recording,
+    String heard,
+    VoiceKeptWhy why, {
+    String? line,
+  }) {
+    final kept = _kept = VoiceKept._(
+      recording,
+      words: heard,
+      why: why,
+      line: line ?? why.line,
+    );
+    _setStatus(
+      _status == VoiceInputStatus.unavailable
+          ? VoiceInputStatus.unavailable
+          : VoiceInputStatus.idle,
+      notice: kept.line,
+    );
+  }
+
+  /// The take still on the microphone, stopped and kept, when it carried a voice. Its audio arrives
+  /// a moment later: a take started meanwhile owns the mic, and this keeps nothing then.
+  void _keepFromMic(String heard, VoiceKeptWhy why) {
+    final take = _take;
+    unawaited(
+      _recorder.stop().then(
+        (recording) {
+          if (take != _take || _disposed) return;
+          if (recording == null || recording.peak < silencePeak) return;
+          _keep(recording, heard, why);
+        },
+        onError: (Object error) {
+          appLog.warn('voice', 'kept take lost', error: error);
+        },
+      ),
+    );
+  }
+
+  void _dropKept() {
+    final kept = _kept;
+    if (kept == null) return;
+    _kept = null;
+    if (_notice == kept.line) _notice = null;
+    _restartNoticeTimer();
+    _notify();
+  }
+
+  /// Something outside the app ended the take: a call, the app left, the screen locked, the mic
+  /// taken away. What was heard and the audio stay as the kept take; nothing is sent by itself.
+  void _endFromOutside() {
+    if (_status != VoiceInputStatus.listening) return;
+    if (_pretending != null) {
+      clear();
+      return;
+    }
+    final heard = _wordsSoFar;
+    _report(_stream, 'interrupted', _takeClock?.elapsed);
+    _abandonTake(stopMic: false);
+    _heard = '';
+    _setStatus(VoiceInputStatus.idle, notice: VoiceNotice.interrupted);
+    _keepFromMic(heard, VoiceKeptWhy.interrupted);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.paused) {
+      _endFromOutside();
+    }
   }
 
   /// Starts a take.
@@ -238,6 +477,11 @@ class VoiceInputController extends ChangeNotifier {
     final take = ++_take;
     _words = _noWords;
     _heardVoice = false;
+    _voicedSinceWord = 0;
+    _silentFor = 0;
+    _wordCount = 0;
+    // A new take replaces the kept one: one take is kept at most.
+    _kept = null;
     if (pretend != null && pretend() != null) {
       _startPretending(pretend);
       return;
@@ -253,7 +497,12 @@ class VoiceInputController extends ChangeNotifier {
     // Opened before the microphone, so the socket's handshake runs while the mic opens.
     final stream = _stream = _openStream();
     try {
-      await _recorder.start((pcm) => _onPcm(take, pcm));
+      await _recorder.start(
+        (pcm) => _onPcm(take, pcm),
+        onInterrupted: () {
+          if (take == _take) _endFromOutside();
+        },
+      );
     } on Exception {
       if (take != _take) return;
       _closeStream();
@@ -280,6 +529,10 @@ class VoiceInputController extends ChangeNotifier {
       onChange: () {
         if (!identical(_stream, stream)) return;
         _words = (settled: stream.settled, unsettled: stream.unsettled);
+        // A new word: the "no words" lines are timed from here.
+        final count = _countWords(_wordsSoFar);
+        if (count > _wordCount) _voicedSinceWord = 0;
+        _wordCount = count;
         _notify();
       },
     );
@@ -291,14 +544,26 @@ class VoiceInputController extends ChangeNotifier {
     _stream = null;
   }
 
-  /// One buffer of the take, as the microphone delivered it: streamed, and listened to for a voice.
+  /// One buffer of the take, as the microphone delivered it: streamed, listened to for a voice,
+  /// and timed for the live lines, in audio time (16 kHz mono: 32 bytes a millisecond).
   void _onPcm(int take, Uint8List pcm) {
     if (take != _take) return;
     _stream?.push(pcm);
-    if (!_heardVoice && pcm16Peak(pcm) >= silencePeak) {
+    _stall?.cancel();
+    _stall = Timer(stallAfter, () {
+      if (take == _take) _endFromOutside();
+    });
+    final line = liveLine;
+    final heard = _heardVoice;
+    final ms = pcm.length ~/ 32;
+    if (pcm16Peak(pcm) >= silencePeak) {
       _heardVoice = true;
-      _notify();
+      _silentFor = 0;
+      _voicedSinceWord += ms;
+    } else {
+      _silentFor += ms;
     }
+    if (heard != _heardVoice || line != liveLine) _notify();
   }
 
   /// [maxTake] has passed: the take ends and is transcribed, its words kept for the next send.
@@ -367,7 +632,7 @@ class VoiceInputController extends ChangeNotifier {
   /// recording itself is already abandoned; this closes the other half.
   void cancelHold() {
     _holdReleased = false;
-    clear();
+    cancel();
   }
 
   /// Whether the thumb has come up while a hold's [startListening] is still on
@@ -451,6 +716,9 @@ class VoiceInputController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _alive.remove(this);
+    WidgetsBinding.instance.removeObserver(this);
+    _kept = null;
     _abandonTake();
     _noticeLimit?.cancel();
     _pretendLevel.dispose();
@@ -491,8 +759,9 @@ class VoiceInputController extends ChangeNotifier {
     }
     _setStatus(VoiceInputStatus.transcribing);
     final stream = _stream;
+    _stall?.cancel();
     try {
-      final recording = await _recorder.stop();
+      final recording = _recording = await _recorder.stop();
       if (take != _take) return _Take.failed;
       appLog.info(
         'voice',
@@ -523,31 +792,59 @@ class VoiceInputController extends ChangeNotifier {
       // The count, never the words: a transcript is what someone said.
       appLog.info('voice', 'stt[$language]: ${words.length} chars');
       if (take != _take) return _Take.failed;
+      _recording = null;
+      _againClock = null;
+      if (heard.refusal case final refusal?) {
+        _keep(recording, _wordsSoFar, VoiceKeptWhy.refused, line: refusal);
+        return _Take.failed;
+      }
+      if (words.isEmpty) {
+        _keep(
+          recording,
+          '',
+          VoiceKeptWhy.failed,
+          line: VoiceNotice.noWordsHeard,
+        );
+        return _Take.failed;
+      }
       _heard = _joinWords(_heard, words);
       _words = (settled: words, unsettled: '');
-      _setStatus(
-        VoiceInputStatus.idle,
-        notice:
-            heard.refusal ?? (words.isEmpty ? VoiceNotice.nothingHeard : null),
-      );
-      return words.isEmpty ? _Take.failed : _Take.heard;
+      _setStatus(VoiceInputStatus.idle);
+      return _Take.heard;
     } catch (error) {
-      _report(stream, 'error', _takeClock?.elapsed);
-      if (identical(_stream, stream)) _closeStream();
+      _againClock = null;
+      final recording = _recording;
+      _recording = null;
       // A take called off stopped its own upload: no failure, and no notice below.
       if (error is DioException && CancelToken.isCancel(error)) {
         return _Take.failed;
       }
+      final offline = _offline(error);
+      _report(stream, offline ? 'offline' : 'error', _takeClock?.elapsed);
+      if (identical(_stream, stream)) _closeStream();
       // ⚠️ Every throwable, not only [Exception]: a reply of an unexpected shape
       // fails as a TypeError, and one that escaped would leave the status on
       // `transcribing` — the mic busy, for good, until the pager is closed.
       appLog.warn('voice', 'stt[${_language.value}] failed', error: error);
-      if (take == _take) {
+      if (take != _take) return _Take.failed;
+      if (recording == null) {
         _setStatus(VoiceInputStatus.idle, notice: VoiceNotice.notTranscribed);
+      } else {
+        _keep(
+          recording,
+          _wordsSoFar,
+          offline ? VoiceKeptWhy.offline : VoiceKeptWhy.failed,
+        );
       }
       return _Take.failed;
     }
   }
+
+  /// Nothing reached the backend: no connection, or none in time.
+  static bool _offline(Object error) =>
+      error is DioException &&
+      (error.type == DioExceptionType.connectionError ||
+          error.type == DioExceptionType.connectionTimeout);
 
   /// The take's words, in the fallback order of design §3, and how they came (`end`, for its
   /// measures line). [refusal] is a final answer's notice: nothing goes to the batch path then,
@@ -573,6 +870,7 @@ class VoiceInputController extends ChangeNotifier {
         // A whole done with no words, for a take that carried speech: the whole take to the
         // backend's second transcriber, since the stream has tried the first already.
         if (take == _take) {
+          _againClock = Stopwatch()..start();
           _setStatus(
             VoiceInputStatus.transcribing,
             notice: VoiceNotice.tryingAgain,
@@ -622,6 +920,7 @@ class VoiceInputController extends ChangeNotifier {
     );
     if (answer.transcript.isEmpty && answer.fallback && take == _take) {
       appLog.info('voice', 'stt[$language]: empty, asking the fallback');
+      _againClock = Stopwatch()..start();
       _setStatus(
         VoiceInputStatus.transcribing,
         notice: VoiceNotice.tryingAgain,
@@ -695,10 +994,16 @@ class VoiceInputController extends ChangeNotifier {
     _pretendLevel.value = 0;
   }
 
-  void _abandonTake() {
+  /// Ends the take in progress, whatever it was doing. [stopMic] false leaves the microphone to the
+  /// caller, which stops it to keep the audio.
+  void _abandonTake({bool stopMic = true}) {
     _take++;
     _report(_stream, 'cancel', _takeClock?.elapsed);
     _closeStream();
+    _stall?.cancel();
+    _recording = null;
+    _retrying = false;
+    _againClock = null;
     _upload?.cancel();
     _upload = null;
     _takeLimit?.cancel();
@@ -707,8 +1012,9 @@ class VoiceInputController extends ChangeNotifier {
       _stopPretending();
       return;
     }
-    if (_status == VoiceInputStatus.starting ||
-        _status == VoiceInputStatus.listening) {
+    if (stopMic &&
+        (_status == VoiceInputStatus.starting ||
+            _status == VoiceInputStatus.listening)) {
       unawaited(_recorder.cancel());
     }
   }
@@ -744,12 +1050,17 @@ class VoiceInputController extends ChangeNotifier {
         _status == VoiceInputStatus.transcribing) {
       return;
     }
+    // ⚠️ **A kept take's line stays while it is kept**: it is the card's reason, not news. Except a
+    // take just called off: its line is Undo's window, and the take goes with it.
+    final kept = _kept;
+    if (kept != null && kept.why != VoiceKeptWhy.cancelled) return;
     _noticeLimit = Timer(noticeLinger, () {
       _noticeLimit = null;
       // Only if it is still the same notice: anything that has set another one
       // since owns the row now, and has its own timer running for it.
       if (_notice == null || _disposed) return;
       _notice = null;
+      if (_kept?.why == VoiceKeptWhy.cancelled) _kept = null;
       _notify();
     });
   }
@@ -787,6 +1098,55 @@ class _TakeLevel implements ValueListenable<double> {
     pretended.removeListener(listener);
   }
 }
+
+/// Why a take is kept ([VoiceInputController.kept]), and the line that says so.
+enum VoiceKeptWhy {
+  /// Its words could not be had, or came back empty.
+  failed(VoiceNotice.notTranscribed),
+
+  /// Nothing reached the backend.
+  offline(VoiceNotice.offline),
+
+  /// The backend's limits said no: the line is theirs.
+  refused(VoiceNotice.tooManyTakes),
+
+  /// Ended from outside the app.
+  interrupted(VoiceNotice.interrupted),
+
+  /// Called off, in Undo's window.
+  cancelled(VoiceNotice.cancelled),
+
+  /// Called off, then brought back with Undo.
+  back(VoiceNotice.back);
+
+  const VoiceKeptWhy(this.line);
+  final String line;
+}
+
+/// The one take kept on this phone: what was heard of it and, private to the controller, its
+/// audio — a few megabytes at most, never written anywhere.
+class VoiceKept {
+  VoiceKept._(
+    this._recording, {
+    required this.words,
+    required this.why,
+    required this.line,
+  });
+
+  final VoiceTake _recording;
+
+  /// What the stream heard before the take failed or ended: what Copy copies.
+  final String words;
+  final VoiceKeptWhy why;
+
+  /// The status line that says why it is kept.
+  final String line;
+
+  Duration get length => _recording.length;
+}
+
+int _countWords(String text) =>
+    text.trim().split(RegExp(r'\s+')).where((word) => word.isNotEmpty).length;
 
 /// A take's words as the captions card shows them: [settled] no longer change, [unsettled] may.
 typedef VoiceWords = ({String settled, String unsettled});

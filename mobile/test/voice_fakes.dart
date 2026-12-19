@@ -31,7 +31,11 @@ class FakeVoiceRecorder implements VoiceRecorder {
       pendingPermission?.future ?? Future.value(permitted);
 
   void Function(Uint8List pcm)? _onPcm;
+  void Function()? _onInterrupted;
   final BytesBuilder _spoken = BytesBuilder();
+
+  /// The system takes the microphone: a call answered, Siri.
+  void interrupt() => _onInterrupted?.call();
 
   /// [ms] of 16 kHz mono audio, every sample at [amplitude]: speech-loud by
   /// default, silence at 0.
@@ -46,10 +50,14 @@ class FakeVoiceRecorder implements VoiceRecorder {
   }
 
   @override
-  Future<void> start(void Function(Uint8List pcm) onPcm) async {
+  Future<void> start(
+    void Function(Uint8List pcm) onPcm, {
+    void Function()? onInterrupted,
+  }) async {
     starts++;
     recording = true;
     _onPcm = onPcm;
+    _onInterrupted = onInterrupted;
     _spoken.clear();
   }
 
@@ -91,6 +99,9 @@ class FakeTranscriber {
   bool fails = false;
   bool offersFallback = false;
 
+  /// Thrown by the next calls, as Dio throws: a connection error for a phone with no network.
+  Object? error;
+
   Future<({String transcript, bool fallback})> call(
     Uint8List wav,
     String lang, {
@@ -104,6 +115,7 @@ class FakeTranscriber {
       cancel: cancel,
     ));
     if (fails) throw Exception('HTTP 502');
+    if (error case final error?) throw error;
     final held = pending;
     final words = held != null
         ? await Future.any([

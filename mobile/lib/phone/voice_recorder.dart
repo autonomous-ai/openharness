@@ -23,8 +23,13 @@ abstract interface class VoiceRecorder {
   Future<bool> allowed();
 
   /// Starts a recording, handing each buffer of 16-bit PCM to [onPcm] as it
-  /// arrives. Throws when the microphone cannot be opened.
-  Future<void> start(void Function(Uint8List pcm) onPcm);
+  /// arrives, and calling [onInterrupted] if something outside the app takes
+  /// the microphone mid-take: a phone call, Siri, another app's audio. Throws
+  /// when the microphone cannot be opened.
+  Future<void> start(
+    void Function(Uint8List pcm) onPcm, {
+    VoidCallback? onInterrupted,
+  });
 
   /// Ends the recording, or returns null when not one buffer was captured.
   Future<VoiceTake?> stop();
@@ -122,13 +127,26 @@ class MicVoiceRecorder implements VoiceRecorder, VoiceLevelMeter {
   /// Where this take's buffers go as they arrive: the streamed take.
   void Function(Uint8List pcm)? _onPcm;
 
-  @override
-  Future<void> start(void Function(Uint8List pcm) onPcm) =>
-      _serially(() => _start(onPcm));
+  /// The plugin's state while a take runs: it pauses by itself when the
+  /// system interrupts the audio session (its default `AudioInterruptionMode`).
+  StreamSubscription<RecordState>? _state;
 
-  Future<void> _start(void Function(Uint8List pcm) onPcm) async {
+  @override
+  Future<void> start(
+    void Function(Uint8List pcm) onPcm, {
+    VoidCallback? onInterrupted,
+  }) => _serially(() => _start(onPcm, onInterrupted));
+
+  Future<void> _start(
+    void Function(Uint8List pcm) onPcm,
+    VoidCallback? onInterrupted,
+  ) async {
     await _discardTake();
     _onPcm = onPcm;
+    // This app never pauses a take, so a pause is the system's: a call answered, Siri.
+    _state = _recorder.onStateChanged().listen((state) {
+      if (state == RecordState.pause) onInterrupted?.call();
+    });
     _sampleRate = _requested.sampleRate;
     _channels = _requested.numChannels;
     await _recorder.setOnConfigChanged((config) {
@@ -187,6 +205,8 @@ class MicVoiceRecorder implements VoiceRecorder, VoiceLevelMeter {
     // and a late buffer would otherwise land in the NEXT take.
     await _subscription?.cancel();
     _subscription = null;
+    await _state?.cancel();
+    _state = null;
     _drained = null;
     _onPcm = null;
     _level.value = 0;
@@ -246,6 +266,8 @@ class MicVoiceRecorder implements VoiceRecorder, VoiceLevelMeter {
   }
 
   Future<void> _discardTake() async {
+    await _state?.cancel();
+    _state = null;
     await _subscription?.cancel();
     _subscription = null;
     _drained = null;

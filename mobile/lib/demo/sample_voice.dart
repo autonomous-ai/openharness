@@ -37,7 +37,10 @@ class SampleVoiceRecorder implements VoiceRecorder, VoiceLevelMeter {
   Future<bool> allowed() async => true;
 
   @override
-  Future<void> start(void Function(Uint8List pcm) onPcm) async {
+  Future<void> start(
+    void Function(Uint8List pcm) onPcm, {
+    VoidCallback? onInterrupted,
+  }) async {
     _beats = 0;
     _meter?.cancel();
     _meter = every(_beat, () {

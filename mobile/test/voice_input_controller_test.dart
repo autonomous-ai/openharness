@@ -9,6 +9,8 @@ import 'package:harness_mobile/phone/voice_notice.dart';
 import 'voice_fakes.dart';
 
 void main() {
+  // The controller watches the app's lifecycle: a take ends when the app is left.
+  TestWidgetsFlutterBinding.ensureInitialized();
   late FakeVoiceRecorder recorder;
   late FakeTranscriber backend;
   late ValueNotifier<String> language;
@@ -139,13 +141,15 @@ void main() {
     expect(voice.notice, VoiceNotice.notTranscribed);
   });
 
-  test('an empty transcript comes back as a notice, not a message', () async {
+  test('an empty transcript comes back as a notice, not a message, and the '
+      'take is kept for Retry', () async {
     await voice.startListening();
 
     await voice.stopListening();
 
     expect(voice.transcript, isEmpty);
-    expect(voice.notice, VoiceNotice.nothingHeard);
+    expect(voice.notice, VoiceNotice.noWordsHeard);
+    expect(voice.kept?.why, VoiceKeptWhy.failed);
   });
 
   test('a silent microphone is said so, and nothing is uploaded', () async {
@@ -199,7 +203,7 @@ void main() {
 
       expect(backend.calls, hasLength(2));
       expect(voice.transcript, isEmpty);
-      expect(voice.notice, VoiceNotice.nothingHeard);
+      expect(voice.notice, VoiceNotice.noWordsHeard);
     });
 
     /// Stops the take with the first answer empty, and returns the second
@@ -322,7 +326,7 @@ void main() {
     await voice.stopListening();
 
     expect(backend.calls.single.fallback, isFalse);
-    expect(voice.notice, VoiceNotice.nothingHeard);
+    expect(voice.notice, VoiceNotice.noWordsHeard);
   });
 
   test('send hands over everything heard and empties the transcript', () async {

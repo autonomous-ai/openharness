@@ -212,6 +212,9 @@ class VoiceStream {
   /// The socket went while the take was still being recorded: its live words stopped there.
   bool get lost => _lost;
 
+  /// No live words are coming: the socket failed to open, was lost, or was refused.
+  bool get down => _phase == _Phase.gone && !_closed;
+
   /// Two parts of one take's words, in the take's language.
   String join(String first, String second) => [
     first.trim(),

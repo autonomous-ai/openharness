@@ -1,0 +1,392 @@
+import 'dart:async';
+
+import 'package:dio/dio.dart';
+import 'package:fake_async/fake_async.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:harness_mobile/phone/voice_input_controller.dart';
+import 'package:harness_mobile/phone/voice_notice.dart';
+
+import 'voice_fakes.dart';
+
+/// What a take says while it runs, and what becomes of one that cannot be sent (#5723): the live
+/// lines, the kept take and its Retry, Copy, Delete and Undo, and the takes ended from outside.
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  late FakeVoiceRecorder recorder;
+  late FakeTranscriber batch;
+  late FakeVoiceStreamBackend backend;
+  late ValueNotifier<String> language;
+  late VoiceInputController voice;
+  late List<String> delivered;
+
+  setUp(() {
+    recorder = FakeVoiceRecorder();
+    batch = FakeTranscriber();
+    backend = FakeVoiceStreamBackend();
+    language = ValueNotifier('vi');
+    voice = VoiceInputController(
+      transcriber: batch.call,
+      recorder: recorder,
+      language: language,
+      stream: backend.dial,
+    );
+    delivered = [];
+  });
+
+  tearDown(() {
+    voice.dispose();
+    language.dispose();
+  });
+
+  Future<bool> deliver(String text) async {
+    delivered.add(text);
+    return true;
+  }
+
+  void start(FakeAsync async) {
+    unawaited(voice.startListening());
+    async.flushMicrotasks();
+  }
+
+  /// [ms] of audio, a tenth of a second at a time, as the microphone hands it over.
+  void speak(FakeAsync async, int ms, {int amplitude = 9000}) {
+    for (var spoken = 0; spoken < ms; spoken += 100) {
+      recorder.speak(100, amplitude: amplitude);
+      async.elapse(const Duration(milliseconds: 100));
+    }
+  }
+
+  final offline = DioException(
+    requestOptions: RequestOptions(path: '/api/voice/stt'),
+    type: DioExceptionType.connectionError,
+  );
+
+  group('while a take runs', () {
+    test('a voice with no words is said at 3 s and at 6 s, timed from the '
+        'last word, so it works mid-take', () {
+      fakeAsync((async) {
+        start(async);
+        speak(async, 2900);
+        expect(voice.liveLine, isNull);
+        speak(async, 200);
+        expect(voice.liveLine, VoiceNotice.noWordsYet);
+        speak(async, 3000);
+        expect(voice.liveLine, VoiceNotice.noWordsKept);
+
+        backend.socket.partial('một hai');
+        async.flushMicrotasks();
+        expect(voice.liveLine, isNull);
+
+        // Mid-take: a word, then voice with nothing new.
+        speak(async, 3100);
+        expect(voice.liveLine, VoiceNotice.noWordsYet);
+        voice.clear();
+      });
+    });
+
+    test('3 s under the silence peak is no sound from the mic, until a voice '
+        'comes', () {
+      fakeAsync((async) {
+        start(async);
+        speak(async, 3100, amplitude: 0);
+        expect(voice.liveLine, VoiceNotice.noSound);
+        speak(async, 100);
+        expect(voice.liveLine, isNull);
+        voice.clear();
+      });
+    });
+
+    test('a socket lost mid-take says so at once', () {
+      fakeAsync((async) {
+        start(async);
+        speak(async, 300);
+        backend.socket.drop();
+        async.flushMicrotasks();
+        expect(voice.liveLine, VoiceNotice.livePaused);
+        expect(voice.status, VoiceInputStatus.listening);
+        voice.clear();
+      });
+    });
+  });
+
+  group('a take that cannot be sent is kept', () {
+    test('offline: what was heard and the whole take kept, nothing sent; '
+        'Retry sends its words once', () {
+      fakeAsync((async) {
+        start(async);
+        speak(async, 300);
+        backend.socket.partial('Sửa lỗi đăng nhập,', isFinal: true, end: 0.3);
+        async.flushMicrotasks();
+        backend.socket.drop();
+        speak(async, 500);
+        batch.error = offline;
+
+        unawaited(voice.submit(deliver));
+        async.flushMicrotasks();
+
+        expect(delivered, isEmpty);
+        expect(voice.kept?.why, VoiceKeptWhy.offline);
+        expect(voice.kept?.words, 'Sửa lỗi đăng nhập,');
+        expect(voice.notice, VoiceNotice.offline);
+        // The line stays while the take is kept.
+        async.elapse(VoiceInputController.noticeLinger * 2);
+        expect(voice.notice, VoiceNotice.offline);
+
+        batch
+          ..error = null
+          ..replies.add('Sửa lỗi đăng nhập, rồi chạy lại các bài test.');
+        unawaited(voice.retryKept(deliver));
+        async.flushMicrotasks();
+
+        // The whole take, again: 0.8 s under a 44-byte header.
+        expect(batch.calls.last.bytes, 44 + 800 * 32);
+        expect(delivered, ['Sửa lỗi đăng nhập, rồi chạy lại các bài test.']);
+        expect(voice.kept, isNull);
+        expect(voice.notice, isNull);
+      });
+    });
+
+    test("couldn't transcribe: kept; Delete takes it and its line away", () {
+      fakeAsync((async) {
+        start(async);
+        speak(async, 500);
+        backend.socket.say({'type': 'error', 'code': 'UPSTREAM_FAILED'});
+        batch.fails = true;
+        unawaited(voice.submit(deliver));
+        async.flushMicrotasks();
+
+        expect(voice.kept?.why, VoiceKeptWhy.failed);
+        expect(voice.notice, VoiceNotice.notTranscribed);
+
+        voice.deleteKept();
+        expect(voice.kept, isNull);
+        expect(voice.notice, isNull);
+        expect(delivered, isEmpty);
+      });
+    });
+
+    test('a Retry that fails again keeps the take for another', () {
+      fakeAsync((async) {
+        start(async);
+        speak(async, 500);
+        batch.error = offline;
+        backend.socket.drop();
+        unawaited(voice.submit(deliver));
+        async.flushMicrotasks();
+
+        unawaited(voice.retryKept(deliver));
+        async.flushMicrotasks();
+        expect(voice.kept?.why, VoiceKeptWhy.offline);
+        expect(voice.status, VoiceInputStatus.idle);
+        expect(delivered, isEmpty);
+      });
+    });
+
+    test('too many takes keeps the take, with no batch', () {
+      fakeAsync((async) {
+        backend.refusals.add(429);
+        start(async);
+        speak(async, 500);
+        unawaited(voice.submit(deliver));
+        async.flushMicrotasks();
+
+        expect(batch.calls, isEmpty);
+        expect(voice.kept?.why, VoiceKeptWhy.refused);
+        expect(voice.notice, VoiceNotice.tooManyTakes);
+      });
+    });
+
+    test('a new take replaces the kept one', () {
+      fakeAsync((async) {
+        start(async);
+        speak(async, 500);
+        batch.fails = true;
+        backend.socket.drop();
+        unawaited(voice.submit(deliver));
+        async.flushMicrotasks();
+        expect(voice.kept, isNotNull);
+
+        start(async);
+        expect(voice.kept, isNull);
+        voice.clear();
+      });
+    });
+
+    test('signing out forgets every kept take', () {
+      fakeAsync((async) {
+        start(async);
+        speak(async, 500);
+        batch.fails = true;
+        backend.socket.drop();
+        unawaited(voice.submit(deliver));
+        async.flushMicrotasks();
+        expect(voice.kept, isNotNull);
+
+        VoiceInputController.forgetKeptTakes();
+        expect(voice.kept, isNull);
+        expect(voice.notice, isNull);
+      });
+    });
+  });
+
+  group('called off', () {
+    test('Undo brings the take back, and Send sends it once', () {
+      fakeAsync((async) {
+        start(async);
+        speak(async, 600);
+        backend.socket.partial('không', isFinal: true, end: 0.4);
+        async.flushMicrotasks();
+
+        voice.cancel();
+        async.flushMicrotasks();
+        expect(backend.socket.said, ['close']);
+        expect(voice.undoable, isTrue);
+        expect(voice.notice, VoiceNotice.cancelled);
+
+        voice.undo();
+        expect(voice.kept?.why, VoiceKeptWhy.back);
+        expect(voice.kept?.words, 'không');
+        expect(voice.notice, VoiceNotice.back);
+
+        batch.replies.add('không gửi');
+        unawaited(voice.retryKept(deliver));
+        async.flushMicrotasks();
+        expect(delivered, ['không gửi']);
+        expect(voice.kept, isNull);
+      });
+    });
+
+    test("Undo's window ends after 5 s, and the take goes with it", () {
+      fakeAsync((async) {
+        start(async);
+        speak(async, 600);
+        voice.cancel();
+        async.flushMicrotasks();
+        expect(voice.undoable, isTrue);
+
+        async.elapse(VoiceInputController.noticeLinger);
+        expect(voice.kept, isNull);
+        expect(voice.notice, isNull);
+        expect(delivered, isEmpty);
+      });
+    });
+
+    test('a take called off while it is heard again is kept for Undo', () {
+      fakeAsync((async) {
+        start(async);
+        speak(async, 600);
+        backend.socket.drop();
+        batch.offersFallback = true;
+        final first = batch.pending = Completer<String>();
+        unawaited(voice.submit(deliver));
+        async.flushMicrotasks();
+        // The first answer is empty; the second try is held open.
+        batch.pending = Completer<String>();
+        first.complete('');
+        async.flushMicrotasks();
+        expect(voice.tryingAgain, isTrue);
+
+        voice.cancel();
+        async.flushMicrotasks();
+        expect(batch.calls.last.cancel.isCancelled, isTrue);
+        expect(voice.undoable, isTrue);
+        expect(delivered, isEmpty);
+      });
+    });
+  });
+
+  test('a Retry called off in its long wait keeps the take for Undo', () {
+    fakeAsync((async) {
+      start(async);
+      speak(async, 500);
+      batch.error = offline;
+      backend.socket.drop();
+      unawaited(voice.submit(deliver));
+      async.flushMicrotasks();
+      expect(voice.kept?.why, VoiceKeptWhy.offline);
+
+      batch
+        ..error = null
+        ..offersFallback = true;
+      final first = batch.pending = Completer<String>();
+      unawaited(voice.retryKept(deliver));
+      async.flushMicrotasks();
+      batch.pending = Completer<String>();
+      first.complete('');
+      async.flushMicrotasks();
+      expect(voice.tryingAgain, isTrue);
+
+      voice.cancel();
+      async.flushMicrotasks();
+      expect(voice.undoable, isTrue);
+      voice.undo();
+      expect(voice.kept?.why, VoiceKeptWhy.back);
+      expect(delivered, isEmpty);
+    });
+  });
+
+  group('ended from outside', () {
+    void expectKeptAfterOutsideEnd() {
+      expect(voice.status, VoiceInputStatus.idle);
+      expect(voice.kept?.why, VoiceKeptWhy.interrupted);
+      expect(voice.kept?.words, 'một hai');
+      expect(voice.notice, VoiceNotice.interrupted);
+      expect(recorder.stops, 1);
+      expect(recorder.cancels, 0);
+      expect(backend.socket.said, ['close']);
+      expect(delivered, isEmpty);
+    }
+
+    void heardSomething(FakeAsync async) {
+      start(async);
+      speak(async, 500);
+      backend.socket.partial('một hai', isFinal: true, end: 0.4);
+      async.flushMicrotasks();
+    }
+
+    for (final state in [AppLifecycleState.hidden, AppLifecycleState.paused]) {
+      test(
+        'the app ${state.name}: a call, the background, the screen locked',
+        () {
+          fakeAsync((async) {
+            heardSomething(async);
+            voice.didChangeAppLifecycleState(state);
+            async.flushMicrotasks();
+            expectKeptAfterOutsideEnd();
+          });
+        },
+      );
+    }
+
+    test('the system takes the microphone', () {
+      fakeAsync((async) {
+        heardSomething(async);
+        recorder.interrupt();
+        async.flushMicrotasks();
+        expectKeptAfterOutsideEnd();
+      });
+    });
+
+    test('the microphone stops delivering: a headset pulled out', () {
+      fakeAsync((async) {
+        heardSomething(async);
+        async.elapse(VoiceInputController.stallAfter);
+        async.flushMicrotasks();
+        expectKeptAfterOutsideEnd();
+      });
+    });
+
+    test('a pretend take is only dropped', () {
+      fakeAsync((async) {
+        unawaited(voice.startListening(pretend: () => 'fix it'));
+        async.elapse(const Duration(seconds: 1));
+        voice.didChangeAppLifecycleState(AppLifecycleState.paused);
+        expect(voice.status, VoiceInputStatus.idle);
+        expect(voice.kept, isNull);
+        expect(delivered, isEmpty);
+      });
+    });
+  });
+}

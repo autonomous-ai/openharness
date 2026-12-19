@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/chat/chat_composer.dart';
+import 'package:harness_mobile/chat/chat_mic_button.dart';
 import 'package:harness_mobile/chat/chat_view.dart';
 import 'package:harness_mobile/chat/chat_view_store.dart';
 import 'package:harness_mobile/core/models.dart';
@@ -727,6 +728,48 @@ void main() {
     }
     expect(composerField(tester).controller!.text, 'ship it');
     expect(find.text('✗ not sent'), findsNothing);
+    await leave(tester);
+  });
+
+  testWidgets("one's own chat: the mic's words show in the card over the "
+      'composer (#5723)', (tester) async {
+    await openShared(tester);
+    await chatViewStore.setShowsChat('m', 'a', true);
+    addTearDown(() => chatViewStore.setShowsChat('m', 'a', false));
+    unawaited(rig.app.selectAgent('m', 'a'));
+    await tester.pump();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: TerminalPage(
+          notifier: rig.app,
+          machineId: 'm',
+          agentId: 'a',
+          voice: voice,
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 500));
+    final card = find.byKey(const ValueKey('voice-captions'));
+    expect(card, findsNothing);
+
+    // The terminal under the chat takes input.
+    rig.app.paneOfAgent('m', 'a')!.session!
+      ..status = TerminalSessionStatus.controlling
+      ..streamId = 'stream'
+      ..notifyListeners();
+    await tester.pump();
+    await tester.tap(find.byType(ChatMicButton));
+    await tester.pump();
+    expect(card, findsOneWidget);
+    expect(find.text('listening…'), findsOneWidget);
+    expect(
+      tester.getRect(card).bottom,
+      lessThanOrEqualTo(tester.getRect(find.byType(ChatComposer)).top),
+    );
+
+    voice.clear();
+    await tester.pump();
+    expect(card, findsNothing);
     await leave(tester);
   });
 

@@ -3686,7 +3686,7 @@ class _TerminalPageState extends State<TerminalPage>
                                 // Off while the engine is signed out or its first-run screens are up: words
                                 // would go into them.
                                 final blocked = signInNow() != null;
-                                return ChatComposer(
+                                final composer = ChatComposer(
                                   working: chat.working,
                                   enabled: !blocked,
                                   // A terminal another app holds is taken back by the send
@@ -3733,6 +3733,28 @@ class _TerminalPageState extends State<TerminalPage>
                                   ),
                                   sheetCommands:
                                       _sheetCommands[agent?.engine] ?? const {},
+                                );
+                                if (session == null || blocked) return composer;
+                                // Chat's mic is the same take as the terminal's: its words and its
+                                // line stand over the composer (#5723).
+                                return Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 14,
+                                      ),
+                                      child: VoiceCaptions(
+                                        voice: widget.voice,
+                                        deliver:
+                                            session.voiceDeliver ??
+                                            session.sendComposerText,
+                                      ),
+                                    ),
+                                    composer,
+                                  ],
                                 );
                               },
                             )
@@ -3873,6 +3895,11 @@ class _TerminalPageState extends State<TerminalPage>
                     // scrolls like any list; scrolling down is the way back to the stream.
                     // The line above the mic: what is going on, in a few words — see [_statusLine]. Not over a chat, nor
                     // over what stands in a shared one's place.
+                    //
+                    // ⚠️ **The take's captions card stands on it, in the same column** (#5723): a line that
+                    // wraps, or larger text, lifts the card rather than running into it. While the card
+                    // shows, the line keeps its one-line height when it says nothing, so the card does not
+                    // drop onto the mic as a line comes and goes.
                     if (!_ownsInput &&
                         _find == null &&
                         chat == null &&
@@ -3891,23 +3918,46 @@ class _TerminalPageState extends State<TerminalPage>
                           ]),
                           builder: (context, _) {
                             final line = _statusLine();
-                            if (line == null) return const SizedBox.shrink();
                             // Only the first session's suggestion takes taps; every other line
                             // lies over the terminal and lets them through.
-                            return line is _FirstSessionSuggestion
+                            final said = line == null
+                                ? null
+                                : line is _FirstSessionSuggestion
                                 ? line
                                 : IgnorePointer(child: line);
+                            if (shared) return said ?? const SizedBox.shrink();
+                            return Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Padding(
+                                  padding: const EdgeInsets.fromLTRB(
+                                    14,
+                                    0,
+                                    14,
+                                    4,
+                                  ),
+                                  child: VoiceCaptionsCard(
+                                    voice: widget.voice,
+                                    deliver: session == null
+                                        ? null
+                                        : session.voiceDeliver ??
+                                              session.sendComposerText,
+                                  ),
+                                ),
+                                ConstrainedBox(
+                                  constraints: BoxConstraints(
+                                    minHeight:
+                                        VoiceCaptionsCard.shows(widget.voice)
+                                        ? _StatusLine.oneLine(context)
+                                        : 0,
+                                  ),
+                                  child: said,
+                                ),
+                              ],
+                            );
                           },
                         ),
-                      ),
-                    // The take's words as they are spoken, in a card just above the mic and the line over
-                    // it: the terminal keeps the whole screen under it (#5723).
-                    if (!_ownsInput && _find == null && chat == null && !shared)
-                      Positioned(
-                        left: 14,
-                        right: 14,
-                        bottom: _statusBottom + 22,
-                        child: VoiceCaptionsCard(voice: widget.voice),
                       ),
                     // How loud the take is: a glow behind the mic that swells with the voice.
                     // No mic on another account's agent, as on the Desktop.
@@ -5989,6 +6039,10 @@ class _StatusLine extends StatelessWidget {
   final Color? color;
   final bool dot;
   static const double below = 6;
+
+  /// How tall the line is with one line of words, at the reader's text size.
+  static double oneLine(BuildContext context) =>
+      8 + MediaQuery.textScalerOf(context).scale(TtySize.meta) * 1.2 + below;
 
   @override
   Widget build(BuildContext context) {

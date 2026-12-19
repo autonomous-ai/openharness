@@ -636,6 +636,21 @@ first word it reads `listening…`, then `hearing you…` once a voice is heard.
 holds three lines, with a fourth fading up into its top edge. Then the right of
 the top row reads `<n> words · tap for all`, and a tap opens the whole take. A
 send that lands lifts the card away beside the mic's tick.
+The card stands on the status line in one column, so a line that wraps lifts
+the card rather than running into it. While a take records, the line says
+`hearing you · no words yet` after 3 s of voice with no new word (then
+`no words yet · audio is kept` at 6 s), `no sound from the mic · check its input`
+after 3 s of silence, or `live words paused · still recording` in red when the
+live words stop. A second try puts `trying again · <m:ss> · audio is kept` in
+yellow under the words. A take that could not be sent stays on the card, kept:
+its top row reads `take <m:ss>` and `heard so far`, and its foot holds capsule
+buttons, `Delete`, `Copy` when words were heard, and the green `Retry`. Its
+line says why: `couldn't transcribe · audio kept` in red, then
+`offline · the whole take is kept`, `take interrupted · audio is kept` and the
+limits' lines in yellow. A take called off leaves only a green `Undo` over the
+faint `cancelled` for 5 s. Undone, it reads `kept · not sent` with `Delete` and
+`Send`. On the new-agent page the card and its line stand above the task field,
+and in Chat above the composer.
 
 **Another account's harness** (`mobile/lib/phone/terminal_page.dart`, #5592)
 offers what the Desktop's shared pane offers its grant, with its words, and
