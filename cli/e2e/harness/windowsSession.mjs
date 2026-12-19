@@ -1,7 +1,8 @@
 // What tells the daemon an agent's conversation on Windows. fakeEngine.mjs does it with `ps` and `/bin/sh` alone, so on
 // Windows this runs beside it, in its process (windowsAccounts.ts):
-// - Claude Code keeps a record of its process, which says there when it started as a FILETIME (2.1.332);
-// - Codex runs its SessionStart hooks through PowerShell: with its first prompt when it resumes, as the real one does.
+// - Claude Code runs its SessionStart hooks as it starts, each a program with its arguments and no shell, and keeps a record
+//   of its process, which says there when it started as a FILETIME (2.1.332);
+// - Codex runs its own through PowerShell: with its first prompt when it resumes, as the real one does.
 // Its transcript is known by the folder it works in, so two agents never share one.
 import { execFile, spawn } from 'node:child_process'
 import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -22,11 +23,24 @@ function once(find, then) {
 const transcriptIn = (folder, isIts) => readdirSync(folder).filter((name) => name.endsWith('.jsonl')).map((name) => join(folder, name)).find(isIts)
 const idOf = (transcript) => transcript.slice(-42, -6)
 
+/** Runs the SessionStart hooks in [file], as [programOf] says the engine does. */
+function sessionStarts(file, transcript, resumes, programOf) {
+  const { hooks } = JSON.parse(readFileSync(file, 'utf8'))
+  const input = { session_id: idOf(transcript), transcript_path: transcript, cwd, hook_event_name: 'SessionStart', source: resumes ? 'resume' : 'startup' }
+  for (const hook of hooks.SessionStart.flatMap((block) => block.hooks)) {
+    spawn(...programOf(hook), { cwd, stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true }).stdin.end(JSON.stringify(input))
+  }
+}
+
 function claude(home) {
+  const its = () => transcriptIn(join(home, 'projects', cwd.replace(/[^a-zA-Z0-9]/g, '-')), () => true)
+  once(its, (transcript) => {
+    sessionStarts(join(home, 'settings.json'), transcript, process.argv.includes('--resume'), ({ command, args }) => [command, args])
+  })
   const start = `[Diagnostics.Process]::GetProcessById(${process.pid}).StartTime.ToFileTimeUtc()`
   execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', start], { windowsHide: true }, (error, started) => {
     if (error) throw error
-    once(() => transcriptIn(join(home, 'projects', cwd.replace(/[^a-zA-Z0-9]/g, '-')), () => true), (transcript) => {
+    once(its, (transcript) => {
       const records = join(home, 'sessions'), record = join(records, `${process.pid}.json`)
       mkdirSync(records, { recursive: true })
       writeFileSync(record, JSON.stringify({ pid: process.pid, sessionId: idOf(transcript), cwd, procStartFt: started.trim(), status: 'idle' }))
@@ -40,11 +54,7 @@ function codex(home) {
   once(() => transcriptIn(join(home, 'sessions', '2026', '10', '03'), (path) => readFileSync(path, 'utf8').includes(JSON.stringify(cwd))), (transcript) => {
     const { size } = statSync(transcript)
     once(() => !resumes || statSync(transcript).size > size, () => {
-      const { hooks } = JSON.parse(readFileSync(join(home, 'hooks.json'), 'utf8'))
-      const input = { session_id: idOf(transcript), transcript_path: transcript, cwd, hook_event_name: 'SessionStart', source: resumes ? 'resume' : 'startup' }
-      for (const { command } of hooks.SessionStart.flatMap((block) => block.hooks)) {
-        spawn('powershell.exe', ['-NoProfile', '-Command', command], { cwd, stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true }).stdin.end(JSON.stringify(input))
-      }
+      sessionStarts(join(home, 'hooks.json'), transcript, resumes, ({ command }) => ['powershell.exe', ['-NoProfile', '-Command', command]])
     })
   })
 }

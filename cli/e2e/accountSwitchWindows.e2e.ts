@@ -131,9 +131,13 @@ describe.runIf(process.platform === 'win32')('a switch between accounts on Windo
       (await answered('accounts_choices', {})).choices.find(({ agentId, state }: Json) => agentId === agent.id && state.show === 'choice'), 60_000, 200)
     expect([choice.from, choice.state.to]).toEqual(['System default', account.id])
 
-    const old = filesIn(home)
+    const old = filesIn(home), logged = d.log().length
     await during(() => ends(engine, agent, () => answered('accounts_switch', { agentId: agent.id, stop: choice.state.stop, action: 'switch' })), from)
 
+    // How long the new engine was waited for. Claude Code says its conversation itself as it starts, and is told after that.
+    const log = d.log().slice(logged), [back, told] = [/^(.{23}) \[restart\] .* home · start/m, /^(.{23}) \[msg\] .* recv/m].map((line) => Date.parse(line.exec(log)![1]))
+    console.log(`[accounts] ${engine} · told to go on ${told - back} ms after its restart`)
+    if (engine === 'claude') expect(log).toMatch(/SessionStart · engine=claude[^]* recv · engine=claude/)
     await until('the message in the conversation', () => toldIn(there) > 0, 30_000, 100)
     // It goes on there, and the message came once.
     await client.turn(agent.id, 'and now?')
