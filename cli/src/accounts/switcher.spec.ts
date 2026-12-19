@@ -925,6 +925,22 @@ describe('the copy and the restart', () => {
     expect([switcher.state('agent-1')?.why, restarts.length, said]).toEqual(['went_back', 2, []])
   })
 
+  it.each<[string, () => void, string]>([
+    ['as it came back', () => {}, 'restarting'],
+    ['at the message', () => {
+      instead[0] = (_, as) => as()
+      saying = [async () => { does({ state: 'asks', dialog: 'account', commands: 0 }); return 'taken' }]
+    }, 'saying'],
+  ])('sent back %s by a core that goes away then is not said to be anywhere: its record stays', async (_, happens, step) => {
+    await start('b')
+    agent()
+    instead = [strays, async () => { broken = 'live'; throw failure('RESTART_UNCONFIRMED') }]
+    happens()
+    expect(await switched()).toBe('went_back')
+    expect(switcher.state('agent-1')).toMatchObject({ show: 'refused', why: 'unsure' })
+    expect([store.switches(now), ends]).toMatchObject([[{ step, said: true }], []])
+  })
+
   it('closed by the person as it came back is over, with nothing on its row', async () => {
     await start('b')
     agent()
@@ -1794,6 +1810,22 @@ describe('a service that starts again', () => {
     expect(copies()).toBe(0)
     expect(switcher.state('agent-1')).toMatchObject(state)
     expect(ends).toEqual([['claude', 'tap', end]])
+  })
+
+  it('whose restart ends in another file of the conversation sends the agent back', async () => {
+    await start('b')
+    const before = agent(), to = join(folder('b'), 'projects', '-work-app', basename(before.transcriptPath!))
+    mkdirSync(dirname(to), { recursive: true })
+    writeFileSync(to, readFileSync(before.transcriptPath!))
+    instead = [async (_, as) => {
+      const ran = await as()
+      agents.get('agent-1')!.row = { ...rowOf(), transcriptPath: join(folder('b'), 'projects', 'other', basename(to)) }
+      return ran
+    }, async () => { agents.get('agent-1')!.row = before; return { ran: 'new', sessionId: idOf(1) } }]
+    await left('restarting')
+    await over()
+    expect(restarts).toMatchObject([{ home: folder('b') }, { home: null }])
+    expect([said, switcher.state('agent-1')?.why]).toEqual([[], 'went_back'])
   })
 
   it('asks for no restart that was asked for more than 30 minutes ago', async () => {
