@@ -312,7 +312,7 @@ and dark, each section against its own images,
 `test/goldens/elements/<section>-{light,dark}.png`, so a pull request that
 changes one element changes only its section's images: `about`, `browser-setup`,
 `browser-settings`, `browser-pane`, `desk-sync`, `device-app`, `device-max`, `harness-eye`, `pane-area`, `pane-list`, `pane-marks`, `share`,
-`agent-messages`, `copied-chip`, `share-button`, `notification-inbox`, `connections-card`, `clone-pane`, `close-children` and `accounts`.
+`agent-messages`, `copied-chip`, `share-button`, `notification-inbox`, `connections-card`, `clone-pane`, `close-children`, `accounts` and `account-note`.
 Words are left out of the comparison, since macOS and Linux smooth their edges differently; outside them
 at most 38 pixels of a section's image may differ, so a lost element fails. A
 section draws only what every host draws: the images are compared on macOS,
@@ -1146,6 +1146,24 @@ another where the pane has a picker) and a named state the daemon says only the
 person can fix (`Agent.namedState`, triangle mark, the daemon's sentence as it
 is, such as `OpenClaw Gateway is not running. Start it with openclaw gateway.`).
 A note is gone the moment the daemon stops sending it.
+
+**Account note** (`AccountNote`; gallery `account-note`) — the pane note of an agent's
+account, for Claude Code and Codex. It wraps, to 6 lines, with its buttons beneath
+where they don't fit beside it, as a narrow pane would cut the names; one line is as
+tall as any pane note. Buttons are accent text with 8 points between them. At a limit, with the triangle mark:
+`Personal hit its limit (resets 3:45 pm)`, `Switch to Work` and `Wait`, with
+` · 2 background commands will stop` when the switch ends them; `Sign in to Work
+first`, `Sign in` (opens that computer's Accounts page) and `Wait`; or `Every Claude
+Code account is at its limit · first reset 3:45 pm (Work)`, `Wait` and, with room
+there, `Use Codex`. With the arrows mark: `Switches to Work when this turn ends` and
+`Cancel`, `Switching to Work…`, `Switched from Personal (limit) to Work · same
+conversation`. A switch that was not made says why, such as `Send or clear your text
+first`, with `Switch to Work` and `Wait`, or `Dismiss` where no limit is open;
+`Claude Code can't continue this conversation on Work` has `Go back to Personal`. A
+tap dims the buttons until the agent's next frame, and one that was not taken says
+why in the line's place. An account is named as on the Accounts page, never by an
+email. On someone else's computer it says `Switched accounts` alone. The same limit
+is one row in Needs you and one alert, gone with the line or once a switch begins.
 
 **Copy on select** (`CopiedChip`; gallery `copied-chip`) — a mouse selection in
 a terminal pane (a drag, a double-click word, a triple-click line with its

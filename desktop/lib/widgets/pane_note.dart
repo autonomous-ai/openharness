@@ -47,7 +47,7 @@ class PaneNote extends StatelessWidget {
             excludeFromSemantics: tooltip == text,
             child: Text(
               text,
-              maxLines: wraps ? 3 : 1,
+              maxLines: wraps ? 6 : 1,
               overflow: TextOverflow.ellipsis,
               style: grid.AppType.body(color: AppColors.textSoft),
             ),
@@ -63,7 +63,7 @@ class PaneNote extends StatelessWidget {
         height: wraps ? null : kPaneNoteHeight,
         constraints: const BoxConstraints(minHeight: kPaneNoteHeight),
         alignment: Alignment.centerLeft,
-        padding: const EdgeInsets.only(left: 14, right: 8),
+        padding: EdgeInsets.fromLTRB(14, wraps ? 2 : 0, 8, wraps ? 2 : 0),
         decoration: BoxDecoration(
           color: Color.alphaBlend(
             AppColors.warning.withValues(alpha: 0.10),
@@ -73,6 +73,8 @@ class PaneNote extends StatelessWidget {
         ),
         child: wraps
             ? Wrap(
+                spacing: 8,
+                runSpacing: 4,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [line, ...actions],
               )

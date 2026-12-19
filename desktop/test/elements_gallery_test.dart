@@ -6,6 +6,7 @@ import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness/accounts/account_note.dart';
 import 'package:harness/accounts/account_sign_in.dart';
 import 'package:harness/accounts/redirect_catcher.dart';
 import 'package:harness/agent_messages/agent_messages.dart';
@@ -388,11 +389,25 @@ Future<Future<void> Function()> _show(
   closeApp.stateOf('m')!.localOnly = true;
   final accountsApp = _accountsApp();
   addTearDown(accountsApp.dispose);
+  for (final MapEntry(key: agent, value: state) in _accountStates.entries) {
+    await accountsApp.handleEventForTest('m', {
+      'type': 'agent_synced',
+      'payload': {
+        'agent': {
+          'id': agent,
+          'name': agent,
+          'engine': 'claude',
+          'terminal': {'available': true},
+          'accountState': state,
+        },
+      },
+    });
+  }
   final signIns = _signIns();
   tester.view.devicePixelRatio = 1;
   await _decodePictures(tester, rootBundle);
   // Taller than the gallery needs: each section is its own image, so the page's height is in none of them.
-  tester.view.physicalSize = const Size(760, 13600);
+  tester.view.physicalSize = const Size(760, 15200);
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
     MaterialApp(
@@ -1444,10 +1459,116 @@ class _Gallery extends StatelessWidget {
               ),
             ],
           ),
+          section(
+            'account-note',
+            'An agent\'s account under its pane\'s header: every state, and on '
+                'someone else\'s computer; then 300 wide, and there at twice '
+                'the text size',
+            [
+              for (final agent in _accountStates.keys)
+                _accountNote(accountsApp, agent),
+              _accountNote(accountsApp, 'moved', shared: true),
+              for (final scale in const [1.0, 2.0])
+                for (final agent in const ['commands', 'none', 'moved'])
+                  _accountNote(accountsApp, agent, width: 300, scale: scale),
+            ],
+          ),
         ],
       ),
     );
   }
+}
+
+/// What each agent's frame says of its account: a limit with a switch, with commands that end, with a sign-in first, with
+/// every account at its limit; a switch that waits, goes on, was made, after a limit and not, or in doubt; and each
+/// reason for none.
+final _accountStates = () {
+  // Within a day, and the same words whenever it runs.
+  final now = DateTime.now();
+  final today = DateTime(now.year, now.month, now.day, 15, 45);
+  final resetsAt =
+      (today.isAfter(now)
+              ? today
+              : DateTime(now.year, now.month, now.day + 1, 15, 45))
+          .millisecondsSinceEpoch;
+  Map<String, Object?> state(
+    String show, {
+    String? why,
+    String? stop = 'stop',
+    String to = 'work',
+    int? commands,
+  }) => {
+    'show': show,
+    'why': ?why,
+    'stop': ?stop,
+    'from': 'default',
+    'to': to,
+    'resetsAt': resetsAt,
+    'commands': ?commands,
+  };
+  return {
+    'choice': state('choice'),
+    'commands': state('choice', commands: 2),
+    'sign-in': state('choice', why: 'signed_out', to: 'lab'),
+    'none': state('none', to: 'full'),
+    'waiting': state('waiting', stop: null),
+    'moving': state('moving'),
+    'moved': state('moved'),
+    'moved-at-no-limit': state('moved', stop: null),
+    'moved-in-doubt': state('moved', why: 'unsure'),
+    for (final why in const [
+      'draft',
+      'other_copy',
+      'two_panes',
+      'busy',
+      'disk',
+      'went_back',
+      'lab_refused',
+      'no_room',
+      'unsure',
+    ])
+      why: state('refused', why: why),
+    'refused-at-no-limit': state(
+      'refused',
+      why: 'commands',
+      stop: null,
+      commands: 1,
+    ),
+  };
+}();
+
+Widget _accountNote(
+  AppNotifier app,
+  String agentId, {
+  bool shared = false,
+  double width = 720,
+  double scale = 1,
+}) {
+  final machine = app.stateOf('m')!;
+  return Padding(
+    padding: const EdgeInsets.only(bottom: 4),
+    child: MediaQuery.withClampedTextScaling(
+      minScaleFactor: scale,
+      maxScaleFactor: scale,
+      child: SizedBox(
+        width: width,
+        child: AccountNote(
+          notifier: app,
+          machine: shared
+              ? MachineState(
+                  const Machine(
+                    machineId: 'm',
+                    authMode: MachineAuthMode.remote,
+                    isShared: true,
+                  ),
+                )
+              : machine,
+          agent: machine.agents.firstWhere((each) => each.id == agentId),
+          onResized: () {},
+        ),
+      ),
+    ),
+  );
 }
 
 /// Settings ▸ Accounts, its sign-in panel and the status bar's way to them.
@@ -1549,7 +1670,9 @@ AppNotifier _accountsApp() {
       ..localOnly = id == 'm'
       ..connectionStatus = ConnectionStatus.connected;
   }
-  return app;
+  return app
+    ..openAccounts = (_) {}
+    ..openAgentPicker = (_, _) {};
 }
 
 /// A computer as its accounts service answers: made-up people, nobody's login.
@@ -1577,6 +1700,15 @@ class _AccountsDaemon extends WsConn {
     Map<String, dynamic> payload = const {},
     Duration timeout = const Duration(seconds: 20),
   }) async => {
+    // Codex has room, for the one agent with no account of its own left.
+    if (type == 'accounts_choices')
+      'choices': [
+        {
+          'agentId': 'none',
+          'state': {'stop': 'stop'},
+          'codex': true,
+        },
+      ],
     'engines': [
       if (type.startsWith('accounts_') && machineId == 'm') ...[
         {
