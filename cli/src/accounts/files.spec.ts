@@ -1,5 +1,5 @@
 import { createHash, randomFillSync } from 'node:crypto'
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs'
 import { open, rename, type FileHandle } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -22,8 +22,8 @@ beforeEach(() => {
   to = join(dir, 'to')
   part = join(dir, 'to.harness-part')
 })
-afterEach(() => {
-  answers()
+afterEach(async () => {
+  await answers()
   vi.useRealTimers()
   rmSync(dir, { recursive: true, force: true })
 })
@@ -189,18 +189,22 @@ describe('a disk that does not answer', () => {
     await vi.waitFor(async () => expect(await readSettings(settings)).toBe('{}'))
   })
 
-  it.each(['open', 'read'])('a copy whose source stops at its %s is given up, and the late answer is not in the next one', async (at) => {
+  it.each(['open', 'stat', 'read'])('a copy whose source stops at its %s is given up, and the late answer is not in the next one', async (at) => {
     put(10)
     const content = put(MiB, join(dir, 'next'))
     let go = (): void => {}, over = (): void => {}, waits = false
     const stops = () => { waits = true; return until }
     const until = new Promise<void>((resolve) => { go = resolve }), came = new Promise<void>((resolve) => { over = resolve })
-    const slow = handles({ from: (handle) => through(handle, 'read', async (read, ...piece) => {
-      if (at === 'read') await stops()
-      const answer = await read(...piece)
-      over()
-      return answer
-    }) })
+    const slow = handles({ from: (handle) => {
+      through(handle, 'read', async (read, ...piece) => {
+        if (at === 'read') await stops()
+        const answer = await read(...piece)
+        over()
+        return answer
+      })
+      const stat = handle.stat.bind(handle)
+      if (at === 'stat') handle.stat = (async () => { await stops(); over(); return stat() }) as typeof stat
+    } })
     const openFrom = async (path: string) => { if (at === 'open') { await stops(); over() } return slow.io.openFrom!(path) }
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     expect(await afterItsTime(copyFile(from, to, { io: { openFrom } }), () => waits)).toEqual(late)
@@ -216,6 +220,28 @@ describe('a disk that does not answer', () => {
     expect(readFileSync(to).equals(content)).toBe(true)
     // It is closed once it has answered.
     await vi.waitFor(() => expect(slow.opened.map((handle) => handle.fd)).toEqual([-1]))
+  })
+})
+
+describe('a source whose close', () => {
+  let go = (): void => {}
+  afterEach(() => go())
+  it.each<[string, () => Promise<void>]>([
+    ['fails', () => Promise.reject(failed('EIO'))],
+    ['does not answer', () => new Promise((resolve) => { go = resolve })],
+  ])('%s is copied all the same, and the next one after it', async (_, close) => {
+    const content = put(10)
+    const { io } = handles({ from: (handle) => {
+      const real = handle.close.bind(handle)
+      handle.close = async () => { await real(); if (!closing) { closing = true; await close() } }
+    } })
+    let closing = false
+    put(10, join(dir, 'other'))
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const both = Promise.allSettled([copyFile(from, to, { io }), copyFile(join(dir, 'other'), join(dir, 'next'))])
+    await vi.waitFor(() => expect(closing).toBe(true))
+    await vi.advanceTimersByTimeAsync(LOOK_MS)
+    expect(await both).toEqual([{ status: 'fulfilled', value: { bytes: 10, sha256: sha256(content) } }, expect.objectContaining({ status: 'fulfilled' })])
   })
 })
 
@@ -238,16 +264,16 @@ describe('small files, four at once', () => {
     const pieces = new Set<string>()
     let [under, most] = [0, 0]
     const { io } = handles({
-      from: (handle) => through(handle, 'read', async (read, buffer, ...piece) => {
-        const answer = await read(buffer, ...piece)
+      part: (handle) => through(handle, 'write', async (write, buffer, ...piece) => {
         pieces.add(`${buffer.byteOffset} of ${buffer.buffer.byteLength}`)
         await met()
-        return answer
+        return write(buffer, ...piece)
       }),
     })
     await Promise.all(files.map(({ name }) => copyFile(join(dir, name), join(dir, `${name}2`), {
       size: 1000,
       io: {
+        ...io,
         openFrom: (path) => { most = Math.max(most, ++under); return io.openFrom!(path) },
         rename: async (a, b) => { await rename(a, b); under-- },
       },
@@ -466,6 +492,18 @@ describe('on Windows', () => {
     expect(readFileSync(to, 'utf8')).toBe('the one before')
     expect(existsSync(part)).toBe(false)
     expect(readFileSync(other).equals(content)).toBe(true)
+  })
+
+  it('a link it can\'t take the place of is there again, and leads where it led', async () => {
+    put(10)
+    mkdirSync(join(dir, 'theirs'))
+    symlinkSync(join(dir, 'theirs'), to, 'junction')
+    const before = readlinkSync(to)
+    await expect(copyFile(from, to, { io: refusing(Infinity, 'EPERM').io })).rejects.toMatchObject({ code: 'EPERM' })
+    expect([readlinkSync(to), readdirSync(dir).sort()]).toEqual([before, ['from', 'theirs', 'to']])
+    const content = put(20)
+    await copyFile(from, to, { io: { platform: 'win32' } })
+    expect([readFileSync(to).equals(content), readdirSync(dir).sort()]).toEqual([true, ['from', 'theirs', 'to']])
   })
 
   it('any other failure, and any elsewhere, is said at once', async () => {

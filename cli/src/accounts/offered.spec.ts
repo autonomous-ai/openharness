@@ -7,7 +7,7 @@ import { LINKED_FILE as CLAUDE_LINKED, listClaudeProfiles } from '../lib/claudeH
 import { linkClaudeProfile } from '../lib/claudeProfiles.js'
 import { LINKED_FILE as CODEX_LINKED } from '../lib/codexHomes.js'
 import { linkCodexProfile, listCodexProfiles } from '../lib/codexProfiles.js'
-import { answers, silentDisk } from '../testing/silentDisk.js'
+import { answers, silentDisk, VOLUME } from '../testing/silentDisk.js'
 import { offeredFolders } from './offered.js'
 import type { Account, AccountEngine } from './types.js'
 
@@ -21,8 +21,8 @@ beforeEach(() => {
   mkdirSync(home)
   environment = { PATH: join(root, 'bin') }
 })
-afterEach(() => {
-  answers()
+afterEach(async () => {
+  await answers()
   rmSync(root, { recursive: true, force: true })
   for (const file of [CLAUDE_LINKED, CODEX_LINKED]) rmSync(file, { force: true })
 })
@@ -81,6 +81,30 @@ it('offers the others when a file in one is on a disk that does not answer', asy
   silentDisk.path = join(home, '.claude-a', '.claude.json')
   expect((await offered('claude')).map((each) => each.label)).toContain('.claude-b')
 })
+
+it.skipIf(process.platform === 'win32')("offers Codex's others when commands lead to one volume that does not answer, which holds one file thread", async () => {
+  const work = folder('.codex-work', 'config.toml')
+  mkdirSync(environment.PATH)
+  for (const name of ['a', 'b', 'c']) symlinkSync(join(VOLUME, name), join(environment.PATH, name))
+  silentDisk.path = VOLUME
+  expect((await offered('codex')).map((each) => each.path)).toEqual([work])
+  expect((await offered('codex')).map((each) => each.path)).toEqual([work])
+  expect(silentDisk.most).toBe(1)
+}, 10_000)
+
+it.skipIf(process.platform === 'win32')("holds two file threads at most, also when Codex's commands and folders lead to several disks that do not answer", async () => {
+  const dead = join(root, 'dead')
+  mkdirSync(environment.PATH)
+  for (const name of ['a', 'b', 'c']) {
+    mkdirSync(join(dead, name), { recursive: true })
+    linkCodexProfile(join(dead, name))
+    symlinkSync(join(dead, `${name}.sh`), join(environment.PATH, name))
+  }
+  // Each is there by its name, and is asked for what it is.
+  Object.assign(silentDisk, { path: dead, asks: ['stat'] })
+  await offered('codex')
+  expect(silentDisk.most).toBe(2)
+}, 10_000)
 
 it('offers 32 at most', async () => {
   for (let i = 10; i < 50; i++) folder(`.claude-${i}`, 'settings.json')

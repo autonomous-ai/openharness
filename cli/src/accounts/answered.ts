@@ -1,29 +1,123 @@
 /**
  * A question to a disk that may not answer, as a network volume whose computer is off. Nothing can end one, and each holds
- * one of the process's four file threads, whoever it is for: so it is waited for only so long, and not asked again until
- * it has an answer.
+ * one of the process's four file threads until the system gives up, which is minutes: so all that the accounts ask of a
+ * folder that may be on one is asked here. Two at most are under way, whoever asks, and one at most of a volume, so that a
+ * dead one holds one and the next is there for every other folder. Whoever asks waits only so long, and what did not
+ * answer is not asked again until it has. With two that don't, the rest is refused too until one has: the process goes on,
+ * and a folder that counts as gone meanwhile is back at the next look.
  */
+import { readlink } from 'node:fs/promises'
+import { join, parse, resolve, sep } from 'node:path'
+import { folderRoot, SLOTS } from '../lib/folderCheck.js'
 import { within } from '../lib/pathContainment.js'
+import { systemRoot } from '../lib/windows/powershell.js'
 
 /** How long one question is waited for. */
 export const LOOK_MS = 2_000
-/** One for all who ask: a path that did not answer one of them is not asked by the others. */
-const silent = new Set<string>()
+/** More links than this on one way are a circle. */
+const LINKS_MAX = 40
+const PLAIN_MS = 1_000
+const PLAIN_MAX = 1_000
 
-/** What [ask] answers of [path]. Rejects with `ETIMEDOUT` after LOOK_MS, and at once for that path, and all that is below
- *  it, until it has answered: [late] is given what it answers then. */
-export async function answered<T>(path: string, ask: () => Promise<T>, late?: (answer: T) => void): Promise<T> {
-  for (const each of silent) if (within(each, path)) throw noAnswer()
-  const asked = ask()
+/** `silent`: its time is over, and it has not answered. */
+interface Question { place: string; silent?: true }
+const held = new Set<Question>()
+const waiting: (() => void)[] = []
+
+/** What [ask] answers of [path], asked one thing after another. Rejects with `ETIMEDOUT` once its time is over, or at once
+ *  for a place that has not answered yet. */
+export async function answered<T>(path: string, ask: () => Promise<T>): Promise<T> {
+  return answeredAt(await leadsTo(path), ask)
+}
+
+/** The same for a [place] known to have no link on its way: following one takes a question for each folder in it. [late] is
+ *  given what is answered after its time. */
+export async function answeredAt<T>(place: string, ask: () => Promise<T>, late?: (answer: T) => void): Promise<T> {
+  return inTime(await turn(place), ask, late)
+}
+
+async function inTime<T>(question: Question, ask: () => Promise<T>, late?: (answer: T) => void): Promise<T> {
+  const asked = ask().finally(() => over(question))
   let timer: NodeJS.Timeout | undefined
-  const over = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
-      silent.add(path)
-      asked.finally(() => { silent.delete(path) }).then(late, () => {})
+  const tooLong = new Promise<never>((_, reject) => {
+    // Judged once the loop has polled: held past the time, it runs its timers before it sees an answer that is there.
+    timer = setTimeout(() => setImmediate(() => {
+      if (!held.has(question)) return
+      question.silent = true
+      letGo()
+      asked.then(late, () => {})
       reject(noAnswer())
-    }, LOOK_MS)
+    }), LOOK_MS)
   })
-  try { return await Promise.race([asked, over]) } finally { clearTimeout(timer) }
+  try { return await Promise.race([asked, tooLong]) } finally { clearTimeout(timer) }
+}
+
+/** Closes [file], which asks its disk too: nobody waits for one that doesn't answer, and it is closed once it has. */
+export async function close(place: string, file: { close(): Promise<void> }): Promise<void> {
+  try { await answeredAt(place, () => file.close()) } catch (error) {
+    if (isNoAnswer(error)) turn(place, true).then((question) => inTime(question, () => file.close())).catch(() => {})
+  }
+}
+
+/** [place]'s turn to be asked. Rejects when there is none until a disk answers; [patient] waits for that. */
+async function turn(place: string, patient = false): Promise<Question> {
+  const root = volumeOf(place)
+  for (;;) {
+    const same = [...held].filter((each) => each.place === root || within(each.place, root))
+    if (!patient && (same.some(({ silent }) => silent) || [...held].filter(({ silent }) => silent).length === SLOTS)) throw noAnswer()
+    if (!same.length && held.size < SLOTS) break
+    await new Promise<void>((go) => { waiting.push(go) })
+  }
+  const question = { place: root }
+  held.add(question)
+  return question
+}
+
+function over(question: Question): void {
+  held.delete(question)
+  letGo()
+}
+function letGo(): void { for (const go of waiting.splice(0)) go() }
+
+/** What answers or not as one: another volume whole, by its name, and on the computer's own disk each path for itself, as a
+ *  folder there may be another volume's. */
+function volumeOf(place: string): string {
+  if (process.platform !== 'win32') return /^\/(?:Volumes|mnt|(?:run\/)?media\/[^/]+)\/[^/]+/.exec(place)?.[0] ?? place
+  const root = folderRoot(place)
+  return root === folderRoot(systemRoot()) ? place : root
+}
+
+/** Folders that were no link a moment ago: a thousand links into one folder ask for the way there once. */
+const plain = new Set<string>()
+let plainSince = 0
+
+/** Where [path] leads by every link on its way. Each is asked for by where it is itself: the folder here that leads to a
+ *  dead volume answers, and only what is there doesn't. */
+export async function leadsTo(path: string): Promise<string> {
+  const whole = resolve(path)
+  let at = parse(whole).root, links = 0
+  const names = whole.slice(at.length).split(sep)
+  if (performance.now() - plainSince > PLAIN_MS || plain.size > PLAIN_MAX) {
+    plain.clear()
+    plainSince = performance.now()
+  }
+  while (names.length) {
+    const next = join(at, names.shift()!)
+    const text = plain.has(next) ? null : await answeredAt(next, () => readlink(next)).catch((error) => {
+      if (isNoAnswer(error)) throw error
+      return null // No link, or nothing: the question itself says so.
+    })
+    if (text === null) {
+      plain.add(next)
+      at = next
+    } else if (++links > LINKS_MAX) return whole
+    else {
+      const target = resolve(at, text)
+      at = parse(target).root
+      names.unshift(...target.slice(at.length).split(sep))
+    }
+  }
+  return at
 }
 
 const noAnswer = (): Error => Object.assign(new Error('ETIMEDOUT'), { code: 'ETIMEDOUT' })

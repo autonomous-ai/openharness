@@ -18,6 +18,7 @@ import { ACCOUNT_MACHINES_MAX } from '../lib/accountDial.js'
 import { accountHome } from '../lib/accountHome.js'
 import { profileId, readLinkedPaths } from '../lib/claudeHomes.js'
 import { readLinkedCodexHomes } from '../lib/codexHomes.js'
+import { NETWORK_ERRORS } from '../lib/folderCheck.js'
 import { warmLoginShellEnvironment } from '../lib/loginShellEnv.js'
 import { AtomicWriteUnconfirmed, atomicWriteJsonAsync, jsonObject, probeState, requireState } from '../lib/secureState.js'
 import { answered } from './answered.js'
@@ -90,8 +91,8 @@ export interface AccountStore {
   held(now: number): Cooldown[]
   /** The ones that changed anything. */
   cool(entries: readonly Cooldown[], now: number): Promise<Cooldown[]>
-  /** What a linked computer said, in place of all it said before. Of an account it still names the newest readings stay: its
-   *  service has them in memory alone, so none after a restart. */
+  /** What a linked computer said, in place of all it said before. Of an account it still names the newest readings stay
+   *  until their reset: its service has them in memory alone, so none after a restart. */
   heard(entry: Heard): Promise<void>
   elsewhere(): Heard[]
   /** [machineIds]: the computers that are linked. What any other said goes. */
@@ -309,7 +310,7 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
       const before = draft.heard.find((each) => each.machineId === said.machineId)?.accounts ?? []
       for (const each of said.accounts) {
         const kept = before.find((one) => one.engine === each.engine && one.key === each.key)?.windows
-          .filter(({ window, resetsAt, at }) => at <= said.at && (window !== 'model' || (resetsAt ?? 0) > said.at))
+          .filter(({ window, resetsAt, at }) => at <= said.at && (resetsAt ?? (window === 'model' ? 0 : Infinity)) > said.at)
         if (kept?.length) each.windows = newest([kept, each.windows]).slice(0, HEARD_WINDOWS_MAX)
       }
       draft.heard = [...draft.heard.filter((each) => each.machineId !== said.machineId), said]
@@ -333,7 +334,8 @@ export function readAccountKeys(dataDir: string): Readonly<Record<string, { key:
 
 /** The added account [id] stands for, for its sign-in: its folder by the very text it was linked by. The file keeps it, and
  *  its place is looked at afresh: a login saved there signs out whoever was signed in. Null: System default, also when the
- *  folder has become its own; one removed or linked no more; one whose folder is gone, or is another now; or no such id. */
+ *  folder has become its own, or may have, as its own doesn't answer; one removed or linked no more; one whose folder is gone,
+ *  or is another now; or no such id. */
 export async function readAccountFolder(
   dataDir: string, id: string, deps: DefaultsDeps = {},
 ): Promise<{ engine: AccountEngine; home: string } | null> {
@@ -342,8 +344,8 @@ export async function readAccountFolder(
   const folder = kept.find((each) => each.id === id)
   if (!folder || folder.home === null || folder.removed || !linkedFolders(folder.engine).has(folder.home)) return null
   const { engine, home, real } = folder
-  const [there, standards] = await Promise.all([see(home), seeDefaults(engine, deps)])
-  return there?.real === real && !standards.some((each) => each?.real === real) ? { engine, home } : null
+  const [there, standards] = await Promise.all([see(home), seeDefaults(engine, deps, ask).catch(() => null)])
+  return there?.real === real && standards && !standards.some((each) => each?.real === real) ? { engine, home } : null
 }
 
 interface StateFile<T> {
@@ -382,19 +384,22 @@ interface Seen { home: string; path: string; real: string }
 
 /** Looks at one folder: null when it isn't there. One on a volume that doesn't answer counts as gone (answered.ts): every
  *  change waits for the look before it. */
-export const see = (home: string): Promise<Seen | null> => answered(home, () => seenAt(home)).catch(() => null)
+export const see = (home: string): Promise<Seen | null> => ask(home).catch(() => null)
+const ask = async (home: string): Promise<Seen | null> =>
+  // On Windows it also keeps a network path from being asked for.
+  homeIsAbsolute(home) ? answered(home, () => seenAt(home)) : null
 
 const realPathAsGiven = promisify(realpathAsGiven)
 
 async function seenAt(home: string): Promise<Seen | null> {
-  // On Windows it also keeps a network path from being asked for.
-  if (!homeIsAbsolute(home)) return null
   try {
     if (!(await stat(home)).isDirectory()) return null
     const path = await realPathAsGiven(home)
     // Some Windows drives can't say a folder's own case.
     return { home, path, real: await realpath(home).catch(() => path) }
-  } catch {
+  } catch (error) {
+    // Windows remembers for a while that a computer didn't answer, and says so at once.
+    if (NETWORK_ERRORS.has((error as NodeJS.ErrnoException).code ?? '')) throw error
     return null
   }
 }
@@ -407,8 +412,8 @@ export const linkedFolders = (engine: AccountEngine): Set<string> =>
 export const defaultFolders = (engine: AccountEngine, home: string, env: NodeJS.ProcessEnv): string[] =>
   engine === 'claude' ? [env.CLAUDE_CONFIG_DIR || join(home, '.claude'), home] : [env.CODEX_HOME || join(home, '.codex')]
 
-const seeDefaults = async (engine: AccountEngine, { home = accountHome(), env = launchEnv }: DefaultsDeps): Promise<(Seen | null)[]> =>
-  Promise.all(defaultFolders(engine, home, await env()).map(see))
+const seeDefaults = async (engine: AccountEngine, { home = accountHome(), env = launchEnv }: DefaultsDeps, look = see): Promise<(Seen | null)[]> =>
+  Promise.all(defaultFolders(engine, home, await env()).map(look))
 
 function isInside(folder: string, path: string): boolean {
   const rest = relative(folder, path)

@@ -1,28 +1,62 @@
 /**
  * A disk that doesn't answer, as a network volume whose computer is off: whoever asks for [path], or for anything below
- * it, waits until [answers]. [asks]: which of its questions do; a link to such a disk is there, and only what it leads to isn't. In a spec:
+ * it, by whatever link, waits until [answers], whose promise ends once each has its answer. [asks]: which of its questions do. `most`: how many waited at once, each on
+ * a file thread of the process. In a spec:
  * `vi.mock('node:fs/promises', async (real) => (await import('../testing/silentDisk.js')).withSilentDisk(await real()))`.
- * So nothing that asks for a file is imported here.
+ * So nothing that asks for a file with that module is imported here.
  */
-import { sep } from 'node:path'
+import { readlinkSync } from 'node:fs'
+import { join, parse, resolve, sep } from 'node:path'
 import type * as FsPromises from 'node:fs/promises'
 
 const ASKS = ['lstat', 'open', 'readdir', 'readlink', 'realpath', 'stat'] as const
+/** These ask for a link, and not for what it leads to. */
+const OF_THE_LINK = new Set<string>(['lstat', 'readlink'])
 
-export const silentDisk = { path: '', asks: ASKS as readonly string[], asked: [] as string[], waiting: [] as (() => void)[] }
+/** A volume of another computer, as this system names one. Nothing is there. */
+export const VOLUME = process.platform === 'win32' ? '\\\\computer.invalid\\share' : '/Volumes/computer.invalid'
 
-export function answers(): void {
-  Object.assign(silentDisk, { path: '', asks: ASKS, asked: [] })
+export const silentDisk = { path: '', asks: ASKS as readonly string[], asked: [] as string[], waiting: [] as (() => void)[], most: 0 }
+const under = new Set<Promise<unknown>>()
+
+export async function answers(): Promise<void> {
+  Object.assign(silentDisk, { path: '', asks: ASKS, asked: [], most: 0 })
   for (const go of silentDisk.waiting.splice(0)) go()
+  while (under.size) await Promise.allSettled(under)
 }
 
 export function withSilentDisk(actual: typeof FsPromises): typeof FsPromises {
-  const asks = ASKS.map((name) => [name, async (path: string, ...rest: unknown[]) => {
-    if (silentDisk.path && silentDisk.asks.includes(name) && `${path}${sep}`.startsWith(`${silentDisk.path}${sep}`)) {
+  const asks = ASKS.map((name) => [name, (path: string, ...rest: unknown[]) => {
+    const asked = ask(name, path, rest)
+    under.add(asked)
+    const over = (): void => { under.delete(asked) }
+    asked.then(over, over)
+    return asked
+  }])
+  async function ask(name: typeof ASKS[number], path: string, rest: unknown[]): Promise<unknown> {
+    if (silentDisk.path && silentDisk.asks.includes(name) && `${leadsTo(path, OF_THE_LINK.has(name))}${sep}`.startsWith(`${leadsTo(silentDisk.path, true)}${sep}`)) {
       silentDisk.asked.push(`${name} ${path}`)
-      await new Promise<void>((go) => { silentDisk.waiting.push(go) })
+      await new Promise<void>((go) => {
+        silentDisk.waiting.push(go)
+        silentDisk.most = Math.max(silentDisk.most, silentDisk.waiting.length)
+      })
     }
     return (actual[name] as (...args: unknown[]) => Promise<unknown>)(path, ...rest)
-  }])
+  }
   return { ...actual, ...Object.fromEntries(asks) }
+}
+
+function leadsTo(path: string, itself: boolean): string {
+  let at = parse(path).root
+  const names = path.slice(at.length).split(sep)
+  while (names.length) {
+    const next = join(at, names.shift()!)
+    let text: string | undefined
+    if (names.length || !itself) try { text = readlinkSync(next) } catch { /* no link */ }
+    if (text === undefined) { at = next; continue }
+    const target = resolve(at, text)
+    at = parse(target).root
+    names.unshift(...target.slice(at.length).split(sep))
+  }
+  return at
 }
