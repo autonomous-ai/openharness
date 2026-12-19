@@ -655,28 +655,21 @@ describe('RowsOut: this computer\'s own rows at the dial hosts (#5683)', () => {
     expect(t.refused).toHaveLength(3)
   })
 
-  it('answers a sync with every row quiet and the held rows gone, and posts nothing to a host that holds just those', async () => {
-    const t = rowsOut()
-    const rows = [need(S1, 1, START), need(S2, 2, START)]
-    await t.settled(...rows)
-    expect(t.out.synced(A.machineId, rows, [S2, S1])).toEqual({ rows: [rowCard(S1, false), rowCard(S2, false)], gone: [] })
-    expect(t.sent()).toEqual([])
-    // One with no dial listed, and one from a CLI older than rows (no `heldRows`), are answered alike.
-    expect(t.out.synced(C.machineId, rows, [S3])).toEqual({ rows: [rowCard(S1, false), rowCard(S2, false)], gone: [S3] })
-    expect(t.out.synced(A.machineId, rows, undefined)).toEqual({ rows: [rowCard(S1, false), rowCard(S2, false)], gone: [] })
-    expect([t.sent(), t.sent(C.machineId)]).toEqual([[], []])
-  })
-
-  // The answer may be lost, or cross what else goes there: every row is named to it once more.
-  it.each<[string, readonly string[]]>([
-    ['lacks a row', [S1]], ['holds one gone here', [S1, S2, S3]], ['holds another in a row\'s place', [S1, S3]],
-  ])('posts every row, quiet, to a host whose sync says it %s', async (_, held) => {
-    const t = rowsOut([A, C])
-    const rows = [need(S1, 1, START), need(S2, 2, START)]
-    await t.settled(...rows)
-    t.out.synced(A.machineId, rows, held)
-    expect([t.sent(A.machineId), t.sent(C.machineId)]).toEqual([[rowsPost([rowCard(S1, false), rowCard(S2, false)], true)], []])
-  })
+  // Its answer may be lost, or cross what else goes there, and the host may have lost rows it named: every row goes to it
+  // once more, whichever lands first.
+  it.each<[string, string[], string[]]>([['just those', [S1, S2], []], ['a row gone here', [S1, S3], [S3]]])(
+    'answers a sync with every row quiet and the held rows gone, and posts every row, quiet, to that host: it holds %s', async (_, held, gone) => {
+      const t = rowsOut([A, C])
+      const rows = [need(S1, 1, START), need(S2, 2, START)]
+      await t.settled(...rows)
+      const all = [rowCard(S1, false), rowCard(S2, false)]
+      expect(t.out.synced(A.machineId, rows, held)).toEqual({ rows: all, gone })
+      expect([t.sent(A.machineId), t.sent(C.machineId)]).toEqual([[rowsPost(all, true)], []])
+      await t.answer(A.machineId)
+      // One from a CLI older than rows (no `heldRows`), which takes none, is answered alike and posted none.
+      expect(t.out.synced(A.machineId, rows, undefined)).toEqual({ rows: all, gone: [] })
+      expect([t.sent(A.machineId), t.sent(C.machineId)]).toEqual([[], []])
+    })
 
   it('posts a host that comes with its sync every row once', async () => {
     const t = rowsOut([])

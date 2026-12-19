@@ -117,13 +117,15 @@ describe('NoticeSyncs', () => {
     expect(h.to()).toEqual([B])
   })
 
-  it('applies a valid answer: the restored cards shown, the gone ids closed', async () => {
+  it('applies a valid answer with when it was asked for: the restored cards shown, the gone ids closed', async () => {
     const h = host([machine(B)], { held: { [B]: ['0000000a'] } })
+    h.at(5)
     h.syncs.online(B)
+    h.at(9)
     h.asks[0].answer({ requestId: 'r1', post: { kind: 'post', machineId: B, restored: true, cards: [card('0000000b')] }, gone: ['0000000a'] })
     await settled()
     expect(h.apply.mock.calls).toEqual([
-      [B, { post: { kind: 'post', machineId: B, restored: true, cards: [card('0000000b')], rows: [] }, gone: ['0000000a'], goneRows: [] }],
+      [B, { post: { kind: 'post', machineId: B, restored: true, cards: [card('0000000b')], rows: [] }, gone: ['0000000a'], goneRows: [] }, 5],
     ])
     expect(h.log.mock.calls).toEqual([['[device] notice · sync · ok']])
   })
@@ -137,8 +139,8 @@ describe('NoticeSyncs', () => {
     h.asks[1].answer({ ok: true, post: { kind: 'post', machineId: C, restored: true, cards: [], rows: [] }, gone: [], goneRows: [] })
     await settled()
     expect(h.apply.mock.calls).toEqual([
-      [B, { post: { kind: 'post', machineId: B, restored: true, cards: [card('0000000b')], rows: [] }, gone: [], goneRows: heldRows }],
-      [C, { post: { kind: 'post', machineId: C, restored: true, cards: [], rows: [] }, gone: [], goneRows: [] }],
+      [B, { post: { kind: 'post', machineId: B, restored: true, cards: [card('0000000b')], rows: [] }, gone: [], goneRows: heldRows }, 0],
+      [C, { post: { kind: 'post', machineId: C, restored: true, cards: [], rows: [] }, gone: [], goneRows: [] }, 0],
     ])
   })
 
@@ -148,7 +150,7 @@ describe('NoticeSyncs', () => {
     const later = { id: 'x0000000a', kind: 'later', line: 'words of a later CLI' }
     h.asks[0].answer({ ...OK, post: { ...OK.post, cards: [card('0000000b')], rows: [later, { ...later, id: 'x0000000b' }] } })
     await settled()
-    expect(h.apply).toHaveBeenCalledWith(B, expect.objectContaining({ post: expect.objectContaining({ cards: [card('0000000b')], rows: [] }) }))
+    expect(h.apply).toHaveBeenCalledWith(B, expect.objectContaining({ post: expect.objectContaining({ cards: [card('0000000b')], rows: [] }) }), 0)
     expect(h.log.mock.calls).toEqual([['[device] notice · sync · ok'], ['[device] notice · row · unknown kind']])
   })
 
@@ -409,7 +411,7 @@ describe('NoticeSyncs', () => {
     await settled()
     late.asks[0].answer({ post: { ...OK.post, cards: [card('0000000b')] }, gone: ['0000000a'], goneRows: ['s0000000a'] })
     await settled()
-    expect(late.apply.mock.calls).toEqual([[B, OK]])
+    expect(late.apply.mock.calls).toEqual([[B, OK, expect.any(Number)]])
     expect(late.log.mock.calls).toEqual([['[device] notice · sync · ok'], ['[device] notice · sync · late']])
     // Nor does it answer for the later one, which failed.
     const failed = replugged()

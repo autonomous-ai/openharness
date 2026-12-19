@@ -35712,6 +35712,50 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
       for (const dial of [p.pro, p.round]) expect([1, 2, 3].map((n) => ringsOn(dial, idOn(dial, p.b, n)))).toEqual([1, 1, 1])
     })
 
+    // The same prompt has the same row id: the close of its first asking is no word on the second.
+    it('a prompt closed, then asked again within the minute, its post lost, is there once A syncs', async () => {
+      const p = await pair()
+      await past5s()
+      asks(p.b)
+      await settle()
+      closesIt(p.b)
+      await settle()
+      expect(rowsOn(p.pro)).toEqual([])
+      p.b.way = async () => LOST
+      asks(p.b)
+      await settle()
+      // Its answer alone tells it.
+      await p.unplug(p.a, [p.pro, p.round])
+      const [again] = await p.plug(p.a, [PRO])
+      await settle()
+      expect(onlyRow(again).text).toBe(FIRST.q)
+    })
+
+    it.each([['stays, with its newer words', true], ['that went stays away', false]])(
+      'a row %s, though the answer to a sync from before lands after', async (_, stays) => {
+        const p = await pair()
+        await vi.advanceTimersByTimeAsync(60_000)
+        stopTurn(p.b)
+        await settle()
+        const landing = gate()
+        p.a.way = async (ask, go) => {
+          const answer = await go()
+          if (ask.payload.kind === 'sync') await landing.opened
+          return answer
+        }
+        for (const online of [false, true]) p.a.fleet.deps.machines.applyLive([{ machineId: B, online }])
+        await settle()
+        if (stays) p.b.fleet.answers.describe = (() => ({ name: 'Renamed', engine: 'terminal', machine: 'Studio' })) as never
+        else closePlace(p.b)
+        if (stays) stopTurn(p.b, 2)
+        await settle()
+        const before = rowsOn(p.pro)
+        landing.open()
+        await settle()
+        expect(rowsOn(p.pro)).toEqual(before)
+        expect(before).toHaveLength(stays ? 2 : 0)
+      })
+
     it('a quota row followed at once by its menu is one ring on each dial, the row\'s post lost', async () => {
       const p = await pair()
       await past5s()

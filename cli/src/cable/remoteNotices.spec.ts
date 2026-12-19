@@ -423,7 +423,7 @@ describe('RemoteNotices rows', () => {
   // here: the one that overtook that post must not silence it (the review, 2026-12-19).
   it('rings a row a sync\'s answer showed first at its own post with a sound, once', () => {
     const { remote, rowChanges } = desk()
-    remote.synced(M1, { post: rowPost(M1, [rowCard('u00000001', { kind: 'quota' })], { restored: true }), gone: [], goneRows: [] })
+    remote.synced(M1, { post: rowPost(M1, [rowCard('u00000001', { kind: 'quota' })], { restored: true }), gone: [], goneRows: [] }, 0)
     expect(rowChanges.at(-1)).toMatchObject({ added: [{ id: 'u00000001' }], rang: [] })
     vi.advanceTimersByTime(50)
     // A quiet post of it says nothing new, and it rings on the row it has here.
@@ -483,40 +483,46 @@ describe('RemoteNotices rows', () => {
     expect(rowChanges.at(-1)).toEqual({ added: [again], rang: [again], changed: [], closed: [] })
   })
 
-  it('never shows a restored row closed within the minute', () => {
-    const { remote, rowChanges } = desk()
-    expect(remote.close(M1, ['s00000001'])).toBe(0)
-    expect(rowChanges).toEqual([])
-    vi.advanceTimersByTime(59_999)
-    expect(remote.post(M1, rowPost(M1, [rowCard('s00000001'), rowCard('s00000002')], { restored: true })))
-      .toEqual({ taken: ['s00000002'], limited: [] })
-    expect(remote.heldRows(M1)).toEqual(['s00000002'])
-    // A card's close of the same letters hides no row, and a row's close no card.
-    remote.close(M1, ['0000000a'])
+  // Asked again within the minute, a prompt has the same row id: its new post lost, only a sync tells it.
+  it('shows a row a sync\'s answer brings that was closed before the sync was asked', () => {
+    const { remote } = desk()
+    remote.post(M1, rowPost(M1, [rowCard('q00000001', { kind: 'question' }), rowCard('s00000002')]))
+    remote.close(M1, ['q00000001'])
+    remote.remoteRowDone(remote.remoteRows()[0].row)
     vi.advanceTimersByTime(1)
-    expect(remote.post(M1, rowPost(M1, [rowCard('s00000001')], { restored: true }))).toEqual({ taken: ['s00000001'], limited: [] })
-    // A new post of a row closed is shown whatever came before it.
-    remote.close(M1, ['s00000003'])
-    expect(remote.post(M1, rowPost(M1, [rowCard('s00000003')]))).toEqual({ taken: ['s00000003'], limited: [] })
-    expect(remote.heldRows(M1)).toEqual(['s00000002', 's00000001', 's00000003'])
+    const post = rowPost(M1, [rowCard('q00000001', { kind: 'question' }), rowCard('s00000002')], { restored: true })
+    remote.synced(M1, { post, gone: [], goneRows: [] }, Date.now())
+    expect(remote.heldRows(M1)).toEqual(['q00000001', 's00000002'])
   })
 
-  // A sync's answer names every row open there, those held here too (Decision 6).
-  it('never shows a row held here again once closed, from an answer that left its computer before', () => {
+  // It left its computer before or after what landed here since, which nothing tells; that computer names every row in a post
+  // after each sync (noticePosts.ts RowsOut.synced).
+  it.each<[string, (remote: RemoteNotices) => void, string[]]>([
+    ['a post of rows', (remote) => remote.post(M1, rowPost(M1, [rowCard('s00000002', { line: 'New words' })])), ['s00000001', 's00000002']],
+    ['a post of every row', (remote) => remote.post(M1, rowPost(M1, [], { all: true })), []],
+    ['a close of a row', (remote) => remote.close(M1, ['s00000001']), ['s00000002']],
+    ['a ✕ on a row here', (remote) => remote.remoteRowDone('ra0000000'), ['s00000002']],
+  ])('takes a sync\'s answer for the cards alone once %s landed since it was asked', (_, landed, left) => {
     const { remote } = desk()
+    remote.post(M1, post(M1, [card('0000000a')]))
     remote.post(M1, rowPost(M1, [rowCard('s00000001'), rowCard('s00000002')]))
-    expect(remote.close(M1, ['s00000001'])).toBe(1)
-    expect(remote.post(M1, rowPost(M1, [rowCard('s00000001'), rowCard('s00000002')], { restored: true })))
-      .toEqual({ taken: ['s00000002'], limited: [] })
-    expect(remote.heldRows(M1)).toEqual(['s00000002'])
-  })
-
-  it('remembers the newest forty row closes of a machine', () => {
-    const { remote } = desk()
-    remote.close(M1, rowIds(40))
-    remote.close(M1, ['s000000ff'])
-    expect(remote.post(M1, rowPost(M1, [rowCard('s00000000'), rowCard('s00000001'), rowCard('s000000ff')], { restored: true })))
-      .toEqual({ taken: ['s00000000'], limited: [] })
+    vi.advanceTimersByTime(1_000)
+    const asked = Date.now()
+    vi.advanceTimersByTime(10)
+    landed(remote)
+    const rows = remote.remoteRows()
+    const answer = { ...rowPost(M1, [rowCard('s00000001'), rowCard('s00000003')], { restored: true }), cards: [card('0000000b')] }
+    remote.synced(M1, { post: answer, gone: ['0000000a'], goneRows: ['s00000002'] }, asked)
+    expect([remote.heldRows(M1), remote.held(M1)]).toEqual([left, ['0000000b']])
+    expect(remote.remoteRows()).toEqual(rows)
+    // Another computer's, or a post of cards alone, crosses none of its rows.
+    vi.advanceTimersByTime(1_000)
+    const next = Date.now()
+    remote.post(M1, post(M1, [card('0000000c')]))
+    remote.post(M2, rowPost(M2, [rowCard('s00000001')]))
+    remote.close(M1, ['0000000c'])
+    remote.synced(M1, { post: answer, gone: [], goneRows: ['s00000002'] }, next)
+    expect(remote.heldRows(M1).sort()).toEqual(['s00000001', 's00000003'])
   })
 
   it('refuses a forty-first row of a machine as limited, its cards apart', () => {
@@ -584,8 +590,6 @@ describe('RemoteNotices rows', () => {
     expect(remote.held(M1)).toEqual(['0000000a'])
     expect(changes).toHaveLength(1)
     expect(remote.heldRows(M2)).toEqual(['s00000002'])
-    // Their closes are remembered, as any close.
-    expect(remote.post(M1, rowPost(M1, [rowCard('s00000002')], { restored: true }))).toEqual({ taken: [], limited: [] })
 
     // The same all post again leaves what the first left, with no ring.
     vi.advanceTimersByTime(1_000)
@@ -609,7 +613,7 @@ describe('RemoteNotices rows', () => {
     remote.post(M1, rowPost(M1, rowIds(40).map((id) => rowCard(id))))
     remote.synced(M1, {
       post: { ...rowPost(M1, [rowCard('s000000ff')], { restored: true }), cards: [card('000000ff')] }, gone: ['00000000'], goneRows: ['s00000000'],
-    })
+    }, 1)
     expect(remote.held(M1)).toEqual([...ids(39, 1), '000000ff'])
     expect(remote.heldRows(M1)).toEqual([...rowIds(39, 1), 's000000ff'])
     expect(changes.slice(-2)).toEqual([
@@ -687,7 +691,7 @@ describe('RemoteNotices rows', () => {
     expect(rowChanges).toHaveLength(2)
   })
 
-  it('drops a row the person cleared at once, gives it back, and remembers its close', () => {
+  it('drops a row the person cleared at once, and gives it back', () => {
     const { remote, rowChanges } = desk()
     remote.post(M1, rowPost(M1, [rowCard('s00000001')]))
     expect(remote.remoteRowDone('ra0000000')).toEqual(S1)
@@ -696,8 +700,6 @@ describe('RemoteNotices rows', () => {
     // Another dial's ✕ a moment later, and a card's row id, find none.
     expect(remote.remoteRowDone('ra0000000')).toBeUndefined()
     expect(rowChanges).toHaveLength(2)
-    // A sync's answer that crossed the ✕ does not bring it back.
-    expect(remote.post(M1, rowPost(M1, [rowCard('s00000001')], { restored: true }))).toEqual({ taken: [], limited: [] })
   })
 
   it('hangs an outside agent\'s rows on the id its cards have, and a placed pane agent\'s on that agent', () => {
