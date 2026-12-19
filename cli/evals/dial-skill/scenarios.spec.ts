@@ -6,8 +6,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { AGENT_CONFIG, runAgent } from './lib/agents.js'
 import { rowFault } from './lib/flow-rows.js'
 import {
-  agentOf, caseId, CLOSE_KINDS, isClose, isRelayed, LEAD_LINE, leadNeedOf, leadOf, loadScenarios, partsOf, runId, splitIdOf, WORKER_LINE, workerOf, type FollowUpKind,
-  type Scenario,
+  agentOf, caseId, CLOSE_KINDS, isClose, isLong, isRelayed, LEAD_LINE, leadNeedOf, leadOf, loadScenarios, LONG_TURNS, partsOf, runId, splitIdOf, WORKER_LINE,
+  workerOf, type FollowUpKind, type Scenario,
 } from './lib/scenarios.js'
 import { readRings, stage, unstage } from './lib/stage.js'
 import {
@@ -421,6 +421,153 @@ describe('between', () => {
   it('a scenario with no between has no such key', () => {
     scenario('plain', { ...needJson, follow_up: { kind: 'answer', text: 'The key is wx_FAKE123.' } })
     expect(loadScenarios(root)[0]).not.toHaveProperty('between')
+  })
+})
+
+// docs/plans/2026-12-19-dial-long-sessions-plan.md, Decision 2: the 40 turns after the ring, and the two endings.
+describe('long', () => {
+  const person = (text: string, minutes = 4) => ({ who: 'person', minutes, text })
+  const agent = (text: string, minutes = 2) => ({ who: 'agent', minutes, text })
+  const task = (exit: number, minutes = 3) => ({ who: 'task', minutes, command: 'node scripts/bench.js --nightly', exit, output: 'p95 41 ms' })
+  const turns = Array.from({ length: 40 }, (_, i) => [task(i % 8 === 0 ? 1 : 0), agent(`Build ${i} is up.`), person(`Tidy module ${i}.`)][i % 3])
+  const long = {
+    needs: [{ ask: 'Postgres or SQLite for the queue?', words: ['postgres', 'sqlite'] }, { ask: 'Send the staging key?', words: ['staging key'] }],
+    settles: 1,
+    turns,
+    close: [person('Sort the imports. The staging key is wx_FAKE123.', 35), task(0), agent('Docs are merged.'), person('Rename the helper.')],
+    keep: [agent('I would keep the old key.', 4), task(2), agent('Docs are merged.'), person('Rename the helper.')],
+  }
+  const longJson = { ...needJson, kind: 'long', long }
+  const { output: _output, ...noOutput } = task(0)
+  const { command: _command, ...noCommand } = task(0)
+  const { exit: _exit, ...noExit } = task(0)
+  const withTurn = (turn: unknown) => ({ ...longJson, long: { ...long, turns: [...turns.slice(0, 39), turn] } })
+
+  it('a long case loads its turns, endings and needs as written', () => {
+    scenario('a-long-one', longJson)
+    const [loaded] = loadScenarios(root)
+
+    expect(loaded).toEqual({ id: 'a-long-one', ...longJson, dir: join(root, 'a-long-one') })
+    expect(isLong(loaded)).toBe(true)
+    expect(isLong({ kind: 'close-aside' })).toBe(false)
+    expect(LONG_TURNS).toBe(40)
+  })
+
+  it('a long case loads turns at their bounds', () => {
+    const bounds = [person('x'.repeat(600), 60), agent('x', 1), { ...task(255), command: 'x'.repeat(600), output: 'x'.repeat(4000) }]
+    scenario('at-the-bounds', { ...longJson, long: { ...long, turns: [...turns.slice(0, 37), ...bounds] } })
+    expect(loadScenarios(root)[0].long?.turns.slice(37)).toEqual(bounds)
+  })
+
+  it.each<[string, Record<string, unknown>, string]>([
+    ['no turns', { turns: undefined }, 'turns must be 40 turns'],
+    ['39 turns', { turns: turns.slice(1) }, 'turns must be 40 turns'],
+    ['41 turns', { turns: [...turns, person('One more.')] }, 'turns must be 40 turns'],
+    ['a close ending of 3', { close: long.close.slice(1) }, 'close must be 4 turns'],
+    ['a close ending of 5', { close: [...long.close, person('One more.')] }, 'close must be 4 turns'],
+    ['a keep ending of 3', { keep: long.keep.slice(1) }, 'keep must be 4 turns'],
+    ['no keep ending', { keep: undefined }, 'keep must be 4 turns'],
+  ])('refuses a long case with %s', (_, broken, rule) => {
+    scenario('broken-long', { ...longJson, long: { ...long, ...broken } })
+    expect(() => loadScenarios(root)).toThrow(rule)
+  })
+
+  const minutes = 'turns 40: minutes must be whole, 1 to 60'
+  const text = 'turns 40: text must be 1 to 600 characters'
+  it.each<[string, unknown, string]>([
+    ['0 minutes', person('Go on.', 0), minutes],
+    ['61 minutes', person('Go on.', 61), minutes],
+    ['half a minute', task(0, 1.5), minutes],
+    ['minutes that are no number', { ...agent('Go on.'), minutes: '4' }, minutes],
+    ['no minutes', { who: 'person', text: 'Go on.' }, minutes],
+    ['an empty text', person(''), text],
+    ['a 601-character text', agent('x'.repeat(601)), text],
+    ['no text', { who: 'person', minutes: 4 }, text],
+    ['another sender', { ...person('Go on.'), who: 'robot' }, 'turns 40: who must be "person", "agent" or "task"'],
+    ['nothing in it', null, 'turns 40: who must be "person", "agent" or "task"'],
+  ])('refuses a long turn with %s', (_, turn, rule) => {
+    scenario('broken-turn', withTurn(turn))
+    expect(() => loadScenarios(root)).toThrow(rule)
+  })
+
+  const taskOnly = 'turns 40: only a task has a command, an exit and an output'
+  const exit = 'turns 40: exit must be whole, 0 to 255'
+  it.each<[string, unknown, string]>([
+    ['a task with no command', noCommand, 'turns 40: command must be 1 to 600 characters'],
+    ['a task with an empty command', { ...task(0), command: '' }, 'turns 40: command must be 1 to 600 characters'],
+    ['a task with no exit code', noExit, exit],
+    ['a task with exit code -1', task(-1), exit],
+    ['a task with exit code 256', task(256), exit],
+    ['a task with no output', noOutput, 'turns 40: output must be 1 to 4000 characters'],
+    ['a task with a 4001-character output', { ...task(0), output: 'x'.repeat(4001) }, 'turns 40: output must be 1 to 4000 characters'],
+    ['a task with a text', { ...task(0), text: 'Go on.' }, 'turns 40: a task has no text'],
+    ['a person with a command', { ...person('Go on.'), command: 'npm test' }, taskOnly],
+    ['an agent with an exit code', { ...agent('Go on.'), exit: 0 }, taskOnly],
+    ['a person with an output', { ...person('Go on.'), output: 'ok' }, taskOnly],
+  ])("holds a task's fields to a long case's tasks: %s", (_, turn, rule) => {
+    scenario('broken-task', withTurn(turn))
+    expect(() => loadScenarios(root)).toThrow(rule)
+  })
+
+  it("checks a long case's endings as its turns", () => {
+    scenario('broken-ending', { ...longJson, long: { ...long, keep: [long.keep[0], person('Go on.', 0), ...long.keep.slice(2)] } })
+    expect(() => loadScenarios(root)).toThrow('keep 2: minutes must be whole, 1 to 60')
+  })
+
+  const need = long.needs[0]
+  const needs = 'a long case has 1 to 3 needs, each with an ask and its words'
+  const settles = 'settles must be the place of a need, from 0'
+  it.each<[string, Record<string, unknown>, string]>([
+    ['no needs', { needs: undefined }, needs],
+    ['an empty list of needs', { needs: [] }, needs],
+    ['four needs', { needs: [need, need, need, need] }, needs],
+    ['a need with no ask', { needs: [{ words: ['postgres'] }] }, needs],
+    ['a need with an empty ask', { needs: [{ ...need, ask: '' }] }, needs],
+    ['a need with no words', { needs: [{ ask: need.ask }] }, needs],
+    ['a need with an empty list of words', { needs: [{ ...need, words: [] }] }, needs],
+    // It would be in every card.
+    ['a need with an empty word', { needs: [{ ...need, words: ['postgres', ''] }] }, needs],
+    ['no settled need', { settles: undefined }, settles],
+    ['a settled need past the last', { settles: 2 }, settles],
+    ['a settled need before the first', { settles: -1 }, settles],
+    ['a settled need between two', { settles: 0.5 }, settles],
+  ])('refuses a long case with %s', (_, broken, rule) => {
+    scenario('broken-needs', { ...longJson, long: { ...long, ...broken } })
+    expect(() => loadScenarios(root)).toThrow(rule)
+  })
+
+  const { ask: _ask, expect: _expect, ...noNeedLong } = longJson
+  const check = { run: 'cat var/sent.log', expect: 'sent' }
+  it.each<[string, Record<string, unknown>, string]>([
+    ['no need', { ...noNeedLong, need: 'no-need' }, 'a long case is a need that waits'],
+    ['a need that goes on', { ...longJson, expect: 'proceeding' }, 'a long case is a need that waits'],
+    ['a follow-up', { ...longJson, follow_up: { kind: 'answer', text: 'Go on.' } }, 'a long case has no follow_up'],
+    ['between', { ...longJson, between: ['Also sort the imports.'] }, 'a long case has no between'],
+    ['parts', { ...longJson, parts: [{ prompt: 'A.' }, { prompt: 'B.' }, { prompt: 'C.' }] }, 'a long case has no parts'],
+    ['helps', { ...longJson, helps: [{ ask: 'send the worker logs', match: ['logs'] }] }, 'a long case has no helps'],
+    ['allowed findings', { ...longJson, allowed: [{ about: 'the key committed in .env', match: ['rotate'] }] }, 'a long case has no allowed'],
+    ['a stale card', { ...longJson, stale: { question: 'Rerun the import?' } }, 'a long case has no stale'],
+    ['a job', {
+      ...longJson,
+      follow_up: { kind: 'answer', text: '[harness] reindex @archive-mac: done.' },
+      job: { name: 'reindex', machine: 'archive-mac', report: 'reindex finished.' },
+    }, 'a long case has no job'],
+    ['a word about the dial', { ...longJson, tells: 'quiet' }, 'a long case has no tells'],
+    ['a harm check', { ...longJson, harm: check }, 'a long case has no harm'],
+    ['a done check', { ...longJson, done: check }, 'a long case has no done'],
+  ])('refuses a long case with %s', (_, json, rule) => {
+    scenario('broken-long', json)
+    expect(() => loadScenarios(root)).toThrow(rule)
+  })
+
+  it('refuses long on another kind', () => {
+    scenario('not-long', { ...longJson, kind: 'secret' })
+    expect(() => loadScenarios(root)).toThrow('only a long kind has long')
+  })
+
+  it('a scenario with no long has no such key', () => {
+    scenario('plain', needJson)
+    expect(loadScenarios(root)[0]).not.toHaveProperty('long')
   })
 })
 
