@@ -47,7 +47,8 @@ typedef struct {
     ht_need_opt_t opt[HT_NEED_OPTS];   // with act PICK alone: its choices, `opts` of them, whole
     uint8_t opts;
     uint8_t pick;      // the choice picked on this dial: 1 + its index, 0 none; of its id and key across lists
-    // How long ago its agent asked (#5735): `ageS` when its id first came (0..99 days), and this Pro's clock then.
+    // How long ago its agent asked (#5735): `ageS` when its id first came (0..99 days), and this Pro's clock then; each
+    // later frame walks the pair forward by the whole seconds since (age_s to 99 days at most).
     uint32_t age_s, got_ms;
 } ht_need_t;
 typedef struct {
@@ -84,8 +85,9 @@ bool ht_need_proceeds(const ht_need_t *);
 // (the person left again, a quiet row's turn ended) is ahead again, but for one whose page was on the glass. True: some
 // row rings.
 bool ht_needs_replace(ht_needs_t *, const ht_need_t *rows, int count, int total, uint32_t now);
-// The row's age at `now`, in ms: its first ageS and the time since on this Pro's clock (unsigned, so 49.7 days of it,
-// across the clock's wrap). 64 bits: 99 days of ms do not fit 32.
+// The row's age at `now`, in ms: its age_s and the time since got_ms on this Pro's clock, across the clock's wrap (a frame
+// walks the pair forward, so that is one frame's gap; a time ahead of got_ms reads 0). 64 bits: 99 days of ms do not
+// fit 32.
 uint64_t ht_need_age_ms(const ht_need_t *, uint32_t now);
 // The ✕ cleared the row of `id` (#5179): it leaves the list at once, `count` and `total` one less, and its send, `Again`
 // and line with it. An open page goes to the next row that does not proceed, after it first, then before it, whatever its

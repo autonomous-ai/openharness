@@ -1262,6 +1262,6 @@ int main(void)
     pick_by_key();
     anything();
     printf("needs: PASS (states by id, the guards, 2 s and 0.7 s, pages, one send at a time, 80 s, two whole texts, "
-           "scroll by id in 372 and 326 px, a menu's pick and Send, ages from the first frame); row=%zu state=%zu texts=%zu bytes\n",
+           "scroll by id in 372 and 326 px, a menu's pick and Send, ages walked on by each frame); row=%zu state=%zu texts=%zu bytes\n",
            sizeof(ht_need_t), sizeof(ht_needs_t), sizeof(ht_need_texts_t));
 }

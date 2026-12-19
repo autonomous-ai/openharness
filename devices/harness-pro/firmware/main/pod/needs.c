@@ -56,6 +56,13 @@ static void page_went(ht_needs_t *n, bool was_open, bool sent, bool open, uint32
             if (n->row[i].state == HT_NEED_OPENED) n->row[i].state = HT_NEED_ASIDE;
     }
 }
+// The ms from `then` to `now` on this Pro's clock. A time ahead of now reads 0: pro_app_tick reads the clock before it
+// takes the lock a frame lands under.
+static uint32_t since(uint32_t now, uint32_t then)
+{
+    const int32_t d = (int32_t)(now - then);
+    return d > 0 ? (uint32_t)d : 0;
+}
 bool ht_needs_replace(ht_needs_t *n, const ht_need_t *rows, int count, int total, uint32_t now)
 {
     char old_id[HT_NEEDS_MAX][sizeof n->row[0].id] = {{0}};
@@ -90,9 +97,11 @@ bool ht_needs_replace(ht_needs_t *n, const ht_need_t *rows, int count, int total
             if (strcmp(old_id[j], row->id)) continue;
             if (old_state[j] == HT_NEED_OPENED || old_state[j] == HT_NEED_ASIDE) row->state = old_state[j];
             row->scroll = old_scroll[j];
-            // When it asked does not move: a later frame's whole seconds would turn 4m back to 3m.
-            row->age_s = old_age[j];
-            row->got_ms = old_got[j];
+            // When it asked does not move: a later frame's whole seconds would turn 4m back to 3m. Its pair walks forward
+            // by the whole seconds since, the ms left in got_ms, so the time since is one frame's gap, never 49.7 days.
+            const uint32_t on = since(now, old_got[j]) / 1000u;
+            row->age_s = old_age[j] + on < HT_NEEDS_AGE_MAX_S ? old_age[j] + on : HT_NEEDS_AGE_MAX_S;
+            row->got_ms = old_got[j] + on * 1000u;
             for (int k = 0; old_pick[j] && !(picked && !strcmp(row->id, n->sending)) && k < row->opts; k++)
                 if (row->opt[k].key + 1 == old_pick[j]) row->pick = (uint8_t)(k + 1);
         }
@@ -117,7 +126,7 @@ bool ht_needs_replace(ht_needs_t *n, const ht_need_t *rows, int count, int total
     if (said < 0 || n->row[said].act & HT_NEED_PICK) n->line_id[0] = 0;
     return rings;
 }
-uint64_t ht_need_age_ms(const ht_need_t *r, uint32_t now) { return (uint64_t)r->age_s * 1000u + (uint32_t)(now - r->got_ms); }
+uint64_t ht_need_age_ms(const ht_need_t *r, uint32_t now) { return (uint64_t)r->age_s * 1000u + since(now, r->got_ms); }
 bool ht_needs_drop(ht_needs_t *n, const char *id, uint32_t now)
 {
     int at = find(n, id);
