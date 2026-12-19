@@ -75,9 +75,9 @@ describe.each<HomeEngine>(['claude', 'codex'])('%s: an agent goes on under anoth
     expect(await agent.choice()).toBeUndefined()
     await agent.turn('after it')
     await until('its line to go', () => !agent.shown(from).at(-1), 10_000, 20)
-    // `moving` is told again once it is known where to.
-    const shows = agent.shown(from).map((state) => state?.show)
-    expect(shows.filter((show, i) => i === 0 || show !== shows[i - 1])).toEqual([undefined, 'choice', 'moving', 'moved', undefined])
+    // From the choice on: a frame with nothing may come before it, or have come already. `moving` is told again once it is known where to.
+    const all = agent.shown(from).map((state) => state?.show), shows = all.slice(all.findIndex(Boolean))
+    expect(shows.filter((show, i) => i === 0 || show !== shows[i - 1])).toEqual(['choice', 'moving', 'moved', undefined])
     expect([agent.said(a, 'after it'), agent.said(b, 'after it'), agent.said(b, GO_ON)]).toEqual([0, 1, 1])
   })
 
