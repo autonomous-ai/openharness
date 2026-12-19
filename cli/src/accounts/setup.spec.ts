@@ -355,6 +355,15 @@ describe('links in System default', () => {
       expect([links('skills/a'), all(), readdirSync(join(home, 'skills'))]).toEqual([null, before, ['a']])
     })
 
+    it('leaves what a link in the copy leads to as it is', async () => {
+      put('shared/notes.md', 'Mine.', person)
+      linkFolder(join(person, 'shared'), join(source, 'skills/a/shared'))
+      expect(await prepare()).toEqual({ changed: 1, left: 0 })
+      moves()
+      expect(await prepare()).toEqual({ changed: 1, left: 0 })
+      expect([links('skills/a'), readFileSync(join(person, 'shared/notes.md'), 'utf8')]).toEqual([join(person, 'dotfiles/a'), 'Mine.'])
+    })
+
     it('does not come back where the account deleted it', async () => {
       rmSync(join(home, 'skills/a'), { recursive: true })
       moves()
