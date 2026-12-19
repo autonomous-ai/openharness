@@ -493,7 +493,8 @@ export function modelIs(limit: string, model: string): boolean  // 'Opus 5.5' an
   come back once the watch has stood for a minute and a look was fine, also when another file takes its place. A file is read whenever its watch is started.
   `onStop` may answer a promise: it isn't waited for, a failure is logged by kind, and the
   stop is not told again. Old is from before the path was first followed, or over a minute before for a
-  conversation bound within that minute (`boundAt`, else `registeredAt`): also after `/new` in an agent opened long ago. A fork isn't told a stop from
+  conversation bound within that minute (`boundAt`, else `registeredAt`): also after `/new` in an agent opened long ago. So a credits refusal rings
+  once more when its conversation is opened again within a minute; it switches nothing. A fork isn't told a stop from
   before its `registeredAt`. One first seen after its reset is told, and the caller asks `counts`. `limit type not known`
   is logged for Codex too.
 - **The caller (2.23)** looks whether a stop was `handled`, by its id, before it cools an account: the copy of a
