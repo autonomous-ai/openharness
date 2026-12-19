@@ -135,7 +135,7 @@ export type RegisteredMeta = {
 export interface BindDeps {
   registry: Pick<typeof registry, 'inheritName' | 'confirmSessionUnbound' | 'byAgent' | 'byProcess' | 'register' | 'has' | 'bySession' | 'setIdentityHold' | 'revalidateBinding' | 'setOpenclawStateDir' | 'takeFirstTask' | 'firstTaskTaken' | 'afterTransaction' | 'setLaunch'>
   mirror: Pick<TurnRecaps, 'inheritSummary'>
-  forgetSession: (id: string, opts?: { force?: boolean; keepAgent?: boolean; agentId?: string }) => Promise<void>
+  forgetSession: (id: string, opts?: { force?: boolean; keepAgent?: boolean; keepInput?: boolean; agentId?: string }) => Promise<void>
   /** The app. */
   clients: { send(frame: { type: string; payload: Record<string, unknown> }): void }
   attachSession: (session: RegisteredSession, reset?: boolean, replayCursorFromStart?: boolean, replayFromStart?: boolean) => Promise<boolean>
@@ -405,7 +405,7 @@ export function createBinding({
     if (meta.rebound) {
       registry.inheritName(meta.rebound, entry.sessionId)
       mirror.inheritSummary(meta.rebound, entry.sessionId)
-      await forgetSession(meta.rebound, { force: true, keepAgent: true, agentId: entry.agentId })
+      await forgetSession(meta.rebound, { force: true, keepAgent: true, keepInput: true, agentId: entry.agentId })
       if (!current()) return
       clients.send({ type: 'session_reset', payload: { staleSessionId: meta.rebound } })
       console.log(`[agent] ${sid(entry.agentId)} rebound ${sid(meta.rebound)} → ${sid(entry.sessionId)}`)

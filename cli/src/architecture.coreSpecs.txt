@@ -182,6 +182,7 @@ core/guestPolicy.spec.ts
 core/handoffPublication.native.spec.ts
 core/handoffPublication.spec.ts
 core/input.spec.ts
+core/inputRebound.spec.ts
 core/leftInBox.spec.ts
 core/messagesLink.spec.ts
 core/modelsLink.spec.ts
