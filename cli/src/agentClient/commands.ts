@@ -27,6 +27,7 @@ import { machineListCachePath } from '../device/machineList.js'
 import { readAuthSession } from '../lib/authSession.js'
 import { dialogLine, isPersonDialog } from '../cable/dialogLines.js'
 import type { PersonDialog } from '../engines/facets/screen.js'
+import { accountLines, accountOf, agentAccounts, isOnAnother } from './agentAccounts.js'
 import { buildContext, formatContext, type Context, type SpawnCount, type SpawnReason } from './context.js'
 import { formatNext, type NextStep } from './next.js'
 import { ON_MACHINE, PS_USAGE, SHOW_USAGE, WAIT_USAGE } from './readUsage.js'
@@ -853,10 +854,13 @@ const failedLine = (failure: Failure): string => `failed: ${failure.detail ?? fa
 export function formatRows(rows: Row[], now: number, on = 'this machine'): string {
   if (!rows.length) return `No harnesses on ${on}.`
   const width = Math.min(32, Math.max(4, ...rows.map((r) => r.name.length)))
-  const head = `${'NAME'.padEnd(width)}  ${'AGENT'.padEnd(11)}  ${'STATE'.padEnd(11)}  ${'STARTED BY'.padEnd(12)}  ${'ACTIVE'.padEnd(6)}  FOLDER`
+  // Which account only where one is on another than the person's first: with one account, the table has no column for it.
+  const accounts = rows.some(isOnAnother) ? Math.min(32, Math.max(7, ...rows.map((r) => r.account?.length ?? 0))) : 0
+  const account = (value: string): string => accounts ? `${clip(value, accounts).padEnd(accounts)}  ` : ''
+  const head = `${'NAME'.padEnd(width)}  ${'AGENT'.padEnd(11)}  ${'STATE'.padEnd(11)}  ${'STARTED BY'.padEnd(12)}  ${'ACTIVE'.padEnd(6)}  ${account('ACCOUNT')}FOLDER`
   const lines = rows.map((r) => {
     const name = clip(r.name, width).padEnd(width)
-    const line = `${name}  ${clip(r.agent, 11).padEnd(11)}  ${r.state.padEnd(11)}  ${clip(r.self ? `${r.startedBy} (you)` : r.startedBy, 12).padEnd(12)}  ${ago(r.lastActive, now).padEnd(6)}  ${tilde(r.folder)}${r.branch ? ` (${r.branch})` : ''}`
+    const line = `${name}  ${clip(r.agent, 11).padEnd(11)}  ${r.state.padEnd(11)}  ${clip(r.self ? `${r.startedBy} (you)` : r.startedBy, 12).padEnd(12)}  ${ago(r.lastActive, now).padEnd(6)}  ${account(r.account ?? '-')}${tilde(r.folder)}${r.branch ? ` (${r.branch})` : ''}`
     // Why it started nothing comes first: what it was about never ran. Then the dialog it waits on, the one thing to do.
     const about = r.failure ? failedLine(r.failure) : r.needsYou ? needsYouSaid(r.needsYou) : r.about ?? (r.asks?.length ? `asked: ${r.asks[0]}` : '')
     return about ? `${line}\n${' '.repeat(2)}${clip(about.replace(/\s+/g, ' '), 200)}` : line
@@ -905,6 +909,11 @@ async function describeRows(daemon: Daemon, rows: Row[]): Promise<void> {
   }))
 }
 
+/** Puts what [known] has of each of [rows] in it. */
+function sayAccounts(rows: readonly Row[], known: Awaited<ReturnType<typeof agentAccounts>>): void {
+  for (const row of rows) Object.assign(row, accountOf(known, row.id))
+}
+
 export function psCommand(argv: readonly string[], deps: ClientDeps = {}): Promise<number> {
   return run(PS_USAGE, deps, wantsJson, argv, async (s) => {
     const { names, flags, machine } = words(argv, { '--all': 'flag', '--json': 'flag', '--machines': 'flag' })
@@ -923,11 +932,14 @@ export function psCommand(argv: readonly string[], deps: ClientDeps = {}): Promi
       const on = away
         ? { daemon: line = await s.open(o.where, away.machineId), machineId: away.machineId, machine: away.label }
         : { daemon: o.daemon, machineId: o.where.machineId, machine: o.machine }
+      // Asked beside everything else, so that it is waited for only where the rest is sooner.
+      const accounts = agentAccounts(on.daemon, 'all')
       const frames = line ? await list(line, all, true) : o.frames
       const rows = rowsOf(frames, { machineId: on.machineId, machine: on.machine, caller: o.caller, ledger: o.ledger, now: s.now(), all })
       const agent = !!o.caller || o.orphan
       // An agent's own come first (forAgent): their screens are read first, so none of its own is past the cap.
       await Promise.all([describeRows(on.daemon, rows), inspectRows(on.daemon, agent ? forAgent(rows, rows.length).shown : rows, frames)])
+      sayAccounts(rows, await accounts)
       // Asked for and not started yet: listed by the name it was given, and what it waits for.
       rows.unshift(...o.asked.filter((a) => !away || a.row.creation.machineId === away.machineId).map((a): Row => ({
         name: askedName(a), id: a.row.creation.creationId, agent: engineName(a.row.creation.engine),
@@ -972,22 +984,29 @@ async function psMachines(s: Setup, all: boolean, json: boolean): Promise<number
       await describeRows(daemon, rows)
       return rows
     }
+    const accounts = agentAccounts(o.daemon, 'all')
     const others = mine.filter((m) => !m.current && m.machineId !== o.where.machineId)
     const ask = async (m: NewMachine): Promise<MachineRows> => {
       const one = { machineId: m.machineId, machine: m.label, current: false }
-      let late = false, line: Daemon | null = null, timer: NodeJS.Timeout | undefined
+      let late = false, line: Daemon | null = null, listed: Row[] | null = null, timer: NodeJS.Timeout | undefined
       const answered = (async () => {
         const daemon = line = await s.open(o.where, m.machineId)
         if (late) { daemon.close(); return null }
-        try { return await rowsOn(daemon, m.machineId, m.label, await list(daemon, all, true)) } finally { daemon.close() }
+        try {
+          const known = agentAccounts(daemon, 'all')
+          listed = await rowsOn(daemon, m.machineId, m.label, await list(daemon, all, true))
+          sayAccounts(listed, await known)
+          return listed
+        } finally { daemon.close() }
       })()
-      const due = new Promise<null>((done) => { timer = setTimeout(done, s.answerMs, null) })
+      // Listed in time, and only its accounts are not said yet: it is listed without them.
+      const due = new Promise<Row[] | null>((done) => { timer = setTimeout(() => done(listed), s.answerMs) })
       try {
         const rows = await Promise.race([answered, due])
-        if (rows) return { ...one, state: 'ok', harnesses: rows }
         // Its line closed now, not when its own request gives up: an open line holds the process after it printed.
         late = true
         ;(line as Daemon | null)?.close()
+        if (rows) return { ...one, state: 'ok', harnesses: rows }
         answered.catch(() => {})
         return { ...one, state: 'unreachable', detail: `It did not answer in ${PS_MACHINES_ANSWER_MS / 1000} s.` }
       } catch (error) {
@@ -1000,6 +1019,8 @@ async function psMachines(s: Setup, all: boolean, json: boolean): Promise<number
       ...others.slice(PS_MACHINES_MAX).map((m): MachineRows => ({ machineId: m.machineId, machine: m.label, current: false, state: 'not_asked',
         detail: `At most ${PS_MACHINES_MAX} machines are asked at once.` })),
     ]
+    // After the others, so that this machine's wait is never added to theirs.
+    sayAccounts(machines[0].harnesses!, await accounts)
     const context = contextFor(s, o)
     if (json) { s.out(JSON.stringify({ you: o.caller ? o.caller.name : null, context, machines }, null, 1)); return EXIT.ok }
     const said = machines.map((m) => m.state === 'ok' ? `${m.machine}${m.current ? ' (this machine)' : ''}:\n${formatRows(m.harnesses!, s.now(), m.machine)}`
@@ -1140,6 +1161,8 @@ export function showCommand(argv: readonly string[], deps: ClientDeps = {}): Pro
       }
       const named = namedStateOf(t.frame)
       const listed = listedStateOf(t.frame)
+      // Asked beside the screen and the turn. `--work` says nothing of it.
+      const accounts = flags.has('--work') ? null : agentAccounts(t.daemon, [t.frame.id])
       // A cloud harness has no screen: its state is the cloud service's. A held, starting or failed one is that whatever
       // its screen shows.
       const { screen, background, dialog } = screenRead(t.frame) ? await inspect(t) : { screen: null, background: null, dialog: null }
@@ -1168,6 +1191,7 @@ export function showCommand(argv: readonly string[], deps: ClientDeps = {}): Pro
         : showNext(s.env, state, t.yours && t.frame.location !== 'cloud', at, tellsHere(o, s.pane), background, named?.sentence)
       const cloud = cloudMeta(t.frame)
       const failure = failureOf(t.frame)
+      const account = accountOf(await accounts, t.frame.id)
       const result = {
         name: t.frame.name, id: t.frame.id, agent: engineName(t.frame.engine ?? ''), machine: t.machine, state, startedBy,
         folder: t.frame.project?.cwd ?? null, branch: t.frame.project?.branch ?? null,
@@ -1180,10 +1204,12 @@ export function showCommand(argv: readonly string[], deps: ClientDeps = {}): Pro
         ...(failure ? { failure } : {}),
         ...(t.frame.cloud?.links?.length ? { links: t.frame.cloud.links } : {}),
         ...(pendingTell ? { told: { at: new Date(pendingTell.at).toISOString(), taken: false } } : {}),
+        ...account,
       }
       if (flags.has('--json')) s.out(JSON.stringify(result, null, 1))
       else {
         s.out(`${result.name} on ${result.machine}: ${needsYou ? needsYouSaid(needsYou) : stateSaid(state)} · ${result.agent} · started by ${startedBy}`)
+        for (const line of accountLines(account, s.now())) s.out(line)
         if (named) s.out(named.held ? `held: ${named.sentence}` : named.sentence)
         s.out(`folder: ${tilde(result.folder)}${result.branch ? ` (${result.branch})` : ''}`)
         if (failure) s.out(failedLine(failure))
