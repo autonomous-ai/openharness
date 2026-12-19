@@ -191,6 +191,16 @@ describe('messages sent as /clear gives the agent another conversation (#5748)',
     expect(t.sent).toEqual(['the first ask', 'the second ask'])
   })
 
+  it.each(['the app', 'a dial'])('a message from %s is sent soon after: nothing looks for long at the conversation that is over (#5757)', async (from) => {
+    const { t, input, deviceInput, rebound } = build()
+    if (from === 'a dial') deviceInput.submit('a1', 'the first ask', 'd1')
+    else input.submit('a1', 'the first ask')
+    await pass(PASTE_MS / 2)
+    await rebound()
+    await pass(1_500)
+    expect(t.sent).toEqual(['the first ask'])
+  })
+
   it('nor is a dial\'s, whose message is said to be unsure', async () => {
     const { t, input, deviceInput, rebound } = build()
     t.deaf = true
