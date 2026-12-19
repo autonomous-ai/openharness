@@ -199,6 +199,61 @@ describe('a message typed whose Enter waits (#5716)', () => {
     t.controller.forget('s1')
   })
 
+  it('is given back when its agent is refused while it waits, typed or behind words left there', async () => {
+    let refused = false
+    const moveGate = { holding: () => false, touch: () => {}, refused: () => refused } as unknown as SessionInputDeps['moveGate']
+    const t = setup({ moveGate }), receipt = vi.fn()
+    t.controller.submit('s1', 'first', 'd1', receipt)
+    await pass(1_500)
+    refused = true
+    await pass(1_000)
+    expect(receipt).toHaveBeenLastCalledWith('held')
+    expect(t.onDelivery).toHaveBeenLastCalledWith({ sessionId: 's1', deliveryId: 'd1', state: 'rejected', reason: 'enter_withheld' })
+    refused = false
+    const b = setup({ moveGate }), behind = vi.fn()
+    b.inject.mockReset().mockResolvedValue(terminalActionNotStarted(LEFT_IN_BOX))
+    b.controller.submit('s1', 'next', undefined, behind)
+    await pass(1_500)
+    refused = true
+    await pass(1_000)
+    expect(behind).toHaveBeenLastCalledWith('held')
+    t.controller.forget('s1'); b.controller.forget('s1')
+  })
+
+  it('a message behind words left there ends with its agent, and lets the first task go first', async () => {
+    const gone = setup()
+    gone.inject.mockReset().mockResolvedValue(terminalActionNotStarted(LEFT_IN_BOX))
+    gone.controller.submit('s1', 'next')
+    await pass(1_500)
+    gone.controller.forget('s1')
+    const asked = gone.inject.mock.calls.length
+    await pass(5_000)
+    expect(gone.inject).toHaveBeenCalledTimes(asked)
+
+    const t = setup()
+    t.inject.mockReset().mockResolvedValueOnce(terminalActionNotStarted(LEFT_IN_BOX)).mockResolvedValue(ok)
+    t.controller.submit('s1', 'next')
+    await pass(500)
+    t.controller.expectFirstTask('s1')
+    t.controller.submitFirstTask('s1', 'the first task')
+    await pass(2_000)
+    t.controller.onTurnStarted('s1', 'the first task')
+    t.controller.onTurnEnded('s1')
+    await pass(2_000)
+    expect(t.typed()).toEqual(['next', 'the first task', 'next'])
+    t.controller.forget('s1')
+  })
+
+  it.each([['d1', 1], ['team:1', 0]] as const)('a delivery behind words left there waits too, and only a person is told (%s)', async (id, told) => {
+    const t = setup()
+    t.inject.mockReset().mockResolvedValueOnce(terminalActionNotStarted(LEFT_UNSURE)).mockResolvedValue(ok)
+    t.controller.submit('s1', 'next', id)
+    await pass(2_000)
+    expect(t.onDelivery).toHaveBeenLastCalledWith({ sessionId: 's1', deliveryId: id, state: 'delivered' })
+    expect(t.onError).toHaveBeenCalledTimes(told)
+    t.controller.forget('s1')
+  })
+
   it('a message given up after its Enter is kept, as it may still be in the box', async () => {
     const t = setup({ capture: async () => null })
     t.inject.mockReset().mockResolvedValue(ok)
