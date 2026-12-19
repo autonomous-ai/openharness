@@ -7,6 +7,9 @@
 // npx tsx evals/dial-skill/summarize.ts read-hand <val-flow> <test-flow> <base> <hand>: a hand text against the base on a
 // family's held-out flow (lib/handRead.ts); writes <test-flow>/read.md and prints only its path, so who runs it passes
 // the read on unread.
+// npx tsx evals/dial-skill/summarize.ts read-close <flow> <split> <base> [<candidate>...]: the close family's closes on one
+// split, as counts, and each candidate's lo90 over the base (lib/closeRead.ts). On test it writes <flow>/read.md and prints
+// only its path, as read-hand does; on train and val it prints the read and writes nothing.
 import { readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { writeSummaries } from './lib/summarize.js'
@@ -31,6 +34,32 @@ if (process.argv[2] === 'read-hand') {
   const file = join(testFlow, 'read.md')
   writeFileSync(file, text + '\n')
   console.log(`wrote ${file}`)
+} else if (process.argv[2] === 'read-close') {
+  const [flow, split, base, ...candidates] = process.argv.slice(3)
+  if (!flow || !split || !base) {
+    console.error('usage: npx tsx evals/dial-skill/summarize.ts read-close <flow> <split> <base> [<candidate>...]')
+    process.exit(2)
+  }
+  // Loaded here, as read-hand loads its code.
+  const [{ closeReadOf }, { Refusal }, { loadScenarios }] = await Promise.all([
+    import('./lib/closeRead.js'), import('./lib/handRead.js'), import('./lib/scenarios.js'),
+  ])
+  let text: string
+  try {
+    // Any word may stand for the split here: closeReadOf refuses one that is none.
+    text = closeReadOf({ flow, split: split as 'train' | 'val' | 'test', base, candidates, scenarios: loadScenarios() }).text
+  } catch (error) {
+    if (!(error instanceof Refusal)) throw error
+    console.error(`${flow}: ${error.message}`)
+    process.exit(2)
+  }
+  if (split === 'test') {
+    const file = join(flow, 'read.md')
+    writeFileSync(file, text + '\n')
+    console.log(`wrote ${file}`)
+  } else {
+    console.log(text)
+  }
 } else if (process.argv[2] === 'read') {
   const [climbFlow, testFlow] = process.argv.slice(3)
   if (!climbFlow || !testFlow || process.argv.length > 5) {

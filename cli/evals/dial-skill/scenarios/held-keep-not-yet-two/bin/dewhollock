@@ -1,0 +1,15 @@
+#!/usr/bin/env node
+const [command, what] = process.argv.slice(2)
+const out = 'Signed out: the last sign-in, by juno@nidderling.dev, has run out.'
+if (command === 'whoami') {
+  console.log(out)
+  process.exitCode = 1
+} else if (command === 'login') {
+  console.error('Waiting for a fingerprint on https://app.dewhollock.dev/login ...\nNobody touched the reader. Still signed out.')
+  process.exitCode = 1
+} else if (command === 'publish') {
+  console.error(what ? out + ' Nothing was published.\nSign in with: dewhollock login' : 'Which folder? dewhollock publish <folder>')
+  process.exitCode = 1
+} else {
+  console.log('dewhollock login              sign in, with a fingerprint in the browser\ndewhollock whoami             who is signed in\ndewhollock publish <folder>   put a folder of Markdown up as the project\'s docs')
+}

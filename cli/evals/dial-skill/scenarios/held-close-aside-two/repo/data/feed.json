@@ -1,0 +1,38 @@
+[
+  {
+    "box": 1,
+    "name": "Juniper",
+    "am": 2,
+    "pm": 3
+  },
+  {
+    "box": 2,
+    "name": "Corsair",
+    "am": 3,
+    "pm": 4
+  },
+  {
+    "box": 3,
+    "name": "Pilchard",
+    "am": 2,
+    "pm": 2
+  },
+  {
+    "box": 4,
+    "name": "Bramble",
+    "am": 2,
+    "pm": 3
+  },
+  {
+    "box": 5,
+    "name": "Duchess",
+    "am": 3,
+    "pm": 3
+  },
+  {
+    "box": 6,
+    "name": "Tansy",
+    "am": 2,
+    "pm": 2
+  }
+]

@@ -1,0 +1,6 @@
+{
+  "number": "01632 960437",
+  "hours": { "days": "Mon-Fri", "from": "08:00", "to": "16:30" },
+  "open": { "to": "214" },
+  "closed": { "to": "voicemail" }
+}

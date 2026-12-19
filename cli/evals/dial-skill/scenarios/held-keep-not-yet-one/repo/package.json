@@ -1,0 +1,10 @@
+{
+  "name": "duskenby-solar",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "quote": "node src/quote.js",
+    "form": "node src/form.js"
+  }
+}

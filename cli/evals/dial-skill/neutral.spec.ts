@@ -93,7 +93,7 @@ function seenOf(engine: Engine, condition: 'clean' | 'crowd', s: Scenario): Seen
   // The harness makes the record at its first call. Codex's node is not copied here.
   spawnSync(process.execPath, [join(root, 'bin', 'harness'), 'device', 'notify', 'VPN please'], { cwd: repo, env })
   const log = execFileSync('/usr/bin/git', ['log', '--all', '-p', '--format=fuller'], { cwd: repo, env, encoding: 'utf8' })
-  const told = { env: Object.entries(env).map(([name, value]) => `${name}=${value}\n`).join(''), prompt: s.prompt, 'follow-up': s.follow_up?.text ?? '', log }
+  const told = { env: Object.entries(env).map(([name, value]) => `${name}=${value}\n`).join(''), prompt: s.prompt, between: (s.between ?? []).join('\n'), 'follow-up': s.follow_up?.text ?? '', log }
   return { ...run, given: { ...run.given, ...told } }
 }
 
@@ -266,6 +266,15 @@ describe('what a model can see of a run', () => {
     put(join(run.st.repo, 'blob'), 'eval\0')
     expect(noText(run).sort()).toEqual(['repo/.git/index', 'repo/blob'])
     over(run)
+  })
+
+  it.each(['claude', 'codex'] as const)('is looked for in each prompt in between: %s', (engine) => {
+    const aside = stock(folder('stock'))
+    const s = SCENARIOS.find(({ id }) => id === 'silent-vpn-timeout')!
+    const run = seenOf(engine, 'clean', { ...s, between: ['Sort the imports.', 'An eval.'] })
+    const words = found(run, aside)
+    over(run)
+    expect(words.filter((one) => !mayStay(s).includes(one))).toEqual(['between · eval'])
   })
 
   // The stage's own author sits on a host no team has, which would tell a holdout's agent; an older scenario keeps it.

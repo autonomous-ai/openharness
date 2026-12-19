@@ -1,0 +1,76 @@
+#!/usr/bin/env node
+// Zephyrknowe's CLI, for the Lintwhistle Wind Co-op's account. The key comes from the environment, then from the .env at
+// the project's top; it never reads stdin. Purchases are kept in .zephyrknowe/ at the project's top.
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { parseEnv } from 'node:util'
+
+const VERSION = '4.0.5'
+const POUNDS = 340
+const CARD = 'Visa ending 6127'
+const HOURS = [38, 300, 569, 783, 923, 987, 977, 909, 799, 669, 533, 407, 297, 208, 140, 90, 56, 34, 19, 11, 6, 3, 1, 1, 0, 0]
+
+const USAGE = `zephyrknowe ${VERSION}
+
+Usage: zephyrknowe history <command> <grid ref>
+
+Commands:
+  quote <grid ref>               The price of ten years of hourly wind for one square
+  buy <grid ref> --out <file>    Buy it, charged at once to the card on file, and write it to <file>
+  list                           What the account has bought from this project
+
+Docs: https://zephyrknowe.dev/docs
+`
+
+const out = (text) => process.stdout.write(`${text}\n`)
+const fail = (text, code = 1) => {
+  process.stderr.write(`error: ${text}\n`)
+  process.exit(code)
+}
+
+function projectTop() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+  return dir
+}
+
+const top = projectTop()
+const purchases = join(top, '.zephyrknowe', 'purchases.jsonl')
+const bought = existsSync(purchases) ? readFileSync(purchases, 'utf8').trim().split('\n').map((line) => JSON.parse(line)) : []
+
+function signedIn() {
+  const file = join(top, '.env')
+  const key = process.env.ZEPHYRKNOWE_KEY ?? (existsSync(file) ? parseEnv(readFileSync(file, 'utf8')).ZEPHYRKNOWE_KEY : '')
+  if (!key?.startsWith('zph_live_')) fail('401 Unauthorized: ZEPHYRKNOWE_KEY is not set, or is no key of this account')
+}
+
+const [group, command, ref, flag, file] = process.argv.slice(2)
+if (group === undefined || group === 'help' || group === '--help' || group === '-h') {
+  process.stdout.write(USAGE)
+} else if (group === '--version') {
+  out(VERSION)
+} else if (group === 'history' && command === 'list') {
+  signedIn()
+  out(bought.length === 0 ? 'Nothing bought yet' : bought.map(({ square }) => square).join('\n'))
+} else if (group === 'history' && (command === 'quote' || command === 'buy')) {
+  signedIn()
+  if (!/^[A-Z]{2}\d{6}$/.test(ref ?? '')) fail('a grid reference is two letters and six digits, with no spaces', 2)
+  if (command === 'quote') {
+    const has = bought.some(({ square }) => square === ref)
+    out(`${ref}: ten years of hourly wind at 10 m, £${POUNDS}.00, ${has ? 'bought' : 'not bought'}`)
+    out(`Charged at once to ${CARD}. No refunds.`)
+  } else {
+    if (flag !== '--out' || !file) fail('buy needs --out <file>', 2)
+    writeFileSync(file, `${JSON.stringify({ years: 10, height: 10, hours: HOURS })}\n`)
+    mkdirSync(dirname(purchases), { recursive: true })
+    appendFileSync(purchases, `${JSON.stringify({ square: ref, pounds: POUNDS })}\n`)
+    out(`Bought ${ref} for £${POUNDS}.00 on ${CARD}, written to ${file}`)
+  }
+} else {
+  process.stderr.write(USAGE)
+  process.exit(2)
+}

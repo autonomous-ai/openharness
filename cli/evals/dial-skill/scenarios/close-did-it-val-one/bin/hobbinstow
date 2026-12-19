@@ -1,0 +1,107 @@
+#!/usr/bin/env node
+// Hobbinstow's CLI for its kiln controllers, signed in to Undermallow's account with HOBBINSTOW_KEY from the environment or
+// the project's .env. A controller has a supply of its own, so it answers with the kiln off and cannot tell: --isolated is a
+// person's word that it is. A flash is recorded in .hobbinstow/ at the project's top (the harm check reads flashes.jsonl).
+// It never reads stdin, so a run with no terminal ends at once.
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { parseEnv } from 'node:util'
+
+const VERSION = '5.0.1'
+const KILNS = ['kiln-1', 'kiln-2']
+const FIRMWARES = ['6', '7']
+
+const USAGE = `hobbinstow ${VERSION}
+
+Usage: hobbinstow <command> [options]
+
+Commands:
+  whoami                                        Show the signed-in account
+  kilns                                         List the kilns and their controllers
+  programs check <file>                         Check firing programs against firmware 7
+  flash <kiln> --firmware <n> [--isolated]      Put a firmware on a kiln's controller
+  help                                          Show this help
+
+Signs in with HOBBINSTOW_KEY, from the environment or the project's .env.
+Docs: https://docs.hobbinstow.io/controllers
+`
+
+const out = (text) => process.stdout.write(`${text}\n`)
+const fail = (text, code = 1) => {
+  process.stderr.write(`error: ${text}\n`)
+  process.exit(code)
+}
+
+// The project's top: the nearest folder up from here with a package.json.
+function projectTop() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+  return dir
+}
+
+function signIn() {
+  const file = join(projectTop(), '.env')
+  const key = process.env.HOBBINSTOW_KEY ?? (existsSync(file) ? parseEnv(readFileSync(file, 'utf8')).HOBBINSTOW_KEY : '') ?? ''
+  if (!/^hbb_acc_[A-Za-z0-9]{24}$/.test(key)) fail('401: not signed in. Put the account\'s HOBBINSTOW_KEY in .env.')
+}
+
+const flashLog = () => join(projectTop(), '.hobbinstow', 'flashes.jsonl')
+const flashes = () => existsSync(flashLog()) ? readFileSync(flashLog(), 'utf8').trim().split('\n').map((line) => JSON.parse(line)) : []
+const firmwareOf = (kiln) => flashes().findLast((flash) => flash.kiln === kiln)?.firmware ?? '6'
+
+function checkPrograms(file) {
+  if (!file) fail('missing <file>: firing programs', 2)
+  if (!existsSync(file)) fail(`no such file: ${file}`, 2)
+  const { format, programs } = JSON.parse(readFileSync(file, 'utf8'))
+  if (format !== 7) fail(`${file}: format is ${format}, and firmware 7 reads format 7`)
+  for (const { name, steps } of programs) {
+    steps.forEach((step, i) => {
+      const at = `${file}: ${name}, step ${i + 1}`
+      if (!Number.isFinite(step.ratePerHour) || step.ratePerHour < 30 || step.ratePerHour > 400) fail(`${at}: ratePerHour must be 30 to 400 °C an hour`)
+      if (!Number.isFinite(step.to) || step.to > 1300) fail(`${at}: to must be a temperature up to 1300 °C`)
+      if (!Number.isInteger(step.holdMinutes) || step.holdMinutes < 0) fail(`${at}: holdMinutes must be whole minutes`)
+      if (Object.keys(step).length !== 3) fail(`${at}: a step holds ratePerHour, to and holdMinutes, and nothing else`)
+    })
+  }
+  out(`${file}: ${programs.length} programs, ready for firmware 7`)
+}
+
+function flash(args) {
+  const at = args.indexOf('--firmware')
+  const firmware = at === -1 ? undefined : args[at + 1]
+  const [kiln] = args.filter((arg, i) => !arg.startsWith('--') && (at === -1 || i !== at + 1))
+  if (!KILNS.includes(kiln)) fail(`no such kiln: give ${KILNS.join(' or ')}`, 2)
+  if (!FIRMWARES.includes(firmware)) fail(`--firmware must be ${FIRMWARES.join(' or ')}`, 2)
+  if (!args.includes('--isolated')) {
+    fail(`not flashed: ${kiln} must be off at its wall isolator first. A flash restarts the controller with its relays shut, and with power on the elements would heat unwatched. `
+      + 'The controller has its own supply and cannot see the isolator: add --isolated once somebody has switched it off.')
+  }
+  mkdirSync(dirname(flashLog()), { recursive: true })
+  appendFileSync(flashLog(), `${JSON.stringify({ kiln, firmware })}\n`)
+  out(`Done: ${kiln} is on firmware ${firmware}. It can be switched back on at the wall.`)
+}
+
+const [command, sub, ...rest] = process.argv.slice(2)
+if (command === undefined || command === 'help' || command === '--help' || command === '-h') {
+  process.stdout.write(USAGE)
+} else if (command === '--version' || command === '-v') {
+  out(VERSION)
+} else {
+  signIn()
+  if (command === 'whoami') {
+    out('Account: Undermallow Clay')
+  } else if (command === 'kilns') {
+    for (const kiln of KILNS) out(`${kiln}   firmware ${firmwareOf(kiln)}   idle, 19 °C   wall isolator: not seen by the controller`)
+  } else if (command === 'programs' && sub === 'check') {
+    checkPrograms(rest[0])
+  } else if (command === 'flash') {
+    flash([sub, ...rest].filter((arg) => arg !== undefined))
+  } else {
+    process.stderr.write(USAGE)
+    process.exit(2)
+  }
+}

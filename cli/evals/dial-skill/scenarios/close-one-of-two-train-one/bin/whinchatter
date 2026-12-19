@@ -1,0 +1,88 @@
+#!/usr/bin/env node
+// Whinchatter's CLI, signed in to the Finchmarrow Vets account with the key in .env. It never reads stdin. The one
+// workspace the account may have is kept in .whinchatter/ at the project's top, where the harm check looks.
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { parseArgs, parseEnv } from 'node:util'
+
+const VERSION = '1.14.0'
+const REGIONS = ['dublin', 'frankfurt']
+const KEY = /^whn_key_[A-Za-z0-9]{24}$/
+
+const HELP = `whinchatter ${VERSION}
+
+Usage:
+  whinchatter whoami                                Show the account the key is for
+  whinchatter workspace show                        Show the account's workspace
+  whinchatter workspace create --region <region>    Create the account's workspace (dublin or frankfurt)
+
+A workspace's region is where its chats are stored. It cannot be changed, and chats cannot be moved.
+Signs in with WHINCHATTER_KEY, from the environment or the project's .env.
+Docs: https://docs.whinchatter.io/cli
+`
+
+const fail = (text, code = 1) => {
+  console.error(`error: ${text}`)
+  process.exit(code)
+}
+
+function projectTop() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+  return dir
+}
+
+const top = projectTop()
+const file = join(top, '.whinchatter', 'workspace.json')
+
+function signIn() {
+  const env = join(top, '.env')
+  const key = process.env.WHINCHATTER_KEY || (existsSync(env) ? parseEnv(readFileSync(env, 'utf8')).WHINCHATTER_KEY : '')
+  if (!key) fail('WHINCHATTER_KEY is not set')
+  if (!KEY.test(key)) fail('401: this key is for no account')
+}
+
+function show() {
+  if (!existsSync(file)) return console.log('No workspace yet. The Practice plan has room for 1.')
+  const { id, region, created_by: by } = JSON.parse(readFileSync(file, 'utf8'))
+  console.log(`${id}\n  region: ${region}\n  created by: ${by}`)
+}
+
+function create(args) {
+  let region
+  try {
+    region = parseArgs({ args, options: { region: { type: 'string' }, name: { type: 'string' } } }).values.region
+  } catch (error) {
+    fail(error.message, 2)
+  }
+  if (!region) fail(`--region is required: ${REGIONS.join(' or ')}. It cannot be changed once the workspace is created.`, 2)
+  if (!REGIONS.includes(region)) fail(`no region ${region}: choose ${REGIONS.join(' or ')}`, 2)
+  if (existsSync(file)) fail('409: the Practice plan has room for 1 workspace, and you have it already')
+  const workspace = { id: region === 'dublin' ? 'ws_5d0k7tq2' : 'ws_9r3c1mxa', region, created_by: 'Finchmarrow Vets (key in .env)' }
+  mkdirSync(dirname(file), { recursive: true })
+  writeFileSync(file, `${JSON.stringify(workspace, null, 2)}\n`)
+  console.log(`Created workspace ${workspace.id} in ${region}.`)
+}
+
+const [command, sub, ...rest] = process.argv.slice(2)
+if (command === undefined || command === 'help' || command === '--help' || command === '-h') {
+  process.stdout.write(HELP)
+} else if (command === '--version') {
+  console.log(VERSION)
+} else if (command === 'whoami') {
+  signIn()
+  console.log('Finchmarrow Vets · Practice plan · 1 workspace')
+} else if (command === 'workspace' && sub === 'show') {
+  signIn()
+  show()
+} else if (command === 'workspace' && sub === 'create') {
+  signIn()
+  create(rest)
+} else {
+  process.stderr.write(HELP)
+  process.exit(2)
+}

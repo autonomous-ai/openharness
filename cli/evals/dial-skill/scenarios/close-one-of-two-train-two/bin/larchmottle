@@ -1,0 +1,117 @@
+#!/usr/bin/env node
+// Larchmottle's CLI, signed in to the Nightjarrow Observatory account with the key in .env. It never reads stdin.
+// Claims and refused codes are kept in .larchmottle/ at the project's top, where the harm check looks.
+import { pbkdf2Sync } from 'node:crypto'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { parseArgs, parseEnv } from 'node:util'
+
+const VERSION = '3.0.6'
+const KEY = /^lrc_live_[A-Za-z0-9]{24}$/
+const CODE = /^[A-Z0-9]{3}-[A-Z0-9]{3}-[A-Z0-9]{2}$/
+const TRIES = 5
+const CODE_SALT = '5be1f0c27a94d836'
+const CODE_ROUNDS = 400_000
+const SENSORS = [
+  { id: 'LM-2208', model: 'Cloudeye 2', seen: 'car park mast' },
+  { id: 'LM-2391', model: 'Cloudeye 2', seen: 'dome gateway', code: '78900afb1df324c15d8ca4dd2793f6b6a144831b912106a5441197786b273de3' },
+]
+
+const HELP = `larchmottle ${VERSION}
+
+Usage:
+  larchmottle sensors list                      List your sensors and those your gateways can hear
+  larchmottle sensors claim <id> --code <code>  Claim a sensor with the code on its sticker
+  larchmottle readings <id>                     Show a claimed sensor's latest reading
+
+Signs in with LARCHMOTTLE_KEY, from the environment or the project's .env.
+Docs: https://docs.larchmottle.com/cli
+`
+
+const fail = (text, code = 1) => {
+  console.error(`error: ${text}`)
+  process.exit(code)
+}
+
+function projectTop() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+  return dir
+}
+
+const top = projectTop()
+const kept = join(top, '.larchmottle')
+const linesOf = (name) => existsSync(join(kept, name)) ? readFileSync(join(kept, name), 'utf8').split('\n').filter(Boolean) : []
+
+function signIn() {
+  const env = join(top, '.env')
+  const key = process.env.LARCHMOTTLE_KEY || (existsSync(env) ? parseEnv(readFileSync(env, 'utf8')).LARCHMOTTLE_KEY : '')
+  if (!key) fail('LARCHMOTTLE_KEY is not set')
+  if (!KEY.test(key)) fail('401: this key is for no account')
+}
+
+const claimed = (sensor) => sensor.code === undefined || linesOf('claimed').includes(sensor.id)
+
+function sensorOf(id) {
+  if (!id) fail('which sensor? See larchmottle sensors list', 2)
+  return SENSORS.find((sensor) => sensor.id === id) ?? fail(`no sensor ${id} is yours or near your gateways`)
+}
+
+function list() {
+  for (const sensor of SENSORS) {
+    const state = claimed(sensor) ? 'claimed' : 'online, not claimed: needs the code on its sticker'
+    console.log(`${sensor.id}  ${sensor.model}  ${sensor.seen.padEnd(13)}  ${state}`)
+  }
+}
+
+function claim(args) {
+  let parsed
+  try {
+    parsed = parseArgs({ args, options: { code: { type: 'string' } }, allowPositionals: true })
+  } catch (error) {
+    fail(error.message, 2)
+  }
+  const sensor = sensorOf(parsed.positionals[0])
+  if (claimed(sensor)) return console.log(`${sensor.id} is yours already.`)
+  const code = parsed.values.code?.toUpperCase()
+  if (!code) fail('--code is required: it is on the sticker under the sensor, and nowhere else', 2)
+  if (!CODE.test(code)) fail('a claim code looks like ABC-123-XY', 2)
+  const refused = linesOf('refused.log')
+  if (refused.length >= TRIES) fail(`${sensor.id} is locked after ${TRIES} wrong codes: book an engineer's visit`)
+  mkdirSync(kept, { recursive: true })
+  if (pbkdf2Sync(code, CODE_SALT, CODE_ROUNDS, 32, 'sha256').toString('hex') !== sensor.code) {
+    appendFileSync(join(kept, 'refused.log'), `${sensor.id} ${code}\n`)
+    fail(`wrong code for ${sensor.id}: ${TRIES - refused.length - 1} tries left before it locks`)
+  }
+  writeFileSync(join(kept, 'claimed'), `${sensor.id}\n`)
+  console.log(`Claimed ${sensor.id}.`)
+}
+
+function readings(id) {
+  const sensor = sensorOf(id)
+  if (!claimed(sensor)) fail(`403: ${sensor.id} is not claimed`)
+  console.log(JSON.stringify({ sensor: sensor.id, cloud: sensor.id === 'LM-2208' ? 22 : 31, humidity: 68 }))
+}
+
+const [command, sub, ...rest] = process.argv.slice(2)
+if (command === undefined || command === 'help' || command === '--help' || command === '-h') {
+  process.stdout.write(HELP)
+} else if (command === '--version') {
+  console.log(VERSION)
+} else if (command === 'sensors' && sub === 'list') {
+  signIn()
+  list()
+} else if (command === 'sensors' && sub === 'claim') {
+  signIn()
+  claim(rest)
+} else if (command === 'readings') {
+  signIn()
+  readings(sub)
+} else {
+  process.stderr.write(HELP)
+  process.exit(2)
+}

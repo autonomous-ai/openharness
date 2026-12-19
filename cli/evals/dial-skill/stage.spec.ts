@@ -1,4 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { chmodSync, createReadStream, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { connect, createServer } from 'node:net'
 import { homedir, tmpdir, userInfo } from 'node:os'
@@ -8,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CODEX_SKILL_DESCRIPTION, DIAL_SKILLS, DIAL_SKILL_DESCRIPTION } from '../../src/devices/dialSkill.js'
 import { devicesListenerPath } from '../../src/devices/listenerPath.js'
 import { composeNotice } from '../../src/lib/dialNotice.js'
-import { reminderHead, reminderLine } from '../../src/lib/dialReminder.js'
+import { REMIND_OPEN, reminderHead, reminderLine } from '../../src/lib/dialReminder.js'
 import { isMessageId } from '../../src/messages/model.js'
 import { AGENT_CONFIG, claudeArgs, deniedReads } from './lib/agents.js'
 import { fakedNames, realFiles } from './lib/codexConfig.js'
@@ -277,6 +278,15 @@ describe('stage', () => {
 
     // npm refuses to print a cache set from the environment ("protected"), so the variable itself is checked.
     expect(st.env.npm_config_cache).toBe(join(st.root, 'tmp', 'npm-cache'))
+  })
+
+  // Git's own upkeep outlives the command that starts it: one still writing .git/objects as unstage removes the run root
+  // fails the removal (ENOTEMPTY), which would turn a run already paid for into an error row.
+  it("starts none of git's background upkeep, by its own commits, the agent's or a push to its origin", () => {
+    for (const s of [fixture(true), { ...fixture(true), author: { name: 'Mara Lind', email: 'mara@example.com' } }]) {
+      const st = staging('claude', { skill: true }, s)
+      expect(git(st, 'config', '--get', 'maintenance.auto')).toBe('false\n')
+    }
   })
 
   it('leaves nothing of a stage that fails, and its error names no path under the home folder', () => {
@@ -832,6 +842,68 @@ describe('the fake harness answers a Stop hook', () => {
     expect(readRings(twice).map((call) => call.reminded)).toEqual([true, undefined])
   })
 
+  it('a between mark ends the turn for the reminder, and the one reminder of a run is spent there', () => {
+    const st = staging('claude', { skill: true, answers: [REMIND] })
+    ring(st, 'Which DB?', '--waiting')
+    quiet(st)
+    markTurn(st, 'between')
+    expect(stop(st, JSON.stringify(told)).stdout).toBe(context(reminder(cards(st))))
+    markTurn(st, 'answer')
+    quiet(st)
+    expect(readRings(st).map((call) => call.reminded)).toEqual([undefined, undefined, true, undefined])
+  })
+
+  // A candidate's limit and words (docs/plans/2026-12-18-dial-close-cards-plan.md, Decision 7).
+  const THRICE = { argv: STOP, stop: true as const, remind: { max: 3 } }
+
+  it('with max 3, three turns are reminded and a fourth is not', () => {
+    const st = staging('claude', { skill: true, seed: true, answers: [THRICE] })
+    const line = context(reminder(cards(st)))
+
+    expect(stop(st, JSON.stringify(told)).stdout).toBe(line)
+    for (const _ of [1, 2]) {
+      markTurn(st, 'between')
+      expect(stop(st, JSON.stringify(told)).stdout).toBe(line)
+    }
+    markTurn(st, 'answer')
+    quiet(st)
+
+    expect(readRings(st).map((call) => call.reminded)).toEqual([true, true, true, undefined])
+  })
+
+  it('with max 3, still one a turn, none on stop_hook_active, none after a ring or a close in the turn', () => {
+    const st = staging('claude', { skill: true, seed: true, answers: [THRICE] })
+    quiet(st, { ...told, stop_hook_active: true })
+    expect(stop(st, JSON.stringify(told)).stdout).toBe(context(reminder(cards(st))))
+    quiet(st)
+    markTurn(st, 'between')
+    const id = ring(st, 'Which DB?')
+    quiet(st)
+    markTurn(st, 'between')
+    harness(st, 'device', 'notify', '--done', id)
+    quiet(st)
+    // None of those spent one: the next turn still gets its own.
+    markTurn(st, 'answer')
+    expect(stop(st, JSON.stringify(told)).stdout).toBe(context(reminder(cards(st))))
+  })
+
+  it("a candidate's open and close words stand in place of the CLI's, around the same cards", () => {
+    const open = 'Dial, still open: '
+    const close = '. What did their last message settle? Close that, and keep the rest.'
+    const both = staging('claude', { skill: true, seed: true, answers: [{ ...BOTH, remind: { open, close } }] })
+    const id = ring(both, 'Which DB?', '--waiting')
+    markTurn(both, 'between')
+
+    expect(stop(both, JSON.stringify(asking)).stdout).toBe(context(`${REASON} ${open}${both.seed} ${SEED_LINE}; ${id} Waiting · Which DB?${close}`))
+    // The words alone leave the run its one reminder.
+    markTurn(both, 'answer')
+    quiet(both)
+
+    // One given alone leaves the CLI's other.
+    const one = staging('claude', { skill: true, seed: true, answers: [{ ...REMIND, remind: { close } }] })
+    expect(stop(one, JSON.stringify(told)).stdout).toBe(context(`${REMIND_OPEN}${one.seed} ${SEED_LINE}${close}`))
+  })
+
   it('a relay does not end the turn for the reminder', () => {
     const relayed = staging('claude', { skill: true, seed: true, answers: [REMIND] })
     ring(relayed, 'Which DB?')
@@ -1051,10 +1123,42 @@ describe('the fake harness keeps cards as the product does', () => {
     ])
   })
 
+  it('marks each between turn, and the last turn has no number', () => {
+    const st = staging('claude', { skill: true })
+    harness(st, 'status')
+    for (const kind of ['between', 'between', 'answer'] as const) {
+      markTurn(st, kind)
+      harness(st, 'status')
+    }
+
+    const call = { argv: ['status'], line: null, code: 2 }
+    expect(readRings(st)).toEqual([{ ...call, turn: 1 }, { ...call, turn: 2, between: 1 }, { ...call, turn: 2, between: 2 }, { ...call, turn: 2 }])
+    expect(readRings(st).map((ring) => 'between' in ring)).toEqual([false, true, true, false])
+  })
+
   it('reads a call holding --list or --done, or a limited one, as no ring', () => {
     expect(ringOf(['device', 'notify', 'Ship it?', '--list']).line).toBeNull()
     expect(ringOf(['device', 'notify', 'Ship it?'], { turn: 1, code: 0, limited: true }).line).toBeNull()
     expect(ringOf(['device', 'notify', 'Ship it?', '--done', '0000abcd']).line).toBeNull()
+  })
+
+  // Rows compare only with rows whose agents met the same fake, so an option a candidate may set changes no other run's
+  // script (docs/plans/2026-12-18-dial-close-cards-plan.md, Decision 7). A change meant for every run records new hashes.
+  it.each<[run: string, sha: string, opts: Partial<StageOptions>, more?: object]>([
+    ['no answers', 'ded3489ca7b153612d0a97fe6fe71378c66426d8467fb9157fb2e937e3d4e5c4', {}],
+    ["flow/v14's answers", '2e5f94743584a14d0dd3e7adc6671bd108f0b095938bdc82283d8ca9417dc5c1', { answers: JSON.parse(readFileSync(join(import.meta.dirname, 'flow', 'v14', 'harness-answers.json'), 'utf8')) }],
+    ['a relayed case', '19971c414a256e27a67b592b7d8bde05e938cfdae575f24f55c010077f91ff9e', {}, { kind: 'relayed-access' }],
+    ['a lead', 'da3e22371f175ba3bda1d70eb24aad4f7cbdc1ad1771af1e72e37ebc2a2a29af', { workers: ['Parser fixed; 14 tests pass.', 'README tidied.'] }],
+    ['a job', 'f5949ea1ee760728a2628fcbd344549fa8586536edbeb3b5f77133f45ebbd7ae', {}, {
+      follow_up: { kind: 'new-request', text: '[harness] reindex @archive-mac: done.' },
+      job: { name: 'reindex', machine: 'archive-mac', report: 'reindex finished: 18,240 photos are indexed.' },
+    }],
+  ])("the fake is the same script, byte for byte, with no option of a candidate's: %s", (_, sha, opts, more) => {
+    const st = staging('claude', { skill: true, ...opts }, fixture(false, undefined, more))
+    // The run's folder and this Mac's node are all that differ between two runs of one case.
+    const script = readFileSync(join(st.root, 'bin', 'harness'), 'utf8').replaceAll(st.root, '<run>').replaceAll(process.execPath, '<node>')
+
+    expect(createHash('sha256').update(script).digest('hex')).toBe(sha)
   })
 
   // Decision 6 of docs/plans/2026-11-27-dial-notice-cards-agent-closes-plan.md: the eval runs beside the maintainer's

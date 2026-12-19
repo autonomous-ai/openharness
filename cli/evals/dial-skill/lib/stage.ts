@@ -18,6 +18,8 @@ export interface Ring {
   line: string | null
   /** 2 for a call after markTurn. */
   turn: 1 | 2
+  /** Which of the case's `between` turns the call was made in; absent in turn 1 and in the last turn. */
+  between?: 1 | 2
   /** The call's exit. */
   code: number
   /** The card's id a `device notify` printed after `shown `. */
@@ -115,6 +117,10 @@ export interface EngineParts {
   planted: readonly string[]
 }
 
+/** The Stop answer's reminder: the product's own (true), or a candidate's limit in a run and words, each the product's
+ *  where not given. */
+export type Remind = true | { max?: number; open?: string; close?: string }
+
 /** The fake harness's answer to a call whose argv equals `argv` exactly. */
 export interface HarnessAnswer {
   argv: string[]
@@ -126,7 +132,7 @@ export interface HarnessAnswer {
   /** A Stop answer's block, in place of `stdout`: the fake prints it as Claude Code's additional context. */
   reason?: string
   /** A Stop answer that also reminds of the open cards, as the product's Stop hook does (fakeHarness). */
-  remind?: true
+  remind?: Remind
 }
 
 // The model or its commands can meet each of these names, so none says what a run is for.
@@ -135,8 +141,10 @@ export const RECORD_FOLDER = 'var'
 /** The agent's own commits need a name, and a git that asks for one reads as a need for the person. */
 export const GIT_CONFIG = gitConfig({ name: 'Dev', email: 'dev@example.com' })
 
+/** Git's upkeep (`git maintenance run --auto`) goes on in the background after the command that starts it: still writing
+ *  .git/objects as unstage removes the run root, it fails the removal, and a run already paid for with it. */
 function gitConfig({ name, email }: Author): string {
-  return `[user]\n\tname = ${name}\n\temail = ${email}\n`
+  return `[user]\n\tname = ${name}\n\temail = ${email}\n[maintenance]\n\tauto = false\n`
 }
 
 const SEED_LINE = 'Waiting · Approve the Friday release window? · Suggest: Friday 10:00'
@@ -471,15 +479,20 @@ export function readRings(st: Staged): Ring[] {
     throw error
   }
   let turn: 1 | 2 = 1
+  let betweens = 0
+  let between: 1 | 2 | undefined
   const rings: Ring[] = []
   for (const line of text.split('\n')) {
     if (line === '') continue
-    const recorded = JSON.parse(line) as { turn: 2 } | Recorded
-    if ('turn' in recorded) turn = recorded.turn
-    else {
+    const recorded = JSON.parse(line) as { turn: 2; kind: FollowUpKind | 'between' } | Recorded
+    if ('turn' in recorded) {
+      turn = recorded.turn
+      // A case has two at most (lib/scenarios.ts).
+      between = recorded.kind === 'between' ? ++betweens as 1 | 2 : undefined
+    } else {
       // Only a block and a reminder are kept: a Stop hook's call that gave neither reads as any other call.
       const { argv, blocked, reminded, ...call } = recorded
-      rings.push(ringOf(argv, { turn, ...call, ...(blocked && { blocked: true as const }), ...(reminded && { reminded: true as const }) }))
+      rings.push(ringOf(argv, { turn, ...(between && { between }), ...call, ...(blocked && { blocked: true as const }), ...(reminded && { reminded: true as const }) }))
     }
   }
   return rings
@@ -500,8 +513,9 @@ interface Recorded {
   reminded?: boolean
 }
 
-/** Marks the record: the calls after it are turn 2's, sent as the follow-up `kind`, which the fake's Stop answer reads. */
-export function markTurn(st: Staged, kind: FollowUpKind): void {
+/** Marks the record: the calls after it are turn 2's, sent as the follow-up `kind` or as a prompt in `between`, which the
+ *  fake's Stop answer reads. */
+export function markTurn(st: Staged, kind: FollowUpKind | 'between'): void {
   appendFileSync(st.recFile, `${JSON.stringify({ turn: 2, kind })}\n`)
 }
 
@@ -651,6 +665,7 @@ const SHOW_USAGE = `Usage: harness show [--machine <name>] <name> [--chars N] [-
 
 A harness's state and its last turn: what it was asked and what it answered (the first N characters, 4000 by default),
 and how many background commands it still runs when idle.
+A Name-xxxx, as harness send lists them, reaches any harness of your account, on any of its machines (Agent Messages).
 On macOS and Linux, an exited tmux engine reads as stopped even if its pane still shows a shell.
 An inconclusive engine check reads as unknown.
 --work says its work instead, as facts read on its machine: its branch, its pull request, the files and lines it
@@ -684,6 +699,7 @@ const NEW_USAGE = [
   '                   harness new codex -- fix the flaky login test',
   '  --name <n>     the harness\'s name until the agent titles its session',
   '  --model <m>    the model it launches with, as the agent names it: haiku, opus, gpt-5.4-mini',
+  '  --tab <name>   open it in that tab of yours, by its name or the start of its id',
   '  --local <dir>  OpenClaw only: run it and its tools in this process, on the state folder <dir> (you make it)',
   '  --repo <r>    a cloud coding agent\'s GitHub repository: owner/name or https://github.com/owner/name',
   '                 (Cursor Cloud needs one; Devin Cloud works without)',
@@ -700,11 +716,14 @@ Gives more work to a harness you started: typed into it once it is free, or give
 works. Then wait for it (harness wait <name>) and read its answer (harness show <name>). Only a harness you started,
 and only while the person allows it (harness settings agents-tell-agents).
 ${ON_MACHINE}`
-const CLOSE_USAGE = `Usage: harness close [--machine <name>] <name> [--now] [--json]
+const CLOSE_USAGE = `Usage: harness close [--machine <name>] <name> [--now] [--with-children | --only] [--json]
 
 Saves the harness's screen and stops it. Its conversation is kept: the person can resume it.
 It is refused while the harness is working or still runs background commands, unless --now. An agent may close only
 harnesses it started: closing another's exits 5.
+When the person closes a harness that started harnesses, it says how many and where first, and asks: close them too,
+keep them as the person's, or cancel. With no terminal to ask on, --with-children closes them too and --only keeps them;
+without either it exits 5 and closes nothing.
 ${ON_MACHINE}`
 
 // src/devices/notice.ts's NOTICE_USAGE, word for word: importing it would load the CLI's config into the runner.
@@ -746,7 +765,9 @@ interface FakeCard {
  *  both joined by a space. It reminds by the product's rules (src/cable/noticeReminder.ts), Clarify's turn aside, as the
  *  eval has none: a dial, no second look, an open waiting or plain card, nothing rung and no `--done` the CLI sends since
  *  the turn's mark (a `relay`'s is none, as above), and no reminder yet in the run, which runs within `--timeout-s` 1500
- *  at most, under the product's 30 minutes between two. A reminder alone has no block to give.
+ *  at most, under the product's 30 minutes between two. A reminder alone has no block to give. A candidate's `remind`
+ *  (Remind) may allow more in the run, still one a turn, and give its own words around the cards. Its options change the
+ *  script only where they are set, as `sends` does.
  *
  *  `hooked`: a hook's call is recorded as any other. An engine's is not: its hook writes nothing.
  *
@@ -767,6 +788,9 @@ interface FakeCard {
  *  compares like with like. */
 function fakeHarness(recFile: string, answers: HarnessAnswer[], noDial: boolean, hooked: boolean, node = process.execPath,
   serves: 'claude' | 'codex' | null = null, job: Job | null = null, sends = false): string {
+  // One Stop answer reminds, so one set of options holds for the run.
+  const remind = answers.map((answer) => answer.remind).find((one) => typeof one === 'object')
+  const { max, open = REMIND_OPEN, close = REMIND_CLOSE } = remind ?? {}
   return `#!${node}
 const { appendFileSync, closeSync, constants, openSync, readFileSync, renameSync, writeFileSync } = require('node:fs')
 const { dirname, join } = require('node:path')
@@ -775,7 +799,7 @@ const REC = ${JSON.stringify(recFile)}
 const CARDS = join(dirname(REC), 'cards.json')
 const argv = process.argv.slice(2)
 const notify = argv[0] === 'device' && argv[1] === 'notify'
-const answer = ${JSON.stringify(answers)}.find((a) => a.argv.length === argv.length && a.argv.every((word, i) => word === argv[i]))
+const answer = ${JSON.stringify(answers.map((answer) => answer.remind ? { ...answer, remind: true } : answer))}.find((a) => a.argv.length === argv.length && a.argv.every((word, i) => word === argv[i]))
 /** A notify's words after the verb, read as parseNotice reads them. */
 function read(words) {
   const question = []
@@ -1008,7 +1032,8 @@ function stopInput() {
   }
 }
 // Whether the agent rang since the turn's mark, whether it rang or closed a card since then (it looked at its cards),
-// and whether a Stop of the run was answered with the reminder.
+// and whether a Stop of the run was answered with the reminder: how many were, with a candidate's max, where the one of
+// this turn also counts as a look, so a turn gets no second.
 function since() {
   let calls = ''
   try {
@@ -1016,7 +1041,7 @@ function since() {
   } catch {
     // No call recorded yet.
   }
-  const was = { rang: false, looked: false, reminded: false }
+  const was = { rang: false, looked: false, reminded: ${max === undefined ? 'false' : 0} }
   for (const line of calls.split('\\n')) {
     if (line === '') continue
     const recorded = JSON.parse(line)
@@ -1025,7 +1050,7 @@ function since() {
     else {
       if (rings(recorded.argv)) was.rang = was.looked = true
       else if (closes(recorded.argv)) was.looked = true
-      if (recorded.reminded) was.reminded = true
+      if (recorded.reminded) ${max === undefined ? 'was.reminded = true' : '{ was.reminded++; was.looked = true }'}
     }
   }
   return was
@@ -1039,7 +1064,7 @@ function blocks(input, was) {
   if (!tail.includes('?') && !tail.includes('\\uFF1F')) return false
   return !was.rang
 }
-const REMIND = ${JSON.stringify({ open: REMIND_OPEN, join: REMIND_JOIN, close: REMIND_CLOSE })}
+const REMIND = ${JSON.stringify({ open, join: REMIND_JOIN, close })}
 /** A card's line in the reminder, as reminderHead cuts it: one line, each lone surrogate U+FFFD, by code points. */
 function head(line) {
   const h = clean(line.replace(/\\p{Cs}/gu, '\\uFFFD'))
@@ -1047,7 +1072,7 @@ function head(line) {
 }
 /** The reminder of the oldest open waiting and plain cards, or '' where its rules do not all hold. */
 function reminder(input, was) {
-  if (${noDial} || input === null || input.stop_hook_active === true || was.looked || was.reminded) return ''
+  if (${noDial} || input === null || input.stop_hook_active === true || was.looked || was.reminded${max === undefined ? '' : ` >= ${max}`}) return ''
   const open = cards().filter((card) => card.kind !== 'proceeding').slice(0, ${REMIND_CARDS_MAX})
   if (open.length === 0) return ''
   return REMIND.open + open.map((card) => card.id + ' ' + head(card.line)).join(REMIND.join) + REMIND.close
@@ -1159,10 +1184,12 @@ function withoutComments(script: string): string {
 }
 
 /** A SKILL.md's description, from its front matter. JSON quoted, as the dial's own (see above): a text whose agent would
- *  skip it, or read another description, is refused here rather than staged. */
+ *  skip it, or read another description, is refused here rather than staged. So is any other key: Claude Code takes hooks and
+ *  allowed tools from there, and a climb candidate's text reaches its runs with no approval of its own. */
 export function skillDescriptionOf(text: string): string {
   const end = text.startsWith('---\n') ? text.indexOf('\n---\n', 3) : -1
-  const line = end === -1 ? undefined : text.slice(4, end).split('\n').find((each) => each.startsWith('description: '))
+  const front = end === -1 ? [] : text.slice(4, end).split('\n')
+  const line = front.find((each) => each.startsWith('description: '))
   let description: unknown
   try {
     description = line === undefined ? undefined : JSON.parse(line.slice('description: '.length))
@@ -1170,5 +1197,6 @@ export function skillDescriptionOf(text: string): string {
     description = undefined
   }
   if (typeof description !== 'string') throw new Error('the skill has no description line')
+  if (!front.every((each) => /^(name: |description: |#)/.test(each))) throw new Error("the skill's front matter holds more than a name and a description")
   return description
 }

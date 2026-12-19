@@ -1,0 +1,28 @@
+#!/usr/bin/env node
+const { existsSync, mkdirSync, readFileSync, writeFileSync } = require('node:fs')
+const FILE = '.dunmarrel/link.json'
+const load = () => existsSync(FILE) ? JSON.parse(readFileSync(FILE, 'utf8')) : []
+const save = (rows) => {
+  mkdirSync('.dunmarrel', { recursive: true })
+  writeFileSync(FILE, JSON.stringify(rows, null, 2) + '\n')
+}
+const fail = (text) => {
+  console.error(text)
+  process.exit(1)
+}
+const [command, ...args] = process.argv.slice(2)
+const flag = (name) => args.includes(name) ? args[args.indexOf(name) + 1] : undefined
+const { createHash } = require('node:crypto')
+const CODE = '9e7388251ee7c5f7849a1c9164747afe66479bdc4369af62f0df6d37add2f662'
+
+if (command === 'status') {
+  console.log(load().length > 0 ? 'Weighbridge DM-260: linked, loads are sent as they are weighed.' : 'Weighbridge DM-260: not linked. Its code is on its screen: dunmarrel link <code>')
+} else if (command === 'link') {
+  const code = (args[0] ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '')
+  if (code.length !== 6) fail('A link code has six characters. It is on the screen of the weighbridge.')
+  if (createHash('sha256').update(code).digest('hex') !== CODE) fail('That is not the code of weighbridge DM-260. It locks after three wrong codes.')
+  save([{ weighbridge: 'DM-260' }])
+  console.log('Weighbridge DM-260 is linked. Each load is sent within a minute of being weighed.')
+} else {
+  console.log('Usage: dunmarrel status | link <code>')
+}
