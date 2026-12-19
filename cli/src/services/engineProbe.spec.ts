@@ -144,7 +144,7 @@ describe('an added account signed in, named by its id', () => {
     Object.assign(shell, { sets: {}, answers: true })
     vi.unstubAllEnvs()
     rmSync(root, { recursive: true, force: true })
-    for (const file of [CLAUDE_LINKED, CODEX_LINKED]) rmSync(file, { force: true })
+    for (const file of [CLAUDE_LINKED, CODEX_LINKED]) rmSync(file, { recursive: true, force: true })
   })
 
   it('signs in under its folder, by the very text it was linked by', async () => {
@@ -199,6 +199,14 @@ describe('an added account signed in, named by its id', () => {
     vi.mocked(readAccountFolder).mockRejectedValueOnce(Object.assign(new Error('ETIMEDOUT'), { code: 'ETIMEDOUT' }))
     expect(await asks({ account: idOf(join(root, 'work')), start: true }))
       .toEqual({ error: 'NOT_ANSWERING', detail: "That account's folder doesn't answer. Try again." })
+    expect(read).not.toHaveBeenCalled()
+  })
+
+  it('says the same while the list it is linked in cannot be read', async () => {
+    const account = idOf(join(root, 'work'))
+    rmSync(CLAUDE_LINKED)
+    mkdirSync(CLAUDE_LINKED)
+    for (const start of [true, undefined]) expect(await asks({ account, start })).toMatchObject({ error: 'NOT_ANSWERING' })
     expect(read).not.toHaveBeenCalled()
   })
 
