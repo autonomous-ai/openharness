@@ -50,7 +50,10 @@ export function orNothing<T>(asked: Promise<T>): Promise<T | undefined> {
 /** Copies a session. A transcript already there is replaced only when the conversation in it is the beginning of this one,
  *  else nothing is written (`other_copy`). So says the copy too when it changed until that one is whole, which takes seconds
  *  for a large one: the next copy judges it anew. A file beside it is replaced whatever it holds, and one that is only there
- *  stays, but for those that are `done`. */
+ *  stays, but for those that are `done`.
+ *
+ *  One copy runs at a time, which is for the caller's queue to see to: two at once that share a file, as two forks do their
+ *  parent, write the same half file and fail each other. */
 export async function copySession({ transcript, others, done = [], isTalk }: SessionFiles): Promise<SessionCopied> {
   const started = performance.now()
   const took = (): number => Math.round(performance.now() - started)
