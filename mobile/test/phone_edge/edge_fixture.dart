@@ -317,8 +317,11 @@ class EdgeApi extends ApiClient {
       null;
 
   @override
-  Future<String> transcribeVoice(Uint8List wav, {required String lang}) async =>
-      '';
+  Future<({String transcript, bool fallback})> transcribeVoice(
+    Uint8List wav, {
+    required String lang,
+    bool fallback = false,
+  }) async => (transcript: '', fallback: false);
 }
 
 /// Linking a computer by password or by code, answered by the test: [error] when set, else

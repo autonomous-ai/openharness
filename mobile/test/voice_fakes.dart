@@ -49,19 +49,29 @@ class FakeVoiceRecorder implements VoiceRecorder {
 }
 
 /// The backend's `/api/voice/stt`: answers each recording with the next of
-/// [replies], or with [pending] held open until the test completes it.
+/// [replies], or with [pending] held open until the test completes it — every
+/// answer offering the second transcriber when [offersFallback] says so.
 class FakeTranscriber {
   final List<String> replies = [];
-  final List<({int bytes, String lang})> calls = [];
+  final List<({int bytes, String lang, bool fallback})> calls = [];
   Completer<String>? pending;
   bool fails = false;
+  bool offersFallback = false;
 
-  Future<String> call(Uint8List wav, String lang) async {
-    calls.add((bytes: wav.length, lang: lang));
+  Future<({String transcript, bool fallback})> call(
+    Uint8List wav,
+    String lang, {
+    required bool fallback,
+  }) async {
+    calls.add((bytes: wav.length, lang: lang, fallback: fallback));
     if (fails) throw Exception('HTTP 502');
     final held = pending;
-    if (held != null) return held.future;
-    return replies.isEmpty ? '' : replies.removeAt(0);
+    final words = held != null
+        ? await held.future
+        : replies.isEmpty
+        ? ''
+        : replies.removeAt(0);
+    return (transcript: words, fallback: offersFallback);
   }
 }
 

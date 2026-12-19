@@ -11,7 +11,12 @@ import 'voice_notice.dart';
 import 'voice_recorder.dart';
 
 /// Turns one WAV recording into the words in it — `ApiClient.transcribeVoice`.
-typedef VoiceTranscriber = Future<String> Function(Uint8List wav, String lang);
+typedef VoiceTranscriber =
+    Future<({String transcript, bool fallback})> Function(
+      Uint8List wav,
+      String lang, {
+      required bool fallback,
+    });
 
 enum VoiceInputStatus {
   /// Not recording. What was heard so far stays.
@@ -126,6 +131,12 @@ class VoiceInputController extends ChangeNotifier {
   VoiceInputStatus get status => _status;
   String get transcript => _heard;
   String? get notice => _notice;
+
+  /// An empty take is with the backend's second transcriber — the one wait a swipe down on the
+  /// mic can call off, as it can a take being recorded: it runs up to 90 s.
+  bool get tryingAgain =>
+      _status == VoiceInputStatus.transcribing &&
+      _notice == VoiceNotice.tryingAgain;
 
   /// How loud the microphone is right now, 0…1 — what the waveform beside the
   /// mic draws while a take is recorded. Silence from a recorder that has no
@@ -425,7 +436,18 @@ class VoiceInputController extends ChangeNotifier {
         return _Take.failed;
       }
       final language = _language.value;
-      final words = await transcriber(recording.wav, language);
+      var answer = await transcriber(recording.wav, language, fallback: false);
+      // A heard take that came back empty goes up once more, to the second transcriber the
+      // backend offers for it — as the daemon's `again` does for the devices (#5723).
+      if (answer.transcript.isEmpty && answer.fallback && take == _take) {
+        appLog.info('voice', 'stt[$language]: empty, asking the fallback');
+        _setStatus(
+          VoiceInputStatus.transcribing,
+          notice: VoiceNotice.tryingAgain,
+        );
+        answer = await transcriber(recording.wav, language, fallback: true);
+      }
+      final words = answer.transcript;
       // The count, never the words: a transcript is what someone said.
       appLog.info('voice', 'stt[$language]: ${words.length} chars');
       if (take != _take) return _Take.failed;
@@ -510,12 +532,16 @@ class VoiceInputController extends ChangeNotifier {
   /// one is not a report of something that just happened; it is the standing
   /// reason the mic cannot be used, and the row is the only place that says so.
   /// Everything else is transient and goes.
+  ///
+  /// ⚠️ **So does [VoiceNotice.tryingAgain] stay, while the take is transcribing.** It says why
+  /// the mic is still busy, for as long as the second transcriber takes — up to 90 s.
   void _restartNoticeTimer() {
     _noticeLimit?.cancel();
     _noticeLimit = null;
     if (_disposed ||
         _notice == null ||
-        _status == VoiceInputStatus.unavailable) {
+        _status == VoiceInputStatus.unavailable ||
+        _status == VoiceInputStatus.transcribing) {
       return;
     }
     _noticeLimit = Timer(noticeLinger, () {

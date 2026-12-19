@@ -67,7 +67,7 @@ class SampleApiClient extends ApiClient {
   final List<Machine> Function() machinesOnFile;
 
   /// What a voice take said — see `sample_voice.dart`.
-  final Future<String> Function() transcribe;
+  final Future<({String transcript, bool fallback})> Function() transcribe;
 
   @override
   Future<Map<String, dynamic>?> me() async => null;
@@ -105,8 +105,11 @@ class SampleApiClient extends ApiClient {
       null;
 
   @override
-  Future<String> transcribeVoice(Uint8List wav, {required String lang}) =>
-      transcribe();
+  Future<({String transcript, bool fallback})> transcribeVoice(
+    Uint8List wav, {
+    required String lang,
+    bool fallback = false,
+  }) => transcribe();
 }
 
 /// The app's state for sample mode: the ordinary [AppNotifier], fed by machines that answer
@@ -134,7 +137,7 @@ class SampleNotifier extends AppNotifier {
   factory SampleNotifier({
     required WsConn Function(String machineId) connections,
     required List<Machine> Function() machinesOnFile,
-    required Future<String> Function() transcribe,
+    required Future<({String transcript, bool fallback})> Function() transcribe,
   }) {
     final storage = SampleMemoryStore();
     final session = AuthSession(storage: storage);

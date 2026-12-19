@@ -19,5 +19,9 @@ abstract final class VoiceNotice {
 
   static const notTranscribed = "Couldn't transcribe · tap the mic again";
 
+  /// An empty take gone up again, to the backend's second transcriber: up to
+  /// 90 s, so the row says why the mic is still busy.
+  static const tryingAgain = 'Trying again · audio is kept';
+
   static const notSent = "Not sent · terminal isn't taking input";
 }

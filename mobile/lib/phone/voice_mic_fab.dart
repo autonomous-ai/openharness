@@ -140,7 +140,8 @@ class _VoiceMicFabState extends State<VoiceMicFab>
       onHoldFinish: action.onHoldFinish,
       working: widget.working,
       level: voice.level,
-      onSwipeDown: voice.status == VoiceInputStatus.listening
+      onSwipeDown:
+          voice.status == VoiceInputStatus.listening || voice.tryingAgain
           ? voice.clear
           : null,
     );

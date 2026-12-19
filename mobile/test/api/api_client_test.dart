@@ -49,6 +49,7 @@ class _Backend implements HttpClientAdapter {
       body,
       host: options.uri.host,
       followRedirects: options.followRedirects,
+      receiveTimeout: options.receiveTimeout,
     );
     final index = requests.length;
     requests.add(request);
@@ -76,9 +77,11 @@ class _Request {
     this.body, {
     this.host = '',
     this.followRedirects = true,
+    this.receiveTimeout,
   });
   final String method, path, host;
   final bool followRedirects;
+  final Duration? receiveTimeout;
   final Map<String, String> query;
   final _Headers headers;
   final List<int> body;
@@ -394,14 +397,16 @@ void main() {
         backend.answer = (_, _) =>
             (status: 200, body: ok({'transcript': '  hello there \n'}));
         final wav = Uint8List.fromList(List.generate(64, (i) => i));
-        final text = await client(_Tokens(['t']))
+        final answer = await client(_Tokens(['t']))
             .transcribeVoice(wav, lang: 'de');
-        expect(text, 'hello there');
+        expect(answer.transcript, 'hello there');
+        expect(answer.fallback, isFalse);
         final sent = backend.requests.single;
         expect(sent.path, '/api/voice/stt');
         expect(sent.query, {'lang': 'de'});
         expect(sent.headers.contentType!.mimeType, 'multipart/form-data');
         expect(latin1.decode(sent.body), contains('filename="voice.wav"'));
+        expect(sent.receiveTimeout, const Duration(minutes: 2));
       },
     );
 
@@ -413,7 +418,9 @@ void main() {
             : (status: 200, body: ok({'transcript': 'ok'}));
         final wav = Uint8List.fromList(List.filled(128, 7));
         expect(
-          await client(_Tokens(['a', 'b'])).transcribeVoice(wav, lang: 'en'),
+          (await client(
+            _Tokens(['a', 'b']),
+          ).transcribeVoice(wav, lang: 'en')).transcript,
           'ok',
         );
         expect(backend.requests[1].body, backend.requests[0].body);
@@ -424,7 +431,33 @@ void main() {
       backend.answer = (_, _) => (status: 200, body: ok(<String, Object?>{}));
       expect(
         await client(_Tokens(['t'])).transcribeVoice(Uint8List(4), lang: 'en'),
-        '',
+        (transcript: '', fallback: false),
+      );
+    });
+
+    test('an answer offering the second transcriber says so', () async {
+      backend.answer = (_, _) => (
+        status: 200,
+        body: ok({'transcript': '', 'lang': 'vi', 'fallback': true}),
+      );
+      expect(
+        await client(_Tokens(['t'])).transcribeVoice(Uint8List(4), lang: 'vi'),
+        (transcript: '', fallback: true),
+      );
+    });
+
+    test('a take sent again asks for the second transcriber', () async {
+      backend.answer = (_, _) =>
+          (status: 200, body: ok({'transcript': 'xin chào', 'fallback': true}));
+      final answer = await client(_Tokens(['t']))
+          .transcribeVoice(Uint8List(4), lang: 'vi', fallback: true);
+      expect(answer.transcript, 'xin chào');
+      expect(backend.requests.single.query, {'lang': 'vi', 'fallback': '1'});
+      // The second transcriber may take 90 s on a five-minute clip before the
+      // backend falls through to the first.
+      expect(
+        backend.requests.single.receiveTimeout,
+        const Duration(minutes: 3),
       );
     });
   });

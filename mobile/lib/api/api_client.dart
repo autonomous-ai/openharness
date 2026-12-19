@@ -485,7 +485,14 @@ class ApiClient {
   ///
   /// [lang] must be one the backend serves (`VOICE_WAV_LANGS` in the backend's
   /// `lib/deepgramWav.ts`); anything else is transcribed as English there.
-  Future<String> transcribeVoice(Uint8List wav, {required String lang}) async {
+  ///
+  /// The answer's `fallback` says the backend offers a second transcriber for this clip; with
+  /// [fallback] the clip goes to that one first (`fallback=1`).
+  Future<({String transcript, bool fallback})> transcribeVoice(
+    Uint8List wav, {
+    required String lang,
+    bool fallback = false,
+  }) async {
     final body = multipartFileBody(
       field: 'file',
       filename: 'voice.wav',
@@ -495,18 +502,23 @@ class ApiClient {
     );
     final res = await _dio.post(
       '/api/voice/stt',
-      queryParameters: {'lang': lang},
+      queryParameters: {'lang': lang, if (fallback) 'fallback': '1'},
       data: body.bytes,
       options: Options(
         contentType: body.contentType,
         // A take can run five minutes — megabytes on a phone connection — and
         // the backend waits on the transcription provider before it answers.
+        // The second transcriber gets 90 s on a five-minute clip before the
+        // backend falls through to the first, so that call waits longer.
         sendTimeout: const Duration(minutes: 2),
-        receiveTimeout: const Duration(minutes: 2),
+        receiveTimeout: Duration(minutes: fallback ? 3 : 2),
       ),
     );
     final data = unwrapApiResponse(res) as Map<String, dynamic>;
-    return (data['transcript'] as String? ?? '').trim();
+    return (
+      transcript: (data['transcript'] as String? ?? '').trim(),
+      fallback: data['fallback'] == true,
+    );
   }
 }
 

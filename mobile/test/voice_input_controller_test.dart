@@ -172,6 +172,156 @@ void main() {
     expect(voice.notice, VoiceNotice.noSound);
   });
 
+  group('an empty take the backend offers to hear again', () {
+    setUp(() => backend.offersFallback = true);
+
+    test('goes up once more to the second transcriber, and its words are sent '
+        'once', () async {
+      backend.replies.addAll(['', 'xin chào']);
+      await voice.startListening();
+
+      final delivered = <String>[];
+      await voice.submit((text) async {
+        delivered.add(text);
+        return true;
+      });
+
+      expect(backend.calls.map((call) => call.fallback), [false, true]);
+      expect(backend.calls.last.bytes, backend.calls.first.bytes);
+      expect(delivered, ['xin chào']);
+      expect(voice.notice, isNull);
+    });
+
+    test('empty again is nothing heard, and not tried a third time', () async {
+      await voice.startListening();
+
+      await voice.stopListening();
+
+      expect(backend.calls, hasLength(2));
+      expect(voice.transcript, isEmpty);
+      expect(voice.notice, VoiceNotice.nothingHeard);
+    });
+
+    /// Stops the take with the first answer empty, and returns the second
+    /// upload held open, the stop still waiting on it.
+    Future<(Future<void>, Completer<String>)> heardAgain(
+      Future<void> Function() end,
+    ) async {
+      final first = backend.pending = Completer<String>();
+      await voice.startListening();
+      final ending = end();
+      await Future<void>.delayed(Duration.zero);
+      final again = backend.pending = Completer<String>();
+      first.complete('');
+      await Future<void>.delayed(Duration.zero);
+      expect(backend.calls.map((call) => call.fallback), [false, true]);
+      expect(voice.status, VoiceInputStatus.transcribing);
+      return (ending, again);
+    }
+
+    test('says it is trying again for as long as that runs, and stops when it '
+        'answers', () {
+      fakeAsync((async) {
+        final first = backend.pending = Completer<String>();
+        unawaited(voice.startListening());
+        async.flushMicrotasks();
+        unawaited(voice.stopListening());
+        async.flushMicrotasks();
+        expect(voice.notice, isNull);
+
+        final again = backend.pending = Completer<String>();
+        first.complete('');
+        async.flushMicrotasks();
+        expect(voice.notice, VoiceNotice.tryingAgain);
+
+        // The second transcriber's whole deadline, well past [noticeLinger].
+        async.elapse(const Duration(seconds: 90));
+        expect(voice.status, VoiceInputStatus.transcribing);
+        expect(voice.notice, VoiceNotice.tryingAgain);
+
+        again.complete('ship it');
+        async.flushMicrotasks();
+        expect(voice.notice, isNull);
+        expect(voice.transcript, 'ship it');
+      });
+    });
+
+    test('a page left while it is heard again sends nothing, and nothing '
+        'throws', () async {
+      final delivered = <String>[];
+      final (submitting, again) = await heardAgain(
+        () => voice.submit((text) async {
+          delivered.add(text);
+          return true;
+        }),
+      );
+
+      voice.dispose();
+      again.complete('never mind');
+      await submitting;
+      expect(delivered, isEmpty);
+
+      // A fresh one for tearDown to dispose: this one is gone with its page.
+      voice = VoiceInputController(
+        transcriber: backend.call,
+        recorder: recorder,
+        language: language,
+      );
+    });
+
+    test('a second upload that fails is not transcribed', () async {
+      final (stopping, again) = await heardAgain(voice.stopListening);
+
+      again.completeError(Exception('HTTP 502'));
+      await stopping;
+
+      expect(voice.transcript, isEmpty);
+      expect(voice.notice, VoiceNotice.notTranscribed);
+    });
+
+    test('a take dropped while it is heard again sends nothing', () async {
+      final delivered = <String>[];
+      final (submitting, again) = await heardAgain(
+        () => voice.submit((text) async {
+          delivered.add(text);
+          return true;
+        }),
+      );
+
+      voice.clear();
+      again.complete('never mind');
+      await submitting;
+
+      expect(delivered, isEmpty);
+      expect(voice.transcript, isEmpty);
+      expect(voice.isIdle, isTrue);
+    });
+
+    test('a silent take is still said so, and nothing is uploaded', () async {
+      recorder.captured = (
+        wav: Uint8List(44),
+        length: const Duration(seconds: 3),
+        peak: VoiceInputController.silencePeak - 1,
+      );
+      await voice.startListening();
+
+      await voice.stopListening();
+
+      expect(backend.calls, isEmpty);
+      expect(voice.notice, VoiceNotice.noSound);
+    });
+  });
+
+  test('an empty take the backend does not offer to hear again is nothing '
+      'heard, after one upload', () async {
+    await voice.startListening();
+
+    await voice.stopListening();
+
+    expect(backend.calls.single.fallback, isFalse);
+    expect(voice.notice, VoiceNotice.nothingHeard);
+  });
+
   test('send hands over everything heard and empties the transcript', () async {
     backend.replies.add('open a PR');
     await voice.startListening();
