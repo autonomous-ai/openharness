@@ -56,12 +56,12 @@ static void page_went(ht_needs_t *n, bool was_open, bool sent, bool open, uint32
             if (n->row[i].state == HT_NEED_OPENED) n->row[i].state = HT_NEED_ASIDE;
     }
 }
-// The ms from `then` to `now` on this Pro's clock. A time ahead of now reads 0: pro_app_tick reads the clock before it
-// takes the lock a frame lands under.
+// The ms from `then` to `now` on this Pro's clock, up to 49.7 days: a quiet link sends no frame for weeks. A time up to
+// a minute ahead reads 0: pro_app_tick reads the clock before it takes the lock a frame lands under.
 static uint32_t since(uint32_t now, uint32_t then)
 {
-    const int32_t d = (int32_t)(now - then);
-    return d > 0 ? (uint32_t)d : 0;
+    const uint32_t d = now - then;
+    return d > UINT32_MAX - 60000u ? 0 : d;
 }
 bool ht_needs_replace(ht_needs_t *n, const ht_need_t *rows, int count, int total, uint32_t now)
 {
@@ -98,7 +98,7 @@ bool ht_needs_replace(ht_needs_t *n, const ht_need_t *rows, int count, int total
             if (old_state[j] == HT_NEED_OPENED || old_state[j] == HT_NEED_ASIDE) row->state = old_state[j];
             row->scroll = old_scroll[j];
             // When it asked does not move: a later frame's whole seconds would turn 4m back to 3m. Its pair walks forward
-            // by the whole seconds since, the ms left in got_ms, so the time since is one frame's gap, never 49.7 days.
+            // by the whole seconds since, the ms left in got_ms, so the time since is one frame's gap (up to 49.7 days).
             const uint32_t on = since(now, old_got[j]) / 1000u;
             row->age_s = old_age[j] + on < HT_NEEDS_AGE_MAX_S ? old_age[j] + on : HT_NEEDS_AGE_MAX_S;
             row->got_ms = old_got[j] + on * 1000u;

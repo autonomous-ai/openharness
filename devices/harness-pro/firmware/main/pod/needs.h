@@ -86,8 +86,8 @@ bool ht_need_proceeds(const ht_need_t *);
 // row rings.
 bool ht_needs_replace(ht_needs_t *, const ht_need_t *rows, int count, int total, uint32_t now);
 // The row's age at `now`, in ms: its age_s and the time since got_ms on this Pro's clock, across the clock's wrap (a frame
-// walks the pair forward, so that is one frame's gap; a time ahead of got_ms reads 0). 64 bits: 99 days of ms do not
-// fit 32.
+// walks the pair forward, so that is one frame's gap, up to 49.7 days on a quiet link; a time up to a minute ahead of
+// got_ms reads 0). 64 bits: 99 days of ms do not fit 32.
 uint64_t ht_need_age_ms(const ht_need_t *, uint32_t now);
 // The ✕ cleared the row of `id` (#5179): it leaves the list at once, `count` and `total` one less, and its send, `Again`
 // and line with it. An open page goes to the next row that does not proceed, after it first, then before it, whatever its
