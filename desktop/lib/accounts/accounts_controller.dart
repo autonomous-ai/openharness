@@ -358,6 +358,7 @@ class AccountsController extends ChangeNotifier {
       final account = answer['account'];
       final id = account is Map ? account['id'] : null;
       if (id is! String) {
+        _readIfUnsure(machineId, answer);
         return (id: null, error: addError(answer, engine, _nameOf(machineId)));
       }
       if (path == null) _adding.remove((machineId, engine));
@@ -423,6 +424,7 @@ class AccountsController extends ChangeNotifier {
     final answer = await _ask(machineId, 'accounts_remove', {'id': account.id});
     // One that is gone already is what was asked for.
     if (answer['ok'] != true && answer['error'] != 'NOT_FOUND') {
+      _readIfUnsure(machineId, answer);
       return removeError(
         answer,
         account,
@@ -625,6 +627,13 @@ class AccountsController extends ChangeNotifier {
     unawaited(refresh(machineId));
   }
 
+  /// A change that got no [answer] may have been made all the same.
+  void _readIfUnsure(String machineId, Map<String, dynamic> answer) {
+    if (answer['error'] == 'UNREACHABLE' && _machines.containsKey(machineId)) {
+      _readAfresh(machineId);
+    }
+  }
+
   /// Shows [answer], unless one asked for later is shown already or the computer has gone since.
   void _take(
     String machineId,
@@ -696,6 +705,7 @@ class AccountsController extends ChangeNotifier {
       _changes.remove(change);
       _changed();
       if (answer['error'] == 'NOT_FOUND') _readAfresh(machineId);
+      _readIfUnsure(machineId, answer);
       return updateError(gone ? _unreachable : answer, _nameOf(machineId));
     }
     change?.done = true;

@@ -1330,26 +1330,26 @@ void main() {
 
   test('a change that got no answer has the list read afresh', () async {
     for (final (change, done)
-        in <(Future<Object?> Function(_Fixture), List<Object?>)>[
+        in <(Future<Object?> Function(_Fixture, EngineAccount), List<Object?>)>[
           (
-            (f) => f.controller.use('studio', f.account('work')),
+            (f, work) => f.controller.use('studio', work),
             [
               {..._default, 'inUse': false},
               {..._work, 'inUse': true},
             ],
           ),
           (
-            (f) => f.controller.remove('studio', f.account('work')),
+            (f, work) => f.controller.remove('studio', work),
             [_default],
           ),
           (
-            (f) => f.controller.add('studio', AccountEngine.claude),
+            (f, _) => f.controller.add('studio', AccountEngine.claude),
             [_default, _work, _lab],
           ),
         ]) {
       final f = _Fixture();
       await f.has('studio', [_default, _work]);
-      final asked = change(f);
+      final work = f.account('work'), asked = change(f, work);
       await f.answer(1, {'error': 'UNREACHABLE'});
       await asked;
       expect(f.ids(), ['default', 'work']);
@@ -1361,7 +1361,7 @@ void main() {
       expect(f.account('default').inUse, (done.first as Map)['inUse']);
       // One that was never sent has nothing to read.
       f.online['studio'] = false;
-      await change(f);
+      await change(f, work);
       expect(f.lists, hasLength(2));
     }
   });
