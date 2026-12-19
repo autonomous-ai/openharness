@@ -33,6 +33,9 @@ typedef _Json = Map<String, dynamic>;
 /// The folder of [name]'s account; System default has none.
 String _folder(String name) => '/made/up/$name';
 
+/// Codex's own folder, which the row of every Codex agent names, also on System default.
+const _codexHome = '/made/up/.codex';
+
 String _id(String name, {String on = 'studio', String engine = 'claude'}) =>
     swarmProfileId(on, engine, name == 'default' ? name : _folder(name));
 
@@ -97,8 +100,11 @@ class _Computer extends WsConn {
   /// Why it takes no pick.
   String? refusesUse;
 
-  /// The account whose folder the folder `link` leads to, by a name of [_folder]. Null: it doesn't say.
-  String? linked;
+  /// The account it says an agent runs on, by the agent. Null: it answers that with its list, as a Harness from before has it.
+  Map<String, String?>? runsOn;
+
+  /// The agents it was asked that of.
+  final located = <Object?>[];
 
   late final inUse = {
     if (claude.isNotEmpty) 'claude': claude.first['id'],
@@ -129,15 +135,6 @@ class _Computer extends WsConn {
   }) async {
     if (type == 'agent_retarget') asked.add([type, payload]);
     if (type == 'grid_models_list') return _models;
-    if (type == 'claude_profiles_list' && linked != null) {
-      return {
-        'profiles': [
-          for (final path in payload['observedPaths'] as List)
-            if (path == _folder('link'))
-              {'path': path, 'id': _id(linked!, on: machineId)},
-        ],
-      };
-    }
     if (!type.startsWith('accounts_')) return const {};
     if (refuses case final error?) _refuse(type, {'error': error});
     switch (type) {
@@ -153,6 +150,13 @@ class _Computer extends WsConn {
         await thinking?.future;
         if (refusesUse case final error?) _refuse(type, {'error': error});
         inUse['${payload['engine']}'] = payload['id'];
+      case 'accounts_list' when payload.containsKey('agentId'):
+        located.add(payload['agentId']);
+        if (runsOn case final runsOn?) {
+          final agent = '${payload['agentId']}';
+          if (!runsOn.containsKey(agent)) _refuse(type, {'error': 'NOT_FOUND'});
+          return {'agentId': agent, 'account': runsOn[agent]};
+        }
       case 'accounts_list':
         if (payload['refresh'] case final String id) refreshed.add(id);
     }
@@ -348,7 +352,10 @@ class _Window {
           'name': 'Builder $id',
           'engine': engine,
           'terminal': {'available': true},
-          if (account != 'default') '${engine}Home': _folder(account),
+          if (account != 'default')
+            '${engine}Home': _folder(account)
+          else if (engine == 'codex')
+            'codexHome': _codexHome,
           if (model != null)
             'grid': {'model': model, 'baseUrl': 'http://localhost:1/v1'},
           'accountState': ?says,
@@ -1106,7 +1113,7 @@ void main() {
     testWidgets('a folder that is a link is the account it leads to', (
       tester,
     ) async {
-      final studio = _studio()..linked = 'work';
+      final studio = _studio()..runsOn = {'a1': _id('work')};
       final window = _Window(tester, [studio]);
       await window.openAgent(studio, account: 'link');
       await window.show();
@@ -1133,11 +1140,64 @@ void main() {
       ]);
     });
 
-    for (final engine in ['claude', 'codex']) {
+    testWidgets('a Codex pane\'s own folder is System default\'s', (
+      tester,
+    ) async {
+      final studio = _studio()
+        ..runsOn = {'a1': _id('default', engine: 'codex')};
+      final (_, window) = await opened(
+        tester,
+        computer: studio,
+        engine: 'codex',
+        model: 'qwen-local',
+      );
+      expect(window.accountRows, 3);
+      await window.tap(window.row('default', engine: 'codex'));
+      expect(window.buttons, ['Use', 'Refresh']);
+      await window.close();
+
+      await window.frame(studio, engine: 'codex');
+      await window.openChip();
+      expect(window.said('default', engine: 'codex').first, '●');
+    });
+
+    testWidgets('its computer is asked whose the pane is once a home', (
+      tester,
+    ) async {
+      final studio = _studio()..runsOn = {'a1': _id('default')};
+      final (_, window) = await opened(tester, computer: studio);
+      for (var i = 0; i < 2; i++) {
+        await window.frame(studio);
+      }
+      expect(studio.located, ['a1']);
+      expect(window.said('default').first, '●');
+
+      // It is moved while the list is open, to a folder that is a link.
+      studio.runsOn = {'a1': _id('work')};
+      await window.frame(studio, account: 'link');
+      expect(studio.located, ['a1', 'a1']);
+      expect(window.said('work').first, '●');
+      expect(window.said('default').first, 'System default · Personal');
+      await window.close();
+
+      // New agents are no pane's.
+      await window.openModels();
+      expect(studio.located, hasLength(2));
+    });
+
+    for (final (engine, runsOn) in [
+      for (final engine in ['claude', 'codex'])
+        for (final said in <Map<String, String?>?>[
+          null,
+          {'a1': null},
+          {},
+        ])
+          (engine, said),
+    ]) {
       testWidgets(
-        'a $engine pane whose account can\'t be told goes back to its own all the same',
+        'a $engine pane whose account is answered $runsOn goes back to its own all the same',
         (tester) async {
-          final studio = _studio();
+          final studio = _studio()..runsOn = runsOn;
           final window = _Window(tester, [studio]);
           await window.openAgent(studio, engine: engine, account: 'link');
           await window.show();
