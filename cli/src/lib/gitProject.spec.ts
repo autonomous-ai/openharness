@@ -11,10 +11,11 @@ import { encryptDownFrame, encryptRpcResult } from './e2ee/applicationFrames.js'
 import { placeholderBranch, sessionBranchNames, worktreeFolderName } from './branchNames.js'
 import { nameBranchAfterSession } from './branchNaming.js'
 import { validProjectPath } from './projectPath.js'
-import { prepareGitProject, readGitProject } from './gitProject.js'
+import { prepareGitProject, readGitProject, stopTree } from './gitProject.js'
 import { prepareGitFolder } from './gitProjectFolder.js'
 import { parseProjectFolder, type GitProjectFolder } from './projectFolder.js'
 import { engineSessionTitle, namingTitle } from './sessionTitle.js'
+import { systemProgram } from './windows/powershell.js'
 import { writeExecutable } from '../testing/executableFixture.js'
 
 // gitPath keeps the git it finds for the process, and asks the login shell when PATH has none; these tests change PATH
@@ -488,6 +489,17 @@ exec '${realGit}' "$@"
       }
       throw new Error('the hook never ran')
     }
+    /** [run], shell, starts a process that holds the output it is given for 10 s, in a process group of its own, as an
+     *  unrelated process that inherited it would on Windows (#5749); [end] ends it. */
+    const holding = async () => {
+      const script = join(root, 'holder.cjs'), pidFile = join(root, 'holder.pid')
+      await writeFile(script, "const c = require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 10000)'], "
+        + "{ detached: true, stdio: ['ignore', 'inherit', 'inherit'] }); require('node:fs').writeFileSync(process.argv[2], String(c.pid)); c.unref()")
+      const end = async () => {
+        try { process.kill(Number.parseInt(await readFile(pidFile, 'utf8'), 10)) } catch { /* not started, or gone */ }
+      }
+      return { run: `'${process.execPath}' '${script}' '${pidFile}'`, end }
+    }
 
     it('uses a checkout that finished although git was still running at the timeout, and stops what git left running', async () => {
       // git checked everything out and is in its post-checkout hook when the time runs out. The checkout takes longer
@@ -523,12 +535,10 @@ exec '${realGit}' "$@"
     // after it ran out. Real time, as the timeout must run out after git has exited: a 2-file checkout takes milliseconds.
     it('takes a git that exited 0 for a worktree made, at the timeout, while another process holds its stderr', async () => {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-      const hooks = join(root, 'hooks'), holder = join(root, 'holder.cjs'), pidFile = join(root, 'holder.pid')
+      const hooks = join(root, 'hooks'), holder = await holding()
       await mkdir(hooks)
-      // In a process group of its own, so the start's stop of git's group leaves it, as it leaves an unrelated process.
-      await writeFile(holder, "const c = require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 10000)'], "
-        + "{ detached: true, stdio: ['ignore', 'inherit', 'inherit'] }); require('node:fs').writeFileSync(process.argv[2], String(c.pid)); c.unref()")
-      writeExecutable(join(hooks, 'post-checkout'), `#!/bin/sh\n'${process.execPath}' '${holder}' '${pidFile}'\n`)
+      // Its own process group: the start's stop of git's group leaves it, as it leaves an unrelated process.
+      writeExecutable(join(hooks, 'post-checkout'), `#!/bin/sh\n${holder.run}\n`)
       await git('config', 'core.hooksPath', hooks)
       try {
         const path = await prepareGitProject(repo, { root: harnesses(), worktree: true, branchName: 'held', worktreeTimeout: 3_000 })
@@ -536,7 +546,7 @@ exec '${realGit}' "$@"
         expect(await readFile(join(path, 'src', 'value'), 'utf8')).toBe('main')
         expect(warn.mock.calls).toEqual([['[probe] git: output held open by another process']])
       } finally {
-        try { process.kill(Number.parseInt(await readFile(pidFile, 'utf8'), 10)) } catch { /* not started, or gone */ }
+        await holder.end()
       }
     })
 
@@ -687,6 +697,24 @@ exec '${realGit}' "$@"
         await expect(readFile(join(root, 'ended'))).rejects.toThrow()
         expect(await readFile(join(worktrees(), 'still-running', 'src', 'value'), 'utf8')).toBe('main')
         expect(said.mock.calls.map(call => call.join(' ')).join('\n')).toMatch(/\[worktree\] .*still running.*left as it is/)
+      })
+
+      // taskkill has no deadline of its own: a process holding its output held its answer, and with it the clones' start-up
+      // cleanup, for as long as that process lived (#5749). Its exit code is its answer.
+      it('takes taskkill\'s answer at its exit, while another process holds its output', async () => {
+        // System32's taskkill by its Windows path, which this machine looks for on PATH as one name.
+        const bin = join(root, 'bin'), holder = await holding()
+        await mkdir(bin)
+        writeExecutable(join(bin, systemProgram('taskkill.exe')), `#!/bin/sh\n${holder.run}\nexit 0\n`)
+        vi.stubEnv('PATH', `${bin}:${process.env.PATH}`)
+        let bound: ReturnType<typeof setTimeout> | undefined
+        try {
+          expect(await Promise.race([stopTree(424242),
+            new Promise<never>((_, reject) => { bound = setTimeout(() => reject(new Error('still waiting after 3000 ms')), 3_000) })])).toBeNull()
+        } finally {
+          clearTimeout(bound)
+          await holder.end()
+        }
       })
     })
 
