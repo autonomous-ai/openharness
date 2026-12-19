@@ -9,7 +9,6 @@ import { createHash } from 'node:crypto'
 import type { Stats } from 'node:fs'
 import { lstat, mkdir, readdir, readlink, realpath, rename, rm, stat, unlink } from 'node:fs/promises'
 import { dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path'
-import { openTranscript } from '../engines/kit/transcriptOpen.js'
 import { pooled } from '../lib/github.js'
 import { errorKind } from '../lib/log.js'
 import { staysInside, within } from '../lib/pathContainment.js'
@@ -17,7 +16,7 @@ import { atomicWriteFileAsync, atomicWriteJsonAsync, jsonObject, requireState } 
 import { answered } from './answered.js'
 import { claudeSetup } from './claudeSetup.js'
 import { codexSetup } from './codexSetup.js'
-import { COPIES_AT_ONCE, copyFile, makeLink, readSettings, removePart } from './files.js'
+import { COPIES_AT_ONCE, copyFile, hashOf, makeLink, readSettings, removePart } from './files.js'
 import type { Account, AccountEngine } from './types.js'
 
 /** What an engine has to bring. Every path is `/`-separated, from the engine's folder. */
@@ -323,7 +322,7 @@ async function filesOf({ part, source, real, home, logins, most, leave, failed }
    *  to the account's own copy; any other leads where it leads now. A [folder]'s is a junction on Windows, which says a
    *  whole path whatever it is given: it is given that, to be known again. */
   async function targetOf(path: string, folder: boolean): Promise<string> {
-    const text = await readlink(join(source, path))
+    const from = join(source, path), text = await answered(from, () => readlink(from))
     const whole = folder && process.platform === 'win32'
     if (isAbsolute(text)) return whole ? resolve(text) : text
     const inside = posix.join(posix.dirname(path), text.split(sep).join('/'))
@@ -388,15 +387,6 @@ async function saveRecord(file: string, { files, merged }: SetupRecord): Promise
 }
 
 const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex')
-
-async function hashOf(path: string): Promise<string> {
-  const file = await openTranscript(path)
-  try {
-    const hash = createHash('sha256')
-    for await (const piece of file.createReadStream({ autoClose: false })) hash.update(piece as Buffer)
-    return hash.digest('hex')
-  } finally { await file.close() }
-}
 
 const hashOfLink = (target: string): string => sha256(`link:${target}`)
 

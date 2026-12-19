@@ -6,6 +6,7 @@
  * Mac (2026-12-19), and four wait together.
  */
 import { createHash } from 'node:crypto'
+import type { Stats } from 'node:fs'
 import { lstat, open, rename, stat, symlink, unlink, type FileHandle } from 'node:fs/promises'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { openTranscript } from '../engines/kit/transcriptOpen.js'
@@ -94,35 +95,61 @@ const createNew = (part: string): Promise<FileHandle> => open(part, 'wx', 0o600)
 
 async function writePart(from: string, part: string, piece: Buffer, mode: number | undefined,
   { openFrom = openTranscript, createPart = createNew, platform = process.platform }: FileIo): Promise<{ bytes: number; sha256: string }> {
-  const source = await answered(from, () => openFrom(from), (late) => { late.close().catch(() => {}) })
-  let reading: Promise<{ bytesRead: number }> | undefined
-  try {
-    const there = await source.stat()
+  return reading(from, openFrom, async (there, each) => {
     await drop(part, platform)
     const target = await createPart(part)
-    const hash = createHash('sha256')
-    let bytes = 0
+    let read: { bytes: number; sha256: string }
     try {
-      // To its size as it was opened: one that is written meanwhile is never chased.
-      while (bytes < there.size) {
-        const { bytesRead } = await answered(from, () => reading = source.read(piece, 0, Math.min(piece.length, there.size - bytes), bytes))
-        if (!bytesRead) break
-        hash.update(piece.subarray(0, bytesRead))
-        for (let done = 0; done < bytesRead;) done += (await target.write(piece, done, bytesRead - done)).bytesWritten
-        bytes += bytesRead
-      }
+      read = await each(piece, async (length) => {
+        for (let done = 0; done < length;) done += (await target.write(piece, done, length - done)).bytesWritten
+      })
       // Windows has no mode but read-only, and a read-only copy would refuse the next one renamed over it.
       if (platform !== 'win32') await target.chmod(mode ?? (there.mode & 0o777))
       await target.sync()
     } finally { await target.close() }
-    if ((await stat(part)).size !== bytes) throw failure('EIO')
-    return { bytes, sha256: hash.digest('hex') }
+    if ((await stat(part)).size !== read.bytes) throw failure('EIO')
+    return read
+  })
+}
+
+/** Reads a file in pieces, [take] given how much of the buffer each filled. */
+type Pieces = (piece: Buffer, take?: (length: number) => Promise<void>) => Promise<{ bytes: number; sha256: string }>
+
+/** [work] with [from] open, each question to its disk given its time. */
+async function reading<T>(from: string, openFrom: (path: string) => Promise<FileHandle>, work: (there: Stats, each: Pieces) => Promise<T>): Promise<T> {
+  const source = await answered(from, () => openFrom(from), (late) => { late.close().catch(() => {}) })
+  let asked: Promise<unknown> | undefined
+  const ask = <A>(question: () => Promise<A>): Promise<A> => answered(from, () => {
+    const answer = question()
+    asked = answer
+    return answer
+  })
+  try {
+    const there = await ask(() => source.stat())
+    return await work(there, async (piece, take) => {
+      const hash = createHash('sha256')
+      let bytes = 0
+      // To its size as it was opened: one that is written meanwhile is never chased.
+      while (bytes < there.size) {
+        const { bytesRead } = await ask(() => source.read(piece, 0, Math.min(piece.length, there.size - bytes), bytes))
+        if (!bytesRead) break
+        hash.update(piece.subarray(0, bytesRead))
+        await take?.(bytesRead)
+        bytes += bytesRead
+      }
+      return { bytes, sha256: hash.digest('hex') }
+    })
   } finally {
-    // A read under way holds it. One that has not answered is not waited for.
-    const closed = Promise.resolve(reading).catch(() => {}).then(() => source.close())
+    // What is under way holds it. One that has not answered is not waited for.
+    const closed = Promise.resolve(asked).catch(() => {}).then(() => source.close())
     closed.catch(() => {})
     await answered(from, () => closed)
   }
+}
+
+/** The hash of what [path] holds, as a copy of it answers it. */
+export function hashOf(path: string): Promise<string> {
+  return inTurn(false, (piece) => reading(path, openTranscript, async (_, each) => (await each(piece)).sha256))
 }
 
 /**
