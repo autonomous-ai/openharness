@@ -154,9 +154,9 @@ type Whose = Parameters<typeof nextAccount>[0]
 export function createSwitcher(deps: SwitchDeps): {
   /** Whether [to], picked by name, can take the agent now. Null: yes. `until`: when its limit ends. Changes nothing. */
   check(row: AgentView, to: Account, mayEnd: boolean): Promise<{ why: SwitchWhy; until?: number; commands?: number } | null>
-  /** One switch an agent: a later ask takes the place of one that goes after it and has closed nothing yet, as does another
-   *  pick by name of a tap's. `named`: [to] or nothing, and it waits for the end of the agent's turn. `self`: the agent asked for
-   *  itself, so it is at work, and is told to go on. */
+  /** One switch an agent. While nothing of the agent was closed, a tap takes the place of an agent's ask, and either that of an
+   *  automatic one; so does a tap that names another account, of an earlier tap. `named`: [to] or nothing, and it waits for the
+   *  end of the agent's turn. `self`: the agent asked for itself, so it is at work, and is told to go on. */
   ask(want: { row: AgentView; stop: Stop | null; to: Account | null; by: SwitchBy; mayEnd: boolean; named?: boolean; self?: boolean }):
     { state: 'waiting' | 'moving'; ended: Promise<SwitchEnd> } | { error: 'ALREADY' }
   /** Also to be called when the agent has gone. False: there is none, or it is past that, as the agent is being closed. */
