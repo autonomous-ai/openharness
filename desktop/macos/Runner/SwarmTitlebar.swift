@@ -2178,7 +2178,7 @@ private final class SwarmTabStrip: NSView {
     subscriptionUsageButton.textAlignment = .center
     subscriptionUsageButton.target = self
     subscriptionUsageButton.action = #selector(openSubscriptions)
-    subscriptionUsageButton.setAccessibilityLabel("Remaining subscription allowance")
+    subscriptionUsageButton.setAccessibilityLabel("Subscription usage")
     subscriptionUsageButton.onField = { [weak self] id, _ in
       guard let self, self.actionsEnabled else { return }
       self.emit?("subscriptions", id.isEmpty ? nil : ["id": id])

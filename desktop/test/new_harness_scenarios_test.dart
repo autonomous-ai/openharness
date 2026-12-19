@@ -20,6 +20,7 @@ import 'keymap_host_test.dart' show key;
 import 'support/launch_menu.dart';
 import 'support/mixed_agents.dart';
 import 'box_render_preview_test.dart' show loadPreviewFonts;
+import 'support/no_accounts.dart';
 import 'swarm_state_test.dart' show createApp;
 
 class _Connection extends WsConn {
@@ -45,6 +46,7 @@ class _Connection extends WsConn {
     Map<String, dynamic> payload = const {},
     Duration timeout = const Duration(seconds: 20),
   }) async {
+    if (type == 'accounts_list') noAccounts();
     switch (type) {
       case 'engines_probe':
         return {

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
@@ -29,7 +30,7 @@ const double kPaneListWidth = 280;
 /// One clock for the List's ages, ticking at each whole minute while
 /// something listens and the app is in front. No listeners means no timer.
 class MinuteClock extends ChangeNotifier with WidgetsBindingObserver {
-  MinuteClock({DateTime Function()? now}) : now = now ?? DateTime.now;
+  MinuteClock({DateTime Function()? now}) : now = now ?? (() => clock.now());
   final DateTime Function() now;
   Timer? _timer;
   int? _minute;
@@ -46,7 +47,9 @@ class MinuteClock extends ChangeNotifier with WidgetsBindingObserver {
       WidgetsBinding.instance.addObserver(this);
       _observing = true;
     }
-    _schedule();
+    // In a build, as often as not, where no other may be told: an age that is behind moves at the tick.
+    _minute ??= _currentMinute;
+    _arm();
   }
 
   @override
@@ -61,34 +64,41 @@ class MinuteClock extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  void _schedule() {
+  bool get _ticks {
     final lifecycle = WidgetsBinding.instance.lifecycleState;
-    if (!hasListeners ||
-        (lifecycle != null && lifecycle != AppLifecycleState.resumed)) {
+    return hasListeners &&
+        (lifecycle == null || lifecycle == AppLifecycleState.resumed);
+  }
+
+  /// At the minute, and at once when back in front after minutes away.
+  void _tick() {
+    if (!_ticks) {
       _timer?.cancel();
       _timer = null;
       return;
     }
-    // Back in front after minutes away: the ages move at once.
     final minute = _currentMinute;
-    if (_minute != null && _minute != minute) {
+    if (_minute != minute) {
       _minute = minute;
       notifyListeners();
     }
-    _minute = minute;
-    if (_timer != null) return;
+    _arm();
+  }
+
+  void _arm() {
+    if (_timer != null || !_ticks) return;
     const period = Duration.millisecondsPerMinute;
     _timer = Timer(
       Duration(milliseconds: period - now().millisecondsSinceEpoch % period),
       () {
         _timer = null;
-        _schedule();
+        _tick();
       },
     );
   }
 
   @override
-  void didChangeAppLifecycleState(AppLifecycleState state) => _schedule();
+  void didChangeAppLifecycleState(AppLifecycleState state) => _tick();
 
   @override
   void dispose() {

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:harness/shared/theme/app_icons.dart';
@@ -6,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:harness/terminal/terminal_text.dart';
 
+import '../accounts/account_lines.dart';
 import '../core/codex_profiles.dart';
 import '../state/app_state.dart';
 import '../shared/theme/app_theme.dart' as grid;
@@ -74,8 +76,24 @@ class _CodexProfileFieldState extends State<CodexProfileField> {
     }
   }
 
+  /// The account the harness starts on while nobody picks one, with its row here. Null for the default one.
+  ({String name, LocalCodexProfile profile})? get _inUse {
+    if (_hasChosenProfile || widget.value != null) return null;
+    final account = widget.notifier.accounts.forNewAgents(
+      widget.machineId,
+      'codex',
+    );
+    final profile = _profiles
+        .where((each) => each.id != null && each.id == account?.id)
+        .firstOrNull;
+    return account == null || account.isDefault || profile == null
+        ? null
+        : (name: accountName(account), profile: profile);
+  }
+
   Future<void> _load() async {
     final generation = ++_loadGeneration;
+    unawaited(widget.notifier.accounts.refresh(widget.machineId));
     setState(() {
       _loading = true;
       _error = null;
@@ -124,7 +142,7 @@ class _CodexProfileFieldState extends State<CodexProfileField> {
   void _reportBusy() => widget.onBusyChanged?.call(_loading || _linking);
 
   void _select(LocalCodexProfile? profile) {
-    _hasChosenProfile = true;
+    setState(() => _hasChosenProfile = true);
     widget.onChanged(profile);
   }
 
@@ -184,13 +202,19 @@ class _CodexProfileFieldState extends State<CodexProfileField> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: widget.notifier.accounts,
+    builder: (context, _) => _field(context),
+  );
+
+  Widget _field(BuildContext context) {
     TerminalFontScope.watch(context);
     // Default is launch behavior, not another discovered account folder.
     final choices = {
       for (final profile in _profiles) profile.path: profile,
       if (widget.value != null) widget.value!.path: widget.value!,
     };
+    final inUse = _inUse;
     const refreshValue = '__refresh_profiles__';
     // A profile names a folder on disk, so the field is set in mono.
     final textStyle =
@@ -216,7 +240,7 @@ class _CodexProfileFieldState extends State<CodexProfileField> {
             height: height,
             textStyle: widget.textStyle,
             radius: widget.textStyle == null ? null : 2,
-            value: widget.value?.path ?? '',
+            value: widget.value?.path ?? inUse?.profile.path ?? '',
             options: [
               const SelectOption(value: '', label: 'Default profile'),
               for (final profile in choices.values)
@@ -242,7 +266,7 @@ class _CodexProfileFieldState extends State<CodexProfileField> {
               children: [
                 Expanded(
                   child: Text(
-                    'Codex profile: ${widget.value?.label ?? (_loading ? 'Loading…' : 'Default')}',
+                    'Codex profile: ${widget.value?.label ?? (_loading ? 'Loading…' : inUse?.name ?? 'Default')}',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: textStyle,

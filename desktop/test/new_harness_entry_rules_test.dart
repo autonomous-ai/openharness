@@ -1,3 +1,4 @@
+import 'support/no_accounts.dart';
 import 'support/open_harness.dart';
 import 'support/launch_menu.dart';
 
@@ -69,6 +70,7 @@ class _Connection extends WsConn {
     Map<String, dynamic> payload = const {},
     Duration timeout = const Duration(seconds: 20),
   }) async {
+    if (type == 'accounts_list') noAccounts();
     if (type == 'engines_probe') {
       return {
         'engines': [

@@ -61,6 +61,20 @@ void main() {
   );
 
   test(
+    'a start held for its account says why, and goes on once it can',
+    () async {
+      connection.accountGone = true;
+      await devices.open();
+      expect(devices.error, "Work's folder is gone. Choose another account.");
+      expect(connection.creations, isEmpty);
+      connection.accountGone = false;
+      await devices.open();
+      expect(devices.error, isNull);
+      expect(connection.creations, hasLength(1));
+    },
+  );
+
+  test(
     'startup reserves chat and respects resizing while the launch is pending',
     () async {
       connection.holdCreation = Completer<void>();
@@ -240,6 +254,9 @@ class _DevicesTestApp extends ModelManagerTestApp {
 class _DevicesConnection extends ModelManagerConnection {
   String? refusal;
   bool uniqueAgentIds = false;
+
+  /// The folder of the account in use is gone.
+  bool accountGone = false;
   final requests = <String>[];
 
   @override
@@ -249,6 +266,19 @@ class _DevicesConnection extends ModelManagerConnection {
     Duration timeout = const Duration(seconds: 20),
   }) async {
     requests.add(type);
+    if (type == 'accounts_list' && accountGone) {
+      return {
+        'engines': [
+          {
+            'engine': 'codex',
+            'newAgents': 'work',
+            'missing': true,
+            'name': 'Work',
+            'number': 1,
+          },
+        ],
+      };
+    }
     if (type == 'agent_create' && refusal != null) {
       throw WsRequestFailure(
         responseType: 'agent_create_result',

@@ -155,9 +155,9 @@ message after it. It needs no entry in the core's list of turn deliverers.
 ### The account new agents use
 
 The service keeps each engine's account in use on this machine. Clients read it and pass its folder in `agent_create`,
-as the Desktop's account picker does today. With the service down, or none picked, a new agent uses System default. With
-the automatic setting on, a new agent skips an account that is cooling down and takes the next; the pick itself does not
-change.
+as the Desktop's account picker does today. With none picked, a new agent uses System default. With the service down, or
+the picked folder gone, the Desktop holds the start with a line, never on System default by itself. With the automatic
+setting on, a new agent skips an account that is cooling down and takes the next; the pick itself does not change.
 
 ### Seeing the limit
 
@@ -453,10 +453,11 @@ Settings ▸ Agents ▸ Accounts, in our words and design system:
   order and carry on.` and the warning `The labs may treat this as avoiding their limits and lock the account.`
 - **Per engine:** the System default row, then search with a count, then the added accounts in order, dragged to change
   it, and `Add account` with its menu (`Sign in`, `Use a folder…`).
-- **An added account's row:** name, `This device`, `Active`, organization and plan, the usage bar with percent used and
+- **An added account's row:** name, `This machine`, `Active`, organization and plan, the usage bar with percent used and
   `resets in 3h 11m`, refresh, and ⋯. Signed out: `Sign in to see usage`. At its limit: `Limited`.
 - An account with no name of the person's also says `Account 2`, which is what agents call it.
-- **⋯:** `Rename`, `Sign in again`, and `Remove…` in red, with a confirm.
+- **⋯:** `Use` while another account is in use, `Rename`, `Sign in again`, and `Remove…` in red, with a confirm. System
+  default's is `Use` alone, also while it is signed out.
 - **Remove** takes the account out of Harness. For a folder Harness made, it first signs out with the engine's own
   logout. Conversations stay on disk. It is refused while an agent runs on the account.
 - **Other machines ›** shows another machine's accounts, with the same rows and menus. Only `Use a folder…` differs: it
@@ -489,7 +490,7 @@ crosses. When B is this computer, the redirect reaches the login by itself and A
 ```
 Add Claude Code account · Mac Studio            Add Codex account · Mac Studio
 ┌──────────────────────────────────────┐        ┌──────────────────────────────────────┐
-│ Sign in in your browser              │        │ Open the page and enter this code    │
+│ Sign in with your browser            │        │ Open the page and enter this code    │
 │ Use the account you want to add.     │        │                                      │
 │                                      │        │   ABCD-12345   [Copy]                │
 │ [Open again]  [Copy link]            │        │                                      │

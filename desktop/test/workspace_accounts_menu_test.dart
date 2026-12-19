@@ -1,0 +1,990 @@
+/// The status bar's subscriptions (#5661), clicked through as a person does: what is used of the account in use on this
+/// computer, and the menu that picks another.
+library;
+
+import 'dart:async';
+
+import 'package:clock/clock.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:harness/accounts/accounts_models.dart';
+import 'package:harness/auth/auth_session.dart';
+import 'package:harness/core/config.dart';
+import 'package:harness/core/models.dart';
+import 'package:harness/screens/swarm_screen.dart';
+import 'package:harness/settings/sections/accounts/accounts_section.dart';
+import 'package:harness/shared/theme/app_theme.dart' as grid;
+import 'package:harness/state/app_state.dart';
+import 'package:harness/usage/models_menu_controller.dart';
+import 'package:harness/widgets/desktop_search_panel.dart';
+import 'package:harness/widgets/pane_menu.dart';
+import 'package:harness/widgets/workspace_accounts_menu.dart';
+import 'package:harness/widgets/workspace_subscription_usage.dart';
+import 'package:harness/ws/ws_conn.dart';
+
+typedef _Json = Map<String, dynamic>;
+
+/// [used] percent, read now, that starts over in a little more than three hours.
+_Json _read(double used, {String window = 'five_hour'}) {
+  // The app's own clock, which stands still in a test: by the real one this would be read later than now.
+  final now = clock.now();
+  return {
+    'window': window,
+    'usedPercent': used,
+    'resetsAt': now
+        .add(const Duration(hours: 3, minutes: 11, seconds: 50))
+        .millisecondsSinceEpoch,
+    'at': now.millisecondsSinceEpoch,
+  };
+}
+
+_Json _account(
+  String id, {
+  String? key,
+  int? number,
+  String? name,
+  String state = 'in',
+  bool inUse = false,
+  Duration? limited,
+  List<_Json> usage = const [],
+}) => {
+  'id': id,
+  'key': key ?? id,
+  'number': number,
+  'name': name,
+  'email': state == 'in' ? '$id@example.invalid' : null,
+  'state': state,
+  'inUse': inUse,
+  'limitedUntil': limited == null
+      ? null
+      : DateTime.now().add(limited).millisecondsSinceEpoch,
+  'usage': usage,
+};
+
+List<_Json> _claude() => [
+  _account('default', inUse: true, usage: [_read(73)]),
+  _account('work', number: 1, name: 'Work', usage: [_read(4)]),
+  _account('full', number: 2, limited: const Duration(minutes: 30, seconds: 9)),
+  _account('out', number: 3, name: 'Lab', state: 'out'),
+  _account('gone', number: 4, state: 'missing'),
+  _account('bill', number: 5, state: 'apiKey'),
+];
+
+/// One computer's daemon with its accounts service.
+class _Daemon extends WsConn {
+  _Daemon(String id, {this.claude, this.codex})
+    : super(
+        wsBaseUrl: 'ws://fixture.invalid',
+        autonomousEnv: 'test',
+        machineId: id,
+        accessTokenProvider: (_, _) async => '',
+        onAuthFailure: (_) {},
+        onEvent: (_) {},
+        onStatus: (_) {},
+      );
+
+  /// Null: its Harness has no accounts.
+  List<_Json>? claude, codex;
+  List<_Json> notHere = [];
+  final asked = <_Json>[];
+  String? refuse;
+  Completer<void>? hold;
+
+  @override
+  bool get isReady => true;
+
+  @override
+  Future<void> waitUntilReady({required Duration timeout}) async {}
+
+  @override
+  Future<_Json> request(
+    String type, {
+    _Json payload = const {},
+    Duration timeout = const Duration(seconds: 20),
+  }) async {
+    if (!type.startsWith('accounts_')) return const {};
+    asked.add({'type': type, ...payload});
+    final code = claude == null ? 'UNSUPPORTED' : refuse;
+    if (type == 'accounts_update') await hold?.future;
+    if (code != null && (claude == null || type == 'accounts_update')) {
+      throw WsRequestFailure(responseType: '${type}_result', code: code);
+    }
+    if (payload['action'] == 'use') {
+      claude = [
+        for (final each in claude!)
+          {...each, 'inUse': each['id'] == payload['id']},
+      ];
+    }
+    return {
+      'engines': [
+        for (final (engine, accounts) in [('claude', claude), ('codex', codex)])
+          if (accounts != null)
+            {
+              'engine': engine,
+              'accounts': accounts,
+              'newAgents': accounts.firstWhere(
+                (each) => each['inUse'] == true,
+                orElse: () => accounts.first,
+              )['id'],
+              'notHere': engine == 'claude' ? notHere : const <Object?>[],
+            },
+      ],
+    };
+  }
+}
+
+class _Rows extends ModelsMenuController {
+  List<Map<String, Object?>> values = [];
+
+  @override
+  List<Map<String, Object?>> get rows => values;
+
+  @override
+  Future<void> refresh() async => refreshes++;
+  int refreshes = 0;
+}
+
+class _Fixture {
+  _Fixture(this.tester, List<_Daemon> daemons, {this.native = false}) {
+    app = AppNotifier(
+      config: AppConfig.dev,
+      authSession: AuthSession(),
+      configStore: null,
+      connectionForTest: (id) =>
+          daemons.firstWhere((each) => each.machineId == id),
+    )..hasNavigationRail = false;
+    for (final (i, daemon) in daemons.indexed) {
+      final machine = Machine(
+        machineId: daemon.machineId,
+        name: daemon.machineId,
+        authMode: MachineAuthMode.remote,
+        status: 'online',
+      );
+      app.machines.add(machine);
+      app.machineStates[daemon.machineId] = MachineState(machine)
+        ..nodeOnline = true
+        ..localOnly = i == 0
+        ..agentLoadStatus = AgentLoadStatus.loaded
+        ..connectionStatus = ConnectionStatus.connected;
+    }
+    addTearDown(app.dispose);
+    addTearDown(rows.dispose);
+  }
+
+  final WidgetTester tester;
+  final bool native;
+  final rows = _Rows();
+  final updates = <Map<Object?, Object?>>[];
+  late final AppNotifier app;
+
+  static const _channel = MethodChannel('harness/swarm_tabs');
+
+  Future<void> show() async {
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(_channel, (call) async {
+      if (call.method == 'update') updates.add(call.arguments as Map);
+      return true;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(_channel, null));
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = const Size(1280, 800);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: grid.buildAppTheme(brightness: Brightness.dark),
+        home: SwarmScreen(notifier: app, nativeTabs: native, modelsMenu: rows),
+      ),
+    );
+    await app.accounts.refreshAll();
+    await tester.pumpAndSettle();
+  }
+
+  Finder control(String id) =>
+      find.byKey(ValueKey('workspace-subscription:$id'));
+  Finder get menu => find.byKey(const ValueKey('accounts-menu'));
+  Finder says(String text) =>
+      find.descendant(of: menu, matching: find.text(text));
+  Finder get overTheScreen => find.byType(AccountsSection);
+
+  Future<void> tap(Finder what) async {
+    await tester.tap(what);
+    await tester.pumpAndSettle();
+  }
+
+  /// What the native bar says of a click.
+  Future<void> nativeClick(String? id) async {
+    await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+      _channel.name,
+      const StandardMethodCodec().encodeMethodCall(
+        MethodCall('subscriptions', id == null ? null : {'id': id}),
+      ),
+      (_) {},
+    );
+    await tester.pumpAndSettle();
+  }
+
+  Iterable<_Json> picks(_Daemon daemon) =>
+      daemon.asked.where((each) => each['action'] == 'use');
+}
+
+void main() {
+  test('each engine says what is used of its account in use here', () {
+    final now = DateTime(2026, 12, 19, 12);
+    EngineAccount account(
+      AccountEngine engine, {
+      bool inUse = true,
+      AccountState state = AccountState.signedIn,
+      DateTime? limited,
+    }) => EngineAccount(
+      id: '${engine.name}-$inUse',
+      engine: engine,
+      isDefault: !inUse,
+      number: inUse ? 1 : null,
+      email: 'ada@example.invalid',
+      state: state,
+      inUse: inUse,
+      limitedUntil: limited,
+    );
+    AccountUsage read(
+      double used, {
+      DateTime? resets,
+      Duration ago = Duration.zero,
+    }) => AccountUsage([
+      AccountWindow(
+        limit: AccountLimit.fiveHour,
+        label: 'Session',
+        usedPercent: used,
+        at: now.subtract(ago),
+        resetsAt: resets ?? now.add(const Duration(hours: 2)),
+      ),
+    ]);
+    WorkspaceSubscriptionUsage of(EngineAccount account, AccountUsage? usage) =>
+        WorkspaceSubscriptionUsage.fromAccounts(
+          [
+            EngineAccounts(engine: account.engine, accounts: [account]),
+          ],
+          usageOf: (_) => usage,
+          now: now,
+        );
+    final claude = account(AccountEngine.claude);
+    for (final (used, figure, tone) in [
+      (0.0, '0%', WorkspaceUsageTone.normal),
+      (.4, '<1%', WorkspaceUsageTone.normal),
+      (73.0, '73%', WorkspaceUsageTone.normal),
+      (79.4, '79%', WorkspaceUsageTone.normal),
+      (80.0, '80%', WorkspaceUsageTone.low),
+      (95.0, '95%', WorkspaceUsageTone.exhausted),
+      (99.8, '99%', WorkspaceUsageTone.exhausted),
+      (100.0, '100%', WorkspaceUsageTone.exhausted),
+    ]) {
+      final shown = of(claude, read(used)).accounts.single;
+      expect((shown.figure, shown.tone), (figure, tone));
+      expect(shown.detail, contains('Account 1'));
+      expect(shown.detail, contains('$figure used · resets in 2h 0m'));
+    }
+    // Unknown is neither 0% nor 100%, also once its window has started over.
+    for (final usage in [null, read(100, resets: now)]) {
+      final shown = of(claude, usage).accounts.single;
+      expect((shown.figure, shown.tone), ('—', WorkspaceUsageTone.normal));
+      expect(shown.detail, isNot(contains('%')));
+    }
+    final limited = of(
+      account(
+        AccountEngine.codex,
+        limited: now.add(const Duration(minutes: 9)),
+      ),
+      null,
+    ).accounts.single;
+    expect((limited.figure, limited.tone), ('—', WorkspaceUsageTone.exhausted));
+    expect(limited.detail, contains('Limited · resets in 9m'));
+    // An old figure says so: in the tooltip alone, then from an hour on in the bar too.
+    final old = of(claude, read(30, ago: const Duration(minutes: 12)));
+    expect(old.accounts.single.figure, '30%');
+    expect(old.detail.split('\n'), [
+      'Claude Code',
+      'Account 1',
+      '30% used · resets in 2h 0m',
+      'Read 12 min ago',
+      'Session — 30% used · resets in 2h 0m',
+    ]);
+    const hours = Duration(hours: 2, minutes: 5);
+    final older = of(claude, read(96, ago: hours)).accounts.single;
+    expect(
+      (older.figure, older.tone),
+      ('96% · 2h', WorkspaceUsageTone.exhausted),
+    );
+    expect(older.detail.split('\n'), [
+      'Claude Code',
+      'Account 1',
+      '96% used · 2h ago',
+      'Session — 96% used · 2h ago · resets in 2h 0m',
+    ]);
+    // Each limit has its own.
+    final mixed = AccountUsage([
+      ...read(20, ago: hours).windows,
+      AccountWindow(
+        limit: AccountLimit.weekly,
+        label: 'Weekly',
+        usedPercent: 60,
+        at: now.subtract(const Duration(minutes: 1)),
+        resetsAt: now.add(const Duration(hours: 5)),
+      ),
+    ]);
+    expect(of(claude, mixed).detail.split('\n').skip(2), [
+      '60% used · resets in 5h 0m',
+      'Session — 20% used · 2h ago · resets in 2h 0m',
+      'Weekly — 60% used · resets in 5h 0m',
+    ]);
+    // At its reset it is none.
+    final over = of(claude, read(96, ago: hours, resets: now)).accounts.single;
+    expect((over.figure, over.tone), ('—', WorkspaceUsageTone.normal));
+    expect(over.detail.split('\n'), [
+      'Claude Code',
+      'Account 1',
+      'Usage unavailable',
+    ]);
+    // A limit stays until it resets, and what was read with it says its age.
+    final untilNine = account(
+      AccountEngine.claude,
+      limited: now.add(const Duration(minutes: 9)),
+    );
+    for (final (ago, figure, lines) in [
+      (
+        const Duration(minutes: 12),
+        '100%',
+        ['Read 12 min ago', 'Session — 100% used · resets in 2h 0m'],
+      ),
+      (hours, '100% · 2h', ['Session — 100% used · 2h ago · resets in 2h 0m']),
+    ]) {
+      final shown = of(untilNine, read(100, ago: ago)).accounts.single;
+      expect(
+        (shown.figure, shown.tone),
+        (figure, WorkspaceUsageTone.exhausted),
+      );
+      expect(shown.detail.split('\n').skip(2), [
+        'Limited · resets in 9m',
+        ...lines,
+      ]);
+    }
+    // No figure but for an account that is signed in: not what was read before it was signed out.
+    for (final state in AccountState.values) {
+      if (state == AccountState.signedIn) continue;
+      final usage = read(100), other = account(AccountEngine.claude);
+      final shown = WorkspaceSubscriptionUsage.fromAccounts(
+        [
+          EngineAccounts(
+            engine: AccountEngine.claude,
+            accounts: [
+              account(
+                AccountEngine.claude,
+                state: state,
+                limited: now.add(const Duration(minutes: 9)),
+              ),
+              other,
+            ],
+          ),
+        ],
+        usageOf: (_) => usage,
+        now: now,
+      ).accounts.single;
+      expect((shown.figure, shown.tone), ('—', WorkspaceUsageTone.normal));
+      expect(shown.detail, isNot(contains(RegExp('%|Limited|Session'))));
+    }
+    // One whose folder is gone stays, with nobody signed in to another either.
+    final gone = WorkspaceSubscriptionUsage.fromAccounts(
+      [
+        EngineAccounts(
+          engine: AccountEngine.claude,
+          accounts: [
+            account(
+              AccountEngine.claude,
+              inUse: false,
+              state: AccountState.signedOut,
+            ),
+            account(AccountEngine.claude, state: AccountState.missing),
+          ],
+        ),
+      ],
+      usageOf: (_) => read(30),
+      now: now,
+    ).accounts.single;
+    expect(gone.figure, '—');
+    expect(gone.detail, "Claude Code\nAccount 1's folder is gone.");
+    // An engine nobody signed in to is not there, and no id names anybody.
+    final both = WorkspaceSubscriptionUsage.fromAccounts(
+      [
+        EngineAccounts(
+          engine: AccountEngine.claude,
+          accounts: [account(AccountEngine.claude, inUse: false), claude],
+        ),
+        EngineAccounts(
+          engine: AccountEngine.codex,
+          accounts: [
+            const EngineAccount(
+              id: 'codex',
+              engine: AccountEngine.codex,
+              isDefault: true,
+              state: AccountState.signedOut,
+              inUse: true,
+            ),
+            account(
+              AccountEngine.codex,
+              inUse: false,
+              state: AccountState.signedOut,
+            ),
+          ],
+        ),
+      ],
+      usageOf: (account) => account.inUse ? read(30) : read(60),
+      now: now,
+    );
+    expect(both.accounts.map((each) => (each.id, each.figure)), [
+      ('claude', '30%'),
+    ]);
+  });
+
+  testWidgets(
+    'a click lists the accounts, and a pick is used for new agents at once',
+    (tester) async {
+      final studio =
+          _Daemon(
+              'studio',
+              claude: _claude(),
+              codex: [
+                _account('codex', inUse: true, usage: [_read(12)]),
+              ],
+            )
+            ..notHere = [
+              {
+                'key': 't',
+                'number': 6,
+                'name': 'Team',
+                'computers': ['book'],
+              },
+            ];
+      final book = _Daemon(
+        'book',
+        claude: [
+          _account('b', key: 'default', inUse: true, usage: [_read(80)]),
+        ],
+      );
+      final f = _Fixture(tester, [studio, book]);
+      await f.show();
+      // The account's newest reading, on any computer.
+      expect(
+        find.descendant(of: f.control('claude'), matching: find.text('80%')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: f.control('codex'), matching: find.text('12%')),
+        findsOneWidget,
+      );
+      await f.tap(f.control('claude'));
+      expect(f.rows.refreshes, 0, reason: 'The list is read');
+      expect(find.byType(DesktopSearchPanel), findsNothing);
+      for (final text in [
+        'Claude Code',
+        '●',
+        'System default',
+        '80% used · resets in 3h 11m',
+        'Use Work on this machine',
+        '4% used · resets in 3h 11m',
+        'Use Account 2 on this machine',
+        'Limited · resets in 30m',
+        'Lab',
+        'Sign in to see usage',
+        'Account 4',
+        'Folder not found',
+        'Use Account 5 on this machine',
+        'Uses an API key',
+        'Sign in to Team on studio',
+        'Manage accounts…',
+      ]) {
+        expect(f.says(text), findsOneWidget, reason: text);
+      }
+      expect(f.says('Codex'), findsNothing);
+      expect(
+        find.descendant(
+          of: f.menu,
+          matching: find.textContaining(RegExp('left|remaining')),
+        ),
+        findsNothing,
+      );
+      // Above the bar, beside what was clicked, and all of it in the window.
+      final menu = tester.getRect(f.menu);
+      final clicked = tester.getRect(f.control('claude'));
+      expect(menu.bottom, lessThanOrEqualTo(clicked.top));
+      expect(menu.left, closeTo(clicked.left, 12));
+      // What can't be used is no button.
+      for (final text in ['Sign in to see usage', 'Folder not found']) {
+        await f.tap(f.says(text));
+      }
+      expect(f.picks(studio), isEmpty);
+      expect(f.menu, findsOneWidget);
+
+      studio.hold = Completer();
+      await f.tap(f.says('Use Work on this machine'));
+      expect(f.says('Work'), findsOneWidget);
+      expect(f.says('Use System default on this machine'), findsOneWidget);
+      expect(
+        find.descendant(of: f.control('claude'), matching: find.text('4%')),
+        findsOneWidget,
+      );
+      studio.hold!.complete();
+      await tester.pumpAndSettle();
+      expect(f.picks(studio).map((each) => each['id']), ['work']);
+      expect(f.says('Use System default on this machine'), findsOneWidget);
+
+      // Only this computer's: the other one was not asked to change.
+      expect(f.picks(book), isEmpty);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(f.menu, findsNothing);
+      await f.tap(f.control('codex'));
+      expect(f.says('Codex'), findsOneWidget);
+      expect(f.says('Claude Code'), findsNothing);
+      await f.tap(f.control('codex'));
+      expect(f.menu, findsNothing, reason: 'Its control closes it');
+      await f.tap(f.control('codex'));
+      await f.tap(f.says('Manage accounts…'));
+      expect(f.menu, findsNothing);
+      expect(f.overTheScreen, findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'the account in use is named while its folder is gone, and another is picked',
+    (tester) async {
+      final studio = _Daemon(
+        'studio',
+        claude: [
+          _account('default', usage: [_read(73)]),
+          _account(
+            'work',
+            number: 1,
+            name: 'Work',
+            state: 'missing',
+            inUse: true,
+            limited: const Duration(hours: 1),
+          ),
+        ],
+      );
+      // The same account has room, as another computer reads it.
+      final book = _Daemon(
+        'book',
+        claude: [
+          _account('b', key: 'work', inUse: true, usage: [_read(4)]),
+        ],
+      );
+      final f = _Fixture(tester, [studio, book]);
+      await f.show();
+      expect(
+        find.descendant(of: f.control('claude'), matching: find.text('—')),
+        findsOneWidget,
+      );
+      final usage = WorkspaceSubscriptionUsage.of(
+        f.app.accounts,
+        const [],
+        DateTime.now(),
+      ).accounts.single;
+      expect(usage.detail, "Claude Code\nWork's folder is gone.");
+      expect(usage.tone, WorkspaceUsageTone.normal);
+      expect(find.byTooltip(usage.detail), findsOneWidget);
+
+      await f.tap(f.control('claude'));
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('accounts-menu:work')),
+          matching: find.text('●'),
+        ),
+        findsOneWidget,
+      );
+      expect(f.says('Folder not found'), findsOneWidget);
+      await f.tap(f.says('Use System default on this machine'));
+      expect(f.picks(studio).single['id'], 'default');
+      expect(
+        find.descendant(of: f.control('claude'), matching: find.text('73%')),
+        findsOneWidget,
+      );
+    },
+  );
+
+  testWidgets('a pick that is refused goes back and says why', (tester) async {
+    final studio = _Daemon('studio', claude: _claude())..refuse = 'INTERNAL';
+    final f = _Fixture(tester, [studio]);
+    await f.show();
+    await f.tap(f.control('claude'));
+    studio.hold = Completer();
+    await f.tap(f.says('Use Work on this machine'));
+    expect(f.says('Use Work on this machine'), findsNothing);
+    studio.hold!.complete();
+    await tester.pumpAndSettle();
+    expect(f.says('Use Work on this machine'), findsOneWidget);
+    expect(f.says("Couldn't save that. Try again."), findsOneWidget);
+    expect(
+      find.descendant(of: f.control('claude'), matching: find.text('73%')),
+      findsOneWidget,
+    );
+    // Closed before the answer, the window says it.
+    studio.hold = Completer();
+    await f.tap(f.says('Use Work on this machine'));
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    studio.hold!.complete();
+    await tester.pump();
+    await tester.pump();
+    expect(
+      find.descendant(
+        of: find.byType(SnackBar),
+        matching: find.text("Couldn't save that. Try again."),
+      ),
+      findsOneWidget,
+    );
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('System default can be picked while it is signed out', (
+    tester,
+  ) async {
+    final studio = _Daemon(
+      'studio',
+      claude: [
+        _account('default', state: 'out'),
+        _account(
+          'gone',
+          number: 1,
+          name: 'Work',
+          state: 'missing',
+          inUse: true,
+        ),
+      ],
+    );
+    final f = _Fixture(tester, [studio]);
+    await f.show();
+    await f.tap(f.control('claude'));
+    expect(f.says('Sign in to see usage'), findsOneWidget);
+    await f.tap(f.says('Use System default on this machine'));
+    expect(f.picks(studio).map((each) => each['id']), ['default']);
+  });
+
+  _Json old(Duration ago) => {
+    ..._read(61),
+    'at': DateTime.now().subtract(ago).millisecondsSinceEpoch,
+  };
+
+  testWidgets('an old reading says its age in the bar and in its row', (
+    tester,
+  ) async {
+    final f = _Fixture(tester, [
+      _Daemon(
+        'studio',
+        claude: [
+          _account(
+            'default',
+            inUse: true,
+            usage: [old(const Duration(hours: 2, minutes: 9))],
+          ),
+          _account(
+            'work',
+            number: 1,
+            name: 'Work',
+            usage: [old(const Duration(minutes: 12))],
+          ),
+        ],
+      ),
+    ]);
+    await f.show();
+    expect(
+      find.descendant(of: f.control('claude'), matching: find.text('61% · 2h')),
+      findsOneWidget,
+    );
+    await f.tap(f.control('claude'));
+    expect(f.says('61% used · 2h ago'), findsOneWidget);
+    expect(f.says('61% used · resets in 3h 11m'), findsOneWidget);
+    expect(find.textContaining('12 min'), findsNothing);
+  });
+
+  testWidgets(
+    'the bar\'s age moves, and its figure goes at the reset, with nothing read',
+    (tester) async {
+      final f = _Fixture(tester, native: true, [
+        _Daemon(
+          'studio',
+          claude: [
+            _account(
+              'default',
+              inUse: true,
+              usage: [old(const Duration(hours: 2, minutes: 9))],
+            ),
+          ],
+        ),
+      ]);
+      await f.show();
+      String? figure() {
+        final usage = f.updates.last['subscriptionUsage'] as Map;
+        return ((usage['fields'] as List).single as Map)['text'] as String?;
+      }
+
+      expect(figure(), '61% · 2h');
+      await tester.pump(const Duration(hours: 1));
+      expect(figure(), '61% · 3h');
+      // Its reset is in 3h 11m 50s.
+      await tester.pump(const Duration(hours: 2, minutes: 10));
+      expect(figure(), '61% · 5h');
+      await tester.pump(const Duration(minutes: 3));
+      expect(figure(), '—');
+    },
+  );
+
+  testWidgets('figures with an age are whole in the bar, or under +N', (
+    tester,
+  ) async {
+    final now = DateTime.now();
+    final usage = WorkspaceSubscriptionUsage.fromAccounts(
+      [
+        for (final engine in AccountEngine.values)
+          EngineAccounts(
+            engine: engine,
+            accounts: [
+              EngineAccount(
+                id: engine.name,
+                engine: engine,
+                isDefault: true,
+                state: AccountState.signedIn,
+                inUse: true,
+              ),
+            ],
+          ),
+      ],
+      usageOf: (_) => AccountUsage([
+        AccountWindow(
+          limit: AccountLimit.weekly,
+          label: 'Weekly',
+          usedPercent: 61,
+          at: now.subtract(const Duration(hours: 2)),
+          resetsAt: now.add(const Duration(days: 2)),
+        ),
+      ]),
+      now: now,
+    );
+    Future<void> show(double width) => tester.pumpWidget(
+      MaterialApp(
+        home: Center(
+          child: SizedBox(
+            width: width,
+            child: WorkspaceSubscriptionStrip(
+              usage: usage,
+              foreground: Colors.white,
+              surface: Colors.black,
+              onOpen: (_, _) {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await show(600);
+    expect(find.text('61% · 2h'), findsNWidgets(2));
+    final whole = tester.getSize(find.text('61% · 2h').first);
+    final both = AccountEngine.values
+        .map(
+          (each) => find.byKey(ValueKey('workspace-subscription:${each.name}')),
+        )
+        .fold(0.0, (width, each) => width + tester.getSize(each).width);
+    await show(both - 1);
+    expect(find.text('61% · 2h'), findsOneWidget);
+    expect(find.text('+1'), findsOneWidget);
+    expect(tester.getSize(find.text('61% · 2h')), whole);
+  });
+
+  testWidgets('the keyboard picks too', (tester) async {
+    final studio = _Daemon('studio', claude: _claude());
+    final f = _Fixture(tester, [studio]);
+    await f.show();
+    await f.tap(f.control('claude'));
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(f.picks(studio).map((each) => each['id']), ['work']);
+  });
+
+  testWidgets('the keyboard signs in to one that is not here too', (
+    tester,
+  ) async {
+    final studio = _Daemon('studio', claude: [_account('default', inUse: true)])
+      ..notHere = [
+        {'key': 't', 'number': 6, 'name': 'Team'},
+      ];
+    final f = _Fixture(tester, [studio]);
+    await f.show();
+    await f.tap(f.control('claude'));
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(f.menu, findsNothing);
+    expect(f.overTheScreen, findsOneWidget);
+    expect(
+      studio.asked.where((each) => each['type'] == 'accounts_add'),
+      hasLength(1),
+    );
+  });
+
+  testWidgets(
+    'a computer whose Harness has no accounts still answers a click',
+    (tester) async {
+      final f = _Fixture(tester, [_Daemon('studio')]);
+      f.rows.values = [
+        {
+          'engine': 'claude',
+          'title': 'Anthropic',
+          'account': 'ada@example.invalid',
+          'usedPercent': 73.0,
+          'status': '27% remaining',
+          'usedDetails': ['Weekly — 73% used'],
+        },
+        {
+          'engine': 'codex',
+          'title': 'OpenAI',
+          'account': '',
+          'usedPercent': null,
+          'status': 'Usage unavailable',
+        },
+      ];
+      await f.show();
+      await f.tap(f.control('claude:0'));
+      // What it shows may be old too.
+      expect(f.rows.refreshes, 1);
+      expect(f.says('73% used'), findsOneWidget);
+      expect(f.says('ada@example.invalid'), findsOneWidget);
+      expect(f.says('Manage accounts…'), findsOneWidget);
+      expect(find.textContaining('on this machine'), findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      await f.tap(f.control('codex:0'));
+      expect(f.says('Usage unavailable'), findsOneWidget);
+      expect(find.textContaining('0%'), findsNothing);
+    },
+  );
+
+  testWidgets('the native bar has the same, under an id that names nobody', (
+    tester,
+  ) async {
+    final studio = _Daemon(
+      'studio',
+      claude: _claude(),
+      codex: [
+        _account('codex', inUse: true, usage: [_read(12)]),
+      ],
+    );
+    final f = _Fixture(tester, [studio], native: true);
+    await f.show();
+    final usage = f.updates.last['subscriptionUsage']! as Map;
+    expect(
+      [
+        for (final field in usage['fields'] as List)
+          (field['field'], field['text']),
+      ],
+      [('claude', '73%'), ('codex', '12%')],
+    );
+    expect('$usage', isNot(contains('example.invalid')));
+    expect('$usage', isNot(contains(RegExp('left|remaining|allowance'))));
+    await f.nativeClick('claude');
+    expect(f.says('Use Work on this machine'), findsOneWidget);
+    expect(f.says('Codex'), findsNothing);
+    await f.nativeClick('claude');
+    expect(f.menu, findsNothing, reason: 'Its control closes it');
+    // Its +N, or the keyboard's press: every engine.
+    await f.nativeClick(null);
+    expect(f.says('Claude Code'), findsOneWidget);
+    expect(f.says('Codex'), findsOneWidget);
+    await f.tap(f.says('Use Work on this machine'));
+    expect(
+      ((f.updates.last['subscriptionUsage']! as Map)['fields'] as List)
+          .first['text'],
+      '4%',
+    );
+  });
+
+  testWidgets('lays out with large text, and scrolls where it is too long', (
+    tester,
+  ) async {
+    // As wide as letters are: the tests' own font has square ones.
+    final mono = rootBundle.load('assets/fonts/roboto-mono/RobotoMono.ttf');
+    await (FontLoader(grid.AppType.sansFamily)..addFont(mono)).load();
+    final f = _Fixture(tester, [
+      _Daemon(
+        'studio',
+        claude: [
+          ..._claude().where((each) => each['id'] != 'gone'),
+          _account('gone', number: 4, name: 'g' * 64, state: 'missing'),
+        ],
+      ),
+    ]);
+    await f.app.accounts.refreshAll();
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = const Size(500, 500);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: grid.buildAppTheme(brightness: Brightness.light),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context)
+              .copyWith(textScaler: const TextScaler.linear(2)),
+          child: child!,
+        ),
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => unawaited(
+                showPaneMenu<void>(
+                  context: context,
+                  above: true,
+                  position: const RelativeRect.fromLTRB(40, 0, 140, 60),
+                  minWidth: WorkspaceAccountsMenu.width,
+                  maxWidth: WorkspaceAccountsMenu.width,
+                  body: (close) => WorkspaceAccountsMenu(
+                    accounts: f.app.accounts,
+                    subscriptions: f.rows,
+                    engine: null,
+                    onManage: () => close(null),
+                    onSignIn: (_) {},
+                    onRefused: (_) {},
+                  ),
+                ),
+              ),
+              child: const Text('Open'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await f.tap(find.text('Open'));
+    expect(tester.takeException(), isNull);
+    expect(
+      tester.getRect(f.menu),
+      rectMoreOrLessEquals(const Rect.fromLTRB(40, 8, 360, 440), epsilon: 2),
+    );
+    // Whole, under a name that is cut.
+    final gone = tester.renderObject<RenderParagraph>(
+      f.says('Folder not found'),
+    );
+    expect(
+      gone.getMaxIntrinsicWidth(double.infinity),
+      lessThanOrEqualTo(gone.size.width),
+    );
+    await tester.scrollUntilVisible(
+      f.says('Manage accounts…'),
+      80,
+      scrollable: find
+          .descendant(of: f.menu, matching: find.byType(Scrollable))
+          .first,
+    );
+    await f.tap(f.says('Manage accounts…'));
+    expect(f.menu, findsNothing);
+  });
+}

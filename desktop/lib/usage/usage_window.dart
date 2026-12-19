@@ -70,17 +70,60 @@ class UsageWindow {
   /// Minute granularity on purpose: a machine's figure is read at most once a
   /// minute, so a seconds figure would be wrong for most of its life and would
   /// need a second timer to stop being wrong.
-  String? resetsInLabel({DateTime? now}) {
-    final at = resetsAt;
-    if (at == null) return null;
-    final left = at.difference(now ?? DateTime.now());
-    if (left.isNegative || left.inMinutes < 1) return null;
-    if (left.inHours < 1) return '${left.inMinutes}m';
-    if (left.inDays < 1) {
-      return '${left.inHours}h ${left.inMinutes % 60}m';
-    }
-    return '${left.inDays}d ${left.inHours % 24}h';
+  String? resetsInLabel({DateTime? now}) =>
+      countdownLabel(resetsAt, now ?? DateTime.now());
+}
+
+/// The time to [at] as [UsageWindow.resetsInLabel] prints it.
+String? countdownLabel(DateTime? at, DateTime now) {
+  if (at == null) return null;
+  final left = at.difference(now);
+  if (left.isNegative || left.inMinutes < 1) return null;
+  if (left.inHours < 1) return '${left.inMinutes}m';
+  if (left.inDays < 1) {
+    return '${left.inHours}h ${left.inMinutes % 60}m';
   }
+  return '${left.inDays}d ${left.inHours % 24}h';
+}
+
+/// What is used of a limit. Neither 0% nor 100% for what is only close to it.
+String percentUsed(double used) {
+  if (used > 0 && used < 1) return '<1%';
+  return '${used > 99 && used < 100 ? 99 : used.clamp(0, 100).round()}%';
+}
+
+/// [line], with when it starts over while that is ahead.
+String withReset(String line, DateTime? resetsAt, DateTime now) {
+  final left = countdownLabel(resetsAt, now);
+  return left == null ? line : '$line · resets in $left';
+}
+
+/// How long a figure passes for a live one. An older one is shown with its [oldAge], or where nothing says when its
+/// window starts over, not at all.
+const kUsageMaxAge = Duration(hours: 1);
+
+/// The age of a figure of [at] that is no live one, `2h` or `3d`. Null for one that is.
+String? oldAge(DateTime at, DateTime now) {
+  final age = now.difference(at);
+  if (age < kUsageMaxAge) return null;
+  return age.inDays < 1 ? '${age.inHours}h' : '${age.inDays}d';
+}
+
+/// When a figure of [at] was read, for a tooltip. Null while it is fresh.
+String? readAgeLine(DateTime at, DateTime now) {
+  final age = now.difference(at).inMinutes;
+  return age < 2 ? null : 'Read ${oldAge(at, now) ?? '$age min'} ago';
+}
+
+/// One limit as a line of a tooltip, with its [oldAge] where it is known to be read [at].
+String windowUsedLine(UsageWindow window, DateTime now, {DateTime? at}) {
+  final used = '${window.label} — ${percentUsed(window.usedPercent)} used';
+  final age = at == null ? null : oldAge(at, now);
+  return withReset(
+    age == null ? used : '$used · $age ago',
+    window.resetsAt,
+    now,
+  );
 }
 
 /// One account's reading: every window it reports, or why there is none.
