@@ -1,0 +1,178 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { RegisteredSession } from '../lib/registry.js'
+import { inlineSubmission } from '../testing/inlineSubmission.js'
+import { readInlineScreen } from '../testing/inlineScreen.js'
+import { terminalEnterWithheld, type SubmitOptions, type TerminalActionResult } from '../lib/terminalTypes.js'
+import { createForgetSession, type ForgetDeps } from './agents/forget.js'
+import { createInput, type InputDeps } from './input.js'
+
+const ok = { state: 'succeeded', dispatch: 'executed', value: undefined } as never as TerminalActionResult
+const rule = '─'.repeat(60)
+const PASTE_MS = 100
+
+/**
+ * An agent whose `/clear` gives it another conversation in the same pane and process (#5748), with the daemon's own input and
+ * its own way to let a conversation go. Its screen is read only under the conversation it is in, as the reader's fence has it.
+ */
+function build() {
+  const t = { box: '', deaf: false, sent: [] as string[], said: [] as string[], dial: [] as string[],
+    session: { agentId: 'a1', engine: 'claude', sessionId: 's1', boundAt: 1, processIdentity: { pid: 1, startMarker: 'one' }, runtimes: [] } as unknown as RegisteredSession }
+  const enter = (): void => { if (t.deaf) return; if (t.box) t.sent.push(t.box); t.box = '' }
+  const { input, deviceInput } = createInput({
+    readScreen: async (session: RegisteredSession, capture: string | null) => session.sessionId === t.session.sessionId ? readInlineScreen(session, capture) : null,
+    submission: inlineSubmission, resolve: (id: string) => id === 'a1' || id === t.session.sessionId ? t.session : undefined, byAgent: () => t.session,
+    terminal: {
+      validateTerminal: async () => true,
+      captureTerminal: async () => ['● Done.', '', rule, `❯ ${t.box}`, rule, '  ? for shortcuts'].join('\n'),
+      keyTerminalAction: async (_id: string, key: string, allowed?: () => boolean) => {
+        if (allowed?.() === false) return { state: 'failed', dispatch: 'not_started', reason: 'lease' }
+        if (key === 'Enter') enter()
+        return ok
+      },
+      submitTerminalAction: async (_id: string, text: string, options?: SubmitOptions) => {
+        t.box += text
+        await new Promise((resolve) => setTimeout(resolve, PASTE_MS))
+        const why = await options?.beforeEnter?.()
+        if (why) return terminalEnterWithheld(why)
+        enter(); return ok
+      },
+      pinTerminalControl: () => () => {},
+    },
+    deliveries: { settled: () => {}, canWrite: () => true }, agentIdFor: () => 'a1', emit: () => {}, openTurn: async () => [],
+    device: () => ({ delivery: (e: { deliveryId: string; state: string }) => { t.dial.push(`${e.deliveryId} ${e.state}`) }, inputDispatched: () => {}, inputStatus: () => {}, agentGone: () => {} }),
+    clients: { send: (f: { payload: { message: string } }) => { t.said.push(f.payload.message) }, sendCommander: () => {} },
+  } as unknown as InputDeps)
+  const nothing = { forget: () => {}, delete: () => {}, remove: () => {}, removeSession: async () => {} }
+  const forgetSession = createForgetSession({
+    registry: { resolve: () => t.session, bySession: () => undefined }, input, deviceInput, syncRecapPool: () => {}, forgetAttach: () => {},
+    normalizers: nothing, turnStartedAt: nothing, neverFoldedHistory: nothing, replayedFirstTurn: nothing, runtimeProfiles: nothing,
+    watcher: nothing, mirror: nothing, cursorDiscovery: nothing, clearAgyIdleWatch: () => {}, stopHeartbeat: () => {},
+  } as unknown as ForgetDeps)
+  /** The engine's hook names its new conversation: the row is in it, then the old one is let go (core/agents/bind.ts). */
+  const rebound = async (): Promise<void> => {
+    t.session = { ...t.session, sessionId: 's2', boundAt: 2 }
+    await forgetSession('s1', { force: true, keepAgent: true, keepInput: true, agentId: 'a1' })
+  }
+  return { t, input, deviceInput, rebound }
+}
+
+describe('messages sent as /clear gives the agent another conversation (#5748)', () => {
+  const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
+  beforeEach(() => { vi.useFakeTimers(); for (const to of ['log', 'warn'] as const) vi.spyOn(console, to).mockImplementation(() => {}) })
+  afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
+
+  it('the next message waits for the one being typed, each its own turn', async () => {
+    const { t, input, rebound } = build()
+    input.submit('a1', 'the first ask')
+    await pass(PASTE_MS / 2)
+    await rebound()
+    await pass(700)
+    input.submit('a1', 'the second ask')
+    await pass(20_000)
+    expect(t.sent).toEqual(['the first ask', 'the second ask'])
+    expect(t.box).toBe('')
+  })
+
+  it('one that already waited behind the one being typed is sent too', async () => {
+    const { t, input, rebound } = build()
+    input.submit('a1', 'the first ask')
+    input.submit('a1', 'the second ask')
+    await pass(PASTE_MS / 2)
+    await rebound()
+    await pass(20_000)
+    expect(t.sent).toEqual(['the first ask', 'the second ask'])
+  })
+
+  it('one sent alone is sent, with nobody sending another', async () => {
+    const { t, input, rebound } = build()
+    input.submit('a1', 'the first ask')
+    await pass(PASTE_MS / 2)
+    await rebound()
+    await pass(20_000)
+    expect(t).toMatchObject({ sent: ['the first ask'], box: '' })
+  })
+
+  it('a dial\'s message waits for a person\'s being typed', async () => {
+    const { t, input, deviceInput, rebound } = build()
+    input.submit('a1', 'from the app')
+    await pass(PASTE_MS / 2)
+    await rebound()
+    deviceInput.submit('a1', 'from the dial', 'd1')
+    await pass(20_000)
+    expect(t.sent).toEqual(['from the app', 'from the dial'])
+  })
+
+  it('a person\'s message waits for a dial\'s being typed', async () => {
+    const { t, input, deviceInput, rebound } = build()
+    deviceInput.submit('a1', 'from the dial', 'd1')
+    await pass(PASTE_MS / 2)
+    await rebound()
+    input.submit('a1', 'from the app')
+    await pass(20_000)
+    expect(t.sent).toEqual(['from the dial', 'from the app'])
+  })
+
+  it('a dial\'s messages are each their own turn', async () => {
+    const { t, deviceInput, rebound } = build()
+    deviceInput.submit('a1', 'the first ask', 'd1')
+    await pass(PASTE_MS / 2)
+    await rebound()
+    deviceInput.submit('a1', 'the second ask', 'd2')
+    await pass(20_000)
+    expect(t.sent).toEqual(['the first ask', 'the second ask'])
+  })
+
+  it('a dial\'s message sent alone is sent, and one that waited behind it too, each said to be on its way', async () => {
+    const { t, deviceInput, rebound } = build()
+    deviceInput.submit('a1', 'the first ask', 'd1')
+    deviceInput.submit('a1', 'the second ask', 'd2')
+    await pass(PASTE_MS / 2)
+    await rebound()
+    await pass(20_000)
+    expect(t.sent).toEqual(['the first ask', 'the second ask'])
+    expect(t.dial.filter((said) => /rejected|unknown/.test(said))).toEqual([])
+    expect(t.dial.filter((said) => said.endsWith('delivered'))).toEqual(['d1 delivered', 'd2 delivered'])
+  })
+
+  it('/clear itself, which no turn confirms, holds nothing up and is no error', async () => {
+    const { t, input, deviceInput, rebound } = build()
+    input.submit('a1', '/clear')
+    await pass(PASTE_MS + 1)
+    expect(input.awaitingConfirmation('a1')).toBe(true)
+    await rebound()
+    expect(input.awaitingConfirmation('a1')).toBe(false)
+    input.submit('a1', 'the first ask')
+    await pass(PASTE_MS + 1)
+    expect(t.sent).toEqual(['/clear', 'the first ask'])
+    input.onTurnStarted('a1', 'the first ask'); input.onTurnEnded('a1')
+    deviceInput.submit('a1', '/clear', 'd1')
+    await pass(PASTE_MS + 1)
+    await rebound()
+    expect(t.dial.at(-1)).toBe('d1 unknown')
+    deviceInput.submit('a1', 'the second ask', 'd2')
+    await pass(PASTE_MS + 1)
+    expect(t.sent).toEqual(['/clear', 'the first ask', '/clear', 'the second ask'])
+    expect(t.said).toEqual([])
+  })
+
+  it('the old conversation\'s open turn is over: a question or a picker may take the pane', async () => {
+    const { input, rebound } = build()
+    input.onTurnStarted('a1', 'an ask')
+    expect(input.acquireControl('a1')).toBeNull()
+    await rebound()
+    expect(input.acquireControl('a1')).not.toBeNull()
+  })
+
+  it('one whose Enter the engine did not take is sent before the next, never joined with it', async () => {
+    const { t, input, rebound } = build()
+    t.deaf = true
+    input.submit('a1', 'the first ask')
+    await pass(PASTE_MS + 1)
+    t.deaf = false
+    await rebound()
+    expect(t).toMatchObject({ sent: [], box: 'the first ask' })
+    input.submit('a1', 'the second ask')
+    await pass(20_000)
+    expect(t.sent).toEqual(['the first ask', 'the second ask'])
+  })
+})
