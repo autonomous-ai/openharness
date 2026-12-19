@@ -74,7 +74,8 @@ export async function codexFiles(home: string, into: string, transcriptPath: str
     if (isElsewhere(parent, await theirs.byId(parent.id))) throw failure('OTHER_COPY')
     upTo = its.base.upTo
     // It counts the bytes of the lines, not of a compressed file: there, another than ours is another copy.
-    others.push({ ...await inBoth(parent), upTo: parent.packed ? Infinity : upTo })
+    // An earlier one of this conversation comes after it: alone there, it is the one Codex would go on in.
+    others.push({ ...await inBoth(parent), upTo: parent.packed ? Infinity : upTo, ...(parent.thread === sessionId && { after: true }) })
     begins.add(parent.id)
     rollout = parent
   }

@@ -2,10 +2,14 @@
  * A session's files, copied into the folder of the account it goes on under (docs/plans/2026-12-18-account-switch-design.md,
  * "The switch"). Which files those are is each engine's own part's to say: claudeFiles.ts, codexFiles.ts.
  *
- * Nothing is written before everything that is there already was checked, and the transcript comes last. So a copy that ends
- * in the middle, or a process that does, leaves the transcript that was there, or none, with some of the files beside it
- * newer. The older transcript can be resumed with those: each result and each earlier version of a file has a name of its
- * own, and the rest only went on. With no transcript nothing lists them. The next copy carries on from there.
+ * Nothing is written before everything that is there already was checked. The transcript comes once the files beside it are
+ * there, and after it only what it begins in, if that is of the same conversation (`after`). A copy that ends in the middle,
+ * or a process that does, leaves one of two, and the next copy carries on from there:
+ * - The transcript that was there, or none, with some of the files beside it newer. The older transcript can be resumed with
+ *   those: each result and each earlier version of a file has a name of its own, and the rest only went on. With no
+ *   transcript nothing lists them.
+ * - The new transcript, without all that it begins in. Codex 0.178.0 refuses to resume that. With those there first, it would
+ *   go on in one of them under the same id, and no later copy could take its place.
  */
 import { lstat, mkdir, realpath } from 'node:fs/promises'
 import { dirname } from 'node:path'
@@ -16,8 +20,9 @@ import { COPIES_AT_ONCE, copyFile, drop, linesFrom, removePart, sameFor } from '
 
 /** `from`, `to`: with no link on their way (`leadsTo`, answered.ts). `upTo`: one already there stays when its first [upTo]
  *  bytes are ours, as a fork's parent is read no further. `kept`: one already there stays when it has all of ours, or a line of
- *  talk that ours has not, as a subagent's, which another conversation there can have gone on with. */
-export interface SessionFile { from: string; to: string; upTo?: number; kept?: true }
+ *  talk that ours has not, as a subagent's, which another conversation there can have gone on with. `after`: it comes once the
+ *  transcript is in place, in the order given. */
+export interface SessionFile { from: string; to: string; upTo?: number; kept?: true; after?: true }
 
 /** `done`: files that only the other account has, of what is done here: they are removed once the transcript is in place.
  *  `isTalk`: whether a line of a transcript is of the conversation, not what the engine keeps beside it. */
@@ -65,9 +70,12 @@ export async function copySession({ transcript, others, done = [], isTalk }: Ses
     }
     let failed: unknown
     // Those under way are waited for: the next try writes the same half files.
-    await pooled(files, COPIES_AT_ONCE, async (file) => { if (!failed) await copy(file).catch((error) => { failed ??= error }) })
+    await pooled(files.filter(({ after }) => !after), COPIES_AT_ONCE, async (file) => {
+      if (!failed) await copy(file).catch((error) => { failed ??= error })
+    })
     if (failed) throw failed
     const bytes = ours.stays ? ours.size : await copy({ ...transcript, ...ours })
+    for (const file of files) if (file.after) await copy(file)
     let stayed = 0
     // In one folder of both accounts, what is there is ours. One that can't be removed is no reason to take the copy back.
     if (!ours.itself) for (const path of done) await drop(path).catch(() => { stayed++ })
