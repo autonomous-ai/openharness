@@ -1328,6 +1328,44 @@ void main() {
     });
   });
 
+  test('a change that got no answer has the list read afresh', () async {
+    for (final (change, done)
+        in <(Future<Object?> Function(_Fixture), List<Object?>)>[
+          (
+            (f) => f.controller.use('studio', f.account('work')),
+            [
+              {..._default, 'inUse': false},
+              {..._work, 'inUse': true},
+            ],
+          ),
+          (
+            (f) => f.controller.remove('studio', f.account('work')),
+            [_default],
+          ),
+          (
+            (f) => f.controller.add('studio', AccountEngine.claude),
+            [_default, _work, _lab],
+          ),
+        ]) {
+      final f = _Fixture();
+      await f.has('studio', [_default, _work]);
+      final asked = change(f);
+      await f.answer(1, {'error': 'UNREACHABLE'});
+      await asked;
+      expect(f.ids(), ['default', 'work']);
+      expect(f.account('default').inUse, isTrue);
+      // The computer had done it.
+      expect(f.lists, hasLength(2));
+      await f.answer(2, _list(done));
+      expect(f.ids(), [for (final each in done) (each as Map)['id']]);
+      expect(f.account('default').inUse, (done.first as Map)['inUse']);
+      // One that was never sent has nothing to read.
+      f.online['studio'] = false;
+      await change(f);
+      expect(f.lists, hasLength(2));
+    }
+  });
+
   test('a computer with an older Harness keeps no change waiting', () async {
     final f = _Fixture(computers: ['studio', 'old']);
     await f.has('studio', [_default, _work]);
