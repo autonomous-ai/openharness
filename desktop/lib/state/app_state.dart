@@ -494,6 +494,9 @@ class _AccountStop {
   final String id;
   bool isOpen = true, isRead;
 
+  /// The state under which an answer found it over: told again in another one, it is asked about after all.
+  AgentAccountState? overIn;
+
   /// Whether the engine's question would be about this limit, until a switch was asked for or a turn began. Then the
   /// agent has gone on, though the stop has no answer, and asks for itself.
   bool takesQuestions = true;
@@ -12327,6 +12330,13 @@ class AppNotifier extends ChangeNotifier {
     String type,
     Map<String, dynamic> payload,
   ) async {
+    final agentId = payload['agentId'];
+    AgentAccountState? state() =>
+        stateOf(machineId)?.agents
+            .where((agent) => agent.id == agentId)
+            .firstOrNull
+            ?.accountState;
+    final before = state();
     try {
       return await _conn(machineId).request(
         type,
@@ -12335,10 +12345,11 @@ class AppNotifier extends ChangeNotifier {
         timeout: const Duration(seconds: 40),
       );
     } on WsRequestFailure catch (failure) {
-      final agentId = payload['agentId'];
       if (failure.code == 'STALE_STOP' &&
           agentId is String &&
-          unreadAccountStop(machineId, agentId) == payload['stop']) {
+          unreadAccountStop(machineId, agentId) == payload['stop'] &&
+          state() == before) {
+        stateOf(machineId)?._accountStops[agentId]?.overIn = before;
         readAgentNotification(machineId, agentId);
       }
       return {...failure.payload, 'error': failure.code};
@@ -12365,6 +12376,11 @@ class AppNotifier extends ChangeNotifier {
         known!
           ..isOpen = true
           ..takesQuestions &= state.isOffer;
+        if (known.overIn case final over? when over != state) {
+          known
+            ..isRead = false
+            ..overIn = null;
+        }
         return;
       }
       machine._accountStops[agent.id] = _AccountStop(

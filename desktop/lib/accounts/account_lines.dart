@@ -239,8 +239,8 @@ String switchToLabel(String to) => 'Switch to $to';
 String goBackLabel(String? from) =>
     ['Go back', if (from != null) 'to $from'].join(' ');
 
-/// What the pane of an agent of [engine] on [computer] says of its account, to its owner. [from], [to]: what the state's two accounts are
-/// called, or null for one nobody can name. Null: nothing.
+/// What the pane of an agent of [engine] on [computer] says of its account, to its owner. [from], [to]: what the state's
+/// two accounts are called, or null for one nobody can name. Null: nothing.
 String? agentAccountLine(
   AgentAccountState state, {
   required AccountEngine engine,
