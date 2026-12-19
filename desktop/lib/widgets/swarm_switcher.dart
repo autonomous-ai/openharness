@@ -2129,7 +2129,7 @@ class _SearchRowContentState extends State<_SearchRowContent> {
                 ] else if (status ?? age case final trailing?) ...[
                   const SizedBox(width: 12),
                   if (account != null)
-                    Flexible(flex: 2, child: trailingLabel(trailing))
+                    Expanded(flex: 2, child: trailingLabel(trailing))
                   else if (row.isModel && api == null)
                     SizedBox(
                       width: MediaQuery.textScalerOf(context).scale(96),
