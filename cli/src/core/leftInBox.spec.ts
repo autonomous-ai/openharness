@@ -408,7 +408,7 @@ describe('the two routes into one box', () => {
 
   describe.each(['claude', 'codex'] as const)('%s: in a box that can no longer be read', (engine) => {
     const name = engine === 'claude' ? 'Claude Code' : 'Codex'
-    const refused = `Your message was not sent: ${name}\'s prompt could not be read and may still hold an earlier one. Press Enter in its terminal to send that one, or restart the agent. Then send yours again.`
+    const refused = `Not sent: ${name}'s prompt can't be read and may hold an earlier message. Press Enter in its terminal or restart ${name}, then send again.`
     afterEach(() => { vi.restoreAllMocks() })
     const leave = async () => {
       const r = build(engine)

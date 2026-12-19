@@ -57,7 +57,8 @@ export function messageBehindText(engine: string): string {
 
 /** Their message was never typed: the prompt may still hold an earlier one, and has gone unread for too long to wait on. */
 export function messageUnreadableText(engine: string): string {
-  return `Your message was not sent: ${engineName(engine)}'s prompt could not be read and may still hold an earlier one. Press Enter in its terminal to send that one, or restart the agent. Then send yours again.`
+  const name = engineName(engine)
+  return `Not sent: ${name}'s prompt can't be read and may hold an earlier message. Press Enter in its terminal or restart ${name}, then send again.`
 }
 
 /** Their message was changed in the box before it was sent: it is theirs now. */
