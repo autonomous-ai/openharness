@@ -60,6 +60,10 @@ its Enter was pressed, OpenClaw put the words back, and no Enter sends them unti
 typed only into an empty box. So there the words are cleared and typed again, and the message is never forgotten meanwhile:
 it stays the one awaiting confirmation, then the next to type. An agent has one engine, so the two never meet in one box.
 
+That `/session` was refused when the discovery pass asked for it while the waiting message was reading its pane, which on a
+busy computer is often, and each refusal cost one of its 5 tries and 35 s. Refused with nothing written, it now costs no try:
+the next pass, 5 s later, asks again. The message's own 3 minutes still bound it.
+
 **Every computer** works the same: the daemon that owns the agent does the typing.
 
 ## The restart

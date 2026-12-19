@@ -987,20 +987,22 @@ export class SessionInputController {
    * confirmation or being written, none queued, no caller holding it, no turn open. A message waiting for the pane to
    * be able to send, and those queued behind it or behind a first task not typing yet, are typed nowhere yet: the command
    * is what lets the pane send them.
-   * Held as a control is, so a message sent meanwhile waits for it. Whether it was typed.
+   * Held as a control is, so a message sent meanwhile waits for it. `refused`: nothing of it was written, so it may be asked
+   * for again at once; `unsure`: some of it may have been.
    */
-  async typeCommand(id: string, line: string): Promise<boolean> {
+  async typeCommand(id: string, line: string): Promise<'typed' | 'refused' | 'unsure'> {
     const session = this.controlSession(id)
     const state = this.states.get(id)
     const injectCommand = this.deps.injectCommand
-    if (!session || !injectCommand || (state?.writes && !waitingUntyped(state))) return false
+    if (!session || !injectCommand || (state?.writes && !waitingUntyped(state))) return 'refused'
     const release = this.acquireControl(id)
-    if (!release) return false
+    if (!release) return 'refused'
     try {
       const delivery = await injectCommand(session.agentId, line)
-      return typeof delivery === 'boolean' ? delivery : delivery.state === 'succeeded'
+      if (typeof delivery === 'boolean') return delivery ? 'typed' : 'unsure'
+      return delivery.state === 'succeeded' ? 'typed' : delivery.dispatch === 'not_started' ? 'refused' : 'unsure'
     } catch {
-      return false
+      return 'unsure'
     } finally {
       release()
     }
