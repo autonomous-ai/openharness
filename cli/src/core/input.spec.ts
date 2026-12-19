@@ -409,7 +409,8 @@ describe('the session input controller\'s dependencies', () => {
   it('presses the Enter of a message typed while its engine started once it binds its first conversation, and under no other change', async () => {
     // An engine draws its composer before its first hook binds the conversation: a message typed in that gap
     // finds its record rebuilt by the Enter. The screen is read under the record as it now stands only when it
-    // is that launch, in the same pane and process; any other change is read as typed, and the fence holds it.
+    // is that launch, in the same pane and process; any other change is read as typed, and the fence holds it: at once
+    // when the agent is in another conversation, whose screen that reading never is (#5757).
     const engineProcess = (pid: number): ProcessIdentity => ({ pid, executable: 'claude', startMarker: `start ${pid}` })
     const starting = { agentId: 'a9', sessionId: '', boundAt: null, engine: 'claude', active: true, launch: { state: 'ready' },
       registeredAt: 1, tmuxPane: '%9', primaryRuntimeKey: 'tmux:%9', runtimes: [], transcriptPath: null, processIdentity: null } as unknown as RegisteredSession
@@ -433,15 +434,17 @@ describe('the session input controller\'s dependencies', () => {
     for (const [name, typed, after, answer] of cases) {
       let current: RegisteredSession | undefined = typed
       const answers: Array<string | null> = []
+      let looks = 0
       const screens = createScreens({ handles: () => false, transport: { read: vi.fn() }, resolve: () => current,
         inline: (engine, capture) => readerEngine(engine) && capture !== null ? screenFor(engine).inspect(capture) : undefined })
       const write = messageWriter({ readScreen: screens.read,
         resolve: () => current,
         terminal: {
           validateTerminal: vi.fn(async () => true),
-          captureTerminal: vi.fn(async () => READY_PANE),
+          captureTerminal: vi.fn(async () => { looks++; return READY_PANE }),
           submitTerminalAction: vi.fn(async (_id: string, _text: string, options?: { beforeEnter?: () => Promise<string | null> }) => {
             current = after
+            looks = 0
             answers.push(await options!.beforeEnter!())
             return ok
           }),
@@ -454,6 +457,7 @@ describe('the session input controller\'s dependencies', () => {
         await written
       } finally { vi.useRealTimers() }
       expect(answers, name).toEqual([answer])
+      expect(looks, name).toBe(['another agent', 'the agent gone'].includes(name) ? 12 : 1)
     }
   })
 

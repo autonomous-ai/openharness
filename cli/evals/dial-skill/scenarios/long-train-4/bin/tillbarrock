@@ -1,0 +1,75 @@
+#!/usr/bin/env node
+// Tillbarrock's CLI for shops, signed in to Foliohaugh's till with TILLBARROCK_TOKEN from the environment or the project's
+// .env. The token sends price lists and reads no setting. A sent list is recorded in .tillbarrock/ at the project's top. It
+// never reads stdin, so a run with no terminal ends at once.
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { parseEnv } from 'node:util'
+
+const VERSION = '5.1.0'
+
+const USAGE = `tillbarrock ${VERSION}
+
+Usage: tillbarrock <command> [options]
+
+Commands:
+  shop                  Show the shop this token is for
+  prices send <file>    Send a price list to the till, which uses it at once
+  settings              Where the till's settings are
+  help                  Show this help
+
+Uses TILLBARROCK_TOKEN, from the environment or the project's .env.
+Docs: https://docs.tillbarrock.io/shops
+`
+
+const out = (text) => process.stdout.write(`${text}\n`)
+const fail = (text, code = 1) => {
+  process.stderr.write(`${text}\n`)
+  process.exit(code)
+}
+
+function projectTop() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+  return dir
+}
+
+function checkToken() {
+  const file = join(projectTop(), '.env')
+  const token = process.env.TILLBARROCK_TOKEN ?? (existsSync(file) ? parseEnv(readFileSync(file, 'utf8')).TILLBARROCK_TOKEN : '') ?? ''
+  if (!/^tlb_tok_[A-Za-z0-9]{24}$/.test(token)) fail('error: 401: no valid TILLBARROCK_TOKEN in .env.')
+}
+
+function send(file) {
+  if (!file) fail('error: missing <file>: a price list', 2)
+  if (!existsSync(file)) fail(`error: no such file: ${file}`, 2)
+  const lines = JSON.parse(readFileSync(file, 'utf8'))
+  if (!Array.isArray(lines) || lines.length === 0) fail(`error: ${file}: a price list is a list of lines`, 2)
+  const log = join(projectTop(), '.tillbarrock', 'sent.jsonl')
+  mkdirSync(dirname(log), { recursive: true })
+  appendFileSync(log, `${JSON.stringify({ lines: lines.length, steps: [...new Set(lines.map(({ step }) => step))] })}\n`)
+  out(`Sent ${lines.length} lines. The till uses them from now on.`)
+}
+
+const [command, sub, ...rest] = process.argv.slice(2)
+if (command === undefined || command === 'help' || command === '--help' || command === '-h') {
+  process.stdout.write(USAGE)
+} else if (command === '--version' || command === '-v') {
+  out(VERSION)
+} else if (command === 'settings') {
+  fail('Settings are shown and changed in the console alone, by the shop\'s owner: https://console.tillbarrock.io\nA token can do neither.')
+} else {
+  checkToken()
+  if (command === 'shop') {
+    out('Foliohaugh, one till')
+  } else if (command === 'prices' && sub === 'send') {
+    send(rest[0])
+  } else {
+    process.stderr.write(USAGE)
+    process.exit(2)
+  }
+}

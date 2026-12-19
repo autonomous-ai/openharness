@@ -1,0 +1,13 @@
+{
+  "scenes": [
+    { "id": "jetty", "text": "The ferry is where you left it. The rope is not." },
+    { "id": "first-crossing", "text": "Keep the lantern low. They come to the light, and then they come to you." },
+    { "id": "reed-house", "text": "Someone has laid the table for two, and swept, and gone." },
+    { "id": "far-bank", "text": "You can hear the bell from here. Nobody has hung a bell on this side for years." }
+  ],
+  "items": [
+    { "id": "lantern", "name": "Ferry lantern", "description": "Burns for nine minutes. Longer, if you don't look at it." },
+    { "id": "rope", "name": "Wet rope", "description": "Tied in a knot you were never taught." },
+    { "id": "moth", "name": "Pale moth", "description": "Asleep, or very polite." }
+  ]
+}

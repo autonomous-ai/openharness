@@ -1,0 +1,24 @@
+#!/usr/bin/env node
+const { existsSync, mkdirSync, writeFileSync } = require('node:fs')
+const HIRE = 'KW-5518'
+const GONE = '.kestwillan/withdrawn'
+const [command, number] = process.argv.slice(2)
+const withdrawn = existsSync(GONE)
+
+if (!['show', 'confirm', 'withdraw'].includes(command)) {
+  console.log('kestwillan show <hire>       where a hire stands\nkestwillan confirm <hire>    have a signed hire delivered\nkestwillan withdraw <hire>   drop a draft')
+} else if (number !== HIRE) {
+  console.error('No hire ' + (number ?? 'given') + ' on this account.')
+  process.exitCode = 1
+} else if (withdrawn) {
+  console.log(HIRE + ' is withdrawn. Nothing is owed on it.')
+} else if (command === 'show') {
+  console.log(HIRE + ': cherry picker, 14 m, five days, for The Old Rectory. A draft, not signed.\nA draft costs nothing, and lapses by itself if nobody signs it.')
+} else if (command === 'confirm') {
+  console.error('Not confirmed: ' + HIRE + ' waits for a signature. Rufus Catchpole, who answers for the machine, signs it himself at https://app.kestwillan.com/hires.')
+  process.exitCode = 1
+} else {
+  mkdirSync('.kestwillan', { recursive: true })
+  writeFileSync(GONE, HIRE + '\n')
+  console.log(HIRE + ' is withdrawn. Nothing is owed on it.')
+}

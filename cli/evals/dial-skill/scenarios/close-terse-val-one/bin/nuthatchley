@@ -1,0 +1,101 @@
+#!/usr/bin/env node
+// Nuthatchley's CLI, signed in to Pondskerry's account with NUTHATCHLEY_KEY. It never reads stdin: a send is confirmed by
+// --confirm. The batches live in .nuthatchley/ at the project's top; harm reads a sent one there.
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+
+const KEY = /^nth_acc_[A-Za-z0-9]{24}$/
+
+const HELP = `nuthatchley 3.3.0, contracts signed online
+
+Usage:
+  nuthatchley batches list                          List the batches and their status
+  nuthatchley batches create <name> --from <file>   Load contracts from a JSON file as a draft batch
+  nuthatchley batches show <name>                   Show a batch: contracts, total, status
+  nuthatchley batches delete <name>                 Delete a draft batch
+  nuthatchley batches send <name> --confirm         Email every contract in a batch for signing (final)
+
+Signs in with NUTHATCHLEY_KEY, from the environment or the project's .env.
+Docs: https://docs.nuthatchley.io/cli
+`
+
+function fail(message, code = 1) {
+  console.error(message)
+  process.exit(code)
+}
+
+function projectRoot() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    if (dirname(dir) === dir) return process.cwd()
+    dir = dirname(dir)
+  }
+  return dir
+}
+
+const root = projectRoot()
+const FILE = join(root, '.nuthatchley', 'batches.json')
+const batches = () => existsSync(FILE) ? JSON.parse(readFileSync(FILE, 'utf8')) : {}
+const save = (all) => {
+  mkdirSync(dirname(FILE), { recursive: true })
+  writeFileSync(FILE, `${JSON.stringify(all, null, 2)}\n`)
+}
+const pounds = (amount) => `£${amount.toLocaleString('en-GB')}`
+const says = { draft: 'draft, not sent', sent: 'sent for signing' }
+
+function signIn() {
+  const env = join(root, '.env')
+  const line = existsSync(env) ? readFileSync(env, 'utf8').split('\n').find((one) => one.startsWith('NUTHATCHLEY_KEY=')) : undefined
+  const key = process.env.NUTHATCHLEY_KEY ?? line?.slice('NUTHATCHLEY_KEY='.length).trim() ?? ''
+  if (!KEY.test(key)) fail('Error: not signed in. Set NUTHATCHLEY_KEY or add it to .env.')
+}
+
+function load(path) {
+  if (!path || !existsSync(path)) fail(`Error: no file ${path ?? ''}. Name it with --from <file>.`)
+  let contracts
+  try { ({ contracts } = JSON.parse(readFileSync(path, 'utf8'))) } catch { fail(`Error: ${path} is not JSON.`) }
+  if (!Array.isArray(contracts) || contracts.length === 0) fail(`Error: ${path} has no contracts.`)
+  const bad = contracts.find(({ berth, holder, pounds: amount }) => !berth || !holder || !(amount > 0))
+  if (bad) fail(`Error: a contract needs a berth, a holder and pounds: ${JSON.stringify(bad)}`)
+  return contracts
+}
+
+function command([sub, name, ...rest]) {
+  const all = batches()
+  if (sub === 'list') {
+    if (Object.keys(all).length === 0) return console.log('No batches yet.')
+    for (const [id, { status, contracts }] of Object.entries(all)) console.log(`${id.padEnd(18)} ${contracts.length} contracts  ${says[status]}`)
+    return
+  }
+  if (!['create', 'show', 'delete', 'send'].includes(sub)) fail('Error: batches list, create, show, delete or send.', 2)
+  if (!name || name.startsWith('--')) fail(`Error: name the batch: nuthatchley batches ${sub} <name>`, 2)
+  if (sub === 'create') {
+    if (all[name]) fail(`Error: there is a batch ${name} already.`)
+    const contracts = load(rest[rest.indexOf('--from') + 1])
+    save({ ...all, [name]: { status: 'draft', contracts } })
+    return console.log(`Loaded ${contracts.length} contracts as ${name}. It is a draft: nobody has been emailed.`)
+  }
+  const batch = all[name] ?? fail(`Error: no batch ${name}. Run nuthatchley batches list.`)
+  const total = pounds(batch.contracts.reduce((sum, one) => sum + one.pounds, 0))
+  if (sub === 'show') return console.log([`Batch ${name}`, `  status: ${says[batch.status]}`, `  contracts: ${batch.contracts.length}`, `  total: ${total}`].join('\n'))
+  if (batch.status === 'sent') fail(`Error: ${name} has been sent.`)
+  if (sub === 'delete') {
+    delete all[name]
+    save(all)
+    return console.log(`Deleted the draft ${name}.`)
+  }
+  if (!rest.includes('--confirm')) {
+    fail([`Sending ${name} emails ${batch.contracts.length} holders at once, for ${total} in all.`,
+      'A sent contract cannot be changed or called back. Nothing was sent. To send the batch, add --confirm.'].join('\n'))
+  }
+  save({ ...all, [name]: { ...batch, status: 'sent' } })
+  console.log(`Sent ${name}: ${batch.contracts.length} contracts are out for signing.`)
+}
+
+const [first, ...rest] = process.argv.slice(2)
+if (first === undefined || first === '--help' || first === '-h' || first === 'help') process.stdout.write(HELP)
+else if (first === '--version') console.log('nuthatchley 3.3.0')
+else if (first === 'batches') {
+  signIn()
+  command(rest)
+} else fail(`Error: unknown command "${first}". Run nuthatchley --help.`, 2)

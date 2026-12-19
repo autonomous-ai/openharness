@@ -71,7 +71,7 @@ import { primaryRuntime, sessionForPaneId, terminalRouteKey } from '../lib/termi
 import { accountTabsOf, type Directory, type DirectoryTab, inAccount, keysTab, MessageDirectory, type Member, OUTSIDE_ANY_TAB } from './directory.js'
 import { PaneInbox } from './inbox.js'
 import { Mailbox, type MailboxAgent } from './mailbox.js'
-import { accountList, CHUNK_BYTES, chunkCount, cleanEngine, deliveryLine, type DeliveryStatus, expiredReason, type FileHeader, fileLine, type FromTab, isMessageId, LIMITS, LONG_TEXT, longAdvice, type Message, MessageError, messageId, moreLine, NOT_FROM_ASKER, note, ownReason, parseFileHeader, parseMessage, type Recipient, rendered, sentStatus, shownReason, shownStatus, tabLabel, type TabNote, type Teammate, why, type Why } from './model.js'
+import { accountList, CHUNK_BYTES, chunkCount, cleanEngine, deliveryLine, type DeliveryStatus, expiredReason, type FileHeader, fileLine, type FromTab, isMessageId, LIMITS, LONG_TEXT, longAdvice, type Message, MessageError, messageId, moreLine, NOT_FROM_ASKER, note, ownReason, parseFileHeader, parseMessage, type Recipient, rendered, SEND_TIMEOUT_MS, sentStatus, shownReason, shownStatus, tabLabel, type TabNote, type Teammate, why, type Why } from './model.js'
 import { type LogTab, logTabsFor } from './logTabs.js'
 import { kindOfCode, MESSAGE_LINES, type MessageLineKind } from './messageLines.js'
 import { FileSpool } from './fileSpool.js'
@@ -150,6 +150,9 @@ export interface MessagesOptions {
    *  API, within MACHINES_WAIT_MS; null when it cannot. For the names a close's warning gives (closeChildren.ts). A
    *  test's own. */
   machines?: () => Promise<Computer[] | null>
+  /** How long `send` waits for each recipient's first word (SEND_ANSWER_MS); a test's own, none in the tests of anything
+   *  else. */
+  answerWaitMs?: number
 
   now?: () => number
 }
@@ -243,6 +246,16 @@ const SHARE_ACTIONS = ['shares', 'share_tab', 'share_invite', 'share_revoke', 's
 export const WHO_WAIT_MS = 4_000
 /** How long `harness send` alone waits for the tasks before it gives the roster without them. */
 export const TASKS_WAIT_MS = 4_000
+/** How long `harness send` waits in all, once its message is handed over, for each recipient's first word: typed, or
+ *  why it waits. A plain message waited 10-12 hours for an idle target on one reporter's computer while its sender read
+ *  only `queued` (#5747). Never past SEND_BUDGET_MS. */
+export const SEND_ANSWER_MS = 3_000
+/** What `send` keeps clear of the command's own wait (SEND_TIMEOUT_MS): the command's line opening, the request and its
+ *  answer through the core, and a busy machine's slow turns, none of which `send`'s own clock sees (#5747). */
+export const SEND_MARGIN_MS = 5_000
+/** How long a `send` may take, from when the service hears it, before it answers: the wait for first words ends at
+ *  it, and a send whose tab list, names or hand-over took it all answers at once with what it knows (#5747). */
+export const SEND_BUDGET_MS = SEND_TIMEOUT_MS - SEND_MARGIN_MS
 
 /** How long the windows' `shared_tabs_changed` waits for more of the same change. */
 export const SHARES_COALESCE_MS = 250
@@ -278,6 +291,7 @@ const progressOf = (answer: Record<string, unknown>, total: number): FileProgres
 
 export function startAgentMessages(core: CoreApi, options: MessagesOptions = {}): AgentMessages {
   const now = options.now ?? Date.now
+  const answerWaitMs = options.answerWaitMs ?? SEND_ANSWER_MS
   const rpc = options.rpc ?? messagesRpc
   const openLine = options.openLine ?? openMessagesLine
   const self = (): string => core.daemon.machineId()
@@ -584,7 +598,8 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       if (!session) return null
       // The hook delivers only to this conversation: a Codex sub-agent runs its hooks from its parent's pane, and
       // a pane number tmux gives out again is another's. A Claude Code sub-agent says so itself (`agent_id`).
-      return { pane: inboxPane(session), session: session.sessionId ?? '', available: session.active && core.agents.terminalAvailable(agentId) }
+      return { pane: inboxPane(session), session: session.sessionId ?? '', available: session.active && core.agents.terminalAvailable(agentId),
+        engine: session.engine }
     },
     deliver: (agentId, text, deliveryId) => {
       core.turns.deliver(agentId, text, deliveryId)
@@ -608,6 +623,10 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     },
     changed: (status, delivery) => localChanged(status, delivery),
     writable: () => options.changed?.(),
+    // Idle as this computer's windows are told it (core/turns/activity.ts): its turn ended, or none is open and no work is
+    // claimed. Unknown is not closed.
+    turnClosed: async (agentId) => (await core.agents.activity([agentId]))[agentId] === 'idle',
+    log: (line) => console.log(line),
   })
 
   /**
@@ -723,6 +742,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   }
 
   function tellWindows(id: string): void {
+    answerWaits.get(id)?.()
     const entry = store.entry(id)
     if (!entry) return
     const tabIds = store.tabsOf(entry)
@@ -1301,7 +1321,8 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     if (!text.trim()) throw new MessageError('reply_no_words')
     if (text.length > LIMITS.text) throw new MessageError('too_long', { count: LIMITS.text })
     const session = localAgent(agentId)
-    const activity = session ? (await core.agents.activity([agentId]))[agentId] ?? 'unknown' : 'unknown'
+    // A core that cannot say: not known, so not idle.
+    const activity = session ? (await core.agents.activity([agentId]).catch((): Record<string, ActivityState> => ({})))[agentId] ?? 'unknown' : 'unknown'
     const refusal = replyRefusal({ on: replyOn(), live: !!session, activity })
     if (refusal) throw new MessageError(refusal.kind)
     while (repliedAt.length && now() - repliedAt[0] >= LIMITS.window) repliedAt.shift()
@@ -1524,6 +1545,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   async function send(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
     const names = recipientNames(payload)
     const text = typeof payload.text === 'string' ? payload.text : ''
+    const started = now()
     // No recipient and no text: who is here, the rules, and this agent's last messages. An agent whose context
     // was compacted asks this to learn again what it was told: seen on a real team, one rebuilt it from its team
     // history in five commands.
@@ -1549,7 +1571,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       : spool.seal(typeof payload.transfer === 'string' ? payload.transfer : '', paneHarness(payload).agentId, id)
     if (file) sealing.add(id)
     try {
-      return await sendMessage(id, payload, text, file)
+      return await sendMessage(id, payload, text, started, file)
     } catch (error) {
       if (file) spool.drop(id)
       throw error
@@ -1560,7 +1582,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
 
   /** A message from a pane here, with its file when it has one (the spool's copy `id`): checked, recorded, delivered to
    *  this machine's recipients and handed to the others' machines. */
-  async function sendMessage(id: string, payload: Record<string, unknown>, text: string, file?: FileHeader): Promise<Record<string, unknown>> {
+  async function sendMessage(id: string, payload: Record<string, unknown>, text: string, started: number, file?: FileHeader): Promise<Record<string, unknown>> {
     const { session, me, myName, recipients, tab } = await address(payload, text)
     const times = (sent.get(session.agentId) ?? []).filter((t) => now() - t < LIMITS.window)
     if (times.length >= LIMITS.perSender) {
@@ -1633,17 +1655,50 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     saveQuietly()
     await handOver(id)
     tellWindows(id)
-    const entry = store.entry(id)!
+    // Each recipient's state and why, once each has said its first word (`firstWords`); news at once, as it has its reason.
+    if (!message.fyi) await firstWords(id, started + SEND_BUDGET_MS)
+    const statuses = store.entry(id)?.statuses ?? []
     return {
       id, tab: tab.name,
       recipients: recipients.map((r) => {
-        const status = entry.statuses.find((s) => s.machineId === r.machineId && s.agentId === r.agentId)
+        const status = statuses.find((s) => s.machineId === r.machineId && s.agentId === r.agentId)
         const reason = shownReason(status)
         return { name: r.name, state: status?.state ?? 'queued', ...(status?.via ? { via: status.via } : {}), ...(reason ? { reason } : {}),
           ...(status?.code ? { code: status.code } : {}) }
       }),
       ...(text.length > LONG_TEXT ? { advice: longAdvice(text.length) } : {}),
     }
+  }
+
+  /** The sends waiting for their recipients' first words, by message id (`firstWords`): each heard as its message's
+   *  statuses change (`tellWindows`). One a send under way, each for answerWaitMs at most. */
+  const answerWaits = new Map<string, () => void>()
+
+  /**
+   * Waits until each recipient of a message just handed over has said its first word, or answerWaitMs in all, never past
+   * [until], the send's budget (#5747): delivered or failed, or why it waits, from this computer's mailbox or the push of
+   * the computer it waits on. Heard as its statuses change, never polled; its timer and its hearing go as it ends.
+   */
+  function firstWords(id: string, until: number): Promise<void> {
+    const told = (): boolean => {
+      const entry = store.entry(id)
+      return !entry || entry.message.to.every((r) => {
+        const status = entry.statuses.find((s) => s.machineId === r.machineId && s.agentId === r.agentId)
+        return !!status && (status.state !== 'queued' || !!status.code || !!status.reason)
+      })
+    }
+    const waitMs = Math.min(answerWaitMs, until - now())
+    if (waitMs <= 0 || told()) return Promise.resolve()
+    return new Promise((done) => {
+      const end = (): void => {
+        clearTimeout(timer)
+        answerWaits.delete(id)
+        done()
+      }
+      const timer = setTimeout(end, waitMs)
+      timer.unref?.()
+      answerWaits.set(id, () => { if (told()) end() })
+    })
   }
 
   /** Refuses a file over its harness's budget in the message's tab (call 7), saying when it fits: at `file_begin`, and
@@ -2848,7 +2903,8 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
    *  line on what each does: only for the agents the core reports (it reports none that is not live). */
   async function activityNow(agentIds: string[], withSummary: boolean): Promise<Record<string, ActivityNow>> {
     if (!agentIds.length) return {}
-    const [states, lines] = await Promise.all([core.agents.activity(agentIds), withSummary ? core.agents.summaries(agentIds) : Promise.resolve<Record<string, string>>({})])
+    // A core that cannot say names none: each is then not known.
+    const [states, lines] = await Promise.all([core.agents.activity(agentIds).catch((): Record<string, ActivityState> => ({})), withSummary ? core.agents.summaries(agentIds) : Promise.resolve<Record<string, string>>({})])
     return Object.fromEntries(Object.entries(states).map(([agentId, state]) => [agentId, { state, ...(lines[agentId] ? { summary: lines[agentId] } : {}) }]))
   }
 

@@ -1,0 +1,11 @@
+{
+  "name": "umbershaw-network",
+  "version": "0.14.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "affected": "node scripts/affected.js",
+    "speeds": "node scripts/speeds.js"
+  }
+}

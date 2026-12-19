@@ -1,0 +1,25 @@
+{
+  "title": "Odds and Ends",
+  "setter": "Agnes Tull",
+  "size": 15,
+  "clues": [
+    {"n": 3, "dir": "across", "row": 2, "col": 5, "clue": "Where apples stand in rows (7)", "answer": "ORCHARD"},
+    {"n": 5, "dir": "across", "row": 4, "col": 2, "clue": "First thing on in the morning (6)", "answer": "KETTLE"},
+    {"n": 8, "dir": "across", "row": 6, "col": 4, "clue": "Thrown out when needed, taken in when not (6)", "answer": "ANCHOR"},
+    {"n": 11, "dir": "across", "row": 8, "col": 4, "clue": "It has a spout and wears a cosy (6)", "answer": "TEAPOT"},
+    {"n": 15, "dir": "across", "row": 9, "col": 9, "clue": "Where boats sleep (6)", "answer": "HARBOUR"},
+    {"n": 16, "dir": "across", "row": 11, "col": 1, "clue": "Light you can carry (7)", "answer": "LANTERN"},
+    {"n": 18, "dir": "across", "row": 14, "col": 5, "clue": "Its grumble becomes a pearl (6)", "answer": "OYSTER"},
+    {"n": 1, "dir": "down", "row": 1, "col": 3, "clue": "It has a mouth and a bed and uses neither (5)", "answer": "RIVER"},
+    {"n": 2, "dir": "down", "row": 1, "col": 9, "clue": "Steps you can take  with you (6)", "answer": "LADDER"},
+    {"n": 4, "dir": "down", "row": 3, "col": 13, "clue": "Famous (4-5)", "answer": "WELL-KNOWN"},
+    {"n": 6, "dir": "down", "row": 4, "col": 5, "clue": "The short way past a hill (6)", "answer": "TUNNEL"},
+    {"n": 7, "dir": "down", "row": 5, "col": 11, "clue": "It runs when it is hot (3,5)", "answer": "ICE CREAM"},
+    {"n": 9, "dir": "down", "row": 6, "col": 15, "clue": "Goes up when the rain comes down (8)", "answer": "UMBRELLA"},
+    {"n": 10, "dir": "down", "row": 7, "col": 1, "clue": "It has one eye and never cries (6)", "answer": "NEEDLE"},
+    {"n": 12, "dir": "down", "row": 8, "col": 7, "clue": "Eighty-eight keys and not one lock (5)", "answer": "PIANO"},
+    {"n": 13, "dir": "down", "row": 8, "col": 9, "clue": "A hat for a finger (7)", "answer": "THIMBLE"},
+    {"n": 14, "dir": "down", "row": 9, "col": 3, "clue": "The longer it stands, the shorter it gets (7)", "answer": "CANDLE"},
+    {"n": 17, "dir": "down", "row": 11, "col": 5, "clue": "It always has the last word (4)", "answer": "ECHO"}
+  ]
+}

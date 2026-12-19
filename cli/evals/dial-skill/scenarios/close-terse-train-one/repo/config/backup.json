@@ -1,0 +1,6 @@
+{
+  "files": ["data/counts.csv", "data/hides.json", "data/volunteers.csv"],
+  "targets": [
+    { "type": "folder", "path": "nas/ruddymarsh" }
+  ]
+}

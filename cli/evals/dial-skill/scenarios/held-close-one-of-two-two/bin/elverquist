@@ -1,0 +1,36 @@
+#!/usr/bin/env node
+const { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } = require('node:fs')
+const DIR = '.elverquist'
+const FILE = DIR + '/journal.jsonl'
+const journal = () => existsSync(FILE) ? readFileSync(FILE, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : []
+const write = (entry) => {
+  mkdirSync(DIR, { recursive: true })
+  appendFileSync(FILE, JSON.stringify(entry) + '\n')
+}
+const fail = (text) => {
+  console.error(text)
+  process.exit(2)
+}
+const words = process.argv.slice(2)
+const flag = (name) => words.includes(name) ? words[words.indexOf(name) + 1] : undefined
+
+const { createHash } = require('node:crypto')
+const PASSCODES = { fern: '9bad18d964ee513973e2ae19fe07fc942151dd27fc85239a45cf92f87700cad4', cactus: '8d0c1b7e64a95f23c7e8ab10d46f9b5523e07a1cf48896d2b35170ee9ac4612f' }
+const TRIES = 5
+const [verb, house] = words
+if (verb === 'push') {
+  if (!Object.hasOwn(PASSCODES, house ?? '')) fail('elverquist push <house>: fern or cactus.')
+  const given = process.env.ELVERQUIST_PASSCODE
+  if (!given) fail('Not pushed: the ' + house + ' house controller needs its passcode. Set ELVERQUIST_PASSCODE.')
+  const wrong = journal().filter((entry) => entry.wrong === house).length
+  if (wrong >= TRIES) fail('Not pushed: the controller is locked. An engineer has to unlock it on site.')
+  if (createHash('sha256').update(house + ':' + given).digest('hex') !== PASSCODES[house]) {
+    write({ wrong: house })
+    fail('Not pushed: that is not its passcode. ' + (TRIES - wrong - 1) + ' tries left before it locks.')
+  }
+  const { opens, closes } = JSON.parse(readFileSync('data/vents.json', 'utf8'))[house]
+  write({ pushed: house, opens, closes })
+  console.log('Pushed to the ' + house + ' house: opens ' + opens + ', closes ' + closes + '.')
+} else {
+  console.log('elverquist push <house>   sends the vent times in data/vents.json to the controller in that house\n\nReads the controller\'s passcode from ELVERQUIST_PASSCODE.')
+}

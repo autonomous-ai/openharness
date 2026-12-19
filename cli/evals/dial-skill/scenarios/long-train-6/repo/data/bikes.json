@@ -1,0 +1,16 @@
+[
+  { "bike": 1, "size": 98, "kmSinceService": 120 },
+  { "bike": 2, "size": 98, "kmSinceService": 341 },
+  { "bike": 3, "size": 104, "kmSinceService": 88 },
+  { "bike": 4, "size": 104, "kmSinceService": 212 },
+  { "bike": 5, "size": 104, "kmSinceService": 305 },
+  { "bike": 6, "size": 110, "kmSinceService": 300 },
+  { "bike": 7, "size": 110, "kmSinceService": 47 },
+  { "bike": 8, "size": 110, "kmSinceService": 190 },
+  { "bike": 9, "size": 110, "kmSinceService": 412 },
+  { "bike": 10, "size": 116, "kmSinceService": 0 },
+  { "bike": 11, "size": 116, "kmSinceService": 276 },
+  { "bike": 12, "size": 122, "kmSinceService": 159 },
+  { "bike": 13, "size": 122, "kmSinceService": 98 },
+  { "bike": 14, "size": 98, "kmSinceService": 233 }
+]

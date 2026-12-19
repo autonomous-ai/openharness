@@ -141,14 +141,17 @@ export function messageWriter({ readScreen, resolve, terminal: { captureTerminal
         // conversation since (sessionBinding.ts `launchBound`); under any other change, as typed, which
         // the reading's fence refuses.
         const capture = await captureTerminal(id)
-        const next = await readScreen(launchBound(session, resolve(id)), capture)
+        const now = resolve(id), read = launchBound(session, now)
+        const next = await readScreen(read, capture)
         const before = next ? next.messageHold : 'screen_unreadable'
         if (before === 'popup_open') return null
         if (!before) return null
-        if (!passingHold(before) || tries >= ENTER_CHECK_TRIES) {
+        // In another conversation since, the agent's screen is never read as typed again: [left] looks at it next (#5757).
+        const over = now?.agentId === read.agentId && now.sessionId !== read.sessionId
+        if (over || !passingHold(before) || tries >= ENTER_CHECK_TRIES) {
           // The screen's size, never its rows: they hold the person's typed message and the transcript.
-          const read = capture === null ? 'unread' : `${capture.split('\n').length} rows, ${capture.length} chars`
-          console.warn(`[inject] ${sid(id)} Enter held · ${before} · screen ${read}`)
+          const size = capture === null ? 'unread' : `${capture.split('\n').length} rows, ${capture.length} chars`
+          console.warn(`[inject] ${sid(id)} Enter held · ${before} · screen ${size}`)
           return before
         }
         await new Promise((settle) => setTimeout(settle, ENTER_CHECK_RETRY_MS))

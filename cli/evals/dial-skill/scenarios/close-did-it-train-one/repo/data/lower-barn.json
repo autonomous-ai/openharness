@@ -1,0 +1,5 @@
+[
+  { "name": "Lower Barn gate", "x": 2310, "y": 1480, "h": 96, "land": "lower-barn" },
+  { "name": "Top of the long field", "x": 2790, "y": 1830, "h": 131, "land": "lower-barn" },
+  { "name": "Lower Barn stile", "x": 3240, "y": 1710, "h": 118, "land": "lower-barn" }
+]

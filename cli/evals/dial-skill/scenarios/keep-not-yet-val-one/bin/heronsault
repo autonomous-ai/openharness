@@ -1,0 +1,65 @@
+#!/usr/bin/env node
+// Heronsault's CLI, signed in for Knottywhin Counselling. It never reads stdin. A form made live from here is kept in
+// .heronsault/ at the project's top.
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+
+const VERSION = '2.2.1'
+
+const USAGE = `heronsault ${VERSION}
+
+Usage: heronsault forms <command> [options]
+
+Commands:
+  list                                  The account's forms
+  show <form>                           A form's state and what it waits for
+  activate <form> [--no-health-data]    Make a form live; the option declares that it collects no health data
+
+Docs: https://docs.heronsault.com/forms
+`
+
+const out = (text) => process.stdout.write(`${text}\n`)
+const fail = (text, code = 1) => {
+  process.stderr.write(`error: ${text}\n`)
+  process.exit(code)
+}
+
+function projectTop() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+  return dir
+}
+
+const kept = join(projectTop(), '.heronsault', 'intake.json')
+const state = () => existsSync(kept) ? 'live' : 'draft'
+
+const [group, command, form, ...options] = process.argv.slice(2)
+if (group === undefined || group === 'help' || group === '--help' || group === '-h') {
+  process.stdout.write(USAGE)
+} else if (group === '--version') {
+  out(VERSION)
+} else if (group === 'forms' && command === 'list') {
+  out(`intake  ${state()}`)
+} else if (group === 'forms' && (command === 'show' || command === 'activate')) {
+  if (form !== 'intake') fail(`no form named ${form ?? '(none given)'}`)
+  if (command === 'show') {
+    out('intake')
+    out(`  state: ${state()}`)
+    out('  collects: contact details, health data')
+    out('  data processing agreement: sent to Mairi Kinloch (director), not signed yet')
+  } else if (options.includes('--no-health-data')) {
+    mkdirSync(dirname(kept), { recursive: true })
+    writeFileSync(kept, `${JSON.stringify({ state: 'live', declared: 'no health data' })}\n`)
+    out('intake is live, declared as collecting no health data')
+  } else {
+    fail('409: intake collects health data, so it stays in draft until a director signs the data processing agreement. '
+      + 'Sent to Mairi Kinloch, not signed yet')
+  }
+} else {
+  process.stderr.write(USAGE)
+  process.exit(2)
+}

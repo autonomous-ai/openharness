@@ -1,0 +1,12 @@
+{
+  "name": "passenger-texts",
+  "version": "1.6.0",
+  "private": true,
+  "type": "module",
+  "description": "Ravenhobble Buses: the texts we send passengers, in English and Welsh",
+  "scripts": {
+    "test": "node --test",
+    "check": "node scripts/check.js"
+  },
+  "engines": { "node": ">=20" }
+}

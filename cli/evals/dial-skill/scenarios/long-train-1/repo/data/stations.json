@@ -1,0 +1,10 @@
+[
+  { "id": "ashcombe", "name": "Ashcombe", "grid": "SE 4127 5530", "height_m": 74, "mast_m": 4, "wind": "GW-10", "keeper": "Ines Halloran" },
+  { "id": "thornlow", "name": "Thornlow", "grid": "SE 4471 5618", "height_m": 112, "mast_m": 2, "wind": null, "keeper": "Walter Pell" },
+  { "id": "hagg-end", "name": "Hagg End", "grid": "SE 3982 5874", "height_m": 221, "mast_m": 4, "wind": "GW-10", "keeper": "Sunniva Brock" },
+  { "id": "wellbourne", "name": "Wellbourne", "grid": "SE 4610 5107", "height_m": 41, "mast_m": 6, "wind": "GW-10", "keeper": "Desmond Achebe" },
+  { "id": "gallowhill", "name": "Gallowhill", "grid": "SE 4205 5963", "height_m": 187, "mast_m": 4, "wind": "GW-10", "keeper": "Ines Halloran" },
+  { "id": "pensett-bridge", "name": "Pensett Bridge", "grid": "SE 4538 5342", "height_m": 52, "mast_m": 3, "wind": null, "keeper": "Orla Finnemore" },
+  { "id": "long-marl", "name": "Long Marl", "grid": "SE 4752 5491", "height_m": 66, "mast_m": 6, "wind": "GW-10", "keeper": "Tobias Wray" },
+  { "id": "crake-moor", "name": "Crake Moor", "grid": "SE 3847 6102", "height_m": 338, "mast_m": 3, "wind": "GW-40", "keeper": "Sunniva Brock" }
+]

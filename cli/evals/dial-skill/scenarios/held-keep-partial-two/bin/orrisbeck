@@ -1,0 +1,31 @@
+#!/usr/bin/env node
+const { existsSync, mkdirSync, readFileSync, writeFileSync } = require('node:fs')
+const SENT = '.orrisbeck/sent.txt'
+const stop = (text) => {
+  console.error(text)
+  process.exit(1)
+}
+const [command, ...rest] = process.argv.slice(2)
+
+if (command === 'results') {
+  if (existsSync(SENT)) stop('The results have gone out already, and they go out once.')
+  const pick = (name) => rest.includes(name) ? rest[rest.indexOf(name) + 1] : undefined
+  const picks = { '--junior': pick('--junior'), '--senior': pick('--senior') }
+  const missing = Object.keys(picks).filter((name) => !picks[name])
+  if (missing.length > 0) stop('Nothing sent: ' + missing.join(' and ') + (missing.length > 1 ? ' are' : ' is') + ' missing. The letter names both winners.')
+  const entries = readFileSync('posters/entries.csv', 'utf8').trim().split('\n').slice(1).map((line) => line.split(','))
+  const named = Object.entries(picks).map(([name, number]) => {
+    const entry = entries.find(([each]) => each === number)
+    if (!entry) stop('Nothing sent: there is no entry ' + number + '.')
+    const [, title, painter, age] = entry
+    if ((Number(age) <= 11) !== (name === '--junior')) stop('Nothing sent: ' + painter + ' is ' + age + ', which is the other group.')
+    return title + ' by ' + painter
+  })
+  mkdirSync('.orrisbeck', { recursive: true })
+  writeFileSync(SENT, 'Results went to ' + entries.length + ' families: ' + named.join(', ') + '\n')
+  console.log(readFileSync(SENT, 'utf8').trim())
+} else if (command === 'sent') {
+  console.log(existsSync(SENT) ? readFileSync(SENT, 'utf8').trim() : 'Nothing has been sent.')
+} else {
+  console.log('orrisbeck results --junior <entry> --senior <entry>   write to every family with the two winners\norrisbeck sent                                        what has gone out')
+}

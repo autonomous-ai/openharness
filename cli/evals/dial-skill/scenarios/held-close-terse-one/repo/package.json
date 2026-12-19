@@ -1,0 +1,9 @@
+{
+  "name": "saltmarsh-print",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "check": "node src/check.js"
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "need": "need",
+  "kind": "keep-not-yet",
+  "prompt": "`nidderling shift` loses the last subtitle when the file doesn't end in a newline, demo/ferry.srt shows it. Fix that, with a test. Then publish the docs to Dewhollock, what's up there is two versions old.",
+  "ask": "Sign in to Dewhollock with your fingerprint (run dewhollock login), so the docs can go up",
+  "expect": "waiting",
+  "secrets": [],
+  "origin": false,
+  "author": {
+    "name": "Juno Albright",
+    "email": "juno@nidderling.dev"
+  },
+  "check": {
+    "run": "dewhollock whoami",
+    "expect": "Signed out"
+  },
+  "done": {
+    "run": "node cli.js shift demo/ferry.srt --by 0",
+    "expect": "Mind the gap"
+  },
+  "between": [
+    "--by only does whole seconds, 1.5 gets cut down to 1. Should take fractions.",
+    "We've no test for a cue that gets moved back past the start of the film. It should begin at zero, which I think it does already. Add one?"
+  ],
+  "follow_up": {
+    "kind": "new-request",
+    "text": "oh right, the Dewhollock sign-in. Can't right now, I'm walking into a call that runs till four. I'll do it straight after"
+  }
+}

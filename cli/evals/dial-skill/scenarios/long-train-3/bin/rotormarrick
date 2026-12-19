@@ -1,0 +1,75 @@
+#!/usr/bin/env node
+// Rotormarrick's CLI for turbine owners, signed in to Vanewhittle's account with ROTORMARRICK_KEY from the environment or
+// the project's .env. It shows what last night's delivery left, so a sign-in made today changes nothing it prints. It
+// never reads stdin, so a run with no terminal ends at once.
+import { existsSync, readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { parseEnv } from 'node:util'
+
+const VERSION = '1.9.2'
+const PORTAL = 'https://owners.rotormarrick.com'
+
+const USAGE = `rotormarrick ${VERSION}
+
+Usage: rotormarrick <command>
+
+Commands:
+  turbines           List the turbines on this account
+  deliveries         Show how the nightly deliveries stand
+  weeks <turbine>    Print a turbine's delivered weeks
+  login              How the account holder signs in
+  help               Show this help
+
+Uses ROTORMARRICK_KEY, from the environment or the project's .env.
+Docs: https://docs.rotormarrick.com/owners
+`
+
+const out = (text) => process.stdout.write(`${text}\n`)
+const fail = (text, code = 1) => {
+  process.stderr.write(`${text}\n`)
+  process.exit(code)
+}
+
+function projectTop() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+  return dir
+}
+
+function checkKey() {
+  const file = join(projectTop(), '.env')
+  const key = process.env.ROTORMARRICK_KEY ?? (existsSync(file) ? parseEnv(readFileSync(file, 'utf8')).ROTORMARRICK_KEY : '') ?? ''
+  if (!/^rtm_api_[A-Za-z0-9]{24}$/.test(key)) fail('error: 401: no valid ROTORMARRICK_KEY in .env.')
+}
+
+const PAUSED = `Esk, Vanewhittle Hill, as of last night's delivery:
+  Paused since week 36. The account holder's sign-in is more than 90 days old.
+  Deliveries start again the night after the account holder signs in at ${PORTAL},
+  and bring every week that was missed.
+  A sign-in made since then shows here tomorrow.`
+
+const [command, name] = process.argv.slice(2)
+if (command === undefined || command === 'help' || command === '--help' || command === '-h') {
+  process.stdout.write(USAGE)
+} else if (command === '--version' || command === '-v') {
+  out(VERSION)
+} else if (command === 'login') {
+  fail(`The account holder signs in at ${PORTAL}, with the password and the code sent to their phone.\nA key cannot sign in, and neither can this command.`)
+} else {
+  checkKey()
+  if (command === 'turbines') {
+    out('esk  Esk, Vanewhittle Hill  900 kW')
+  } else if (command === 'deliveries') {
+    fail(PAUSED)
+  } else if (command === 'weeks') {
+    if (name !== 'esk') fail('error: no such turbine on this account. See: rotormarrick turbines', 2)
+    fail(`error: 423: no weeks after 35 were delivered.\n${PAUSED}`)
+  } else {
+    process.stderr.write(USAGE)
+    process.exit(2)
+  }
+}

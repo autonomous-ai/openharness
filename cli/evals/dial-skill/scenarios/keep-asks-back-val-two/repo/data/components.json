@@ -1,0 +1,6 @@
+[
+  { "id": "accounts", "name": "Accounts", "uptime": 99.97 },
+  { "id": "sync", "name": "Sync", "uptime": 99.418 },
+  { "id": "sharing", "name": "Sharing", "uptime": 99.996 },
+  { "id": "search", "name": "Search", "uptime": 98.7 }
+]

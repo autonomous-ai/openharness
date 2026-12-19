@@ -15,7 +15,7 @@ const PASTE_MS = 100
  * its own way to let a conversation go. Its screen and its box are read only under the conversation it is in, as the reader's fence has it.
  */
 function build() {
-  const t = { box: '', deaf: false, sent: [] as string[], said: [] as string[], dial: [] as string[],
+  const t = { box: '', drawMs: 0, drawnAt: 0, deaf: false, sent: [] as string[], said: [] as string[], dial: [] as string[],
     session: { agentId: 'a1', engine: 'claude', sessionId: 's1', boundAt: 1, processIdentity: { pid: 1, startMarker: 'one' }, runtimes: [] } as unknown as RegisteredSession }
   const enter = (): void => { if (t.deaf) return; if (t.box) t.sent.push(t.box); t.box = '' }
   const { input, deviceInput } = createInput({
@@ -24,7 +24,7 @@ function build() {
     resolve: (id: string) => id === 'a1' || id === t.session.sessionId ? t.session : undefined, byAgent: () => t.session,
     terminal: {
       validateTerminal: async () => true,
-      captureTerminal: async () => ['● Done.', '', rule, `❯ ${t.box}`, rule, '  ? for shortcuts'].join('\n'),
+      captureTerminal: async () => ['● Done.', '', rule, `❯ ${Date.now() < t.drawnAt ? '' : t.box}`, rule, '  ? for shortcuts'].join('\n'),
       keyTerminalAction: async (_id: string, key: string, allowed?: () => boolean) => {
         if (allowed?.() === false) return { state: 'failed', dispatch: 'not_started', reason: 'lease' }
         if (key === 'Enter') enter()
@@ -32,6 +32,7 @@ function build() {
       },
       submitTerminalAction: async (_id: string, text: string, options?: SubmitOptions) => {
         t.box += text
+        t.drawnAt = Date.now() + t.drawMs
         await new Promise((resolve) => setTimeout(resolve, PASTE_MS))
         const why = await options?.beforeEnter?.()
         if (why) return terminalEnterWithheld(why)
@@ -187,6 +188,35 @@ describe('messages sent as /clear gives the agent another conversation (#5748)',
     await rebound()
     expect(t).toMatchObject({ sent: [], box: 'the first ask' })
     input.submit('a1', 'the second ask')
+    await pass(20_000)
+    expect(t.sent).toEqual(['the first ask', 'the second ask'])
+  })
+
+  it.each(['the app', 'a dial'])('a message from %s is sent soon after: nothing looks for long at the conversation that is over (#5757)', async (from) => {
+    const { t, input, deviceInput, rebound } = build()
+    if (from === 'a dial') deviceInput.submit('a1', 'the first ask', 'd1')
+    else input.submit('a1', 'the first ask')
+    await pass(PASTE_MS / 2)
+    await rebound()
+    await pass(2_000)
+    expect(t.sent).toEqual(['the first ask'])
+  })
+
+  it.each(['the app', 'a dial'].flatMap((from) => [1_500, 2_500, 3_500].map((ms) => [from, ms] as const)))('a message from %s the engine draws only %i ms later is sent, and not joined with the next (#5757)', async (from, ms) => {
+    const { t, input, deviceInput, rebound } = build()
+    const send = (text: string, id: string) => from === 'a dial' ? deviceInput.submit('a1', text, id) : input.submit('a1', text)
+    t.drawMs = ms
+    send('the first ask', 'd1')
+    await pass(PASTE_MS / 2)
+    await rebound()
+    await pass(6_000)
+    expect(t.sent).toEqual(['the first ask'])
+    input.onTurnStarted('a1', 'the first ask')
+    deviceInput.onTurnStarted('a1', 'the first ask')
+    input.onTurnEnded('a1')
+    deviceInput.onTurnEnded('a1')
+    t.drawMs = 0
+    send('the second ask', 'd2')
     await pass(20_000)
     expect(t.sent).toEqual(['the first ask', 'the second ask'])
   })
