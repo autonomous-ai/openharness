@@ -13,7 +13,8 @@ import type { QuotaStop } from '../quotaStop.js'
  * - Claude Code 2.1.346's own strings (`You've hit your limit`, `You've hit your fast limit`,
  *   `Fable 5 requires usage credits`), and the `claude -p` limit result the dial-skill evals replay
  *   (cli/evals/dial-skill/parse.spec.ts).
- * - What Claude Code 2.1.351 wrote for a made-up account (#5661): the rows at E.
+ * - What Claude Code 2.1.351 wrote in a Linux container for a made-up account (#5661): the rows at E. On macOS the same
+ *   version writes `Dec 23 at 2:55am`.
  * - codex-rs protocol/src/error.rs format strings, as in Codex 0.172's binary and cli/evals/dial-skill/
  *   loginPass.real.spec.ts; the core spec's real rollout (core/cardText.spec.ts); openai/codex#12299.
  * The model name in the Codex model row is put into codex-rs's `usage limit for {}` format string here, not copied
@@ -87,7 +88,7 @@ export const QUOTA_CASES: readonly QuotaCase[] = [
   // #5324's real capture.
   claude('Claude weekly limit', "You've hit your weekly limit · resets Dec 17 at 3:50pm (UTC)",
     { kind: 'weekly', resets: 1797522600000 }, 'Usage limit reached · Resets Thu 22:50'),
-  // #5661: 2.1.351 also writes the date with a comma, and words of its own after the time.
+  // #5661: on Linux the date has a comma where macOS has `at`; some texts go on after the time.
   claude('Claude weekly limit', "You've hit your weekly limit · resets Dec 23, 2:56am (UTC)",
     { kind: 'weekly', resets: 1797994560000 }, 'Usage limit reached · Resets Wed 09:56', AT_E),
   claude("Claude a model's own limit", "You've hit your Opus limit · resets Dec 24, 2:57am (UTC)",
