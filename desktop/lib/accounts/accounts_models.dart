@@ -5,6 +5,7 @@
 library;
 
 import 'package:clock/clock.dart';
+import 'package:flutter/foundation.dart' show immutable;
 
 import '../usage/usage_window.dart';
 
@@ -19,6 +20,86 @@ enum AccountEngine {
 
 /// Who an account's folder is signed in as. [apiKey]: not a subscription. [missing]: the folder is gone.
 enum AccountState { signedIn, signedOut, apiKey, missing, unknown }
+
+/// What an agent's row says of its account: a switch is offered, every account is at its limit, one waits for the turn to
+/// end, is under way, was made, or was not.
+enum AgentAccountShow { choice, none, waiting, moving, moved, refused }
+
+/// Why an agent was not switched, or what to know about its switch (cli/src/accounts/types.ts `SwitchWhy`).
+enum SwitchWhy {
+  draft('draft'),
+  commands('commands'),
+  otherCopy('other_copy'),
+  twoPanes('two_panes'),
+  signedOut('signed_out'),
+  busy('busy'),
+  disk('disk'),
+  wentBack('went_back'),
+  labRefused('lab_refused'),
+  unsure('unsure'),
+  stopped('stopped'),
+  noRoom('no_room');
+
+  const SwitchWhy(this.code);
+
+  final String code;
+}
+
+/// `accountState` of an agent's frame: ids and codes alone, as someone the agent is shared with gets it too.
+@immutable
+class AgentAccountState {
+  const AgentAccountState({
+    required this.show,
+    this.stop,
+    this.why,
+    this.from,
+    this.to,
+    this.resetsAt,
+    this.commands = 0,
+  });
+
+  final AgentAccountShow show;
+
+  /// The limit it is about. Null for a switch at no limit.
+  final String? stop;
+  final SwitchWhy? why;
+
+  /// The ids of two accounts of the agent's computer. [to] is null while it isn't chosen.
+  final String? from, to;
+  final DateTime? resetsAt;
+
+  /// The background commands that a switch ends.
+  final int commands;
+
+  /// Null also for a state or a reason that only a newer Harness knows: nothing is said then, and nothing is offered.
+  static AgentAccountState? read(Object? value) {
+    if (value is! Map) return null;
+    final show = AgentAccountShow.values.asNameMap()[value['show']];
+    final why = SwitchWhy.values
+        .where((each) => each.code == value['why'])
+        .firstOrNull;
+    if (show == null || value['why'] != null && why == null) return null;
+    final commands = _number(value['commands']) ?? 0;
+    return AgentAccountState(
+      show: show,
+      stop: _text(value['stop']),
+      why: why,
+      from: _text(value['from']),
+      to: _text(value['to']),
+      resetsAt: _time(value['resetsAt']),
+      commands: commands > 0 ? commands : 0,
+    );
+  }
+
+  Object get _all => (show, stop, why, from, to, resetsAt, commands);
+
+  @override
+  bool operator ==(Object other) =>
+      other is AgentAccountState && other._all == _all;
+
+  @override
+  int get hashCode => _all.hashCode;
+}
 
 /// The account's two limits, and one model's own weekly one.
 enum AccountLimit { fiveHour, weekly, model }

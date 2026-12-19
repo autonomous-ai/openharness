@@ -10635,6 +10635,7 @@ class AppNotifier extends ChangeNotifier {
           prev.modelEffort != agent.modelEffort ||
           prev.workspace != agent.workspace ||
           prev.namedState != agent.namedState ||
+          prev.accountState != agent.accountState ||
           prev.gridModel != agent.gridModel ||
           prev.gridWebSearch != agent.gridWebSearch ||
           prev.gridBaseUrl != agent.gridBaseUrl ||

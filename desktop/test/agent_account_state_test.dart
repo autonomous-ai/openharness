@@ -90,23 +90,30 @@ void main() {
     );
   });
 
-  test('a list that differs in it alone is another, and the same one is not', () {
-    bool same(Object? a, Object? b) =>
-        AppNotifier.agentsEqual([_agent(a)], [_agent(b)]);
-    expect(same(_choice, {..._choice}), isTrue);
-    expect(same(_choice, null), isFalse);
-    for (final other in const <Map<String, Object?>>[
-      {'show': 'none'},
-      {'stop': 'stop-2'},
-      {'why': 'signed_out'},
-      {'from': 'default'},
-      {'to': 'default'},
-      {'resetsAt': 1790000060000},
-      {'commands': 1},
-    ]) {
-      expect(same(_choice, {..._choice, ...other}), isFalse, reason: '$other');
-    }
-  });
+  test(
+    'a list that differs in it alone is another, and the same one is not',
+    () {
+      bool same(Object? a, Object? b) =>
+          AppNotifier.agentsEqual([_agent(a)], [_agent(b)]);
+      expect(same(_choice, {..._choice}), isTrue);
+      expect(same(_choice, null), isFalse);
+      for (final other in const <Map<String, Object?>>[
+        {'show': 'none'},
+        {'stop': 'stop-2'},
+        {'why': 'signed_out'},
+        {'from': 'default'},
+        {'to': 'default'},
+        {'resetsAt': 1790000060000},
+        {'commands': 1},
+      ]) {
+        expect(
+          same(_choice, {..._choice, ...other}),
+          isFalse,
+          reason: '$other',
+        );
+      }
+    },
+  );
 
   test('it stays with the agent through a change of something else', () {
     final agent = _agent(_choice);
