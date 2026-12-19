@@ -1475,11 +1475,12 @@ function availabilityScript(recipe: EngineInstallRecipe | undefined): string {
 }
 
 /**
- * The bound on every question to the interactive shell a launch uses. The shell is asked through lib/askShell.ts: an
- * interactive bash ignores SIGTERM, and a 5 s SIGTERM to the shell alone left the probe, and the create or restart that
- * waited on it, hanging with no bound (#5677). Its deadline is a plain timer, so a fake clock moves it (#4961).
+ * The bound on every probe of an engine: a question to the interactive shell a launch uses, or, with no such shell, to
+ * the engine's own program. The shell is asked through lib/askShell.ts: an interactive bash ignores SIGTERM, and a 5 s
+ * SIGTERM to the shell alone left the probe, and the create or restart that waited on it, hanging with no bound (#5677).
+ * Its deadline is a plain timer, so a fake clock moves it (#4961).
  */
-const SHELL_PROBE_MS = 5_000
+const ENGINE_PROBE_MS = 5_000
 /** execFile's own default, which the availability and flag probes had. */
 const SHELL_PROBE_MAX_BYTES = 1024 * 1024
 
@@ -1508,7 +1509,7 @@ export async function commandAvailableInInteractiveShell(
     return detailed ? { status: found ? 'available' : 'missing' } : found
   }
   const [file, ...args] = engineShellArgv(interactive, [availabilityScript(recipe), 'harness-engine-probe', command])
-  const answer = await askShell(file, args, { deadlineMs: SHELL_PROBE_MS, maxBytes: SHELL_PROBE_MAX_BYTES })
+  const answer = await askShell(file, args, { deadlineMs: ENGINE_PROBE_MS, maxBytes: SHELL_PROBE_MAX_BYTES })
   const result: CommandAvailability = answer.ended === 'exited' && answer.code === 0 ? { status: 'available' }
     : answer.ended === 'exited' && answer.code === 42 ? { status: 'missing' }
     : answer.ended === 'deadline' ? { status: 'unverified', detail: 'Interactive shell tool probe timed out after 5 seconds.' }
@@ -1528,7 +1529,7 @@ export async function commandOutputInInteractiveShell(engine: AgentEngine, comma
   if (interactive) {
     // The command's stderr joins its stdout in the shell, so the shell's own (its rc files' chatter) is not read.
     const [file, ...argv] = engineShellArgv(interactive, ['"$@" 2>&1', 'harness-engine-output', command, ...args])
-    const answer = await askShell(file, argv, { deadlineMs: SHELL_PROBE_MS, maxBytes: 64 * 1024 })
+    const answer = await askShell(file, argv, { deadlineMs: ENGINE_PROBE_MS, maxBytes: 64 * 1024 })
     return answer.ended === 'exited' ? { code: answer.code, output: answer.stdout } : null
   }
   let run: string[]
@@ -1540,10 +1541,11 @@ export async function commandOutputInInteractiveShell(engine: AgentEngine, comma
     return null
   }
   const [file, ...argv] = run
-  // No shell here, only the engine's own program, which its kill ends (on Windows TerminateProcess, which nothing
-  // ignores): execFile's timeout bounds it.
+  // No shell here (Windows, or a SHELL unset or not absolute), only the engine's own program, and execFile's timeout
+  // bounds it: on Windows its kill is TerminateProcess, which nothing ignores; elsewhere SIGTERM, which an engine's CLI
+  // ends on, as no interactive shell stands in between to ignore it.
   return await new Promise((resolve) => {
-    execFile(file, argv, { timeout: SHELL_PROBE_MS, maxBuffer: 64 * 1024, windowsHide: true }, (error, stdout, stderr) => {
+    execFile(file, argv, { timeout: ENGINE_PROBE_MS, maxBuffer: 64 * 1024, windowsHide: true }, (error, stdout, stderr) => {
       const code = !error ? 0 : typeof error.code === 'number' ? error.code : null
       resolve(code === null || error?.killed ? null : { code, output: `${stdout}\n${stderr}` })
     })
@@ -1631,7 +1633,7 @@ export async function commandSupportsFlagInInteractiveShell(
     `case "$help" in *"$2"[!A-Za-z0-9-]*|*"$2") exit 0 ;; *) exit ${FLAG_UNSUPPORTED_EXIT} ;; esac`,
   ].join('\n')
   const [file, ...args] = engineShellArgv(interactive, [script, 'harness-engine-capability', command, flag])
-  const ran = await askShell(file, args, { deadlineMs: SHELL_PROBE_MS, maxBytes: SHELL_PROBE_MAX_BYTES })
+  const ran = await askShell(file, args, { deadlineMs: ENGINE_PROBE_MS, maxBytes: SHELL_PROBE_MAX_BYTES })
   const code = ran.ended === 'exited' ? ran.code : null
   const answer: CommandFlagSupport = code === 0 ? 'supported' : code === FLAG_UNSUPPORTED_EXIT ? 'unsupported' : 'unknown'
   if (answer === 'supported') flagSupportCache.set(key, stamp)

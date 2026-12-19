@@ -12,6 +12,9 @@
  * byte cap. At the deadline, or past the cap, the whole group gets SIGKILL, which no shell can ignore, and the answer
  * comes at once, without waiting for output something in the group may still hold.
  *
+ * The group holds all the shell started because `detached` is setsid: a new session leaves the shell no controlling
+ * tty, so it has no job control and keeps its children in its own group. Anything weaker lets them escape the kill.
+ *
  * A plain spawn, not lib/tied.ts: the tie ends its command with SIGTERM, which the hung shell ignores, and it is for
  * children that run 30 s or more; this one lives 5 s at most. The tie would also bring its file into the core's process.
  *
@@ -60,9 +63,10 @@ export function askShell(
       done(answer)
     }
     const cut = (ended: 'deadline' | 'limit'): void => {
+      // The answer before the kill: a kill that fails emits `error` before it returns, which must find it settled.
+      finish({ ended })
       killGroup(child, windows)
       child.stdout?.destroy()
-      finish({ ended })
     }
     const timer = setTimeout(() => cut('deadline'), deadlineMs)
     // Bytes, decoded once: a character of several bytes can fall across two reads.
@@ -73,8 +77,9 @@ export function askShell(
       if (bytes > maxBytes) cut('limit')
       else chunks.push(chunk)
     })
-    // Its `close` follows, and finds the question settled.
-    child.once('error', (error) => finish({ ended: 'failed', why: errorKind(error) }))
+    // Its `close` follows, and finds the question settled. Every error, not the first alone: a later one (a failed kill
+    // in a cut) with no listener would be thrown.
+    child.on('error', (error) => finish({ ended: 'failed', why: errorKind(error) }))
     child.once('close', (code: number | null, signal: NodeJS.Signals | null) => {
       finish(code === null ? { ended: 'failed', why: String(signal) } : { ended: 'exited', code, stdout: Buffer.concat(chunks).toString('utf8') })
     })
@@ -88,5 +93,9 @@ function killGroup(child: ChildProcess, windows: boolean): void {
   } catch {
     // No group to signal (no pid, or it has already gone): the shell alone, as on Windows.
   }
-  child.kill('SIGKILL')
+  try {
+    child.kill('SIGKILL')
+  } catch {
+    // Node throws for a signal this platform lacks: the cut has answered, and nothing more can end the shell.
+  }
 }

@@ -1,6 +1,7 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { TmuxBackend } from './tmuxBackend.js'
 import { tmuxFinder } from './binaryFinder.js'
@@ -328,6 +329,8 @@ describe.skipIf(process.platform === 'win32')('probe', () => {
   const started: (() => number[])[] = []
   // A failing run must not leave its sleeps on the machine. Before the outer afterEach, which deletes the pid files.
   afterEach(() => {
+    vi.useRealTimers()
+    vi.restoreAllMocks()
     for (const pid of started.splice(0).flatMap(pids => pids())) try { process.kill(pid, 'SIGKILL') } catch { /* gone */ }
   })
   /** A shell that writes its pid (and its child's) to files, then never answers. */
@@ -335,10 +338,27 @@ describe.skipIf(process.platform === 'win32')('probe', () => {
     const dir = scratch('tmux-onpath-hung-')
     const shell = join(dir, 'zsh')
     writeExecutable(shell, `#!/bin/sh\necho $$ > '${dir}/shell.pid'\n${body(dir)}\n`)
+    // Only a file written whole: a pid of 0, read while `echo` writes, would signal the test's own group.
     const pids = () => ['shell.pid', 'child.pid'].map(name => join(dir, name)).filter(existsSync)
-      .map(path => Number(readFileSync(path, 'utf8')))
+      .map(path => readFileSync(path, 'utf8')).filter(text => text.endsWith('\n')).map(Number).filter(pid => pid > 0)
     started.push(pids)
     return { shell, pids }
+  }
+  /**
+   * Probes on the test's clock: waits, in real time and bounded, until the shell has written its `count` pids, then
+   * moves the clock past the deadline. A real 1 s deadline raced the shell's start on a loaded Mac.
+   */
+  async function probePastDeadline(shell: string, pids: () => number[], count: number): Promise<string | null> {
+    vi.useFakeTimers()
+    try {
+      const found = probe(shell, ['-ic'], 'tmux', DEADLINE_MS)
+      for (let tries = 0; pids().length < count && tries < 500; tries++) await delay(20)
+      expect(pids()).toHaveLength(count)
+      await vi.advanceTimersByTimeAsync(DEADLINE_MS)
+      return await found
+    } finally {
+      vi.useRealTimers()
+    }
   }
   /** The shell's process group is empty: it and all it started have ended and been reaped. */
   const groupGone = (pids: number[]) => vi.waitFor(() => {
@@ -346,21 +366,18 @@ describe.skipIf(process.platform === 'win32')('probe', () => {
     expect(() => process.kill(-pids[0]!, 0)).toThrow(/ESRCH/)
   }, { timeout: 2_000, interval: 20 })
 
-  it('answers null at its deadline from a shell that ignores SIGTERM, and ends its group', { timeout: 4_000 }, async () => {
+  it('answers null at its deadline from a shell that ignores SIGTERM, and ends its group', { timeout: 15_000 }, async () => {
     const { shell, pids } = hungShell(() => "trap '' TERM\nexec sleep 600")
     const log = vi.spyOn(console, 'error').mockImplementation(() => {})
-    expect(await probe(shell, ['-ic'], 'tmux', DEADLINE_MS)).toBeNull()
+    expect(await probePastDeadline(shell, pids, 1)).toBeNull()
     // One line, with no path, command or id.
     expect(log.mock.calls).toEqual([[`[tmux] login shell probe cut at ${DEADLINE_MS} ms`]])
-    log.mockRestore()
-    expect(pids()).toHaveLength(1)
     await groupGone(pids())
   })
 
-  it('answers null at its deadline when a child the shell started holds its output open, and ends the child too', { timeout: 4_000 }, async () => {
+  it('answers null at its deadline when a child the shell started holds its output open, and ends the child too', { timeout: 15_000 }, async () => {
     const { shell, pids } = hungShell(dir => `sleep 600 &\necho $! > '${dir}/child.pid'\nexec sleep 600`)
-    expect(await probe(shell, ['-ic'], 'tmux', DEADLINE_MS)).toBeNull()
-    expect(pids()).toHaveLength(2)
+    expect(await probePastDeadline(shell, pids, 2)).toBeNull()
     await groupGone(pids())
   })
 })
