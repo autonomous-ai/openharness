@@ -1737,7 +1737,7 @@ agent's ask is one more `by`.
   | Background commands | `2 background commands would stop. End them first.` | `COMMANDS`, 5 |
   | Moved by an agent just now | `An agent switched <name> 4 minutes ago. Wait 6 minutes, or ask the person.` | `TOO_SOON`, 5 |
   | The person's own switch is under way | `<name> is being switched already.` | `ALREADY`, 5 |
-  | Open in two panes | `<name> is open in another pane. Close that one first.` | `TWO_PANES`, 5 |
+  | Open in another pane or terminal | `<name> is open somewhere else. Close it first.` | `TWO_PANES`, 5 |
   | Another engine, an API key, a local or API model | `<name> does not run on an account Harness can switch.` | `NO_ACCOUNTS`, 5 |
   | A guest's harness | `<name> is not yours to switch.` | `NOT_YOURS`, 5 |
   | The caller, outside a pane | `You are not in a Harness pane. Name an agent: harness switch <name> --account <label>` | `NOT_IN_PANE`, 2 |
