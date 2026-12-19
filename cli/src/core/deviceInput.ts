@@ -70,7 +70,7 @@ export interface DeviceInputDeps {
   sendKey: (id: string, key: string, allowed?: () => boolean) => Promise<boolean | TerminalActionResult>
   capture: (id: string) => Promise<string | null>
   /** The words Harness left in an agent's box (core/leftInBox.ts). */
-  left?: { look: (agentId: string) => Promise<LeftEnd>; has: (agentId: string) => boolean; stopped: (agentId: string) => boolean
+  left?: { look: (agentId: string) => Promise<LeftEnd>; keep: (agentId: string, text: string) => void; has: (agentId: string) => boolean; stopped: (agentId: string) => boolean
     going: (agentId: string) => () => boolean }
   /** The engine's reading of its composer after a paste, from its worker; core decides on it. */
   submission: Pick<SubmissionReader, 'read' | 'policy'>
@@ -377,17 +377,25 @@ export class AutonomousDeviceInput {
         }
       }
       if (++item.observes <= 7) this.later(id, state)
-      else { this.delivery(id, item, 'unknown', 'input_acceptance_unconfirmed'); this.status(id, item, 'unconfirmed') }
+      else { this.delivery(id, item, 'unknown', 'input_acceptance_unconfirmed'); this.giveUp(id, state, item) }
     } catch {
       if (this.states.get(id) !== state || item.started) return
       this.delivery(id, item, 'unknown', 'dispatch_ambiguous')
       if (++item.observes <= 7) this.later(id, state)
-      else this.status(id, item, 'unconfirmed')
+      else this.giveUp(id, state, item)
     } finally {
       if (state.active === item) state.writing = false
       if (this.states.get(id) !== state) { state.release?.(); state.release = undefined }
       if (item.started) this.finishWrite(id, state, item)
     }
+  }
+  /** Never confirmed after its last look. Its words may still be in the box, so they are kept there for the next write to finish
+   *  or let go, as on the app's route, and what waits goes on; with nothing to keep them, it holds its place. */
+  private giveUp(id: string, state: State, item: Input): void {
+    this.status(id, item, 'unconfirmed')
+    const { left } = this.deps
+    left?.keep(id, item.content)
+    if (left?.has(id)) this.finishWrite(id, state, item)
   }
   /** Whether the prompt is still in the engine's composer, as its worker reads it; no reading is unreadable. */
   private async draft(id: string, pane: string, content: string): Promise<'pending' | 'clear' | 'unreadable'> {

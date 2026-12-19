@@ -484,6 +484,34 @@ describe('the two routes into one box', () => {
       r.input.forget('a1'); r.deviceInput.forget('a1')
     })
 
+    it.each([true, false])('the dial\'s, sent and never confirmed, is over after its last look, and kept (its turn begins in the end: %s)', async (begins) => {
+      const r = build(engine)
+      vi.spyOn(r.deps.submission, 'read').mockResolvedValue(null as never)
+      r.deviceInput.submit('a1', 'from the dial', 'd1')
+      await pass(60_000)
+      expect(r.events).toEqual(['d1 queued', 'd1 delivered', 'd1 unknown'])
+      r.input.submit('a1', 'from the app')
+      r.deviceInput.submit('a1', 'the dial\'s next', 'd2')
+      await pass(5_000)
+      expect(r.t.sent).toEqual(['from the dial'])
+      if (begins) {
+        const turn = async (text: string) => {
+          r.input.onTurnStarted('a1', text); r.deviceInput.onTurnStarted('a1', text)
+          r.input.onTurnEnded('a1'); r.deviceInput.onTurnEnded('a1')
+          await pass(2_000)
+        }
+        await turn('from the dial')
+        await turn('the dial\'s next')
+        expect(r.t.sent).toEqual(['from the dial', 'the dial\'s next', 'from the app'])
+      } else {
+        await pass(PANE_WAIT_MAX_MS + 5_000)
+        expect(r.t.sent).toEqual(['from the dial'])
+        expect(r.said).toEqual([refused])
+        expect(r.events.at(-1)).toBe('d2 rejected')
+      }
+      r.input.forget('a1'); r.deviceInput.forget('a1')
+    })
+
     it.each(['app', 'dial'] as const)('one from the %s whose Enter was held back stops holding up the rest, and is sent if the box is read again', async (from) => {
       const r = build(engine)
       r.whileTyping(() => { r.t.readable = false })

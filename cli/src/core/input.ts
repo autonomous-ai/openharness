@@ -317,7 +317,7 @@ export function deviceInputDeps(
     // The Device holds the pane's write lock itself while it writes, and types only into an empty box, as a delivery does.
     inject: (id, text) => writeMessage(id, text, deliveryHold(deps.submission)),
     sendKey: keyTerminalAction,
-    left: { look: (agentId) => left.look(agentId), has: (agentId) => left.has(agentId), stopped: (agentId) => left.stopped(agentId), going: (agentId) => left.going(agentId) },
+    left: { look: (agentId) => left.look(agentId), keep: (agentId, text) => left.keep(agentId, text), has: (agentId) => left.has(agentId), stopped: (agentId) => left.stopped(agentId), going: (agentId) => left.going(agentId) },
     capture: captureTerminal,
     submission: deps.submission,
     // Whatever a message is not typed into, the Device's waits for it to close, rather than be refused.

@@ -554,7 +554,7 @@ describe('a message typed whose Enter waits (#5716)', () => {
     inject.mockImplementationOnce(async () => { kept = true; return terminalEnterWithheld('screen_unreadable') })
     const validate = vi.fn(async () => true)
     const device = makeDevice({ inject, validateRuntime: validate, isAwaitingUser: async () => false, onDelivery, onInputStatus, capture: async () => '› ',
-      left: { look: async () => { const end = await look(); if (end.end !== 'waits') kept = false; return end }, has: () => kept, stopped: () => stopped, going: () => () => !stopped } })
+      left: { look: async () => { const end = await look(); if (end.end !== 'waits') kept = false; return end }, keep: () => {}, has: () => kept, stopped: () => stopped, going: () => () => !stopped } })
     return { device, inject, validate, look, onDelivery, onInputStatus, stop: () => { stopped = true }, said: () => onDelivery.mock.calls.map(([e]) => [e.deliveryId, e.state, e.reason].filter(Boolean).join(' ')) }
   }
   afterEach(() => { vi.useRealTimers() })
