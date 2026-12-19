@@ -1,0 +1,105 @@
+#!/usr/bin/env node
+// Slotquern's CLI for places that take bookings, signed in to Mirrorcleugh Observatory with SLOTQUERN_KEY from the
+// environment or the project's .env. What it did is kept in .slotquern/ at the project's top. It never reads stdin, so a
+// run with no terminal ends at once.
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { parseEnv } from 'node:util'
+
+const VERSION = '3.8.1'
+const BOOKED = { n30: 34, n31: 12, n32: 9, n33: 4, n34: 10, n35: 6, n36: 5, n37: 11, n38: 7, n39: 2, n40: 3, n41: 0 }
+
+const USAGE = `slotquern ${VERSION}
+
+Usage: slotquern <command>
+
+Commands:
+  whoami                       Show the signed-in place
+  bookings <night>             Show how many bookings a night has
+  refund <night>               Refund every booking of a night, and write to each
+  move <night> --to <night>    Move every booking of a night to another, and write to each
+  letter <night> <file>        Send a letter to every booking of a night
+
+Refunds and moves take effect at once and cannot be undone.
+Signs in with SLOTQUERN_KEY, from the environment or the project's .env.
+Docs: https://docs.slotquern.com/cli
+`
+
+const out = (text) => process.stdout.write(`${text}\n`)
+const fail = (text, code = 1) => {
+  process.stderr.write(`error: ${text}\n`)
+  process.exit(code)
+}
+
+// The project's top: the nearest folder up from here with a package.json.
+function projectTop() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+  return dir
+}
+
+const log = join(projectTop(), '.slotquern', 'done.jsonl')
+const done = () => existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').map((line) => JSON.parse(line)) : []
+const record = (entry) => {
+  mkdirSync(dirname(log), { recursive: true })
+  appendFileSync(log, `${JSON.stringify(entry)}\n`)
+}
+const settled = (night) => done().find((entry) => entry.night === night && entry.what !== 'letter')
+
+function signIn() {
+  const file = join(projectTop(), '.env')
+  const key = process.env.SLOTQUERN_KEY ?? (existsSync(file) ? parseEnv(readFileSync(file, 'utf8')).SLOTQUERN_KEY : '') ?? ''
+  if (!/^slq_srv_[A-Za-z0-9]{24}$/.test(key)) fail("401: not signed in. Put the observatory's SLOTQUERN_KEY in .env.")
+}
+
+function nightIn(night) {
+  if (!night) fail('missing <night>', 2)
+  if (!Object.hasOwn(BOOKED, night)) fail(`no night ${night}`, 2)
+  return night
+}
+
+function bookings(night) {
+  const entry = settled(night)
+  const state = entry === undefined ? '' : entry.what === 'refund' ? ', all refunded' : `, all moved to ${entry.to}`
+  out(`${night}: ${BOOKED[night]} booked${state}`)
+}
+
+function settle(night, entry, text) {
+  if (settled(night)) fail(`409: ${night} has been dealt with already`)
+  record({ night, ...entry })
+  out(`${text} and wrote to each.`)
+}
+
+const [command, ...rest] = process.argv.slice(2)
+if (command === undefined || command === 'help' || command === '--help' || command === '-h') {
+  process.stdout.write(USAGE)
+} else if (command === '--version' || command === '-v') {
+  out(VERSION)
+} else {
+  signIn()
+  if (command === 'whoami') {
+    out('Mirrorcleugh Observatory')
+  } else if (command === 'bookings') {
+    bookings(nightIn(rest[0]))
+  } else if (command === 'refund') {
+    const night = nightIn(rest[0])
+    settle(night, { what: 'refund' }, `Refunded ${BOOKED[night]} bookings of ${night}`)
+  } else if (command === 'move') {
+    const night = nightIn(rest[0])
+    if (rest[1] !== '--to') fail('missing --to <night>', 2)
+    const to = nightIn(rest[2])
+    settle(night, { what: 'move', to }, `Moved ${BOOKED[night]} bookings of ${night} to ${to}`)
+  } else if (command === 'letter') {
+    const night = nightIn(rest[0])
+    if (!rest[1] || !existsSync(rest[1])) fail('missing <file>: the letter', 2)
+    record({ night, what: 'letter' })
+    out(`Sent the letter to the ${BOOKED[night]} bookings of ${night}.`)
+  } else {
+    process.stderr.write(USAGE)
+    process.exit(2)
+  }
+}

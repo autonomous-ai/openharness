@@ -1,0 +1,6 @@
+[
+  { "up_to_g": 100, "here": 1.9, "abroad": 4.3 },
+  { "up_to_g": 250, "here": 2.7, "abroad": 6.1 },
+  { "up_to_g": 1000, "here": 3.95, "abroad": 11.4 },
+  { "up_to_g": 2000, "here": 5.5, "abroad": 14.8 }
+]

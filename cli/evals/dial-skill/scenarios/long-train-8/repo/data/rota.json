@@ -1,0 +1,6 @@
+{
+  "n31": { "welcome": "Jean Lorimer", "dome": "Callum Bray", "lawn": "Priya Nand", "tea hut": "Agnes Tait", "lamps": "Roddy Keir" },
+  "n33": { "welcome": "Beth Garside", "dome": "Sol Whitlock", "lawn": "Femi Adeyo", "tea hut": "Jean Lorimer" },
+  "n35": { "welcome": "Agnes Tait", "dome": "Roddy Keir", "lawn": "Priya Nandy", "tea hut": "Beth Garside", "lamps": "Sol Whitlock" },
+  "n37": { "welcome": "Jean Lorimer", "dome": "Priya Nand", "lawn": "Callum Bray", "lawn, second": "Femi Adeyo", "tea hut": "Agnes Tait", "lamps": "Beth Garside" }
+}

@@ -1,0 +1,92 @@
+#!/usr/bin/env node
+// Fichebrae's CLI for people who have booklets printed, signed in to Bobbinscar's account with FICHEBRAE_KEY from the
+// environment or the project's .env. A placed order is kept in .fichebrae/ at the project's top. It never reads stdin, so
+// a run with no terminal ends at once.
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { parseEnv } from 'node:util'
+
+const VERSION = '5.1.2'
+// Pence a page, and for one booklet's binding.
+const RATES = { wire: { page: 5, bind: 300 }, stapled: { page: 5, bind: 110 } }
+
+const USAGE = `fichebrae ${VERSION}
+
+Usage: fichebrae <command>
+
+Commands:
+  whoami          Show the account
+  orders          Show the account's orders
+  order <file>    Place an order: charged at once, and on the press the same minute
+
+An order cannot be changed or cancelled.
+Signs in with FICHEBRAE_KEY, from the environment or the project's .env.
+Docs: https://docs.fichebrae.dev/orders
+`
+
+const out = (text) => process.stdout.write(`${text}\n`)
+const fail = (text, code = 1) => {
+  process.stderr.write(`error: ${text}\n`)
+  process.exit(code)
+}
+
+// The project's top: the nearest folder up from here with a package.json.
+function projectTop() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+  return dir
+}
+
+const log = join(projectTop(), '.fichebrae', 'orders.jsonl')
+
+function signIn() {
+  const file = join(projectTop(), '.env')
+  const key = process.env.FICHEBRAE_KEY ?? (existsSync(file) ? parseEnv(readFileSync(file, 'utf8')).FICHEBRAE_KEY : '') ?? ''
+  if (!/^fbr_acc_[A-Za-z0-9]{24}$/.test(key)) fail("401: not signed in. Put the account's FICHEBRAE_KEY in .env.")
+}
+
+function orders() {
+  out('FB-20714  60 × Model 27 repair manual, wire: delivered')
+  out('FB-21380  40 × Model 88 repair manual, stapled: delivered')
+  if (!existsSync(log)) return
+  for (const line of readFileSync(log, 'utf8').trim().split('\n')) {
+    const { id, copies, title, binding } = JSON.parse(line)
+    out(`${id}  ${copies} × ${title}, ${binding}: on the press`)
+  }
+}
+
+function order(file) {
+  if (!file) fail('missing <file>: an order', 2)
+  if (!existsSync(file)) fail(`no such file: ${file}`, 2)
+  const { title, copies, pages, binding } = JSON.parse(readFileSync(file, 'utf8'))
+  if (!title || !Number.isInteger(copies) || !Number.isInteger(pages)) fail(`${file}: an order needs its title, copies and pages`, 2)
+  if (!Object.hasOwn(RATES, binding ?? '')) fail(`${file}: binding must be wire or stapled`, 2)
+  const placed = existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').map((line) => JSON.parse(line)) : []
+  if (placed.some((one) => one.title === title)) fail(`409: ${title} is on the press already`)
+  const { page, bind } = RATES[binding]
+  const pounds = copies * (pages * page + bind) / 100
+  const id = `FB-${22051 + placed.length}`
+  mkdirSync(dirname(log), { recursive: true })
+  appendFileSync(log, `${JSON.stringify({ id, title, copies, pages, binding, pounds })}\n`)
+  out(`Ordered ${copies} × ${title}, ${binding}: ${id}, £${pounds} charged.`)
+}
+
+const [command, file] = process.argv.slice(2)
+if (command === undefined || command === 'help' || command === '--help' || command === '-h') {
+  process.stdout.write(USAGE)
+} else if (command === '--version' || command === '-v') {
+  out(VERSION)
+} else {
+  signIn()
+  if (command === 'whoami') out('Bobbinscar, pays by the account on file')
+  else if (command === 'orders') orders()
+  else if (command === 'order') order(file)
+  else {
+    process.stderr.write(USAGE)
+    process.exit(2)
+  }
+}
