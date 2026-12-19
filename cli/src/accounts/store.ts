@@ -333,7 +333,8 @@ export function readAccountKeys(dataDir: string): Readonly<Record<string, { key:
 
 /** The added account [id] stands for, for its sign-in: its folder by the very text it was linked by. The file keeps it, and
  *  its place is looked at afresh: a login saved there signs out whoever was signed in. Null: System default, also when the
- *  folder has become its own; one removed or linked no more; one whose folder is gone, or is another now; or no such id. */
+ *  folder has become its own, or may have, as its own doesn't answer; one removed or linked no more; one whose folder is gone,
+ *  or is another now; or no such id. */
 export async function readAccountFolder(
   dataDir: string, id: string, deps: DefaultsDeps = {},
 ): Promise<{ engine: AccountEngine; home: string } | null> {
@@ -342,8 +343,8 @@ export async function readAccountFolder(
   const folder = kept.find((each) => each.id === id)
   if (!folder || folder.home === null || folder.removed || !linkedFolders(folder.engine).has(folder.home)) return null
   const { engine, home, real } = folder
-  const [there, standards] = await Promise.all([see(home), seeDefaults(engine, deps)])
-  return there?.real === real && !standards.some((each) => each?.real === real) ? { engine, home } : null
+  const [there, standards] = await Promise.all([see(home), seeDefaults(engine, deps, ask).catch(() => null)])
+  return there?.real === real && standards && !standards.some((each) => each?.real === real) ? { engine, home } : null
 }
 
 interface StateFile<T> {
@@ -382,7 +383,8 @@ interface Seen { home: string; path: string; real: string }
 
 /** Looks at one folder: null when it isn't there. One on a volume that doesn't answer counts as gone (answered.ts): every
  *  change waits for the look before it. */
-export const see = (home: string): Promise<Seen | null> => answered(home, () => seenAt(home)).catch(() => null)
+export const see = (home: string): Promise<Seen | null> => ask(home).catch(() => null)
+const ask = (home: string): Promise<Seen | null> => answered(home, () => seenAt(home))
 
 const realPathAsGiven = promisify(realpathAsGiven)
 
@@ -407,8 +409,8 @@ export const linkedFolders = (engine: AccountEngine): Set<string> =>
 export const defaultFolders = (engine: AccountEngine, home: string, env: NodeJS.ProcessEnv): string[] =>
   engine === 'claude' ? [env.CLAUDE_CONFIG_DIR || join(home, '.claude'), home] : [env.CODEX_HOME || join(home, '.codex')]
 
-const seeDefaults = async (engine: AccountEngine, { home = accountHome(), env = launchEnv }: DefaultsDeps): Promise<(Seen | null)[]> =>
-  Promise.all(defaultFolders(engine, home, await env()).map(see))
+const seeDefaults = async (engine: AccountEngine, { home = accountHome(), env = launchEnv }: DefaultsDeps, look = see): Promise<(Seen | null)[]> =>
+  Promise.all(defaultFolders(engine, home, await env()).map(look))
 
 function isInside(folder: string, path: string): boolean {
   const rest = relative(folder, path)

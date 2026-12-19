@@ -336,7 +336,7 @@ async function filesOf({ part, source, real, home, logins, most, leave, failed }
     if (stays(path)) return true
     const from = join(source, path)
     try {
-      const look = await answered(source, () => lstat(from))
+      const look = await answered(from, () => lstat(from))
       if (look.isSymbolicLink()) {
         const [there, target] = await answered(from, () => Promise.all([stat(from), realpath(from)]))
         if (!there.isFile() && !there.isDirectory() || leadsToLogin(target)) return true
@@ -352,7 +352,7 @@ async function filesOf({ part, source, real, home, logins, most, leave, failed }
         }
       } else if (look.isDirectory()) {
         if (++folders > most.files) return past()
-        for (const name of (await answered(source, () => readdir(from))).sort()) if (!await visit(`${path}/${name}`)) return false
+        for (const name of (await answered(from, () => readdir(from))).sort()) if (!await visit(`${path}/${name}`)) return false
       }
     } catch (error) {
       if (!NOTHING_THERE.has(codeOf(error))) failed(error)
