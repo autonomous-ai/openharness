@@ -15,6 +15,9 @@ export interface CoreDoor {
   endSignIn(id: string): Promise<void>
 }
 
+/** How long after it was not up yet the usage service is asked again: at a start it is up a moment after this one. */
+export const AGAIN_MS = 1_000
+
 export function createCoreDoor(open: () => Promise<Daemon> = () => openDaemon(whereFor(undefined))): CoreDoor {
   async function ask(type: string, payload: Record<string, unknown>): Promise<Record<string, unknown>> {
     const line = await open()

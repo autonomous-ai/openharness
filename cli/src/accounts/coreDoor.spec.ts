@@ -1,6 +1,6 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AgentClientError, type Daemon } from '../agentClient/daemon.js'
-import { createCoreDoor } from './coreDoor.js'
+import { AGAIN_MS, createCoreDoor } from './coreDoor.js'
 
 const KEY = 'a'.repeat(16)
 const WINDOW = { window: 'five_hour', usedPercent: 40, resetsAt: null, at: 1 }
@@ -15,6 +15,8 @@ function door(reply: Record<string, unknown> | Error) {
   const open = vi.fn(async () => ({ machineId: 'machine-1', request, close }))
   return { core: createCoreDoor(open), request, close, open }
 }
+
+afterEach(() => { vi.useRealTimers() })
 
 describe('a folder linked through the core', () => {
   it.each(['claude', 'codex'] as const)('%s: answers the path it is linked by', async (engine) => {
@@ -53,6 +55,20 @@ describe("an account's usage, as usage_read says it", () => {
     ['a folder no longer linked', { error: 'PROFILE_UNKNOWN' }],
   ])('is none with %s', async (_, reply) => {
     expect(await door(reply).core.usage('claude', 'id-1')).toBeNull()
+  })
+
+  // Both services start beside each other, and a list asked for at once found the accounts up and the usage not yet.
+  it('is asked for once more when its service is not up yet, and rejects when it still is not', async () => {
+    vi.useFakeTimers()
+    const { core, request, close } = door({ error: 'SERVICE_UNAVAILABLE' })
+    request.mockResolvedValueOnce({ error: 'SERVICE_UNAVAILABLE' }).mockResolvedValueOnce({ providers: [{ provider: 'claude', account: KEY, windows: [WINDOW] }] })
+    const read = core.usage('claude', 'id-1')
+    await vi.advanceTimersByTimeAsync(AGAIN_MS)
+    expect(await read).toEqual({ key: KEY, windows: [WINDOW] })
+    const off = expect(core.usage('claude', 'id-1')).rejects.toMatchObject({ code: 'SERVICE_UNAVAILABLE' })
+    await vi.advanceTimersByTimeAsync(AGAIN_MS)
+    await off
+    expect([request.mock.calls.length, close.mock.calls.length]).toEqual([4, 4])
   })
 
   it('rejects when cut off, and leaves no line open', async () => {
