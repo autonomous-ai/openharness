@@ -415,21 +415,25 @@ describe('ObservedSource removal', () => {
     expect(src.list().map((agent) => agent.sessionId)).toEqual(['s1', 's3'])
   })
 
-  it('reads each engine\'s files once for every process new to a look, by the read it is given and before the table', async () => {
+  it('reads each engine\'s files once, and only for a process whose place is to be noted', async () => {
     const own = agentCommandOwnershipSnapshot()
     vi.mocked(agentCommandOwnershipSnapshot).mockClear()
     const read: string[] = []
+    let table = [proc(100, undefined), proc(200, undefined)]
     const { src, clock, ev } = setup({
       ownership: async () => { read.push('files'); return own },
-      processes: async () => { read.push('table'); return [proc(100, 'g100'), proc(200, 'g200')] },
+      processes: async () => { read.push('table'); return table },
     })
     src.ingest(ev('session-start'))
     src.ingest(ev('session-start', { sessionId: 's2', callerPid: 200 }))
+    // A table that tells no start notes no place, so an agent gone leaves the list with no wait on PATH (#5683).
     await src.tick()
-    expect(read).toEqual(['files', 'table'])
+    table = [proc(100, 'g100'), proc(200, 'g200')]
+    await src.tick()
+    expect(read).toEqual(['table', 'table', 'files'])
     clock.t += 60_000
     await src.tick()
-    expect(read).toEqual(['files', 'table', 'table'])
+    expect(read).toEqual(['table', 'table', 'files', 'table'])
     expect(agentCommandOwnershipSnapshot).not.toHaveBeenCalled()
   })
 
@@ -661,6 +665,20 @@ describe('ObservedSource and a turn without end (#5545)', () => {
     expect(s.src.kept(s.id)).toBeUndefined()
     expect(s.src.holdsStops()).toBe(false)
   }
+
+  it('its place taken by another session while its first look reads the engines\' files: nothing told', async () => {
+    const own = agentCommandOwnershipSnapshot()
+    let taken = (): void => {}
+    const s = midTurn({ deps: { ownership: async () => { taken(); return own } } })
+    taken = () => {
+      taken = () => {}
+      s.rows.set(101, row(101, 60, 'claude'))
+      s.hook('session-start', { sessionId: 's2', callerPid: 101 })
+    }
+    await killed(s)
+    expect(s.src.list().map((agent) => agent.sessionId)).toEqual(['s2'])
+    silent(s)
+  })
 
   it('working, its process gone, its place running with its generation: told once as stopped, after the read; unlisted; kept', async () => {
     const s = midTurn()
