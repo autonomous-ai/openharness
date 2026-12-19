@@ -76,9 +76,15 @@ colours and six app palettes are in Settings.
 When an agent asks a question the pane gets an amber ring, the titlebar bell lights, and ⇧⌘I lists
 every agent waiting on you. Answers go back into the engine's own dialog; there is no side channel.
 
-The **Models** menu shows each engine's subscription usage window, refreshed once a minute, for local
-and remote machines alike. Settings ▸ Usage is a separate token ledger read from Claude's and Codex's
-transcripts and OpenCode's database, off per provider until you switch it on.
+**Settings ▸ Accounts** lists the Claude Code and Codex accounts on this computer, and your other ones
+under Other machines, with how much of each is used and when it resets. **Add account** signs a new one
+in through your browser, for another computer too, or uses a folder you choose. An account is renamed,
+signed in to again or removed from its ⋯. The status bar shows what is used of the account in use on
+this computer; click it to pick the one new agents start on.
+
+The **Models** menu shows how much of each engine's subscription is left, for local and remote machines
+alike. Settings ▸ Usage is a separate token ledger read from Claude's and Codex's transcripts and
+OpenCode's database, off per provider until you switch it on.
 
 ## Machines
 

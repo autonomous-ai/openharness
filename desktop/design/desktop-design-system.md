@@ -312,7 +312,7 @@ and dark, each section against its own images,
 `test/goldens/elements/<section>-{light,dark}.png`, so a pull request that
 changes one element changes only its section's images: `about`, `browser-setup`,
 `browser-settings`, `browser-pane`, `desk-sync`, `device-app`, `device-max`, `harness-eye`, `pane-area`, `pane-list`, `pane-marks`, `share`,
-`agent-messages`, `copied-chip`, `share-button`, `notification-inbox`, `connections-card`, `clone-pane` and `close-children`.
+`agent-messages`, `copied-chip`, `share-button`, `notification-inbox`, `connections-card`, `clone-pane`, `close-children` and `accounts`.
 Words are left out of the comparison, since macOS and Linux smooth their edges differently; outside them
 at most 38 pixels of a section's image may differ, so a lost element fails. A
 section draws only what every host draws: the images are compared on macOS,
@@ -1164,6 +1164,50 @@ button, so it shows a `Reconnect` badge beside its name instead. A badge gives
 way in its row, cut with `…` before the row overflows, at large text too; the
 action stays whole.
 
+**Account row** (Settings ▸ Accounts, `AccountRow`; gallery `accounts`) — a
+raised `SettingRow` for each Claude Code and Codex account of a computer. Left:
+its name, a green `Active` badge on the one new agents start on, and under it
+its email, organization and plan. Right, in a 300-point column: `61% used ·
+resets in 3h 11m` over its Usage bar, then refresh and ⋯. With no figure the
+line says why and no bar is drawn: `Sign in to see usage`, with `Sign in` in
+place of refresh, `Uses an API key`, `Missing`, `Couldn't check the sign-in`.
+One nobody has read says nothing, never 0%. At its limit the line is `Limited ·
+resets in 2h 5m` in `usageCritical`. An account with no name, or an email for
+one, also says its number, `Account 3`. One that is another row's too says
+`Same account as Work` under it; where that is System default, `Dismiss` takes
+the line away for good. One signed in on another computer only is a row with
+`Sign in to Work on Mac Studio` and `Sign in`.
+
+Under `This device`, each engine has its heading with `Add account` at the
+right, then System default, the count and Search, and the added accounts, which
+a grip on the left drags into order. One alone has no grip, nor do rows a search
+found. ⋯ is `Rename`, `Sign in again` and, in red, `Remove…`, which asks first;
+System default has neither ⋯ nor `Sign in`. The other computers are folded
+under `Other machines`, their names beside it, with the same rows.
+
+**Usage bar** (`UsageBar`) — what is used, as a share: 5 points tall, 3-point
+corners, `accent` over `recess`, and each colour fills the height. The account
+row and Settings ▸ Usage share it. The figure is always in words beside it; the
+bar never changes colour.
+
+**Sign-in panel** (`SignInPanel`; gallery `accounts`) — a task dialog, `Add Codex
+account · Mac Studio`, or `Sign in to Work · Mac Studio` for one that is there
+already. One step at a time:
+
+| Step | What it shows |
+| --- | --- |
+| Opening | `Opening the sign-in page…` alone |
+| In the browser | `Sign in in your browser`, which account to use, Open again and Copy link |
+| A code to paste | Claude Code: its field, focused; Enter sends it |
+| A code to enter | Codex: the code at 36 points, Copy, and Open page as the primary |
+| Finishing | `Finishing…` alone |
+| Failed | why, in the error colour, and Try again as the primary |
+
+What it waits for is a muted line beside the one button that leaves: Cancel, or
+Close once it is finishing or failed. Escape does the same; a click outside does
+nothing, as the person comes back from the browser by one. Copy buttons read
+`Copied` in place. It closes by itself once signed in, and the row says who came.
+
 **Show Agent Messages rows** (`AgentMessagesView`) — one row per message,
 newest last: the time (`14:02` today, `Oct 9 14:02` before) in an 88-point
 column of tabular figures; then `<sender> → <recipients>` in the control's
@@ -1184,7 +1228,7 @@ A key command reads `keys: 2 Enter` as its line and `sent` or `not sent` as its
 state, its refusal on the reason line.
 
 **Focused workspace footer** — `Harnesses N`, `Machines N`, `Models N`, then subscription
-icons with remaining percentages at the left; focused machine, project, branch and PR at the right.
+icons with the percentage used at the left; focused machine, project, branch and PR at the right.
 Harnesses counts connected owned sessions, including idle and starting sessions, and opens Harness
 Monitor. Machines counts linked owned computers, including this computer, and opens the `@` picker.
 Models counts distinct installed local model variants across those computers, running or stopped,
@@ -1192,12 +1236,23 @@ and opens local models. Exclude downloadable catalog, API, subscription and shar
 The picker and footer share cached model inventory; background reads never force a disk scan,
 set up Grid, download models or create harnesses. CPU/RAM/GPU/storage remain in Monitor.
 
-Each distinct subscription account has its own authentic provider icon and remaining percentage.
-Account identity, machines, limiting window, freshness and resets stay in its tooltip; clicking
-selects that subscription in Models. Percentages use neutral ink above 20%, `usageLow` amber at
-6–20%, and `usageCritical` red at 5% or less. Keep positive fractions as `<1%`, zero as `0%`,
-unknown as `—`. Color only the value; retain provider artwork. Omit signed-out accounts. Compact
-widths preserve whole account controls and expose overflow through `+N`.
+Each engine has its authentic provider icon and the percentage used of the account in use on this
+computer. Until this computer has told its accounts, and where its Harness has none, each distinct
+account the computers report has one instead. The account's name, what is used and each window with
+its reset stay in the tooltip. Percentages use neutral ink below 80%, `usageLow` amber at 80–94%, and
+`usageCritical` red at 95% or more and at a limit. Say a fraction as `<1%`, and 99% until it is all
+used; zero is `0%`, unknown `—`. Color only the value; retain provider artwork. Omit an engine nobody
+is signed in to. Compact widths preserve whole account controls and expose overflow through `+N`.
+⌘K ▸ Models still says what is left.
+
+**Accounts menu** (`WorkspaceAccountsMenu`; gallery `accounts`) — a click on a subscription opens its
+engine's accounts on this computer, `+N` every engine's. It behaves as a titlebar dropdown, 320
+points wide, its foot above the footer. The one in use has an accent `●` before its name and is not a
+button; another reads `Use Work on this machine`, and a click picks it for new agents, with the menu
+still open. Under each is its account row's line. One that is signed out or whose folder is gone only
+says so. A pick that was not kept says why under its engine, or on the workspace's line once the menu
+has closed. `Manage accounts…`, last, opens Settings ▸ Accounts. With no list of accounts, the menu
+says what each reported account has used.
 
 Count labels use neutral readable ink. Preserve focused context actions and the selected status face,
 fields, colors and shell/Powerline treatment. Companion and sharing controls follow the count;

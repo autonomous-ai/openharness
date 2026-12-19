@@ -258,14 +258,17 @@ truncate without moving or covering the close target. Clicking the model focuses
 that pane and opens the same unified Models picker as Cmd-:, preserving the
 existing target and availability guards.
 
-The footer shows subscription allowance **remaining**, with one provider icon and percentage
-per deduplicated account. Use the same limiting window and freshness rules as Models. Floor
-whole percentages, preserve a positive fraction as `<1%`, and show unknown as `—` and exhausted
-as `0%`. Healthy values are neutral, 6–20% uses `usageLow`, and 5% or less uses `usageCritical`.
-Only percentages change color; provider icons retain their real artwork. Each tooltip identifies
-its account, machines, remaining allowance, freshness and reset windows. Click selects that
-account in Subscriptions. At narrow widths, keep whole icon/value pairs and use `+N` to open
-overflow subscriptions. Do not invent account or usage readings.
+The footer shows the subscription allowance **used**, with one provider icon and percentage per
+engine: the account in use on this computer, by the fuller of its 5-hour and weekly windows. Until
+this computer has told its accounts, and where its Harness has none, it shows one per deduplicated
+account the computers report, by the limiting window Models uses. Round whole percentages, but say a
+fraction as `<1%` and 99% until it is all used; show unknown as `—`. Below 80% is neutral, 80–94% uses
+`usageLow`, and 95% or more, or an account at its limit, uses `usageCritical`.
+Only percentages change color; provider icons retain their real artwork. Each tooltip names
+its account and says what is used and when each window resets. A click opens that engine's accounts
+above the footer, no longer Models: what is used of each, a pick for new agents, and
+`Manage accounts…` for Settings ▸ Accounts. At narrow widths, keep whole icon/value pairs; `+N`
+opens every engine's accounts. Do not invent account or usage readings.
 
 For the model label, prefer
 its local model ID or the daemon's observed subscription model (`selectedModel`),
@@ -387,7 +390,7 @@ keep the same pane height, with equal space above and below the footer content.
 Show `machine  project`, then `(branch)` and PR when known at the right. Put the
 harness count, local resources and subscription usage at the left. The status row has one-cell outer gutters and no background fill or divider;
 its controls sit directly on the workspace surface. The right side follows the
-focused pane; usage at the left covers all subscriptions independently of focus.
+focused pane; usage at the left is of the accounts in use on this computer, independently of focus.
 Each context field preserves its existing action.
 The optional companion and Share control sit between these groups. At narrow widths,
 truncate labels inside their allocated space rather than overlap controls.

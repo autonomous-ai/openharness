@@ -481,8 +481,8 @@ commands, states, exit codes and rules on one screen, and `harness --help` start
 A person can have several Claude Code and Codex accounts on one computer, 32 of each besides **System default**, the
 engine's normal login. Each has a folder of its own, which the engine is given as `CLAUDE_CONFIG_DIR` or `CODEX_HOME`:
 one Harness made, or one the person linked. The daemon answers `accounts_list`, `accounts_add`, `accounts_update` and
-`accounts_remove`, to the computer's owner alone; no app has a screen for them yet. Removing an account signs a folder
-Harness made out with the engine's own logout. It deletes no folder.
+`accounts_remove`, to the computer's owner alone; the Desktop shows them in Settings ▸ Accounts. Removing an account
+signs a folder Harness made out with the engine's own logout. It deletes no folder.
 
 | In Harness's data folder | What it holds |
 |---|---|
