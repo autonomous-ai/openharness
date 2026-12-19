@@ -12269,7 +12269,10 @@ class AppNotifier extends ChangeNotifier {
   );
 
   List<AccountsComputer> get _accountsComputers {
-    final online = {...usageMachineIds};
+    // Before sign-in finishes there is no connection to ask any of them on.
+    final online = {
+      if (_pool != null || connectionForTest != null) ...usageMachineIds,
+    };
     final own = [
       for (final machine in machineStates.values)
         if (!machine.needsLink &&

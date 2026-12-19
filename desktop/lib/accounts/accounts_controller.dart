@@ -657,7 +657,8 @@ class AccountsController extends ChangeNotifier {
         ..asked = asked;
     } else {
       machine.status = AccountsStatus.failed;
-      _retryLater(machineId);
+      // An answer that can't be read would be the same again.
+      if (answer['error'] != null) _retryLater(machineId);
     }
     for (final change in _changes) {
       if (asked > change.asked &&

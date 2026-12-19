@@ -12,6 +12,7 @@ import 'package:harness/widgets/new_harness_form.dart';
 import 'package:harness/ws/ws_conn.dart';
 
 import 'support/mixed_agents.dart';
+import 'support/no_accounts.dart';
 import 'swarm_state_test.dart' show createApp, MemoryStore;
 
 class _Folders extends WsConn {
@@ -40,6 +41,7 @@ class _Folders extends WsConn {
   }) async {
     if (type == 'engines_probe') return {'engines': []};
     if (type == 'dsh_list') return {'dsh': []};
+    if (type == 'accounts_list') noAccounts();
     if (type != 'fs_list_dir') throw StateError('Unexpected request: $type');
     final path = payload['path'] as String?;
     paths.add(path);
