@@ -70,8 +70,11 @@ export interface NeedsDeps {
   clock(): number                  // wall-clock ms: a card's age is told by it
   uuid(): string
   rules: NoticeRules
-  /** The first time of each row that is not a card, kept across a restart of the daemon (needsFile.ts, #5735): asked as
-   *  each such row is made, told as its words change and as it closes. A card keeps its own (noticeFile.ts). */
+  /** The first time of each pane question or dialog and quota stop, kept across a restart of the daemon (needsFile.ts,
+   *  #5735): asked as each such row is made, told as its request changes and as it closes. A card keeps its own
+   *  (noticeFile.ts). A wait and a stopped turn keep none: a wait's words come from its hook's ask alone
+   *  (hosts/observed.ts asked), and a stop from the core's one agent_deleted or the outside agent's exit, each told once,
+   *  so after a restart one with the same words is a new one. */
   times: Pick<NeedsFile, 'opened' | 'moved' | 'closed'>
 }
 
@@ -176,17 +179,9 @@ export class Needs {
    *  person cleared comes back with its agent's next prompt ([prompt], the count of its hook's), as it was: neither
    *  ringing nor opening, as any new prompt of a wait still open. */
   waits(open: ReadonlyMap<string, { text: string; prompt: number }>, shown: boolean, unheard: boolean, quiet: ReadonlySet<string>): void {
-    for (const agentId of this.open.keys()) {
-      if (open.has(agentId)) continue
-      this.open.delete(agentId)
-      this.deps.times.closed(`w:${agentId}`)
-    }
+    for (const agentId of this.open.keys()) if (!open.has(agentId)) this.open.delete(agentId)
     for (const [agentId, { text, prompt }] of open) {
-      const key = `w:${agentId}`
-      const held = this.open.get(agentId)
-      const wait = held ?? { id: `w${this.deps.uuid().slice(0, 8)}`, text, prompt, at: this.deps.times.opened(key, text, this.deps.clock()) }
-      // Its words are told again at each look, its time kept: a restart knows it by the newest.
-      if (held && held.text !== text) this.deps.times.moved(key, text)
+      const wait = this.open.get(agentId) ?? { id: `w${this.deps.uuid().slice(0, 8)}`, text, prompt, at: this.deps.clock() }
       if (wait.prompt !== prompt) delete wait.hidden
       wait.text = text
       wait.prompt = prompt
@@ -311,13 +306,12 @@ export class Needs {
     if (this.stops.has(key)) return 'same'
     const newAt = this.attachedAt !== undefined && ask.rings() ? this.deps.now() : undefined
     this.stops.set(key, {
-      id: `s${this.deps.uuid().slice(0, 8)}`, at: this.deps.times.opened(`s:${key}`, STOPPED_LINE, this.deps.clock()), newAt,
-      engine: ask.engine, where: dialText(ask.where, WHERE_MAX), agent: ask.agent,
+      id: `s${this.deps.uuid().slice(0, 8)}`, at: this.deps.clock(), newAt, engine: ask.engine,
+      where: dialText(ask.where, WHERE_MAX), agent: ask.agent,
     })
     for (const old of this.stops.keys()) {
       if (this.stops.size <= STOPPED_KEPT) break
       this.stops.delete(old)
-      this.deps.times.closed(`s:${old}`)
       ask.dropped()
     }
     return newAt === undefined ? 'quiet' : 'rang'
@@ -327,9 +321,7 @@ export class Needs {
   stoppedClosed(key: string, id?: string): boolean {
     const stop = this.stops.get(key)
     if (!stop || (id !== undefined && stop.id !== id)) return false
-    this.stops.delete(key)
-    this.deps.times.closed(`s:${key}`)
-    return true
+    return this.stops.delete(key)
   }
 
   /** The key of the stopped row [id], if it is one. */

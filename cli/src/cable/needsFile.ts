@@ -1,6 +1,6 @@
-// The first time of each open Needs you row that is not a card (a wait, a pane question or dialog, a quota stop, a
-// stopped turn), kept on disk so a restart of the daemon tells a row's age from when it was first seen, not from the
-// restart (#5735). A card keeps its own in dial-notices.json (noticeFile.ts), beside this file in the daemon's data
+// The first time of each open pane question or dialog and quota stop of Needs you, kept on disk so a restart of the
+// daemon tells such a row's age from when it was first seen, not from the restart (#5735). A wait and a stopped turn keep
+// none, as nothing tells them again after a restart (needs.ts NeedsDeps.times). A card keeps its own in dial-notices.json (noticeFile.ts), beside this file in the daemon's data
 // folder. One writer: the devices' process. Nothing of what a row says: its kind and owner, a digest, and the time.
 import { createHash } from 'node:crypto'
 import { closeSync, openSync, readSync } from 'node:fs'
@@ -11,20 +11,18 @@ export const NEEDS_FILE = 'dial-needs.json'
 /** NEEDS_KEPT entries at their widest (a key of 49 characters, a time of 13 digits) are 13,713 B: anything larger is not
  *  ours. */
 export const NEEDS_FILE_MAX_BYTES = 16 * 1024
-/** Past them the oldest by its first time goes: twice the stopped rows kept (STOPPED_KEPT, 64), room for them all and as
- *  many waits, pane questions and quota stops. */
+/** Past them the oldest by its first time goes: a pane question or dialog and a quota stop for each of 64 agents. */
 const NEEDS_KEPT = 128
 /** An entry older at the start is dropped: the file keeps the rows of the last days. */
 const KEPT_MS = 7 * 24 * 3_600_000
 /** How long an entry of the file waits for its row once this computer's agents are known (known). */
 const BACK_MS = 2 * 60_000
-/** Changes that come close together (a wait's words, a row closed and the next opened) are one write. */
+/** Changes that come close together (a row closed and the next opened) are one write. */
 const WRITE_MS = 1_000
-/** A row's kind and its owner: `w` a wait, `q` a pane question or dialog, `u` a quota stop, each of its agent, and `s` a
- *  stopped turn, of its place. An owner the dial keeps (needs.ts AGENT_MAX, 47 bytes), in printable ASCII but a space, a
- *  quote and a backslash, which JSON writes byte for byte, so NEEDS_KEPT entries are within the file's bytes. Agent ids
- *  are UUIDs; a row of another owner keeps no time. */
-const KEY = /^[wqus]:[!#-[\]-~]{1,47}$/
+/** A row's kind and its owner, its agent: `q` a pane question or dialog, `u` a quota stop. An owner the dial keeps
+ *  (needs.ts AGENT_MAX, 47 bytes), in printable ASCII but a space, a quote and a backslash, which JSON writes byte for
+ *  byte, so NEEDS_KEPT entries are within the file's bytes. Agent ids are UUIDs; a row of another owner keeps no time. */
+const KEY = /^[qu]:[!#-[\]-~]{1,47}$/
 const DIGEST = /^[0-9a-f]{16}$/
 /** 13 digits: the wall clock's ms until the year 2286. */
 const AT_MAX = 10 ** 13

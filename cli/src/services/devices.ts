@@ -2701,8 +2701,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   const clarifying = (agentId: string): boolean => observed?.clarifyTurn(agentId) === true
   const noticeTally = createEngineTally('[device] notify', ['claude', 'codex', 'agent'], ['shown', 'no dial', 'limited', 'not needed'], log)
   const noticeFile = new NoticeFile({ file: join(core.dataDir, NOTICES_FILE), cards: () => notices.stored(), after: timerIn('notices'), log })
-  // The first time of each Needs you row that is not a card, beside the cards' file, so a restart tells a row's age from
-  // when it was first seen (#5735).
+  // The first time of each pane question or dialog and quota stop of Needs you, beside the cards' file, so a restart
+  // tells such a row's age from when it was first seen (#5735).
   const needsFile = new NeedsFile({ file: join(core.dataDir, NEEDS_FILE), after: timerIn('needs'), clock: Date.now, log })
   needsFile.load()
   /** The first dial's attach read this computer's agents since the start (dialAttached's reads). */
