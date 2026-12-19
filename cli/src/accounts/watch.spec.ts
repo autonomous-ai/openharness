@@ -387,11 +387,11 @@ describe('what is said of a stop that nobody can place', () => {
 
 describe('a stop already there as an agent is first followed', () => {
   /** How many are told of what is [written] there, looked at at [now]. */
-  const found = async (written: string, now: number, registeredAt = 0) => {
+  const found = async (written: string, now: number, registeredAt = 0, boundAt: number | null = null, engine: AgentView['engine'] = 'claude') => {
     clock(now - QUIET_MS)
     fakeWatches()
     writeFileSync(path, written)
-    follow.row(row({ registeredAt }))
+    follow.row(row({ engine, registeredAt, boundAt }))
     await quiet()
     return stops.length
   }
@@ -414,27 +414,49 @@ describe('a stop already there as an agent is first followed', () => {
   })
   it('is not when it is older', async () => { expect(await found(credits, AT + MINUTE + 1 + QUIET_MS, AT + 2)).toBe(0) })
   it('is not when its agent is older', async () => { expect(await found(credits, AT + MINUTE + QUIET_MS, AT)).toBe(0) })
+  it('nor when its agent\'s conversation is', async () => { expect(await found(credits, AT + MINUTE + QUIET_MS, AT - HOUR, AT)).toBe(0) })
+  it('is when its conversation is from the last minute, as after a `/new`, however old its agent is', async () => {
+    expect(await found(credits, AT + MINUTE + QUIET_MS, AT - HOUR, AT + 1)).toBe(1)
+  })
+  it('Codex\'s is too, which says which file is its own at its first prompt', async () => {
+    const codex = fixture('codex-five-hour').map((line) => {
+      const its = JSON.parse(line)
+      if (its.payload.error) its.payload.error.message = 'Your workspace is out of credits. Add credits to continue.'
+      return JSON.stringify(its)
+    })
+    const at = Date.parse('2026-12-18T03:51:27.111Z')
+    expect(await found(text(codex), at + 1000 + QUIET_MS, at - 5 * MINUTE, at + 1000, 'codex')).toBe(1)
+    expect(stops[0].found).toMatchObject({ quota: { kind: 'credits' }, stop: null })
+  })
 
-  it.each<[string, () => void]>([
-    ['its agent ended and came back', () => { follow.ended('agent-1') }],
-    ['the service started again', () => {
+  const old = (boundAt: number | null = AT - HOUR): AgentView => row({ registeredAt: AT - HOUR, boundAt })
+  it.each<[string, () => Promise<AgentView>]>([
+    // The core names its conversation at once, and binds it anew when its engine has started.
+    ['its agent ended and came back', async () => {
+      follow.ended('agent-1')
+      follow.row(old(null))
+      await quiet()
+      appendFileSync(path, AFTER)
+      return old(Date.now())
+    }],
+    ['the service started again', async () => {
       follow.close()
       follow = createStopWatch({ onStop: (found, of) => { stops.push({ found, row: of }) }, log: () => {} })
+      return old()
     }],
   ])('with no reset, told before %s, is not told again', async (_, again) => {
     clock(AT - MINUTE)
     const watches = fakeWatches()
     writeFileSync(path, BEFORE)
-    follow.row(row({ registeredAt: AT - HOUR }))
+    follow.row(old())
     await quiet()
     vi.setSystemTime(AT)
     appendFileSync(path, credits)
     watches[0].tell()
     await quiet()
     expect(stops).toHaveLength(1)
-    again()
     await passed(20_000)
-    follow.row(row({ registeredAt: AT - HOUR }))
+    follow.row(await again())
     await quiet()
     expect(stops).toHaveLength(1)
   })
