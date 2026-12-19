@@ -868,6 +868,27 @@ describe('an agent that stops at its limit', () => {
       expect([restarts.length, said.length]).toEqual([1, 1])
     })
 
+    const says = (...accounts: Heard['accounts']) => async () => ({ at: Date.now(), cooldowns: [], shared: [], accounts })
+    it.each<[string, () => void, string]>([
+      ['the first has room', () => {}, 'claude default'],
+      ['the first is spent', () => { other.answer = says(there(W, room(100))) }, 'spare'],
+      ['the first is signed out', () => { people['claude default'] = { state: 'out' } }, 'spare'],
+      ['the first has not been read, and the next one has room', () => { other.answer = says(there(Y, room(20))) }, 'spare'],
+      ['none has been read', () => { other.answer = null }, 'claude default'],
+    ])('and the next account by label is the one it goes to: %s', async (_, change, to) => {
+      folder('.claude')
+      people['claude default'] = signedIn(W)
+      other.answer = says(there(W, room(50)), there(Y, room(20)))
+      change()
+      const id = await offeredOne()
+      const label = to === 'spare' ? 'Account 2' : 'System default'
+      expect(await service.ask('accounts_list', { labels: true, next: 'claude', agentId: 'one' })).toMatchObject({ after: 'Account 1', next: { label } })
+      expect(restarts).toEqual([])
+      await pick({ stop: id, action: 'switch' })
+      await soon(() => expect(last()).toMatchObject({ show: 'moved', to: idOf(to) }))
+      expect(claude(await service.ask('accounts_list', { labels: true })).accounts.filter((each: Json) => each.agents.length)).toMatchObject([{ label, agents: ['one'] }])
+    })
+
     it('not for another stop, nor for one whose choice is a sign-in or none', async () => {
       expect(await (begin(), pick({ stop: 'x', action: 'switch' }))).toEqual({ error: 'STALE_STOP' })
       people.spare = { state: 'out' }
@@ -1323,6 +1344,130 @@ describe('an agent that stops at its limit', () => {
     await soon(() => expect(readFileSync(file, 'utf8')).not.toBe(before))
     expect(readFileSync(file, 'utf8')).not.toContain('gone')
     expect(readFileSync(file, 'utf8')).toContain('one')
+  })
+})
+
+describe('the list by label, for the tools of the person\'s agents', () => {
+  const agent = (agentId: string, over: Partial<AgentView> & { displayName?: string } = {}): AgentView =>
+    ({ agentId, engine: 'claude', active: true, transcriptPath: null, model: null, displayName: agentId, ...over }) as AgentView
+  /** Once it has started, with nobody asked who is signed in. */
+  const isLooked = (service: Service) => service.ask('accounts_list', { newAgents: true })
+  const inProcess = (requests: ServiceRequests, payload: Json, asker = HERE) => requests.accounts_list!({ labels: true, ...payload }, asker) as Promise<Json>
+  const labelled = async (service: Service, payload: Json = {}): Promise<Json[]> => claude(await service.ask('accounts_list', { labels: true, ...payload })).accounts
+
+  it('is of what is known, with no engine, usage or other computer asked', async () => {
+    link('work')
+    people = { work: signedIn(X) }; usage = { work: { key: X, windows: [read(40)] } }
+    other.answer = holds([there(X, read(61, NOW, { window: 'seven_day' }))], record(X, 'Work'))
+    const asks = vi.fn(async () => usage.work), service = started({ door: { ...CORE, link: async (_engine, path) => ({ path }), usage: asks, endSignIn: async () => {} } })
+    // Not asked yet who is signed in there: that is not known, and nobody is asked for it here.
+    await vi.waitFor(() => expect(other.sent).toEqual([{}]))
+    await isLooked(service)
+    asked = []; other.sent = []; now += 2 * MINUTE
+    expect((await labelled(service)).map(({ label, state }) => [label, state])).toEqual([['System default', 'unknown'], ['Account 1', 'unknown']])
+    expect([asked, asks.mock.calls, other.sent]).toEqual([[], [], []])
+    await list(service)
+    asked = []; other.sent = []; asks.mockClear()
+    now += 2 * MINUTE
+    expect(await service.ask('accounts_list', { labels: true }, AWAY)).toMatchObject({ labels: true, engines: [{ engine: 'claude', accounts: [
+      { label: 'System default', state: 'signed_out', newAgents: true },
+      { label: 'Work', state: 'ready', fiveHour: { usedPercent: 40 }, week: { usedPercent: 61 }, newAgents: false },
+    ] }, { engine: 'codex', accounts: [{ label: 'System default', state: 'signed_out' }] }] })
+    expect([asked, asks.mock.calls, other.sent]).toEqual([[], [], []])
+  })
+
+  it.each<[string, Asker]>([
+    ['a guest', { local: false, owner: false, guest: 'kim@example.invalid' }],
+    ['another account on a verified machine share', { local: false, owner: true }],
+  ])('from %s is refused, and so is the next one', async (_, asker) => {
+    link('work')
+    const rows = vi.fn(async () => [agent('one')]), service = started({ rows })
+    await isLooked(service)
+    rows.mockClear()
+    for (const payload of [{ labels: true }, { labels: true, agentId: 'one' }, { labels: true, next: 'claude' }]) {
+      expect(await service.ask('accounts_list', payload, asker)).toEqual({ error: 'OWNER_REQUIRED' })
+    }
+    expect([rows.mock.calls, asked]).toEqual([[], []])
+  })
+
+  it('names an account as every linked computer does, and one whose name has an @ or that no computer would keep by its number', async () => {
+    for (const name of ['a', 'b', 'c', 'd']) link(name)
+    const C = 'c'.repeat(16)
+    people = { a: signedIn(X), b: signedIn(Y), c: signedIn(C), d: signedIn(W) }
+    other.answer = holds([], record(X, null, { number: { value: 7, at: 1 } }), record(Y, 'ada@example.invalid', { number: { value: 8, at: 1 } }),
+      record(C, 'Wo\u001brk', { number: { value: 9, at: 1 } }), record(W, 'n'.repeat(65), { number: { value: 9, at: 1 } }))
+    const service = started()
+    await list(service)
+    await settled()
+    const labels = (await labelled(service)).map(({ label }) => label)
+    expect(labels).toEqual(expect.arrayContaining(['System default', 'Account 7', 'Account 8']))
+    expect(labels.slice(1).every((label) => /^Account [1-9][0-9]?$/.test(label))).toBe(true)
+    expect(new Set(labels).size).toBe(5)
+  })
+
+  it('a limit that only another computer knows of, and one the person picked the account in spite of, which is none to a switch either', async () => {
+    link('work')
+    people = { work: signedIn(X) }
+    other.answer = async () => ({ at: now, cooldowns: [{ engine: 'claude', key: X, window: 'seven_day', until: NOW + 50 * HOUR, hitAt: NOW }], shared: [], accounts: [] })
+    const service = started()
+    await list(service)
+    expect((await labelled(service))[1]).toMatchObject({ state: 'limited', limited: { by: 'week', until: NOW + 50 * HOUR } })
+    await service.ask('accounts_update', { engine: 'claude', action: 'use', id: idOf('work') })
+    expect((await labelled(service))[1]).toMatchObject({ state: 'ready', limited: null, newAgents: true })
+    expect(await service.ask('accounts_list', { labels: true, next: 'claude' })).toMatchObject({ next: { label: 'Account 1' } })
+  })
+
+  it('has the running agents of each account once, by the name the core shows, in its own process and in the core\'s', async () => {
+    link('work')
+    const there = { claudeHome: join(home, 'work') }
+    const all = [agent('one', there), agent('two', { ...there, displayName: '' }), agent('one', { ...there, active: false }), agent('three', { ...there, active: false })]
+    const shown = fakeCore({ dataDir: join(root, 'data'), daemon: { machineId: () => '' }, agents: {
+      all: () => all, displayName: (row) => (row as { displayName?: string }).displayName ?? '',
+    } })
+    const requests = startAccounts(shown, { home, now: () => now, env: async () => ({}), machines: async () => [], identities: { read: async () => ({ state: 'out' }) } })
+    expect(claude(await inProcess(requests, { agentId: 'two' })).accounts[1]).toMatchObject({ agents: ['one', 'two'], moreAgents: 0, yours: true })
+  })
+
+  it('the next one is read afresh and shown with that reading, and nothing is kept of the choice', async () => {
+    link('work'); link('spare')
+    people = { 'claude default': { state: 'out' }, work: signedIn(X), spare: signedIn(Y) }
+    usage = { work: { key: X, windows: [read(100)] }, spare: { key: Y, windows: [read(7)] } }
+    const service = started({ rows: async () => [agent('one', { claudeHome: join(home, 'spare') })] })
+    await isUp(service)
+    const kept = () => { try { return readFileSync(join(root, 'data', 'accounts-state.json'), 'utf8') } catch { return '' } }
+    const before = kept()
+    const spare = { label: 'Account 2', state: 'ready', fiveHour: { usedPercent: 7, resetsAt: NOW + 5 * HOUR }, readAt: NOW, agents: ['one'] }
+    for (let i = 0; i < 2; i++) expect(await service.ask('accounts_list', { labels: true, next: 'claude' })).toMatchObject({ after: null, next: spare, firstReset: null })
+    expect(await service.ask('accounts_list', { labels: true, next: 'claude', agentId: 'one' }))
+      .toEqual({ labels: true, after: 'Account 2', next: null, firstReset: { label: 'Account 1', until: NOW + 5 * HOUR } })
+    expect(kept()).toBe(before)
+  })
+
+  it('cannot be read: an error, never System default alone', async () => {
+    const file = join(root, 'data', 'accounts.json')
+    mkdirSync(file)
+    expect(await started().ask('accounts_list', { labels: true })).toEqual({ error: 'INTERNAL' })
+  })
+
+  it('of 32 accounts holds no email, organization, plan, folder, id or key, nor does a line of the log', async () => {
+    for (let i = 10; i < 42; i++) {
+      link(`planted-${i}`)
+      people[`planted-${i}`] = signedIn(`${i}`.repeat(8), { email: `planted.${i}@example.invalid`, organization: 'planted Org', plan: 'planted' })
+      usage[`planted-${i}`] = { key: `${i}`.repeat(8), windows: [read(i === 11 ? 100 : 40), read(40, NOW, { window: 'seven_day' })] }
+    }
+    const rows = Array.from({ length: 32 }, (_, i) => agent(`agent-${i}`, { claudeHome: join(home, `planted-${i + 10}`), sessionId: SESSION }))
+    const service = started({ rows: async () => rows })
+    const accounts = (await list(service)).accounts as Json[]
+    for (const { id } of accounts.slice(1, 9)) await service.ask('accounts_update', { engine: 'claude', action: 'rename', id, name: `planted.${id.slice(0, 4)}@example.invalid` })
+    const answers = [
+      await service.ask('accounts_list', { labels: true, agentId: 'agent-3' }), await service.ask('accounts_list', { labels: true, next: 'claude', agentId: 'agent-3' }),
+      await service.ask('accounts_list', { labels: true, next: 'claude', agentId: 'planted' }),
+    ]
+    expect(claude(answers[0]).accounts).toHaveLength(33)
+    expect(answers[1]).toMatchObject({ labels: true, next: { label: 'Account 1' } })
+    const text = JSON.stringify(answers) + logged.join('\n')
+    expect(text).not.toMatch(/planted|@|example|accounts-service-/i)
+    for (const { id, key } of accounts) for (const secret of [id, key]) if (secret) expect(text).not.toContain(secret)
   })
 })
 
