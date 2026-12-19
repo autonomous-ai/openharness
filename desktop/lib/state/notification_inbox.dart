@@ -19,7 +19,7 @@ class InboxNotification {
 
   final String machineId, agentId, title, detail;
 
-  /// What it needs of the person, before [detail], which says where it is.
+  /// What it needs of the person in one line, before [detail], which says where it is.
   final String? need;
   String get line => [?need, detail].join(' · ');
   final AlertKind kind;
@@ -73,6 +73,7 @@ InboxNotification? _notification(
   // A question that closed is no longer a notification to answer.
   if (kind == AlertKind.needsYou && !asks) return null;
   final current = asks ? AlertKind.needsYou : kind;
+  final question = app.questionToSay(machineId, agentId);
   final project = agent == null ? null : machine?.projectOf(agent);
   final branch = agent?.gitContext?.branchLabel ?? project?.shownBranch;
   return InboxNotification(
@@ -84,7 +85,9 @@ InboxNotification? _notification(
       if (project?.label case final name? when name.isNotEmpty) name,
       if (branch != null && branch.isNotEmpty) branch,
     ].join('  '),
-    need: atLimit ? limitNeed(app.accounts.choice(machineId, agentId)) : null,
+    need:
+        question?.line.replaceAll(RegExp(r'\s+'), ' ') ??
+        (atLimit ? limitNeed(app.accounts.choice(machineId, agentId)) : null),
     kind: current,
     unavailable: harnessSessionUnavailable(machine, agent),
   );

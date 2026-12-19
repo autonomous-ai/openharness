@@ -62,6 +62,9 @@ class NotificationInbox extends StatefulWidget {
 
   static const width = 440.0;
 
+  /// The most characters of a need that an entry's tooltip shows.
+  static const tooltipNeed = 400;
+
   @override
   State<NotificationInbox> createState() => _NotificationInboxState();
 }
@@ -347,6 +350,16 @@ class _NotificationInboxState extends State<NotificationInbox> {
     ),
   );
 
+  /// What [row]'s tooltip says: its line, with a very long need cut before where it is.
+  String _tooltip(InboxNotification row) {
+    final need = row.need;
+    final shown = need?.characters.take(NotificationInbox.tooltipNeed).string;
+    return [
+      row.title,
+      shown == need ? row.line : '$shown… · ${row.detail}',
+    ].join('\n');
+  }
+
   Widget _notificationRow(InboxNotification row) {
     final opening = row.id == _opening;
     final activity = opening
@@ -405,7 +418,13 @@ class _NotificationInboxState extends State<NotificationInbox> {
                 children: [
                   Expanded(
                     child: Tooltip(
-                      message: '${row.title}\n${row.line}',
+                      message: _tooltip(row),
+                      // As wide as the list, and low enough to fit above or
+                      // below its entry.
+                      constraints: BoxConstraints(
+                        maxWidth: NotificationInbox.width,
+                        maxHeight: MediaQuery.sizeOf(context).height / 3,
+                      ),
                       child: Column(
                         mainAxisAlignment: MainAxisAlignment.center,
                         crossAxisAlignment: CrossAxisAlignment.start,

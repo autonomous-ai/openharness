@@ -710,10 +710,17 @@ real modal dialog holds the titlebar. The bell's empty inbox is its heading
 and × (Type and language, rule 7); while it lists something, `Mark read`, a
 quiet compact `DesktopPill`, stands before the × and reads every row (gallery
 `notification-inbox`). An entry says where its agent is, `Mac Studio  harness
-main`. One of an agent at its account's limit says that first, `Personal hit its
-limit · Mac Studio`, or `Every account hit its limit · Mac Studio`,
-until the limit is answered. The line is cut at its end; the tooltip and VoiceOver
-have all of it. The inbox opens from View → Notifications… on every
+main`. One that needs the person says what first, in one line, for as long as it
+does: the agent's question, `Which port should the server use? · Mac Studio
+harness  main`; the line of a dialog only the person answers, `Trust this
+folder? · Mac Studio`, or `Needs you` from a CLI that sends none; or its
+account's limit, `Personal hit its limit · Mac Studio` or `Every account hit its
+limit · Mac Studio`. A question of the agent's own goes before
+the limit until it is read or answered (#5745). The line is cut at its end;
+VoiceOver has all of it, and so has the tooltip, up to 400 characters of the need
+and a third of the window's height. A click opens the pane, where it is
+answered; the entry has no buttons. The system's banners and the in-app alert
+keep their fixed words. The inbox opens from View → Notifications… on every
 system, in the Mac's menu bar and in the in-window menu on Windows and Linux
 (Windows' ☰ has no Window menu): Harness has no menu-bar or tray icon of its
 own; the Harness Device app's is the one (#5341).
