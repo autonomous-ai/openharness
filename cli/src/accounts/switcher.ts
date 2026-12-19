@@ -171,11 +171,11 @@ type Whose = Parameters<typeof nextAccount>[0]
 
 export function createSwitcher(deps: SwitchDeps): {
   /** Whether [to], picked by name, can take the agent now. Null: yes. `until`: when its limit ends. Changes nothing. */
-  check(row: AgentView, to: Account, mayEnd: boolean): Promise<{ why: SwitchWhy; until?: number; commands?: number } | null>
+  check(row: AgentView, to: Account, mayEnd: number): Promise<{ why: SwitchWhy; until?: number; commands?: number } | null>
   /** One switch an agent. While nothing of the agent was closed, a tap takes the place of an agent's ask, and either that of an
    *  automatic one; so does a tap that names another account, of an earlier tap. `named`: [to] or nothing, and it waits for the
    *  end of the agent's turn. `self`: the agent asked for itself, so it is at work, and is told to go on. */
-  ask(want: { row: AgentView; stop: Stop | null; to: Account | null; by: SwitchBy; mayEnd: boolean; named?: boolean; self?: boolean }):
+  ask(want: { row: AgentView; stop: Stop | null; to: Account | null; by: SwitchBy; mayEnd: number; named?: boolean; self?: boolean }):
     { state: 'waiting' | 'moving'; ended: Promise<SwitchEnd> } | { error: 'ALREADY' }
   /** False: there is none, or it is past that, as the agent is being closed. */
   cancel(agentId: string): boolean
@@ -489,7 +489,7 @@ export function createSwitcher(deps: SwitchDeps): {
   async function restart({ row, record: { mayEnd, creationId } }: Job, into: Account, { from, to, launch }: Way, bytes: number):
     Promise<Landed | Extract<Restarted, { refused: string }>> {
     const answer = await door.restart({
-      row, sessionId: row.sessionId!, home: into.home, bytes, commandsMayEnd: mayEnd, creationId,
+      row, sessionId: row.sessionId!, home: into.home, bytes, commandsMayEnd: mayEnd > 0, creationId,
     }).catch((error: unknown): Restarted | null => {
       log(`[accounts] ${row.engine} restart · ${errorKind(error)}`)
       // With any other, nothing was sent.
@@ -643,7 +643,7 @@ export function createSwitcher(deps: SwitchDeps): {
     throw PARKED
   }
 
-  /** Waits until the agent is idle. Its unsent text is never thrown away, nor its background commands unless they may end. One
+  /** Waits until the agent is idle. Its unsent text is never thrown away, nor more of its background commands than may end. One
    *  picked by name for an agent at work waits for the turn's end outside the queue. */
   async function isIdle(job: Job): Promise<void> {
     const { record: { named, mayEnd }, turns, seen } = job
@@ -675,7 +675,7 @@ export function createSwitcher(deps: SwitchDeps): {
       await here(job)
       throw refused(job, 'busy')
     }
-    if (look?.commands && !mayEnd) throw refused(job, 'commands', { commands: look.commands })
+    if (look && look.commands > mayEnd) throw refused(job, 'commands', { commands: look.commands })
   }
 
   /** The agent once it doesn't work and can be read. Null: not in SETTLE_MS. */
@@ -794,7 +794,7 @@ export function createSwitcher(deps: SwitchDeps): {
         const { state, commands } = await door.look(row)
         if (state === 'draft') return { why: 'draft' }
         if (state === 'unknown' || state === 'unreadable') return { why: 'busy' }
-        if (commands && !mayEnd) return { why: 'commands', commands }
+        if (commands > mayEnd) return { why: 'commands', commands }
         if (isOpenTwice(row, await live())) return { why: 'two_panes' }
         await store.look()
         const from = await whichOf(store.list(to.engine), row, await deps.env()), key = from && await keyOf(from)

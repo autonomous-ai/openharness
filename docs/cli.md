@@ -188,7 +188,7 @@ restarts in the same home.
 | `home` | A Claude Code or Codex home as this computer lists it, or `null` for the default one |
 | `sessionId` | With `home`: the conversation that was copied |
 | `transcriptBytes` | With `home`: its transcript's size as it was copied |
-| `endBackground` | `true` when its running background commands may end; left out, they refuse the restart |
+| `endBackground` | `true` when its running background commands may end: what its engine started ends with it, as at a close; left out, they refuse the restart |
 
 Harness checks everything before it closes anything, holds what is typed or sent meanwhile for at most 85 seconds, and
 never starts a new conversation. Refused, with nothing closed:
@@ -527,8 +527,9 @@ is read again first: an old figure is never taken for room.
 `accounts_switch` takes the answer, from the computer's owner alone: `{ agentId, stop, action }`, where `stop` names the
 limit it answers and `action` is `switch`, `wait`, or `back` after the engine's maker refused the conversation there; or
 `{ agentId, to }`, an account picked by name, at a limit or not. `{ agentId, action: 'cancel' }` ends one that waits for
-its agent's turn to end. One that arrives twice moves the agent once. `mayEnd: true` lets background commands end, which a
-restart ends.
+its agent's turn to end. One that arrives twice moves the agent once. `mayEnd` is how many background commands
+may end, as many as the person was told of: they end with the old engine. Where more run by then, nothing ends, and the
+row says the new count.
 
 The agent stays the same one, in its pane, with its conversation:
 

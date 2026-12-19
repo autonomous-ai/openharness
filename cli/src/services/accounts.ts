@@ -21,7 +21,7 @@ import { offeredFolders, type Offered } from '../accounts/offered.js'
 import { newest, untilOf } from '../accounts/rules.js'
 import { isName } from '../accounts/shared.js'
 import { endedInError, type FoundStop } from '../accounts/stops.js'
-import { createAccountStore, launchEnv, readAccountKeys } from '../accounts/store.js'
+import { createAccountStore, isCount, launchEnv, readAccountKeys } from '../accounts/store.js'
 import { createSwitcher, tailOf } from '../accounts/switcher.js'
 import { createTurnWatch } from '../accounts/turns.js'
 import type { Account, AccountEngine, AccountState, Cooldown, Heard, Identity, SharedAccount, UsageWindow } from '../accounts/types.js'
@@ -431,8 +431,8 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   const canMove = (): Promise<boolean> => door.moves().catch(() => true)
 
   /** One tap on a row: go, wait, go back, or cancel; or an account picked by name for that agent. */
-  async function switchAgent({ agentId, stop, action, to, mayEnd = false }: Record<string, unknown>): Promise<Record<string, unknown>> {
-    if (!isText(agentId) || typeof mayEnd !== 'boolean') return INVALID
+  async function switchAgent({ agentId, stop, action, to, mayEnd = 0 }: Record<string, unknown>): Promise<Record<string, unknown>> {
+    if (!isText(agentId) || !isCount(mayEnd)) return INVALID
     if (action === 'cancel') return switcher.cancel(agentId) || switcher.dismiss(agentId) ? { ok: true } : { error: 'NOT_FOUND' }
     if (isText(to) && stop === undefined && action === undefined) return pick(agentId, to, mayEnd)
     if (!isText(stop)) return INVALID
@@ -460,7 +460,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   }
 
   /** An account the person picked by name for that agent: that one, or why not. */
-  async function pick(agentId: string, to: string, mayEnd: boolean): Promise<Record<string, unknown>> {
+  async function pick(agentId: string, to: string, mayEnd: number): Promise<Record<string, unknown>> {
     const row = (await rows()).find((each) => each.agentId === agentId && each.active)
     if (!row) return { error: 'NOT_FOUND' }
     if (row.guest) return { error: 'NOT_YOURS' }

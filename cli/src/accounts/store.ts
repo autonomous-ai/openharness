@@ -628,8 +628,8 @@ const items = (value: unknown): unknown[] => Array.isArray(value) ? value : []
 const isEngine = (value: unknown): value is AccountEngine => ENGINES.includes(value as AccountEngine)
 const isKey = (value: unknown): value is string => typeof value === 'string' && KEY.test(value)
 const isId = (value: unknown): value is string => typeof value === 'string' && value !== ''
-const isTime = (value: unknown, latest: number): value is number =>
-  Number.isSafeInteger(value) && (value as number) >= 0 && (value as number) <= latest
+export const isCount = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0
+const isTime = (value: unknown, latest: number): value is number => isCount(value) && value <= latest
 
 function accountsFrom(value: Record<string, unknown>, deps: StoreDeps): Accounts {
   const folders = items(value.folders).flatMap((entry) => folderFrom(entry) ?? [])
@@ -666,7 +666,7 @@ function switchFrom(entry: unknown): SwitchRecord | null {
   if (!SWITCH_BY.includes(by as SwitchBy) || !STEPS.includes(step as SwitchRecord['step'])) return null
   if (!isId(creationId) || !isId(inputId) || !isTime(at, ANY_TIME)) return null
   return {
-    agentId, engine, stop, from, to, by: by as SwitchBy, named: named === true, self: self === true, mayEnd: mayEnd === true,
+    agentId, engine, stop, from, to, by: by as SwitchBy, named: named === true, self: self === true, mayEnd: isCount(mayEnd) ? mayEnd : 0,
     step: step as SwitchRecord['step'], said: said === true, creationId, inputId, at,
   }
 }

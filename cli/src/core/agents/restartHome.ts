@@ -370,7 +370,7 @@ export function createHomeRestart(deps: HomeRestartDeps): {
       const stopConfirmed = new Promise<void>((resolve) => { confirmStop = resolve })
       const mine = () => !over && (stopping ? operation() && ours() : undisturbed())
       const swap = deps.paneSwapDeps(registry.byAgent(agentId) ?? session, place, launch.overrides, launch.permission.permissionMode ?? null,
-        () => !cut && mine(), { process: session.processIdentity, row: launch.row, stopping: () => { stopping = true; runs = false }, signalled: () => { signalled = true } })
+        () => !cut && mine(), { process: session.processIdentity, row: launch.row, stopping: () => { stopping = true; runs = false }, signalled: () => { signalled = true }, endTree: ask.endBackground })
       const terminate: typeof swap.terminate = stopping ? async () => 'gone' : async (checkAfterMs) => {
         const outcome = await swap.terminate(checkAfterMs)
         if (KILL_CONFIRMED.has(outcome)) { stopped = true; confirmStop() }
