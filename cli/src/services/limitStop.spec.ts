@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createTurnHooks, STOP_HOOK_GRACE_MS } from '../core/turns/turnHooks.js'
+import { createTurnHooks, FIRST_STOP_MS, STOP_HOOK_GRACE_MS } from '../core/turns/turnHooks.js'
 import { createEventFunnel } from '../core/turns/funnel.js'
 import { createRecaps as createCoreRecaps } from '../core/turns/recaps.js'
 import { createSessionNormalizers } from '../core/transcripts/normalizers.js'
@@ -35,9 +35,15 @@ const claude = {
   works: () => JSON.stringify({ type: 'assistant', timestamp: iso(), message: { role: 'assistant', stop_reason: 'tool_use',
     content: [{ type: 'text', text: 'Looking at the page.' }, { type: 'tool_use', id: 't1', name: 'Read', input: { file_path: '/work/app/a' } }] } }),
   worked: () => JSON.stringify({ type: 'user', timestamp: iso(), message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'ok' }] } }),
-  /** The refusal, as Claude Code 2.1.351 writes it. */
-  refused: (text = LIMIT, error = 'rate_limit') => JSON.stringify({ type: 'assistant', timestamp: iso(), error, isApiErrorMessage: true,
+  /** The refusal, as Claude Code 2.1.351 wrote it for a made-up account (#5661's captures), without the fields nothing here reads. */
+  refused: (text = LIMIT, error: string | null = 'rate_limit') => JSON.stringify({ type: 'assistant', timestamp: iso(), isApiErrorMessage: true, ...(error ? { error } : {}),
     message: { role: 'assistant', model: '<synthetic>', content: [{ type: 'text', text }], stop_reason: 'stop_sequence', stop_sequence: '' } }),
+  /** A subagent started in the background, and Claude Code's word to the lead that it is done. */
+  spawns: () => [JSON.stringify({ type: 'assistant', timestamp: iso(), message: { role: 'assistant', stop_reason: 'tool_use',
+    content: [{ type: 'tool_use', id: 'a1', name: 'Agent', input: { description: 'Check the page' } }] } }),
+  JSON.stringify({ type: 'user', timestamp: iso(), message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'a1', content: 'Async agent launched successfully.' }] } })],
+  spawned: () => JSON.stringify({ type: 'user', timestamp: iso(), message: { role: 'user',
+    content: '<task-notification>\n<task-id>b1</task-id>\n<tool-use-id>a1</tool-use-id>\n<status>completed</status>\n<summary>Agent "Check the page" finished</summary>\n</task-notification>' } }),
 }
 const codex = (payload: Json) => JSON.stringify({ type: 'event_msg', timestamp: iso(), payload })
 
@@ -45,6 +51,8 @@ const dirs: string[] = []
 function rig(engine: 'claude' | 'codex') {
   const session = { agentId: 'a1', sessionId: 's1', engine, active: true, cwd: '/work/app' } as RegisteredSession
   const lines: string[] = []
+  /** What each later drain finds unread. */
+  const unread: string[][] = []
   const said: Json[] = []
   const dataDir = mkdtempSync(join(tmpdir(), 'limit-stop-'))
   dirs.push(dataDir)
@@ -65,7 +73,7 @@ function rig(engine: 'claude' | 'codex') {
     input: { onTurnStarted: () => {}, onTurnEnded: () => {} } as never, deviceInput: { onTurnStarted: () => {}, onTurnEnded: () => {} } as never,
     submission: inlineSubmission, device: () => undefined, startHeartbeat: () => {},
     questionWatcher: { start: () => {}, noteTurnStart: () => {}, linger: () => {} } as never, mirror: recaps.mirror })
-  const hooks = createTurnHooks({ resolve: bySession, normalizers, others: noOtherStreams() as never, emit: funnel.emit, drain: async () => {},
+  const hooks = createTurnHooks({ resolve: bySession, normalizers, others: noOtherStreams() as never, emit: funnel.emit, drain: async () => { write(...unread.shift() ?? []) },
     announceTurnAborted: funnel.announceTurnAborted, armAgyIdleWatch: () => {}, clearAgyIdleWatch: () => {}, mirror: recaps.mirror,
     turnActivity: { withdraw: () => {} }, tell: () => {}, awaitDialog: () => {} })
   const ingest = createIngest({ liveFor: (name) => name === 'claude' ? claudeLive : codexLive, has: () => true, bySession,
@@ -79,7 +87,13 @@ function rig(engine: 'claude' | 'codex') {
   }
   /** What the apps hear of the turn's end and the limit, in order: the phone and every Desktop of the account read these. */
   const apps = () => said.filter(({ to, type }) => to === 'apps' && (type === 'turn_ended' || type === 'turn_summary'))
-  return { said, hooks, write, apps,
+  return { said, hooks, write, apps, unread,
+    /** A daemon started while the turn ran picks it up from the transcript: no hook of it has come to this one. */
+    pickUp: (...more: string[]) => {
+      for (const text of more) { lines.push(text); hooks.transcript('s1', ingest.ingestLine({ sessionId: 's1', engine, text } as never)!, { resumed: true }) }
+    },
+    stop: (reason?: string | null) => { hooks.onTurnStop({ sessionId: 's1', firedAt: Date.now(), ...(reason === undefined ? {} : { status: 'error', ...(reason ? { reason } : {}) }) }) },
+    subagent: (started: boolean) => { hooks.onSubagent({ sessionId: 's1', started, firedAt: Date.now() }) },
     prompt: () => { hooks.onPromptHook('s1', Date.now()) },
     ask: () => { recaps.question('asked', 's1', 'q1'); said.push({ to: 'apps', type: 'asked' }) },
     answer: () => { recaps.question('answered', 's1', 'q1') },
@@ -101,8 +115,25 @@ async function refusedMidWork(run: ReturnType<typeof rig>) {
   await pass(10_000)
   run.write(claude.refused())
   await pass(50)
-  run.hooks.onTurnStop({ sessionId: 's1', status: 'error', reason: 'rate_limit', firedAt: Date.now() })
+  run.stop('rate_limit')
 }
+/** A Claude Code turn at work, its prompt hook in. */
+function atWork(run: ReturnType<typeof rig>) {
+  run.prompt()
+  run.write(claude.prompt(), claude.works(), claude.worked())
+}
+/** A lead that started a subagent. */
+function leads(run: ReturnType<typeof rig>) {
+  run.prompt()
+  run.write(claude.prompt(), ...claude.spawns())
+  run.subagent(true)
+}
+/** Its subagent ends, and Claude Code asks the lead again. */
+function woken(run: ReturnType<typeof rig>) {
+  run.subagent(false)
+  run.write(claude.spawned())
+}
+const ends = (run: ReturnType<typeof rig>) => run.apps().filter(({ type }) => type === 'turn_ended')
 /** The summary card the dial makes its limit row, ring, counts and Reply from (services/devices.ts quotaMarked): one that
  *  any turn's end has. A silent or sub-agent's one would take them away. */
 const NEWS_CARD = { kind: 'summary', tier: 'alert', notification: { kind: 'done', id: expect.any(String) } }
@@ -120,19 +151,114 @@ describe('a turn refused at its usage limit (#5766)', () => {
       expect(run.tiers()).toEqual(['silent'])
     })
 
-    it('its StopFailure before its line is read, or with none read in the grace: no Finished either', async () => {
-      for (const read of [true, false]) {
-        const run = rig('claude')
+    it.each<[string, (run: ReturnType<typeof rig>) => Promise<void> | void]>([
+      ['its StopFailure before its line is read', async run => { atWork(run); run.stop('rate_limit'); await pass(200); run.write(claude.refused()) }],
+      ['its StopFailure, and its line read only in the drain after the grace', run => { atWork(run); run.unread.push([], [claude.refused()]); run.stop('rate_limit') }],
+      ['a tool of it still unanswered, so its StopFailure closes it', async run => {
         run.prompt()
-        run.write(claude.prompt(), claude.works(), claude.worked())
-        run.hooks.onTurnStop({ sessionId: 's1', status: 'error', reason: 'rate_limit', firedAt: Date.now() })
-        await pass(200)
-        if (read) run.write(claude.refused())
-        await settled()
-        expect(run.apps().filter(({ type }) => type === 'turn_ended')).toHaveLength(1)
-        expect(run.finished()).toEqual([])
-        expect(run.tiers()).toEqual(['silent'])
-      }
+        run.write(claude.prompt(), claude.works(), claude.refused())
+        await pass(50)
+        run.stop('rate_limit')
+      }],
+      ['a daemon started while it ran, which had no hook of it', async run => {
+        run.pickUp(claude.prompt(), claude.works(), claude.worked())
+        run.write(claude.refused())
+        await pass(50)
+        run.stop('rate_limit')
+      }],
+      ['its StopFailure lost', async run => { atWork(run); run.write(claude.refused()); await pass(FIRST_STOP_MS); run.hooks.beat('s1') }],
+      ['a StopFailure that names no reason', async run => { atWork(run); run.write(claude.refused()); await pass(50); run.stop(null) }],
+    ])('%s: one end, no Finished, and the phone a silent end', async (_name, refuse) => {
+      const run = rig('claude')
+      await refuse(run)
+      await settled()
+      expect(ends(run)).toHaveLength(1)
+      expect(run.finished()).toEqual([])
+      expect(run.tiers()).toEqual(['silent'])
+      // The dial's card stays any turn end's.
+      expect(run.summaries()).toEqual([expect.objectContaining(NEWS_CARD)])
+    })
+
+    // Silence is worse than an alert too many: only a limit its own line names is taken for one.
+    it.each<[string, string | null]>([
+      ['no line of it, as its turn is closed after the grace', null],
+      ['a line without its kind, as an older Claude Code may write', claude.refused(LIMIT, null)],
+      ['a line of another kind', claude.refused(LIMIT, 'unknown')],
+      ['a rate limit that is not the plan\'s', claude.refused('API Error: Rate limit reached')],
+      ['its kind with words no quota is known by', claude.refused('You have reached a new kind of limit.')],
+    ])('%s: told as any turn\'s end', async (_name, line) => {
+      const run = rig('claude')
+      atWork(run)
+      if (line) run.write(line)
+      await pass(50)
+      run.stop('rate_limit')
+      await settled()
+      expect(ends(run)).toHaveLength(1)
+      expect(run.finished()).toHaveLength(1)
+      expect(run.tiers()).toEqual(['alert'])
+      expect(run.errors()).toEqual([])
+    })
+
+    it('the wrap-up after its subagent refused, its own answer before: no Finished', async () => {
+      const run = rig('claude')
+      leads(run)
+      run.write(claude.says('A subagent checks the page.'))
+      run.stop()
+      await pass(60_000)
+      woken(run)
+      await pass(3_000)
+      run.write(claude.refused())
+      await pass(50)
+      run.stop('rate_limit')
+      await settled()
+      expect(ends(run)).toHaveLength(1)
+      expect(run.finished()).toEqual([])
+      expect(run.tiers()).toEqual(['silent'])
+    })
+
+    it.each([3_000, 60_000])('refused while its subagent runs, then woken and done in %i ms: Finished', async (takes) => {
+      const run = rig('claude')
+      leads(run)
+      run.write(claude.refused())
+      await pass(50)
+      run.stop('rate_limit')
+      await pass(60_000)
+      expect(run.tiers()).toEqual([])
+      woken(run)
+      await pass(takes)
+      run.write(claude.says('The page is checked.'))
+      run.stop()
+      await settled()
+      expect(run.finished()).toHaveLength(1)
+      expect(run.tiers()).toEqual(['alert'])
+    })
+
+    it('refused with a tool still unanswered, then going on to its answer in the same turn: Finished', async () => {
+      const run = rig('claude')
+      run.prompt()
+      run.write(claude.prompt(), claude.works(), claude.refused())
+      await pass(10_000)
+      run.write(claude.worked(), claude.says('The page is built.'))
+      run.stop()
+      await settled()
+      expect(run.finished()).toHaveLength(1)
+      expect(run.tiers()).toEqual(['alert'])
+    })
+
+    it('refused while its subagent runs, then woken and refused again: no Finished', async () => {
+      const run = rig('claude')
+      leads(run)
+      run.write(claude.refused())
+      await pass(50)
+      run.stop('rate_limit')
+      await pass(60_000)
+      woken(run)
+      await pass(3_000)
+      run.write(claude.refused())
+      run.stop('rate_limit')
+      await settled()
+      expect(run.finished()).toEqual([])
+      expect(run.tiers()).toEqual(['silent'])
     })
 
     it('with its menu answered within the quiet window, or drawn after it: no Finished', async () => {

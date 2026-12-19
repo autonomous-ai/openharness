@@ -918,21 +918,20 @@ describe.each(['claude', 'codex'] as const)('%s: turns end by hook', (engine) =>
   })
 
   // A quota stop keeps its own row (the harness-device plugin's quota report), and a hook too old to say the kind says
-  // nothing of one. A quota stop's end says it stopped at the limit, which keeps the apps from calling it Finished (#5766).
-  stopRule('a Stop, a quota StopFailure and one with no kind: no card, and the end as before, a quota stop\'s saying so', async () => {
+  // nothing of one.
+  stopRule('a Stop, a quota StopFailure and one with no kind: no card, and the end as before', async () => {
     vi.spyOn(console, 'log').mockImplementation(() => {})
-    const LIMIT = [{ type: 'turn_ended', payload: { limit: true } }]
-    for (const [stop, ended] of [[{}, END], [{ status: 'error', reason: 'rate_limit' }, LIMIT], [{ status: 'error' }, END]] as const) {
+    for (const stop of [{}, { status: 'error', reason: 'rate_limit' }, { status: 'error' }]) {
       const held = await hookDriven()
       held.hooks.transcript('s1', END, { turn: turnOf('t1') })
       held.hooks.onTurnStop({ sessionId: 's1', ...stop })
       await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS * 2)
-      expect(held.deps.emit).toHaveBeenCalledExactlyOnceWith('s1', ended)
+      expect(held.deps.emit).toHaveBeenCalledExactlyOnceWith('s1', END)
       const wedged = await hookDriven()
       parse(wedged, 't1')
       wedged.hooks.onTurnStop({ sessionId: 's1', ...stop })
       await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS * 2)
-      expect(wedged.deps.emit).toHaveBeenCalledExactlyOnceWith('s1', ended)
+      expect(wedged.deps.emit).toHaveBeenCalledExactlyOnceWith('s1', END)
       expect([held, wedged].flatMap(run => vi.mocked(run.deps.announceTurnAborted).mock.calls)).toEqual([])
     }
   })
