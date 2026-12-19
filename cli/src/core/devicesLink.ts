@@ -33,6 +33,8 @@ export interface DevicesState {
   focus: WindowFocus
   engines: string[]
   commanders: boolean
+  /** What this computer's agents still ask the person, each as the card that asked it (core/questions.ts). */
+  questions: Record<string, unknown>[]
 }
 
 export interface DevicesLinkDeps {
@@ -174,12 +176,14 @@ export function createDevicesLink(deps: DevicesLinkDeps) {
       if (!tell) { log(`[services] devices said ${kind.slice(0, 40) || 'nothing'}, which the core does not hear`); return }
       tell(payload)
     },
-    /** The devices connected (again): told everything the windows said meanwhile, and what the machine runs. */
+    /** The devices connected (again): told everything the windows said meanwhile, what the machine runs, and what its
+     *  agents still ask, whose cards went out with no devices to hear them. */
     connected(): void {
       // A new connection has said nothing yet: the status was the one it replaced.
       toldDialStatus = false
-      const state = deps.state()
-      event('state', { ...state })
+      const { questions, ...state } = deps.state()
+      event('state', state)
+      for (const frame of questions) port.card(frame)
     },
     /** Their process is gone, and every dial with it: no cards are made for a dial that is not there. */
     disconnected(): void {
@@ -199,6 +203,7 @@ export function createDevicesLink(deps: DevicesLinkDeps) {
       started.windowFocus(state.focus)
       started.engines(state.engines)
       started.commanders(state.commanders)
+      for (const frame of state.questions) started.card(frame)
     },
   }
 }
