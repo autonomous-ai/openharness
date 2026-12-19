@@ -1239,8 +1239,8 @@ class SwarmSearchController extends ChangeNotifier {
       .where((a) => a.id == agentSelectionId)
       .firstOrNull;
 
-  /// The accounts of each engine on the selected agent's machine, read when it is selected. Its own engine has one row:
-  /// its accounts are its model chip's, and are read here only to know whether one can be added.
+  /// The accounts of each engine on the selected agent's machine, read when it is selected. Where its model chip switches
+  /// it ([_chipEngine]) its own engine has one row, and they are read only to know whether one can be added.
   final _agentProfiles = <String, List<AgentProfile>>{};
   void setAgentSelection(String machineId, String agentId) {
     agentSelectionMachineId = machineId;
@@ -1248,7 +1248,7 @@ class SwarmSearchController extends ChangeNotifier {
     _agentProfiles.clear();
     _filter();
     notifyListeners();
-    final own = agentSelection?.engine;
+    final own = _chipEngine;
     for (final engine in const ['claude', 'codex']) {
       if (engine == own && engine != 'claude') continue;
       app.agentProfiles(machineId, engine, usage: engine != own).then((
@@ -1260,6 +1260,13 @@ class SwarmSearchController extends ChangeNotifier {
         notifyListeners();
       });
     }
+  }
+
+  /// The selected agent's engine, where its model chip has its other accounts ([AccountEngine.switchesAgents]). Null: they
+  /// are rows here, each a new conversation.
+  String? get _chipEngine {
+    final engine = agentSelection?.engine;
+    return AccountEngine.switchesAgentsOf(engine) ? engine : null;
   }
 
   bool canSelectAgent(String engine) =>
@@ -2000,9 +2007,22 @@ class SwarmSearchController extends ChangeNotifier {
               : a.label.compareTo(b.label),
         );
       final current = agentSelection;
+      // The agent's account id: its folder's, or the engine's default.
+      final currentHome = current?.engine == 'claude'
+          ? current?.claudeHome
+          : current?.codexHome;
+      final currentId = current == null
+          ? null
+          : swarmProfileId(
+              agentSelectionMachineId!,
+              current.engine ?? '',
+              currentHome ?? 'default',
+            );
       // [profile]: the one of the engine's several accounts the row is for.
       SwarmDestination row(EngineIdentity engine, [AgentProfile? profile]) {
-        final isCurrent = current?.engine == engine.id;
+        final isCurrent =
+            current?.engine == engine.id &&
+            (profile == null || profile.id == currentId);
         final base = engine.id == 'claude' ? 'Claude Code' : engine.label;
         return SwarmDestination(
           id: 'engine:${engine.id}${profile == null ? '' : ':${profile.key}'}',
@@ -2035,7 +2055,7 @@ class SwarmSearchController extends ChangeNotifier {
           if ('${engine.label} ${engine.id}'.toLowerCase().contains(
             matchQuery.toLowerCase(),
           ))
-            if (engine.id != current?.engine &&
+            if (engine.id != _chipEngine &&
                 (_agentProfiles[engine.id]?.length ?? 0) > 1)
               for (final profile in _agentProfiles[engine.id]!)
                 row(engine, profile)

@@ -288,14 +288,18 @@ class AgentForkAttempt {
   Future<ForkAgentResult>? get pending => _inFlight;
 }
 
-/// One account an engine can run under on a machine, as Change agent offers it to an agent of another engine.
+/// One account an engine can run under on a machine, as Change agent offers it.
 class AgentProfile {
   const AgentProfile({
+    required this.id,
     required this.key,
     required this.label,
     this.path,
     this.usedPercent,
   });
+
+  /// The account's Swarm profile id ([swarmProfileId]): what `usage_read` and the current-account check use.
+  final String id;
 
   /// What [AppNotifier.changeAgent] is given: the folder, or `'default'` for the default account.
   final String key;
@@ -15354,6 +15358,7 @@ class AppNotifier extends ChangeNotifier {
             cached = _usageCache[key] = (at: clock.now(), used: used);
           }
           return AgentProfile(
+            id: p.id,
             key: p.isDefault ? 'default' : p.path,
             label: p.label,
             path: p.path,
@@ -17921,6 +17926,17 @@ class AppNotifier extends ChangeNotifier {
     ];
   }
 
+  /// Whether [source] already runs [engine] with [profile], or is switched to it from its model chip instead: a change to
+  /// it does nothing.
+  bool _onAgent(Agent source, String engine, String? profile) =>
+      source.engine == engine &&
+      (profile == null ||
+          AccountEngine.switchesAgentsOf(engine) ||
+          sameAgentProfile(
+            profile,
+            source.engine == 'claude' ? source.claudeHome : source.codexHome,
+          ));
+
   /// Why [changeAgent] refuses to switch [source] to [engine], before it looks at a switch
   /// already under way; null when it may.
   String? _agentChangeRefusal(String machineId, Agent source, String engine) {
@@ -17968,7 +17984,7 @@ class AppNotifier extends ChangeNotifier {
         .where((a) => a.id == agentId)
         .firstOrNull;
     if (source == null ||
-        source.engine == engine ||
+        _onAgent(source, engine, profile) ||
         _agentChangeRefusal(machineId, source, engine) != null) {
       return false;
     }
@@ -17994,7 +18010,7 @@ class AppNotifier extends ChangeNotifier {
     if (source == null) {
       return Future.value('This harness is no longer available.');
     }
-    if (source.engine == engine) return Future.value();
+    if (_onAgent(source, engine, profile)) return Future.value();
     if (_agentChangeRefusal(machineId, source, engine) case final refusal?) {
       return Future.value(refusal);
     }
