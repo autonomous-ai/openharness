@@ -70,12 +70,12 @@ verbs (part 6). The core is changed by part 1 alone; one file here talks to it.
   | To the agent; a shared pane; outside a pane | `Continue where you left off. Use the same models as before, subagents too.`; `Switched accounts`; `<B> has room` |
   | The screen, beyond the spec | `Missing` (a folder that is gone); `3 left to move`; `Same account as <A>` |
   | `Remove…`: `IN_USE`; `SIGN_OUT_FAILED` | `<A> is in use by <agent> and 2 more.`; `<A> is still signed in, so it stays. Try again.` |
-  | `Use a folder…`: `NOT_FOUND`; `INVALID_PATH` | `That isn't a folder.`; `Harness can't use that folder.` |
+  | `Use a folder…`: `NOT_FOUND`; `INVALID_PATH`; `NOT_ANSWERING` | `That isn't a folder.`; `Harness can't use that folder.`; `Couldn't reach that folder. Try again.` |
   | `TOO_MANY` | `Claude Code has 32 accounts already.` |
   | A new agent is held: the folder is gone; no answer; an older Harness there | `<A>'s folder is gone. Choose another account.`; `Couldn't read the accounts on Mac Studio. Try again.`; `Update Harness on Mac Studio.` |
   | The phone's Accounts page | `Add, sign in or remove on a computer.` |
   | The sign-in panel, beyond the spec's sketch | `Opening the sign-in page…`; `Finishing…`; `Could not open the browser. Copy the link.`; for `Sign in again`, the title `Sign in to <A> · Mac Studio` |
-  | It failed, with `Try again` · `Close` | What the engine's refusal says today (`detail`); `Claude Code isn't installed on Mac Studio.`; `Harness can't start Claude Code on Mac Studio.`; `The sign-in ended on Mac Studio.`; `Too many sign-ins. Wait a minute.`; `Mac Studio isn't reachable.`; `Update Harness on Mac Studio.` |
+  | It failed, with `Try again` · `Close` | What the engine's refusal says today (`detail`); `Claude Code isn't installed on Mac Studio.`; `Harness can't start Claude Code on Mac Studio.`; `Couldn't reach <A>'s folder. Try again.`; `Couldn't read your shell's setup. Try again.`, with `on Mac Studio` for another computer; `The sign-in ended on Mac Studio.`; `Too many sign-ins. Wait a minute.`; `Mac Studio isn't reachable.`; `Update Harness on Mac Studio.` |
   | The browser, once caught | `Signed in.` `Return to Tim to finish.`, the phone's; refused on the page: `Not signed in.` `Return to Tim.` |
 
 - **Never name another app** as a source of this design, in code, tests, docs or GitHub text.
@@ -1354,7 +1354,8 @@ class AccountSignIn extends ChangeNotifier {
 - **Red**, each on this computer and on another: `Add account` offers `Sign in`, `Use a folder…` and the folders found ·
   `Sign in` asks `accounts_add` once, then opens the panel with that account; pressed twice, one account · `Use a
   folder…` is this computer's own folder picker, and on another computer the list of the folders found there · ⋯ has
-  `Rename`, `Sign in again` and red `Remove…`, which confirms · `Sign in again` on a Codex account that is signed in
+  `Use`, first, where the status bar's menu would offer it, `Rename`, `Sign in again` and red `Remove…`, which confirms ·
+  System default's has `Use` alone · `Sign in again` on a Codex account that is signed in
   asks first, `This signs <A> out until you finish.`; on one that is signed out, and on Claude Code, it does not · at
   `done` the list is read with `refresh` for that account, and the row shows its name and usage, or `Same account as
   <A>` · cancelled: the row stays, `Sign in to see usage` · `IN_USE`, `SIGN_OUT_FAILED`, `NOT_FOUND`, `INVALID_PATH` and

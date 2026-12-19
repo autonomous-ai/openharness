@@ -456,7 +456,8 @@ Settings ▸ Agents ▸ Accounts, in our words and design system:
 - **An added account's row:** name, `This device`, `Active`, organization and plan, the usage bar with percent used and
   `resets in 3h 11m`, refresh, and ⋯. Signed out: `Sign in to see usage`. At its limit: `Limited`.
 - An account with no name of the person's also says `Account 2`, which is what agents call it.
-- **⋯:** `Rename`, `Sign in again`, and `Remove…` in red, with a confirm.
+- **⋯:** `Use` while another account is in use, `Rename`, `Sign in again`, and `Remove…` in red, with a confirm. System
+  default's is `Use` alone.
 - **Remove** takes the account out of Harness. For a folder Harness made, it first signs out with the engine's own
   logout. Conversations stay on disk. It is refused while an agent runs on the account.
 - **Other machines ›** shows another machine's accounts, with the same rows and menus. Only `Use a folder…` differs: it
