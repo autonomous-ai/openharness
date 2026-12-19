@@ -247,6 +247,9 @@ String? agentAccountLine(
 }) {
   final resetsAt = state.resetsAt, why = state.why;
   final reset = resetsAt == null ? null : resetTime(resetsAt, now, h24: h24);
+  if (why == SwitchWhy.unsure && state.show == AgentAccountShow.moved) {
+    return 'Switched to ${to ?? 'the next account'}. Check that it went on.';
+  }
   if (why != null) {
     return switchWhyLine(
       why,
@@ -307,7 +310,8 @@ String? switchWhyLine(
       '$first did not start. Still on ${from ?? 'this account'}.',
     SwitchWhy.labRefused =>
       "${engine.label} can't continue this conversation on $name",
-    SwitchWhy.unsure => 'Switched to $name. Check that it went on.',
+    // It may be on either.
+    SwitchWhy.unsure => "Couldn't switch to $name. Check the agent.",
     // The pane of a stopped agent says that itself.
     SwitchWhy.stopped => null,
     SwitchWhy.noRoom => _atLimit('$first is at its limit', reset),

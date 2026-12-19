@@ -89,9 +89,10 @@ class AccountNote extends StatelessWidget {
     final AccountChoice(:state, :machineId, :agentId) = choice;
     (String, VoidCallback) tap(String label, SwitchTap tap) =>
         (label, () => notifier.accounts.answer(choice, tap));
-    final leave = state.stop == null
-        ? tap(kDismiss, SwitchTap.cancel)
-        : tap(kWait, SwitchTap.wait);
+    final leave = tap(
+      state.stop == null || state.why == SwitchWhy.unsure ? kDismiss : kWait,
+      state.stop == null ? SwitchTap.cancel : SwitchTap.wait,
+    );
     final openAccounts = notifier.openAccounts;
     final go = !choice.signsIn
         ? tap(switchToLabel(choice.to), SwitchTap.go)
