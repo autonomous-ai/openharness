@@ -14,11 +14,10 @@ import { createAccountStore, type AccountStore } from './store.js'
 import { accountOf, createSwitcher, type Look, type Restarted, type SwitchDeps } from './switcher.js'
 import type { Account, AccountEngine, Identity, Stop, SwitchBy, SwitchRecord, UsageWindow } from './types.js'
 
-/** All that was done, in its order; and what happens before a copy, before the setup is brought and before half files are dropped,
- *  which can fail it. */
+/** All that was done, in its order; and what happens before each of these, which can fail it. */
 const did = vi.hoisted(() => ({
   calls: [] as string[], copying: (_files: unknown): unknown => undefined, preparing: (): unknown => undefined,
-  dropping: (): unknown => undefined,
+  dropping: (): unknown => undefined, listing: (): unknown => undefined,
 }))
 vi.mock('./copy.js', async (real) => {
   const actual = await real<typeof import('./copy.js')>()
@@ -28,6 +27,14 @@ vi.mock('./copy.js', async (real) => {
   }, dropParts: async (files: SessionFiles) => {
     await did.dropping()
     return actual.dropParts(files)
+  } }
+})
+vi.mock('./claudeFiles.js', async (real) => {
+  const actual = await real<typeof import('./claudeFiles.js')>()
+  return { ...actual, claudeFiles: async (...args: Parameters<typeof actual.claudeFiles>) => {
+    did.calls.push('files')
+    await did.listing()
+    return actual.claudeFiles(...args)
   } }
 })
 vi.mock('./setup.js', async (real) => {
@@ -326,7 +333,7 @@ beforeEach(() => {
   for (const path of [home, folder('default'), folder('default', 'codex')]) mkdirSync(path, { recursive: true })
   mkdirSync(data, { mode: 0o700 })
   now = NOW
-  Object.assign(did, { calls: [], copying: () => undefined, preparing: () => undefined, dropping: () => undefined })
+  Object.assign(did, { calls: [], copying: () => undefined, preparing: () => undefined, dropping: () => undefined, listing: () => undefined })
   signedIn = new Map(); usage = new Map(); readings = new Map(); told = []; changed = []; ends = []; saved = []; unsaved = new Map()
   agents = new Map(); heard = new Set(); watching = 0; restarts = []; said = []; instead = []; saying = []; logged = []; held = false; broken = null; dying = async () => {}
   for (const level of ['log', 'info', 'warn', 'error'] as const) vi.spyOn(console, level).mockImplementation(() => {})
@@ -353,7 +360,7 @@ describe('an agent at its limit', () => {
     expect(switcher.state('agent-1')).toMatchObject({ show: 'moving', stop: STOP })
     expect(await (taken as { ended: Promise<string> }).ended).toBe('done')
     expect(did.calls).toEqual([
-      'saved waiting', 'closeLimitMenu', 'settled', 'identity b', 'usage b', 'setup', 'saved copying', 'copy', 'saved restarting', 'restart',
+      'saved waiting', 'closeLimitMenu', 'settled', 'identity b', 'usage b', 'setup', 'saved copying', 'files', 'copy', 'saved restarting', 'restart',
       'look', 'saved saying', 'queued', 'saved saying said', 'say', 'settled',
     ])
     expect(restarts).toEqual([{
@@ -478,7 +485,7 @@ describe('the account it goes to', () => {
     signedIn.set('b', { state: 'out' })
     expect(await switched()).toBe('no_account')
     untouched()
-    expect(switcher.state('agent-1')).toEqual({ show: 'none', stop: STOP, from: id('default'), resetsAt: reset })
+    expect(switcher.state('agent-1')).toEqual({ show: 'none', stop: STOP, from: id('default'), to: id('default'), resetsAt: reset })
     expect(ends).toEqual([['claude', 'tap', 'no_account']])
   })
 
@@ -501,7 +508,7 @@ describe('the account it goes to', () => {
     agent()
     usage.set('b', async () => [window(100, { resetsAt: reset })])
     expect(await taken()).toBeNull()
-    expect(switcher.state('agent-1')).toMatchObject({ show: 'none', resetsAt: reset })
+    expect(switcher.state('agent-1')).toMatchObject({ show: 'none', to: id('b'), resetsAt: reset })
   })
 
   it('may have spent another model\'s week', async () => {
@@ -742,7 +749,6 @@ describe('the copy and the restart', () => {
   })
 
   it.each<[string, () => unknown, string, string]>([
-    ['another copy of the conversation is there', () => ({ ok: false, why: 'other_copy' }), 'refused', 'other_copy'],
     ['the disk is full', () => ({ ok: false, why: 'disk' }), 'refused', 'disk'],
     ['the copy fails', () => ({ ok: false, why: 'failed' }), 'went_back', 'went_back'],
     ['the copy rejects', () => { throw failure('EIO') }, 'went_back', 'went_back'],
@@ -756,13 +762,60 @@ describe('the copy and the restart', () => {
     expect(switcher.state('agent-1')).toEqual({ show: 'refused', stop: STOP, from: id('default'), to: id('b'), why })
   })
 
-  it.each([['ENOSPC', 'disk'], ['OTHER_COPY', 'other_copy'], ['EIO', 'went_back']])('a setup or a list of files that fails with %s is %s', async (code, why) => {
+  it.each([['ENOSPC', 'disk'], ['EIO', 'went_back']])('a setup that fails with %s is %s', async (code, why) => {
     await start('b')
     agent()
     did.preparing = () => { throw failure(code) }
     await switched()
     untouched()
     expect([copies(), switcher.state('agent-1')?.why]).toEqual([0, why])
+  })
+
+  /** The two ways a copy says that another one is there, and what each is asked: the files, and the copy. */
+  const OTHER: [string, (is: () => boolean) => void, [number, number]][] = [
+    ['as it lists the files', (is) => { did.listing = () => { if (is()) throw failure('OTHER_COPY') } }, [2, 0]],
+    ['at its end', (is) => { did.copying = () => is() ? { ok: false, why: 'other_copy' } : undefined }, [2, 2]],
+  ]
+  const files = (): number => did.calls.filter((call) => call === 'files').length
+
+  it.each(OTHER)('another copy of the conversation there, found %s, is said the second time: nothing is closed', async (_, finds, asked) => {
+    await start('b')
+    agent()
+    finds(() => true)
+    expect(await switched()).toBe('refused')
+    untouched()
+    expect([files(), copies()]).toEqual(asked)
+    expect(switcher.state('agent-1')).toEqual({ show: 'refused', stop: STOP, from: id('default'), to: id('b'), why: 'other_copy' })
+  })
+
+  it.each(OTHER)('a file there that only changed just then, found %s, is no other copy', async (_, finds) => {
+    await start('b')
+    agent()
+    let first = true
+    finds(() => [first, first = false][0])
+    expect(await switched()).toBe('done')
+    expect([files(), restarts.length, said.length]).toEqual([2, 1, 1])
+  })
+
+  it('what is written while its files are listed is copied too: its size is from before', async () => {
+    await start('b')
+    agent()
+    did.listing = () => { if (files() === 1) write(line('system', 'a hook ran', NOW)) }
+    expect(await switched()).toBe('done')
+    expect([files(), copies(), restarts.length]).toEqual([2, 2, 1])
+    expect(readFileSync(rowOf().transcriptPath!, 'utf8')).toContain('a hook ran')
+  })
+
+  it('takes the file the conversation is in by then, as of a Codex prompt that was edited', async () => {
+    await codex()
+    const before = rowOf(), path = `sessions/2026/12/19/rollout-2026-12-19T11-00-00-${CODEX_ID}.jsonl`, now_ = join(folder('default', 'codex'), path)
+    const ended = switched({ stop: codexStop() })
+    writeFileSync(now_, `${readFileSync(before.transcriptPath!, 'utf8')}${line('system', 'edited', NOW)}`)
+    agents.get('agent-1')!.row = { ...before, transcriptPath: now_ }
+    expect(await ended).toBe('done')
+    expect(restarts).toMatchObject([{ bytes: statSync(now_).size }])
+    expect(rowOf().transcriptPath).toBe(join(folder('b'), path))
+    expect(said).toHaveLength(1)
   })
 
   it('one conversation in two panes is not switched', async () => {
