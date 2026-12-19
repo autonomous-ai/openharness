@@ -1067,6 +1067,15 @@ describe('a look that fails', () => {
     expect(stops).toHaveLength(1)
   })
 
+  it('and a row then finds no file: the look to be made again is not', async () => {
+    failing()
+    await refused()
+    unlinkSync(path)
+    follow.row(row())
+    await quiet()
+    expect([looks(), vi.getTimerCount(), open(watches)]).toEqual([2, 0, []])
+  })
+
   it.each([['its quiet passes meanwhile', QUIET_MS], ['its quiet is not over', 0]])('while its file changes, and %s: the look that brings comes, and no other', async (_, meanwhile) => {
     let fails = (): void => {}
     const under = new Promise<void>((_resolve, reject) => { fails = () => { disk.hold = null; reject(coded('EMFILE')) } })
