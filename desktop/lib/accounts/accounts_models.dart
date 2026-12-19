@@ -252,6 +252,25 @@ class AccountElsewhere {
   }
 }
 
+/// The account a person asked to sign in to, on one computer.
+sealed class AccountToSignIn {
+  const AccountToSignIn();
+}
+
+/// It has a folder there, which is signed out.
+class AccountHere extends AccountToSignIn {
+  const AccountHere(this.account);
+
+  final EngineAccount account;
+}
+
+/// It is signed in on other computers only, and has no folder there yet.
+class AccountNotHere extends AccountToSignIn {
+  const AccountNotHere(this.account);
+
+  final AccountElsewhere account;
+}
+
 /// A folder on that computer that could be added as an account.
 class OfferedFolder {
   const OfferedFolder({required this.path, required this.label});

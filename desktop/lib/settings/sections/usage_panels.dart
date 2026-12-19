@@ -387,6 +387,8 @@ class TokenMixBar extends StatelessWidget {
               child: mixTotal == 0
                   ? ColoredBox(color: AppSurface.recess)
                   : Row(
+                      // Each colour fills the bar: alone, a box has no height.
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         for (final slice in slices)
                           if (slice.tokens > 0)
@@ -557,7 +559,7 @@ class UsageBar extends StatelessWidget {
       child: SizedBox(
         height: 5,
         child: Row(
-          // A box of colour alone is as tall as it must be, so it is told to fill the bar.
+          // Each colour fills the bar: alone, a box has no height.
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             if (share > 0)

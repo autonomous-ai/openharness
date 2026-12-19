@@ -4,6 +4,7 @@ library;
 import '../usage/usage_window.dart';
 import 'accounts_models.dart';
 
+const kThisDevice = 'This device';
 const kActive = 'Active';
 const kSignIn = 'Sign in';
 const kDismiss = 'Dismiss';

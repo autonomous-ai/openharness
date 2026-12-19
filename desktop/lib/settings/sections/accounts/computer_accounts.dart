@@ -24,11 +24,11 @@ typedef AccountMenuSlot = Widget Function(
   EngineAccount account,
 );
 
-/// Signs in on [computer]: to [account], or to one that is on another computer only and has no folder here yet.
+/// Signs in to [account] on [computer].
 typedef AccountSignInSlot = void Function(
   AccountsComputer computer,
   AccountEngine engine,
-  EngineAccount? account,
+  AccountToSignIn account,
 );
 
 /// What else the screen offers. Nothing is drawn for one that is not given.
@@ -290,7 +290,11 @@ class _EngineState extends State<_Engine> {
               computer: computer.name,
               onSignIn: slots.onSignIn == null
                   ? null
-                  : () => slots.onSignIn!(computer, _engine, null),
+                  : () => slots.onSignIn!(
+                      computer,
+                      _engine,
+                      AccountNotHere(account),
+                    ),
             ),
           if (_error case final error?)
             Semantics(
@@ -325,7 +329,7 @@ class _EngineState extends State<_Engine> {
             : null,
         onSignIn: slots.onSignIn == null
             ? null
-            : () => slots.onSignIn!(computer, _engine, account),
+            : () => slots.onSignIn!(computer, _engine, AccountHere(account)),
         menu: slots.menu?.call(computer, account),
       ),
     );

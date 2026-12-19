@@ -7,7 +7,9 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../../../accounts/account_lines.dart';
 import '../../../accounts/accounts_controller.dart';
+import '../../../shared/theme/app_theme.dart';
 import '../../../shared/widgets/section_scaffold.dart';
 import '../../../state/app_state.dart';
 import '../../../widgets/laid_out_list.dart';
@@ -93,7 +95,15 @@ class _AccountsSectionState extends State<AccountsSection> {
         return LaidOutListView(
           padding: EdgeInsets.zero,
           children: [
-            for (final computer in here)
+            for (final computer in here) ...[
+              if (_accounts.statusOf(computer.id) != AccountsStatus.unsupported)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: AppDesktop.controlGap),
+                  child: Text(
+                    kThisDevice,
+                    style: AppType.caption(color: AppPalette.textSecondary),
+                  ),
+                ),
               ComputerAccounts(
                 key: ValueKey('accounts-of:${computer.id}'),
                 accounts: _accounts,
@@ -101,6 +111,7 @@ class _AccountsSectionState extends State<AccountsSection> {
                 now: now,
                 slots: slots,
               ),
+            ],
             if (others.isNotEmpty)
               OtherMachines(
                 accounts: _accounts,
