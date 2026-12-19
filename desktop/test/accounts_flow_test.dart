@@ -237,19 +237,36 @@ class _Computer extends WsConn {
         'userCode': _oneTimeCode,
       };
     }
-    final page = Uri.parse(
-      id.endsWith('codex')
-          ? 'https://auth.openai.com/oauth/authorize'
-          : 'https://claude.com/cai/oauth/authorize',
-    ).replace(queryParameters: {'state': _state, 'redirect_uri': redirect});
+    // The engines' own clients: this computer opens no other's page.
+    final (at, client, redirect) = id.endsWith('codex')
+        ? (
+            'https://auth.openai.com/oauth/authorize',
+            'app_EMoamEEZ73f0CkXaXp7hrann',
+            'http://localhost:$_codexPort/auth/callback',
+          )
+        : (
+            'https://claude.com/cai/oauth/authorize',
+            '9d1c250a-e61b-44d9-88ed-5944d1962f5e',
+            this.redirect,
+          );
+    final page = Uri.parse(at).replace(
+      queryParameters: {
+        'client_id': client,
+        'state': _state,
+        'redirect_uri': redirect,
+      },
+    );
     pages.add(page);
     return {
       'state': 'page',
       'url': '$page',
-      'codeUrl': 'https://claude.ai/oauth/authorize?by=code',
+      'codeUrl': 'https://claude.ai/oauth/authorize?z-made-up_page_that_ends_on_a_code-0123456789',
     };
   }
 }
+
+/// Where Codex's page always returns.
+const _codexPort = 1455;
 
 String _home(String id) => '/made/up/folders/$id';
 
@@ -514,9 +531,16 @@ void main() {
       expect(window.row('new-claude'), findsOneWidget);
 
       // Codex: something here has that port, so its page could not return. It is finished by its one-time code.
-      final taken = (await tester.runAsync(
-        () => ServerSocket.bind(InternetAddress.loopbackIPv4, port),
-      ))!;
+      final taken = await tester.runAsync<ServerSocket?>(() async {
+        try {
+          return await ServerSocket.bind(
+            InternetAddress.loopbackIPv4,
+            _codexPort,
+          );
+        } on SocketException {
+          return null; // Taken already, by another program here.
+        }
+      });
       await window.add('codex', on: 'book');
       await window.until(
         () => find.text(_oneTimeCode).evaluate().isNotEmpty,
@@ -536,7 +560,7 @@ void main() {
         window.inRow('new-codex', 'new-codex@example.invalid'),
         findsOneWidget,
       );
-      await tester.runAsync(taken.close);
+      await tester.runAsync(() async => taken?.close());
     },
   );
 
