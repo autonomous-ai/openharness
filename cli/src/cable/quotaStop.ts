@@ -53,8 +53,9 @@ const CLAUDE_HIT = new RegExp(`^You${AP}ve hit your (?:([^·\\n]{1,40}?) )?limit
 const CLAUDE_MODEL = new RegExp(`^(${FAMILY}) limit reached(?=\\s*·|\\.|$)`)
 const CLAUDE_CREDITS = new RegExp(`^(?:You${AP}re out of usage credits\\b|(?:Claude stopped here because )?${FAMILY} (?:now )?requires usage credits\\b|${FAMILY} now uses usage credits · the prompt to confirm went unanswered\\b)`)
 
-const CLAUDE_RESETS = /^(?:your [^·]{1,40}? limit )?resets (.+?)\.?$/
-const CLAUDE_WHEN = /^(?:(Mon|Tue|Wed|Thu|Fri|Sat|Sun) |(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{1,2}) at )?(\d{1,2})(?::(\d{2}))?(am|pm)(?: \(([^)]{1,64})\))?$/i
+// The two endings are Claude Code 2.1.351's own words after a time. Any other words stay in it, and it is not read.
+const CLAUDE_RESETS = /^(?:your [^·]{1,40}? limit )?resets (.+?)(?:\. Switch to another model\b.*| \(error type [^)]*\)|\.)?$/
+const CLAUDE_WHEN = /^(?:(Mon|Tue|Wed|Thu|Fri|Sat|Sun) |(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{1,2})(?: at |, ))?(\d{1,2})(?::(\d{2}))?(am|pm)(?: \(([^)]{1,64})\))?$/i
 const CODEX_WHEN = /^(?:(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{1,2})(?:st|nd|rd|th)?, (\d{4}) )?(\d{1,2}):(\d{2}) ?(AM|PM)$/i
 
 export function quotaStop(text: string, now: number, offsetMin: Offset = localOffsetMin): QuotaStop | null {
@@ -109,8 +110,9 @@ function withResets(stop: QuotaStop, resets: number | undefined): QuotaStop {
   return resets === undefined ? stop : { ...stop, resets }
 }
 
-/** Claude Code's `· resets 3:45pm`, `· resets Mon 12:00am`, `· resets Dec 17 at 3:50pm (UTC)`, or after a spend
- *  limit `· your session limit resets 3:45pm`, each in the zone it names, else the computer's. */
+/** Claude Code's `· resets 3:45pm`, `· resets Mon 12:00am`, `· resets Dec 17 at 3:50pm (UTC)`, since
+ *  2.1.351 also `· resets Dec 23, 2:55am (UTC)`, or after a spend limit `· your session limit resets 3:45pm`, each in
+ *  the zone it names, else the computer's. */
 function claudeResets(tail: string, now: number, offsetMin: Offset): number | undefined {
   for (const part of tail.split('·')) {
     const when = CLAUDE_RESETS.exec(part.trim())?.[1]
