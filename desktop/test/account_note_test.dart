@@ -408,6 +408,16 @@ void main() {
         ['Sign in', 'Wait'],
       ),
       (
+        _refused('unsure'),
+        "Couldn't switch to Work. Check the agent.",
+        ['Dismiss'],
+      ),
+      (
+        _refused('unsure', stop: 'stop-1'),
+        "Couldn't switch to Work. Check the agent.",
+        ['Dismiss'],
+      ),
+      (
         {..._refused('unsure'), 'show': 'moved'},
         'Switched to Work. Check that it went on.',
         [],
@@ -420,10 +430,18 @@ void main() {
       await pane.frame(state);
       expect(pane.shown, [line, ...buttons].join(' | '), reason: '$state');
     }
-    // The line of one at no limit is read.
-    await pane.frame(_refused('busy'));
-    await pane.tap('Dismiss');
-    expect(pane.computer.switches.single['action'], 'cancel');
+    // The line is read: of one at no limit, and of a stop.
+    for (final (state, sent) in [
+      (_refused('busy'), {'agentId': 'a1', 'action': 'cancel'}),
+      (
+        _refused('unsure', stop: 'stop-1'),
+        {'agentId': 'a1', 'stop': 'stop-1', 'action': 'wait'},
+      ),
+    ]) {
+      await pane.frame(state);
+      await pane.tap('Dismiss');
+      expect(pane.computer.switches.last, sent);
+    }
   });
 
   testWidgets(

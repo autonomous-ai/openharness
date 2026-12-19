@@ -438,7 +438,8 @@ void main() {
           SwitchWhy.wentBack: 'Work did not start. Still on Personal.',
           SwitchWhy.labRefused:
               "Claude Code can't continue this conversation on Work",
-          SwitchWhy.unsure: 'Switched to Work. Check that it went on.',
+          // The agent may be on either.
+          SwitchWhy.unsure: "Couldn't switch to Work. Check the agent.",
           // The pane of a stopped agent says that itself.
           SwitchWhy.stopped: null,
           SwitchWhy.noRoom: 'Work is at its limit (resets 3:45 pm)',
