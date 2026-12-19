@@ -82,7 +82,7 @@ import { ORCA_CHAT_TIMEOUT_MS, OrcaChatSource } from '../cable/hosts/orcaChatSou
 import { firstOuter, type NestedLookup } from '../cable/hosts/outer.js'
 import { readRecord } from '../cable/hosts/record.js'
 import { HostRegistry, type HostEntry } from '../cable/hosts/registry.js'
-import { scanViews } from '../cable/hosts/scanView.js'
+import { codexStarted, scanViews } from '../cable/hosts/scanView.js'
 import { appRoots, learnApps, readBundleId, readMadeBy, readProcessNames, readPtyOwner, readTtyName, readWindowsProcesses, readWindowsPtyOwner, scanLearnsApps } from '../cable/hosts/scannedApp.js'
 import { type DialogHost, SCREEN_BOUNDS } from '../cable/hosts/screenRead.js'
 import { createScrollLines } from '../cable/hosts/scrollLines.js'
@@ -449,13 +449,7 @@ function openScan(
   const looks = scanViews({
     view: () => processView(undefined, processAlive, listProcesses), ttys: processTtys,
     ownership: engineFiles(process.platform), platform: process.platform,
-    // A new Codex conversation is a new file in today's folder of its home (`sessions/YYYY/MM/DD`).
-    started: async () => {
-      const now = new Date()
-      const day = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((part) => String(part).padStart(2, '0'))
-      const folders = places.codex.roots().map((home) => join(home, 'sessions', ...day))
-      return (await Promise.all(folders.map(async (folder) => `${folder} ${(await fileStamp(folder))?.mtime ?? ''}`))).join('\n')
-    },
+    started: codexStarted(places.codex),
   }, listed)
   return { places, providers, open: new OpenSessions({ providers, log, ...looks }) }
 }

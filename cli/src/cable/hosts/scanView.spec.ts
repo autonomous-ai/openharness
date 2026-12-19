@@ -1,9 +1,12 @@
 // What one look of the open scan asks this computer (scanView.ts): one process list for every question it can answer.
-import { describe, expect, it } from 'vitest'
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentCommandOwnershipSnapshot } from '../../lib/engineBin.js'
 import { externalReadFailed } from '../../lib/sessionSearch/evidence.js'
 import type { ProcessView, RunningProcess } from '../../lib/sessionSearch/externals/types.js'
-import { FILES_LOOKS, scanViews } from './scanView.js'
+import { codexStarted, FILES_LOOKS, scanViews } from './scanView.js'
 
 const row = (over: Partial<RunningProcess>): RunningProcess => ({ pid: 1, ppid: 0, executable: 'zsh', args: 'zsh', ...over })
 
@@ -105,5 +108,37 @@ describe('a look of the open scan', () => {
     const failing = scanViews({ view: () => ({ list: () => Promise.reject(new Error('no ps')) }) as unknown as ProcessView, ttys: async () => new Map([[5, null]]), started: async () => '', ownership, platform: 'darwin' }, () => {})
     await failing.view().list().catch(() => {})
     expect(await failing.ttys([5])).toEqual(new Map([[5, null]]))
+  })
+})
+
+describe('codexStarted', () => {
+  let home = ''
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 0, 5, 12) })
+    home = mkdtempSync(join(tmpdir(), 'codex-started-'))
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    rmSync(home, { recursive: true, force: true })
+  })
+
+  it('changes as a conversation starts in any home, the day\'s first too, and with the day; not as one goes on', async () => {
+    const homes = [join(home, 'one'), join(home, 'two')]
+    const started = codexStarted({ roots: () => homes })
+    const day = join(homes[1], 'sessions', '2026', '01', '05')
+    const seen = [await started()]
+    const next = async () => { seen.push(await started()); return seen.at(-1) !== seen.at(-2) }
+    expect(await next()).toBe(false)
+    mkdirSync(day, { recursive: true })
+    writeFileSync(join(day, 'rollout-a.jsonl'), 'a')
+    // A folder's stamp is the file system's own clock: set, so no two changes share one.
+    utimesSync(day, 1_000, 1_000)
+    expect(await next()).toBe(true)
+    writeFileSync(join(day, 'rollout-a.jsonl'), 'more')
+    expect(await next()).toBe(false)
+    writeFileSync(join(day, 'rollout-b.jsonl'), 'b')
+    expect(await next()).toBe(true)
+    vi.setSystemTime(new Date(2026, 0, 6, 0, 1))
+    expect(await next()).toBe(true)
   })
 })
