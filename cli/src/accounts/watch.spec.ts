@@ -343,7 +343,12 @@ describe('a stop already there as an agent is first followed', () => {
     expect(await found(text(fixture('claude-credits')), AT + HOUR)).toBe(1)
     expect(stops[0].found.stop).toBeNull()
   })
-  it('is not when it has no stop and no reset', async () => { expect(await found(saidAt(AT, 'You\'re out of usage credits'), AT + HOUR)).toBe(0) })
+  // A new agent's first prompt can be refused before the core says which file is its own.
+  it('is told with no stop and no reset when it is from the last minute', async () => {
+    expect(await found(saidAt(AT, 'You\'re out of usage credits'), AT + MINUTE + QUIET_MS)).toBe(1)
+    expect(stops[0].found).toMatchObject({ quota: { kind: 'credits' }, stop: null })
+  })
+  it('is not when it is older', async () => { expect(await found(saidAt(AT, 'You\'re out of usage credits'), AT + MINUTE + 1 + QUIET_MS)).toBe(0) })
 })
 
 describe('a fork, whose file begins with the conversation it was made from', () => {
