@@ -1437,6 +1437,35 @@ void main() {
     }
   });
 
+  for (final accounts in [true, false]) {
+    testWidgets(
+      'until a computer says whether it has accounts, alone offers no pick; it ${accounts ? 'has' : 'has none'}',
+      (tester) async {
+        final studio = _studio()..refuses = 'TIMEOUT';
+        final window = _Window(tester, [studio]);
+        await window.openAgent(studio, model: 'qwen-local');
+        await window.show();
+        await window.openModels();
+        final search = window.search;
+        search.move(
+          search.rows.indexWhere((row) => row.title.startsWith('Anthropic')) -
+              search.cursor,
+        );
+        await window.settle();
+        expect(window.buttons, ['Refresh']);
+        expect(find.text('Unavailable'), findsNothing);
+
+        // The answer comes, with the list open.
+        studio.refuses = accounts ? null : 'UNSUPPORTED';
+        await window.app.accounts.refresh('studio');
+        await window.settle();
+        expect(window.accountRows, accounts ? 3 : 0);
+        if (!accounts) expect(window.buttons, ['Use', 'Refresh']);
+        expect(studio.asked, isEmpty);
+      },
+    );
+  }
+
   group('a model that is no account\'s is for the focused pane, as before', () {
     for (final (from, opens) in [
       ('the pane\'s chip', (_Window window) => window.openChip()),
