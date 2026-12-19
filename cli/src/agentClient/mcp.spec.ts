@@ -181,6 +181,21 @@ describe('harness mcp', () => {
     expect(r.calls.map((c) => c.argv)).toEqual([['search', 'the missing diff'], ['machines']])
   })
 
+  it('starts a harness on an account by its label, and never drops one that is no word', async () => {
+    const { tools } = (await answer({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, deps()))!.result as { tools: Array<{ name: string; inputSchema: { required: string[]; properties: Record<string, { type?: string; description?: string }> } }> }
+    const { properties, required } = tools.find((tool) => tool.name === 'harness_start')!.inputSchema
+    expect(properties.account).toMatchObject({ type: 'string', description: expect.stringContaining('harness_accounts') })
+    expect(required).not.toContain('account')
+    const r = runner(), d = deps({ run: r.run })
+    for (const account of [' System default ', '', 2, ' ']) await answer(call('harness_start', { task: 'go', name: 'kid', project: 'p', account }), d)
+    const rest = ['--new', 'p', '--name', 'kid', '--task', 'go']
+    expect(r.calls.map((c) => c.argv)).toEqual([
+      ['new', 'claude', '--account', 'System default', ...rest], ['new', 'claude', ...rest],
+      // `harness new` says that it needs a value.
+      ['new', 'claude', '--account', '', ...rest], ['new', 'claude', '--account', '', ...rest],
+    ])
+  })
+
   it('lets harness_start run any startable engine, not only claude and codex', async () => {
     const listed = ((await answer({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, deps()))!.result as { tools: Array<{ name: string; inputSchema: { properties: Record<string, unknown> } }> }).tools
     const start = listed.find((tool) => tool.name === 'harness_start')!
