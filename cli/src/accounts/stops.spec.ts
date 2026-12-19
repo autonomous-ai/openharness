@@ -243,6 +243,14 @@ describe('Codex\'s stop', () => {
     expect(codex(edited(later, ends, (row) => { delete row.payload.completed_at }))?.at).toBe(CODEX_AT + HOUR)
   })
 
+  it('and its id is the same in the copy, whose time is later within that second, and another a second later', () => {
+    const copy = codex(edited(CODEX, ends, (row) => { row.timestamp = iso(CODEX_AT + HOUR) }))!, stop = codex(CODEX)!.stop!
+    expect([stop.at % 1000, copy.at % 1000]).toEqual([111, 999])
+    expect(copy.stop!.id).toBe(stop.id)
+    const next = edited(CODEX, ends, (row) => { row.timestamp = iso(CODEX_AT + 1000); row.payload.completed_at++ })
+    expect(codex(next)!.stop!.id).not.toBe(stop.id)
+  })
+
   it('both spent: the one that resets last', () => {
     const soon = CODEX_AT + HOUR + 889, week = CODEX_AT + 4 * DAY + 889
     expect(codex(codexStop(HIT, { primary: spent(300, soon), secondary: spent(10_080, week) }))?.stop).toMatchObject({ window: 'seven_day', resetsAt: week })

@@ -334,6 +334,32 @@ describe('Codex\'s stop', () => {
   })
 })
 
+describe('a conversation\'s copy, followed in its place', () => {
+  // Codex writes the time of the copy on each line. The turn's own end is in whole seconds.
+  it('Codex\'s: a stop told is not told again, and one of the next second is', async () => {
+    const codex = fixture('codex-five-hour'), at = Date.parse('2026-12-18T03:51:27.111Z')
+    const copied = (time: number, later = 0): string => text(codex.map((line) => {
+      const copy = JSON.parse(line)
+      copy.timestamp = new Date(time).toISOString()
+      if (copy.payload.completed_at !== undefined) copy.payload.completed_at += later
+      return JSON.stringify(copy)
+    }))
+    clock(at)
+    const watches = fakeWatches(), moved = other().transcriptPath!
+    writeFileSync(path, text(codex))
+    follow.row(row({ engine: 'codex' }))
+    await quiet()
+    writeFileSync(moved, copied(at + MINUTE))
+    follow.row(row({ engine: 'codex', transcriptPath: moved }))
+    await quiet()
+    expect(stops.map(({ found }) => found.at)).toEqual([at])
+    appendFileSync(moved, copied(at + 1000, 1))
+    watches[1].tell()
+    await quiet()
+    expect(stops.map(({ found }) => found.at)).toEqual([at, at + 1000])
+  })
+})
+
 describe('what is said of a stop that nobody can place', () => {
   const codex = (change: (payload: Record<string, any>) => void): string => text(fixture('codex-five-hour').map((line) => {
     const its = JSON.parse(line)
