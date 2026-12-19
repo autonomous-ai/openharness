@@ -102,7 +102,11 @@ function parseKept(raw: Partial<Pick<State, 'history' | 'local'>>): Pick<State, 
   // Written before panes were keyed by their backend, a pane is a bare tmux `%N`: read as that tmux pane's key,
   // so a delivery made then is still the same inbox file, never one put again beside the hook's claim.
   const local = Array.isArray(raw.local) ? raw.local.filter((d) => d && typeof d.key === 'string' && typeof d.pane === 'string') : []
-  for (const delivery of local) delivery.pane = inboxPaneKey(delivery.pane)
+  for (const delivery of local) {
+    delivery.pane = inboxPaneKey(delivery.pane)
+    // A hold's start is a time or none: anything else would log its length as NaN (mailbox.ts `holdOver`).
+    if (delivery.heldAt !== undefined && !Number.isFinite(delivery.heldAt)) delete delivery.heldAt
+  }
   return { history, local }
 }
 

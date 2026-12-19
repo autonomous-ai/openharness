@@ -37,6 +37,11 @@ const SEND_NEXT = 'Next: harness send  (alone: who is here, and any reply to you
 /** What `harness send` says when its daemon did not answer its message in time: the message goes before the answer, and
  *  `harness send` alone lists it with its state (#5747). */
 const SEND_UNCONFIRMED = 'The daemon did not answer in time. The message may have been sent: run harness send to see.'
+/** A send's failures once its line opened, which may come after the request was handed over: each its own line, then
+ *  that it may have been sent (#5747). */
+const MAY_HAVE_GONE: Record<string, string> = { UNCONFIRMED: SEND_UNCONFIRMED,
+  DISCONNECTED: 'The daemon connection closed. The message may have been sent: run harness send to see.',
+  CANCELLED: 'Cancelled. The message may have been sent: run harness send to see.' }
 
 let dir: string
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'send-')) })
@@ -220,6 +225,16 @@ describe('what harness send prints', () => {
     expect(err.at(-1)).toBe(MESSAGE_LINES.UNCONFIRMED)
     expect(await sendCommand(['api', 'hello'], { ...io, rpc: async () => { throw new NotSentError('UNCONFIRMED') } })).toBe(1)
     expect(err.at(-1)).toBe(MESSAGE_LINES.UNCONFIRMED)
+    // The line closed or was cancelled once it had opened: the request may have been handed over too. One that never
+    // opened carried nothing, and keeps the daemon's own line.
+    for (const kind of ['DISCONNECTED', 'CANCELLED'] as const) {
+      expect(await sendCommand(['api', 'hello'], { ...io, rpc: async () => { throw new MessageError(kind) } }), kind).toBe(1)
+      expect(err.at(-1), kind).toBe(MAY_HAVE_GONE[kind])
+      expect(await sendCommand(['api', 'hello', '--json'], { ...io, rpc: async () => { throw new MessageError(kind) } }), kind).toBe(1)
+      expect(JSON.parse(out.at(-1)!), kind).toEqual({ error: kind, detail: MAY_HAVE_GONE[kind] })
+      expect(await sendCommand(['api', 'hello'], { ...io, rpc: async () => { throw new NotSentError(kind) } }), kind).toBe(1)
+      expect(err.at(-1), kind).toBe(MESSAGE_LINES[kind])
+    }
   })
 
   // An agent reads --json's error: a code-shaped word a backend sent (a shared tab's refusal keeps any code that has a
@@ -253,8 +268,8 @@ describe('what harness send prints', () => {
     for (const kind of kinds) {
       const refusal = new MessageError(kind)
       expect(await sendCommand(['api', 'x', '--json'], { ...io, rpc: async () => { throw refusal } }), kind).toBe(1)
-      // A request's own timeout is told by `harness send` in its own line (#5747).
-      expect(JSON.parse(out.at(-1)!), kind).toEqual({ error: codeOfKind(kind), detail: kind === 'UNCONFIRMED' ? SEND_UNCONFIRMED : refusal.message })
+      // A request's own timeout, or its line's end once it opened, is told by `harness send` in its own line (#5747).
+      expect(JSON.parse(out.at(-1)!), kind).toEqual({ error: codeOfKind(kind), detail: MAY_HAVE_GONE[kind] ?? refusal.message })
     }
   })
 

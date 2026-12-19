@@ -1321,7 +1321,8 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     if (!text.trim()) throw new MessageError('reply_no_words')
     if (text.length > LIMITS.text) throw new MessageError('too_long', { count: LIMITS.text })
     const session = localAgent(agentId)
-    const activity = session ? (await core.agents.activity([agentId]))[agentId] ?? 'unknown' : 'unknown'
+    // A core that cannot say: not known, so not idle.
+    const activity = session ? (await core.agents.activity([agentId]).catch((): Record<string, ActivityState> => ({})))[agentId] ?? 'unknown' : 'unknown'
     const refusal = replyRefusal({ on: replyOn(), live: !!session, activity })
     if (refusal) throw new MessageError(refusal.kind)
     while (repliedAt.length && now() - repliedAt[0] >= LIMITS.window) repliedAt.shift()
@@ -2902,7 +2903,8 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
    *  line on what each does: only for the agents the core reports (it reports none that is not live). */
   async function activityNow(agentIds: string[], withSummary: boolean): Promise<Record<string, ActivityNow>> {
     if (!agentIds.length) return {}
-    const [states, lines] = await Promise.all([core.agents.activity(agentIds), withSummary ? core.agents.summaries(agentIds) : Promise.resolve<Record<string, string>>({})])
+    // A core that cannot say names none: each is then not known.
+    const [states, lines] = await Promise.all([core.agents.activity(agentIds).catch((): Record<string, ActivityState> => ({})), withSummary ? core.agents.summaries(agentIds) : Promise.resolve<Record<string, string>>({})])
     return Object.fromEntries(Object.entries(states).map(([agentId, state]) => [agentId, { state, ...(lines[agentId] ? { summary: lines[agentId] } : {}) }]))
   }
 

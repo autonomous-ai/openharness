@@ -22,7 +22,7 @@ import { hostReadFile, type HostRead } from '../lib/windows/hostReadFile.js'
 import { installedPtyHost } from '../lib/windows/installedHost.js'
 import { cleanFileName } from './fileName.js'
 import { CHUNK_BYTES, chunkCount, LIMITS, MessageError, SEND_TIMEOUT_MS } from './model.js'
-import { DELIVERY_CODES, MESSAGE_LINES } from './messageLines.js'
+import { DELIVERY_CODES, MESSAGE_LINES, type MessageLineKind } from './messageLines.js'
 import { knownCode, lineOf, SHOWN_LONG_MAX, shownPart } from '../lib/knownLine.js'
 import type { KeysCode } from './keys.js'
 import type { ReplyRefusal } from './replyLocal.js'
@@ -442,14 +442,19 @@ export async function paneCommand<A extends { json: boolean }>(argv: readonly st
   }
 }
 
+/** A request's failures that may come after the service heard it, each with `harness send`'s line for it: its own
+ *  timeout, and its line's close or cancel once the line had opened (rpc.ts). Each keeps its code. */
+const MAY_HAVE_GONE: Readonly<Record<string, MessageLineKind>> = { UNCONFIRMED: 'send_unconfirmed', DISCONNECTED: 'send_disconnected', CANCELLED: 'send_cancelled' }
+
 /**
- * A message's `send` request: its own timeout (rpc.ts `UNCONFIRMED`) says the message may have gone, as the service hands
- * it over before it answers (#5747). Not a line that never opened (`NotSentError`), which carried nothing, nor a refusal.
+ * A message's `send` request: one that may have reached the service (`MAY_HAVE_GONE`) says the message may have gone, as
+ * the service hands it over before it answers (#5747). Not a line that never opened (`NotSentError`), which carried
+ * nothing, nor a refusal.
  */
 async function sent(request: Promise<Record<string, unknown>>): Promise<Record<string, unknown>> {
   try { return await request } catch (error) {
-    if (error instanceof MessageError && !(error instanceof NotSentError) && !(error instanceof RefusedError) && error.kind === 'UNCONFIRMED') {
-      throw new MessageError('send_unconfirmed')
+    if (error instanceof MessageError && !(error instanceof NotSentError) && !(error instanceof RefusedError) && Object.hasOwn(MAY_HAVE_GONE, error.kind)) {
+      throw new MessageError(MAY_HAVE_GONE[error.kind])
     }
     throw error
   }

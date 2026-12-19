@@ -67,6 +67,9 @@ interface Setup {
   signedIn?: () => boolean
   /** What each harness is doing, as `core.agents.activity` says: idle when not named. Not given, it knows none. */
   activity?: Record<string, 'working' | 'idle' | 'unknown'>
+  /** The core cannot say what any harness is doing: `core.agents.activity` fails, as out of process a failed ask does
+   *  (services/processCoreApi.ts). */
+  activityDown?: boolean
   /** The core's counter: none unless a test gives one, as only a core that offers it has one. */
   count?: (metric: string) => void
   /** This computer's agents as its own local API lists them, stopped included. */
@@ -110,6 +113,7 @@ function setup(over: Setup = {}) {
       displayName: (s) => (s as unknown as { title: string }).title,
       terminalAvailable: () => true,
       ...(over.activity ? { activity: async (ids: string[]) => Object.fromEntries(ids.map((id) => [id, over.activity?.[id] ?? 'idle'])) } : {}),
+      ...(over.activityDown ? { activity: async () => { throw Object.assign(new Error('the core gave no activity'), { code: 'NO_ACTIVITY' }) } } : {}),
     },
     turns: {
       deliver: (agentId, text, id) => { delivered.push([agentId, text, id]) },
@@ -1101,6 +1105,13 @@ describe('harness reply to a harness here: a program acting for the person', () 
     expect(t.delivered).toEqual([])
   })
 
+  it('is refused as not idle when the core cannot say what the harness is doing (#5747)', async () => {
+    const t = setup({ tabs: [], activityDown: true })
+    allow(t)
+    expect(await t.ask({ action: 'reply_local', agentId: 'web', text: 'x' })).toMatchObject({ error: 'NOT_IDLE', detail: lineOf(MESSAGE_LINES, 'NOT_IDLE') })
+    expect(t.delivered).toEqual([])
+  })
+
   it('keeps tell\'s rate: 30 in 10 minutes', async () => {
     const t = setup({ tabs: [], activity: {} })
     allow(t)
@@ -1496,6 +1507,10 @@ describe('from the owner\'s other machines', () => {
   it('names its agents for another machine, and only those it has', async () => {
     const t = setup()
     expect(await t.ask({ action: 'who', agentIds: ['api', 'ghost', 3] }, OWNER_LAPTOP))
+      .toEqual({ agents: [{ agentId: 'api', name: 'api', engine: 'claude', project: 'api', state: 'unknown' }], accountScope: true })
+    // A core that cannot say what they do: each is not known, as before it failed out loud (#5747).
+    const down = setup({ activityDown: true })
+    expect(await down.ask({ action: 'who', agentIds: ['api'] }, OWNER_LAPTOP))
       .toEqual({ agents: [{ agentId: 'api', name: 'api', engine: 'claude', project: 'api', state: 'unknown' }], accountScope: true })
     expect(await t.ask({ action: 'who' }, OWNER_LAPTOP)).toEqual({ agents: [], accountScope: true })
     expect(await t.ask({ action: 'status' }, OWNER_LAPTOP)).toEqual({ statuses: [], pushes: true })
@@ -2608,6 +2623,19 @@ describe('the sender is told why its message waits (#5747)', () => {
     await vi.waitFor(() => expect(attempt('and now?')).toBeDefined())
     t.deliveryEvent({ deliveryId: attempt('and now?')!, sessionId: 'api', state: 'rejected', reason: 'team_waiting_idle' })
     expect((await working).recipients).toEqual([{ name: 'api-api', state: 'queued', reason: 'working: arrives at its next tool call', code: 'AGENT_WORKING' }])
+  })
+
+  it('says working when the core cannot say whether the turn is closed, and logs that once (#5747)', async () => {
+    const logged: string[] = []
+    const log = vi.spyOn(console, 'log').mockImplementation((line: unknown) => { logged.push(String(line)) })
+    onTestFinished(() => log.mockRestore())
+    const t = waiting({ activityDown: true })
+    const attempt = (text: string) => t.delivered.find(([, typed]) => typed.endsWith(text))?.[2]
+    const pending = send(t, 'api')
+    await vi.waitFor(() => expect(attempt('Is the cleanup fix in?')).toBeDefined())
+    t.deliveryEvent({ deliveryId: attempt('Is the cleanup fix in?')!, sessionId: 'api', state: 'rejected', reason: 'team_waiting_idle' })
+    expect((await pending).recipients).toEqual([{ name: 'api-api', state: 'queued', reason: 'working: arrives at its next tool call', code: 'AGENT_WORKING' }])
+    expect(logged.filter((line) => line.startsWith('[agent-messages] agent activity unavailable'))).toEqual(['[agent-messages] agent activity unavailable: NO_ACTIVITY'])
   })
 
   it('answers with what it knows at SEND_ANSWER_MS in all, whatever the recipients', async () => {

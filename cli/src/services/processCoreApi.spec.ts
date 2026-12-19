@@ -95,12 +95,16 @@ describe('the core API a light service runs on in its own process', () => {
     const linked = processCoreApi('/data', 'messages', { ask })
     await expect(linked.agents.activity(['a1', 'a2'])).resolves.toEqual({ a1: 'working', a2: 'idle', a3: 'unknown' })
     expect(ask).toHaveBeenCalledWith('activity', { agentIds: ['a1', 'a2'] })
+    // A core that could not say is a failure, never an answer that names no agent (which is one not live): Agent Messages
+    // logs it (messages/mailbox.ts `turnClosed`, #5747). By the core's code, or NO_ACTIVITY.
     for (const answer of [{}, { activity: 'x' }, { activity: null }]) {
       ask.mockResolvedValueOnce(answer)
-      await expect(linked.agents.activity(['a1'])).resolves.toEqual({})
+      await expect(linked.agents.activity(['a1'])).rejects.toMatchObject({ code: 'NO_ACTIVITY' })
     }
+    ask.mockResolvedValueOnce({ error: 'SERVICE_UNAVAILABLE' })
+    await expect(linked.agents.activity(['a1'])).rejects.toMatchObject({ code: 'SERVICE_UNAVAILABLE' })
     ask.mockRejectedValueOnce(new Error('offline'))
-    await expect(linked.agents.activity(['a1'])).resolves.toEqual({})
+    await expect(linked.agents.activity(['a1'])).rejects.toThrow('offline')
     // The one-line summaries: none without a link; with one, the core's strings under the agents asked about. An older core
     // answers `activity` without `summaries`, and that reads as none.
     await expect(UNASKED.summaries()).resolves.toEqual({})

@@ -140,6 +140,17 @@ describe('Agent Messages\' saved state', () => {
     expect(store.state.notes).toEqual({ b: { pane: pty, key: '0note-s', signature: 's' }, c: null })
   })
 
+  it('reads back a hold\'s start only as a time: anything else is no hold, never a length of NaN (#5747)', () => {
+    mkdirSync(join(dir, 'state'))
+    const held = (key: string, heldAt: unknown) => ({ key, messageId: 'm0000001', agentId: 'b', pane: '%1', state: 'queued', tries: 0, nextTryAt: 0, at: 0, heldAt })
+    writeFileSync(join(dir, 'state', 'state.json'), JSON.stringify({
+      local: [held('k1', 5_000), held('k2', '5000'), held('k3', null), held('k4', { at: 1 }), held('k5', 1e400)],
+    }))
+    const store = new MessageStore(join(dir, 'state'))
+    expect(store.state.local.map((d) => d.heldAt)).toEqual([5_000, undefined, undefined, undefined, undefined])
+    expect(store.state.local.map((d) => 'heldAt' in d)).toEqual([true, false, false, false, false])
+  })
+
   it('keeps an unreadable file for a person to inspect, never reading it as empty', () => {
     mkdirSync(join(dir, 'state'))
     writeFileSync(join(dir, 'state', 'state.json'), '{')
