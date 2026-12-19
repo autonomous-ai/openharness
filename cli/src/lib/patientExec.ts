@@ -19,7 +19,6 @@
  * with `outputHeld`, and nothing it printed: what was read may not be all of it.
  */
 import type { ChildProcess, ExecFileException } from 'node:child_process'
-import { basename } from 'node:path'
 import type { Readable } from 'node:stream'
 import { execFileOffThread, offThreadExecActive } from './offThreadExec.js'
 
@@ -78,9 +77,21 @@ function timedOut(file: string, args: readonly string[], timeout: number, killSi
   }) as ExecFileException
 }
 
-/** Logged by kind, once a call on either path: the command's name alone, never its arguments or output. */
+/** The programs a log line names: what the core's reads and the waits that end as they do run. */
+const KNOWN_COMMANDS = new Set(['harness-pty', 'ps', 'lsof', 'tmux', 'git', 'node', 'whoami', 'icacls', 'schtasks'])
+
+/**
+ * [file]'s program in fixed words a log line can print: its name when it is one of [KNOWN_COMMANDS], else "a command",
+ * as a path's last part can name the person's files. architecture.failureLogs.spec.ts reads this call as safe by name.
+ */
+export function knownCommand(file: string): string {
+  const name = file.slice(Math.max(file.lastIndexOf('/'), file.lastIndexOf('\\')) + 1).toLowerCase().replace(/\.exe$/, '')
+  return KNOWN_COMMANDS.has(name) ? name : 'a command'
+}
+
+/** Logged by kind, once a call on either path: the command in fixed words, never its arguments or output. */
 export function reportOutputHeld(file: string): void {
-  console.warn(`[probe] ${basename(file)}: output held open by another process`)
+  console.warn(`[probe] ${knownCommand(file)}: output held open by another process`)
 }
 
 /** What of a child [endHeldOutput] reads: a ChildProcess, or a test's stand-in. */
