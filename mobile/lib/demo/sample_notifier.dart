@@ -8,6 +8,7 @@ import 'package:harness_mobile/core/local_key_value_store.dart';
 import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/core/snapshot_store.dart';
 import 'package:harness_mobile/notify/system_notices.dart';
+import 'package:harness_mobile/phone/voice_stream.dart';
 import 'package:harness_mobile/state/app_state.dart';
 import 'package:harness_mobile/stats/harness_stats.dart';
 import 'package:harness_mobile/viewer/viewer_key_store.dart';
@@ -127,6 +128,7 @@ class SampleNotifier extends AppNotifier {
     required AuthSession session,
     required ViewerServices viewer,
     required WsConn Function(String machineId) connections,
+    required this._voiceStream,
   }) : super(
          config: sampleConfig,
          authSession: session,
@@ -140,6 +142,7 @@ class SampleNotifier extends AppNotifier {
     required WsConn Function(String machineId) connections,
     required List<Machine> Function() machinesOnFile,
     required Future<({String transcript, bool fallback})> Function() transcribe,
+    required VoiceStreamDial Function() voiceStream,
   }) {
     final storage = SampleMemoryStore();
     final session = AuthSession(storage: storage);
@@ -151,6 +154,7 @@ class SampleNotifier extends AppNotifier {
         keys: ViewerKeyStore(storage: storage),
       ),
       connections: connections,
+      voiceStream: voiceStream,
     );
     notifier.api = SampleApiClient(
       session: session,
@@ -159,6 +163,12 @@ class SampleNotifier extends AppNotifier {
     );
     return notifier;
   }
+
+  final VoiceStreamDial Function() _voiceStream;
+
+  /// The sample's takes stream its scripted words: there is no backend to hear them.
+  @override
+  VoiceStreamDial get voiceStream => _voiceStream();
 
   /// The sample's own counters — see [AppNotifier.stats].
   final HarnessStats _stats = HarnessStats(store: _MemorySnapshot());

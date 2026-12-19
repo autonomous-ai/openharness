@@ -201,6 +201,7 @@ class _AgentSwipeHostState extends State<AgentSwipeHost> {
               fallback: fallback,
               cancel: cancel,
             ),
+        stream: widget.notifier.voiceStream,
       );
 
   /// Tell the search this agent was reached.

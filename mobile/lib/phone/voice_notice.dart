@@ -25,4 +25,16 @@ abstract final class VoiceNotice {
   static const tryingAgain = 'Trying again · audio is kept';
 
   static const notSent = "Not sent · terminal isn't taking input";
+
+  /// The backend's per-minute limit, shared by every take: a final answer, as
+  /// the batch path would be refused the same way.
+  static const tooManyTakes = 'Too many takes · wait a minute';
+
+  /// The day's voice is spent, until [resetAt] (local time, 24-hour).
+  static String limitReached(DateTime? resetAt) {
+    if (resetAt == null) return 'Voice limit reached for today';
+    final local = resetAt.toLocal();
+    String two(int value) => value.toString().padLeft(2, '0');
+    return 'Voice limit reached · resets ${two(local.hour)}:${two(local.minute)}';
+  }
 }

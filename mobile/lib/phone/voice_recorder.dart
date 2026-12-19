@@ -12,8 +12,9 @@ import 'voice_wav.dart';
 typedef VoiceTake = ({Uint8List wav, Duration length, int peak});
 
 /// The microphone behind [VoiceInputController], as the four things voice
-/// input asks of it. Words are not its business: it hands back a WAV, and the
-/// backend turns that into text.
+/// input asks of it. Words are not its business: it hands each buffer to the
+/// take as it arrives, which streams it, and back a WAV of the whole take at the
+/// stop, for the batch path.
 ///
 /// A seam rather than `AudioRecorder` itself: the plugin is a platform channel,
 /// and a widget test that reached it would hang on a call no recorder answers.
@@ -21,8 +22,9 @@ abstract interface class VoiceRecorder {
   /// Asks for the microphone the first time it runs. False once refused.
   Future<bool> allowed();
 
-  /// Starts a recording. Throws when the microphone cannot be opened.
-  Future<void> start();
+  /// Starts a recording, handing each buffer of 16-bit PCM to [onPcm] as it
+  /// arrives. Throws when the microphone cannot be opened.
+  Future<void> start(void Function(Uint8List pcm) onPcm);
 
   /// Ends the recording, or returns null when not one buffer was captured.
   Future<VoiceTake?> stop();
@@ -117,11 +119,16 @@ class MicVoiceRecorder implements VoiceRecorder, VoiceLevelMeter {
     return result;
   }
 
-  @override
-  Future<void> start() => _serially(_start);
+  /// Where this take's buffers go as they arrive: the streamed take.
+  void Function(Uint8List pcm)? _onPcm;
 
-  Future<void> _start() async {
+  @override
+  Future<void> start(void Function(Uint8List pcm) onPcm) =>
+      _serially(() => _start(onPcm));
+
+  Future<void> _start(void Function(Uint8List pcm) onPcm) async {
     await _discardTake();
+    _onPcm = onPcm;
     _sampleRate = _requested.sampleRate;
     _channels = _requested.numChannels;
     await _recorder.setOnConfigChanged((config) {
@@ -145,9 +152,11 @@ class MicVoiceRecorder implements VoiceRecorder, VoiceLevelMeter {
     _subscription = stream.listen(_onBuffer, onDone: finish, onError: finish);
   }
 
-  /// Keeps the buffer for the take, and reports how loud it was.
+  /// Keeps the buffer for the take, hands it on to be streamed, and reports how
+  /// loud it was.
   void _onBuffer(Uint8List buffer) {
     _pcm.add(buffer);
+    _onPcm?.call(buffer);
     _level.value = pcm16Level(buffer);
   }
 
@@ -179,6 +188,7 @@ class MicVoiceRecorder implements VoiceRecorder, VoiceLevelMeter {
     await _subscription?.cancel();
     _subscription = null;
     _drained = null;
+    _onPcm = null;
     _level.value = 0;
     final pcm = _pcm.takeBytes();
     if (pcm.isEmpty) return null;
@@ -239,6 +249,7 @@ class MicVoiceRecorder implements VoiceRecorder, VoiceLevelMeter {
     await _subscription?.cancel();
     _subscription = null;
     _drained = null;
+    _onPcm = null;
     _pcm.clear();
     _level.value = 0;
   }

@@ -87,6 +87,7 @@ import 'tty.dart';
 import 'tty_controls.dart';
 import 'question_keys.dart';
 import 'voice_bar_line.dart';
+import 'voice_captions.dart';
 import 'voice_mic_button.dart';
 import 'phone_navigation.dart';
 import 'phone_shell_scope.dart';
@@ -3898,6 +3899,15 @@ class _TerminalPageState extends State<TerminalPage>
                                 : IgnorePointer(child: line);
                           },
                         ),
+                      ),
+                    // The take's words as they are spoken, in a card just above the mic and the line over
+                    // it: the terminal keeps the whole screen under it (#5723).
+                    if (!_ownsInput && _find == null && chat == null && !shared)
+                      Positioned(
+                        left: 14,
+                        right: 14,
+                        bottom: _statusBottom + 22,
+                        child: VoiceCaptionsCard(voice: widget.voice),
                       ),
                     // How loud the take is: a glow behind the mic that swells with the voice.
                     // No mic on another account's agent, as on the Desktop.

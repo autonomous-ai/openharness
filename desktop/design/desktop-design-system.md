@@ -624,6 +624,19 @@ dialog's lines, each computer named by its name (the phone is none of them),
 and the same three actions: Close all (danger), Only <name>, Cancel. A long
 name in Only is cut with an ellipsis, so its row stays one line.
 
+**Voice captions** (`mobile/lib/phone/voice_captions.dart`, #5723): while a
+take runs, its words show in a card just above the mic and its status line,
+14 points in from each side, radius 14, one step up from the terminal's ground
+with a hairline border and a soft shadow. The card is the one exception to the
+terminal look's "no cards". Its top row, in the meta size and faint, has a red
+`●` and the take's clock on the left, and the language code on the right. Below
+it, the words are drawn at the row size: settled words in the text colour, and
+the newest, which may still change, faint with a dotted underline. Before the
+first word it reads `listening…`, then `hearing you…` once a voice is heard. It
+holds three lines, with a fourth fading up into its top edge. Then the right of
+the top row reads `<n> words · tap for all`, and a tap opens the whole take. A
+send that lands lifts the card away beside the mic's tick.
+
 **Another account's harness** (`mobile/lib/phone/terminal_page.dart`, #5592)
 offers what the Desktop's shared pane offers its grant, with its words, and
 nothing else. Under the title, the shared bar's line: `<engine> · <owner>`;

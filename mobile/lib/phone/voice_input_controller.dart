@@ -10,8 +10,11 @@ import 'voice_language_store.dart';
 import 'voice_mic_mode.dart';
 import 'voice_notice.dart';
 import 'voice_recorder.dart';
+import 'voice_stream.dart';
+import 'voice_wav.dart';
 
-/// Turns one WAV recording into the words in it — `ApiClient.transcribeVoice`.
+/// Turns one WAV recording into the words in it — `ApiClient.transcribeVoice`: the batch path,
+/// which a streamed take falls back to.
 typedef VoiceTranscriber =
     Future<({String transcript, bool fallback})> Function(
       Uint8List wav,
@@ -41,10 +44,12 @@ enum VoiceInputStatus {
 /// Voice input for one pager of terminal pages: what is being recorded, and what
 /// has been heard and not yet sent.
 ///
-/// Record, then transcribe — the dial's shape, and the backend's: its
-/// `/api/voice/stt` takes a finished recording and answers with its words, so
-/// nothing appears while someone is still talking. Each take's words join the
-/// transcript when it ends.
+/// A take streams to the backend's `/api/voice-stream-ws` while it is spoken, so
+/// its words show as they come ([words]), and its final text is one round trip
+/// after the stop (#5723). When the stream cannot give it, the take falls back in
+/// the order of design §3: the confirmed words stay, the audio after them goes to
+/// `/api/voice/stt`, and an empty answer goes once to the second transcriber.
+/// Each take's words join the transcript when it ends, and are sent once.
 ///
 /// Owned by `AgentSwipeHost`, not by a page, for the reason the keyboard is one
 /// screen-wide fact in `terminal_page.dart`: swiping to the next agent must not
@@ -54,8 +59,10 @@ class VoiceInputController extends ChangeNotifier {
     required this.transcriber,
     VoiceRecorder? recorder,
     ValueListenable<String>? language,
+    VoiceStreamDial? stream,
   }) : _recorder = recorder ?? MicVoiceRecorder(),
-       _language = language ?? voiceLanguageStore;
+       _language = language ?? voiceLanguageStore,
+       _dial = stream;
 
   /// Below this, a take is silence rather than quiet speech: digital zero, or
   /// the hiss of an input nobody is speaking into. Speech peaks in the
@@ -100,8 +107,20 @@ class VoiceInputController extends ChangeNotifier {
   final VoiceTranscriber transcriber;
   final VoiceRecorder _recorder;
 
-  /// A code from `voiceLanguages`, read when a take is transcribed — so a language picked
-  /// mid-take is the one that take is heard in.
+  /// Where takes stream. Null, a take goes whole to the batch path at its stop.
+  final VoiceStreamDial? _dial;
+
+  /// The take being streamed.
+  VoiceStream? _stream;
+
+  /// The take's words as they are heard, for the captions card; its final words once it ends.
+  VoiceWords _words = _noWords;
+
+  /// The take has carried a voice: a buffer above [silencePeak].
+  bool _heardVoice = false;
+
+  /// A code from `voiceLanguages`, read as a take starts, for its stream, and again for the batch
+  /// path at its stop.
   final ValueListenable<String> _language;
 
   VoiceInputStatus _status = VoiceInputStatus.idle;
@@ -134,6 +153,17 @@ class VoiceInputController extends ChangeNotifier {
   bool get pretending => _pretending != null;
 
   bool get isSending => _isSending;
+
+  /// The take's words: those the backend confirmed, then the newest, which may still change. Its
+  /// final words, all settled, once it has ended; empty before a take's first word.
+  VoiceWords get words => _words;
+
+  /// The take has carried a voice: the card reads `hearing you…` rather than `listening…`.
+  bool get heardVoice => _heardVoice;
+
+  /// The language takes are heard in, as its code: the card's tag.
+  String get language => _language.value;
+
   VoiceInputStatus get status => _status;
   String get transcript => _heard;
   String? get notice => _notice;
@@ -187,6 +217,7 @@ class VoiceInputController extends ChangeNotifier {
     if (_disposed) return;
     _abandonTake();
     _heard = '';
+    _words = _noWords;
     _setStatus(VoiceInputStatus.idle);
   }
 
@@ -205,6 +236,8 @@ class VoiceInputController extends ChangeNotifier {
       return;
     }
     final take = ++_take;
+    _words = _noWords;
+    _heardVoice = false;
     if (pretend != null && pretend() != null) {
       _startPretending(pretend);
       return;
@@ -217,20 +250,55 @@ class VoiceInputController extends ChangeNotifier {
     }
     // Closed, cleared or stopped while the permission prompt was up.
     if (take != _take) return;
+    // Opened before the microphone, so the socket's handshake runs while the mic opens.
+    final stream = _stream = _openStream();
     try {
-      await _recorder.start();
+      await _recorder.start((pcm) => _onPcm(take, pcm));
     } on Exception {
       if (take != _take) return;
+      _closeStream();
       _setStatus(VoiceInputStatus.idle, notice: VoiceNotice.couldNotStart);
       return;
     }
     if (take != _take) {
+      stream?.close();
       unawaited(_recorder.cancel());
       return;
     }
     _takeLimit = Timer(maxTake, _reachLimit);
     _takeClock = Stopwatch()..start();
     _setStatus(VoiceInputStatus.listening);
+  }
+
+  VoiceStream? _openStream() {
+    final dial = _dial;
+    if (dial == null) return null;
+    late final VoiceStream stream;
+    stream = VoiceStream(
+      dial,
+      lang: _language.value,
+      onChange: () {
+        if (!identical(_stream, stream)) return;
+        _words = (settled: stream.settled, unsettled: stream.unsettled);
+        _notify();
+      },
+    );
+    return stream;
+  }
+
+  void _closeStream() {
+    _stream?.close();
+    _stream = null;
+  }
+
+  /// One buffer of the take, as the microphone delivered it: streamed, and listened to for a voice.
+  void _onPcm(int take, Uint8List pcm) {
+    if (take != _take) return;
+    _stream?.push(pcm);
+    if (!_heardVoice && pcm16Peak(pcm) >= silencePeak) {
+      _heardVoice = true;
+      _notify();
+    }
   }
 
   /// [maxTake] has passed: the take ends and is transcribed, its words kept for the next send.
@@ -414,6 +482,7 @@ class VoiceInputController extends ChangeNotifier {
       // The prompt as it stands, and nothing held from an earlier send that failed: that was the same
       // task, and joined it would be sent twice.
       _heard = words;
+      _words = (settled: words, unsettled: '');
       _setStatus(
         VoiceInputStatus.idle,
         notice: words.isEmpty ? VoiceNotice.nothingHeard : null,
@@ -421,6 +490,7 @@ class VoiceInputController extends ChangeNotifier {
       return words.isEmpty ? _Take.failed : _Take.heard;
     }
     _setStatus(VoiceInputStatus.transcribing);
+    final stream = _stream;
     try {
       final recording = await _recorder.stop();
       if (take != _take) return _Take.failed;
@@ -435,47 +505,35 @@ class VoiceInputController extends ChangeNotifier {
       // no failure to report, and a notice would be the app talking back about
       // something the person did not mean to do.
       if (recording != null && recording.length < minTake) {
+        _closeStream();
         _setStatus(VoiceInputStatus.idle);
         return _Take.tap;
       }
       if (recording == null || recording.peak < silencePeak) {
+        _closeStream();
         _setStatus(VoiceInputStatus.idle, notice: VoiceNotice.noSound);
         return _Take.failed;
       }
       final language = _language.value;
       final cancel = _upload = CancelToken();
-      var answer = await transcriber(
-        recording.wav,
-        language,
-        fallback: false,
-        cancel: cancel,
-      );
-      // A heard take that came back empty goes up once more, to the second transcriber the
-      // backend offers for it — as the daemon's `again` does for the devices (#5723).
-      if (answer.transcript.isEmpty && answer.fallback && take == _take) {
-        appLog.info('voice', 'stt[$language]: empty, asking the fallback');
-        _setStatus(
-          VoiceInputStatus.transcribing,
-          notice: VoiceNotice.tryingAgain,
-        );
-        answer = await transcriber(
-          recording.wav,
-          language,
-          fallback: true,
-          cancel: cancel,
-        );
-      }
-      final words = answer.transcript;
+      final heard = await _hear(recording, stream, language, cancel, take);
+      _report(stream, heard.end, recording.length);
+      if (identical(_stream, stream)) _stream = null;
+      final words = heard.words;
       // The count, never the words: a transcript is what someone said.
       appLog.info('voice', 'stt[$language]: ${words.length} chars');
       if (take != _take) return _Take.failed;
       _heard = _joinWords(_heard, words);
+      _words = (settled: words, unsettled: '');
       _setStatus(
         VoiceInputStatus.idle,
-        notice: words.isEmpty ? VoiceNotice.nothingHeard : null,
+        notice:
+            heard.refusal ?? (words.isEmpty ? VoiceNotice.nothingHeard : null),
       );
       return words.isEmpty ? _Take.failed : _Take.heard;
     } catch (error) {
+      _report(stream, 'error', _takeClock?.elapsed);
+      if (identical(_stream, stream)) _closeStream();
       // A take called off stopped its own upload: no failure, and no notice below.
       if (error is DioException && CancelToken.isCancel(error)) {
         return _Take.failed;
@@ -491,6 +549,94 @@ class VoiceInputController extends ChangeNotifier {
     }
   }
 
+  /// The take's words, in the fallback order of design §3, and how they came (`end`, for its
+  /// measures line). [refusal] is a final answer's notice: nothing goes to the batch path then,
+  /// which would be refused the same way.
+  Future<({String words, String end, String? refusal})> _hear(
+    VoiceTake recording,
+    VoiceStream? stream,
+    String language,
+    CancelToken cancel,
+    int take,
+  ) async {
+    if (stream == null) {
+      final words = await _batch(recording.wav, language, cancel, take);
+      return (words: words, end: 'batch', refusal: null);
+    }
+    final end = await stream.finish();
+    // Called off while the stream finished: nothing more goes up for it.
+    if (take != _take) return (words: '', end: 'cancel', refusal: null);
+    switch (end) {
+      case VoiceStreamDone(:final text) when text.isNotEmpty:
+        return (words: text, end: 'done', refusal: null);
+      case VoiceStreamDone():
+        // A whole done with no words, for a take that carried speech: the whole take to the
+        // backend's second transcriber, since the stream has tried the first already.
+        if (take == _take) {
+          _setStatus(
+            VoiceInputStatus.transcribing,
+            notice: VoiceNotice.tryingAgain,
+          );
+        }
+        final answer = await transcriber(
+          recording.wav,
+          language,
+          fallback: true,
+          cancel: cancel,
+        );
+        return (words: answer.transcript, end: 'again', refusal: null);
+      case VoiceStreamRefused(:final daily, :final resetAt):
+        return (
+          words: '',
+          end: 'error',
+          refusal: daily
+              ? VoiceNotice.limitReached(resetAt)
+              : VoiceNotice.tooManyTakes,
+        );
+      case VoiceStreamFailed(:final confirmed, :final confirmedMs):
+        final rest = _audioAfter(recording.wav, confirmedMs);
+        final words = rest == null
+            ? ''
+            : await _batch(rest, language, cancel, take);
+        return (
+          words: stream.join(confirmed, words),
+          end: 'batch',
+          refusal: null,
+        );
+    }
+  }
+
+  /// One recording through `/api/voice/stt`; an empty answer the backend offers again goes once
+  /// more, to its second transcriber — as the daemon's `again` does for the devices.
+  Future<String> _batch(
+    Uint8List wav,
+    String language,
+    CancelToken cancel,
+    int take,
+  ) async {
+    var answer = await transcriber(
+      wav,
+      language,
+      fallback: false,
+      cancel: cancel,
+    );
+    if (answer.transcript.isEmpty && answer.fallback && take == _take) {
+      appLog.info('voice', 'stt[$language]: empty, asking the fallback');
+      _setStatus(
+        VoiceInputStatus.transcribing,
+        notice: VoiceNotice.tryingAgain,
+      );
+      answer = await transcriber(wav, language, fallback: true, cancel: cancel);
+    }
+    return answer.transcript;
+  }
+
+  /// The streamed take's one measures line (design §5), once.
+  void _report(VoiceStream? stream, String end, Duration? length) {
+    final line = stream?.measuresLine(end, length ?? Duration.zero);
+    if (line != null) appLog.info('voice', line);
+  }
+
   Future<bool> _micAllowed() async {
     try {
       return await _recorder.allowed();
@@ -501,18 +647,45 @@ class VoiceInputController extends ChangeNotifier {
 
   /// A pretend take: listening at once, with no microphone to open, and a meter shaped like speech —
   /// a syllable's rise and fall, with some breath in it.
+  ///
+  /// The card shows its words as if they were heard: a word about every quarter second, the newest
+  /// open until the next comes.
   void _startPretending(String? Function() heard) {
     _pretending = heard;
+    _heardVoice = true;
+    final said = _pretendWords(heard);
     var beats = 0;
+    var shown = 0;
     _pretendMeter = Timer.periodic(const Duration(milliseconds: 90), (_) {
       beats++;
       final syllable = (sin(beats * 0.9) + 1) / 2;
       _pretendLevel.value =
           0.15 + 0.6 * syllable * (0.6 + 0.4 * _pretendRandom.nextDouble());
+      final count = min(said.length, beats * 90 ~/ _pretendWordMs + 1);
+      if (count == shown) return;
+      shown = count;
+      final open = count < said.length ? 1 : 0;
+      _words = (
+        settled: said.take(count - open).join(' '),
+        unsettled: said.skip(count - open).take(open).join(' '),
+      );
+      _notify();
     });
     _takeLimit = Timer(maxTake, _reachLimit);
     _takeClock = Stopwatch()..start();
     _setStatus(VoiceInputStatus.listening);
+  }
+
+  /// How long a pretend word takes to say: about four a second, as speech runs.
+  static const _pretendWordMs = 240;
+
+  static List<String> _pretendWords(String? Function() heard) {
+    try {
+      return (heard() ?? '').trim().split(RegExp(r'\s+'))
+        ..removeWhere((word) => word.isEmpty);
+    } catch (_) {
+      return const [];
+    }
   }
 
   void _stopPretending() {
@@ -524,6 +697,8 @@ class VoiceInputController extends ChangeNotifier {
 
   void _abandonTake() {
     _take++;
+    _report(_stream, 'cancel', _takeClock?.elapsed);
+    _closeStream();
     _upload?.cancel();
     _upload = null;
     _takeLimit?.cancel();
@@ -611,6 +786,27 @@ class _TakeLevel implements ValueListenable<double> {
     recorded.removeListener(listener);
     pretended.removeListener(listener);
   }
+}
+
+/// A take's words as the captions card shows them: [settled] no longer change, [unsettled] may.
+typedef VoiceWords = ({String settled, String unsettled});
+
+const VoiceWords _noWords = (settled: '', unsettled: '');
+
+/// The audio in [wav] after its first [ms], as a WAV of its own; null when nothing after them
+/// carries a voice. Cut on a whole sample, at the rate the header states.
+Uint8List? _audioAfter(Uint8List wav, int ms) {
+  const header = 44;
+  if (wav.length <= header) return null;
+  final format = ByteData.sublistView(wav);
+  final channels = format.getUint16(22, Endian.little);
+  final rate = format.getUint32(24, Endian.little);
+  final block = channels * 2;
+  final from = header + (ms * rate ~/ 1000) * block;
+  if (from >= wav.length) return null;
+  final pcm = Uint8List.sublistView(wav, from);
+  if (pcm16Peak(pcm) < VoiceInputController.silencePeak) return null;
+  return wavFromPcm16(pcm, sampleRate: rate, channels: channels);
 }
 
 String _joinWords(String first, String second) =>

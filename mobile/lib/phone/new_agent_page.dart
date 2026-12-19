@@ -311,6 +311,7 @@ class _NewAgentPageState extends State<NewAgentPage> {
                 fallback: fallback,
                 cancel: cancel,
               ),
+          stream: widget.notifier.voiceStream,
         ));
     if (widget.voice == null) setState(() {});
     if (voice.status == VoiceInputStatus.listening) {
