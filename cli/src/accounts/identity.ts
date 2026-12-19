@@ -3,7 +3,6 @@
  * (loginReads.spec.ts). The folder's own settings are read for one thing: whether they take the engine off its
  * subscription, yes or no. No value of theirs leaves here, and no email, organization or folder is in a log line.
  */
-import { stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { parse as parseToml } from 'smol-toml'
 import { readCodexRateLimits, type CodexRateLimits } from '../lib/codexRateLimits.js'
@@ -12,6 +11,7 @@ import { launchCodexHome, launchHomeOf } from '../lib/engineHomes.js'
 import { errorKind } from '../lib/log.js'
 import { warmLoginShellEnvironment } from '../lib/loginShellEnv.js'
 import { accountKey } from '../lib/quotaReports.js'
+import { see } from './store.js'
 import type { Account, AccountEngine, Identity } from './types.js'
 
 export interface IdentityDeps {
@@ -57,7 +57,7 @@ export function createIdentities({
       const variable = account.engine === 'claude' ? 'CLAUDE_CONFIG_DIR' : 'CODEX_HOME'
       const launch = { ...await env(), ...(account.home === null ? {} : { [variable]: account.home }) }
       // System default with no folder is an engine that hasn't run yet: it says itself that it is signed out.
-      if (account.home !== null && !await isFolder(account.home)) return { state: 'missing' }
+      if (account.home !== null && !await see(account.home)) return { state: 'missing' }
       return await (account.engine === 'claude' ? claudeIdentity(account.home, launch) : codexIdentity(account.home, launch, fresh))
     } catch (error) {
       console.log(`[accounts] ${account.engine} identity unknown · ${error instanceof Unknown ? error.why : errorKind(error)}`)
@@ -141,16 +141,6 @@ export function createIdentities({
       // Under 0, the clock was set back since.
       return !fresh && folder.kept && age >= 0 && age < STANDS_MS ? folder.kept.identity : start(folder, account, fresh)
     },
-  }
-}
-
-async function isFolder(path: string): Promise<boolean> {
-  try {
-    return (await stat(path)).isDirectory()
-  } catch (error) {
-    const { code } = error as NodeJS.ErrnoException
-    if (code === 'ENOENT' || code === 'ENOTDIR') return false
-    throw error
   }
 }
 
