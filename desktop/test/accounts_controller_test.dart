@@ -7,6 +7,7 @@ import 'dart:async';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness/accounts/account_sign_in.dart';
 import 'package:harness/accounts/accounts_controller.dart';
 import 'package:harness/accounts/accounts_models.dart';
 import 'package:harness/api/api_client.dart';
@@ -1125,6 +1126,46 @@ void main() {
       ]),
     );
     expect(f.controller.changesWaiting, 0);
+  });
+
+  test('a sign-in left finishing ends with its computer and its person', () {
+    fakeAsync((async) {
+      for (final (ends, left) in <(void Function(_Fixture), bool)>[
+        ((f) => f.controller.machineGone('studio'), true),
+        ((f) => f.controller.reset(), true),
+        ((f) => f.controller.dispose(), true),
+        ((f) => f.controller.reset(), false),
+      ]) {
+        final f = _Fixture();
+        final signIn = f.controller.signIn(
+          'studio',
+          AccountEngine.claude,
+          'work',
+        );
+        unawaited(signIn.start());
+        void answer() {
+          f.asked.last.answer.complete({'state': 'checking'});
+          async.flushMicrotasks();
+        }
+
+        answer();
+        if (left) {
+          signIn.dispose();
+          async.elapse(AccountSignIn.lookEvery);
+          expect(f.asked.last.payload.keys, {'operationId', 'account'});
+          answer();
+          ends(f);
+        } else {
+          ends(f);
+          signIn.dispose();
+        }
+        final before = f.asked.length;
+        async.elapse(AccountSignIn.lasts);
+        expect(f.asked, hasLength(before));
+        expect(f.lists, isEmpty);
+        expect(async.pendingTimers, isEmpty);
+      }
+    });
   });
 
   group('usageOf', () {

@@ -18,13 +18,19 @@ import 'package:harness/logging/log_stream.dart';
 import 'package:harness/logging/log_stream_sinks.dart';
 
 const _back = 'http://localhost:4567/callback';
+const _claudeClient = '9d1c250a-e61b-44d9-88ed-5944d1962f5e';
 const _claudePage =
-    'https://claude.com/cai/oauth/authorize?client_id=made-up'
+    'https://claude.com/cai/oauth/authorize?client_id=$_claudeClient'
     '&redirect_uri=http%3A%2F%2Flocalhost%3A4567%2Fcallback&state=the-state';
 const _claudeCodePage =
-    'https://claude.ai/oauth/authorize?z-made-up-page-that-ends-on-a-code';
+    'https://claude.ai/oauth/authorize?z-made-up_page_that_ends_on_a_code-0123456789';
+
+/// An older Claude Code's, its only one.
+const _claudeOldPage =
+    'https://claude.ai/oauth/authorize?client_id=$_claudeClient'
+    '&redirect_uri=https%3A%2F%2Fconsole.anthropic.com%2Foauth%2Fcode%2Fcallback&state=the-state';
 const _codexPage =
-    'https://auth.openai.com/oauth/authorize?client_id=made-up'
+    'https://auth.openai.com/oauth/authorize?client_id=app_EMoamEEZ73f0CkXaXp7hrann'
     '&redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback&state=the-state';
 const _devicePage = 'https://auth.openai.com/codex/device';
 const _redirect = '$_back?code=made-up-code&state=the-state';
@@ -79,6 +85,7 @@ class _Desk {
     String engine = 'claude',
     bool here = false,
     this.portTaken = false,
+    bool followed = false,
   }) {
     signIn = AccountSignIn(
       engine: engine,
@@ -101,11 +108,15 @@ class _Desk {
         return browser();
       },
       copy: (text) async => clipboard = text,
+      onOver: followed ? () => over++ : null,
     )..addListener(() => steps.add(signIn.step));
   }
 
   final FakeAsync async;
   final bool portTaken;
+
+  /// How often it was told that it is over.
+  int over = 0;
   late final AccountSignIn signIn;
 
   /// How the machine answers.
@@ -166,9 +177,16 @@ void _desk(
   String engine = 'claude',
   bool here = false,
   bool portTaken = false,
+  bool followed = false,
 }) => test(name, () {
   fakeAsync((async) {
-    final desk = _Desk(async, engine: engine, here: here, portTaken: portTaken);
+    final desk = _Desk(
+      async,
+      engine: engine,
+      here: here,
+      portTaken: portTaken,
+      followed: followed,
+    );
     body(desk);
     desk.leave();
     expect(async.pendingTimers, isEmpty);
@@ -301,8 +319,12 @@ void main() {
       'an older Claude Code has the page with a code alone: its field',
       here: true,
       (desk) {
-        desk.startsWith({..._claude, 'url': _claudeCodePage});
-        expect(desk.opened, [_claudeCodePage]);
+        desk.startsWith({
+          ..._claude,
+          'url': _claudeOldPage,
+          'codeUrl': _claudeOldPage,
+        });
+        expect(desk.opened, [_claudeOldPage]);
         expect(desk.signIn.step, SignInStep.code);
       },
     );
@@ -678,34 +700,31 @@ void main() {
   });
 
   group('a page that is not the engine\'s own is not opened', () {
-    for (final url in [
-      'http://claude.com/oauth/authorize?state=s',
-      'https://example.invalid/oauth/authorize?state=s',
-      'https://claude.com.example.invalid/oauth/authorize?state=s',
-      'https://claude.com@example.invalid/oauth/authorize?state=s',
-      'https://me@claude.com/oauth/authorize?state=s',
-      'https://claude.com:8443/oauth/authorize?state=s',
-      'https://claude.com:443/oauth/authorize?state=s',
-      r'https://claude.com\@example.invalid/oauth/authorize?state=s',
-      'https://claude%2Ecom/oauth/authorize?state=s',
-      'https://claude.com/oauth/authorize?state=s#more',
-      'https://claude.com/oauth/authorize?state=s more',
-      'https://auth.openai.com/oauth/authorize?state=s',
-      'file:///tmp/page',
-      '',
-      7,
-      null,
+    const notItsPage = 'That sign-in page isn\'t Claude\'s. Try again.';
+    const update = 'Update Harness on this computer, then try again.';
+    for (final (url, line) in [
+      ('https://claude.ai/logout', update),
+      ('https://claude.ai/new?q=made-up', update),
+      (_claudePage.replaceFirst(_claudeClient, 'another'), update),
+      (_claudePage.replaceFirst('localhost', 'example.invalid'), update),
+      (_claudePage.replaceFirst('claude.com', 'example.invalid'), update),
+      // No Harness takes one of these, however new.
+      (_claudePage.replaceFirst('https', 'http'), notItsPage),
+      ('$_claudePage#more', notItsPage),
+      ('$_claudePage more', notItsPage),
+      (null, notItsPage),
     ]) {
       for (final key in ['url', 'codeUrl']) {
         _desk('$key $url', (desk) {
           desk.startsWith({..._claude, key: url});
           expect(desk.signIn.step, SignInStep.failed);
-          expect(
-            desk.signIn.failure,
-            'That sign-in page isn\'t Claude\'s. Try again.',
-          );
+          expect(desk.signIn.failure, line);
           expect(desk.opened, isEmpty);
           expect(desk.ports, isEmpty);
+          unawaited(desk.signIn.copyLink());
+          unawaited(desk.signIn.openPage());
+          desk.async.flushMicrotasks();
+          expect((desk.clipboard, desk.opened), (null, isEmpty));
           // Nobody is at its login's page.
           expect(desk.cancels, hasLength(1));
           desk.expectOver();
@@ -713,16 +732,21 @@ void main() {
       }
     }
 
-    for (final (url, code) in [
-      ('$_devicePage/', 'ABCD-12345'),
-      ('$_devicePage?user_code=ABCD-12345', 'ABCD-12345'),
-      ('https://auth.openai.com/oauth/authorize', 'ABCD-12345'),
-      ('http://auth.openai.com/codex/device', 'ABCD-12345'),
-      ('https://example.invalid/codex/device', 'ABCD-12345'),
-      (_devicePage, null),
-      (_devicePage, 'abcd-12345'),
-      (_devicePage, 'Call 555-0100'),
-      (_devicePage, 'ABCD-12345\nMORE'),
+    _desk('the opaque page in place of the one that returns here', (desk) {
+      desk.startsWith({..._claude, 'url': _claudeCodePage});
+      expect(desk.signIn.failure, notItsPage);
+      expect(desk.opened, isEmpty);
+    });
+
+    const notCodex = 'That sign-in page isn\'t Codex\'s. Try again.';
+    for (final (url, code, line) in [
+      ('$_devicePage/', 'ABCD-12345', update),
+      ('https://example.invalid/codex/device', 'ABCD-12345', update),
+      ('http://auth.openai.com/codex/device', 'ABCD-12345', notCodex),
+      (_devicePage, null, notCodex),
+      (_devicePage, 'abcd-12345', notCodex),
+      (_devicePage, 'Call 555-0100', notCodex),
+      (_devicePage, 'ABCD-12345\nMORE', notCodex),
     ]) {
       _desk('one-time code $url $code', engine: 'codex', portTaken: true, (
         desk,
@@ -733,10 +757,7 @@ void main() {
         unawaited(desk.signIn.start());
         desk.async.flushMicrotasks();
         expect(desk.signIn.step, SignInStep.failed);
-        expect(
-          desk.signIn.failure,
-          'That sign-in page isn\'t Codex\'s. Try again.',
-        );
+        expect(desk.signIn.failure, line);
         expect(desk.signIn.userCode, isNull);
         desk.expectOver();
       });
@@ -861,6 +882,89 @@ void main() {
       desk.expectOver();
     });
 
+    void finishing(_Desk desk) {
+      desk.startsWith(_claude);
+      desk.answers(_checking);
+      desk.ports.single.catches(_redirect);
+      desk.async.flushMicrotasks();
+      desk.leave();
+    }
+
+    for (final (name, answer) in [
+      ('done', _done),
+      ('refused', {'error': 'SIGN_IN_FAILED', 'detail': 'Made up.'}),
+      ('ended there', _expired),
+    ]) {
+      _desk('looks at one left finishing until it is $name', followed: true, (
+        desk,
+      ) {
+        finishing(desk);
+        final before = desk.asked.length;
+        desk.look();
+        desk.look();
+        expect(desk.asked.skip(before), [
+          for (var i = 0; i < 2; i++)
+            {
+              'operationId': desk.asked.first['operationId'],
+              'account': 'account-b',
+            },
+        ]);
+        expect(desk.ports.single.closed, isTrue);
+        expect(desk.over, 0);
+        desk.answers(answer);
+        desk.look();
+        expect(desk.over, 1);
+        expect(desk.cancels, isEmpty);
+        desk.expectOver();
+        expect(desk.over, 1);
+      });
+    }
+
+    _desk('sends what the page gave no more', followed: true, (desk) {
+      desk.startsWith(_claude);
+      desk.answers(_away);
+      desk.ports.single.catches(_redirect);
+      desk.async.flushMicrotasks();
+      final before = desk.asked.length;
+      desk.leave();
+      // Nobody takes it: for the time it had, and no cancel, as it may be finishing there.
+      desk.async.elapse(AccountSignIn.takesWithin);
+      expect(desk.asked.length, greaterThan(before));
+      expect(
+        desk.asked.skip(before).any((each) => each.containsKey('callback')),
+        isFalse,
+      );
+      expect((desk.over, desk.cancels), (1, isEmpty));
+      desk.expectOver();
+    });
+
+    _desk('one let go is looked at no more', followed: true, (desk) {
+      desk.startsWith(_claude);
+      // With its panel open it goes on.
+      desk.signIn.letGo();
+      expect(desk.signIn.step, SignInStep.browser);
+      desk.answers(_checking);
+      desk.ports.single.catches(_redirect);
+      desk.async.flushMicrotasks();
+      desk.leave();
+      desk.signIn.letGo();
+      desk.expectOver();
+    });
+
+    for (final (name, reach) in <(String, void Function(_Desk))>[
+      ('cancelled', (desk) => desk.startsWith(_claude)),
+      ('done', (desk) => desk.startsWith(_done)),
+      ('failed', (desk) => desk.startsWith(_expired)),
+    ]) {
+      _desk('is told of one $name, once', followed: true, (desk) {
+        reach(desk);
+        expect(desk.over, 0);
+        desk.leave();
+        expect(desk.over, 1);
+        desk.expectOver();
+      });
+    }
+
     _desk('asks nothing of one that is over', (desk) {
       desk.startsWith(_done);
       desk.leave();
@@ -942,7 +1046,7 @@ void main() {
       final port = free.port;
       await free.close();
       final page =
-          'https://claude.com/cai/oauth/authorize?client_id=made-up&redirect_uri='
+          'https://claude.com/cai/oauth/authorize?client_id=$_claudeClient&redirect_uri='
           '${Uri.encodeQueryComponent('http://localhost:$port/callback')}&state=the-state';
       // The browser: signed in already, so it returns at once.
       browserOpener = (url) async {
@@ -1009,7 +1113,10 @@ void main() {
       for (final answer in [
         {'error': 'SIGN_IN_FAILED', 'detail': 'made-up words of $_claudePage'},
         {'error': 'made-up words of $_claudePage'},
-        {..._claude, 'url': 'https://example.invalid/made-up'},
+        {
+          ..._claude,
+          'url': _claudePage.replaceFirst('claude.com', 'made-up.invalid'),
+        },
       ]) {
         final desk = _Desk(async)..startsWith(answer);
         expect(desk.signIn.step, SignInStep.failed);
@@ -1019,6 +1126,7 @@ void main() {
     });
     final said = stream.entries.map((entry) => entry.message).join('\n');
     expect(said, contains('SIGN_IN_FAILED'));
+    expect(said, contains('claude · page refused · host'));
     expect(said, isNot(contains('made-up')));
     expect(said, isNot(contains('http')));
   });

@@ -31,16 +31,34 @@ const _computer = 'Mac Studio';
 const _starting = <String, dynamic>{'state': 'starting'};
 const _done = <String, dynamic>{'state': 'done'};
 
-/// They name no port to wait on: on another computer Claude's goes on by its code and Codex's by a one-time one.
+/// Every port here is taken ([_NoPort]): on another computer Claude's goes on by its code and Codex's by a one-time one.
 const _claudePage = <String, dynamic>{
   'state': 'page',
-  'url': 'https://claude.com/cai/oauth/authorize?state=the-state',
-  'codeUrl': 'https://claude.ai/oauth/authorize?z-made-up',
+  'url':
+      'https://claude.com/cai/oauth/authorize?client_id=9d1c250a-e61b-44d9-88ed-5944d1962f5e'
+      '&redirect_uri=http%3A%2F%2Flocalhost%3A4567%2Fcallback&state=the-state',
+  'codeUrl': 'https://claude.ai/oauth/authorize?z-made-up_page_that_ends_on_a_code-0123456789',
 };
 const _codexPage = <String, dynamic>{
   'state': 'page',
-  'url': 'https://auth.openai.com/oauth/authorize?state=the-state',
+  'url':
+      'https://auth.openai.com/oauth/authorize?client_id=app_EMoamEEZ73f0CkXaXp7hrann'
+      '&redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback&state=the-state',
 };
+const _checking = <String, dynamic>{'state': 'checking'};
+
+/// No port of this computer is opened by a test.
+final class _NoPort extends IOOverrides {
+  @override
+  Future<ServerSocket> serverSocketBind(
+    dynamic address,
+    int port, {
+    int backlog = 0,
+    bool v6Only = false,
+    bool shared = false,
+  }) async => throw const SocketException('taken', osError: OSError('', 48));
+}
+
 const _devicePage = <String, dynamic>{
   'state': 'page',
   'url': 'https://auth.openai.com/codex/device',
@@ -377,6 +395,8 @@ class _Desk {
 
 void main() {
   setUpAll(() => loadCaptureFonts(_captureDir));
+  setUp(() => IOOverrides.global = _NoPort());
+  tearDown(() => IOOverrides.global = null);
 
   /// [body] on this computer, and on another.
   void both(
@@ -648,6 +668,85 @@ void main() {
       service.signIn = (_) => _claudePage;
       await desk.choose('work', 'Work', 'Sign in again');
       expect(find.text('Sign in to Work · $_computer'), findsOneWidget);
+    });
+
+    both('closed while it is finishing, its row shows what came of it', (
+      tester,
+      here,
+    ) async {
+      for (final leaves in [false, true]) {
+        final service = _Service(
+          claude: [
+            _default(),
+            _work(state: 'out'),
+          ],
+        )..signIn = (_) => _claudePage;
+        final desk = _Desk(tester, service, here: here);
+        await desk.show();
+        await desk.tap(desk.within('work', find.text('Sign in')));
+        service.signIn = (_) => _checking;
+        await tester.pump(AccountSignIn.lookEvery);
+        await desk.settle();
+        expect(find.text('Finishing…'), findsOneWidget);
+        final lists = service.of('accounts_list').length;
+        if (leaves) {
+          desk.leave();
+          await desk.settle();
+        } else {
+          await desk.tap(find.text('Close'));
+          desk.has('work', 'Sign in to see usage');
+        }
+        expect(desk.panel, findsNothing);
+        await tester.pump(AccountSignIn.lookEvery * 5);
+        expect(service.of('accounts_list'), hasLength(lists));
+
+        service
+          ..signIn = ((_) => _done)
+          ..claude = [_default(), _work()];
+        await tester.pump(AccountSignIn.lookEvery);
+        await desk.settle();
+        expect(service.cancels, 0);
+        expect(service.of('accounts_list'), hasLength(lists + 1));
+        expect(service.of('accounts_list').last['refresh'], 'work');
+        if (!leaves) desk.has('work', '61% used');
+        final asked = service.asked.length;
+        await tester.pump(AccountSignIn.lasts);
+        expect(service.asked, hasLength(asked));
+        await tester.pumpWidget(const SizedBox());
+      }
+    });
+
+    both('closed while it is finishing on a computer that goes ends there', (
+      tester,
+      here,
+    ) async {
+      final service = _Service(claude: [_default(), _work()])
+        ..signIn = (_) => _checking;
+      final desk = _Desk(tester, service, here: here);
+      await desk.show();
+      await desk.choose('work', 'Work', 'Sign in again');
+      await desk.tap(find.text('Close'));
+      await desk.goOff();
+      final asked = service.asked.length;
+      await tester.pump(AccountSignIn.lasts);
+      expect(service.asked, hasLength(asked));
+    });
+
+    both('to an account removed meanwhile says so, and the list is read', (
+      tester,
+      here,
+    ) async {
+      final service = _Service()
+        ..signIn = (_) => const {'error': 'ACCOUNT_NOT_FOUND'};
+      final desk = _Desk(tester, service, here: here);
+      await desk.show();
+      await desk.choose('work', 'Work', 'Sign in again');
+      expect(find.text('That account was removed.'), findsOneWidget);
+      expect(find.text('Try again'), findsNothing);
+      service.claude = [_default()];
+      await desk.tap(find.text('Close'));
+      expect(desk.row('work'), findsNothing);
+      expect(service.cancels, 0);
     });
 
     both('to an account of another computer adds it here once', (

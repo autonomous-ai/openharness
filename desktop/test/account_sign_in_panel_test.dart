@@ -16,16 +16,21 @@ import 'package:harness/widgets/desktop_prompt_surface.dart';
 
 import 'support/capture.dart';
 
-const _claudeCodePage = 'https://claude.ai/oauth/authorize?z-made-up';
+const _claudeCodePage =
+    'https://claude.ai/oauth/authorize?z-made-up_page_that_ends_on_a_code-0123456789';
 const _devicePage = 'https://auth.openai.com/codex/device';
 const _claude = <String, dynamic>{
   'state': 'page',
-  'url': 'https://claude.com/cai/oauth/authorize?state=the-state',
+  'url':
+      'https://claude.com/cai/oauth/authorize?client_id=9d1c250a-e61b-44d9-88ed-5944d1962f5e'
+      '&redirect_uri=http%3A%2F%2Flocalhost%3A4567%2Fcallback&state=the-state',
   'codeUrl': _claudeCodePage,
 };
 const _codex = <String, dynamic>{
   'state': 'page',
-  'url': 'https://auth.openai.com/oauth/authorize?state=the-state',
+  'url':
+      'https://auth.openai.com/oauth/authorize?client_id=app_EMoamEEZ73f0CkXaXp7hrann'
+      '&redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback&state=the-state',
   'codeUrl': null,
 };
 const _device = <String, dynamic>{
@@ -393,7 +398,6 @@ void main() {
         'Harness can\'t start Claude Code on Mac Studio.',
       ),
       ({'error': 'SIGN_IN_EXPIRED'}, 'The sign-in ended on Mac Studio.'),
-      ({'error': 'ACCOUNT_NOT_FOUND'}, 'The sign-in ended on Mac Studio.'),
       ({'error': 'SIGN_IN_FAILED'}, 'The sign-in ended on Mac Studio.'),
       ({'error': 'SIGN_IN_BUSY'}, 'Too many sign-ins. Wait a minute.'),
       ({'error': 'INVALID_REQUEST'}, 'Update Harness on Mac Studio.'),
@@ -411,6 +415,20 @@ void main() {
         expect(find.text('Sign in in your browser'), findsOneWidget);
       });
     }
+
+    testWidgets('an account removed meanwhile has nothing to try again', (
+      tester,
+    ) async {
+      final desk = _Desk()..machine = (_) => _claude;
+      await desk.show(tester);
+      desk.machine = (_) => const {'error': 'ACCOUNT_NOT_FOUND'};
+      await _look(tester);
+      expect(find.text('That account was removed.'), findsOneWidget);
+      expect(_buttons(tester), ['Close']);
+      await _press(tester, 'Close');
+      expect(find.byType(SignInPanel), findsNothing);
+      expect(desk.signedIn, isFalse);
+    });
 
     testWidgets('no answer', (tester) async {
       final desk = _Desk()..machine = (_) => const {'error': 'UNAVAILABLE'};
