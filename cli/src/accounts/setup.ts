@@ -7,7 +7,7 @@
  */
 import { createHash } from 'node:crypto'
 import type { Stats } from 'node:fs'
-import { lstat, mkdir, readdir, readlink, realpath, stat, unlink } from 'node:fs/promises'
+import { lstat, mkdir, readdir, readlink, realpath, rename, rm, stat, unlink } from 'node:fs/promises'
 import { dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path'
 import { openTranscript } from '../engines/kit/transcriptOpen.js'
 import { pooled } from '../lib/github.js'
@@ -168,14 +168,55 @@ async function bringSetup(id: string, engine: AccountEngine, home: string, part:
       return true
     }
 
+    /** What Harness wrote or looked at below [folder], by path. */
+    const below = (folder: string): Map<string, string> => new Map([...record.files]
+      .flatMap(([path, { hash }]) => hash !== undefined && path.startsWith(`${folder}/`) ? [[path, hash]] : []))
+
+    /** Whether all that is below [folder] is as Harness wrote it, with nothing beside it and nothing gone. */
+    async function isAsWritten(folder: string): Promise<boolean> {
+      const wrote = below(folder)
+      for (const entry of await readdir(join(home, folder), { recursive: true, withFileTypes: true })) {
+        if (entry.isDirectory()) continue
+        const at = join(entry.parentPath, entry.name), path = relative(home, at).split(sep).join('/')
+        if (await hashThere(at) !== wrote.get(path)) return false
+        wrote.delete(path)
+      }
+      return wrote.size === 0
+    }
+
+    /** Puts the link at [path] in the place of the folder that was copied there. The copy is whole beside it until the link
+     *  is there, and back at the next call when this one is cut short: a half of it would look like the account's doing. */
+    async function replaceFolder(path: string, { target, folder }: NonNullable<Found['link']>): Promise<void> {
+      if (!await isAsWritten(path)) throw Object.assign(new Error('OWN_FOLDER'), { code: 'OWN_FOLDER' })
+      const to = join(home, path), aside = asideOf(to)
+      await rename(to, aside)
+      try { await makeLink(target, to, folder) } catch (error) {
+        await rename(aside, to)
+        throw error
+      }
+      await forgetCopied(path)
+    }
+    async function forgetCopied(path: string): Promise<void> {
+      for (const copied of below(path).keys()) record.files.delete(copied)
+      await rm(asideOf(join(home, path)), { recursive: true, force: true })
+    }
+
     async function bringFile({ path, from, size, time, link, cut }: ToCopy): Promise<void> {
       const was = record.files.get(path)?.hash
       const to = join(home, path)
       let hash = was ?? OWN
       if (await isOpen(posix.dirname(path))) {
         if (cut) await removePart(to)
+        if (cut && link && await thereOrNot(lstat(asideOf(to)))) {
+          if (await thereOrNot(lstat(to))) await forgetCopied(path)
+          else await rename(asideOf(to), to)
+        }
         const there = await hashThere(to)
-        if (there === was) {
+        if (link && there === null) {
+          await replaceFolder(path, link)
+          hash = hashOfLink(link.target)
+          changed++
+        } else if (there === was && !(link && there === undefined && below(path).size)) {
           if (link) {
             await makeLink(link.target, to, link.folder)
             hash = hashOfLink(link.target)
@@ -334,6 +375,9 @@ function parseRecord(text: string): SetupRecord {
     merged: new Map(Object.entries(merged).map(([name, { hashes, ...look }]) => [name, { ...look, hashes: new Map(Object.entries(hashes)) }])),
   }
 }
+
+/** Where a copied folder waits while the link that takes its place is made. */
+const asideOf = (to: string): string => `${to}.harness-aside`
 
 async function saveRecord(file: string, { files, merged }: SetupRecord): Promise<void> {
   await mkdir(dirname(file), { recursive: true, mode: 0o700 })

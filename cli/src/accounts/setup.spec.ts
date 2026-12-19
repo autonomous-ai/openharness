@@ -347,11 +347,12 @@ describe('links in System default', () => {
       ['deleted', () => rmSync(join(home, 'skills/a/scripts/run.sh'))],
       ['put in its place as a link', () => { rmSync(join(home, 'skills/a/SKILL.md')); linkFolder(root, join(home, 'skills/a/SKILL.md')) }],
     ])('leaves it when the account has a file %s there, and says so each time', async (_, changes) => {
+      const all = () => ['skills/a', 'skills/a/scripts'].map((folder) => readdirSync(join(home, folder)).sort())
       changes()
-      const before = readdirSync(join(home, 'skills/a'), { recursive: true }).sort()
+      const before = all()
       moves()
       for (let i = 0; i < 2; i++) expect(await prepare()).toEqual(own)
-      expect([links('skills/a'), readdirSync(join(home, 'skills/a'), { recursive: true }).sort(), readdirSync(join(home, 'skills'))]).toEqual([null, before, ['a']])
+      expect([links('skills/a'), all(), readdirSync(join(home, 'skills'))]).toEqual([null, before, ['a']])
     })
 
     it('does not come back where the account deleted it', async () => {
@@ -385,6 +386,22 @@ describe('links in System default', () => {
       expect([left(), during.includes('a')]).toEqual([during, false])
       expect(await prepare()).toEqual({ changed: 1, left: 0 })
       expect([links('skills/a'), left()]).toEqual([join(person, 'dotfiles/a'), ['a']])
+    })
+
+    it('is done with when the process ended once the link was there, and follows System default back into a folder', async () => {
+      const kept = JSON.parse(readFileSync(recordFile(), 'utf8'))
+      moves()
+      await prepare()
+      const { size, time } = JSON.parse(readFileSync(recordFile(), 'utf8')).files['skills/a']
+      kept.files['skills/a'] = { size, time, begun: true }
+      writeFileSync(recordFile(), JSON.stringify(kept))
+      put('skills/a.harness-aside/SKILL.md', 'First.', home)
+      expect(await prepare()).toEqual({ changed: 0, left: 0 })
+      expect(readdirSync(join(home, 'skills'))).toEqual(['a'])
+      rmSync(join(source, 'skills/a'))
+      put('skills/a/SKILL.md', 'Third.')
+      await prepare()
+      expect([links('skills/a'), there('skills/a/SKILL.md')]).toEqual([null, 'Third.'])
     })
   })
 
