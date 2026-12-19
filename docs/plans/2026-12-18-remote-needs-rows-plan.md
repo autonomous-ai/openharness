@@ -51,25 +51,33 @@ row it would be had the agent run on A. Only its place differs. It rings by the 
    cleans it again. A pane question with a glyph the round dial lacks then reads on A as it does locally.
 4. **A's id for a remote row is `r` and 8 hex,** so Reply, ✕ and the tap toast take the remote card's routes
    (`replyPin`, `needsIgnore`, `elsewhere`).
-5. **B's diff (`RowsOut`, in `cable/noticePosts.ts`):**
-   - one posted map of at most 40 rows, the newest 40 by `at`;
-   - `sound` follows `NeedsDial`'s rule, with posting's start as the greeting: a row sounds when
-     `newAt >= since` and that `newAt` was not posted with a sound before;
-   - what was told is kept for 64 ids, past a row's leaving;
-   - a row no host took goes back out of the posted set, with its told sound, so B's next post carries it (the leader's
-     answer 4). A dial's own `told` works the same way: a row never told a dial rings when it first reaches it;
-   - a row whose post failed on the way (`RowsPosted.lost`) may be at a host all the same: its sound is forgotten too,
-     but it stays in the posted set, to be posted again or closed;
-   - a sync's answer tells every row: a row made while A's dial was out comes quiet, as a row made here with no dial
-     does (found in Task 12; parity with one computer);
-   - the first post after each `begin` carries `all: true` and the whole target, even an empty one. A then closes B's
-     other rows (answer 3). B's devices starting is the first `begin`, and a `begin` after `end` has the same gap: A
-     may hold rows B forgot.
+5. **B's rows at each host (`RowsOut`, in `cable/noticePosts.ts`).** Changed on 2026-12-19 after the review; it replaces
+   Task 5's `RowsOut` and `postRows` as first built, "answered" and "the leader's answer 4" with them.
+   - The target is the newest 40 rows by `at`. `RowsOut` posts and closes them itself; `NoticePosts` has the cards only.
+   - For each host it keeps what that host may hold (the card it took, or "may hold it, not known how"), what it was
+     told (by `newAt`, and whether it surely heard; 64 ids, past a row's leaving), and whether it is owed every row.
+   - A host is asked one thing at a time: a close of what went, then a post of what it has not taken as it is. What
+     changes meanwhile goes after the answer. So no late answer or crossing has to be told apart.
+   - `sound` follows `NeedsDial`'s rule, with the host's coming as the greeting: a row sounds when `newAt >= since` and
+     that host did not surely hear that `newAt`. One whose answer never came is sent with its sound again, and A rings
+     it once. A post that carried no sound and was lost changes nothing of it.
+   - A row new again under its id, which the host may hold, is closed there first, then posted with its sound.
+   - A menu in its quota row's place was told as that row was.
+   - **What is owed goes again by itself (the leader's decision, 2026-12-19).** A limited or lost row, an owed `all` or
+     a close with no answer arms that host's one timer: 1 s, doubling to 60 s, back to 1 s once nothing is owed. A
+     change goes at once, with what is owed. No timer while the link is down (the lane's `gone`, or the live list's
+     offline after a lost ask): its return sends what is owed once. None after a refusal or `dial: false`: the next
+     change, the link's return or a sync asks again.
+   - The first post to a host that came, and the one after its sync, carries `all: true` and the whole target, even an
+     empty one, until a host with a dial answers it. A then closes B's other rows (answer 3).
+   - A sync's answer tells every row: one made while A's dial was out comes quiet, as a row made here with no dial does
+     (found in Task 12; parity with one computer). A leaves the answer's rows out when a post, a close or a ✕ landed
+     since it asked (`RemoteNotices.synced`).
 
    It lives in `noticePosts.ts`, not a new file. `scripts/ci-plan.py` already maps that file to
    `notifyAcrossMachines.e2e.ts`, and a new file would need a change to the planner's script (two reviews).
 6. **A sync's answer carries all of B's rows** (restored, at most 40), not only those A lacks. A held row that a lost post
-   left stale is then refreshed in place.
+   left stale is then refreshed in place. Every row is posted once more after it, quiet (Decision 5).
 7. **A ties B's pane question row to the fleet's frame** by B's agent id and the row id. The row id is `q` and the first
    8 hex of the sha256 of the fleet frame's `requestId`, as `Needs.pane` makes it.
 8. **A press is counted where it is pressed (A),** as a remote card's ✕ is. B's answer path counts nothing.
@@ -115,17 +123,21 @@ row it would be had the agent run on A. Only its place differs. It rings by the 
   - an older host ignores `rows`, `heldRows` and `goneRows`;
   - a rows-only post has `cards: []`, which an older host refuses (logged on B by kind). An `all` post is one too;
   - card posts never carry `rows`.
-- **Closes and resends** follow #5680: `NoticePosts` closes, and `NoticeSyncs` sends a sync it owes once B is alive.
-- **Logs** are fixed words only:
+- **Closes and resends:** `NoticePosts` closes a card, and `NoticeSyncs` sends a sync it owes once B is alive (#5680).
+  `RowsOut` closes a row, and sends again what a host is owed (Decision 5, 2026-12-19). No polling, and no timer while
+  nothing is owed, the link is down or the host refused.
+- **Logs** are fixed words only, and a failure's code only from a fixed list:
   - on B, `[device] row · post · <kind> · <outcome>` (`<kind>` is `all` for an empty `all` post) and
-    `[device] row · close · <code>`;
+    `[device] row · close · <code>`, each once until B's rows or hosts change;
   - on A, `[device] notice · take · <kind> · rang|quiet`;
   - never a row's line, name or ids.
 - **Counts** (Task 1):
-  - on A, `dial_remote_row_<kind>_shown`, `_rang` and `_closed`;
+  - on A, `dial_remote_row_<kind>_shown` (with a dial attached that says `needs`), `_rang` and `_closed`;
   - on A, each remote row's ring also counts `dial_ring_wait_remote`, once a need (answer 1, Decision 8);
-  - on B, `dial_row_post_<kind>` once per new or changed row card in a post, and `dial_row_post_failed` once per post
-    no host took (answer 2). A sync's answer and an empty `all` post count neither;
+  - on B, `dial_row_post_<kind>` once per new or changed row card, however many hosts and tries, and
+    `dial_row_post_failed` once for each host that took none of the rows in its first post after a change, or after it
+    came (2026-12-19, in place of answer 2). A try after it, a post of every row with nothing new, a sync's answer and
+    an empty `all` post count neither;
   - on B, a ring count only for a dial attached on B (answer 1, Decision 8).
 - **Tests:**
   - red first, each kind's parity test included;
@@ -974,7 +986,7 @@ platforms).
    once per post no host took. Tasks 5 and 7.
 3. **B's devices restart.** B's first rows post after its start carries `all: true`, and A closes B's other rows.
    Tasks 2, 3 and 5.
-4. **Rows a host limited.** A row no host took stays out of B's posted set, so B's next post carries it. Task 5.
+4. **Rows a host limited.** A row a host did not take is owed there, and goes again by itself (Decision 5).
 5. **B's pane question.** A ✕ on the row leaves the fleet's question frame open, as on one computer; the frame closes
    with the fleet's own `questionClosed`. Task 13.
 
@@ -985,5 +997,5 @@ The plan builds what each says first; the "Else" is the other way.
 1. **B starting with no row (answer 3).** To close A's rows left from before, B sends an empty post,
    `{ cards: [], rows: [], all: true }`, which the wire then accepts (Tasks 2, 3, 5). Else those rows stay on A until
    B's first row or A's next sync.
-2. **The sound of a row no host took (answer 4).** B forgets its told sound with it, so it rings when it first reaches
-   A, as a dial's own `told` works (Task 5). Else it comes quiet when B's next post carries it.
+2. **The sound of a row a host did not take.** It is sent with its sound until that host surely heard, so it rings when
+   it first reaches A, as a dial's own `told` works (Decision 5).
