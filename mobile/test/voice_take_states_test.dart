@@ -565,6 +565,67 @@ void main() {
     });
   });
 
+  test("an old take's stop that fails late leaves the new take's mic on", () {
+    fakeAsync((async) {
+      start(async);
+      speak(async, 600);
+      final gate = recorder.stopGate = Completer<void>();
+      voice.cancel();
+      async.flushMicrotasks();
+
+      // A new take, while the old one is still leaving the mic.
+      start(async);
+      expect(voice.status, VoiceInputStatus.listening);
+      recorder.stopThrows = true;
+      gate.complete();
+      async.flushMicrotasks();
+
+      expect(recorder.cancels, 0);
+      expect(recorder.recording, isTrue);
+      final before = backend.socket.audioBytes;
+      speak(async, 300);
+      expect(backend.socket.audioBytes, before + 300 * 32);
+      voice.clear();
+    });
+  });
+
+  test("an old take's late error leaves a Retry's audio in hand", () {
+    fakeAsync((async) {
+      // A: its stop held, then dropped.
+      start(async);
+      speak(async, 400);
+      final gate = recorder.stopGate = Completer<void>();
+      unawaited(voice.submit(deliver));
+      async.flushMicrotasks();
+      voice.clear();
+
+      // B: offline, kept, and retried; its Retry held open.
+      start(async);
+      speak(async, 600);
+      backend.socket.drop();
+      batch.error = offline;
+      unawaited(voice.submit(deliver));
+      async.flushMicrotasks();
+      expect(voice.kept?.why, VoiceKeptWhy.offline);
+      batch.error = null;
+      batch.pending = Completer<String>();
+      unawaited(voice.retryKept(deliver));
+      async.flushMicrotasks();
+      expect(voice.retrying, isTrue);
+
+      // A's stop fails, late.
+      recorder.stopThrows = true;
+      gate.complete();
+      async.flushMicrotasks();
+
+      // Called off now, the Retry still keeps B for Undo.
+      voice.cancel();
+      async.flushMicrotasks();
+      expect(voice.undoable, isTrue);
+      expect(voice.kept!.length, const Duration(milliseconds: 600));
+    });
+  });
+
   test('a partial revised shorter, then grown back, is no new word', () {
     fakeAsync((async) {
       start(async);

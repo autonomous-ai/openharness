@@ -445,8 +445,9 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
         },
         onError: (Object error) {
           appLog.warn('voice', 'kept take lost', error: error);
-          // A stop that failed may have left the mic on.
-          unawaited(_recorder.cancel());
+          // A stop that failed may have left the mic on — this take's only: the recorder runs its
+          // calls in order, so a cancel for an old take would land on a new take's mic.
+          if (take == _take) unawaited(_recorder.cancel());
         },
       ),
     );
@@ -793,8 +794,8 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
       try {
         recording = await _recorder.stop();
       } catch (_) {
-        // A stop that failed may have left the mic on.
-        unawaited(_recorder.cancel());
+        // A stop that failed may have left the mic on — this take's only, as in [_keepFromMic].
+        if (take == _take) unawaited(_recorder.cancel());
         rethrow;
       }
       // Again once the mic has let go: a late buffer must not arm it for a take that is over.
