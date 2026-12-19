@@ -1,0 +1,7 @@
+[
+  { "clip": "fog", "tape": "ferry-03", "from": "00:03:05", "to": "00:03:58" },
+  { "clip": "first-wage", "tape": "mill-03", "from": "00:01:40", "to": "00:02:31" },
+  { "clip": "snow-lane", "tape": "lanes-02", "from": "00:02:10", "to": "00:03:20" },
+  { "clip": "snow-lane-short", "tape": "lanes-02", "from": "00:02:48", "to": "00:03:12" },
+  { "clip": "bread", "tape": "kitchens-01", "from": "00:00:52", "to": "00:01:36" }
+]

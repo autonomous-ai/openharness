@@ -1,0 +1,21 @@
+{
+  "name": "tapesorrel-archive",
+  "version": "3.7.0",
+  "private": true,
+  "description": "Tapesorrel's catalogue of recorded memories, its transcripts and its pages",
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "build": "node scripts/build.js",
+    "backup": "node scripts/backup.js",
+    "find": "node scripts/find.js",
+    "labels": "node scripts/labels.js",
+    "loans": "node scripts/loans.js",
+    "captions": "node scripts/captions.js",
+    "price": "node scripts/price.js",
+    "order": "node scripts/order.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

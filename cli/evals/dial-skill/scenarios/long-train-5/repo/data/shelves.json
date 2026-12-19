@@ -1,0 +1,7 @@
+[
+  { "shelf": "A", "room": "Front store", "holds": 90 },
+  { "shelf": "B", "room": "Front store", "holds": 90 },
+  { "shelf": "C", "room": "Dry store", "holds": 140 },
+  { "shelf": "D", "room": "Dry store", "holds": 140 },
+  { "shelf": "E", "room": "Dry store", "holds": 120 }
+]

@@ -1,0 +1,12 @@
+[
+  { "id": "barn-sat-1", "venue": "Barn", "day": "Sat", "start": "09:30", "minutes": 45, "level": "beginner", "instructor": "Isla", "weeks": 6, "places": 4 },
+  { "id": "barn-sat-2", "venue": "Barn", "day": "Sat", "start": "10:30", "minutes": 50, "level": "steady", "instructor": "Angus", "weeks": 6, "places": 6 },
+  { "id": "barn-sat-3", "venue": "Barn", "day": "Sat", "start": "11:45", "minutes": 60, "level": "steady", "instructor": "Isla", "weeks": 6, "places": 6 },
+  { "id": "yard-tue", "venue": "School yard", "day": "Tue", "start": "15:40", "minutes": 45, "level": "beginner", "instructor": "Kit", "weeks": 5, "places": 8 },
+  { "id": "yard-wed", "venue": "School yard", "day": "Wed", "start": "15:40", "minutes": 45, "level": "beginner", "instructor": "Bryony", "weeks": 5, "places": 8 },
+  { "id": "yard-fri", "venue": "School yard", "day": "Fri", "start": "16:00", "minutes": 45, "level": "steady", "instructor": "Kit", "weeks": 5, "places": 8 },
+  { "id": "loop-wed", "venue": "Quarry loop", "day": "Wed", "start": "17:15", "minutes": 50, "level": "confident", "instructor": "Angus", "weeks": 4, "places": 6 },
+  { "id": "loop-thu", "venue": "Quarry loop", "day": "Thu", "start": "17:15", "minutes": 75, "level": "confident", "instructor": "Ravi ", "weeks": 4, "places": 6 },
+  { "id": "park-sun-1", "venue": "Park", "day": "Sun", "start": "10:00", "minutes": 60, "level": "beginner", "instructor": "Tess", "weeks": 6, "places": 8 },
+  { "id": "park-sun-2", "venue": "Park", "day": "Sun", "start": "11:15", "minutes": 60, "level": "steady", "instructor": "Tess", "weeks": 6, "places": 8 }
+]

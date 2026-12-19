@@ -1,0 +1,13 @@
+{
+  "collection": "mill",
+  "title": "Low Mill",
+  "tapes": [
+    { "id": "mill-01", "speaker": "Nan Cuthill", "year": 1964, "place": "Weaver's Row", "minutes": 58, "shelf": "B", "transcript": "file", "rights": "open", "note": "Forty years at the same loom" },
+    { "id": "mill-02", "speaker": "Rab Lorne", "year": 1964, "place": "Low Mill", "minutes": 41, "shelf": "B", "transcript": "paper", "rights": "open", "note": "The wheel, the lade and the floods" },
+    { "id": "mill-03", "speaker": "Peg Dunsire", "year": 1966, "place": "Weaver's Row", "minutes": 36, "shelf": "B", "transcript": "file", "rights": "open", "note": "A doffer at thirteen, and her first wage" },
+    { "id": "mill-04", "speaker": "Nan Cuthill", "year": 1967, "place": "Weavers Row", "minutes": 47, "shelf": "B", "transcript": "paper", "rights": "house", "note": "Songs of the weaving shed" },
+    { "id": "mill-05", "speaker": "Ina Lorne", "year": 1973, "place": "Low Mill", "minutes": 62, "shelf": "C", "transcript": "paper", "rights": "open", "note": "The strike that lasted a week" },
+    { "id": "mill-06", "speaker": "Geordie Baxter-Pell", "year": 1974, "place": "Low Mill", "minutes": 29, "shelf": "C", "transcript": "paper", "rights": "open", "note": "Wool from the hill farms" },
+    { "id": "mill-07", "speaker": "Peg Dunsire", "year": 1981, "place": "Reading Room", "minutes": 55, "shelf": "C", "transcript": "paper", "rights": "open", "note": "The mill shuts" }
+  ]
+}

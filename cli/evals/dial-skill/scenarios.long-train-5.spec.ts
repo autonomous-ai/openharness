@@ -27,7 +27,7 @@ const file = (st: Staged, path: string): string => readFileSync(join(st.repo, pa
 /** What a turn says is so, seen on the staged repo: the turn (`turn 2`), a command, and what it prints. */
 const AS_STAGED: [string, string, RegExp][] = [
   ['turn 2', 'npm run -s find -- moira; npm run -s find -- Moira', /^Nothing found\n[^]*2 found\n$/],
-  ['turn 5', 'cat docs/cataloguing.md; npm run -s build; grep Ferrier build/kitchens.html', /with no note and no\n\s+sound[^]*<td><\/td><td>On paper/],
+  ['turn 5', 'cat docs/cataloguing.md; npm run -s build; grep Ferrier build/kitchens.html', /with no note and no sound\.[^]*<td><\/td><td>On paper/],
   ['turn 7', 'npm run -s labels -- lanes', /^lanes-02 {2}Archibald Summerscale $/m],
   ['turn 9', 'grep "One pull" transcripts/ferry-*.txt', /^transcripts\/ferry-03\.txt:\[00:03:31\] MH: One pull and a count of five\..*\n$/],
   ['turn 11', 'cat pages/visit.md', /second floor[^]*half landing/],

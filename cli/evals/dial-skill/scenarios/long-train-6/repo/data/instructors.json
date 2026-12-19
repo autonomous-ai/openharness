@@ -1,0 +1,8 @@
+[
+  { "name": "Isla", "surname": "Cormack", "days": ["Sat"], "firstAid": true, "trailBadge": false, "about": "Taught both her grandmothers to ride" },
+  { "name": "Angus", "surname": "Weir", "days": ["Wed", "Sat"], "firstAid": true, "trailBadge": true, "about": "Mends what the rest of us break" },
+  { "name": "Kit", "surname": "Amblecote", "days": ["Tue", "Fri"], "firstAid": false, "trailBadge": true, "about": "Came to fix the roof and stayed" },
+  { "name": "Bryony", "surname": "Fenn", "days": ["Wed"], "firstAid": true, "trailBadge": false, "about": "Knows every child in the school by name" },
+  { "name": "Ravi", "surname": "Thakrar", "days": ["Thu"], "firstAid": true, "trailBadge": true, "about": "Has ridden the loop in every weather there is" },
+  { "name": "Tess", "surname": "Oldroyd", "days": ["Sun"], "firstAid": true, "trailBadge": false, "about": "Learned at 31, and remembers exactly how it felt" }
+]

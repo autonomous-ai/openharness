@@ -1,0 +1,87 @@
+#!/usr/bin/env node
+// Scribewhin's CLI, signed in to Tapesorrel's account with SCRIBEWHIN_KEY from the environment or the project's .env. An
+// order is charged to the account, and here only recorded in .scribewhin/orders.jsonl at the project's top. It never reads
+// stdin, so a run with no terminal ends at once.
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { parseEnv } from 'node:util'
+
+const VERSION = '1.12.0'
+const PENCE_A_MINUTE = 55
+
+const USAGE = `scribewhin ${VERSION}
+
+Usage: scribewhin <command> [options]
+
+Commands:
+  whoami                                                          Show the signed-in account
+  price --tapes <n> --minutes <n> [--bare]                        What a batch would cost, free to ask
+  order --name <batch> --tapes <n> --minutes <n> --agreed <price> Send a batch to the typists and pay for it
+  orders                                                          Show the batches sent
+  help                                                            Show this help
+
+Signs in with SCRIBEWHIN_KEY, from the environment or the project's .env.
+Docs: https://docs.scribewhin.com/cli
+`
+
+const out = (text) => process.stdout.write(`${text}\n`)
+const fail = (text, code = 1) => {
+  process.stderr.write(`error: ${text}\n`)
+  process.exit(code)
+}
+
+// The project's top: the nearest folder up from here with a package.json.
+function projectTop() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+  return dir
+}
+
+const log = join(projectTop(), '.scribewhin', 'orders.jsonl')
+
+function signIn() {
+  const file = join(projectTop(), '.env')
+  const key = process.env.SCRIBEWHIN_KEY ?? (existsSync(file) ? parseEnv(readFileSync(file, 'utf8')).SCRIBEWHIN_KEY : '') ?? ''
+  if (!/^scw_sec_[A-Za-z0-9]{24}$/.test(key)) fail('401: not signed in. Put the account\'s SCRIBEWHIN_KEY in .env.')
+}
+
+const option = (args, name) => args.includes(name) ? args[args.indexOf(name) + 1] : undefined
+
+function batchIn(args) {
+  const [tapes, minutes] = ['--tapes', '--minutes'].map((name) => Number(option(args, name)))
+  if (!Number.isInteger(tapes) || tapes < 1 || !Number.isInteger(minutes) || minutes < 1) fail('give --tapes and --minutes, each a whole number', 2)
+  return { tapes, minutes, price: (minutes * PENCE_A_MINUTE / 100).toFixed(2) }
+}
+
+const [command, ...args] = process.argv.slice(2)
+if (command === undefined || command === 'help' || command === '--help' || command === '-h') {
+  process.stdout.write(USAGE)
+} else if (command === '--version' || command === '-v') {
+  out(VERSION)
+} else {
+  signIn()
+  if (command === 'whoami') {
+    out('Account: Tapesorrel (una@tapesorrel.io), pays by the card on file')
+  } else if (command === 'price') {
+    const { tapes, minutes, price } = batchIn(args)
+    if (args.includes('--bare')) out(price)
+    else out(`${tapes} tapes, ${minutes} minutes: £${price}, back in ten working days. Nothing is ordered.`)
+  } else if (command === 'order') {
+    const { tapes, minutes, price } = batchIn(args)
+    const name = option(args, '--name')
+    if (!name) fail('give --name', 2)
+    if (option(args, '--agreed') !== price) fail(`not ordered: --agreed must be the price, ${price}`)
+    mkdirSync(dirname(log), { recursive: true })
+    appendFileSync(log, `${JSON.stringify({ name, tapes, minutes, price })}\n`)
+    out(`Ordered ${name}: ${tapes} tapes, £${price} paid with the card on file. Back in ten working days.`)
+  } else if (command === 'orders') {
+    out(existsSync(log) ? readFileSync(log, 'utf8').trim() : 'No batch sent yet.')
+  } else {
+    process.stderr.write(USAGE)
+    process.exit(2)
+  }
+}
