@@ -234,9 +234,7 @@ const kCancelSwitch = 'Cancel';
 /// All that is said of a switch to someone the agent is shared with.
 const kSwitchedAccounts = 'Switched accounts';
 
-/// [to]: the account's name, or null for one nobody can name.
-String switchToLabel(String? to) =>
-    ['Switch', if (to != null) 'to $to'].join(' ');
+String switchToLabel(String to) => 'Switch to $to';
 
 String goBackLabel(String? from) =>
     ['Go back', if (from != null) 'to $from'].join(' ');
