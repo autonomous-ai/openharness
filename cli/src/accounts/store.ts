@@ -4,8 +4,8 @@
  *   places and numbers (shared.ts), also of accounts only other computers have; the limits set aside here, and when one
  *   was last picked; and what each linked computer last said. An account is its key there: no email, organization, plan
  *   or login.
- * - `accounts-state.json`: the cooldowns, and of each agent the stops that were answered, its switch under way and when the
- *   person picked an account for it.
+ * - `accounts-state.json`: the cooldowns, of each agent the stops that were answered, its switch under way and when the
+ *   person picked an account for it, and the last of what happened to the agents (events.ts).
  *
  * Read once at the start, then answered from memory. Each change is written in turn, and its promise ends once it is on
  * the disk: one whose write fails changes nothing.
@@ -25,17 +25,19 @@ import { errorKind } from '../lib/log.js'
 import { warmLoginShellEnvironment } from '../lib/loginShellEnv.js'
 import { AtomicWriteUnconfirmed, atomicWriteJsonAsync, jsonObject, probeState, requireState } from '../lib/secureState.js'
 import { answered, isNoAnswer, noAnswer } from './answered.js'
+import type { LabelledLimit } from './events.js'
 import { newest, untilOf } from './rules.js'
 import {
   AHEAD_MAX_MS, byPlace, changeAt, dealt, fields, isName, KEY, merged, numbersOf, SHARED_MAX, sharedFrom,
 } from './shared.js'
 import type {
-  Account, AccountEngine, Cooldown, Heard, LimitWindow, SharedAccount, Stop, SwitchBy, SwitchRecord, UsageWindow,
+  Account, AccountEngine, Cooldown, Heard, LimitWindow, SharedAccount, Stop, SwitchBy, SwitchRecord, SwitchWhy, UsageWindow,
 } from './types.js'
 
 const ENGINES: readonly AccountEngine[] = ['claude', 'codex']
 const SWITCH_BY: readonly SwitchBy[] = ['tap', 'agent', 'auto']
 const STEPS: readonly SwitchRecord['step'][] = ['waiting', 'copying', 'restarting', 'saying']
+const LIMITS: readonly LabelledLimit['window'][] = ['5h', 'week', 'model', 'other']
 const WINDOWS: readonly LimitWindow[] = ['five_hour', 'seven_day', 'model']
 const ACCOUNTS_FILE = 'accounts.json'
 const STATE_FILE = 'accounts-state.json'
@@ -44,6 +46,9 @@ const COOLDOWNS_MAX = 64
 const AGENTS_MAX = 256
 /** A switch that long under way is over, whatever became of it. */
 const SWITCH_MS = 24 * 60 * 60_000
+/** Of what happened to the agents: the last ones, none longer ago than this. */
+const EVENTS_MAX = 64
+const EVENTS_MS = 24 * 60 * 60_000
 /** Of one linked computer: accounts an engine, and readings of each. */
 const HEARD_ACCOUNTS_MAX = 32
 const HEARD_WINDOWS_MAX = 8
@@ -58,6 +63,15 @@ export interface DefaultsDeps {
 
 /** What a session launches with. The shell may take 5 s to say its own, so no start waits for it. */
 export const launchEnv = async (): Promise<NodeJS.ProcessEnv> => ({ ...process.env, ...await warmLoginShellEnvironment() })
+
+/** What happened to an agent. Its accounts by their ids, null where that isn't known: they are called by what they are called as it
+ *  is told. `at` is the stop's own time, or when the switch ended. */
+export type KeptEvent = { seq: number; agentId: string; at: number; account: string | null } & (
+  | { kind: 'limit'; limit: LabelledLimit }
+  | { kind: 'switched' | 'not_switched'; by: SwitchBy; from?: string; to?: string; why?: SwitchWhy }
+)
+type Unnumbered<T> = T extends unknown ? Omit<T, 'seq'> : never
+export type NewEvent = Unnumbered<KeptEvent>
 
 export interface StoreDeps extends DefaultsDeps {
   machineId: string
@@ -106,8 +120,8 @@ export interface AccountStore {
   limits(now: number): Cooldown[]
   /** What another computer is told: the ended ones too, as one that missed an end would bring that limit back. */
   held(now: number): Cooldown[]
-  /** The ones that changed anything. */
-  cool(entries: readonly Cooldown[], now: number): Promise<Cooldown[]>
+  /** The ones that changed anything. [events] are kept in the same write. */
+  cool(entries: readonly Cooldown[], now: number, events?: readonly NewEvent[]): Promise<Cooldown[]>
   /** When the person last picked an account for that agent. 0: never. The one in use here is for agents that start. */
   pickedAt(agentId: string): number
   pickFor(agentId: string, at: number): Promise<void>
@@ -117,7 +131,15 @@ export interface AccountStore {
   switches(now: number): SwitchRecord[]
   /** In place of the one that agent has. */
   saveSwitch(record: SwitchRecord): Promise<void>
-  endSwitch(agentId: string): Promise<void>
+  /** [events] are kept in the same write. */
+  endSwitch(agentId: string, events?: readonly NewEvent[]): Promise<void>
+  /** What no other write takes along. */
+  happened(events: readonly NewEvent[]): Promise<void>
+  /** The last of what happened to the agents, in the order it was kept, each told once: a stop is read again after a restart, and in the
+   *  copy that a switch makes. */
+  events(now: number): KeptEvent[]
+  /** The number of the last one that was kept, also once it has gone. */
+  seq(): number
   /** [agentIds]: those that are there. What is kept of any other goes. */
   onlyAgents(agentIds: readonly string[]): Promise<void>
   /** What a linked computer said, in place of all it said before. Of an account it still names the newest readings stay
@@ -162,7 +184,7 @@ interface Accounts {
 interface PickedFor { agentId: string; at: number }
 /** An answered stop, until it would count no more. */
 interface Handled { id: string; agentId: string; until: number }
-interface State { cooldowns: Cooldown[]; picks: PickedFor[]; handled: Handled[]; switches: SwitchRecord[] }
+interface State { cooldowns: Cooldown[]; picks: PickedFor[]; handled: Handled[]; switches: SwitchRecord[]; events: KeptEvent[]; seq: number }
 
 export function createAccountStore(dataDir: string, deps: StoreDeps): AccountStore {
   const accounts = stateFile<Accounts>(join(dataDir, ACCOUNTS_FILE), (value) => accountsFrom(value, deps))
@@ -350,7 +372,7 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
     },
     limits,
     held,
-    cool: (entries, now) => change(state, (draft) => {
+    cool: (entries, now, events = []) => change(state, (draft) => {
       const before = draft.cooldowns
       const after = before.filter((each) => each.until > now)
       for (const each of cooldownsFrom(entries, now)) {
@@ -359,6 +381,7 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
         else after[mine] = laterOf(after[mine], each)
       }
       draft.cooldowns = lastEnding(after)
+      addEvents(draft, events, now)
       return draft.cooldowns.filter((each) => !before.some((one) => isDeepStrictEqual(one, each)))
     }),
     pickedAt: (agentId) => state.kept().picks.find((each) => each.agentId === agentId)?.at ?? 0,
@@ -375,12 +398,18 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
       const at = draft.switches.findIndex((each) => each.agentId === record.agentId)
       draft.switches = newestAgents(at < 0 ? [...draft.switches, record] : draft.switches.with(at, record))
     }),
-    endSwitch: (agentId) => change(state, (draft) => {
+    endSwitch: (agentId, events = []) => change(state, (draft) => {
       draft.switches = draft.switches.filter((each) => each.agentId !== agentId)
+      addEvents(draft, events, deps.now())
     }),
+    happened: (events) => change(state, (draft) => { addEvents(draft, events, deps.now()) }),
+    events: (now) => recent(state.kept().events, now),
+    seq: () => state.kept().seq,
     onlyAgents: (agentIds) => change(state, (draft) => {
       const there = new Set(agentIds), isThere = (each: { agentId: string }) => there.has(each.agentId)
-      Object.assign(draft, { picks: draft.picks.filter(isThere), handled: draft.handled.filter(isThere), switches: draft.switches.filter(isThere) })
+      Object.assign(draft, {
+        picks: draft.picks.filter(isThere), handled: draft.handled.filter(isThere), switches: draft.switches.filter(isThere), events: draft.events.filter(isThere),
+      })
     }),
     heard: (entry) => change(accounts, (draft) => {
       const said = heardFrom(entry, deps.now() + AHEAD_MAX_MS)
@@ -614,6 +643,19 @@ const newestAgents = <T extends { at: number }>(all: readonly T[]): T[] => {
   return all.filter((each) => !oldest.has(each))
 }
 
+const recent = (events: readonly KeptEvent[], now: number): KeptEvent[] => events.filter(({ at }) => at > now - EVENTS_MS)
+
+/** Adds what happened but for what is there already, is over a day old, or is from before the first of a full list: that one was
+ *  there, and has gone. */
+function addEvents(draft: State, events: readonly NewEvent[], now: number): void {
+  for (const event of events) {
+    const { agentId, kind, at } = event, kept = recent(draft.events, now)
+    if (at <= now - EVENTS_MS || kept.some((each) => each.agentId === agentId && each.kind === kind && each.at === at)) continue
+    if (kept.length === EVENTS_MAX && kept.every((each) => each.at > at)) continue
+    draft.events = [...kept, { seq: ++draft.seq, ...event }].slice(-EVENTS_MAX)
+  }
+}
+
 /** Two words of one limit: each part's latest, so that every computer makes the same of them, whichever it hears first. */
 const laterOf = (a: Cooldown, b: Cooldown): Cooldown =>
   cooldown({ ...a, until: Math.max(a.until, b.until) }, Math.max(a.hitAt, b.hitAt), Math.max(a.ended ?? -1, b.ended ?? -1))
@@ -648,6 +690,7 @@ function accountsFrom(value: Record<string, unknown>, deps: StoreDeps): Accounts
 }
 
 const stateFrom = (value: Record<string, unknown>, now: number): State => ({
+  ...eventsFrom(value),
   cooldowns: cooldownsFrom(value.cooldowns, now),
   picks: items(value.picks).flatMap((entry) => {
     const { agentId, at } = fields(entry)
@@ -669,6 +712,27 @@ function switchFrom(entry: unknown): SwitchRecord | null {
     agentId, engine, stop, from, to, by: by as SwitchBy, named: named === true, self: self === true, mayEnd: mayEnd === true,
     step: step as SwitchRecord['step'], said: said === true, creationId, inputId, at,
   }
+}
+
+/** A file from before there were any has none, and the next one is the first. */
+function eventsFrom(value: Record<string, unknown>): Pick<State, 'events' | 'seq'> {
+  const events = items(value.events).flatMap((entry) => eventFrom(entry) ?? []).sort((a, b) => a.seq - b.seq).slice(-EVENTS_MAX)
+  return { events, seq: Math.max(isTime(value.seq, ANY_TIME) ? value.seq : 0, events.at(-1)?.seq ?? 0) }
+}
+
+function eventFrom(entry: unknown): KeptEvent | null {
+  const { seq, agentId, at, account, kind, limit, by, from, to, why } = fields(entry)
+  if (!isTime(seq, ANY_TIME) || !isId(agentId) || !isTime(at, ANY_TIME) || account !== null && !isId(account)) return null
+  const its = { seq, agentId, at, account }
+  if (kind === 'limit') {
+    const { window, model, resetsAt } = fields(limit)
+    if (!LIMITS.includes(window as LabelledLimit['window']) || resetsAt !== null && !isTime(resetsAt, ANY_TIME)) return null
+    return { ...its, kind, limit: { window: window as LabelledLimit['window'], ...(typeof model === 'string' && isName(model) ? { model } : {}), resetsAt } }
+  }
+  // A later version may know another reason: it is a word all the same.
+  if (kind !== 'switched' && kind !== 'not_switched' || !SWITCH_BY.includes(by as SwitchBy)) return null
+  const reason = typeof why === 'string' && /^[a-z_]{1,32}$/.test(why) ? { why: why as SwitchWhy } : {}
+  return { ...its, kind, by: by as SwitchBy, ...(isId(from) ? { from } : {}), ...(isId(to) ? { to } : {}), ...reason }
 }
 
 function folderFrom(entry: unknown): Folder | null {
