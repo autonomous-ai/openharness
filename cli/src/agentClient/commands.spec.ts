@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { addressOf, agentOrigin, AGENTS_START_AGENTS_OFF, closeCommand, deleteCommand, DEPTH_REFUSAL, EXIT, parseDuration, psCommand, refusalNext, replyCommand, resumeCommand, routeCommand, showCommand, spawnCheck, spawnCount, spawnRefusal, SPAWN_LIMITS, STARTING_MS, step, tellCommand, waitCommand, watchCommand, whoamiCommand, type ClientDeps } from './commands.js'
+import type { LabelledAgent } from '../accounts/events.js'
 import { LIMITS } from '../messages/model.js'
 import { MESSAGE_LINES } from '../messages/messageLines.js'
 import { messagesRpc, refusalOf, type Rpc } from '../messages/rpc.js'
@@ -10,6 +11,7 @@ import type { StartWord } from '../messages/startLog.js'
 import { AgentClientError, type Daemon, type PushedEvent, type Where } from './daemon.js'
 import { DESK_MAX_PANES, type Added, type DeskDoor, type DeskTab } from './deskTab.js'
 import { Ledger, ledgerPath, type LedgerMember, type Starter } from './ledger.js'
+import { TOOLS } from './mcp.js'
 import { agentSettingsPath, type AgentSettings } from '../lib/agentSettings.js'
 import { setAgentSettingsForTest, signedOutForTest, TEST_ACCOUNT } from '../testing/agentSettings.js'
 import type { Frame } from './model.js'
@@ -643,7 +645,7 @@ describe('harness show by an account name (Agent Messages, the spec\'s section 5
     expect(h.out[0]).toBe('builder on laptop: idle · Claude Code · started by person')
     // Asked of this computer's daemon, then read on that computer by its id, as --machine reads it.
     expect(d.requests.filter((r) => r.type === 'agent_messages').map((r) => r.payload)).toEqual([{ action: 'resolve', name: 'builder-buil' }])
-    expect(laptop.requests.map((r) => r.type)).toEqual(['agents_list', 'agent_close', 'session_get'])
+    expect(laptop.requests.map((r) => r.type)).toEqual(['agents_list', 'accounts_list', 'agent_close', 'session_get'])
     expect(laptop.closed).toBe(true)
     // The next steps name that computer, as for --machine.
     laptop.screens.set('builder', ['working'])
@@ -2662,7 +2664,7 @@ describe('a harness on another machine, named with --machine', () => {
     expect(h.err[0]).toMatch(/^No harness named "lamp-first-task" on this machine\. .*add --machine <name>/)
     expect(await showCommand(['--machine', 'office', 'lamp-first-task', '--json'], h.deps)).toBe(EXIT.ok)
     expect(JSON.parse(h.out.join('\n'))).toMatchObject({ name: 'lamp-first-task', machine: 'office', state: 'idle', startedBy: 'person', ask: 'What is 2+2?', answer: 'Four.' })
-    expect(office.requests.map((r) => r.type)).toEqual(['agents_list', 'agent_close', 'session_get'])
+    expect(office.requests.map((r) => r.type)).toEqual(['agents_list', 'accounts_list', 'agent_close', 'session_get'])
     expect(office.closed).toBe(true)
     expect(d.closed).toBe(true)
     // The option after the name or before it, `--machine=`, a name's start, and a machine by its id or the start of its
@@ -4504,5 +4506,193 @@ describe('harness watch --mine (one stream for every harness the caller started,
     expect(await watchCommand(['--mine', '--machine', 'office'], h.deps)).toBe(EXIT.usage)
     expect(h.err).toContain('--mine follows every harness you started, on every machine: leave out --machine.')
     expect(d.requests).toEqual([])
+  })
+})
+
+describe('harness ps and harness show: the account each harness runs on, and its limit (#5661)', () => {
+  const EMAIL = 'ada@example.invalid'
+  const machines = async () => [
+    { machineId: 'm', label: 'studio', status: 'running', current: true },
+    { machineId: 'office-id', label: 'office', status: 'running', current: false },
+  ]
+  const labelled = (...agents: unknown[]) => ({ labels: true, cursor: 3, agents, events: [] })
+  const BOB: LabelledAgent = { id: 'bob', account: 'Work', limit: { window: '5h', resetsAt: null, next: 'System default' }, switching: { to: null, by: 'auto' } }
+  /** A machine with lead and bob, whose service gives [answer]. */
+  const having = (answer?: Record<string, unknown>, machineId = 'm') => {
+    const d = new FakeDaemon(machineId)
+    d.frames = [frame('lead', { engine: 'claude' }), frame('bob', { engine: 'claude' })]
+    d.pages.set('s-bob', [{ events: [ev('user_message', { content: 'go' }), ev('text_delta', { content: 'Done.' })], hasMore: false }])
+    if (answer) d.extra.accounts_list = () => answer
+    return d
+  }
+  const asksOf = (d: FakeDaemon) => d.requests.filter((r) => r.type === 'accounts_list').map((r) => r.payload)
+  const person = { pane: undefined, machines }
+  type Verb = (argv: string[], deps: ClientDeps) => Promise<number>
+  const said = async (verb: Verb, argv: string[], d: FakeDaemon, over: Parameters<typeof harness>[1] = person) => {
+    const h = harness(d, over)
+    expect(await verb(argv, h.deps)).toBe(EXIT.ok)
+    expect(h.err).toEqual([])
+    return h.out.join('\n')
+  }
+  const ps = (argv: string[], d: FakeDaemon, over?: Parameters<typeof harness>[1]) => said(psCommand, argv, d, over)
+  const show = (argv: string[], d: FakeDaemon, over?: Parameters<typeof harness>[1]) => said(showCommand, argv, d, over)
+
+  it('ps: a column after ACTIVE once one of its rows is on another account, with - where there is none or none is known', async () => {
+    const d = having(labelled({ id: 'lead', account: 'System default' }, BOB, { id: 'kim', account: null }))
+    d.frames.push(frame('kim'), frame('zed'))
+    expect((await ps([], d)).split('\n').filter((line) => !line.startsWith('  '))).toEqual([
+      'NAME  AGENT        STATE        STARTED BY    ACTIVE  ACCOUNT         FOLDER',
+      'lead  Claude Code  idle         person        1m      System default  /work/lead (main)',
+      'bob   Claude Code  idle         person        1m      Work            /work/bob (main)',
+      'kim   Codex        idle         person        1m      -               /work/kim (main)',
+      'zed   Codex        idle         person        1m      -               /work/zed (main)',
+    ])
+    expect(asksOf(d)).toEqual([{ labels: true, agents: 'all' }])
+  })
+
+  it('ps --json: the label, null on none, and nothing where none is known; the limit and the switch beside it', async () => {
+    const d = having(labelled({ id: 'lead', account: 'System default' }, BOB, { id: 'kim', account: null }))
+    d.frames.push(frame('kim'), frame('zed'))
+    const rows = JSON.parse(await ps(['--json'], d)).harnesses as Array<Record<string, unknown>>
+    const fields = rows.map(({ name, account, limit, switching }) => JSON.parse(JSON.stringify({ name, account, limit, switching })))
+    expect(fields).toEqual([{ name: 'lead', account: 'System default' }, { name: 'bob', account: BOB.account, limit: BOB.limit, switching: BOB.switching }, { name: 'kim', account: null }, { name: 'zed' }])
+  })
+
+  it('show: the account and the limit under its first line, and the same in JSON', async () => {
+    const d = having(labelled(BOB))
+    const lines = (await show(['bob'], d)).split('\n')
+    expect(lines).toEqual(['bob on studio: idle · Claude Code · started by person', 'account: Work', 'limit: 5-hour limit', 'folder: /work/bob (main)', 'asked: go', 'answer:', 'Done.'])
+    expect(JSON.parse(await show(['bob', '--json'], d))).toMatchObject({ account: BOB.account, limit: BOB.limit, switching: BOB.switching })
+    expect(asksOf(d)).toEqual([{ labels: true, agents: ['bob'] }, { labels: true, agents: ['bob'] }])
+    // Its work says nothing of an account, so nobody is asked.
+    await show(['bob', '--work'], d)
+    expect(asksOf(d)).toHaveLength(2)
+  })
+
+  it.each<[string, Record<string, unknown> | undefined, object]>([
+    ['one account, System default', labelled({ id: 'lead', account: 'System default' }, { id: 'bob', account: 'System default' }), { account: 'System default' }],
+    ['a local model', labelled({ id: 'lead', account: null }, { id: 'bob', account: null }), { account: null }],
+    ['an account that can\'t be told now', labelled({ id: 'lead' }, { id: 'bob' }), {}],
+    ['a service that has none of them', labelled({ id: 'other', account: 'Work' }), {}],
+    ['an older machine', { error: 'UNSUPPORTED' }, {}],
+    ['a service that is down', { error: 'SERVICE_UNAVAILABLE' }, {}],
+    ['a machine with accounts and no labels', { engines: [{ engine: 'claude', accounts: [{ id: 'c1', email: EMAIL, organization: EMAIL, name: EMAIL }] }], agents: [{ id: 'bob', account: EMAIL }] }, {}],
+    ['a row that is broken', labelled({ id: 'bob', account: EMAIL }, { id: 'lead', account: 'Work', limit: { window: EMAIL } }), {}],
+  ])('%s: the text is today\'s, byte for byte, and JSON has no more than is known', async (_, answer, fields) => {
+    for (const [verb, argv] of [[psCommand, []], [psCommand, ['--machines']], [showCommand, ['bob']]] as Array<[Verb, string[]]>) {
+      // The daemon of today knows no such request.
+      expect(await said(verb, argv, having(answer), { ...person, others: { 'office-id': having(answer, 'office-id') } }))
+        .toBe(await said(verb, argv, having(), { ...person, others: { 'office-id': having(undefined, 'office-id') } }))
+    }
+    const before = JSON.parse(await ps(['--json'], having())).harnesses, now = JSON.parse(await ps(['--json'], having(answer))).harnesses
+    expect(now).toEqual(before.map((row: object) => ({ ...row, ...fields })))
+    expect(JSON.parse(await show(['bob', '--json'], having(answer)))).toEqual({ ...JSON.parse(await show(['bob', '--json'], having())), ...fields })
+  })
+
+  it('a row that is broken takes nothing from the ones beside it, and one that is in no list is nowhere', async () => {
+    const d = having(labelled({ id: 'lead', account: EMAIL, limit: BOB.limit }, BOB, { id: 'theirs', account: 'Secret' }))
+    const text = await ps([], d), json = await ps(['--json'], d)
+    expect(text).toMatch(/^lead .*  -     +\/work/m)
+    expect(text).toMatch(/^bob .*  Work /m)
+    expect(JSON.parse(json).harnesses.map((row: Record<string, unknown>) => ['account', 'limit', 'switching'].filter((key) => key in row))).toEqual([[], ['account', 'limit', 'switching']])
+    expect(`${text}${json}`).not.toMatch(/example\.invalid|Secret/)
+  })
+
+  it('an agent that reads its first 15 has the column for those alone', async () => {
+    const d = having(labelled({ id: 'old', account: 'Work' }))
+    d.frames.push(...Array.from({ length: 14 }, (_, i) => frame(`h${i}`)), frame('old', { updatedAt: '2026-10-01T00:00:00Z' }))
+    expect(await ps([], d, {})).not.toContain('ACCOUNT')
+    expect(await ps(['--all'], d, {})).toMatch(/^old .*  Work /m)
+  })
+
+  it('a long label is cut in the column, and whole in JSON', async () => {
+    const account = 'x'.repeat(64), d = having(labelled({ id: 'bob', account }))
+    expect(await ps([], d)).toMatch(new RegExp(`^bob .*  x{31}…  /work/bob`, 'm'))
+    expect(JSON.parse(await ps(['--json'], d)).harnesses[1].account).toBe(account)
+  })
+
+  it('200 harnesses are one request', async () => {
+    const d = new FakeDaemon(), ids = Array.from({ length: 200 }, (_, i) => `h${i}`)
+    d.frames = ids.map((id) => frame(id))
+    d.extra.accounts_list = () => labelled(...ids.map((id) => ({ id, account: 'Work' })))
+    expect((await ps([], d)).match(/  Work  /g)).toHaveLength(200)
+    expect(asksOf(d)).toEqual([{ labels: true, agents: 'all' }])
+  })
+
+  it('on another machine: that machine is asked, not this one', async () => {
+    const d = having(labelled()), office = having(labelled(BOB), 'office-id'), over = { ...person, others: { 'office-id': office } }
+    expect(await ps(['--machine', 'office'], d, over)).toMatch(/^bob .*  Work  /m)
+    expect(await show(['--machine', 'office', 'bob'], d, over)).toContain('\naccount: Work\nlimit: 5-hour limit\n')
+    expect([asksOf(d), asksOf(office)]).toEqual([[], [{ labels: true, agents: 'all' }, { labels: true, agents: ['bob'] }]])
+  })
+
+  it('ps --machines: each machine is asked once, and has the column by its own rows', async () => {
+    const d = having(labelled({ id: 'bob', account: 'System default' }))
+    const others = Object.fromEntries(Array.from({ length: 32 }, (_, i) => [`id-${i}`, having(i ? labelled({ id: 'bob', account: null }) : labelled(BOB), `id-${i}`)]))
+    const many = async () => [{ machineId: 'm', label: 'studio', status: 'running', current: true }, ...Object.keys(others).map((machineId) => ({ machineId, label: machineId, status: 'running', current: false }))]
+    const blocks = (await ps(['--machines'], d, { ...person, machines: many, others })).split('\n\n')
+    expect(blocks).toHaveLength(33)
+    expect(blocks.filter((block) => block.includes('ACCOUNT')).map((block) => block.split(':')[0])).toEqual(['id-0'])
+    expect([d, ...Object.values(others)].map((each) => asksOf(each))).toEqual(Array.from({ length: 33 }, () => [{ labels: true, agents: 'all' }]))
+    const json = JSON.parse(await ps(['--machines', '--json'], d, { ...person, machines: many, others })).machines
+    expect(json.map((m: { harnesses: Array<{ account?: unknown }> }) => m.harnesses[1].account)).toEqual(['System default', 'Work', ...Array(31).fill(null)])
+  })
+
+  it('the tools harness_list and harness_read say the same', async () => {
+    const run = async (name: string, args: Record<string, unknown>) => {
+      const [verb, ...argv] = TOOLS.find((tool) => tool.name === name)!.argv(args, dir)
+      return said(verb === 'ps' ? psCommand : showCommand, argv, having(labelled(BOB)), { env: { HARNESS_VIA_MCP: '1' } })
+    }
+    expect(await run('harness_list', {})).toMatch(/ACTIVE  ACCOUNT  FOLDER\n(?:.*\n)*bob .*  Work     \/work/)
+    expect(await run('harness_read', { name: 'bob' })).toContain('\naccount: Work\nlimit: 5-hour limit\n')
+  })
+
+  describe('how long it takes', () => {
+    afterEach(() => { vi.useRealTimers() })
+    /** [d] answers each kind of request after its [ms]; one of Infinity never comes, and the line gives up on it as the real one. */
+    const slowed = (d: FakeDaemon, ms: Record<string, number>) => {
+      const answer = d.request.bind(d)
+      d.request = (type, payload, timeoutMs = 20_000) => new Promise((done, fail) => {
+        const takes = ms[type] ?? 0
+        if (takes <= timeoutMs) setTimeout(() => { answer(type, payload).then(done, fail) }, takes)
+        else setTimeout(() => { void answer(type, payload); fail(new AgentClientError('TIMEOUT', 'slow')) }, timeoutMs)
+      })
+      return d
+    }
+    /** What [verb] printed, and after how long. */
+    const timed = async (verb: Verb, argv: string[], d: FakeDaemon, over: Parameters<typeof harness>[1] = person) => {
+      vi.useFakeTimers()
+      const from = Date.now()
+      let took = NaN
+      const ran = said(verb, argv, d, over).finally(() => { took = Date.now() - from })
+      await vi.runAllTimersAsync()
+      const text = await ran
+      vi.useRealTimers()
+      return { text, took }
+    }
+
+    it.each<[string, Verb, string[]]>([['ps', psCommand, []], ['show', showCommand, ['bob']]])('%s: no more where the rest is slower', async (_, verb, argv) => {
+      const { text, took } = await timed(verb, argv, slowed(having(labelled(BOB)), { agent_close: 1_900, accounts_list: 1_900 }))
+      expect([took, /Work/.test(text)]).toEqual([1_900, true])
+    })
+
+    it.each<[string, Verb, string[]]>([['ps', psCommand, []], ['ps --machine', psCommand, ['--machine', 'office']], ['ps --machines', psCommand, ['--machines']],
+      ['show', showCommand, ['bob']], ['show --machine', showCommand, ['bob', '--machine', 'office']]])('%s: 2 s at most for a service that never answers, then today\'s text', async (_, verb, argv) => {
+      const never = { accounts_list: Infinity }, others = (over = {}) => ({ ...person, others: { 'office-id': slowed(having(undefined, 'office-id'), over) } })
+      const { text, took } = await timed(verb, argv, slowed(having(), never), others(never))
+      expect(took).toBe(2_000)
+      expect(text).toBe((await timed(verb, argv, having(), others())).text)
+    })
+
+    it('ps --machines: a machine whose list came in time is listed, whatever its service does with the rest of its time', async () => {
+      const office = having(undefined, 'office-id'), h = { ...person, answerMs: 5_000, open: async (_w: Where, machineId?: string) => {
+        if (machineId !== 'office-id') return having()
+        await new Promise((done) => setTimeout(done, 4_000))
+        return slowed(office, { accounts_list: Infinity })
+      } }
+      const { text, took } = await timed(psCommand, ['--machines'], having(), h)
+      expect(text).toMatch(/office:\nNAME/)
+      expect([took, office.closed]).toEqual([5_000, true])
+    })
   })
 })
