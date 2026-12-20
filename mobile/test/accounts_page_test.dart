@@ -419,8 +419,8 @@ void main() {
 
     await tester.fling(find.text('Mac Studio'), const Offset(0, 400), 1000);
     await frames(tester, count: 12);
-    expect(lists(rig, 'm').last, {'refresh': true});
     expect((lists(rig, 'm').length, lists(rig, 'n').length), (2, 2));
+    expect(lists(rig, 'm').last, isEmpty);
 
     await tester.pump(const Duration(hours: 1));
     expect(lists(rig, 'm'), hasLength(2));
@@ -466,6 +466,78 @@ void main() {
     rig.app.connectionStatusForTest('m', ConnectionStatus.connected);
     await tester.pump(const Duration(minutes: 5));
     expect(lists(rig, 'm'), hasLength(4));
+    await close(tester, rig);
+  });
+
+  testWidgets('a computer that went off and came back on the same line is read '
+      'again, once', (tester) async {
+    final rig = await phone(tester);
+    // `m` ran a Harness from before accounts, and is updated while it is off.
+    rig.conn('m').answers['accounts_list'] = (_) =>
+        throw refusal('UNSUPPORTED');
+    await openAccounts(tester, rig.app);
+    expect(on('m', find.text('Update Harness on Mac Studio.')), findsOneWidget);
+    Future<void> goes({required bool online}) async {
+      await push(rig, 'm', 'node_status', {'online': online});
+      await frames(tester);
+    }
+
+    await goes(online: false);
+    // As the account has it too.
+    rig.api.onMachines = () async => [
+      remoteMachine('m', name: 'Mac Studio', status: 'offline'),
+      remoteMachine('n', name: 'Laptop'),
+    ];
+    await tester.runAsync(rig.app.refreshMachines);
+    await frames(tester);
+    expect(on('m', find.text('Offline')), findsOneWidget);
+    studio().serve(rig.conn('m'));
+    await goes(online: true);
+    expect(row('m', 'Work'), findsOneWidget);
+    expect((lists(rig, 'm').length, lists(rig, 'n').length), (2, 1));
+    // It says so again: nothing new.
+    await goes(online: true);
+    expect(lists(rig, 'm'), hasLength(2));
+
+    // Off, and then the line went as well: the new line is one reading.
+    await goes(online: false);
+    rig.app.connectionStatusForTest('m', ConnectionStatus.reconnecting);
+    rig.app.connectionStatusForTest('m', ConnectionStatus.connected);
+    await frames(tester);
+    expect(lists(rig, 'm'), hasLength(3));
+    await close(tester, rig);
+  });
+
+  testWidgets('a screen reader hears each computer, engine and account on its '
+      'own', (tester) async {
+    final semantics = tester.ensureSemantics();
+    final rig = await phone(tester);
+    await openAccounts(tester, rig.app);
+    ({String label, bool isHeader}) heard(Finder finder) {
+      final data = tester.getSemantics(finder).getSemanticsData();
+      return (label: data.label, isHeader: data.flagsCollection.isHeader);
+    }
+
+    expect(heard(find.text('Mac Studio')), (
+      label: 'Mac Studio',
+      isHeader: true,
+    ));
+    for (final engine in ['Claude Code', 'Codex']) {
+      expect(heard(on('m', find.text(engine))), (
+        label: engine,
+        isHeader: false,
+      ));
+    }
+    expect(heard(row('m', 'Work')), (
+      label: 'Work\n61% used · resets in 3h 11m\nActive',
+      isHeader: false,
+    ));
+    // Nothing can be done with this one.
+    expect(heard(row('m', 'System default')), (
+      label: 'System default\nUses an API key\nActive',
+      isHeader: false,
+    ));
+    semantics.dispose();
     await close(tester, rig);
   });
 

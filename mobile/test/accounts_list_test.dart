@@ -143,7 +143,7 @@ void main() {
 
       unawaited(f.controller.refresh());
       expect((f.reads('m'), f.reads('n')), (2, 2));
-      expect(f.asked.last.payload, {'refresh': true});
+      expect(f.asked.last.payload, isEmpty);
     });
 
     test('is read again as its computer reconnects while the page is open, '
@@ -186,6 +186,70 @@ void main() {
       expect(f.controller.statusOf('m'), AccountsStatus.reading);
       await f.answer('m', _list());
       expect(f.controller.statusOf('m'), AccountsStatus.read);
+    });
+
+    test(
+      'of a Harness that asks for a sealed line is from before accounts too, '
+      'once it says so twice',
+      () async {
+        final f = _Fixture();
+        f.controller.open();
+        await f.answer('m', const {'error': 'E2EE_REQUIRED'});
+        expect(f.controller.statusOf('m'), AccountsStatus.reading);
+        await f.answer('m', const {'error': 'E2EE_REQUIRED'});
+        expect(f.controller.statusOf('m'), AccountsStatus.unsupported);
+        // A line that changed under the question.
+        await f.answer('n', const {'error': 'E2EE_REQUIRED'});
+        await f.answer('n', _list());
+        expect(f.titles('n'), _titles);
+      },
+    );
+
+    test('whose service is late is not asked for again of a computer that went '
+        'away meanwhile', () {
+      fakeAsync((time) {
+        final f = _Fixture();
+        f.controller.open();
+        f.waiting('m').first.answer.complete(const {
+          'error': 'SERVICE_UNAVAILABLE',
+        });
+        time.flushMicrotasks();
+        f.away.add('m');
+        time.elapse(const Duration(minutes: 1));
+        expect(f.reads('m'), 1);
+        f.away.clear();
+        f.controller.machineConnected('m');
+        expect(f.reads('m'), 2);
+      });
+    });
+
+    test('is read for a form too, of its own computer alone, until that is '
+        'left', () async {
+      final f = _Fixture();
+      final form = Object();
+      f.controller.openFor(form, 'n');
+      expect((f.reads('m'), f.reads('n')), (0, 1));
+      const unknown = (account: null);
+      expect(f.controller.startsOn('n', 'claude'), unknown);
+      await f.answer('n', _list(newAgents: 'a'));
+      expect(f.controller.startsOn('n', 'claude')?.account?.name, 'Work');
+      // None of it in the list.
+      expect(f.controller.startsOn('n', 'codex'), unknown);
+      expect(f.controller.startsOn('n', 'opencode'), isNull);
+      expect(f.controller.startsOn('x', 'claude'), isNull);
+
+      f.controller.machineConnected('n');
+      f.controller.machineConnected('m');
+      expect((f.reads('m'), f.reads('n')), (0, 2));
+      await f.answer('n', const {'error': 'UNSUPPORTED'});
+      expect(f.controller.startsOn('n', 'claude'), isNull);
+
+      f.controller.openFor(form, 'm');
+      f.controller.machineConnected('n');
+      expect((f.reads('m'), f.reads('n')), (1, 2));
+      f.controller.closeFor(form);
+      f.controller.machineConnected('m');
+      expect(f.reads('m'), 1);
     });
 
     test('that could not be read says so, over the last one', () async {
@@ -436,6 +500,74 @@ void main() {
       );
       expect((f.titles('m')[1], f.titles('n')[1]), ('Two', 'Two'));
     });
+
+    // The second of two is made before the first is answered. Either answer may come first, and the other computer may hear
+    // of them one by one or at once.
+    for (final firstComesFirst in [true, false]) {
+      for (final oneByOne in [true, false]) {
+        Future<void> expectLater(
+          Future<void> Function(_Fixture f, int which) change,
+          Json Function(int made) made,
+          List<String> wanted,
+        ) async {
+          final f = _Fixture();
+          await f.open(made(0));
+          for (final which in [1, 2]) {
+            unawaited(change(f, which));
+          }
+          final asked = f.waiting('m', 'accounts_update').toList();
+          for (final which in firstComesFirst ? [1, 2] : [2, 1]) {
+            asked[which - 1].answer.complete(made(which));
+            await pumpEventQueue();
+          }
+          expect(f.titles('n'), wanted);
+          for (final heard in oneByOne ? [0, 1, 2] : [0, 2]) {
+            f.now = f.now.add(const Duration(seconds: 10));
+            unawaited(f.controller.refresh());
+            for (final (machine, says) in [('m', 2), ('n', heard)]) {
+              while (f.waiting(machine).isNotEmpty) {
+                await f.answer(machine, made(says));
+              }
+            }
+            expect([f.titles('m'), f.titles('n')], [wanted, wanted]);
+          }
+        }
+
+        final how =
+            '${firstComesFirst ? 'in order' : 'the later answered first'}, '
+            'heard ${oneByOne ? 'one by one' : 'at once'}';
+        test(
+          'made twice is the later one on every computer: moves, $how',
+          () async {
+            await expectLater(
+              (f, _) => f.controller.move('m', f.account('c'), -1),
+              (made) => _list(
+                names: const [
+                  {'a': 'Work', 'b': 'Personal', 'c': null},
+                  {'a': 'Work', 'c': null, 'b': 'Personal'},
+                  {'c': null, 'a': 'Work', 'b': 'Personal'},
+                ][made],
+              ),
+              const ['System default', 'Account 3', 'Work', 'Personal'],
+            );
+          },
+        );
+
+        test(
+          'made twice is the later one on every computer: names, $how',
+          () async {
+            const names = ['Work', 'One', 'Two'];
+            await expectLater(
+              (f, which) =>
+                  f.controller.rename('m', f.account('a'), names[which]),
+              (made) =>
+                  _list(names: {'a': names[made], 'b': 'Personal', 'c': null}),
+              const ['System default', 'Two', 'Personal', 'Account 3'],
+            );
+          },
+        );
+      }
+    }
 
     test('that is answered after a sign-out changes nothing', () async {
       final f = _Fixture();

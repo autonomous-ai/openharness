@@ -58,6 +58,16 @@ void main() {
           'agent': {'id': 'a', 'accountState': state},
         },
       ),
+      // Its folder says as much: a person names it.
+      for (final home in ['claudeHome', 'codexHome']) ...[
+        ('agent_create', {'cwd': 'a', home: '/made/up/id-home'}),
+        (
+          'agent_created',
+          {
+            'agent': {'id': 'a', home: '/made/up/id-home'},
+          },
+        ),
+      ],
     ]) {
       final line = WsConn.summaryOf(type, payload);
       expect(line, contains('a'), reason: type);
