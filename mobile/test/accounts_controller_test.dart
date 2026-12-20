@@ -1,0 +1,361 @@
+/// What the phone holds of its agents' accounts (#5661): the names their computer gives its owner, read once.
+library;
+
+import 'dart:async';
+
+import 'package:fake_async/fake_async.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:harness_mobile/accounts/accounts_controller.dart';
+import 'package:harness_mobile/accounts/accounts_models.dart';
+
+import 'account_fixture.dart' show Json, choiceState, namedChoice;
+
+/// Computers that answer when the test says so.
+class _Fixture {
+  _Fixture() {
+    controller = AccountsController(
+      ask: (machine, type, payload) {
+        final answer = Completer<Json>();
+        asked.add((
+          machine: machine,
+          type: type,
+          payload: payload,
+          answer: answer,
+        ));
+        return answer.future;
+      },
+      canAsk: (_) => online,
+      nameOf: (_) => 'Mac Studio',
+    )..addListener(() => changes++);
+    addTearDown(controller.dispose);
+  }
+
+  final asked =
+      <({String machine, String type, Json payload, Completer<Json> answer})>[];
+  int changes = 0;
+  bool online = true;
+  late final AccountsController controller;
+
+  int reads([String machine = 'm']) => asked
+      .where(
+        (each) => each.machine == machine && each.type == 'accounts_choices',
+      )
+      .length;
+
+  Future<void> answer(Json reply) async {
+    asked.last.answer.complete(reply);
+    await pumpEventQueue();
+  }
+
+  void frame(Json? state, {String machine = 'm', String agent = 'b'}) {
+    final read = AgentAccountState.read(state);
+    if (read == null) return controller.agentGone(machine, agent);
+    controller.agentRead(machine, agent, AccountEngine.claude, read);
+  }
+
+  AccountChoice? choice([String machine = 'm', String agent = 'b']) =>
+      controller.choice(machine, agent);
+
+  (String?, String?) get names => (choice()?.from, choice()?.to);
+}
+
+void main() {
+  test('a state that changed has the names read once', () async {
+    final f = _Fixture();
+    expect(f.choice(), isNull);
+    f.frame(choiceState);
+    f.frame(choiceState);
+    expect(f.reads(), 1);
+    expect(f.asked.single.payload, isEmpty);
+    // It is a choice before its names are known.
+    expect((f.names, f.choice()!.isNaming), ((null, null), true));
+    await f.answer(namedChoice(codex: true));
+    expect((f.names, f.choice()!.isNaming), (('Personal', 'Work'), false));
+    expect(f.choice()!.codex, isTrue);
+    f.frame(choiceState);
+    expect(f.reads(), 1);
+    // A switch that goes on is told with the names it was offered with: no choice has them now.
+    f.frame({...choiceState, 'show': 'moving'}..remove('to'));
+    expect(f.names, ('Personal', 'Work'));
+    expect(f.reads(), 1);
+    f.frame(null);
+    expect(f.choice(), isNull);
+  });
+
+  test('an email is never a name', () async {
+    final f = _Fixture();
+    f.frame(choiceState);
+    await f.answer(
+      namedChoice(from: 'ada@example.invalid', to: 'grace@example.invalid'),
+    );
+    expect((f.names, f.choice()!.isNaming), ((null, null), false));
+  });
+
+  test('many agents are one question at a time for each computer', () async {
+    final f = _Fixture();
+    for (var i = 0; i < 20; i++) {
+      f.frame(choiceState, agent: 'a$i');
+    }
+    f.frame(choiceState, machine: 'other');
+    expect((f.reads(), f.reads('other')), (1, 1));
+    f.asked.first.answer.complete(namedChoice(agentId: 'a0'));
+    await pumpEventQueue();
+    // For those that came while it was asked.
+    expect(f.reads(), 2);
+    await f.answer(namedChoice(agentId: 'a19'));
+    expect(f.reads(), 2);
+    expect(f.choice('m', 'a19')!.to, 'Work');
+  });
+
+  test('what is said of an earlier limit names nothing at the next', () async {
+    final f = _Fixture();
+    f.frame(choiceState);
+    f.frame({...choiceState, 'stop': 'stop-2'});
+    await f.answer(namedChoice());
+    expect(f.names, (null, null));
+    await f.answer(namedChoice(stop: 'stop-2'));
+    expect(f.names, ('Personal', 'Work'));
+  });
+
+  test(
+    'a computer without them is asked again only once it reconnects',
+    () async {
+      final f = _Fixture();
+      f.frame(choiceState);
+      await f.answer(const {'error': 'UNSUPPORTED'});
+      f.frame({...choiceState, 'stop': 'stop-2'});
+      f.frame({...choiceState, 'stop': 'stop-3'});
+      expect(f.reads(), 1);
+      f.controller.machineConnected('m');
+      expect(f.reads(), 2);
+    },
+  );
+
+  test(
+    'a reconnect reads the names again, and drops an answer from before',
+    () async {
+      final f = _Fixture();
+      f.frame(choiceState);
+      final before = f.asked.single.answer;
+      f.controller.machineConnected('m');
+      expect(f.reads(), 2);
+      before.complete(namedChoice(to: 'Old'));
+      await pumpEventQueue();
+      expect(f.names, (null, null));
+      await f.answer(namedChoice());
+      f.controller.machineConnected('m');
+      // Meanwhile it is called what it was.
+      expect((f.names, f.reads()), (('Personal', 'Work'), 3));
+      await f.answer(namedChoice(to: 'Lab'));
+      expect(f.names, ('Personal', 'Lab'));
+    },
+  );
+
+  test('with nothing to name, a reconnect asks nothing', () {
+    final f = _Fixture();
+    f.controller.machineConnected('m');
+    f.frame({'show': 'moving', 'to': 'id-to'});
+    f.controller.machineConnected('m');
+    expect(f.asked, isEmpty);
+  });
+
+  test('a service that is late is asked a few times, and no more', () {
+    fakeAsync((time) {
+      final f = _Fixture();
+      f.frame(choiceState);
+      for (var i = 0; i < 4; i++) {
+        f.asked.last.answer.complete(const {'error': 'SERVICE_UNAVAILABLE'});
+        time.elapse(const Duration(minutes: 1));
+      }
+      expect(f.reads(), 4);
+      time.elapse(const Duration(days: 1));
+      expect(f.reads(), 4);
+    });
+  });
+
+  test('a computer that was removed, and a sign-out, leave nothing', () async {
+    final f = _Fixture();
+    f.frame(choiceState);
+    f.frame(choiceState, machine: 'other');
+    f.controller.machineGone('m');
+    expect((f.choice(), f.choice('other') != null), (null, true));
+    f.controller.reset();
+    expect(f.choice('other'), isNull);
+    final changes = f.changes;
+    for (final each in f.asked) {
+      each.answer.complete(namedChoice());
+    }
+    await pumpEventQueue();
+    expect(f.changes, changes);
+  });
+
+  group('the person answers', () {
+    /// An agent whose names are read, at [state].
+    Future<_Fixture> named([Json state = choiceState]) async {
+      final f = _Fixture()..frame(state);
+      await f.answer(namedChoice());
+      return f;
+    }
+
+    test('each tap is one request, as the Desktop sends it', () async {
+      const base = {'agentId': 'b', 'stop': 'stop-1'};
+      for (final (state, tap, sent) in <(Json, SwitchTap, Json)>[
+        (
+          choiceState,
+          SwitchTap.go,
+          {...base, 'action': 'switch', 'to': 'id-to'},
+        ),
+        (
+          {...choiceState, 'commands': 2},
+          SwitchTap.go,
+          {...base, 'action': 'switch', 'to': 'id-to', 'mayEnd': 2},
+        ),
+        (choiceState, SwitchTap.dismiss, {...base, 'action': 'dismiss'}),
+        (
+          {...choiceState, 'show': 'waiting'},
+          SwitchTap.cancel,
+          {'agentId': 'b', 'action': 'cancel'},
+        ),
+        (
+          {...choiceState, 'show': 'refused', 'why': 'lab_refused'},
+          SwitchTap.back,
+          {...base, 'action': 'back'},
+        ),
+      ]) {
+        final f = _Fixture()..frame(state);
+        f.asked.clear();
+        unawaited(f.controller.answer(f.choice()!, tap));
+        // Again, before anything came back.
+        unawaited(f.controller.answer(f.choice()!, tap));
+        expect(f.asked.single.type, 'accounts_switch');
+        expect(f.asked.single.payload, sent);
+        expect(f.choice()!.busy, isTrue);
+        await f.answer(const {'ok': true});
+        // Until the agent says what came of it.
+        unawaited(f.controller.answer(f.choice()!, tap));
+        expect(f.asked, hasLength(1));
+        f.frame(state);
+        expect(f.choice()!.busy, isFalse);
+      }
+    });
+
+    test("Wait names the rows of Claude Code's menu", () async {
+      final f = await named();
+      unawaited(
+        f.controller.answer(
+          f.choice()!,
+          SwitchTap.wait,
+          menu: const ['1', '2', '3'],
+        ),
+      );
+      expect(f.asked.last.payload, {
+        'agentId': 'b',
+        'stop': 'stop-1',
+        'action': 'wait',
+        'menu': ['1', '2', '3'],
+      });
+    });
+
+    test('a switch goes to the account its button named, or nowhere', () async {
+      final f = await named();
+      final shown = f.choice()!;
+      f.frame({...choiceState, 'to': 'id-other'});
+      unawaited(f.controller.answer(shown, SwitchTap.go, to: 'id-to'));
+      expect(f.asked.where((each) => each.type == 'accounts_switch'), isEmpty);
+      unawaited(f.controller.answer(f.choice()!, SwitchTap.go, to: 'id-to'));
+      expect(f.asked.last.payload['to'], 'id-to');
+    });
+
+    test(
+      'a switch with no account to go to is none, and none of Codex',
+      () async {
+        final f = _Fixture()..frame({...choiceState}..remove('to'));
+        unawaited(f.controller.answer(f.choice()!, SwitchTap.go));
+        f.controller.agentRead(
+          'm',
+          'c',
+          AccountEngine.codex,
+          AgentAccountState.read(choiceState)!,
+        );
+        unawaited(f.controller.answer(f.choice('m', 'c')!, SwitchTap.go));
+        expect(
+          f.asked.where((each) => each.type == 'accounts_switch'),
+          isEmpty,
+        );
+      },
+    );
+
+    test('an offer or a limit that is over follows the new state, with no error', () async {
+      for (final error in ['STALE_OFFER', 'STALE_STOP']) {
+        final f = await named();
+        unawaited(f.controller.answer(f.choice()!, SwitchTap.go));
+        await f.answer({'error': error});
+        // A limit that is over has no line until its agent says something else.
+        expect(f.choice()?.error, isNull);
+        expect(f.choice() == null, error == 'STALE_STOP');
+        f.frame({...choiceState, 'to': 'id-other'});
+        expect((f.choice()!.state.to, f.choice()!.busy), ('id-other', false));
+      }
+    });
+
+    test('a refusal is the state shown, with its reason', () async {
+      final f = await named();
+      unawaited(f.controller.answer(f.choice()!, SwitchTap.go));
+      await f.answer(const {
+        'error': 'REFUSED',
+        'why': 'commands',
+        'commands': 2,
+      });
+      final AccountChoice(:state, :busy) = f.choice()!;
+      expect(
+        (state.show, state.why),
+        (AgentAccountShow.refused, SwitchWhy.commands),
+      );
+      expect(
+        (state.stop, state.to, state.commands, busy),
+        (null, 'id-to', 2, false),
+      );
+    });
+
+    test('what could not be asked or done says so', () async {
+      final f = await named();
+      f.online = false;
+      unawaited(f.controller.answer(f.choice()!, SwitchTap.go));
+      await pumpEventQueue();
+      expect(f.choice()!.error, "Mac Studio isn't reachable.");
+      expect(f.asked.where((each) => each.type == 'accounts_switch'), isEmpty);
+      f.online = true;
+      for (final (tap, error, said) in [
+        (SwitchTap.go, 'BROKEN', "Couldn't switch the account. Try again."),
+        (SwitchTap.dismiss, 'BROKEN', "Couldn't save that. Try again."),
+        (SwitchTap.go, 'UNSUPPORTED', 'Update Harness on Mac Studio.'),
+      ]) {
+        unawaited(f.controller.answer(f.choice()!, tap));
+        expect(f.choice()!.error, isNull);
+        await f.answer({'error': error});
+        expect((f.choice()!.error, f.choice()!.busy), (said, false));
+      }
+    });
+
+    test(
+      'an answer that never came waits for the frame, or the next connection',
+      () async {
+        final f = await named();
+        unawaited(f.controller.answer(f.choice()!, SwitchTap.go));
+        await f.answer(const {'error': 'UNREACHABLE'});
+        expect((f.choice()!.busy, f.choice()!.error), (true, null));
+        f.frame(choiceState);
+        expect(f.choice()!.busy, isFalse);
+      },
+    );
+
+    test('answered from another device, the line goes and a late answer says nothing', () async {
+      final f = await named();
+      unawaited(f.controller.answer(f.choice()!, SwitchTap.dismiss));
+      f.frame(null);
+      final changes = f.changes;
+      await f.answer(const {'error': 'BROKEN'});
+      expect((f.choice(), f.changes), (null, changes));
+    });
+  });
+}

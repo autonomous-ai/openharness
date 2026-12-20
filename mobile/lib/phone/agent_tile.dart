@@ -27,6 +27,7 @@ class AgentTile extends StatelessWidget {
     required this.onTap,
     this.onLongPress,
     this.border,
+    this.limitLine,
   });
 
   final MachineState machine;
@@ -37,6 +38,9 @@ class AgentTile extends StatelessWidget {
   /// Overrides the card's hairline rim — the tabs panel marks the agent whose
   /// terminal is already on screen with it. Null keeps the ordinary rim.
   final BoxBorder? border;
+
+  /// What it says while it waits at its usage limit ([AppNotifier.limitLine]).
+  final String? limitLine;
 
   @override
   Widget build(BuildContext context) {
@@ -72,7 +76,13 @@ class AgentTile extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 3),
-                StatusPill(summary: phoneAgentSummary(machine, agent)),
+                StatusPill(
+                  summary: phoneAgentSummary(
+                    machine,
+                    agent,
+                    limitLine: limitLine,
+                  ),
+                ),
                 const SizedBox(height: 3),
                 AgentContextLine(
                   project: agent.project,

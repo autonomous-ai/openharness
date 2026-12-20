@@ -1,3 +1,6 @@
+import '../accounts/account_lines.dart';
+import '../accounts/accounts_controller.dart';
+import '../accounts/accounts_models.dart';
 import '../chat/chat_transcript.dart';
 import '../core/agent_command.dart';
 import '../core/agent_model_choice.dart';
@@ -446,6 +449,20 @@ class MachineState {
   /// At most one per agent: a pane shows one dialog at a time, and the daemon
   /// re-announces the same open question rather than queueing a second.
   final Map<String, PendingQuestion> blockedAgents = {};
+
+  /// Whether [agent] is stopped at its account's usage limit, and its person has still to say what to do.
+  bool asksAtLimit(Agent agent) =>
+      machine.isOwn &&
+      AccountEngine.of(agent.engine) != null &&
+      (agent.accountState?.asks ?? false) &&
+      limitsOver[agent.id] != agent.accountState;
+
+  /// What agents still say of a limit that an answer found to be over, until they say something else.
+  final Map<String, AgentAccountState> limitsOver = {};
+
+  /// Whether [agent] waits for the person: for an answer, or at a limit.
+  bool waitsForPerson(Agent agent) =>
+      blockedAgents.containsKey(agent.id) || asksAtLimit(agent);
   final Map<String, String> sessionAgentIds = {};
   // Turn events can arrive while the initial agents_list RPC is still in
   // flight. Retain session correlation until that snapshot binds the row.
@@ -2355,6 +2372,7 @@ class AppNotifier extends ChangeNotifier {
     _modelChoices.clear();
     _commands.clear();
     agentNotices.reset();
+    _accounts?.reset();
     // The Settings row's usage figure was this account's — see [lastUsageSummary].
     lastUsageSummary.value = null;
     expandedMachines.clear();
@@ -2695,6 +2713,7 @@ class AppNotifier extends ChangeNotifier {
     _modelChoices.clear();
     _commands.clear();
     agentNotices.reset();
+    _accounts?.reset();
     // The account's device notices go with it: the next sign-in may be another account's, and what
     // is still pending comes back from its own log once it registers.
     _clearDeviceNotices();
@@ -3073,6 +3092,7 @@ class AppNotifier extends ChangeNotifier {
       // instead of leaving the user stuck on the empty "select a machine" placeholder.
       unawaited(_applyNodeStatus(machine, true));
       unawaited(_loadMachineData(machine, force: true));
+      _accounts?.machineConnected(machineId);
       // `desk_changed` reaches the phone only over a machine's relay socket, so
       // one sent while no socket was up may have reached nobody. Another machine
       // connected already carried it. In a pocket the return reads it
@@ -3283,7 +3303,11 @@ class AppNotifier extends ChangeNotifier {
         unawaited(_pool?.closeMachine(entry.key));
       }
     }
-    machineStates.removeWhere((id, _) => !visible.contains(id));
+    machineStates.removeWhere((id, _) {
+      if (visible.contains(id)) return false;
+      _accounts?.machineGone(id);
+      return true;
+    });
     for (final machine in machines) {
       final isNew = !machineStates.containsKey(machine.machineId);
       final state = machineStates.update(
@@ -3790,6 +3814,10 @@ class AppNotifier extends ChangeNotifier {
             ' thread in ${handling.elapsedMilliseconds}ms',
           );
         }
+        // Whose machine it is may be known only now.
+        for (final agent in machine.agents) {
+          _accountRead(machine, agent);
+        }
         return;
       }
       // The machine's own list for the next launch too: what changed reached this phone without a
@@ -3872,6 +3900,7 @@ class AppNotifier extends ChangeNotifier {
           prev.terminalAvailable != agent.terminalAvailable ||
           prev.terminalUnavailableReason != agent.terminalUnavailableReason ||
           prev.namedState != agent.namedState ||
+          prev.accountState != agent.accountState ||
           // A row's stats line (`sheet_agent_lines.dart`) — the desktop
           // compares these three too.
           prev.tokensUsed != agent.tokensUsed ||
@@ -5716,6 +5745,13 @@ class AppNotifier extends ChangeNotifier {
     if (entry.agents.isNotEmpty) {
       state.agents = entry.agents;
       state.agentsFromCache = true;
+      for (final agent in entry.agents) {
+        if (!state.asksAtLimit(agent)) continue;
+        agentNotices.limitKept((
+          machineId: entry.machine.machineId,
+          agentId: agent.id,
+        ), agent.accountState!);
+      }
     }
     // ⚠️ **The capability reply is replayed so a terminal can attach without
     // waiting for the negotiation round-trip.** `_canAttachAgent` requires
@@ -6265,6 +6301,9 @@ class AppNotifier extends ChangeNotifier {
       );
       _staleIfMoved(machine, previous[agent.id], agent);
     }
+    for (final id in previous.keys) {
+      if (!nextIds.contains(id)) _accountGone(machine, id);
+    }
     for (final agentId in machine.processingAgentIds.difference(nextIds)) {
       _cancelTurnActivity(machine.machine.machineId, agentId);
     }
@@ -6291,7 +6330,125 @@ class AppNotifier extends ChangeNotifier {
       machine.pendingProcessingSessions.remove(sessionId);
       _markAgentProcessing(machine, agentId);
     }
+    for (final agent in agents) {
+      _accountRead(machine, agent);
+    }
     // No preview reads from here — see [sessionPreviews].
+  }
+
+  AccountsController? _accounts;
+
+  /// What the person's agents say of their Claude Code and Codex accounts, with the accounts' names.
+  AccountsController get accounts => _accounts ??= AccountsController(
+    ask: _askAccounts,
+    canAsk: (machineId) {
+      final machine = stateOf(machineId);
+      return machine != null &&
+          machine.connectionStatus == ConnectionStatus.connected &&
+          machine.nodeOnline != false &&
+          !machine.needsLink;
+    },
+    nameOf: (machineId) =>
+        stateOf(machineId)?.machine.displayName ?? 'This computer',
+  )..addListener(notifyListeners);
+
+  /// What is said of [agent]'s account now, or null for nothing. [h24]: the clock it says a reset by.
+  String? accountLine(String machineId, Agent agent, {required bool h24}) {
+    final machine = stateOf(machineId);
+    if (machine == null) return null;
+    // Whose accounts those are is the owner's to know.
+    if (!machine.machine.isOwn) return guestAccountLine(agent.accountState);
+    final choice = _accounts?.choice(machineId, agent.id);
+    return choice == null
+        ? null
+        : choice.error ??
+              agentAccountLine(
+                choice.state,
+                engine: choice.engine,
+                computer: machine.machine.displayName,
+                from: choice.from,
+                to: choice.to,
+                now: DateTime.now(),
+                h24: h24,
+              );
+  }
+
+  /// The same for [agent]'s row, while it waits for the person at its limit and asks nothing of its own.
+  String? limitLine(String machineId, Agent agent, {required bool h24}) {
+    final machine = stateOf(machineId);
+    if (machine == null || !machine.asksAtLimit(agent)) return null;
+    final question = machine.blockedAgents[agent.id];
+    return question != null && question.limitMenu == null
+        ? null
+        : accountLine(machineId, agent, h24: h24);
+  }
+
+  Future<Map<String, dynamic>> _askAccounts(
+    String machineId,
+    String type,
+    Map<String, dynamic> payload,
+  ) async {
+    Agent? agent() =>
+        stateOf(machineId)?.agents
+            .where((each) => each.id == payload['agentId'])
+            .firstOrNull;
+    final before = agent()?.accountState;
+    try {
+      return await _conn(machineId).request(
+        type,
+        payload: payload,
+        // The daemon answers for a service that is late after 30 seconds.
+        timeout: const Duration(seconds: 40),
+      );
+    } on WsRequestFailure catch (failure) {
+      final now = agent();
+      if (failure.code == 'STALE_STOP' &&
+          before != null &&
+          now?.accountState == before) {
+        final machine = stateOf(machineId)!;
+        machine.limitsOver[now!.id] = before;
+        _accountRead(machine, now);
+      }
+      return {...failure.payload, 'error': failure.code};
+    } catch (_) {
+      return const {'error': 'UNREACHABLE'};
+    }
+  }
+
+  /// [agent]'s frame came, with what it says of its account.
+  void _accountRead(MachineState machine, Agent agent) {
+    if (!machine.machine.isOwn) return;
+    final machineId = machine.machine.machineId;
+    final engine = AccountEngine.of(agent.engine);
+    // No other engine has accounts.
+    final state = engine == null ? null : agent.accountState;
+    if (state == null) {
+      _accounts?.agentGone(machineId, agent.id);
+    } else {
+      accounts.agentRead(machineId, agent.id, engine!, state);
+    }
+    final over = machine.limitsOver[agent.id];
+    if (over != null && over != state) machine.limitsOver.remove(agent.id);
+    final who = _noticeAgent(machine, agent);
+    agentNotices.limitRead(
+      who,
+      over != null && over == state ? null : state,
+      line: () => limitNoticeLine(
+        engine!,
+        state!.resetsAt,
+        DateTime.now(),
+        h24: PlatformDispatcher.instance.alwaysUse24HourFormat,
+      ),
+      watching: () => _watchedAgent == who.ref,
+    );
+  }
+
+  /// [machine] lists the agent no more.
+  void _accountGone(MachineState machine, String agentId) {
+    final machineId = machine.machine.machineId;
+    machine.limitsOver.remove(agentId);
+    _accounts?.agentGone(machineId, agentId);
+    agentNotices.limitGone((machineId: machineId, agentId: agentId));
   }
 
   /// [json] is [agent] as the daemon sent it, where the caller has it: kept for the next launch
@@ -6318,6 +6475,7 @@ class AppNotifier extends ChangeNotifier {
         (heldSession == null ||
             (machine.sessionAgentIds[heldSession] == agent.id &&
                 !machine.pendingProcessingSessions.contains(heldSession)))) {
+      _accountRead(machine, agent);
       return false;
     }
     if (index == -1) {
@@ -6342,6 +6500,7 @@ class AppNotifier extends ChangeNotifier {
     }
     machine.agentLoadStatus = AgentLoadStatus.loaded;
     machine.agentsLoadError = null;
+    _accountRead(machine, agent);
     if (agent.launchState == 'failed' && previous?.launchState != 'failed') {
       _lastError = agent.launchDetail ?? 'Failed to start ${agent.name}';
       // The launch already ran and failed (e.g. the engine's automatic
@@ -6382,6 +6541,8 @@ class AppNotifier extends ChangeNotifier {
     _keptScreens.remove('${machine.machine.machineId}/$agentId');
     _keptScreenStore?.remove('${machine.machine.machineId}/$agentId');
     _scrollMemories.remove('${machine.machine.machineId}/$agentId')?.clear();
+    machine.limitsOver.remove(agentId);
+    _accounts?.agentGone(machine.machine.machineId, agentId);
     agentNotices.forgetAgent((
       machineId: machine.machine.machineId,
       agentId: agentId,
@@ -8027,6 +8188,7 @@ class AppNotifier extends ChangeNotifier {
     _stopAgentSyncTimer(machineId);
     unawaited(_pool?.closeMachine(machineId));
     machineStates.remove(machineId);
+    _accounts?.machineGone(machineId);
     machines.removeWhere((m) => m.machineId == machineId);
     _retuneDeafPoll();
     expandedMachines.remove(machineId);
@@ -12326,6 +12488,10 @@ class AppNotifier extends ChangeNotifier {
             );
             // Live work, not a reconnect's replay: a harness resumed from here is back.
             if (event['replay'] != true) {
+              agentNotices.turnStarted((
+                machineId: machine.machine.machineId,
+                agentId: agentId,
+              ));
               productResumes.worked(
                 _turnActivityKey(machine.machine.machineId, agentId),
               );
@@ -12506,6 +12672,7 @@ class AppNotifier extends ChangeNotifier {
       ),
       watching: () => _watchedAgent == who.ref,
       dialogOpen: machine.blockedAgents[agentId]?.dialog != null,
+      failed: event['error'] != null || payload['error'] != null,
     );
   }
 
@@ -12536,6 +12703,7 @@ class AppNotifier extends ChangeNotifier {
       who,
       requestId: asked.requestId,
       prompt: asked.line,
+      atLimit: asked.limitMenu != null,
       watching: () => _watchedAgent == who.ref,
     );
   }
@@ -13021,6 +13189,7 @@ class AppNotifier extends ChangeNotifier {
     }
     sessionPreviews.dispose();
     agentNotices.dispose();
+    _accounts?.dispose();
     for (final (follow, _) in _cloneFollows.values) {
       follow.dispose();
     }

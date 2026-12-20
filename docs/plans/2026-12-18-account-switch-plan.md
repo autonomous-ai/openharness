@@ -1538,7 +1538,8 @@ class AccountSignIn extends ChangeNotifier {
 ### Task 4.10: The choice on the phone
 
 - **Files:** `mobile/lib/accounts/account_choice_card.dart`, `mobile/lib/phone/phone_status.dart`, `terminal_page.dart`,
-  `phone_search_results.dart`, `mobile/lib/notify/system_notices.dart`; `mobile/test/account_choice_test.dart`.
+  `phone_search_results.dart`, `mobile/lib/notify/agent_announcer.dart`, `limit_notice.dart`;
+  `mobile/test/account_choice_test.dart`, `mobile/test/notify/limit_notice_test.dart`.
 - **Red:** the agent's row says the line, Needs you lists it, the terminal page has the two buttons, one tap sends one
   switch, and it closes when another device answered · a `waiting` one, asked elsewhere, has its line and `Cancel` · a
   notice names the agent and no account, comes once for each limit, and before #5769 merges (4.9).
