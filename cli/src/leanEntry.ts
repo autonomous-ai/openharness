@@ -14,36 +14,37 @@ import './lib/connectWait.js'
 import { fileURLToPath } from 'node:url'
 import { refusedPath } from './config/localPath.js'
 
+// A refusal ends by itself, not with process.exit, which can hang in Node (config/loadEnv.ts).
 const [, , command, name] = process.argv
 if (command === '__harnessd') {
   const master = await import('./masterProcess.js')
   const bundle = process.env[master.BUNDLE_ENV]
   if (!bundle) {
     console.error('[harnessd] the lean bundle runs a master only for the cli.js it was read from, which hands over its path')
-    process.exit(2)
-  }
-  if (refusedPath(bundle)) {
+    process.exitCode = 2
+  } else if (refusedPath(bundle)) {
     console.error('[harnessd] HARNESSD_BUNDLE must be a full path on this computer.')
-    process.exit(2)
+    process.exitCode = 2
+  } else {
+    const bundleFingerprint = process.env[master.BUNDLE_SHA256_ENV]
+    const leanFingerprint = process.env[master.LEAN_FINGERPRINT_ENV]
+    // Not for the core and the services: neither starts a master, and a master started from cli.js again,
+    // after an update, hands over its own.
+    delete process.env[master.BUNDLE_ENV]
+    delete process.env[master.BUNDLE_SHA256_ENV]
+    delete process.env[master.LEAN_FINGERPRINT_ENV]
+    master.startMaster({
+      scriptPath: bundle,
+      serviceScriptPath: fileURLToPath(import.meta.url),
+      ...(bundleFingerprint ? { bundleFingerprint } : {}),
+      ...(leanFingerprint ? { leanFingerprint } : {}),
+    })
   }
-  const bundleFingerprint = process.env[master.BUNDLE_SHA256_ENV]
-  const leanFingerprint = process.env[master.LEAN_FINGERPRINT_ENV]
-  // Not for the core and the services: neither starts a master, and a master started from cli.js again,
-  // after an update, hands over its own.
-  delete process.env[master.BUNDLE_ENV]
-  delete process.env[master.BUNDLE_SHA256_ENV]
-  delete process.env[master.LEAN_FINGERPRINT_ENV]
-  master.startMaster({
-    scriptPath: bundle,
-    serviceScriptPath: fileURLToPath(import.meta.url),
-    ...(bundleFingerprint ? { bundleFingerprint } : {}),
-    ...(leanFingerprint ? { leanFingerprint } : {}),
-  })
 } else if (command === '__harnessd-probe') {
   process.exitCode = (await import('./masterProcess.js')).probeThisMaster()
 } else if (command === '__service') {
   await (await import('./serviceProcess.js')).startServiceProcess(name)
 } else {
   console.error(`[harnessd] the lean bundle runs harnessd's master and its services; ${command ?? 'nothing'} is the CLI's (cli.js)`)
-  process.exit(2)
+  process.exitCode = 2
 }
