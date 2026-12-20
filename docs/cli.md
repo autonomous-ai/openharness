@@ -360,10 +360,12 @@ What the other commands say of accounts, by label, where the machine's service a
   the lines `account:` and `limit:`, on System default only at a limit with another account to go to.
 - **`--json` of `ps`, `show` and `wait`** has `account` (`null`: on none; left out: not known), `limit`
   (`{"window": "5h" | "week" | "model" | "other", "model"?, "resetsAt", "next"}`, `next` the account with room) and
-  `switching` (`{"to", "by": "tap" | "agent" | "auto"}`), each only where there is one.
+  `switching` (`{"to", "by": "tap" | "agent" | "auto", "waits"?: true}`, `waits` until the agent's turn ends), each only
+  where there is one.
 - **`harness wait`** ends with exit 3 for a harness that stopped at a limit, with the next step: `harness switch`, or for
   Codex `harness new codex --account <label>`, or the first reset to tell the person. One that is being switched is waited
-  for until it is done on the other account. `--json` has `accountEvents`, what happened meanwhile, and `lastSwitch`.
+  for until it is done on the other account; while the switch only waits for its turn to end, a question, a stop or a close
+  ends the wait as ever. `--json` has `accountEvents`, what happened meanwhile, and `lastSwitch`.
 - **`harness watch`** has three events more: `limit` (then `needs_person`, unless it is being switched), `switched` (`from`,
   `to`, `by`) and `not_switched` (the same, and `why`).
 

@@ -91,8 +91,8 @@ function standingIn(value: unknown): Limit | null {
 }
 
 function switchingIn(value: unknown): Switching | null {
-  const { to, by } = fields(value)
-  return isLabelOrNone(to) && isOneOf(BY, by) ? { to, by } : null
+  const { to, by, waits } = fields(value)
+  return isLabelOrNone(to) && isOneOf(BY, by) ? { to, by, ...(waits === true ? { waits } : {}) } : null
 }
 
 const isLabel = (value: unknown): value is string => labelIn(value) !== null

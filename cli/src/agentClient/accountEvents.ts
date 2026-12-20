@@ -236,10 +236,19 @@ export function limitEnd({ account, limit }: Required<Pick<LabelledAgent, 'limit
 export const asksForNext = ({ window, next, resetsAt }: LabelledLimit & { next: string | null }, now: number): boolean =>
   !isKnown(next) && window !== 'other' && !hasReset({ window, resetsAt }, now)
 
-/** How a look that would end a wait is meant: a harness on its way to another account goes on whatever it looks like, and one that
- *  stopped at a limit has not finished. [looked] `limit`: it ends by that alone. */
+/** How a harness looks whose turn is over, and, where it stands at a limit, what else it can look like then: its limit's menu is a
+ *  question too. */
+const RESTS: ReadonlySet<string> = new Set(['idle', 'limit', 'done', 'background'])
+const AT_LIMIT: ReadonlySet<string> = new Set(['needs-input', 'needs_person', 'working'])
+/** Whether what a look found is nothing to say yet, as a switch is on its way. One that moves stops the harness and starts it again,
+ *  so nothing it looks like counts. One that waits comes right as the turn ends, and until then the harness is what it looks like. */
+const isHeldBack = (its: LabelledAgent | null, looked: string): boolean =>
+  !!its?.switching && (!its.switching.waits || RESTS.has(looked) || !!its.limit && AT_LIMIT.has(looked))
+
+/** How a look that would end a wait is meant: one that is held back for a switch ends none, and a harness that stopped at a limit
+ *  has not finished. [looked] `limit`: it ends by that alone. */
 export function waitEnds<T extends string>(looked: T | 'limit', its: LabelledAgent | null): T | 'limit' | null {
-  if (its?.switching) return null
+  if (isHeldBack(its, looked)) return null
   if (its?.limit && (looked === 'idle' || looked === 'needs-input' || looked === 'limit')) return 'limit'
   return looked === 'limit' ? null : looked
 }
@@ -282,7 +291,7 @@ export function watchedAccount(accounts: Accounts, harness: Followed, say: (even
         say({ seq: 0, agentId: its.id, at: at ?? now(), kind: 'limit', account: account ?? UNKNOWN, limit, next }, now())
       }
       // In a long turn before its switch it works on, and says so.
-      if (its?.switching && (event !== 'working' || isHeld || its.limit)) {
+      if (isHeldBack(its, event) && (event !== 'working' || isHeld || its?.limit)) {
         isHeld = true
         return null
       }

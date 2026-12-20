@@ -31,8 +31,9 @@ export interface LabelledAgent {
   /** Its last turn ended on this limit, on the account it is on, and no turn began since: also after the reset. `next`: the account
    *  a switch would take by the last readings. */
   limit?: LabelledLimit & { next: string | null }
-  /** A switch on its way, until its message is taken. `to` null: none is chosen yet. */
-  switching?: { to: string | null; by: SwitchBy }
+  /** A switch on its way, until its message is taken. `to` null: none is chosen yet. `waits`: nothing of the agent is touched yet,
+   *  as its turn has to end first. An older Harness doesn't say that. */
+  switching?: { to: string | null; by: SwitchBy; waits?: true }
   /** How its last switch ended, until its next turn begins. */
   lastSwitch?: AccountEvent
 }
@@ -79,7 +80,7 @@ interface Stand { found: FoundStop; at: number; sessionId: string; on: Home }
 interface Its { row: AgentView; runs: boolean; home?: Home; stand?: Stand; begun?: number }
 /** A stop that is being worked. `since`: the last number before that. */
 interface Work { agentId: string; stand: Stand; since: number; over: Promise<void> }
-interface Way { to: string | undefined; by: SwitchBy }
+interface Way { to: string | undefined; by: SwitchBy; waits: boolean }
 type End = Extract<NewEvent, { by: SwitchBy }>
 
 export function createEvents({ store, switcher, identity, candidates, lookNow, now, log, ...defaults }: EventDeps): {
@@ -202,7 +203,9 @@ export function createEvents({ store, switcher, identity, candidates, lookNow, n
 
   /** [events]: those that are told by now. [withNew]: also a stop that is not. */
   function shown(its: Its, events: readonly KeptEvent[], offered: ReadonlyMap<string, readonly Candidate[]>, withNew: boolean): LabelledAgent {
-    const { row: { agentId: id, engine, model, sessionId }, stand, begun } = its, { id: on } = homeNow(its), way = ways.get(id)
+    const { row: { agentId: id, engine, model, sessionId }, stand, begun } = its, { id: on } = homeNow(its), kept = ways.get(id)
+    // One that only waits for an agent that was closed is no more than its record.
+    const way = kept?.waits && !its.runs ? undefined : kept
     const stands = stand && (withNew || ![...works].some((work) => work.stand === stand && !events.some((each) => isOf(each, work))))
       // Switched since, or in another conversation.
       && (!stand.on.id || on === undefined || stand.on.id === on) && (!stand.sessionId || !sessionId || stand.sessionId === sessionId)
@@ -217,7 +220,7 @@ export function createEvents({ store, switcher, identity, candidates, lookNow, n
     return {
       id, ...(on === undefined ? {} : { account: on === null || isOnKey(on) ? null : label(on) }),
       ...(limit ? { limit: { ...limit, next: next(limit) } } : {}),
-      ...(way ? { switching: { to: way.to === undefined ? null : label(way.to), by: way.by } } : {}),
+      ...(way ? { switching: { to: way.to === undefined ? null : label(way.to), by: way.by, ...(way.waits ? { waits: true } : {}) } } : {}),
       ...(last && last.seq !== begun ? { lastSwitch: told(last) } : {}),
     }
   }
@@ -275,7 +278,7 @@ export function createEvents({ store, switcher, identity, candidates, lookNow, n
     },
     changed(agentId) {
       const state = switcher.state(agentId), by = switcher.by(agentId), way = ways.get(agentId)
-      if (state && (state.show === 'waiting' || state.show === 'moving')) ways.set(agentId, { to: state.to, by: by! })
+      if (state && (state.show === 'waiting' || state.show === 'moving')) ways.set(agentId, { to: state.to, by: by!, waits: state.show === 'waiting' })
       // The lab can refuse the conversation only as its first turn there ends.
       else if (state && (way || state.why === 'lab_refused')) void ended(agentId, way, endEvent(agentId, state, by!))
       // Cancelled, or its agent was closed.
