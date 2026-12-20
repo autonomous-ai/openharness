@@ -37,31 +37,40 @@ function shimOf(engine: HomeEngine, d: IsolatedDaemon): string {
     `if (home && at > 0 && existsSync(home + '/${LOSES}')) process.argv.splice(at, 2)`, ...run].join('\n')
 }
 
+/** How many accounts and folders were made: no two have one name, also on two computers. */
+let made = 0
+
 export class AccountsDaemon {
-  private made = 0
   private readonly accounts: TestAccount[] = []
+  /** What no tool may say of any account there was: its email, organization, id, key and folder. */
+  readonly secrets = new Set<string>(['made up'])
   private constructor(readonly d: IsolatedDaemon, public client: LocalClient) {}
 
   /** Nobody is signed in to either System default. */
   static async start(): Promise<AccountsDaemon> {
     const d = await IsolatedDaemon.create({ submissionGate: true })
-    // Codex runs a conversation's SessionStart inside its first turn.
-    d.engineConfig.lazySessionStart = true
     // Where System default really keeps Claude Code's conversations: an account's folder has them in it.
     d.engineConfig.claudeProjectsDir = d.env.CLAUDE_PROJECTS_DIR = join(d.env.HOME!, '.claude', 'projects')
     mkdirSync(d.engineConfig.claudeProjectsDir, { recursive: true, mode: 0o700 })
-    for (const engine of ENGINES) writeFileSync(join(d.binDir, engine), shimOf(engine, d), { mode: 0o755 })
-    writeStartGate(d)
     try {
       await d.start()
-      const on = new AccountsDaemon(d, await LocalClient.connect(d))
-      // The edge host connects a moment after the core is up.
-      await until('the accounts service', () => on.list(), 60_000)
-      return on
+      return await AccountsDaemon.over(d)
     } catch (error) {
       await d.close()
       throw error
     }
+  }
+
+  /** On a daemon that runs, as one of a fleet does, under [machineId] there. */
+  static async over(d: IsolatedDaemon, machineId?: string): Promise<AccountsDaemon> {
+    // Codex runs a conversation's SessionStart inside its first turn.
+    d.engineConfig.lazySessionStart = true
+    for (const engine of ENGINES) writeFileSync(join(d.binDir, engine), shimOf(engine, d), { mode: 0o755 })
+    writeStartGate(d)
+    const on = new AccountsDaemon(d, await LocalClient.connect(d, { machineId }))
+    // The edge host connects a moment after the core is up.
+    await until('the accounts service', () => on.list(), 60_000)
+    return on
   }
 
   async list(payload: Json = {}): Promise<Json[]> {
@@ -70,21 +79,22 @@ export class AccountsDaemon {
     return engines
   }
 
-  /** An account nobody had before, signed in, in a folder of the person's own, or in one that Harness makes. */
-  async account(engine: HomeEngine, { byHarness = false } = {}): Promise<TestAccount> {
-    const name = `${engine}-${++this.made}`
+  /** An account nobody had before, or [as] one of another computer, signed in, in a folder of the person's own, or in one that
+   *  Harness makes. */
+  async account(engine: HomeEngine, { byHarness = false, as }: { byHarness?: boolean; as?: TestAccount } = {}): Promise<TestAccount> {
+    const name = `${engine}-${++made}`
     const asked = byHarness ? { creationId: name } : { path: this.folder(engine, name).home! }
     const { account, error } = await this.client.request('accounts_add', { engine, ...asked }, 60_000)
     if (error) throw new Error(`accounts_add: ${error}`)
     const files = account.home as string
-    const added = { engine, id: account.id, email: `${name}@example.invalid`, home: files, files, settings: files, trust: join(files, engine === 'claude' ? '.claude.json' : 'config.toml') }
+    const added = { engine, id: account.id, email: as?.email ?? `${name}@example.invalid`, home: files, files, settings: files, trust: join(files, engine === 'claude' ? '.claude.json' : 'config.toml') }
     return this.signedIn(added)
   }
 
   /** System default, with somebody signed in there until the end of the test. */
   async systemDefault(engine: HomeEngine): Promise<TestAccount> {
     const { accounts } = (await this.list()).find((each) => each.engine === engine)!
-    return this.signedIn({ ...defaultHome(this.d, engine), engine, id: accounts[0].id, email: `${engine}-${++this.made}@example.invalid` })
+    return this.signedIn({ ...defaultHome(this.d, engine), engine, id: accounts[0].id, email: `${engine}-${++made}@example.invalid` })
   }
 
   private folder(engine: HomeEngine, name: string): Home {
@@ -97,13 +107,14 @@ export class AccountsDaemon {
     this.accounts.push(account)
     this.spend(account, 10)
     if (account.engine === 'claude') writeFileSync(join(account.settings, 'fake-account.json'), JSON.stringify({ email: account.email, orgId: `org-${account.email}`, orgName: 'made up', subscriptionType: 'max' }))
-    await this.list({ refresh: account.id })
+    const { accounts } = (await this.list({ refresh: account.id })).find(({ engine }) => engine === account.engine)!
+    for (const each of [account.email, account.id, accounts.find(({ id }: Json) => id === account.id).key, account.home]) if (each) this.secrets.add(each)
     return account
   }
 
-  /** From now on its usage reads that its 5-hour window is [usedPercent] used. */
-  spend({ engine, home, settings, email }: TestAccount, usedPercent: number): void {
-    const resetsAt = inHours(3)
+  /** From now on its usage reads that its 5-hour window is [usedPercent] used, and resets in so many [hours]. */
+  spend({ engine, home, settings, email }: TestAccount, usedPercent: number, hours = 3): void {
+    const resetsAt = inHours(hours)
     if (engine === 'codex') {
       writeFileSync(join(settings, 'fake-account.json'), JSON.stringify({ email, accountId: `id-${email}`, rateLimits: { primary: { usedPercent, windowDurationMins: 300, resetsAt } } }))
       return
@@ -206,11 +217,11 @@ export class AccountAgent {
   pane = ''
   private constructor(readonly on: AccountsDaemon, readonly a: TestAccount, readonly id: string, readonly cwd: string, readonly engine = a.engine) {}
 
-  static async begin(on: AccountsDaemon, a: TestAccount): Promise<AccountAgent> {
+  static async begin(on: AccountsDaemon, a: TestAccount, name?: string): Promise<AccountAgent> {
     const { d, client } = on, from = d.log().length
-    const cwd = join(d.projectsDir, `${a.engine}-${a.id}-${from}`)
+    const cwd = join(d.projectsDir, `project-${++made}`)
     mkdirSync(cwd)
-    const created = await client.request('agent_create', { engine: a.engine, cwd, bypassPermission: true, ...(a.home ? { [homeField(a.engine)]: a.home } : {}) }, 90_000)
+    const created = await client.request('agent_create', { engine: a.engine, cwd, bypassPermission: true, ...(name ? { name } : {}), ...(a.home ? { [homeField(a.engine)]: a.home } : {}) }, 90_000)
     if (created.error) throw new Error(`agent_create: ${JSON.stringify(created)}`)
     const agent = new AccountAgent(on, a, created.agent.id, cwd)
     await agent.bound(from)
@@ -218,11 +229,20 @@ export class AccountAgent {
     return agent
   }
 
+  /** The one called [name], which an agent started on that account. */
+  static async named(on: AccountsDaemon, a: TestAccount, name: string): Promise<AccountAgent> {
+    const row = await until(`${name} on its conversation`, async () => (await on.agents()).find((each) => each.name === name && each.sessionId && each.status === 'active'), 60_000, 50)
+    const agent = new AccountAgent(on, a, row.id, row.cwd)
+    agent.sessionId = row.sessionId
+    agent.pane = row.tmuxPane
+    return agent
+  }
+
   /** One the person starts by hand on that account, in a terminal of Harness: the variable typed before the engine's name.
    *  With [again], it goes on there with that one's conversation, which stays open in its own pane. */
   static async typed(on: AccountsDaemon, a: TestAccount, again?: AccountAgent): Promise<AccountAgent> {
     const { d, client } = on, from = d.log().length
-    const cwd = again?.cwd ?? join(d.projectsDir, `typed-${a.id}-${from}`)
+    const cwd = again?.cwd ?? join(d.projectsDir, `typed-${++made}`)
     if (!again) mkdirSync(cwd)
     const opened = await client.request('agent_create', { engine: 'terminal', cwd }, 60_000)
     if (opened.error) throw new Error(`agent_create: ${JSON.stringify(opened)}`)

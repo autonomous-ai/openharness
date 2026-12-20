@@ -10,7 +10,6 @@
  * backend, which answers the account's experiments and its tabs (there are none), and turned on where a test needs it.
  */
 import { execFileSync, spawn } from 'node:child_process'
-import { createInterface } from 'node:readline'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -18,6 +17,7 @@ import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
 import { LocalClient } from './harness/client.js'
 import { CLI_ROOT, IsolatedDaemon, until } from './harness/daemon.js'
 import { FakeBackend, type FakeMachine } from './harness/fakeBackend.js'
+import { mcp } from './harness/mcp.js'
 import { AGENTS_START_AGENTS_OFF } from '../src/agentClient/commands.js'
 import { HARNESS_SHELL_VERBS } from '../src/engines/facets/hooks.js'
 
@@ -39,32 +39,6 @@ function harness(d: IsolatedDaemon, pane: string, args: string[], extra: Record<
     child.stderr.on('data', (chunk) => { err += chunk })
     child.on('close', (code) => done({ code: code ?? -1, out, err }))
   })
-}
-
-/** `harness mcp` as an MCP client starts it: requests in on stdin, answers by id from stdout. */
-function mcp(d: IsolatedDaemon, extra: Record<string, string> = {}) {
-  const child = spawn(process.execPath, ['--import', 'tsx', 'src/cli.ts', 'mcp'], {
-    cwd: CLI_ROOT, env: { ...d.env, TMUX_PANE: '', ...extra }, stdio: ['pipe', 'pipe', 'pipe'],
-  })
-  const waiting = new Map<number, (reply: Record<string, any>) => void>()
-  createInterface({ input: child.stdout }).on('line', (line) => {
-    const reply = JSON.parse(line)
-    waiting.get(reply.id)?.(reply)
-  })
-  let next = 1
-  return {
-    request(method: string, params: Record<string, unknown> = {}): Promise<Record<string, any>> {
-      const id = next++
-      child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`)
-      return new Promise((done) => waiting.set(id, done))
-    },
-    notify(method: string): void { child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method })}\n`) },
-    async call(name: string, args: Record<string, unknown>): Promise<{ text: string; isError: boolean }> {
-      const reply = await this.request('tools/call', { name, arguments: args })
-      return { text: reply.result.content.map((c: { text: string }) => c.text).join('\n'), isError: reply.result.isError === true }
-    },
-    close(): void { child.stdin.end() },
-  }
 }
 
 /** The account's agent experiments as [d] keeps them (lib/agentSettings.ts), once it has read them. */
