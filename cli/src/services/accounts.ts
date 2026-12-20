@@ -19,7 +19,7 @@ import { createFolders, type FoldersDeps } from '../accounts/folders.js'
 import { createIdentities } from '../accounts/identity.js'
 import { offeredFolders, type Offered } from '../accounts/offered.js'
 import { newest, untilOf } from '../accounts/rules.js'
-import { isName } from '../accounts/shared.js'
+import { isName, nameOf } from '../accounts/shared.js'
 import { endedInError, type FoundStop } from '../accounts/stops.js'
 import { createAccountStore, isCount, launchEnv, readAccountKeys } from '../accounts/store.js'
 import { isHeldElsewhere } from '../accounts/holders.js'
@@ -319,10 +319,6 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
       core.agents.publishFrame?.(event.session, {})
     } else if (event.kind === 'ended') left(event.agentId)
   }, { each: true, frames: true })
-
-  /** What a person calls an account of theirs: its name, or the number it was given, or the engine's own login. */
-  const nameOf = (its: { name: string | null; number: number | null } | null | undefined): string | null =>
-    its ? its.name ?? (its.number === null ? 'System default' : `Account ${its.number}`) : null
 
   function choiceShown({ agentId, stop: { engine }, state, codex, elsewhere: key }: Choice): Record<string, unknown>[] {
     const shown = stateOf(agentId)!
