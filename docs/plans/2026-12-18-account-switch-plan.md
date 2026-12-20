@@ -58,10 +58,10 @@ verbs (part 6). The core is changed by part 1 alone; one file here talks to it.
   | The choice | `<A> hit its limit (resets 3:45 pm)` · `Switch to <B>` · `<leave>` |
   | The choice with neither `to` nor `why`, no other account anywhere, or nobody can tell who is signed in: the engine's name, as nobody with one account knows `System default` | `Claude Code hit its limit (resets 3:45 pm)` · `<leave>`; `Codex hit its limit (resets 3:45 pm)` · `Not now` |
   | The choice with `signed_out`: the account was signed in here and is signed out, or is on another computer only. Never a folder that nobody has signed in to, as a cancelled `Add account` leaves, nor one on another computer only whose shown name another account here has | `<A> hit its limit (resets 3:45 pm) · Sign in to <B> on <computer>` · `Sign in` · `<leave>`. `<computer>`: the agent's |
-  | `none` | `Every account hit its limit · <A> resets 3:45 pm` · `Use Codex` · `<leave>`; where nobody can name it, `first reset 3:45 pm` |
+  | `none`: the engine's word, as the other one may have room | `Every Claude account hit its limit · <A> resets 3:45 pm` · `Use Codex` · `<leave>`; a Codex agent `Every Codex account …`; where nobody can name it, `first reset 3:45 pm` |
   | `waiting`; `moving` | `Switches to <B> when this turn ends` · `Cancel`; `Switching to <B>…` |
   | `moved` | `Switched from <A> to <B> · same conversation` |
-  | `no_room` | `<B> hit its limit (resets 3:45 pm)` |
+  | `no_room` | `<B> hit its limit (resets 3:45 pm) · Still on <A>` |
   | `draft` | `Send or clear your text first` |
   | `commands`, at a limit; not at one | `<A> hit its limit (resets 3:45 pm) · 2 background commands will stop`; `2 background commands will stop` |
   | `other_copy` | `<B> already has another copy of this conversation`, with `<leave>` alone: a switch would be refused again |
@@ -981,8 +981,9 @@ export function createChoices(deps: ChoiceDeps): {
   (2.6).
 - **As built:** readings become limits, and end them, in the exchange alone (2.14); 2.16 calls `again()` once that is
   done, and after a sign-in, an order or a limit heard. `identity` tells the store whose it is before it answers. With no
-  other account anywhere the stop is told alone, as a `choice` with neither `to` nor `why`: the engine's end of a refused
-  turn says no Finished any more (#5766), and an agent that stops at its limit always calls its person once. The same
+  other account anywhere the stop is told alone, as a `choice` with neither `to` nor `why`: the Desktop and the phone say
+  no Finished of a turn whose limit they were told of (#5766), and an agent that stops at its limit always calls its
+  person once. The daemon still calls that turn finished: to an older app it is the only word of it. The same
   while a sign-in can't be told and no other account is left: "every account" could be false. The Desktop tells a turn
   that the same limit refuses again, by its account and its reset, with no second alert until one has ended well and the
   next has begun (4.6): a refused turn ends as a good one does, and its stop is told a moment later.
@@ -1498,7 +1499,8 @@ class AccountSignIn extends ChangeNotifier {
   Codex`, which opens today's change-agent handoff · `Not now` is `Wait` while the pane's question is Claude Code's own
   limit menu, told by all three of its rows, and a press does what the button said, whatever opened or closed since ·
   background commands add their line and the tap sends that count as `mayEnd` · each `why` its line · `waiting` has `Cancel`, which sends `cancel` · `moved` shows until the next turn · the same
-  stop is one entry in Needs you and one alert, gone on every window once answered · someone else's shared pane shows
+  stop is one entry in Needs you and one alert, gone on every window once answered; the entry says it under the agent's
+  name and place, `<A> hit its limit` or `Every Claude account hit its limit` (#5745) · someone else's shared pane shows
   `Switched accounts` and no buttons · an agent on another computer: the same line and buttons, and the tap asks that
   computer · VoiceOver reads it.
 - **Depends on:** 4.2. **Effort:** high.
@@ -1531,8 +1533,7 @@ class AccountSignIn extends ChangeNotifier {
   `mobile/lib/accounts/accounts_controller.dart`, `account_lines.dart`; `mobile/test/accounts_controller_test.dart`,
   `account_lines_test.dart`.
 - **Red:** as 4.1, 4.2 and 4.7, on the phone.
-- **Its alert part (with 4.10) comes right after part 4's Desktop:** #5769, which takes the wrong Finished off a turn
-  refused at its limit, merges only once the phone has its true alert too, one account alone included.
+- **As built:** its alert part is #5791, with 4.10. `createAgent`, a new agent on the account in use, comes with 4.11.
 - **Depends on:** 2.16, 2.17, 3.3. **Effort:** high.
 
 ### Task 4.10: The choice on the phone
@@ -1542,7 +1543,7 @@ class AccountSignIn extends ChangeNotifier {
   `mobile/test/account_choice_test.dart`, `mobile/test/notify/limit_notice_test.dart`.
 - **Red:** the agent's row says the line, Needs you lists it, the terminal page has the two buttons, one tap sends one
   switch, and it closes when another device answered · a `waiting` one, asked elsewhere, has its line and `Cancel` · a
-  notice names the agent and no account, comes once for each limit, and before #5769 merges (4.9).
+  notice names the agent and no account, and comes once for each limit.
 - **Depends on:** 4.9. **Effort:** high.
 
 ### Task 4.11: The phone's Accounts page
