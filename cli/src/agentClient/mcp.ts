@@ -14,7 +14,7 @@ import { spawn } from 'node:child_process'
 import { isAbsolute, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { VERSION } from '../version.js'
-import { AGENT_SESSION_ENV } from './model.js'
+import { AGENT_SESSION_ENV, clip } from './model.js'
 import { EXIT, VIA_MCP_ENV } from './commands.js'
 import { ENGINES, TERMINAL_ENGINE } from '../engines/types.js'
 import { AGENT_SETTING_NAMES, PERSON_SAID_YES } from '../lib/agentSettings.js'
@@ -42,7 +42,7 @@ const WAIT_MAX_S = 600
 interface Tool {
   name: string
   description: string
-  inputSchema: Record<string, unknown>
+  inputSchema: ReturnType<typeof schema>
   annotations?: Record<string, unknown>
   /** The `harness` words for these arguments. */
   argv: (args: Record<string, unknown>, cwd: string) => string[]
@@ -56,6 +56,14 @@ const str = (value: unknown): string => (typeof value === 'string' ? value.trim(
 const given = (flag: string, value: unknown): string[] => value === undefined ? [] : [flag, str(value)]
 const ON_MACHINE = { type: 'string', description: 'Another of the person\'s machines, by name (harness_machines), when it is there.' }
 const schema = (properties: Record<string, unknown>, required: string[] = []) => ({ type: 'object', properties, required, additionalProperties: false })
+
+/** Why nothing runs for [args], or null: one that [tool] doesn't have. Left out without a word, the verb would do it to another, as
+ *  `harness_switch` with `names` moved its caller. */
+function wrongArgument({ name, inputSchema }: Tool, args: Record<string, unknown>): string | null {
+  const takes = Object.keys(inputSchema.properties), wrong = Object.keys(args).find((key) => !takes.includes(key))
+  if (wrong === undefined) return null
+  return `${name} has no argument "${clip(wrong.replace(/\p{Cc}+/gu, ' '), 40)}". It takes${takes.length ? `: ${takes.join(', ')}` : ' none'}. Nothing was done.`
+}
 
 export const TOOLS: Tool[] = [
   {
@@ -128,8 +136,7 @@ export const TOOLS: Tool[] = [
       const folder = str(a.folder), project = str(a.project)
       const where = folder ? [isAbsolute(folder) || folder.startsWith('~') ? folder : resolve(cwd, folder)] : []
       return ['new', str(a.agent) || 'claude', ...(str(a.machine) ? ['--machine', str(a.machine)] : []), ...(str(a.model) ? ['--model', str(a.model)] : []),
-        // One that is no word is passed on to be refused: dropped, it would start on another account.
-        ...(a.account ? ['--account', str(a.account)] : []), ...(str(a.tab) ? ['--tab', str(a.tab)] : []), ...where,
+        ...given('--account', a.account), ...(str(a.tab) ? ['--tab', str(a.tab)] : []), ...where,
         ...(project || !folder ? ['--new', ...(project ? [project] : [])] : []),
         '--name', str(a.name), '--task', typeof a.task === 'string' ? a.task : '']
     },
@@ -286,6 +293,9 @@ export async function answer(message: Message, deps: McpDeps, state: { client?: 
       const tool = tools.find((t) => t.name === message.params?.name)
       if (!tool) return fail(-32602, `Unknown tool: ${String(message.params?.name)}`)
       const args = (message.params?.arguments && typeof message.params.arguments === 'object' ? message.params.arguments : {}) as Record<string, unknown>
+      const wrong = wrongArgument(tool, args)
+      // As a tool's result, which its model reads and can put right.
+      if (wrong) return reply({ content: [{ type: 'text', text: wrong }], isError: true })
       const ran = await deps.run(tool.argv(args, deps.cwd ?? process.cwd()), callerEnv(deps, state.client))
       return reply(result(tool.name, ran))
     }
