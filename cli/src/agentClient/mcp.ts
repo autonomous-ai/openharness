@@ -57,10 +57,14 @@ const given = (flag: string, value: unknown): string[] => value === undefined ? 
 const ON_MACHINE = { type: 'string', description: 'Another of the person\'s machines, by name (harness_machines), when it is there.' }
 const schema = (properties: Record<string, unknown>, required: string[] = []) => ({ type: 'object', properties, required, additionalProperties: false })
 
+/** Gemini CLI adds this optional boolean to the schema of every tool, for its own order of calls, and passes it on with the
+ *  arguments. It says nothing to a verb. */
+const CLIENTS_OWN = 'wait_for_previous'
+
 /** Why nothing runs for [args], or null: one that [tool] doesn't have. Left out without a word, the verb would do it to another, as
  *  `harness_switch` with `names` moved its caller. */
 function wrongArgument({ name, inputSchema }: Tool, args: Record<string, unknown>): string | null {
-  const takes = Object.keys(inputSchema.properties), wrong = Object.keys(args).find((key) => !takes.includes(key))
+  const takes = Object.keys(inputSchema.properties), wrong = Object.keys(args).find((key) => !takes.includes(key) && key !== CLIENTS_OWN)
   if (wrong === undefined) return null
   return `${name} has no argument "${clip(wrong.replace(/\p{Cc}+/gu, ' '), 40)}". It takes${takes.length ? `: ${takes.join(', ')}` : ' none'}. Nothing was done.`
 }
