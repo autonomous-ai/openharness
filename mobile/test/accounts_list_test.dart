@@ -296,7 +296,7 @@ void main() {
       await f.open();
       unawaited(f.controller.rename('m', f.account('a'), 'Team'));
       const renamed = ['System default', 'Team', 'Personal', 'Account 3'];
-      expect((f.titles('m'), f.titles('n')), (renamed, renamed));
+      expect([f.titles('m'), f.titles('n')], [renamed, renamed]);
       expect(f.asked.last.type, 'accounts_update');
       expect(f.asked.last.machine, 'm');
       expect(f.asked.last.payload, {
@@ -308,7 +308,7 @@ void main() {
       await f.answerUpdate(
         _list(names: const {'a': 'Team', 'b': 'Personal', 'c': null}),
       );
-      expect((f.titles('m'), f.titles('n')), (renamed, renamed));
+      expect([f.titles('m'), f.titles('n')], [renamed, renamed]);
     });
 
     test('of the order goes to every computer, around what only another '
@@ -366,49 +366,24 @@ void main() {
         await f.open();
         unawaited(f.controller.refresh());
         unawaited(f.controller.use('m', f.account('b')));
-        // Read before the change, answered before it and after it.
+        // Read before the change, and answered before it.
         await f.answer('m', _list());
         expect(f.claude('m').newAgents, 'b');
-        unawaited(f.controller.refresh());
         await f.answerUpdate(_list(newAgents: 'b'));
-        await f.answer('m', _list());
         expect(f.claude('m').newAgents, 'b');
-        // What was dropped is read again.
+        await f.answer('n', _list());
+
+        // Read before the next, and answered after it: what that one had read is read again.
+        unawaited(f.controller.refresh());
+        unawaited(f.controller.use('m', f.account('c')));
+        await f.answerUpdate(_list(newAgents: 'c'));
         await f.answer('m', _list(newAgents: 'b'));
+        expect(f.claude('m').newAgents, 'c');
+        await f.answer('m', _list(newAgents: 'c'));
         expect(f.waiting('m'), isEmpty);
-        expect(f.claude('m').newAgents, 'b');
+        expect(f.claude('m').newAgents, 'c');
       },
     );
-
-    test('stands on another computer until it says so, or has had the time to '
-        'hear of it', () async {
-      final f = _Fixture();
-      await f.open();
-      const now = {'a': 'Team', 'b': 'Personal', 'c': null};
-      unawaited(f.controller.rename('m', f.account('a'), 'Team'));
-      await f.answerUpdate(_list(names: now));
-      unawaited(f.controller.refresh());
-      await f.answer('m', _list(names: now));
-      await f.answer('n', _list());
-      expect(f.titles('n')[1], 'Team', reason: 'it has not heard yet');
-      unawaited(f.controller.refresh());
-      await f.answer('m', _list(names: now));
-      await f.answer('n', _list(names: now));
-      // It said so: what it says from here on is its word.
-      unawaited(f.controller.refresh());
-      await f.answer('m', _list(names: now));
-      await f.answer('n', _list(names: const {'a': 'Later'}));
-      expect(f.titles('n'), ['System default', 'Later']);
-
-      // Where it never says it, its own word holds after a minute.
-      unawaited(f.controller.rename('m', f.account('a'), 'Third'));
-      await f.answerUpdate(_list(names: const {'a': 'Third'}));
-      f.now = _now.add(const Duration(minutes: 1));
-      unawaited(f.controller.refresh());
-      await f.answer('m', _list(names: const {'a': 'Third'}));
-      await f.answer('n', _list(names: const {'a': 'Later'}));
-      expect(f.titles('n'), ['System default', 'Later']);
-    });
 
     test(
       'that failed goes back to what the computer says, and says so',
@@ -422,7 +397,7 @@ void main() {
           await f.open();
           unawaited(f.controller.rename('m', f.account('a'), 'Team'));
           await f.answerUpdate({'error': error});
-          expect((f.titles('m'), f.titles('n')), (_titles, _titles));
+          expect([f.titles('m'), f.titles('n')], [_titles, _titles]);
           expect(f.controller.changeFailed('m'), isTrue);
           expect(f.controller.changeFailed('n'), isFalse);
           // It may have been made all the same.

@@ -8,7 +8,6 @@ import 'package:harness_mobile/demo/sample_mode.dart';
 import 'package:harness_mobile/phone/settings_page.dart';
 import 'package:harness_mobile/phone/settings_row.dart';
 import 'package:harness_mobile/state/app_state.dart';
-import 'package:harness_mobile/ws/ws_conn.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 import 'accounts_list_fixture.dart';
@@ -203,9 +202,10 @@ void main() {
       'Account 3 | Signed out',
       'System default | Uses an API key | Active',
     ]);
-    await tester.scrollUntilVisible(
-      find.text('Add, sign in or remove on a computer.'),
-      300,
+    await tester.drag(
+      find.text('Mac Studio'),
+      const Offset(0, -1200),
+      warnIfMissed: false,
     );
     await frames(tester);
     expect(on('n', find.text('Codex')), findsNothing);
@@ -358,7 +358,7 @@ void main() {
     expect(find.text('Use at most 64 characters.'), findsOneWidget);
     expect(rig.conn('m').payloadsOf('accounts_update'), hasLength(1));
     await tester.enterText(find.byType(TextField), '  ');
-    await tester.pump();
+    await frames(tester);
     expect(find.text('Use at most 64 characters.'), findsNothing);
     expect(find.text('Account 1'), findsOneWidget);
     await tapAndWait(tester, find.text('Save'));
@@ -460,7 +460,8 @@ void main() {
     expect((lists(rig, 'm').length, lists(rig, 'n').length), (4, 3));
 
     await tester.tap(find.byTooltip('Back'));
-    await frames(tester);
+    await frames(tester, count: 8);
+    expect(find.text('Mac Studio'), findsNothing);
     rig.app.connectionStatusForTest('m', ConnectionStatus.reconnecting);
     rig.app.connectionStatusForTest('m', ConnectionStatus.connected);
     await tester.pump(const Duration(minutes: 5));

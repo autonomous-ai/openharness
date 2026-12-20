@@ -31,6 +31,7 @@ import 'package:harness_mobile/phone/voice_input_controller.dart';
 import 'package:harness_mobile/phone/voice_mic_face.dart';
 import 'package:harness_mobile/sharing/shared_window.dart';
 import 'package:harness_mobile/shared/theme/app_theme.dart' as grid;
+import 'package:harness_mobile/shared/theme/color_palette.dart';
 import 'package:harness_mobile/state/app_state.dart';
 import 'package:harness_mobile/state/desk_sync.dart';
 import 'package:harness_mobile/state/pending_question.dart';
@@ -39,6 +40,7 @@ import 'package:harness_mobile/terminal/terminal_session.dart';
 import 'package:harness_mobile/ws/ws_conn.dart';
 import 'package:xterm/xterm.dart';
 
+import '../accounts_list_fixture.dart';
 import '../desk_fixture.dart';
 import '../sharing/fake_shared_dial.dart' as shared;
 import '../viewer_app_fixture.dart';
@@ -810,6 +812,101 @@ void main() {
     final key = await pumpScreen(tester, SettingsPage(notifier: notifier));
     await shoot(tester, key, '5-settings');
   });
+
+  // Settings ▸ Accounts (#5661): two computers with one account between them, one away and one on an older Harness.
+  for (final (name, brightness, isSheet) in [
+    ('5b-accounts', Brightness.dark, false),
+    ('5b-accounts-light', Brightness.light, false),
+    ('5c-accounts-sheet', Brightness.dark, true),
+  ]) {
+    testWidgets('settings, $name', skip: skip, (tester) async {
+      final before = (
+        grid.AppTheme.brightness.value,
+        grid.AppTheme.palette.value,
+      );
+      addTearDown(() {
+        grid.AppTheme.brightness.value = before.$1;
+        grid.AppTheme.palette.value = before.$2;
+      });
+      grid.AppTheme.brightness.value = brightness;
+      if (brightness == Brightness.light) {
+        grid.AppTheme.palette.value = HarnessPalette.paper;
+      }
+      final at = DateTime.now().subtract(const Duration(minutes: 1));
+      final resetsAt = at.add(
+        const Duration(hours: 3, minutes: 12, seconds: 30),
+      );
+      final work = [windowJson(61, at: at, resetsAt: resetsAt)];
+      final rig = (await tester.runAsync(() async {
+        final rig = viewerApp();
+        rig.api.onMachines = () async => [
+          remoteMachine('m', name: 'Mac Studio'),
+          remoteMachine('n', name: 'MacBook Pro'),
+          remoteMachine('old', name: 'Mini'),
+          remoteMachine('off', name: 'Office PC', status: 'offline'),
+        ];
+        FakeAccounts(
+          {
+            'claude': [
+              accountJson(
+                'system',
+                usage: [
+                  windowJson(
+                    84,
+                    at: at.subtract(const Duration(hours: 2)),
+                    resetsAt: resetsAt,
+                  ),
+                ],
+              ),
+              accountJson('work', number: 1, name: 'Work', usage: work),
+              accountJson(
+                'side',
+                number: 2,
+                name: 'Side projects',
+                limitedUntil: resetsAt,
+              ),
+              accountJson('third', number: 3, state: 'out'),
+            ],
+            'codex': [accountJson('codex', state: 'apiKey')],
+          },
+          newAgents: {'claude': 'work'},
+        ).serve(rig.conn('m'));
+        FakeAccounts(
+          {
+            'claude': [
+              accountJson('n-system', state: 'out'),
+              accountJson('n-work', key: 'key-work', number: 1, name: 'Work'),
+            ],
+          },
+          newAgents: {'claude': 'n-work'},
+        ).serve(rig.conn('n'));
+        await rig.app.bootstrap();
+        await settle();
+        for (final id in ['m', 'n', 'old']) {
+          rig.app.connectionStatusForTest(id, ConnectionStatus.connected);
+        }
+        await settle();
+        return rig;
+      }))!;
+      addTearDown(rig.app.dispose);
+      final key = await pumpScreen(
+        tester,
+        Scaffold(body: SettingsPage(notifier: rig.app)),
+        brightness: brightness,
+      );
+      await tester.tap(find.text('Accounts'));
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 150));
+      }
+      if (isSheet) {
+        await tester.tap(find.text('Side projects'));
+        for (var i = 0; i < 6; i++) {
+          await tester.pump(const Duration(milliseconds: 150));
+        }
+      }
+      await shoot(tester, key, name);
+    });
+  }
 
   // A tab another account shared (#5592), on the phone shell as the click-through test drives it
   // (`shared_tab_click_through_test.dart`): Pat's own computer `m` running `Notes`; Ann's tab

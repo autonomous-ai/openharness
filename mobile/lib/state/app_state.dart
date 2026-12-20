@@ -6341,7 +6341,7 @@ class AppNotifier extends ChangeNotifier {
 
   AccountsController? _accounts;
 
-  /// What the person's agents say of their Claude Code and Codex accounts, with the accounts' names.
+  /// The Claude Code and Codex accounts on the person's computers, and what their agents say of them.
   AccountsController get accounts => _accounts ??= AccountsController(
     ask: _askAccounts,
     canAsk: (machineId) {
@@ -6353,7 +6353,13 @@ class AppNotifier extends ChangeNotifier {
     },
     nameOf: (machineId) =>
         stateOf(machineId)?.machine.displayName ?? 'This computer',
+    computers: () => accountsMachines.map((each) => each.machine.machineId),
   )..addListener(notifyListeners);
+
+  /// The person's own computers that this phone is let in to, whose accounts they may see.
+  Iterable<MachineState> get accountsMachines => machineStates.values.where(
+    (each) => each.machine.isOwn && !each.needsLink,
+  );
 
   /// What is said of [agent]'s account now, or null for nothing. [h24]: the clock it says a reset by.
   String? accountLine(String machineId, Agent agent, {required bool h24}) {

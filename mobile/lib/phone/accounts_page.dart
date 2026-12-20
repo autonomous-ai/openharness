@@ -1,0 +1,373 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import 'package:harness_mobile/accounts/account_lines.dart';
+import 'package:harness_mobile/accounts/accounts_controller.dart';
+import 'package:harness_mobile/accounts/accounts_models.dart';
+import 'package:harness_mobile/shared/theme/app_theme.dart';
+import 'package:harness_mobile/shared/widgets/app_dialog.dart';
+import 'package:harness_mobile/shared/widgets/skeleton.dart';
+import 'package:harness_mobile/state/app_state.dart';
+
+import 'phone_header.dart';
+import 'phone_navigation.dart';
+import 'phone_sheet.dart';
+import 'phone_status.dart';
+import 'settings_row.dart';
+import 'tty.dart';
+
+/// The Settings ▸ Accounts row. Null while no computer could show any.
+Widget? buildAccountsSettingsRow(BuildContext context, AppNotifier notifier) =>
+    notifier.accountsMachines.isEmpty
+    ? null
+    : SettingsRow(
+        title: 'Accounts',
+        onTap: () =>
+            Navigator.of(context)
+                .push(phoneRoute((_) => AccountsPage(notifier: notifier))),
+      );
+
+/// Settings ▸ Accounts: the Claude Code and Codex accounts on each of the person's computers, what is used of them, and
+/// the one new agents start on. The Desktop has the same page, with what needs a browser or a folder: an account is added,
+/// signed in to and removed there.
+class AccountsPage extends StatefulWidget {
+  const AccountsPage({super.key, required this.notifier});
+
+  final AppNotifier notifier;
+
+  @override
+  State<AccountsPage> createState() => _AccountsPageState();
+}
+
+class _AccountsPageState extends State<AccountsPage>
+    with WidgetsBindingObserver {
+  /// Keeps the ages and countdowns right while the page is in front. It asks nobody.
+  Timer? _redraw;
+
+  AccountsController get _accounts => widget.notifier.accounts;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _comeInFront();
+  }
+
+  void _comeInFront() {
+    _accounts.open();
+    _redraw ??= Timer.periodic(
+      const Duration(minutes: 1),
+      (_) => setState(() {}),
+    );
+  }
+
+  void _goAway() {
+    _accounts.close();
+    _redraw?.cancel();
+    _redraw = null;
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    switch (state) {
+      case AppLifecycleState.hidden || AppLifecycleState.paused:
+        _goAway();
+      case AppLifecycleState.resumed:
+        if (_redraw == null) _comeInFront();
+      case AppLifecycleState.inactive || AppLifecycleState.detached:
+        break;
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _goAway();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    AppTheme.watch(context);
+    return Scaffold(
+      backgroundColor: AppPalette.windowBg,
+      body: SafeArea(
+        bottom: false,
+        child: Column(
+          children: [
+            const PhoneHeader(title: 'Accounts'),
+            Expanded(
+              child: RefreshIndicator(
+                onRefresh: _accounts.refresh,
+                child: ListenableBuilder(
+                  listenable: widget.notifier,
+                  builder: (context, _) => ListView(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    padding: EdgeInsets.fromLTRB(
+                      Tty.origin,
+                      0,
+                      Tty.origin,
+                      MediaQuery.paddingOf(context).bottom + 24,
+                    ),
+                    children: [
+                      for (final machine in widget.notifier.accountsMachines)
+                        _ComputerAccounts(
+                          key: ValueKey(
+                            'accounts-${machine.machine.machineId}',
+                          ),
+                          accounts: _accounts,
+                          machine: machine,
+                        ),
+                      const _Line(kAccountsFooter, top: 22),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// One computer: its name, and its accounts or why there are none.
+class _ComputerAccounts extends StatelessWidget {
+  const _ComputerAccounts({
+    super.key,
+    required this.accounts,
+    required this.machine,
+  });
+
+  final AccountsController accounts;
+  final MachineState machine;
+
+  String get _id => machine.machine.machineId;
+  String get _name => machine.machine.displayName;
+
+  @override
+  Widget build(BuildContext context) {
+    AppTheme.watch(context);
+    final engines = accounts.of(_id), status = accounts.statusOf(_id);
+    final isAway = phoneMachineAway(machine);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(4, 22, 4, 0),
+          child: Semantics(
+            header: true,
+            child: Text(
+              _name,
+              style: TextStyle(
+                color: AppPalette.textPrimary,
+                fontSize: 17,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ),
+        if (accounts.changeFailed(_id))
+          Semantics(
+            liveRegion: true,
+            child: _Line(changeError(_name), isError: true),
+          ),
+        if (isAway)
+          const _Line('Offline')
+        else ...[
+          if (status == AccountsStatus.unsupported)
+            _Line(updateLine(_name))
+          else if (status == AccountsStatus.failed)
+            _Line(unreadLine(_name))
+          else if (status == AccountsStatus.reading && engines.isEmpty)
+            const Padding(
+              padding: EdgeInsets.only(top: 8),
+              child: Skeleton(
+                height: kSettingsRowHeight,
+                radius: AppCard.radius,
+              ),
+            ),
+          for (final engine in engines)
+            if (engine.accounts.isNotEmpty) ...[
+              _Line(engine.engine.label, bottom: 8),
+              SettingsGroup(
+                children: [
+                  for (final account in engine.accounts)
+                    _row(context, engine, account),
+                ],
+              ),
+            ],
+        ],
+      ],
+    );
+  }
+
+  Widget _row(
+    BuildContext context,
+    EngineAccounts engine,
+    EngineAccount account,
+  ) {
+    final actions = _actions(context, engine, account);
+    return SettingsRow(
+      title: accountTitle(account),
+      detail: usageLine(account, accounts.usageOf(account), DateTime.now()),
+      value: account.id == engine.newAgents ? kActive : null,
+      onTap: actions.isEmpty
+          ? null
+          : () => unawaited(
+              showPhoneSheet(
+                context,
+                title: accountName(account),
+                place: '${account.engine.label} · $_name',
+                actions: actions,
+              ),
+            ),
+    );
+  }
+
+  /// What can be done with [account] from here.
+  List<PhoneSheetAction> _actions(
+    BuildContext context,
+    EngineAccounts engine,
+    EngineAccount account,
+  ) {
+    final place = engine.accounts.indexOf(account);
+    return [
+      if (account.canUse && account.id != engine.newAgents)
+        PhoneSheetAction(
+          icon: LucideIcons.check300,
+          label: useOnLabel(_name),
+          onTap: () => unawaited(accounts.use(_id, account)),
+        ),
+      if (!account.isDefault) ...[
+        PhoneSheetAction(
+          icon: LucideIcons.pencil300,
+          label: kRename,
+          onTap: () {
+            // Its computer may have left the account under the sheet.
+            if (!context.mounted) return;
+            unawaited(
+              showAppDialog<void>(
+                context: context,
+                builder: (_) => _AccountNameDialog(
+                  account: account,
+                  rename: (name) =>
+                      unawaited(accounts.rename(_id, account, name)),
+                ),
+              ),
+            );
+          },
+        ),
+        // System default keeps the first place.
+        if (place > 1)
+          PhoneSheetAction(
+            icon: LucideIcons.arrowUp300,
+            label: kMoveUp,
+            onTap: () => unawaited(accounts.move(_id, account, -1)),
+          ),
+        if (place < engine.accounts.length - 1)
+          PhoneSheetAction(
+            icon: LucideIcons.arrowDown300,
+            label: kMoveDown,
+            onTap: () => unawaited(accounts.move(_id, account, 1)),
+          ),
+      ],
+    ];
+  }
+}
+
+/// A line of the page that is no row: an engine's name over its accounts, or what is to say of a computer.
+class _Line extends StatelessWidget {
+  const _Line(this.text, {this.top = 8, this.bottom = 0, this.isError = false});
+
+  final String text;
+  final double top, bottom;
+  final bool isError;
+
+  @override
+  Widget build(BuildContext context) {
+    AppTheme.watch(context);
+    return Padding(
+      padding: EdgeInsets.fromLTRB(4, top, 4, bottom),
+      child: Text(
+        text,
+        style: TextStyle(
+          color: isError ? AppPalette.usageCritical : AppPalette.textSecondary,
+          fontSize: 13,
+        ),
+      ),
+    );
+  }
+}
+
+/// The name of one account, as `Phone name` asks for its own.
+class _AccountNameDialog extends StatefulWidget {
+  const _AccountNameDialog({required this.account, required this.rename});
+
+  final EngineAccount account;
+
+  /// Null takes the person's name off.
+  final void Function(String? name) rename;
+
+  @override
+  State<_AccountNameDialog> createState() => _AccountNameDialogState();
+}
+
+class _AccountNameDialogState extends State<_AccountNameDialog> {
+  late final _controller = TextEditingController(text: widget.account.name);
+  String? _error;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    // The computer takes no control character, and a tab can be pasted.
+    final name = _controller.text
+        .replaceAll(RegExp(r'\p{Cc}+', unicode: true), ' ')
+        .trim();
+    if (name.runes.length > kNameMax) {
+      setState(() => _error = kNameTooLong);
+      return;
+    }
+    Navigator.of(context).pop();
+    if (name != (widget.account.name ?? '')) {
+      widget.rename(name.isEmpty ? null : name);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    AppTheme.watch(context);
+    return AlertDialog(
+      title: const Text(kAccountName),
+      content: SizedBox(
+        width: 360,
+        child: TextField(
+          controller: _controller,
+          autofocus: true,
+          decoration: InputDecoration(
+            hintText: unnamedAccount(widget.account),
+            helperText: 'Leave empty to use the name above.',
+            errorText: _error,
+          ),
+          onChanged: (_) {
+            if (_error != null) setState(() => _error = null);
+          },
+          onSubmitted: (_) => _submit(),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(onPressed: _submit, child: const Text('Save')),
+      ],
+    );
+  }
+}
