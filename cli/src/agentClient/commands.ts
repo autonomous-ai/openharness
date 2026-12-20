@@ -800,7 +800,8 @@ export function words(argv: readonly string[], known: Record<string, 'flag' | 'v
     const word = argv[i]
     if (word === '--help' || word === '-h') throw new UsageError('')
     if (word.startsWith('--')) {
-      const [key, inline] = word.split('=', 2)
+      // At the first one alone: a label or a name may have another.
+      const at = word.indexOf('='), key = at < 0 ? word : word.slice(0, at), inline = at < 0 ? undefined : word.slice(at + 1)
       const kind = key === '--machine' ? 'value' : known[key]
       if (!kind) throw new UsageError(`Unknown option ${key}.`)
       if (kind === 'flag') flags.set(key, true)
