@@ -74,6 +74,18 @@ const isOf = (value: unknown, kind: Kind): boolean => 'anyOf' in kind ? kind.any
 const KINDS = { string: 'a string', number: 'a number', boolean: 'true or false', array: 'a list of strings' } as const
 const kindSaid = (kind: Kind): string => 'anyOf' in kind ? kind.anyOf.map(kindSaid).join(' or ') : KINDS[kind.type]
 
+/** [args] as their client meant them. Some write an empty object as an empty list or string, true and false as words, and a number
+ *  that is left out as an empty string. */
+function asMeant({ inputSchema: { properties, required } }: Tool, args: unknown): unknown {
+  if (args === '' || Array.isArray(args) && !args.length) return {}
+  if (!isObject(args)) return args
+  return Object.fromEntries(Object.entries(args).flatMap(([key, value]) => {
+    const type = Object.hasOwn(properties, key) ? properties[key].type : undefined
+    if (type === 'number' && value === '' && !required.includes(key)) return []
+    return [[key, type === 'boolean' && (value === 'true' || value === 'false') ? value === 'true' : value]]
+  }))
+}
+
 /** Why nothing runs for [args], or null: one that [tool] doesn't have, or of another type. Left out without a word, the verb would
  *  do it to another, as `harness_switch` with `names` moved its caller, and `harness_start` with a list for `machine` started here. */
 function wrongArgument({ name, inputSchema }: Tool, args: unknown): string | null {
@@ -315,7 +327,7 @@ export async function answer(message: Message, deps: McpDeps, state: { client?: 
     case 'tools/call': {
       const tool = tools.find((t) => t.name === message.params?.name)
       if (!tool) return fail(-32602, `Unknown tool: ${String(message.params?.name)}`)
-      const args = (message.params?.arguments ?? {}) as Record<string, unknown>
+      const args = asMeant(tool, message.params?.arguments ?? {}) as Record<string, unknown>
       const wrong = wrongArgument(tool, args)
       // As a tool's result, which its model reads and can put right.
       if (wrong) return reply({ content: [{ type: 'text', text: wrong }], isError: true })
