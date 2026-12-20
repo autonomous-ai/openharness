@@ -29,6 +29,33 @@ String tooltipWords(Tooltip tooltip) =>
     tooltip.message ??
     ((tooltip.richMessage! as WidgetSpan).child as Text).data!;
 
+/// An [entry]'s second line as it is drawn: what stands between its title and
+/// its mark.
+List<RenderParagraph> lineDrawn(WidgetTester tester, Finder entry) {
+  final [_, ...line, _] = tester
+      .renderObjectList<RenderParagraph>(
+        find.descendant(of: entry, matching: find.byType(RichText)),
+      )
+      .toList();
+  return line;
+}
+
+String lineWords(WidgetTester tester, Finder entry) =>
+    lineDrawn(tester, entry).map((text) => text.text.toPlainText()).join();
+
+Rect drawnRect(RenderParagraph text) =>
+    text.localToGlobal(Offset.zero) & text.size;
+
+/// That [entry]'s line ends with [place], none of it cut.
+void expectPlaceWhole(WidgetTester tester, Finder entry, String place) {
+  final text = lineDrawn(tester, entry).last;
+  expect(text.text.toPlainText(), endsWith(place));
+  expect(text.didExceedMaxLines, isFalse, reason: '$place is cut');
+  final row = tester.getRect(entry), drawn = drawnRect(text);
+  expect(drawn.left, greaterThanOrEqualTo(row.left));
+  expect(drawn.right, lessThanOrEqualTo(row.right));
+}
+
 void main() {
   final capture = Platform.environment['HARNESS_NOTIFICATION_CAPTURE_DIR'];
   final bell = find.byKey(const ValueKey('workspace-notifications-button'));
@@ -341,12 +368,12 @@ void main() {
     /// and a screen reader have whole.
     String said(WidgetTester tester, String agent, {String machine = 'm'}) {
       final entry = find.byKey(ValueKey('notification:$machine/$agent'));
-      final [title, line, ..._] = tester
-          .widgetList<Text>(
-            find.descendant(of: entry, matching: find.byType(Text)),
+      final title = tester
+          .widget<Text>(
+            find.descendant(of: entry, matching: find.byType(Text)).first,
           )
-          .map((text) => text.data!)
-          .toList();
+          .data!;
+      final line = lineWords(tester, entry);
       final [...need, where] = line.split(' · ');
       expect(
         tooltipWords(
@@ -378,14 +405,11 @@ void main() {
       await tester.tap(bell);
       await tester.pumpAndSettle();
       expect(
-        find.descendant(
-          of: row('a9'),
-          matching: find.text('Which port should the server use? · Test host'),
-        ),
-        findsOneWidget,
+        said(tester, 'a9'),
+        'Which port should the server use? · Test host',
       );
       await tester.tap(
-        find.text('Which port should the server use? · Test host'),
+        find.textContaining('Which port should the server use?'),
       );
       await tester.pumpAndSettle();
       expect(inbox, findsNothing);
@@ -482,7 +506,7 @@ void main() {
       app.dispose();
     });
 
-    testWidgets('in one line, cut at its end', (tester) async {
+    testWidgets('in one line, its need cut before its place', (tester) async {
       final app = createApp(connected: true);
       await ask(
         app,
@@ -491,6 +515,9 @@ void main() {
       );
       final long = 'Should the server keep the old sessions? ' * 8;
       await ask(app, 'a1', words: long);
+      app.stateOf('m')!.localProjects = const {
+        'a1': AgentProject(name: 'harness', cwd: '/work/h', branch: 'main'),
+      };
       await mount(tester, app);
       await tester.tap(bell);
       await tester.pumpAndSettle();
@@ -499,17 +526,145 @@ void main() {
         'Two ways to go: 1. Keep the cache 2. Drop it Which? · Test host',
       );
       final line = said(tester, 'a1');
-      expect(line, '${long.trim()} · Test host');
-      final drawn = tester.renderObject<RenderParagraph>(
-        find.descendant(of: find.text(line), matching: find.byType(RichText)),
-      );
+      expect(line, '${long.trim()} · Test host  harness  main');
+      final drawn = lineDrawn(tester, row('a1')).first;
       expect(drawn.didExceedMaxLines, isTrue);
       expect(drawn.overflow, TextOverflow.ellipsis);
+      expectPlaceWhole(tester, row('a1'), 'Test host  harness  main');
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
       await tester.pumpWidget(const SizedBox());
       app.dispose();
     });
+
+    // The place always shows (#5745).
+    for (final (width, scale) in const [
+      (440.0, 1.0),
+      (440.0, 2.0),
+      (320.0, 1.0),
+    ]) {
+      testWidgets('its need and its place share the line, $width wide with '
+          'text at $scale', (tester) async {
+        final app = createApp(connected: true);
+        addTearDown(app.dispose);
+        const long =
+            'Which port should the server use when the old one is '
+            'taken by another service on this computer?';
+        app.stateOf('m')!.localProjects = const {
+          'a1': AgentProject(name: 'web', cwd: '/work/web'),
+          'a2': AgentProject(
+            name: 'the-website-of-the-observatory',
+            cwd: '/work/site',
+            branch: 'a-new-home-for-the-photographs',
+          ),
+          'a3': AgentProject(
+            name: 'the-website-of-the-observatory',
+            cwd: '/work/site',
+            branch: 'a-new-home-for-the-photographs',
+          ),
+        };
+        await ask(app, 'a0', words: long);
+        await ask(app, 'a1', words: 'Go?');
+        await ask(app, 'a2', words: long);
+        await ask(app, 'a3', words: 'Go?');
+        app.agentUnread.mark('m', 'a4', AlertKind.done);
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: grid.buildAppTheme(brightness: Brightness.dark),
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(context)
+                  .copyWith(textScaler: TextScaler.linear(scale)),
+              child: child!,
+            ),
+            home: Scaffold(
+              body: Align(
+                alignment: Alignment.topLeft,
+                child: SizedBox(
+                  width: width,
+                  child: NotificationInbox(
+                    app: app,
+                    onOpen: (_) async => false,
+                    onClose: () {},
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+
+        /// The need and the place of [agent], the place right after the need.
+        (RenderParagraph, RenderParagraph) parts(String agent) {
+          final drawn = lineDrawn(tester, row(agent));
+          expect(drawn, hasLength(2));
+          final [need, place] = drawn;
+          expect(
+            drawnRect(place).left,
+            moreOrLessEquals(drawnRect(need).right, epsilon: .01),
+          );
+          expect(need.overflow, TextOverflow.ellipsis);
+          expect(place.overflow, TextOverflow.ellipsis);
+          return (need, place);
+        }
+
+        // What the line has between the title's left and the mark's.
+        final left = tester.getRect(row('a0')).left + 12;
+        final room = tester
+            .getRect(
+              find
+                  .descendant(of: row('a0'), matching: find.byType(Tooltip))
+                  .first,
+            )
+            .width;
+
+        // A long question gives way to its place.
+        expectPlaceWhole(tester, row('a0'), ' · Test host');
+        var (need, place) = parts('a0');
+        expect(need.didExceedMaxLines, isTrue);
+        expect(drawnRect(need).left, left);
+        // What the last letter that did not fit leaves is all that is empty.
+        expect(drawnRect(place).right, greaterThan(left + room - 16 * scale));
+
+        // A short one stands before it, and neither is cut.
+        (need, place) = parts('a1');
+        expect(need.didExceedMaxLines, isFalse);
+        expectPlaceWhole(tester, row('a1'), ' · Test host  web');
+
+        // A long place leaves a long question a third of the line.
+        (need, place) = parts('a2');
+        expect(need.didExceedMaxLines, isTrue);
+        expect(place.didExceedMaxLines, isTrue);
+        expect(need.size.width, greaterThan(room / 3 - 16 * scale));
+        expect(place.size.width, greaterThan(room * 2 / 3 - 16 * scale));
+        expect(drawnRect(place).right, lessThanOrEqualTo(left + room + .01));
+
+        // And has all that a short one leaves.
+        (need, place) = parts('a3');
+        expect(need.didExceedMaxLines, isFalse);
+        expect(place.didExceedMaxLines, isTrue);
+        expect(
+          drawnRect(place).right,
+          inInclusiveRange(left + room - 16 * scale, left + room + .01),
+        );
+
+        // With no need, where it is stands alone.
+        final [only] = lineDrawn(tester, row('a4'));
+        expect(only.text.toPlainText(), 'Test host');
+        expect(drawnRect(only).left, left);
+
+        // Read once, and whole.
+        expect(
+          find.bySemanticsLabel('Agent 0, Needs input, $long · Test host'),
+          findsOneWidget,
+        );
+        expect(
+          find.bySemanticsLabel(RegExp('Which port.*Test host\$')),
+          findsOneWidget,
+        );
+        expect(find.bySemanticsLabel(RegExp('^Which port|^ ·')), findsNothing);
+      });
+    }
 
     test('with nothing in its words that redraws a line', () async {
       final app = createApp(connected: true);
@@ -872,10 +1027,8 @@ void main() {
     expect(find.byTooltip('Needs input'), findsWidgets);
     expect(find.byTooltip('Failed'), findsWidgets);
     expect(
-      find.text(
-        'Which approach should I use? · Test host  openharness  release-notes',
-      ),
-      findsOneWidget,
+      lineWords(tester, row('a8')),
+      'Which approach should I use? · Test host  openharness  release-notes',
     );
     expect(tester.takeException(), isNull);
     if (capture != null) {

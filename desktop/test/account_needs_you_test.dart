@@ -5,7 +5,6 @@ library;
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/accounts/accounts_models.dart';
 import 'package:harness/core/models.dart';
@@ -15,7 +14,8 @@ import 'package:harness/state/notification_inbox.dart';
 import 'package:harness/widgets/notification_inbox.dart';
 import 'package:harness/ws/ws_conn.dart';
 
-import 'notification_inbox_test.dart' show tooltipWords;
+import 'notification_inbox_test.dart'
+    show expectPlaceWhole, lineDrawn, lineWords, tooltipWords;
 import 'swarm_state_test.dart' show createApp;
 
 typedef _Json = Map<String, dynamic>;
@@ -209,12 +209,7 @@ class _Window {
     // What the window reads of an agent as a frame comes waits a moment.
     await tester.pump(const Duration(milliseconds: 100));
     await tester.pump();
-    final line = tester
-        .widgetList<Text>(
-          find.descendant(of: _row, matching: find.byType(Text)),
-        )
-        .elementAt(1)
-        .data!;
+    final line = lineWords(tester, _row);
     final about = tooltipWords(
       tester.widget(
         find.descendant(of: _row, matching: find.byType(Tooltip)).first,
@@ -526,7 +521,7 @@ void main() {
       expect(await w.said(tester), 'System default hit its limit · Test host');
     });
 
-    testWidgets('a long one is cut at its end', (tester) async {
+    testWidgets('a long one is cut before its place', (tester) async {
       final name = 'The account of the lab ' * 6;
       final w = _Window(
         daemon: _Daemon()..accounts = {'default': null, 'long': name},
@@ -535,11 +530,10 @@ void main() {
       await w.open(tester);
       final line = await w.said(tester);
       expect(line, endsWith(' hit its limit · Test host'));
-      final drawn = tester.renderObject<RenderParagraph>(
-        find.descendant(of: find.text(line), matching: find.byType(RichText)),
-      );
+      final drawn = lineDrawn(tester, _Window._row).first;
       expect(drawn.didExceedMaxLines, isTrue);
       expect(drawn.overflow, TextOverflow.ellipsis);
+      expectPlaceWhole(tester, _Window._row, 'Test host');
     });
 
     testWidgets('a question at no limit says its own words', (tester) async {
