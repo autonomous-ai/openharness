@@ -30,7 +30,7 @@ const LOUD: ReadonlySet<string> = new Set()
 const asks = (...open: [string, string][]) => new Map(open.map(([agentId, text]) => [agentId, { text, prompt: 1 }]))
 
 /** The rows' first times, kept nowhere: each row's is when it is made. */
-const NO_TIMES: Pick<NeedsFile, 'opened' | 'moved' | 'closed'> = { opened: (_key, _what, now) => now, moved: () => {}, closed: () => {} }
+const NO_TIMES: Pick<NeedsFile, 'knows' | 'opened' | 'moved' | 'closed'> = { knows: () => false, opened: (_key, _what, now) => now, moved: () => {}, closed: () => {} }
 
 function desk(cards: NeedCard[] = [], rules = OFF, times = NO_TIMES) {
   const state = {
@@ -1202,7 +1202,7 @@ describe("the usage-limit menu's row (#5326)", () => {
 // its quota row and of Claude Code's own menu, whichever came first.
 describe("the row of an agent at its account's limit (#5661)", () => {
   const STOP = 'd'.repeat(16), NEXT = 'e'.repeat(16)
-  const LINE = 'Personal hit its limit (resets 3:45 PM)', TILL = 'Wait till 3:45 PM'
+  const LINE = 'Personal hit its limit (resets 3:45 pm)', TILL = 'Wait till 3:45 pm'
   const QUOTA = 'Usage limit reached · Resets 15:45'
   const GO = { action: 'switch', to: 'b'.repeat(16), mayEnd: 0 } as const
   const MENU_QUESTION = { key: 'What do you want to do?', q: 'What do you want to do?', multi: false,
@@ -1270,6 +1270,22 @@ describe("the row of an agent at its account's limit (#5661)", () => {
     expect(dials.map(({ rang }) => rang)).toEqual([1, 1])
     expect(on(needs, true).map(({ text }) => text)).toEqual([LINE])
     expect(on(needs, false).map(({ text }) => text)).toEqual([LINE])
+  })
+
+  // Its id is of what its choices do, and a dial hears only of the rows it was sent.
+  it.each([[[1, 2, 3]], [[1, 3]], [[2, 3]], [[3]]])('whose choices change rings a dial once, told of changes %j of three', (told) => {
+    const { needs, state } = plugged()
+    const dial = new NeedsDial()
+    dial.greeted(0)
+    let rang = 0
+    for (const change of [1, 2, 3]) {
+      needs.choice('a1', ask({ go: { ...GO, mayEnd: change } }))
+      state.now += 100
+      if (!told.includes(change)) continue
+      const frame = dial.frame(needs.rows(), () => ({ name: 'One', machine: '' }), state.now, state.clock, false, true)
+      rang += (frame?.items as { ring?: true }[] | undefined ?? []).filter(({ ring }) => ring).length
+    }
+    expect(rang).toBe(1)
   })
 
   it('the same choice again is the row already open, and asks no ring', () => {
@@ -1356,14 +1372,12 @@ describe("the row of an agent at its account's limit (#5661)", () => {
   })
 
   describe("with Claude Code's own menu open", () => {
-    const waitsOn = { requestId: 'r1', question: MENU_QUESTION, label: MENU_QUESTION.options[1] }
-
     it.each<Said[][]>([[['menu', 'choice']], [['choice', 'menu']]])('%j: Wait says until when, and answers the menu too', (order) => {
       const { needs, menu } = plugged()
       for (const said of order) if (said === 'menu') menu(); else needs.choice('a1', ask())
       const [row] = on(needs, true)
       expect(row!.opts).toEqual([{ key: 'stop', label: 'Switch to Work' }, { key: 'wait', label: TILL }])
-      expect(needs.pick(row!.id, 'wait')).toEqual({ key: 'wait', agentId: 'a1', stop: STOP, menu: waitsOn })
+      expect(needs.pick(row!.id, 'wait')).toEqual({ key: 'wait', agentId: 'a1', stop: STOP, menu: MENU_QUESTION.options })
     })
 
     it('a Wait shown before it opened does nothing: it did not say that it answers the menu', () => {
@@ -2299,7 +2313,7 @@ describe("a frame's bytes", () => {
   // A menu row's text is the daemon's own line, so its choices, the daemon's own words too, fit in what its text leaves
   // (#5326): eight menu rows with every other field at its widest stay within the cap.
   it.each([false, true])('are within the cap with eight usage-limit menus (needsAge %s)', (ages) => {
-    const opts = [{ key: 'stop', label: 'Stop and wait' }, { key: 'wait', label: 'Wait, then continue at Dec 17 12:50 PM' },
+    const opts = [{ key: 'stop', label: 'Stop and wait' }, { key: 'wait', label: 'Wait, then continue at Dec 17 12:50 pm' },
       { key: 'upgrade', label: 'Upgrade' }] as const
     const frame = widest({ act: 'm', text: 'Not sent: the menu closed on your computer.', opts: [...opts] }, ages)
     expect(frame?.items).toHaveLength(8)

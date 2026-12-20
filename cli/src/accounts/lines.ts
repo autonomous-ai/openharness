@@ -5,7 +5,7 @@ import type { AccountEngine, AccountState, SwitchWhy } from './types.js'
 
 /**
  * What a dial says of an agent at its account's limit, and the buttons it offers (#5661): the Desktop's own words
- * (desktop/lib/accounts/account_lines.dart), within a dial's lines. Pure, with no clock of its own.
+ * (desktop/lib/accounts/account_lines.dart), within a dial's lines and with no full stop. Pure, with no clock of its own.
  * The row carries these parts and not the words, so a dial of another computer says each time in its own computer's clock.
  */
 
@@ -47,13 +47,13 @@ export function choiceWords(parts: ChoiceParts, now: number, clock: Clock, menu?
     draft: () => 'Send or clear your text first',
     commands: (from) => `${limit(from)} · ${ending}`,
     other_copy: (_, to) => `${to || 'The other account'} already has another copy of this conversation`,
-    two_panes: () => 'This conversation is open somewhere else. Close it first.',
+    two_panes: () => 'This conversation is open somewhere else · Close it first',
     signed_out: (_, to) => signIn(to),
-    busy: () => 'The agent is still working. Try again.',
+    busy: () => 'The agent is still working · Try again',
     disk: () => 'Not enough disk space to switch',
-    went_back: (from, to) => `${to || 'The other account'} did not start. Still on ${from || 'this account'}.`,
+    went_back: (from, to) => `${to || 'The other account'} did not start · Still on ${from || 'this account'}`,
     no_room: (from, to) => `${limit(to || 'The other account')} · Still on ${from || 'this account'}`,
-    unsure: (_, to) => `Couldn't switch${to && ` to ${to}`}. Check the agent.`,
+    unsure: (_, to) => `Couldn't switch${to && ` to ${to}`} · Check the agent`,
     lab_refused: (_, to) => `${ENGINES[engine]} can't continue this conversation on ${to || 'the other account'}`,
   }
   const line = show === 'refused' ? refused[why ?? 'unsure']

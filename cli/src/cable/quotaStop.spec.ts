@@ -19,9 +19,9 @@ describe('quotaStop', () => {
 
   it('a 12-hour computer', () => {
     expect(quotaLine({ kind: 'session', resets: 1797237900000 }, AT_A, { h24: false, offsetMin: at7 }))
-      .toBe('Usage limit reached · Resets 3:45 PM')
+      .toBe('Usage limit reached · Resets 3:45 pm')
     expect(quotaLine({ kind: 'weekly', resets: 1797786000000 }, AT_A, { h24: false, offsetMin: at7 }))
-      .toBe('Usage limit reached · Resets Mon 12:00 AM')
+      .toBe('Usage limit reached · Resets Mon 12:00 am')
   })
 
   it('a week or more ahead names the date', () => {

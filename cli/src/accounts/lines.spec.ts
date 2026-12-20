@@ -40,18 +40,18 @@ describe('words too long for a dial', () => {
   it('cuts the names, never that background commands will stop', () => {
     const { line } = words({ from: LONG, to: LONG, commands: 12, resetsAt: Date.UTC(2026, 11, 28, 15, 45) })
     expect(bytes(line)).toBeLessThanOrEqual(LINE_MAX)
-    expect(line).toMatch(/^Research.* hit its limit \(resets Dec 28 3:45 PM\) · 12 background commands will stop$/)
+    expect(line).toMatch(/^Research.* hit its limit \(resets Dec 28 3:45 pm\) · 12 background commands will stop$/)
   })
 
   it('cuts the names, never the computer to sign in on', () => {
     const { line } = words({ from: LONG, to: LONG, why: 'signed_out' })
     expect(bytes(line)).toBeLessThanOrEqual(LINE_MAX)
-    expect(line).toMatch(/^R.* hit its limit \(resets 3:45 PM\) · Sign in to R.* on Mac Studio$/)
+    expect(line).toMatch(/^R.* hit its limit \(resets 3:45 pm\) · Sign in to R.* on Mac Studio$/)
   })
 
   it.each<[string, Partial<ChoiceParts>, RegExp]>([
-    ['the reset of the first', { show: 'none' }, / resets 3:45 PM$/],
-    ['why it is still there', { show: 'refused', why: 'went_back' }, / did not start\. Still on R.*\.$/],
+    ['the reset of the first', { show: 'none' }, / resets 3:45 pm$/],
+    ['why it is still there', { show: 'refused', why: 'went_back' }, / did not start · Still on R.*$/],
     ['what the lab refused', { show: 'refused', why: 'lab_refused' }, /^Claude Code can't continue this conversation on Research/],
   ])('cuts the names, never %s', (_, over, kept) => {
     const { line } = words({ from: LONG, to: LONG, ...over })
@@ -61,7 +61,7 @@ describe('words too long for a dial', () => {
 
   it('cuts no name that fits', () => {
     expect(words({ from: 'Northern office', commands: 2 }).line)
-      .toBe('Northern office hit its limit (resets 3:45 PM) · 2 background commands will stop')
+      .toBe('Northern office hit its limit (resets 3:45 pm) · 2 background commands will stop')
   })
 
   // The dial keeps 41 bytes of a label and its end.
@@ -84,7 +84,7 @@ describe('words too long for a dial', () => {
   it('has no letter the round dial cannot draw', () => {
     const { line, opts } = words({ from: 'Nhà 🏠', to: '仕事' })
     for (const text of [line, ...opts.map(({ label }) => label)]) expect(text).toBe(roundDrawable(text))
-    expect(line).toBe('Nhà ? hit its limit (resets 3:45 PM)')
+    expect(line).toBe('Nhà ? hit its limit (resets 3:45 pm)')
     expect(opts[0]!.label).toBe('Switch to ??')
   })
 })

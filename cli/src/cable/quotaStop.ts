@@ -230,7 +230,7 @@ export function resetWhen(resets: number, now: number, clock: { h24: boolean; of
   const local = new Date(resets + clock.offsetMin(resets) * MINUTE)
   const hour = local.getUTCHours()
   const minute = String(local.getUTCMinutes()).padStart(2, '0')
-  const time = clock.h24 ? `${String(hour).padStart(2, '0')}:${minute}` : `${hour % 12 || 12}:${minute} ${hour < 12 ? 'AM' : 'PM'}`
+  const time = clock.h24 ? `${String(hour).padStart(2, '0')}:${minute}` : `${hour % 12 || 12}:${minute} ${hour < 12 ? 'am' : 'pm'}`
   const ahead = resets - now
   if (ahead < DAY) return time
   if (ahead < 7 * DAY) return `${WEEKDAYS[local.getUTCDay()]} ${time}`

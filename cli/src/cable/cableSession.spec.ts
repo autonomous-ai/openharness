@@ -4582,7 +4582,7 @@ describe('a question read of an agent stopped on its quota (#5343)', () => {
   // characters with a reset weeks ahead on a 12-hour clock, is whole there.
   it.each<[string, number, boolean, string]>([
     ['within a week, on a 24-hour clock', Date.UTC(2026, 11, 14, 0, 0), true, 'Resets Mon 00:00'],
-    ['weeks ahead, on a 12-hour clock', Date.UTC(2026, 11, 28, 12, 0), false, 'Resets Dec 28 12:00 PM'],
+    ['weeks ahead, on a 12-hour clock', Date.UTC(2026, 11, 28, 12, 0), false, 'Resets Dec 28 12:00 pm'],
   ])('the longest line, its reset %s, is read whole within the dial\'s 119 bytes', async (_, resets, h24, when) => {
     const limit = `M${'x'.repeat(31)}`
     const line = quotaLine({ kind: 'model', limit, resets }, Date.UTC(2026, 11, 8, 12, 0), { h24, offsetMin: () => 0 })
