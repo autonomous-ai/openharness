@@ -151,6 +151,24 @@ class _Window {
     {'type': 'turn_ended', 'agentId': 'a1', 'payload': payload},
   );
 
+  /// The daemon's recap of the turn that ended last, which comes about 1.5 s after its end and says it is finished: so it
+  /// does of a turn that the limit refused.
+  Future<void> recap(String id) => app.handleEventForTest('m', {
+    'type': 'turn_summary',
+    'agentId': 'a1',
+    'payload': {
+      'summary': 'made up',
+      'notification': {'id': id, 'kind': 'done'},
+    },
+  });
+
+  /// A turn of its own work, from its start to its recap.
+  Future<void> works(String id) async {
+    await turnStarted();
+    await turnEnded();
+    await recap(id);
+  }
+
   /// The person writes to it, and the turn that begins is refused at that limit: [state] is told about a second after its
   /// end, or before.
   Future<void> refusedAgain(_Json state, {bool endFirst = true}) async {
@@ -217,6 +235,7 @@ const _choice = <String, dynamic>{
   'to': 'work',
 };
 const _entry = [('a1', AlertKind.needsYou)];
+const _finished = [('a1', AlertKind.done)];
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -668,6 +687,118 @@ void main() {
     });
   });
 
+  group('the recap of the turn that the limit refused', () {
+    final alone = {..._choice}..remove('to');
+    for (final (what, engine, limit) in [
+      ('Claude Code', 'claude', _choice),
+      ('Claude Code with one account', 'claude', alone),
+      ('Codex', 'codex', _choice),
+      ('Codex with one account', 'codex', alone),
+    ]) {
+      test('is no Finished, and the next turn\'s is: $what', () async {
+        for (final isRead in [false, true]) {
+          final w = _Window();
+          await w.turnStarted();
+          await w.turnEnded();
+          await w.account(limit, engine: engine);
+          if (isRead) w.app.readAgentNotification('m', 'a1');
+          await w.recap('refused');
+          expect(w.inbox, isRead ? isEmpty : _entry);
+          expect(w.alerts, 1);
+          await w.account(null, engine: engine);
+          expect(w.inbox, isEmpty);
+          expect(w.app.agentUnread.count, 0);
+          await w.works('next');
+          expect(w.inbox, _finished);
+          expect(w.alerts, 2);
+        }
+      });
+    }
+
+    test('is none after an answer that was faster', () async {
+      for (final answer in <_Json?>[
+        null,
+        {..._choice, 'show': 'moving'},
+        {..._choice, 'show': 'moved'},
+      ]) {
+        final w = _Window();
+        await w.account(_choice);
+        await w.account(answer);
+        await w.recap('refused');
+        expect(w.inbox, isEmpty, reason: '$answer');
+        expect(w.alerts, 1, reason: '$answer');
+        // It goes on, on the other account as well.
+        await w.works('next');
+        expect(w.inbox, _finished, reason: '$answer');
+      }
+    });
+
+    test('heard before the limit, leaves nothing after the answer', () async {
+      final w = _Window();
+      await w.turnStarted();
+      await w.turnEnded();
+      await w.recap('refused');
+      expect(w.inbox, _finished);
+      await w.account(_choice);
+      expect(w.inbox, _entry);
+      expect(w.alerts, 2);
+      // The same limit refuses the next one: no alert of its own takes that Finished away.
+      await w.account(null);
+      await w.works('refused again');
+      await w.account({..._choice, 'stop': 'stop-2'});
+      expect(w.inbox, _entry);
+      await w.account(null);
+      expect(w.inbox, isEmpty);
+      expect(w.app.agentUnread.count, 0);
+    });
+
+    test('is none for each turn that the same limit refuses', () async {
+      final w = _Window();
+      await w.account(_choice);
+      await w.recap('refused');
+      for (final stop in [2, 3]) {
+        await w.refusedAgain({..._choice, 'stop': 'stop-$stop'});
+        await w.recap('refused $stop');
+        expect(w.inbox, _entry);
+        expect(w.alerts, 1);
+      }
+      await w.account(null);
+      expect(w.inbox, isEmpty);
+    });
+
+    test(
+      'is the only one: a turn since is told, with the limit still open',
+      () async {
+        final turns = <String, Future<void> Function(_Window)>{
+          'began here': (w) => w.turnStarted(),
+          'was picked up midway': (w) => w.app.handleEventForTest('m', {
+            'type': 'turn_started',
+            'agentId': 'a1',
+            'replay': true,
+            'payload': const <String, dynamic>{},
+          }),
+          'began while the link was lost': (w) async {
+            w.app.connectionStatusForTest('m', ConnectionStatus.disconnected);
+            w.app.connectionStatusForTest('m', ConnectionStatus.connected);
+            await w.account(_choice);
+          },
+        };
+        for (final MapEntry(key: what, value: begins) in turns.entries) {
+          final w = _Window(daemon: _Daemon());
+          await w.account(_choice);
+          await w.recap('refused');
+          expect(w.alerts, 1);
+          await begins(w);
+          await w.turnEnded();
+          await w.recap('done');
+          expect(w.alerts, 2, reason: what);
+          await w.account(null);
+          expect(w.inbox, _finished, reason: what);
+        }
+      },
+    );
+  });
+
   test('a Codex agent asks as well, with no word of a switch', () async {
     final rows = <Object>[];
     for (final engine in ['codex', 'claude']) {
@@ -699,6 +830,9 @@ void main() {
     await w.account(_choice);
     expect(w.inbox, isEmpty);
     expect(w.alerts, 0);
+    // Told of no limit, the window says what it always said.
+    await w.recap('refused');
+    expect(w.alerts, 1);
   });
 
   test(

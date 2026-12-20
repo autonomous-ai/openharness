@@ -30,6 +30,7 @@ import 'package:harness/terminal/terminal_session.dart';
 import 'package:harness/usage/models_menu_controller.dart';
 import 'package:harness/usage/usage_account_key.dart';
 import 'package:harness/widgets/new_harness_form.dart';
+import 'package:harness/widgets/notification_inbox.dart';
 import 'package:harness/widgets/pane_note.dart';
 import 'package:harness/ws/local_cli_discovery.dart';
 import 'package:harness/ws/ws_conn.dart';
@@ -486,7 +487,45 @@ class _Window {
     if (settles) await settle();
   }
 
+  /// `a1`'s turn on [computer] is over, and the recap of it has come: about 1.5 s later, and called finished as well
+  /// where a limit refused that turn. [limit]: what is told of its account between the two.
+  Future<void> turn(_Computer computer, String id, {_Json? limit}) async {
+    Future<void> tell(String type, _Json payload) => app.handleEventForTest(
+      computer.machineId,
+      {'type': type, 'agentId': 'a1', 'payload': payload},
+    );
+    await tell('turn_started', const {});
+    await tell('turn_ended', const {});
+    if (limit != null) await frame(computer, limit);
+    await tell('turn_summary', {
+      'summary': 'made up',
+      'notification': {'id': id, 'kind': 'done'},
+    });
+    await settle();
+  }
+
   final needsYou = find.byKey(const ValueKey('notification:studio/a1'));
+
+  /// What the bell's list says of each agent in it.
+  Future<List<String>> notifications() async {
+    await tap(find.byKey(const ValueKey('workspace-notifications-button')));
+    final said = [
+      for (final row in tester.widgetList<Semantics>(
+        find.descendant(
+          of: find.byType(NotificationInbox),
+          matching: find.byWidgetPredicate(
+            (each) =>
+                each is Semantics &&
+                (each.properties.label ?? '').startsWith('Fix the login, '),
+          ),
+        ),
+      ))
+        row.properties.label!,
+    ];
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await settle();
+    return said;
+  }
 
   /// Whether the bell's list has `a1`, with [saying] under its name.
   Future<bool> isInNeedsYou([String saying = '']) async {
@@ -1037,6 +1076,69 @@ void main() {
       expect(alerts, hasLength(1));
     },
   );
+
+  for (final (what, other, hasMenu, button, after) in [
+    (
+      'switched to another account',
+      true,
+      false,
+      'Switch to Work',
+      const [
+        {'show': 'moving', 'stop': 'a-stop', 'from': 'default'},
+        {'show': 'moved', 'stop': 'a-stop', 'from': 'default', 'to': 'work'},
+      ],
+    ),
+    ('left to wait with one account', false, true, 'Wait', const <_Json>[]),
+    ('dismissed with one account', false, false, 'Not now', const <_Json>[]),
+  ]) {
+    testWidgets(
+      'an agent at its limit is no finished one, and its next turn is: $what',
+      (tester) async {
+        final studio = _Computer(
+          'studio',
+          claude: [
+            _account('default', used: 100),
+            if (other) _account('work', number: 1, name: 'Work'),
+          ],
+        );
+        final window = _Window(tester, [studio]);
+        window.openAgent(studio);
+        await window.frame(studio);
+        await window.show();
+
+        await window.turn(
+          studio,
+          'refused',
+          limit: {
+            'show': 'choice',
+            'stop': 'a-stop',
+            'from': 'default',
+            if (other) 'to': 'work',
+          },
+        );
+        final name = other ? 'System default' : 'Claude Code';
+        expect(await window.notifications(), [
+          'Fix the login, Needs input, $name hit its limit · studio',
+        ]);
+
+        if (hasMenu) await window.menu(studio, open: true);
+        await window.tap(find.text(button));
+        expect(studio.switches, hasLength(1));
+        if (hasMenu) await window.menu(studio, open: false);
+        for (final state in after) {
+          await window.frame(studio, state);
+          expect(await window.notifications(), isEmpty);
+        }
+        await window.frame(studio);
+        expect(await window.notifications(), isEmpty);
+
+        await window.turn(studio, 'done');
+        expect(await window.notifications(), [
+          'Fix the login, Finished, studio',
+        ]);
+      },
+    );
+  }
 
   group('a press on the limit line, its pane just added to the tab,', () {
     const choice = {
