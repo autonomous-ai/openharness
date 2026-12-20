@@ -235,7 +235,8 @@ class _Button extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
               decoration: BoxDecoration(
                 color: isFilled ? tty.green : null,
-                border: isFilled ? null : Border.all(color: tty.dim),
+                // On both, so that their words stand on one line.
+                border: Border.all(color: isFilled ? tty.green : tty.dim),
                 borderRadius: BorderRadius.circular(18),
               ),
               child: Text(
