@@ -2082,6 +2082,36 @@ describe("the kinds of a dial's rows", () => {
   })
 })
 
+// The Pro draws where a row is only on one with no button, so on one with choices its header says which computer (#5661).
+describe('a row with choices of another computer', () => {
+  const opts = [{ key: 'stop', label: 'Switch to Work' }, { key: 'wait', label: 'Not now' }] as const
+  const there: NeedRow = { id: 'r00000001', theirs: 'q00000001', agentId: 'a1', engine: 'claude', text: 'Personal hit its limit', at: CLOCK, kind: 'pane', remote: 'menu',
+    act: 'm', opts, pick: true, where: 'Studio', takes: true }
+  const named = (row: NeedRow, name: string, machine: string, picks = true) =>
+    (dial(0, picks).frame([row], 60_000, true, () => ({ name, machine }))!.items[0] as { name: string }).name
+
+  it.each<[string, string, string, string]>([
+    ['whole', 'Login fix', 'Mac Studio', 'Login fix · Mac Studio'],
+    ['its agent\'s name cut, and the computer\'s not', 'Fix the login page', 'Mac Studio', 'Fix the l… · Mac Studio'],
+    ['cut at a space', 'Login and sign up', 'MacBook Pro', 'Login an… · MacBook Pro'],
+    ['a few letters of its agent\'s name left by a long one', 'Fix the login page', 'A very long name of a computer', 'Fix t… · A very long name of a compu'],
+    ['no computer where none is known', 'Fix the login page', '', 'Fix the login page'],
+    ['no name where the dial is to find its own', '', 'Mac Studio', ''],
+  ])('says it after its agent\'s name: %s', (_, name, machine, said) => {
+    const got = named(there, name, machine)
+    expect(got).toBe(said)
+    expect(Buffer.byteLength(got)).toBeLessThanOrEqual(39)
+  })
+
+  it.each<[string, Partial<NeedRow>, boolean]>([
+    ['of this computer', { remote: undefined, theirs: undefined }, true],
+    ['with no choices', { act: '', opts: undefined, pick: undefined }, true],
+    ['on a dial that picks none', { act: '', opts: undefined, pick: false }, false],
+  ])('a row %s has its agent\'s name alone', (_, over, picks) => {
+    expect(named({ ...there, ...over }, 'Login fix', 'Mac Studio', picks)).toBe('Login fix')
+  })
+})
+
 describe('what rings and may take the screen on a dial', () => {
   it('rings a row once each time it became new', () => {
     const { marks } = dial()

@@ -41,7 +41,8 @@ export function choiceWords(parts: ChoiceParts, now: number, clock: Clock, menu?
   const when = (at: number): string => resetWhen(at, now, clock)
   const resets = parts.resetsAt === undefined ? '' : when(parts.resetsAt)
   const until = resets && ` (resets ${resets})`
-  const ending = commands > 0 ? `${commands} background command${commands === 1 ? '' : 's'} will stop` : ''
+  // Shorter than the app's, so that the Pro's two lines have it whole.
+  const ending = commands > 0 ? `${commands} command${commands === 1 ? '' : 's'} will stop` : ''
   const limit = (name: string): string => `${name || 'This account'} hit its limit${until}`
   const signIn = (name: string): string => `Sign in${name && ` to ${name}`}${computer && ` on ${computer}`}`
   const refused: Record<Exclude<SwitchWhy, 'stopped'>, (from: string, to: string) => string> = {

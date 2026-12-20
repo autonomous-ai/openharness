@@ -46,6 +46,8 @@ const ASK_WAIT_MS = 1_000
 const ASKED_FOR_STOP_MS = 10 * 60_000
 /** How long a list waits for the engines: the core gives up on an answer after 30 s (core/serviceLinks.ts). */
 const READ_WAIT_MS = 20_000
+/** When the dials are told again after they did not hear, twice as long each time, up to the longest. */
+const TELL_AGAIN_MS = 1_000, TELL_AGAIN_MAX_MS = 30_000
 const INVALID = { error: 'INVALID_REQUEST' }
 
 /** For this computer's person alone, at it or at another of theirs. `owner` is also true for who it is shared with. */
@@ -61,7 +63,7 @@ export interface AccountsDeps extends Pick<ExchangeDeps, 'machines' | 'linked' |
   door: CoreDoor
   /** This computer's own daemon. */
   local(): Promise<Daemon>
-  /** Has the dials' process read `accounts_choices` again: its answer has changed. */
+  /** Has the dials' process read `accounts_choices` again: its answer has changed. Rejects when it is there and did not hear. */
   tellDials(): Promise<void>
   home: string
   now(): number
@@ -312,18 +314,29 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   /** What the dials may show: the open choices, and the switches the lab refused, which are answered and can be taken back. */
   const asking = () => ({ choices: choices.all().flatMap(choiceShown), refused: [...switched].flatMap(refusedShown) })
 
+  /** What the dials last heard of, which they read after it: it is never newer than what they have. */
   let dialsTold = JSON.stringify({ choices: [], refused: [] }), telling = false
   /** Tells the dials once for all that one turn of the loop changes, and nothing where they have it. */
   function toldDials(): void {
     if (telling) return
     telling = true
-    setImmediate(() => {
-      telling = false
-      const now = JSON.stringify(asking())
-      if (now === dialsTold) return
-      dialsTold = now
-      tellDials().catch((error: unknown) => { log(`dials not told · ${errorKind(error)}`) })
-    })
+    setImmediate(() => { void tellAll() })
+  }
+  /** One at a time, as a whole team stops at once: what changes meanwhile is one more. Not heard, it is said again. */
+  async function tellAll(): Promise<void> {
+    let misses = 0, now: string
+    while ((now = JSON.stringify(asking())) !== dialsTold) {
+      try {
+        await tellDials()
+        dialsTold = now
+        misses = 0
+      } catch (error) {
+        if (misses === 0) log(`dials not told · ${errorKind(error)}`)
+        const ms = Math.min(TELL_AGAIN_MS * 2 ** misses++, TELL_AGAIN_MAX_MS)
+        await new Promise((resolve) => { setTimeout(resolve, ms).unref() })
+      }
+    }
+    telling = false
   }
 
   /** A choice is for the conversation its agent is in, and so is what came of it. While a switch is under way, only its end says

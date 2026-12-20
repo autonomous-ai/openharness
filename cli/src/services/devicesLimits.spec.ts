@@ -53,7 +53,7 @@ describe('what the dials show of an agent at its limit', () => {
   it('allows the switch to end as many commands as the line says it will', async () => {
     list = { choices: [told({ show: 'refused', why: 'commands', commands: 2 })] }
     await limits().read()
-    expect(rows()).toMatchObject([{ go: { action: 'switch', to: 'id-personal', mayEnd: 2 }, line: expect.stringContaining('2 background commands will stop') }])
+    expect(rows()).toMatchObject([{ go: { action: 'switch', to: 'id-personal', mayEnd: 2 }, line: expect.stringContaining('2 commands will stop') }])
   })
 
   it('after the lab refused it, is the way back to the account it was on', async () => {
@@ -173,13 +173,12 @@ describe('the service and the dials\' process', () => {
   const answers = (...whys: string[]) => vi.mocked(askDevices).mockImplementation(async (_dir, _message, options) => {
     const why = whys.shift()
     if (why) options!.why!(why)
-    return null as never
+    return why ? null : 204
   })
   const dials = (hosts: number) => vi.mocked(readAccountDials).mockReturnValue({ hosts: Array(hosts).fill({}), unlinked: [], here: false })
 
   it.each<[string, string[], number, number, number]>([
     ['heard: told once', [''], 1, 1, 0],
-    ['there, and it did not hear: told once more', ['error ECONNRESET', ''], 1, 2, 0],
     ['not there, with a dial on another computer: started, and it reads for itself', ['no listener'], 1, 1, 1],
     ['not there, and no dial anywhere: left so', ['no listener'], 0, 1, 0],
   ])('%s', async (_, whys, hosts, told, woken) => {
@@ -188,4 +187,12 @@ describe('the service and the dials\' process', () => {
     expect(vi.mocked(askDevices).mock.calls.map(([dir, message]) => [dir, message])).toEqual(Array(told).fill(['/data', { type: 'limits' }]))
     expect(wakeDevices).toHaveBeenCalledTimes(woken)
   })
+
+  it.each<[string, number | null, string]>([['its rate refuses it', 429, ''], ['it cuts the line', null, 'error ECONNRESET'], ['it is too late', null, 'timeout before headers (2000 ms)']])(
+    'there, and %s: not heard, and whoever told it knows', async (_, status, why) => {
+      vi.mocked(askDevices).mockImplementation(async (_dir, _message, options) => { if (why) options!.why!(why); return status })
+      dials(1)
+      await expect(tellLimits('/data')).rejects.toMatchObject({ code: 'NOT_HEARD' })
+      expect([vi.mocked(askDevices).mock.calls.length, vi.mocked(wakeDevices).mock.calls.length]).toEqual([1, 0])
+    })
 })

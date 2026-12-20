@@ -639,6 +639,16 @@ const TOLD_MAX = 64
 const keeps = (id: string, max: number): boolean =>
   id !== '' && Buffer.byteLength(id) <= max && !/[\u0000-\u001f\ud800-\udfff]/u.test(id)
 
+/** An agent's name and where it runs, as the Pro's header holds them beside Dismiss and the count of its rows, about
+ *  HEADER_CHARS letters: the agent's is cut first, down to a few, as the name is what says which computer it is on. */
+const HEADER_CHARS = 23, HEADER_NAME_LEAST = 6, HEADER_MAX_BYTES = 39
+function nameOn(name: string, machine: string): string {
+  if (!name || !machine) return name
+  const letters = [...name], room = Math.max(HEADER_NAME_LEAST, HEADER_CHARS - [...machine].length - ' · '.length)
+  const agent = letters.length <= room ? name : `${letters.slice(0, room - 1).join('').trimEnd()}…`
+  return dialText(`${agent} · ${machine}`, HEADER_MAX_BYTES)
+}
+
 /** One dial's rows: what it was told of them decides what its next frame rings and opens. One a session. */
 export class NeedsDial {
   private greetedAt?: number
@@ -704,7 +714,8 @@ export class NeedsDial {
     const items = shown.map((row) => {
       const { name, machine } = who(row.agentId)
       return {
-        id: row.id, agentId: row.agentId, name, machine, engine: dialText(row.engine, ENGINE_MAX), text: row.text,
+        // The Pro draws where a row is only on one with no button.
+        id: row.id, agentId: row.agentId, name: row.remote && row.opts ? nameOn(name, machine) : name, machine, engine: dialText(row.engine, ENGINE_MAX), text: row.text,
         ageS: Math.min(ages ? AGE_MAX_S : DAY_S, Math.max(0, Math.floor((clock - row.at) / 1000))), kind: row.kind, act: row.act,
         ...(row.opts && { opts: row.opts }),
         where: row.where, ...(this.rings(row) && { ring: true }), ...(this.takes(row) && { take: true }),

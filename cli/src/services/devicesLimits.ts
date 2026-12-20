@@ -36,20 +36,18 @@ export const askAccounts = (dataDir: string): DeviceLimitsDeps['ask'] => async (
   try { return await daemon.request(type, payload, ANSWER_MS) } finally { daemon.close() }
 }
 
+/** The status of a message that was taken and answers nothing. */
+const HEARD = 204
 /** How long the dials' process may take to start, for a limit that a dial elsewhere is to show. */
 const WAKE_MS = 5_000
 /** Has the dials' process of [dataDir] read the limits again. It reads them as it starts, so one that isn't there is started
- *  only where another of the person's computers has a dial. */
+ *  only where another of the person's computers has a dial. Rejects when it is there and did not hear, its own rate too. */
 export async function tellLimits(dataDir: string): Promise<void> {
-  const tell = async (): Promise<string> => {
-    let why = ''
-    await askDevices(dataDir, { type: 'limits' }, { why: (reason) => { why = reason } })
-    return why
-  }
-  const why = await tell()
+  let why = ''
+  const answer = await askDevices(dataDir, { type: 'limits' }, { why: (reason) => { why = reason } })
   if (why === 'no listener') {
     if (readAccountDials(dataDir).hosts.length > 0) await wakeDevices(dataDir, WAKE_MS)
-  } else if (why) await tell() // It is there and did not hear: nothing else would say it again.
+  } else if (answer !== HEARD) throw Object.assign(new Error('the dials did not hear'), { code: 'NOT_HEARD' })
 }
 
 /** When the list is asked for again after no answer. Then that service says itself when it has something. */

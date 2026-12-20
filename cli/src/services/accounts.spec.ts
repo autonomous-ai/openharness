@@ -1,7 +1,7 @@
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { createCoreDoor, type Look } from '../accounts/coreDoor.js'
 import { stopIn } from '../accounts/stops.js'
 import type { ExchangeDeps } from '../accounts/exchange.js'
@@ -13,7 +13,10 @@ import { createFrameParts } from '../core/frameParts.js'
 import { fakeCore } from '../testing/fakeCore.js'
 import { PRODUCT_USAGE_ACCOUNT_METRICS } from '../lib/productUsageContract.js'
 import { answers, silentDisk } from '../testing/silentDisk.js'
+import { devicesListenerPath } from '../devices/listenerPath.js'
 import { ACCOUNTS_REQUESTS, startAccounts, type AccountsDeps } from './accounts.js'
+import { tellLimits } from './devicesLimits.js'
+import { limitsHandler, openDevicesListener } from './devicesListener.js'
 
 /** What the service starts with when it is given no parts: no engine is run here, no shell, and no daemon is asked. */
 const real = vi.hoisted(() => ({ shell: {} as Record<string, string>, asked: [] as string[], status: 0, elsewhere: async (): Promise<boolean | null> => false }))
@@ -777,10 +780,52 @@ describe('an agent that stops at its limit', () => {
       expect(await choices(service)).toMatchObject([{ to: 'Spare' }])
     })
 
-    it('and where they can\'t be, the limit is as it was and the log says why, with no word of it', async () => {
-      const service = up({ tellDials: async () => { throw Object.assign(new Error('/fixture/private'), { code: 'EIO' }) } })
+    // The whole team is at one account's limit, and each is found in a turn of the loop of its own.
+    it.skipIf(process.platform === 'win32')('of every agent of twelve that stop within a second, at the rate the dials\' listener takes', async () => {
+      const dataDir = join(root, 'data'), agents = Array.from({ length: 12 }, (_, i) => `a${i}`), reads: string[][] = []
+      mkdirSync(dataDir, { recursive: true })
+      const listener = await openDevicesListener({ path: devicesListenerPath(dataDir), log: () => {}, handlers: {
+        limits: limitsHandler(() => { void choices(service).then((all) => { reads.push(all.map(({ agentId }) => agentId).sort()) }) }),
+      } })
+      onTestFinished(() => listener!.close())
+      const service = up({ tellDials: () => tellLimits(dataDir) })
+      for (const agentId of agents) {
+        const transcriptPath = join(folder('work/projects/p'), `${agentId}.jsonl`)
+        writeFileSync(transcriptPath, refused(Date.now()))
+        service.tell({ kind: 'running', session: row({ agentId, transcriptPath }) })
+        await new Promise((resolve) => { setTimeout(resolve, 40) })
+      }
+      await soon(() => expect(reads.at(-1)).toEqual([...agents].sort()))
+      await soon(async () => expect((await choices(service)).length).toBe(12))
+    })
+
+    it('one at a time, and once more for all that changed while it was on its way', async () => {
+      const heard: (() => void)[] = [], names: string[] = []
+      const service = up({ tellDials: () => new Promise((resolve) => { heard.push(resolve) }) })
       stop(service)
-      await soon(() => expect(logged.filter((line) => line.includes('dials not told'))).toHaveLength(1))
+      await soon(() => expect(heard).toHaveLength(1))
+      for (const name of ['First', 'Second', 'Third']) {
+        await service.ask('accounts_update', { engine: 'claude', action: 'rename', id: idOf('spare'), name })
+        await TICK()
+      }
+      expect(heard).toHaveLength(1)
+      heard[0]!()
+      await soon(() => expect(heard).toHaveLength(2))
+      names.push((await choices(service))[0].to)
+      heard[1]!()
+      await settled()
+      expect([heard.length, names]).toEqual([2, ['Third']])
+    })
+
+    it('again where they did not hear, until they do, the log says why once and with no word of it, and the limit is as it was', async () => {
+      const tellDials = vi.fn(async () => {})
+      for (const _ of [1, 2]) tellDials.mockRejectedValueOnce(Object.assign(new Error('/fixture/private'), { code: 'EIO' }))
+      const service = up({ tellDials })
+      stop(service)
+      await soon(() => expect(tellDials).toHaveBeenCalledTimes(3))
+      await settled()
+      expect(tellDials).toHaveBeenCalledTimes(3)
+      expect(logged.filter((line) => line.includes('dials not told'))).toHaveLength(1)
       expect(await choices(service)).toHaveLength(1)
       expect(logged.join()).not.toContain('/fixture/private')
     })
@@ -931,6 +976,8 @@ describe('an agent that stops at its limit', () => {
     })
 
     it('as every account is at its limit', async () => {
+      // Read before that limit: one of the same millisecond would say there is room.
+      usage.spare = { key: Y, windows: [{ ...room(20), at: at - MINUTE }] }
       const service = up()
       const full = [{ engine: 'claude', key: Y, window: 'five_hour', until: at + HOUR, hitAt: Date.now() }]
       await service.ask('accounts_sync', { at: Date.now(), cooldowns: full }, AWAY)

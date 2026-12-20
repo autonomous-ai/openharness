@@ -44,14 +44,14 @@ describe('words too long for a dial', () => {
     const { line, times } = words({ from: LONG, to: LONG, commands: 12, resetsAt: at }, here)
     const told = inClock(line, times, NOW, there)
     expect(line).toContain('(resets 05:45)')
-    expect(told).toMatch(/ hit its limit \(resets 12:45 pm\) · 12 background commands will stop$/)
+    expect(told).toMatch(/ hit its limit \(resets 12:45 pm\) · 12 commands will stop$/)
     expect(bytes(told)).toBeLessThanOrEqual(LINE_MAX)
   })
 
   it('cuts the names, never that background commands will stop', () => {
     const { line } = words({ from: LONG, to: LONG, commands: 12, resetsAt: Date.UTC(2026, 11, 28, 15, 45) })
     expect(bytes(line)).toBeLessThanOrEqual(LINE_MAX)
-    expect(line).toMatch(/^Research.* hit its limit \(resets Dec 28 3:45 pm\) · 12 background commands will stop$/)
+    expect(line).toMatch(/^Research.* hit its limit \(resets Dec 28 3:45 pm\) · 12 commands will stop$/)
   })
 
   it('cuts the names, never the computer to sign in on', () => {
@@ -72,7 +72,7 @@ describe('words too long for a dial', () => {
 
   it('cuts no name that fits', () => {
     expect(words({ from: 'Northern office', commands: 2 }).line)
-      .toBe('Northern office hit its limit (resets 3:45 pm) · 2 background commands will stop')
+      .toBe('Northern office hit its limit (resets 3:45 pm) · 2 commands will stop')
   })
 
   // The dial keeps 41 bytes of a label and its end.
