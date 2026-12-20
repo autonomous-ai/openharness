@@ -286,8 +286,8 @@ it. With no `--tab`, a harness an agent starts opens in the agent's tab, on this
 first tab showing the agent that has room. It is refused when every such tab is full.
 
 A new Claude Code or Codex harness starts on the [account](#accounts) in use on its machine, as the Desktop's do, also from
-an agent's shell that is on another, and `harness ensure`'s new one too. The machine is asked for it, 10 s at most:
-its accounts service takes some seconds as it starts. With no answer or an error the harness starts on System default, and
+an agent's shell that is on another, and `harness ensure`'s new one too. The machine is asked for it, and asked again while
+its accounts service is starting, 10 s at most in all. With no answer by then the harness starts on System default, and
 stderr says so: `Couldn't read the accounts on Mac Studio, so reviewer starts on System default.` `--json` of both commands
 then has `"accountUnread": true`. A Harness from before accounts starts it there without a word. When the folder of the
 account in use is gone, nothing is started: `Work's folder is gone. Choose another account.` The folder is in nothing either
@@ -295,7 +295,8 @@ command prints.
 
 `--account <label>` starts it on that account instead, by the label `harness accounts` gives on the machine it starts on
 (`System default`, the name you gave it, or `Account 2`); `harness_start` takes it as `account`. The machine reads the account
-as it is now, 30 s at most. No other account takes its place: refused, nothing is started, and `--json` has the `code`.
+as it is now, 30 s at most, and is asked again while its accounts service is starting. No other account takes its place:
+refused, nothing is started, and `--json` has the `code`.
 
 | `code` | When | Exit |
 |---|---|---|
