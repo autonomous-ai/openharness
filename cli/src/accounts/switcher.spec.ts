@@ -75,6 +75,8 @@ let signedIn: Map<string, Identity | Error>
 let usage: Map<string, (() => Promise<UsageWindow[] | null>) | undefined>
 /** The last readings, by key, and the limits other computers were told of. */
 let readings: Map<string, UsageWindow[]>
+/** The accounts that are being added, by id. */
+let adding: Set<string>
 let told: string[]
 let changed: string[]
 /** How each agent's switch was told to stand as it changed, each once in a row. */
@@ -280,7 +282,7 @@ async function open(): Promise<void> {
   await store.look().catch(() => {})
   const real = store
   const deps: SwitchDeps = {
-    store: { ...real, saveSwitch: async (record) => {
+    store: { ...real, list: (engine) => real.list(engine).map((each) => adding.has(each.id) ? { ...each, adding: true } : each), saveSwitch: async (record) => {
       did.calls.push(`saved ${record.step}${record.said ? ' said' : ''}`)
       const fails = unsaved.get(record.said ? 'said' : record.step)
       if (fails) throw fails
@@ -377,7 +379,7 @@ beforeEach(() => {
   mkdirSync(data, { mode: 0o700 })
   now = NOW
   Object.assign(did, { calls: [], copying: () => undefined, preparing: () => undefined, dropping: () => undefined, listing: () => undefined })
-  signedIn = new Map(); usage = new Map(); readings = new Map(); told = []; changed = []; stands = []; ends = []; saved = []; unsaved = new Map()
+  signedIn = new Map(); usage = new Map(); readings = new Map(); adding = new Set(); told = []; changed = []; stands = []; ends = []; saved = []; unsaved = new Map()
   agents = new Map(); heard = new Set(); watching = 0; restarts = []; said = []; instead = []; saying = []; logged = []; held = false; broken = null; dying = async () => {}
   for (const level of ['log', 'info', 'warn', 'error'] as const) vi.spyOn(console, level).mockImplementation(() => {})
   // The disk keeps its own time: no test waits for the clock.
@@ -556,6 +558,13 @@ describe('the account an automatic switch goes to', () => {
     signedIn.set('b', who)
     expect(await taken()).toBe('c')
     expect(existsSync(join(folder('b'), 'projects'))).toBe(false)
+  })
+
+  it('is never one that is being added, though its sign-in is there by now', async () => {
+    await start('b', 'c')
+    agent()
+    adding.add(id('b'))
+    expect(await taken()).toBe('c')
   })
 
   it('is none when each other is signed out, and the row says when the first limit ends', async () => {

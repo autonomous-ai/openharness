@@ -2505,6 +2505,19 @@ describe('a new agent on an account by its label', () => {
     return service
   }
 
+  it('that is being added is in no tool\'s list, is none to start on or to go to, and is never the next, until somebody is signed in to it', async () => {
+    const service = await named(), { account } = await service.ask('accounts_add', { engine: 'claude', creationId: 'c1' })
+    stands = 'running'
+    const labels = async () => claude(await service.ask('accounts_list', { labels: true })).accounts.map(({ label }: Json) => label)
+    const label = `Account ${account.number}`
+    expect(await labels()).toEqual(['System default', 'Work', 'Spare'])
+    expect(await ask(service, { start: label })).toEqual({ error: 'UNKNOWN_ACCOUNT' })
+    expect(await service.ask('accounts_list', { labels: true, next: 'claude' })).toMatchObject({ next: { label: expect.not.stringContaining(label) } })
+    people[basename(account.home)] = signedIn('key-new')
+    expect(await labels()).toEqual(['System default', 'Work', 'Spare', label])
+    expect(await ask(service, { start: label })).toEqual({ labels: true, account: label, claudeHome: account.home })
+  })
+
   it('has that account\'s folder, whatever the case and spaces, also for the person at another computer of theirs', async () => {
     const service = await named()
     const work = { labels: true, account: 'Work', claudeHome: join(home, 'planted-work') }

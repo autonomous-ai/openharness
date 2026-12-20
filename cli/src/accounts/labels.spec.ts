@@ -63,6 +63,13 @@ describe('the account of a label', () => {
     expect(byLabel([added('a', { name: 'Work', key: null }), added('b', { name: 'Work', key: null })], 'Work', isIn)).toBe('several')
   })
 
+  it('is never one that is being added: no list shows its number', () => {
+    const adding = added('a', { key: null, adding: true })
+    expect(byLabel([standard(), adding], 'Account 3', isIn)).toBe('none')
+    const work = added('b', { name: 'Account 3', number: 4 })
+    expect(byLabel([adding, work], 'Account 3', isIn)).toBe(work)
+  })
+
   it('of two folders with one key is the first that is signed in, else the first', () => {
     const folders = [added('a', { name: 'Work', key: 'same' }), added('b', { name: 'Work', key: 'same' })]
     expect(byLabel(folders, 'Work', isIn)).toBe(folders[0])
@@ -164,6 +171,13 @@ describe('the list by label', () => {
     expect(await world({ accounts: [standard()], ...over }).claude()).toMatchObject([{ state: 'limited', limited, limitedModels: [] }])
   })
 
+  it('has none that is being added', async () => {
+    const { its, claude } = world({ accounts: [standard(), added('new', { key: null, adding: true })], identities: { 'id-default': signedIn('key-default'), 'id-new': { state: 'out' } } })
+    expect((await claude()).map(({ label }) => label)).toEqual(['System default'])
+    delete its.accounts[1].adding
+    expect((await claude()).map(({ label }) => label)).toEqual(['System default', 'Account 3'])
+  })
+
   it('one that is signed out is at no limit', async () => {
     const { claude } = world({ accounts: [standard()], cooldowns: [cooldown()], readings: { 'key-default': [five(100)] }, identities: { 'id-default': { state: 'out' } } })
     expect(await claude()).toMatchObject([{ state: 'signed_out', limited: null, fiveHour: null }])
@@ -253,6 +267,15 @@ describe('the next account by label', () => {
     expect(await answer({ next: 'claude', agentId: 'x' })).toEqual({ error: 'NOT_FOUND' })
     expect(renew).not.toHaveBeenCalled()
     expect(await answer({ next: 'claude' })).toMatchObject({ next: { label: 'Account 3' } })
+  })
+
+  it('is none that is being added, also by what is known when the engines take too long', async () => {
+    vi.useFakeTimers()
+    const accounts = [standard(), added('new', { adding: true })]
+    const { answer } = world({ accounts, readings: { 'key-default': [five(100)], 'key-new': [five(7)] } }, { next: () => new Promise(() => {}) })
+    const asked = answer({ next: 'claude' })
+    await vi.advanceTimersByTimeAsync(25_000)
+    expect(await asked).toMatchObject({ next: null, firstReset: { label: 'System default' } })
   })
 
   it('for nobody leaves no account out', async () => {
