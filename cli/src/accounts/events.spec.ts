@@ -347,7 +347,7 @@ describe('a switch', () => {
   it.each<SwitchBy>(['tap', 'agent', 'auto'])('by %s is on its way until it is over, and then one event, in the write that ends it', async (by) => {
     events.row(row())
     says({ show: 'waiting', from: id('work') }, by)
-    expect(await its()).toEqual({ id: 'one', account: 'Work', switching: { to: null, by } })
+    expect(await its()).toEqual({ id: 'one', account: 'Work', switching: { to: null, by, waits: true } })
     says(way(), by)
     expect(await its()).toEqual({ id: 'one', account: 'Work', switching: { to: 'Account 2', by } })
     // The old engine ended, and the new one isn't there yet.
@@ -417,6 +417,15 @@ describe('a switch', () => {
     events.gone('two')
     await ends(null, 'tap', 'two')
     expect(await ask({ agents: ['one', 'two'] })).toEqual({ labels: true, cursor: 0, agents: [{ id: 'one', account: 'Work' }], events: [] })
+  })
+
+  it('that only waits is none of an agent that no longer runs, and is there again as that one is', async () => {
+    events.row(row())
+    says({ show: 'waiting', from: id('work'), to: id('spare') })
+    events.gone('one')
+    expect(await its()).toEqual({ id: 'one', account: 'Work' })
+    events.row(row())
+    expect(await its()).toMatchObject({ switching: { to: 'Account 2', by: 'tap', waits: true } })
   })
 
   it('that another takes the place of is that one, also as the first is being kept', async () => {

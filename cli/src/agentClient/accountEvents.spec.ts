@@ -332,6 +332,44 @@ describe.each(['here', 'on another machine'])('a harness %s', (where) => {
     expect(its.took).toBeGreaterThan(26 * MINUTE)
   })
 
+  /** The person picks an account for it by name as it works: the switch waits for the turn's end, 30 minutes at most. */
+  const waits = { account: 'Personal', switching: { to: 'Work', by: 'tap', waits: true } } as const
+  const picked = (p: Place): Record<number, () => void> => ({ 1_000: () => { p.bob.service.tell('bob', null, waits) } })
+  const asks = (p: Place) => () => { p.bob.is('bob', { activity: { state: 'idle' } }, { activity: 'needs_input' }) }
+  const closes = (p: Place) => () => { p.bob.is('bob', { status: 'stopped', activity: null }) }
+
+  it('that stops or asks while its switch only waits for its turn to end: the wait ends with that', async () => {
+    for (const [what, code, said] of [[closes, EXIT.stopped, 'bob: stopped · it was stopped'], [asks, EXIT.needsInput, 'bob: needs the person · it waits on a question']] as const) {
+      const p = place(where), its = await wait(p, { ...picked(p), 10_000: what(p) })
+      expect([its.code, its.out[0]]).toEqual([code, expect.stringContaining(said)])
+      expect(its.took).toBeLessThan(20_000)
+    }
+  })
+
+  it('that asks, works on and stops while its switch only waits, in watch: each is said', async () => {
+    const p = place(where), its = await watch(p, { ...picked(p), 10_000: asks(p), 30_000: () => { p.bob.works('bob', 'yes') }, 60_000: closes(p) })
+    expect([its.code, its.out.map((line) => line.replace(/^\S+ /, ''))]).toEqual([EXIT.stopped, ['bob: working: asked: fix it', 'bob: needs person', 'bob: working: asked: yes', 'bob: stopped']])
+  })
+
+  it('whose turn ends while its switch waits is not done: the switch comes right then', async () => {
+    const then = (p: Place): Record<number, () => void> => ({
+      ...picked(p), 10_000: () => { p.bob.idles('bob', 'Done.') },
+      25_000: () => { p.bob.service.tell('bob', null, { account: 'Personal', switching: { to: 'Work', by: 'tap' } }); closes(p)() },
+      40_000: () => {
+        p.bob.works('bob', 'Continue where you left off.')
+        p.bob.service.tell('bob', { kind: 'switched', account: 'Work', from: 'Personal', to: 'Work', by: 'tap' }, { account: 'Work' })
+      },
+      60_000: () => { p.bob.idles('bob', 'All done.') },
+    })
+    const p = place(where), its = await wait(p, then(p))
+    expect([its.code, its.out.slice(1)]).toEqual([EXIT.ok, ['  14:00:40Z switched: Personal to Work, by a tap']])
+    expect(its.took).toBeGreaterThan(60_000)
+    const q = place(where)
+    expect((await watch(q, then(q))).out.map((line) => line.replace(/^\S+ /, ''))).toEqual([
+      'bob: working: asked: fix it', 'bob: switched: Personal to Work, by a tap', 'bob: working: asked: Continue where you left off.', 'bob: done: All done.',
+    ])
+  })
+
   it('whose turn outlasts its switch: the wait says so, and goes on with the turn', async () => {
     const p = place(where), its = await wait(p, {
       1_000: () => { p.bob.service.tell('bob', null, { account: 'Personal', switching: { to: 'Work', by: 'agent' } }) },
@@ -741,11 +779,15 @@ describe('how an event is said', () => {
 
 describe('what a look means', () => {
   const at = { id: 'bob', account: 'Personal', limit: STANDS }, going = { id: 'bob', switching: { to: null, by: 'auto' } } as const
+  const waits = { id: 'bob', switching: { to: 'Work', by: 'tap', waits: true } } as const
   it.each<[string, string, LabelledAgent | null, string | null]>([
     ['idle, at no limit', 'idle', { id: 'bob' }, 'idle'], ['idle, nothing known', 'idle', null, 'idle'],
     ['idle at its limit', 'idle', at, 'limit'], ['its menu', 'needs-input', at, 'limit'], ['a question of another turn', 'needs-input', { id: 'bob' }, 'needs-input'],
     ['stopped, held or failed, also at a limit', 'stopped', at, 'stopped'], ['stopped on its way to another account', 'stopped', going, null], ['idle on its way', 'idle', going, null],
     ['at its limit on its way', 'limit', { ...at, ...going }, null], ['at a limit that is gone', 'limit', { id: 'bob' }, null], ['at a limit nobody can tell now', 'limit', null, null],
+    ...['stopped', 'gone', 'closed', 'held', 'failed', 'needs-input'].map((looked): [string, string, LabelledAgent, string] => [`${looked} while its switch waits`, looked, waits, looked]),
+    ...['stopped', 'gone', 'closed', 'held', 'failed'].map((looked): [string, string, LabelledAgent, string] => [`${looked} at its limit while its switch waits`, looked, { ...at, ...waits }, looked]),
+    ['idle as its switch waits', 'idle', waits, null], ['at its limit as its switch waits', 'limit', { ...at, ...waits }, null], ['its menu as its switch waits', 'needs-input', { ...at, ...waits }, null],
   ])('%s', (_, looked, its, end) => { expect(waitEnds(looked, its)).toBe(end) })
 
   it('a limit never offers an account by a name that is none, and reads well with none', () => {
@@ -791,6 +833,13 @@ describe('watchedAccount', () => {
     const way = { id: 'bob', account: 'Personal', ...going }
     expect(await watched([way, [], 'working'], [way, [], 'done'], [way, [], 'stopped'], [way, [], 'working'], [{ id: 'bob', account: 'Work' }, [switched], 'working'])).toEqual(['working', 'null', 'null', 'null', 'switched 0 Work', 'working'])
     expect(await watched([{ ...at, ...going }, [], 'stopped'], [{ ...at, ...going }, [], 'working'])).toEqual(['limit 0 Personal', 'null', 'null'])
+  })
+
+  it('while its switch only waits it is what it looks like, but for idle and its limit', async () => {
+    const waits = { switching: { to: 'Work', by: 'tap', waits: true } } as const, way = { id: 'bob', account: 'Personal', ...waits }
+    const events = ['working', 'needs_person', 'held', 'failed', 'stopped', 'done', 'idle', 'background', 'working'] as const
+    expect(await watched(...events.map((event): [LabelledAgent, Happened[], WatchEvent] => [way, [], event]))).toEqual(['working', 'needs_person', 'held', 'failed', 'stopped', 'null', 'null', 'null', 'working'])
+    expect(await watched([{ ...at, ...waits }, [stop], 'needs_person'], [{ ...at, ...waits }, [], 'limit'], [{ ...at, ...waits }, [], 'stopped'])).toEqual(['limit -1 Personal', 'null', 'null', 'stopped'])
   })
 
   it('looked at as if at a limit that it has left, or that nobody can tell now, it is looked at again', async () => {
