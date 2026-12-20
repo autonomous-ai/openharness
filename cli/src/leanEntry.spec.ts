@@ -16,7 +16,7 @@ import { getCurrentTest } from 'vitest/suite'
 import { LEAN_CORE_ENTRY, LEAN_ENTRY, readLeanBundle, writeLeanBundle } from './harnessd/leanBundle.js'
 import { PROBE_ANSWER } from './harnessd/reexec.js'
 import { KNOWN_SERVICES, SERVICE_HOSTS } from './harnessd/services.js'
-import { STUCK_EXIT } from './testing/stuckExit.js'
+import { STUCK_EXIT } from './lib/windows/__fixtures__/stuckExit.js'
 
 const CLI_ROOT = fileURLToPath(new URL('..', import.meta.url))
 // The updater, beside the services the core knows: the master runs it (harnessd/services.ts `UPDATER_HOST`).

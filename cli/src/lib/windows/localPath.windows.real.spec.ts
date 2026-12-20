@@ -12,7 +12,7 @@ import { accountHome } from '../accountHome.js'
 import { LocalPathRefused } from '../../config/localPath.js'
 import { openclawProgram } from '../../agentClient/ensure.js'
 import { resolveBinaryOnPath } from '../binaryOnPath.js'
-import { STUCK_EXIT } from '../../testing/stuckExit.js'
+import { STUCK_EXIT } from './__fixtures__/stuckExit.js'
 
 const CLI = join(import.meta.dirname, '..', '..', 'cli.ts')
 const made: string[] = []

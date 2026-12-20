@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { STUCK_EXIT } from '../testing/stuckExit.js'
+import { STUCK_EXIT } from '../lib/windows/__fixtures__/stuckExit.js'
 
 const tsx = fileURLToPath(new URL('../../node_modules/tsx/dist/cli.mjs', import.meta.url))
 const loader = fileURLToPath(new URL('./loadEnv.ts', import.meta.url))
