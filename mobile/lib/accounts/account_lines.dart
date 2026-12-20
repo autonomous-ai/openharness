@@ -4,6 +4,19 @@ library;
 
 import 'accounts_models.dart';
 
+/// Leaves a limit as it is: with Claude Code's own menu open in the pane, which then goes on by itself at the reset, and
+/// anywhere else. The second also takes a line away that is about none.
+const kWait = 'Wait', kNotNow = 'Not now';
+const kUseCodex = 'Use Codex';
+const kCancelSwitch = 'Cancel';
+
+/// [to]: the account's name, or null for one nobody can name.
+String switchToLabel(String? to) =>
+    ['Switch', if (to != null) 'to $to'].join(' ');
+
+String goBackLabel(String? from) =>
+    ['Go back', if (from != null) 'to $from'].join(' ');
+
 /// All that is said of a switch to someone the agent is shared with.
 const kSwitchedAccounts = 'Switched accounts';
 
@@ -159,3 +172,21 @@ String resetTime(DateTime at, DateTime now, {required bool h24}) {
   }
   return '${_months[local.month - 1]} ${local.day} $time';
 }
+
+String unreachableLine(String computer) => "$computer isn't reachable.";
+
+/// Why [computer] did not switch the agent.
+String switchError(Object? error, String computer) =>
+    _computerError(error, computer) ??
+    "Couldn't switch the account. Try again.";
+
+/// Why [computer] did not take another answer.
+String updateError(Object? error, String computer) => error == 'NOT_FOUND'
+    ? 'That account was removed.'
+    : _computerError(error, computer) ?? "Couldn't save that. Try again.";
+
+String? _computerError(Object? error, String computer) => switch (error) {
+  'UNREACHABLE' => unreachableLine(computer),
+  'UNSUPPORTED' => 'Update Harness on $computer.',
+  _ => null,
+};

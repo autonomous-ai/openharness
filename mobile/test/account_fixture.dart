@@ -84,6 +84,15 @@ Json namedChoice({
   ],
 };
 
+/// [id] as its computer tells it, with [state] of its account.
+Json agentFrame(String id, String engine, Json? state) => {
+  'id': id,
+  'name': id,
+  'engine': engine,
+  'terminal': {'available': true},
+  'accountState': ?state,
+};
+
 extension AccountFrames on AppNotifier {
   /// The frame of [id] comes, with what its computer says of its account.
   Future<void> accountFrame(
@@ -92,15 +101,7 @@ extension AccountFrames on AppNotifier {
     String engine = 'claude',
   }) => handleEventForTest('m', {
     'type': 'agent_synced',
-    'payload': {
-      'agent': {
-        'id': id,
-        'name': id,
-        'engine': engine,
-        'terminal': {'available': true},
-        'accountState': ?state,
-      },
-    },
+    'payload': {'agent': agentFrame(id, engine, state)},
   });
 
   Future<void> frameOf(

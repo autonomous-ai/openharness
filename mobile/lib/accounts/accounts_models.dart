@@ -108,6 +108,18 @@ class AgentAccountState {
       stop != null &&
       (isOffer || show == AgentAccountShow.refused && why != SwitchWhy.stopped);
 
+  /// How many background commands a tap under the line about it may end: the [commands], where it names them.
+  int get mayEnd =>
+      why == SwitchWhy.commands ||
+          why == null && show == AgentAccountShow.choice
+      ? commands
+      : 0;
+
+  /// Whether a tap under [other] answers this too: it is the same but for when the limit ends and how many [commands] run.
+  bool isAnsweredAs(AgentAccountState other) =>
+      (show, stop, why, from, to) ==
+      (other.show, other.stop, other.why, other.from, other.to);
+
   /// The same, about [to] when it names none itself.
   AgentAccountState withTo(String? to) => AgentAccountState(
     show: show,
@@ -129,6 +141,10 @@ class AgentAccountState {
   int get hashCode => _all.hashCode;
 }
 
+/// What a person can answer about an agent's account. [go]: switch it. [wait]: at its limit, in Claude Code's own menu as
+/// well. [dismiss]: the line alone goes. [cancel]: not the switch that waits, or the line of one that was not made is read.
+enum SwitchTap { go, wait, dismiss, back, cancel }
+
 /// What the phone shows an agent's owner of its account, as `AccountsController.choice` has it now.
 class AccountChoice {
   const AccountChoice({
@@ -140,6 +156,8 @@ class AccountChoice {
     this.to,
     this.isNaming = false,
     this.codex = false,
+    this.busy = false,
+    this.error,
   });
 
   final String machineId, agentId;
@@ -154,6 +172,15 @@ class AccountChoice {
 
   /// Codex is signed in there with room, where no account of the agent's own engine is left.
   final bool codex;
+
+  /// Somebody has to sign in to [to] at its computer before anything can switch to it.
+  bool get signsIn => state.why == SwitchWhy.signedOut;
+
+  /// An answer is on its way, or the agent has not said yet what came of it.
+  final bool busy;
+
+  /// Why the last answer was not taken.
+  final String? error;
 }
 
 String? _text(Object? value) =>

@@ -454,7 +454,11 @@ class MachineState {
   bool asksAtLimit(Agent agent) =>
       machine.isOwn &&
       AccountEngine.of(agent.engine) != null &&
-      (agent.accountState?.asks ?? false);
+      (agent.accountState?.asks ?? false) &&
+      limitsOver[agent.id] != agent.accountState;
+
+  /// What agents still say of a limit that an answer found to be over, until they say something else.
+  final Map<String, AgentAccountState> limitsOver = {};
 
   /// Whether [agent] waits for the person: for an answer, or at a limit.
   bool waitsForPerson(Agent agent) =>
@@ -6335,15 +6339,60 @@ class AppNotifier extends ChangeNotifier {
   AccountsController? _accounts;
 
   /// What the person's agents say of their Claude Code and Codex accounts, with the accounts' names.
-  AccountsController get accounts =>
-      _accounts ??= AccountsController(ask: _askAccounts)
-        ..addListener(notifyListeners);
+  AccountsController get accounts => _accounts ??= AccountsController(
+    ask: _askAccounts,
+    canAsk: (machineId) {
+      final machine = stateOf(machineId);
+      return machine != null &&
+          machine.connectionStatus == ConnectionStatus.connected &&
+          machine.nodeOnline != false &&
+          !machine.needsLink;
+    },
+    nameOf: (machineId) =>
+        stateOf(machineId)?.machine.displayName ?? 'This computer',
+  )..addListener(notifyListeners);
+
+  /// What is said of [agent]'s account now, or null for nothing. [h24]: the clock it says a reset by.
+  String? accountLine(String machineId, Agent agent, {required bool h24}) {
+    final machine = stateOf(machineId);
+    if (machine == null) return null;
+    // Whose accounts those are is the owner's to know.
+    if (!machine.machine.isOwn) return guestAccountLine(agent.accountState);
+    final choice = _accounts?.choice(machineId, agent.id);
+    return choice == null
+        ? null
+        : choice.error ??
+              agentAccountLine(
+                choice.state,
+                engine: choice.engine,
+                computer: machine.machine.displayName,
+                from: choice.from,
+                to: choice.to,
+                now: DateTime.now(),
+                h24: h24,
+              );
+  }
+
+  /// The same for [agent]'s row, while it waits for the person at its limit and asks nothing of its own.
+  String? limitLine(String machineId, Agent agent, {required bool h24}) {
+    final machine = stateOf(machineId);
+    if (machine == null || !machine.asksAtLimit(agent)) return null;
+    final question = machine.blockedAgents[agent.id];
+    return question != null && question.limitMenu == null
+        ? null
+        : accountLine(machineId, agent, h24: h24);
+  }
 
   Future<Map<String, dynamic>> _askAccounts(
     String machineId,
     String type,
     Map<String, dynamic> payload,
   ) async {
+    Agent? agent() =>
+        stateOf(machineId)?.agents
+            .where((each) => each.id == payload['agentId'])
+            .firstOrNull;
+    final before = agent()?.accountState;
     try {
       return await _conn(machineId).request(
         type,
@@ -6352,7 +6401,15 @@ class AppNotifier extends ChangeNotifier {
         timeout: const Duration(seconds: 40),
       );
     } on WsRequestFailure catch (failure) {
-      return {'error': failure.code};
+      final now = agent();
+      if (failure.code == 'STALE_STOP' &&
+          before != null &&
+          now?.accountState == before) {
+        final machine = stateOf(machineId)!;
+        machine.limitsOver[now!.id] = before;
+        _accountRead(machine, now);
+      }
+      return {...failure.payload, 'error': failure.code};
     } catch (_) {
       return const {'error': 'UNREACHABLE'};
     }
@@ -6370,10 +6427,12 @@ class AppNotifier extends ChangeNotifier {
     } else {
       accounts.agentRead(machineId, agent.id, engine!, state);
     }
+    final over = machine.limitsOver[agent.id];
+    if (over != null && over != state) machine.limitsOver.remove(agent.id);
     final who = _noticeAgent(machine, agent);
     agentNotices.limitRead(
       who,
-      state,
+      over != null && over == state ? null : state,
       line: () => limitNoticeLine(
         engine!,
         state!.resetsAt,
@@ -6387,6 +6446,7 @@ class AppNotifier extends ChangeNotifier {
   /// [machine] lists the agent no more.
   void _accountGone(MachineState machine, String agentId) {
     final machineId = machine.machine.machineId;
+    machine.limitsOver.remove(agentId);
     _accounts?.agentGone(machineId, agentId);
     agentNotices.limitGone((machineId: machineId, agentId: agentId));
   }
@@ -6481,6 +6541,7 @@ class AppNotifier extends ChangeNotifier {
     _keptScreens.remove('${machine.machine.machineId}/$agentId');
     _keptScreenStore?.remove('${machine.machine.machineId}/$agentId');
     _scrollMemories.remove('${machine.machine.machineId}/$agentId')?.clear();
+    machine.limitsOver.remove(agentId);
     _accounts?.agentGone(machine.machine.machineId, agentId);
     agentNotices.forgetAgent((
       machineId: machine.machine.machineId,

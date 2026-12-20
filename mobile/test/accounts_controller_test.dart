@@ -273,11 +273,11 @@ void main() {
         unawaited(f.controller.answer(f.choice()!, SwitchTap.go));
         f.controller.agentRead(
           'm',
-          'b',
+          'c',
           AccountEngine.codex,
           AgentAccountState.read(choiceState)!,
         );
-        unawaited(f.controller.answer(f.choice()!, SwitchTap.go));
+        unawaited(f.controller.answer(f.choice('m', 'c')!, SwitchTap.go));
         expect(
           f.asked.where((each) => each.type == 'accounts_switch'),
           isEmpty,

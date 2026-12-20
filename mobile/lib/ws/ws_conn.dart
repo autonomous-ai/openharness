@@ -70,6 +70,7 @@ class WsRequestFailure implements Exception {
     this.detail,
     this.hold,
     this.message,
+    this.payload = const {},
   });
 
   /// The frame that carried the refusal — `agent_create_result`, say.
@@ -89,6 +90,9 @@ class WsRequestFailure implements Exception {
   /// The sentence a refusal carries for a person to read, when the peer sends one: `os_device`'s
   /// "That is not the computer's password.", say (CLI osDevice.ts).
   final String? message;
+
+  /// The whole refusal, for what else it says: why an account switch was refused, say. Never to be logged.
+  final Map<String, dynamic> payload;
 
   @override
   String toString() => detail == null || detail!.isEmpty
@@ -1027,6 +1031,7 @@ class WsConn {
             detail: detail is String && detail.isNotEmpty ? detail : null,
             hold: hold is String && hold.isNotEmpty ? hold : null,
             message: said is String && said.isNotEmpty ? said : null,
+            payload: Map.unmodifiable(payload),
           ),
         );
       } else {

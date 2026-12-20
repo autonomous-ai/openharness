@@ -4,7 +4,10 @@ library;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness_mobile/chat/chat_composer.dart';
 import 'package:harness_mobile/chat/chat_view_store.dart';
+import 'package:harness_mobile/phone/terminal_input_dock.dart';
+import 'package:harness_mobile/phone/voice_mic_button.dart';
 
 import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/phone/agents_page.dart';
@@ -52,6 +55,10 @@ class _Page {
       },
       (type, payload) => switch (type) {
         'accounts_choices' => choices,
+        // Find asks its computers again as it opens.
+        'agents_list' => {
+          'agents': [agentFrame('b', engine, said)],
+        },
         'accounts_switch' when answer['error'] != null => throw _Refusal(
           answer,
         ),
@@ -76,9 +83,13 @@ class _Page {
   Json choices = namedChoice();
   Json answer = const {'ok': true};
 
+  /// What its computer last said of its account.
+  Json? said;
+
   List<Json> get sent => conn.payloads['accounts_switch'] ?? const [];
 
   Future<void> frame(Json? state) async {
+    said = state;
     await app.accountFrame(state, engine: engine);
     await frames(tester);
   }
@@ -352,6 +363,22 @@ void main() {
           final screen = Offset.zero & phone.size;
           final card = tester.getRect(find.byKey(_card));
           expect(screen.contains(card.topLeft), isTrue, reason: at);
+          expect(
+            find.byType(VoiceMicButton),
+            where == 'page' ? findsOneWidget : findsNothing,
+            reason: at,
+          );
+          final input = switch (where) {
+            'keyboard' => find.byType(TerminalInputDock),
+            'chat' => find.byType(ChatComposer),
+            _ => find.byType(VoiceMicButton),
+          };
+          expect(
+            // Less the space under its last button.
+            card.bottom - 6,
+            lessThanOrEqualTo(tester.getRect(input).top),
+            reason: at,
+          );
           for (final label in [
             'Switch to Another long name of a work account',
             'Not now',
@@ -386,7 +413,7 @@ void main() {
   ) async {
     setPhone(tester, largePhone);
     final page = _Page(tester);
-    await page.app.accountFrame(choiceState);
+    await page.frame(choiceState);
     await page.app.limitMenu();
     await tester.pumpWidget(
       phoneApp(AgentsPage(notifier: page.app, machineId: 'm')),
@@ -403,19 +430,20 @@ void main() {
         ),
       ),
     );
+    search.setQuery('b');
     await frames(tester);
     expect(
-      find.text('Personal hit its limit', findRichText: true),
+      find.textContaining('Personal hit its limit', findRichText: true),
       findsOneWidget,
     );
-    expect(find.text('asking', findRichText: true), findsOneWidget);
+    expect(find.textContaining('asking', findRichText: true), findsOneWidget);
     await page.app.questionClosed('menu');
     await page.frame(null);
     expect(
       find.textContaining('hit its limit', findRichText: true),
       findsNothing,
     );
-    expect(find.text('asking', findRichText: true), findsNothing);
+    expect(find.textContaining('asking', findRichText: true), findsNothing);
     await page.close();
   });
 }
