@@ -3,8 +3,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AccountEvent, LabelledAgent } from '../accounts/events.js'
+import type { SwitchBy } from '../accounts/types.js'
 import { ACCOUNTS_USAGE } from './accounts.js'
-import { accountsFollowed, eventFields, eventSaid, followAccounts, limitEnd, waitEnds, watchedAccount, type Happened } from './accountEvents.js'
+import { accountsFollowed, eventFields, eventSaid, followAccounts, limitEnd, restOf, waitEnds, watchedAccount, type Happened } from './accountEvents.js'
 import { EXIT, waitCommand, WATCH_USAGE, watchCommand, type ClientDeps, type WatchEvent } from './commands.js'
 import { AgentClientError, type Daemon, type PushedEvent } from './daemon.js'
 import { Ledger, ledgerPath } from './ledger.js'
@@ -299,6 +300,44 @@ describe.each(['here', 'on another machine'])('a harness %s', (where) => {
     ])
   })
 
+  /** The same once its switch has stood behind others from [from] until 4 minutes in. */
+  const queuedThen = (p: Place, by: SwitchBy, from: number): Record<number, () => void> => ({
+    [from]: () => { p.bob.service.tell('bob', null, { ...p.bob.service.agents.get('bob'), switching: { to: 'Work', by, waits: 'queue' } }) },
+    [4 * MINUTE]: () => {
+      p.bob.service.tell('bob', null, { ...p.bob.service.agents.get('bob'), switching: { to: 'Work', by } })
+      p.bob.is('bob', { status: 'stopped', activity: null })
+    },
+    [4 * MINUTE + 10_000]: () => {
+      p.bob.works('bob', 'Continue where you left off.')
+      p.bob.service.tell('bob', { kind: 'switched', account: 'Work', from: 'Personal', to: 'Work', by }, { account: 'Work' })
+    },
+    [4 * MINUTE + 30_000]: () => { p.bob.idles('bob', 'Fixed.') },
+  })
+  it.each<[string, SwitchBy, string]>([['an automatic switch', 'auto', 'automatically'], ['a tap\'s switch', 'tap', 'by a tap']])('at its limit while %s stands behind others for over 2 minutes: nobody is needed, as it moves then', async (_, by, how) => {
+    const then = (p: Place) => ({ ...queuedThen(p, by, 10_000), 10_000: stops(p, { switching: { to: 'Work', by, waits: 'queue' } }) })
+    const p = place(where), its = await wait(p, then(p))
+    expect([its.code, its.out.slice(1)]).toEqual([EXIT.ok, ['  14:00:10Z limit: 5-hour limit on Personal, resets 3:45 pm', `  14:04:10Z switched: Personal to Work, ${how}`]])
+    const q = place(where), said = await ran(watchCommand, [...q.at, 'bob', '--timeout', '5m'], q.here, { office: q.office, then: then(q) })
+    expect(said.out.map((line) => line.replace(/^\S+ /, ''))).toEqual([
+      'bob: working: asked: fix it', 'bob: limit: 5-hour limit on Personal, resets 3:45 pm', `bob: switched: Personal to Work, ${how}`, 'bob: working: asked: Continue where you left off.', 'bob: done: Fixed.',
+    ])
+  })
+
+  it('whose switch waited for its turn, and comes to the queue just before its 2 minutes are over: it is not done until it has moved', async () => {
+    const then = (p: Place) => ({
+      1_000: () => { p.bob.service.tell('bob', null, { account: 'Personal', switching: { to: 'Work', by: 'tap', waits: 'turn' } }) },
+      10_000: () => { p.bob.idles('bob', 'Done.') },
+      ...queuedThen(p, 'tap', 2 * MINUTE + 9_000),
+    })
+    const p = place(where), its = await wait(p, then(p))
+    expect([its.code, its.out.slice(1)]).toEqual([EXIT.ok, ['  14:04:10Z switched: Personal to Work, by a tap']])
+    expect(its.took).toBeGreaterThan(4 * MINUTE)
+    const q = place(where), said = await ran(watchCommand, [...q.at, 'bob', '--timeout', '5m'], q.here, { office: q.office, then: then(q) })
+    expect(said.out.map((line) => line.replace(/^\S+ /, ''))).toEqual([
+      'bob: working: asked: fix it', 'bob: switched: Personal to Work, by a tap', 'bob: working: asked: Continue where you left off.', 'bob: done: Fixed.',
+    ])
+  })
+
   it('whose switch goes back still stands at its limit', async () => {
     const back = (p: Place): Record<number, () => void> => ({
       10_000: stops(p, { switching: { to: 'Work', by: 'tap' } }),
@@ -335,7 +374,7 @@ describe.each(['here', 'on another machine'])('a harness %s', (where) => {
   })
 
   /** The person picks an account for it by name as it works: the switch waits for the turn's end, 30 minutes at most. */
-  const waits = { account: 'Personal', switching: { to: 'Work', by: 'tap', waits: true } } as const
+  const waits = { account: 'Personal', switching: { to: 'Work', by: 'tap', waits: 'turn' } } as const
   const picked = (p: Place): Record<number, () => void> => ({ 1_000: () => { p.bob.service.tell('bob', null, waits) } })
   const asks = (p: Place) => () => { p.bob.is('bob', { activity: { state: 'idle' } }, { activity: 'needs_input' }) }
   const closes = (p: Place) => () => { p.bob.is('bob', { status: 'stopped', activity: null }) }
@@ -395,8 +434,8 @@ describe.each(['here', 'on another machine'])('a harness %s', (where) => {
   })
 
   it('whose switch the person\'s tap takes the place of: what is said is of the tap\'s', async () => {
-    const tap = { account: 'Personal', switching: { to: 'Spare', by: 'tap', waits: true } } as const
-    const asked = ({ bob }: Place) => () => { bob.service.tell('bob', null, { ...tap, switching: { to: 'Work', by: 'agent', waits: true } }) }
+    const tap = { account: 'Personal', switching: { to: 'Spare', by: 'tap', waits: 'turn' } } as const
+    const asked = ({ bob }: Place) => () => { bob.service.tell('bob', null, { ...tap, switching: { to: 'Work', by: 'agent', waits: 'turn' } }) }
     const taps = ({ bob }: Place) => () => { bob.service.tell('bob', null, tap) }
     const [ended, , stopped] = await bothSay((p) => ({ 1_000: asked(p), 5_000: taps(p), 10_000: closes(p) }), 20_000)
     expect([ended, stopped]).toEqual([EXIT.stopped, ['bob: stopped']])
@@ -903,7 +942,7 @@ describe('how an event is said', () => {
 
 describe('what a look means', () => {
   const at = { id: 'bob', account: 'Personal', limit: STANDS }, going = { id: 'bob', switching: { to: null, by: 'auto' } } as const
-  const waits = { id: 'bob', switching: { to: 'Work', by: 'tap', waits: true } } as const
+  const waits = { id: 'bob', switching: { to: 'Work', by: 'tap', waits: 'turn' } } as const, queued = { id: 'bob', switching: { to: 'Work', by: 'auto', waits: 'queue' } } as const
   it.each<[string, string, LabelledAgent | null, string | null]>([
     ['idle, at no limit', 'idle', { id: 'bob' }, 'idle'], ['idle, nothing known', 'idle', null, 'idle'],
     ['idle at its limit', 'idle', at, 'limit'], ['its menu', 'needs-input', at, 'limit'], ['a question of another turn', 'needs-input', { id: 'bob' }, 'needs-input'],
@@ -911,12 +950,21 @@ describe('what a look means', () => {
     ['at its limit on its way', 'limit', { ...at, ...going }, null], ['at a limit that is gone', 'limit', { id: 'bob' }, null], ['at a limit nobody can tell now', 'limit', null, null],
     ...['stopped', 'gone', 'closed', 'held', 'failed', 'needs-input'].map((looked): [string, string, LabelledAgent, string] => [`${looked} while its switch waits`, looked, waits, looked]),
     ...['stopped', 'gone', 'closed', 'held', 'failed'].map((looked): [string, string, LabelledAgent, string] => [`${looked} at its limit while its switch waits`, looked, { ...at, ...waits }, looked]),
+    ...['stopped', 'gone', 'closed', 'held', 'failed', 'needs-input'].map((looked): [string, string, LabelledAgent, string] => [`${looked} while its switch stands in the queue`, looked, queued, looked]),
+    ...['stopped', 'gone', 'closed', 'held', 'failed'].map((looked): [string, string, LabelledAgent, string] => [`${looked} at its limit while its switch stands in the queue`, looked, { ...at, ...queued }, looked]),
     ['idle as its switch waits', 'idle', waits, null], ['at its limit as its switch waits', 'limit', { ...at, ...waits }, null], ['its menu as its switch waits', 'needs-input', { ...at, ...waits }, null],
   ])('%s', (_, looked, its, end) => { expect(waitEnds(looked, its)).toBe(end) })
 
-  it('at rest for 2 minutes while its switch waits is what it looks like; while one moves it never is', () => {
+  it('at rest for 2 minutes while its switch waits for its turn is what it looks like; while one stands in the queue or moves it never is', () => {
     const ends = (looked: string, its: LabelledAgent) => [119_999, 120_000].map((restedMs) => waitEnds(looked, its, restedMs))
     expect([ends('idle', waits), ends('limit', { ...at, ...waits }), ends('needs-input', { ...at, ...waits }), ends('idle', going)]).toEqual([[null, 'idle'], [null, 'limit'], [null, 'limit'], [null, null]])
+    expect(['idle', 'done', 'background', 'limit', 'needs-input'].map((looked) => ends(looked, { ...at, ...queued }))).toEqual(Array(5).fill([null, null]))
+  })
+
+  it('the 2 minutes are those of a switch that waits for its turn, each time anew', () => {
+    let now = NOW
+    const rest = restOf(() => now), after = (its: LabelledAgent, ms: number): number => { now += ms; return rest.for(its) }
+    expect([after(waits, 0), after(waits, 100_000), after(queued, 100_000), after(waits, 100_000), after(waits, 100_000)]).toEqual([0, 100_000, 0, 0, 100_000])
   })
 
   it('a limit never offers an account by a name that is none, and reads well with none', () => {
@@ -965,7 +1013,7 @@ describe('watchedAccount', () => {
   })
 
   it('while its switch only waits it is what it looks like, but for idle and its limit', async () => {
-    const waits = { switching: { to: 'Work', by: 'tap', waits: true } } as const, way = { id: 'bob', account: 'Personal', ...waits }
+    const waits = { switching: { to: 'Work', by: 'tap', waits: 'turn' } } as const, way = { id: 'bob', account: 'Personal', ...waits }
     const events = ['working', 'needs_person', 'held', 'failed', 'stopped', 'done', 'idle', 'background', 'working'] as const
     expect(await watched(...events.map((event): [LabelledAgent, Happened[], WatchEvent] => [way, [], event]))).toEqual(['working', 'needs_person', 'held', 'failed', 'stopped', 'null', 'null', 'null', 'working'])
     expect(await watched([{ ...at, ...waits }, [stop], 'needs_person'], [{ ...at, ...waits }, [], 'limit'], [{ ...at, ...waits }, [], 'stopped'])).toEqual(['limit -1 Personal', 'null', 'null', 'stopped'])

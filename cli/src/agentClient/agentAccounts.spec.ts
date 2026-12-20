@@ -76,7 +76,8 @@ describe('what is taken of an answer', () => {
     ['a limit, with its reset and the account with room', { ...WORK, limit: LIMIT }],
     ['a model\'s limit, with no reset and no room', { ...WORK, limit: { window: 'model', model: 'Opus', resetsAt: null, next: null } }],
     ['a switch', { ...WORK, switching: { to: 'Personal', by: 'agent' } }],
-    ['a switch that waits for the turn to end', { ...WORK, switching: { to: 'Personal', by: 'tap', waits: true } }],
+    ['a switch that waits for the turn to end', { ...WORK, switching: { to: 'Personal', by: 'tap', waits: 'turn' } }],
+    ['a switch that waits behind others', { ...WORK, switching: { to: 'Personal', by: 'auto', waits: 'queue' } }],
     ['a switch to an account not chosen yet', { ...WORK, switching: { to: null, by: 'auto' } }],
   ])('%s', async (_, agent) => {
     expect(await known(labelled(agent))).toEqual([agent])
@@ -86,7 +87,10 @@ describe('what is taken of an answer', () => {
     const more = { email: EMAIL, key: 'c'.repeat(16), home: '/planted' }
     expect(await known(labelled({ ...WORK, ...more, limit: { ...LIMIT, ...more }, switching: { to: 'Personal', by: 'tap', ...more } })))
       .toEqual([{ ...WORK, limit: LIMIT, switching: { to: 'Personal', by: 'tap' } }])
-    expect(await known(labelled({ ...WORK, switching: { to: 'Personal', by: 'tap', waits: EMAIL } }))).toEqual([{ ...WORK, switching: { to: 'Personal', by: 'tap' } }])
+    // One that waits for what nobody here knows of is one that moves.
+    for (const waits of [EMAIL, true, 'toString', null]) {
+      expect(await known(labelled({ ...WORK, switching: { to: 'Personal', by: 'tap', waits } }))).toEqual([{ ...WORK, switching: { to: 'Personal', by: 'tap' } }])
+    }
   })
 
   it.each<[string, unknown]>([

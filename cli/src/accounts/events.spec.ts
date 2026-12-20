@@ -50,7 +50,7 @@ async function begin(): Promise<void> {
     store, home, env: async () => ({}), now: () => now, log: (line) => { lines.push(line) }, identity,
     switcher: {
       state: (agentId) => states.get(agentId)?.state ?? null, by: (agentId) => states.get(agentId)?.by ?? null,
-      waits: (agentId) => queued.has(agentId) || states.get(agentId)?.state.show === 'waiting',
+      waits: (agentId) => queued.has(agentId) ? 'queue' : states.get(agentId)?.state.show === 'waiting' ? 'turn' : null,
     },
     candidates: async (engine) => store.list(engine).map((account): Candidate =>
       ({ account, identity: identity(account.id), windows: windows[account.home === null ? 'default' : basename(account.home)] ?? null })),
@@ -352,7 +352,7 @@ describe('a switch', () => {
   it.each<SwitchBy>(['tap', 'agent', 'auto'])('by %s is on its way until it is over, and then one event, in the write that ends it', async (by) => {
     events.row(row())
     says({ show: 'waiting', from: id('work') }, by)
-    expect(await its()).toEqual({ id: 'one', account: 'Work', switching: { to: null, by, waits: true } })
+    expect(await its()).toEqual({ id: 'one', account: 'Work', switching: { to: null, by, waits: 'turn' } })
     says(way(), by)
     expect(await its()).toEqual({ id: 'one', account: 'Work', switching: { to: 'Account 2', by } })
     // The old engine ended, and the new one isn't there yet.
@@ -390,10 +390,20 @@ describe('a switch', () => {
     events.row(row())
     queued.add('one')
     says(way(), by)
-    expect(await its()).toEqual({ id: 'one', account: 'Work', switching: { to: 'Account 2', by, waits: true } })
+    expect(await its()).toEqual({ id: 'one', account: 'Work', switching: { to: 'Account 2', by, waits: 'queue' } })
     queued.delete('one')
     says(way(), by)
     expect(await its()).toEqual({ id: 'one', account: 'Work', switching: { to: 'Account 2', by } })
+  })
+
+  it('that waits for its turn\'s end and then in the queue says which, from the moment it is told', async () => {
+    events.row(row())
+    const waiting: AccountState = { show: 'waiting', from: id('work'), to: id('spare') }
+    says(waiting)
+    expect(await its()).toMatchObject({ switching: { waits: 'turn' } })
+    queued.add('one')
+    says(waiting)
+    expect(await its()).toMatchObject({ switching: { waits: 'queue' } })
   })
 
   it('that moved, and whose message may not have come, says so', async () => {
@@ -440,7 +450,7 @@ describe('a switch', () => {
     events.gone('one')
     expect(await its()).toEqual({ id: 'one', account: 'Work' })
     events.row(row())
-    expect(await its()).toMatchObject({ switching: { to: 'Account 2', by: 'tap', waits: true } })
+    expect(await its()).toMatchObject({ switching: { to: 'Account 2', by: 'tap', waits: 'turn' } })
   })
 
   it('that only waits is none of a pane where a shell or another engine runs by now', async () => {
@@ -456,9 +466,9 @@ describe('a switch', () => {
     events.row(row())
     says({ show: 'waiting', from: id('work'), to: id('spare') })
     await store.rename(id('spare'), 'Side jobs')
-    expect(await its()).toMatchObject({ switching: { to: 'Side jobs', waits: true } })
+    expect(await its()).toMatchObject({ switching: { to: 'Side jobs', waits: 'turn' } })
     await store.remove(id('spare'))
-    expect(await its()).toMatchObject({ switching: { to: 'Unknown account', waits: true } })
+    expect(await its()).toMatchObject({ switching: { to: 'Unknown account', waits: 'turn' } })
     await ends({ show: 'refused', why: 'signed_out', from: id('work'), to: id('spare') })
     expect(await its()).toEqual({ id: 'one', account: 'Work', lastSwitch: expect.objectContaining({ kind: 'not_switched', to: 'Unknown account', why: 'signed_out' }) })
   })
@@ -468,7 +478,7 @@ describe('a switch', () => {
     const waits = (to: string): AccountState => ({ show: 'waiting', from: id('work'), to: id(to) })
     says(waits('spare'), 'agent')
     says(waits('default'), 'tap')
-    expect(await its()).toMatchObject({ switching: { to: 'System default', by: 'tap', waits: true } })
+    expect(await its()).toMatchObject({ switching: { to: 'System default', by: 'tap', waits: 'turn' } })
     await ends({ ...waits('default'), show: 'refused', why: 'busy' })
     expect(await its()).toEqual({ id: 'one', account: 'Work', lastSwitch: expect.objectContaining({ why: 'busy' }) })
     says(waits('spare'))
@@ -704,7 +714,7 @@ describe('the agents of an answer', () => {
     mkdirSync(accounts)
     store = createAccountStore(join(root, 'data'), { machineId: '', now: () => now, home, env: async () => ({}) })
     events = createEvents({
-      store, home, env: async () => ({}), now: () => now, log: () => {}, identity: () => ({ state: 'unknown' }), switcher: { state: () => null, by: () => null, waits: () => false },
+      store, home, env: async () => ({}), now: () => now, log: () => {}, identity: () => ({ state: 'unknown' }), switcher: { state: () => null, by: () => null, waits: () => null },
       candidates: async () => [], lookNow: async () => {},
     })
     events.row(row())

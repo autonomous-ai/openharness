@@ -77,6 +77,8 @@ let usage: Map<string, (() => Promise<UsageWindow[] | null>) | undefined>
 let readings: Map<string, UsageWindow[]>
 let told: string[]
 let changed: string[]
+/** How each agent's switch was told to stand as it changed, each once in a row. */
+let stands: string[]
 let ends: [AccountEngine, SwitchBy, string][]
 /** Each record as it was saved. One whose step is in [unsaved] isn't: that disk is full, or fails as it says. */
 let saved: SwitchRecord[]
@@ -317,7 +319,11 @@ async function open(): Promise<void> {
     cooled: (entries) => { told.push(...entries.map(({ key, window }) => `${key} ${window}`)) },
     dataDir: data, home, env, now: () => now,
     log: (text) => { logged.push(text) },
-    changed: (agentId) => { changed.push(agentId) },
+    changed: (agentId) => {
+      changed.push(agentId)
+      const its = `${agentId} ${switcher.state(agentId)?.show} ${switcher.waits(agentId)}`
+      if (its !== stands.at(-1)) stands.push(its)
+    },
     ended: (...end) => { ends.push(end) },
     stays: (from, to, why) => ['draft', 'unsure', 'lab_refused'].includes(why) ? null : `Still on ${nameOf(from)}: ${to ? nameOf(to) : 'gone'} ${why}`,
   }
@@ -371,7 +377,7 @@ beforeEach(() => {
   mkdirSync(data, { mode: 0o700 })
   now = NOW
   Object.assign(did, { calls: [], copying: () => undefined, preparing: () => undefined, dropping: () => undefined, listing: () => undefined })
-  signedIn = new Map(); usage = new Map(); readings = new Map(); told = []; changed = []; ends = []; saved = []; unsaved = new Map()
+  signedIn = new Map(); usage = new Map(); readings = new Map(); told = []; changed = []; stands = []; ends = []; saved = []; unsaved = new Map()
   agents = new Map(); heard = new Set(); watching = 0; restarts = []; said = []; instead = []; saying = []; logged = []; held = false; broken = null; dying = async () => {}
   for (const level of ['log', 'info', 'warn', 'error'] as const) vi.spyOn(console, level).mockImplementation(() => {})
   // The disk keeps its own time: no test waits for the clock.
@@ -1533,21 +1539,55 @@ describe('two at once', () => {
     const { first, held } = busyWith()
     agent()
     await until(held.begun)
-    expect(switcher.waits('agent-9')).toBe(false)
+    expect(switcher.waits('agent-9')).toBe(null)
     const copying = gate()
     const { state, ended } = take({ by, ...(by === 'auto' ? {} : { to: account('b') }), ...over })
-    expect([state, switcher.state('agent-1')?.show, switcher.waits('agent-1')]).toEqual([show, show, true])
+    expect([state, switcher.state('agent-1')?.show, switcher.waits('agent-1')]).toEqual([show, show, 'queue'])
     did.copying = copying.wait
     changed.length = 0
     held.go()
     await first
     await until(copying.begun)
-    expect([switcher.state('agent-1')?.show, switcher.waits('agent-1')]).toEqual(['moving', false])
+    expect([switcher.state('agent-1')?.show, switcher.waits('agent-1')]).toEqual(['moving', null])
     // Whoever tells of it is told.
     expect(changed).toContain('agent-1')
     copying.go()
     expect(await ended).toBe('done')
-    expect(switcher.waits('agent-1')).toBe(false)
+    expect(switcher.waits('agent-1')).toBe(null)
+  })
+
+  it('one that waited for its turn\'s end stands in the queue from that very moment, and whoever tells of it is told', async () => {
+    await start('b')
+    agent('agent-1', { lines: '' })
+    does(WORKING)
+    const { ended } = take({ to: account('b'), named: true, stop: null })
+    await until(() => switcher.state('agent-1')?.show === 'waiting')
+    expect(stands).toEqual(['agent-1 moving queue', 'agent-1 waiting turn'])
+    const { first, held } = busyWith()
+    await until(held.begun)
+    write(line('assistant', 'done', now))
+    does(IDLE)
+    stands = []
+    switcher.turnEnded(rowOf(), false)
+    expect(stands).toEqual(['agent-1 waiting queue'])
+    held.go()
+    await first
+    expect(await ended).toBe('done')
+    expect(stands.filter((each) => each.startsWith('agent-1'))).toEqual(['agent-1 waiting queue', 'agent-1 moving null', 'agent-1 moved null'])
+  })
+
+  it('one that comes to its turn in the queue as its agent works again waits for that turn\'s end', async () => {
+    await start('b')
+    agent('agent-1', { lines: '' })
+    does(WORKING)
+    const { ended } = take({ to: account('b'), named: true, stop: null })
+    await until(() => switcher.state('agent-1')?.show === 'waiting')
+    stands = []
+    switcher.rests('agent-1')
+    await until(() => stands.length === 2)
+    expect(stands).toEqual(['agent-1 waiting queue', 'agent-1 waiting turn'])
+    switcher.cancel('agent-1')
+    expect(await ended).toBe('refused')
   })
 
   it('a tap takes the place of an automatic one that waits for its turn', async () => {
@@ -1781,7 +1821,7 @@ describe('an agent at work that was picked an account for', () => {
     const { ended } = take(pick())
     await waits()
     expect(switcher.state('agent-1')).toEqual({ show: 'waiting', from: id('default'), to: id('b') })
-    expect(switcher.waits('agent-1')).toBe(true)
+    expect(switcher.waits('agent-1')).toBe('turn')
     expect(store.switches(now)).toMatchObject([{ agentId: 'agent-1', step: 'waiting', named: true, to: id('b') }])
     expect(await take({ row: agent('agent-2', { n: 2 }) }).ended).toBe('done')
     untouched()
