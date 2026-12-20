@@ -338,7 +338,7 @@ describe('a line that follows pushed state events', () => {
 })
 
 /** A daemon's end of one line: what was sent on it, and how to push a frame or break it. */
-function tool(connected: Record<string, unknown> = {}) {
+function tool(connected: Record<string, unknown> = {}, asked?: Parameters<typeof openDaemon>[3]) {
   const sent: Array<{ type: string; payload: Record<string, unknown> }> = []
   const socket = new EventEmitter() as unknown as ClientSocket & EventEmitter
   const push = (frame: unknown) => socket.emit('message', Buffer.from(JSON.stringify(frame)), false)
@@ -352,7 +352,7 @@ function tool(connected: Record<string, unknown> = {}) {
     close: () => { setImmediate(() => socket.emit('close', 1000)) },
   })
   setImmediate(() => socket.emit('open'))
-  return { sent, push, socket, opened: openDaemon({ port: 1, dataDir: '/nowhere', machineId: 'm1' }, 'm1', () => socket) }
+  return { sent, push, socket, opened: openDaemon({ port: 1, dataDir: '/nowhere', machineId: 'm1' }, 'm1', () => socket, asked) }
 }
 
 describe('what a daemon says it can do', () => {
@@ -366,6 +366,20 @@ describe('what a daemon says it can do', () => {
     expect(daemon.features).toEqual(features)
     daemon.close()
   })
+})
+
+// The daemon tells a line of what is asked right after it has opened (localWsServer.ts), in words that no push has.
+it('tells who opens a line of each question that is open then, before any answer, and of none asked later', async () => {
+  const told: unknown[] = []
+  const { opened, push, sent } = tool({}, (agentId, payload) => { told.push([agentId, payload]) })
+  const daemon = await opened, payload = { requestId: 'q_1', questions: [{ q: 'Which drink?', options: ['Tea', 'Coffee'] }] }
+  push({ type: 'commander_question', agentId: 'a', payload })
+  const answer = daemon.request('agent_close', { agentId: 'a' })
+  push({ type: 'agent_close_result', payload: { requestId: sent.at(-1)!.payload.requestId, activity: 'needs_input' } })
+  await answer
+  push({ type: 'commander_question', agentId: 'b', payload: { agentId: 'b', requestId: 'q_2' } })
+  expect(told).toEqual([['a', payload]])
+  daemon.close()
 })
 
 // `question_response` is sent and answered under the question's own id, or under none, when its words alone name it.

@@ -4,7 +4,8 @@
  * `handled` in the store.
  *
  * A stop is worked in this order: whether it counts, whose account it is by the agent's home, that account's limit, and
- * then the choice. Whatever can't be told leaves no choice, and the agent rings as it does today: never another account's.
+ * then the choice. Whose account it is can't always be told: then there is no choice, or the stop alone, never another
+ * account's.
  * It is worked again when something new comes, as a reading or a list, and not by a timer. The one timer is for the first
  * reset that ends a choice or brings an account back, and without a choice there is none.
  *
@@ -24,7 +25,8 @@ import type { Account, AccountEngine, AccountState, Cooldown, Identity, Stop, Us
  *  agent's own engine is left.
  *
  *  `state` is for a frame that a guest may see, so it holds ids and codes only. `choice` with `to` is a switch to it, and
- *  `none` has there whose reset is first. `choice` with `why: 'signed_out'` is a sign-in: in the folder `to`, or of the
+ *  `none` has there whose reset is first. `choice` with neither `to` nor `why` is the stop alone, with nothing known to go
+ *  to, so that its person hears of it once. `choice` with `why: 'signed_out'` is a sign-in: in the folder `to`, or of the
  *  account `elsewhere`, by its key, which is signed in on another computer and on no folder here. */
 export interface Choice { agentId: string; stop: Stop; model: string | null; state: AccountState; codex: boolean; elsewhere?: string }
 
@@ -50,18 +52,21 @@ export interface ChoiceDeps extends DefaultsDeps {
 export interface Choices {
   /** A stop, as its transcript tells it. Resolves once it is worked, and never rejects. */
   stopped(found: FoundStop, row: AgentView): Promise<void>
-  /** The person wrote to that agent, or it is no more. */
-  asked(agentId: string): void
+  /** The person wrote to that agent, in a message of [at]: a stop since then is that message's own, and stays. With no [at] the
+   *  agent is no more, and neither is any stop of it until now. */
+  asked(agentId: string, at?: number): void
   /** That agent is in this conversation now. A stop of another one is over. */
   isIn(agentId: string, sessionId: string): void
   /** It runs again: the stop it ended at is told once more, and counts. */
   back(agentId: string): void
-  /** The person's `Wait`. False: not the stop it shows. */
+  /** The person waits, or dismissed it. False: not the stop it shows. */
   wait(agentId: string, stopId: string): boolean
   /** A switch took it. */
   answered(agentId: string, stopId: string): void
   /** Something new was read or heard, and the store has it: every open choice is made again. */
   again(): void
+  /** The same for [engine] alone. Resolves once they are made. */
+  renewed(engine: AccountEngine): Promise<void>
   at(agentId: string): Choice | null
   all(): Choice[]
   close(): void
@@ -74,7 +79,7 @@ interface Open {
   readonly model: string | null
   /** Whose limit it is, once that is known. */
   of?: { account: Account; key: string }
-  /** Null: not known yet, so nobody is told. */
+  /** Null: not worked yet, so nobody is told. */
   shown: Choice | null
   /** When the first account comes back from its limit, for an agent that has none to go to. */
   again: number
@@ -82,7 +87,8 @@ interface Open {
 }
 
 const ENGINES: readonly AccountEngine[] = ['claude', 'codex']
-/** How long a stop can be told after its agent was written to or its choice was answered: its line was read just before. */
+/** How long a stop can be told after a message to its agent was heard or its choice was answered: its line was read just
+ *  before. */
 const LATE_MS = 60_000
 /** The longest a timer runs. It looks again then. */
 const TIMER_MAX_MS = 2 ** 31 - 1
@@ -91,8 +97,8 @@ export function createChoices(deps: ChoiceDeps): Choices {
   const { store, now } = deps
   /** By agent. */
   const open = new Map<string, Open>()
-  /** When each agent was last written to, or its choice answered, for LATE_MS. */
-  const done = new Map<string, number>()
+  /** Up to when each agent's stops are over, by the time they were written. Kept for LATE_MS from when that was heard. */
+  const done = new Map<string, { until: number; heard: number }>()
   /** One thing after another for each engine, in the order it came. */
   const last: Record<AccountEngine, Promise<void>> = { claude: Promise.resolve(), codex: Promise.resolve() }
   /** The engines whose choices will be made again by something that waits for its turn. */
@@ -131,8 +137,11 @@ export function createChoices(deps: ChoiceDeps): Choices {
       if (kept.since !== undefined && kept.since > stop.at && kept.since <= now()) return end(its)
       its.of = { account, key: identity.key }
     }
+    const base = { stop: stop.id, from: account.id }, resetsAt = stop.resetsAt === null ? {} : { resetsAt: stop.resetsAt }
+    const chosen = { agentId: stop.agentId, stop, model, codex: false }
+    const alone: Choice = { ...chosen, state: { show: 'choice', ...base, ...resetsAt } }
     // Known once, it stays whose it was while nobody can tell.
-    if (!its.of) return
+    if (!its.of) return show(its, alone)
     const { key } = its.of, limit = cooldownOf(stop, key)
     const cooled = await round.of('limit not kept', () => store.cool([limit], now()))
     if (cooled?.length) tell(() => deps.cooled(cooled))
@@ -145,8 +154,6 @@ export function createChoices(deps: ChoiceDeps): Choices {
     const next = nextAccount({ key, model }, candidates, limits, at)
     its.again = next.to === null ? next.firstReset?.until ?? Infinity : Infinity
     const isOut = (other: string): boolean => other === key || blocked(other, model, limits, at) !== null
-    const base = { stop: stop.id, from: account.id }, resetsAt = stop.resetsAt === null ? {} : { resetsAt: stop.resetsAt }
-    const chosen = { agentId: stop.agentId, stop, model, codex: false }
     if (next.to) {
       const commands = await round.of('commands not counted', () => deps.commands(row))
       return show(its, { ...chosen, state: { show: 'choice', ...base, to: next.to.id, ...resetsAt, ...(commands ? { commands } : {}) } })
@@ -163,11 +170,12 @@ export function createChoices(deps: ChoiceDeps): Choices {
       && (each.account.key === null || !isOut(each.account.key)))
     if (unknown.length) {
       const offered = its.shown?.state.show === 'choice' && its.shown.state.to
-      return unknown.some((each) => each.account.id === offered) ? undefined : show(its, null)
+      return unknown.some((each) => each.account.id === offered) ? undefined : show(its, alone)
     }
-    // With no other account anywhere there is nothing to say that the engine's own words don't.
-    const keys = [...store.list(engine).map((each) => each.key), ...store.elsewhere().flatMap(({ accounts }) => accounts.flatMap((each) => each.engine === engine ? each.key : []))]
-    if (keys.every((each) => each === null || each === key)) return show(its, null)
+    // No other account anywhere. One that another computer is on and that was never added is none of the person's accounts.
+    const others = store.elsewhere().flatMap(({ accounts }) => accounts)
+      .some((each) => each.engine === engine && each.key !== key && store.known(engine, each.key))
+    if (!others && store.list(engine).every((each) => each.key === null || each.key === key)) return show(its, alone)
     const codex = engine === 'claude' && hasRoom(await round.candidates('codex'), store.cooldowns(at), at)
     if (!isOpen(its)) return
     show(its, { ...chosen, codex, state: { show: 'none', ...base, ...(next.firstReset ? { to: next.firstReset.account.id, resetsAt: next.firstReset.until } : {}) } })
@@ -176,20 +184,21 @@ export function createChoices(deps: ChoiceDeps): Choices {
   }
 
   /** The first account that isn't signed in here and isn't known to be at its limit: in a folder here, else one that another
-   *  computer is signed in to. One that was never added anywhere has no name to ask for it by. */
+   *  computer is signed in to. One that was never added anywhere has no name to ask for it by, and a folder here that nobody
+   *  ever signed in to, as a cancelled sign-in leaves, is no account yet. */
   function toSignIn(engine: AccountEngine, candidates: readonly Candidate[], isOut: (key: string) => boolean): { to?: string; elsewhere?: string } | null {
     // Where that can't be told, it may be.
     const here = new Set(candidates.map(({ account, identity }) => identity.state === 'in' ? identity.key : identity.state === 'unknown' ? account.key : null))
     const may = (key: string): boolean => !here.has(key) && !isOut(key)
     const folder = candidates.find(({ account, identity }) =>
-      account.home !== null && identity.state === 'out' && (account.key === null || may(account.key)))
+      account.home !== null && identity.state === 'out' && account.key !== null && may(account.key))
     if (folder) return { to: folder.account.id }
     const there = new Set(store.elsewhere().flatMap(({ accounts }) => accounts.filter((each) => each.engine === engine).map((each) => each.key)))
     const [first] = store.shared().filter((each) => each.engine === engine && there.has(each.key) && may(each.key)).sort(byPlace)
     return first ? { elsewhere: first.key } : null
   }
 
-  function show(its: Open, choice: Choice | null): void {
+  function show(its: Open, choice: Choice): void {
     if (!isOpen(its)) return
     const before = its.shown
     its.shown = choice
@@ -207,7 +216,7 @@ export function createChoices(deps: ChoiceDeps): Choices {
   /** What is over by the clock, at every call too: no timer runs while the computer sleeps. */
   function sweep(): void {
     const at = now()
-    for (const [agentId, since] of done) if (at - since >= LATE_MS || at < since) done.delete(agentId)
+    for (const [agentId, { heard }] of done) if (at - heard >= LATE_MS || at < heard) done.delete(agentId)
     for (const its of [...open.values()]) {
       if (untilOf(its.stop) <= at) end(its)
       else if (its.again <= at) {
@@ -226,11 +235,18 @@ export function createChoices(deps: ChoiceDeps): Choices {
     timer.unref()
   }
 
+  /** The stops of that agent are over that were written up to [until]: never one ahead of the clock, which was set back. */
+  function over(agentId: string, until: number): void {
+    const heard = now()
+    done.set(agentId, { until: Math.max(Math.min(until, heard), done.get(agentId)?.until ?? 0), heard })
+  }
+
   function answered(agentId: string, stopId: string): void {
     sweep()
     const its = open.get(agentId)
     if (its?.stop.id !== stopId) return
-    done.set(agentId, now())
+    // Not up to now: the agent can have met another limit since, which is told only after this.
+    over(agentId, its.stop.at)
     end(its)
     store.handle(its.stop).catch((error) => log(`answer not kept · ${errorKind(error)}`))
   }
@@ -246,16 +262,18 @@ export function createChoices(deps: ChoiceDeps): Choices {
       if (!stop || !counts(stop, { pickedAt: store.pickedAt(agentId), handled: store.handled(stop.id), now: now() })) return
       const its: Open = { row, stop, model: found.model ?? row.model, shown: null, again: Infinity }
       // One that is over already is still a limit of its account.
-      if (at > Math.max(open.get(agentId)?.stop.at ?? 0, done.get(agentId) ?? 0)) open.set(agentId, its)
+      if (at > Math.max(open.get(agentId)?.stop.at ?? 0, done.get(agentId)?.until ?? 0)) open.set(agentId, its)
       await queue(stop.engine, async (round) => {
         await round.of('folders not looked at', () => store.look())
         await work(its, round)
       })
     },
-    asked(agentId) {
+    asked(agentId, at = Infinity) {
       sweep()
-      done.set(agentId, now())
-      end(open.get(agentId))
+      // A message and its refusal can be of one millisecond.
+      over(agentId, at - 1)
+      const its = open.get(agentId)
+      if (its && its.stop.at < at) end(its)
     },
     isIn(agentId, sessionId) {
       const its = open.get(agentId)
@@ -272,6 +290,10 @@ export function createChoices(deps: ChoiceDeps): Choices {
     again() {
       sweep()
       for (const engine of ENGINES) refresh(engine)
+    },
+    renewed(engine) {
+      refresh(engine)
+      return last[engine]
     },
     at(agentId) {
       sweep()

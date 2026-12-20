@@ -15,6 +15,9 @@ const kAddAccount = 'Add account';
 const kAdding = 'Adding…';
 const kUseFolder = 'Use a folder';
 const kUse = 'Use';
+const kSwitchPane = 'Switch this pane';
+const kSwitchAnyway = 'Switch anyway';
+const kOwnAccount = 'Its own account';
 const kRename = 'Rename';
 const kMoveUp = 'Move up';
 const kMoveDown = 'Move down';
@@ -100,7 +103,10 @@ String useHereLine(EngineAccount account) =>
     'Use ${accountName(account)} on this machine';
 
 String signInOnLine(AccountElsewhere account, String computer) =>
-    'Sign in to ${elsewhereName(account)} on $computer';
+    _signInTo(elsewhereName(account), computer);
+
+String _signInTo(String name, String computer) =>
+    'Sign in to $name on $computer';
 
 /// In the sign-in panel, for an account that is one already: a browser may be signed in to another.
 String useAccountLine(String name) => 'Use $name.';
@@ -220,3 +226,177 @@ String? _computerError(Map<String, dynamic> answer, String computer) =>
       'UNSUPPORTED' => updateLine(computer),
       _ => null,
     };
+
+/// Leaves a limit as it is: with Claude Code's own menu open in the pane, which then goes on by itself at the reset, and
+/// anywhere else. The second also takes a line away that is about none.
+const kWait = 'Wait', kNotNow = 'Not now';
+const kUseCodex = 'Use Codex';
+const kCancelSwitch = 'Cancel';
+
+/// All that is said of a switch to someone the agent is shared with.
+const kSwitchedAccounts = 'Switched accounts';
+
+/// [to]: the account's name, or null for one nobody can name.
+String switchToLabel(String? to) =>
+    ['Switch', if (to != null) 'to $to'].join(' ');
+
+String goBackLabel(String? from) =>
+    ['Go back', if (from != null) 'to $from'].join(' ');
+
+/// What the pane of an agent of [engine] on [computer] says of its account, to its owner. [from], [to]: what the state's
+/// two accounts are called, or null for one nobody can name. Null: nothing.
+String? agentAccountLine(
+  AgentAccountState state, {
+  required AccountEngine engine,
+  required String computer,
+  required String? from,
+  required String? to,
+  required DateTime now,
+  required bool h24,
+}) {
+  final resetsAt = state.resetsAt, why = state.why;
+  final reset = resetsAt == null ? null : resetTime(resetsAt, now, h24: h24);
+  final limit = _atLimit(_hitLimit(state.isAlone ? engine.label : from), reset);
+  if (state.show == AgentAccountShow.choice && !engine.switchesAgents) {
+    return limit;
+  }
+  if (why == SwitchWhy.unsure && state.show == AgentAccountShow.moved) {
+    return 'Switched to ${to ?? 'the next account'}. Check that it went on.';
+  }
+  if (why != null) {
+    final said = switchWhyLine(
+      why,
+      engine: engine,
+      computer: computer,
+      from: from,
+      to: to,
+      reset: reset,
+      commands: state.commands,
+    );
+    // Also where more commands run than it had said: that one asks again.
+    return state.show == AgentAccountShow.choice ||
+            why == SwitchWhy.commands && state.stop != null
+        ? [limit, ?said].join(' · ')
+        : said;
+  }
+  return switch (state.show) {
+    AgentAccountShow.choice => [
+      limit,
+      if (state.commands > 0) _commandsLine(state.commands),
+    ].join(' · '),
+    AgentAccountShow.none => [
+      _everyLimited,
+      if (reset != null)
+        to == null ? 'first reset $reset' : '$to resets $reset',
+    ].join(' · '),
+    AgentAccountShow.waiting => [
+      'Switches',
+      if (to != null) 'to $to',
+      'when this turn ends',
+    ].join(' '),
+    AgentAccountShow.moving =>
+      '${['Switching', if (to != null) 'to $to'].join(' ')}…',
+    AgentAccountShow.moved =>
+      '${switch ((from, to)) {
+        (final from?, final to?) => 'Switched from $from to $to',
+        (null, final to?) => 'Switched to $to',
+        _ => kSwitchedAccounts,
+      }} · same conversation',
+    AgentAccountShow.refused => null,
+  };
+}
+
+/// Why an agent on [computer] was not switched to [to]. [reset]: when that one's limit ends, as [resetTime] says it.
+String? switchWhyLine(
+  SwitchWhy why, {
+  required AccountEngine engine,
+  required String computer,
+  String? from,
+  String? to,
+  String? reset,
+  int commands = 0,
+}) {
+  final name = to ?? 'the next account', first = to ?? 'The next account';
+  return switch (why) {
+    SwitchWhy.draft => 'Send or clear your text first',
+    SwitchWhy.commands => _commandsLine(commands),
+    SwitchWhy.otherCopy =>
+      '$first already has another copy of this conversation',
+    SwitchWhy.twoPanes =>
+      'This conversation is open somewhere else. Close it first.',
+    SwitchWhy.signedOut => _signInTo(name, computer),
+    SwitchWhy.busy => 'The agent is still working. Try again.',
+    SwitchWhy.disk => 'Not enough disk space to switch',
+    SwitchWhy.wentBack =>
+      '$first did not start. Still on ${from ?? 'this account'}.',
+    SwitchWhy.labRefused =>
+      "${engine.label} can't continue this conversation on $name",
+    // It may be on either.
+    SwitchWhy.unsure => "Couldn't switch to $name. Check the agent.",
+    // The pane of a stopped agent says that itself.
+    SwitchWhy.stopped => null,
+    SwitchWhy.noRoom => _atLimit(_hitLimit(first), reset),
+  };
+}
+
+/// What Needs you says of an agent at a limit that has no answer yet: the same through a switch that was not made.
+String limitNeed(AccountChoice? choice) =>
+    choice?.state.show == AgentAccountShow.none
+    ? _everyLimited
+    : _hitLimit(
+        choice != null && choice.state.isAlone
+            ? choice.engine.label
+            : choice?.from,
+      );
+
+/// [name]: the account's, or the engine's where there is no other account: nobody knows one by a name then.
+String _hitLimit(String? name) => '${name ?? 'This account'} hit its limit';
+
+const _everyLimited = 'Every account hit its limit';
+
+String _atLimit(String line, String? reset) =>
+    reset == null ? line : '$line (resets $reset)';
+
+String _commandsLine(int count) =>
+    '$count background ${count == 1 ? 'command' : 'commands'} will stop';
+
+const _weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const _months = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+];
+
+/// When a limit resets, where this computer is: the time alone within a day, the weekday with it within a week, else the
+/// date, as a dial says it (cli/src/cable/quotaStop.ts `resetWhen`).
+String resetTime(DateTime at, DateTime now, {required bool h24}) {
+  final local = at.toLocal(), ahead = at.difference(now);
+  final hour = local.hour, minute = '${local.minute}'.padLeft(2, '0');
+  final time = h24
+      ? '${'$hour'.padLeft(2, '0')}:$minute'
+      : '${hour % 12 == 0 ? 12 : hour % 12}:$minute ${hour < 12 ? 'am' : 'pm'}';
+  if (ahead < const Duration(days: 1)) return time;
+  if (ahead < const Duration(days: 7)) {
+    return '${_weekdays[local.weekday - 1]} $time';
+  }
+  return '${_months[local.month - 1]} ${local.day} $time';
+}
+
+/// Why an agent on a model that is no account's is not switched: it goes on with another account only from [own], or from
+/// its row [kOwnAccount] where that can't be told.
+String backFirstLine(String? own) =>
+    'Back to ${own ?? 'its own account'} first';
+
+/// Why a tap on an agent's account was not taken, where its [answer] gives no [SwitchWhy].
+String switchError(Map<String, dynamic> answer, String computer) =>
+    _computerError(answer, computer) ??
+    "Couldn't switch the account. Try again.";

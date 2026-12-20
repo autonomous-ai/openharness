@@ -9,9 +9,10 @@
  * change there (`asks`), starts it again, or waits out that minute.
  */
 import { spawn } from 'node:child_process'
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
+import { sid } from '../src/lib/log.js'
 import { claudeReportPath } from '../src/lib/quotaReports.js'
 import { LocalClient } from './harness/client.js'
 import { CLI_ROOT, fakeEngineShim, until } from './harness/daemon.js'
@@ -86,6 +87,21 @@ class Computer {
       ...(seven === undefined ? {} : { seven_day: { used_percentage: seven, resets_at: WEEK_RESETS / 1000 } }),
     }), { mode: 0o600 })
   }
+
+  /** An agent of Claude Code on [name]'s account here that meets its weekly limit, and what its person is offered. */
+  async limit(name: string): Promise<Json> {
+    const from = this.daemon.log().length
+    const { agent } = await this.ask('agent_create', { engine: 'claude', cwd: this.daemon.projectsDir, claudeHome: this.folder(name), bypassPermission: true })
+    await until('the agent on its conversation', async () =>
+      (await this.ask('agents_list', {})).agents.find((each: Json) => each.id === agent.id && each.sessionId && each.status === 'active'), 60_000, 50)
+    await until('its transcript to be read', () => this.daemon.log().slice(from).includes(`[agent] ${sid(agent.id)} attached · engine=`), 60_000, 20)
+    this.window!.send('message', { agentId: agent.id, content: '!limit weekly' })
+    return until('the choice', () => this.choice(agent.id), 60_000, 100)
+  }
+  async choice(agentId: string): Promise<Json | undefined> {
+    return (await this.ask('accounts_choices', {})).choices.find((each: Json) => each.agentId === agentId)
+  }
+  async agent(id: string): Promise<Json> { return (await this.ask('agents_list', {})).agents.find((each: Json) => each.id === id) }
 
   /** What its service keeps. */
   kept(file: 'accounts.json' | 'accounts-state.json'): Json {
@@ -320,6 +336,45 @@ describe('a person\'s accounts on two computers', () => {
       expect(daemon.log()).not.toMatch(PRIVATE)
       expect(daemon.log()).not.toContain('Office')
     }
+  }, 300_000)
+
+  it('one account here, and the other on one that was never added: a limit is told alone, and nothing is said of that one', async () => {
+    await start()
+    rmSync(join(a.daemon.env.HOME!, '.claude', 'fake-account.json'))
+    const { id } = await a.add('work')
+    // B knows whose its own is from its first list.
+    await b.list()
+    await a.asks('work')
+    expect(a.kept('accounts.json').heard[0].accounts).toContainEqual(expect.objectContaining({ engine: 'claude' }))
+    expect((await a.list()).notHere).toEqual([])
+    expect((await a.limit('work')).state).toEqual({ show: 'choice', stop: expect.any(String), from: id, resetsAt: expect.any(Number) })
+  }, 300_000)
+
+  it('the order changed on the other since the offer: a tap from there with the old account moves nothing, and the line offers the new one', async () => {
+    await start()
+    rmSync(join(a.daemon.env.HOME!, '.claude', 'fake-account.json'))
+    for (const computer of [a, b]) for (const name of ['work', 'home', 'third']) await computer.add(name)
+    const [home, third] = [await a.of('home'), await a.of('third')], keyOf = async (name: string) => (await a.of(name))!.key
+    const { agentId, state: { stop, to } } = await a.limit('work')
+    expect(to).toBe(home!.id)
+    await b.drag(['third', 'home', 'work'])
+    const row = (number: number, key: string) => ({ name: null, number, key })
+    await same('the new order on both', [row(3, third!.key), row(2, home!.key), row(1, await keyOf('work'))])
+    const onA = await LocalClient.connect(b.daemon, { machineId: a.machine.machineId })
+    const tap = async (to: string): Promise<Json> => {
+      const { ok, error } = await onA.request('accounts_switch', { agentId, stop, action: 'switch', to }, 60_000)
+      return { ok, error }
+    }
+    try {
+      expect([{ ok: true }, { error: 'STALE_OFFER' }]).toContainEqual(await tap(to))
+      await until('the new one in its line', async () => (await a.choice(agentId))?.state.to === third!.id, 60_000, 50)
+      expect(['home', 'third'].map((name) => existsSync(join(a.folder(name), 'projects')))).toEqual([false, false])
+      expect((await a.agent(agentId)).claudeHome).toBe(a.folder('work'))
+      expect(await tap(third!.id)).toEqual({ ok: true })
+      await until('it on the new one', async () => (await a.agent(agentId)).claudeHome === a.folder('third'), 60_000, 50)
+      expect(existsSync(join(a.folder('home'), 'projects'))).toBe(false)
+    } finally { onA.close() }
+    for (const { daemon } of [a, b]) expect(daemon.log()).not.toMatch(PRIVATE)
   }, 300_000)
 
   it('a limit met while the other was off is asked for as it starts, and a computer unlinked hears nothing', async () => {

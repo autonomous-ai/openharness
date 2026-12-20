@@ -295,7 +295,7 @@ class AgentProfile {
     required this.key,
     required this.label,
     this.path,
-    this.percentLeft,
+    this.usedPercent,
   });
 
   /// The account's Swarm profile id ([swarmProfileId]): what `usage_read` and the current-account check use.
@@ -306,8 +306,8 @@ class AgentProfile {
   final String label;
   final String? path;
 
-  /// Null when the machine could not read this account's usage.
-  final int? percentLeft;
+  /// Null when the machine could not read this account's usage, or was not asked.
+  final double? usedPercent;
 }
 
 /// Null and `'default'` both mean the machine's default account.
@@ -486,6 +486,49 @@ Map<String, dynamic> eventWithClearPayload(
   Map<String, dynamic> payload,
 ) => {...frame, 'type': type, 'payload': payload};
 
+/// An agent's stop at its account's limit that the person is asked about. Kept once it is over, so that the same one, told
+/// again by a service that restarted, alerts nobody twice, nor does the next turn that the same limit refuses.
+class _AccountStop {
+  _AccountStop(
+    this.id,
+    this.limit, {
+    required this.isRead,
+    required this.takesQuestions,
+    required this.questionId,
+  });
+
+  final String id;
+  bool isOpen = true, isRead;
+
+  /// The limit it was last told of, and whether that is over: a stop after it is news.
+  (String?, DateTime?) limit;
+  bool isPast = false;
+
+  /// Whether a turn has begun since, and the last one ended well. A turn that this limit refuses ends so as well, and its
+  /// stop is told a moment later: only the next turn's start says that there was none.
+  bool _hasTurn = false, _endedWell = false;
+
+  void turnStarted() {
+    isPast |= _endedWell;
+    _hasTurn = true;
+    _endedWell = false;
+    takesQuestions = false;
+  }
+
+  void turnEnded({required bool well}) => _endedWell = _hasTurn && well;
+
+  /// The state under which an answer found it over: told again in another one, it is asked about after all.
+  AgentAccountState? overIn;
+
+  /// Whether the engine's question would be about this limit, until a switch was asked for or a turn began. Then the
+  /// agent has gone on, though the stop has no answer, and asks for itself.
+  bool takesQuestions;
+
+  /// The question about it, by its request id: told again after a lost link, it still is. One that this window first
+  /// hears of beside a switch that was not made can't be told from the agent's own, and is taken for that.
+  String? questionId;
+}
+
 class MachineState {
   Machine machine;
 
@@ -494,6 +537,9 @@ class MachineState {
   /// shares (`isSharedMachine`). Its daemon answers as its owner, so shared
   /// tabs never ask it, and a harness on it is never this account's own.
   bool get belongsToOtherAccount => machine.isShared || machine.isSharedMachine;
+
+  /// One of the person's own computers, whose accounts are theirs.
+  bool get isOwnComputer => !belongsToOtherAccount && !machine.isTeamAccount;
   int _agentRevision = 0;
   final _agentRemovals = <String, int>{};
   final _agentStopRevisions = <String, int>{};
@@ -626,6 +672,9 @@ class MachineState {
   /// At most one per agent: a pane shows one dialog at a time, and the daemon
   /// re-announces the same open question rather than queueing a second.
   final Map<String, PendingQuestion> blockedAgents = {};
+
+  /// The last stop of each agent at its account's limit. A dropped line takes none away.
+  final _accountStops = <String, _AccountStop>{};
   final Map<String, String> sessionAgentIds = {};
   // Turn events can arrive while the initial agents_list RPC is still in
   // flight. Retain session correlation until that snapshot binds the row.
@@ -5421,8 +5470,15 @@ class AppNotifier extends ChangeNotifier {
   void _announceUnreadToDial() {
     final pool = _pool;
     if (pool == null) return;
+    final marks = agentUnread.newestFirst.where(
+      // The dial has a stop at a limit from its own service.
+      (mark) =>
+          mark.kind != AlertKind.needsYou ||
+          questionFor(mark.machineId, mark.agentId) != null ||
+          unreadAccountStop(mark.machineId, mark.agentId) == null,
+    );
     final items = [
-      for (final mark in agentUnread.newestFirst.take(8))
+      for (final mark in marks.take(8))
         {
           'agentId': mark.agentId,
           'machineId': mark.machineId,
@@ -10599,6 +10655,9 @@ class AppNotifier extends ChangeNotifier {
         // and pushes filled the list, no harness an agent started would ever
         // open beside it (review of #1217).
         machine.agentsListedOnce = true;
+        for (final agent in agents) {
+          _agentAccountRead(machine, agent);
+        }
         return;
       }
       _replaceAgents(machine, agents);
@@ -10635,6 +10694,7 @@ class AppNotifier extends ChangeNotifier {
           prev.modelEffort != agent.modelEffort ||
           prev.workspace != agent.workspace ||
           prev.namedState != agent.namedState ||
+          prev.accountState != agent.accountState ||
           prev.gridModel != agent.gridModel ||
           prev.gridWebSearch != agent.gridWebSearch ||
           prev.gridBaseUrl != agent.gridBaseUrl ||
@@ -12275,9 +12335,7 @@ class AppNotifier extends ChangeNotifier {
     };
     final own = [
       for (final machine in machineStates.values)
-        if (!machine.needsLink &&
-            !machine.belongsToOtherAccount &&
-            !machine.machine.isTeamAccount)
+        if (!machine.needsLink && machine.isOwnComputer)
           (
             id: machine.machine.machineId,
             name: machine.machine.displayName,
@@ -12296,6 +12354,13 @@ class AppNotifier extends ChangeNotifier {
     String type,
     Map<String, dynamic> payload,
   ) async {
+    final agentId = payload['agentId'];
+    AgentAccountState? state() =>
+        stateOf(machineId)?.agents
+            .where((agent) => agent.id == agentId)
+            .firstOrNull
+            ?.accountState;
+    final before = state();
     try {
       return await _conn(machineId).request(
         type,
@@ -12304,11 +12369,98 @@ class AppNotifier extends ChangeNotifier {
         timeout: const Duration(seconds: 40),
       );
     } on WsRequestFailure catch (failure) {
+      if (failure.code == 'STALE_STOP' &&
+          agentId is String &&
+          unreadAccountStop(machineId, agentId) == payload['stop'] &&
+          state() == before) {
+        stateOf(machineId)?._accountStops[agentId]?.overIn = before;
+        readAgentNotification(machineId, agentId);
+      }
       return {...failure.payload, 'error': failure.code};
     } catch (_) {
       return const {'error': 'UNREACHABLE'};
     }
   }
+
+  /// [agent]'s frame came, with what it says of its account.
+  void _agentAccountRead(MachineState machine, Agent agent) {
+    if (!machine.isOwnComputer) return;
+    final machineId = machine.machine.machineId;
+    final engine = AccountEngine.values.asNameMap()[agent.engine];
+    // No other engine has accounts.
+    final state = engine == null ? null : agent.accountState;
+    if (state == null) {
+      _accounts?.agentGone(machineId, agent.id);
+    } else {
+      accounts.agentRead(machineId, agent.id, engine!, state);
+    }
+    final known = machine._accountStops[agent.id];
+    if (state != null && state.asks) {
+      if (known?.id == state.stop) {
+        known!
+          ..isOpen = true
+          ..takesQuestions &= state.isOffer;
+        // A switch that was not made may say another account's reset.
+        if (state.isOffer) known.limit = state.limit;
+        if (known.overIn case final over? when over != state) {
+          known
+            ..isRead = false
+            ..overIn = null;
+        }
+        return;
+      }
+      final isAgain =
+          known != null && !known.isPast && known.limit == state.limit;
+      machine._accountStops[agent.id] = _AccountStop(
+        state.stop!,
+        state.limit,
+        isRead: state.isOffer && questionNotificationRead(machineId, agent.id),
+        takesQuestions: state.isOffer,
+        questionId: state.isOffer
+            ? questionFor(machineId, agent.id)?.requestId ??
+                  (isAgain ? known.questionId : null)
+            : null,
+      );
+      // The engine may have asked about this same limit already.
+      if (!isAgain && questionFor(machineId, agent.id) == null) {
+        _raiseAlert(machine, agent.id, AlertKind.needsYou);
+      }
+      return;
+    }
+    if (known == null || !known.isOpen) return;
+    known.isOpen = false;
+    // It was answered: should that come to nothing, it is asked again.
+    if (state != null) known.isRead = false;
+    // And so was the engine's question about it, which can stay on its screen.
+    if (questionFor(machineId, agent.id)?.requestId == known.questionId) {
+      _readQuestion(machineId, agent.id);
+    }
+    if (agentUnread.kindFor(machineId, agent.id) == AlertKind.needsYou &&
+        (questionFor(machineId, agent.id) == null ||
+            questionNotificationRead(machineId, agent.id))) {
+      _forgetUnread(machineId, agent.id);
+    }
+  }
+
+  void _agentAccountGone(MachineState machine, String agentId) {
+    machine._accountStops.remove(agentId);
+    _accounts?.agentGone(machine.machine.machineId, agentId);
+  }
+
+  /// The stop at a limit that this agent's person has still to look at, or null.
+  String? unreadAccountStop(String machineId, String agentId) =>
+      switch (machineStates[machineId]?._accountStops[agentId]) {
+        _AccountStop(isOpen: true, isRead: false, :final id) => id,
+        _ => null,
+      };
+
+  /// The agents, by machine, with such a stop.
+  Iterable<(String, String)> get unreadAccountStops => [
+    for (final MapEntry(key: machineId, value: machine)
+        in machineStates.entries)
+      for (final agentId in machine._accountStops.keys)
+        if (unreadAccountStop(machineId, agentId) != null) (machineId, agentId),
+  ];
 
   void _usageMachineConnected(String machineId) {
     _modelsMenu?.machineConnected(machineId);
@@ -13369,6 +13521,7 @@ class AppNotifier extends ChangeNotifier {
     )) {
       _agentRenames.remove((machine.machine.machineId, old.id));
       sessionPreviews.removeAgent(machine.machine.machineId, old.id);
+      _agentAccountGone(machine, old.id);
     }
     for (final agent in agents) {
       sessionPreviews.retainAgent(
@@ -13383,6 +13536,7 @@ class AppNotifier extends ChangeNotifier {
     machine.agents = agents;
     _watchHeldLaunches(machine);
     for (final agent in agents) {
+      _agentAccountRead(machine, agent);
       _reconcileAgentActivity(machine, agent, previous[agent.id]);
       if (previous[agent.id]?.name != agent.name) {
         _recordAgentName(machine, agent);
@@ -13473,6 +13627,7 @@ class AppNotifier extends ChangeNotifier {
         !machine.pendingProcessingSessions.contains(agent.sessionId)) {
       // The layout can change independently of the agent snapshot: a newly
       // opened terminal still needs its viewer, and an orphaned viewer must go.
+      _agentAccountRead(machine, agent);
       return _syncViewerPane(machine, previous);
     }
     if (index == -1) {
@@ -13480,6 +13635,7 @@ class AppNotifier extends ChangeNotifier {
     } else {
       machine.agents = [...machine.agents]..[index] = agent;
     }
+    _agentAccountRead(machine, agent);
     _reconcileAgentActivity(machine, agent, previous);
     if (previous?.name != agent.name) _recordAgentName(machine, agent);
     _syncAgentName(machine, agent);
@@ -13674,6 +13830,7 @@ class AppNotifier extends ChangeNotifier {
     _agentRenames.remove((machine.machine.machineId, agentId));
     machine._agentNames.remove(agentId);
     sessionPreviews.removeAgent(machine.machine.machineId, agentId);
+    _agentAccountGone(machine, agentId);
     machine.agents = machine.agents
         .where((agent) => agent.id != agentId)
         .toList();
@@ -14170,20 +14327,25 @@ class AppNotifier extends ChangeNotifier {
         agentUnread.readTokenFor(machineId, agentId) != readToken) {
       return;
     }
-    final question = questionFor(machineId, agentId);
-    if (question != null) {
-      final key = AgentUnread.keyFor(machineId, agentId);
-      _readQuestionNotifications
-        ..remove(key)
-        ..[key] = question.requestId;
-      while (_readQuestionNotifications.length > AgentUnread.capacity) {
-        _readQuestionNotifications.remove(
-          _readQuestionNotifications.keys.first,
-        );
-      }
-    }
+    final stop = machineStates[machineId]?._accountStops[agentId];
+    stop?.isRead = true;
+    final asked = _readQuestion(machineId, agentId) || stop != null;
     _forgetUnread(machineId, agentId);
-    if (question != null) notifyListeners();
+    if (asked) notifyListeners();
+  }
+
+  /// This agent's open question has been looked at. False: it has none.
+  bool _readQuestion(String machineId, String agentId) {
+    final question = questionFor(machineId, agentId);
+    if (question == null) return false;
+    final key = AgentUnread.keyFor(machineId, agentId);
+    _readQuestionNotifications
+      ..remove(key)
+      ..[key] = question.requestId;
+    while (_readQuestionNotifications.length > AgentUnread.capacity) {
+      _readQuestionNotifications.remove(_readQuestionNotifications.keys.first);
+    }
+    return true;
   }
 
   bool questionNotificationRead(String machineId, String agentId) {
@@ -15159,7 +15321,8 @@ class AppNotifier extends ChangeNotifier {
   }
 
   /// What `usage_read` last said per account, kept so opening the picker again does not call the vendors again.
-  final _usageCache = <(String, String, String), ({DateTime at, int? left})>{};
+  final _usageCache =
+      <(String, String, String), ({DateTime at, double? used})>{};
   static const _usageFresh = Duration(minutes: 5);
   static const _usageReadsPerEngine = 8;
 
@@ -15167,12 +15330,13 @@ class AppNotifier extends ChangeNotifier {
   static String _codexDefaultHome() =>
       Platform.environment['CODEX_HOME'] ?? '${homeDir()}/.codex';
 
-  /// The accounts [engine] runs under on [machineId], each with the share of its limit left when
+  /// The accounts [engine] runs under on [machineId], each with what is used of its limit when [usage] is asked for and
   /// the machine can read it. Empty for any other engine or when the machine does not answer.
   Future<List<AgentProfile>> agentProfiles(
     String machineId,
-    String engine,
-  ) async {
+    String engine, {
+    bool usage = true,
+  }) async {
     if (engine != 'claude' && engine != 'codex') return const [];
     // Only this computer's own daemon is asked. Profile requests are sealed for the relay, so that is
     // no longer what keeps another computer's accounts out of here.
@@ -15220,7 +15384,7 @@ class AppNotifier extends ChangeNotifier {
           }(),
     ];
     // One account has no choice to show, so its usage is not worth a vendor call.
-    var budget = profiles.length > 1 ? _usageReadsPerEngine : 0;
+    var budget = usage && profiles.length > 1 ? _usageReadsPerEngine : 0;
     return Future.wait([
       for (final p in profiles)
         () async {
@@ -15230,11 +15394,11 @@ class AppNotifier extends ChangeNotifier {
                   clock.now().difference(cached.at) >= _usageFresh) &&
               budget > 0) {
             budget--;
-            int? left;
+            double? used;
             try {
               // An old CLI does not know profile reads: its plain read answers both
               // engines' default accounts, so take the one for this engine.
-              final usage = parseUsageReadResult(
+              final read = parseUsageReadResult(
                 await _conn(machineId).request(
                   'usage_read',
                   payload: p.legacy
@@ -15247,23 +15411,21 @@ class AppNotifier extends ChangeNotifier {
               );
               final tightest =
                   (p.legacy
-                          ? usage
+                          ? read
                                 .where((u) => u.provider.name == engine)
                                 .firstOrNull
-                          : usage.firstOrNull)
+                          : read.firstOrNull)
                       ?.tightest;
-              if (tightest != null) {
-                left = (100 - tightest.usedPercent).round().clamp(0, 100);
-              }
+              used = tightest?.usedPercent;
             } catch (_) {}
-            cached = _usageCache[key] = (at: clock.now(), left: left);
+            cached = _usageCache[key] = (at: clock.now(), used: used);
           }
           return AgentProfile(
             id: p.id,
             key: p.isDefault ? 'default' : p.path,
             label: p.label,
             path: p.path,
-            percentLeft: cached?.left,
+            usedPercent: cached?.used,
           );
         }(),
     ]);
@@ -17801,6 +17963,9 @@ class AppNotifier extends ChangeNotifier {
   bool Function(String machineId, String agentId)? canChangeCompanionAgent;
   void Function(String machineId, String agentId)? openAgentPicker;
 
+  /// Opens Settings on the accounts of that computer, and begins the sign-in [signInTo] finds there. Null when no screen can.
+  void Function(String machineId, {SignInFinder? signInTo})? openAccounts;
+
   /// Shows the person a message once a switch is done (the handoff hints). Set by the screen on
   /// top, which shows it as a snack bar; null when no screen is listening.
   void Function(String message)? agentChangeNotice;
@@ -17824,10 +17989,12 @@ class AppNotifier extends ChangeNotifier {
     ];
   }
 
-  /// Whether [source] already runs [engine] with [profile]: a switch to it does nothing.
+  /// Whether [source] already runs [engine] with [profile], or is switched to it from its model chip instead: a change to
+  /// it does nothing.
   bool _onAgent(Agent source, String engine, String? profile) =>
       source.engine == engine &&
       (profile == null ||
+          AccountEngine.switchesAgentsOf(engine) ||
           sameAgentProfile(
             profile,
             source.engine == 'claude' ? source.claudeHome : source.codexHome,
@@ -23380,7 +23547,20 @@ class AppNotifier extends ChangeNotifier {
               _readQuestionNotifications.remove(
                 AgentUnread.keyFor(machineId, agentId),
               );
-              _raiseAlert(machine, agentId, AlertKind.needsYou);
+              final stop = machine._accountStops[agentId];
+              if (stop != null &&
+                  stop.isOpen &&
+                  (stop.takesQuestions || stop.questionId == asked.requestId)) {
+                // That limit has alerted already.
+                stop.questionId = asked.requestId;
+                if (stop.isRead) _readQuestion(machineId, agentId);
+              } else if (stop == null ||
+                  stop.isPast ||
+                  stop.questionId != asked.requestId) {
+                // The menu of a limit that refused one more turn is no news: its id
+                // is made of its words, so it is the one before.
+                _raiseAlert(machine, agentId, AlertKind.needsYou);
+              }
             }
           }
         }
@@ -23399,7 +23579,8 @@ class AppNotifier extends ChangeNotifier {
               AgentUnread.keyFor(machineId, agentId),
             );
             // An old question close cannot erase a newer completed result.
-            if (agentUnread.kindFor(machineId, agentId) == AlertKind.needsYou) {
+            if (agentUnread.kindFor(machineId, agentId) == AlertKind.needsYou &&
+                unreadAccountStop(machineId, agentId) == null) {
               _forgetUnread(machineId, agentId);
             }
           }
@@ -23412,6 +23593,7 @@ class AppNotifier extends ChangeNotifier {
         if (agentId != null) {
           if (type == 'turn_started' && event['replay'] != true) {
             machine.liveTurnAgents.add(agentId);
+            machine._accountStops[agentId]?.turnStarted();
             productMeasurement.milestone(ProductHealthMeasure.funnelFirstWork);
             productMeasurement.firstRunWork(machineId, agentId);
             _measurementResumes
@@ -23497,6 +23679,11 @@ class AppNotifier extends ChangeNotifier {
           // here. Same predicate now, asked on the daemon: `isSubagentSession`.
           if (event['subagent'] != true) {
             final failed = event['error'] != null || payload['error'] != null;
+            if (event['replay'] != true) {
+              machine._accountStops[agentId]?.turnEnded(
+                well: !failed && payload['aborted'] != true,
+              );
+            }
             final agent = machine.agents
                 .where((a) => a.id == agentId)
                 .firstOrNull;

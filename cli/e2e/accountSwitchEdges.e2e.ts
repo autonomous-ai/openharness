@@ -265,7 +265,7 @@ it('the accounts service not started: an agent of each engine at its limit has n
       const ended = its.next((frame) => frame.type === 'turn_ended' && frame.agentId === agent.id, 60_000, 'the end of the turn')
       its.send('message', { agentId: agent.id, content: '!limit' })
       await ended
-      expect(await its.request('accounts_switch', { agentId: agent.id, stop: '0'.repeat(16), action: 'switch' })).toMatchObject({ error: 'SERVICE_UNAVAILABLE', service: 'accounts' })
+      expect(await its.request('accounts_switch', { agentId: agent.id, stop: '0'.repeat(16), action: 'switch', to: 'b' })).toMatchObject({ error: 'SERVICE_UNAVAILABLE', service: 'accounts' })
       await its.turn(agent.id, 'after the limit')
       expect((await row()).status).toBe('active')
     }

@@ -703,6 +703,8 @@ void main() {
       await tester.pump();
       expect(f.daemon.asks.toSet(), {'accounts_list'});
       await tester.pumpWidget(const SizedBox());
+      // The pane that is left took the room, and tells its terminal so a moment later when the two sizes came close together.
+      await tester.pump(const Duration(milliseconds: 50));
     });
 
     test('keeps a profile that was picked by hand', () async {

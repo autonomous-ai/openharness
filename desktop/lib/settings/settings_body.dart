@@ -38,8 +38,8 @@ class SettingsBody extends StatelessWidget {
   /// The computer whose accounts the Accounts page opens on, by its id.
   final String? accountsOn;
 
-  /// The sign-in that the Accounts page begins as it opens.
-  final SignInAsked? signInTo;
+  /// The sign-in that the Accounts page is opened for.
+  final SignInFinder? signInTo;
 
   @override
   Widget build(BuildContext context) {

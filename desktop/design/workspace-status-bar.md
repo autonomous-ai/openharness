@@ -255,8 +255,9 @@ full ink on hover/focus and the existing larger click
 targets. The close control removes that pane view while keeping its harness
 running. Its tooltip names Close Pane and the current shortcut. Long model names
 truncate without moving or covering the close target. Clicking the model focuses
-that pane and opens the same unified Models picker as Cmd-:, preserving the
-existing target and availability guards.
+that pane and opens the Models picker for it, where another of its accounts switches it
+([Models' accounts](desktop-design-system.md)), preserving the existing target and
+availability guards.
 
 The footer shows the subscription allowance **used**, with one provider icon and percentage per engine:
 the account in use on this computer, by the fuller of its 5-hour and weekly windows. Until this computer

@@ -259,7 +259,7 @@ export class Switching {
   async tap(): Promise<void> {
     await until('the choice of that stop', async () =>
       (await this.on.window.request('accounts_choices')).choices.some(({ state }: Json) => state.stop === this.stop), 30_000, 50)
-    expect(await this.on.window.request('accounts_switch', { agentId: this.id, stop: this.stop, action: 'switch' })).toMatchObject({ ok: true })
+    expect(await this.on.window.request('accounts_switch', { agentId: this.id, stop: this.stop, action: 'switch', to: this.on.ids.b })).toMatchObject({ ok: true })
     await until('the switch to be on the disk', () => this.record(), 30_000, 1)
   }
 
