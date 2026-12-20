@@ -45,7 +45,7 @@ export interface ChoiceDeps extends DefaultsDeps {
   /** The limits that stops made here, for the other computers. */
   cooled(entries: readonly Cooldown[]): void
   /** An agent stopped with no account left to go to: once a stop. */
-  allLimited(engine: AccountEngine): void
+  allLimited(stop: Stop): void
   now(): number
 }
 
@@ -179,7 +179,7 @@ export function createChoices(deps: ChoiceDeps): Choices {
     const codex = engine === 'claude' && hasRoom(await round.candidates('codex'), store.cooldowns(at), at)
     if (!isOpen(its)) return
     show(its, { ...chosen, codex, state: { show: 'none', ...base, ...(next.firstReset ? { to: next.firstReset.account.id, resetsAt: next.firstReset.until } : {}) } })
-    if (!its.saidAllLimited) tell(() => deps.allLimited(engine))
+    if (!its.saidAllLimited) tell(() => deps.allLimited(stop))
     its.saidAllLimited = true
   }
 

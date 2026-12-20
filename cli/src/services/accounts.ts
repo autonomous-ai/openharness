@@ -25,7 +25,7 @@ import { createAccountStore, isCount, launchEnv, readAccountKeys } from '../acco
 import { isHeldElsewhere } from '../accounts/holders.js'
 import { createSwitcher, tailOf } from '../accounts/switcher.js'
 import { createTurnWatch } from '../accounts/turns.js'
-import type { Account, AccountEngine, AccountState, Cooldown, Heard, Identity, SharedAccount, UsageWindow } from '../accounts/types.js'
+import type { Account, AccountEngine, AccountState, Cooldown, Heard, Identity, SharedAccount, Stop, UsageWindow } from '../accounts/types.js'
 import { createStopWatch } from '../accounts/watch.js'
 import { openDaemon, whereFor, type Daemon } from '../agentClient/daemon.js'
 import type { AgentView, Asker, CoreApi, ServiceRequest, ServiceRequests } from '../core/api.js'
@@ -87,6 +87,11 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     store, machines, linked, open, now, signedIn: async () => { store.requireRead(); return ENGINES.flatMap(signedIn) },
   })
   const seen = new Map<string, Seen>()
+  const started = now()
+  /** The last stop of each agent that was counted as offered another account. */
+  const offeredStop = new Map<string, string>()
+  /** Counts a stop. One from before this process was counted by the one that heard it. */
+  const countStop = (what: 'offered' | 'all_limited', stop: Stop): void => { if (stop.at >= started) core.count(`account_${what}_${stop.engine}`) }
   /** The agents that run here, as the core last told of each. */
   const running = new Map<string, AgentView>()
   const choices = createChoices({
@@ -94,9 +99,18 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     keys: () => readAccountKeys(core.dataDir),
     identity: (account) => readNow(account), reading,
     commands: async (row) => (await door.look(row)).commands,
-    changed: mark,
+    changed: (agentId) => {
+      mark(agentId)
+      const choice = choices.at(agentId)
+      if (!choice || choice.state.show !== 'choice' || choice.state.why || !choice.state.to || offeredStop.get(agentId) === choice.stop.id) return
+      offeredStop.set(agentId, choice.stop.id)
+      countStop('offered', choice.stop)
+    },
     cooled,
-    allLimited: (engine) => { log(`no account left · ${engine}`) },
+    allLimited: (stop) => {
+      log(`no account left · ${stop.engine}`)
+      countStop('all_limited', stop)
+    },
   })
   const switcher = createSwitcher({
     store, door, rows, reading, cooled, home, env, now, dataDir: core.dataDir, leaving: folders.isLeaving,
@@ -134,8 +148,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
       inConversation(agentId)
       mark(agentId)
     },
-    // Counted with the dials' part (3.2).
-    ended: () => {},
+    ended: (engine, by, end) => { core.count(`account_switch_${engine}_${by}_${end}`) },
   })
   /** The agents whose switch has something to say, and may hear the end of a turn. */
   const switched = new Set<string>()
@@ -299,6 +312,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   /** That agent runs no more, or another engine's does in its place. */
   function left(agentId: string): void {
     running.delete(agentId)
+    offeredStop.delete(agentId)
     watch.ended(agentId)
     copied.delete(agentId)
     switcher.gone(agentId)

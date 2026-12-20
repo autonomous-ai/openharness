@@ -711,6 +711,7 @@ describe('an agent that stops at its limit', () => {
   })
   const up = (over: Partial<AccountsDeps> = {}): Service => started({ now: Date.now, ...over })
   const stop = (service: Service, over: Partial<AgentView> = {}) => {
+    at = Date.now()
     writeFileSync(path, refused(at))
     service.tell({ kind: 'running', session: row(over) })
   }
@@ -888,8 +889,9 @@ describe('an agent that stops at its limit', () => {
     })
 
     it('not as a sign-in is all there is', async () => {
-      people.spare = { state: 'out' }
       const service = up()
+      await list(service)
+      people.spare = { state: 'out' }
       stop(service)
       await soon(() => expect(service.published.at(-1)?.[1].accountState).toMatchObject({ why: 'signed_out' }))
       expect(counted).toEqual([])
@@ -1385,11 +1387,11 @@ describe('an agent that stops at its limit', () => {
 
       it('as it is done', async () => {
         const id = await offeredOne()
-        await pick({ stop: id, action: 'switch' })
+        await pick({ stop: id, action: 'switch', to: idOf('spare') })
         await soon(() => expect(last()).toMatchObject({ show: 'moved' }))
         await soon(() => expect(ends()).toEqual(['account_switch_claude_tap_done']))
         // A tap too late, and the end of its first turn there.
-        await pick({ stop: id, action: 'switch' })
+        await pick({ stop: id, action: 'switch', to: idOf('spare') })
         turns.end('one')
         await settled()
         expect(ends()).toEqual(['account_switch_claude_tap_done'])
@@ -1404,7 +1406,7 @@ describe('an agent that stops at its limit', () => {
       ])('as it %s', async (_, end, happens) => {
         const id = await offeredOne()
         happens()
-        await pick({ stop: id, action: 'switch' })
+        await pick({ stop: id, action: 'switch', to: idOf('spare') })
         await soon(() => expect(last()).toMatchObject({ show: 'refused' }))
         await soon(() => expect(ends()).toEqual([`account_switch_claude_tap_${end}`]))
       })
@@ -1414,10 +1416,10 @@ describe('an agent that stops at its limit', () => {
         const open = new Promise<void>((resolve) => { go = resolve })
         const id = await offeredOne()
         instead = [async () => { await open; moves(join(home, 'spare')); return { ran: 'new', sessionId: SESSION } }]
-        await pick({ stop: id, action: 'switch' })
+        await pick({ stop: id, action: 'switch', to: idOf('spare') })
         await soon(() => expect(restarts).toHaveLength(1))
-        expect(await pick({ stop: id, action: 'switch' })).toEqual({ error: 'ALREADY' })
-        expect(await pick({ stop: 'x', action: 'switch' })).toEqual({ error: 'STALE_STOP' })
+        expect(await pick({ stop: id, action: 'switch', to: idOf('spare') })).toEqual({ error: 'ALREADY' })
+        expect(await pick({ stop: 'x', action: 'switch', to: idOf('spare') })).toEqual({ error: 'STALE_STOP' })
         expect(await pick({ stop: 'x', action: 'wait' })).toEqual({ error: 'STALE_STOP' })
         expect(ends()).toEqual([])
         go()
@@ -1426,7 +1428,7 @@ describe('an agent that stops at its limit', () => {
 
       it('with a name the counters have, and no id, name or folder', async () => {
         const id = await offeredOne()
-        await pick({ stop: id, action: 'switch' })
+        await pick({ stop: id, action: 'switch', to: idOf('spare') })
         await soon(() => expect(ends()).toHaveLength(1))
         for (const metric of counted) expect(PRODUCT_USAGE_ACCOUNT_METRICS).toContain(metric)
       })
