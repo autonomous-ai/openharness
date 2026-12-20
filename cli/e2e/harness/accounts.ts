@@ -312,11 +312,18 @@ export class AccountAgent {
     return frame.payload!.agent.accountState
   }
 
-  /** A prompt refused at its account's limit, and the choice the window is given for it. */
+  /** The second its last limit was told in. */
+  private limitedAt = 0
+  /** A prompt refused at its account's limit, and the choice the window is given for it. Two limits of one second are the same
+   *  one for Codex (`whichStop`), which no person is fast enough for: the next is in a later one. */
   async limit(kind = 'weekly'): Promise<Json> {
+    const second = (): number => Math.floor(Date.now() / 1000)
+    await until('a later second than the last limit', () => second() > this.limitedAt, 5_000, 20)
     const mark = this.mark
     this.send(`!limit ${kind}`)
-    return this.shows('choice', mark)
+    const state = await this.shows('choice', mark)
+    this.limitedAt = second()
+    return state
   }
   /** What the window lists for it. */
   choice = async (): Promise<Json | undefined> =>
