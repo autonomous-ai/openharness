@@ -5,7 +5,6 @@ library;
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/accounts/accounts_models.dart';
 import 'package:harness/core/models.dart';
@@ -15,6 +14,8 @@ import 'package:harness/state/notification_inbox.dart';
 import 'package:harness/widgets/notification_inbox.dart';
 import 'package:harness/ws/ws_conn.dart';
 
+import 'notification_inbox_test.dart'
+    show entryDrawn, entryWords, expectPlaceWhole, tooltipWords;
 import 'swarm_state_test.dart' show createApp;
 
 typedef _Json = Map<String, dynamic>;
@@ -124,7 +125,10 @@ class _Window {
         },
       });
 
-  Future<void> question(String id) => app.handleEventForTest('m', {
+  Future<void> question(
+    String id, {
+    String words = 'What do you want to do?',
+  }) => app.handleEventForTest('m', {
     'type': 'commander_question',
     'agentId': 'a1',
     'payload': {
@@ -132,7 +136,7 @@ class _Window {
       'questions': [
         {
           'key': 'k',
-          'q': 'What do you want to do?',
+          'q': words,
           'options': ['Stop and wait', 'Upgrade'],
         },
       ],
@@ -198,26 +202,22 @@ class _Window {
   }
 
   /// What its entry says under the agent's name, in the list, its tooltip and to a screen reader.
-  Future<String> said(WidgetTester tester) async {
+  Future<String> said(
+    WidgetTester tester, {
+    String state = 'Needs input',
+  }) async {
     // What the window reads of an agent as a frame comes waits a moment.
     await tester.pump(const Duration(milliseconds: 100));
     await tester.pump();
-    final line = tester
-        .widgetList<Text>(
-          find.descendant(of: _row, matching: find.byType(Text)),
-        )
-        .elementAt(1)
-        .data!;
-    final about = tester
-        .widget<Tooltip>(
-          find.descendant(of: _row, matching: find.byType(Tooltip)).first,
-        )
-        .message;
-    expect(about, 'Builder\n$line');
-    expect(
-      find.bySemanticsLabel('Builder, Needs input, $line'),
-      findsOneWidget,
+    final line = entryWords(tester, _row);
+    final about = tooltipWords(
+      tester.widget(
+        find.descendant(of: _row, matching: find.byType(Tooltip)).first,
+      ),
     );
+    final [...need, where] = line.split(' · ');
+    expect(about, ['Builder', where, ...need].join('\n'));
+    expect(find.bySemanticsLabel('Builder, $state, $line'), findsOneWidget);
     return line;
   }
 
@@ -482,7 +482,10 @@ void main() {
         await w.question('q');
         expect(await w.said(tester), limit);
         await w.account({..._choice, 'show': 'none'}, engine: engine);
-        expect(await w.said(tester), 'Every account hit its limit · Test host');
+        expect(
+          await w.said(tester),
+          'Every ${engine == 'codex' ? 'Codex' : 'Claude'} account hit its limit · Test host',
+        );
         await w.account({
           ..._choice,
           'show': 'refused',
@@ -527,19 +530,113 @@ void main() {
       await w.open(tester);
       final line = await w.said(tester);
       expect(line, endsWith(' hit its limit · Test host'));
-      final drawn = tester.renderObject<RenderParagraph>(
-        find.descendant(of: find.text(line), matching: find.byType(RichText)),
-      );
-      expect(drawn.didExceedMaxLines, isTrue);
-      expect(drawn.overflow, TextOverflow.ellipsis);
+      final need = entryDrawn(tester, _Window._row).need!;
+      expect(need.didExceedMaxLines, isTrue);
+      expect(need.overflow, TextOverflow.ellipsis);
+      expectPlaceWhole(tester, _Window._row, ' · Test host');
     });
 
-    testWidgets('a question at no limit says where alone', (tester) async {
+    testWidgets('a question at no limit says its own words', (tester) async {
       final w = _Window(daemon: _Daemon());
       await w.account(null);
       await w.question('q');
       await w.open(tester);
-      expect(await w.said(tester), 'Test host');
+      expect(await w.said(tester), 'What do you want to do? · Test host');
+    });
+  });
+
+  group('with a question of the agent\'s own as well, its entry says', () {
+    const limit = 'System default hit its limit · Test host';
+    const question = 'May it edit login.ts? · Test host';
+    final notMade = {..._choice, 'show': 'refused', 'why': 'went_back'};
+    _Window window() =>
+        _Window(daemon: _Daemon()..accounts = {'default': null});
+
+    testWidgets('the question, and the limit once that is answered', (
+      tester,
+    ) async {
+      final w = window();
+      await w.account(_choice);
+      await w.open(tester);
+      expect(await w.said(tester), limit);
+      await w.account({..._choice, 'show': 'moving'});
+      await w.account(notMade);
+      expect(await w.said(tester), limit);
+      await w.question('edit', words: 'May it edit login.ts?');
+      expect(await w.said(tester), question);
+      await w.account({...notMade, 'commands': 1});
+      expect(await w.said(tester), question);
+      await w.closed('edit');
+      expect(await w.said(tester), limit);
+      await w.question('run', words: 'May it run the tests?');
+      expect(await w.said(tester), 'May it run the tests? · Test host');
+      // The limit is answered: that says nothing of this.
+      await w.account(null);
+      expect(await w.said(tester), 'May it run the tests? · Test host');
+    });
+
+    testWidgets('the question also where a window hears of that first', (
+      tester,
+    ) async {
+      final w = window();
+      await w.question('edit', words: 'May it edit login.ts?');
+      await w.account(notMade);
+      await w.open(tester);
+      expect(await w.said(tester), question);
+      expect(w.alerts, 1);
+      await w.account(null);
+      expect(await w.said(tester), question);
+    });
+
+    testWidgets('the limit while the link is lost, then the question again', (
+      tester,
+    ) async {
+      final w = window();
+      await w.account(_choice);
+      await w.account({..._choice, 'show': 'moving'});
+      await w.account(notMade);
+      await w.question('edit', words: 'May it edit login.ts?');
+      await w.open(tester);
+      expect(await w.said(tester), question);
+      w.app.connectionStatusForTest('m', ConnectionStatus.reconnecting);
+      // It can't be opened now, and says what it needs all the same.
+      expect(await w.said(tester, state: 'Needs input · Offline'), limit);
+      expect(tester.widget<InkWell>(_Window._row).onTap, isNull);
+      w.app.machineStates['m']!
+        ..nodeOnline = true
+        ..connectionStatus = ConnectionStatus.connected;
+      await w.account(notMade);
+      await w.question('edit', words: 'May it edit login.ts?');
+      expect(await w.said(tester), question);
+    });
+
+    testWidgets('the limit, where the question is the limit\'s own', (
+      tester,
+    ) async {
+      final w = window();
+      await w.question('q');
+      await w.account(_choice);
+      await w.open(tester);
+      expect(await w.said(tester), limit);
+      await w.account(notMade);
+      expect(await w.said(tester), limit);
+    });
+
+    testWidgets('the limit, where the question was read already', (
+      tester,
+    ) async {
+      final w = window();
+      await w.account(_choice);
+      await w.account({..._choice, 'show': 'moving'});
+      await w.account(notMade);
+      await w.question('edit', words: 'May it edit login.ts?');
+      w.app.readAgentNotification('m', 'a1');
+      await w.account({..._choice, 'show': 'moving'});
+      expect(w.inbox, isEmpty);
+      await w.account(notMade);
+      await w.open(tester);
+      expect(w.app.questionFor('m', 'a1'), isNotNull);
+      expect(await w.said(tester), limit);
     });
   });
 

@@ -180,16 +180,21 @@ class _NotificationInboxState extends State<NotificationInbox> {
     super.dispose();
   }
 
-  double _lineHeight(TextStyle style) {
+  double _lineHeight(TextStyle? style) => _lineSize('Ag', style).height;
+
+  Size _lineSize(String text, TextStyle? style) {
     final painter = TextPainter(
-      text: TextSpan(text: 'Ag', style: style),
+      text: TextSpan(text: text, style: style),
       textDirection: Directionality.of(context),
       textScaler: MediaQuery.textScalerOf(context),
       maxLines: 1,
     )..layout();
-    final height = painter.height.ceilToDouble();
+    final size = Size(
+      painter.width.ceilToDouble(),
+      painter.height.ceilToDouble(),
+    );
     painter.dispose();
-    return height;
+    return size;
   }
 
   double get _rowExtent =>
@@ -347,6 +352,49 @@ class _NotificationInboxState extends State<NotificationInbox> {
     ),
   );
 
+  /// How many whole lines an entry's tooltip has room for in a third of the
+  /// window's height, where it fits above or below its entry.
+  int get _tooltipLines {
+    final theme = TooltipTheme.of(context);
+    final height =
+        MediaQuery.sizeOf(context).height / 3 -
+        (theme.padding?.vertical ?? 0) -
+        2; // Its rim.
+    return math.max(2, height ~/ _lineHeight(theme.textStyle));
+  }
+
+  /// An entry's [name], cut where it is long, then its [place], which has all
+  /// that the name leaves, and up to two thirds of the line from a long one.
+  Widget _nameAndPlace(Text name, Text place) => LayoutBuilder(
+    builder: (context, line) {
+      final placeWidth = _lineSize(
+        place.data!,
+        DefaultTextStyle.of(context).style.merge(place.style),
+      ).width;
+      // Two sizes on one baseline stand a little taller than the name alone,
+      // and every entry is as tall as one with its name alone here.
+      return SizedBox(
+        height: _lineHeight(name.style),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.baseline,
+          textBaseline: TextBaseline.alphabetic,
+          children: [
+            ConstrainedBox(
+              constraints: BoxConstraints(
+                maxWidth: math.max(
+                  line.maxWidth - placeWidth,
+                  line.maxWidth / 3,
+                ),
+              ),
+              child: name,
+            ),
+            Flexible(child: place),
+          ],
+        ),
+      );
+    },
+  );
+
   Widget _notificationRow(InboxNotification row) {
     final opening = row.id == _opening;
     final activity = opening
@@ -367,6 +415,26 @@ class _NotificationInboxState extends State<NotificationInbox> {
         : null;
     final selected = row.id == _selected;
     final focused = selected && _focus.hasPrimaryFocus;
+    final need = row.need;
+    final name = Text(
+      row.title,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      // No gap between the `…` of a long name and its place.
+      textWidthBasis: TextWidthBasis.longestLine,
+      style: DesktopChrome.control(
+        medium: true,
+        color: row.unavailable == null
+            ? DesktopChrome.foreground
+            : DesktopChrome.muted,
+      ),
+    );
+    Text quiet(String words) => Text(
+      words,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: DesktopChrome.metadata(),
+    );
     return Semantics(
       label: '${row.title}, $statusLabel, ${row.line}',
       button: true,
@@ -405,29 +473,27 @@ class _NotificationInboxState extends State<NotificationInbox> {
                 children: [
                   Expanded(
                     child: Tooltip(
-                      message: '${row.title}\n${row.line}',
+                      // Where it is comes before a need, which can be long.
+                      richMessage: WidgetSpan(
+                        child: Text(
+                          [row.title, row.detail, ?row.need].join('\n'),
+                          maxLines: _tooltipLines,
+                          overflow: TextOverflow.ellipsis,
+                          // The tooltip scales what a span holds.
+                          textScaler: TextScaler.noScaling,
+                        ),
+                      ),
+                      ignorePointer: true,
                       child: Column(
                         mainAxisAlignment: MainAxisAlignment.center,
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            row.title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: DesktopChrome.control(
-                              medium: true,
-                              color: row.unavailable == null
-                                  ? DesktopChrome.foreground
-                                  : DesktopChrome.muted,
-                            ),
-                          ),
+                          if (need == null)
+                            name
+                          else
+                            _nameAndPlace(name, quiet(' · ${row.detail}')),
                           const SizedBox(height: 4),
-                          Text(
-                            row.line,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: DesktopChrome.metadata(),
-                          ),
+                          quiet(need ?? row.detail),
                         ],
                       ),
                     ),

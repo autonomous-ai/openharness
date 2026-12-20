@@ -35,6 +35,7 @@ import 'package:harness/widgets/pane_note.dart';
 import 'package:harness/ws/local_cli_discovery.dart';
 import 'package:harness/ws/ws_conn.dart';
 
+import 'notification_inbox_test.dart' show entryWords;
 import 'swarm_interactions_test.dart' show chord;
 
 typedef _Json = Map<String, dynamic>;
@@ -530,10 +531,9 @@ class _Window {
   /// Whether the bell's list has `a1`, with [saying] under its name.
   Future<bool> isInNeedsYou([String saying = '']) async {
     await tap(find.byKey(const ValueKey('workspace-notifications-button')));
-    final found = find
-        .descendant(of: needsYou, matching: find.textContaining(saying))
-        .evaluate()
-        .isNotEmpty;
+    final found =
+        needsYou.evaluate().isNotEmpty &&
+        entryWords(tester, needsYou).contains(saying);
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await settle();
     return found;

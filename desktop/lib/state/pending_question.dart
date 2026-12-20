@@ -10,6 +10,32 @@ String? _sentLine(Object? line) {
   return length >= 1 && length <= 80 ? trimmed : null;
 }
 
+/// What a wait with no words of its own says.
+const _needsYou = 'Needs you';
+
+/// The most characters of a question that a list keeps, by code point: some
+/// two minutes of a screen reader, and more than a tooltip has room for. The
+/// CLI sends a question as long as its agent asked it.
+const _oneLineMax = 2000;
+
+/// White space, and what would redraw a line: control characters and the
+/// marks that turn its direction. Other formats stay: emoji are joined by one.
+final _redraws = RegExp(
+  r'[\s\p{Cc}\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]+',
+  unicode: true,
+);
+final _space = RegExp(r'[\s\u0085]');
+final _seen = RegExp(r'[^\s\p{Cf}]', unicode: true);
+
+String _oneLine(String line) {
+  final kept = String.fromCharCodes(line.runes.take(_oneLineMax));
+  final shown = kept
+      .replaceAllMapped(_redraws, (run) => run[0]!.contains(_space) ? ' ' : '')
+      .trim();
+  if (!_seen.hasMatch(shown)) return _needsYou;
+  return kept.length < line.length ? '$shown…' : shown;
+}
+
 /// One agent stopped mid-turn to ask the person something.
 ///
 /// The daemon finds these by reading the pane while a turn is open — the
@@ -80,7 +106,11 @@ class PendingQuestion {
   /// This wait in one line: the question's words, or the dialog's line. A
   /// dial's needs-you row with no words reads "done" (#5479), so a dialog sent
   /// with no line still says Needs you.
-  String get line => dialog == null ? prompt : dialogLine ?? 'Needs you';
+  String get line => dialog == null ? prompt : dialogLine ?? _needsYou;
+
+  /// [line] as a list draws it, made once: in one line, with nothing that
+  /// could redraw what stands beside it (#5745).
+  late final String oneLine = _oneLine(line);
 
   /// The rows of Claude Code's own menu at a usage limit, where this is that one: as the daemon tells it
   /// (cli/src/cable/limitMenu.ts), by all three, as an agent's own question may be in the same words.

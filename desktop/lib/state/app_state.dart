@@ -12464,6 +12464,18 @@ class AppNotifier extends ChangeNotifier {
         _ => null,
       };
 
+  /// The open question that says what this agent needs. Null where it has none, or where its unread stop at a limit says
+  /// it: the question is about that limit, or was read already.
+  PendingQuestion? questionToSay(String machineId, String agentId) {
+    final question = questionFor(machineId, agentId);
+    final ofStop = machineStates[machineId]?._accountStops[agentId]?.questionId;
+    return unreadAccountStop(machineId, agentId) == null ||
+            question?.requestId != ofStop &&
+                !questionNotificationRead(machineId, agentId)
+        ? question
+        : null;
+  }
+
   /// The agents, by machine, with such a stop.
   Iterable<(String, String)> get unreadAccountStops => [
     for (final MapEntry(key: machineId, value: machine)

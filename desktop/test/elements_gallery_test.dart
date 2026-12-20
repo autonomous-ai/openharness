@@ -290,8 +290,9 @@ Future<Future<void> Function()> _show(
     await offer(DeviceAppOfferState.failed, DeviceAppInstallStep.open),
     await offer(DeviceAppOfferState.notRunning),
   ];
-  // A failed result and a finished one, unread: the inbox's header offers
-  // Mark read before its ×.
+  // A long question of an agent with a long name, a dialog and an account at its
+  // limit, then a failed result and a finished one, unread: the inbox's header
+  // offers Mark read before its ×.
   final inboxApp = createApp(
     connected: true,
     connectionForTest: _AccountsDaemon.new,
@@ -309,6 +310,47 @@ Future<Future<void> Function()> _show(
       },
     },
   });
+  for (final (agentId, payload) in [
+    (
+      'a3',
+      {
+        'requestId': 'dialog',
+        'questions': const [],
+        'dialog': 'trust',
+        'line': 'Trust this folder?',
+      },
+    ),
+    (
+      'a4',
+      {
+        'requestId': 'question',
+        'questions': const [
+          {
+            'q':
+                'Which port should the server use when the old one is taken '
+                'by another service?',
+            'options': ['3000', '8080'],
+          },
+        ],
+      },
+    ),
+  ]) {
+    await inboxApp.handleEventForTest('m', {
+      'type': 'commander_question',
+      'agentId': agentId,
+      'payload': payload,
+    });
+  }
+  inboxApp.stateOf('m')!
+    ..agents = [
+      for (final agent in inboxApp.stateOf('m')!.agents)
+        agent.id == 'a4'
+            ? agent.copyWith(name: 'Move the photographs to the new server')
+            : agent,
+    ]
+    ..localProjects = const {
+      'a4': AgentProject(name: 'harness', cwd: '/work/harness', branch: 'main'),
+    };
   inboxApp.agentUnread.mark('m', 'a0', AlertKind.failed);
   inboxApp.agentUnread.mark('m', 'a1', AlertKind.done);
   final paneApp = createApp();
@@ -837,7 +879,7 @@ class _Gallery extends StatelessWidget {
   /// 21 harnesses in Main left, past the 20 a layout arranges.
   final AppNotifier wideApp;
 
-  /// The inbox's two unread rows.
+  /// The inbox's three needs and two results.
   final AppNotifier inboxApp;
 
   /// lead's message to api, its keys in web's pane and ops' rate limit,
@@ -1328,8 +1370,8 @@ class _Gallery extends StatelessWidget {
           ),
           section(
             'notification-inbox',
-            'Notifications: an account at its limit and two unread, and Mark '
-                'read before the ×',
+            'Notifications: a long name and question, a dialog, an account at '
+                'its limit and two unread, and Mark read before the ×',
             [
               NotificationInbox(
                 app: inboxApp,

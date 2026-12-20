@@ -709,14 +709,27 @@ row stays live over it and a click there leaves Settings, then acts. Only a
 real modal dialog holds the titlebar. The bell's empty inbox is its heading
 and × (Type and language, rule 7); while it lists something, `Mark read`, a
 quiet compact `DesktopPill`, stands before the × and reads every row (gallery
-`notification-inbox`). An entry says where its agent is, `Mac Studio  harness
-main`. One of an agent at its account's limit says that first, `Personal hit its
-limit · Mac Studio`, or `Every account hit its limit · Mac Studio`,
-until the limit is answered. The line is cut at its end; the tooltip and VoiceOver
-have all of it. The inbox opens from View → Notifications… on every
-system, in the Mac's menu bar and in the in-window menu on Windows and Linux
-(Windows' ☰ has no Window menu): Harness has no menu-bar or tray icon of its
-own; the Harness Device app's is the one (#5341).
+`notification-inbox`). An entry says where its agent is under its name, `Mac
+Studio  harness  main`. One that needs the person has its place on the name line,
+after the name and in the quiet colour, `Agent 1 · Mac Studio  harness  main`,
+and says what it needs in one line under both, for as long as it does: the
+agent's question, `Which port should the server use?`; the line of a dialog only
+the person answers, `Trust this folder?`, or `Needs you` from a CLI that sends
+none; or its account's limit, `Personal hit its limit` or `Every Claude account
+hit its limit`. A question of the agent's own goes before the limit until it is
+read or answered (#5745). Its words redraw nothing: control characters and the
+marks that turn a line's direction are left out. The need has its whole line and
+is cut at its end. A long name is cut with `…` and the place stands whole after
+it; the place is cut only where it is longer than two thirds of the line and than
+what the name leaves. VoiceOver reads the need before the place, and up to 2,000
+characters of a question. The tooltip says where the agent is before the need, in
+whole lines with `…` at the end, as many as fit a third of the window's height. A
+click opens the pane, where it is answered; the entry has no buttons. The
+system's banners and the in-app alert keep their fixed words. The inbox opens
+from View → Notifications… on every system, in the Mac's menu bar and in the
+in-window menu on Windows and Linux (Windows' ☰ has no Window menu): Harness has
+no menu-bar or tray icon of its own; the Harness Device app's is the one
+(#5341).
 
 **Task dialogs** — one heading, optional short explanation, fields, and fixed
 trailing actions. Rename, confirmation, linking and sharing use the same type,
@@ -1195,8 +1208,8 @@ with `Sign in` (opens that computer's Accounts page at once, and begins there fo
 an account that only another computer has: once, as soon as the page's list has
 it, and no more after the person did something else there) and `Not now`; where there is no
 other account, `Claude Code hit its limit (resets 3:45 pm)` with `Not now` alone, the
-engine's name, as nobody with one account knows that one's; or `Every account hit
-its limit · Work resets 3:45 pm` (`first reset 3:45 pm` where nobody can name it) with,
+engine's name, as nobody with one account knows that one's; or `Every Claude
+account hit its limit · Work resets 3:45 pm` (`first reset 3:45 pm` where nobody can name it) with,
 where Codex has room, `Use Codex` first, and `Not now`. `Not now` takes the line away and does nothing more. While Claude Code's own
 limit menu is open in the pane it says `Wait`, and has Claude Code wait in that menu too,
 so the agent goes on by itself at the reset. It is one button whose word follows the
