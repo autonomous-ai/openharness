@@ -44,6 +44,15 @@ void main() {
       ),
       ('accounts_switch', {'agentId': 'a', 'to': 'id-to'}),
       (
+        'accounts_update',
+        {
+          'engine': 'claude',
+          'action': 'rename',
+          'id': 'id-from',
+          'name': 'id-name',
+        },
+      ),
+      (
         'agent_created',
         {
           'agent': {'id': 'a', 'accountState': state},
