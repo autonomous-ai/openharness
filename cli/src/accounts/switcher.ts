@@ -131,6 +131,8 @@ interface Job {
   away?: boolean
   /** The core was asked to restart it, or is about to be: from here on only its end says where the agent runs. */
   closing?: boolean
+  /** The queue came to it, and it goes to its account now: until then nothing of its agent is touched, whatever its row says. */
+  goes?: boolean
   /** It runs on the account it goes to, in its conversation. */
   moved?: boolean
   /** How many turns had ended as it was told to go on, when that message may have been taken. */
@@ -229,6 +231,9 @@ export function createSwitcher(deps: SwitchDeps): {
   state(agentId: string): AccountState | null
   /** Who asked for the switch that its `state` is of. */
   by(agentId: string): SwitchBy | null
+  /** Whether its switch has touched nothing of the agent yet: it waits for a turn to end, or behind another's, which `state`
+   *  shows as moving. */
+  waits(agentId: string): boolean
 } {
   const { store, door, identities, home, now, log } = deps
   const jobs = new Map<string, Job>()
@@ -287,8 +292,12 @@ export function createSwitcher(deps: SwitchDeps): {
     const came = await outcome(job)
     if (!came) return
     if (came !== PARKED) return close(job, came)
+    job.goes = false
     // A turn of its agent ended as it was looked at, or it came to rest, or was found.
-    if (job.turns !== job.seen || job.stirred) return enqueue(job)
+    if (job.turns !== job.seen || job.stirred) {
+      deps.changed(job.record.agentId)
+      return enqueue(job)
+    }
     job.parked = true
     show(job.record, shown(job, 'waiting'))
     arm()
@@ -436,6 +445,7 @@ export function createSwitcher(deps: SwitchDeps): {
     const to = await destination(job, from)
     job.gone.signal.throwIfAborted()
     job.to = to.id
+    job.goes = true
     show(job.record, { ...shown(job, 'moving'), to: to.id })
     if (to.home !== null) await prepareSetup(to, defaultFolder(engine, launch), { dataDir: deps.dataDir, env: launch })
     const way = { from, to, launch }, key = await keyOf(to)
@@ -993,5 +1003,9 @@ export function createSwitcher(deps: SwitchDeps): {
     },
     state: (agentId) => states.get(agentId)?.state ?? null,
     by: (agentId) => states.get(agentId)?.by ?? null,
+    waits(agentId) {
+      const job = jobs.get(agentId)
+      return !!job && !job.goes && !job.closing
+    },
   }
 }
