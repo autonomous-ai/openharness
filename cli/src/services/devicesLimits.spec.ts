@@ -1,6 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChoicePick } from '../cable/needs.js'
-import { DeviceLimits, type DeviceLimitsDeps } from './devicesLimits.js'
+import { openDaemon } from '../agentClient/daemon.js'
+import { askDevices } from '../devices/listenerClient.js'
+import { wakeDevices } from '../devices/notice.js'
+import { readAccountDials } from '../lib/accountDial.js'
+import { askAccounts, DeviceLimits, tellLimits, type DeviceLimitsDeps } from './devicesLimits.js'
+
+vi.mock('../agentClient/daemon.js', () => ({ openDaemon: vi.fn(), whereFor: () => ({ port: 1, dataDir: '/other', machineId: 'm' }) }))
+vi.mock('../devices/listenerClient.js', () => ({ askDevices: vi.fn() }))
+vi.mock('../devices/notice.js', () => ({ wakeDevices: vi.fn() }))
+vi.mock('../lib/accountDial.js', () => ({ readAccountDials: vi.fn() }))
 
 const STOP = '0123456789abcdef', NOW = Date.UTC(2026, 11, 20, 5, 0), HOUR = 3_600_000
 type Shown = Parameters<DeviceLimitsDeps['shown']>
@@ -145,5 +154,38 @@ describe('a press', () => {
     await vi.waitFor(() => expect(asked.map(([type]) => type)).toEqual(['accounts_switch', 'accounts_choices']))
     expect(logs[0]).toContain(`[device] limit · switch · not sent · ${why}`)
     expect(logs.join()).not.toContain('private')
+  })
+})
+
+describe('the service and the dials\' process', () => {
+  beforeEach(() => { vi.clearAllMocks() })
+
+  it('the service is asked through the daemon of its own folder, on a line that is closed whatever it answers', async () => {
+    const request = vi.fn(async (): Promise<Record<string, unknown>> => ({ choices: [] })), close = vi.fn()
+    vi.mocked(openDaemon).mockResolvedValue({ machineId: 'm', request, close })
+    expect(await askAccounts('/data')('accounts_choices', {})).toEqual({ choices: [] })
+    expect([vi.mocked(openDaemon).mock.calls, request.mock.calls]).toEqual([[[{ port: 1, dataDir: '/data', machineId: 'm' }]], [['accounts_choices', {}, 15_000]]])
+    request.mockRejectedValue(failed())
+    await expect(askAccounts('/data')('accounts_choices', {})).rejects.toThrow()
+    expect(close).toHaveBeenCalledTimes(2)
+  })
+
+  const answers = (...whys: string[]) => vi.mocked(askDevices).mockImplementation(async (_dir, _message, options) => {
+    const why = whys.shift()
+    if (why) options!.why!(why)
+    return null as never
+  })
+  const dials = (hosts: number) => vi.mocked(readAccountDials).mockReturnValue({ hosts: Array(hosts).fill({}), unlinked: [], here: false })
+
+  it.each<[string, string[], number, number, number]>([
+    ['heard: told once', [''], 1, 1, 0],
+    ['there, and it did not hear: told once more', ['error ECONNRESET', ''], 1, 2, 0],
+    ['not there, with a dial on another computer: started, and it reads for itself', ['no listener'], 1, 1, 1],
+    ['not there, and no dial anywhere: left so', ['no listener'], 0, 1, 0],
+  ])('%s', async (_, whys, hosts, told, woken) => {
+    answers(...whys); dials(hosts)
+    await tellLimits('/data')
+    expect(vi.mocked(askDevices).mock.calls.map(([dir, message]) => [dir, message])).toEqual(Array(told).fill(['/data', { type: 'limits' }]))
+    expect(wakeDevices).toHaveBeenCalledTimes(woken)
   })
 })

@@ -6,6 +6,9 @@ import { choiceWords, type ChoiceParts } from '../accounts/lines.js'
 import type { ChoiceAsk, ChoiceGo, ChoicePick } from '../cable/needs.js'
 import type { AccountState } from '../accounts/types.js'
 import { openDaemon, whereFor } from '../agentClient/daemon.js'
+import { askDevices } from '../devices/listenerClient.js'
+import { wakeDevices } from '../devices/notice.js'
+import { readAccountDials } from '../lib/accountDial.js'
 import { errorKind } from '../lib/log.js'
 
 /** One agent as that service tells it: the names are its accounts', null where nobody can name one. */
@@ -31,6 +34,22 @@ const ANSWER_MS = 15_000
 export const askAccounts = (dataDir: string): DeviceLimitsDeps['ask'] => async (type, payload) => {
   const daemon = await openDaemon({ ...whereFor(undefined), dataDir })
   try { return await daemon.request(type, payload, ANSWER_MS) } finally { daemon.close() }
+}
+
+/** How long the dials' process may take to start, for a limit that a dial elsewhere is to show. */
+const WAKE_MS = 5_000
+/** Has the dials' process of [dataDir] read the limits again. It reads them as it starts, so one that isn't there is started
+ *  only where another of the person's computers has a dial. */
+export async function tellLimits(dataDir: string): Promise<void> {
+  const tell = async (): Promise<string> => {
+    let why = ''
+    await askDevices(dataDir, { type: 'limits' }, { why: (reason) => { why = reason } })
+    return why
+  }
+  const why = await tell()
+  if (why === 'no listener') {
+    if (readAccountDials(dataDir).hosts.length > 0) await wakeDevices(dataDir, WAKE_MS)
+  } else if (why) await tell() // It is there and did not hear: nothing else would say it again.
 }
 
 /** When the list is asked for again after no answer. Then that service says itself when it has something. */

@@ -29,12 +29,10 @@ import type { Account, AccountEngine, AccountState, Cooldown, Heard, Identity, S
 import { createStopWatch } from '../accounts/watch.js'
 import { openDaemon, whereFor, type Daemon } from '../agentClient/daemon.js'
 import type { AgentView, Asker, CoreApi, ServiceRequest, ServiceRequests } from '../core/api.js'
-import { askDevices } from '../devices/listenerClient.js'
-import { wakeDevices } from '../devices/notice.js'
-import { readAccountDials } from '../lib/accountDial.js'
 import { accountHome } from '../lib/accountHome.js'
 import { errorKind } from '../lib/log.js'
 import { loginShellAnswers } from '../lib/loginShellEnv.js'
+import { tellLimits } from './devicesLimits.js'
 import { internalOnThrow } from './requestErrors.js'
 
 /** The requests the accounts service answers, declared in core/api.ts for the core to route. */
@@ -48,8 +46,6 @@ const ASK_WAIT_MS = 1_000
 const ASKED_FOR_STOP_MS = 10 * 60_000
 /** How long a list waits for the engines: the core gives up on an answer after 30 s (core/serviceLinks.ts). */
 const READ_WAIT_MS = 20_000
-/** How long the dials' process may take to start, for a limit that a dial elsewhere is to show. */
-const WAKE_MS = 5_000
 const INVALID = { error: 'INVALID_REQUEST' }
 
 /** For this computer's person alone, at it or at another of theirs. `owner` is also true for who it is shared with. */
@@ -604,20 +600,6 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     ...own('accounts_choices', asking),
     ...own('accounts_switch', switchAgent),
   }
-}
-
-/** The dials' process reads the limits as it starts, so one that isn't there is started only where another of the person's
- *  computers has a dial. */
-async function tellLimits(dataDir: string): Promise<void> {
-  let why = ''
-  const tell = async (): Promise<void> => {
-    why = ''
-    await askDevices(dataDir, { type: 'limits' }, { why: (reason) => { why = reason } })
-  }
-  await tell()
-  // It is there, and did not hear: nothing else would say it again.
-  if (why && why !== 'no listener') await tell()
-  if (why === 'no listener' && readAccountDials(dataDir).hosts.length > 0) await wakeDevices(dataDir, WAKE_MS)
 }
 
 const log = (line: string): void => console.log(`[accounts] ${line}`)
