@@ -517,6 +517,13 @@ class _AccountStop {
 
   void turnEnded({required bool well}) => _endedWell = _hasTurn && well;
 
+  /// A turn may have begun that was not heard as it did: one picked up midway, or while the link was lost.
+  void turnMissed() => _hasTurn = true;
+
+  /// Whether a turn that is called finished now is the one this limit refused, also once the stop has its answer. The
+  /// daemon tells the start of every other turn before its end, and none of this one's recap after that start.
+  bool get isOfRefusedTurn => !_hasTurn;
+
   /// The state under which an answer found it over: told again in another one, it is asked about after all.
   AgentAccountState? overIn;
 
@@ -12424,6 +12431,9 @@ class AppNotifier extends ChangeNotifier {
       // The engine may have asked about this same limit already.
       if (!isAgain && questionFor(machineId, agent.id) == null) {
         _raiseAlert(machine, agent.id, AlertKind.needsYou);
+      } else if (agentUnread.kindFor(machineId, agent.id) == AlertKind.done) {
+        // The turn it refused was called finished before this was known.
+        _forgetUnread(machineId, agent.id);
       }
       return;
     }
@@ -14728,6 +14738,9 @@ class AppNotifier extends ChangeNotifier {
     machine.legacyHeartbeatSeen.clear();
     machine.pendingProcessingSessions.clear();
     machine.blockedAgents.clear();
+    for (final stop in machine._accountStops.values) {
+      stop.turnMissed();
+    }
   }
 
   void _clearAllTurnActivity() {
@@ -23600,6 +23613,8 @@ class AppNotifier extends ChangeNotifier {
                 .remove(_turnActivityKey(machineId, agentId))
                 ?.call(ProductOutcome.ok);
             changed = machine.failedTurnAgents.remove(agentId);
+          } else if (type == 'turn_started') {
+            machine._accountStops[agentId]?.turnMissed();
           }
           if (reportedActivity == null &&
               event['replay'] != true &&
@@ -23656,6 +23671,8 @@ class AppNotifier extends ChangeNotifier {
         while (_deliveredNotifications.length > 512) {
           _deliveredNotifications.remove(_deliveredNotifications.first);
         }
+        // The person was told of its limit, which is what that turn came to.
+        if (machine._accountStops[agentId]?.isOfRefusedTurn ?? false) return;
         _raiseAlert(
           machine,
           agentId,
