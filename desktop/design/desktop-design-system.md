@@ -714,8 +714,8 @@ main`. One that needs the person says what first, in one line, for as long as it
 does: the agent's question, `Which port should the server use? · Mac Studio
 harness  main`; the line of a dialog only the person answers, `Trust this
 folder? · Mac Studio`, or `Needs you` from a CLI that sends none; or its
-account's limit, `Personal hit its limit · Mac Studio` or `Every account hit its
-limit · Mac Studio`. A question of the agent's own goes before
+account's limit, `Personal hit its limit · Mac Studio` or `Every Claude account
+hit its limit · Mac Studio`. A question of the agent's own goes before
 the limit until it is read or answered (#5745). Its words redraw nothing: control
 characters and the marks that turn a line's direction are left out. The line is
 cut at its end; VoiceOver reads up to 2,000 characters of a question. The tooltip
@@ -1204,8 +1204,8 @@ with `Sign in` (opens that computer's Accounts page at once, and begins there fo
 an account that only another computer has: once, as soon as the page's list has
 it, and no more after the person did something else there) and `Not now`; where there is no
 other account, `Claude Code hit its limit (resets 3:45 pm)` with `Not now` alone, the
-engine's name, as nobody with one account knows that one's; or `Every account hit
-its limit · Work resets 3:45 pm` (`first reset 3:45 pm` where nobody can name it) with,
+engine's name, as nobody with one account knows that one's; or `Every Claude
+account hit its limit · Work resets 3:45 pm` (`first reset 3:45 pm` where nobody can name it) with,
 where Codex has room, `Use Codex` first, and `Not now`. `Not now` takes the line away and does nothing more. While Claude Code's own
 limit menu is open in the pane it says `Wait`, and has Claude Code wait in that menu too,
 so the agent goes on by itself at the reset. It is one button whose word follows the

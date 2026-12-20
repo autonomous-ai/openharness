@@ -490,7 +490,8 @@ void main() {
           SwitchWhy.unsure: "Couldn't switch to Work. Check the agent.",
           // The pane of a stopped agent says that itself.
           SwitchWhy.stopped: null,
-          SwitchWhy.noRoom: 'Work hit its limit · Still on Personal.',
+          SwitchWhy.noRoom:
+              'Work hit its limit (resets 3:45 pm) · Still on Personal',
         },
       );
       expect(
