@@ -12,7 +12,8 @@ import 'agent_index.dart';
 
 /// What the daemon watches on this phone, read off the app's own state.
 ///
-/// - **need**: a harness the machine says is waiting on you, or a question
+/// - **need**: a harness the machine says is waiting on you, for an answer or at
+///   its account's usage limit, or a question
 ///   dialog read off a terminal on screen ([DaemonHostState.noteQuestion]):
 ///   the machine's own question frame never reaches a phone on the relay.
 /// - **work**: a harness mid-turn.
@@ -37,6 +38,10 @@ import 'agent_index.dart';
       // A question's words, or a dialog's line (#5694).
       final q = question.line.trim();
       waiting.add((who: e.agent.displayName, q: q.isEmpty ? null : q));
+    } else if (e.isWaiting) {
+      needs.add('$key#${e.agent.accountState?.stop}');
+      waitingAgents.add(key);
+      waiting.add((who: e.agent.displayName, q: null));
     }
     if (e.isWorking) {
       working.add(key);

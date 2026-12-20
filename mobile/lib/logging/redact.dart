@@ -14,9 +14,10 @@ library;
 
 /// Key names whose value must never reach the log. Broad on purpose: matching a
 /// field that was not secret costs one unreadable line, missing one that was
-/// costs a credential on disk.
+/// costs a credential on disk. An agent's `accountState` holds the ids of its
+/// person's accounts.
 final RegExp _secretKey = RegExp(
-  r'key|token|secret|password|passphrase|credential|auth|bearer|cookie|session',
+  r'key|token|secret|password|passphrase|credential|auth|bearer|cookie|session|accountState',
   caseSensitive: false,
 );
 

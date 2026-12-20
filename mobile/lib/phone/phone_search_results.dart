@@ -656,8 +656,16 @@ class PhoneSearchResultsState extends State<PhoneSearchResults> {
     }
     // A question's words, or a dialog's line: an engine's own dialog has no words here.
     final question = entry.machine.blockedAgents[entry.agent.id]?.line.trim();
+    // At its usage limit, that: Claude Code's own menu there asks nothing more.
+    final limit = widget.notifier.limitLine(
+      entry.machineId,
+      entry.agent,
+      h24: MediaQuery.alwaysUse24HourFormatOf(context),
+    );
     final state = _stateOf(entry, openable, tty, resuming: _resuming == row.id);
-    final asking = question != null && question.isNotEmpty && entry.isWaiting;
+    final asking =
+        limit != null ||
+        question != null && question.isNotEmpty && entry.isWaiting;
     final branch = entry.agent.displayProject?.branch;
     final project =
         entry.agent.displayProject?.label ?? entry.project?.name ?? '';
@@ -680,12 +688,14 @@ class PhoneSearchResultsState extends State<PhoneSearchResults> {
       // `M2:site ⑂ docs-v2` — or, while it asks, its question. The machine alone where there is no
       // project, as another account's harness has none.
       detail: asking
-          ? '"${question.split('\n').first}"'
+          ? limit ?? '"${question!.split('\n').first}"'
           : project.isEmpty
           ? entry.machineName
           : '${entry.machineName}:$project',
       branch: asking || branch == null || branch.isEmpty ? null : branch,
-      detailColor: question != null && entry.isWaiting ? tty.text : null,
+      detailColor: asking || question != null && entry.isWaiting
+          ? tty.text
+          : null,
       state: state.word,
       stateColor: state.color,
       // `idle · 2m` on line 1, where a long folder and branch on line 2 cannot cut the age off.
