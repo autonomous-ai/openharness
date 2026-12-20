@@ -24,6 +24,8 @@ class _Fixture {
         ));
         return answer.future;
       },
+      canAsk: (_) => online,
+      nameOf: (_) => 'Mac Studio',
     )..addListener(() => changes++);
     addTearDown(controller.dispose);
   }
@@ -31,6 +33,7 @@ class _Fixture {
   final asked =
       <({String machine, String type, Json payload, Completer<Json> answer})>[];
   int changes = 0;
+  bool online = true;
   late final AccountsController controller;
 
   int reads([String machine = 'm']) => asked
@@ -184,5 +187,175 @@ void main() {
     }
     await pumpEventQueue();
     expect(f.changes, changes);
+  });
+
+  group('the person answers', () {
+    /// An agent whose names are read, at [state].
+    Future<_Fixture> named([Json state = choiceState]) async {
+      final f = _Fixture()..frame(state);
+      await f.answer(namedChoice());
+      return f;
+    }
+
+    test('each tap is one request, as the Desktop sends it', () async {
+      const base = {'agentId': 'b', 'stop': 'stop-1'};
+      for (final (state, tap, sent) in <(Json, SwitchTap, Json)>[
+        (
+          choiceState,
+          SwitchTap.go,
+          {...base, 'action': 'switch', 'to': 'id-to'},
+        ),
+        (
+          {...choiceState, 'commands': 2},
+          SwitchTap.go,
+          {...base, 'action': 'switch', 'to': 'id-to', 'mayEnd': 2},
+        ),
+        (choiceState, SwitchTap.dismiss, {...base, 'action': 'dismiss'}),
+        (
+          {...choiceState, 'show': 'waiting'},
+          SwitchTap.cancel,
+          {'agentId': 'b', 'action': 'cancel'},
+        ),
+        (
+          {...choiceState, 'show': 'refused', 'why': 'lab_refused'},
+          SwitchTap.back,
+          {...base, 'action': 'back'},
+        ),
+      ]) {
+        final f = _Fixture()..frame(state);
+        f.asked.clear();
+        unawaited(f.controller.answer(f.choice()!, tap));
+        // Again, before anything came back.
+        unawaited(f.controller.answer(f.choice()!, tap));
+        expect(f.asked.single.type, 'accounts_switch');
+        expect(f.asked.single.payload, sent);
+        expect(f.choice()!.busy, isTrue);
+        await f.answer(const {'ok': true});
+        // Until the agent says what came of it.
+        unawaited(f.controller.answer(f.choice()!, tap));
+        expect(f.asked, hasLength(1));
+        f.frame(state);
+        expect(f.choice()!.busy, isFalse);
+      }
+    });
+
+    test("Wait names the rows of Claude Code's menu", () async {
+      final f = await named();
+      unawaited(
+        f.controller.answer(
+          f.choice()!,
+          SwitchTap.wait,
+          menu: const ['1', '2', '3'],
+        ),
+      );
+      expect(f.asked.last.payload, {
+        'agentId': 'b',
+        'stop': 'stop-1',
+        'action': 'wait',
+        'menu': ['1', '2', '3'],
+      });
+    });
+
+    test('a switch goes to the account its button named, or nowhere', () async {
+      final f = await named();
+      final shown = f.choice()!;
+      f.frame({...choiceState, 'to': 'id-other'});
+      unawaited(f.controller.answer(shown, SwitchTap.go, to: 'id-to'));
+      expect(f.asked.where((each) => each.type == 'accounts_switch'), isEmpty);
+      unawaited(f.controller.answer(f.choice()!, SwitchTap.go, to: 'id-to'));
+      expect(f.asked.last.payload['to'], 'id-to');
+    });
+
+    test(
+      'a switch with no account to go to is none, and none of Codex',
+      () async {
+        final f = _Fixture()..frame({...choiceState}..remove('to'));
+        unawaited(f.controller.answer(f.choice()!, SwitchTap.go));
+        f.controller.agentRead(
+          'm',
+          'b',
+          AccountEngine.codex,
+          AgentAccountState.read(choiceState)!,
+        );
+        unawaited(f.controller.answer(f.choice()!, SwitchTap.go));
+        expect(
+          f.asked.where((each) => each.type == 'accounts_switch'),
+          isEmpty,
+        );
+      },
+    );
+
+    test('an offer or a limit that is over follows the new state, with no error', () async {
+      for (final error in ['STALE_OFFER', 'STALE_STOP']) {
+        final f = await named();
+        unawaited(f.controller.answer(f.choice()!, SwitchTap.go));
+        await f.answer({'error': error});
+        // A limit that is over has no line until its agent says something else.
+        expect(f.choice()?.error, isNull);
+        expect(f.choice() == null, error == 'STALE_STOP');
+        f.frame({...choiceState, 'to': 'id-other'});
+        expect((f.choice()!.state.to, f.choice()!.busy), ('id-other', false));
+      }
+    });
+
+    test('a refusal is the state shown, with its reason', () async {
+      final f = await named();
+      unawaited(f.controller.answer(f.choice()!, SwitchTap.go));
+      await f.answer(const {
+        'error': 'REFUSED',
+        'why': 'commands',
+        'commands': 2,
+      });
+      final AccountChoice(:state, :busy) = f.choice()!;
+      expect(
+        (state.show, state.why),
+        (AgentAccountShow.refused, SwitchWhy.commands),
+      );
+      expect(
+        (state.stop, state.to, state.commands, busy),
+        (null, 'id-to', 2, false),
+      );
+    });
+
+    test('what could not be asked or done says so', () async {
+      final f = await named();
+      f.online = false;
+      unawaited(f.controller.answer(f.choice()!, SwitchTap.go));
+      await pumpEventQueue();
+      expect(f.choice()!.error, "Mac Studio isn't reachable.");
+      expect(f.asked.where((each) => each.type == 'accounts_switch'), isEmpty);
+      f.online = true;
+      for (final (tap, error, said) in [
+        (SwitchTap.go, 'BROKEN', "Couldn't switch the account. Try again."),
+        (SwitchTap.dismiss, 'BROKEN', "Couldn't save that. Try again."),
+        (SwitchTap.go, 'UNSUPPORTED', 'Update Harness on Mac Studio.'),
+      ]) {
+        unawaited(f.controller.answer(f.choice()!, tap));
+        expect(f.choice()!.error, isNull);
+        await f.answer({'error': error});
+        expect((f.choice()!.error, f.choice()!.busy), (said, false));
+      }
+    });
+
+    test(
+      'an answer that never came waits for the frame, or the next connection',
+      () async {
+        final f = await named();
+        unawaited(f.controller.answer(f.choice()!, SwitchTap.go));
+        await f.answer(const {'error': 'UNREACHABLE'});
+        expect((f.choice()!.busy, f.choice()!.error), (true, null));
+        f.frame(choiceState);
+        expect(f.choice()!.busy, isFalse);
+      },
+    );
+
+    test('answered from another device, the line goes and a late answer says nothing', () async {
+      final f = await named();
+      unawaited(f.controller.answer(f.choice()!, SwitchTap.dismiss));
+      f.frame(null);
+      final changes = f.changes;
+      await f.answer(const {'error': 'BROKEN'});
+      expect((f.choice(), f.changes), (null, changes));
+    });
   });
 }
