@@ -205,10 +205,24 @@ describe('harness mcp', () => {
     for (const account of [' System default ', '', 2, ' ']) await answer(call('harness_start', { task: 'go', name: 'kid', project: 'p', account }), d)
     const rest = ['--new', 'p', '--name', 'kid', '--task', 'go']
     expect(r.calls.map((c) => c.argv)).toEqual([
-      ['new', 'claude', '--account', 'System default', ...rest], ['new', 'claude', ...rest],
+      ['new', 'claude', '--account', 'System default', ...rest],
       // `harness new` says that it needs a value.
-      ['new', 'claude', '--account', '', ...rest], ['new', 'claude', '--account', '', ...rest],
+      ['new', 'claude', '--account', '', ...rest], ['new', 'claude', '--account', '', ...rest], ['new', 'claude', '--account', '', ...rest],
     ])
+  })
+
+  it('runs nothing for an argument that its tool does not have, and says which and what it takes', async () => {
+    const r = runner(), d = deps({ run: r.run, inPane: true })
+    const said = async (name: string, args: Record<string, unknown>) => (await answer(call(name, args), d))!.result
+    const refused = (text: string) => ({ content: [{ type: 'text', text }], isError: true })
+    // With no name the verb moves the caller.
+    expect(await said('harness_switch', { names: ['bob'], account: 'Work' })).toEqual(refused('harness_switch has no argument "names". It takes: account, name, machine. Nothing was done.'))
+    expect(await said('harness_whoami', { verbose: true })).toEqual(refused('harness_whoami has no argument "verbose". It takes none. Nothing was done.'))
+    expect(await said('harness_close', { name: 'bob', [`\u001b[2J\n${'x'.repeat(60)}`]: 1 })).toEqual(refused(`harness_close has no argument " [2J ${'x'.repeat(34)}…". It takes: name, machine, now. Nothing was done.`))
+    for (const { name } of TOOLS) for (const wrong of ['nmae', 'toString', '__proto__']) {
+      expect(await said(name, JSON.parse(`{"${wrong}":"bob"}`)), name).toEqual(refused(expect.stringContaining(`${name} has no argument "${wrong}". `)))
+    }
+    expect(r.calls).toEqual([])
   })
 
   it('offers the accounts to read, and the switch, each with the words of when to use it', async () => {
