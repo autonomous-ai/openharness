@@ -4,9 +4,9 @@ import { openLocalWs } from './localTransport.js'
 import { statSync } from 'node:fs'
 import { readdir, readFile, realpath } from 'node:fs/promises'
 import { dirname, isAbsolute, join, posix, resolve, win32 } from 'node:path'
-import { accountByLabel, accountInUse } from '../agentClient/accountInUse.js'
+import { accountByLabel, accountInUse, unreadLine } from '../agentClient/accountInUse.js'
 import { addressOf, atMachineRefusal, EXIT, machineNameOf, machineOption, refusalNext, REFUSED_CODES, step, VIA_MCP_ENV } from '../agentClient/commands.js'
-import { AgentClientError } from '../agentClient/daemon.js'
+import { AgentClientError, type Daemon } from '../agentClient/daemon.js'
 import { pickTab, place, placedLine, tabWord, type DeskDoor, type Refused } from '../agentClient/deskTab.js'
 import { ProgramRecords, readProgramToken } from '../agentClient/program.js'
 import { accountOption, neverEmail } from '../agentClient/switch.js'
@@ -732,13 +732,18 @@ export async function newCommand(deps: NewCommandDeps): Promise<number> {
       // Someone else's machine keeps its accounts to itself. This computer's Harness from before `restart-home` has none;
       // another machine doesn't say what it can do, so it is asked.
       const without = theirs ? 'NOT_YOURS' : local && !session.features.includes('restart-home') ? 'UNSUPPORTED' : undefined
-      const account = args.account === undefined ? without ? {} : await accountInUse(session, engine)
-        // Asked as another machine's agents are (agentClient/daemon.ts): a refusal is an answer, which says why.
-        : await accountByLabel({ request: (...asked) => session.request(...asked).catch((error: unknown) => {
-          if (error instanceof RequestRefused) return error.answer
-          throw error
-        }) }, engine, args.account, { machine: local ? machineNameOf(deps.dataDir ?? config.ADAPTER_DATA_DIR) : machineLabel, not: without, now: clock, env })
-      accountFolder = account.claudeHome ?? account.codexHome
+      const accountsOn = local ? machineNameOf(deps.dataDir ?? config.ADAPTER_DATA_DIR) : machineLabel
+      // Asked as another machine's agents are (agentClient/daemon.ts): a refusal is an answer, which says why.
+      const line: Pick<Daemon, 'request'> = { request: (...asked) => session.request(...asked).catch((error: unknown) => {
+        if (error instanceof RequestRefused) return error.answer
+        throw error
+      }) }
+      const account = args.account !== undefined ? await accountByLabel(line, engine, args.account, { machine: accountsOn, not: without, now: clock, env })
+        : without ? {} : await accountInUse(line, engine)
+      accountFolder = account?.claudeHome ?? account?.codexHome
+      /** Said of one that starts, with its answer: nobody else tells which account it is on. */
+      const unread = account ? {} : { accountUnread: true }
+      const sayUnread = (name: string): void => { if (!account) deps.error(unreadLine(accountsOn, name)) }
       // An agent naming a folder Harness did not make: its engine may stop on a question only the person can answer.
       // Read here, where the engine's settings are; another machine's are not, and the person at a terminal is there
       // to answer it.
@@ -818,7 +823,8 @@ export async function newCommand(deps: NewCommandDeps): Promise<number> {
         const note = `${name || 'The harness'} on ${machineLabel}: installing ${engineName(String(payload.engine))}. It starts by itself once installed; do not start it again.`
           // Not recorded, no later command knows its tab.
           + (picked.tab && !unrecorded ? ` Your next harness command then puts it in ${tabWord(picked.tab)}.` : '')
-        deps.output(args.json ? JSON.stringify({ ok: true, pending: true, machineId, creationId, name, note, next }) : `${note}\n${formatNext(next)}`)
+        sayUnread(name || 'the harness')
+        deps.output(args.json ? JSON.stringify({ ok: true, pending: true, machineId, creationId, name, note, ...unread, next }) : `${note}\n${formatNext(next)}`)
         return 0
       }
       if (result.state === 'pending') {
@@ -881,7 +887,8 @@ export async function newCommand(deps: NewCommandDeps): Promise<number> {
       // An agent is told it is starting (never that its task is done), what changed, and what to run next.
       const told = origin?.answer(agent, { local, machine: args.machine })
       const effect = seen ?? told?.effect
-      if (args.json) deps.output(JSON.stringify({ ok: true, machineId, agent, ...(trustNote ? { note: trustNote } : {}), ...(effect !== undefined ? { effect } : {}), ...(told ? { next: told.next } : {}) }))
+      sayUnread(String(agent.name ?? args.name ?? 'the harness'))
+      if (args.json) deps.output(JSON.stringify({ ok: true, machineId, agent, ...(trustNote ? { note: trustNote } : {}), ...(effect !== undefined ? { effect } : {}), ...unread, ...(told ? { next: told.next } : {}) }))
       else if (origin && told) {
         const project = (agent.project ?? {}) as Record<string, unknown>
         const folder = typeof project.cwd === 'string' ? project.cwd : cwd

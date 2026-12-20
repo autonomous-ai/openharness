@@ -10,18 +10,23 @@ import { ANSWER_MS as LABEL_MS, LABEL_REFUSALS, labelIn, SAID_AS } from './switc
 
 /** The field of `agent_create` that takes the folder of each engine's account. The other engines have no accounts. */
 const HOME_FIELD: ReadonlyMap<string, 'claudeHome' | 'codexHome'> = new Map([['claude', 'claudeHome'], ['codex', 'codexHome']] as const)
-/** The service answers from its own store: one that takes longer is not waited for. */
-const ANSWER_MS = 2_000
+/** As the Desktop waits for the same (accounts_controller.dart `startWait`): a service that has just started takes 6 s. */
+const ANSWER_MS = 10_000
 
 /** Where an agent starts. None for System default. */
 export interface StartHome { claudeHome?: string; codexHome?: string }
 
-/** None also where no answer comes: an older Harness has no accounts, and a start never waits on them.
+/** What a machine answers where nobody can have picked an account for the caller: a Harness from before accounts, the second where its
+ *  line takes no such request, or somebody else's machine. */
+const NONE_TO_TELL: ReadonlySet<unknown> = new Set(['UNSUPPORTED', 'E2EE_REQUIRED', 'OWNER_REQUIRED'])
+
+/** Null where the machine has accounts and didn't say: a start goes on, on System default, and says so (`unreadLine`).
  *  Throws when the folder of the one in use is gone: the person chose that account, so none takes its place. */
-export async function accountInUse(daemon: Pick<Daemon, 'request'>, engine: string): Promise<StartHome> {
+export async function accountInUse(daemon: Pick<Daemon, 'request'>, engine: string): Promise<StartHome | null> {
   const field = HOME_FIELD.get(engine)
   if (!field) return {}
   const answer = await daemon.request('accounts_list', { newAgents: true }, ANSWER_MS).catch(() => ({}) as Record<string, unknown>)
+  if (NONE_TO_TELL.has(answer.error)) return {}
   const rows: Array<Record<string, unknown> | null> = Array.isArray(answer.engines) ? answer.engines : []
   const inUse = rows.find((row) => row?.engine === engine)
   if (inUse?.missing === true) {
@@ -30,8 +35,11 @@ export async function accountInUse(daemon: Pick<Daemon, 'request'>, engine: stri
     const label = labelOf({ home: '', name: typeof name === 'string' ? name : null, number: Number(number) })
     throw new Error(`${label}'s folder is gone. Choose another account.`)
   }
-  return typeof inUse?.newAgentsHome === 'string' ? { [field]: inUse.newAgentsHome } : {}
+  if (inUse?.newAgentsHome === null) return {}
+  return typeof inUse?.newAgentsHome === 'string' ? { [field]: inUse.newAgentsHome } : null
 }
+
+export const unreadLine = (machine: string, name: string): string => `Couldn't read the accounts on ${machine}, so ${name} starts on System default.`
 
 /** What says that an account could not be read now, which another ask may. */
 const UNREAD: ReadonlySet<string> = new Set(['BUSY', 'SERVICE_UNAVAILABLE', 'SERVICE_FAILED', 'INTERNAL'])
