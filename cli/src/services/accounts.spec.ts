@@ -1683,7 +1683,7 @@ describe('an agent that stops at its limit', () => {
         service.tell({ kind: 'running', session: agent })
         doing = { ...IDLE, state: 'working' }
         await service.ask('accounts_switch', { agentId: 'one', label: 'Account 2', by: 'agent' })
-        expect((await ask()).agents).toEqual([{ id: 'one', account: 'Account 1', switching: { to: 'Account 2', by: 'agent' } }])
+        expect((await ask()).agents).toEqual([{ id: 'one', account: 'Account 1', switching: { to: 'Account 2', by: 'agent', waits: true } }])
         await pick({ action: 'cancel' })
         expect(await ask({ after: 900 })).toEqual({ labels: true, cursor: 0, agents: [{ id: 'one', account: 'Account 1' }], events: [] })
       })
