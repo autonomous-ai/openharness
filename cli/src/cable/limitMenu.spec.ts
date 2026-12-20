@@ -41,9 +41,9 @@ describe("Claude Code's usage-limit menu (#5326)", () => {
     })
     // On a 12-hour computer seven hours east, as the quota row says it (quotaLine).
     expect(menuCard(menu, AT_C, { h24: false, offsetMin: () => 420 })).toEqual({
-      opts: [{ key: 'stop', label: 'Stop and wait' }, { key: 'wait', label: 'Wait, then continue at Thu 10:50 PM' },
+      opts: [{ key: 'stop', label: 'Stop and wait' }, { key: 'wait', label: 'Wait, then continue at Thu 10:50 pm' },
         { key: 'upgrade', label: 'Upgrade' }],
-      line: 'Usage limit reached · Resets Thu 10:50 PM',
+      line: 'Usage limit reached · Resets Thu 10:50 pm',
     })
   })
 

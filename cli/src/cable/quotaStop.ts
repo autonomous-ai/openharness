@@ -230,11 +230,26 @@ export function resetWhen(resets: number, now: number, clock: { h24: boolean; of
   const local = new Date(resets + clock.offsetMin(resets) * MINUTE)
   const hour = local.getUTCHours()
   const minute = String(local.getUTCMinutes()).padStart(2, '0')
-  const time = clock.h24 ? `${String(hour).padStart(2, '0')}:${minute}` : `${hour % 12 || 12}:${minute} ${hour < 12 ? 'AM' : 'PM'}`
+  const time = clock.h24 ? `${String(hour).padStart(2, '0')}:${minute}` : `${hour % 12 || 12}:${minute} ${hour < 12 ? 'am' : 'pm'}`
   const ahead = resets - now
   if (ahead < DAY) return time
   if (ahead < 7 * DAY) return `${WEEKDAYS[local.getUTCDay()]} ${time}`
   return `${MONTHS[local.getUTCMonth()]} ${local.getUTCDate()} ${time}`
+}
+
+/** A time a row says: its moment, and the words it is said in. */
+export interface SaidTime { at: number; said: string }
+/** Those moments as [resetWhen] says them now. */
+export const timesSaid = (moments: ReadonlyArray<number | undefined>, now: number, clock: Parameters<typeof resetWhen>[2]): SaidTime[] =>
+  moments.flatMap((at) => at === undefined ? [] : [{ at, said: resetWhen(at, now, clock) }])
+/** How much longer one moment can read in another computer's clock: `Dec 9 03:45`, `Dec 10 12:45 pm`. */
+export const SAID_GROWS = 4
+/** [text] from another computer with each of its [times] in this one's clock (#5661). */
+export function inClock(text: string, times: readonly SaidTime[], now: number, clock: Parameters<typeof resetWhen>[2]): string {
+  if (times.length === 0) return text
+  const here = new Map(times.map(({ at, said }) => [said, resetWhen(at, now, clock)]))
+  const any = [...here.keys()].sort((a, b) => b.length - a.length).map((said) => said.replace(/[^\w\s]/g, '\\$&')).join('|')
+  return text.replace(new RegExp(`(?<![\\w:])(?:${any})(?![\\w:])`, 'g'), (said) => here.get(said)!)
 }
 
 const KINDS: ReadonlySet<string> = new Set<QuotaKind>(['session', 'weekly', 'model', 'usage', 'credits', 'spend', 'monthly', 'spend-limit', 'team'])

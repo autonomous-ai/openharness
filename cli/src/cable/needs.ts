@@ -11,6 +11,7 @@ import type { RowKind } from './noticeFrames.js'
 import { clarifies, type NoticeRules } from './noticeRules.js'
 import { REPLY_SESSION, type NeedCard, type PinAnswer, type ReplyPin } from './notices.js'
 import type { ReviewQuestion } from './questionInbox.js'
+import { inClock, type SaidTime } from './quotaStop.js'
 import type { RemoteCard, RemoteRow } from './remoteNotices.js'
 import { roundDrawable } from './roundGlyphs.js'
 
@@ -37,6 +38,11 @@ export interface NeedRow {
    *  carries it. */
   pick?: boolean
   where: string
+  /** Its id on the computer it is from, where that is another. No frame carries it. */
+  theirs?: string
+  /** The times its text and labels say, which a dial of another computer says in its own clock (#5661). No frame carries
+   *  them. */
+  times?: readonly SaidTime[]
   /** The monotonic time it last became new. None: it neither rings nor takes the screen. */
   newAt?: number
   /** Whether it may take the screen: false only for a card whose agent proceeds. A card, a wait, a pane question, a
@@ -75,6 +81,8 @@ export interface NeedsDeps {
   claimed(id: string): boolean
   now(): number                    // monotonic ms
   clock(): number                  // wall-clock ms: a card's age is told by it
+  /** This computer's clock as its dial says a time. */
+  zone(): Parameters<typeof inClock>[3]
   uuid(): string
   rules: NoticeRules
   /** The first time of each pane question or dialog and quota stop, kept across a restart of the daemon (needsFile.ts,
@@ -82,7 +90,7 @@ export interface NeedsDeps {
    *  (noticeFile.ts). A wait and a stopped turn keep none: a wait's words come from its hook's ask alone
    *  (hosts/observed.ts asked), and a stop from the core's one agent_deleted or the outside agent's exit, each told once,
    *  so after a restart one with the same words is a new one. */
-  times: Pick<NeedsFile, 'opened' | 'moved' | 'closed'>
+  times: Pick<NeedsFile, 'knows' | 'opened' | 'moved' | 'closed'>
 }
 
 /** A quota stop's row id (#5343): `u` and 8 hex, apart from a card's, a wait's (`w`), a pane question's (`q`) and a pane
@@ -92,10 +100,11 @@ export const QUOTA_ROW_ID = /^u[0-9a-f]{8}$/
  *  question to read. */
 export const DIALOG_ROW_ID = /^d[0-9a-f]{8}$/
 
-/** An agent stopped on its usage quota, as the devices tell it (#5343). [line]: the row's text (quotaLine). [host]: where
- *  it is when no list says. [session]: `<engine>:<sessionId>`, when the stop named one: Reply needs it. [rings]: whether
- *  it may sound now (Notices.sounds), which counts it, so it is asked only for a new entry with a dial attached. */
-export interface QuotaAsk { line: string; host: string; session?: string; rings(): boolean }
+/** An agent stopped on its usage quota, as the devices tell it (#5343). [line]: the row's text (quotaLine), [times] those it
+ *  says. [host]: where it is when no list says. [session]: `<engine>:<sessionId>`, when the stop named one: Reply needs it.
+ *  [rings]: whether it may sound now (Notices.sounds), which counts it, so it is asked only for a new entry with a dial
+ *  attached. */
+export interface QuotaAsk { line: string; times?: readonly SaidTime[]; host: string; session?: string; rings(): boolean }
 
 /** How far apart a Claude Code quota stop's two reports are one stop's (#5343): Harness's own hook (its turn's failure, or a
  *  Harness pane's ordinary end) and the harness-device plugin's StopFailure report run side by side at that stop, the
@@ -105,11 +114,23 @@ export interface QuotaAsk { line: string; host: string; session?: string; rings(
 export const QUOTA_TURN_MS = 30_000
 
 /** Claude Code's usage-limit menu in a pane (#5326): the question as the core asked it, which a pick answers in those words,
- *  each row's label as read, and the card's choices. */
-export interface PaneMenu { question: ReviewQuestion; labels: Record<MenuKey, string>; opts: MenuOpt[] }
+ *  each row's label as read, the card's choices, and the reset its wait row names, when it names one. */
+export interface PaneMenu { question: ReviewQuestion; labels: Record<MenuKey, string>; opts: MenuOpt[]; resets?: number; times?: readonly SaidTime[] }
 /** What a pick on a menu row of [agentId] does: upgrade sends nothing; stop or wait answers that question with that label. */
 export type MenuPick = { key: 'upgrade'; agentId: string }
   | { key: 'stop' | 'wait'; agentId: string; requestId: string; question: ReviewQuestion; label: string }
+
+/** Where `Switch to` or `Go back to` on an agent's row goes (#5661): [to] is the account its label names, and [mayEnd] how
+ *  many background commands its line says will stop. */
+export interface ChoiceGo { action: 'switch' | 'back'; to: string; mayEnd: number }
+/** An agent at its account's limit, as the devices tell it (#5661). [stop]: that limit's id. [go]: none where there is
+ *  nowhere to go. [words]: the line and its choices as they are now, with Claude Code's own menu when it is open in the pane.
+ *  [host] and [rings]: as a QuotaAsk's. */
+export interface ChoiceAsk { stop: string; go?: ChoiceGo; host: string; words(menu?: PaneMenu): { line: string; opts: MenuOpt[]; times?: readonly SaidTime[] }; rings(): boolean }
+/** What a pick on that row does: goes there, or leaves the limit as it is. [menu]: the rows of Claude Code's own menu, which
+ *  the button said it would answer. */
+export type ChoicePick = { key: 'stop'; agentId: string; stop: string; go: ChoiceGo }
+  | { key: 'wait'; agentId: string; stop: string; menu?: string[] }
 
 /** A quota stop's row just made (Needs.quotaNew): its id, when it rang if it did, and its line, which a dial whose firmware
  *  is older than `needs` is told as its failed turn's words. */
@@ -152,7 +173,7 @@ export function cardAct(card: NeedCard, deps: Pick<NeedsDeps, 'voice' | 'clarify
 type Routes = Map<string, { at: number; takes: boolean }>
 
 /** [hidden]: the person cleared its row from a dial (needs.ignore), until its prompt is over. */
-interface Asked { id: string; text: string; at: number; newAt?: number; hidden?: true }
+interface Asked { id: string; text: string; times?: readonly SaidTime[]; at: number; newAt?: number; hidden?: true }
 /** [prompt]: how many prompts its hook asked. The entry lives while its agent waits, through prompts with the same words
  *  too, so this tells the next prompt, which ends the mark. [came]: its [newAt] on the account's dials elsewhere, which no
  *  window here covers. */
@@ -168,6 +189,13 @@ interface Quota extends Asked { host: string; session?: string; made: number; me
  *  StoppedAsk's. */
 interface Stopped { id: string; at: number; newAt?: number; engine: string; where: string; agent: string }
 
+/** One a limit, kept once it closed, so that the same limit told again neither rings nor is new (#5661). It has two rows: on
+ *  a dial that picks, one whose id is of what its choices do ([choiceRow]), so a press on an older one does nothing; on the
+ *  others its line alone, as [id]. [newAt] is the first's and [plainAt] the second's: either kind of dial may have rung for
+ *  the quota row or the menu before it. [base]: the row a dial that picks may have rung for already. [picked]: the row a pick
+ *  was taken on. */
+interface Choice extends ChoiceAsk { id: string; base: string; at: number; made: number; newAt?: number; plainAt?: number; closed?: true; hidden?: true; picked?: string }
+
 export class Needs {
   /** What each outside agent's hook says it waits on, its row kept through a window's tab that covers it. */
   private readonly open = new Map<string, Wait>()
@@ -177,6 +205,8 @@ export class Needs {
   /** Each agent's quota stop, by the devices' agent id. Not in [panes]: a pane question's close and its agent's next
    *  question replace that map's entry, and a quota stop stays beside them until its agent's next turn (#5343). */
   private readonly quotas = new Map<string, Quota>()
+  /** Each agent's last limit with a choice (#5661). While it is open it stands for its quota row and its menu. */
+  private readonly choices = new Map<string, Choice>()
   /** Each stopped turn's row, by its key: the shell its pane left, or the outside agent's id. It outlives its agent until
    *  it is opened, cleared or its place goes (#5545), so it is kept apart from the rows its agent's list ends. */
   private readonly stops = new Map<string, Stopped>()
@@ -228,7 +258,7 @@ export class Needs {
    *  not pick keeps that row as it is. That need was told already: 'same'. [follows]: a queued question that follows its
    *  agent's open queued question in the same turn (#5520). It takes that entry in place ('kept'): the row's id, time and
    *  ring stay, so a dial's record of the first ring holds and nothing rings again, and a row the person cleared comes
-   *  back, quiet. */
+   *  back, quiet. A menu that comes while its agent's limit has a choice open is that row's: 'same' (#5661). */
   pane(agentId: string, requestId: string, text: string, kind: 'question' | 'dialog' = 'question',
     { menu, follows = false }: { menu?: PaneMenu; follows?: boolean } = {}): 'rang' | 'quiet' | 'same' | 'kept' {
     const held = this.panes.get(agentId)
@@ -243,22 +273,31 @@ export class Needs {
     const now = this.deps.now()
     const quota = menu && this.quotas.get(agentId)
     if (quota) quota.menu = true
-    const newAt = quota ? quota.newAt : this.attachedAt !== undefined && now - this.attachedAt >= PANE_SETTLE_MS ? now : undefined
+    const chosen = menu !== undefined && this.choiceOpen(agentId)
+    const newAt = chosen ? undefined : quota ? quota.newAt : this.attachedAt !== undefined && now - this.attachedAt >= PANE_SETTLE_MS ? now : undefined
     // Known after a restart by its request's id, not by its text: a dialog's line is fixed, so two dialogs of one agent
     // read the same. A Harness pane's id the core makes of the session and what the pane asks (lib/questionController.ts
     // questionRequestId, dialogRequestId). A startup dialog outside a pane (#5624) is `<agent>:<kind>:<n>`, n a count
     // of that run (hosts/dialogLook.ts seen) that starts again with the process: only the first dialog of a run keeps
     // its id across a restart, and a later one still open reads as new.
     const at = this.deps.times.opened(`q:${agentId}`, requestId, this.deps.clock())
-    this.panes.set(agentId, { request: requestId, id, text, at, newAt, ...(menu && { menu }), ...(quota && { replaces: quota.id }) })
-    if (quota) return 'same'
+    this.panes.set(agentId, { request: requestId, id, text, at, newAt, ...(menu && { menu, times: menu.times }), ...(quota && { replaces: quota.id }) })
+    if (quota || chosen) return 'same'
     return newAt === undefined ? 'quiet' : 'rang'
   }
 
-  /** A pick on that menu row (needs.pick): none for another row, a key it does not have, or while a pick of stop or wait
-   *  is on its way or came back, so a second Send, from any dial, types nothing. Upgrade sends nothing: the row says where
-   *  it is done, and stop or wait may still be picked. */
-  pick(id: string, key: string): MenuPick | undefined {
+  /** A pick on that menu row, or on that of an agent's limit (needs.pick): none for another row, a key it does not have, or
+   *  while a pick of stop or wait is on its way or came back, so a second Send, from any dial, types nothing. Upgrade sends
+   *  nothing: the row says where it is done, and stop or wait may still be picked. */
+  pick(id: string, key: string): MenuPick | ChoicePick | undefined {
+    for (const [agentId, choice] of this.choices) {
+      const { stop, go } = choice
+      if (choice.closed || choice.picked === id || this.choiceRow(agentId, choice) !== id) continue
+      if (key === 'stop' ? !go : key !== 'wait') return undefined
+      choice.picked = id
+      const menu = this.menuOf(agentId)?.menu?.question.options
+      return key === 'stop' ? { key, agentId, stop, go: go! } : { key: 'wait', agentId, stop, ...(menu && { menu: [...menu] }) }
+    }
     for (const [agentId, pane] of this.panes) {
       if (pane.id !== id) continue
       if (!pane.menu || pane.picked || !isMenuKey(key)) return undefined
@@ -273,8 +312,9 @@ export class Needs {
   }
 
   /** What came of that row's pick: typed, the row waits for the menu's close; refused, the menu closed or changed in the
-   *  pane, and the row says so. */
+   *  pane, and the row says so. A limit's choice that was not taken may be picked again. */
   picked(id: string, sent: boolean): void {
+    for (const choice of this.choices.values()) if (choice.picked === id && !sent) delete choice.picked
     for (const pane of this.panes.values()) {
       if (pane.id !== id || pane.picked !== 'sending') continue
       pane.picked = 'done'
@@ -292,22 +332,28 @@ export class Needs {
    *  its StopFailure many times a minute for one limit (anthropics/claude-code#91419). Another line is a new entry under a
    *  new id in its place, as a new card for an agent replaces its old one. It rings only with a dial attached and within
    *  the notify limits ([rings]); past them it is shown quiet. Made while Claude Code's usage-limit menu is up in its pane,
-   *  it is for a dial that does not pick alone: on one that picks, the menu's row stands for the stop (#5326). */
+   *  it is for a dial that does not pick alone: on one that picks, the menu's row stands for the stop (#5326). Made while its
+   *  limit has a choice open, it is that row's on every dial: 'same' (#5661). */
   quota(agentId: string, ask: QuotaAsk): 'rang' | 'quiet' | 'same' {
     if (this.quotas.get(agentId)?.text === ask.line) return 'same'
-    const now = this.deps.now()
-    const newAt = this.attachedAt !== undefined && ask.rings() ? now : undefined
+    const now = this.deps.now(), chosen = this.choiceOpen(agentId)
+    const newAt = !chosen && this.attachedAt !== undefined && ask.rings() ? now : undefined
     this.quotas.set(agentId, {
       id: `u${this.deps.uuid().slice(0, 8)}`, text: ask.line, at: this.deps.times.opened(`u:${agentId}`, ask.line, this.deps.clock()),
-      newAt, host: ask.host, made: now,
+      newAt, times: ask.times, host: ask.host, made: now,
       ...(ask.session !== undefined && { session: ask.session }),
       ...(this.panes.get(agentId)?.menu && { menu: true as const }),
     })
+    if (chosen) return 'same'
     return newAt === undefined ? 'quiet' : 'rang'
   }
 
-  /** That agent's quota row made within QUOTA_TURN_MS: its id, when it rang if it did, and its line. */
+  /** That agent's quota row, or its limit's, made within QUOTA_TURN_MS: its id, when it rang if it did, and its line. */
   quotaNew(agentId: string): QuotaNew | undefined {
+    const choice = this.choices.get(agentId)
+    if (choice && !choice.closed) {
+      return this.deps.now() - choice.made <= QUOTA_TURN_MS ? { id: choice.id, newAt: choice.plainAt, line: choice.words().line } : undefined
+    }
     const quota = this.quotas.get(agentId)
     return quota && this.deps.now() - quota.made <= QUOTA_TURN_MS ? { id: quota.id, newAt: quota.newAt, line: quota.text } : undefined
   }
@@ -320,6 +366,63 @@ export class Needs {
     this.quotas.delete(agentId)
     this.deps.times.closed(`u:${agentId}`)
     return true
+  }
+
+  /** That agent is at its account's limit, with what may be done (#5661): one row for the limit, in the place of its quota row
+   *  and of Claude Code's menu, whichever came first. It rings once a limit, also across a restart of the daemon, and where
+   *  one of those two rang for it already, it doesn't: a limit told before is 'same'. What it says may change while it is
+   *  open. */
+  choice(agentId: string, ask: ChoiceAsk): 'rang' | 'quiet' | 'same' {
+    const held = this.choices.get(agentId), key = `c:${agentId}`
+    if (held?.stop === ask.stop) {
+      if (held.closed) held.newAt = held.plainAt = undefined
+      Object.assign(held, ask, { go: ask.go, closed: undefined, picked: undefined })
+      return 'same'
+    }
+    // The rows of the limit before, still open, are none of this one's.
+    const before = held !== undefined && !held.closed
+    const quota = before ? undefined : this.quotas.get(agentId), menu = before ? undefined : this.menuOf(agentId)
+    const told = this.deps.times.knows(key, ask.stop)
+    const now = !told && !(quota && (menu || !this.menuOf(agentId))) && this.attachedAt !== undefined && ask.rings() ? this.deps.now() : undefined
+    const first = menu ?? quota, id = quota?.id ?? `u${this.deps.uuid().slice(0, 8)}`
+    this.choices.set(agentId, {
+      ...ask, id, base: first?.id ?? id, made: this.deps.now(), at: this.deps.times.opened(key, ask.stop, this.deps.clock()),
+      newAt: told ? undefined : first ? first.newAt : now, plainAt: told ? undefined : quota ? quota.newAt : now,
+    })
+    return now !== undefined ? 'rang' : first || told ? 'same' : 'quiet'
+  }
+
+  /** That agent's limit asks nothing now, or with [stop], only while it is that limit: it was answered or is over, and its
+   *  quota row and its menu with it. With no [stop] the agent is gone, and its last limit with it. */
+  choiceClosed(agentId: string, stop?: string): void {
+    const choice = this.choices.get(agentId)
+    if (!choice || stop !== undefined && choice.stop !== stop) return
+    this.settled(agentId)
+    choice.closed = true
+    if (stop !== undefined) return
+    this.choices.delete(agentId)
+    this.deps.times.closed(`c:${agentId}`)
+  }
+
+  private choiceOpen(agentId: string): boolean {
+    const choice = this.choices.get(agentId)
+    return choice !== undefined && !choice.closed
+  }
+
+  private menuOf(agentId: string): Pane | undefined {
+    const pane = this.panes.get(agentId)
+    return pane?.menu && pane
+  }
+
+  private choiceRow(agentId: string, { stop, go }: Choice): string {
+    return questionRowId([stop, go?.action, go?.to, go?.mayEnd, this.menuOf(agentId)?.request].join(' '))
+  }
+
+  /** Neither its quota row nor its menu's comes back for this limit. */
+  private settled(agentId: string): void {
+    this.quotaClosed(agentId)
+    const menu = this.menuOf(agentId)
+    if (menu) menu.hidden = true
   }
 
   /** A turn stopped with no end at [key]. While that key's row is open it is the same stop: no second ring. It rings only
@@ -383,6 +486,12 @@ export class Needs {
   ignore(id: string, kind: 'wait' | 'pane'): boolean {
     // A quota row goes for good: nothing is left open where it was asked, and the agent's next stop is a row again.
     if (kind === 'pane') {
+      for (const [agentId, choice] of this.choices) {
+        if (choice.closed || choice.id !== id && this.choiceRow(agentId, choice) !== id) continue
+        if (choice.hidden) return false
+        this.settled(agentId)
+        return choice.hidden = true
+      }
       for (const [agentId, quota] of this.quotas) if (quota.id === id) return this.quotaClosed(agentId)
     }
     for (const entry of (kind === 'wait' ? this.open : this.panes).values()) {
@@ -417,9 +526,11 @@ export class Needs {
       // The row it took the place of is named until it goes, and held only until then (remoteNotices.ts).
       const replaced = row.replaces === undefined ? undefined : held.get(row.replaces)
       if (replaced) this.took.set(row.row, replaced.newAt)
+      const here = (text: string): string => row.times ? inClock(text, row.times, this.deps.clock(), this.deps.zone()) : text
       return {
-        id: row.row, agentId: row.agentId, engine: row.agent.engine ?? '', text: row.line, at: row.at,
-        kind: row.kind === 'wait' ? 'wait' : 'pane', remote: row.kind, act: row.act, ...(row.opts && { opts: row.opts }),
+        id: row.row, theirs: row.id, agentId: row.agentId, engine: row.agent.engine ?? '', text: here(row.line), at: row.at,
+        kind: row.kind === 'wait' ? 'wait' : 'pane', remote: row.kind, act: row.act,
+        ...(row.opts && { opts: row.opts.map(({ key, label }) => ({ key, label: here(label) })) }),
         ...(row.pick !== undefined && { pick: row.pick }), ...(row.replaces !== undefined && { replaces: row.replaces }),
         where: dialText(row.where ? `${row.where} · ${machine}` : machine, WHERE_MAX),
         newAt: this.took.has(row.row) ? this.took.get(row.row) : newAt, takes: true,
@@ -450,14 +561,14 @@ export class Needs {
   }
 
   private paneRows(): NeedRow[] {
-    const panes = [...this.panes].filter(([, { hidden }]) => !hidden).map(([agentId, pane]) => {
+    const panes = [...this.panes].filter(([agentId, { hidden, menu }]) => !hidden && !(menu && this.choiceOpen(agentId))).map(([agentId, pane]) => {
       const row = this.prompt('pane', agentId, 'harness', pane, pane.menu ? 'm' : '')
       return pane.menu
         ? { ...row, opts: pane.menu.opts, pick: true, ...(pane.replaces !== undefined && { replaces: pane.replaces }) } : row
     })
     // A quota row has Reply where a card's words reach its agent, by the same route (#5343): never Clarify, as nothing
     // was asked.
-    const quotas = [...this.quotas].map(([agentId, quota]) => {
+    const quotas = [...this.quotas].filter(([agentId]) => !this.choiceOpen(agentId)).map(([agentId, quota]) => {
       const row = this.prompt('pane', agentId, quota.host, quota,
         quota.session !== undefined && this.takes(this.voices, agentId, (id) => this.deps.voice(id)) ? 'v' : '')
       return quota.menu ? { ...row, pick: false } : row
@@ -466,14 +577,22 @@ export class Needs {
     const stops = [...this.stops].map(([key, { id, at, newAt, engine, where }]): NeedRow => ({
       id, agentId: key, engine, text: STOPPED_LINE, at, kind: 'pane', act: '', where, newAt, takes: true,
     }))
-    return [...panes, ...quotas, ...stops]
+    const choices = [...this.choices].filter(([, { closed, hidden }]) => !closed && !hidden).flatMap(([agentId, choice]): NeedRow[] => {
+      const { line: text, opts, times } = choice.words(this.menuOf(agentId)?.menu), { at, host } = choice
+      return [
+        { ...this.prompt('pane', agentId, host, { id: choice.id, text, times, at, newAt: choice.plainAt }), pick: false },
+        { ...this.prompt('pane', agentId, host, { id: this.choiceRow(agentId, choice), text, times, at, newAt: choice.newAt }, 'm'),
+          opts, pick: true, replaces: choice.base },
+      ]
+    })
+    return [...panes, ...quotas, ...choices, ...stops]
   }
 
   /** A row with no button but a quota row's and the usage-limit menu's: it is answered where it is asked (P19). */
-  private prompt(kind: 'wait' | 'pane', agentId: string, host: string, { id, text, at, newAt }: Asked, act: NeedRow['act'] = ''): NeedRow {
+  private prompt(kind: 'wait' | 'pane', agentId: string, host: string, { id, text, times, at, newAt }: Asked, act: NeedRow['act'] = ''): NeedRow {
     return {
       id, agentId, engine: this.deps.engineOf(agentId), text: noticeSummary(text), at, kind, act,
-      where: this.where(agentId, host), newAt, takes: true,
+      where: this.where(agentId, host), newAt, takes: true, ...(times?.length && { times }),
     }
   }
 
@@ -519,6 +638,16 @@ const TOLD_MAX = 64
  *  emoji as '?', an id nothing has. */
 const keeps = (id: string, max: number): boolean =>
   id !== '' && Buffer.byteLength(id) <= max && !/[\u0000-\u001f\ud800-\udfff]/u.test(id)
+
+/** An agent's name and where it runs, as the Pro's header holds them beside Dismiss and the count of its rows, about
+ *  HEADER_CHARS letters: the agent's is cut first, down to a few, as the name is what says which computer it is on. */
+const HEADER_CHARS = 23, HEADER_NAME_LEAST = 6, HEADER_MAX_BYTES = 39
+function nameOn(name: string, machine: string): string {
+  if (!name || !machine) return name
+  const letters = [...name], room = Math.max(HEADER_NAME_LEAST, HEADER_CHARS - [...machine].length - ' · '.length)
+  const agent = letters.length <= room ? name : `${letters.slice(0, room - 1).join('').trimEnd()}…`
+  return dialText(`${agent} · ${machine}`, HEADER_MAX_BYTES)
+}
 
 /** One dial's rows: what it was told of them decides what its next frame rings and opens. One a session. */
 export class NeedsDial {
@@ -585,7 +714,8 @@ export class NeedsDial {
     const items = shown.map((row) => {
       const { name, machine } = who(row.agentId)
       return {
-        id: row.id, agentId: row.agentId, name, machine, engine: dialText(row.engine, ENGINE_MAX), text: row.text,
+        // The Pro draws where a row is only on one with no button.
+        id: row.id, agentId: row.agentId, name: row.remote && row.opts ? nameOn(name, machine) : name, machine, engine: dialText(row.engine, ENGINE_MAX), text: row.text,
         ageS: Math.min(ages ? AGE_MAX_S : DAY_S, Math.max(0, Math.floor((clock - row.at) / 1000))), kind: row.kind, act: row.act,
         ...(row.opts && { opts: row.opts }),
         where: row.where, ...(this.rings(row) && { ring: true }), ...(this.takes(row) && { take: true }),
@@ -648,6 +778,8 @@ export class NeedsDial {
     const told = this.told.get(row.id) ?? (this.newHere(row) ? {} : undefined)
     if (!told) return
     if (this.newHere(row)) told.rang = row.newAt
+    // An agent's limit is another row as its choices change (#5661), each in the place of the same first one.
+    if (row.replaces !== undefined && told.rang !== undefined) this.told.set(row.replaces, { ...this.told.get(row.replaces), rang: told.rang })
     this.told.delete(row.id)
     this.told.set(row.id, told)
     this.trim()

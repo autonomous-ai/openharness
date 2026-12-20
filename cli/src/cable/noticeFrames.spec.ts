@@ -128,6 +128,11 @@ describe('parseRowCard', () => {
     { name: 'refuses no pick on the menu', value: menu({ pick: false }), want: null },
     { name: 'refuses a pick on a wait', value: row({ id: 'w0a1b2c3d', kind: 'wait', act: '', pick: false }), want: null },
     { name: 'refuses a pick that is not a boolean', value: menu({ pick: 'yes' }), want: null },
+    { name: 'reads the times a row says, for this computer to say in its own clock', value: row({ times: [{ at: 1, said: '3:45 pm' }, { at: 2, said: 'Dec 20 03:45' }] }),
+      want: row({ times: [{ at: 1, said: '3:45 pm' }, { at: 2, said: 'Dec 20 03:45' }] }) },
+    ...[[], Array(3).fill({ at: 1, said: '3:45 pm' }), '3:45 pm', [null], [{ at: 1.5, said: '3:45 pm' }], [{ at: 9e15, said: '3:45 pm' }], [{ at: 1 }],
+      [{ at: 1, said: 'hit its limit' }], [{ at: 1, said: '' }]].map((times) =>
+      ({ name: `refuses the times ${JSON.stringify(times)}`, value: row({ times }), want: null })),
     { name: 'refuses replaces on a quota row', value: row({ replaces: 'u0a1b2c3e' }), want: null },
     { name: 'refuses replaces naming a row not a quota row', value: menu({ replaces: 'q0a1b2c3e' }), want: null },
     { name: 'refuses replaces that is not text', value: menu({ replaces: 7 }), want: null },
@@ -171,8 +176,8 @@ describe("a dial host's frame of another computer's largest rows", () => {
     const needs = new Needs({
       cards: () => [], remote: () => [], remoteRows: () => remote.remoteRows().map((each) => ({ row: each, machine: WIDE.repeat(39), newAt: 1 })),
       listed: () => true, voice: () => true, clarify: () => false, place: () => '', engineOf: () => 'claude', claimed: () => false,
-      now: () => 1, clock: () => 1, uuid: () => '', rules: { clarify: false },
-      times: { opened: (_key, _what, at) => at, moved: () => {}, closed: () => {} },
+      zone: () => ({ h24: false, offsetMin: () => 0 }), now: () => 1, clock: () => 1, uuid: () => '', rules: { clarify: false },
+      times: { knows: () => false, opened: (_key, _what, at) => at, moved: () => {}, closed: () => {} },
     })
     const dial = new NeedsDial()
     dial.greeted(0)
