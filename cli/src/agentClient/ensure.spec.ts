@@ -630,6 +630,18 @@ describe('harness ensure: the account in use (#5661)', () => {
     expect([...h.out, ...h.err].join('\n')).not.toContain(WORK)
   })
 
+  it('that could not be read: starts a new one on System default, and says so', async () => {
+    writeFileSync(join(dir, 'machine-name'), 'Mac Studio\n')
+    const h = starting(new FakeDaemon(), { newAgentsHome: 7 }), line = 'Couldn\'t read the accounts on Mac Studio, so lamp starts on System default.'
+    expect(await ensureCommand(args([], 'claude'), h.deps)).toBe(EXIT.ok)
+    expect(h.sent[2]!.payload).not.toHaveProperty('claudeHome')
+    expect(h.err).toEqual([line])
+    expect(h.json()).toMatchObject({ result: 'new', id: 'new1', accountUnread: true })
+    const read = starting(new FakeDaemon(), { newAgentsHome: null })
+    await ensureCommand(args(['--fresh'], 'claude'), read.deps)
+    expect([read.err, 'accountUnread' in read.json()]).toEqual([[], false])
+  })
+
   it('starts nothing when its folder is gone, and says why', async () => {
     const h = starting(new FakeDaemon(), { missing: true, name: null, number: 1 })
     expect(await ensureCommand(args([], 'claude'), h.deps)).toBe(EXIT.failed)

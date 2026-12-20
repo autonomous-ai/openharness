@@ -16,11 +16,11 @@ function machine(answer: Json | (() => Promise<Json>)) {
 }
 
 describe('the account in use', () => {
-  it('is its engine\'s, in the field agent_create takes, asked once and for 2 s at most', async () => {
+  it('is its engine\'s, in the field agent_create takes, asked once and for 10 s at most', async () => {
     const both = machine(engines({ newAgentsHome: WORK }, { newAgentsHome: TEAM }))
     expect(await accountInUse(both, 'claude')).toEqual({ claudeHome: WORK })
     expect(await accountInUse(both, 'codex')).toEqual({ codexHome: TEAM })
-    expect(both.asked).toEqual([['accounts_list', { newAgents: true }, 2_000], ['accounts_list', { newAgents: true }, 2_000]])
+    expect(both.asked).toEqual([['accounts_list', { newAgents: true }, 10_000], ['accounts_list', { newAgents: true }, 10_000]])
   })
 
   it('is no folder for System default', async () => {
@@ -36,14 +36,22 @@ describe('the account in use', () => {
 
   it.each<[string, Json | (() => Promise<Json>)]>([
     ['an older Harness', { error: 'UNSUPPORTED' }],
+    ['an older one whose line takes no such request', { error: 'E2EE_REQUIRED' }],
+    ['someone else\'s machine', { error: 'OWNER_REQUIRED' }],
+  ])('is System default with %s, which has none to tell', async (_, answer) => {
+    expect(await accountInUse(machine(answer), 'claude')).toEqual({})
+  })
+
+  it.each<[string, Json | (() => Promise<Json>)]>([
     ['a service that is down', { error: 'SERVICE_UNAVAILABLE' }],
     ['accounts it can\'t read', { error: 'INTERNAL' }],
     ['no answer in time', async () => { throw new Error(`no answer about ${WORK}`) }],
     ['another engine\'s alone', { engines: [{ engine: 'codex', newAgents: 'x1', newAgentsHome: TEAM }] }],
     ['an answer of another shape', { engines: 'none' }],
     ['rows of another shape', { engines: [null, 'claude', { engine: 'claude', newAgentsHome: 7 }] }],
-  ])('is none with %s: the start goes on as today', async (_, answer) => {
-    expect(await accountInUse(machine(answer), 'claude')).toEqual({})
+    ['a row that says nothing of it', { engines: [{ engine: 'claude', newAgents: 'c1' }] }],
+  ])('is not known with %s', async (_, answer) => {
+    expect(await accountInUse(machine(answer), 'claude')).toBeNull()
   })
 
   it.each<[string, Json, string]>([

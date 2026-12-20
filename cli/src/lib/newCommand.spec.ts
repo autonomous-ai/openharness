@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { EventEmitter } from 'node:events'
-import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { machineChoices, newAgentPayload, newCommand, NewUsageError, parseNewArgs, resolveNewMachine, trustAsked, type NewCommandDeps, type NewSocket } from './newCommand.js'
@@ -1338,24 +1338,54 @@ describe('harness new: the account in use (#5661)', () => {
     expect(types(theirs)).toEqual(['machine_select', 'agent_create'])
   })
 
-  it('starts as before when the accounts are refused or do not answer', async () => {
+  it('starts on System default when the accounts are refused or do not answer, and says so but for an older Harness', async () => {
     for (const answer of [{ error: 'UNSUPPORTED', detail: WORK }, { error: 'SERVICE_UNAVAILABLE' }, null]) {
+      const line = answer?.error === 'UNSUPPORTED' ? [] : ['Couldn\'t read the accounts on Mac mini, so kid starts on System default.']
       const socket = machine(answer, { connected: there })
       const d = deps(['claude', '--machine', 'mini', 'kid'], socket)
       expect(await newCommand(d)).toBe(0)
       expect(created(socket)).not.toHaveProperty('claudeHome')
       expect(d.out).toEqual(['Created kid on Mac mini.', 'Open it in Harness with ⌘O.',
         'Read it: harness show --machine mini kid · wait for it: harness wait --machine mini kid'])
-      expect(d.err).toEqual([])
+      expect(d.err).toEqual(line)
+      const json = deps(['claude', '--machine', 'mini', 'kid', '--json'], machine(answer, { connected: there }))
+      expect(await newCommand(json)).toBe(0)
+      expect(json.err).toEqual(line)
+      expect(JSON.parse(json.out[0]!)).toEqual({ ok: true, machineId: 'm1', agent: { id: 'a1', name: 'kid' }, ...(line.length ? { accountUnread: true } : {}) })
     }
   })
 
-  it('waits 2 s for the accounts, not as long as for a start', async () => {
+  it('says that the accounts were not read of this computer by its name, to an agent too, and only of what starts', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'new-unread-')), down = { error: 'SERVICE_UNAVAILABLE' }
+    writeFileSync(join(dataDir, 'machine-name'), 'Mac Studio\n')
+    try {
+      const line = 'Couldn\'t read the accounts on Mac Studio, so kid starts on System default.'
+      const agents = deps(['claude', 'p', '--name', 'kid', '--', 'go'], machine(down), { dataDir, origin: async () => agentStarting().origin })
+      expect([await newCommand(agents), agents.err]).toEqual([0, [line]])
+      const refused = deps(['claude', 'kid'], machine(down, { create: { state: 'failed', failure: { code: 'INVALID_CWD' } } }), { dataDir })
+      expect([await newCommand(refused), refused.err]).toEqual([1, ['That folder does not exist on the machine.']])
+      // Its engine is being installed: it starts by itself, and nobody is told later.
+      const install = { state: 'pending', held: { service: 'install', detail: 'Installing Claude Code.' } }
+      for (const json of [[], ['--json']]) {
+        const socket = new FakeSocket((frame) => frame.type === 'accounts_list' ? down : frame.type.startsWith('agent_create') ? install : null, here)
+        let at = 0
+        const d = deps(['claude', 'p', '--name', 'kid', ...json, '--', 'go'], socket, { dataDir, now: () => at, sleep: async (ms) => { at += ms }, origin: async () => agentStarting().origin })
+        expect(await newCommand(d)).toBe(0)
+        expect(d.err).toContain(line)
+        if (json.length) expect(JSON.parse(d.out[0]!)).toMatchObject({ pending: true, accountUnread: true })
+      }
+      // With no account of its engine there is none to read.
+      const other = deps(['opencode', 'kid'], machine(down), { dataDir })
+      expect([await newCommand(other), other.err]).toEqual([0, []])
+    } finally { rmSync(dataDir, { recursive: true, force: true }) }
+  })
+
+  it('waits 10 s for the accounts, as the Desktop does, and not as long as for a start', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
       const socket = machine(null)
       const code = newCommand(deps(['claude'], socket, { timeoutMs: undefined }))
-      await vi.advanceTimersByTimeAsync(1_999)
+      await vi.advanceTimersByTimeAsync(9_999)
       expect(types(socket)).toEqual(['machine_select', 'accounts_list'])
       await vi.advanceTimersByTimeAsync(1)
       expect(await code).toBe(0)
