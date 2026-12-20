@@ -78,10 +78,10 @@ export function labelOf({ home, name, number }: Pick<Account, 'home' | 'name' | 
 
 const isCalled = (account: Account, label: string): boolean => labelOf(account).toLowerCase() === label.trim().toLowerCase()
 
-/** The account a tool means by [label], whatever its case and outer spaces. Folders with one key are one account: the first of
- *  them that is signed in, else the first. */
+/** The account a tool means by [label], whatever its case and outer spaces: none that is being added, as no list shows it. Folders
+ *  with one key are one account: the first of them that is signed in, else the first. */
 export function byLabel(accounts: readonly Account[], label: string, isIn: (account: Account) => boolean): Account | 'none' | 'several' {
-  const called = accounts.filter((account) => isCalled(account, label))
+  const called = accounts.filter((account) => !account.adding && isCalled(account, label))
   if (!called.length) return 'none'
   if (!called.every((account) => isSame(account, called[0]))) return 'several'
   return called.find(isIn) ?? called[0]
@@ -101,6 +101,8 @@ export function createLabels(deps: LabelDeps): {
   candidates(engine: AccountEngine): Promise<Candidate[]>
 } {
   const { store, now, log } = deps
+  /** Those there are to a tool: none that is being added. */
+  const listed = (engine: AccountEngine): Account[] => store.list(engine).filter((account) => !account.adding)
 
   /** The agents on each account, by its id. Agents in one home are on one account, so each home is looked at once. */
   async function agentsOn(rows: readonly AgentView[]): Promise<Map<string, AgentView[]>> {
@@ -157,7 +159,7 @@ export function createLabels(deps: LabelDeps): {
     await deps.renew()
     const on = await agentsOn(await deps.rows())
     return { labels: true, engines: await Promise.all(ENGINES.map(async (engine) => {
-      const accounts = store.list(engine), firsts = accounts.filter((account, i) => accounts.findIndex((each) => isSame(each, account)) === i)
+      const accounts = listed(engine), firsts = accounts.filter((account, i) => accounts.findIndex((each) => isSame(each, account)) === i)
       return { engine, accounts: await Promise.all(firsts.map((first) => labelled(accounts.filter((each) => isSame(each, first)), on, agentId))) }
     })) }
   }
@@ -201,7 +203,7 @@ export function createLabels(deps: LabelDeps): {
   }
 
   const candidates = (engine: AccountEngine): Promise<Candidate[]> =>
-    Promise.all(store.list(engine).filter(({ id }) => !deps.leaving(id)).map(async (account): Promise<Candidate> => {
+    Promise.all(listed(engine).filter(({ id }) => !deps.leaving(id)).map(async (account): Promise<Candidate> => {
       const key = lastKey(account)
       return key === null ? { account, identity: { state: 'out' }, windows: null }
         : { account, identity: { state: 'in', key, email: null, organization: null, plan: null }, windows: await deps.reading(engine, key) }
