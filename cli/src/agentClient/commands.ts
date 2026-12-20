@@ -1738,7 +1738,7 @@ export function waitCommand(argv: readonly string[], deps: ClientDeps = {}): Pro
       if (input) for (const t of targets) if (t.frame.id === input.agentId) (input.inputs.find((i) => i.id === after)?.unconfirmed ? unconfirmed : sawWorking).add(t)
       /** Idle looks in a row, on the same turn. */
       const idle = new Map<Target, { turn: string; looks: number }>()
-      /** How long each has been at rest while its switch waits. */
+      /** How long each has been at rest while its switch waits for its turn to end. */
       const rests = new Map<Target, ReturnType<typeof restOf>>()
       /** Idle at its last look with background commands still running: how many, for a timeout to say. */
       const background = new Map<Target, number>()

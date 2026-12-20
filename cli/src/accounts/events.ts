@@ -19,7 +19,7 @@ import { nextAccount, type Candidate } from './rules.js'
 import { askedSince, whichStop, type FoundStop } from './stops.js'
 import type { AccountStore, DefaultsDeps, KeptEvent, NewEvent } from './store.js'
 import { inTime, type createSwitcher } from './switcher.js'
-import type { AccountEngine, AccountState, Identity, LimitWindow, SwitchBy, SwitchWhy } from './types.js'
+import type { AccountEngine, AccountState, Identity, LimitWindow, SwitchBy, SwitchWaits, SwitchWhy } from './types.js'
 
 /** `other`: credits, spend, team or an API key's: a limit no switch answers. */
 export interface LabelledLimit { window: '5h' | 'week' | 'model' | 'other'; model?: string; resetsAt: number | null }
@@ -32,8 +32,8 @@ export interface LabelledAgent {
    *  a switch would take by the last readings. */
   limit?: LabelledLimit & { next: string | null }
   /** A switch on its way, until its message is taken. `to` null: none is chosen yet. `waits`: nothing of the agent is touched yet,
-   *  as its turn has to end first, or another agent's switch. An older Harness doesn't say that. */
-  switching?: { to: string | null; by: SwitchBy; waits?: true }
+   *  and for what. An older Harness doesn't say that. */
+  switching?: { to: string | null; by: SwitchBy; waits?: SwitchWaits }
   /** How its last switch ended, until its next turn begins. */
   lastSwitch?: AccountEvent
 }
@@ -80,7 +80,7 @@ interface Stand { found: FoundStop; at: number; sessionId: string; on: Home }
 interface Its { row: AgentView; runs: boolean; home?: Home; stand?: Stand; begun?: number }
 /** A stop that is being worked. `since`: the last number before that. */
 interface Work { agentId: string; stand: Stand; since: number; over: Promise<void> }
-interface Way { to: string | undefined; by: SwitchBy; waits: boolean }
+interface Way { to: string | undefined; by: SwitchBy; waits: SwitchWaits | null }
 type End = Extract<NewEvent, { by: SwitchBy }>
 
 export function createEvents({ store, switcher, identity, candidates, lookNow, now, log, ...defaults }: EventDeps): {
@@ -220,7 +220,7 @@ export function createEvents({ store, switcher, identity, candidates, lookNow, n
     return {
       id, ...(on === undefined ? {} : { account: on === null || isOnKey(on) ? null : label(on) }),
       ...(limit ? { limit: { ...limit, next: next(limit) } } : {}),
-      ...(way ? { switching: { to: way.to === undefined ? null : label(way.to), by: way.by, ...(way.waits ? { waits: true } : {}) } } : {}),
+      ...(way ? { switching: { to: way.to === undefined ? null : label(way.to), by: way.by, ...(way.waits ? { waits: way.waits } : {}) } } : {}),
       ...(last && last.seq !== begun ? { lastSwitch: told(last) } : {}),
     }
   }

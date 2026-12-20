@@ -86,6 +86,9 @@ export type SwitchWhy = 'draft' | 'commands' | 'other_copy' | 'two_panes' | 'sig
 
 /** Who asked, the first in this order going first: the person, an agent, the automatic setting. */
 export type SwitchBy = 'tap' | 'agent' | 'auto'
+/** What a switch that has touched nothing of its agent yet waits for: the end of the agent's `turn`, which may never be heard of,
+ *  or its place in the `queue`, which always comes. */
+export type SwitchWaits = 'turn' | 'queue'
 
 /** What an agent's row says of its account. A guest or a shared tab may see it, so it holds ids and codes only. `moved`
  *  has `stop` after a limit alone. */

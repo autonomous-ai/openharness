@@ -5,7 +5,7 @@
  */
 import type { AccountEvent, LabelledAgent, LabelledLimit } from '../accounts/events.js'
 import { fields } from '../accounts/shared.js'
-import type { SwitchBy, SwitchWhy } from '../accounts/types.js'
+import type { SwitchBy, SwitchWaits, SwitchWhy } from '../accounts/types.js'
 import type { Daemon } from './daemon.js'
 import { labelIn, until } from './switch.js'
 
@@ -29,6 +29,7 @@ export interface AccountsAnswer { cursor: number; agents: Map<string, LabelledAg
 /** How the limit of each window is called; a model's by its name, where it has one. */
 const LIMITS: Record<Limit['window'], string> = { '5h': '5-hour limit', week: 'weekly limit', model: 'model limit', other: 'usage limit' }
 const BY: Record<SwitchBy, true> = { tap: true, agent: true, auto: true }
+const WAITS: Record<SwitchWaits, true> = { turn: true, queue: true }
 const WHY: Record<SwitchWhy, true> = { draft: true, commands: true, other_copy: true, two_panes: true, signed_out: true, busy: true,
   disk: true, went_back: true, lab_refused: true, unsure: true, stopped: true, no_room: true }
 
@@ -92,7 +93,7 @@ function standingIn(value: unknown): Limit | null {
 
 function switchingIn(value: unknown): Switching | null {
   const { to, by, waits } = fields(value)
-  return isLabelOrNone(to) && isOneOf(BY, by) ? { to, by, ...(waits === true ? { waits } : {}) } : null
+  return isLabelOrNone(to) && isOneOf(BY, by) ? { to, by, ...(isOneOf(WAITS, waits) ? { waits } : {}) } : null
 }
 
 const isLabel = (value: unknown): value is string => labelIn(value) !== null

@@ -241,21 +241,21 @@ export const asksForNext = ({ window, next, resetsAt }: LabelledLimit & { next: 
 const RESTS: ReadonlySet<string> = new Set(['idle', 'limit', 'done', 'background'])
 const AT_LIMIT: ReadonlySet<string> = new Set(['needs-input', 'needs_person', 'working'])
 /** Whether what a look found is nothing to say yet, as a switch is on its way. One that moves stops the harness and starts it again,
- *  so nothing it looks like counts. One that waits comes right as the turn ends, and until then the harness is what it looks like:
- *  also once it has been at rest for [restedMs] and was not switched, as when its machine never heard of the turn's end. */
-const isHeldBack = (its: LabelledAgent | null, looked: string, restedMs: number): boolean =>
-  !!its?.switching && (!its.switching.waits || restedMs < REST_MS && (RESTS.has(looked) || !!its.limit && AT_LIMIT.has(looked)))
-/** Longer than a switch takes from the turn's end until it moves: 30 s for the harness to come to rest, then the accounts are read,
- *  and others may go first. */
+ *  so nothing it looks like counts. One that waits has done neither yet, so what isn't its rest or its limit is said. Its turn in the
+ *  queue always comes; the end of the harness's turn may never be heard of, so one that waits for that and has been at rest for
+ *  [restedMs] is what it looks like. */
+const isHeldBack = (its: LabelledAgent | null, looked: string, restedMs: number): boolean => !!its?.switching
+  && (!its.switching.waits || (its.switching.waits === 'queue' || restedMs < REST_MS) && (RESTS.has(looked) || !!its.limit && AT_LIMIT.has(looked)))
+/** Long enough for the machine to hear of the turn's end, from where on the switch stands in the queue. */
 const REST_MS = 2 * 60_000
 
-/** How long a harness has been at rest while its switch waits. */
+/** How long a harness has been at rest while its switch waits for its turn to end. */
 export function restOf(now: () => number) {
   let since: number | null = null
   return {
     /** It is looked at, and stands as [its]. */
     for(its: LabelledAgent | null): number {
-      since = its?.switching?.waits ? since ?? now() : null
+      since = its?.switching?.waits === 'turn' ? since ?? now() : null
       return since === null ? 0 : now() - since
     },
     /** It works. */

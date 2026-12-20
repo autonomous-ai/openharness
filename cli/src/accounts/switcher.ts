@@ -24,7 +24,7 @@ import { prepareSetup } from './setup.js'
 import { askedSince, isOrganizations, stopIn, type FoundStop } from './stops.js'
 import { defaultFolders, type AccountStore } from './store.js'
 import type {
-  Account, AccountEngine, AccountState, Cooldown, Identity, Stop, SwitchBy, SwitchEnd, SwitchRecord, SwitchWhy, UsageWindow,
+  Account, AccountEngine, AccountState, Cooldown, Identity, Stop, SwitchBy, SwitchEnd, SwitchRecord, SwitchWaits, SwitchWhy, UsageWindow,
 } from './types.js'
 import { TAIL_BYTES } from './watch.js'
 
@@ -231,9 +231,9 @@ export function createSwitcher(deps: SwitchDeps): {
   state(agentId: string): AccountState | null
   /** Who asked for the switch that its `state` is of. */
   by(agentId: string): SwitchBy | null
-  /** Whether its switch has touched nothing of the agent yet: it waits for a turn to end, or behind another's, which `state`
-   *  shows as moving. */
-  waits(agentId: string): boolean
+  /** What its switch waits for, while it has touched nothing of the agent: `state` can show one in the queue as moving. Null: it
+   *  moves its agent, or there is none. */
+  waits(agentId: string): SwitchWaits | null
 } {
   const { store, door, identities, home, now, log } = deps
   const jobs = new Map<string, Job>()
@@ -366,6 +366,7 @@ export function createSwitcher(deps: SwitchDeps): {
     if (!job.parked) return
     job.parked = false
     arm()
+    deps.changed(job.record.agentId)
     enqueue(job)
   }
 
@@ -1005,7 +1006,7 @@ export function createSwitcher(deps: SwitchDeps): {
     by: (agentId) => states.get(agentId)?.by ?? null,
     waits(agentId) {
       const job = jobs.get(agentId)
-      return !!job && !job.goes && !job.closing
+      return !job || job.goes || job.closing ? null : job.parked ? 'turn' : 'queue'
     },
   }
 }
