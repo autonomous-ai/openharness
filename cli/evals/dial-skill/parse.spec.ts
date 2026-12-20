@@ -133,8 +133,12 @@ describe('parseClaudeStream', () => {
   })
 
   // Claude Code's words at the weekly limit, as a judge gave them on 2026-12-20 (#5788).
-  it('marks a run that hit the weekly limit limited', () => {
-    const run = parseClaudeStream(withResult({ subtype: 'success', is_error: true, result: "You've hit your weekly limit · resets Dec 22 at 6pm (Asia/Saigon)", usage: { input_tokens: 0, output_tokens: 0 } }))
+  it.each([
+    "You've hit your weekly limit · resets Dec 22 at 6pm (Asia/Saigon)",
+    "You've hit your 5-hour limit · resets 6pm",
+    "You've hit your Opus weekly limit · resets Dec 22 at 6pm",
+  ])('marks a run that hit a named window\'s limit limited: %s', (result) => {
+    const run = parseClaudeStream(withResult({ subtype: 'success', is_error: true, result, usage: { input_tokens: 0, output_tokens: 0 } }))
     expect(run.limited).toBe(true)
   })
 
