@@ -1,4 +1,5 @@
 import {
+  chmodSync,
   existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -12,7 +13,8 @@ import { LINKED_FILE as CODEX_LINKED } from '../lib/codexHomes.js'
 import { linkCodexProfile } from '../lib/codexProfiles.js'
 import { CLAUDE_ENV } from '../lib/engineAccount.js'
 import { startEngine, type EngineProcess, type EngineStart } from '../lib/engineProcess.js'
-import { EngineSignIns, startEngineLogin, type EngineLogin } from '../lib/engineSignIn.js'
+import { ADDING, isAdded } from '../lib/addingAccount.js'
+import { EngineSignIns, startEngineLogin, type EngineLogin, type SignInStands } from '../lib/engineSignIn.js'
 import { canLinkFiles } from '../testing/canLinkFiles.js'
 import { answers, silentDisk, VOLUME } from '../testing/silentDisk.js'
 import { readSettings } from './files.js'
@@ -107,6 +109,12 @@ async function endSignIn(id: string): Promise<void> {
   expect(await signIns.read({ account: id, cancel: true }, account)).toEqual({ ok: true, state: 'cancelled' })
 }
 
+/** How the last sign-in into an account's folder stands, as the probe service says it for the door. */
+async function signInStands(id: string): Promise<SignInStands> {
+  const account = await readAccountFolder(data, id, { home, env: async () => ({}) })
+  return account ? (await signIns.read({ account: id }, account)).state as SignInStands : 'none'
+}
+
 /** Who a folder is signed in as, by the fake engine's own word, under [launch]. */
 const identities = () => createIdentities({
   readText: (path) => readSettings(path).catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return null; throw error }),
@@ -115,7 +123,7 @@ const identities = () => createIdentities({
 })
 /** The service as it starts, or starts again. */
 const folders = (over: Partial<FoldersDeps> = {}) => createFolders({
-  store, dataDir: data, home, env: async () => launch, identities: identities(), door: { link, endSignIn },
+  store, dataDir: data, home, env: async () => launch, identities: identities(), door: { link, endSignIn, signInStands },
   shellAnswers: async () => true,
   start: (asked) => { started.push(asked); const run = startEngine(asked); ran.push(run); return run },
   ...over,
@@ -134,6 +142,22 @@ function hasSetup(): void {
     mkdirSync(join(home, `.${engine}`), { recursive: true })
     writeFileSync(join(home, `.${engine}`, INSTRUCTIONS[engine]), 'Be short.')
   }
+}
+/** A sign-in that waits at its page, and the browser's redirect that finishes it. */
+async function begins(account: Account): Promise<() => Promise<unknown>> {
+  writeFileSync(join(account.home!, 'fake-next-account.json'), JSON.stringify({ email: EMAIL, orgId: 'org-1' }))
+  const ask = (sent: Record<string, unknown> = {}) => signIns.read({ operationId: 'op1', account: account.id, ...sent }, { engine: 'claude', home: account.home! })
+  await ask({ start: true })
+  const { url } = await vi.waitFor(async () => {
+    const answer = await ask()
+    expect(answer).toMatchObject({ state: 'page' })
+    return answer
+  }, WAIT)
+  const { searchParams } = new URL(String(url))
+  const at = new URL(searchParams.get('redirect_uri')!)
+  at.hostname = '127.0.0.1'
+  at.search = `?code=fake-code&state=${searchParams.get('state')}`
+  return () => fetch(at).then((answer) => answer.status, () => null)
 }
 const setupRecord = ({ id }: Account): string => join(data, 'accounts-setup', `${id}.json`)
 
@@ -199,7 +223,7 @@ describe('a folder made', () => {
   describe('by a service that went before it was done', () => {
     const never = () => new Promise<never>(() => {})
     it.each<[string, (reached: () => void) => Partial<FoldersDeps>]>([
-      ['before its link', (reached) => ({ door: { link: () => { reached(); return never() }, endSignIn } })],
+      ['before its link', (reached) => ({ door: { link: () => { reached(); return never() }, endSignIn, signInStands } })],
       ['before its account', (reached) => ({ store: { ...store, add: () => { reached(); return never() } } })],
       ['before its setup', (reached) => ({ env: () => { reached(); return never() } })],
     ])('%s: asked again, the same folder is finished', async (_, over) => {
@@ -219,7 +243,7 @@ describe('a folder made', () => {
     ['refused', async () => ({ error: 'NOT_FOUND' }), 'NOT_FOUND'],
     ['not answered', async () => { throw Object.assign(new Error('late'), { code: 'TIMEOUT' }) }, 'TIMEOUT'],
   ])('a link %s leaves no folder', async (_, answer, code) => {
-    expect(await folders({ door: { link: answer, endSignIn } }).make('claude', 'one')).toEqual({ error: 'FAILED' })
+    expect(await folders({ door: { link: answer, endSignIn, signInStands } }).make('claude', 'one')).toEqual({ error: 'FAILED' })
     expect([there('claude'), added('claude')]).toEqual([[], []])
     expect(logged).toEqual([`[accounts] claude folder not made · ${code}`])
     // And the id is free for another try.
@@ -231,12 +255,12 @@ describe('a folder made', () => {
       writeFileSync(join(path, 'notes.md'), 'mine')
       throw new Error('gone')
     }
-    expect(await folders({ door: { link: put, endSignIn } }).make('claude', 'one')).toEqual({ error: 'FAILED' })
+    expect(await folders({ door: { link: put, endSignIn, signInStands } }).make('claude', 'one')).toEqual({ error: 'FAILED' })
     expect(readFileSync(join(places('claude'), '1', 'notes.md'), 'utf8')).toBe('mine')
     // One made before, whose link fails as it is asked for again, keeps its id too.
     const before = await made()
     store = newStore()
-    expect(await folders({ door: { link: async () => ({ error: 'NOT_FOUND' }), endSignIn } }).make('claude', 'made-1')).toEqual({ error: 'FAILED' })
+    expect(await folders({ door: { link: async () => ({ error: 'NOT_FOUND' }), endSignIn, signInStands } }).make('claude', 'made-1')).toEqual({ error: 'FAILED' })
     expect(await folders().make('claude', 'made-1')).toMatchObject({ account: { id: before.id } })
     expect(signedIn(before.home)).toBe(true)
   })
@@ -280,7 +304,7 @@ describe('a folder linked', () => {
   // On Windows a look at one can start WSL, or wait for a computer that does not answer.
   it.each(['\\\\wsl$\\Ubuntu\\home\\someone', '\\\\wsl.localhost\\Ubuntu\\home\\someone', 'relative', ''])('%s is no path here, and the core is not asked', async (path) => {
     const asked = vi.fn(link)
-    for (const engine of ENGINES) expect(await folders({ door: { link: asked, endSignIn } }).link(engine, path)).toEqual({ error: 'INVALID_PATH' })
+    for (const engine of ENGINES) expect(await folders({ door: { link: asked, endSignIn, signInStands } }).link(engine, path)).toEqual({ error: 'INVALID_PATH' })
     expect(asked).not.toHaveBeenCalled()
   })
 
@@ -288,7 +312,7 @@ describe('a folder linked', () => {
   it('one on a disk that does not answer is said to be, and the core is not asked', async () => {
     const folder = silentDisk.path = join(root, 'mine'), asked = vi.fn(link)
     mkdirSync(folder)
-    expect(await folders({ door: { link: asked, endSignIn } }).link('claude', folder)).toEqual({ error: 'NOT_ANSWERING' })
+    expect(await folders({ door: { link: asked, endSignIn, signInStands } }).link('claude', folder)).toEqual({ error: 'NOT_ANSWERING' })
     expect(asked).not.toHaveBeenCalled()
   })
 
@@ -296,6 +320,192 @@ describe('a folder linked', () => {
     writeFileSync(join(root, 'file'), '')
     for (const name of ['file', 'gone']) expect(await folders().link('claude', join(root, name))).toEqual({ error: 'NOT_FOUND' })
     expect(added('claude')).toEqual([])
+  })
+})
+
+describe('a folder made that nobody signed in to, taken away', () => {
+  /** An account that is being added. */
+  async function adding(engine: AccountEngine = 'claude', over: Partial<FoldersDeps> = {}): Promise<Account & { home: string }> {
+    const answer = await folders(over).make(engine, 'made-1')
+    if ('error' in answer) throw new Error(answer.error)
+    expect(answer.account.adding).toBe(true)
+    return answer.account as Account & { home: string }
+  }
+  const take = ({ id }: Account, rows: AgentView[] = [], over: Partial<FoldersDeps> = {}) => folders(over).takeUnused(id, rows)
+  const stays = ({ home: folder, engine }: Account & { home: string }, isAdding = true): void => {
+    expect([existsSync(folder), added(engine).map((account) => account.adding === true)]).toEqual([true, [isAdding]])
+  }
+
+  it.each(ENGINES)('%s: the folder, its setup and its record, and what its links lead to stays', async (engine) => {
+    hasSetup()
+    const mine = join(root, 'my skills')
+    mkdirSync(mine)
+    writeFileSync(join(mine, 'mine.md'), 'Mine.')
+    mkdirSync(join(home, `.${engine}`, 'skills'), { recursive: true })
+    symlinkSync(mine, join(home, `.${engine}`, 'skills', 'linked'), 'junction')
+    const account = await adding(engine)
+    expect(readFileSync(join(account.home, 'skills', 'linked', 'mine.md'), 'utf8')).toBe('Mine.')
+    expect(existsSync(setupRecord(account))).toBe(true)
+    await take(account)
+    expect([there(engine), added(engine), existsSync(setupRecord(account))]).toEqual([[], [], false])
+    expect(readFileSync(join(mine, 'mine.md'), 'utf8')).toBe('Mine.')
+    await store.look()
+    expect([added(engine), newStore().list(engine).length]).toEqual([[], 1])
+    // Nothing is known of it, so the next one starts as if it had never been.
+    expect(await adding(engine)).toMatchObject({ number: account.number, name: null })
+  }, SLOW)
+
+  // The next one is given the same folder name, and no sign-in into it has been begun.
+  it('one that was left: nothing of that is said of the next', async () => {
+    const account = await adding()
+    await begins(account)
+    const over = new Promise((resolve) => { logins[0]!.child.once('close', resolve) })
+    logins[0]!.child.kill('SIGKILL')
+    await over
+    await signIns.read({ operationId: 'op1', account: account.id, cancel: true, left: true }, { engine: 'claude', home: account.home })
+    expect(await signInStands(account.id)).toBe('left')
+    await take(account)
+    expect(there('claude')).toEqual([])
+    const next = await adding()
+    expect([next.home, await signInStands(next.id)]).toEqual([account.home, 'none'])
+  }, SLOW)
+
+  it('cut short before its record went: the next one finishes it', async () => {
+    const account = await adding()
+    rmSync(account.home, { recursive: true })
+    store = newStore()
+    await take(account)
+    expect(added('claude')).toEqual([])
+  })
+
+  // A folder that can't be written to stands in for a file that another program holds.
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('cut short by a file that stays: it is being added still, and the next one finishes it', async () => {
+    const account = await adding(), held = join(account.home, 'held')
+    mkdirSync(held)
+    writeFileSync(join(held, 'file'), '')
+    chmodSync(held, 0o500)
+    await take(account)
+    stays(account)
+    expect(existsSync(join(account.home, ADDING))).toBe(true)
+    chmodSync(held, 0o700)
+    await take(account)
+    expect([there('claude'), added('claude')]).toEqual([[], []])
+  }, SLOW)
+
+  it('a folder that was being added as the service went is still that, and one somebody signed in to since is not', async () => {
+    const account = await adding()
+    store = newStore()
+    await store.look()
+    stays(account)
+    rmSync(join(account.home, ADDING))
+    await store.look()
+    stays(account, false)
+  })
+
+  describe('never', () => {
+    it('one somebody is signed in to', async () => {
+      const account = await adding()
+      signIn(account.home)
+      await take(account)
+      stays(account)
+    }, SLOW)
+
+    // As on a Mac whose login keychain is locked: Claude Code then says that nobody is signed in.
+    it('one whose sign-in ended well, whatever its engine says of it since', async () => {
+      const account = await adding()
+      const finishes = await begins(account)
+      await finishes()
+      await vi.waitFor(async () => { expect(await signInStands(account.id)).toBe('done') }, WAIT)
+      rmSync(join(account.home, 'fake-account.json'))
+      expect(await identities().read(account, true)).toEqual({ state: 'out' })
+      await take(account)
+      stays(account, false)
+      // Nor after a restart, when no sign-in is known of.
+      signIns = new EngineSignIns()
+      store = newStore()
+      await take(account)
+      stays(account, false)
+    }, SLOW)
+
+    it('one whose sign-in still runs', async () => {
+      const account = await adding()
+      await begins(account)
+      await take(account)
+      stays(account)
+    }, SLOW)
+
+    it('one whose engine does not say who is signed in', async () => {
+      const account = await adding()
+      install('claude', '#!/usr/bin/env node\nprocess.exit(3)\n')
+      await take(account)
+      stays(account)
+      expect(logged).toContain('[accounts] claude folder not taken away · not known who is signed in')
+    }, SLOW)
+
+    it('one an agent uses, a stopped one too', async () => {
+      const account = await adding()
+      await take(account, [row({ claudeHome: account.home, active: false })])
+      stays(account)
+    })
+
+    it('while the login shell says nothing', async () => {
+      const account = await adding()
+      await take(account, [], { shellAnswers: async () => false })
+      stays(account)
+    })
+
+    it.each([['elsewhere', () => join(root, 'mine')], ['beside it', () => join(places('claude'), 'mine')]])(
+      'another folder, %s, which its path leads to while it is looked at', async (_, at) => {
+        const account = await adding(), mine = at()
+        let before: string[] = []
+        await take(account, [], { shellAnswers: async () => {
+          renameSync(account.home, mine)
+          writeFileSync(join(mine, 'mine.md'), 'Mine.')
+          symlinkSync(mine, account.home, 'junction')
+          before = readdirSync(mine)
+          return true
+        } })
+        expect(before).toContain('mine.md')
+        expect(readdirSync(mine)).toEqual(before)
+        expect(logged.at(-1)).toBe('[accounts] claude folder not taken away · another folder')
+      })
+
+    it('one that the shell has as System default since', async () => {
+      const account = await adding()
+      await take(account, [], { env: async () => ({ ...launch, CLAUDE_CONFIG_DIR: account.home }) })
+      stays(account)
+    })
+
+    it('one that somebody signed in to while it was looked at', async () => {
+      const account = await adding()
+      await take(account, [], { door: { link, signInStands, endSignIn: async () => { isAdded(account.home) } } })
+      await store.look()
+      stays(account, false)
+    }, SLOW)
+
+    // As one that Harness made and the person moved.
+    it('one the person linked that nobody is signed in to, with the mark in it', async () => {
+      const folder = join(root, 'moved')
+      mkdirSync(folder)
+      writeFileSync(join(folder, ADDING), '')
+      const linked = await folders().link('claude', folder)
+      if ('error' in linked) throw new Error(linked.error)
+      await store.look()
+      expect(added('claude')[0]).not.toHaveProperty('adding')
+      await take(linked.account)
+      expect(readdirSync(folder)).toEqual([ADDING])
+    })
+
+    it('one the person linked, one that was signed in to once, or System default', async () => {
+      const linked = await mine()
+      rmSync(join(linked.home, 'fake-account.json'))
+      const was = await made()
+      await store.setKey(was.id, 'a'.repeat(16))
+      rmSync(join(was.home, 'fake-account.json'))
+      for (const account of [linked, was, store.list('claude')[0]]) await take(account)
+      expect([linked.home, was.home].map((folder) => existsSync(folder))).toEqual([true, true])
+      expect(added('claude')).toHaveLength(2)
+    }, SLOW)
   })
 })
 
@@ -415,7 +625,7 @@ describe('an account removed', () => {
   // The core gives a service 30 s to answer: past it the app would hear that the accounts don't answer at all.
   it('a sign-out that is not over in its time, whatever it waits for: answered as failed, and the account stays', async () => {
     const account = await made()
-    const waits = { link, endSignIn: () => new Promise<never>(() => {}) }
+    const waits = { link, signInStands, endSignIn: () => new Promise<never>(() => {}) }
     expect(await folders({ door: waits, signOutMs: 50 }).remove(account.id, [])).toEqual({ error: 'SIGN_OUT_FAILED' })
     expect([added('claude').length, signedIn(account.home), started.length]).toEqual([1, true, 0])
     expect(logged).toEqual(['[accounts] claude sign-out failed · not over in its time'])
@@ -498,7 +708,7 @@ describe('an account removed', () => {
 
   describe('never signs out another folder', () => {
     /** What [account]'s folder is swapped for while its sign-ins are being ended. */
-    const swapped = (account: { home: string }, other: string) => folders({ door: { link, endSignIn: async () => {
+    const swapped = (account: { home: string }, other: string) => folders({ door: { link, signInStands, endSignIn: async () => {
       renameSync(account.home, `${account.home}-was`)
       symlinkSync(other, account.home, 'junction')
     } } })
@@ -528,23 +738,6 @@ describe('an account removed', () => {
   })
 
   describe('while somebody signs in there', () => {
-    /** A sign-in that waits at its page, and the browser's redirect that finishes it. */
-    async function begins(account: Account): Promise<() => Promise<unknown>> {
-      writeFileSync(join(account.home!, 'fake-next-account.json'), JSON.stringify({ email: EMAIL, orgId: 'org-1' }))
-      const ask = (sent: Record<string, unknown> = {}) => signIns.read({ operationId: 'op1', account: account.id, ...sent }, { engine: 'claude', home: account.home! })
-      await ask({ start: true })
-      const { url } = await vi.waitFor(async () => {
-        const answer = await ask()
-        expect(answer).toMatchObject({ state: 'page' })
-        return answer
-      }, WAIT)
-      const { searchParams } = new URL(String(url))
-      const at = new URL(searchParams.get('redirect_uri')!)
-      at.hostname = '127.0.0.1'
-      at.search = `?code=fake-code&state=${searchParams.get('state')}`
-      return () => fetch(at).then((answer) => answer.status, () => null)
-    }
-
     it('its browser finishes it after the remove was asked: nobody is signed in there', async () => {
       const account = await made()
       rmSync(join(account.home, 'fake-account.json'))
@@ -558,7 +751,7 @@ describe('an account removed', () => {
 
     it('is over before the logout starts', async () => {
       const account = await made(), over = held()
-      const service = folders({ door: { link, endSignIn: () => over.promise } })
+      const service = folders({ door: { link, signInStands, endSignIn: () => over.promise } })
       const asked = service.remove(account.id, [])
       await new Promise((resolve) => { setTimeout(resolve, 200) })
       expect([started.length, added('claude').length]).toEqual([0, 1])
@@ -570,7 +763,7 @@ describe('an account removed', () => {
     it('not known to be over in time: nothing is signed out, and the account stays', async () => {
       const account = await made()
       const late = async (): Promise<never> => { throw Object.assign(new Error('late'), { code: 'TIMEOUT' }) }
-      expect(await folders({ door: { link, endSignIn: late } }).remove(account.id, [])).toEqual({ error: 'SIGN_OUT_FAILED' })
+      expect(await folders({ door: { link, signInStands, endSignIn: late } }).remove(account.id, [])).toEqual({ error: 'SIGN_OUT_FAILED' })
       expect([started, signedIn(account.home), added('claude').length]).toEqual([[], true, 1])
       expect(logged).toEqual(['[accounts] claude sign-out failed · TIMEOUT'])
     })

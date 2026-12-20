@@ -541,6 +541,11 @@ Add Claude Code account · Mac Studio            Add Codex account · Mac Studio
 - The folder's first-run screens are recorded as done, as the phone's sign-in does, so a switched agent meets none.
 - One sign-in at a time on a machine, 15 minutes at most. `Cancel` ends it, but never by a signal while Claude Code may
   be saving or renewing a login: one under 60 s old ends at its 60 s, and one being taken finishes.
+- An added account is on no list until somebody has signed in to its folder. Left before that, its folder is taken away
+  as its sign-in ends, so up to 60 s after `Cancel`; after one that ended otherwise (it failed, its time was up, the app
+  or Harness closed) 5 minutes later, so that `Try again` has its folder. If the browser finished it all the same, the
+  account stays. Only a folder that `Add account` made is taken away, by its mark in it, which a finished sign-in takes
+  off: never one where somebody is or was signed in, or can't be told, nor one that an agent uses (#5798).
 - An older B would ignore the account and sign System default out. So the request carries no `engine`, which an older B
   refuses, and only a request that says so starts a login.
 
@@ -688,6 +693,7 @@ Harness; the pull request of each part has it reviewed with its code.
 | Record | Created | Updated | Ends | Lost or purged | Again under the same key |
 |---|---|---|---|---|---|
 | Account (this machine's file) | Added or linked | Its last key, in use | Removed: a mark here, as today's list finds Harness's folders by itself | Folder gone: shown as missing, then removed by hand | Linked again: same folder |
+| Mark of an account being added (an empty file in its folder) | With the folder | Never | A finished sign-in, or with the folder when nobody signed in | Lost: a signed-out account, listed, removed by hand | Asked again: the same folder and mark |
 | An account's name, place and number (each linked machine's file, by key, 64 an engine) | As the account is first signed in | Name and place: the last change wins. Number: the first given wins | Stays when the account is removed, as another machine may have it | Over 64: those with no folder here, the longest unchanged first. The file lost: asked of the others; with none, numbered again in the list's order | The same name, place and number |
 | Cooldown (this machine's file, 64 at most) | A stop here, a spent reading, or another machine's | The later `until` wins; set aside here by a hand pick | At `until`, or a reading with room: marked so until then, for the machines that missed it | Dropped past 31 days or over 64, earliest end first | A new stop makes a new one |
 | Choice (memory) | A stop that counts | Its destination, as readings change | Answered, reset, or a message sent | The daemon restarts: rebuilt from the saved stop if its reset is ahead | One per agent |
@@ -709,7 +715,8 @@ is behind. The old process and the new one never run together: the core ends the
 at most 32 accounts per engine, under 20 KB. The agent's frame says that something changed, and an app then reads the
 list. `usage_read` names Claude Code's account from the key the service saved, so a reading starts no process. A stop
 reads the last 256 KB of one transcript. `claude auth status` runs when the screen opens, after a sign-in and before a
-switch; the answer stands for 60 seconds. No timer polls. `harness ps` asks each machine one thing more, from memory,
+switch; the answer stands for 60 seconds. No timer polls, but for an account being added: looked at every 5 minutes until
+it is signed in to or gone. `harness ps` asks each machine one thing more, from memory,
 and goes on without it after 2 s. `wait` and `watch` hold one question a machine, asked again every 25 s, as the core
 gives a service 30 s to answer; 64 at once.
 

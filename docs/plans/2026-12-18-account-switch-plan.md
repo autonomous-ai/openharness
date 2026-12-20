@@ -57,7 +57,7 @@ verbs (part 6). The core is changed by part 1 alone; one file here talks to it.
   | `<leave>`, below: the button that leaves the limit as it is, on every line with a stop | `Wait`, only while Claude Code's own limit menu is open in the pane: it answers that menu's `Wait here, then continue…`, so the agent goes on by itself at the reset. `Not now` anywhere else, and always for Codex: the line goes, and nothing more; so it does with no stop, and for `unsure`. On a dial, where no line stands beside it: `Wait till 3:45 PM` in place of `Wait` |
   | The choice | `<A> hit its limit (resets 3:45 pm)` · `Switch to <B>` · `<leave>` |
   | The choice with neither `to` nor `why`, no other account anywhere, or nobody can tell who is signed in: the engine's name, as nobody with one account knows `System default` | `Claude Code hit its limit (resets 3:45 pm)` · `<leave>`; `Codex hit its limit (resets 3:45 pm)` · `Not now` |
-  | The choice with `signed_out`: the account was signed in here and is signed out, or is on another computer only. Never a folder that nobody has signed in to, as a cancelled `Add account` leaves, nor one on another computer only whose shown name another account here has | `<A> hit its limit (resets 3:45 pm) · Sign in to <B> on <computer>` · `Sign in` · `<leave>`. `<computer>`: the agent's |
+  | The choice with `signed_out`: the account was signed in here and is signed out, or is on another computer only. Never a folder that nobody has signed in to, nor one on another computer only whose shown name another account here has | `<A> hit its limit (resets 3:45 pm) · Sign in to <B> on <computer>` · `Sign in` · `<leave>`. `<computer>`: the agent's |
   | `none`: the engine's word, as the other one may have room | `Every Claude account hit its limit · <A> resets 3:45 pm` · `Use Codex` · `<leave>`; a Codex agent `Every Codex account …`; where nobody can name it, `first reset 3:45 pm` |
   | `waiting`; `moving` | `Switches to <B> when this turn ends` · `Cancel`; `Switching to <B>…` |
   | `moved` | `Switched from <A> to <B> · same conversation` |
@@ -897,7 +897,8 @@ export interface EngineLogin { /* as today */ opens?: true }   // it opens its p
 |---|---|---|
 | Without an account | as today | as today |
 | To start | `{ operationId, account: id, start: true, device?: true }` | `{ state: 'starting' }` or `{ state: 'page', url, codeUrl, userCode?, opened?: true }` |
-| After that | `{ operationId, account: id }`, with `callback`, `code` or `cancel` when there is one | `page`, `checking`, `done`, `cancelled`, or `{ error, detail }` |
+| After that | `{ operationId, account: id }`, with `callback`, `code` or `cancel` when there is one; with `cancel`, `left: true` from who won't try again (#5798) | `page`, `checking`, `done`, `cancelled`, or `{ error, detail }` |
+| How the last one into that folder stands (#5798) | `{ account: id }` alone | `none`, `running`, `done`, `ended` or `left` |
 
 - **Code:**
   - **Who turns the id into a folder:** the engine probe's service, by `readAccountFolder`, at each request. It reads
@@ -1009,7 +1010,7 @@ export function createChoices(deps: ChoiceDeps): {
 | `accounts_list`, for an app about to start an agent | `{ newAgents: true }` | `{ engines: [{ engine, newAgents: id, newAgentsHome: path \| null }] }`, null for System default, from the store alone; a picked folder that is gone: `{ engine, newAgents: id, missing: true, name, number }` |
 | `accounts_list`, for an app that marks the account an agent is on | `{ agentId }`, without `labels` | `{ agentId, account: id \| null }`, null for none of those listed and for an engine that has none; `NOT_FOUND`: no such agent; `NOT_KNOWN_YET`: a new agent, with neither a folder nor a conversation on its row; `NOT_ANSWERING`: it can't be told now |
 | `accounts_update` | `{ engine, action: 'order' \| 'rename' \| 'use' \| 'dismiss', … }` | the list |
-| `accounts_add` | `{ engine, creationId }` for a new folder, `{ engine, path }` for one that is there | `{ account }` or 2.15's errors |
+| `accounts_add` | `{ engine, creationId }` for a new folder, which `accounts_list` has once somebody signed in there (#5798), `{ engine, path }` for one that is there | `{ account }` or 2.15's errors |
 | `accounts_remove` | `{ id }` | `{ ok }` or 2.15's errors |
 | `accounts_choices` | none | `{ choices: [{ agentId, state: AccountState, from: name, to: name, codex: boolean }] }` |
 | `accounts_switch`, a choice | `{ agentId, stop, action: 'switch', to: id, mayEnd? }`, `to` the account its button named; `{ agentId, stop, action: 'wait' \| 'dismiss' \| 'back', menu? }` | `{ ok }` at once, or `STALE_STOP`, `STALE_OFFER`, `UNSUPPORTED` |
@@ -1438,7 +1439,8 @@ class AccountSignIn extends ChangeNotifier {
     could. Codex starts again with a new id and `device`; its page is opened or copied only by a click. On this computer
     too `Copy link` goes this way, as a link opened elsewhere can't come back here.
   - `Cancel`, leaving the screen and a failure close the ports at once. `cancel` is sent once and not waited for: a
-    machine that is away ends the login itself at 15 minutes. So it does when the app is quit.
+    machine that is away ends the login itself at 15 minutes. So it does when the app is quit. Leaving it, also after a
+    failure, says `left: true` (#5798).
 - **Red:** another computer: bound before the page opens, the redirect sent with the same id, `done` · this computer:
   nothing bound, one page opened; with `opened`, none · a taken port: Claude Code's field with `codeUrl` open, Codex's
   code with a second start and no page opened · `Copy link` for each, on this computer and another · the line drops
@@ -1475,7 +1477,7 @@ class AccountSignIn extends ChangeNotifier {
   System default's has `Use` alone, also while it is signed out · `Sign in again` on a Codex account that is signed in
   asks first, `This signs <A> out until you finish.`; on one that is signed out, and on Claude Code, it does not · at
   `done` the list is read with `refresh` for that account, and the row shows its name and usage, or `Same account as
-  <A>` · cancelled: the row stays, `Sign in to see usage` · `IN_USE`, `SIGN_OUT_FAILED`, `NOT_FOUND`, `INVALID_PATH` and
+  <A>` · cancelled, or closed after a failure: no row (#5798) · `IN_USE`, `SIGN_OUT_FAILED`, `NOT_FOUND`, `INVALID_PATH` and
   `TOO_MANY` each say their line · a machine shared by someone else has none of it.
 - **Depends on:** 4.3, 4.16. **Effort:** high.
 

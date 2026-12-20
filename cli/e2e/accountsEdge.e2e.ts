@@ -176,15 +176,13 @@ describe('the accounts beside the other services of the edge host', () => {
     const half = statSync(part).size
     expect([half > 0, half < large], `${half} bytes`).toEqual([true, true])
 
-    const [, linked, ...more] = (await accountsUp(c)).find((each) => each.engine === engine)!.accounts as Json[]
-    expect(more).toEqual([])
+    // Nobody has signed in to it.
+    expect((await accountsUp(c)).find((each) => each.engine === engine)!.accounts).toHaveLength(1)
     const account = await added(c, engine, 'cut-short')
-    expect(account).toMatchObject({ id: linked.id, engine, made: true, home: folder })
+    expect(account).toMatchObject({ engine, made: true, home: folder })
     expect(hashes(join(folder, 'skills'))).toEqual(hashes(skills))
     expect(filesUnder(folder).filter((path) => /\.(?:harness-part|tmp)$/.test(path))).toEqual([])
     expect(readdirSync(profiles(d, engine))).toEqual(['1'])
-    const after = (await accountsUp(c)).find((each) => each.engine === engine)!.accounts as Json[]
-    expect(after.map(({ id }) => id).slice(1)).toEqual([linked.id])
     expect([starts(d), d.coresStarted()]).toEqual([2, 1])
   })
 })

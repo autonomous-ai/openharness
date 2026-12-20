@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -7,6 +7,9 @@ import { stopIn } from '../accounts/stops.js'
 import type { ExchangeDeps } from '../accounts/exchange.js'
 import type { Account, AccountEngine, Heard, Identity, SharedAccount, UsageWindow } from '../accounts/types.js'
 import type { AgentLife, AgentView, Asker, CoreApi, ServiceRequests } from '../core/api.js'
+import { harnessPath } from '../config/harnessHome.js'
+import { isAdded, signInOver } from '../lib/addingAccount.js'
+import type { SignInStands } from '../lib/engineSignIn.js'
 import { LINKED_FILE, profileId } from '../lib/claudeHomes.js'
 import { linkClaudeProfile } from '../lib/claudeProfiles.js'
 import { createFrameParts } from '../core/frameParts.js'
@@ -55,6 +58,8 @@ let logged: string[] = []
 let counted: string[] = []
 /** Who each folder is signed in as, and what the daemon last heard of its usage, by the folder's name. */
 let people: Record<string, Identity>, usage: Record<string, { key: string; windows: UsageWindow[] } | null>
+/** How the last sign-in into an account being added stands. */
+let stands: SignInStands
 /** The identities asked for, by the folder's name, with whether afresh. */
 let asked: [string, boolean][]
 /** The person's other computer: what it was sent, and what it answers. Null: it is off. */
@@ -64,7 +69,7 @@ beforeEach(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), 'accounts-service-')))
   home = join(root, 'home')
   mkdirSync(home); mkdirSync(join(root, 'data'), { mode: 0o700 })
-  now = NOW; logged = []; counted = []; real.elsewhere = async () => false; people = {}; usage = {}; asked = []
+  now = NOW; logged = []; counted = []; real.elsewhere = async () => false; people = {}; usage = {}; asked = []; stands = 'none'
   other = { sent: [], answer: null }
   for (const level of ['log', 'info', 'warn', 'error'] as const) vi.spyOn(console, level).mockImplementation((...line) => { logged.push(line.map(String).join(' ')) })
 })
@@ -137,6 +142,7 @@ function started(over: Partial<AccountsDeps> = {}, machineId = '', put?: CoreApi
         link: async (_engine, path) => { linkClaudeProfile(path, machineId); return { path } },
         usage: async (_engine, id) => usage[Object.keys(usage).find((name) => idOf(name, machineId) === id) ?? ''] ?? null,
         endSignIn: async () => {},
+        signInStands: async () => stands,
         ...CORE,
       },
       tellDials: async () => {},
@@ -424,7 +430,7 @@ describe('the account an agent is on', () => {
     link('work')
     other.answer = holds([there(X)])
     const read = vi.fn(async () => null), look = vi.fn(CORE.look)
-    const service = started({ rows: async () => [agent({ claudeHome: join(home, 'work') })], door: { ...CORE, look, usage: read, link: vi.fn(), endSignIn: vi.fn() } })
+    const service = started({ rows: async () => [agent({ claudeHome: join(home, 'work') })], door: { ...CORE, look, usage: read, link: vi.fn(), endSignIn: vi.fn(), signInStands: vi.fn() } })
     await isUp(service)
     read.mockClear(); other.sent = []; asked = []; real.status = 0; now += 2 * MINUTE
     expect(await on(service)).toEqual({ agentId: 'a1', account: idOf('work') })
@@ -630,6 +636,44 @@ describe('an account', () => {
     expect(second).toEqual(first)
   })
 
+  describe('being added', () => {
+    const adds = async (service: Service): Promise<Account> => (await service.ask('accounts_add', { engine: 'claude', creationId: 'c1' })).account
+    const made = () => existsSync(harnessPath('claude-profiles', home)) ? readdirSync(harnessPath('claude-profiles', home)) : []
+
+    it('is in no list until somebody is signed in to it', async () => {
+      const service = started(), { id } = await adds(service)
+      stands = 'running'
+      expect(rows(await list(service), 'id')).toEqual([[idOf('claude default')]])
+      expect((await list(service)).offered).toEqual([])
+      people['1'] = signedIn(W)
+      expect(rows(await list(service, { refresh: id }), 'id', 'number', 'state')).toContainEqual([id, 1, 'in'])
+      // Signed out later, it is an account to sign in to again.
+      people['1'] = { state: 'out' }
+      expect(rows(await list(service, { refresh: id }), 'id', 'state')).toContainEqual([id, 'out'])
+    })
+
+    // With a key in the shell, or a keychain that is locked, the engine doesn't say that its sign-in is there.
+    it('whose sign-in ended well is listed whatever its engine says', async () => {
+      const service = started(), { id, home: folder } = await adds(service)
+      isAdded(folder!)
+      expect(rows(await list(service), 'id', 'state')).toContainEqual([id, 'out'])
+    })
+
+    it('refused when there are 32 already: nothing is being added', async () => {
+      for (let i = 0; i < 32; i++) link(`of-${i}`)
+      expect(await started().ask('accounts_add', { engine: 'claude', creationId: 'c1' })).toEqual({ error: 'TOO_MANY' })
+      expect(made()).toEqual([])
+    })
+
+    it('and cancelled: its folder goes as the sign-in is over', async () => {
+      const service = started(), { home: folder } = await adds(service)
+      stands = 'left'
+      signInOver(folder!)
+      await vi.waitFor(() => { expect(made()).toEqual([]) })
+      expect(rows(await list(service), 'id')).toEqual([[idOf('claude default')]])
+    })
+  })
+
   it('that an agent uses stays, a stopped one too, and one that is none is not found', async () => {
     link('work')
     const service = started({ rows: async () => [agent('a1'), agent('a2', { claudeHome: join(home, 'work') })] })
@@ -721,7 +765,7 @@ describe('an agent that stops at its limit', () => {
     service.tell({ kind: 'running', session: row(over) })
   }
   const door = (over: Partial<AccountsDeps['door']>): AccountsDeps['door'] =>
-    ({ ...CORE, link: async (_engine, path) => ({ path }), usage: async () => null, endSignIn: async () => {}, ...over })
+    ({ ...CORE, link: async (_engine, path) => ({ path }), usage: async () => null, endSignIn: async () => {}, signInStands: async () => 'none', ...over })
   const choices = async (service: Service): Promise<Json[]> => (await service.ask('accounts_choices')).choices
   const offered = () => ({ show: 'choice', stop: expect.stringMatching(/^[0-9a-f]{16}$/), from: idOf('work'), to: idOf('spare'), resetsAt: resets() })
 
@@ -1876,7 +1920,7 @@ describe('a part that fails', () => {
   const lines = () => logged.filter((line) => line.includes('EMADEUP'))
 
   it.each<[string, Partial<AccountsDeps>]>([
-    ['door', { door: { ...CORE, link: failing, usage: failing, endSignIn: failing, moves: failing, look: failing } }],
+    ['door', { door: { ...CORE, link: failing, usage: failing, endSignIn: failing, signInStands: failing, moves: failing, look: failing } }],
     ['identity', { identities: { read: failing } }],
     ['exchange', { machines: failing }],
     ['environment', { env: failing }],

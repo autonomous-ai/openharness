@@ -11,13 +11,14 @@
  * the disk: one whose write fails changes nothing.
  */
 import { realpath as realpathAsGiven } from 'node:fs'
-import { realpath, stat } from 'node:fs/promises'
+import { realpath, rm, stat } from 'node:fs/promises'
 import { isAbsolute, join, relative, sep } from 'node:path'
 import { isDeepStrictEqual, promisify } from 'node:util'
 import { harnessRoot } from '../config/harnessHome.js'
 import { homeIsAbsolute } from '../engines/kit/homeAdoption.js'
 import { ACCOUNT_MACHINES_MAX } from '../lib/accountDial.js'
 import { accountHome } from '../lib/accountHome.js'
+import { ADDING } from '../lib/addingAccount.js'
 import { linkedPathsToChange as linkedClaude, profileId } from '../lib/claudeHomes.js'
 import { linkedPathsToChange as linkedCodex } from '../lib/codexProfiles.js'
 import { NETWORK_ERRORS } from '../lib/folderCheck.js'
@@ -100,6 +101,10 @@ export interface AccountStore {
   add(engine: AccountEngine, home: string): Promise<Account>
   /** A mark here: the lists of linked folders are the models service's to write. */
   remove(id: string): Promise<void>
+  /** Somebody is signed in to an account that was being added: it is one now. */
+  added(id: string): Promise<void>
+  /** Nothing is known any more of an account that was being added, once its folder is gone. */
+  forget(id: string): Promise<void>
   /** What is chosen by: none ended, none set aside here. */
   cooldowns(now: number): Cooldown[]
   /** What is shown: none ended. */
@@ -139,6 +144,8 @@ interface Folder {
   /** What `home` really is: one folder may be linked by two paths. */
   real: string
   made: boolean
+  /** As its folder said when it was last there (lib/addingAccount.ts). */
+  adding?: true
   key: string | null
   /** When whoever was signed in there no longer was, or another account since: not set for the first one. */
   keySince?: number
@@ -182,10 +189,10 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
   }
 
   const shown = (folder: Folder): Account => {
-    const { id, engine, home, made, key } = folder
+    const { id, engine, home, made, key, adding } = folder
     const row = rowOf(accounts.kept(), folder)
     const number = home === null ? null : numbersOf(records(accounts.kept(), engine)).get(row!.key)!
-    return { id, engine, home, name: row?.name?.value ?? null, made, key, number }
+    return { id, engine, home, name: row?.name?.value ?? null, made, key, number, ...(adding ? { adding } : {}) }
   }
   /** The linked paths that lead to System default's own folder, as last looked at. */
   const defaults: Record<AccountEngine, Set<string>> = { claude: new Set(), codex: new Set() }
@@ -217,6 +224,7 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
     const seen = linked.filter((each) => each !== null)
     const isDefault = (each: Seen): boolean => standards.some((own) => own && isOne(own, each))
     defaults[engine] = new Set(seen.filter(isDefault).map((each) => each.home))
+    const marked = new Set(await Promise.all(seen.map(async (each) => await hasMark(each.home) ? each.real : '')))
     const reals = [...new Set(seen.filter((each) => !isDefault(each)).map((each) => each.real))]
     // First by the folder itself, so that a path that now leads elsewhere takes no other folder's name with it.
     const known = reals.map((real) => take((folder) => folder.real === real))
@@ -230,6 +238,9 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
         made: harness !== null && isInside(harness.real, real),
       })
       if (adding !== undefined && ways.some((each) => each.home === adding)) delete folder.removed
+      // Only one that Harness made says so, and that nobody was ever signed in to.
+      if (folder.made && marked.has(real) && folder.key === null && folder.account === undefined) folder.adding = true
+      else delete folder.adding
       if (!folder.removed) stand(draft, folder, deps.now())
     })
     // A path that leads to another account's folder, or to System default's, is no account of its own.
@@ -343,6 +354,15 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
       if (folder.key !== null) becomes(folder, null, deps.now())
       folder.removed = true
       delete folder.inUse
+    }),
+    added: (id) => change(accounts, async (draft) => {
+      const folder = draft.folders.find((each) => each.id === id)
+      if (!folder?.adding) return
+      await rm(join(folder.home!, ADDING), { force: true })
+      delete folder.adding
+    }),
+    forget: (id) => change(accounts, (draft) => {
+      draft.folders = draft.folders.filter((each) => each.id !== id || !each.adding)
     }),
     cooldowns: (now) => {
       const aside = accounts.kept().aside.filter((each) => each.until > now)
@@ -500,6 +520,9 @@ async function seenAt(home: string): Promise<Seen | null> {
     return null
   }
 }
+
+const hasMark = (home: string): Promise<boolean> =>
+  answered(home, () => stat(join(home, ADDING))).then(() => true, () => false)
 
 /** The folders linked for [engine]. Throws, as for a disk that doesn't answer, while their list can't be read: that says
  *  nothing of what is on it. The other readers take it for an empty one (lib/claudeHomes.ts, lib/codexHomes.ts). */
@@ -672,12 +695,12 @@ function switchFrom(entry: unknown): SwitchRecord | null {
 }
 
 function folderFrom(entry: unknown): Folder | null {
-  const { id, engine, home, real, made, key, keySince, account, own, linked, there, inUse, removed, dismissed } = fields(entry)
+  const { id, engine, home, real, made, adding, key, keySince, account, own, linked, there, inUse, removed, dismissed } = fields(entry)
   if (!isEngine(engine) || typeof id !== 'string' || typeof real !== 'string') return null
   if (home !== null && typeof home !== 'string') return null
   const [row] = sharedFrom([{ ...fields(own), engine, key: id }], ANY_TIME)
   return {
-    id, engine, home, real, made: made === true, key: isKey(key) ? key : null,
+    id, engine, home, real, made: made === true, ...(adding === true ? { adding } : {}), key: isKey(key) ? key : null,
     ...(isTime(keySince, ANY_TIME) ? { keySince } : {}),
     ...(isKey(account) ? { account } : row ? { own: rowIn(row) } : {}),
     linked: linked === true, there: there === true,

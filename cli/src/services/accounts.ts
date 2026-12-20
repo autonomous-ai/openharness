@@ -4,12 +4,14 @@
  * the apps, and the person's other computers (`accounts_sync`).
  *
  * In the edge host, and on Windows in the core's process. So nothing here holds the thread, and a part that fails is a log
- * line by its kind: never an email, an organization, a name or a folder. With no account at its limit nothing runs on a
- * timer, and with no account added nothing but the watch of each agent's transcript (accounts/watch.ts).
+ * line by its kind: never an email, an organization, a name or a folder. With no account at its limit and none being
+ * added (accounts/adding.ts) nothing runs on a timer, and with no account added nothing but the watch of each agent's
+ * transcript (accounts/watch.ts).
  *
  * An agent that stops at its account's limit is offered the next account on its own row (`accountState`), by ids alone, as
  * a guest may see that row, and the same row says how its switch goes (accounts/switcher.ts).
  */
+import { createAdding } from '../accounts/adding.js'
 import { accountOf, createChoices, type Choice } from '../accounts/choices.js'
 import { accountMachines, isLinked } from '../accounts/computers.js'
 import { createCoreDoor, type CoreDoor } from '../accounts/coreDoor.js'
@@ -89,6 +91,14 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     machineId: core.daemon.machineId(), now, home, env: () => env().catch(() => process.env),
   })
   const folders = createFolders({ store, door, identities, dataDir: core.dataDir, env, shellAnswers, home })
+  const adding = createAdding({
+    accounts: () => all().filter((account) => account.adding), door, log,
+    take: async (id) => {
+      await folders.takeUnused(id, await rows())
+      seen.delete(id)
+    },
+    keep: store.added,
+  })
   const exchange = createExchange({
     store, machines, linked, open, now, signedIn: async () => { store.requireRead(); return ENGINES.flatMap(signedIn) },
   })
@@ -203,6 +213,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
       return { identity, changed: [] }
     }
     const { key } = identity
+    if (account.adding) await failures.of('not kept as added', store.added(id))
     seen.set(id, { identity, windows: before === key ? kept : [] })
     return { identity, changed: await failures.of('key not kept', store.setKey(id, key)) ?? [] }
   }
@@ -436,7 +447,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   }
 
   function engineShown(engine: AccountEngine, offered: Offered[]): Record<string, unknown> {
-    const accounts = store.list(engine), keys = accounts.map(whose), inUse = store.picked(engine).account.id
+    const accounts = store.list(engine).filter((account) => !account.adding), keys = accounts.map(whose), inUse = store.picked(engine).account.id
     const heard = elsewhere(engine), read = [...signedIn(engine), ...heard]
     // One model's week leaves the account its others, so it is in `usage` alone.
     const limits = store.limits(now()).filter((limit) => limit.engine === engine && limit.window !== 'model')
@@ -494,9 +505,13 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     return shown(failures)
   }
 
-  function add({ engine, creationId, path }: Record<string, unknown>): ReturnType<ServiceRequest> {
+  async function add({ engine, creationId, path }: Record<string, unknown>): Promise<Record<string, unknown>> {
     if (!isEngine(engine)) return INVALID
-    if (isText(creationId) && path === undefined) return folders.make(engine, creationId)
+    if (isText(creationId) && path === undefined) {
+      const made = await folders.make(engine, creationId)
+      if ('account' in made) void adding.look(made.account.id)
+      return made
+    }
     if (isText(path) && creationId === undefined) return folders.link(engine, path)
     return INVALID
   }
@@ -588,6 +603,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   void (async () => {
     await store.look()
     await connected
+    void adding.look()
     if (ENGINES.some((engine) => store.list(engine).length > 1)) await askOthers()
   })().catch((error) => log(`folders not looked at · ${errorKind(error)}`))
   void connected.then(async () => {

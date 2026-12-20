@@ -132,6 +132,15 @@ describe("the sign-ins into an account's folder, ended", () => {
     await expect(core.endSignIn('id-1')).rejects.toMatchObject({ code })
     expect(close).toHaveBeenCalledTimes(1)
   })
+
+  it('how the last one stands, by the account alone', async () => {
+    const { core, request } = door({ ok: true, state: 'left' })
+    expect(await core.signInStands('id-1')).toBe('left')
+    expect(request.mock.calls).toEqual([['engine_sign_in', { account: 'id-1' }]])
+    // Its folder is gone, so nothing signs in there.
+    expect(await door({ error: 'ACCOUNT_NOT_FOUND', detail: 'No such account.' }).core.signInStands('id-1')).toBe('none')
+    await expect(door({ error: 'INVALID_REQUEST' }).core.signInStands('id-1')).rejects.toMatchObject({ code: 'INVALID_REQUEST' })
+  })
 })
 
 type Answer = Record<string, unknown> | 'silent' | 'broken'
