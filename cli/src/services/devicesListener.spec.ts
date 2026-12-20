@@ -16,7 +16,7 @@ import {
   frontHandler, LISTENER_DROPPED_PER_SECOND, LISTENER_MAX_CONNECTIONS, NOTICE_ANSWER_MS, NOTICE_CARDS_MAX_BYTES, NOTICE_CARDS_PER_SECOND, NOTICE_MAX_BYTES,
   NOTICE_PER_SECOND, noticeDoneHandler, noticeHandler, noticeListHandler, NOTIFY_MAX_BYTES, NUDGE_MAX_BYTES, NUDGE_PER_SECOND, nudgeHandler, type NudgeAnswer, type NudgeAsk,
   NOTIFY_PER_SECOND, notifyHandler, openDevicesListener, QUOTA_MAX_BYTES, QUOTA_PER_SECOND, quotaHandler, ORCA_FRONT_MAX_BYTES, ORCA_FRONT_MAX_TERMINALS, ORCA_FRONT_MAX_WORKSPACE, ORCA_FRONT_PER_SECOND, orcaFrontHandler,
-  LOCK_MAX_BYTES, LOCK_PER_SECOND, lockHandler, REFUSED, TAB_MAX_BYTES, TAB_PER_SECOND, tabHandler, THREAD_MAX_BYTES, THREAD_PER_SECOND, threadHandler,
+  LIMITS_MAX_BYTES, LIMITS_PER_SECOND, limitsHandler, LOCK_MAX_BYTES, LOCK_PER_SECOND, lockHandler, REFUSED, TAB_MAX_BYTES, TAB_PER_SECOND, tabHandler, THREAD_MAX_BYTES, THREAD_PER_SECOND, threadHandler,
   TABS_MAX_BYTES, TABS_PER_SECOND, tabsStream, UNLOCK_MAX_BYTES, UNLOCK_PER_SECOND, unlockHandler, WRITES_PENDING, WROTE_MAX_BYTES, WROTE_PER_SECOND,
   type DevicesListener, type ListenerHandler, type ListenerStream, type ListenerStreamHandler, type NoticeReply, type NoticeWho, type StreamEnd,
 } from './devicesListener.js'
@@ -3185,6 +3185,19 @@ describe('notify', () => {
     expect(handler).toMatchObject({ maxBytes: NOTIFY_MAX_BYTES, perSecond: NOTIFY_PER_SECOND })
     expect([NOTIFY_MAX_BYTES, NOTIFY_PER_SECOND]).toEqual([64, 2])
     expect(Buffer.byteLength('{"type":"notify","mode":"full"}')).toBeLessThanOrEqual(NOTIFY_MAX_BYTES)
+  })
+})
+
+describe('limits', () => {
+  const gone = new AbortController().signal
+
+  it('takes its bare message and calls back once, answering nothing; with anything more it is refused', () => {
+    const changed = vi.fn(), handler = limitsHandler(changed)
+    expect(handler.handle({ type: 'limits', agentId: 'one' }, gone)).toBe(REFUSED)
+    expect(changed).not.toHaveBeenCalled()
+    expect(handler.handle({ type: 'limits' }, gone)).toBeUndefined()
+    expect(changed).toHaveBeenCalledOnce()
+    expect([handler.maxBytes, handler.perSecond]).toEqual([LIMITS_MAX_BYTES, LIMITS_PER_SECOND])
   })
 })
 

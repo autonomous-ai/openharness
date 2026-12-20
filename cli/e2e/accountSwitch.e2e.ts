@@ -67,7 +67,7 @@ describe.each<HomeEngine>(['claude', 'codex'])('%s: an agent goes on under anoth
     const agent = await AccountAgent.begin(on!, a), before = await agent.row(), [old] = agent.engines(), from = agent.mark
     const choice = await agent.limit('five_hour')
     expect(choice).toEqual({ show: 'choice', stop: expect.any(String), from: a.id, to: b.id, resetsAt: expect.any(Number) })
-    expect((await on!.client.request('accounts_choices')).choices).toEqual([{ agentId: agent.id, state: choice, from: 'System default', to: expect.stringMatching(/^Account \d+$/), codex: false }])
+    expect((await on!.client.request('accounts_choices')).choices).toEqual([{ agentId: agent.id, engine, state: choice, from: 'System default', to: expect.stringMatching(/^Account \d+$/), codex: false }])
     expect(await agent.switched(choice.stop)).toEqual({ show: 'moved', stop: choice.stop, from: a.id, to: b.id })
     await runsOn(agent, b, before)
     expect(agent.engines()).not.toContain(old)
@@ -87,7 +87,7 @@ describe.each<HomeEngine>(['claude', 'codex'])('%s: an agent goes on under anoth
     const alone = { show: 'choice', stop: expect.any(String), from: a.id, resetsAt: expect.any(Number) }
     const first = await agent.limit('five_hour')
     expect(first).toEqual(alone)
-    expect(await agent.choice()).toEqual({ agentId: agent.id, state: first, from: 'System default', to: null, codex: false })
+    expect(await agent.choice()).toEqual({ agentId: agent.id, engine, state: first, from: 'System default', to: null, codex: false })
     expect((await agent.tap({ stop: first.stop, action: 'switch', to: a.id })).answer).toEqual({ error: 'STALE_OFFER' })
     expect((await agent.tap({ stop: first.stop, action: 'dismiss' })).answer).toEqual({ ok: true })
     expect(await agent.choice()).toBeUndefined()

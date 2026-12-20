@@ -535,6 +535,11 @@ row says the new count. `wait` takes the line away as `dismiss` does, and has Cl
 goes on by itself at the reset: `menu` is that menu's rows as `commander_question` told them. The answer is typed only where
 that very menu is open still, never into a question of the agent's own.
 
+On the dials the limit is one row in Needs you and one ring, in place of the usage limit's row and of Claude Code's limit
+menu. A dial that picks has its choices on the row; the round dial opens it as a question with the same ones. It is the
+same on a dial at another of the person's computers, which says the times in its own clock. A press goes to the agent's
+computer, which switches to the account the dial named or to none. A sign-in and the handoff to Codex are done in the app.
+
 The agent stays the same one, in its pane, with its conversation:
 
 1. Its engine's limit menu is closed, and unsent text is never touched: the switch stops there and says so.

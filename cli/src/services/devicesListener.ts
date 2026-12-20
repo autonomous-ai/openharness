@@ -6,7 +6,8 @@
  * `harness device notify` an agent's one line for the dial (`notice`), its open cards (`noticeList`) and the close of
  * one or all of them (`noticeDone`), an agent's Stop hook whether its answer asks the person something (`nudge`),
  * answered with whether it gets a second look and the open cards to remind it of, the harness-device plugin's Stop and
- * StopFailure hook an agent's stop on its usage quota, its kind and reset alone (`quota`), and `harness eye` an agent's
+ * StopFailure hook an agent's stop on its usage quota, its kind and reset alone (`quota`), the accounts service that an
+ * agent's limit changed (`limits`), and `harness eye` an agent's
  * look or listen, a stream keyed by the command's own id that waits its turn in the Eye's line and ends with its answer,
  * the file's path or why there is none (`eyeAsk`), and its line on the Eye's screen (`eyeShow`), both answered by the
  * Eye's module (cable/eye/eye.ts); and the Desktop that the computer unlocked (`unlock`), which wakes a Pro's glass, or
@@ -694,6 +695,15 @@ export function quotaHandler(report: (who: { engine: 'claude' | 'codex'; session
       report({ engine: engine as 'claude' | 'codex', sessionId }, stop)
     },
   }
+}
+
+/** The accounts service sends one at a change of an agent's limit, all that change together in one. */
+export const LIMITS_PER_SECOND = 5
+/** Its message, `{"type":"limits"}`, is 17 bytes. */
+export const LIMITS_MAX_BYTES = 32
+/** An agent's limit has changed (services/accounts.ts): what it is now is read from that service. */
+export function limitsHandler(changed: () => void): ListenerHandler {
+  return bareHandler(LIMITS_MAX_BYTES, LIMITS_PER_SECOND, changed)
 }
 
 /** One a second on a connection: the Desktop sends one at each unlock, and the fleet sends a Pro the same state once in

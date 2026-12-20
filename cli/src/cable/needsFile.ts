@@ -1,4 +1,4 @@
-// The first time of each open pane question or dialog and quota stop of Needs you, kept on disk so a restart of the
+// The first time of each open pane question or dialog, quota stop and account's limit of Needs you, kept on disk so a restart of the
 // daemon tells such a row's age from when it was first seen, not from the restart (#5735). A wait and a stopped turn keep
 // none, as nothing tells them again after a restart (needs.ts NeedsDeps.times). A card keeps its own in
 // dial-notices.json (noticeFile.ts), beside this file in the daemon's data folder. One writer: the devices' process.
@@ -9,11 +9,11 @@ import { errorKind } from '../lib/log.js'
 import { atomicWriteFile, jsonObject, readState } from '../lib/secureState.js'
 
 export const NEEDS_FILE = 'dial-needs.json'
-/** NEEDS_KEPT entries at their widest (a key of 49 characters, a time of 13 digits) are 13,713 B: anything larger is not
+/** NEEDS_KEPT entries at their widest (a key of 49 characters, a time of 13 digits) are 20,561 B: anything larger is not
  *  ours. */
-export const NEEDS_FILE_MAX_BYTES = 16 * 1024
-/** Past them the oldest by its first time goes: a pane question or dialog and a quota stop for each of 64 agents. */
-const NEEDS_KEPT = 128
+export const NEEDS_FILE_MAX_BYTES = 24 * 1024
+/** Past them the oldest by its first time goes: a pane question or dialog, a quota stop and a limit for each of 64 agents. */
+const NEEDS_KEPT = 192
 /** An entry older at the start is dropped: the file keeps the rows of the last days. So is one of a time still to come
  *  (a clock set back), which would never grow older than this. */
 const KEPT_MS = 7 * 24 * 3_600_000
@@ -21,10 +21,10 @@ const KEPT_MS = 7 * 24 * 3_600_000
 const BACK_MS = 2 * 60_000
 /** Changes that come close together (a row closed and the next opened) are one write. */
 const WRITE_MS = 1_000
-/** A row's kind and its owner, its agent: `q` a pane question or dialog, `u` a quota stop. An owner the dial keeps
+/** A row's kind and its owner, its agent: `q` a pane question or dialog, `u` a quota stop, `c` an account's limit (#5661). An owner the dial keeps
  *  (needs.ts AGENT_MAX, 47 bytes), in printable ASCII but a space, a quote and a backslash, which JSON writes byte for
  *  byte, so NEEDS_KEPT entries are within the file's bytes. Agent ids are UUIDs; a row of another owner keeps no time. */
-const KEY = /^[qu]:[!#-[\]-~]{1,47}$/
+const KEY = /^[cqu]:[!#-[\]-~]{1,47}$/
 const DIGEST = /^[0-9a-f]{16}$/
 /** 13 digits: the wall clock's ms until the year 2286. */
 const AT_MAX = 10 ** 13
@@ -132,6 +132,11 @@ export class NeedsFile {
     }
     if (bad) this.deps.log('[device] needs · entry dropped · shape')
     for (const entry of newest(kept.values())) this.loaded.set(entry.key, entry)
+  }
+
+  /** Whether a row of [key] with these words, or this request's id, was open when the daemon last ended, and has not come back. */
+  knows(key: string, what: string): boolean {
+    return this.loaded.get(key)?.digest === digestOf(what)
   }
 
   /** A row of [key] was made, its words or its request's id [what]: its first time, the file's for that key while its
