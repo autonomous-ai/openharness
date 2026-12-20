@@ -52,8 +52,9 @@ export interface ChoiceDeps extends DefaultsDeps {
 export interface Choices {
   /** A stop, as its transcript tells it. Resolves once it is worked, and never rejects. */
   stopped(found: FoundStop, row: AgentView): Promise<void>
-  /** The person wrote to that agent, or it is no more. */
-  asked(agentId: string): void
+  /** The person wrote to that agent, in a message of [at]: a stop since then is that message's own, and stays. With no [at] the
+   *  agent is no more, and neither is any stop of it until now. */
+  asked(agentId: string, at?: number): void
   /** That agent is in this conversation now. A stop of another one is over. */
   isIn(agentId: string, sessionId: string): void
   /** It runs again: the stop it ended at is told once more, and counts. */
@@ -86,7 +87,8 @@ interface Open {
 }
 
 const ENGINES: readonly AccountEngine[] = ['claude', 'codex']
-/** How long a stop can be told after its agent was written to or its choice was answered: its line was read just before. */
+/** How long a stop can be told after a message to its agent was heard or its choice was answered: its line was read just
+ *  before. */
 const LATE_MS = 60_000
 /** The longest a timer runs. It looks again then. */
 const TIMER_MAX_MS = 2 ** 31 - 1
@@ -95,8 +97,8 @@ export function createChoices(deps: ChoiceDeps): Choices {
   const { store, now } = deps
   /** By agent. */
   const open = new Map<string, Open>()
-  /** When each agent was last written to, or its choice answered, for LATE_MS. */
-  const done = new Map<string, number>()
+  /** Up to when each agent's stops are over, by the time they were written. Kept for LATE_MS from when that was heard. */
+  const done = new Map<string, { until: number; heard: number }>()
   /** One thing after another for each engine, in the order it came. */
   const last: Record<AccountEngine, Promise<void>> = { claude: Promise.resolve(), codex: Promise.resolve() }
   /** The engines whose choices will be made again by something that waits for its turn. */
@@ -214,7 +216,7 @@ export function createChoices(deps: ChoiceDeps): Choices {
   /** What is over by the clock, at every call too: no timer runs while the computer sleeps. */
   function sweep(): void {
     const at = now()
-    for (const [agentId, since] of done) if (at - since >= LATE_MS || at < since) done.delete(agentId)
+    for (const [agentId, { heard }] of done) if (at - heard >= LATE_MS || at < heard) done.delete(agentId)
     for (const its of [...open.values()]) {
       if (untilOf(its.stop) <= at) end(its)
       else if (its.again <= at) {
@@ -233,11 +235,18 @@ export function createChoices(deps: ChoiceDeps): Choices {
     timer.unref()
   }
 
+  /** The stops of that agent are over that were written up to [until]: never one ahead of the clock, which was set back. */
+  function over(agentId: string, until: number): void {
+    const heard = now()
+    done.set(agentId, { until: Math.max(Math.min(until, heard), done.get(agentId)?.until ?? 0), heard })
+  }
+
   function answered(agentId: string, stopId: string): void {
     sweep()
     const its = open.get(agentId)
     if (its?.stop.id !== stopId) return
-    done.set(agentId, now())
+    // Not up to now: the agent can have met another limit since, which is told only after this.
+    over(agentId, its.stop.at)
     end(its)
     store.handle(its.stop).catch((error) => log(`answer not kept · ${errorKind(error)}`))
   }
@@ -253,16 +262,18 @@ export function createChoices(deps: ChoiceDeps): Choices {
       if (!stop || !counts(stop, { pickedAt: store.pickedAt(agentId), handled: store.handled(stop.id), now: now() })) return
       const its: Open = { row, stop, model: found.model ?? row.model, shown: null, again: Infinity }
       // One that is over already is still a limit of its account.
-      if (at > Math.max(open.get(agentId)?.stop.at ?? 0, done.get(agentId) ?? 0)) open.set(agentId, its)
+      if (at > Math.max(open.get(agentId)?.stop.at ?? 0, done.get(agentId)?.until ?? 0)) open.set(agentId, its)
       await queue(stop.engine, async (round) => {
         await round.of('folders not looked at', () => store.look())
         await work(its, round)
       })
     },
-    asked(agentId) {
+    asked(agentId, at = Infinity) {
       sweep()
-      done.set(agentId, now())
-      end(open.get(agentId))
+      // A message and its refusal can be of one millisecond.
+      over(agentId, at - 1)
+      const its = open.get(agentId)
+      if (its && its.stop.at < at) end(its)
     },
     isIn(agentId, sessionId) {
       const its = open.get(agentId)

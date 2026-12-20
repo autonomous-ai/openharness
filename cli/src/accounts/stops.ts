@@ -53,8 +53,15 @@ export function stopIn(engine: AccountEngine, agentId: string, lines: readonly s
 export const whichStop = (engine: AccountEngine, at: number): number => engine === 'codex' ? Math.floor(at / 1000) : at
 
 /** Whether the person has written since [at]: their message carries the work on. */
-export function askedSince(engine: AccountEngine, lines: readonly string[], at: number): boolean {
-  return lines.some((line) => asks(engine, line) && timeOf(record(line)) > at)
+export const askedSince = (engine: AccountEngine, lines: readonly string[], at: number): boolean => lastAsked(engine, lines) > at
+
+/** When the newest of the person's messages in [lines] was written: a resumed conversation has its older ones again after
+ *  it. One with no time is none. -Infinity: none. */
+export function lastAsked(engine: AccountEngine, lines: readonly string[]): number {
+  return lines.reduce((last, line) => {
+    const at = asks(engine, line) ? timeOf(record(line)) : NaN
+    return at > last ? at : last
+  }, -Infinity)
 }
 
 /** Whether a limit's name is [model]'s: 'Opus' is every Opus, 'Opus 5.5' every 'claude-opus-5-5'. */
