@@ -230,6 +230,19 @@ describe('each machine', () => {
     expect(text.out + json.out).not.toMatch(/example\.invalid|Acme|acct-1|key-1|claude-work|max/)
   })
 
+  it('a reading counts from 0 to 100 alone, and no more names are kept than a service ever sends', async () => {
+    const names = Array.from({ length: 500 }, (_, i) => `h${i}`)
+    const its = account('Work', { fiveHour: used(1e9, null), week: used(-5, null), agents: names })
+    const here = () => new Machine('m', TEAM(), { list: listed([its, account('Spare', { fiveHour: used(0, null), week: used(100, null) })]) })
+    const [work, spare] = (await run(['--json'], here())).json().machines[0].engines[0].accounts
+    expect([work.fiveHour, work.week, work.agents]).toEqual([{ usedPercent: 100, resetsAt: null }, null, names.slice(0, 20)])
+    expect([spare.fiveHour.usedPercent, spare.week.usedPercent]).toEqual([0, 100])
+    const { out } = await run([], here())
+    expect(out).toContain('100% used')
+    expect(out).toContain('h19')
+    expect(out).not.toContain('h20')
+  })
+
   it.each([
     ['SERVICE_UNAVAILABLE', 'failed', 'could not read its accounts. Try again.'],
     ['INTERNAL', 'failed', 'could not read its accounts. Try again.'],
