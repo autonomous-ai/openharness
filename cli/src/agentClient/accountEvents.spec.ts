@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AccountEvent, LabelledAgent } from '../accounts/events.js'
+import { ACCOUNTS_USAGE } from './accounts.js'
 import { accountsFollowed, eventFields, eventSaid, followAccounts, limitEnd, waitEnds, watchedAccount, type Happened } from './accountEvents.js'
 import { EXIT, waitCommand, WATCH_USAGE, watchCommand, type ClientDeps, type WatchEvent } from './commands.js'
 import { AgentClientError, type Daemon, type PushedEvent } from './daemon.js'
@@ -518,6 +519,15 @@ describe('several at once', () => {
     const its = await ran(waitCommand, [...p.at, 'bob'], p.here, { office: p.office, env,
       then: { 10_000: () => { p.bob.idles('bob'); p.bob.service.tell('bob', { kind: 'limit', limit: LIMIT }, { account: 'Personal', limit: STANDS }) } } })
     expect([its.code, its.out.at(-1)]).toEqual([EXIT.needsInput, `Next: ${step}  (to start a new one there: Codex agents can't be switched yet)`])
+  })
+
+  it('the example of the guide shows what wait prints, and takes its next step', async () => {
+    const { here } = place('here'), limit = { window: '5h', resetsAt: Date.parse('2026-12-19T18:10:00Z') } as const
+    here.frames.push(frame('api-tests'))
+    here.service.tell('api-tests', { kind: 'limit', limit }, { account: 'Personal', limit: { ...limit, next: 'Work' } })
+    here.idles('api-tests', 'x')
+    const { out } = await ran(waitCommand, ['api-tests'], here)
+    expect(ACCOUNTS_USAGE).toContain(`\n    ${out[0]}\n  ${/^Next: (.*?) {2}\(/.exec(out.at(-1)!)![1]}`)
   })
 
   it('through the tools, the next step is a tool call', async () => {

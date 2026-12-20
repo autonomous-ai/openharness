@@ -188,7 +188,7 @@ describe('harness mcp', () => {
     expect(search.annotations).toEqual({ readOnlyHint: true })
     expect(machines.inputSchema.required).toEqual([])
     expect(machines.annotations).toEqual({ readOnlyHint: true })
-    expect(INSTRUCTIONS).toContain('search what was already said or decided (harness_search)')
+    expect(INSTRUCTIONS).toContain('search what was already said (harness_search)')
     const r = runner()
     const d = deps({ run: r.run })
     await answer(call('harness_search', { words: 'the missing diff' }), d)

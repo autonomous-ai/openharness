@@ -20,13 +20,35 @@ import { clip, matching, type Frame } from './model.js'
 import { formatNext, type NextStep } from './next.js'
 import { accountOption, ANSWER_MS, CANT_MOVE, CODEX_STAYS, labelIn, onMachine, optioned, people, positive, SAID_AS, startOn, until } from './switch.js'
 
+/** What to do about a quota, and when. An agent reads it here once it needs it, so no prompt grows; the skill has the same
+ *  words (plugins/harness/skills/harness/SKILL.md). */
+const GUIDE = `Before heavy work:    harness accounts. Yours has no room: harness switch --account <label>, then end your turn.
+An agent at a limit:  harness wait and harness watch say so. harness accounts --next claude --for <name>, then
+                      harness switch <name> --account <label>. Never back and forth.
+Every account spent:  harness accounts --next claude says the first reset. Tell the person, or come back then: switch
+                      the agent to that account, or, if it is on it already, harness tell <name> -- go on
+Codex:                its agents stay on their account, for now. At a limit, harness accounts --next codex --for <name>,
+                      then a new one there: harness new codex --account <label> --name <name> -- <task>
+Several agents:       spread them, never all on one account. Short work goes first to the one with room that resets
+                      soonest, as what is left there is lost; long work to the one with the most left, of the week too:
+  harness accounts
+    Work       5h 35% used, resets 3:45 pm · week 58% used, resets Mon 9:00 am
+    Personal   5h 10% used, resets 6:10 pm · week 12% used, resets Thu 8:00 am
+  harness new claude --account Work --name typos -- Fix the typos in README.md
+  harness new claude --account Personal --name api-tests -- Write tests for every route in api/
+  harness wait typos,api-tests
+    api-tests: needs the person · at its 5-hour limit on Personal, resets 6:10 pm
+  harness switch api-tests --account Work`
+
 export const ACCOUNTS_USAGE = `Usage: harness accounts [--machine <name>] [--json]
        harness accounts --next <claude|codex> [--for <name>] [--machine <name>] [--json]
 
 The Claude Code and Codex accounts on your machines, by the person's own labels: how much of the 5-hour and the weekly
 limit is used, when each resets, and which harnesses run on each.
 --next: the account to go to now, for the harness --for names, else for you, or for a new one. It moves nothing and
-keeps no place. With none that has room it says the first reset, and exits 1.`
+keeps no place. With none that has room it says the first reset, and exits 1.
+
+${GUIDE}`
 
 /** How long a machine has, its line and its list: its service may read for 5 s before it answers (services/accounts.ts
  *  `LABELS_WAIT_MS`). */

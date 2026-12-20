@@ -12,9 +12,11 @@ harnesses, wait for them, read their answers and close them:
 | `harness_list` | the harnesses here: state, who started each, what each is about |
 | `harness_search` | search every past and live conversation on this computer for the words that say them |
 | `harness_machines` | the machines on this account, for running a harness on another one |
+| `harness_accounts` | the person's Claude Code and Codex accounts, by label: how much of their limits is used, and when each resets |
 | `harness_start` | start an agent (claude, codex, opencode, pi, …) on a task, in a new project it owns (no trust prompt) or an existing folder (the engine asks the person to trust it) |
 | `harness_wait` | wait until harnesses stop working |
 | `harness_read` | a harness's last ask and its answer |
+| `harness_switch` | move a Claude Code agent to another of the person's accounts, in the same conversation |
 | `harness_close` | close a harness you started |
 
 An agent may give work to, and close, only the harnesses it started.

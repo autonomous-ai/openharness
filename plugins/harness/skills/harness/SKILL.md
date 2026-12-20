@@ -31,7 +31,7 @@ installer installs tmux and curl with apt-get, which asks for the person's passw
 run `sudo apt-get install -y tmux curl` first.
 
 Once Harness runs on this computer, Claude Code and Codex run its commands (`ps`, `new`, `wait`, `show`, `send`,
-`close`) and its MCP tools without asking: Harness adds them to their permission rules, and Codex runs them outside
+`close`, `accounts`, `switch`) and its MCP tools without asking: Harness adds them to their permission rules, and Codex runs them outside
 its sandbox. What you may do with them is still Harness's to decide (below). Run each `harness` command by itself,
 or join `harness` commands with `&&`: piped into another command, after `;`, or with a variable set in front, the
 rule no longer matches, so it asks, and in Codex it runs in the sandbox, which cannot reach Harness's local daemon.
@@ -75,6 +75,8 @@ harness wait <name>[,<name>…] [--any] [--timeout 30m]
 harness show <name> [--chars N]                     # its state, the last ask and its answer
 harness send <name> "text"                          # a harness of your account in a tab, while Agent Messages are on
 harness close <name> [--now]                        # when you are done with one you started
+harness accounts [--next claude]                    # the quota of each account of the person's, or the one to go to now
+harness switch [<name>] --account <label>           # a Claude Code agent, or you, to another account, same conversation
 ```
 
 - **Always `--name`** what you start (`--name reviewer`): an unnamed harness takes its session's title, which
@@ -114,6 +116,32 @@ harness close <name> [--now]                        # when you are done with one
   message you, and `harness send` is not available: put everything in the task, and for a follow-up start a new
   harness with the fuller task.
 
+## Accounts and limits
+
+The person may have several Claude Code and Codex accounts. You read their quota, start harnesses on them and switch
+Claude Code agents between them by the labels `harness accounts` gives; Codex agents can't be switched yet. Anthropic or
+OpenAI may see moving at a limit as avoiding it, and lock an account.
+
+```
+Before heavy work:    harness accounts. Yours has no room: harness switch --account <label>, then end your turn.
+An agent at a limit:  harness wait and harness watch say so. harness accounts --next claude --for <name>, then
+                      harness switch <name> --account <label>. Never back and forth.
+Every account spent:  harness accounts --next claude says the first reset. Tell the person, or come back then: switch
+                      the agent to that account, or, if it is on it already, harness tell <name> -- go on
+Codex:                its agents stay on their account, for now. At a limit, harness accounts --next codex --for <name>,
+                      then a new one there: harness new codex --account <label> --name <name> -- <task>
+Several agents:       spread them, never all on one account. Short work goes first to the one with room that resets
+                      soonest, as what is left there is lost; long work to the one with the most left, of the week too:
+  harness accounts
+    Work       5h 35% used, resets 3:45 pm · week 58% used, resets Mon 9:00 am
+    Personal   5h 10% used, resets 6:10 pm · week 12% used, resets Thu 8:00 am
+  harness new claude --account Work --name typos -- Fix the typos in README.md
+  harness new claude --account Personal --name api-tests -- Write tests for every route in api/
+  harness wait typos,api-tests
+    api-tests: needs the person · at its 5-hour limit on Personal, resets 6:10 pm
+  harness switch api-tests --account Work
+```
+
 ## Example: a second opinion from Codex
 
 ```
@@ -130,9 +158,10 @@ the answer. For several at once, start each with its own name and wait on all of
 ## Harness's MCP tools
 
 If Harness's MCP server (`harness mcp`) is connected, its tools are the same verbs under the same rules:
-`harness_whoami` (whoami), `harness_list` (ps), `harness_start` (new: task, name, `folder` or `project`, `agent` claude or codex, `machine`, `tab`),
+`harness_whoami` (whoami), `harness_list` (ps), `harness_start` (new: task, name, `folder` or `project`, `agent` claude or codex, `account`, `machine`, `tab`),
 `harness_wait` (up to 120 seconds by default and 600 at most; if they are still working, call it again),
-`harness_read` (show), `harness_close` (close), and `harness_send` (send), offered only inside a harness.
+`harness_read` (show), `harness_close` (close), `harness_accounts` (accounts: `next`, `for`, `machine`), `harness_switch`
+(switch: `account`, `name`, `machine`), and `harness_send` (send), offered only inside a harness.
 
 ## Limits and rules
 

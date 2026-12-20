@@ -2,11 +2,13 @@
  * `harness help agents`: all an agent needs on one screen (docs/design/2026-10-15-agent-experience.md, part 4). Each
  * verb's line is its own usage's first line, so this cannot name an option the verb does not take.
  */
+import { ACCOUNTS_USAGE } from './accounts.js'
 import { CLOSE_USAGE, EXIT, PS_USAGE, SHOW_USAGE, SPAWN_LIMITS, TELL_USAGE, WAIT_USAGE, WATCH_USAGE, WHOAMI_USAGE } from './commands.js'
 import { NEW_USAGE } from '../lib/newCommand.js'
 import { SEND_USAGE } from '../messages/command.js'
 import { KEYS_USAGE } from '../messages/keysCommand.js'
 import { outsideCaller } from './model.js'
+import { SWITCH_USAGE } from './switch.js'
 import { PERSON_SAID_YES } from '../lib/agentSettings.js'
 
 const synopsis = (usage: string): string => usage.split('\n')[0].replace(/^Usage: /, '')
@@ -30,6 +32,8 @@ export function agentsHelp(): string {
     `        ${synopsis(TELL_USAGE)}   more work for one you started, while the person allows it`,
     `        ${usageLine(SEND_USAGE, 'harness send <name>[,<name>]')}`,
     `        ${usageLine(KEYS_USAGE, 'harness keys <name>')}`,
+    `        ${synopsis(ACCOUNTS_USAGE)}   the quota of each account`,
+    `        ${synopsis(SWITCH_USAGE)}   for Claude Code agents, for now`,
     '        harness browser --help   your browser, when your person has started it',
     '',
     'A whole job:',
@@ -37,6 +41,7 @@ export function agentsHelp(): string {
     '  harness wait <name>',
     '  harness show <name>',
     '  harness close <name>',
+    'Before heavy work, at a limit, for several agents, or with every account spent: harness accounts --help',
     'Most commands end with Next: the command to run next. --json gives it as "next".',
     '',
     'States: working, idle, needs the person, held, installing, starting, stopped, gone, closed, failed.',
