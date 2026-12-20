@@ -215,13 +215,15 @@ Shown on the pane, phone and dials, and in Needs you:
 - A turn that the same limit refuses again has its line and its row in Needs you, and no second alert.
 - `Not now` closes the row and does nothing more. While Claude Code's own limit menu is open in the pane it is `Wait`
   instead, which also answers that menu's `Wait here, then continue…`: the agent goes on by itself at the reset. On a
-  dial that one says `Wait till 3:45 PM`. The row also goes when the person sends that agent a message, or the limit
+  dial that one says `Wait till 3:45 pm`. The row also goes when the person sends that agent a message, or the limit
   resets.
 - On the Pro dial it is a Needs you row with two labelled choices, which firmware from #5587 on draws. It takes the
   place of the quota row and of Claude Code's own limit menu for that agent, so one stop is one row. A label is at most
   41 bytes, so a long name is cut. A dial on another of the person's computers shows the same row, also a limit's with
-  no choice, and says which computer. Older firmware and round dials show the line, and the choice is made on the phone
-  or computer.
+  no choice, says which computer, and says each time in its own computer's clock. The round dial shows the line, and a
+  tap opens it as a question with the same choices. An older Pro's firmware shows the line, and the choice is made on the
+  phone or computer.
+- Where the line is too long a name is cut, never the reset, nor that background commands will stop.
 - Outside a pane: today's ring, with `<B> has room` added.
 
 A choice names the stop it answers, and `Switch to <B>` the account too. One that arrives twice, or after the stop is gone, does nothing more.
@@ -788,7 +790,7 @@ here.
 15. A dial shows the choice for agents on any of the person's computers, as it rings for their questions (#5597), but no
     `Use Codex`. The phone's Accounts page has usage, order, name and account in use.
 16. `harness new` uses the account in use, from an agent's shell too.
-17. On older Pro firmware and on round dials, the dial shows the limit and the choice is made on the phone or computer.
+17. On older Pro firmware the dial shows the limit and the choice is made on the phone or computer.
 18. ⌘K ▸ Models says percent left, as Ken's decision has it. The status bar, its menu and the Accounts screen say
     percent used (call 6).
 19. An agent moves one agent once in 10 minutes, and waits 30 minutes at most for a turn to end.

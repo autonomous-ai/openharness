@@ -1189,6 +1189,21 @@ export function createChoices(deps: ChoiceDeps): {
 
 ## Part 3: the dials, and the counters
 
+**As built (#5661),** where it differs from the tasks below:
+
+- The rows between computers came first, in #5733, so 3.8 is small: the limit's row goes as the menu's row does, and a
+  pick comes back as `notice_answer` to the agent's computer, whose own service switches. No `limit` on a card.
+- The service tells the devices' listener a bare `limits`, and the devices read `accounts_choices` then and as they start
+  (`services/devicesLimits.ts`). It has each choice's `engine`, and beside `choices` a list `refused`: the switches the lab
+  refused, with the way back.
+- `codexQuota` and the plugin's report stay: they are the row of a limit the service has no word of. The choice takes that
+  row's place, and its ring, whichever comes first.
+- A row carries the times it says (`times`), and the dial's own computer says them in its clock. An older computer shows
+  the row's words as they came.
+- The round dial opens the row by `question.read` and answers by `answer.reviewed`, which the devices take as a press on
+  the row: nothing of it reaches the pane.
+- `account_offered_<claude|codex>` counts a stop that was offered another account, beside 3.1's names.
+
 The real Claude Code check it waited for has passed ([a person's check](#a-persons-check)).
 
 ### Task 3.1: The counter names, backend first
@@ -1219,7 +1234,7 @@ The real Claude Code check it waited for has passed ([a person's check](#a-perso
   `Needs.choice(agentId, ask: { stop: string; line: string; opts: { key: 'stop' | 'wait'; label: string }[]; rings():
   boolean }): 'rang' | 'quiet' | 'same'` · `Needs.choiceClosed(agentId, stop?)`.
 - **Code:** the firmware knows the keys `stop`, `wait` and `upgrade` and draws any 1 to 3 labels, so `Switch to <B>`
-  goes as `stop` and the other as `wait`. No firmware change. That other is `Wait till 3:45 PM` while Claude Code's own
+  goes as `stop` and the other as `wait`. No firmware change. That other is `Wait till 3:45 pm` while Claude Code's own
   menu is open, and is sent to the service as `wait` with the menu's rows; else it is `Not now`, sent as `dismiss`. A pick
   does what its label said as it was picked.
 - **Red:** each line of Global Constraints from its code; one command reads `1 background command will stop` · one row
