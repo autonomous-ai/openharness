@@ -31,8 +31,9 @@ export interface RunResult {
 }
 
 /** The words Claude Code ends a run with when the account's subscription or rate limit stops it: "hit your limit", and
- *  with the window named, "hit your weekly limit" (#5788). */
-const LIMIT = /usage limit|rate.?limit|hit your (?:\w+ )?limit/i
+ *  with the window named in up to three words, "hit your weekly limit", "hit your 5-hour limit", "hit your Opus weekly
+ *  limit" (#5788). */
+const LIMIT = /usage limit|rate.?limit|hit your (?:[\w-]+ ){0,3}limit/i
 
 /** Whether a `result` event, from stream-json or json output alike, is Claude Code stopped by the account limit. */
 export function limitedBy(result: Record<string, unknown>): boolean {
