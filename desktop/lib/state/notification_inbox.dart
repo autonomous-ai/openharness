@@ -19,8 +19,10 @@ class InboxNotification {
 
   final String machineId, agentId, title, detail;
 
-  /// What it needs of the person in one line, before [detail], which says where it is.
+  /// What it needs of the person, in one line.
   final String? need;
+
+  /// What is read out of it: its need, then [detail], which says where it is.
   String get line => [?need, detail].join(' · ');
   final AlertKind kind;
   final String? unavailable;

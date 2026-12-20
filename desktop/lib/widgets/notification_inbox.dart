@@ -363,28 +363,21 @@ class _NotificationInboxState extends State<NotificationInbox> {
     return math.max(2, height ~/ _lineHeight(theme.textStyle));
   }
 
-  /// What an entry needs, cut where it is long, then where it is. The place has
-  /// all that the need leaves, and up to two thirds of the line from a long one.
-  Widget _line(InboxNotification row) {
-    Text text(String words) => Text(
-      words,
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      // No gap between the `…` of the need and its place.
-      textWidthBasis: TextWidthBasis.longestLine,
-      style: DesktopChrome.metadata(),
-    );
-    final need = row.need;
-    if (need == null) return text(row.detail);
-    final place = ' · ${row.detail}';
-    return LayoutBuilder(
-      builder: (context, line) {
-        // The place is measured, not the need, which can be very long.
-        final placeWidth = _lineSize(
-          place,
-          DefaultTextStyle.of(context).style.merge(DesktopChrome.metadata()),
-        ).width;
-        return Row(
+  /// An entry's [name], cut where it is long, then its [place], which has all
+  /// that the name leaves, and up to two thirds of the line from a long one.
+  Widget _nameAndPlace(Text name, Text place) => LayoutBuilder(
+    builder: (context, line) {
+      final placeWidth = _lineSize(
+        place.data!,
+        DefaultTextStyle.of(context).style.merge(place.style),
+      ).width;
+      // Two sizes on one baseline stand a little taller than the name alone,
+      // and every entry is as tall as one with its name alone here.
+      return SizedBox(
+        height: _lineHeight(name.style),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.baseline,
+          textBaseline: TextBaseline.alphabetic,
           children: [
             ConstrainedBox(
               constraints: BoxConstraints(
@@ -393,14 +386,14 @@ class _NotificationInboxState extends State<NotificationInbox> {
                   line.maxWidth / 3,
                 ),
               ),
-              child: text(need),
+              child: name,
             ),
-            Flexible(child: text(place)),
+            Flexible(child: place),
           ],
-        );
-      },
-    );
-  }
+        ),
+      );
+    },
+  );
 
   Widget _notificationRow(InboxNotification row) {
     final opening = row.id == _opening;
@@ -422,6 +415,26 @@ class _NotificationInboxState extends State<NotificationInbox> {
         : null;
     final selected = row.id == _selected;
     final focused = selected && _focus.hasPrimaryFocus;
+    final need = row.need;
+    final name = Text(
+      row.title,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      // No gap between the `…` of a long name and its place.
+      textWidthBasis: TextWidthBasis.longestLine,
+      style: DesktopChrome.control(
+        medium: true,
+        color: row.unavailable == null
+            ? DesktopChrome.foreground
+            : DesktopChrome.muted,
+      ),
+    );
+    Text quiet(String words) => Text(
+      words,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: DesktopChrome.metadata(),
+    );
     return Semantics(
       label: '${row.title}, $statusLabel, ${row.line}',
       button: true,
@@ -475,19 +488,12 @@ class _NotificationInboxState extends State<NotificationInbox> {
                         mainAxisAlignment: MainAxisAlignment.center,
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            row.title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: DesktopChrome.control(
-                              medium: true,
-                              color: row.unavailable == null
-                                  ? DesktopChrome.foreground
-                                  : DesktopChrome.muted,
-                            ),
-                          ),
+                          if (need == null)
+                            name
+                          else
+                            _nameAndPlace(name, quiet(' · ${row.detail}')),
                           const SizedBox(height: 4),
-                          _line(row),
+                          quiet(need ?? row.detail),
                         ],
                       ),
                     ),
