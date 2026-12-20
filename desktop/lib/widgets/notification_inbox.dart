@@ -180,16 +180,21 @@ class _NotificationInboxState extends State<NotificationInbox> {
     super.dispose();
   }
 
-  double _lineHeight(TextStyle? style) {
+  double _lineHeight(TextStyle? style) => _lineSize('Ag', style).height;
+
+  Size _lineSize(String text, TextStyle? style) {
     final painter = TextPainter(
-      text: TextSpan(text: 'Ag', style: style),
+      text: TextSpan(text: text, style: style),
       textDirection: Directionality.of(context),
       textScaler: MediaQuery.textScalerOf(context),
       maxLines: 1,
     )..layout();
-    final height = painter.height.ceilToDouble();
+    final size = Size(
+      painter.width.ceilToDouble(),
+      painter.height.ceilToDouble(),
+    );
     painter.dispose();
-    return height;
+    return size;
   }
 
   double get _rowExtent =>
@@ -358,6 +363,45 @@ class _NotificationInboxState extends State<NotificationInbox> {
     return math.max(2, height ~/ _lineHeight(theme.textStyle));
   }
 
+  /// What an entry needs, cut where it is long, then where it is. The place has
+  /// all that the need leaves, and up to two thirds of the line from a long one.
+  Widget _line(InboxNotification row) {
+    Text text(String words) => Text(
+      words,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      // No gap between the `…` of the need and its place.
+      textWidthBasis: TextWidthBasis.longestLine,
+      style: DesktopChrome.metadata(),
+    );
+    final need = row.need;
+    if (need == null) return text(row.detail);
+    final place = ' · ${row.detail}';
+    return LayoutBuilder(
+      builder: (context, line) {
+        // The place is measured, not the need, which can be very long.
+        final placeWidth = _lineSize(
+          place,
+          DefaultTextStyle.of(context).style.merge(DesktopChrome.metadata()),
+        ).width;
+        return Row(
+          children: [
+            ConstrainedBox(
+              constraints: BoxConstraints(
+                maxWidth: math.max(
+                  line.maxWidth - placeWidth,
+                  line.maxWidth / 3,
+                ),
+              ),
+              child: text(need),
+            ),
+            Flexible(child: text(place)),
+          ],
+        );
+      },
+    );
+  }
+
   Widget _notificationRow(InboxNotification row) {
     final opening = row.id == _opening;
     final activity = opening
@@ -443,12 +487,7 @@ class _NotificationInboxState extends State<NotificationInbox> {
                             ),
                           ),
                           const SizedBox(height: 4),
-                          Text(
-                            row.line,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: DesktopChrome.metadata(),
-                          ),
+                          _line(row),
                         ],
                       ),
                     ),

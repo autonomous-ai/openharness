@@ -290,8 +290,8 @@ Future<Future<void> Function()> _show(
     await offer(DeviceAppOfferState.failed, DeviceAppInstallStep.open),
     await offer(DeviceAppOfferState.notRunning),
   ];
-  // A question, a dialog and an account at its limit, then a failed result and
-  // a finished one, unread: the inbox's header offers Mark read before its ×.
+  // A long question, a dialog and an account at its limit, then a failed result
+  // and a finished one, unread: the inbox's header offers Mark read before its ×.
   final inboxApp = createApp(
     connected: true,
     connectionForTest: _AccountsDaemon.new,
@@ -325,7 +325,9 @@ Future<Future<void> Function()> _show(
         'requestId': 'question',
         'questions': const [
           {
-            'q': 'Which port should the server use?',
+            'q':
+                'Which port should the server use when the old one is taken '
+                'by another service?',
             'options': ['3000', '8080'],
           },
         ],
@@ -338,6 +340,9 @@ Future<Future<void> Function()> _show(
       'payload': payload,
     });
   }
+  inboxApp.stateOf('m')!.localProjects = const {
+    'a4': AgentProject(name: 'harness', cwd: '/work/harness', branch: 'main'),
+  };
   inboxApp.agentUnread.mark('m', 'a0', AlertKind.failed);
   inboxApp.agentUnread.mark('m', 'a1', AlertKind.done);
   final paneApp = createApp();
@@ -1357,7 +1362,7 @@ class _Gallery extends StatelessWidget {
           ),
           section(
             'notification-inbox',
-            'Notifications: a question, a dialog, an account at its limit '
+            'Notifications: a long question, a dialog, an account at its limit '
                 'and two unread, and Mark read before the ×',
             [
               NotificationInbox(
