@@ -15,22 +15,32 @@ function machine(answer: Json | (() => Promise<Json>)) {
   return { asked, request: async (...args: unknown[]): Promise<Json> => { asked.push(args); return typeof answer === 'function' ? answer() : answer } }
 }
 
+/** A clock that only the waits move. */
+function clock() {
+  let at = 0
+  const waits: number[] = []
+  return { waits, now: () => at, sleep: async (ms: number) => { waits.push(ms); at += ms }, takes: (ms: number) => { at += ms } }
+}
+/** A machine that gives each of [answers] in its turn, and the last one from then on. */
+const inTurn = (...answers: Json[]) => machine(async () => answers.length > 1 ? answers.shift()! : answers[0])
+const DOWN = { error: 'SERVICE_UNAVAILABLE' }, LINE = { error: 'E2EE_REQUIRED' }
+
 describe('the account in use', () => {
   it('is its engine\'s, in the field agent_create takes, asked once and for 10 s at most', async () => {
     const both = machine(engines({ newAgentsHome: WORK }, { newAgentsHome: TEAM }))
-    expect(await accountInUse(both, 'claude')).toEqual({ claudeHome: WORK })
-    expect(await accountInUse(both, 'codex')).toEqual({ codexHome: TEAM })
+    expect(await accountInUse(both, 'claude', clock())).toEqual({ claudeHome: WORK })
+    expect(await accountInUse(both, 'codex', clock())).toEqual({ codexHome: TEAM })
     expect(both.asked).toEqual([['accounts_list', { newAgents: true }, 10_000], ['accounts_list', { newAgents: true }, 10_000]])
   })
 
   it('is no folder for System default', async () => {
     const codexPicked = machine(engines({ newAgentsHome: null }, { newAgentsHome: TEAM }))
-    expect(await accountInUse(codexPicked, 'claude')).toEqual({})
+    expect(await accountInUse(codexPicked, 'claude', clock())).toEqual({})
   })
 
   it('asks nothing for an engine with no accounts', async () => {
     const any = machine(engines({ newAgentsHome: WORK }))
-    for (const engine of ['opencode', 'openclaw', 'terminal', 'devin-cloud', 'toString']) expect(await accountInUse(any, engine)).toEqual({})
+    for (const engine of ['opencode', 'openclaw', 'terminal', 'devin-cloud', 'toString']) expect(await accountInUse(any, engine, clock())).toEqual({})
     expect(any.asked).toEqual([])
   })
 
@@ -39,7 +49,7 @@ describe('the account in use', () => {
     ['an older one whose line takes no such request', { error: 'E2EE_REQUIRED' }],
     ['someone else\'s machine', { error: 'OWNER_REQUIRED' }],
   ])('is System default with %s, which has none to tell', async (_, answer) => {
-    expect(await accountInUse(machine(answer), 'claude')).toEqual({})
+    expect(await accountInUse(machine(answer), 'claude', clock())).toEqual({})
   })
 
   it.each<[string, Json | (() => Promise<Json>)]>([
@@ -51,7 +61,7 @@ describe('the account in use', () => {
     ['rows of another shape', { engines: [null, 'claude', { engine: 'claude', newAgentsHome: 7 }] }],
     ['a row that says nothing of it', { engines: [{ engine: 'claude', newAgents: 'c1' }] }],
   ])('is not known with %s', async (_, answer) => {
-    expect(await accountInUse(machine(answer), 'claude')).toBeNull()
+    expect(await accountInUse(machine(answer), 'claude', clock())).toBeNull()
   })
 
   it.each<[string, Json, string]>([
@@ -60,14 +70,50 @@ describe('the account in use', () => {
     ['by its number, never a name that holds an email', { name: 'Mine (ada@example.invalid)', number: 3 }, 'Account 3'],
     ['by its number, never a name a terminal would act on', { name: '\u001b[2J', number: 4 }, 'Account 4'],
   ])('whose folder is gone holds the start, %s', async (_, said, label) => {
-    await expect(accountInUse(machine(engines({ missing: true, ...said })), 'claude')).rejects.toThrow(new Error(`${label}'s folder is gone. Choose another account.`))
+    await expect(accountInUse(machine(engines({ missing: true, ...said })), 'claude', clock())).rejects.toThrow(new Error(`${label}'s folder is gone. Choose another account.`))
     // The other engine's account is there.
-    expect(await accountInUse(machine(engines({ missing: true, ...said }, { newAgentsHome: TEAM })), 'codex')).toEqual({ codexHome: TEAM })
+    expect(await accountInUse(machine(engines({ missing: true, ...said }, { newAgentsHome: TEAM })), 'codex', clock())).toEqual({ codexHome: TEAM })
+  })
+
+  it('is asked for again after 1, 3 and 5 s while its service starts, and no more once it is told', async () => {
+    for (const [answers, waits] of [[[], []], [[DOWN], [1_000]], [[DOWN, { error: 'INTERNAL' }, DOWN], [1_000, 3_000, 5_000]]] as const) {
+      const time = clock(), starting = inTurn(...answers, engines({ newAgentsHome: WORK }))
+      expect(await accountInUse(starting, 'claude', time)).toEqual({ claudeHome: WORK })
+      expect(time.waits).toEqual(waits)
+      // What is left of the 10 s is all that each has.
+      expect(starting.asked.map(([, , ms]) => ms)).toEqual([10_000, 9_000, 6_000, 1_000].slice(0, waits.length + 1))
+    }
+  })
+
+  it('is given up after 10 s, the asks included', async () => {
+    const down = clock(), asked = machine(DOWN)
+    expect(await accountInUse(asked, 'claude', down)).toBeNull()
+    expect([asked.asked.length, down.waits]).toEqual([4, [1_000, 3_000, 5_000]])
+    const slow = clock(), each = machine(async () => { slow.takes(3_500); return DOWN })
+    expect(await accountInUse(each, 'claude', slow)).toBeNull()
+    expect([each.asked.map(([, , ms]) => ms), slow.waits]).toEqual([[10_000, 5_500], [1_000]])
+  })
+
+  it('is asked for once more, at once, where the line changed under the question', async () => {
+    const time = clock(), changed = inTurn(LINE, engines({ newAgentsHome: WORK }))
+    expect(await accountInUse(changed, 'claude', time)).toEqual({ claudeHome: WORK })
+    const older = machine(LINE)
+    expect(await accountInUse(older, 'claude', time)).toEqual({})
+    expect([changed.asked.length, older.asked.length, time.waits]).toEqual([2, 2, []])
+  })
+
+  it('is asked for once where there is none to tell, or the line went', async () => {
+    const time = clock()
+    for (const answer of [{ error: 'UNSUPPORTED' }, { error: 'OWNER_REQUIRED' }, async () => { throw new Error('The connection closed.') }]) {
+      const one = machine(answer)
+      await accountInUse(one, 'claude', time)
+      expect([one.asked.length, time.waits]).toEqual([1, []])
+    }
   })
 })
 
 describe('the account of a label', () => {
-  const at = { machine: 'Mac Studio', env: {}, now: () => 0 }
+  const at = { machine: 'Mac Studio', env: {}, now: () => 0, sleep: async () => {} }
   const UPDATE = 'Update Harness on Mac Studio to switch accounts.', UNREAD = 'Couldn\'t read the accounts on Mac Studio. Try again.'
 
   it('is asked of the machine by its label, for as long as the core waits for one to be read, and is its folder', async () => {
@@ -127,5 +173,21 @@ describe('the account of a label', () => {
 
   it('a line that went says so itself', async () => {
     await expect(accountByLabel(machine(async () => { throw new Error('The connection closed.') }), 'claude', 'Work', at)).rejects.toThrow(new Error('The connection closed.'))
+  })
+
+  it('is asked for again while its service starts, and for no other answer', async () => {
+    const time = clock(), starting = inTurn(DOWN, DOWN, { labels: true, account: 'Work', claudeHome: WORK })
+    expect(await accountByLabel(starting, 'claude', 'Work', { ...at, ...time })).toEqual({ claudeHome: WORK })
+    expect([time.waits, starting.asked.map(([, , ms]) => ms)]).toEqual([[1_000, 3_000], [30_000, 29_000, 26_000]])
+    const changed = inTurn(LINE, { labels: true, account: 'Work', claudeHome: WORK })
+    expect(await accountByLabel(changed, 'claude', 'Work', { ...at, ...clock() })).toEqual({ claudeHome: WORK })
+    for (const error of ['BUSY', 'NO_ROOM', 'INTERNAL']) {
+      const one = machine({ error, account: 'Work' }), still = clock()
+      await expect(accountByLabel(one, 'claude', 'Work', { ...at, ...still })).rejects.toThrow()
+      expect([one.asked.length, still.waits]).toEqual([1, []])
+    }
+    const slow = clock(), each = machine(async () => { slow.takes(30_000); return DOWN })
+    await expect(accountByLabel(each, 'claude', 'Work', { ...at, ...slow })).rejects.toMatchObject({ code: 'SERVICE_UNAVAILABLE' })
+    expect([each.asked.length, slow.waits]).toEqual([1, []])
   })
 })
