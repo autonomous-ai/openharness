@@ -247,6 +247,9 @@ class AgentCreationAttempt {
   /// only from the machine's own engine list, leaves it false.
   bool _codexHomeTrusted = false;
 
+  /// Nobody picked an account for it, so it starts on the one in use on its computer.
+  bool _onAccountInUse = false;
+
   /// What the machine holds the request on — "Installing Kilo. The harness starts once it is
   /// installed." — from a `pending` answer that names one. Null when it holds nothing: then it is
   /// already starting the harness, and there is nothing left to cancel.
@@ -7371,6 +7374,9 @@ class AppNotifier extends ChangeNotifier {
   /// reads the pair, and `[folder]` stays required so the ordinary case — a folder the person
   /// picked — cannot be forgotten.
   ///
+  /// A Claude Code or Codex agent with no [codexHome] and no [model] starts on the account in use on its computer, and not
+  /// at all where that can't be told ([AccountsController.startOfNewAgent]).
+  ///
   /// [deskTabId] is the desk tab the agent joins once started — Find's chip, or on All the tab of
   /// the harness on screen — else it joins the pick. [newDeskTab] opens a desk tab of its own for
   /// it instead — Find's `+` at the end of the tab chips. See [PhoneDesk.adopt].
@@ -7428,6 +7434,12 @@ class AppNotifier extends ChangeNotifier {
       deskTabId: deskTabId,
       newDeskTab: newDeskTab,
       attempt: creation,
+      onAccountInUse:
+          codexHome == null &&
+          model == null &&
+          AccountEngine.of(engine) != null &&
+          // Whose accounts those are is the owner's to know.
+          stateOf(machineId)?.machine.isOwn == true,
     );
     if (task == null || task.isEmpty) return created;
     // A task typed into New Harness is a message sent to a session too: the onboarding's first
@@ -7599,6 +7611,7 @@ class AppNotifier extends ChangeNotifier {
     String? deskTabId,
     bool newDeskTab = false,
     AgentCreationAttempt? attempt,
+    bool onAccountInUse = false,
   }) {
     final creation = attempt ?? AgentCreationAttempt();
     if (creation._choices != null &&
@@ -7617,6 +7630,7 @@ class AppNotifier extends ChangeNotifier {
       // With the request, not read again on a Check status: the tab picked is the one asked for.
       creation._deskTabId = deskTabId;
       creation._newDeskTab = newDeskTab;
+      creation._onAccountInUse = onAccountInUse;
     }
     final work = _createAgentWithReceipt(creation);
     creation._inFlight = work;
@@ -7774,18 +7788,18 @@ class AppNotifier extends ChangeNotifier {
     final machine = machineStates[machineId];
     if (machine == null) return 'Machine not found';
     final machineName = machine.machine.displayName;
+    String? placementError() =>
+        _creationPlacementError(targetId) ??
+        (creation._replacesAHarness
+            ? null
+            : _desk.refusalForNewAgent(
+                tabId: creation._deskTabId,
+                newTab: creation._newDeskTab,
+              ));
     // A status check must remain possible even if the destination closed or a
     // capability probe changed while the first create was already in flight.
     if (!creation.awaitingConfirmation) {
-      final placementError =
-          _creationPlacementError(targetId) ??
-          (creation._replacesAHarness
-              ? null
-              : _desk.refusalForNewAgent(
-                  tabId: creation._deskTabId,
-                  newTab: creation._newDeskTab,
-                ));
-      if (placementError != null) return placementError;
+      if (placementError() case final refusal?) return refusal;
       if (choices['codexHome'] != null) {
         if (choices['engine'] != 'codex') {
           return 'Choose a Codex profile only for Codex';
@@ -7822,6 +7836,19 @@ class AppNotifier extends ChangeNotifier {
         );
       }
     }
+    var launchChoices = choices;
+    if (!creation.awaitingConfirmation && creation._onAccountInUse) {
+      final engine = choices['engine'] as String;
+      final start = await accounts.startOfNewAgent(machineId, engine);
+      if (_disposed || machineStates[machineId] != machine) {
+        return 'The selected machine changed. Choose the machine again.';
+      }
+      // Its tab may have filled up meanwhile.
+      if (start.held ?? placementError() case final held?) return held;
+      if (start.folder case final folder?) {
+        launchChoices = {...choices, '${engine}Home': folder};
+      }
+    }
     final operation = creation.awaitingConfirmation
         ? 'agent_create_status'
         : 'agent_create';
@@ -7841,7 +7868,7 @@ class AppNotifier extends ChangeNotifier {
       } else {
         result = await connection.request(
           operation,
-          payload: {...choices, 'creationId': creation._id},
+          payload: {...launchChoices, 'creationId': creation._id},
           timeout: const Duration(seconds: 20),
         );
       }
@@ -7876,6 +7903,7 @@ class AppNotifier extends ChangeNotifier {
         'INVALID_GRID',
         'GRID_UNAVAILABLE',
         'INVALID_CODEX_HOME',
+        'INVALID_CLAUDE_HOME',
         'INVALID_DSH',
         // The first task, a named agent and the approval mode.
         'PROMPT_UNSUPPORTED',

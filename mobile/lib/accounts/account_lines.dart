@@ -17,6 +17,21 @@ String switchToLabel(String? to) =>
 String goBackLabel(String? from) =>
     ['Go back', if (from != null) 'to $from'].join(' ');
 
+String _unreadLine(String computer) =>
+    "Couldn't read the accounts on $computer.";
+
+/// Why a new agent was not started: its account's folder is gone.
+String startGoneLine(String? name, int? number) =>
+    "${_accountName(name, number)}'s folder is gone. Choose another account.";
+
+/// Why a new agent was not started: its account isn't known.
+String startUnreadLine(String computer) =>
+    '${_unreadLine(computer)} Try again.';
+
+/// An account with no name of its own goes by the number it was given. An email is no name.
+String _accountName(String? name, int? number) =>
+    name != null && !name.contains('@') ? name : ['Account', ?number].join(' ');
+
 /// All that is said of a switch to someone the agent is shared with.
 const kSwitchedAccounts = 'Switched accounts';
 

@@ -123,8 +123,7 @@ class _NewAgentPageState extends State<NewAgentPage> {
   GridModel? _model;
 
   /// Codex state folders this machine reported, and the one chosen. Null is the
-  /// machine's own default `CODEX_HOME`, which is what the desktop dialog calls
-  /// "default profile" and what it starts on.
+  /// machine's own to say: the account its new agents start on.
   List<LocalCodexProfile> _codexProfiles = const [];
   LocalCodexProfile? _codexProfile;
   bool _codexProfilesLoaded = false;
@@ -663,10 +662,17 @@ class _NewAgentPageState extends State<NewAgentPage> {
     setState(() {
       _codexProfiles = profiles;
       _codexProfilesLoaded = true;
-      // Exactly one, and there is nothing to choose between — the desktop
-      // dialog settles on it the same way.
-      if (profiles.length == 1) _codexProfile = profiles.single;
     });
+    // Exactly one, and there is nothing to choose between. Not where the machine has accounts: that folder is one of them
+    // there, and another may be in use.
+    if (profiles.length != 1 ||
+        !await widget.notifier.accounts.isFromBefore(machineId) ||
+        !mounted ||
+        machineId != _machineId ||
+        _locked) {
+      return;
+    }
+    setState(() => _codexProfile = profiles.single);
   }
 
   /// Codex can be pointed at a state folder; nothing else can, and the CLI has
@@ -1011,8 +1017,8 @@ class _NewAgentPageState extends State<NewAgentPage> {
       // Omitted for an engine with no modes, rather than sent as the default: the CLI refuses a
       // mode an engine lacks, and "the default" is the machine's to decide there.
       permissionMode: _permissionModes.isEmpty ? null : _permissionMode,
-      // Only for Codex, and only when chosen: omitted, the machine launches
-      // with its own default CODEX_HOME.
+      // Only for Codex, and only when chosen: omitted, it starts on the account
+      // in use there.
       codexHome: _showsCodexProfile ? _codexProfile?.path : null,
       model: _model,
       deskTabId: widget.deskTabId,

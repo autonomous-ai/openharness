@@ -38,6 +38,9 @@ class AccountsController extends ChangeNotifier {
     Duration(seconds: 5),
   ];
 
+  /// How long a new agent waits to be told its account's folder.
+  static const _startWait = Duration(seconds: 10);
+
   /// The agents whose frames say something of their account.
   final _agents = <_AgentId, _AgentAccount>{};
 
@@ -183,6 +186,79 @@ class AccountsController extends ChangeNotifier {
     'NOT_FOUND' => tap == SwitchTap.cancel,
     _ => false,
   };
+
+  /// Where a new agent of [engine] starts at [machineId]: in the folder of the account in use there, or in none for
+  /// System default. [held]: it doesn't, and why. Asked at each start, as another may have been picked since, and never
+  /// System default in place of an account that can't be told.
+  Future<({String? folder, String? held})> startOfNewAgent(
+    String machineId,
+    String engine,
+  ) {
+    final unread = (folder: null, held: startUnreadLine(_nameOf(machineId)));
+    var isOver = false;
+    Future<({String? folder, String? held})> ask() async {
+      for (final wait in [..._waits, null]) {
+        final start = _startIn(await _askStart(machineId), engine);
+        if (start != null) return start;
+        if (wait == null || isOver || _disposed) break;
+        await Future<void>.delayed(wait);
+        if (isOver || _disposed) break;
+      }
+      return unread;
+    }
+
+    // Also while the line comes back, as the start itself is: a question waits for it.
+    return ask().timeout(
+      _startWait,
+      onTimeout: () {
+        isOver = true;
+        return unread;
+      },
+    );
+  }
+
+  /// Whether [machineId] says that its Harness is from before accounts, where nobody can have picked one.
+  Future<bool> isFromBefore(String machineId) async =>
+      _isFromBefore(await _askStart(machineId));
+
+  static bool _isFromBefore(Map<String, dynamic> answer) =>
+      answer['error'] == 'UNSUPPORTED' || answer['error'] == 'E2EE_REQUIRED';
+
+  Future<Map<String, dynamic>> _askStart(String machineId) async {
+    Future<Map<String, dynamic>> ask() =>
+        _ask(machineId, 'accounts_list', const {'newAgents': true});
+    final answer = await ask();
+    // Also what a current Harness says when its line changed under the question.
+    return answer['error'] == 'E2EE_REQUIRED' ? await ask() : answer;
+  }
+
+  /// What [answer] says of a new agent of [engine], or null when it doesn't say.
+  static ({String? folder, String? held})? _startIn(
+    Map<String, dynamic> answer,
+    String engine,
+  ) {
+    if (_isFromBefore(answer)) return (folder: null, held: null);
+    final engines = answer['engines'];
+    if (engines is! List) return null;
+    final said = engines
+        .whereType<Map<Object?, Object?>>()
+        .where((each) => each['engine'] == engine)
+        .firstOrNull;
+    if (said == null) return null;
+    if (said['missing'] == true) {
+      final name = said['name'], number = said['number'];
+      return (
+        folder: null,
+        held: startGoneLine(
+          name is String ? name : null,
+          number is int ? number : null,
+        ),
+      );
+    }
+    if (!said.containsKey('newAgentsHome')) return null;
+    final home = said['newAgentsHome'];
+    return home is String? ? (folder: home, held: null) : null;
+  }
 
   /// [said], unless it is an email: that is shown on the accounts' own page alone.
   static String? _name(String? said) =>
