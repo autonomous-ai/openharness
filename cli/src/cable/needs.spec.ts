@@ -1621,7 +1621,7 @@ describe("another computer's own row (#5683)", () => {
     a.state.remoteRows = local.map((row) =>
       remoteOf(row, kindOf(row), ids.get(row.id)!, row.replaces === undefined ? {} : { replaces: ids.get(row.replaces) }))
     expect(a.needs.rows()).toEqual(local.map((row) => ({
-      ...row, id: ids.get(row.id), agentId: 'n00000001', where: `${row.where} · Studio`, remote: kindOf(row),
+      ...row, id: ids.get(row.id), theirs: row.id, agentId: 'n00000001', where: `${row.where} · Studio`, remote: kindOf(row),
       ...(row.replaces !== undefined && { replaces: ids.get(row.replaces) }),
     })))
     // Its line is drawn as B holds it, and no route here is asked: its words go to its own computer.

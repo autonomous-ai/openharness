@@ -3219,7 +3219,7 @@ export class CableSession {
   private rowToPick(agentId: string): (NeedRow & { opts: readonly MenuOpt[] }) | undefined {
     if (!this.needs) return undefined
     const rows = this.host.needRows!().filter((row) => row.agentId === agentId), open = this.questionInbox.read(agentId)
-    if (open.ok && rows.some(({ id }) => id === questionRowId(open.id))) return undefined
+    if (open.ok && rows.some(({ id, theirs = id }) => theirs === questionRowId(open.id))) return undefined
     return rows.find((row): row is NeedRow & { opts: readonly MenuOpt[] } => row.pick === true && row.opts !== undefined)
   }
 

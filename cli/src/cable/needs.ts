@@ -38,6 +38,8 @@ export interface NeedRow {
    *  carries it. */
   pick?: boolean
   where: string
+  /** Its id on the computer it is from, where that is another. No frame carries it. */
+  theirs?: string
   /** The times its text and labels say, which a dial of another computer says in its own clock (#5661). No frame carries
    *  them. */
   times?: readonly SaidTime[]
@@ -526,7 +528,7 @@ export class Needs {
       if (replaced) this.took.set(row.row, replaced.newAt)
       const here = (text: string): string => row.times ? inClock(text, row.times, this.deps.clock(), this.deps.zone()) : text
       return {
-        id: row.row, agentId: row.agentId, engine: row.agent.engine ?? '', text: here(row.line), at: row.at,
+        id: row.row, theirs: row.id, agentId: row.agentId, engine: row.agent.engine ?? '', text: here(row.line), at: row.at,
         kind: row.kind === 'wait' ? 'wait' : 'pane', remote: row.kind, act: row.act,
         ...(row.opts && { opts: row.opts.map(({ key, label }) => ({ key, label: here(label) })) }),
         ...(row.pick !== undefined && { pick: row.pick }), ...(row.replaces !== undefined && { replaces: row.replaces }),

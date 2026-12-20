@@ -113,8 +113,10 @@ function keeping(row: AgentView): { parts: CoreApi['agents']['publishFrame']; sh
 function started(over: Partial<AccountsDeps> = {}, machineId = '', put?: CoreApi['agents']['publishFrame']): Service {
   let tell: (event: AgentLife) => void = () => {}
   const published: Service['published'] = []
+  // Its own test's: one that ends late is none of the next test's.
+  const into = counted
   const requests: ServiceRequests = startAccounts(
-    fakeCore({ dataDir: join(root, 'data'), daemon: { machineId: () => machineId }, count: (metric) => { counted.push(metric) }, agents: {
+    fakeCore({ dataDir: join(root, 'data'), daemon: { machineId: () => machineId }, count: (metric) => { into.push(metric) }, agents: {
       follow: (listener, options) => { expect(options).toEqual({ each: true, frames: true }); tell = listener; return () => {} },
       publishFrame: (session, fields) => {
         put?.(session, fields)
