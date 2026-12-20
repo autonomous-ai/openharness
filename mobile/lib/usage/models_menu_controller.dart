@@ -115,13 +115,15 @@ class ModelsMenuController extends ChangeNotifier {
       // Show the limit that will stop work first. Weekly-only summaries can
       // look healthy while a shorter window is already exhausted.
       final limiting = reading.tightest!;
-      status = '${_remaining(limiting)} remaining';
+      status = limiting.usedLabel;
       details.add('Limiting window: ${limiting.label}');
       for (final window in windows) {
-        final reset = window.resetsInLabel(now: now);
         details.add(
-          '${window.label} — ${_remaining(window)} remaining'
-          '${reset == null ? '' : ' · resets in $reset'}',
+          withReset(
+            '${window.label} — ${window.usedLabel}',
+            window.resetsAt,
+            now,
+          ),
         );
       }
     } else {
@@ -157,8 +159,4 @@ class ModelsMenuController extends ChangeNotifier {
     }
     return '';
   }
-
-  // The Usage page's figure too, so the sheet and the page cannot disagree.
-  static String _remaining(UsageWindow window) =>
-      usageRemainingLabel(window.usedPercent);
 }
