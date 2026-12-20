@@ -1304,6 +1304,22 @@ describe('an agent that stops at its limit', () => {
       expect(last().stop).not.toBe(id)
     })
 
+    it('a limit it meets in the next account before the switch is over is a new choice', async () => {
+      let met = 0
+      const id = await offeredOne({ door: door({
+        restart: async (ask) => { moves(ask.home); return { ran: 'new', sessionId: ask.sessionId } },
+        say: async () => {
+          met = Date.now()
+          appendFileSync(agent.transcriptPath!, refused(met))
+          await settled()
+          return 'taken'
+        },
+      }) })
+      await tap(id)
+      await soon(() => expect(last()).toMatchObject({ from: idOf('spare') }))
+      expect(last().stop).not.toBe(id)
+    })
+
     it('a conversation its lab refuses there, with the agent still there, can go back', async () => {
       const id = await offeredOne()
       // Claude Code's account screen.

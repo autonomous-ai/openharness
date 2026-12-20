@@ -712,6 +712,46 @@ describe('a choice is gone', () => {
     expect(choices.all()).toHaveLength(1)
   })
 
+  it('not by a message that came before the stop, however late it is heard, and whichever is told first', async () => {
+    const at = now
+    for (const agentId of ['one', 'two', 'three']) await stopped(agentId)
+    now += 5_000
+    changed = []
+    choices.asked('one', at + 1_000)
+    await stopped('one', { at: at + 3_000 })
+    await stopped('two', { at: at + 3_000 })
+    choices.asked('two', at + 1_000)
+    // Both lines of one millisecond.
+    choices.asked('three', at + 3_000)
+    await stopped('three', { at: at + 3_000 })
+    choices.asked('three', at + 3_000)
+    expect(choices.all().map(({ agentId, stop }) => [agentId, stop.at - at])).toEqual([['one', 3_000], ['two', 3_000], ['three', 3_000]])
+    expect(changed).toEqual(['one', 'one', 'two', 'two', 'three', 'three'])
+  })
+
+  it('by a message heard minutes late, also where the stop before it is told after that', async () => {
+    const at = now
+    await stopped('one')
+    now += 5 * MINUTE
+    for (const agentId of ['one', 'two']) {
+      choices.asked(agentId, at + 1_000)
+      await stopped(agentId, { at })
+    }
+    expect(choices.all()).toEqual([])
+  })
+
+  it('by a message from ahead of the clock, which was set back since: a stop from before it was heard stays away, and a later one does not', async () => {
+    const at = now
+    await stopped('one')
+    now += 200
+    choices.asked('one', at + HOUR)
+    await stopped('one', { at: at + 100 })
+    expect(choices.all()).toEqual([])
+    now += 200
+    await stopped('one')
+    expect(choices.at('one')?.stop.at).toBe(now)
+  })
+
   it('by a message while it is being made', async () => {
     let go = (): void => {}
     hold = { name: 'a', until: new Promise((resolve) => { go = resolve }) }
@@ -826,6 +866,20 @@ describe('at once for one agent', () => {
     now += 1
     await stopped('one')
     expect(choices.at('one')?.stop.at).toBe(now)
+  })
+
+  it.each<[string, (id: string) => unknown]>([
+    ['Wait', (id) => choices.wait('one', id)],
+    ['switch', (id) => choices.answered('one', id)],
+  ])('a later stop that is told after the %s of the one before', async (_what, answer) => {
+    const at = now
+    await stopped('one')
+    now += 5_000
+    answer(choices.at('one')!.stop.id)
+    await stopped('one', { at })
+    expect(choices.all()).toEqual([])
+    await stopped('one', { at: at + 3_000 })
+    expect(choices.at('one')?.stop.at).toBe(at + 3_000)
   })
 })
 
