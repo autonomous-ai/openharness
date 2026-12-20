@@ -814,10 +814,11 @@ void main() {
   });
 
   // Settings ▸ Accounts (#5661): two computers with one account between them, one away and one on an older Harness.
-  for (final (name, brightness, isSheet) in [
-    ('5b-accounts', Brightness.dark, false),
-    ('5b-accounts-light', Brightness.light, false),
-    ('5c-accounts-sheet', Brightness.dark, true),
+  for (final (name, brightness, then) in [
+    ('5b-accounts', Brightness.dark, null),
+    ('5b-accounts-light', Brightness.light, null),
+    ('5b-accounts-end', Brightness.dark, 'scroll'),
+    ('5c-accounts-sheet', Brightness.dark, 'tap'),
   ]) {
     testWidgets('settings, $name', skip: skip, (tester) async {
       final before = (
@@ -898,8 +899,10 @@ void main() {
       for (var i = 0; i < 6; i++) {
         await tester.pump(const Duration(milliseconds: 150));
       }
-      if (isSheet) {
-        await tester.tap(find.text('Side projects'));
+      if (then != null) {
+        then == 'tap'
+            ? await tester.tap(find.text('Side projects'))
+            : await tester.drag(find.text('Mini'), const Offset(0, -900));
         for (var i = 0; i < 6; i++) {
           await tester.pump(const Duration(milliseconds: 150));
         }

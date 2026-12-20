@@ -667,7 +667,7 @@ void main() {
     await tapInView(tester, find.text('options'));
     await frames(tester);
     expect(
-      find.text('No answer from the computer', findRichText: true),
+      find.text('No answer from studio', findRichText: true),
       findsOneWidget,
     );
     await close(tester, app);
@@ -889,7 +889,7 @@ void main() {
     await choose(tester, 'agent', 'Codex');
     await tapInView(tester, find.text('options'));
     await frames(tester);
-    expect(formRow(tester, 'profile').value, 'No answer from the computer');
+    expect(formRow(tester, 'profile').value, 'No answer from studio');
     await close(tester, failed.app);
   });
 

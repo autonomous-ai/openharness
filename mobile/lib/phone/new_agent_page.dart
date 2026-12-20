@@ -681,6 +681,9 @@ class _NewAgentPageState extends State<NewAgentPage> {
     setState(() => _codexProfile = profiles.single);
   }
 
+  String get _noAnswer =>
+      'No answer from ${_machine?.machine.displayName ?? 'the computer'}';
+
   /// What the agent starts on with no profile picked.
   String get _noProfileLabel {
     final accounts = widget.notifier.accounts;
@@ -688,7 +691,7 @@ class _NewAgentPageState extends State<NewAgentPage> {
       null => 'Default',
       (account: final account?) => accountTitle(account),
       _ when accounts.statusOf(_machineId) == AccountsStatus.failed =>
-        'No answer from the computer',
+        _noAnswer,
       _ => 'Reading…',
     };
   }
@@ -1449,7 +1452,7 @@ class _NewAgentPageState extends State<NewAgentPage> {
                                     value: _gitLoading
                                         ? 'Reading…'
                                         : _gitFailed
-                                        ? 'No answer from the computer'
+                                        ? _noAnswer
                                         : info != null
                                         ? _branchTitle
                                         : _project != null
