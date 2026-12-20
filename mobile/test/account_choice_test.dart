@@ -238,7 +238,7 @@ void main() {
       ),
       (
         {...choiceState, 'show': 'none'}..remove('to'),
-        'Every account hit its limit',
+        'Every Claude account hit its limit',
       ),
     ]) {
       final page = _Page(tester);

@@ -491,7 +491,7 @@ void main() {
       pane.app.openAgentPicker = (machine, agent) =>
           changed.add((machine, agent));
       await pane.open({..._choice(), 'show': 'none'});
-      expect(pane.line, 'Every account hit its limit · Work resets 3:45 pm');
+      expect(pane.line, 'Every Claude account hit its limit · Work resets 3:45 pm');
       expect(pane.buttons, ['Use Codex', 'Not now']);
       await pane.tap('Use Codex');
       // Today's change of agent, on this one.
@@ -653,8 +653,8 @@ void main() {
         'Work did not start. Still on System default.',
         ['Switch to Work', 'Not now'],
       ),
-      (_refused('no_room', stop: 'stop-1'), 'Work hit its limit', ['Not now']),
-      (_refused('no_room'), 'Work hit its limit', ['Not now']),
+      (_refused('no_room', stop: 'stop-1'), 'Work hit its limit · Still on System default.', ['Not now']),
+      (_refused('no_room'), 'Work hit its limit · Still on System default.', ['Not now']),
       (
         _refused('lab_refused', stop: 'stop-1'),
         "Claude Code can't continue this conversation on Work",
@@ -805,7 +805,7 @@ void main() {
             (_choice(why: 'signed_out'), '$limit | Not now'),
             (
               {..._choice(), 'show': 'none'},
-              'Every account hit its limit · Work resets 3:45 pm | Not now',
+              'Every Claude account hit its limit · Work resets 3:45 pm | Not now',
             ),
             (
               {'show': 'waiting', 'from': 'default', 'to': 'work'},
