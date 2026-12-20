@@ -267,6 +267,12 @@ describe('who asks for whom', () => {
     }
     expect((await run(['--account', 'Work', '--json'], { state: 'waiting', ...BOTH })).json()).toEqual({ agent: 'lead', result: 'waiting', from: 'Personal', account: 'Work' })
   })
+  it('to an account with a `=` in its label, however the option is written, as on a machine with one', async () => {
+    for (const option of [['--account', 'Work=2'], ['--account=Work=2'], ['--account=Work=2', '--machine=m']]) {
+      expect((await run(['reviewer', ...option], { state: 'done', ...BOTH, account: 'Work=2' })).asked).toEqual([{ agentId: 'reviewer', label: 'Work=2', by: 'agent' }])
+    }
+    expect((await run(['reviewer', '--account=Work', '--machine=Mac=mini'])).err).toContain('Mac=mini')
+  })
   it('its own switch that is under way is never one to wait for: its turn would not end', async () => {
     const { out } = await run(['--account', 'Work'], { state: 'moving', ...BOTH })
     expect(out).toBe(SELF)
