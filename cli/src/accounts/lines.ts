@@ -4,7 +4,8 @@ import { roundDrawable } from '../cable/roundGlyphs.js'
 import type { AccountEngine, AccountState, SwitchWhy } from './types.js'
 
 /**
- * What a dial says of an agent at its account's limit, and the buttons it offers (#5661): pure, with no clock of its own.
+ * What a dial says of an agent at its account's limit, and the buttons it offers (#5661): the Desktop's own words
+ * (desktop/lib/accounts/account_lines.dart), within a dial's lines. Pure, with no clock of its own.
  * The row carries these parts and not the words, so a dial of another computer says each time in its own computer's clock.
  */
 
@@ -14,6 +15,8 @@ export const LINE_MAX = 88
 export const LABEL_MAX = 41
 
 const ENGINES: Record<AccountEngine, string> = { claude: 'Claude Code', codex: 'Codex' }
+/** As its accounts are called. */
+const ACCOUNTS: Record<AccountEngine, string> = { claude: 'Claude', codex: 'Codex' }
 
 /** [from] and [to] are the accounts' names, [computer] the agent's own: none of them where it is not known. */
 export interface ChoiceParts extends Pick<AccountState, 'show' | 'why' | 'resetsAt' | 'commands'> {
@@ -25,6 +28,8 @@ export interface ChoiceParts extends Pick<AccountState, 'show' | 'why' | 'resets
 /** Claude Code's own limit menu, open in the agent's pane: `resets` is the time it waits for, where it says one. */
 export interface ChoiceMenu { resets?: number }
 export interface ChoiceWords { line: string; opts: { key: 'stop' | 'wait'; label: string }[] }
+/** A switch would only be refused again, or may have been made. */
+const NO_SWITCH: ReadonlySet<SwitchWhy> = new Set(['signed_out', 'no_room', 'other_copy', 'unsure'])
 type Clock = Parameters<typeof resetWhen>[2]
 
 /** Null: nothing to ask. A switch under way needs nobody, and a stopped agent has a row of its own. */
@@ -36,31 +41,33 @@ export function choiceWords(parts: ChoiceParts, now: number, clock: Clock, menu?
   const resets = parts.resetsAt === undefined ? '' : when(parts.resetsAt)
   const until = resets && ` (resets ${resets})`
   const ending = commands > 0 ? `${commands} background command${commands === 1 ? '' : 's'} will stop` : ''
+  const limit = (name: string): string => `${name || 'This account'} hit its limit${until}`
   const signIn = (name: string): string => `Sign in${name && ` to ${name}`}${computer && ` on ${computer}`}`
   const refused: Record<Exclude<SwitchWhy, 'stopped'>, (from: string, to: string) => string> = {
     draft: () => 'Send or clear your text first',
-    commands: () => ending,
+    commands: (from) => `${limit(from)} · ${ending}`,
     other_copy: (_, to) => `${to || 'The other account'} already has another copy of this conversation`,
-    two_panes: () => 'Open in another pane. Close that one first.',
+    two_panes: () => 'This conversation is open somewhere else. Close it first.',
     signed_out: (_, to) => signIn(to),
-    busy: () => 'Still working. Try again.',
+    busy: () => 'The agent is still working. Try again.',
     disk: () => 'Not enough disk space to switch',
     went_back: (from, to) => `${to || 'The other account'} did not start. Still on ${from || 'this account'}.`,
-    no_room: (_, to) => `${to || 'The other account'} is at its limit${until}`,
+    no_room: (from, to) => `${limit(to || 'The other account')} · Still on ${from || 'this account'}`,
     unsure: (_, to) => `Couldn't switch${to && ` to ${to}`}. Check the agent.`,
     lab_refused: (_, to) => `${ENGINES[engine]} can't continue this conversation on ${to || 'the other account'}`,
   }
   const line = show === 'refused' ? refused[why ?? 'unsure']
-    : show === 'none' ? (_: string, to: string) => `Every account hit its limit${resets && ` · ${to || 'First'} resets ${resets}`}`
-      : (from: string, to: string) => [`${from || 'This account'} hit its limit${until}`, why === 'signed_out' ? signIn(to) : ending].filter(Boolean).join(' · ')
+    : show === 'none' ? (_: string, to: string) => `Every ${ACCOUNTS[engine]} account hit its limit${resets && ` · ${to ? `${to} resets` : 'first reset'} ${resets}`}`
+      : (from: string, to: string) => [limit(to || why ? from : ENGINES[engine]), why === 'signed_out' ? signIn(to) : ending].filter(Boolean).join(' · ')
 
   const label = (text: string): string => dialText(text, LABEL_MAX)
   const wait = { key: 'wait' as const, label: !menu ? 'Not now' : label(menu.resets === undefined ? 'Wait' : `Wait till ${when(menu.resets)}`) }
-  const goes = engine === 'claude' && show !== 'none' && why !== 'signed_out' && why !== 'no_room' && why !== 'unsure'
+  // A press goes to the account its button names, so one without a name has none.
+  const goes = engine === 'claude' && to && show !== 'none' && !(why && NO_SWITCH.has(why))
   return {
     line: fitted(line, from, to),
     opts: why === 'lab_refused' ? [{ key: 'stop', label: label(`Go back${from && ` to ${from}`}`) }]
-      : goes ? [{ key: 'stop', label: label(`Switch${to && ` to ${to}`}`) }, wait] : [wait],
+      : goes ? [{ key: 'stop', label: label(`Switch to ${to}`) }, wait] : [wait],
   }
 }
 
