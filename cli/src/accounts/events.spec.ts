@@ -428,6 +428,39 @@ describe('a switch', () => {
     expect(await its()).toMatchObject({ switching: { to: 'Account 2', by: 'tap', waits: true } })
   })
 
+  it('that only waits is none of a pane where a shell or another engine runs by now', async () => {
+    events.row(row())
+    says({ show: 'waiting', from: id('work'), to: id('spare') })
+    events.row(row('one', { engine: 'terminal', transcriptPath: null }))
+    expect(await its()).toEqual({ id: 'one', account: null })
+    events.row(row('one', { engine: 'opencode', transcriptPath: null }))
+    expect(await its()).toEqual({ id: 'one', account: null })
+  })
+
+  it('that waits for an account that is renamed goes to it by its new name, and to one that was removed by none', async () => {
+    events.row(row())
+    says({ show: 'waiting', from: id('work'), to: id('spare') })
+    await store.rename(id('spare'), 'Side jobs')
+    expect(await its()).toMatchObject({ switching: { to: 'Side jobs', waits: true } })
+    await store.remove(id('spare'))
+    expect(await its()).toMatchObject({ switching: { to: 'Unknown account', waits: true } })
+    await ends({ show: 'refused', why: 'signed_out', from: id('work'), to: id('spare') })
+    expect(await its()).toEqual({ id: 'one', account: 'Work', lastSwitch: expect.objectContaining({ kind: 'not_switched', to: 'Unknown account', why: 'signed_out' }) })
+  })
+
+  it('that waits, and that another takes the place of, ends in time or is cancelled, is no more', async () => {
+    events.row(row())
+    const waits = (to: string): AccountState => ({ show: 'waiting', from: id('work'), to: id(to) })
+    says(waits('spare'), 'agent')
+    says(waits('default'), 'tap')
+    expect(await its()).toMatchObject({ switching: { to: 'System default', by: 'tap', waits: true } })
+    await ends({ ...waits('default'), show: 'refused', why: 'busy' })
+    expect(await its()).toEqual({ id: 'one', account: 'Work', lastSwitch: expect.objectContaining({ why: 'busy' }) })
+    says(waits('spare'))
+    await ends(null)
+    expect(await its()).not.toHaveProperty('switching')
+  })
+
   it('that another takes the place of is that one, also as the first is being kept', async () => {
     events.row(row())
     says(way())

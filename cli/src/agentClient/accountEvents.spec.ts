@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AccountEvent, LabelledAgent } from '../accounts/events.js'
+import { MISSING_HELPER } from '../engines/kit/identityScan.js'
 import { ACCOUNTS_USAGE } from './accounts.js'
 import { accountsFollowed, eventFields, eventSaid, followAccounts, limitEnd, waitEnds, watchedAccount, type Happened } from './accountEvents.js'
 import { EXIT, waitCommand, WATCH_USAGE, watchCommand, type ClientDeps, type WatchEvent } from './commands.js'
@@ -338,11 +339,133 @@ describe.each(['here', 'on another machine'])('a harness %s', (where) => {
   const asks = (p: Place) => () => { p.bob.is('bob', { activity: { state: 'idle' } }, { activity: 'needs_input' }) }
   const closes = (p: Place) => () => { p.bob.is('bob', { status: 'stopped', activity: null }) }
 
-  it('that stops or asks while its switch only waits for its turn to end: the wait ends with that', async () => {
-    for (const [what, code, said] of [[closes, EXIT.stopped, 'bob: stopped · it was stopped'], [asks, EXIT.needsInput, 'bob: needs the person · it waits on a question']] as const) {
-      const p = place(where), its = await wait(p, { ...picked(p), 10_000: what(p) })
-      expect([its.code, its.out[0]]).toEqual([code, expect.stringContaining(said)])
-      expect(its.took).toBeLessThan(20_000)
+  /** What both verbs say where the switch waits from 1 s on and [then] follows: each with its exit, and what watch says after the
+   *  turn it finds. The wait is over within [within]. */
+  const bothSay = async (then: (p: Place) => Record<number, () => void>, within = 60_000): Promise<[number | null, string[], string[], string[]]> => {
+    const p = place(where), its = await wait(p, { ...picked(p), ...then(p) }, '--timeout', '1h')
+    expect(its.took).toBeLessThan(within)
+    const q = place(where), said = await ran(watchCommand, [...q.at, 'bob', '--timeout', `${within / 1_000}s`], q.here, { office: q.office, then: { ...picked(q), ...then(q) } })
+    expect(said.out[0]).toContain('bob: working: asked: fix it')
+    return [its.code, its.out, said.out.slice(1).map((line) => line.replace(/^\S+ /, '')), [...its.err, ...said.err]]
+  }
+  /** What the service still says of the switch is of no matter: the agent is looked at itself. */
+  it.each<[string, (p: Place) => () => void, number, string, string]>([
+    ['is closed', closes, EXIT.stopped, 'bob: stopped · it was stopped', 'bob: stopped'],
+    ['is gone', ({ bob }) => () => { bob.frames = bob.frames.filter(({ id }) => id !== 'bob'); bob.is('bob', {}) }, EXIT.stopped, 'bob: gone · it is gone', 'bob: stopped'],
+    ['is held', ({ bob }) => () => { bob.is('bob', { namedState: MISSING_HELPER }) }, EXIT.needsInput, `bob: held · ${MISSING_HELPER}`, `bob: held: ${MISSING_HELPER}`],
+    ['failed', ({ bob }) => () => { bob.is('bob', { launch: { state: 'failed', error: 'ENGINE_EXITED', detail: 'It exited.' } } as Partial<Frame>) }, EXIT.failed, 'bob: failed · It exited.', 'bob: failed'],
+    ['asks a question or a permission', asks, EXIT.needsInput, 'bob: needs the person · it waits on a question', 'bob: needs person'],
+  ])('that %s while its switch only waits for its turn to end: both say that, as without a switch', async (_, what, code, waitSays, watchSays) => {
+    const [ended, out, said, err] = await bothSay((p) => ({ 10_000: what(p) }), 20_000)
+    expect([ended, out[0], said[0], err]).toEqual([code, expect.stringContaining(waitSays), expect.stringContaining(watchSays), []])
+  })
+
+  const IDLE = 'bob: idle · read it: harness show', DONE = 'bob: done: Done.'
+  it.each<[string, Partial<AccountEvent>, string, Json?]>([
+    ['no room there', { to: 'Work', why: 'no_room' }, 'Work is at its limit'],
+    ['the account signed out', { to: 'Work', why: 'signed_out' }, 'Work is signed out'],
+    ['the account removed meanwhile', { to: 'Unknown account', why: 'signed_out' }, 'the other account is signed out'],
+    ['unsent text', { to: 'Work', why: 'draft' }, 'it has unsent text', { activity: 'draft' }],
+    ['background commands', { to: 'Work', why: 'commands' }, 'background commands would stop', { activity: 'idle', backgroundCommands: 2 }],
+    ['nobody knows what', { to: 'Work', why: 'busy' }, 'it was busy'],
+  ])('whose switch is refused at its turn\'s end for %s: both say so, and that the turn is done', async (_, its, why, screen) => {
+    const [code, out, said] = await bothSay(({ bob }) => ({
+      10_000: () => { bob.idles('bob', 'Done.', screen) },
+      14_000: () => { bob.service.tell('bob', { kind: 'not_switched', from: 'Personal', by: 'tap', ...its }, { account: 'Personal' }) },
+      // The text is gone, or the commands are over.
+      30_000: () => { bob.idles('bob', 'Done.') },
+    }))
+    const line = `not switched: ${why}, still on Personal`
+    expect([code, out]).toEqual([EXIT.ok, [expect.stringContaining(IDLE), `  14:00:14Z ${line}`]])
+    expect(said.filter((each) => !/^bob: (working|background)/.test(each))).toEqual([`bob: ${line}`, DONE])
+  })
+
+  it('whose switch waited its 30 minutes: both say so, and go on with the turn', async () => {
+    const [code, out, said] = await bothSay(({ bob }) => ({
+      [30 * MINUTE]: () => { bob.service.tell('bob', { kind: 'not_switched', from: 'Personal', to: 'Work', by: 'tap', why: 'busy' }, { account: 'Personal' }) },
+      [35 * MINUTE]: () => { bob.idles('bob', 'Done.') },
+    }), 36 * MINUTE)
+    expect([code, out.slice(1), said]).toEqual([EXIT.ok, ['  14:30:00Z not switched: it was busy, still on Personal'], ['bob: not switched: it was busy, still on Personal', DONE]])
+  })
+
+  it.each([5_000, 14_000])('whose switch is cancelled after %i ms, with its turn over at 10 s: it is done, with no word of a switch', async (at) => {
+    const [code, out, said] = await bothSay(({ bob }) => ({ [at]: () => { bob.service.tell('bob', null, { account: 'Personal' }) }, 10_000: () => { bob.idles('bob', 'Done.') } }))
+    expect([code, out, said]).toEqual([EXIT.ok, [expect.stringContaining(IDLE)], [DONE]])
+  })
+
+  it('whose switch the person\'s tap takes the place of: what is said is of the tap\'s', async () => {
+    const tap = { account: 'Personal', switching: { to: 'Spare', by: 'tap', waits: true } } as const
+    const asked = ({ bob }: Place) => () => { bob.service.tell('bob', null, { ...tap, switching: { to: 'Work', by: 'agent', waits: true } }) }
+    const taps = ({ bob }: Place) => () => { bob.service.tell('bob', null, tap) }
+    const [ended, , stopped] = await bothSay((p) => ({ 1_000: asked(p), 5_000: taps(p), 10_000: closes(p) }), 20_000)
+    expect([ended, stopped]).toEqual([EXIT.stopped, ['bob: stopped']])
+    const [code, out, said] = await bothSay((p) => ({
+      1_000: asked(p), 5_000: taps(p), 10_000: () => { p.bob.idles('bob', 'Done.') },
+      15_000: () => { p.bob.service.tell('bob', { kind: 'switched', account: 'Spare', from: 'Personal', to: 'Spare', by: 'tap' }, { account: 'Spare' }) },
+    }))
+    expect([code, out, said]).toEqual([EXIT.ok, [expect.stringContaining(IDLE), expect.stringMatching(/^  \S+Z switched: Personal to Spare, by a tap$/)], ['bob: switched: Personal to Spare, by a tap', DONE]])
+  })
+
+  it('whose switch waits on though its turn is over, as its end was never heard of: it is done 2 minutes later', async () => {
+    const [code, out, said] = await bothSay(({ bob }) => ({ 10_000: () => { bob.idles('bob', 'Done.') } }), 3 * MINUTE)
+    expect([code, out, said]).toEqual([EXIT.ok, [expect.stringContaining(IDLE)], [DONE]])
+    // A turn in between begins that anew.
+    const p = place(where), its = await wait(p, {
+      ...picked(p), 10_000: () => { p.bob.idles('bob', 'Done.') }, 60_000: () => { p.bob.works('bob', 'and this') }, [5 * MINUTE]: () => { p.bob.idles('bob', 'Done.') },
+    }, '--timeout', '1h')
+    expect(its.took).toBeGreaterThan(7 * MINUTE)
+    const q = place(where), json = lines(await ran(watchCommand, [...q.at, 'bob', '--timeout', '8m', '--json'], q.here, { office: q.office, then: {
+      ...picked(q), 10_000: () => { q.bob.idles('bob', 'Done.') }, 60_000: () => { q.bob.is('bob', { activity: { state: 'working' } }) }, [5 * MINUTE]: () => { q.bob.idles('bob', 'Done.') },
+    } }))
+    expect(json.map(({ event }) => event)).toEqual(['working', 'done'])
+    expect(Date.parse(json[1].at) - Date.parse(json[0].at)).toBeGreaterThan(7 * MINUTE - 5_000)
+  })
+
+  it.each<[string, (service: Service) => void]>([
+    ['is down', (service) => { service.instead = () => ({ error: 'SERVICE_UNAVAILABLE' }) }],
+    ['stops answering', (service) => { service.instead = () => new Promise(() => {}) }],
+    ['starts again without its file', (service) => { service.agents.clear(); service.seq = 0 }],
+  ])('whose accounts service %s while the switch waits is what it looks like', async (_, makes) => {
+    const then = (p: Place, what: () => void) => ({ 5_000: () => { makes(p.bob.service); p.bob.service.close() }, 10_000: what })
+    const [code, out, said] = await bothSay((p) => then(p, () => { p.bob.idles('bob', 'Done.') }))
+    expect([code, out, said]).toEqual([EXIT.ok, [expect.stringContaining(IDLE)], [DONE]])
+    const [ended, , stopped] = await bothSay((p) => then(p, closes(p)))
+    expect([ended, stopped]).toEqual([EXIT.stopped, ['bob: stopped']])
+  })
+
+  it('whose accounts service is back with the switch still waiting: the switch is heard of', async () => {
+    const [code, out, said] = await bothSay(({ bob }) => ({
+      5_000: () => { bob.service.instead = () => ({ error: 'SERVICE_UNAVAILABLE' }); bob.service.close() },
+      20_000: () => { bob.service.instead = null },
+      40_000: () => { bob.idles('bob', 'Done.') },
+      50_000: () => { bob.service.tell('bob', { kind: 'switched', account: 'Work', from: 'Personal', to: 'Work', by: 'tap' }, { account: 'Work' }) },
+    }), 2 * MINUTE)
+    expect([code, out.slice(1), said]).toEqual([EXIT.ok, ['  14:00:50Z switched: Personal to Work, by a tap'], ['bob: switched: Personal to Work, by a tap', DONE]])
+  })
+
+  it('whose computer does not answer for a minute, and is back, with the switch or without: both go on from there', async () => {
+    const away = ({ bob }: Place, back: () => void) => {
+      const request = bob.request.bind(bob)
+      return {
+        5_000: () => { bob.request = (_type, _payload, ms = 20_000) => new Promise((_, fail) => { setTimeout(() => { fail(new AgentClientError('TIMEOUT', 'slow')) }, ms) }); bob.service.close() },
+        65_000: () => { bob.request = request; back() },
+      }
+    }
+    const isBack = (p: Place, its: Omit<LabelledAgent, 'id'>, what: () => void) => away(p, () => { p.bob.service.tell('bob', null, its); what() })
+    const [ended, , stopped] = await bothSay((p) => isBack(p, waits, closes(p)), 2 * MINUTE)
+    expect([ended, stopped]).toEqual([EXIT.stopped, ['bob: stopped']])
+    const [code, , said] = await bothSay((p) => isBack(p, { account: 'Personal' }, () => { p.bob.idles('bob', 'Done.') }), 2 * MINUTE)
+    expect([code, said]).toEqual([EXIT.ok, [DONE]])
+  })
+
+  it('whose line is lost: both end with that, as without a switch', async () => {
+    const lost = ({ bob }: Place) => ({ 10_000: () => { bob.request = async () => { throw new AgentClientError('DISCONNECTED', 'The connection to Harness closed.') }; bob.service.close() } })
+    for (const verb of [waitCommand, watchCommand]) {
+      const p = place(where), q = place(where)
+      const its = await ran(verb, [...p.at, 'bob', '--timeout', '2m'], p.here, { office: p.office, then: { ...picked(p), ...lost(p) } })
+      const without = await ran(verb, [...q.at, 'bob', '--timeout', '2m'], q.here, { office: q.office, then: lost(q) })
+      expect([its.code, its.err]).toEqual([EXIT.failed, ['The connection to Harness closed.']])
+      expect([its.code, its.err, its.out.length]).toEqual([without.code, without.err, without.out.length])
     }
   })
 
