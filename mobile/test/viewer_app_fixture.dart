@@ -59,7 +59,7 @@ class ScriptedConn extends PagerConn {
   /// Whether the socket has given up for good ([WsConn.isClosed]).
   bool closed = false;
 
-  /// Request type → its reply. A type with no entry answers `{}`. Throwing
+  /// Request type → its reply. A type with no entry answers `{}`, and `accounts_list` [noAccounts]. Throwing
   /// stands for a refusal ([WsRequestFailure]), a timeout
   /// ([WsRequestTimeout]) or a dropped socket.
   final Map<
@@ -104,6 +104,7 @@ class ScriptedConn extends PagerConn {
     requests.add((type, payload));
     timeouts[type] = timeout;
     final answer = answers[type];
+    if (answer == null && type == 'accounts_list') throw noAccounts;
     // A reply is a sealed frame the relay carried, so it is heard; a throw is not.
     final reply = answer == null ? <String, dynamic>{} : await answer(payload);
     heardOverRelay = clock();

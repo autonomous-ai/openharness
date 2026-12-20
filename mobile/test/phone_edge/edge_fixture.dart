@@ -21,7 +21,7 @@ import 'package:harness_mobile/viewer/viewer_key_store.dart';
 import 'package:harness_mobile/viewer/viewer_services.dart';
 import 'package:harness_mobile/ws/ws_conn.dart';
 
-import '../agent_pager_fixture.dart' show goLive;
+import '../agent_pager_fixture.dart' show goLive, noAccounts;
 import '../voice_fakes.dart';
 
 /// The phone screens under the edge cases a real phone meets: a small one and a large one, the
@@ -177,6 +177,8 @@ class EdgeConn extends WsConn {
             'away': <Object>[],
             'notAsked': <Object>[],
           },
+          // Its Harness is from before accounts.
+          'accounts_list' => throw noAccounts,
           _ => {},
         };
   }

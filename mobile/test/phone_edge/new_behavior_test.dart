@@ -693,6 +693,55 @@ void main() {
     await close(tester, app);
   });
 
+  // A computer with one linked Codex folder: as its Harness has accounts, that folder is one of them, and nobody picked it.
+  for (final (harness, accounts, profile, home) in [
+    (
+      'with accounts, starts on the one in use',
+      {
+        'accounts_list': {
+          'engines': [
+            {
+              'engine': 'codex',
+              'newAgents': 'b',
+              'newAgentsHome': '/made/up/accounts/codex',
+            },
+          ],
+        },
+      },
+      'Default',
+      '/made/up/accounts/codex',
+    ),
+    (
+      'from before accounts, starts in it',
+      const <String, Map<String, dynamic>>{},
+      'work',
+      '/home/ada/.codex-work',
+    ),
+  ]) {
+    testWidgets('one linked Codex folder: a Harness $harness', (tester) async {
+      final (:app, :conn) = await openNew(
+        tester,
+        overrides: {
+          'codex_profiles_list': {
+            'profiles': [
+              {'path': '/home/ada/.codex-work', 'label': 'work'},
+            ],
+          },
+          ...accounts,
+        },
+      );
+      await choose(tester, 'agent', 'Codex');
+      await tapInView(tester, find.text('options'));
+      await frames(tester);
+      expect(formRow(tester, 'profile').value, profile);
+      await tapInView(tester, find.text('Start'));
+      await frames(tester, count: 20);
+      final created = conn.payloads['agent_create']!.single;
+      expect(created['codexHome'], home);
+      await close(tester, app);
+    });
+  }
+
   for (final pickDefault in [false, true]) {
     testWidgets('the Profile sheet put away keeps the profile'
         '${pickDefault ? '; Default clears it' : ''}', (tester) async {
