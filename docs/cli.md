@@ -527,6 +527,8 @@ When its tab is full, the second line is `Can start harnesses: only in another t
 
 Run by the person, it prints the first line only: `You: the person, on <machine>.`
 
+A tool of `harness mcp` refuses an argument it doesn't have or of another type, says which, and does nothing.
+
 Every agent verb ends with what to run next, in one shape (`--json` gives the same as `next`, and `new` and `close`
 add `effect`, what changed):
 
