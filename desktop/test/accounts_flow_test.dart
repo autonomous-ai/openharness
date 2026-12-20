@@ -35,7 +35,7 @@ import 'package:harness/widgets/pane_note.dart';
 import 'package:harness/ws/local_cli_discovery.dart';
 import 'package:harness/ws/ws_conn.dart';
 
-import 'notification_inbox_test.dart' show lineWords;
+import 'notification_inbox_test.dart' show entryWords;
 import 'swarm_interactions_test.dart' show chord;
 
 typedef _Json = Map<String, dynamic>;
@@ -533,7 +533,7 @@ class _Window {
     await tap(find.byKey(const ValueKey('workspace-notifications-button')));
     final found =
         needsYou.evaluate().isNotEmpty &&
-        lineWords(tester, needsYou).contains(saying);
+        entryWords(tester, needsYou).contains(saying);
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await settle();
     return found;

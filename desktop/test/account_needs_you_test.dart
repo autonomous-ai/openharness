@@ -15,7 +15,7 @@ import 'package:harness/widgets/notification_inbox.dart';
 import 'package:harness/ws/ws_conn.dart';
 
 import 'notification_inbox_test.dart'
-    show expectPlaceWhole, lineDrawn, lineWords, tooltipWords;
+    show entryDrawn, entryWords, expectPlaceWhole, tooltipWords;
 import 'swarm_state_test.dart' show createApp;
 
 typedef _Json = Map<String, dynamic>;
@@ -209,7 +209,7 @@ class _Window {
     // What the window reads of an agent as a frame comes waits a moment.
     await tester.pump(const Duration(milliseconds: 100));
     await tester.pump();
-    final line = lineWords(tester, _row);
+    final line = entryWords(tester, _row);
     final about = tooltipWords(
       tester.widget(
         find.descendant(of: _row, matching: find.byType(Tooltip)).first,
@@ -521,7 +521,7 @@ void main() {
       expect(await w.said(tester), 'System default hit its limit · Test host');
     });
 
-    testWidgets('a long one is cut before its place', (tester) async {
+    testWidgets('a long one is cut at its end', (tester) async {
       final name = 'The account of the lab ' * 6;
       final w = _Window(
         daemon: _Daemon()..accounts = {'default': null, 'long': name},
@@ -530,10 +530,10 @@ void main() {
       await w.open(tester);
       final line = await w.said(tester);
       expect(line, endsWith(' hit its limit · Test host'));
-      final drawn = lineDrawn(tester, _Window._row).first;
-      expect(drawn.didExceedMaxLines, isTrue);
-      expect(drawn.overflow, TextOverflow.ellipsis);
-      expectPlaceWhole(tester, _Window._row, 'Test host');
+      final need = entryDrawn(tester, _Window._row).need!;
+      expect(need.didExceedMaxLines, isTrue);
+      expect(need.overflow, TextOverflow.ellipsis);
+      expectPlaceWhole(tester, _Window._row, ' · Test host');
     });
 
     testWidgets('a question at no limit says its own words', (tester) async {

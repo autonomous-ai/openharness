@@ -29,27 +29,31 @@ String tooltipWords(Tooltip tooltip) =>
     tooltip.message ??
     ((tooltip.richMessage! as WidgetSpan).child as Text).data!;
 
-/// An [entry]'s second line as it is drawn: what stands between its title and
-/// its mark.
-List<RenderParagraph> lineDrawn(WidgetTester tester, Finder entry) {
-  final [_, ...line, _] = tester
+/// An [entry] as it is drawn: its name, where it is, and under them what it
+/// needs. With no need, where it is stands under the name.
+({RenderParagraph name, RenderParagraph place, RenderParagraph? need})
+entryDrawn(WidgetTester tester, Finder entry) {
+  final [name, place, ...need, _] = tester
       .renderObjectList<RenderParagraph>(
         find.descendant(of: entry, matching: find.byType(RichText)),
       )
       .toList();
-  return line;
+  return (name: name, place: place, need: need.isEmpty ? null : need.single);
 }
 
-String lineWords(WidgetTester tester, Finder entry) =>
-    lineDrawn(tester, entry).map((text) => text.text.toPlainText()).join();
+/// What an [entry] says beside its name, in the order it is read out.
+String entryWords(WidgetTester tester, Finder entry) {
+  final (name: _, :place, :need) = entryDrawn(tester, entry);
+  return [?need, place].map((text) => text.text.toPlainText()).join();
+}
 
 Rect drawnRect(RenderParagraph text) =>
     text.localToGlobal(Offset.zero) & text.size;
 
-/// That [entry]'s line ends with [place], none of it cut.
+/// That [entry] shows [place], none of it cut.
 void expectPlaceWhole(WidgetTester tester, Finder entry, String place) {
-  final text = lineDrawn(tester, entry).last;
-  expect(text.text.toPlainText(), endsWith(place));
+  final text = entryDrawn(tester, entry).place;
+  expect(text.text.toPlainText(), place);
   expect(text.didExceedMaxLines, isFalse, reason: '$place is cut');
   final row = tester.getRect(entry), drawn = drawnRect(text);
   expect(drawn.left, greaterThanOrEqualTo(row.left));
@@ -364,8 +368,8 @@ void main() {
         ];
     }
 
-    /// The open list's entry of [agent]: its second line, which its tooltip
-    /// and a screen reader have whole.
+    /// What the open list's entry of [agent] says, which its tooltip and a
+    /// screen reader have whole.
     String said(WidgetTester tester, String agent, {String machine = 'm'}) {
       final entry = find.byKey(ValueKey('notification:$machine/$agent'));
       final title = tester
@@ -373,7 +377,7 @@ void main() {
             find.descendant(of: entry, matching: find.byType(Text)).first,
           )
           .data!;
-      final line = lineWords(tester, entry);
+      final line = entryWords(tester, entry);
       final [...need, where] = line.split(' · ');
       expect(
         tooltipWords(
@@ -506,7 +510,7 @@ void main() {
       app.dispose();
     });
 
-    testWidgets('in one line, its need cut before its place', (tester) async {
+    testWidgets('in one line, cut at its end', (tester) async {
       final app = createApp(connected: true);
       await ask(
         app,
@@ -515,9 +519,22 @@ void main() {
       );
       final long = 'Should the server keep the old sessions? ' * 8;
       await ask(app, 'a1', words: long);
-      app.stateOf('m')!.localProjects = const {
-        'a1': AgentProject(name: 'harness', cwd: '/work/h', branch: 'main'),
-      };
+      final machine = app.stateOf('m')!;
+      machine.agents = [
+        for (final agent in machine.agents)
+          agent.id == 'a1'
+              ? const Agent(
+                  id: 'a1',
+                  name: 'Keep the sessions of the old server for a week',
+                  terminalAvailable: true,
+                  project: AgentProject(
+                    name: 'harness',
+                    cwd: '/work/h',
+                    branch: 'main',
+                  ),
+                )
+              : agent,
+      ];
       await mount(tester, app);
       await tester.tap(bell);
       await tester.pumpAndSettle();
@@ -527,42 +544,56 @@ void main() {
       );
       final line = said(tester, 'a1');
       expect(line, '${long.trim()} · Test host  harness  main');
-      final drawn = lineDrawn(tester, row('a1')).first;
-      expect(drawn.didExceedMaxLines, isTrue);
-      expect(drawn.overflow, TextOverflow.ellipsis);
-      expectPlaceWhole(tester, row('a1'), 'Test host  harness  main');
+      final (:name, place: _, :need) = entryDrawn(tester, row('a1'));
+      expect(need!.didExceedMaxLines, isTrue);
+      expect(need.overflow, TextOverflow.ellipsis);
+      // Its long name ends in `…`, before the whole place.
+      expect(name.didExceedMaxLines, isTrue);
+      expect(name.overflow, TextOverflow.ellipsis);
+      expectPlaceWhole(tester, row('a1'), ' · Test host  harness  main');
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
       await tester.pumpWidget(const SizedBox());
       app.dispose();
     });
 
-    // The place always shows (#5745).
+    // The place always shows, and the need has a line of its own (#5745).
     for (final (width, scale) in const [
       (440.0, 1.0),
       (440.0, 2.0),
       (320.0, 1.0),
     ]) {
-      testWidgets('its need and its place share the line, $width wide with '
-          'text at $scale', (tester) async {
+      testWidgets('under its name and its place, $width wide with text at '
+          '$scale', (tester) async {
         final app = createApp(connected: true);
         addTearDown(app.dispose);
         const long =
             'Which port should the server use when the old one is '
             'taken by another service on this computer?';
-        app.stateOf('m')!.localProjects = const {
-          'a1': AgentProject(name: 'web', cwd: '/work/web'),
-          'a2': AgentProject(
-            name: 'the-website-of-the-observatory',
-            cwd: '/work/site',
-            branch: 'a-new-home-for-the-photographs',
-          ),
-          'a3': AgentProject(
-            name: 'the-website-of-the-observatory',
-            cwd: '/work/site',
-            branch: 'a-new-home-for-the-photographs',
-          ),
-        };
+        const longName =
+            'Move the photographs of the observatory to the new '
+            'server';
+        const longPlace = AgentProject(
+          name: 'the-website-of-the-observatory',
+          cwd: '/work/site',
+          branch: 'a-new-home-for-the-photographs',
+        );
+        app.stateOf('m')!
+          ..agents = [
+            for (final (i, name) in const [
+              'Agent 0',
+              longName,
+              longName,
+              'Agent 3',
+              'Agent 4',
+            ].indexed)
+              Agent(id: 'a$i', name: name, terminalAvailable: true),
+          ]
+          ..localProjects = const {
+            'a1': AgentProject(name: 'web', cwd: '/work/web'),
+            'a2': longPlace,
+            'a3': longPlace,
+          };
         await ask(app, 'a0', words: long);
         await ask(app, 'a1', words: 'Go?');
         await ask(app, 'a2', words: long);
@@ -594,64 +625,100 @@ void main() {
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
 
-        /// The need and the place of [agent], the place right after the need.
-        (RenderParagraph, RenderParagraph) parts(String agent) {
-          final drawn = lineDrawn(tester, row(agent));
-          expect(drawn, hasLength(2));
-          final [need, place] = drawn;
-          expect(
-            drawnRect(place).left,
-            moreOrLessEquals(drawnRect(need).right, epsilon: .01),
-          );
-          expect(need.overflow, TextOverflow.ellipsis);
-          expect(place.overflow, TextOverflow.ellipsis);
-          return (need, place);
-        }
-
-        // What the line has between the title's left and the mark's.
+        // What a line has, between the row's left and the mark.
         final left = tester.getRect(row('a0')).left + 12;
         final room = tester
-            .getRect(
+            .getSize(
               find
                   .descendant(of: row('a0'), matching: find.byType(Tooltip))
                   .first,
             )
             .width;
+        // The most that a letter which did not fit leaves empty.
+        final letter = 16 * scale;
+        final end = inInclusiveRange(left + room - letter, left + room + .01);
+        double baseline(RenderParagraph text) =>
+            drawnRect(text).top +
+            text.getDryBaseline(text.constraints, TextBaseline.alphabetic)!;
 
-        // A long question gives way to its place.
-        expectPlaceWhole(tester, row('a0'), ' · Test host');
-        var (need, place) = parts('a0');
-        expect(need.didExceedMaxLines, isTrue);
-        expect(drawnRect(need).left, left);
-        // What the last letter that did not fit leaves is all that is empty.
-        expect(drawnRect(place).right, greaterThan(left + room - 16 * scale));
-
-        // A short one stands before it, and neither is cut.
-        (need, place) = parts('a1');
-        expect(need.didExceedMaxLines, isFalse);
-        expectPlaceWhole(tester, row('a1'), ' · Test host  web');
-
-        // A long place leaves a long question a third of the line.
-        (need, place) = parts('a2');
-        expect(need.didExceedMaxLines, isTrue);
-        expect(place.didExceedMaxLines, isTrue);
-        expect(need.size.width, greaterThan(room / 3 - 16 * scale));
-        expect(place.size.width, greaterThan(room * 2 / 3 - 16 * scale));
-        expect(drawnRect(place).right, lessThanOrEqualTo(left + room + .01));
-
-        // And has all that a short one leaves.
-        (need, place) = parts('a3');
-        expect(need.didExceedMaxLines, isFalse);
-        expect(place.didExceedMaxLines, isTrue);
+        // With no need, where it is stands under the name.
+        final quiet = entryDrawn(tester, row('a4'));
+        expect(quiet.need, isNull);
+        expect(quiet.place.text.toPlainText(), 'Test host');
+        expect(drawnRect(quiet.place).left, left);
         expect(
-          drawnRect(place).right,
-          inInclusiveRange(left + room - 16 * scale, left + room + .01),
+          drawnRect(quiet.place).top,
+          greaterThanOrEqualTo(drawnRect(quiet.name).bottom),
         );
 
-        // With no need, where it is stands alone.
-        final [only] = lineDrawn(tester, row('a4'));
-        expect(only.text.toPlainText(), 'Test host');
-        expect(drawnRect(only).left, left);
+        /// [agent]'s entry: the place right after the name and on its
+        /// baseline, the need under both.
+        ({RenderParagraph name, RenderParagraph place, RenderParagraph need})
+        drawn(String agent) {
+          final (:name, :place, :need) = entryDrawn(tester, row(agent));
+          expect(need, isNotNull);
+          expect(place.text.toPlainText(), startsWith(' · Test host'));
+          expect(drawnRect(name).left, left);
+          expect(
+            drawnRect(place).left,
+            moreOrLessEquals(drawnRect(name).right, epsilon: .01),
+          );
+          expect(
+            baseline(place),
+            moreOrLessEquals(baseline(name), epsilon: .01),
+          );
+          expect(place.text.style, quiet.place.text.style);
+          expect(name.text.style, quiet.name.text.style);
+          expect(need!.text.style, quiet.place.text.style);
+          expect(drawnRect(need).left, left);
+          // As tall as one with no need, its lines where that one has them.
+          final entry = tester.getRect(row(agent));
+          final other = tester.getRect(row('a4'));
+          expect(entry.height, other.height);
+          for (final (its, others) in [
+            (name, quiet.name),
+            (need, quiet.place),
+          ]) {
+            expect(
+              drawnRect(its).top - entry.top,
+              moreOrLessEquals(drawnRect(others).top - other.top, epsilon: 1),
+            );
+          }
+          for (final text in [name, place, need]) {
+            expect(text.overflow, TextOverflow.ellipsis);
+          }
+          return (name: name, place: place, need: need);
+        }
+
+        // A long question has its whole line; a short name is directly
+        // followed by its place.
+        var (:name, :place, :need) = drawn('a0');
+        expect(need.text.toPlainText(), long);
+        expect(need.didExceedMaxLines, isTrue);
+        expect(drawnRect(need).right, end);
+        expect(name.didExceedMaxLines, isFalse);
+        expectPlaceWhole(tester, row('a0'), ' · Test host');
+
+        // A long name is cut before its place.
+        (:name, :place, :need) = drawn('a1');
+        expect(name.didExceedMaxLines, isTrue);
+        expectPlaceWhole(tester, row('a1'), ' · Test host  web');
+        expect(drawnRect(place).right, end);
+        expect(need.didExceedMaxLines, isFalse);
+
+        // A long place leaves a long name a third of the line.
+        (:name, :place, :need) = drawn('a2');
+        expect(name.didExceedMaxLines, isTrue);
+        expect(place.didExceedMaxLines, isTrue);
+        expect(name.size.width, greaterThan(room / 3 - letter));
+        expect(place.size.width, greaterThan(room * 2 / 3 - letter));
+        expect(drawnRect(place).right, end);
+
+        // And has all that a short one leaves.
+        (:name, :place, :need) = drawn('a3');
+        expect(name.didExceedMaxLines, isFalse);
+        expect(place.didExceedMaxLines, isTrue);
+        expect(drawnRect(place).right, end);
 
         // Read once, and whole.
         expect(
@@ -720,6 +787,13 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(bell);
         await tester.pumpAndSettle();
+        final entry = entryDrawn(tester, row('a0')).need!;
+        expect(entry.text.toPlainText(), startsWith('長い質問です'));
+        expect(
+          entry.size.height,
+          entry.getMaxIntrinsicHeight(entry.size.width),
+          reason: 'the entry has its one line whole, at twice the size too',
+        );
         final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
         await mouse.addPointer(location: Offset.zero);
         await mouse.moveTo(tester.getCenter(row('a0')));
@@ -753,15 +827,6 @@ void main() {
         expect(box.width, lessThanOrEqualTo(420));
         expect(box.top, greaterThanOrEqualTo(0));
         expect(box.bottom, lessThanOrEqualTo(size.height));
-        final entry = tester.renderObject<RenderParagraph>(
-          find.descendant(of: row('a0'), matching: find.byType(RichText)).at(1),
-        );
-        expect(entry.text.toPlainText(), startsWith('長い質問です'));
-        expect(
-          entry.size.height,
-          entry.getMaxIntrinsicHeight(entry.size.width),
-          reason: 'the entry has its one line whole, at twice the size too',
-        );
         if (scale == 1) {
           final line = find
               .descendant(
@@ -1027,7 +1092,7 @@ void main() {
     expect(find.byTooltip('Needs input'), findsWidgets);
     expect(find.byTooltip('Failed'), findsWidgets);
     expect(
-      lineWords(tester, row('a8')),
+      entryWords(tester, row('a8')),
       'Which approach should I use? · Test host  openharness  release-notes',
     );
     expect(tester.takeException(), isNull);
