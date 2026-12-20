@@ -66,6 +66,10 @@ describe('harness mcp', () => {
     expect(r.calls[0].argv).toEqual(['whoami'])
     expect(TOOLS.find((t) => t.name === 'harness_whoami')?.annotations).toEqual({ readOnlyHint: true })
     expect(INSTRUCTIONS).toContain('harness_whoami')
+    // Both said before where a client may cut them, and no longer than they were.
+    expect(INSTRUCTIONS.slice(0, 1_400)).toMatch(/harness_accounts.*spread.*harness_switch moves Claude Code/)
+    expect(INSTRUCTIONS.length).toBeLessThanOrEqual(1_930)
+    expect(INSTRUCTIONS).not.toMatch(/e-?mail/i)
   })
 
   it('lists send only to a harness in its own pane: an agent outside Harness has nothing to be answered at', async () => {

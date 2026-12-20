@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
+import { ACCOUNTS_USAGE } from './accounts.js'
 import { EXIT, PS_USAGE, SHOW_USAGE, WAIT_USAGE, WHOAMI_USAGE } from './commands.js'
 import { NEW_USAGE } from '../lib/newCommand.js'
 import { agentsHelp, helpFor } from './help.js'
+import { SWITCH_USAGE } from './switch.js'
 
 const synopsis = (usage: string) => usage.split('\n')[0].replace(/^Usage: /, '')
 
@@ -9,11 +11,16 @@ describe('harness help agents', () => {
   it('fits in 40 lines and names each verb as its usage does', () => {
     const text = agentsHelp()
     expect(text.split('\n').length).toBeLessThanOrEqual(40)
-    for (const usage of [WHOAMI_USAGE, PS_USAGE, NEW_USAGE, WAIT_USAGE, SHOW_USAGE]) expect(text).toContain(synopsis(usage))
+    for (const usage of [WHOAMI_USAGE, PS_USAGE, NEW_USAGE, WAIT_USAGE, SHOW_USAGE, ACCOUNTS_USAGE, SWITCH_USAGE]) expect(text).toContain(synopsis(usage))
     // Close without the person's two flags: an agent's close asks nothing about what its harness started.
     expect(text).toContain('harness close [--machine <name>] <name> [--now] [--json]')
     expect(text).not.toContain('--with-children')
     expect(text).toContain('harness send <name>[,<name>] "text"')
+  })
+  it('says when to read the accounts, where their guide is, and whom a switch moves', () => {
+    expect(agentsHelp()).toContain('\nBefore heavy work, at a limit, for several agents, or with every account spent: harness accounts --help\n')
+    expect(agentsHelp()).toMatch(/harness switch .* {3}for Claude Code agents, for now\n/)
+    expect(agentsHelp()).not.toMatch(/e-?mail/i)
   })
   it('lists every exit code', () => {
     for (const code of Object.values(EXIT)) expect(agentsHelp()).toMatch(new RegExp(`\\b${code} `))

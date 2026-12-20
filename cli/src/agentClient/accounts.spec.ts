@@ -1,17 +1,20 @@
 import { spawn } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { NEW_USAGE, parseNewArgs } from '../lib/newCommand.js'
 import { signedInForTest, signedOutForTest } from '../testing/agentSettings.js'
 import { ACCOUNTS_USAGE, accountsCommand } from './accounts.js'
-import { EXIT, VIA_MCP_ENV, type ClientDeps } from './commands.js'
+import { EXIT, TELL_USAGE, VIA_MCP_ENV, waitCommand, WATCH_USAGE, type ClientDeps } from './commands.js'
 import { AgentClientError, type Daemon, type Where } from './daemon.js'
 import { Ledger, ledgerPath } from './ledger.js'
 import type { Frame } from './model.js'
+import { WAIT_USAGE } from './readUsage.js'
+import { SWITCH_USAGE, switchCommand } from './switch.js'
 
 /** The computer's clock: UTC, and 12-hour unless a case says so. */
 const clock = vi.hoisted(() => ({ h24: false }))
@@ -91,6 +94,8 @@ async function run(argv: string[], here = new Machine('m', TEAM()), over: Partia
   return { code, out: out.join('\n'), err: err.join('\n'), json: () => JSON.parse(out.join('\n')) as Json, opened }
 }
 const PERSON: Partial<ClientDeps> = { pane: undefined }
+/** What the usage ends with. */
+const ACCOUNTS_GUIDE = ACCOUNTS_USAGE.split('\n\n').slice(2).join('\n\n')
 const OUTSIDE: Partial<ClientDeps> = { pane: undefined, env: { CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: 'x' } }
 const started = (agentId: string, machineId = 'm') => new Ledger(ledgerPath(dir)).append({
   at: NOW, depth: 1, by: { machineId: 'm', agentId: 'lead', name: 'lead', engine: 'claude' }, child: { machineId, agentId, name: agentId },
@@ -546,7 +551,52 @@ describe('what is typed', () => {
 The Claude Code and Codex accounts on your machines, by the person's own labels: how much of the 5-hour and the weekly
 limit is used, when each resets, and which harnesses run on each.
 --next: the account to go to now, for the harness --for names, else for you, or for a new one. It moves nothing and
-keeps no place. With none that has room it says the first reset, and exits 1.`)
+keeps no place. With none that has room it says the first reset, and exits 1.
+
+${ACCOUNTS_GUIDE}`)
+  })
+})
+
+describe('the guide', () => {
+  const USAGES: Record<string, string> = { accounts: ACCOUNTS_USAGE.split('\n\n')[0], switch: SWITCH_USAGE, wait: WAIT_USAGE, watch: WATCH_USAGE, new: NEW_USAGE, tell: TELL_USAGE }
+  const commands = [...ACCOUNTS_GUIDE.matchAll(/harness ([a-z]+)((?:(?!harness [a-z]).)*)/g)].map(([said, verb, rest]) => ({ said, verb, options: rest.split(' -- ')[0].match(/--[a-z-]+/g) ?? [] }))
+
+  it('names each case, and every command in it is one its verb takes', () => {
+    for (const said of ['Before heavy work:', 'An agent at a limit:', 'Every account spent:', 'Codex:', 'Several agents:']) expect(ACCOUNTS_GUIDE).toContain(`${said} `)
+    expect(new Set(commands.map(({ verb }) => verb))).toEqual(new Set(Object.keys(USAGES)))
+    for (const { said, verb, options } of commands) for (const option of options) expect(USAGES[verb], said).toMatch(new RegExp(`${option}(?![a-z-])`))
+    expect(ACCOUNTS_GUIDE).not.toMatch(/e-?mail|harness switch[^.]*codex/i)
+  })
+
+  it('its example shows what the commands print, and each is taken as written', async () => {
+    const example = ACCOUNTS_GUIDE.split('\n').filter((line) => line.startsWith('  harness ')).map((line) => line.trim().split(' '))
+    expect(example.map(([, verb]) => verb)).toEqual(['accounts', 'new', 'new', 'wait', 'switch'])
+    const started = example.filter(([, verb]) => verb === 'new').map(([, , ...argv]) => parseNewArgs(argv, { cwd: '/', home: '/' }))
+    expect(started.map(({ agent, account, name, task }) => [agent, account, name, !!task])).toEqual([['claude', 'Work', 'typos', true], ['claude', 'Personal', 'api-tests', true]])
+
+    const here = new Machine('m', [frame('lead'), frame('typos'), frame('api-tests')], {
+      list: listed([account('Work', { fiveHour: used(35, at('19T15:45')), week: used(58, at('21T09:00')) }), account('Personal', { fiveHour: used(10, at('19T18:10')), week: used(12, at('24T08:00')) })]) })
+    const { out } = await run(example[0].slice(2), here)
+    const shown = ACCOUNTS_GUIDE.split('\n').filter((line) => line.startsWith('    ') && line.includes('% used'))
+    expect(shown).toHaveLength(2)
+    for (const line of shown) expect(out.split('\n')).toContain(line)
+
+    const deps: ClientDeps = { pane: '%lead', env: {}, where: () => where, now: () => NOW, sleep: async () => {}, ledger: (d) => new Ledger(ledgerPath(d)), machines: async () => [HERE], err: () => {} }
+    const said: string[] = [], limit = { window: '5h', resetsAt: at('19T18:10'), next: 'Work' }
+    const there = Object.assign(new Machine('m', here.frames, { agents: [{ id: 'api-tests', account: 'Personal', limit }] }), { features: ['restart-home'] })
+    const request = there.request.bind(there)
+    there.request = async (type: string, payload: Json = {}) => type === 'accounts_switch' ? { state: 'done', account: payload.label, from: 'Personal' }
+      : type === 'agent_close' ? { activity: 'idle' } : type === 'session_get' ? { events: [{ type: 'user_message', payload: { content: 'x' } }, { type: 'text_delta', payload: { content: 'y' } }, { type: 'done', payload: {} }], hasMore: false }
+        : payload.after === undefined ? request(type, payload) : new Promise<Json>(() => {})
+    const its = { ...deps, out: (line: string) => said.push(line), open: async () => there }
+    expect(await waitCommand(example[3].slice(2), its)).toBe(EXIT.needsInput)
+    expect(said).toContain(ACCOUNTS_GUIDE.split('\n').find((line) => line.includes('needs the person'))!.trim())
+    expect(said.at(-1)).toContain(`Next: ${example[4].join(' ')}  (`)
+    expect(await switchCommand(example[4].slice(2), its)).toBe(EXIT.ok)
+  })
+
+  it('the skill has it word for word', () => {
+    expect(readFileSync(new URL('../../../plugins/harness/skills/harness/SKILL.md', import.meta.url), 'utf8')).toContain(`\n\`\`\`\n${ACCOUNTS_GUIDE}\n\`\`\`\n`)
   })
 })
 
