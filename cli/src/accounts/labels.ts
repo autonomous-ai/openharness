@@ -18,7 +18,7 @@ import type { Account, AccountEngine, Cooldown, Identity, UsageWindow } from './
 
 const ENGINES: readonly AccountEngine[] = ['claude', 'codex']
 /** How many agents of an account are named. */
-const AGENTS_MAX = 20
+export const AGENTS_MAX = 20
 /** How long the next account is waited for: the core gives up on an answer after 30 s (core/serviceLinks.ts). */
 const NEXT_MS = 25_000
 

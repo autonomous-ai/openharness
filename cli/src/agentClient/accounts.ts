@@ -6,7 +6,7 @@
  * The answer is each machine's service's (accounts/labels.ts), and another machine's is data: every field is read by itself,
  * and one that names an account by what can't be its label is no answer. So nothing else of an account is ever printed.
  */
-import type { LabelledAccount, LabelledWindow } from '../accounts/labels.js'
+import { AGENTS_MAX, type LabelledAccount, type LabelledWindow } from '../accounts/labels.js'
 import { fields, switchesAgents } from '../accounts/shared.js'
 import type { AccountEngine } from '../accounts/types.js'
 import { replyAge } from '../cable/noticeReply.js'
@@ -180,7 +180,7 @@ const STATES: ReadonlySet<unknown> = new Set<LabelledAccount['state']>(['ready',
 
 function windowIn(value: unknown): LabelledWindow | null {
   const { usedPercent, resetsAt } = fields(value)
-  return typeof usedPercent === 'number' && Number.isFinite(usedPercent) ? { usedPercent, resetsAt: time(resetsAt) } : null
+  return typeof usedPercent === 'number' && usedPercent >= 0 ? { usedPercent: Math.min(usedPercent, 100), resetsAt: time(resetsAt) } : null
 }
 
 /** Null: it has no label, so it is no account a tool is given. [agentId]: the one it was asked for, which alone can be on it. */
@@ -195,7 +195,7 @@ function accountIn(value: unknown, agentId?: string): LabelledAccount | null {
       const model = modelIn(fields(each).model), until = time(fields(each).until)
       return model !== null && until !== null ? { model, until } : []
     }),
-    agents: arrayIn(its.agents).filter((name) => typeof name === 'string').map((name) => name.replace(/\p{Cc}+/gu, ' ')),
+    agents: arrayIn(its.agents).filter((name) => typeof name === 'string').slice(0, AGENTS_MAX).map((name) => name.replace(/\p{Cc}+/gu, ' ')),
     moreAgents: positive(its.moreAgents) ?? 0, newAgents: its.newAgents === true, yours: agentId !== undefined && its.yours === true,
   }
 }
