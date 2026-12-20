@@ -18,6 +18,8 @@ export interface Account {
   made: boolean
   key: string | null
   number: number | null
+  /** Harness made the folder for `Add account`, and nobody has signed in there yet: no list shows it (#5798). */
+  adding?: true
 }
 
 /** Who a folder is signed in as. `apiKey`: not a subscription, by its login or its own settings. */

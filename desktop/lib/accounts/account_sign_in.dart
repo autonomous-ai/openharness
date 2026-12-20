@@ -94,7 +94,7 @@ class AccountSignIn extends ChangeNotifier {
     _ => false,
   };
 
-  bool _running = false, _disposed = false, _toldOver = false;
+  bool _running = false, _disposed = false, _toldOver = false, _left = false;
   late bool _followed = onOver != null;
   String _id = '';
 
@@ -122,6 +122,7 @@ class AccountSignIn extends ChangeNotifier {
   Future<void> _begin({bool device = false, bool linkAsked = false}) async {
     unawaited(_stop());
     _running = true;
+    _left = false;
     _id = _newId();
     _heard = false;
     _failure = null;
@@ -304,17 +305,24 @@ class AccountSignIn extends ChangeNotifier {
     await _request(given, device: false);
   }
 
-  /// Ends it: the port here at once, and the machine is told once, its answer not waited for. One that is away ends the
-  /// login itself at its 15 minutes.
+  /// Ends it, also one that failed, as the person leaves it: the port here at once, and the machine is told once, its
+  /// answer not waited for. It then takes away an account that was being added, which it keeps for another try until
+  /// then. One that is away ends the login itself at its 15 minutes.
   Future<void> cancel() async {
-    if (!_running) return;
-    _tellCancelled();
+    if (_left || !_running && _step != SignInStep.failed) return;
+    _left = true;
+    _tellCancelled(left: true);
     await _stop();
   }
 
-  void _tellCancelled() => unawaited(
+  void _tellCancelled({bool left = false}) => unawaited(
     Future.sync(
-      () => ask({'operationId': _id, 'account': accountId, 'cancel': true}),
+      () => ask({
+        'operationId': _id,
+        'account': accountId,
+        'cancel': true,
+        if (left) 'left': true,
+      }),
     ).then((_) {}, onError: (_) {}),
   );
 

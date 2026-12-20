@@ -6,6 +6,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { AgentClientError, DEFAULT_TIMEOUT_MS, openDaemon, whereFor, type Asked, type Daemon } from '../agentClient/daemon.js'
 import { limitMenuAnswer } from '../cable/limitMenu.js'
 import type { AgentView } from '../core/api.js'
+import type { SignInStands } from '../lib/engineSignIn.js'
 import type { AccountEngine, UsageWindow } from './types.js'
 
 /** What an agent does now. `asks`: it waits on the person, at the dialog of that code when it has one. `unreadable`: the core
@@ -50,6 +51,8 @@ export interface CoreDoor {
   usage(engine: AccountEngine, id: string): Promise<{ key: string; windows: UsageWindow[] } | null>
   /** Ends every sign-in into an added account's folder, whoever began it. Once it resolves their processes are gone. */
   endSignIn(id: string): Promise<void>
+  /** How the last sign-in into the account [id]'s folder stands. Rejects when that can't be told. */
+  signInStands(id: string): Promise<SignInStands>
 }
 
 /** How long after it was not up yet the usage service is asked again: at a start it is up a moment after this one. */
@@ -84,6 +87,7 @@ const IN_ITS_BOX = new Set<unknown>(['enter_withheld', 'paste_failed'])
 const NOT_TAKEN = new Set<unknown>(['INVALID_INPUT', 'LOCAL_ONLY', 'UNSUPPORTED'])
 
 const wait = (ms: number): Promise<void> => new Promise((resolve) => { setTimeout(resolve, ms) })
+const STANDS: ReadonlySet<SignInStands> = new Set(['none', 'running', 'done', 'ended', 'left'])
 const refusal = (error: unknown, message: string) => new AgentClientError(typeof error === 'string' ? error : 'INVALID_REPLY', message)
 
 /** [work], or the end of [signal] if that comes first. Nothing is left on the signal. */
@@ -339,6 +343,13 @@ export function createCoreDoor(connect: (asked?: Asked) => Promise<Daemon> = (as
     async endSignIn(id) {
       const { error, state } = await ask('engine_sign_in', { account: id, cancel: true })
       if (state !== 'cancelled') throw refusal(error, 'Harness did not end the sign-in.')
+    },
+    async signInStands(id) {
+      const { error, state } = await ask('engine_sign_in', { account: id })
+      // Its folder is gone, and nothing signs in there.
+      if (error === 'ACCOUNT_NOT_FOUND') return 'none'
+      if (!STANDS.has(state as SignInStands)) throw refusal(error, 'Harness did not say how the sign-in stands.')
+      return state as SignInStands
     },
   }
 }

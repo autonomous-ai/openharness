@@ -185,9 +185,8 @@ class _Computer extends WsConn {
         return {'agentId': payload['agentId'], 'account': claude.first['id']};
       case 'accounts_add':
         added++;
-        final account = _empty('new-$engine');
-        _keep(engine, [...of(engine), account]);
-        return {'account': account};
+        // It is listed once somebody has signed in there.
+        return {'account': _empty('new-$engine')};
       case 'accounts_update':
         final id = '${payload['id']}';
         switch (payload['action']) {
@@ -274,6 +273,10 @@ class _Computer extends WsConn {
       if (!finished) return const {'error': 'SIGN_IN_FAILED'};
     }
     if (finished) {
+      final engine = id.endsWith('codex') ? 'codex' : 'claude';
+      if (of(engine).every((each) => each['id'] != id)) {
+        _keep(engine, [...of(engine), _empty(id)]);
+      }
       change(id, _account(id, number: 2, used: 12));
       if (notHere.isNotEmpty) change(id, notHere.removeAt(0));
       return const {'state': 'done'};
@@ -1438,16 +1441,8 @@ void main() {
       expect(panel, findsNothing);
       expect(studio.added, 1);
 
-      // Asked for again from the pane, it is in the folder made for it.
+      // Asked for again from the pane, it is in a new folder: the computer takes the one that was left away.
       await window.leaveSettings();
-      await signIn(window);
-      expect(panel, findsOneWidget);
-      expect(studio.added, 1);
-
-      // And in a new one once that was removed, which this window wasn't told.
-      await window.tap(find.text('Cancel'));
-      await window.leaveSettings();
-      studio.claude = [studio.claude.first];
       await signIn(window);
       expect(panel, findsOneWidget);
       expect(studio.added, 2);

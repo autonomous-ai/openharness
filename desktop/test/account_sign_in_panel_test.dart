@@ -440,7 +440,9 @@ void main() {
       await _press(tester, 'Close');
       expect(find.byType(SignInPanel), findsNothing);
       expect(desk.signedIn, isFalse);
-      expect(desk.cancels, cancels);
+      // Told once that nobody will try again.
+      expect(desk.cancels, cancels + 1);
+      expect(desk.asked.last['left'], isTrue);
     });
   });
 

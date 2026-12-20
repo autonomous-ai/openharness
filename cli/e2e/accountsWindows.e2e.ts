@@ -64,7 +64,8 @@ describe.runIf(process.platform === 'win32')('the accounts on Windows', () => {
   async function comesAndGoes(engine: Engine, start: Json, signsIn: (page: Json, home: string, ask: (sent?: Json) => Promise<Json>) => Promise<void>): Promise<void> {
     const account = await add(engine), usedPercent = 34
     expect(account.home).toContain(PROFILE_NAME)
-    expect((await rowsOf(engine)).map(({ state }) => state)).toEqual(['in', 'out'])
+    // Nobody has signed in there yet.
+    expect((await rowsOf(engine)).map(({ state }) => state)).toEqual(['in'])
 
     writeFileSync(join(account.home, 'fake-next-account.json'), JSON.stringify(SIGNED_IN[engine]('grace', usedPercent)))
     const operationId = randomUUID()
@@ -117,6 +118,15 @@ describe.runIf(process.platform === 'win32')('the accounts on Windows', () => {
     })).toBe('')
     for (const secret of [...said, 'fake-code', 'example.invalid', 'Organization of']) expect(d.log()).not.toContain(secret)
   })
+
+  it('Codex cancelled as it is added: its folder goes with the sign-in, and it is in no list', async () => {
+    showLog()
+    const { id, home } = await add('codex'), operation = { operationId: randomUUID(), account: id }
+    expect(await client.request('engine_sign_in', { ...operation, start: true, device: true }, 40_000)).toMatchObject({ ok: true })
+    expect(await client.request('engine_sign_in', { ...operation, cancel: true, left: true }, 40_000)).toMatchObject({ state: 'cancelled' })
+    await until('its folder to go', () => !existsSync(home), 60_000)
+    expect((await rowsOf('codex')).map(({ state }) => state)).toEqual(['in'])
+  }, 180_000)
 
   it('a setup of many files comes while other requests are answered at once', async () => {
     showLog()

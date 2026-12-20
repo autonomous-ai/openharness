@@ -107,15 +107,9 @@ class _AccountsScreenState extends State<AccountsScreen> {
     AccountsComputer computer,
     AccountEngine engine, {
     String? path,
-    String? forKey,
   }) async {
     setState(() => _adding = (computer.id, engine));
-    final added = await _accounts.add(
-      computer.id,
-      engine,
-      path: path,
-      forKey: forKey,
-    );
+    final added = await _accounts.add(computer.id, engine, path: path);
     if (mounted) setState(() => _adding = null);
     return added;
   }
@@ -139,7 +133,7 @@ class _AccountsScreenState extends State<AccountsScreen> {
       name = account.key == null ? null : accountName(account);
     } else {
       final elsewhere = account is AccountNotHere ? account.account : null;
-      final added = await _add(computer, engine, forKey: elsewhere?.key);
+      final added = await _add(computer, engine);
       if (added.id == null) return added.error;
       id = added.id!;
       name = elsewhere == null ? null : elsewhereName(elsewhere);

@@ -54,6 +54,7 @@ import { windowsEngineArgv } from './windows/launch.js'
 import { notStoreAppAlias } from './windows/storeAppAlias.js'
 import { endChildTree } from './windows/endChildTree.js'
 import { accountHome } from './accountHome.js'
+import { isAdded, signInOver } from './addingAccount.js'
 
 type Json = Record<string, unknown>
 
@@ -342,6 +343,8 @@ interface Job {
   over: boolean
   /** It was asked to end here: settled once it is gone, or was killed. */
   ending?: Promise<void>
+  /** Nobody is at it any more: no `Try again` comes. */
+  left?: true
   /** The redirect's replay failed or timed out: the login's own exit says whether it took all the same. */
   undelivered?: boolean
 }
@@ -349,6 +352,12 @@ interface Job {
 const NOT_DELIVERED: Json = { error: 'NOT_DELIVERED', detail: 'The engine on this computer did not take the sign-in. Try again.' }
 const BUSY: Json = { error: 'SIGN_IN_BUSY', detail: 'Too many sign-ins. Try again in a minute.' }
 const CANCELLED: Json = { ok: true, state: 'cancelled' }
+
+/** How the last sign-in into an account's folder stands. `running`: its process, or one it started, is there still.
+ *  `ended`: not signed in, and somebody may try again; `left`: nobody will. */
+export type SignInStands = 'none' | 'running' | 'done' | 'ended' | 'left'
+/** Of so many folders it is kept how their last one ended: twice the accounts there can be. */
+const STOOD_MAX = 128
 
 const awake = (then: () => void, ms: number): AwakeTimeout => awakeTimeout(then, ms, { tickMs: 1_000 })
 /** One that a signal ended has no exit code. `over` alone is not enough: it waits for the output's end. */
@@ -361,12 +370,17 @@ const cancelled = ({ result }: Job): boolean => result === CANCELLED
 /** How long after its printed page Claude's localhost one may still be on its way from BROWSER. */
 export const LOCAL_PAGE_WAIT_MS = 3_000
 
+/** What a request for an account does with a sign-in. One with none of these asks how the last one stands. */
+const DOES = ['operationId', 'start', 'callback', 'code', 'device', 'cancel'] as const
+
 export class EngineSignIns {
   private job: Job | null = null
   /** Those replaced and not ended, by their operation ids. */
   private readonly beside = new Map<string, Job>()
   /** Every one until it closes, those ended here too: what a login started can outlive it ([endCodex]). */
   private readonly unclosed = new Set<Job>()
+  /** How the last one into each account's folder ended, the newest last. */
+  private readonly stood = new Map<string, SignInStands>()
   constructor(
     private readonly start: (engine: SignInEngine, at?: LoginAt) => EngineLogin = (engine, at) => startEngineLogin(engine, undefined, at),
     private readonly replay: (url: string) => Promise<number> = loopbackGet,
@@ -390,7 +404,8 @@ export class EngineSignIns {
    *  For an added account, {operationId, account, start?, device?, …}, with no engine: [account] is the folder its id
    *  stands for now, and only `start: true` starts a sign-in, with `device: true` Codex's by its one-time code. Its `page`
    *  says `opened` when the login opened it here itself, and `userCode`, the code to enter there. {account, cancel: true}
-   *  alone, for one about to be signed out, ends every sign-in into that folder ([endAll]). */
+   *  alone, for one about to be signed out, ends every sign-in into that folder ([endAll]); {account} alone is answered how
+   *  the last one stands ([SignInStands]). A `cancel` with `left: true` is from who won't try again. */
   async read(input: Json, account?: { engine: SignInEngine; home: string }): Promise<Json> {
     // Refused as an older Harness refuses it, which knows no account; and beside an engine, which that one would sign out.
     if (input.account !== undefined && (!account || input.engine !== undefined)) return { error: 'INVALID_REQUEST' }
@@ -413,12 +428,13 @@ export class EngineSignIns {
       return { ok: true, state: 'done' }
     }
     if (home !== undefined && input.cancel === true && input.operationId === undefined) return this.endAll(engine, home)
+    if (home !== undefined && DOES.every((field) => input[field] === undefined)) return { ok: true, state: this.stands(home) }
     if (typeof input.operationId !== 'string' || !OPERATION_ID.test(input.operationId)) return { error: 'INVALID_REQUEST' }
     // An account's is found by its own requests alone, and no other's: a redirect or a code goes to no other login. No
     // operation id has a space.
     const id = home === undefined ? input.operationId : `${input.operationId} ${engine} ${home}`
     let job = this.job?.id === id ? this.job : this.beside.get(id)
-    if (input.cancel === true) return job ? this.cancel(job) : CANCELLED
+    if (input.cancel === true) return job ? this.cancel(job, input.left === true) : CANCELLED
     if (!job) {
       // A redirect or a code for a sign-in no longer here (stopped as this computer's connection dropped): a new one would
       // never take it, so the phone is told to open the sign-in page again. For an account, so is all but a start.
@@ -484,7 +500,11 @@ export class EngineSignIns {
 
   /** Cancels [job], unless it has ended or is being taken. Answers how it stands, once one asked to end is gone: what
    *  comes next, as the account's sign-out, finds no login of it at work. */
-  private async cancel(job: Job): Promise<Json> {
+  private async cancel(job: Job, left: boolean): Promise<Json> {
+    if (left) {
+      job.left = true
+      if (!this.unclosed.has(job) && job.result.state !== 'done') this.stoodAs(job, 'left')
+    }
     if (!job.over && !beingTaken(job)) {
       job.result = CANCELLED
       // Its 60 s are awake time, and its 15 minutes are not: spent by a sleep, they would end it at the wake.
@@ -493,6 +513,20 @@ export class EngineSignIns {
     }
     await job.ending
     return job.result
+  }
+
+  private stands(home: string): SignInStands {
+    const runs = [...this.unclosed].some((job) => job.home === home && job.login.child.pid !== undefined)
+    return runs ? 'running' : this.stood.get(home) ?? 'none'
+  }
+
+  /** Keeps how [job], a sign-in into an account's folder, ended, and tells that it did. */
+  private stoodAs({ home }: Job, how: SignInStands): void {
+    if (home === undefined) return
+    this.stood.delete(home)
+    this.stood.set(home, how)
+    if (this.stood.size > STOOD_MAX) this.stood.delete(this.stood.keys().next().value!)
+    signInOver(home)
   }
 
   /** Ends every sign-in into [home] at once, a Claude Code in its 60 s or being taken too: that folder is signed out next,
@@ -505,6 +539,8 @@ export class EngineSignIns {
       this.end(job)
       return closed
     }))
+    // A folder by that name may be another account's next.
+    this.stood.delete(home)
     return CANCELLED
   }
 
@@ -601,6 +637,8 @@ export class EngineSignIns {
     child.stdin?.on('error', () => { /* it exited before reading the code */ })
     child.on('error', () => {
       ended()
+      // Nothing was started, so nothing closes.
+      if (child.pid === undefined) this.stoodAs(job, job.left ? 'left' : 'ended')
       if (cancelled(job)) return
       job.result = { error: 'ENGINE_UNAVAILABLE', detail: lineOf(ENGINE_SIGN_IN_LINES, `${engine}NotInstalled`) }
     })
@@ -608,6 +646,10 @@ export class EngineSignIns {
       this.unclosed.delete(job)
       ended()
       // Asked to end, it says nothing of the sign-in: npm's wrapper of Codex 0.160.0 then ends with 0 (#5661).
+      const signedIn = status === 0 && !job.ending
+      // Before anyone hears of it: what its engine says of the folder later may be wrong, as with a locked keychain (#5798).
+      if (signedIn && at) try { isAdded(at.home) } catch { /* `done` says it too, while this process lives */ }
+      this.stoodAs(job, signedIn ? 'done' : job.left ? 'left' : 'ended')
       if (job.ending) return
       // Signed in, whatever the replay of its redirect said on the way.
       if (status === 0) {

@@ -138,7 +138,8 @@ describe('an account signed in on another computer', () => {
 
   it('Claude Code: the page, its redirect, and the account with its usage on B\'s list', async () => {
     const account = await added('claude', 'alan')
-    expect(await row('claude', account.id)).toMatchObject({ state: 'out', email: null })
+    // Nobody has signed in there yet.
+    expect(await row('claude', account.id)).toBeUndefined()
     const { operation, page } = await begun(account.id)
     expect(page.url).toMatch(/^https:\/\/claude\.com\//)
     expect((await ask({ ...operation, callback: redirectOf(page) })).error).toBeUndefined()
@@ -153,7 +154,7 @@ describe('an account signed in on another computer', () => {
     expect(wrong.page.codeUrl).toMatch(/^https:\/\/claude\.ai\//)
     await ask({ ...wrong.operation, code: `another-code#${stateOf(wrong.page)}` })
     expect(await ended(wrong.operation)).toMatchObject({ error: 'SIGN_IN_FAILED' })
-    expect(await row('claude', account.id)).toMatchObject({ state: 'out' })
+    expect(await row('claude', account.id)).toBeUndefined()
     const { operation, page } = await begun(account.id)
     await ask({ ...operation, code: `${CODE}#${stateOf(page)}` })
     expect(await ended(operation)).toMatchObject({ ok: true, state: 'done' })
@@ -180,6 +181,21 @@ describe('an account signed in on another computer', () => {
     for (const id of [mary.id, system]) expect(await row('codex', id)).toMatchObject({ state: 'in' })
   })
 
+  it('cancelled as it is added: in no list, on either computer, and its folder goes as the sign-in ends', async () => {
+    const before = [(await list(onA)).claude, (await list(onB)).claude, (await list(onB)).codex]
+    const accounts = [await added('claude', 'nobody'), await added('codex', 'nobody')]
+    for (const [i, how] of [{}, { device: true }].entries()) {
+      const { operation } = await begun(accounts[i].id, how)
+      expect(await ask({ ...operation, cancel: true, left: true })).toMatchObject({ state: 'cancelled' })
+    }
+    // Claude Code's own is left alone until its 60th second.
+    expect(existsSync(accounts[0].home)).toBe(true)
+    await until('both folders to go', () => accounts.every(({ home }) => !existsSync(home)), 90_000, 250)
+    expect([(await list(onA)).claude, (await list(onB)).claude, (await list(onB)).codex].map(({ accounts, offered }) => [accounts.map(({ id, number }: Json) => [id, number]), offered]))
+      .toEqual(before.map(({ accounts, offered }) => [accounts.map(({ id, number }: Json) => [id, number]), offered]))
+    for (const { id } of accounts) expect(await ask({ operationId: randomUUID(), account: id, start: true })).toMatchObject({ error: 'ACCOUNT_NOT_FOUND' })
+  })
+
   it('B\'s edge host killed while the page is open: the look and the redirect are told it ended, no login starts, and a new one works', async () => {
     const account = await added('claude', 'ida')
     const { operation, page } = await begun(account.id)
@@ -191,7 +207,7 @@ describe('an account signed in on another computer', () => {
     expect(await ask({ ...operation, callback: redirectOf(page) })).toMatchObject({ error: 'SIGN_IN_EXPIRED' })
     expect(logins(b)).toEqual(started)
     await until('the old login to end with its edge host', () => !IsolatedDaemon.alive(started.at(-1)!.pid))
-    expect(await until('B\'s accounts after the kill', () => row('claude', account.id), 60_000, 250)).toMatchObject({ state: 'out' })
+    expect((await until('B\'s accounts after the kill', () => list(onB), 60_000, 250)).claude.accounts.map(({ id }: Json) => id)).not.toContain(account.id)
     const again = await begun(account.id)
     await ask({ ...again.operation, callback: redirectOf(again.page) })
     expect(await ended(again.operation)).toMatchObject({ ok: true, state: 'done' })
