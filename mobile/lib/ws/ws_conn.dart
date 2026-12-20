@@ -1042,7 +1042,7 @@ class WsConn {
         'ws',
         isolated
             ? '↓ $eventType'
-            : '↓ $eventType ${_summaryOf(eventType, payload)}',
+            : '↓ $eventType ${summaryOf(eventType, payload)}',
       );
     }
     await onEvent({...message, 'payload': payload});
@@ -1056,7 +1056,8 @@ class WsConn {
   /// whole agent — project, git context, model — turned into 1,200 characters on the UI thread,
   /// four thousand lines a day of it. Which agent, and whether it is up, is what the timeline is
   /// read for.
-  static String _summaryOf(String type, Map<String, dynamic> payload) {
+  @visibleForTesting
+  static String summaryOf(String type, Map<String, dynamic> payload) {
     switch (type) {
       case 'agent_synced':
         final agent = payload['agent'];
@@ -1070,6 +1071,9 @@ class WsConn {
         final activity = payload['activity'];
         return '{agentId: ${payload['agentId']}'
             '${activity is Map ? ', state: ${activity['state']}' : ''}}';
+      // Never to which account.
+      case 'accounts_switch':
+        return '{agentId: ${payload['agentId']}, action: ${payload['action']}}';
     }
     return summariseForLog(payload);
   }
@@ -1177,7 +1181,7 @@ class WsConn {
     });
     _pending[requestId] = _PendingRpc(completer, timer);
     if (worthLogging(type)) {
-      appLog.debug('ws', '→ $type ${summariseForLog(payload)}');
+      appLog.debug('ws', '→ $type ${summaryOf(type, payload)}');
       // A second listener on the same future purely to record how it ended. It
       // handles its own error, so the caller's handling is unchanged and nothing
       // becomes an unhandled rejection.

@@ -29,4 +29,30 @@ void main() {
       expect(WsConn.worthLogging(type), isTrue, reason: type);
     }
   });
+
+  test("an account's id is in no line (#5661)", () {
+    const state = {
+      'show': 'choice',
+      'stop': 's',
+      'from': 'id-from',
+      'to': 'id-to',
+    };
+    for (final (type, payload) in <(String, Map<String, dynamic>)>[
+      (
+        'accounts_switch',
+        {'agentId': 'a', 'stop': 's', 'action': 'switch', 'to': 'id-to'},
+      ),
+      ('accounts_switch', {'agentId': 'a', 'to': 'id-to'}),
+      (
+        'agent_created',
+        {
+          'agent': {'id': 'a', 'accountState': state},
+        },
+      ),
+    ]) {
+      final line = WsConn.summaryOf(type, payload);
+      expect(line, contains('a'), reason: type);
+      expect(line, isNot(contains('id-')), reason: type);
+    }
+  });
 }
