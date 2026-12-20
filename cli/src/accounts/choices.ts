@@ -16,7 +16,7 @@ import type { AgentView } from '../core/api.js'
 import { accountHome } from '../lib/accountHome.js'
 import { errorKind } from '../lib/log.js'
 import { blocked, cooldownOf, counts, nextAccount, showsRoom, untilOf, type Candidate } from './rules.js'
-import { byPlace } from './shared.js'
+import { byPlace, nameOf } from './shared.js'
 import type { FoundStop } from './stops.js'
 import { defaultFolders, isOne, launchEnv, see, type AccountStore, type DefaultsDeps, type readAccountKeys } from './store.js'
 import type { Account, AccountEngine, AccountState, Cooldown, Identity, Stop, UsageWindow } from './types.js'
@@ -185,7 +185,8 @@ export function createChoices(deps: ChoiceDeps): Choices {
 
   /** The first account that isn't signed in here and isn't known to be at its limit: in a folder here, else one that another
    *  computer is signed in to. One that was never added anywhere has no name to ask for it by, and a folder here that nobody
-   *  ever signed in to, as a cancelled sign-in leaves, is no account yet. */
+   *  ever signed in to, as a cancelled sign-in leaves, is no account yet. Nor is one elsewhere offered by a name that another
+   *  account here shows: its person would read that they are to sign in to the one they have. */
   function toSignIn(engine: AccountEngine, candidates: readonly Candidate[], isOut: (key: string) => boolean): { to?: string; elsewhere?: string } | null {
     // Where that can't be told, it may be.
     const here = new Set(candidates.map(({ account, identity }) => identity.state === 'in' ? identity.key : identity.state === 'unknown' ? account.key : null))
@@ -194,7 +195,9 @@ export function createChoices(deps: ChoiceDeps): Choices {
       account.home !== null && identity.state === 'out' && account.key !== null && may(account.key))
     if (folder) return { to: folder.account.id }
     const there = new Set(store.elsewhere().flatMap(({ accounts }) => accounts.filter((each) => each.engine === engine).map((each) => each.key)))
-    const [first] = store.shared().filter((each) => each.engine === engine && there.has(each.key) && may(each.key)).sort(byPlace)
+    const isTaken = (key: string): boolean => store.list(engine).some((account) =>
+      account.key !== null && account.key !== key && nameOf(account) === nameOf(store.known(engine, key)))
+    const [first] = store.shared().filter((each) => each.engine === engine && there.has(each.key) && may(each.key) && !isTaken(each.key)).sort(byPlace)
     return first ? { elsewhere: first.key } : null
   }
 
