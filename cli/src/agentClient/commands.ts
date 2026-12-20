@@ -28,6 +28,8 @@ import { readAuthSession } from '../lib/authSession.js'
 import { dialogLine, isPersonDialog } from '../cable/dialogLines.js'
 import type { PersonDialog } from '../engines/facets/screen.js'
 import { accountsFollowed, asksForNext, clockOf, eventFields, eventSaid, limitEnd, waitedSaid, waitEnds, watchedAccount, type Accounts, type Happened, type LimitEnd } from './accountEvents.js'
+import { switchesAgents } from '../accounts/shared.js'
+import { accountOption, CODEX_STAYS, optioned, startOn, thereOf } from './switch.js'
 import { accountLines, accountOf, agentAccounts, isOnAnother, nextAccountOf, shownOf, type AgentAccount } from './agentAccounts.js'
 import { buildContext, formatContext, type Context, type SpawnCount, type SpawnReason } from './context.js'
 import { formatNext, type NextStep } from './next.js'
@@ -156,7 +158,7 @@ export const EXIT = { ok: 0, failed: 1, usage: 2, needsInput: 3, stopped: 4, ref
 export const REFUSED_CODES: ReadonlySet<string> = new Set(['SPAWN_LIMIT', 'TAB_SHARED', 'TURNED_OFF', 'NOT_YOURS', 'TELL_OFF', 'NOT_RUNNING', 'REPLY_OFF',
   'BAD_TOKEN_FILE', 'NAME_TAKEN', 'ENGINE_NOT_READY', 'CHILDREN_LIVE', 'CHILDREN_UNCHECKED',
   'SAME_LABEL', 'SIGNED_OUT', 'NO_ROOM', 'DRAFT', 'COMMANDS', 'TOO_SOON',
-  'ALREADY', 'TWO_PANES', 'NO_ACCOUNTS'])
+  'ALREADY', 'TWO_PANES', 'NO_ACCOUNTS', 'CODEX_STAYS'])
 
 /** How this caller starts a harness in a tab it names: a command, or an MCP tool call. */
 export const tabStep = (env: NodeJS.ProcessEnv): string =>
@@ -176,7 +178,7 @@ const stateSaid = (state: string): string => (state === 'needs-input' ? 'needs t
 /** Set by `harness mcp` (mcp.ts) for the verbs it runs: their next steps are then named as its tools. */
 export const VIA_MCP_ENV = 'HARNESS_VIA_MCP'
 const TOOL_OF = { ps: 'harness_list', show: 'harness_read', wait: 'harness_wait', close: 'harness_close', tell: 'harness_tell',
-  accounts: 'harness_accounts', switch: 'harness_switch' } as const
+  accounts: 'harness_accounts', switch: 'harness_switch', new: 'harness_start' } as const
 
 /**
  * A next step as the caller can take it: the shell's `harness show x`, or the tool `harness mcp` offers for it. An MCP
@@ -1638,13 +1640,11 @@ function pushedBy(s: Setup) {
   }
 }
 
-/** The command that moves [t] to the account [label], from where this verb runs. */
-function switchStep(env: NodeJS.ProcessEnv, t: Target, label: string, away: Away | null): string {
-  const there = t.remote ? away?.word ?? t.machineId : null
-  return step(env, 'switch', addressOf({ machineId: '', agentId: t.frame.id, name: t.frame.name ?? '', engine: '' }), {
-    flag: `--account ${shellWord(label)}${there === null ? '' : ` ${machineOption(there)}`}`,
-    arg: `account: ${JSON.stringify(label)}${there === null ? '' : `, machine: ${JSON.stringify(there)}`}`,
-  })
+/** The step that has [t]'s work go on on the account [label], from where this verb runs. */
+function goOnStep(env: NodeJS.ProcessEnv, t: Target, label: string, away: Away | null): NextStep {
+  const there = thereOf(t, away), { id, name = '', engine } = t.frame
+  if (engine && !switchesAgents(engine)) return { run: startOn(env, engine, label, there), when: `to start a new one there: ${CODEX_STAYS}` }
+  return { run: optioned(env, 'switch', addressOf({ machineId: '', agentId: id, name, engine: '' }), [accountOption(label), ...there]), when: 'to have it go on there' }
 }
 
 /** What to do once a wait has ended on [state], with the commands that read it, wait again, and list the stopped ones;
@@ -1816,7 +1816,7 @@ export function waitCommand(argv: readonly string[], deps: ClientDeps = {}): Pro
         }
         const engine = t.frame.engine ?? '', { limit } = its!
         const next = asksForNext(limit!, s.now()) ? await nextAccountOf(t.daemon, engine, t.frame.id) : null
-        atLimit.set(t, limitEnd({ ...its!, limit: limit! }, engineName(engine), s.now(), next, (label) => switchStep(s.env, t, label, away)))
+        atLimit.set(t, limitEnd({ ...its!, limit: limit! }, engineName(engine), s.now(), next, (label) => goOnStep(s.env, t, label, away)))
         return 'needs-input'
       }
       for (;;) {

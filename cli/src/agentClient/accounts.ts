@@ -7,7 +7,7 @@
  * and one that names an account by what can't be its label is no answer. So nothing else of an account is ever printed.
  */
 import type { LabelledAccount, LabelledWindow } from '../accounts/labels.js'
-import { fields } from '../accounts/shared.js'
+import { fields, switchesAgents } from '../accounts/shared.js'
 import type { AccountEngine } from '../accounts/types.js'
 import { replyAge } from '../cable/noticeReply.js'
 import { QUOTA_LIMIT } from '../cable/quotaStop.js'
@@ -18,14 +18,14 @@ import { addressOf, EXIT, list, machineOf, named, opened, PS_MACHINES_MAX, run, 
 import { AgentClientError, type Daemon } from './daemon.js'
 import { clip, matching, type Frame } from './model.js'
 import { formatNext, type NextStep } from './next.js'
-import { accountOption, ANSWER_MS, CANT_MOVE, labelIn, onMachine, optioned, people, positive, SAID_AS, until } from './switch.js'
+import { accountOption, ANSWER_MS, CANT_MOVE, CODEX_STAYS, labelIn, onMachine, optioned, people, positive, SAID_AS, startOn, until } from './switch.js'
 
 export const ACCOUNTS_USAGE = `Usage: harness accounts [--machine <name>] [--json]
        harness accounts --next <claude|codex> [--for <name>] [--machine <name>] [--json]
 
 The Claude Code and Codex accounts on your machines, by the person's own labels: how much of the 5-hour and the weekly
 limit is used, when each resets, and which harnesses run on each.
---next: the account an automatic switch would pick now, for the harness --for names, else for you. It moves nothing and
+--next: the account to go to now, for the harness --for names, else for you, or for a new one. It moves nothing and
 keeps no place. With none that has room it says the first reset, and exits 1.`
 
 /** How long a machine has, its line and its list: its service may read for 5 s before it answers (services/accounts.ts
@@ -229,7 +229,8 @@ function nextStep(s: Setup, o: Opened, asked: readonly Asked[]): NextStep[] {
     || (b.its.resetsAt ?? 0) - (a.its.resetsAt ?? 0))
   if (!first) return []
   const { its, accounts, machine, current, word, to } = first, there = word === null ? [] : [onMachine(word)]
-  const when = `it stands at its ${its.window === '5h' ? '5-hour' : its.window === 'week' ? 'weekly' : its.model ?? 'model'} limit`
+  const limit = `stands at its ${its.window === '5h' ? '5-hour' : its.window === 'week' ? 'weekly' : its.model ?? 'model'} limit`, when = `it ${limit}`
+  if (to && !switchesAgents(its.engine)) return [{ run: startOn(s.env, its.engine, to, there), when: `${its.address} ${limit}, and ${CODEX_STAYS}` }]
   if (to) return [{ run: optioned(s.env, 'switch', its.address, [accountOption(to), ...there]), when }]
   const reset = firstReset(accounts, its.model)
   if (reset !== null) return [{ tell: `tell the person: every ${engineName(its.engine)} account${current ? '' : ` on ${machine}`} is at its limit, first reset ${until(reset, s.now())}` }]

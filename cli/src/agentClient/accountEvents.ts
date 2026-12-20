@@ -218,14 +218,14 @@ export interface LimitEnd { said: string; next: NextStep[] }
 
 const hasReset = ({ resetsAt }: LabelledLimit, now: number): boolean => resetsAt !== null && resetsAt <= now
 
-/** [found]: where a switch of it would go as its machine finds it now, asked only where the last readings had none. [move]: the
- *  command for that. */
+/** [found]: where a switch of it would go as its machine finds it now, asked only where the last readings had none. [go]: the
+ *  step that has its work go on there. */
 export function limitEnd({ account, limit }: Required<Pick<LabelledAgent, 'limit'>> & LabelledAgent, engine: string, now: number,
-  found: Awaited<ReturnType<typeof nextAccountOf>>, move: (label: string) => string): LimitEnd {
+  found: Awaited<ReturnType<typeof nextAccountOf>>, go: (label: string) => NextStep): LimitEnd {
   const isOver = hasReset(limit, now), to = [limit.next, found?.to].find(isKnown), first = found?.firstReset ?? null
   return {
     said: `${isOver ? '' : 'at '}its ${limitSaid(limit, now, placeOf(account, limit.next))}`,
-    next: to ? [{ run: move(to), when: 'to have it go on there' }] : [{ tell: `tell the person: ${
+    next: to ? [go(to)] : [{ tell: `tell the person: ${
       isOver ? 'a message has it go on'
       : limit.window === 'other' ? 'no switch helps with this limit'
       : `every ${engine} account is at its limit${first === null ? '' : `, first reset ${until(first, now)}`}`}` }],

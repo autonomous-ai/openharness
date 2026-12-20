@@ -92,7 +92,7 @@ export const TOOLS: Tool[] = [
   },
   {
     name: 'harness_accounts',
-    description: 'The person\'s Claude Code and Codex accounts on each machine, by label: how much of the 5-hour and weekly limits is used, when each resets, and which harnesses run on each. Read it before heavy work, and before you start several harnesses: spread them over accounts with room. next: the account an automatic switch would pick, for the harness in for, else for you; with none that has room, the first reset.',
+    description: 'The person\'s Claude Code and Codex accounts on each machine, by label: how much of the 5-hour and weekly limits is used, when each resets, and which harnesses run on each. Read it before heavy work, and before you start several harnesses: spread them over accounts with room. next: the account to go to now, for the harness in for, else for you, or for a new one; with none that has room, the first reset.',
     inputSchema: schema({
       next: { type: 'string', enum: ['claude', 'codex'], description: 'Only the account to go to next, of this engine.' },
       for: { type: 'string', description: 'With next: the harness it is for. Left out: you.' },
@@ -180,7 +180,7 @@ export const TOOLS: Tool[] = [
   },
   {
     name: 'harness_switch',
-    description: 'Move an agent to another of the person\'s accounts on its machine, in the same pane and conversation. Use it for an agent at its limit, or for yourself before heavy work your account has no room for; pick an account with room from harness_accounts. It answers how it ended; for an agent still working, harness_wait tells you. Leave name out for yourself: it happens when this turn ends, then you are told to go on. Never switch back and forth. A refusal is final.',
+    description: 'Move a Claude Code agent to another of the person\'s accounts on its machine, in the same pane and conversation; Codex agents can\'t be switched yet. Use it for an agent at its limit, or for yourself before heavy work your account has no room for; pick an account with room from harness_accounts. It answers how it ended; for an agent still working, harness_wait tells you. Leave name out for yourself: it happens when this turn ends, then you are told to go on. Never switch back and forth. A refusal is final.',
     inputSchema: schema({
       account: { type: 'string', description: 'The account\'s label from harness_accounts, never an email.' },
       name: { type: 'string', description: 'The harness to move. Left out: you.' },

@@ -18,8 +18,8 @@ import type { NextStep } from './next.js'
 
 export const SWITCH_USAGE = `Usage: harness switch [<name>] --account <label> [--machine <name>] [--json]
 
-Moves an agent to another of the person's accounts on its machine: same pane, same conversation. With no name, you:
-it happens when this turn ends. Labels: harness accounts
+Moves a Claude Code agent to another of the person's accounts on its machine: same pane, same conversation. With no
+name, you: it happens when this turn ends. Labels: harness accounts. Codex agents can't be switched yet.
 Anthropic or OpenAI may see moving at a limit as avoiding it, and lock an account.`
 
 /** The service holds its answer 25 s at most, and the core waits 30 s for it. */
@@ -52,9 +52,13 @@ interface Facts extends LabelFacts {
   from: string | null
   /** The command that moves it back. */
   back: string
+  /** The command that starts a new one on `to`. */
+  anew: string | null
 }
 
 export const people = 'Settings ▸ Agents ▸ Accounts'
+/** Said wherever a switch would be, had its agent another engine (accounts/shared.ts `switchesAgents`). */
+export const CODEX_STAYS = "Codex agents can't be switched yet"
 const notSwitched = (name: string, why: string): string => `${name} did not switch: ${why}`
 const counted = (n: number, what: string): string => `${n} ${what}${n === 1 ? '' : 's'}`
 export const positive = (value: unknown): number | null => Number.isSafeInteger(value) && (value as number) > 0 ? value as number : null
@@ -88,7 +92,7 @@ export const LABEL_REFUSALS: Record<'UNKNOWN_ACCOUNT' | 'SAME_LABEL' | 'SIGNED_O
 }
 
 /** The line of each refusal, as above. */
-const REFUSALS: Record<Uppercase<SwitchWhy> | keyof typeof LABEL_REFUSALS | 'TOO_SOON' | 'ALREADY' | 'NOT_YOURS' | 'NOT_RUNNING' | 'CANCELLED',
+const REFUSALS: Record<Uppercase<SwitchWhy> | keyof typeof LABEL_REFUSALS | 'TOO_SOON' | 'ALREADY' | 'NOT_YOURS' | 'NOT_RUNNING' | 'CANCELLED' | 'CODEX_STAYS',
   (facts: Facts) => string | null> = {
   ...LABEL_REFUSALS,
   DRAFT: ({ name }) => `${name} has unsent text. Ask the person to send or clear it.`,
@@ -110,6 +114,7 @@ const REFUSALS: Record<Uppercase<SwitchWhy> | keyof typeof LABEL_REFUSALS | 'TOO
   BUSY: ({ name }) => notSwitched(name, 'still working. Try again.'),
   DISK: ({ name }) => notSwitched(name, 'not enough disk space to switch.'),
   OTHER_COPY: ({ name, to }) => to && notSwitched(name, `${to} already has another copy of this conversation.`),
+  CODEX_STAYS: ({ anew }) => anew && `${CODEX_STAYS}. Start a new one there: ${anew}`,
   CANCELLED: ({ name }) => notSwitched(name, 'it was cancelled.'),
   // It may be on either.
   UNSURE: ({ name, to }) => to && `Couldn't switch ${name} to ${to}. Check the agent.`,
@@ -164,19 +169,26 @@ export const optioned = (env: NodeJS.ProcessEnv, verb: Parameters<typeof step>[1
 
 export const onMachine = (word: string): Command => ({ flag: machineOption(word), arg: `machine: ${JSON.stringify(word)}` })
 
+/** What names [t]'s machine in a command. Nothing here. */
+export const thereOf = (t: Target, away: Away | null): readonly Command[] => t.remote ? [onMachine(away?.word ?? t.machineId)] : []
+
 /** A verb about [t] as it works from where it is printed: by the name every verb gives it, or by its id where it was named by
  *  that (another may have its name), and on its machine, whether that was typed or not. */
-function commandsFor(s: Setup, t: Target, typed: string | undefined, away: Away | null): (verb: 'wait' | 'switch', ...options: Command[]) => string {
+function commandsFor(s: Setup, t: Target, typed: string | undefined, away: Away | null): { command(verb: 'wait' | 'switch', ...options: Command[]): string; there: readonly Command[] } {
   const { id } = t.frame, name = nameOf(t), isByName = typed === undefined || name.toLowerCase().startsWith(typed.trim().toLowerCase())
   const address = addressOf({ machineId: '', agentId: id, name: isByName ? name : '', engine: '' })
-  const there = t.remote ? away?.word ?? t.machineId : null
-  return (verb, ...options) => optioned(s.env, verb, address, there === null ? options : [...options, onMachine(there)])
+  const there = thereOf(t, away)
+  return { there, command: (verb, ...options) => optioned(s.env, verb, address, [...options, ...there]) }
 }
 
 export const accountOption = (label: string | null): Command => label === null ? { flag: '--account <label>', arg: 'account: "<label>"' }
   : { flag: `--account ${shellWord(label)}`, arg: `account: ${JSON.stringify(label)}` }
 
-async function asked(s: Setup, t: Target, want: { label: string; by: 'agent' | 'tap'; self?: true }, command: ReturnType<typeof commandsFor>): Promise<Said> {
+/** A new agent of [engine] on the account [label], [there] if that is on another machine. */
+export const startOn = (env: NodeJS.ProcessEnv, engine: string, label: string, there: readonly Command[]): string =>
+  optioned(env, 'new', '', [{ flag: engine, arg: `agent: ${JSON.stringify(engine)}` }, accountOption(label), ...there])
+
+async function asked(s: Setup, t: Target, want: { label: string; by: 'agent' | 'tap'; self?: true }, { command, there }: ReturnType<typeof commandsFor>): Promise<Said> {
   const name = nameOf(t)
   // Its machine has no agent of that id to be asked about.
   const answer: Record<string, unknown> = t.frame.location === 'cloud' ? { error: 'NO_ACCOUNTS' }
@@ -200,7 +212,7 @@ async function asked(s: Setup, t: Target, want: { label: string; by: 'agent' | '
   }
   const facts: Facts = {
     name, engine: engineName(t.frame.engine ?? ''), machine: t.machine, to: account, from, answer, now: s.now(), env: s.env,
-    back: command('switch', accountOption(from)),
+    back: command('switch', accountOption(from)), anew: account && startOn(s.env, 'codex', account, there),
   }
   const code = SAID_AS.get(String(error)) ?? String(error), line = isRefusal(code) ? REFUSALS[code](facts) : null
   // A Harness from before labels knows no such request, or refuses its shape and moves nothing.

@@ -237,7 +237,8 @@ Machine:
   harness accounts             your Claude Code and Codex accounts on each machine: how much of their limits is used,
                                and which harnesses run on each (--next <claude|codex>: the one with room)
   harness switch [<name>] --account <label>
-                               move an agent to another of your accounts, same conversation; see \`harness switch --help\`
+                               move a Claude Code agent to another of your accounts, same conversation;
+                               see \`harness switch --help\`
   harness reply <name> -- <w>  say words to a cloud harness (Devin Cloud, Cursor Cloud, Fo): its answer or what next
   harness route [--send] -- <w>  which harness words belong to, or new work; --send types them into an idle one (programs-reply)
   harness resume <name>        open a closed harness again, with its conversation, for a program to reply to (programs-reply)
