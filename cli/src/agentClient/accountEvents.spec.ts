@@ -3,7 +3,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AccountEvent, LabelledAgent } from '../accounts/events.js'
-import { MISSING_HELPER } from '../engines/kit/identityScan.js'
 import { ACCOUNTS_USAGE } from './accounts.js'
 import { accountsFollowed, eventFields, eventSaid, followAccounts, limitEnd, waitEnds, watchedAccount, type Happened } from './accountEvents.js'
 import { EXIT, waitCommand, WATCH_USAGE, watchCommand, type ClientDeps, type WatchEvent } from './commands.js'
@@ -156,6 +155,8 @@ function place(where: string, ...more: string[]): Place {
   for (const id of ['bob', ...more]) { bob.frames.push(frame(id)); bob.turns.set(id, { ask: 'fix it', answer: '' }) }
   return { bob, here, office, at: office ? ['--machine', 'office'] : [], option: office ? ' --machine office' : '' }
 }
+/** One of the sentences that only the person can clear (model.ts). */
+const HELD = 'This Harness install is incomplete. Reinstall Harness.'
 const LIMIT = { window: '5h', resetsAt: RESET } as const, STANDS = { ...LIMIT, next: 'Work' }
 const lines = (its: Ran): Json[] => its.out.map((line) => JSON.parse(line))
 const waited = (its: Ran): Json => JSON.parse(its.out.join('\n')).harnesses[0]
@@ -352,7 +353,7 @@ describe.each(['here', 'on another machine'])('a harness %s', (where) => {
   it.each<[string, (p: Place) => () => void, number, string, string]>([
     ['is closed', closes, EXIT.stopped, 'bob: stopped · it was stopped', 'bob: stopped'],
     ['is gone', ({ bob }) => () => { bob.frames = bob.frames.filter(({ id }) => id !== 'bob'); bob.is('bob', {}) }, EXIT.stopped, 'bob: gone · it is gone', 'bob: stopped'],
-    ['is held', ({ bob }) => () => { bob.is('bob', { namedState: MISSING_HELPER }) }, EXIT.needsInput, `bob: held · ${MISSING_HELPER}`, `bob: held: ${MISSING_HELPER}`],
+    ['is held', ({ bob }) => () => { bob.is('bob', { namedState: HELD }) }, EXIT.needsInput, `bob: held · ${HELD}`, `bob: held: ${HELD}`],
     ['failed', ({ bob }) => () => { bob.is('bob', { launch: { state: 'failed', error: 'ENGINE_EXITED', detail: 'It exited.' } } as Partial<Frame>) }, EXIT.failed, 'bob: failed · It exited.', 'bob: failed'],
     ['asks a question or a permission', asks, EXIT.needsInput, 'bob: needs the person · it waits on a question', 'bob: needs person'],
   ])('that %s while its switch only waits for its turn to end: both say that, as without a switch', async (_, what, code, waitSays, watchSays) => {
