@@ -182,6 +182,19 @@ Reading the dial's counts:
 - Testers and the team stay apart under `testing:` and `staff:` as elsewhere; voice has no channel, so the team's voice
   is under `staff:` only, and a `testing:` build's dial clips count outside the team.
 
+## Switches between accounts
+
+The names `account_switch_<claude|codex>_<tap|agent|auto>_<done|went_back|refused|server_refused|no_account>`,
+`account_offered_<claude|codex>` and `account_all_limited_<claude|codex>` (#5661) are in the contract, but no CLI counts them
+yet. Until one does, a switch is one line of the computer's own log, with the same words: `[accounts] claude switch ·
+agent · done`. Read the middle word so:
+
+- `tap` is the person: a button of an app or a dial, or `harness switch` at a terminal that is no agent's.
+- `agent` is an agent's `harness switch` or `harness_switch`, for itself or another. Nobody was asked, so compare its
+  `went_back` and `server_refused` with `tap`'s before trusting its `done`. An ask refused before it is queued (no such
+  label, no room, the 10 minutes, a Codex agent) is in neither, so `agent` `refused` reads low.
+- `auto` is the automatic setting, which nothing has yet.
+
 ## Runtime and storage budget
 
 Desktop/CLI health adds separate marginal totals for the numeric public release and broad OS

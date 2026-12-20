@@ -27,8 +27,9 @@ ${ON_MACHINE}`
 export const WAIT_USAGE = `Usage: harness wait [--machine <name>] <name>[,<name>…] [--any] [--timeout 30m] [--json]
 
 Waits until each harness has stopped working and the background commands it started have ended, then prints its state.
-One that stopped at a usage limit has not finished: it ends the wait with which limit, its reset and the account to switch
-it to. One that is being switched to another account is waited for until its work there is done; how that went is said.
+One that stopped at a usage limit has not finished: it ends the wait with which limit, its reset and the account with
+room, to switch it to or, for Codex, to start a new one on. One that is being switched to another account is waited for
+until its work there is done; how that went is said.
 --any returns when the first one does.
 Exit status: 0 idle or closed by you, 1 one's launch failed (harness show says why), 3 one needs the person (a question, a permission, a usage limit, or a problem only they can fix), 4 one stopped, is gone, or its machine refused it,
 124 timed out.

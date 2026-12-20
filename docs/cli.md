@@ -309,6 +309,64 @@ as it is now, 30 s at most. No other account takes its place: refused, nothing i
 harness on another of your machines: `harness new claude --machine office --name check -- …`, then
 `harness wait --machine office check` and `harness show --machine office check`.
 
+`harness accounts` (`harness_accounts`) says the Claude Code and Codex [accounts](#accounts) on each of the person's
+machines, by their labels alone, never an email: how much of the 5-hour and the weekly limit is used, when each resets,
+and which harnesses run on each. Each machine has 10 s, and 32 others are asked at most. To an agent it ends with the step
+for a harness that stands at a limit. `--next <claude|codex>` gives the one account to go to now, for you, for the harness
+`--for` names, or for a new one. It moves nothing and keeps no place; with none that has room it says the first reset and
+exits 1. `harness accounts --help` ends with the guide for agents: heavy work, a limit, several agents, every account
+spent. The skill has the same.
+
+```
+{"you", "machines": [{"machine", "current", "state": "ok" | "unreachable" | "unsupported" | "refused" | "failed" | "not_asked",
+  "detail"?, "engines"?: [{"engine", "accounts": [{"label", "state", "fiveHour", "week", "readAt", "limited", "limitedModels",
+  "agents", "moreAgents", "newAgents", "yours"}]}]}], "otherMachines"?, "next"}
+{"machine", "engine", "after", "next", "firstReset", "code"?: "NONE_HAS_ROOM"}                      with --next
+```
+
+`harness switch [<name>] --account <label>` (`harness_switch`) moves a Claude Code agent to another account on its machine,
+in the same pane and conversation, as the person's own [switch](#accounts) does. With no name it moves the agent that asks,
+when its turn ends, and then tells it to go on. Nothing asks the person first: Claude Code and Codex run both commands and
+both tools without a question. Anthropic or OpenAI may see moving at a limit as avoiding it, and lock an account. Codex
+agents can't be switched yet: nobody has seen a real one go on with a conversation from another account's folder. A new one
+starts there with `harness new codex --account <label>`.
+
+An agent that works is moved when its turn ends, within 30 minutes, and an answer comes within 25 s: `harness wait` says how
+it ended. It ends no background commands and touches no unsent text: either refuses it. An agent may move one agent once in 10 minutes,
+unless that one is at its limit. The person always may, and their switch goes first.
+
+`--json` answers `{"agent", "result", "from", "account", "code"?, "detail"?, "next"?}`, with `result` one of `switched`,
+`already_there`, `waiting`, `switching`, `went_back` and `refused`. The last two have the `code`:
+
+| `code` | When | Exit |
+|---|---|---|
+| `UNKNOWN_ACCOUNT` | No account has that label, or it has an `@` | 1 |
+| `SAME_LABEL`, `SIGNED_OUT`, `NO_ROOM` | As for `harness new --account` | 5 |
+| `CODEX_STAYS` | A Codex agent: the line says how to start a new one there | 5 |
+| `NO_ACCOUNTS` | Another engine, an API key, a local or API model | 5 |
+| `DRAFT`, `COMMANDS` | It has unsent text, or background commands that would stop | 5 |
+| `TOO_SOON` | An agent moved it less than 10 minutes ago | 5 |
+| `ALREADY` | The person's own switch is under way | 5 |
+| `TWO_PANES` | Its conversation is open in another pane | 5 |
+| `NOT_YOURS`, `NOT_RUNNING` | It is a guest's or another account's, or it was closed | 5 |
+| `NOT_IN_PANE` | No name, and not in a Harness pane | 2 |
+| `WENT_BACK`, `LAB_REFUSED` | The account did not start, so it is where it was; or the engine's maker refused the conversation there | 1 |
+| `BUSY`, `DISK`, `OTHER_COPY`, `CANCELLED`, `UNSURE`, `STOPPED` | It did not go through: the line says why | 1 |
+| `UNSUPPORTED` | The machine's Harness is too old | 1 |
+
+What the other commands say of accounts, by label, where the machine's service answers in 2 s:
+
+- **`harness ps`** has a column `ACCOUNT` once a harness runs on an account other than System default. **`harness show`** has
+  the lines `account:` and `limit:`, on System default only at a limit with another account to go to.
+- **`--json` of `ps`, `show` and `wait`** has `account` (`null`: on none; left out: not known), `limit`
+  (`{"window": "5h" | "week" | "model" | "other", "model"?, "resetsAt", "next"}`, `next` the account with room) and
+  `switching` (`{"to", "by": "tap" | "agent" | "auto"}`), each only where there is one.
+- **`harness wait`** ends with exit 3 for a harness that stopped at a limit, with the next step: `harness switch`, or for
+  Codex `harness new codex --account <label>`, or the first reset to tell the person. One that is being switched is waited
+  for until it is done on the other account. `--json` has `accountEvents`, what happened meanwhile, and `lastSwitch`.
+- **`harness watch`** has three events more: `limit` (then `needs_person`, unless it is being switched), `switched` (`from`,
+  `to`, `by`) and `not_switched` (the same, and `why`).
+
 `harness close <name>`, run by the person, is refused while the harness is working or waiting for the person, unless
 `--now`, before anything is asked. It first asks the computer the harness runs on how many live harnesses it started,
 there and on each other computer of the account (`agent_messages { action: 'children' }`, 15 s at most). None, or none
