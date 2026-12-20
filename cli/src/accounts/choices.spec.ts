@@ -26,7 +26,7 @@ vi.mock('./store.js', async (original) => {
 
 const NOW = 1_790_000_000_000
 const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR
-const D = 'd'.repeat(16), A = 'a'.repeat(16), B = 'b'.repeat(16), C = 'c'.repeat(16)
+const D = 'd'.repeat(16), A = 'a'.repeat(16), B = 'b'.repeat(16), C = 'c'.repeat(16), E = 'e'.repeat(16)
 
 let root = '', home = '', data = '', now = NOW
 let store: AccountStore, choices: Choices
@@ -95,9 +95,9 @@ async function signIn(name: string, key: string | null): Promise<void> {
   if (key !== null) await store.setKey(idOf(name), key)
 }
 /** Signed in on another computer, which says so, and added there. */
-async function elsewhere(key: string, place: number, named = true): Promise<void> {
+async function elsewhere(key: string, place: number, named: boolean | string = true): Promise<void> {
   await store.heard({ machineId: 'studio', at: now, accounts: [...store.elsewhere().flatMap(({ accounts }) => accounts), { engine: 'claude', key, windows: [] }] })
-  if (named) await store.hear([{ engine: 'claude', key, place: { value: place, at: 1 }, number: { value: 9, at: 1 } }], now)
+  if (named) await store.hear([{ engine: 'claude', key, place: { value: place, at: 1 }, number: { value: 9, at: 1 }, ...(typeof named === 'string' ? { name: { value: named, at: 1 } } : {}) }], now)
 }
 const five = (usedPercent: number, over: Partial<UsageWindow> = {}): UsageWindow => ({ window: 'five_hour', usedPercent, resetsAt: NOW + 3 * HOUR, at: now, ...over })
 const cooling = (key: string, over: Partial<Cooldown> = {}): Cooldown => ({ engine: 'claude', key, window: 'five_hour', until: NOW + 2 * HOUR, hitAt: now, ...over })
@@ -661,6 +661,64 @@ describe('an account that is not signed in here', () => {
     await signIn('c', C)
     await stopped('one')
     expect(state('one')).toEqual({ show: 'choice', stop: expect.any(String), from: idOf('a'), to: idOf('c'), resetsAt: NOW + 3 * HOUR })
+  })
+
+  describe('whose name is the one of another account here', () => {
+    beforeEach(async () => { await store.rename(idOf('a'), 'Work') })
+
+    it('is not offered: none, with Codex where it has room', async () => {
+      await signIn('b', B); await signIn('codex default', C)
+      await store.cool([cooling(B, { window: 'seven_day', until: NOW + 2 * DAY })], now)
+      readings[C] = [five(10)]
+      await elsewhere(E, 100, 'Work')
+      await stopped('one')
+      expect(choices.at('one')).toMatchObject({ codex: true, state: { show: 'none', to: idOf('default') } })
+      expect(choices.at('one')).not.toHaveProperty('elsewhere')
+      expect(allLimited).toEqual(['claude'])
+    })
+
+    it('leaves the next one whose name is free, and is offered itself once one of the two is renamed', async () => {
+      await elsewhere(B, 100, 'Work'); await elsewhere(C, 200, 'Lab')
+      await stopped('one')
+      expect(choices.at('one')).toMatchObject({ elsewhere: C, state: { why: 'signed_out' } })
+      await store.rename(idOf('a'), 'Home')
+      await again()
+      expect(choices.at('one')).toMatchObject({ elsewhere: B, state: { why: 'signed_out' } })
+    })
+
+    it('is not offered where the one here shows its number or is System default, nor where it is signed out', async () => {
+      await store.rename(idOf('a'), null)
+      await signIn('b', B)
+      await store.rename(idOf('b'), 'Lab')
+      people.b = { state: 'out' }
+      await store.cool([cooling(B)], now)
+      await elsewhere(C, 100, 'Account 1'); await elsewhere(E, 200, 'System default'); await elsewhere('f'.repeat(16), 300, 'Lab')
+      await stopped('one')
+      expect(state('one')).toMatchObject({ show: 'none' })
+    })
+
+    it('is offered where that one was removed, is of the other engine or is a folder nobody has signed in to', async () => {
+      await signIn('b', B); await signIn('c', null); await signIn('codex work', C)
+      for (const name of ['b', 'c', 'codex work']) await store.rename(idOf(name), 'Lab')
+      await store.remove(idOf('b'))
+      await elsewhere(E, 100, 'Lab')
+      await stopped('one')
+      expect(choices.at('one')).toMatchObject({ elsewhere: E, state: { why: 'signed_out' } })
+    })
+
+    it('is offered where that one is the same account, signed out: System default, or a folder that was removed and is back', async () => {
+      await elsewhere(B, 100, 'Lab')
+      await signIn('default', B)
+      people.default = { state: 'out' }
+      await stopped('one')
+      expect(choices.at('one')).toMatchObject({ elsewhere: B, state: { why: 'signed_out' } })
+      await signIn('default', D); await signIn('b', B)
+      await store.remove(idOf('b'))
+      people.b = { state: 'out' }
+      expect(await store.add('claude', join(home, 'b'))).toMatchObject({ name: 'Lab', key: null })
+      await again()
+      expect(choices.at('one')).toMatchObject({ elsewhere: B, state: { why: 'signed_out' } })
+    })
   })
 })
 
