@@ -501,7 +501,7 @@ describe('a refusal written while the read of its message is still going', () =>
       identity: async () => ({ state: 'in', key, email: null, organization: null, plan: null }),
       changed: (agentId) => { told.push(choices.at(agentId)?.stop.at ?? null) }, cooled: () => {}, allLimited: () => {},
     })
-    const both = createStopWatch({ onStop: (...its) => { made.push(choices.stopped(...its)) }, onAsked: choices.asked, log: (line) => { lines.push(line) } })
+    const both = createStopWatch({ onRead: () => {}, onStop: (...its) => { made.push(choices.stopped(...its)) }, onAsked: choices.asked, log: (line) => { lines.push(line) } })
     try {
       writeFileSync(file, text(turn(engine, 0)))
       both.row(row({ engine, transcriptPath: file }))

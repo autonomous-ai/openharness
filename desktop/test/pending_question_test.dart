@@ -10,6 +10,7 @@ import 'package:harness/auth/auth_session.dart';
 import 'package:harness/core/config.dart';
 import 'package:harness/core/models.dart';
 import 'package:harness/state/app_state.dart';
+import 'package:harness/state/notification_inbox.dart';
 import 'package:harness/ws/ws_conn.dart';
 import 'package:harness/terminal/terminal_session.dart';
 import 'package:harness/core/local_key_value_store.dart';
@@ -565,6 +566,59 @@ void main() {
         expect(app.agentAlerts.alerts.single.kind, AlertKind.needsYou);
       },
     );
+
+    // #5766: the frames as the daemon sends them for a turn that its usage limit refused. Its recap calls it finished,
+    // but where the engine's own menu is open by then.
+    for (final hasMenu in [false, true]) {
+      test(
+        'an agent at its usage limit is not heard as finished, ${hasMenu ? 'with' : 'without'} its menu',
+        () async {
+          final app = wired();
+          addTearDown(app.dispose);
+          Future<void> limit(Map<String, dynamic>? state) =>
+              app.handleMachineEventForTest('m1', {
+                'type': 'agent_synced',
+                'payload': {
+                  'agent': {
+                    'id': 'a1',
+                    'name': 'Respond to greeting',
+                    'engine': 'claude',
+                    'terminal': {'available': true},
+                    'accountState': ?state,
+                  },
+                },
+              });
+          await limit({'show': 'choice', 'stop': 'a-stop', 'from': 'default'});
+          if (hasMenu) {
+            await app.handleMachineEventForTest(
+              'm1',
+              asked(prompt: 'What do you want to do?'),
+            );
+          }
+          // Well past the rate limiter, as above.
+          clock = clock.add(const Duration(minutes: 5));
+          await app.handleMachineEventForTest('m1', {
+            'type': 'turn_summary',
+            'agentId': 'a1',
+            'payload': {
+              'summary': 'made up',
+              'notification': hasMenu ? null : {'id': 'r', 'kind': 'done'},
+            },
+          });
+          await Future<void>.delayed(Duration.zero);
+          expect(app.agentAlerts.alerts.single.sentence, 'Waiting on you');
+          expect(app.agentUnread.kindFor('m1', 'a1'), AlertKind.needsYou);
+          expect(played, [AlertKind.needsYou.sound]);
+
+          // Its answer leaves nothing behind: the refused turn is no good news.
+          if (hasMenu) await app.handleMachineEventForTest('m1', closed());
+          await limit(null);
+          expect(app.agentUnread.count, 0);
+          expect(notificationInbox(app), isEmpty);
+          expect(app.agentAlerts.alerts, isEmpty);
+        },
+      );
+    }
 
     test('both moments mark the harness unread, whatever the switches say', () async {
       // The mark is not an interruption — it sits still until somebody goes looking — so it is

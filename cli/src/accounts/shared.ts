@@ -136,5 +136,9 @@ function said<T>(entry: unknown, latest: number, is: (value: unknown) => value i
 export const isName = (value: unknown): value is string | null => value === null
   || typeof value === 'string' && value !== '' && value === value.trim() && [...value].length <= NAME_MAX && !/\p{Cc}/u.test(value)
 
+/** What a person calls an account of theirs: its name, or the number it was given, or the engine's own login. */
+export const nameOf = (its: { name: string | null; number: number | null } | null | undefined): string | null =>
+  its ? its.name ?? (its.number === null ? 'System default' : `Account ${its.number}`) : null
+
 export const fields = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' ? value as Record<string, unknown> : {}

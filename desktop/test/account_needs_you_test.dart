@@ -5,7 +5,6 @@ library;
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/accounts/accounts_models.dart';
 import 'package:harness/core/models.dart';
@@ -15,6 +14,8 @@ import 'package:harness/state/notification_inbox.dart';
 import 'package:harness/widgets/notification_inbox.dart';
 import 'package:harness/ws/ws_conn.dart';
 
+import 'notification_inbox_test.dart'
+    show entryDrawn, entryWords, expectPlaceWhole, tooltipWords;
 import 'swarm_state_test.dart' show createApp;
 
 typedef _Json = Map<String, dynamic>;
@@ -124,7 +125,10 @@ class _Window {
         },
       });
 
-  Future<void> question(String id) => app.handleEventForTest('m', {
+  Future<void> question(
+    String id, {
+    String words = 'What do you want to do?',
+  }) => app.handleEventForTest('m', {
     'type': 'commander_question',
     'agentId': 'a1',
     'payload': {
@@ -132,7 +136,7 @@ class _Window {
       'questions': [
         {
           'key': 'k',
-          'q': 'What do you want to do?',
+          'q': words,
           'options': ['Stop and wait', 'Upgrade'],
         },
       ],
@@ -150,6 +154,24 @@ class _Window {
     'm',
     {'type': 'turn_ended', 'agentId': 'a1', 'payload': payload},
   );
+
+  /// The daemon's recap of the turn that ended last, which comes about 1.5 s after its end and says it is finished: so it
+  /// does of a turn that the limit refused.
+  Future<void> recap(String id) => app.handleEventForTest('m', {
+    'type': 'turn_summary',
+    'agentId': 'a1',
+    'payload': {
+      'summary': 'made up',
+      'notification': {'id': id, 'kind': 'done'},
+    },
+  });
+
+  /// A turn of its own work, from its start to its recap.
+  Future<void> works(String id) async {
+    await turnStarted();
+    await turnEnded();
+    await recap(id);
+  }
 
   /// The person writes to it, and the turn that begins is refused at that limit: [state] is told about a second after its
   /// end, or before.
@@ -180,26 +202,22 @@ class _Window {
   }
 
   /// What its entry says under the agent's name, in the list, its tooltip and to a screen reader.
-  Future<String> said(WidgetTester tester) async {
+  Future<String> said(
+    WidgetTester tester, {
+    String state = 'Needs input',
+  }) async {
     // What the window reads of an agent as a frame comes waits a moment.
     await tester.pump(const Duration(milliseconds: 100));
     await tester.pump();
-    final line = tester
-        .widgetList<Text>(
-          find.descendant(of: _row, matching: find.byType(Text)),
-        )
-        .elementAt(1)
-        .data!;
-    final about = tester
-        .widget<Tooltip>(
-          find.descendant(of: _row, matching: find.byType(Tooltip)).first,
-        )
-        .message;
-    expect(about, 'Builder\n$line');
-    expect(
-      find.bySemanticsLabel('Builder, Needs input, $line'),
-      findsOneWidget,
+    final line = entryWords(tester, _row);
+    final about = tooltipWords(
+      tester.widget(
+        find.descendant(of: _row, matching: find.byType(Tooltip)).first,
+      ),
     );
+    final [...need, where] = line.split(' · ');
+    expect(about, ['Builder', where, ...need].join('\n'));
+    expect(find.bySemanticsLabel('Builder, $state, $line'), findsOneWidget);
     return line;
   }
 
@@ -217,6 +235,7 @@ const _choice = <String, dynamic>{
   'to': 'work',
 };
 const _entry = [('a1', AlertKind.needsYou)];
+const _finished = [('a1', AlertKind.done)];
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -463,7 +482,10 @@ void main() {
         await w.question('q');
         expect(await w.said(tester), limit);
         await w.account({..._choice, 'show': 'none'}, engine: engine);
-        expect(await w.said(tester), 'Every account hit its limit · Test host');
+        expect(
+          await w.said(tester),
+          'Every ${engine == 'codex' ? 'Codex' : 'Claude'} account hit its limit · Test host',
+        );
         await w.account({
           ..._choice,
           'show': 'refused',
@@ -508,19 +530,113 @@ void main() {
       await w.open(tester);
       final line = await w.said(tester);
       expect(line, endsWith(' hit its limit · Test host'));
-      final drawn = tester.renderObject<RenderParagraph>(
-        find.descendant(of: find.text(line), matching: find.byType(RichText)),
-      );
-      expect(drawn.didExceedMaxLines, isTrue);
-      expect(drawn.overflow, TextOverflow.ellipsis);
+      final need = entryDrawn(tester, _Window._row).need!;
+      expect(need.didExceedMaxLines, isTrue);
+      expect(need.overflow, TextOverflow.ellipsis);
+      expectPlaceWhole(tester, _Window._row, ' · Test host');
     });
 
-    testWidgets('a question at no limit says where alone', (tester) async {
+    testWidgets('a question at no limit says its own words', (tester) async {
       final w = _Window(daemon: _Daemon());
       await w.account(null);
       await w.question('q');
       await w.open(tester);
-      expect(await w.said(tester), 'Test host');
+      expect(await w.said(tester), 'What do you want to do? · Test host');
+    });
+  });
+
+  group('with a question of the agent\'s own as well, its entry says', () {
+    const limit = 'System default hit its limit · Test host';
+    const question = 'May it edit login.ts? · Test host';
+    final notMade = {..._choice, 'show': 'refused', 'why': 'went_back'};
+    _Window window() =>
+        _Window(daemon: _Daemon()..accounts = {'default': null});
+
+    testWidgets('the question, and the limit once that is answered', (
+      tester,
+    ) async {
+      final w = window();
+      await w.account(_choice);
+      await w.open(tester);
+      expect(await w.said(tester), limit);
+      await w.account({..._choice, 'show': 'moving'});
+      await w.account(notMade);
+      expect(await w.said(tester), limit);
+      await w.question('edit', words: 'May it edit login.ts?');
+      expect(await w.said(tester), question);
+      await w.account({...notMade, 'commands': 1});
+      expect(await w.said(tester), question);
+      await w.closed('edit');
+      expect(await w.said(tester), limit);
+      await w.question('run', words: 'May it run the tests?');
+      expect(await w.said(tester), 'May it run the tests? · Test host');
+      // The limit is answered: that says nothing of this.
+      await w.account(null);
+      expect(await w.said(tester), 'May it run the tests? · Test host');
+    });
+
+    testWidgets('the question also where a window hears of that first', (
+      tester,
+    ) async {
+      final w = window();
+      await w.question('edit', words: 'May it edit login.ts?');
+      await w.account(notMade);
+      await w.open(tester);
+      expect(await w.said(tester), question);
+      expect(w.alerts, 1);
+      await w.account(null);
+      expect(await w.said(tester), question);
+    });
+
+    testWidgets('the limit while the link is lost, then the question again', (
+      tester,
+    ) async {
+      final w = window();
+      await w.account(_choice);
+      await w.account({..._choice, 'show': 'moving'});
+      await w.account(notMade);
+      await w.question('edit', words: 'May it edit login.ts?');
+      await w.open(tester);
+      expect(await w.said(tester), question);
+      w.app.connectionStatusForTest('m', ConnectionStatus.reconnecting);
+      // It can't be opened now, and says what it needs all the same.
+      expect(await w.said(tester, state: 'Needs input · Offline'), limit);
+      expect(tester.widget<InkWell>(_Window._row).onTap, isNull);
+      w.app.machineStates['m']!
+        ..nodeOnline = true
+        ..connectionStatus = ConnectionStatus.connected;
+      await w.account(notMade);
+      await w.question('edit', words: 'May it edit login.ts?');
+      expect(await w.said(tester), question);
+    });
+
+    testWidgets('the limit, where the question is the limit\'s own', (
+      tester,
+    ) async {
+      final w = window();
+      await w.question('q');
+      await w.account(_choice);
+      await w.open(tester);
+      expect(await w.said(tester), limit);
+      await w.account(notMade);
+      expect(await w.said(tester), limit);
+    });
+
+    testWidgets('the limit, where the question was read already', (
+      tester,
+    ) async {
+      final w = window();
+      await w.account(_choice);
+      await w.account({..._choice, 'show': 'moving'});
+      await w.account(notMade);
+      await w.question('edit', words: 'May it edit login.ts?');
+      w.app.readAgentNotification('m', 'a1');
+      await w.account({..._choice, 'show': 'moving'});
+      expect(w.inbox, isEmpty);
+      await w.account(notMade);
+      await w.open(tester);
+      expect(w.app.questionFor('m', 'a1'), isNotNull);
+      expect(await w.said(tester), limit);
     });
   });
 
@@ -668,6 +784,118 @@ void main() {
     });
   });
 
+  group('the recap of the turn that the limit refused', () {
+    final alone = {..._choice}..remove('to');
+    for (final (what, engine, limit) in [
+      ('Claude Code', 'claude', _choice),
+      ('Claude Code with one account', 'claude', alone),
+      ('Codex', 'codex', _choice),
+      ('Codex with one account', 'codex', alone),
+    ]) {
+      test('is no Finished, and the next turn\'s is: $what', () async {
+        for (final isRead in [false, true]) {
+          final w = _Window();
+          await w.turnStarted();
+          await w.turnEnded();
+          await w.account(limit, engine: engine);
+          if (isRead) w.app.readAgentNotification('m', 'a1');
+          await w.recap('refused');
+          expect(w.inbox, isRead ? isEmpty : _entry);
+          expect(w.alerts, 1);
+          await w.account(null, engine: engine);
+          expect(w.inbox, isEmpty);
+          expect(w.app.agentUnread.count, 0);
+          await w.works('next');
+          expect(w.inbox, _finished);
+          expect(w.alerts, 2);
+        }
+      });
+    }
+
+    test('is none after an answer that was faster', () async {
+      for (final answer in <_Json?>[
+        null,
+        {..._choice, 'show': 'moving'},
+        {..._choice, 'show': 'moved'},
+      ]) {
+        final w = _Window();
+        await w.account(_choice);
+        await w.account(answer);
+        await w.recap('refused');
+        expect(w.inbox, isEmpty, reason: '$answer');
+        expect(w.alerts, 1, reason: '$answer');
+        // It goes on, on the other account as well.
+        await w.works('next');
+        expect(w.inbox, _finished, reason: '$answer');
+      }
+    });
+
+    test('heard before the limit, leaves nothing after the answer', () async {
+      final w = _Window();
+      await w.turnStarted();
+      await w.turnEnded();
+      await w.recap('refused');
+      expect(w.inbox, _finished);
+      await w.account(_choice);
+      expect(w.inbox, _entry);
+      expect(w.alerts, 2);
+      // The same limit refuses the next one: no alert of its own takes that Finished away.
+      await w.account(null);
+      await w.works('refused again');
+      await w.account({..._choice, 'stop': 'stop-2'});
+      expect(w.inbox, _entry);
+      await w.account(null);
+      expect(w.inbox, isEmpty);
+      expect(w.app.agentUnread.count, 0);
+    });
+
+    test('is none for each turn that the same limit refuses', () async {
+      final w = _Window();
+      await w.account(_choice);
+      await w.recap('refused');
+      for (final stop in [2, 3]) {
+        await w.refusedAgain({..._choice, 'stop': 'stop-$stop'});
+        await w.recap('refused $stop');
+        expect(w.inbox, _entry);
+        expect(w.alerts, 1);
+      }
+      await w.account(null);
+      expect(w.inbox, isEmpty);
+    });
+
+    test(
+      'is the only one: a turn since is told, with the limit still open',
+      () async {
+        final turns = <String, Future<void> Function(_Window)>{
+          'began here': (w) => w.turnStarted(),
+          'was picked up midway': (w) => w.app.handleEventForTest('m', {
+            'type': 'turn_started',
+            'agentId': 'a1',
+            'replay': true,
+            'payload': const <String, dynamic>{},
+          }),
+          'began while the link was lost': (w) async {
+            w.app.connectionStatusForTest('m', ConnectionStatus.disconnected);
+            w.app.connectionStatusForTest('m', ConnectionStatus.connected);
+            await w.account(_choice);
+          },
+        };
+        for (final MapEntry(key: what, value: begins) in turns.entries) {
+          final w = _Window(daemon: _Daemon());
+          await w.account(_choice);
+          await w.recap('refused');
+          expect(w.alerts, 1);
+          await begins(w);
+          await w.turnEnded();
+          await w.recap('done');
+          expect(w.alerts, 2, reason: what);
+          await w.account(null);
+          expect(w.inbox, _finished, reason: what);
+        }
+      },
+    );
+  });
+
   test('a Codex agent asks as well, with no word of a switch', () async {
     final rows = <Object>[];
     for (final engine in ['codex', 'claude']) {
@@ -699,6 +927,9 @@ void main() {
     await w.account(_choice);
     expect(w.inbox, isEmpty);
     expect(w.alerts, 0);
+    // Told of no limit, the window says what it always said.
+    await w.recap('refused');
+    expect(w.alerts, 1);
   });
 
   test(

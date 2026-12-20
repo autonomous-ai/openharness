@@ -12,18 +12,20 @@ import { accountHome } from '../accountHome.js'
 import { LocalPathRefused } from '../../config/localPath.js'
 import { openclawProgram } from '../../agentClient/ensure.js'
 import { resolveBinaryOnPath } from '../binaryOnPath.js'
+import { STUCK_EXIT } from './__fixtures__/stuckExit.js'
 
 const CLI = join(import.meta.dirname, '..', '..', 'cli.ts')
 const made: string[] = []
 const folder = (prefix: string) => { const dir = mkdtempSync(join(tmpdir(), prefix)); made.push(dir); return dir }
 afterAll(() => { for (const dir of made) rmSync(dir, { recursive: true, force: true }) })
 
-/** `harness version` from source in a home of its own, with [name] set to [value]. */
+/** `harness version` from source in a home of its own, with [name] set to [value]. It has to end by itself: process.exit
+ *  can hang in Node (#5775). */
 function start(name: string, value: string): Promise<{ code: number | null; stderr: string; home: string[] }> {
   const home = folder('local-path-home-')
   const env = { ...process.env, HOME: home, USERPROFILE: home, [name]: value }
   return new Promise((done) => {
-    execFile(process.execPath, ['--import', 'tsx', CLI, 'version'], { env, timeout: 120_000, windowsHide: true }, (error, _stdout, stderr) =>
+    execFile(process.execPath, ['--import', 'tsx', '--import', STUCK_EXIT, CLI, 'version'], { env, timeout: 120_000, windowsHide: true }, (error, _stdout, stderr) =>
       done({ code: error ? (typeof error.code === 'number' ? error.code : null) : 0, stderr: String(stderr), home: readdirSync(home) }))
   })
 }

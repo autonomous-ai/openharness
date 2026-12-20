@@ -209,7 +209,7 @@ same key:
 Shown on the pane, phone and dials, and in Needs you:
 
 - `<A> hit its limit (resets 3:45 pm)` with `Switch to <B>` and `Not now`.
-- No account left: `Every account hit its limit · <A> resets 3:45 pm` with `Use Codex` and `Not now`.
+- No account left: `Every Claude account hit its limit · <A> resets 3:45 pm` with `Use Codex` and `Not now`.
   `Use Codex` is today's change-agent handoff, shown only when Codex is signed in here and has room.
 - No other account anywhere: `Claude Code hit its limit (resets 3:45 pm)` with `Not now`.
 - A turn that the same limit refuses again has its line and its row in Needs you, and no second alert.

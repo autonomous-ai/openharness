@@ -158,6 +158,13 @@ describe('claudeJudge', () => {
     expect((err as Error).message).not.toMatch(/rate.?limit|overloaded/i)
   })
 
+  it('throws account_limited at the weekly limit too, saying when it resets (#5788)', async () => {
+    const limited = reply({ is_error: true, result: "You've hit your weekly limit · resets Dec 22 at 6pm (Asia/Saigon)" })
+    const err = await judgeWith({ FAKE_REPLY: limited, FAKE_CODE: '1' })('actionable', { ask: 'a', line: 'b' }).catch((e: unknown) => e)
+    expect(err).toMatchObject({ failure_class: 'account_limited', judge_model: JUDGE_MODEL, judge_usage: usage })
+    expect((err as Error).message).toBe('the Claude account limit is reached (resets Dec 22 at 6pm (Asia/Saigon))')
+  })
+
   it('throws serving_substitution, carrying the models and spend, when any other model served the judge', async () => {
     const served = reply({ structured_output: { pass: true, reason: 'Names the key.' }, modelUsage: { [JUDGE_MODEL]: { inputTokens: 300 }, 'claude-sonnet-5': { inputTokens: 20 } } })
     const err = await judgeWith({ FAKE_REPLY: served })('actionable', { ask: 'a', line: 'b' }).catch((e: unknown) => e)

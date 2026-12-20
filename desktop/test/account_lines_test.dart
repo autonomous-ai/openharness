@@ -431,12 +431,12 @@ void main() {
       const none = AgentAccountShow.none;
       expect(
         line(none, resetsAt: resets),
-        'Every account hit its limit · Work resets 3:45 pm',
+        'Every Claude account hit its limit · Work resets 3:45 pm',
       );
-      expect(line(none), 'Every account hit its limit');
+      expect(line(none), 'Every Claude account hit its limit');
       expect(
         line(none, to: null, engine: AccountEngine.codex),
-        'Every account hit its limit',
+        'Every Codex account hit its limit',
       );
     });
 
@@ -490,7 +490,8 @@ void main() {
           SwitchWhy.unsure: "Couldn't switch to Work. Check the agent.",
           // The pane of a stopped agent says that itself.
           SwitchWhy.stopped: null,
-          SwitchWhy.noRoom: 'Work hit its limit (resets 3:45 pm)',
+          SwitchWhy.noRoom:
+              'Work hit its limit (resets 3:45 pm) · Still on Personal',
         },
       );
       expect(
@@ -526,7 +527,7 @@ void main() {
       );
       expect(
         nameless(AgentAccountShow.none),
-        'Every account hit its limit · first reset 3:45 pm',
+        'Every Claude account hit its limit · first reset 3:45 pm',
       );
       expect(
         nameless(AgentAccountShow.waiting),

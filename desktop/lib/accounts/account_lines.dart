@@ -285,7 +285,7 @@ String? agentAccountLine(
       if (state.commands > 0) _commandsLine(state.commands),
     ].join(' · '),
     AgentAccountShow.none => [
-      _everyLimited,
+      _everyLimited(engine),
       if (reset != null)
         to == null ? 'first reset $reset' : '$to resets $reset',
     ].join(' · '),
@@ -335,14 +335,15 @@ String? switchWhyLine(
     SwitchWhy.unsure => "Couldn't switch to $name. Check the agent.",
     // The pane of a stopped agent says that itself.
     SwitchWhy.stopped => null,
-    SwitchWhy.noRoom => _atLimit(_hitLimit(first), reset),
+    SwitchWhy.noRoom =>
+      '${_atLimit(_hitLimit(first), reset)} · Still on ${from ?? 'this account'}',
   };
 }
 
 /// What Needs you says of an agent at a limit that has no answer yet: the same through a switch that was not made.
 String limitNeed(AccountChoice? choice) =>
-    choice?.state.show == AgentAccountShow.none
-    ? _everyLimited
+    choice != null && choice.state.show == AgentAccountShow.none
+    ? _everyLimited(choice.engine)
     : _hitLimit(
         choice != null && choice.state.isAlone
             ? choice.engine.label
@@ -352,7 +353,12 @@ String limitNeed(AccountChoice? choice) =>
 /// [name]: the account's, or the engine's where there is no other account: nobody knows one by a name then.
 String _hitLimit(String? name) => '${name ?? 'This account'} hit its limit';
 
-const _everyLimited = 'Every account hit its limit';
+/// Of one engine: the other's may have room, and is offered beside it.
+String _everyLimited(AccountEngine engine) =>
+    'Every ${switch (engine) {
+      AccountEngine.claude => 'Claude',
+      AccountEngine.codex => 'Codex',
+    }} account hit its limit';
 
 String _atLimit(String line, String? reset) =>
     reset == null ? line : '$line (resets $reset)';

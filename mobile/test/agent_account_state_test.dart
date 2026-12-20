@@ -1,0 +1,122 @@
+/// What an agent's frame says of its account (#5661, cli/src/accounts/types.ts `AccountState`), as the phone reads it.
+library;
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:harness_mobile/accounts/accounts_models.dart';
+import 'package:harness_mobile/core/models.dart';
+import 'package:harness_mobile/state/app_state.dart';
+
+const _choice = <String, Object?>{
+  'show': 'choice',
+  'stop': 'stop-1',
+  'from': 'work',
+  'to': 'lab',
+  'resetsAt': 1790000000000,
+  'commands': 2,
+};
+
+Agent _agent([Object? accountState]) => Agent.fromJson({
+  'id': 'a1',
+  'name': 'Builder',
+  'engine': 'claude',
+  'terminal': {'available': true},
+  'accountState': ?accountState,
+});
+
+void main() {
+  test('is read whole', () {
+    final state = _agent(_choice).accountState!;
+    expect(state.show, AgentAccountShow.choice);
+    expect(state.stop, 'stop-1');
+    expect(state.from, 'work');
+    expect(state.to, 'lab');
+    expect(state.resetsAt, DateTime.fromMillisecondsSinceEpoch(1790000000000));
+    expect(state.commands, 2);
+    expect(state.why, isNull);
+  });
+
+  test('every state and every reason of the service has its own', () {
+    for (final (said, show) in const [
+      ('choice', AgentAccountShow.choice),
+      ('none', AgentAccountShow.none),
+      ('waiting', AgentAccountShow.waiting),
+      ('moving', AgentAccountShow.moving),
+      ('moved', AgentAccountShow.moved),
+      ('refused', AgentAccountShow.refused),
+    ]) {
+      expect(_agent({'show': said}).accountState!.show, show);
+    }
+    for (final (said, why) in const [
+      ('draft', SwitchWhy.draft),
+      ('commands', SwitchWhy.commands),
+      ('other_copy', SwitchWhy.otherCopy),
+      ('two_panes', SwitchWhy.twoPanes),
+      ('signed_out', SwitchWhy.signedOut),
+      ('busy', SwitchWhy.busy),
+      ('disk', SwitchWhy.disk),
+      ('went_back', SwitchWhy.wentBack),
+      ('lab_refused', SwitchWhy.labRefused),
+      ('unsure', SwitchWhy.unsure),
+      ('stopped', SwitchWhy.stopped),
+      ('no_room', SwitchWhy.noRoom),
+    ]) {
+      expect(_agent({'show': 'refused', 'why': said}).accountState!.why, why);
+    }
+  });
+
+  test('an older Harness sends none, and what a newer one adds is none', () {
+    for (final said in <Object?>[
+      null,
+      'choice',
+      const <Object?>[],
+      const <String, Object?>{},
+      const {'show': 'postponed'},
+      const {'show': 7},
+      const {'show': 'refused', 'why': 'full_moon'},
+      const {'show': 'refused', 'why': 7},
+    ]) {
+      expect(_agent(said).accountState, isNull, reason: '$said');
+    }
+    // A field that can't be read takes nothing else with it.
+    final state = _agent({
+      ..._choice,
+      'stop': 7,
+      'resetsAt': 'soon',
+      'commands': -1,
+    }).accountState!;
+    expect(
+      (state.stop, state.resetsAt, state.commands, state.to),
+      (null, null, 0, 'lab'),
+    );
+  });
+
+  test(
+    'a list that differs in it alone is another, and the same one is not',
+    () {
+      bool same(Object? a, Object? b) =>
+          AppNotifier.agentsEqual([_agent(a)], [_agent(b)]);
+      expect(same(_choice, {..._choice}), isTrue);
+      expect(same(_choice, null), isFalse);
+      for (final other in const <Map<String, Object?>>[
+        {'show': 'none'},
+        {'stop': 'stop-2'},
+        {'why': 'signed_out'},
+        {'from': 'default'},
+        {'to': 'default'},
+        {'resetsAt': 1790000060000},
+        {'commands': 1},
+      ]) {
+        expect(
+          same(_choice, {..._choice, ...other}),
+          isFalse,
+          reason: '$other',
+        );
+      }
+    },
+  );
+
+  test('it stays with the agent through a change of something else', () {
+    final agent = _agent(_choice);
+    expect(agent.copyWith(name: 'Other').accountState, agent.accountState);
+  });
+}

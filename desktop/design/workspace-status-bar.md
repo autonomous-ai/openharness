@@ -380,10 +380,12 @@ notification attached to `turn_summary`; raw turn endings, errors, tools and
 commentary do not create inbox entries. The same decision controls whether the
 device's recap rings or updates silently. Questions stay until the matching
 request is answered. Replays, cancelled turns, subagents, empty results and
-duplicate completions stay silent. Without a device, the daemon derives the
-result locally and does not start a paid summary call. Existing device live
-cards and streaming are unchanged. Completion alerts require the updated daemon;
-older daemons still supply questions but lack the verified completion marker.
+duplicate completions stay silent. So does, on the person's own computers, the
+completion of a turn refused at a usage limit the Desktop was told of. Without a
+device, the daemon derives the result locally and does not start a paid summary
+call. Existing device live cards and streaming are unchanged. Completion alerts
+require the updated daemon; older daemons still supply questions but lack the
+verified completion marker.
 
 ![Notification list rendered with synthetic data](images/workspace-notifications.png)
 

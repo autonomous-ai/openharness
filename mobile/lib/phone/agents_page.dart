@@ -230,6 +230,11 @@ class _AgentsBody extends StatelessWidget {
       itemBuilder: (context, index) => AgentTile(
         machine: machine,
         agent: agents[index],
+        limitLine: notifier.limitLine(
+          _machineId,
+          agents[index],
+          h24: MediaQuery.alwaysUse24HourFormatOf(context),
+        ),
         onTap: () => openAgent(context, notifier, _machineId, agents[index].id),
         onLongPress: () =>
             showAgentActions(context, notifier, _machineId, agents[index]),

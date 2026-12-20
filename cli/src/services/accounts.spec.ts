@@ -992,7 +992,7 @@ describe('an agent that stops at its limit', () => {
       const label = to === 'spare' ? 'Account 2' : 'System default'
       expect(await service.ask('accounts_list', { labels: true, next: 'claude', agentId: 'one' })).toMatchObject({ after: 'Account 1', next: { label } })
       expect(restarts).toEqual([])
-      await pick({ stop: id, action: 'switch' })
+      await tap(id, { to: idOf(to) })
       await soon(() => expect(last()).toMatchObject({ show: 'moved', to: idOf(to) }))
       expect(claude(await service.ask('accounts_list', { labels: true })).accounts.filter((each: Json) => each.agents.length)).toMatchObject([{ label, agents: ['one'] }])
     })
@@ -1666,7 +1666,7 @@ describe('an agent that stops at its limit', () => {
         expect(await first).toMatchObject({ cursor: 1, events: [stop] })
         const second = ask({ after: 1 }, AWAY)
         await soon(() => expect(last()).toEqual(offered()))
-        await pick({ stop: last().stop, action: 'switch' })
+        await tap(last().stop)
         const moved = { seq: 2, agentId: 'one', at: expect.any(Number), kind: 'switched', account: 'Account 2', from: 'Account 1', to: 'Account 2', by: 'tap' }
         expect(await second).toEqual({ labels: true, cursor: 2, agents: [{ id: 'one', account: 'Account 2', lastSwitch: moved }], events: [moved] })
         // The same stop, read again by a service that has just started, in both copies of the conversation.
@@ -1723,7 +1723,7 @@ describe('an agent that stops at its limit', () => {
         const answers = [await ask({ after: 0 }), await ask(), await ask({ agents: 'all' }), await ask({ agents: ['planted'] }), await ask({ agents: 'planted' })]
         await soon(() => expect(last()).toEqual(offered()))
         instead = [async () => { throw Object.assign(new Error('planted'), { code: 'RESTART_UNCONFIRMED' }) }]
-        await pick({ stop: last().stop, action: 'switch' })
+        await tap(last().stop)
         answers.push(await ask({ after: 1 }), await ask())
         expect(answers.map(({ error, cursor }) => error ?? cursor)).toEqual([1, 1, 1, 1, 'INVALID_REQUEST', 2, 2])
         expect(answers[6].agents[0]).toMatchObject({ limit: { next: 'Account 2' }, lastSwitch: { kind: 'not_switched', to: 'Account 2' } })

@@ -1051,7 +1051,7 @@ void main() {
         "Claude Code can't continue this conversation on Work",
       ),
       (_refused('went_back'), 'Work did not start. Still on System default.'),
-      (_refused('no_room'), 'Work hit its limit'),
+      (_refused('no_room'), 'Work hit its limit · Still on System default'),
       (const {'error': 'UNSUPPORTED'}, 'Update Harness on Mac Studio.'),
       (
         const {'error': 'SERVICE_UNAVAILABLE'},

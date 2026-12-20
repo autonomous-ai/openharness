@@ -16,6 +16,7 @@ import { getCurrentTest } from 'vitest/suite'
 import { LEAN_CORE_ENTRY, LEAN_ENTRY, readLeanBundle, writeLeanBundle } from './harnessd/leanBundle.js'
 import { PROBE_ANSWER } from './harnessd/reexec.js'
 import { KNOWN_SERVICES, SERVICE_HOSTS } from './harnessd/services.js'
+import { STUCK_EXIT } from './lib/windows/__fixtures__/stuckExit.js'
 
 const CLI_ROOT = fileURLToPath(new URL('..', import.meta.url))
 // The updater, beside the services the core knows: the master runs it (harnessd/services.ts `UPDATER_HOST`).
@@ -148,8 +149,9 @@ describe('the lean bundle a release carries', () => {
   })
 
   it('runs a core only from the core\'s entry, only for the cli.js its master read it from, and says so otherwise', () => {
-    const run = (file: string, command: string) => spawnSync(process.execPath, [join(dirname(entry), file), command], {
-      env: { PATH: process.env.PATH, HOME: join(scratch, 'home'), ADAPTER_DATA_DIR: join(scratch, 'data') }, encoding: 'utf8', timeout: 30_000,
+    // Each refusal ends by itself: process.exit can hang in Node (#5775).
+    const run = (file: string, command: string, env: NodeJS.ProcessEnv = {}) => spawnSync(process.execPath, ['--import', STUCK_EXIT, join(dirname(entry), file), command], {
+      env: { PATH: process.env.PATH, HOME: join(scratch, 'home'), ADAPTER_DATA_DIR: join(scratch, 'data'), ...env }, encoding: 'utf8', timeout: 30_000,
     })
     const core = run(LEAN_CORE_ENTRY, '__run')
     expect(core.status).toBe(2)
@@ -163,6 +165,14 @@ describe('the lean bundle a release carries', () => {
     const services = run(LEAN_ENTRY, '__run')
     expect(services.status).toBe(2)
     expect(services.stderr).toContain('__run is the CLI\'s (cli.js)')
+    const master = run(LEAN_ENTRY, '__harnessd')
+    expect(master.status).toBe(2)
+    expect(master.stderr).toContain('the lean bundle runs a master only for the cli.js it was read from')
+    if (process.platform !== 'win32') return
+    // #5070: a path off this computer, which only Windows refuses.
+    const shared = '\\\\127.0.0.1\\x\\cli.js'
+    expect(run(LEAN_ENTRY, '__harnessd', { HARNESSD_BUNDLE: shared })).toMatchObject({ status: 2, stderr: '[harnessd] HARNESSD_BUNDLE must be a full path on this computer.\n' })
+    expect(run(LEAN_CORE_ENTRY, '__run', { HARNESSD_CORE_SCRIPT: shared })).toMatchObject({ status: 2, stderr: '[harnessd] HARNESSD_CORE_SCRIPT must be a full path on this computer.\n' })
   })
 
   it('brings no zod to the master, search, the updater or the edge host', () => {

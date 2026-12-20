@@ -19,6 +19,7 @@ import 'package:flutter/semantics.dart'
     show CustomSemanticsAction, SemanticsService;
 import 'package:xterm/xterm.dart' show Terminal, TerminalKey, TerminalStyle;
 
+import 'package:harness_mobile/accounts/account_choice_card.dart';
 import 'package:harness_mobile/chat/agent_settings_sheet.dart';
 import 'package:harness_mobile/chat/chat_attach_sheet.dart';
 import 'package:harness_mobile/chat/chat_composer.dart';
@@ -296,6 +297,7 @@ typedef _PageFacts = ({
   String? agentEngine,
   AgentProject? agentProject,
   bool agentPresent,
+  bool accountSaid,
   bool agentsFromCache,
   AgentLoadStatus? agentLoadStatus,
   bool machinePresent,
@@ -861,6 +863,10 @@ class _TerminalPageState extends State<TerminalPage>
       agentEngine: agent?.engine,
       agentProject: agent?.displayProject,
       agentPresent: agent != null,
+      // Its account's line takes room over the mic or the input ([_accountCard]).
+      accountSaid:
+          agent != null &&
+          notifier.accountLine(widget.machineId, agent, h24: false) != null,
       agentsFromCache: machine?.agentsFromCache ?? true,
       agentLoadStatus: machine?.agentLoadStatus,
       machinePresent: machine != null,
@@ -1229,9 +1235,20 @@ class _TerminalPageState extends State<TerminalPage>
   ///
   /// ⚠️ **Except while the agent asks.** Its answers are the lines at its foot — and the lines to
   /// tap — and the line above the mic asks for the answer: the question lifts clear of it until it
-  /// is answered.
-  double get _clearAboveMic =>
-      _questionWatcher?.view != null ? _statusBottom + 22 : _windowBottomInset;
+  /// is answered. And while its account's line is there, which stays until it is answered.
+  double get _clearAboveMic => _facts?.accountSaid ?? false
+      ? _statusBottom + AccountChoiceCard.height(context)
+      : _questionWatcher?.view != null
+      ? _statusBottom + 22
+      : _windowBottomInset;
+
+  /// What is said of this agent's account, with its buttons: over the mic, or over the input while that is up.
+  Widget _accountCard() => AccountChoiceCard(
+    notifier: widget.notifier,
+    machineId: widget.machineId,
+    agentId: widget.agentId,
+    onUseCodex: (agent) => unawaited(_changeAgent(agent)),
+  );
 
   /// The line above the mic, highest first: a two-second message (`✓ 1 yes`, or an error in red),
   /// what a take is doing, the guest who controls a read-only pane, how to answer the question
@@ -3675,6 +3692,11 @@ class _TerminalPageState extends State<TerminalPage>
                           // insets (see [didChangeMetrics]).
                           // Find in terminal takes the key bar's place: on the keyboard while
                           // its field has one, at the terminal's foot while not.
+                          if (_find == null &&
+                              (_ownsInput ||
+                                  chat != null ||
+                                  sharedChatCover != null))
+                            _accountCard(),
                           if (session != null && _find != null)
                             TerminalFindBar(find: _find!, onClose: _closeFind)
                           // Another account's: the message alone. Nothing stops, configures, speaks to or
@@ -3950,7 +3972,13 @@ class _TerminalPageState extends State<TerminalPage>
                                 : line is _FirstSessionSuggestion
                                 ? line
                                 : IgnorePointer(child: line);
-                            if (shared) return said ?? const SizedBox.shrink();
+                            if (shared) {
+                              return Column(
+                                mainAxisSize: MainAxisSize.min,
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [?said, _accountCard()],
+                              );
+                            }
                             return Column(
                               mainAxisSize: MainAxisSize.min,
                               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -3980,6 +4008,7 @@ class _TerminalPageState extends State<TerminalPage>
                                   ),
                                   child: said,
                                 ),
+                                _accountCard(),
                               ],
                             );
                           },

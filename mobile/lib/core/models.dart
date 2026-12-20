@@ -1,6 +1,7 @@
 /// Data models mirroring the backend/web types.
 library;
 
+import '../accounts/accounts_models.dart' show AgentAccountState;
 import 'agent_output_stats.dart';
 import 'agent_git_context.dart';
 import 'shared_text.dart';
@@ -130,6 +131,9 @@ class Machine {
   /// How its computer signed in on its last connect: `team` for a Harness
   /// Team account, whose agents are not this person's own.
   final String? sessionKind;
+
+  /// One of the person's own computers, whose Claude Code and Codex accounts are theirs.
+  bool get isOwn => !shared && sessionKind != 'team';
 
   const Machine({
     required this.machineId,
@@ -285,6 +289,10 @@ class Agent {
   /// and from an older daemon.
   final String? namedState;
 
+  /// What the accounts service of its computer says of its account (`accountState`): a switch that is offered at a usage
+  /// limit, under way, or how it ended. Null: nothing, and from an older computer.
+  final AgentAccountState? accountState;
+
   /// The conversation's token count as its machine last measured it — input, output and cached
   /// input together. Null from a daemon that does not report usage.
   final int? tokensUsed;
@@ -359,6 +367,7 @@ class Agent {
     this.terminalAvailable = false,
     this.terminalUnavailableReason,
     this.namedState,
+    this.accountState,
     this.tokensUsed,
     this.tokensUpdatedAt,
     this.outputStats,
@@ -435,6 +444,7 @@ class Agent {
           : _safeLabel(terminalMap['reason']) ??
                 'terminal unavailable (no verified terminal pane)',
       namedState: _safeDetail(j['namedState']),
+      accountState: AgentAccountState.read(j['accountState']),
       tokensUsed: tokens,
       tokensUpdatedAt: tokens != null && usage is Map
           ? _safeTime(usage['updatedAt'])
@@ -491,6 +501,7 @@ class Agent {
     terminalAvailable: terminalAvailable,
     terminalUnavailableReason: terminalUnavailableReason,
     namedState: namedState,
+    accountState: accountState,
     tokensUsed: tokensUsed,
     tokensUpdatedAt: tokensUpdatedAt,
     outputStats: outputStats,
