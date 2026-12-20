@@ -184,10 +184,10 @@ Reading the dial's counts:
 
 ## Switches between accounts
 
-The names `account_switch_<claude|codex>_<tap|agent|auto>_<done|went_back|refused|server_refused|no_account>`,
-`account_offered_<claude|codex>` and `account_all_limited_<claude|codex>` (#5661) are in the contract, but no CLI counts them
-yet. Until one does, a switch is one line of the computer's own log, with the same words: `[accounts] claude switch ·
-agent · done`. Read the middle word so:
+The CLI counts each switch as it ends, `account_switch_<claude|codex>_<tap|agent|auto>_<done|went_back|refused|server_refused|no_account>`,
+each stop that was offered another account, `account_offered_<claude|codex>`, and each with no account left,
+`account_all_limited_<claude|codex>` (#5661). A switch is also one line of the computer's own log, with the same words:
+`[accounts] claude switch · agent · done`. Read the middle word so:
 
 - `tap` is the person: a button of an app or a dial, or `harness switch` at a terminal that is no agent's.
 - `agent` is an agent's `harness switch` or `harness_switch`, for itself or another. Nobody was asked, so compare its

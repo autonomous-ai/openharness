@@ -2,18 +2,20 @@
  * The account folders: a new one made for the person, one of theirs linked, and an account taken out again.
  *
  * A folder Harness made is signed out first, by the engine's own logout: under that folder alone, never System default and
- * never one the person made. No folder is deleted, nor a file in one, but a folder made here whose link failed, and that
- * only while nothing is in it. No folder, no email and nothing an engine said is in a log line.
+ * never one the person made. No folder is deleted, nor a file in one, but one made here: while nothing is in it, when its
+ * link failed; and whole, when it was made for an account that nobody signed in to ([takeUnused]). No folder, no email
+ * and nothing an engine said is in a log line.
  */
 import { createHash } from 'node:crypto'
-import { mkdir, readdir, realpath, rm, rmdir, stat, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { lstat, mkdir, readdir, realpath, rm, rmdir, stat, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { harnessPath } from '../config/harnessHome.js'
 import type { AgentView } from '../core/api.js'
 import { homeIsAbsolute } from '../engines/kit/homeAdoption.js'
 import { accountHome } from '../lib/accountHome.js'
-import { CLAUDE_ENV } from '../lib/engineAccount.js'
+import { ADDING } from '../lib/addingAccount.js'
+import { CLAUDE_ENV, claudeStatus, codexSignedIn } from '../lib/engineAccount.js'
 import { engineBin } from '../lib/engineBin.js'
 import { engineRunner, notOver, type StartEngine } from '../lib/engineCommand.js'
 import { launchCodexHome, launchHomeOf } from '../lib/engineHomes.js'
@@ -28,7 +30,7 @@ import type { Account, AccountEngine, Identity } from './types.js'
 
 export interface FoldersDeps {
   store: AccountStore
-  door: Pick<CoreDoor, 'link' | 'endSignIn'>
+  door: Pick<CoreDoor, 'link' | 'endSignIn' | 'signInStands'>
   identities: { read(account: Account, fresh?: boolean): Promise<Identity> }
   dataDir: string
   /** What a session launches with: System default is the folder it names. */
@@ -52,6 +54,9 @@ export interface Folders {
    *  store can't be written. */
   remove(id: string, rows: readonly AgentView[]):
     Promise<{ ok: true } | { error: 'IN_USE'; agents: string[] } | { error: 'NOT_FOUND' | 'SIGN_OUT_FAILED' }>
+  /** Takes the account [id] and its folder away, when `Add account` made it, nobody is signed in there, no sign-in runs
+   *  there and none of [rows] uses it. Else it stays as it is, and may be asked for again. */
+  takeUnused(id: string, rows: readonly AgentView[]): Promise<void>
   /** Whether that account is being taken off now, from the moment [remove] was asked. */
   isLeaving(id: string): boolean
 }
@@ -105,7 +110,7 @@ export function createFolders({
         const before = await markedBy(folders, mark)
         if (!before && await isFull(engine)) return null
         const folder = before ?? (made = await newFolder(folders))
-        if (made) await writeFile(join(made, mark), '', { flag: 'wx', mode: 0o600 })
+        if (made) for (const name of [mark, ADDING]) await writeFile(join(made, name), '', { flag: 'wx', mode: 0o600 })
         const linked = await door.link(engine, folder)
         if ('error' in linked) throw Object.assign(new Error('not linked'), { code: linked.error })
         return store.add(engine, linked.path)
@@ -180,17 +185,59 @@ export function createFolders({
     await store.look()
     const account = find(id)
     if (!account) return { error: 'NOT_FOUND' }
-    const real = await realOf(account.home)
-    const using = await Promise.all(rows.map((row) => uses(row, account.engine, real)))
-    const agents = rows.filter((_, i) => using[i]).map(({ agentId }) => agentId)
+    const agents = await agentsOn(account, rows)
     if (agents.length) return { error: 'IN_USE', agents }
     await settingUp.get(id)
     if (account.made && await isThere(account.home) && !await signedOut(id, account.engine)) return { error: 'SIGN_OUT_FAILED' }
     await store.remove(id)
-    // Its record of the setup is kept with the account, not with the folder.
-    await rm(join(dataDir, 'accounts-setup', `${id}.json`), { force: true })
-      .catch((error) => log(`[accounts] ${account.engine} setup record not deleted · ${errorKind(error)}`))
+    await forgetSetup(account)
     return { ok: true }
+  }
+
+  /** The record of its setup is kept with the account, not with the folder. */
+  const forgetSetup = ({ id, engine }: Account): Promise<void> => rm(join(dataDir, 'accounts-setup', `${id}.json`), { force: true })
+    .catch((error) => log(`[accounts] ${engine} setup record not deleted · ${errorKind(error)}`))
+
+  async function takeUnusedOne(id: string, rows: readonly AgentView[]): Promise<void> {
+    await store.look()
+    const account = find(id)
+    if (!account?.adding) return
+    await settingUp.get(id)
+    try {
+      const why = await isThere(account.home) ? await whyKept(account, rows) : null
+      if (why) return log(`[accounts] ${account.engine} folder not taken away · ${why}`)
+      await takeAway(account.home)
+      // Last, so that one cut short is found again.
+      await store.forget(id)
+      await forgetSetup(account)
+      log(`[accounts] ${account.engine} folder taken away · nobody signed in`)
+    } catch (error) { log(`[accounts] ${account.engine} folder not taken away · ${errorKind(error)}`) }
+  }
+
+  /** Why [account]'s folder stays. Null: it is the one that was made, and it is sure that nobody is in it. */
+  async function whyKept(account: Added, rows: readonly AgentView[]): Promise<string | null> {
+    if ((await agentsOn(account, rows)).length) return 'an agent uses it'
+    if (!await shellAnswers()) return 'shell not read'
+    const launch = await env()
+    const [there, places, standard] = await Promise.all([
+      see(account.home), see(harnessPath(`${account.engine}-profiles`, home)), see(defaultFolder(account.engine, launch)),
+    ])
+    const own = there && places && dirname(there.real) === places.real && !(standard && isOne(standard, there))
+      && (await answered(account.home, () => lstat(account.home))).isDirectory()
+    if (!own) return 'another folder'
+    const as = under(account, launch), signedIn = account.engine === 'codex' ? await codexSignedIn(as, { start }) : (await claudeStatus(as, { start }))?.loggedIn
+    if (signedIn !== false) return signedIn ? 'somebody signed in' : 'not known who is signed in'
+    if (await door.signInStands(account.id) === 'running') return 'a sign-in runs'
+    // One begun since, if any. And one that ended well meanwhile has taken the mark off.
+    await door.endSignIn(account.id)
+    return await isThere(join(account.home, ADDING)) ? null : 'somebody signed in'
+  }
+
+  /** The ids of those of [rows] that use [account]. */
+  async function agentsOn({ engine, home: folder }: Added, rows: readonly AgentView[]): Promise<string[]> {
+    const real = await realOf(folder)
+    const using = await Promise.all(rows.map((row) => uses(row, engine, real)))
+    return rows.filter((_, i) => using[i]).map(({ agentId }) => agentId)
   }
 
   return {
@@ -210,6 +257,8 @@ export function createFolders({
       }
     }),
     remove: (id, rows) => once(removing, id, () => removeOne(id, rows)),
+    // In turn with those that are made: one may be given the same folder again.
+    takeUnused: (id, rows) => inTurn(() => takeUnusedOne(id, rows)),
     isLeaving: (id) => removing.has(id),
   }
 }
@@ -252,9 +301,18 @@ async function newFolder(folders: string): Promise<string> {
 
 async function takeBack(folder: string, mark: string): Promise<void> {
   try {
-    await rm(join(folder, mark), { force: true })
+    for (const name of [mark, ADDING]) await rm(join(folder, name), { force: true })
     await rmdir(folder)
   } catch { /* something is in it already: it stays */ }
+}
+
+/** Deletes [folder], the mark in it last: cut short, it is still one that is being added. A link in it goes, and what it
+ *  leads to stays. On Windows a file that was just closed can be held a moment more. */
+async function takeAway(folder: string): Promise<void> {
+  const how = { recursive: true, force: true, maxRetries: 5 }
+  const inside = await readdir(folder).catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return []; throw error })
+  for (const name of inside) if (name !== ADDING) await rm(join(folder, name), how)
+  await rm(folder, how)
 }
 
 /** System default's folder for an engine launched with [launch]. */

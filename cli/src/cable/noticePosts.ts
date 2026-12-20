@@ -284,8 +284,9 @@ export interface RowsOutDeps extends DialHostsDeps {
   offline(machineId: string): boolean
 }
 
-/** A row as each host is to hold it: its card, quiet; that card in one word; and when it became new (NeedRow.newAt). */
-interface OutRow { card: NoticeRowCard; key: string; newAt?: number }
+/** A row as each host is to hold it: its card, quiet; that card in one word; and when it became new (NeedRow.newAt).
+ *  [stood]: the menu with no quota row that it took the place of, as the same need. */
+interface OutRow { card: NoticeRowCard; key: string; newAt?: number; stood?: string }
 
 /** How a host answered a close or a post: `refused`, by a code or with no dial, as it would the next; `lost`, not at all for
  *  what is known. */
@@ -452,8 +453,9 @@ export class RowsOut {
   }
 
   /** What [host] was last told of [row]'s need: a menu past its quota row was told as that row was. */
-  private last({ told }: RowHost, { card: { id, replaces } }: OutRow): { newAt: number; heard: boolean } | undefined {
-    return told.get(id) ?? (replaces === undefined ? undefined : told.get(replaces))
+  private last({ told }: RowHost, { card: { id, replaces }, stood }: OutRow): { newAt: number; heard: boolean } | undefined {
+    const before = replaces ?? stood
+    return told.get(id) ?? (before === undefined ? undefined : told.get(before))
   }
 
   /** One close of [ids] at [host]. */
@@ -507,7 +509,8 @@ export class RowsOut {
     if (all && !dial) host.all = true
     // Owed every row, it closes what is forgotten here as it takes them.
     if (host.all) forget(host.took, (id) => this.target.has(id))
-    forget(host.told, (id) => host.took.has(id))
+    const stood = new Set([...this.target.values()].map((row) => row.stood))
+    forget(host.told, (id) => host.took.has(id) || stood.has(id))
     if (dial === false) this.deps.noDial(machineId)
     return dial ? 'taken' : lost ? 'lost' : 'refused'
   }
@@ -535,12 +538,15 @@ export class RowsOut {
     for (const row of rows) {
       const kind = rowKindOf(row)
       if (kind === undefined) continue
+      // Where it took the place of a menu with no quota row, no wire names that: the host rang for the menu.
+      const stood = row.replaces !== undefined && !QUOTA_ROW_ID.test(row.replaces) ? row.replaces : undefined
       const card = parseRowCard({
-        id: row.id, kind, line: row.text, where: row.where, act: row.act, opts: row.opts, pick: row.pick, replaces: row.replaces,
+        id: row.id, kind, line: row.text, where: row.where, act: row.act, opts: row.opts, pick: row.pick, times: row.times,
+        ...(stood ? {} : { replaces: row.replaces }),
         sound: false, agent: this.deps.agent(row),
       })
       if (card) {
-        target.push({ at: row.at, row: { card, key: JSON.stringify(card), newAt: row.newAt } })
+        target.push({ at: row.at, row: { card, key: JSON.stringify(card), newAt: row.newAt, stood } })
         continue
       }
       refused.add(row.id)

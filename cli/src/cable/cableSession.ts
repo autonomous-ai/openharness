@@ -38,8 +38,8 @@ import { PLAYER_PAGE_SIZE, playerPage, type PlayerSession } from './playerLibrar
 import { PassageCarry, withCarriedPassage, type CarryRead } from './passageCarry.js'
 import { VoiceDraft, type DraftPin } from './voiceDraft.js'
 import { dialText, noticeSummary } from './dialText.js'
-import { isMenuKey, type MenuKey } from './limitMenu.js'
-import { NeedsDial, QUOTA_ROW_ID, type NeedRow, type QuotaNew } from './needs.js'
+import { isMenuKey, type MenuKey, type MenuOpt } from './limitMenu.js'
+import { NeedsDial, questionRowId, QUOTA_ROW_ID, type NeedRow, type QuotaNew } from './needs.js'
 import { CLOCK_EVERY_MS, clockFrame } from './dialClock.js'
 import type { ReplyPin } from './notices.js'
 import { QuestionInbox, SHOWN_ONLY_PREFIX, type ReviewedAnswer, type AnswerReceipt, type QuestionSpeech } from './questionInbox.js'
@@ -2463,7 +2463,10 @@ export class CableSession {
       case 'question.read': {
         const agentId = str('agentId'), requestId = str('requestId')
         if (!agentId || !requestId || requestId.length > 64) return
-        const state = this.questionInbox.read(agentId)
+        const picks = this.rowToPick(agentId)
+        const state = picks ? { ok: true as const, id: picks.id, token: picks.id, submitted: false,
+          questions: [{ key: picks.id, q: picks.text, options: picks.opts.map(({ label }) => label), multi: false, canText: false }] }
+          : this.questionInbox.read(agentId)
         if (state.ok && !this.host.canSpeakQuestion?.(agentId))
           state.questions = state.questions.map(q => ({ ...q, canText: false }))
         // The round dial opens a pane row by this read, and a quota stop's row (#5343), a dialog's (#5479) or a stopped
@@ -2482,6 +2485,15 @@ export class CableSession {
         const agentId = str('agentId'), token = str('token'), requestId = str('requestId')
         if (!agentId || !token || !requestId || requestId.length > 64) return
         const link = this.link
+        const picks = this.rowToPick(agentId)
+        if (picks) {
+          const sent: unknown[] = Array.isArray(msg.choices) && msg.choices.length === 1 ? msg.choices : []
+          const choice = picks.opts.find((_, i) => sent[0] === 1 << i)
+          const taken = picks.id === token && choice !== undefined && this.host.needsPick?.(token, choice.key) === true
+          await this.send({ t: 'answer.receipt', agentId, token, requestId,
+            ...(taken ? { ok: true } : { ok: false, error: 'This question changed. Open it again.' }) })
+          return
+        }
         // Refused before it is taken: a shown-only question taken as answered would read as sent on the dial.
         const open = this.questionInbox.read(agentId)
         const receipt = open.ok && open.id.startsWith(SHOWN_ONLY_PREFIX)
@@ -3200,6 +3212,15 @@ export class CableSession {
     const cleared = typeof id === 'string' && kind !== undefined && this.host.needsIgnore?.(id, kind) === true
     this.logAsk(`cable: needs.ignore · ${cleared ? kind : 'unknown'}`, now)
     await this.rowsFirst()
+  }
+
+  /** That agent's row with choices (#5326, #5661), which the round dial opens as a question of them: none where its
+   *  question has a row of its own, which is read as it was asked. */
+  private rowToPick(agentId: string): (NeedRow & { opts: readonly MenuOpt[] }) | undefined {
+    if (!this.needs) return undefined
+    const rows = this.host.needRows!().filter((row) => row.agentId === agentId), open = this.questionInbox.read(agentId)
+    if (open.ok && rows.some(({ id, theirs = id }) => theirs === questionRowId(open.id))) return undefined
+    return rows.find((row): row is NeedRow & { opts: readonly MenuOpt[] } => row.pick === true && row.opts !== undefined)
   }
 
   /** Send on a usage-limit menu's row (#5326), from a dial that said it picks one: a choice on a pane row of the last frame this dial was sent, which the host

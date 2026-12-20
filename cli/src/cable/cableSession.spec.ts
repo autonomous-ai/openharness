@@ -22,7 +22,7 @@ import { noticeSummary } from './dialText.js'
 import { quotaLine } from './quotaStop.js'
 import type { Transcription } from './voiceSegments.js'
 import type { MenuOpt } from './limitMenu.js'
-import type { NeedRow } from './needs.js'
+import { questionRowId, type NeedRow } from './needs.js'
 import type { ReplyPin } from './notices.js'
 import { NO_ACCESS, NO_ACCESS_YET, PortAccessError } from './portAccess.js'
 import type { PetStore } from './pets/store.js'
@@ -4582,7 +4582,7 @@ describe('a question read of an agent stopped on its quota (#5343)', () => {
   // characters with a reset weeks ahead on a 12-hour clock, is whole there.
   it.each<[string, number, boolean, string]>([
     ['within a week, on a 24-hour clock', Date.UTC(2026, 11, 14, 0, 0), true, 'Resets Mon 00:00'],
-    ['weeks ahead, on a 12-hour clock', Date.UTC(2026, 11, 28, 12, 0), false, 'Resets Dec 28 12:00 PM'],
+    ['weeks ahead, on a 12-hour clock', Date.UTC(2026, 11, 28, 12, 0), false, 'Resets Dec 28 12:00 pm'],
   ])('the longest line, its reset %s, is read whole within the dial\'s 119 bytes', async (_, resets, h24, when) => {
     const limit = `M${'x'.repeat(31)}`
     const line = quotaLine({ kind: 'model', limit, resets }, Date.UTC(2026, 11, 8, 12, 0), { h24, offsetMin: () => 0 })
@@ -4674,6 +4674,74 @@ describe('a question read of another computer\'s agent (#5683)', () => {
     port.say({ t: 'question.read', agentId: 'a1', requestId: 'read-1' })
     await vi.waitFor(() => expect(port.types()).toContain('question.state'))
     expect(port.sent.find((m) => m.t === 'question.state')).toMatchObject({ requestId: 'read-1', ok: false, error })
+  })
+})
+
+// A row with choices is drawn with them by a dial that picks. The round dial opens it by this read, as a question with the
+// same choices (#5661), and its answer is a press on that row: never an answer to the agent's pane.
+describe('a question read of an agent at its account\'s limit (#5661)', () => {
+  const NEEDS = { t: 'hello', product: 'harness', mac: 'aa:bb', fw: '0.1.6', proto: 3, appFilter: 'v1', questionTier: 'v1', needs: 'v1' }
+  const LINE = 'Work hit its limit (resets 3:45 pm)'
+  const plain: NeedRow = { id: 'u0a1b2c3d', agentId: 'a1', engine: 'claude', text: LINE, at: 1, kind: 'pane', act: '', where: 'Tim', takes: true, pick: false }
+  const offer: NeedRow = { ...plain, id: 'q0a1b2c3d', act: 'm', pick: true, replaces: plain.id,
+    opts: [{ key: 'stop', label: 'Switch to Personal' }, { key: 'wait', label: 'Not now' }] }
+  const MENU = [{ key: 'm', q: 'What do you want to do?', options: ['Stop', 'Wait'] }]
+
+  async function read(rows: NeedRow[], before?: (session: CableSession) => Promise<void>) {
+    const needsPick = vi.fn((id: string) => rows.some((row) => row.id === id)), answerReviewed = vi.fn(async () => ({ ok: true as const }))
+    const { session, port } = await connect(makeHost({ needRows: () => rows, needsPick, answerReviewed }))
+    onTestFinished(() => session.stop())
+    port.say(NEEDS)
+    await vi.waitFor(() => expect(port.types()).toContain('agents.end'))
+    await before?.(session)
+    port.say({ t: 'question.read', agentId: 'a1', requestId: 'read-1' })
+    await vi.waitFor(() => expect(port.types()).toContain('question.state'))
+    const state = port.sent.find((m) => m.t === 'question.state')!
+    const send = async (choices: unknown, token = state.token) => {
+      const had = port.sent.filter((m) => m.t === 'answer.receipt').length
+      port.say({ t: 'answer.reviewed', agentId: 'a1', requestId: 'send-1', token, choices })
+      await vi.waitFor(() => expect(port.sent.filter((m) => m.t === 'answer.receipt').length).toBe(had + 1))
+      return port.sent.findLast((m) => m.t === 'answer.receipt')!
+    }
+    return { state, send, needsPick, answerReviewed }
+  }
+
+  it('is its line with its choices, and the one sent is pressed on that row alone', async () => {
+    const { state, send, needsPick, answerReviewed } = await read([plain, offer])
+    expect(state).toMatchObject({ agentId: 'a1', requestId: 'read-1', ok: true, submitted: false,
+      questions: [{ q: LINE, options: ['Switch to Personal', 'Not now'], multi: false }] })
+    expect(await send([2])).toMatchObject({ requestId: 'send-1', token: state.token, ok: true })
+    expect([needsPick.mock.calls, answerReviewed.mock.calls]).toEqual([[[offer.id, 'wait']], []])
+  })
+
+  it('is read in the place of Claude Code\'s own menu, whose row it took', async () => {
+    const { state, send, needsPick, answerReviewed } = await read([plain, offer], (session) => session.question('a1', 'm1', MENU))
+    expect(state).toMatchObject({ ok: true, questions: [{ q: LINE }] })
+    await send([1])
+    expect([needsPick.mock.calls, answerReviewed.mock.calls]).toEqual([[[offer.id, 'stop']], []])
+  })
+
+  it('that menu alone is read as today, and answered in the pane', async () => {
+    const menu: NeedRow = { ...offer, id: questionRowId('m1') }
+    const { state, send, needsPick, answerReviewed } = await read([plain, menu], (session) => session.question('a1', 'm1', MENU))
+    expect(state).toMatchObject({ ok: true, id: 'm1', questions: [{ options: ['Stop', 'Wait'] }] })
+    await send([1])
+    expect([needsPick.mock.calls.length, answerReviewed.mock.calls.length]).toEqual([0, 1])
+  })
+
+  it.each<[string, unknown]>([['none', []], ['none of it', [0]], ['two at once', [3]], ['one it has not', [4]], ['no number', ['1']], ['nothing', undefined]])(
+    'a choice of %s presses nothing', async (_, choices) => {
+      const { send, needsPick } = await read([plain, offer])
+      expect(await send(choices)).toMatchObject({ ok: false })
+      expect(needsPick).not.toHaveBeenCalled()
+    })
+
+  it('a row that changed since it was read takes no answer', async () => {
+    const rows = [plain, offer]
+    const { state, send, needsPick } = await read(rows)
+    rows.splice(1, 1, { ...offer, id: 'qffffffff' })
+    expect(await send([1])).toMatchObject({ ok: false, token: state.token, error: 'This question changed. Open it again.' })
+    expect(needsPick).not.toHaveBeenCalled()
   })
 })
 

@@ -10,6 +10,7 @@ import type { DialRemoteRowKind } from '../lib/dialUsageContract.js'
 import { dialText, noticeSummary } from './dialText.js'
 import { isMenuKey, type MenuKey, type MenuOpt } from './limitMenu.js'
 import { QUOTA_ROW_ID, WHERE_MAX } from './needs.js'
+import type { SaidTime } from './quotaStop.js'
 import { roundDrawable } from './roundGlyphs.js'
 
 /** A post's cards and its rows, a sync's ids, a close's ids and an answer's: the devices keep forty cards (notices.ts
@@ -32,6 +33,11 @@ export const ROW_CARD_ID = /^[wqdus][0-9a-f]{8}$/
 export const ROW_OPTS_MAX = 3
 /** A choice's label a dial keeps (firmware HT_NEED_LABEL, 42 with its end). */
 export const ROW_LABEL_MAX_BYTES = 41
+/** The limit's reset and the time Claude Code's own menu waits for. */
+export const ROW_TIMES_MAX = 2
+/** A time as a row says it (quotaStop.ts resetWhen), and the latest a Date can be. */
+const SAID = /^(?:[A-Z][a-z]{2} (?:\d{1,2} )?)?\d{1,2}:\d{2}(?: [ap]m)?$/
+const DATE_MAX_MS = 8e15
 /** A menu row's line and choices together, as JSON writes them: the widest line of any other row alone (dialText.ts), so
  *  eight menus fit a dial's frame as eight other rows do (needs.ts NeedsDial.frame). A computer's own take half of it. */
 const MENU_JSON_MAX_BYTES = 2 * NOTICE_LINE_MAX_BYTES
@@ -44,6 +50,8 @@ export const ROWS_SKIPPED = '[device] notice · row · unknown kind'
 export interface NoticeRowCard {
   id: string; kind: RowKind; line: string; where: string
   act: '' | 'v' | 'm'; opts?: MenuOpt[]; pick?: boolean; replaces?: string
+  /** The times its line and labels say, for the host to say in its own clock (#5661); none from a CLI older than them. */
+  times?: SaidTime[]
   sound: boolean; agent: NoticePostCard['agent']
 }
 export interface NoticePost {
@@ -172,6 +180,18 @@ function optsOf(value: unknown): MenuOpt[] | null {
   return new Set(opts.map(({ key }) => key)).size === opts.length ? opts : null
 }
 
+/** [value] as the 1 to 2 times a row says; null for anything else. */
+function timesOf(value: unknown): SaidTime[] | null {
+  if (!Array.isArray(value) || value.length < 1 || value.length > ROW_TIMES_MAX) return null
+  const times: SaidTime[] = []
+  for (const each of value) {
+    if (!isObject(each) || !Number.isSafeInteger(each.at) || Math.abs(each.at as number) > DATE_MAX_MS) return null
+    if (typeof each.said !== 'string' || !SAID.test(each.said)) return null
+    times.push({ at: each.at as number, said: each.said })
+  }
+  return times
+}
+
 /** A row card from another computer, or null when any field is past its bound. Its line and place are taken only as
  *  that computer's row holds them, cut as a dial keeps them, and never cleaned again here: a pane question with a glyph
  *  the round dial lacks reads as it does on its own computer. */
@@ -187,12 +207,14 @@ export function parseRowCard(value: unknown): NoticeRowCard | null {
   const menu = kind === 'menu'
   if (replaces !== undefined && !(menu && typeof replaces === 'string' && QUOTA_ROW_ID.test(replaces))) return null
   const opts = menu ? optsOf(value.opts) : undefined
+  const times = value.times === undefined ? undefined : timesOf(value.times)
   const agent = agentOf(value.agent)
-  if (opts === null || (!menu && value.opts !== undefined) || agent === null) return null
+  if (times === null || opts === null || (!menu && value.opts !== undefined) || agent === null) return null
   if (opts && Buffer.byteLength(JSON.stringify(line) + JSON.stringify(opts)) > MENU_JSON_MAX_BYTES) return null
   return {
     id, kind: kind as RowKind, line, where, act: act as NoticeRowCard['act'], ...(opts && { opts }),
-    ...(pick !== undefined && { pick: pick as boolean }), ...(replaces !== undefined && { replaces: replaces as string }), sound, agent,
+    ...(pick !== undefined && { pick: pick as boolean }), ...(replaces !== undefined && { replaces: replaces as string }),
+    ...(times && { times }), sound, agent,
   }
 }
 

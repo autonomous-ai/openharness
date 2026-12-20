@@ -98,7 +98,7 @@ export const SERVICE_HOSTS: Readonly<Record<string, ServiceHostSpec>> = {
   // (services/homeBridge.ts) runs one timer, a look at /proc every 10 minutes, only while ~/.harness bridges the old
   // paths after the move to the XDG folders on Linux, and nothing after. The accounts (services/accounts.ts) hold a few
   // hundred small records, and each agent's row with one watch on its transcript (accounts/watch.ts). They run no timer but
-  // for an agent at its limit, and the engines' own status commands, one at a time of each engine, only for a list or such
+  // for an agent at its limit or, every 5 minutes, an account being added, and the engines' own status commands, one at a time of each engine, only for a list or such
   // an agent.
   // Here they cost the edge host about 1 MiB at idle, and no CPU that shows (e2e/footprint.e2e.ts, 2026-12-19).
   // A harness stopped while the host is down still closes the harnesses it started: held for the cleanup.

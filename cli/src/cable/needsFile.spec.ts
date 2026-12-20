@@ -178,47 +178,61 @@ describe('the file of the Needs you rows\' first times (#5735)', () => {
     expect(rowsIn(file)).toEqual([entry(`u:${'a'.repeat(47)}`, 'Run it?', T + 1)])
   })
 
-  it('keeps 128 entries: past them the oldest by its first time goes', () => {
+  it('knows a row of an earlier run by its key and words, until it is made again', () => {
+    const file = aFile()
+    const first = start(file)
+    first.needsFile.opened('c:a1', 'd'.repeat(16), T)
+    expect(first.needsFile.knows('c:a1', 'd'.repeat(16))).toBe(false)
+    first.write()
+    const { needsFile } = start(file, T + HOUR)
+    expect(needsFile.knows('c:a1', 'e'.repeat(16))).toBe(false)
+    expect(needsFile.knows('c:a2', 'd'.repeat(16))).toBe(false)
+    expect(needsFile.knows('c:a1', 'd'.repeat(16))).toBe(true)
+    expect(needsFile.opened('c:a1', 'd'.repeat(16), T + HOUR)).toBe(T)
+    expect(needsFile.knows('c:a1', 'd'.repeat(16))).toBe(false)
+  })
+
+  it('keeps 192 entries: past them the oldest by its first time goes', () => {
     const file = aFile()
     const { needsFile, write } = start(file)
     // Opened newest first, so the order they came in is not what decides.
-    for (let n = 129; n >= 0; n--) needsFile.opened(`u:a${n}`, 'Run it?', T - n * 1_000)
+    for (let n = 193; n >= 0; n--) needsFile.opened(`u:a${n}`, 'Run it?', T - n * 1_000)
     write()
     const rows = rowsIn(file) as Array<{ key: string; at: number }>
-    expect(rows).toHaveLength(128)
-    expect(rows[0]).toEqual(entry('u:a127', 'Run it?', T - 127_000))
+    expect(rows).toHaveLength(192)
+    expect(rows[0]).toEqual(entry('u:a191', 'Run it?', T - 191_000))
     expect(rows.at(-1)).toEqual(entry('u:a0', 'Run it?', T))
     const next = start(file, T + HOUR).needsFile
-    expect(next.opened('u:a128', 'Run it?', T + HOUR)).toBe(T + HOUR)
-    expect(next.opened('u:a127', 'Run it?', T + HOUR)).toBe(T - 127_000)
+    expect(next.opened('u:a192', 'Run it?', T + HOUR)).toBe(T + HOUR)
+    expect(next.opened('u:a191', 'Run it?', T + HOUR)).toBe(T - 191_000)
   })
 
-  it('a file of more than 128 entries keeps the newest 128', () => {
+  it('a file of more than 192 entries keeps the newest 192', () => {
     const file = aFile()
-    writeFileSync(file, fileOf(Array.from({ length: 130 }, (_, n) => entry(`u:a${n}`, 'Run it?', T - n * 1_000))))
+    writeFileSync(file, fileOf(Array.from({ length: 194 }, (_, n) => entry(`u:a${n}`, 'Run it?', T - n * 1_000))))
     const { needsFile, logs } = start(file, T + HOUR)
-    expect(needsFile.opened('u:a129', 'Run it?', T + HOUR)).toBe(T + HOUR)
-    expect(needsFile.opened('u:a128', 'Run it?', T + HOUR)).toBe(T + HOUR)
-    expect(needsFile.opened('u:a127', 'Run it?', T + HOUR)).toBe(T - 127_000)
+    expect(needsFile.opened('u:a193', 'Run it?', T + HOUR)).toBe(T + HOUR)
+    expect(needsFile.opened('u:a192', 'Run it?', T + HOUR)).toBe(T + HOUR)
+    expect(needsFile.opened('u:a191', 'Run it?', T + HOUR)).toBe(T - 191_000)
     expect(logs).toEqual([])
   })
 
-  // Every entry at its widest: an owner of 47 bytes, a time of 13 digits. Past 16 KB the next start would drop them all.
-  it('128 entries at their widest are written whole within 16 KB, and read back', () => {
+  // Every entry at its widest: an owner of 47 bytes, a time of 13 digits. Past 24 KB the next start would drop them all.
+  it('192 entries at their widest are written whole within 24 KB, and read back', () => {
     const file = aFile()
     const at = 9_999_999_999_999
     const { needsFile, write } = start(file, at)
-    for (let n = 0; n < 128; n++) needsFile.opened(`q:${String(n).padStart(3, '0')}${'~'.repeat(44)}`, 'Stopped mid-turn', at)
+    for (let n = 0; n < 192; n++) needsFile.opened(`q:${String(n).padStart(3, '0')}${'~'.repeat(44)}`, 'Stopped mid-turn', at)
     write()
     expect(statSync(file).size).toBeLessThanOrEqual(NEEDS_FILE_MAX_BYTES)
-    expect(rowsIn(file)).toHaveLength(128)
+    expect(rowsIn(file)).toHaveLength(192)
     const next = start(file, at)
-    expect(next.needsFile.opened(`q:127${'~'.repeat(44)}`, 'Stopped mid-turn', at + 1)).toBe(at)
+    expect(next.needsFile.opened(`q:191${'~'.repeat(44)}`, 'Stopped mid-turn', at + 1)).toBe(at)
     expect(next.logs).toEqual([])
   })
 
-  it('a file at 16 KB is read, one byte longer is not', () => {
-    expect(NEEDS_FILE_MAX_BYTES).toBe(16 * 1024)
+  it('a file at 24 KB is read, one byte longer is not', () => {
+    expect(NEEDS_FILE_MAX_BYTES).toBe(24 * 1024)
     const file = aFile()
     const text = fileOf([entry('u:a1', 'Run it?', T)])
     writeFileSync(file, text.padEnd(NEEDS_FILE_MAX_BYTES, ' '))

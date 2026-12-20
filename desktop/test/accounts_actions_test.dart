@@ -16,6 +16,7 @@ import 'package:harness/auth/auth_session.dart';
 import 'package:harness/core/config.dart';
 import 'package:harness/core/models.dart';
 import 'package:harness/core/open_in_browser.dart';
+import 'package:harness/settings/sections/accounts/account_row.dart';
 import 'package:harness/settings/sections/accounts/sign_in_panel.dart';
 import 'package:harness/settings/settings_body.dart';
 import 'package:harness/settings/settings_section.dart';
@@ -146,6 +147,8 @@ class _Service {
           state: payload['path'] == null ? 'out' : 'in',
           number: payload['path'] == null ? null : 7,
         );
+        // It is listed once somebody has signed in there.
+        if (payload['path'] == null) return {'account': account};
         if (payload['engine'] == 'codex') {
           codex = [...codex, account];
         } else {
@@ -354,6 +357,12 @@ class _Desk {
   }
 
   Finder row(String id) => find.byKey(ValueKey('account:$id'));
+
+  /// The ids of the rows there are, in their order.
+  List<String> get rows => [
+    for (final row in tester.widgetList<AccountRow>(find.byType(AccountRow)))
+      row.account.id,
+  ];
   Finder within(String id, Finder what) =>
       find.descendant(of: row(id), matching: what);
   void has(String id, String text) => expect(
@@ -555,24 +564,49 @@ void main() {
       desk.has('new1', 'Same account as Work');
     });
 
-    both('cancelled, the row stays and can be signed in to', (
-      tester,
-      here,
-    ) async {
+    both('cancelled, it leaves no row', (tester, here) async {
       final service = _Service()..signIn = (_) => _claudePage;
       final desk = _Desk(tester, service, here: here);
       await desk.show();
+      final rows = desk.rows;
       await desk.add('Sign in');
       await desk.tap(find.text('Cancel'));
       expect(desk.panel, findsNothing);
-      expect(service.cancels, 1);
-      desk.has('new1', 'Sign in to see usage');
+      expect(desk.rows, rows);
+      expect(service.signIns.where((each) => each['left'] == true), [
+        containsPair('account', 'new1'),
+      ]);
+      // Nor once the list is read again.
+      unawaited(desk.app.accounts.refresh('computer-b'));
+      await desk.settle();
+      expect(desk.rows, rows);
 
-      // Nobody has been signed in there yet, so it is still an account being added.
-      await desk.tap(desk.within('new1', find.text('Sign in')));
-      expect(find.text('Add Claude Code account · $_computer'), findsOneWidget);
-      expect(service.of('accounts_add'), hasLength(1));
-      expect(service.signIns.last['account'], 'new1');
+      // The next is another one, and has a row once somebody is signed in.
+      await desk.add('Sign in');
+      expect(service.signIns.last['account'], 'new2');
+      service
+        ..claude = [...service.claude, _account('new2', key: 'n', number: 2)]
+        ..signIn = (_) => _done;
+      await tester.pump(AccountSignIn.lookEvery);
+      await desk.settle();
+      expect(desk.rows, [...rows, 'new2']);
+    });
+
+    both('closed after it failed, it leaves no row, and its computer is told', (
+      tester,
+      here,
+    ) async {
+      final service = _Service()
+        ..signIn = (_) => const {'error': 'SIGN_IN_FAILED'};
+      final desk = _Desk(tester, service, here: here);
+      await desk.show();
+      final rows = desk.rows;
+      await desk.add('Sign in');
+      expect(service.cancels, 0);
+      await desk.tap(find.text('Close'));
+      expect(desk.rows, rows);
+      expect(service.cancels, 1);
+      expect(service.signIns.last, containsPair('left', true));
     });
 
     for (final (code, line) in const [
@@ -758,7 +792,6 @@ void main() {
       service.claude = [_default()];
       await desk.tap(find.text('Close'));
       expect(desk.row('work'), findsNothing);
-      expect(service.cancels, 0);
     });
 
     both("whose folder or shell can't be read says so, and is tried again", (
@@ -825,64 +858,12 @@ void main() {
       expect(find.text('Sign in to Team · $_computer'), findsOneWidget);
       expect(service.signIns.first['account'], 'new1');
 
-      // Left and pressed again, it is the same folder.
+      // Left and pressed again, it is another folder: its computer takes the first one away.
       await desk.tap(find.text('Cancel'));
-      await desk.tap(signIn);
-      expect(service.of('accounts_add'), hasLength(1));
-      expect(service.signIns.last['account'], 'new1');
-      await desk.tap(find.text('Cancel'));
-
-      // Its folder removed since, there is a new one to make.
-      service.claude = [_default(), _work()];
-      unawaited(desk.app.accounts.refresh('computer-b'));
-      await desk.settle();
       await desk.tap(signIn);
       expect(service.of('accounts_add'), hasLength(2));
       expect(service.signIns.last['account'], 'new2');
     });
-
-    for (final elsewhere in [false, true]) {
-      testWidgets(
-        'is never in the folder of a left one that was removed ${elsewhere ? 'elsewhere' : 'here'} since',
-        (tester) async {
-          final service = _Service()
-            ..notHere = [
-              {
-                'key': 't',
-                'number': 4,
-                'name': 'Team',
-                'computers': <String>[],
-              },
-            ]
-            ..signIn = (_) => _claudePage;
-          final desk = _Desk(tester, service, here: true);
-          await desk.show();
-          final signIn = find.descendant(
-            of: find.byKey(const ValueKey('account-elsewhere:t')),
-            matching: find.text('Sign in'),
-          );
-          await desk.tap(signIn);
-          await desk.tap(find.text('Cancel'));
-          expect(find.byKey(const ValueKey('account:new1')), findsOneWidget);
-
-          if (elsewhere) {
-            // What is shown here is from before.
-            service.claude = [_default(), _work()];
-          } else {
-            final made = desk.app.accounts
-                .of('computer-b')
-                .expand((each) => each.accounts)
-                .firstWhere((each) => each.id == 'new1');
-            unawaited(desk.app.accounts.remove('computer-b', made));
-            await desk.settle();
-          }
-          await desk.tap(signIn);
-          expect(service.of('accounts_add'), hasLength(2));
-          expect(service.signIns.last['account'], 'new2');
-          expect(desk.panel, findsOneWidget);
-        },
-      );
-    }
 
     testWidgets('that could not be added says so under its row', (
       tester,

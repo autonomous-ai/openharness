@@ -51,7 +51,7 @@ const deps = (over: Partial<ChoiceDeps> = {}): ChoiceDeps => ({
   commands: async () => given(running),
   changed: (agentId) => { changed.push(agentId) },
   cooled: (entries) => { cooled.push([...entries]) },
-  allLimited: (engine) => { allLimited.push(engine) },
+  allLimited: ({ engine }) => { allLimited.push(engine) },
   ...over,
 })
 const opened = (over: Partial<ChoiceDeps> = {}): Choices => choices = createChoices(deps(over))

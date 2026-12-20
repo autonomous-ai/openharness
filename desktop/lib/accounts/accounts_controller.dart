@@ -105,9 +105,6 @@ class AccountsController extends ChangeNotifier {
   /// The id of an add that has not answered an account yet, so that asking again goes on with the same folder.
   final _adding = <(String, AccountEngine), String>{};
 
-  /// The id of the folder added on a computer for an account of another one's, by that account's key.
-  final _addedFor = <(String, AccountEngine, String), String>{};
-
   /// The sign-ins that are not over, also those that a person left finishing, each with its computer.
   final _signIns = <AccountSignIn, String>{};
 
@@ -369,22 +366,13 @@ class AccountsController extends ChangeNotifier {
       _update(machineId, engine, {'action': 'dismiss'});
 
   /// Adds the account in [path], or with none a new one in a folder Harness makes, not signed in yet. Asked twice before
-  /// it has answered, or again after an error, a new one is still one account.
-  ///
-  /// [forKey]: for that account, which is signed in on other computers only. Asked again while nobody has signed in to the
-  /// folder made for it, it is that one.
+  /// it has answered, or again after an error, a new one is still one account. Its computer lists that once somebody has
+  /// signed in there, and takes its folder away when nobody does.
   Future<({String? id, String? error})> add(
     String machineId,
     AccountEngine engine, {
     String? path,
-    String? forKey,
   }) async {
-    if (forKey != null) {
-      final made = _addedFor[(machineId, engine, forKey)];
-      if (made != null && await _isUnused(machineId, made)) {
-        return (id: made, error: null);
-      }
-    }
     final payload = {
       'engine': engine.name,
       if (path != null)
@@ -405,25 +393,9 @@ class AccountsController extends ChangeNotifier {
         return (id: null, error: addError(answer, engine, _nameOf(machineId)));
       }
       if (path == null) _adding.remove((machineId, engine));
-      if (forKey != null) {
-        _addedFor[(machineId, engine, forKey)] = id;
-      }
       unawaited(_readAfresh(machineId));
       return (id: id, error: null);
     }
-  }
-
-  /// Whether nobody has signed in to the folder [made], which is there still: its computer is asked, as another window or
-  /// computer may have removed it since the last list.
-  Future<bool> _isUnused(String machineId, String made) async {
-    final since = ++_asked;
-    await _readAfresh(machineId);
-    final machine = _machines[machineId];
-    return machine != null &&
-        machine.asked > since &&
-        machine.engines
-            .expand((engine) => engine.accounts)
-            .any((account) => account.id == made && account.key == null);
   }
 
   /// Signs the account [id] of [machineId] in, once started. Whoever it is given to disposes it, and once it is over the
@@ -728,7 +700,6 @@ class AccountsController extends ChangeNotifier {
     _machines.clear();
     _changes.clear();
     _adding.clear();
-    _addedFor.clear();
     _agents.clear();
     _switching.clear();
     _readingChoices.clear();

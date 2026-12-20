@@ -795,7 +795,12 @@ void main() {
         ], everyElement(isTrue));
         desk.async.flushMicrotasks();
         expect(desk.cancels, [
-          {'operationId': id, 'account': 'account-b', 'cancel': true},
+          {
+            'operationId': id,
+            'account': 'account-b',
+            'cancel': true,
+            'left': true,
+          },
         ]);
         desk.expectOver();
         // Nothing a late click does brings it back.
@@ -806,6 +811,36 @@ void main() {
         desk.expectOver();
       });
     }
+
+    // The machine keeps the folder of an account being added for another try, until it hears that none comes.
+    _desk('after it failed: the machine is told once that it was left', (desk) {
+      desk.startsWith(const {'error': 'SIGN_IN_FAILED'});
+      expect(desk.signIn.step, SignInStep.failed);
+      expect(desk.cancels, isEmpty);
+      desk
+        ..leave()
+        ..expectOver();
+      expect(desk.cancels, [
+        {
+          'operationId': desk.starts.single,
+          'account': 'account-b',
+          'cancel': true,
+          'left': true,
+        },
+      ]);
+    });
+
+    _desk(
+      'a failure found here: the machine hears that it was left only then',
+      (desk) {
+        desk.startsWith(_starting);
+        desk.async.elapse(AccountSignIn.opensWithin);
+        expect(desk.signIn.step, SignInStep.failed);
+        expect([for (final each in desk.cancels) each['left']], [null]);
+        desk.leave();
+        expect([for (final each in desk.cancels) each['left']], [null, true]);
+      },
+    );
 
     _desk('at device', engine: 'codex', portTaken: true, (desk) {
       desk.machine = (payload) => payload['device'] == true ? _device : _codex;

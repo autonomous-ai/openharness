@@ -1,5 +1,6 @@
 import type { CoreApi, CorePorts, ServiceRequests } from '../core/api.js'
 import { startDevices as startDevicesService, type DevicesDeps } from './devices.js'
+import { askAccounts } from './devicesLimits.js'
 import { listenForDevices } from './devicesListener.js'
 export { questionControlFor } from '../engines/questionControls.js'
 /**
@@ -68,5 +69,5 @@ export { startWorkspaces } from './workspaces.js'
  * its tests.
  */
 export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps, platform: NodeJS.Platform = process.platform): ServiceRequests {
-  return startDevicesService(core, ports, platform === 'win32' ? { ...deps, listen: listenForDevices(core.dataDir, platform) } : deps)
+  return startDevicesService(core, ports, platform === 'win32' ? { ...deps, listen: listenForDevices(core.dataDir, platform), accounts: askAccounts(core.dataDir) } : deps)
 }

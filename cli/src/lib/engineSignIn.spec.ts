@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events'
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { computerSleeps } from '../testing/computerSleep.js'
 import { writeExecutable } from '../testing/executableFixture.js'
 import { alive } from '../testing/spawnedRuns.js'
+import { ADDING, onSignInOver } from './addingAccount.js'
 import { browserPageOf, deviceSignInOf, engineExecutable, EngineSignIns, finishFirstRun, loopbackRedirectOf, printedSignInPageOf, SIGN_IN_PINS,
   signInPage, startEngineLogin, trustHarnessFolder, type EngineLogin, type LoginAt, type SignInEngine } from './engineSignIn.js'
 
@@ -1567,6 +1568,85 @@ describe("a sign-in into an account's folder", () => {
 
   // For an account being removed: whoever began a sign-in there, with an id only its own screen knows, it would sign the
   // folder in again.
+  describe('how it stands, asked by the account alone', () => {
+    /** As it comes over a connection, with the request's own fields beside it. */
+    const standing = (account: { engine: SignInEngine; home: string } = WORK) => signIns.read({ type: 'engine_sign_in', requestId: 'r1', account: 'a1' }, account)
+    /** The folders whose sign-in was told to be over. */
+    let over: string[], stop: () => void
+    beforeEach(() => { over = []; stop = onSignInOver((home) => { over.push(home) }) })
+    afterEach(() => { stop() })
+    /** One whose process is there. */
+    const begins = async (account: { engine: SignInEngine; home: string } = WORK, sent: Record<string, unknown> = {}) => {
+      await starts(account, sent)
+      Object.assign(logins.at(-1)!.child, { pid: 5_000 + logins.length })
+      return logins.at(-1)!
+    }
+
+    it('none before the first, and nothing starts', async () => {
+      expect(await standing()).toEqual({ ok: true, state: 'none' })
+      expect(start).not.toHaveBeenCalled()
+    })
+
+    it.each<[string, () => Promise<unknown>, number, string]>([
+      ['done', async () => {}, 0, 'done'],
+      ['that failed', async () => {}, 1, 'ended'],
+      ['cancelled, and nobody is at it any more', () => asks(WORK, { cancel: true, left: true }), 1, 'left'],
+      // The panel's own failure, where `Try again` is still to be pressed.
+      ['cancelled, with somebody still there', () => asks(WORK, { cancel: true }), 1, 'ended'],
+      ['cancelled, that its browser finished all the same', () => asks(WORK, { cancel: true, left: true }), 0, 'done'],
+    ])('one %s: running until its process is gone, then told', async (_, first, code, state) => {
+      const login = await begins()
+      await first()
+      expect(await standing()).toEqual({ ok: true, state: 'running' })
+      expect(over).toEqual([])
+      login.close(code)
+      expect(over).toEqual([WORK.home])
+      expect(await standing()).toEqual({ ok: true, state })
+      expect(await standing(TEAM)).toEqual({ ok: true, state: 'none' })
+    })
+
+    it('one ended here: nobody is signed in by it, whatever its process says', async () => {
+      const login = await begins(TEAM)
+      login.end.mockResolvedValue(true)
+      await asks(TEAM, { cancel: true, left: true })
+      expect(login.end).toHaveBeenCalled()
+      login.close(0)
+      expect(await standing(TEAM)).toEqual({ ok: true, state: 'left' })
+    })
+
+    it('one that failed and is left then: told again', async () => {
+      (await begins()).close(1)
+      await asks(WORK, { cancel: true, left: true })
+      expect(await standing()).toEqual({ ok: true, state: 'left' })
+      expect(over).toEqual([WORK.home, WORK.home])
+    })
+
+    it('tried again: it runs, also while the one before ends', async () => {
+      const first = await begins()
+      const second = await begins(WORK, { operationId: 'op2' })
+      first.close(1)
+      expect(await standing()).toEqual({ ok: true, state: 'running' })
+      second.close(1)
+      expect(await standing()).toEqual({ ok: true, state: 'ended' })
+    })
+  })
+
+  // Whatever the engine then says of the folder: on a Mac whose login keychain is locked it can say that nobody is signed in.
+  it('that ends well takes the mark off its folder before it says so, and no other end does', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'adding-')), mark = join(home, ADDING)
+    try {
+      for (const [code, stays] of [[1, true], [0, false]] as const) {
+        writeFileSync(mark, '')
+        await starts({ ...WORK, home }, { operationId: `op-${code}` })
+        let there: boolean | undefined
+        const stop = onSignInOver(() => { there = existsSync(mark) })
+        logins.at(-1)!.close(code)
+        stop()
+        expect(there).toBe(stays)
+      }
+    } finally { rmSync(home, { recursive: true, force: true }) }
+  })
+
   describe('every one ended, asked by the account alone', () => {
     const CHECKING = { ok: true, state: 'checking' }
     const endsAll = (account: { engine: SignInEngine; home: string }) => signIns.read({ account: 'a1', cancel: true }, account)
@@ -1671,7 +1751,7 @@ describe("a sign-in into an account's folder", () => {
       expect(await asks(TEAM)).toMatchObject({ error: 'ENGINE_UNAVAILABLE' })
     })
 
-    it.each<[string, Record<string, unknown>]>([['a look', {}], ['a start', { start: true }], ['a code', CODE], ['a cancel', { cancel: true, operationId: 'no id' }]])(
+    it.each<[string, Record<string, unknown>]>([['a start', { start: true }], ['a code', CODE], ['a cancel', { cancel: true, operationId: 'no id' }]])(
       '%s with no id of its own is refused, as is a cancel of System default', async (_, sent) => {
         const login = await open(() => phone())
         expect(await signIns.read({ account: 'a1', ...sent }, WORK)).toEqual({ error: 'INVALID_REQUEST' })
