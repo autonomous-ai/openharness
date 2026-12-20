@@ -764,6 +764,17 @@ describe('an agent that stops at its limit', () => {
       expect(await choices(service)).toMatchObject([{ to: 'Spare' }])
     })
 
+    it('of a name given on another computer', async () => {
+      const tellDials = vi.fn(async () => {})
+      const service = up({ tellDials })
+      stop(service)
+      await soon(() => expect(tellDials).toHaveBeenCalledTimes(1))
+      const shared = [{ engine: 'claude', key: Y, name: { value: 'Spare', at: Date.now() }, place: { value: 2, at: 0 }, number: { value: 2, at: 1 } }]
+      await service.ask('accounts_sync', { at: Date.now(), shared }, AWAY)
+      await soon(() => expect(tellDials).toHaveBeenCalledTimes(2))
+      expect(await choices(service)).toMatchObject([{ to: 'Spare' }])
+    })
+
     it('and where they can\'t be, the limit is as it was and the log says why, with no word of it', async () => {
       const service = up({ tellDials: async () => { throw Object.assign(new Error('/fixture/private'), { code: 'EIO' }) } })
       stop(service)

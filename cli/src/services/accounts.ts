@@ -244,7 +244,11 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   }
 
   /** What they hold may change a choice, whenever it comes. */
-  const askOthers = (olderThanMs?: number): Promise<void> => exchange.ask(olderThanMs).then(choices.again)
+  const askOthers = async (olderThanMs?: number): Promise<void> => {
+    await exchange.ask(olderThanMs)
+    choices.again()
+    toldDials()
+  }
 
   /** A stop at a limit, or what its transcript says in place of one. */
   async function stopped(found: FoundStop, row: AgentView): Promise<void> {
@@ -595,6 +599,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     ...own('accounts_sync', async (payload) => {
       const answer = await exchange.take(payload)
       if (payload.cooldowns !== undefined) choices.again()
+      toldDials()
       return { ...answer }
     }),
     ...own('accounts_choices', asking),
