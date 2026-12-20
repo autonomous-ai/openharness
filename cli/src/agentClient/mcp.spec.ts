@@ -11,6 +11,7 @@ import { Ledger, ledgerPath } from './ledger.js'
 import type { Frame } from './model.js'
 import { switchCommand } from './switch.js'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { PERSON_SAID_YES } from '../lib/agentSettings.js'
 import { agentOfClient, answer, callerEnv, INSTRUCTIONS, mcpCommand, PROTOCOL_VERSIONS, result, STARTABLE_AGENTS, TOOLS, type McpDeps, type Ran } from './mcp.js'
 import { HARNESS_AGENT_TOOLS, HARNESS_AGENT_VERBS } from '../engines/facets/hooks.js'
 
@@ -231,9 +232,9 @@ describe('harness mcp', () => {
     for (const [name, args, wrong, type] of [
       ['harness_start', { ...start, machine: ['office'] }, 'machine', TEXT], ['harness_start', { ...start, account: 2 }, 'account', TEXT],
       ['harness_start', { ...start, task: { do: 'it' } }, 'task', TEXT], ['harness_start', { ...start, name: null }, 'name', TEXT],
-      ['harness_list', { all: 'true' }, 'all', YES], ['harness_settings', { name: 'agent-messages', on: 'false' }, 'on', YES], ['harness_close', { name: 'a', now: 1 }, 'now', YES],
+      ['harness_list', { all: 'yes' }, 'all', YES], ['harness_settings', { name: 'agent-messages', on: '' }, 'on', YES], ['harness_close', { name: 'a', now: 1 }, 'now', YES],
       ['harness_wait', { names: ['a', 2] }, 'names', 'a list of strings or a string'], ['harness_wait', { names: 5 }, 'names', 'a list of strings or a string'],
-      ['harness_wait', { names: 'a', timeout_seconds: 'soon' }, 'timeout_seconds', NUMBER], ['harness_read', { name: 'a', chars: '' }, 'chars', NUMBER], ['harness_search', { words: 'a', limit: [3] }, 'limit', NUMBER],
+      ['harness_wait', { names: 'a', timeout_seconds: 'soon' }, 'timeout_seconds', NUMBER], ['harness_read', { name: 'a', chars: ' ' }, 'chars', NUMBER], ['harness_search', { words: 'a', limit: [3] }, 'limit', NUMBER],
       ['harness_switch', { account: 'Work', name: 7 }, 'name', TEXT], ['harness_switch', { account: null }, 'account', TEXT], ['harness_switch', { account: 'Work', machine: false }, 'machine', TEXT],
       ['harness_accounts', { next: 'claude', for: { name: 'scout' } }, 'for', TEXT],
     ] as const) {
@@ -245,12 +246,28 @@ describe('harness mcp', () => {
   it('runs nothing for arguments that are no object, and as before for none', async () => {
     const r = runner(), d = deps({ run: r.run })
     const list = async (args: object) => (await answer({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'harness_list', ...args } }, d))!.result
-    for (const wrong of ['{"machine":"office"}', 'x', '', 3, false, [], ['office']]) {
+    for (const wrong of ['{"machine":"office"}', 'x', ' ', 3, false, [{}], ['office']]) {
       expect(await list({ arguments: wrong })).toEqual({ content: [{ type: 'text', text: 'harness_list takes its arguments as an object. Nothing was done.' }], isError: true })
     }
     expect(r.calls).toEqual([])
-    for (const none of [{}, { arguments: null }, { arguments: {} }]) await list(none)
-    expect(r.calls.map((c) => c.argv)).toEqual([['ps'], ['ps'], ['ps']])
+    // An empty list or an empty string is how some clients write an empty object.
+    const none = [{}, { arguments: null }, { arguments: {} }, { arguments: [] }, { arguments: '' }]
+    for (const each of none) await list(each)
+    expect(r.calls.map((c) => c.argv)).toEqual(none.map(() => ['ps']))
+  })
+
+  it('takes true and false that a client sends as a string for what they say', async () => {
+    const r = runner(), d = deps({ run: r.run })
+    const argvs = async (name: string, args: Record<string, unknown>) => { await answer(call(name, args), d); return r.calls.at(-1)!.argv }
+    expect(await argvs('harness_settings', { name: 'agent-messages', on: 'false', person_said_yes: 'false' })).toEqual(['settings', 'agent-messages', 'off'])
+    expect(await argvs('harness_settings', { name: 'agent-messages', on: 'true', person_said_yes: 'true' })).toEqual(['settings', 'agent-messages', 'on', PERSON_SAID_YES])
+    expect(await argvs('harness_close', { name: 'a', now: 'true' })).toEqual(['close', 'a', '--now'])
+    expect(await argvs('harness_close', { name: 'a', now: 'false' })).toEqual(['close', 'a'])
+    expect(await argvs('harness_wait', { names: 'a', any: 'true', timeout_seconds: 5 })).toEqual(['wait', 'a', '--any', '--timeout', '5s'])
+    expect(await argvs('harness_wait', { names: 'a', any: 'false', timeout_seconds: 5 })).toEqual(['wait', 'a', '--timeout', '5s'])
+    expect(await argvs('harness_list', { all: 'true' })).toEqual(['ps', '--all'])
+    // Words stay words.
+    expect(await argvs('harness_start', { task: 'false', name: 'true', project: 'p' })).toEqual(['new', 'claude', '--new', 'p', '--name', 'true', '--task', 'false'])
   })
 
   it('takes a number that a client sends as a string, and null for what may be left out', async () => {
@@ -259,6 +276,11 @@ describe('harness mcp', () => {
     await answer(call('harness_read', { name: 'a', chars: ' 99.9 ' }), d)
     await answer(call('harness_search', { words: 'a', limit: '5', when: null }), d)
     await answer(call('harness_start', { task: 'go', name: 'kid', project: 'p', machine: null, folder: null }), d)
+    // An empty string for a number is one that was left out.
+    await answer(call('harness_wait', { names: 'a', timeout_seconds: '' }), d)
+    await answer(call('harness_read', { name: 'a', chars: '' }), d)
+    await answer(call('harness_search', { words: 'a', limit: '' }), d)
+    expect(r.calls.splice(4).map((c) => c.argv)).toEqual([['wait', 'a', '--timeout', '45s'], ['show', 'a'], ['search', 'a']])
     expect(r.calls.map((c) => c.argv)).toEqual([
       ['wait', 'a', '--timeout', '120s'], ['show', 'a', '--chars', '99'], ['search', 'a', '--limit', '5'], ['new', 'claude', '--new', 'p', '--name', 'kid', '--task', 'go'],
     ])
