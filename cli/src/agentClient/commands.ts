@@ -27,7 +27,7 @@ import { machineListCachePath } from '../device/machineList.js'
 import { readAuthSession } from '../lib/authSession.js'
 import { dialogLine, isPersonDialog } from '../cable/dialogLines.js'
 import type { PersonDialog } from '../engines/facets/screen.js'
-import { accountsFollowed, asksForNext, clockOf, eventFields, eventSaid, limitEnd, waitedSaid, waitEnds, watchedAccount, type Accounts, type Happened, type LimitEnd } from './accountEvents.js'
+import { accountsFollowed, asksForNext, clockOf, eventFields, eventSaid, limitEnd, restOf, waitedSaid, waitEnds, watchedAccount, type Accounts, type Happened, type LimitEnd } from './accountEvents.js'
 import { switchesAgents } from '../accounts/shared.js'
 import { accountOption, CODEX_STAYS, optioned, startOn, thereOf } from './switch.js'
 import { accountLines, accountOf, agentAccounts, isOnAnother, nextAccountOf, shownOf, type AgentAccount } from './agentAccounts.js'
@@ -1737,6 +1737,8 @@ export function waitCommand(argv: readonly string[], deps: ClientDeps = {}): Pro
       if (input) for (const t of targets) if (t.frame.id === input.agentId) (input.inputs.find((i) => i.id === after)?.unconfirmed ? unconfirmed : sawWorking).add(t)
       /** Idle looks in a row, on the same turn. */
       const idle = new Map<Target, { turn: string; looks: number }>()
+      /** How long each has been at rest while its switch waits. */
+      const rests = new Map<Target, ReturnType<typeof restOf>>()
       /** Idle at its last look with background commands still running: how many, for a timeout to say. */
       const background = new Map<Target, number>()
       // Ended because the caller closed it: what it asked for, not a failure. A real Codex lead closed its harness and
@@ -1776,7 +1778,7 @@ export function waitCommand(argv: readonly string[], deps: ClientDeps = {}): Pro
         // daemon looks for on the screen of a harness a tool follows). Not a draft.
         if (endPushed(frame, screen) && !t.remote) pushedNext.add(t)
         else pushedNext.delete(t)
-        if (screen === 'working') { sawWorking.add(t); idle.delete(t); return null }
+        if (screen === 'working') { sawWorking.add(t); idle.delete(t); rests.delete(t); return null }
         // Idle with background commands still running is not done: its engine tells it when they end, and it usually
         // takes a turn to read them. Their end is pushed by nothing, so it is looked at again each interval.
         // At its limit it takes no turn, so neither they nor an answer are waited for.
@@ -1808,7 +1810,9 @@ export function waitCommand(argv: readonly string[], deps: ClientDeps = {}): Pro
       }
       /** What [looked] ends the wait with, by where its account stands then. Null: it goes on. */
       const ends = async (t: Target, looked: Settled | 'limit'): Promise<Settled | null> => {
-        const its = await accounts.fresh(t), end = waitEnds(looked, its)
+        const its = await accounts.fresh(t), rest = rests.get(t) ?? restOf(s.now)
+        rests.set(t, rest)
+        const end = waitEnds(looked, its, rest.for(its))
         if (end !== 'limit') {
           // On its way to another account, it is looked at as if for the first time once it is there.
           if (!end) { pushedNext.delete(t); idle.delete(t) }
@@ -2033,7 +2037,7 @@ function follower(s: Setup, o: Opened, h: Target, accounts: Accounts, print: { j
         throw error
       })
       // A limit is said before what the harness is after it, also where that was said already.
-      if (account.tell()) printed = null
+      if (account.looked(event)) printed = null
       if (!event) return null
       const turn = event !== 'started' && event !== 'idle' && event !== 'background' && event !== 'held' ? await turnNow() : null
       // A `background` line is new when their number changes, a `held` one when its sentence does.

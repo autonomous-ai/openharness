@@ -913,6 +913,11 @@ describe('what a look means', () => {
     ['idle as its switch waits', 'idle', waits, null], ['at its limit as its switch waits', 'limit', { ...at, ...waits }, null], ['its menu as its switch waits', 'needs-input', { ...at, ...waits }, null],
   ])('%s', (_, looked, its, end) => { expect(waitEnds(looked, its)).toBe(end) })
 
+  it('at rest for 2 minutes while its switch waits is what it looks like; while one moves it never is', () => {
+    const ends = (looked: string, its: LabelledAgent) => [119_999, 120_000].map((restedMs) => waitEnds(looked, its, restedMs))
+    expect([ends('idle', waits), ends('limit', { ...at, ...waits }), ends('needs-input', { ...at, ...waits }), ends('idle', going)]).toEqual([[null, 'idle'], [null, 'limit'], [null, 'limit'], [null, null]])
+  })
+
   it('a limit never offers an account by a name that is none, and reads well with none', () => {
     const end = (over: Partial<LabelledAgent>, next: string | null) => limitEnd({ ...at, ...over, limit: { ...LIMIT, next } }, 'Codex', NOW, null, (label) => ({ run: `switch ${label}`, when: 'to go on' }))
     expect(end({ account: 'Unknown account' }, 'Unknown account')).toEqual({ said: 'at its 5-hour limit, resets 3:45 pm', next: [{ tell: 'tell the person: every Codex account is at its limit' }] })

@@ -204,8 +204,8 @@ export function createEvents({ store, switcher, identity, candidates, lookNow, n
   /** [events]: those that are told by now. [withNew]: also a stop that is not. */
   function shown(its: Its, events: readonly KeptEvent[], offered: ReadonlyMap<string, readonly Candidate[]>, withNew: boolean): LabelledAgent {
     const { row: { agentId: id, engine, model, sessionId }, stand, begun } = its, { id: on } = homeNow(its), kept = ways.get(id)
-    // One that only waits for an agent that was closed is no more than its record.
-    const way = kept?.waits && !its.runs ? undefined : kept
+    // One that only waits for an agent that was closed, or whose pane a shell or another engine has by now, is no more than its record.
+    const way = kept?.waits && !(its.runs && isEngine(engine)) ? undefined : kept
     const stands = stand && (withNew || ![...works].some((work) => work.stand === stand && !events.some((each) => isOf(each, work))))
       // Switched since, or in another conversation.
       && (!stand.on.id || on === undefined || stand.on.id === on) && (!stand.sessionId || !sessionId || stand.sessionId === sessionId)

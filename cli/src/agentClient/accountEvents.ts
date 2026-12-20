@@ -241,14 +241,32 @@ export const asksForNext = ({ window, next, resetsAt }: LabelledLimit & { next: 
 const RESTS: ReadonlySet<string> = new Set(['idle', 'limit', 'done', 'background'])
 const AT_LIMIT: ReadonlySet<string> = new Set(['needs-input', 'needs_person', 'working'])
 /** Whether what a look found is nothing to say yet, as a switch is on its way. One that moves stops the harness and starts it again,
- *  so nothing it looks like counts. One that waits comes right as the turn ends, and until then the harness is what it looks like. */
-const isHeldBack = (its: LabelledAgent | null, looked: string): boolean =>
-  !!its?.switching && (!its.switching.waits || RESTS.has(looked) || !!its.limit && AT_LIMIT.has(looked))
+ *  so nothing it looks like counts. One that waits comes right as the turn ends, and until then the harness is what it looks like:
+ *  also once it has been at rest for [restedMs] and was not switched, as when its machine never heard of the turn's end. */
+const isHeldBack = (its: LabelledAgent | null, looked: string, restedMs: number): boolean =>
+  !!its?.switching && (!its.switching.waits || restedMs < REST_MS && (RESTS.has(looked) || !!its.limit && AT_LIMIT.has(looked)))
+/** Longer than a switch takes from the turn's end until it moves: 30 s for the harness to come to rest, then the accounts are read,
+ *  and others may go first. */
+const REST_MS = 2 * 60_000
+
+/** How long a harness has been at rest while its switch waits. */
+export function restOf(now: () => number) {
+  let since: number | null = null
+  return {
+    /** It is looked at, and stands as [its]. */
+    for(its: LabelledAgent | null): number {
+      since = its?.switching?.waits ? since ?? now() : null
+      return since === null ? 0 : now() - since
+    },
+    /** It works. */
+    over(): void { since = null },
+  }
+}
 
 /** How a look that would end a wait is meant: one that is held back for a switch ends none, and a harness that stopped at a limit
- *  has not finished. [looked] `limit`: it ends by that alone. */
-export function waitEnds<T extends string>(looked: T | 'limit', its: LabelledAgent | null): T | 'limit' | null {
-  if (isHeldBack(its, looked)) return null
+ *  has not finished. [looked] `limit`: it ends by that alone. [restedMs]: as `restOf` has it. */
+export function waitEnds<T extends string>(looked: T | 'limit', its: LabelledAgent | null, restedMs = 0): T | 'limit' | null {
+  if (isHeldBack(its, looked, restedMs)) return null
   if (its?.limit && (looked === 'idle' || looked === 'needs-input' || looked === 'limit')) return 'limit'
   return looked === 'limit' ? null : looked
 }
@@ -261,6 +279,7 @@ export function watchedAccount(accounts: Accounts, harness: Followed, say: (even
   /** Its limit was said, by its event or, where that was not there yet, as it stood. */
   let said: 'event' | 'standing' | null = null
   let isNeeded = false, isHeld = false
+  const rest = restOf(now)
   /** Says what it has heard. True: one was a limit, so what the harness is is to be said again. */
   function tell(): boolean {
     let isLimit = false
@@ -277,13 +296,17 @@ export function watchedAccount(accounts: Accounts, harness: Followed, say: (even
     return isLimit
   }
   return {
-    tell,
+    /** At each look that found [event]. True: what the harness is is to be said again. */
+    looked(event: WatchEvent | 'limit' | null): boolean {
+      if (event === 'working') rest.over()
+      return tell()
+    },
     /** What [event], which a look found and which is news, is said as. Null: not now, as it is on its way to another account, or
      *  looked at as if it stood at a limit that it has left. `said`: it was. */
     async saidAs(event: WatchEvent | 'limit'): Promise<WatchEvent | 'said' | null> {
       const its = await accounts.fresh(harness)
       tell()
-      const isThere = STANDS.has(event)
+      const isThere = STANDS.has(event), restedMs = isHeldBack(its, event, 0) ? rest.for(its) : 0
       if (its?.limit && !said && (isThere || its.switching)) {
         const at = accounts.stoppedAt(harness)
         said = at === null ? 'standing' : 'event'
@@ -291,7 +314,7 @@ export function watchedAccount(accounts: Accounts, harness: Followed, say: (even
         say({ seq: 0, agentId: its.id, at: at ?? now(), kind: 'limit', account: account ?? UNKNOWN, limit, next }, now())
       }
       // In a long turn before its switch it works on, and says so.
-      if (isHeldBack(its, event) && (event !== 'working' || isHeld || its?.limit)) {
+      if (isHeldBack(its, event, restedMs) && (event !== 'working' || isHeld || its?.limit)) {
         isHeld = true
         return null
       }
