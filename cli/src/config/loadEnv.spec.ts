@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { STUCK_EXIT } from '../testing/stuckExit.js'
 
 const tsx = fileURLToPath(new URL('../../node_modules/tsx/dist/cli.mjs', import.meta.url))
@@ -111,6 +111,18 @@ describe('Harness environment loading', () => {
       cwd: fileURLToPath(new URL('../..', import.meta.url)), env: { ...process.env, HARNESS_ENV_FILE: '' }, encoding: 'utf8', timeout: 20_000,
     })
     expect({ status, stdout, stderr }).toEqual({ status: 1, stdout: '', stderr: 'harness: ADAPTER_DATA_DIR must be a full path on this computer.\n' })
+  })
+
+  it('ends it by an error thrown to the top, which Node does not report', async () => {
+    const { loadEnvAtStart } = await import('./loadEnv.js')
+    const silenced = vi.spyOn(process, 'setUncaughtExceptionCaptureCallback').mockImplementation(() => {})
+    const was = process.exitCode
+    try {
+      expect(() => loadEnvAtStart({ ADAPTER_DATA_DIR: '//127.0.0.1/x' }, 'win32', () => {})).toThrow('ADAPTER_DATA_DIR must be a full path on this computer.')
+      expect(process.exitCode).toBe(1)
+      expect(silenced).toHaveBeenCalledTimes(1)
+      expect(silenced.mock.calls[0]![0]!(new Error('x'))).toBeUndefined()
+    } finally { process.exitCode = was; silenced.mockRestore() }
   })
 
   it('says in one line, and ends the start, when Windows keeps no profile for the account', async () => {
