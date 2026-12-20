@@ -265,6 +265,28 @@ it('the account it named is at its limit by the time its turn ends: it stays whe
   expect([agent.engines(), agent.transcript(b), agent.transcript(c), (await agent.row()).claudeHome]).toEqual([running, undefined, undefined, a.home])
 })
 
+/** An agent at [prompt] whose switch to another account, asked for by name, waits for its turn's end, and a `harness wait` for it. */
+async function waitedWhileItWaits(prompt: string): Promise<{ agent: AccountAgent; waiting: Awaited<ReturnType<typeof begun>> }> {
+  const a = await named(await on.account('claude'), 'Personal')
+  await named(await on.account('claude'), 'Work')
+  const lead = await AccountAgent.begin(on, a), agent = await AccountAgent.begin(on, a, 'reviewer')
+  agent.send(prompt)
+  await until('its turn', () => agent.said(a, prompt) === 1, 30_000, 20)
+  expect((await harness(lead, 'switch', 'reviewer', '--account', 'Work')).out).toMatch(/^reviewer switches to Work when its turn ends/)
+  return { agent, waiting: await begun(lead, 'wait', 'reviewer', '--timeout', '20s') }
+}
+
+it('the person closes an agent whose switch still waits: harness wait says that it is stopped', async () => {
+  const { agent, waiting } = await waitedWhileItWaits('!hold'), { sessionId, createdAt } = await agent.row()
+  expect(await on.client.request('agent_close', { agentId: agent.id, sessionId, createdAt, mode: 'now' }, 60_000)).toMatchObject({ closed: true })
+  expect(await waiting.end()).toMatchObject({ code: 4, out: expect.stringMatching(/^reviewer: stopped/) })
+})
+
+it('an agent asks the person something while its switch waits: harness wait says that it needs them', async () => {
+  const { waiting } = await waitedWhileItWaits('!ask')
+  expect(await waiting.end()).toMatchObject({ code: 3, out: expect.stringMatching(/^reviewer: needs the person/) })
+})
+
 it('the accounts service killed under a watch, with a switch waiting: the switch goes on, and each thing is told once', async () => {
   const a = await named(await on.account('claude'), 'Personal'), b = await named(await on.account('claude'), 'Work')
   const lead = await AccountAgent.begin(on, a), agent = await AccountAgent.begin(on, a, 'reviewer'), release = await atWork(agent)
