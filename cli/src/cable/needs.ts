@@ -99,9 +99,9 @@ export const QUOTA_ROW_ID = /^u[0-9a-f]{8}$/
 export const DIALOG_ROW_ID = /^d[0-9a-f]{8}$/
 
 /** An agent stopped on its usage quota, as the devices tell it (#5343). [line]: the row's text (quotaLine), [times] those it
- *  says. [host]: where
- *  it is when no list says. [session]: `<engine>:<sessionId>`, when the stop named one: Reply needs it. [rings]: whether
- *  it may sound now (Notices.sounds), which counts it, so it is asked only for a new entry with a dial attached. */
+ *  says. [host]: where it is when no list says. [session]: `<engine>:<sessionId>`, when the stop named one: Reply needs it.
+ *  [rings]: whether it may sound now (Notices.sounds), which counts it, so it is asked only for a new entry with a dial
+ *  attached. */
 export interface QuotaAsk { line: string; times?: readonly SaidTime[]; host: string; session?: string; rings(): boolean }
 
 /** How far apart a Claude Code quota stop's two reports are one stop's (#5343): Harness's own hook (its turn's failure, or a
@@ -284,9 +284,9 @@ export class Needs {
     return newAt === undefined ? 'quiet' : 'rang'
   }
 
-  /** A pick on that menu row, or on that of an agent's limit (needs.pick): none for another row, a key it does not have, or while a pick of stop or wait
-   *  is on its way or came back, so a second Send, from any dial, types nothing. Upgrade sends nothing: the row says where
-   *  it is done, and stop or wait may still be picked. */
+  /** A pick on that menu row, or on that of an agent's limit (needs.pick): none for another row, a key it does not have, or
+   *  while a pick of stop or wait is on its way or came back, so a second Send, from any dial, types nothing. Upgrade sends
+   *  nothing: the row says where it is done, and stop or wait may still be picked. */
   pick(id: string, key: string): MenuPick | ChoicePick | undefined {
     for (const [agentId, choice] of this.choices) {
       const { stop, go } = choice
@@ -368,15 +368,14 @@ export class Needs {
 
   /** That agent is at its account's limit, with what may be done (#5661): one row for the limit, in the place of its quota row
    *  and of Claude Code's menu, whichever came first. It rings once a limit, also across a restart of the daemon, and where
-   *  one of those two rang for it already, it doesn't. What it says may change while it is open. */
+   *  one of those two rang for it already, it doesn't: a limit told before is 'same'. What it says may change while it is
+   *  open. */
   choice(agentId: string, ask: ChoiceAsk): 'rang' | 'quiet' | 'same' {
     const held = this.choices.get(agentId), key = `c:${agentId}`
     if (held?.stop === ask.stop) {
-      const was = held.closed
+      if (held.closed) held.newAt = held.plainAt = undefined
       Object.assign(held, ask, { go: ask.go, closed: undefined, picked: undefined })
-      if (!was) return 'same'
-      held.newAt = held.plainAt = undefined
-      return 'quiet'
+      return 'same'
     }
     // The rows of the limit before, still open, are none of this one's.
     const before = held !== undefined && !held.closed
@@ -388,7 +387,7 @@ export class Needs {
       ...ask, id, base: first?.id ?? id, made: this.deps.now(), at: this.deps.times.opened(key, ask.stop, this.deps.clock()),
       newAt: told ? undefined : first ? first.newAt : now, plainAt: told ? undefined : quota ? quota.newAt : now,
     })
-    return now !== undefined ? 'rang' : first && !told ? 'same' : 'quiet'
+    return now !== undefined ? 'rang' : first || told ? 'same' : 'quiet'
   }
 
   /** That agent's limit asks nothing now, or with [stop], only while it is that limit: it was answered or is over, and its

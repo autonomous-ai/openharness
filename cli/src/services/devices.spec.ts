@@ -13130,6 +13130,20 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           })
         })
 
+        it('a dial older than the rows is told of one failed turn, also as the limit\'s row comes back', async () => {
+          const { port, nudge } = limited()
+          port.swarms(null)
+          await host().listAgentSnapshot()
+          await plugged([ROUND], async ([old]) => {
+            await nudge(told())
+            // It was pressed, and refused a moment later.
+            await nudge()
+            await nudge(told({ show: 'refused', why: 'draft' }))
+            await vi.advanceTimersByTimeAsync(5_000)
+            expect(framed(old, 'turn.error')).toHaveLength(1)
+          })
+        })
+
         it('goes with its agent', async () => {
           const { port, nudge } = limited()
           port.swarms(null)

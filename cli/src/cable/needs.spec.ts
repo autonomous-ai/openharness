@@ -1324,7 +1324,7 @@ describe("the row of an agent at its account's limit (#5661)", () => {
     needs.choiceClosed('a1', STOP)
     expect(needs.rows()).toEqual([])
     state.now += 5_000
-    expect(needs.choice('a1', ask())).toBe('quiet')
+    expect(needs.choice('a1', ask())).toBe('same')
     expect(on(needs, true)).toMatchObject([{ at: CLOCK, newAt: undefined }])
   })
 
@@ -1768,7 +1768,7 @@ describe("a row's first time across a restart (#5735)", () => {
     const next = start()
     next.needs.attached(true)
     next.state.now += 60_000
-    expect(next.needs.choice('a1', offer('d'))).toBe('quiet')
+    expect(next.needs.choice('a1', offer('d'))).toBe('same')
     expect(new Set(ats(next.needs))).toEqual(new Set([CLOCK]))
     expect(next.needs.choice('a1', offer('e'))).toBe('rang')
   })
