@@ -26,6 +26,7 @@ import type { RegisteredSession } from '../lib/registry.js'
 import type { RuntimeModelOption } from '../lib/runtimeProfile.js'
 import { accountLink } from './accountLink.js'
 import { startDevices, type DevicesDeps } from './devices.js'
+import { askAccounts } from './devicesLimits.js'
 import { listenForDevices, openDevicesListener } from './devicesListener.js'
 import { askPaneAgent } from './paneAgent.js'
 import { runServiceProcess, type CoreConnection, type ServiceProcess, type ServiceProcessOptions } from './process.js'
@@ -261,6 +262,7 @@ export function runDevicesService(options: DevicesServiceOptions): ServiceProces
     onFirstView: (run) => { firstView = run },
     // Their own listener: the devices started inside the core's process are given none but on Windows (services/inline.ts).
     listen: listenForDevices(options.dataDir, options.platform ?? process.platform, options.openListener ?? openDevicesListener),
+    accounts: askAccounts(options.dataDir),
   }
   const requests = (options.start ?? startDevices)(api, ports, deps)
   const port = ports.devices as DevicesPort

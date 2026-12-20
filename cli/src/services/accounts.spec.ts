@@ -135,6 +135,7 @@ function started(over: Partial<AccountsDeps> = {}, machineId = '', put?: CoreApi
         endSignIn: async () => {},
         ...CORE,
       },
+      tellDials: async () => {},
       local: async () => ({ machineId: 'here', request: vi.fn(), close: () => {}, watch: async (agentIds, heard) => {
         const tell = (type: string) => (agentId: string): void => heard(agentId, { type, payload: {} })
         turns = { agentIds, end: tell('turn_ended'), answered: tell('commander_question_close') }
@@ -725,11 +726,51 @@ describe('an agent that stops at its limit', () => {
     await service.ask('accounts_update', { engine: 'claude', action: 'rename', id: idOf('spare'), name: 'Spare' })
     stop(service)
     await soon(() => expect(service.published).toEqual([['one', { accountState: offered() }]]))
-    expect(await choices(service)).toEqual([{ agentId: 'one', state: offered(), from: 'Account 1', to: 'Spare', codex: false }])
+    expect(await choices(service)).toEqual([{ agentId: 'one', engine: 'claude', state: offered(), from: 'Account 1', to: 'Spare', codex: false }])
     for (const said of [JSON.stringify(service.published), logged.join('\n')]) expect(said).not.toMatch(/example|Spare|accounts-service-/i)
     // The next look at the same agent has nothing new.
     service.tell({ kind: 'running', session: row({ model: 'claude-opus-5-5' }) })
     expect(service.published).toHaveLength(1)
+  })
+
+  describe('the dials are told', () => {
+    const TICK = () => new Promise((resolve) => setImmediate(resolve))
+
+    it('once for the limit and once as it is over, and nothing of what changes none', async () => {
+      const tellDials = vi.fn(async () => {})
+      const service = up({ tellDials })
+      await list(service)
+      await settled()
+      expect(tellDials).not.toHaveBeenCalled()
+      stop(service)
+      await soon(() => expect(service.published).toHaveLength(1))
+      await TICK()
+      expect(tellDials).toHaveBeenCalledTimes(1)
+      service.tell({ kind: 'running', session: row({ model: 'claude-opus-5-5' }) })
+      await settled()
+      expect(tellDials).toHaveBeenCalledTimes(1)
+      service.tell({ kind: 'running', session: row({ sessionId: '00000000-0000-4000-8000-000000000002', transcriptPath: join(home, 'work', 'other.jsonl') }) })
+      await TICK()
+      expect([tellDials.mock.calls.length, await choices(service)]).toEqual([2, []])
+    })
+
+    it('of a name the row says that is another now', async () => {
+      const tellDials = vi.fn(async () => {})
+      const service = up({ tellDials })
+      stop(service)
+      await soon(() => expect(tellDials).toHaveBeenCalledTimes(1))
+      await service.ask('accounts_update', { engine: 'claude', action: 'rename', id: idOf('spare'), name: 'Spare' })
+      await soon(() => expect(tellDials).toHaveBeenCalledTimes(2))
+      expect(await choices(service)).toMatchObject([{ to: 'Spare' }])
+    })
+
+    it('and where they can\'t be, the limit is as it was and the log says why, with no word of it', async () => {
+      const service = up({ tellDials: async () => { throw Object.assign(new Error('/fixture/private'), { code: 'EIO' }) } })
+      stop(service)
+      await soon(() => expect(logged.filter((line) => line.includes('dials not told'))).toHaveLength(1))
+      expect(await choices(service)).toHaveLength(1)
+      expect(logged.join()).not.toContain('/fixture/private')
+    })
   })
 
   it('is offered nothing once the agent is in another conversation', async () => {
@@ -1039,7 +1080,7 @@ describe('an agent that stops at its limit', () => {
       people.spare = { state: 'out' }
       const id = await offeredOne(), { to: _, ...alone } = offered()
       expect(last()).toEqual(alone)
-      expect(await choices(service)).toEqual([{ agentId: 'one', state: alone, from: 'Account 1', to: null, codex: false }])
+      expect(await choices(service)).toEqual([{ agentId: 'one', engine: 'claude', state: alone, from: 'Account 1', to: null, codex: false }])
       expect(await tap(id)).toEqual({ error: 'STALE_OFFER' })
       expect(await pick({ stop: id, action: 'dismiss' })).toEqual({ ok: true })
       expect([service.published.at(-1), restarts]).toEqual([['one', {}], []])

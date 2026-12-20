@@ -867,7 +867,7 @@ afterEach(() => {
 /** What cli.js carries for Claude Code's marketplace, cut to its own file. */
 const CLAUDE_PLUGIN: ClaudePluginFiles = { files: { '.claude-plugin/marketplace.json': '{"name":"openharness"}\n' }, executable: [] }
 
-function start(over: { core?: CoreApi; faults?: string[]; cableDisabled?: boolean; testDialPort?: string; readUsage?: DevicesDeps['readUsage']; now?: () => number; decideTier?: DevicesDeps['decideTier'] | null; refresh?: DevicesDeps['refresh']; agentsRead?: DevicesDeps['agentsRead']; onFirstView?: DevicesDeps['onFirstView']; orca?: DevicesDeps['orca']; orcaReads?: DevicesDeps['orcaReads']; codex?: DevicesDeps['codex']; herdr?: DevicesDeps['herdr']; hc?: DevicesDeps['hc']; cmux?: DevicesDeps['cmux'] | null; cmuxEvents?: DevicesDeps['cmuxEvents']; opencode?: DevicesDeps['opencode']; claudeAppStore?: DevicesDeps['claudeAppStore']; codexAppThreads?: DevicesDeps['codexAppThreads'] | null; bundleId?: DevicesDeps['bundleId'] | null; storePackageFolder?: DevicesDeps['storePackageFolder']; listen?: DevicesDeps['listen']; tty?: DevicesDeps['tty']; tabProcess?: DevicesDeps['tabProcess']; ttyReaders?: DevicesDeps['ttyReaders']; claude?: DevicesDeps['claude'] | null; codexFound?: DevicesDeps['codexFound'] | null; claudePlugin?: DevicesDeps['claudePlugin'] | null; orcaHomes?: ReturnType<typeof fakeOrcaHomes> | null; vscodeExtension?: DevicesDeps['vscodeExtension'] | null; cursorExtension?: DevicesDeps['cursorExtension'] | null; orcaPlugin?: DevicesDeps['orcaPlugin'] | null; claudeFullscreen?: null; claudeManagedSettings?: string; raise?: DevicesDeps['raise'] | null; windowsRaise?: DevicesDeps['windowsRaise'] | null; transcribe?: DevicesDeps['transcribe']; watchStore?: DevicesDeps['watchStore']; rexReads?: DevicesDeps['rexReads']; rex?: DevicesDeps['rex']; dialogs?: DevicesDeps['dialogs']; peers?: DevicesDeps['peers']; log?: DevicesDeps['log'] } = {}) {
+function start(over: { core?: CoreApi; faults?: string[]; cableDisabled?: boolean; testDialPort?: string; readUsage?: DevicesDeps['readUsage']; now?: () => number; decideTier?: DevicesDeps['decideTier'] | null; refresh?: DevicesDeps['refresh']; agentsRead?: DevicesDeps['agentsRead']; onFirstView?: DevicesDeps['onFirstView']; orca?: DevicesDeps['orca']; orcaReads?: DevicesDeps['orcaReads']; codex?: DevicesDeps['codex']; herdr?: DevicesDeps['herdr']; hc?: DevicesDeps['hc']; cmux?: DevicesDeps['cmux'] | null; cmuxEvents?: DevicesDeps['cmuxEvents']; opencode?: DevicesDeps['opencode']; claudeAppStore?: DevicesDeps['claudeAppStore']; codexAppThreads?: DevicesDeps['codexAppThreads'] | null; bundleId?: DevicesDeps['bundleId'] | null; storePackageFolder?: DevicesDeps['storePackageFolder']; listen?: DevicesDeps['listen']; accounts?: DevicesDeps['accounts']; tty?: DevicesDeps['tty']; tabProcess?: DevicesDeps['tabProcess']; ttyReaders?: DevicesDeps['ttyReaders']; claude?: DevicesDeps['claude'] | null; codexFound?: DevicesDeps['codexFound'] | null; claudePlugin?: DevicesDeps['claudePlugin'] | null; orcaHomes?: ReturnType<typeof fakeOrcaHomes> | null; vscodeExtension?: DevicesDeps['vscodeExtension'] | null; cursorExtension?: DevicesDeps['cursorExtension'] | null; orcaPlugin?: DevicesDeps['orcaPlugin'] | null; claudeFullscreen?: null; claudeManagedSettings?: string; raise?: DevicesDeps['raise'] | null; windowsRaise?: DevicesDeps['windowsRaise'] | null; transcribe?: DevicesDeps['transcribe']; watchStore?: DevicesDeps['watchStore']; rexReads?: DevicesDeps['rexReads']; rex?: DevicesDeps['rex']; dialogs?: DevicesDeps['dialogs']; peers?: DevicesDeps['peers']; log?: DevicesDeps['log'] } = {}) {
   const core = over.core ?? fakeCore({ dataDir })
   const apps = over.orca ?? orca
   // None, and no read under way, unless the spec gives its own; null leaves the devices to read this computer's.
@@ -883,6 +883,7 @@ function start(over: { core?: CoreApi; faults?: string[]; cableDisabled?: boolea
     testDialPort: over.testDialPort,
     cableDisabled: over.cableDisabled,
     readUsage: over.readUsage,
+    accounts: over.accounts,
     now: over.now,
     refresh: over.refresh,
     agentsRead: over.agentsRead,
@@ -1171,6 +1172,7 @@ function fakeListener() {
   const notice = (ask: Record<string, unknown>): unknown => (given[0].handlers.notice as ListenerHandler).handle({ type: 'notice', ...ask }, new AbortController().signal)
   const nudge = (ask: Record<string, unknown>): unknown => (given[0].handlers.nudge as ListenerHandler).handle({ type: 'nudge', ...ask }, new AbortController().signal)
   const quota = (report: Record<string, unknown>): unknown => (given[0].handlers.quota as ListenerHandler).handle({ type: 'quota', ...report }, new AbortController().signal)
+  const limits = (): unknown => (given[0].handlers.limits as ListenerHandler).handle({ type: 'limits' }, new AbortController().signal)
   const noticeList = (who: Record<string, unknown>): unknown => (given[0].handlers.noticeList as ListenerHandler).handle({ type: 'noticeList', ...who }, new AbortController().signal)
   const noticeDone = (who: Record<string, unknown>, id: string): unknown => (given[0].handlers.noticeDone as ListenerHandler).handle({ type: 'noticeDone', ...who, id }, new AbortController().signal)
   const orcaFront = (terminals: unknown, workspace?: unknown): unknown => (given[0].handlers.orcaFront as ListenerHandler).handle({ type: 'orcaFront', terminals, workspace }, new AbortController().signal)
@@ -1234,7 +1236,7 @@ function fakeListener() {
    *  otherwise. */
   const vscodeState = (window: string, terminals: number[], active = terminals[0] ?? null, focused = true): unknown => (given[0].handlers['vscode-state'] as ListenerHandler)
     .handle({ type: 'vscode-state', window, terminals, active, focused }, new AbortController().signal)
-  return { given, close, listen, front, attach, notify, notice, noticeList, noticeDone, nudge, quota, orcaFront, tabs, dial, vscode, vscodeState }
+  return { given, close, listen, front, attach, notify, notice, noticeList, noticeDone, nudge, quota, limits, orcaFront, tabs, dial, vscode, vscodeState }
 }
 
 it('waits on the fake clock: vi.waitFor only inside eventually, whose bound is not real time, and no vi.waitUntil', () => {
@@ -1315,7 +1317,7 @@ describe('the devices\' own listener (services/devicesListener.ts)', () => {
     start({ listen: listener.listen })
     expect(listener.listen).toHaveBeenCalledTimes(1)
     const [{ handlers, log }] = listener.given
-    expect(Object.keys(handlers)).toEqual(['front', 'attach', 'tab', 'thread', 'tabs', 'wrote', 'dial', 'orcaFront', 'notify', 'noticeList', 'noticeDone', 'notice', 'nudge', 'quota', 'unlock', 'lock', 'eyeAsk', 'eyeShow', 'vscode', 'vscode-state'])
+    expect(Object.keys(handlers)).toEqual(['front', 'attach', 'tab', 'thread', 'tabs', 'wrote', 'dial', 'orcaFront', 'notify', 'noticeList', 'noticeDone', 'notice', 'nudge', 'limits', 'quota', 'unlock', 'lock', 'eyeAsk', 'eyeShow', 'vscode', 'vscode-state'])
     // The eye module's own (cable/eye/eye.ts): one stream more than its line holds, so the module refuses the 6th itself.
     expect(handlers.eyeAsk).toMatchObject({ maxBytes: 1024, perSecond: 2, keyed: { limit: EYE_ASK_STREAMS } })
     expect(EYE_ASK_STREAMS).toBe(6)
@@ -13036,6 +13038,107 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
             await vi.advanceTimersByTimeAsync(0)
             await eventually(() => expect(vi.mocked(core.questions.answerReviewed).mock.calls).toEqual([[answer(MENU_Q.options[0])]]))
           })
+        })
+      })
+
+      // The accounts service's word of that limit (#5661): the same one row and one ring, with what can be done about it.
+      describe('an agent at its limit, with another account (#5661)', () => {
+        const LIMIT = '0123456789abcdef'
+        const PICKS = { ...NEEDS, needsPick: 'v1' }
+        const told = (state: Record<string, unknown> = {}) => ({ agentId: 'h1', engine: 'claude', from: 'Work', to: 'Personal', codex: false,
+          state: { show: 'choice', stop: LIMIT, from: 'id-work', to: 'id-personal', resetsAt: AT_C + 3 * 3_600_000, ...state } })
+        /** The devices with that service, which has [choices] and takes every press; and its word that they changed. */
+        const limited = (over: Parameters<typeof devices>[0] = {}) => {
+          const service = { choices: [] as unknown[], pressed: [] as Record<string, unknown>[] }
+          const all = devices({ core: bound(), ...over, accounts: async (type, payload) => {
+            if (type === 'accounts_choices') return { choices: service.choices, refused: [] }
+            service.pressed.push(payload)
+            return { ok: true }
+          } })
+          const nudge = async (...choices: unknown[]) => {
+            service.choices = choices
+            all.listener.limits()
+            await vi.advanceTimersByTimeAsync(0)
+          }
+          return { ...all, service, nudge }
+        }
+        const limitLines = () => logs.filter((line) => line.startsWith('[device] limit ·'))
+        const rowIds = (dial: { heard: Array<Record<string, unknown>> }) => rang(dial as never).map((item) => item.split(' ')[0])
+        beforeEach(() => { vi.setSystemTime(AT_C) })
+
+        it.each<[string, 'hook' | 'service']>([['the hook\'s report first', 'hook'], ['the service\'s word first', 'service']])(
+          'is one row with its buttons and one ring, %s; a press goes to the account it names, once', async (_, first) => {
+            const { port, listener, service, nudge } = limited()
+            port.swarms(null)
+            await host().listAgentSnapshot()
+            await plugged([PICKS], async ([dial]) => {
+              await vi.advanceTimersByTimeAsync(6_000)
+              const report = () => listener.quota({ engine: 'claude', sessionId: 's-h1', ...WEEKLY })
+              if (first === 'hook') report()
+              await nudge(told())
+              if (first === 'service') report()
+              await vi.advanceTimersByTimeAsync(5_000)
+              const shown = items(framed(dial, 'needs').at(-1)) as unknown as Array<Record<string, unknown>>
+              expect(shown).toEqual([expect.objectContaining({ agentId: 'h1', kind: 'pane', act: 'm', text: expect.stringContaining('Work hit its limit'),
+                opts: [{ key: 'stop', label: 'Switch to Personal' }, { key: 'wait', label: 'Not now' }] })])
+              expect(new Set(rowIds(dial)).size).toBe(1)
+              dial.say({ t: 'needs.pick', id: shown[0].id, key: 'stop' })
+              dial.say({ t: 'needs.pick', id: shown[0].id, key: 'stop' })
+              await vi.advanceTimersByTimeAsync(0)
+              await eventually(() => expect(service.pressed).toEqual([{ agentId: 'h1', stop: LIMIT, action: 'switch', to: 'id-personal', mayEnd: 0 }]))
+              await nudge()
+              expect(rows()).toEqual([])
+              expect(limitLines()).toEqual([...(first === 'hook' ? [] : ['[device] limit · claude · rang']), '[device] limit · switch · sent', '[device] limit · closed'])
+              expect(logs.join()).not.toMatch(/Personal|id-work|id-personal/)
+            })
+          })
+
+        it('with Claude Code\'s own menu open is the one row still, and its Wait answers that menu', async () => {
+          const { port, service, nudge } = limited()
+          port.swarms(null)
+          await host().listAgentSnapshot()
+          await plugged([PICKS], async ([dial]) => {
+            await vi.advanceTimersByTimeAsync(6_000)
+            port.card(question('m1', [MENU_Q]))
+            await vi.advanceTimersByTimeAsync(0)
+            await nudge(told())
+            await vi.advanceTimersByTimeAsync(5_000)
+            const shown = items(framed(dial, 'needs').at(-1)) as unknown as Array<Record<string, unknown>>
+            expect(shown).toEqual([expect.objectContaining({ act: 'm', opts: [{ key: 'stop', label: 'Switch to Personal' }, { key: 'wait', label: expect.stringMatching(/^Wait till /) }] })])
+            expect(rowIds(dial)).toHaveLength(1)
+            dial.say({ t: 'needs.pick', id: shown[0].id, key: 'wait' })
+            await eventually(() => expect(service.pressed).toEqual([{ agentId: 'h1', stop: LIMIT, action: 'wait', menu: MENU_Q.options }]))
+          })
+        })
+
+        it('a dial that picks nothing has the line alone, and its one ring', async () => {
+          const { port, listener, service, nudge } = limited()
+          port.swarms(null)
+          await host().listAgentSnapshot()
+          await plugged([NEEDS], async ([dial]) => {
+            await vi.advanceTimersByTimeAsync(6_000)
+            listener.quota({ engine: 'claude', sessionId: 's-h1', ...WEEKLY })
+            await nudge(told())
+            await vi.advanceTimersByTimeAsync(5_000)
+            const shown = items(framed(dial, 'needs').at(-1)) as unknown as Array<Record<string, unknown>>
+            expect(shown).toHaveLength(1)
+            expect(shown[0]).not.toHaveProperty('opts')
+            expect(new Set(rowIds(dial)).size).toBe(1)
+            dial.say({ t: 'needs.pick', id: shown[0].id, key: 'stop' })
+            await vi.advanceTimersByTimeAsync(0)
+            expect(service.pressed).toEqual([])
+          })
+        })
+
+        it('goes with its agent', async () => {
+          const { port, nudge } = limited()
+          port.swarms(null)
+          await host().listAgentSnapshot()
+          await nudge(told())
+          // One for the dials that pick, one for those that don't.
+          expect(rows().map(({ agentId, pick }) => [agentId, pick]).sort()).toEqual([['h1', false], ['h1', true]])
+          port.card({ type: 'agent_deleted', payload: { agentId: 'h1' } })
+          expect(rows()).toEqual([])
         })
       })
 
@@ -33987,6 +34090,101 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
     p.b.started.port.card({ type: 'commander_question', agentId: 'cloud_1', payload: { requestId: 'r_1', questions: [FIRST] } })
     await settle()
     expect(read).not.toHaveBeenCalled()
+  })
+
+  // An agent at its account's limit with another account (#5661): the accounts are its own computer's, and so is the switch.
+  describe('an agent at its limit, with another account (#5661)', () => {
+    const LIMIT = '0123456789abcdef', LINE = 'Work hit its limit (resets 3:45 pm)'
+    const CHOICES = [{ key: 'stop', label: 'Switch to Personal' }, { key: 'wait', label: 'Not now' }]
+    /** 3:45 pm in this process's zone, which both computers are in. */
+    const resetsAt = (): number => new Date(new Date(NOON_UTC).setHours(15, 45, 0, 0)).getTime()
+    const offer = (side: Side, state: Payload = {}) => ({ agentId: agentOf(side, 1), engine: 'claude', from: 'Work', to: 'Personal', codex: false,
+      state: { show: 'choice', stop: LIMIT, from: 'id-work', to: 'id-personal', resetsAt: resetsAt(), ...state } })
+    /** The pair, B's accounts service at its limit as [at] says it, and what each computer's was asked to switch. */
+    const limited = async () => {
+      const held: Record<string, unknown[]> = { [A]: [], [B]: [] }, pressed: Record<string, Payload[]> = { [A]: [], [B]: [] }
+      vi.setSystemTime(resetsAt() - 3 * 3_600_000)
+      const p = await pair({ over: (machineId) => ({ accounts: async (type, payload) => {
+        if (type === 'accounts_choices') return { choices: held[machineId]!, refused: [] }
+        pressed[machineId]!.push(payload)
+        return { ok: true }
+      } }) })
+      for (const side of [p.a, p.b]) vi.spyOn(side.dial as unknown as DaemonCableHost, 'localClock').mockReturnValue({ ...(side.dial as unknown as DaemonCableHost).localClock(), h24: false })
+      const at = async (side: Side, ...choices: unknown[]) => {
+        held[side.machineId] = choices
+        side.listener.limits()
+        await settle()
+      }
+      await vi.advanceTimersByTimeAsync(6_000)
+      return { p, pressed, at }
+    }
+
+    it('reads, rings once and is pressed on A\'s dials as on its own computer, whose accounts are switched', async () => {
+      const { p, pressed, at } = await limited()
+      await at(p.b, offer(p.b))
+      const row = onlyRow(p.pro)
+      expect(row).toMatchObject({ act: 'm', text: LINE, opts: CHOICES, where: expect.stringContaining('Studio') })
+      expect(onlyRow(p.round)).toMatchObject({ act: '', text: LINE })
+      expect([ringsOn(p.pro), ringsOn(p.round)]).toEqual([1, 1])
+      p.pro.say({ t: 'needs.pick', id: row.id, key: 'stop' })
+      await settle()
+      expect(pressed).toEqual({ [A]: [], [B]: [{ agentId: agentOf(p.b, 1), stop: LIMIT, action: 'switch', to: 'id-personal', mayEnd: 0 }] })
+      await at(p.b)
+      expect([rowsOn(p.pro), rowsOn(p.round)]).toEqual([[], []])
+      expect([...p.a.logs, ...p.b.logs].join()).not.toMatch(/Personal|id-work|id-personal/)
+    })
+
+    it('is a question on the round dial, whose answer switches there', async () => {
+      const { p, pressed, at } = await limited()
+      await at(p.b, offer(p.b))
+      p.round.say({ t: 'question.read', agentId: onlyRow(p.round).agentId, requestId: 'read' })
+      await settle()
+      const state = p.round.heard.find(({ t }) => t === 'question.state')!
+      expect(state).toMatchObject({ ok: true, questions: [{ q: LINE, options: CHOICES.map(({ label }) => label) }] })
+      p.round.say({ t: 'answer.reviewed', agentId: state.agentId, requestId: 'send', token: state.token, choices: [1] })
+      await settle()
+      expect(p.round.heard.find(({ t }) => t === 'answer.receipt')).toMatchObject({ ok: true })
+      expect(pressed[B]).toEqual([expect.objectContaining({ action: 'switch', to: 'id-personal' })])
+      expect(p.b.core.questions.answerReviewed).not.toHaveBeenCalled()
+    })
+
+    it.each<[string, (side: Side, at: (side: Side, ...choices: unknown[]) => Promise<void>) => Promise<void>]>([
+      ['the menu, the stop\'s report, then the choice', async (side, at) => {
+        asks(side, 'm_1', MENU); await settle()
+        side.listener.quota({ engine: 'claude', sessionId: `s-${side.machineId}-1`, kind: 'session', resets: resetsAt() }); await settle()
+        await at(side, offer(side))
+      }],
+      ['the report, then the choice, then the menu', async (side, at) => {
+        side.listener.quota({ engine: 'claude', sessionId: `s-${side.machineId}-1`, kind: 'session', resets: resetsAt() }); await settle()
+        await at(side, offer(side))
+        asks(side, 'm_1', MENU); await settle()
+      }],
+      ['the menu alone, then the choice', async (side, at) => {
+        asks(side, 'm_1', MENU); await settle()
+        await at(side, offer(side))
+      }],
+    ])('rings a dial of either computer once for one limit: %s', async (_, steps) => {
+      for (const which of ['a', 'b'] as const) {
+        const { p, at } = await limited()
+        await steps(p[which], at)
+        for (const dial of [p.pro, p.round]) expect([which, rowsOn(dial).map(({ text }) => text), ringsOn(dial)]).toEqual([which, [LINE], 1])
+        expect(onlyRow(p.pro).opts).toEqual([CHOICES[0], { key: 'wait', label: expect.stringMatching(/^Wait till /) }])
+        await p.stop()
+      }
+    })
+
+    it('a limit\'s row says its time in the clock of the dial\'s own computer', async () => {
+      const { p, at } = await limited()
+      vi.mocked((p.a.dial as unknown as DaemonCableHost).localClock).mockReturnValue({ h24: true } as never)
+      p.b.listener.quota({ engine: 'claude', sessionId: `s-${B}-2`, kind: 'session', resets: resetsAt() })
+      await settle()
+      expect(onlyRow(p.pro).text).toBe('Usage limit reached · Resets 15:45')
+      turnStarts(p.b, 2)
+      await settle()
+      await at(p.b, offer(p.b))
+      expect(onlyRow(p.pro).text).toBe('Work hit its limit (resets 15:45)')
+      expect(posts(p.b).flatMap(({ rows }) => (rows as Card[]).map(({ line }) => line)).join()).not.toContain('15:45')
+    })
   })
 
   // Its engine typed in that shell again: no card says so, and the list that would is built where a dial is.

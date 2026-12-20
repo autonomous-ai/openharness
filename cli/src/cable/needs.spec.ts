@@ -45,8 +45,10 @@ function desk(cards: NeedCard[] = [], rules = OFF, times = NO_TIMES) {
     remote: [] as RemoteNeed[],
     /** Their own Needs you rows shown here (#5683). */
     remoteRows: [] as RemoteRowNeed[],
+    zone: { h24: false, offsetMin: (_at: number): number => 0 },
   }
   const needs = new Needs({
+    zone: () => state.zone,
     cards: () => state.cards,
     remote: () => state.remote,
     remoteRows: () => state.remoteRows,
@@ -1398,21 +1400,12 @@ describe("the row of an agent at its account's limit (#5661)", () => {
       expect(on(needs, true)).toEqual(before)
     })
 
-    it('the choice answered, neither the menu nor the quota row comes back', () => {
+    it('the choice answered or over, neither the menu nor the quota row comes back', () => {
       const { needs, quota, menu } = plugged()
       quota(); menu()
-      needs.choice('a1', ask())
-      needs.choiceClosed('a1', STOP, true)
-      expect(needs.rows()).toEqual([])
-    })
-
-    it('the choice gone with no answer, both are as they were, and ring no more', () => {
-      const { needs, quota, menu } = plugged()
-      quota(); menu()
-      const before = needs.rows()
       needs.choice('a1', ask())
       needs.choiceClosed('a1', STOP)
-      expect(needs.rows()).toEqual(before)
+      expect(needs.rows()).toEqual([])
     })
   })
 

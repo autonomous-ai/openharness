@@ -49,7 +49,7 @@ export interface RemoteChange { rang: RemoteCard[]; shown: RemoteCard[]; closed:
 /** Another machine's own Needs you row as this host shows it, its fields as RemoteCard's and its card's. */
 export interface RemoteRow extends Rung {
   row: string; machineId: string; id: string; kind: RowKind; line: string; where: string
-  act: NoticeRowCard['act']; opts?: MenuOpt[]; pick?: boolean
+  act: NoticeRowCard['act']; opts?: MenuOpt[]; pick?: boolean; times?: NoticeRowCard['times']
   /** The id here of the row it took the place of, resolved once the whole post is applied, while that row is held. */
   replaces?: string
   agentId: string; agent: NoticePostCard['agent']; sound: boolean; at: number
@@ -487,10 +487,10 @@ function closedSince(kept: Map<string, Map<string, number>>, machineId: string, 
   return at !== undefined && now - at < CLOSED_KEEP_MS
 }
 
-function remoteRow(machineId: string, { id, kind, line, where, act, opts, pick, sound, agent }: NoticeRowCard, row: string,
+function remoteRow(machineId: string, { id, kind, line, where, act, opts, pick, times, sound, agent }: NoticeRowCard, row: string,
   agentId: string, at: number, made: number | undefined, ring: Rung['ring']): RemoteRow {
   return {
-    row, machineId, id, kind, line, where, act, ...(opts !== undefined && { opts }), ...(pick !== undefined && { pick }),
+    row, machineId, id, kind, line, where, act, ...(opts !== undefined && { opts }), ...(pick !== undefined && { pick }), ...(times && { times }),
     agentId, agent, sound, at, ...(made !== undefined && { made }), ...(ring !== undefined && { ring }),
   }
 }

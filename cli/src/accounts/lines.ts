@@ -1,5 +1,5 @@
 import { dialText } from '../cable/dialText.js'
-import { resetWhen } from '../cable/quotaStop.js'
+import { resetWhen, SAID_GROWS, timesSaid, type SaidTime } from '../cable/quotaStop.js'
 import { roundDrawable } from '../cable/roundGlyphs.js'
 import type { AccountEngine, AccountState, SwitchWhy } from './types.js'
 
@@ -27,7 +27,8 @@ export interface ChoiceParts extends Pick<AccountState, 'show' | 'why' | 'resets
 }
 /** Claude Code's own limit menu, open in the agent's pane: `resets` is the time it waits for, where it says one. */
 export interface ChoiceMenu { resets?: number }
-export interface ChoiceWords { line: string; opts: { key: 'stop' | 'wait'; label: string }[] }
+/** [times]: those the line and the labels say. */
+export interface ChoiceWords { line: string; opts: { key: 'stop' | 'wait'; label: string }[]; times: SaidTime[] }
 /** A switch would only be refused again, or may have been made. */
 const NO_SWITCH: ReadonlySet<SwitchWhy> = new Set(['signed_out', 'no_room', 'other_copy', 'unsure'])
 type Clock = Parameters<typeof resetWhen>[2]
@@ -65,7 +66,8 @@ export function choiceWords(parts: ChoiceParts, now: number, clock: Clock, menu?
   // A press goes to the account its button names, so one without a name has none.
   const goes = engine === 'claude' && to && show !== 'none' && !(why && NO_SWITCH.has(why))
   return {
-    line: fitted(line, from, to),
+    line: fitted(line, from, to, resets),
+    times: timesSaid([parts.resetsAt, menu?.resets], now, clock),
     opts: why === 'lab_refused' ? [{ key: 'stop', label: label(`Go back${from && ` to ${from}`}`) }]
       : goes ? [{ key: 'stop', label: label(`Switch to ${to}`) }, wait] : [wait],
   }
@@ -74,11 +76,13 @@ export function choiceWords(parts: ChoiceParts, now: number, clock: Clock, menu?
 /** A name as any dial draws it: the round one refuses a whole question over one letter it cannot. */
 const said = (name = ''): string => roundDrawable(dialText(name, LINE_MAX))
 
-/** The line within LINE_MAX, the longer name cut a letter at a time: what it says beside the names is never cut. */
-function fitted(line: (from: string, to: string) => string, from: string, to: string): string {
+/** The line within LINE_MAX, also as another computer's clock says its time [resets], the longer name cut a letter at a
+ *  time: what it says beside the names is never cut. */
+function fitted(line: (from: string, to: string) => string, from: string, to: string, resets: string): string {
   const names = [[...from], [...to]]
   const text = (): string => line(names[0]!.join('').trimEnd(), names[1]!.join('').trimEnd())
-  while (Buffer.byteLength(text(), 'utf8') > LINE_MAX) {
+  const fits = (said: string): boolean => Buffer.byteLength(said, 'utf8') + (resets && said.includes(resets) ? SAID_GROWS : 0) <= LINE_MAX
+  while (!fits(text())) {
     const longer = names[0]!.length >= names[1]!.length ? names[0]! : names[1]!
     if (longer.length <= 1) break
     longer.pop()

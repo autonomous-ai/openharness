@@ -1,11 +1,12 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
+import { inClock } from '../cable/quotaStop.js'
 import { roundDrawable } from '../cable/roundGlyphs.js'
 import { choiceWords, LABEL_MAX, LINE_MAX, type ChoiceMenu, type ChoiceParts, type ChoiceWords } from './lines.js'
 
 /** What a dial says of an agent at its account's limit, from its state to the words. */
 const { now: NOW, cases: CASES } = JSON.parse(readFileSync(new URL('./__fixtures__/lines.json', import.meta.url), 'utf8')) as
-  { now: number; cases: ({ name: string; parts: ChoiceParts; menu?: ChoiceMenu } & ChoiceWords)[] }
+  { now: number; cases: ({ name: string; parts: ChoiceParts; menu?: ChoiceMenu } & Omit<ChoiceWords, 'times'>)[] }
 /** A computer at UTC, on a 12-hour clock. */
 const UTC = { h24: false, offsetMin: () => 0 }
 const CHOICE: ChoiceParts = { engine: 'claude', show: 'choice', from: 'Personal', to: 'Work', computer: 'Mac Studio', resetsAt: Date.UTC(2026, 11, 14, 15, 45) }
@@ -16,7 +17,7 @@ const words = (over: Partial<ChoiceParts>, clock = UTC, menu?: ChoiceMenu): Choi
 
 describe("a dial's words for an agent at its account's limit (#5661)", () => {
   it.each(CASES.map(({ name, ...of }) => [name, of] as const))('%s', (_, { parts, menu, line, opts }) => {
-    expect(choiceWords(parts, NOW, UTC, menu)).toEqual({ line, opts })
+    expect(choiceWords(parts, NOW, UTC, menu)).toMatchObject({ line, opts })
   })
 
   it.each<ChoiceParts['show']>(['waiting', 'moving', 'moved'])('asks nothing while it is %s', (show) => {
@@ -32,11 +33,21 @@ describe("a dial's words for an agent at its account's limit (#5661)", () => {
     expect(words({}, east, { resets: CHOICE.resetsAt })).toEqual({
       line: 'Personal hit its limit (resets 22:45)',
       opts: [{ key: 'stop', label: 'Switch to Work' }, { key: 'wait', label: 'Wait till 22:45' }],
+      times: [{ at: CHOICE.resetsAt, said: '22:45' }, { at: CHOICE.resetsAt, said: '22:45' }],
     })
   })
 })
 
 describe('words too long for a dial', () => {
+  it('cuts the names to fit the clock of a dial on another computer too, where the time is longer', () => {
+    const at = Date.UTC(2026, 11, 14, 15, 45), here = { h24: true, offsetMin: () => -10 * 60 }, there = { h24: false, offsetMin: () => -3 * 60 }
+    const { line, times } = words({ from: LONG, to: LONG, commands: 12, resetsAt: at }, here)
+    const told = inClock(line, times, NOW, there)
+    expect(line).toContain('(resets 05:45)')
+    expect(told).toMatch(/ hit its limit \(resets 12:45 pm\) · 12 background commands will stop$/)
+    expect(bytes(told)).toBeLessThanOrEqual(LINE_MAX)
+  })
+
   it('cuts the names, never that background commands will stop', () => {
     const { line } = words({ from: LONG, to: LONG, commands: 12, resetsAt: Date.UTC(2026, 11, 28, 15, 45) })
     expect(bytes(line)).toBeLessThanOrEqual(LINE_MAX)

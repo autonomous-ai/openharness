@@ -29,6 +29,9 @@ import type { Account, AccountEngine, AccountState, Cooldown, Heard, Identity, S
 import { createStopWatch } from '../accounts/watch.js'
 import { openDaemon, whereFor, type Daemon } from '../agentClient/daemon.js'
 import type { AgentView, Asker, CoreApi, ServiceRequest, ServiceRequests } from '../core/api.js'
+import { askDevices } from '../devices/listenerClient.js'
+import { wakeDevices } from '../devices/notice.js'
+import { readAccountDials } from '../lib/accountDial.js'
 import { accountHome } from '../lib/accountHome.js'
 import { errorKind } from '../lib/log.js'
 import { loginShellAnswers } from '../lib/loginShellEnv.js'
@@ -45,6 +48,8 @@ const ASK_WAIT_MS = 1_000
 const ASKED_FOR_STOP_MS = 10 * 60_000
 /** How long a list waits for the engines: the core gives up on an answer after 30 s (core/serviceLinks.ts). */
 const READ_WAIT_MS = 20_000
+/** How long the dials' process may take to start, for a limit that a dial elsewhere is to show. */
+const WAKE_MS = 5_000
 const INVALID = { error: 'INVALID_REQUEST' }
 
 /** For this computer's person alone, at it or at another of theirs. `owner` is also true for who it is shared with. */
@@ -60,6 +65,8 @@ export interface AccountsDeps extends Pick<ExchangeDeps, 'machines' | 'linked' |
   door: CoreDoor
   /** This computer's own daemon. */
   local(): Promise<Daemon>
+  /** Has the dials' process read `accounts_choices` again: its answer has changed. */
+  tellDials(): Promise<void>
   home: string
   now(): number
 }
@@ -74,6 +81,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     identities = createIdentities({ readText: settingsThere, env }),
     rows = async () => core.agents.all(), connected = Promise.resolve(), reconnected = () => {},
     local = () => openDaemon(whereFor(undefined)),
+    tellDials = () => tellLimits(core.dataDir),
     machines = () => accountMachines(), linked = isLinked, open = (machineId: string) => openDaemon(whereFor(undefined), machineId),
   } = deps
   // The core's own id, as the usage service has it: an account by another id is one that usage_read doesn't know.
@@ -91,7 +99,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   /** The last stop of each agent that was counted as offered another account. */
   const offeredStop = new Map<string, string>()
   /** Counts a stop. One from before this process was counted by the one that heard it. */
-  const countStop = (what: 'offered' | 'all_limited', stop: Stop): void => { if (stop.at >= started) core.count(`account_${what}_${stop.engine}`) }
+  const countStop = (what: 'offered' | 'all_limited', stop: Stop): void => { if (stop.at >= started) core.count?.(`account_${what}_${stop.engine}`) }
   /** The agents that run here, as the core last told of each. */
   const running = new Map<string, AgentView>()
   const choices = createChoices({
@@ -148,7 +156,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
       inConversation(agentId)
       mark(agentId)
     },
-    ended: (engine, by, end) => { core.count(`account_switch_${engine}_${by}_${end}`) },
+    ended: (engine, by, end) => { core.count?.(`account_switch_${engine}_${by}_${end}`) },
   })
   /** The agents whose switch has something to say, and may hear the end of a turn. */
   const switched = new Set<string>()
@@ -298,6 +306,24 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   function mark(agentId: string): void {
     const row = running.get(agentId), state = stateOf(agentId)
     if (row) core.agents.publishFrame?.(row, state ? { accountState: state } : {})
+    toldDials()
+  }
+
+  /** What the dials may show: the open choices, and the switches the lab refused, which are answered and can be taken back. */
+  const asking = () => ({ choices: choices.all().flatMap(choiceShown), refused: [...switched].flatMap(refusedShown) })
+
+  let dialsTold = JSON.stringify({ choices: [], refused: [] }), telling = false
+  /** Tells the dials once for all that one turn of the loop changes, and nothing where they have it. */
+  function toldDials(): void {
+    if (telling) return
+    telling = true
+    setImmediate(() => {
+      telling = false
+      const now = JSON.stringify(asking())
+      if (now === dialsTold) return
+      dialsTold = now
+      tellDials().catch((error: unknown) => { log(`dials not told · ${errorKind(error)}`) })
+    })
   }
 
   /** A choice is for the conversation its agent is in, and so is what came of it. While a switch is under way, only its end says
@@ -338,7 +364,14 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     const shown = stateOf(agentId)!
     if (isUnderWay(shown)) return []
     const named = (id: string | undefined) => nameOf(store.list(engine).find((account) => account.id === id))
-    return [{ agentId, state: shown, from: named(state.from), to: key ? nameOf(store.known(engine, key)) : named(shown.to ?? state.to), codex }]
+    return [{ agentId, engine, state: shown, from: named(state.from), to: key ? nameOf(store.known(engine, key)) : named(shown.to ?? state.to), codex }]
+  }
+
+  function refusedShown(agentId: string): Record<string, unknown>[] {
+    const state = switcher.state(agentId), engine = running.get(agentId)?.engine
+    if (state?.why !== 'lab_refused' || !state.stop || !isEngine(engine)) return []
+    const named = (id: string | undefined) => nameOf(store.list(engine).find((account) => account.id === id))
+    return [{ agentId, engine, state, from: named(state.from), to: named(state.to) }]
   }
 
   const all = (): Account[] => ENGINES.flatMap((engine) => store.list(engine))
@@ -440,6 +473,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     if (!changed) return { error: 'NOT_FOUND' }
     exchange.send({ shared: changed })
     choices.again()
+    toldDials()
     // From memory, so that a name shows at once: only what nobody has read since the service started is.
     const failures = createFailures()
     const unread = all().filter((account) => !seen.has(account.id))
@@ -567,9 +601,23 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
       if (payload.cooldowns !== undefined) choices.again()
       return { ...answer }
     }),
-    ...own('accounts_choices', () => ({ choices: choices.all().flatMap(choiceShown) })),
+    ...own('accounts_choices', asking),
     ...own('accounts_switch', switchAgent),
   }
+}
+
+/** The dials' process reads the limits as it starts, so one that isn't there is started only where another of the person's
+ *  computers has a dial. */
+async function tellLimits(dataDir: string): Promise<void> {
+  let why = ''
+  const tell = async (): Promise<void> => {
+    why = ''
+    await askDevices(dataDir, { type: 'limits' }, { why: (reason) => { why = reason } })
+  }
+  await tell()
+  // It is there, and did not hear: nothing else would say it again.
+  if (why && why !== 'no listener') await tell()
+  if (why === 'no listener' && readAccountDials(dataDir).hosts.length > 0) await wakeDevices(dataDir, WAKE_MS)
 }
 
 const log = (line: string): void => console.log(`[accounts] ${line}`)

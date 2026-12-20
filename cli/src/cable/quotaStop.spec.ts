@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { ADDED_ROWS, AT_A, AT_C, AT_E, ISSUE_ROWS, NOT_A_STOP, QUOTA_CASES } from './__fixtures__/quotaStops.js'
-import { isQuotaStop, QUOTA_TEXT_MAX, quotaLine, quotaStop } from './quotaStop.js'
+import { inClock, timesSaid, isQuotaStop, QUOTA_TEXT_MAX, quotaLine, quotaStop } from './quotaStop.js'
 
 const at7 = (): number => 420
 const h24 = { h24: true, offsetMin: at7 }
@@ -180,3 +180,22 @@ describe('quotaStop', () => {
   })
 })
 
+describe('a row of another computer, in this one\'s clock (#5661)', () => {
+  const NOW = Date.UTC(2026, 11, 20, 5, 0), AT = Date.UTC(2026, 11, 20, 8, 45)
+  const utc = { h24: false, offsetMin: () => 0 }, hanoi = { h24: true, offsetMin: () => 420 }
+
+  it.each<[string, string, number[], string]>([
+    ['the line of a limit', 'Work hit its limit (resets 8:45 am)', [AT], 'Work hit its limit (resets 15:45)'],
+    ['a label', 'Wait till 8:45 am', [AT], 'Wait till 15:45'],
+    ['two times, each once', '8:45 am · 3:45 pm', [AT, AT + 7 * 3_600_000], '15:45 · 22:45'],
+    ['another day there', 'Resets Mon 8:45 pm', [AT + 36 * 3_600_000], 'Resets Tue 03:45'],
+    ['no time of its own', 'Out of credits', [AT], 'Out of credits'],
+    ['the end of a longer time', 'at 18:45 am', [AT], 'at 18:45 am'],
+  ])('%s', (_, text, moments, want) => {
+    expect(inClock(text, timesSaid(moments, NOW, utc), NOW, hanoi)).toBe(want)
+  })
+
+  it('with no times it is as it was told', () => {
+    expect(inClock('Resets 8:45 am', timesSaid([undefined], NOW, utc), NOW, hanoi)).toBe('Resets 8:45 am')
+  })
+})

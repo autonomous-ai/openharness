@@ -100,14 +100,14 @@ import { createZellijAdapter, createZellijOuter, zellijFinder } from '../cable/h
 import { createEngineTally } from '../cable/engineTally.js'
 import { createVscodeExtensionSetup } from '../cable/vscodeExtensionSetup.js'
 import { noticeSummary } from '../cable/dialText.js'
-import { Needs, questionRowId, QUOTA_ROW_ID, QUOTA_TURN_MS, STOPPED_LINE, STOPPED_ROW_ID, type MenuPick, type NeedRow } from '../cable/needs.js'
+import { Needs, questionRowId, QUOTA_ROW_ID, QUOTA_TURN_MS, STOPPED_LINE, STOPPED_ROW_ID, type ChoicePick, type MenuPick, type NeedRow } from '../cable/needs.js'
 import { NEEDS_FILE, NeedsFile } from '../cable/needsFile.js'
 import { paneAgent, PaneDelivery } from '../cable/paneDelivery.js'
 import { NoticeFile, NOTICES_FILE } from '../cable/noticeFile.js'
 import { NoticeReminder, type RemindNo } from '../cable/noticeReminder.js'
 import { clarifies, NOTICE_RULES } from '../cable/noticeRules.js'
 import { listedAgent, noticeAnswered, noticeKeys, Notices, NOTICES_PENDING_MAX, type NeedCard, type NoticeCaller, type NoticeOffer, type NoticeOutcome, type PinAnswer, type ReplyPin } from '../cable/notices.js'
-import { quotaLine, quotaStop, type QuotaStop } from '../cable/quotaStop.js'
+import { quotaLine, quotaStop, timesSaid, type QuotaStop } from '../cable/quotaStop.js'
 import { limitMenu, menuCard, type LimitMenu, type MenuKey } from '../cable/limitMenu.js'
 import type { ReviewQuestion } from '../cable/questionInbox.js'
 import { ReplySends } from '../cable/replySends.js'
@@ -160,7 +160,8 @@ import type { UnreadNotification } from '../lib/notificationRead.js'
 import { tmuxFinder } from '../lib/binaryFinder.js'
 import { VERSION } from '../version.js'
 import { createPartGuard } from './devicesGuard.js'
-import { attachHandler, dialStream, frontHandler, noticeDoneHandler, noticeHandler, noticeListHandler, notifyHandler, nudgeHandler, orcaFrontHandler, quotaHandler, tabHandler, tabsStream, threadHandler, lockHandler, unlockHandler, type DevicesListener, type ListenerHandler, type ListenerStreamHandler, type NoticeReply, type NoticeWho, type NudgeAnswer, type NudgeAsk } from './devicesListener.js'
+import { DeviceLimits, type DeviceLimitsDeps } from './devicesLimits.js'
+import { attachHandler, dialStream, frontHandler, noticeDoneHandler, noticeHandler, noticeListHandler, notifyHandler, nudgeHandler, orcaFrontHandler, quotaHandler, tabHandler, tabsStream, threadHandler, limitsHandler, lockHandler, unlockHandler, type DevicesListener, type ListenerHandler, type ListenerStreamHandler, type NoticeReply, type NoticeWho, type NudgeAnswer, type NudgeAsk } from './devicesListener.js'
 import { answerNotice, answerRow, deviceNoticeRequests, laneAsks, postAgent, postCard, type RowPresses } from './devicesNotices.js'
 import { FLEET_FALLBACKS, FLEET_UNAVAILABLE, startFleet, type Fleet } from './fleet.js'
 import { TURN_NO_ROUTE, TURN_UNANSWERED } from './fleetRouter.js'
@@ -249,6 +250,9 @@ export interface DevicesDeps {
    *  (services/inline.ts). Elsewhere inside the core's process (`HARNESSD_SERVICES=none`, Harness OS) there is none, so
    *  the core's process opens no socket for the devices, and the dial follows no app in front there. */
   listen?: (handlers: Readonly<Record<string, ListenerHandler | ListenerStreamHandler>>, log: (line: string) => void) => Promise<DevicesListener | null>
+  /** Asks the accounts service (services/devicesLimits.ts `askAccounts`), for the agents at their account's limit. Given by
+   *  whoever gives `listen`; with none no such agent has a row of its own. */
+  accounts?: DeviceLimitsDeps['ask']
   /** For this service's tests: how an agent's tty and its process's start are read; `ps` by default
    *  (cable/hosts/tabs.ts). */
   tty?: (pid: number) => Promise<TabTty | undefined>
@@ -2817,7 +2821,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
    *  second, and each row asks where its agent is and its engine. */
   let rowEntries: ReadonlyMap<string, HostEntry> = new Map()
   // The rows of the dials that say `needs` (cable/needs.ts), read for one alone. Typed, as the notices are.
+  /** This computer's clock, as its dials say a time. */
+  const dialZone = () => ({ h24: cableHost.localClock().h24, offsetMin: localOffsetMin })
   const needs: Needs = new Needs({
+    zone: dialZone,
     cards: () => notices.needCards(),
     remote: () => remote.cards().filter(({ agentId }) => !remoteAsks(agentId))
       .map((card) => ({ card, machine: machineName(card.machineId), newAt: remoteNewAt(card) })),
@@ -2883,9 +2890,14 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
    *  under its lock and types the row only when the menu is still there as it was read: one pick a row (needs.pick), so it
    *  types once. Its log line holds fixed words. The pick, none when it was not taken: it is counted where the person
    *  pressed (Decision 8). */
-  const menuPicked = (id: string, key: MenuKey): MenuPick | undefined => {
+  const menuPicked = (id: string, key: MenuKey): MenuPick | ChoicePick | undefined => {
     const pick = needs.pick(id, key)
     if (!pick) return undefined
+    // An agent's limit (#5661): its account is switched, or it waits. The row goes once the accounts say so.
+    if ('stop' in pick) {
+      void limits.press(pick).then((taken) => { needs.picked(id, taken) })
+      return pick
+    }
     if (pick.key === 'upgrade') {
       log('[device] limit menu · upgrade')
       needsChanged()
@@ -2911,7 +2923,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     if (pick.key !== 'upgrade') {
       count((usage) => {
         usage.used()
-        usage.answeredOnDial(questionWait(pick.agentId, pick.requestId))
+        if (!('stop' in pick)) usage.answeredOnDial(questionWait(pick.agentId, pick.requestId))
       })
     }
     return true
@@ -2981,6 +2993,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   deps.onFirstView?.(() => {
     for (const run of heldWaiting.splice(0)) count(run)
     agentsKnown()
+    if (deps.accounts) void limits.read()
     needsChanged()
   })
   /** This computer's machine id, which another computer checks against its sealed session's. */
@@ -4932,14 +4945,19 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
    *  the stop on the dials as quotaMarked has it. [ring]: where its ring is counted from, as its caller knows it. Its log
    *  line holds fixed words alone: the stop's text and its ids are the person's. The row's line. */
   const quotaStopped = (agentId: string, stop: QuotaStop, engine: 'claude' | 'codex', host: string, session: string | undefined, card: boolean, ring: DialRingFailedSource): string => {
-    const line = quotaLine(stop, Date.now(), { h24: cableHost.localClock().h24, offsetMin: localOffsetMin })
+    const line = quotaLine(stop, Date.now(), dialZone())
     const rings = (): boolean => {
       let sounds = false
       part.call('notices', () => { sounds = notices.sounds(agentId, line) })
       return sounds
     }
-    const said = needs.quota(agentId, { line, host, session, rings })
+    const said = needs.quota(agentId, { line, times: timesSaid([stop.resets], Date.now(), dialZone()), host, session, rings })
     log(`[device] quota · ${engine} · ${stop.kind} · ${said}`)
+    limitSaid(agentId, line, said, card, ring)
+    return line
+  }
+  /** What becomes of the ring and of the failed turn's card as that agent's quota row, or its limit's, was made. */
+  const limitSaid = (agentId: string, line: string, said: ReturnType<Needs['quota']>, card: boolean, ring: DialRingFailedSource): void => {
     // Its turn's one ring, from where the agent runs, so the order of this and its turn's card cannot change it, and the
     // person with it as at its error's ring (failedRing): an outside agent's rule, else its tile on the window in front. A
     // quiet row rings nothing but names the kind of a ring that turn's error made (the ring counts, decided question 4), and
@@ -4948,16 +4966,41 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       const entry = rowEntries.get(agentId)
       rung((rings) => rings.failedRang(agentId, ring, 'quota', entry ? outsidePresent(entry) : alreadyOnScreen(agentId)))
     } else if (said !== 'same') rung((rings) => rings.failedKind(agentId, 'quota'))
-    if (said === 'same') return line
+    if (said === 'same') return
     // Its turn's card was told the dials already, within QUOTA_TURN_MS, or none of its turn was or is to come (no turn under
     // way: a report past its window, or of a turn the dials never heard): the row, made just now and so within its own
     // window, takes its place. A card still to come is told so as it comes (quotaMarked). The row's frame follows, read by
     // then.
-    const ends = endNew(agentId) !== undefined
-    if (!card && (ends || !(began.has(agentId) || ended.has(agentId)))) endReplaced(agentId, line, needs.quotaNew(agentId)!, ends)
+    const ends = endNew(agentId) !== undefined, row = needs.quotaNew(agentId)
+    if (!card && row && (ends || !(began.has(agentId) || ended.has(agentId)))) endReplaced(agentId, line, row, ends)
     needsChanged()
-    return line
   }
+  /** The agents at their account's limit (#5661): each row in the place of its quota row, its ring as that one's. */
+  const limits = new DeviceLimits({
+    ask: deps.accounts ?? (async () => { throw Object.assign(new Error('no accounts here'), { code: 'NO_ACCOUNTS' }) }),
+    shown: (agentId, engine, ask) => {
+      const { line } = ask.words()
+      const rings = (): boolean => {
+        let sounds = false
+        part.call('notices', () => { sounds = notices.sounds(agentId, line) })
+        return sounds
+      }
+      const said = needs.choice(agentId, { ...ask, host: 'harness', rings })
+      if (said !== 'same') log(`[device] limit · ${engine} · ${said}`)
+      limitSaid(agentId, line, said, false, 'harness')
+      needsChanged()
+    },
+    gone: (agentId, stop) => {
+      needs.choiceClosed(agentId, stop)
+      log('[device] limit · closed')
+      needsChanged()
+    },
+    computer: () => core.machine.name(),
+    now: Date.now,
+    clock: dialZone,
+    after: timerIn('notices'),
+    log,
+  })
   /** A stop the harness-device plugin's hook reported: the row of the agent its session names, found as its notice is. A
    *  session no list holds, the core's view read once more, has no agent a row could name, nor a next turn that would clear
    *  it. */
@@ -5120,6 +5163,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       part.call('notices', () => { answer = nudged(ask) })
       return answer
     }),
+    limits: limitsHandler(() => { void limits.read() }),
     quota: quotaHandler((who, stop) => part.call('notices', () => quotaReported(who, stop))),
     unlock: unlockHandler(() => part.call('dial', () => cable.wake())),
     lock: lockHandler(() => part.call('dial', () => cable.sleep())),
@@ -5200,8 +5244,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     if (menu) {
       // Claude Code's usage-limit menu (#5326): on a dial that picks, the agent's one card, as it stands for the stop and
       // answers it; a dial that does not keeps the quota row as it was (Needs.pane).
-      const { opts, line } = menuCard(menu.read, Date.now(), { h24: cableHost.localClock().h24, offsetMin: localOffsetMin })
-      const said = needs.pane(agentId, requestId, line, 'question', { menu: { question: menu.question, labels: menu.read.labels, opts } })
+      const { opts, line } = menuCard(menu.read, Date.now(), dialZone())
+      const said = needs.pane(agentId, requestId, line, 'question', { menu: { question: menu.question, labels: menu.read.labels, opts, resets: menu.read.resets,
+        times: timesSaid([menu.read.resets], Date.now(), dialZone()) } })
       // Its ring is its stop's, counted as quotaStopped counts that row's: one failed turn of kind quota, which the stop's
       // report coming after it joins. In that row's place it is that ring, counted already ('same'). Quiet, or rung only on
       // a dial elsewhere, it names the kind of a ring that turn's error made.
@@ -5374,7 +5419,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // A tool card is a step for a `steps-v1` device and nothing for any other: the session drops it. A deleted agent's
     // failure leaves the round dial's drawer as an opened one does: kept, it came back at every attach until a tap on it.
     const gone = (frame as { type?: string; payload?: { agentId?: unknown; stoppedIn?: unknown } })
-    if (gone.type === 'agent_deleted' && typeof gone.payload?.agentId === 'string') { const deleted = gone.payload.agentId; rung((rings) => rings.left(deleted)); paneStopped(gone.payload.agentId, gone.payload.stoppedIn); turnEngines.delete(gone.payload.agentId); failureOpened(gone.payload.agentId); stoppedGone(gone.payload.agentId, 'place'); latestUpdate.delete(gone.payload.agentId); began.delete(gone.payload.agentId); clearRang(gone.payload.agentId); clearCard(gone.payload.agentId); clearNudged(gone.payload.agentId); ended.delete(gone.payload.agentId); endReplies(gone.payload.agentId, false); endNotice(gone.payload.agentId); questionsEnded(gone.payload.agentId, 'gone'); questionsOpen.delete(gone.payload.agentId); startsBehind.delete(gone.payload.agentId); needs.paneClosed(gone.payload.agentId); quotaGone(gone.payload.agentId, 'deleted'); needsChanged() }
+    if (gone.type === 'agent_deleted' && typeof gone.payload?.agentId === 'string') { const deleted = gone.payload.agentId; rung((rings) => rings.left(deleted)); paneStopped(gone.payload.agentId, gone.payload.stoppedIn); turnEngines.delete(gone.payload.agentId); failureOpened(gone.payload.agentId); stoppedGone(gone.payload.agentId, 'place'); latestUpdate.delete(gone.payload.agentId); began.delete(gone.payload.agentId); clearRang(gone.payload.agentId); clearCard(gone.payload.agentId); clearNudged(gone.payload.agentId); ended.delete(gone.payload.agentId); endReplies(gone.payload.agentId, false); endNotice(gone.payload.agentId); questionsEnded(gone.payload.agentId, 'gone'); questionsOpen.delete(gone.payload.agentId); startsBehind.delete(gone.payload.agentId); needs.paneClosed(gone.payload.agentId); quotaGone(gone.payload.agentId, 'deleted'); needs.choiceClosed(gone.payload.agentId); needsChanged() }
     const step = cableStepFor(frame as Parameters<typeof cableStepFor>[0])
     if (step) { inOrder(step.agentId, () => { void cable.turnStep(step.agentId, step.step) }); return }
     const event = cableEventFor(frame as Parameters<typeof cableEventFor>[0])
