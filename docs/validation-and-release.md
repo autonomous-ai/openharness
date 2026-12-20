@@ -301,6 +301,7 @@ A second failure is a real failure. A recorded flaky test is still a bug: its ow
 | Test | Job | Failed | Run |
 | --- | --- | --- | --- |
 | `hosts_started_together_serve_once` (`pty/tests/control.rs`): one of eight hosts started together exited with status 1 (`tests/control.rs:383`), on a PR that changed nothing under `pty/`; not seen in the 25 failed CI runs before it | `pty-checks` | 2026-11-24 | [45326642430](https://github.com/autonomous-ai/openharness/actions/runs/45326642430) |
+| `shows what each engine last held when its read could not be recorded` (`cli/src/lib/connectors/elsewhere.spec.ts`): one log line too many, `codex could not say what it holds: ConnectorError RECORD_EINVAL`, on a PR that changes neither the test nor `engineRuns.ts` (#5785) | `cli-core`, run locally on a Mac | 2026-12-20 | #5744 at `4c1bed4b64` |
 
 ### Suite details
 
