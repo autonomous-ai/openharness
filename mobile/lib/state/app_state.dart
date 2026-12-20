@@ -250,6 +250,10 @@ class AgentCreationAttempt {
   /// Nobody picked an account for it, so it starts on the one in use on its computer.
   bool _onAccountInUse = false;
 
+  /// Nothing started, as that account can't be told or its folder is gone.
+  bool get heldByAccount => _heldByAccount;
+  bool _heldByAccount = false;
+
   /// What the machine holds the request on — "Installing Kilo. The harness starts once it is
   /// installed." — from a `pending` answer that names one. Null when it holds nothing: then it is
   /// already starting the harness, and there is nothing left to cancel.
@@ -3093,9 +3097,8 @@ class AppNotifier extends ChangeNotifier {
       // not only the local one — a successful select IS the machine being reachable again, and
       // this is what lets a pending agent (captured below on disconnect) reattach automatically
       // instead of leaving the user stuck on the empty "select a machine" placeholder.
-      unawaited(_applyNodeStatus(machine, true));
+      unawaited(_applyNodeStatus(machine, true, isNewLine: true));
       unawaited(_loadMachineData(machine, force: true));
-      _accounts?.machineConnected(machineId);
       // `desk_changed` reaches the phone only over a machine's relay socket, so
       // one sent while no socket was up may have reached nobody. Another machine
       // connected already carried it. In a pocket the return reads it
@@ -3893,6 +3896,7 @@ class AppNotifier extends ChangeNotifier {
           prev.engineDisplayName != agent.engineDisplayName ||
           prev.engineIconHint != agent.engineIconHint ||
           prev.codexHome != agent.codexHome ||
+          prev.claudeHome != agent.claudeHome ||
           prev.parentAgentId != agent.parentAgentId ||
           prev.project != agent.project ||
           prev.gitContext != agent.gitContext ||
@@ -7467,7 +7471,7 @@ class AppNotifier extends ChangeNotifier {
 
   /// Clone: another agent of the same kind as [agentId], with a fresh conversation — fork minus the
   /// context. The desktop's `cloneAgent` (⌘⇧N): same machine, same project folder, same engine or
-  /// harness, Codex profile, named agent and permission mode, every one read off the agent's own
+  /// harness, account, named agent and permission mode, every one read off the agent's own
   /// frame. Nothing of the source is touched, so a clone works while the source is busy or has no
   /// conversation yet, where a fork would wait or refuse.
   ///
@@ -7520,7 +7524,8 @@ class AppNotifier extends ChangeNotifier {
       'engine': engine,
       if (cwd != null && cwd.isNotEmpty) 'cwd': cwd,
       'dsh': ?source.dsh,
-      if (engine == 'codex') 'codexHome': ?source.codexHome,
+      'codexHome': ?source.codexHome,
+      'claudeHome': ?source.claudeHome,
       'agent': ?source.namedAgent,
       'permissionMode': ?source.permissionMode,
       // Unrecorded is not "off": an older machine's agent clones the way a new one would open. A
@@ -7849,6 +7854,7 @@ class AppNotifier extends ChangeNotifier {
       if (_disposed || machineStates[machineId] != machine) {
         return 'The selected machine changed. Choose the machine again.';
       }
+      creation._heldByAccount = start.held != null;
       // Its tab may have filled up meanwhile.
       if (start.held ?? placementError() case final held?) return held;
       if (start.folder case final folder?) {
@@ -10268,7 +10274,12 @@ class AppNotifier extends ChangeNotifier {
     }
   }
 
-  Future<void> _applyNodeStatus(MachineState machine, bool online) async {
+  /// [isNewLine]: [machine]'s socket came up, which is how it is known to be on.
+  Future<void> _applyNodeStatus(
+    MachineState machine,
+    bool online, {
+    bool isNewLine = false,
+  }) async {
     if (_disposed) return;
     final machineId = machine.machine.machineId;
     final wasOnline = machine.nodeOnline;
@@ -10294,6 +10305,9 @@ class AppNotifier extends ChangeNotifier {
       _sharedAgents.computersChanged();
       // A socket waiting for this machine to come back need wait no longer ([_parkUntilOnline]).
       _pool?[machineId]?.wake('reported online');
+      if (isNewLine || wasOnline == false && _connectionReady(machineId)) {
+        _accounts?.machineConnected(machineId);
+      }
       if (wasOnline == false) {
         for (final pane in panesFor(machineId)) {
           pane.session?.transportLost(

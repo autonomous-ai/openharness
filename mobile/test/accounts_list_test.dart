@@ -229,7 +229,7 @@ void main() {
       final form = Object();
       f.controller.openFor(form, 'n');
       expect((f.reads('m'), f.reads('n')), (0, 1));
-      const unknown = (account: null);
+      const ({EngineAccount? account}) unknown = (account: null);
       expect(f.controller.startsOn('n', 'claude'), unknown);
       await f.answer('n', _list(newAgents: 'a'));
       expect(f.controller.startsOn('n', 'claude')?.account?.name, 'Work');
@@ -241,12 +241,24 @@ void main() {
       f.controller.machineConnected('n');
       f.controller.machineConnected('m');
       expect((f.reads('m'), f.reads('n')), (0, 2));
+      // Another may be in use by now.
+      expect(f.controller.startsOn('n', 'claude'), unknown);
+      await f.answer('n', const {'error': 'INTERNAL'});
+      expect(f.controller.startsOn('n', 'claude'), unknown);
+      unawaited(f.controller.openFor(form, 'n'));
+      var heard = unknown;
+      f.controller.addListener(
+        () => heard = f.controller.startsOn('n', 'claude') ?? unknown,
+      );
+      await f.answer('n', _list(newAgents: 'b'));
+      expect(heard.account?.name, 'Personal');
+      f.controller.machineConnected('n');
       await f.answer('n', const {'error': 'UNSUPPORTED'});
       expect(f.controller.startsOn('n', 'claude'), isNull);
 
       f.controller.openFor(form, 'm');
       f.controller.machineConnected('n');
-      expect((f.reads('m'), f.reads('n')), (1, 2));
+      expect((f.reads('m'), f.reads('n')), (1, 4));
       f.controller.closeFor(form);
       f.controller.machineConnected('m');
       expect(f.reads('m'), 1);

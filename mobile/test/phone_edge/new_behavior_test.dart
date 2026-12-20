@@ -859,7 +859,13 @@ void main() {
     expect(formRow(tester, 'profile').value, 'Reading…');
     await tapInView(tester, find.text('model'));
     await frames(tester);
-    expect(find.text('studio', findRichText: true), findsOneWidget);
+    expect(
+      tester
+          .widgetList<FindRow>(find.byType(FindRow))
+          .singleWhere((row) => row.title == 'OpenAI')
+          .detail,
+      'studio',
+    );
     expect(find.textContaining('Default', findRichText: true), findsNothing);
     // It comes while the sheet is open.
     conn.answers['accounts_list'] = accounts;
@@ -921,7 +927,7 @@ void main() {
       await tapInView(tester, find.text('Start'));
       await tester.pump(const Duration(seconds: 11));
       await frames(tester);
-      expect(find.text(line), findsOneWidget);
+      expect(find.text('✗ $line'), findsOneWidget);
       expect(find.byType(SnackBar), findsNothing);
       await close(tester, stays.app);
     },

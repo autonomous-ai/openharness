@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:harness_mobile/accounts/account_lines.dart';
+import 'package:harness_mobile/accounts/accounts_models.dart';
 import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/core/test_run.dart';
 import 'package:harness_mobile/state/app_state.dart';
@@ -75,7 +77,7 @@ class _ModelChooserState extends State<_ModelChooser> {
   final _search = TextEditingController();
   final _focus = FocusNode();
   GridModels? _catalog;
-  bool _loading = false;
+  bool _loading = false, _usageRead = false;
   String _query = '';
   late final _usage = ModelsMenuController(
     // An engine can use a different subscription on each computer. Only this
@@ -89,12 +91,32 @@ class _ModelChooserState extends State<_ModelChooser> {
   void initState() {
     super.initState();
     _usage.addListener(_changed);
-    if (!kUnderTest && widget.profileLabel == null) unawaited(_usage.refresh());
+    widget.notifier.addListener(_changed);
+    _readUsage();
     unawaited(_load());
   }
 
   void _changed() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    _readUsage();
+    setState(() {});
+  }
+
+  /// The account the agent starts on ([AccountsController.startsOn]), unless a profile was picked for it.
+  ({EngineAccount? account})? get _start => widget.profileLabel != null
+      ? null
+      : widget.notifier.accounts.startsOn(widget.machineId, widget.engine);
+
+  /// Reads what is used of the engine's own login there, once, where that is what the agent starts on.
+  void _readUsage() {
+    if (kUnderTest ||
+        _usageRead ||
+        widget.profileLabel != null ||
+        _start != null) {
+      return;
+    }
+    _usageRead = true;
+    unawaited(_usage.refresh());
   }
 
   Future<void> _load() async {
@@ -118,6 +140,7 @@ class _ModelChooserState extends State<_ModelChooser> {
 
   @override
   void dispose() {
+    widget.notifier.removeListener(_changed);
     _usage.removeListener(_changed);
     _usage.dispose();
     _search.dispose();
@@ -132,13 +155,22 @@ class _ModelChooserState extends State<_ModelChooser> {
         widget.notifier.stateOf(widget.machineId)?.machine.displayName ??
         'this computer';
     final title = modelSubscriptionLabel(widget.engine);
+    final accounts = widget.notifier.accounts;
     final usage = widget.profileLabel == null
         ? _usage.rows.where((row) => row['engine'] == widget.engine).firstOrNull
         : null;
-    final detail = [
-      '${widget.profileLabel ?? 'Default account'} on $machine',
-      if (usage?['status'] case final String status) status,
-    ].join(' · ');
+    final detail = switch (_start) {
+      null => [
+        '${widget.profileLabel ?? 'Default account'} on $machine',
+        if (usage?['status'] case final String status) status,
+      ],
+      (account: final account?) => [
+        '${accountTitle(account)} on $machine',
+        ?usageLine(account, accounts.usageOf(account), DateTime.now()),
+      ],
+      // Not known: no name, and no figure of another.
+      _ => [machine],
+    }.join(' · ');
     final catalog = _catalog;
     final notice = _loading
         ? 'Loading models…'

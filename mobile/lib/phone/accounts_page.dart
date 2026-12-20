@@ -158,6 +158,7 @@ class _ComputerAccounts extends StatelessWidget {
         Padding(
           padding: const EdgeInsets.fromLTRB(4, 22, 4, 0),
           child: Semantics(
+            container: true,
             header: true,
             child: Text(
               _name,
@@ -171,6 +172,7 @@ class _ComputerAccounts extends StatelessWidget {
         ),
         if (accounts.changeFailed(_id))
           Semantics(
+            container: true,
             liveRegion: true,
             child: _Line(changeError(_name), isError: true),
           ),
@@ -195,7 +197,8 @@ class _ComputerAccounts extends StatelessWidget {
               SettingsGroup(
                 children: [
                   for (final account in engine.accounts)
-                    _row(context, engine, account),
+                    // Heard as one, also where nothing can be done with it.
+                    MergeSemantics(child: _row(context, engine, account)),
                 ],
               ),
             ],
@@ -291,11 +294,16 @@ class _Line extends StatelessWidget {
     AppTheme.watch(context);
     return Padding(
       padding: EdgeInsets.fromLTRB(4, top, 4, bottom),
-      child: Text(
-        text,
-        style: TextStyle(
-          color: isError ? AppPalette.usageCritical : AppPalette.textSecondary,
-          fontSize: 13,
+      child: Semantics(
+        container: true,
+        child: Text(
+          text,
+          style: TextStyle(
+            color: isError
+                ? AppPalette.usageCritical
+                : AppPalette.textSecondary,
+            fontSize: 13,
+          ),
         ),
       ),
     );

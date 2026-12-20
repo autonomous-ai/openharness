@@ -1,4 +1,4 @@
-/// The accounts on the person's own computers (cli/src/services/accounts.ts): their lists while their page is open, where a
+/// The accounts on the person's own computers (cli/src/services/accounts.ts): their lists while a screen shows them, where a
 /// new agent starts, and what the agents say of theirs. The phone's part of the Desktop's `accounts_controller.dart`.
 library;
 
@@ -78,6 +78,9 @@ class AccountsController extends ChangeNotifier {
 
   /// The accounts' page is open, with the app in front.
   bool _isOpen = false;
+
+  /// The open forms for a new agent, each with the computer it is for.
+  final _forms = <Object, String>{};
   bool _disposed = false;
 
   AccountsStatus statusOf(String machineId) =>
@@ -120,9 +123,41 @@ class AccountsController extends ChangeNotifier {
   /// The page is gone, or the app is in a pocket: nothing more is asked for it.
   void close() => _isOpen = false;
 
+  /// [form] is for a new agent at [machineId], and says what it starts on ([startsOn]). Done once that was read, or no
+  /// answer came.
+  Future<void> openFor(Object form, String machineId) {
+    _forms[form] = machineId;
+    return _readList(machineId);
+  }
+
+  void closeFor(Object form) => _forms.remove(form);
+
+  /// The account that a new agent of [engine] at [machineId] starts on, or none where that isn't known. Null where there is
+  /// none to speak of: another engine, somebody else's computer, or a Harness from before accounts.
+  ({EngineAccount? account})? startsOn(String machineId, String engine) {
+    if (AccountEngine.of(engine) == null ||
+        !_computers().contains(machineId) ||
+        statusOf(machineId) == AccountsStatus.unsupported) {
+      return null;
+    }
+    final computer = _lists[machineId];
+    // While it is read again another may be in use, and after a failed read nobody knows.
+    if (computer?.status != AccountsStatus.read || computer?.reading != null) {
+      return (account: null);
+    }
+    final its = of(machineId)
+        .where((each) => each.engine.name == engine)
+        .firstOrNull;
+    return (
+      account: its?.accounts
+          .where((each) => each.id == its.newAgents)
+          .firstOrNull,
+    );
+  }
+
   /// The person pulled the page down.
   Future<void> refresh() =>
-      Future.wait([for (final id in _computers()) _readList(id, isPull: true)]);
+      Future.wait([for (final id in _computers()) _readList(id)]);
 
   /// New agents on [machineId] start on [account].
   Future<void> use(String machineId, EngineAccount account) => _change(
@@ -240,18 +275,27 @@ class AccountsController extends ChangeNotifier {
       ..isDone = true
       // A list asked for until now may be from before it.
       ..asked = _asked;
-    _changes.removeWhere(
-      (each) => each.isDone && each.asked < asked && each.isOf(change),
-    );
+    // Of those that change one thing the one made last is so, whichever was answered last.
+    final done = [
+      for (final each in _changes)
+        if (each.isDone && each.isOf(change)) each,
+    ];
+    done.take(done.length - 1).forEach(_changes.remove);
     if (asked < computer.asked) return _readAfresh(machineId, computer);
     change.waitsFor.remove(machineId);
     _take(machineId, computer, asked, answer);
   }
 
-  Future<void> _readList(String machineId, {bool isPull = false}) async {
-    if (!_isOpen || !_canAsk(machineId)) return;
+  /// Whether a screen shows [machineId]'s accounts, and it can be asked for them.
+  bool _isWanted(String machineId) =>
+      (_isOpen || _forms.containsValue(machineId)) &&
+      _computers().contains(machineId) &&
+      _canAsk(machineId);
+
+  Future<void> _readList(String machineId) async {
+    if (!_isWanted(machineId)) return;
     final computer = _lists.putIfAbsent(machineId, _Computer.new);
-    await (computer.reading ??= _read(machineId, computer, isPull: isPull));
+    await (computer.reading ??= _read(machineId, computer));
   }
 
   /// [machineId]'s list, not the one that may be on its way from before.
@@ -260,11 +304,7 @@ class AccountsController extends ChangeNotifier {
     return _readList(machineId);
   }
 
-  Future<void> _read(
-    String machineId,
-    _Computer computer, {
-    required bool isPull,
-  }) async {
+  Future<void> _read(String machineId, _Computer computer) async {
     final turn = ++computer.turn;
     bool isOver() =>
         _disposed ||
@@ -272,20 +312,19 @@ class AccountsController extends ChangeNotifier {
         computer.turn != turn;
     for (var tries = 0; ;) {
       final asked = ++_asked;
-      final answer = await _ask(machineId, 'accounts_list', {
-        if (isPull) 'refresh': true,
-      });
+      final answer = await _askList(machineId, const {});
       if (isOver()) return;
       if (asked < computer.asked) {
         // A change was answered over this one from memory, which has not all that this one read: the next has.
-        if (_isOpen) continue;
+        if (_isWanted(machineId)) continue;
       } else if (answer['error'] == 'SERVICE_UNAVAILABLE' &&
           tries < _waits.length) {
         await Future<void>.delayed(_waits[tries++]);
         if (isOver()) return;
-        if (_isOpen) continue;
+        if (_isWanted(machineId)) continue;
       } else {
-        _take(machineId, computer, asked, answer);
+        computer.reading = null;
+        return _take(machineId, computer, asked, answer);
       }
       computer.reading = null;
       return;
@@ -316,7 +355,7 @@ class AccountsController extends ChangeNotifier {
           change.waitsFor.remove(machineId);
         }
       }
-    } else if (answer['error'] == 'UNSUPPORTED') {
+    } else if (_isFromBefore(answer)) {
       computer
         ..status = AccountsStatus.unsupported
         ..engines = const [];
@@ -471,7 +510,10 @@ class AccountsController extends ChangeNotifier {
     var isOver = false;
     Future<({String? folder, String? held})> ask() async {
       for (final wait in [..._waits, null]) {
-        final start = _startIn(await _askStart(machineId), engine);
+        final start = _startIn(
+          await _askList(machineId, const {'newAgents': true}),
+          engine,
+        );
         if (start != null) return start;
         if (wait == null || isOver || _disposed) break;
         await Future<void>.delayed(wait);
@@ -490,16 +532,16 @@ class AccountsController extends ChangeNotifier {
     );
   }
 
-  /// Whether [machineId] says that its Harness is from before accounts, where nobody can have picked one.
-  Future<bool> isFromBefore(String machineId) async =>
-      _isFromBefore(await _askStart(machineId));
-
+  /// Whether [answer] is of a Harness from before accounts, where nobody can have picked one.
   static bool _isFromBefore(Map<String, dynamic> answer) =>
       answer['error'] == 'UNSUPPORTED' || answer['error'] == 'E2EE_REQUIRED';
 
-  Future<Map<String, dynamic>> _askStart(String machineId) async {
+  Future<Map<String, dynamic>> _askList(
+    String machineId,
+    Map<String, dynamic> payload,
+  ) async {
     Future<Map<String, dynamic>> ask() =>
-        _ask(machineId, 'accounts_list', const {'newAgents': true});
+        _ask(machineId, 'accounts_list', payload);
     final answer = await ask();
     // Also what a current Harness says when its line changed under the question.
     return answer['error'] == 'E2EE_REQUIRED' ? await ask() : answer;
@@ -537,7 +579,7 @@ class AccountsController extends ChangeNotifier {
   static String? _name(String? said) =>
       said == null || said.contains('@') ? null : said;
 
-  /// [machineId] connected: it may run another Harness now, and an account may have another name.
+  /// [machineId] connected, or is on again: it may run another Harness now, and an account may have another name.
   void machineConnected(String machineId) {
     _unsupported.remove(machineId);
     _reading.remove(machineId);
