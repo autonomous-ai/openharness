@@ -188,7 +188,7 @@ restarts in the same home.
 | `home` | A Claude Code or Codex home as this computer lists it, or `null` for the default one |
 | `sessionId` | With `home`: the conversation that was copied |
 | `transcriptBytes` | With `home`: its transcript's size as it was copied |
-| `endBackground` | `true` when its running background commands may end: what its engine started ends with it, as at a close; left out, they refuse the restart |
+| `endBackground` | How many running background commands may end: with no more than those, what its engine started ends with it, as at a close; left out, none may |
 
 Harness checks everything before it closes anything, holds what is typed or sent meanwhile for at most 85 seconds, and
 never starts a new conversation. Refused, with nothing closed:
@@ -540,16 +540,20 @@ own: the folders, the logins, the setup, the one picked, and the email, which th
 
 **At a usage limit.** An agent that stops at its account's 5-hour or weekly limit is offered the next account that is
 signed in and has room, on its own row: `accountState` in its frame, of ids and codes only, as a guest may see that row.
-`accounts_choices` gives the owner the same with the accounts' names. Nothing is offered where no other account exists,
-nor to an agent on an API key, a provider, or a local or shared model. An account whose reading is older than its limit
+`accounts_choices` gives the owner the same with the accounts' names. Where no other account exists, that row says the limit
+alone, with nothing to go to. Nothing is said of an agent on an API key, a provider, or a local or shared model. An account whose reading is older than its limit
 is read again first: an old figure is never taken for room.
 
 `accounts_switch` takes the answer, from the computer's owner alone: `{ agentId, stop, action }`, where `stop` names the
-limit it answers and `action` is `switch`, `wait`, or `back` after the engine's maker refused the conversation there; or
-`{ agentId, to }`, an account picked by name, at a limit or not. `{ agentId, action: 'cancel' }` ends one that waits for
-its agent's turn to end. One that arrives twice moves the agent once. `mayEnd` is how many background commands
+limit it answers and `action` is `switch`, with the offered account in `to`, `dismiss`, which takes that row's line away, `wait`, or `back` after the
+engine's maker refused the conversation there; or `{ agentId, to }`, an account picked by name, at a limit or not.
+A `switch` goes to that account or nowhere: where another one is next by then, nothing moves (`STALE_OFFER`, when that is
+known at once) and the row offers the new one.
+`{ agentId, action: 'cancel' }` ends one that waits for its agent's turn to end. One that arrives twice moves the agent once. `mayEnd` is how many background commands
 may end, as many as the person was told of: they end with the old engine. Where more run by then, nothing ends, and the
-row says the new count.
+row says the new count. `wait` takes the line away as `dismiss` does, and has Claude Code wait in its own limit menu, so it
+goes on by itself at the reset: `menu` is that menu's rows as `commander_question` told them. The answer is typed only where
+that very menu is open still, never into a question of the agent's own.
 
 The agent stays the same one, in its pane, with its conversation:
 

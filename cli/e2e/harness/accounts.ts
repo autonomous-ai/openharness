@@ -3,11 +3,13 @@
  * (accountSwitch.e2e.ts). Every account is made up and signed in by a file in its folder (fakeEngineAccounts.mjs); the
  * folders are linked, asked for and answered as an app does it, through the local client alone.
  */
+import { execFileSync } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { parse as parseToml } from 'smol-toml'
 import { claudeReportPath } from '../../src/lib/quotaReports.js'
 import { sid } from '../../src/lib/log.js'
+import { startMarkerMs } from '../../src/lib/processProof.js'
 import { LocalClient, type Frame } from './client.js'
 import { fakeEngineShim, IsolatedDaemon, until } from './daemon.js'
 import { defaultHome, enginesOf, makeHome, timesSaid, transcriptOf, writeStartGate, type Home, type HomeEngine } from './movedHomes.js'
@@ -187,6 +189,13 @@ export class AccountsDaemon {
   }
 }
 
+/** When that process started, as the daemon reads it. `$$`: one that starts now. */
+function startedAt(pid: string): number {
+  const said = execFileSync('/bin/sh', ['-c', `ps -o lstart= -p ${pid}`], { env: { ...process.env, LC_ALL: 'C' }, encoding: 'utf8' }).trim()
+  return startMarkerMs(said) ?? raise(`no start of a process in ${JSON.stringify(said)}`)
+}
+const raise = (what: string): never => { throw new Error(what) }
+
 /** A lab that takes no conversation there that another account began, in the way [what] names (fakeEngine.mjs). */
 export const refuses = ({ settings }: Home, what: 'organization' | 'owner' | 'history'): void => writeFileSync(join(settings, `refuse-${what}`), '')
 export const losesConversations = ({ settings }: Home): void => writeFileSync(join(settings, LOSES), '')
@@ -218,6 +227,13 @@ export class AccountAgent {
     const opened = await client.request('agent_create', { engine: 'terminal', cwd }, 60_000)
     if (opened.error) throw new Error(`agent_create: ${JSON.stringify(opened)}`)
     const agent = new AccountAgent(on, a, opened.agent.id, cwd)
+    // The daemon gives a conversation that is open already to the engine that started later, by `ps`, which says whole seconds.
+    // One of the same second stays without it until its first prompt, which no person is fast enough for. On Linux `ps` can be
+    // a second behind the clock, so it is asked of a process that starts now.
+    if (again) {
+      const [first] = again.engines(), began = startedAt(`${first}`)
+      await until('a process to start in a later second than the first engine', () => startedAt('$$') > began, 10_000, 100)
+    }
     const { tmuxPane } = await until('the terminal', async () => { const its = await agent.row(); return its.status === 'active' && its.tmuxPane ? its : null }, 60_000, 50)
     await d.tmux.run('send-keys', '-t', tmuxPane, '-l', [
       a.engine === 'claude' ? `CLAUDE_CONFIG_DIR='${a.home}' claude` : `CODEX_HOME='${a.home}' codex`,
@@ -296,11 +312,18 @@ export class AccountAgent {
     return frame.payload!.agent.accountState
   }
 
-  /** A prompt refused at its account's limit, and the choice the window is given for it. */
+  /** The second its last limit was told in. */
+  private limitedAt = 0
+  /** A prompt refused at its account's limit, and the choice the window is given for it. Two limits of one second are the same
+   *  one for Codex (`whichStop`), which no person is fast enough for: the next is in a later one. */
   async limit(kind = 'weekly'): Promise<Json> {
+    const second = (): number => Math.floor(Date.now() / 1000)
+    await until('a later second than the last limit', () => second() > this.limitedAt, 5_000, 20)
     const mark = this.mark
     this.send(`!limit ${kind}`)
-    return this.shows('choice', mark)
+    const state = await this.shows('choice', mark)
+    this.limitedAt = second()
+    return state
   }
   /** What the window lists for it. */
   choice = async (): Promise<Json | undefined> =>
@@ -310,9 +333,9 @@ export class AccountAgent {
     const { mark } = this, { requestId: _, ...answer } = await this.on.client.request('accounts_switch', { agentId: this.id, ...payload }, 60_000)
     return { answer, mark }
   }
-  /** `Switch`, and what the window is told of its end. */
+  /** `Switch`, to the account its line names unless [more] does, and what the window is told of its end. */
   async switched(stop: string, more: Json = {}): Promise<Json> {
-    const { answer, mark } = await this.tap({ stop, action: 'switch', ...more })
+    const { answer, mark } = await this.tap({ stop, action: 'switch', to: (await this.choice())?.state.to, ...more })
     if (!answer.ok) throw new Error(`accounts_switch: ${JSON.stringify(answer)}`)
     return this.shows(/moved|refused|none/, mark, 120_000)
   }

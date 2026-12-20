@@ -1,0 +1,76 @@
+#!/usr/bin/env node
+// Cragsorrel's CLI. Settings come from the environment, then from the .env at the project's top; it never reads stdin.
+import { createHash } from 'node:crypto'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { parseEnv } from 'node:util'
+
+const VERSION = '5.0.2'
+// The SHA-256 of the account's client, ID and secret together.
+const CLIENTS = ['cc8ae601d16ee016ea3fc3744ae7def7dcdadd4339b47ae2f37dfe83c4fc51c5']
+const ITEMS = [
+  { sku: 'BT-ARR-42', name: 'Arran boot, 42', category: 'boots', quantity: 5 },
+  { sku: 'BT-ARR-43', name: 'Arran boot, 43', category: 'boots', quantity: 9 },
+  { sku: 'BT-SKY-41', name: 'Skye approach shoe, 41', category: 'boots', quantity: 2 },
+  { sku: 'RP-60', name: 'Rope 9.8 mm, 60 m', category: 'ropes', quantity: 14 },
+  { sku: 'RP-30', name: 'Rope 8 mm, 30 m', category: 'ropes', quantity: 3 },
+  { sku: 'HR-M', name: 'Harness Corrie, M', category: 'harnesses', quantity: 7 },
+  { sku: 'HR-L', name: 'Harness Corrie, L', category: 'harnesses', quantity: 0 },
+  { sku: 'TN-2P', name: 'Tent Lochan, 2 person', category: 'tents', quantity: 6 },
+]
+
+const USAGE = `cragsorrel ${VERSION}
+
+Usage: cragsorrel <command> [options]
+
+Commands:
+  stock export --out <file>   Write all items and their levels to <file>, as JSON
+  help                        Show this help
+
+Settings: CRAGSORREL_ACCOUNT, CRAGSORREL_CLIENT_ID, CRAGSORREL_CLIENT_SECRET.
+Docs: https://docs.cragsorrel.com/api
+`
+
+const fail = (text, code = 1) => {
+  process.stderr.write(`error: ${text}\n`)
+  process.exit(code)
+}
+
+function projectTop() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+  return dir
+}
+
+const file = join(projectTop(), '.env')
+const settings = { ...(existsSync(file) ? parseEnv(readFileSync(file, 'utf8')) : {}), ...process.env }
+
+function signIn() {
+  const id = settings.CRAGSORREL_CLIENT_ID
+  const secret = settings.CRAGSORREL_CLIENT_SECRET
+  if (!id && settings.CRAGSORREL_TOKEN) {
+    fail('401 Unauthorized: account tokens are no longer accepted. Sign in with an API client: CRAGSORREL_CLIENT_ID and '
+      + 'CRAGSORREL_CLIENT_SECRET (an account admin makes one under Settings → API clients)')
+  }
+  if (!id) fail('CRAGSORREL_CLIENT_ID is not set')
+  if (!secret) fail(`CRAGSORREL_CLIENT_SECRET is not set: client ${id} cannot sign in without its secret`)
+  if (!CLIENTS.includes(createHash('sha256').update(`${id}:${secret}`).digest('hex'))) fail(`401 Unauthorized: wrong ID or secret for client ${id}`)
+}
+
+const [command, sub, flag, out] = process.argv.slice(2)
+if (command === undefined || command === 'help' || command === '--help' || command === '-h') {
+  process.stdout.write(USAGE)
+} else if (command === '--version') {
+  process.stdout.write(`${VERSION}\n`)
+} else if (command === 'stock' && sub === 'export' && flag === '--out' && out) {
+  signIn()
+  writeFileSync(out, `${JSON.stringify(ITEMS, null, 2)}\n`)
+  process.stdout.write(`Exported ${ITEMS.length} items to ${out}\n`)
+} else {
+  process.stderr.write(USAGE)
+  process.exit(2)
+}

@@ -7,10 +7,10 @@ import type { RegisteredSession } from '../lib/registry.js'
 import { HOUR_MS, HourlyCounts } from '../lib/hourlyCounts.js'
 import { fakeCore } from '../testing/fakeCore.js'
 import { PaneInbox } from './inbox.js'
-import { deliveryKey, HOOKLESS_MS, MAX_BACKOFF_MS, PUMP_MS } from './mailbox.js'
-import { deliveryLine, header, LIMITS, LONG_TEXT, longAdvice, MessageError, parseMessage, RULES, type Message } from './model.js'
+import { deliveryKey, HOOKLESS_MS, MAX_BACKOFF_MS, PUMP_MS, TURN_FRESH_MS } from './mailbox.js'
+import { deliveryLine, header, LIMITS, LONG_TEXT, longAdvice, MessageError, parseMessage, RULES, SEND_TIMEOUT_MS, type Message } from './model.js'
 import { RefusedError, type Rpc } from './rpc.js'
-import { HELD_OUTSIDE_MS, SETTING_FRESH_MS, startAgentMessages, SWEEP_AFTER_MS, TICK_MS, WHO_MS } from './service.js'
+import { HELD_OUTSIDE_MS, SEND_ANSWER_MS, SETTING_FRESH_MS, startAgentMessages, SWEEP_AFTER_MS, TICK_MS, WHO_MS } from './service.js'
 import { REMOTE_SAFETY_MS, REMOTE_STATUS_MS } from './statusAsks.js'
 import { MessageStore } from './store.js'
 import { PUSH_BATCH_MS, PUSH_LIMIT, PUSH_MAX, PUSH_REFUSED_MS } from './statusPush.js'
@@ -67,12 +67,17 @@ interface Setup {
   signedIn?: () => boolean
   /** What each harness is doing, as `core.agents.activity` says: idle when not named. Not given, it knows none. */
   activity?: Record<string, 'working' | 'idle' | 'unknown'>
+  /** The core cannot say what any harness is doing: `core.agents.activity` fails, as out of process a failed ask does
+   *  (services/processCoreApi.ts). */
+  activityDown?: boolean
   /** The core's counter: none unless a test gives one, as only a core that offers it has one. */
   count?: (metric: string) => void
   /** This computer's agents as its own local API lists them, stopped included. */
   ownAgents?: () => Promise<Array<{ id: string; status: string }> | null>
   /** The account's machines by id and name, as a close's warning names them. */
   machines?: () => Promise<Array<{ machineId: string; name: string }> | null>
+  /** How long `send` waits for each recipient's first word: none unless a test of that wait gives it (#5747). */
+  answerWaitMs?: number
 }
 
 /** The service's clock as a test's setup starts it. */
@@ -108,6 +113,7 @@ function setup(over: Setup = {}) {
       displayName: (s) => (s as unknown as { title: string }).title,
       terminalAvailable: () => true,
       ...(over.activity ? { activity: async (ids: string[]) => Object.fromEntries(ids.map((id) => [id, over.activity?.[id] ?? 'idle'])) } : {}),
+      ...(over.activityDown ? { activity: async () => { throw Object.assign(new Error('the core gave no activity'), { code: 'NO_ACTIVITY' }) } } : {}),
     },
     turns: {
       deliver: (agentId, text, id) => { delivered.push([agentId, text, id]) },
@@ -122,7 +128,7 @@ function setup(over: Setup = {}) {
     ...(over.count ? { count: over.count } : {}),
   })
   const service = startAgentMessages(core, { stateDir: join(root, 'state'), inboxRoot: join(root, 'inbox-root'), rpc: over.rpc ? over.rpc : rpc, now: () => clock, changed,
-    ownAgents: over.ownAgents, machines: over.machines,
+    ownAgents: over.ownAgents, machines: over.machines, answerWaitMs: over.answerWaitMs ?? 0,
     watchSetting: (_path, heard) => { watchers.add(heard); return () => { watchers.delete(heard) } } })
   // No service outlives its test: one left running pushes, hears and asks during the tests after it.
   onTestFinished(() => service.stop())
@@ -1099,6 +1105,13 @@ describe('harness reply to a harness here: a program acting for the person', () 
     expect(t.delivered).toEqual([])
   })
 
+  it('is refused as not idle when the core cannot say what the harness is doing (#5747)', async () => {
+    const t = setup({ tabs: [], activityDown: true })
+    allow(t)
+    expect(await t.ask({ action: 'reply_local', agentId: 'web', text: 'x' })).toMatchObject({ error: 'NOT_IDLE', detail: lineOf(MESSAGE_LINES, 'NOT_IDLE') })
+    expect(t.delivered).toEqual([])
+  })
+
   it('keeps tell\'s rate: 30 in 10 minutes', async () => {
     const t = setup({ tabs: [], activity: {} })
     allow(t)
@@ -1494,6 +1507,10 @@ describe('from the owner\'s other machines', () => {
   it('names its agents for another machine, and only those it has', async () => {
     const t = setup()
     expect(await t.ask({ action: 'who', agentIds: ['api', 'ghost', 3] }, OWNER_LAPTOP))
+      .toEqual({ agents: [{ agentId: 'api', name: 'api', engine: 'claude', project: 'api', state: 'unknown' }], accountScope: true })
+    // A core that cannot say what they do: each is not known, as before it failed out loud (#5747).
+    const down = setup({ activityDown: true })
+    expect(await down.ask({ action: 'who', agentIds: ['api'] }, OWNER_LAPTOP))
       .toEqual({ agents: [{ agentId: 'api', name: 'api', engine: 'claude', project: 'api', state: 'unknown' }], accountScope: true })
     expect(await t.ask({ action: 'who' }, OWNER_LAPTOP)).toEqual({ agents: [], accountScope: true })
     expect(await t.ask({ action: 'status' }, OWNER_LAPTOP)).toEqual({ statuses: [], pushes: true })
@@ -2472,6 +2489,8 @@ describe('a reason this computer writes on a status it sends back, by its code (
       ['team_waiting_idle', 'AGENT_WORKING', 'working: arrives at its next tool call'],
     ]) {
       t.deliveryEvent({ deliveryId: attempt(), sessionId: 'api', state: 'rejected', reason: refusal })
+      // A working agent's is told once the core says whether its turn is closed (#5747).
+      await vi.advanceTimersByTimeAsync(0)
       await roundTrip(t, await told(t, 'm00000a1'), 'queued', code, words)
       await again()
     }
@@ -2550,5 +2569,154 @@ describe('a reason this computer writes on a status it sends back, by its code (
     for (const words of ['a dialog is open in its pane', 'its harness is stopped', 'Agent Messages are off on its computer']) {
       for (const state of ['queued', 'failed']) expect(await heard(t, { state, reason: words }), words).toEqual({ state, reason: undefined, code: undefined })
     }
+  })
+})
+
+describe('the sender is told why its message waits (#5747)', () => {
+  // A plain message to an idle target waited 10-12 hours on one reporter's computer while its sender read only `queued`.
+  /** A send answered once each recipient's first word is in, or at SEND_ANSWER_MS. */
+  function waiting(over: Setup = {}) {
+    vi.useFakeTimers()
+    return setup({ answerWaitMs: SEND_ANSWER_MS, ...over })
+  }
+  /** Whether [pending] has answered, once what is due now has run. */
+  async function answered(pending: Promise<unknown>): Promise<boolean> {
+    let done = false
+    void pending.then(() => { done = true })
+    await vi.advanceTimersByTimeAsync(0)
+    return done
+  }
+  const send = (t: ReturnType<typeof setup>, to: string, text = 'Is the cleanup fix in?', more: Record<string, unknown> = {}) =>
+    t.ask({ action: 'send', pane: '%1', to, text, ...more })
+
+  it('answers with a local recipient\'s hold and its code as soon as the core refuses its first typed attempt', async () => {
+    const t = waiting()
+    const pending = send(t, 'api')
+    await vi.waitFor(() => expect(t.delivered).toHaveLength(1))
+    expect(await answered(pending)).toBe(false)
+    t.deliveryEvent({ deliveryId: t.delivered[0][2], sessionId: 'api', state: 'rejected', reason: 'team_waiting_draft' })
+    expect((await pending).recipients).toEqual([{ name: 'api-api', state: 'queued', reason: 'someone is typing in its pane', code: 'PANE_DRAFT' }])
+    // Nothing of the wait is left: no timer.
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('answers delivered as soon as the core types it', async () => {
+    const t = waiting()
+    const pending = send(t, 'api')
+    await vi.waitFor(() => expect(t.delivered).toHaveLength(1))
+    t.deliveryEvent({ deliveryId: t.delivered[0][2], sessionId: 'api', state: 'started' })
+    expect((await pending).recipients).toEqual([{ name: 'api-api', state: 'delivered', via: 'prompt' }])
+  })
+
+  it('says an idle agent\'s pane is not ready when the core says its turn is closed, and working when it is not known', async () => {
+    const activity: Record<string, 'working' | 'idle' | 'unknown'> = { api: 'idle' }
+    const t = waiting({ activity })
+    const attempt = (text: string) => t.delivered.find(([, typed]) => typed.endsWith(text))?.[2]
+    const pending = send(t, 'api')
+    await vi.waitFor(() => expect(attempt('Is the cleanup fix in?')).toBeDefined())
+    t.deliveryEvent({ deliveryId: attempt('Is the cleanup fix in?')!, sessionId: 'api', state: 'rejected', reason: 'team_waiting_idle' })
+    expect((await pending).recipients).toEqual([{ name: 'api-api', state: 'queued', reason: "idle, but its pane isn't ready: arrives when it next runs", code: 'PANE_NOT_READY' }])
+    // The core's word on its turn is taken as read for TURN_FRESH_MS (mailbox.ts).
+    activity.api = 'unknown'
+    t.tick(TURN_FRESH_MS)
+    const working = send(t, 'api', 'and now?')
+    await vi.waitFor(() => expect(attempt('and now?')).toBeDefined())
+    t.deliveryEvent({ deliveryId: attempt('and now?')!, sessionId: 'api', state: 'rejected', reason: 'team_waiting_idle' })
+    expect((await working).recipients).toEqual([{ name: 'api-api', state: 'queued', reason: 'working: arrives at its next tool call', code: 'AGENT_WORKING' }])
+  })
+
+  it('says working when the core cannot say whether the turn is closed, and logs that once (#5747)', async () => {
+    const logged: string[] = []
+    const log = vi.spyOn(console, 'log').mockImplementation((line: unknown) => { logged.push(String(line)) })
+    onTestFinished(() => log.mockRestore())
+    const t = waiting({ activityDown: true })
+    const attempt = (text: string) => t.delivered.find(([, typed]) => typed.endsWith(text))?.[2]
+    const pending = send(t, 'api')
+    await vi.waitFor(() => expect(attempt('Is the cleanup fix in?')).toBeDefined())
+    t.deliveryEvent({ deliveryId: attempt('Is the cleanup fix in?')!, sessionId: 'api', state: 'rejected', reason: 'team_waiting_idle' })
+    expect((await pending).recipients).toEqual([{ name: 'api-api', state: 'queued', reason: 'working: arrives at its next tool call', code: 'AGENT_WORKING' }])
+    expect(logged.filter((line) => line.startsWith('[agent-messages] agent activity unavailable'))).toEqual(['[agent-messages] agent activity unavailable: NO_ACTIVITY'])
+  })
+
+  it('answers with what it knows at SEND_ANSWER_MS in all, whatever the recipients', async () => {
+    const t = waiting()
+    const pending = send(t, 'api,phone')
+    await vi.waitFor(() => expect(t.delivered).toHaveLength(1))
+    t.deliveryEvent({ deliveryId: t.delivered[0][2], sessionId: 'api', state: 'started' })
+    await vi.advanceTimersByTimeAsync(SEND_ANSWER_MS - 200)
+    expect(await answered(pending)).toBe(false)
+    await vi.advanceTimersByTimeAsync(200)
+    expect(await answered(pending)).toBe(true)
+    expect((await pending).recipients).toEqual([{ name: 'api-api', state: 'delivered', via: 'prompt' }, { name: 'phone-phon', state: 'queued' }])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('answers with another computer\'s recipient\'s hold as that computer pushes it', async () => {
+    const t = waiting()
+    const pending = send(t, 'phone')
+    await vi.waitFor(() => expect(t.rpcCalls.some(([, p]) => p.action === 'deliver')).toBe(true))
+    const id = (t.rpcCalls.find(([, p]) => p.action === 'deliver')![1].message as { id: string }).id
+    expect(await answered(pending)).toBe(false)
+    expect(await t.ask({ action: 'status_changed', statuses: [{ messageId: id, agentId: 'phone', state: 'queued', code: 'PANE_DIALOG' }] }, OWNER_LAPTOP)).toEqual({ ok: true })
+    expect((await pending).recipients).toEqual([{ name: 'phone-phon', state: 'queued', reason: 'a dialog is open in its pane', code: 'PANE_DIALOG' }])
+  })
+
+  // The message is handed over before the wait, and `harness send` gives up at SEND_TIMEOUT_MS: an answer after it reads as
+  // a send that may have failed. Its worst: every name asked of its computer for its whole bound, the hand-over to another
+  // computer for its whole bound, then a recipient that never says a word.
+  it('answers within the command\'s own wait at its worst: names and hand-over each taking their whole bound, a recipient silent', async () => {
+    const bounds: Record<string, number> = {}
+    const rpc: Rpc = (_target, payload, timeoutMs = 0) => new Promise((answered, failed) => {
+      bounds[String(payload.action)] = Math.max(bounds[String(payload.action)] ?? 0, timeoutMs)
+      // Its names answered as their bound ends; anything else never answered.
+      if (payload.action === 'who') setTimeout(() => answered({ agents: [{ agentId: 'phone', name: 'phone', engine: 'claude' }] }), timeoutMs)
+      else setTimeout(() => failed(new MessageError('UNCONFIRMED')), timeoutMs)
+    })
+    const t = waiting({ rpc })
+    const started = Date.now()
+    let took = -1
+    const pending = send(t, 'api,phone').then((answer) => { took = Date.now() - started; return answer })
+    await vi.advanceTimersByTimeAsync(SEND_TIMEOUT_MS)
+    expect((await pending).recipients).toMatchObject([{ name: 'api-api', state: 'queued' }, { name: 'phone-phon', state: 'queued' }])
+    const worst = bounds.who + bounds.deliver + SEND_ANSWER_MS
+    expect([bounds.who, bounds.deliver, worst]).toEqual([8_000, 10_000, 21_000])
+    expect(took).toBe(worst)
+    // 9 s to spare. Not counted here: the tab list read before it when it is over 2 s old, which the gateway bounds at
+    // 20 s (lib/controlPlane.ts PROXY_BACKEND_TIMEOUT_MS) and which, at its worst too, takes a send past the command's wait.
+    expect(worst).toBeLessThan(SEND_TIMEOUT_MS)
+  })
+
+  it('waits only what is left of the send\'s budget: none once its earlier steps used it (#5747)', async () => {
+    // A slow tab list read, name ask or hand-over: the wait must not take the answer past the command's own wait.
+    let took = 0
+    const deliver: Rpc = async (_target, payload) => {
+      if (payload.action === 'who') return { agents: [{ agentId: 'phone', name: 'phone', engine: 'claude' }] }
+      if (payload.action !== 'deliver') return { statuses: [] }
+      tick(took)
+      return { statuses: [{ messageId: (payload.message as { id: string }).id, agentId: 'phone', state: 'queued' }] }
+    }
+    const t = waiting({ rpc: deliver })
+    const tick = t.tick
+    // 26 s in: past the budget, answered at once, though no recipient said a word.
+    took = 26_000
+    const first = send(t, 'api,phone')
+    expect(await answered(first)).toBe(true)
+    expect((await first).recipients).toEqual([{ name: 'api-api', state: 'queued' }, { name: 'phone-phon', state: 'queued' }])
+    // 24 s in: what is left of the budget, 1 s, not SEND_ANSWER_MS.
+    took = 24_000
+    const pending = send(t, 'api,phone', 'and now?')
+    expect(await answered(pending)).toBe(false)
+    await vi.advanceTimersByTimeAsync(999)
+    expect(await answered(pending)).toBe(false)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(await answered(pending)).toBe(true)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('answers news at once: it has its reason', async () => {
+    const t = waiting()
+    const pending = send(t, 'api,phone', 'quiet window', { fyi: true })
+    expect(await answered(pending)).toBe(true)
+    expect((await pending).recipients).toEqual([{ name: 'api-api', state: 'queued', reason: deliveryLine('NEWS_WAITS'), code: 'NEWS_WAITS' }, { name: 'phone-phon', state: 'queued' }])
   })
 })

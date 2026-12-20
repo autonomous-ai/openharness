@@ -1,0 +1,10 @@
+{
+  "race": "5k",
+  "points": [
+    { "name": "Village hall", "x": 0, "y": 0, "h": 62 },
+    { "name": "Church Meadow", "x": 820, "y": 410, "h": 70, "land": "church-meadow" },
+    { "name": "Foot bridge", "x": 1640, "y": 930, "h": 66 },
+    { "name": "Hanger Wood", "x": 1130, "y": 1480, "h": 104, "land": "hanger-wood" },
+    { "name": "Village hall", "x": 0, "y": 0, "h": 62 }
+  ]
+}

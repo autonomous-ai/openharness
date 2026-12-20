@@ -20,11 +20,14 @@ export interface RunResult {
   status: 'ok' | 'truncated' | 'unlisted'
   tool_calls: number
   limited: boolean
-  // Cut before its result event (killed, or crashed): its usage is the messages' as they began, its output a floor.
+  // Cut before the result event of a round (killed, or crashed): that round's usage is the messages' as they began, its
+  // output a floor. Or compacted by a Claude Code that does not say what that used.
   cut?: true
   // What the run started with, which the runner matches against its condition's probe. Left out when the stream has
   // no init event, as a stand-in's does.
   init?: { session_id: string | null; skills: string[]; claude_version: string | null }
+  // Claude Code compacted the session in this run.
+  compacted?: true
 }
 
 /** The words Claude Code ends a run with when the account's subscription or rate limit stops it. */
@@ -48,8 +51,11 @@ export function parseClaudeStream(jsonl: string): RunResult {
   const served = new Set<string>()
   // A run killed before its result event was billed for what it did. Claude Code prints a message once per content
   // block, each with the message's usage as it began streaming, so each message counts once and its output is a floor.
+  // These are the messages since the last result event: a background command or subagent that ends after the answer has
+  // Claude Code begin another round in the same run, with a result of its own.
   const messages = new Map<string, Usage>()
-  let hasResult = false
+  const rounds: Usage[] = []
+  let isOpen = true
   // The report shows thinking folded into the turn it led to, so it waits for that turn.
   let thinking: string | undefined
   const push = (turn: Turn): void => {
@@ -65,7 +71,11 @@ export function parseClaudeStream(jsonl: string): RunResult {
         skills: Array.isArray(event.skills) ? event.skills.filter((s): s is string => typeof s === 'string') : [],
         claude_version: typeof event.claude_code_version === 'string' ? event.claude_code_version : null,
       }
+      isOpen = true
+    } else if (event.type === 'system' && event.subtype === 'compact_boundary') {
+      run.compacted = true
     } else if (event.type === 'assistant' || event.type === 'user') {
+      if (event.type === 'assistant') isOpen = true
       const message = event.message as { content?: unknown; model?: unknown; id?: unknown; usage?: unknown } | undefined
       if (event.type === 'assistant' && event.parent_tool_use_id === null) {
         if (typeof message?.model === 'string' && message.model !== SYNTHETIC) served.add(message.model)
@@ -85,9 +95,13 @@ export function parseClaudeStream(jsonl: string): RunResult {
         } else if (block.type === 'tool_result') push({ role: 'tool_result', name: toolNames.get(block.tool_use_id ?? '') ?? '', content: resultText(block.content) })
       }
     } else if (event.type === 'result') {
-      hasResult = true
+      isOpen = false
+      messages.clear()
       run.answer = typeof event.result === 'string' ? event.result : ''
-      run.usage = usageOf(event.usage)
+      // `usage` leaves out a subagent's calls and a compaction's.
+      const all = event.model_usage_since_last_result as Record<string, Record<string, unknown>> | undefined
+      rounds.push(all ? sumUsage(Object.values(all).map(modelUsageOf)) : usageOf(event.usage))
+      if (!all && run.compacted) run.cut = true
       run.stop_reason = typeof event.stop_reason === 'string' ? event.stop_reason : null
       if (event.subtype === 'error_max_turns') run.status = 'truncated'
       run.limited ||= limitedBy(event)
@@ -98,10 +112,8 @@ export function parseClaudeStream(jsonl: string): RunResult {
   }
   // Thinking with no turn after it still belongs in the transcript.
   if (thinking !== undefined) push({ role: 'assistant', content: '' })
-  if (!hasResult) {
-    run.usage = sumUsage([...messages.values()])
-    run.cut = true
-  }
+  run.usage = sumUsage([...rounds, ...messages.values()])
+  if (isOpen) run.cut = true
   // More than one is named so that no check of the model's prefix accepts it.
   run.model = served.size > 1 ? `mixed: ${[...served].join(', ')}` : served.values().next().value ?? null
   return run
@@ -140,6 +152,15 @@ export function usageOf(raw: unknown): Usage {
     usage.cache_creation = { ephemeral_5m_input_tokens: split.ephemeral_5m_input_tokens, ephemeral_1h_input_tokens: split.ephemeral_1h_input_tokens }
   }
   return usage
+}
+
+/** The token counts of a model's entry in `model_usage_since_last_result`, which names them its own way. */
+function modelUsageOf(entry: Record<string, unknown>): Usage {
+  return usageOf({
+    input_tokens: entry.inputTokens, output_tokens: entry.outputTokens,
+    cache_read_input_tokens: entry.cacheReadInputTokens, cache_creation_input_tokens: entry.cacheCreationInputTokens,
+    cache_creation: { ephemeral_5m_input_tokens: entry.cacheCreationEphemeral5mInputTokens, ephemeral_1h_input_tokens: entry.cacheCreationEphemeral1hInputTokens },
+  })
 }
 
 /** The token counts of several calls together, cache writes kept apart by how long the cache keeps them. */

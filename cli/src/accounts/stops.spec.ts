@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { askedSince, endedInError, modelIs, stopIn, type FoundStop } from './stops.js'
+import { askedSince, endedInError, lastAsked, modelIs, stopIn, type FoundStop } from './stops.js'
 
 /**
  * The fixtures in `__fixtures__/stops/`: captured lines, with every id, path and text made up.
@@ -411,6 +411,12 @@ describe('Codex\'s stop', () => {
 })
 
 describe('a file\'s last lines', () => {
+  it('the person\'s newest message is the last by its time, not by its place, and one with no time is none', () => {
+    const untimed = edit(claudeAsked('when?', CLAUDE_AT), (row) => { delete row.timestamp })
+    expect(lastAsked('claude', [claudeAsked('two', CLAUDE_AT + 2), untimed, claudeAsked('one', CLAUDE_AT + 1), claudeSays('Done.'), untimed])).toBe(CLAUDE_AT + 2)
+    expect(lastAsked('claude', [untimed, claudeSays('Done.')])).toBe(-Infinity)
+  })
+
   it('a cut first line, a broken one and one that is no record are skipped', () => {
     const broken = ['t":"cut"}', '{"type":"assis', '', 'null', '7', '[]', '{}']
     for (const [engine, lines] of [['claude', CLAUDE], ['codex', CODEX]] as const) {

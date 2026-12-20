@@ -2,9 +2,7 @@
  * A Codex resume prepares its history in a real subprocess while core retains only bounded identity evidence and
  * publication. Read in line, a 200 MB rollout with an item to repair held the core loop 2.4 s on a Mac.
  *
- * What is measured is the CPU time of the loop's own thread between two turns of a 1 ms timer: the longest the loop
- * did one thing without letting the timer in. A busy machine that keeps the process off the CPU for a while does not
- * read as a held loop.
+ * What is measured is the loop's own CPU time between two turns of a timer (testing/loopHold.ts).
  *
  * The bound is 100 ms, not 50: on Linux the publishing rename drops the last link of the cached 200 MB original, and
  * the kernel frees its pages on the loop's thread, 23-51 ms here (a known core follow-up). An inline read holds seconds.
@@ -15,29 +13,12 @@ import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { RegisteredSession } from '../../lib/registry.js'
 import { codexSessionMeta } from '../../testing/codexRollout.js'
+import { loopHold } from '../../testing/loopHold.js'
 import { createLaunchHelpers } from './launch.js'
 import { createResumeRepairs } from '../engines/resumeRepairs.js'
 import { startResumeRepairWorker } from '../../testing/resumeRepairProcess.js'
 
 const SESSION = '01a0a3cd-a374-71f2-a11a-1fc1cc41b36d'
-
-/** The CPU time, in ms, of the thread this runs on: the loop's. */
-function threadCpuMs(): number {
-  const used = (process as { threadCpuUsage?: () => NodeJS.CpuUsage }).threadCpuUsage?.() ?? process.cpuUsage()
-  return (used.user + used.system) / 1000
-}
-
-/** The longest stretch of the loop's own work between two turns of a 1 ms timer, from now until `stop`. */
-function loopHold(): { stop(): number } {
-  let last = threadCpuMs()
-  let longest = 0
-  const timer = setInterval(() => {
-    const now = threadCpuMs()
-    longest = Math.max(longest, now - last)
-    last = now
-  }, 1)
-  return { stop: () => { clearInterval(timer); return Math.max(longest, threadCpuMs() - last) } }
-}
 
 let profile = ''
 let worker: Awaited<ReturnType<typeof startResumeRepairWorker>> | undefined

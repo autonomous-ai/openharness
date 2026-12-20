@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentClientError, openDaemon, type ClientSocket, type Daemon } from '../agentClient/daemon.js'
-import { LIMIT_MENU_STOP } from '../cable/limitMenu.js'
+import { limitMenuAnswer } from '../cable/limitMenu.js'
 import type { AgentView } from '../core/api.js'
 import { AskQuestionController, type PaneView } from '../lib/questionController.js'
 import { AGAIN_MS, createCoreDoor, RESTART_MS, WATCHES } from './coreDoor.js'
@@ -27,7 +27,7 @@ describe('a line to the core that does not open', () => {
   it.each<[string, (core: ReturnType<typeof createCoreDoor>) => Promise<unknown>]>([
     ['a link', (core) => core.link('claude', '/fixture/work')], ['a look', (core) => core.look(ROW)],
     ['a look that waits', (core) => core.settled(ROW, new AbortController().signal)],
-    ['a restart', (core) => core.restart({ row: ROW, sessionId: 's1', home: null, bytes: 1, commandsMayEnd: false, creationId: 'c1' })],
+    ['a restart', (core) => core.restart({ row: ROW, sessionId: 's1', home: null, bytes: 1, commandsMayEnd: 0, creationId: 'c1' })],
     ['whether it can move one', (core) => core.moves()],
   ])('is given up after 20 s, and closed should it open later: %s', async (_, asks) => {
     vi.useFakeTimers()
@@ -139,8 +139,9 @@ type Answer = Record<string, unknown> | 'silent' | 'broken'
 interface Line { ended: boolean; push(type: string, agentId?: string): void; breaks(): void }
 
 /** A daemon on real lines (`openDaemon`), each request answered by [answer]. `silent` leaves one without an answer, and
- *  `broken` ends the line it came on. */
-function daemon(answer: (type: string, payload: Record<string, unknown>, line: Line) => Answer, features: unknown = ['restart-home']) {
+ *  `broken` ends the line it came on. [open]: the questions it tells each line of as that opens (localWsServer.ts). */
+function daemon(answer: (type: string, payload: Record<string, unknown>, line: Line) => Answer, features: unknown = ['restart-home'],
+  open: () => unknown[] = () => []) {
   const lines: Line[] = []
   const sent: Array<{ type: string; payload: Record<string, unknown> }> = []
   const state = { down: false }
@@ -160,7 +161,7 @@ function daemon(answer: (type: string, payload: Record<string, unknown>, line: L
       close: () => { line.ended = true; queueMicrotask(() => socket.emit('close', 1000)) },
       send: (text: string) => {
         const { type, payload: { requestId, ...payload } } = JSON.parse(text)
-        if (type === 'machine_select') { push({ type: 'connected', payload: { features } }); return }
+        if (type === 'machine_select') { push({ type: 'connected', payload: { features } }); open().forEach(push); return }
         sent.push({ type, payload })
         const reply = answer(type, payload, line)
         if (reply === 'broken') line.breaks()
@@ -168,7 +169,7 @@ function daemon(answer: (type: string, payload: Record<string, unknown>, line: L
       },
     }) as unknown as ClientSocket
   }
-  const core = createCoreDoor(() => openDaemon({ port: 1, dataDir: '/nowhere', machineId: 'm1' }, 'm1', connect))
+  const core = createCoreDoor((asked) => openDaemon({ port: 1, dataDir: '/nowhere', machineId: 'm1' }, 'm1', connect, asked))
   const types = () => sent.map(({ type }) => type)
   return { core, sent, lines, types, state }
 }
@@ -370,22 +371,89 @@ describe('an agent followed until it no longer works', () => {
   })
 })
 
+/** As the core tells a line that opens what is asked now, in the words of Claude Code's limit menu. */
+const question = (options: string[], more: Record<string, unknown> = {}, agentId = AGENT, q = 'What do you want to do?') =>
+  ({ type: 'commander_question', agentId, payload: { requestId: 'q_1', questions: [{ key: q, q, options, multi: false, ...more }] } })
+
 describe("Claude Code's limit menu, closed", () => {
   const daemon = nothingLeft()
+  const Q = 'What do you want to do?', ASKS = { activity: 'needs_input' }
+  const MENU = ['Stop and wait for limit to reset', 'Wait here, then continue automatically at Dec 17 at 3:50pm', 'Upgrade your plan']
+  const STOP = { type: 'question_response', payload: { agentId: AGENT, ...limitMenuAnswer(MENU, 'stop') } }
 
+  // It was open before this service was: the line is told of it as it opens.
   it.each<[Record<string, unknown>, boolean]>([
     [{ ok: true }, true], [{ error: 'STALE_QUESTION', detail: 'x' }, false], [{ error: 'ANSWER_BUSY' }, false], [{}, false],
-  ])('answered %j', async (reply, closed) => {
-    const { core, sent } = daemon((type) => type === 'question_response' ? reply : type === 'agents_watch' ? { ok: true } : { activity: 'idle' })
+  ])('by its first row and all it shows, answered %j', async (reply, closed) => {
+    let activity = 'needs_input'
+    const { core, sent } = daemon((type) => {
+      if (type === 'agent_close') return { activity }
+      if (type === 'question_response') activity = 'idle'
+      return type === 'question_response' ? reply : { ok: true }
+    }, [], () => [question(['Tea', 'Coffee'], {}, 'agent-2'), question(MENU)])
     expect(await core.closeLimitMenu(ROW)).toBe(closed)
-    expect(sent[0]).toEqual({ type: 'question_response', payload: { agentId: AGENT, answers: LIMIT_MENU_STOP } })
-    expect(sent.slice(1)).toEqual(closed ? [{ type: 'agents_watch', payload: { agentIds: [AGENT] } }, INSPECT] : [])
+    expect(sent.slice(0, 2)).toEqual([INSPECT, STOP])
+    expect(sent.slice(2)).toEqual(closed ? [{ type: 'agents_watch', payload: { agentIds: [AGENT] } }, INSPECT] : [])
+  })
+
+  it.each<[string, unknown]>([
+    ['another in its words', question(['Stop and wait for the build', 'Wait here, then continue', 'Skip it'])],
+    ['one with its first and last rows', question(MENU.with(1, 'Buy more'))],
+    // Claude Code's own menu has no such row, and each question of an agent's has.
+    ['one with all its rows that takes any text', question(MENU, { canText: true })],
+    ['one of another agent beside one that has none of its rows', question(['Tea', 'Coffee'])],
+    ['a dialog that names no question', { type: 'commander_question', agentId: AGENT, payload: { requestId: 'd_1', questions: [], dialog: 'login' } }],
+  ])("is never taken for an agent's own question: %s", async (_, asked) => {
+    const { core, types } = daemon((type) => type === 'agent_close' ? ASKS : { ok: true }, [], () => [question(MENU, {}, 'agent-2'), asked])
+    expect(await core.closeLimitMenu(ROW)).toBe(false)
+    expect(types()).toEqual(['agent_close'])
+  })
+
+  it.each<[string, Record<string, unknown>]>([
+    ['works', { activity: 'working' }], ['is idle, and the core still holds its question', { activity: 'idle' }],
+    ['stands at a dialog that has a name', { activity: 'needs_input', dialog: 'permission' }],
+  ])('is not looked for further where the agent %s', async (_, look) => {
+    const { core, types } = daemon(() => look, [], () => [question(MENU)])
+    expect(await core.closeLimitMenu(ROW)).toBe(false)
+    expect(types()).toEqual(['agent_close'])
+  })
+
+  // The pane shows it before the core has read it there, every 1.5 s, and what is pushed has no words.
+  it('drawn a moment ago is waited for until the core tells of it', async () => {
+    let open: unknown[] = [], activity = 'needs_input'
+    const { core, lines, types } = daemon((type) => {
+      if (type === 'question_response') { activity = 'idle'; open = [] }
+      return type === 'agent_close' ? { activity } : { ok: true }
+    }, [], () => open)
+    const closed = core.closeLimitMenu(ROW)
+    await tick(500)
+    expect(types()).not.toContain('question_response')
+    open = [question(MENU)]
+    lines.find((line) => !line.ended)!.push('commander_question')
+    await tick()
+    expect(types().filter((type) => type === 'question_response')).toHaveLength(1)
+    expect(await closed).toBe(true)
+  })
+
+  it('that the core never tells of is given up after 10 s, with nothing pressed', async () => {
+    const { core, types } = daemon((type) => type === 'agent_close' ? ASKS : { ok: true })
+    let closed: boolean | undefined
+    void core.closeLimitMenu(ROW).then((answer) => { closed = answer })
+    await tick(9_999)
+    expect(closed).toBeUndefined()
+    await tick(1)
+    expect([closed, types().includes('question_response')]).toEqual([false, false])
+  })
+
+  it('rejects when the line breaks as it is looked for', async () => {
+    const { core } = daemon((type) => type === 'agents_watch' ? 'broken' : ASKS)
+    await expect(core.closeLimitMenu(ROW)).rejects.toMatchObject({ code: 'DISCONNECTED' })
   })
 
   // The core keeps a question until it missed it twice, about 3 s: an agent looked at before then would seem to ask.
   it('is waited for until the core has let it go', async () => {
     let activity = 'needs_input'
-    const { core, lines, types } = daemon((type) => type === 'agent_close' ? { activity } : { ok: true })
+    const { core, lines, types } = daemon((type) => type === 'agent_close' ? { activity } : { ok: true }, [], () => [question(MENU)])
     let closed: boolean | undefined
     void core.closeLimitMenu(ROW).then((answer) => { closed = answer })
     await tick(500)
@@ -396,12 +464,16 @@ describe("Claude Code's limit menu, closed", () => {
     expect(closed).toBe(true)
   })
 
-  it.each<[string, (type: string) => Answer]>([
-    ['another question is there', (type) => type === 'agent_close' ? { activity: 'needs_input', dialog: 'permission' } : { ok: true }],
-    ['the core never lets it go', (type) => type === 'agent_close' ? { activity: 'needs_input' } : { ok: true }],
-    ['the agent can\'t be followed', (type) => type === 'question_response' ? { ok: true } : { error: 'INVALID_REQUEST' }],
-  ])('and then %s: whoever looks next says so', async (_, reply) => {
-    const { core } = daemon(reply)
+  it.each<[string, Answer, Answer]>([
+    ['another question is there', { activity: 'needs_input', dialog: 'permission' }, { ok: true }],
+    ['the core never lets it go', ASKS, { ok: true }],
+    ['the agent can\'t be followed', ASKS, { error: 'INVALID_REQUEST' }],
+  ])('and then %s: whoever looks next says so', async (_, look, follows) => {
+    let pressed = false
+    const { core } = daemon((type) => {
+      if (type === 'question_response') pressed = true
+      return type === 'agent_close' ? pressed ? look : ASKS : type === 'agents_watch' ? follows : { ok: true }
+    }, [], () => [question(MENU)])
     const closed = core.closeLimitMenu(ROW)
     await tick(10_000)
     expect(await closed).toBe(true)
@@ -413,43 +485,142 @@ describe("Claude Code's limit menu, closed", () => {
     expect(lines).toEqual([])
   })
 
-  // The core refuses an answer under an id that isn't the question's, and a tool isn't told that id.
+  // The core refuses an answer under an id that isn't the question's, so it goes under none.
   it.each<[string, string, string[], string | null]>([
-    ['the menu', 'What do you want to do?', ['Stop and wait for limit to reset', 'Wait here, then continue automatically at 3:50pm', 'Upgrade your plan'], '1'],
+    ['the menu', Q, MENU, '1'],
     ['another question', 'Which cache should the session store use?', ['Redis', 'None'], null],
-  ])("is typed by the core's own answer into %s", async (_, question, options, typed) => {
-    const view: PaneView = { kind: 'question', question, multi: false, typeRow: null, rows: options.map((label, at) => ({ number: String(at + 1), label, checked: false })) }
+    ['the menu of another reset, drawn since it was looked at', Q, MENU.with(1, 'Wait here, then continue automatically at 4pm'), null],
+    ["an agent's own question of its words, asked since", Q, ['Stop and wait for the build', 'Go on', 'Skip it'], null],
+  ])("is typed by the core's own answer into %s", async (_, title, options, typed) => {
+    const view: PaneView = { kind: 'question', question: title, multi: false, typeRow: null, rows: options.map((label, at) => ({ number: String(at + 1), label, checked: false })) }
     const applied: string[] = []
     const answers = new AskQuestionController({
       getSession: () => ROW as never, capture: async () => '', readQuestion: async () => applied.length ? null : view, wait: async () => {},
       sendKey: async () => true, sendText: async () => true, acquireControl: () => () => {},
       questionControlFor: () => ({ apply: async (step) => { applied.push(step.kind === 'select' ? step.row.number : step.kind); return true } }),
     })
-    let answered!: (reply: Record<string, unknown>) => void
-    const request = vi.fn<Daemon['request']>((_type, payload) => new Promise((resolve) => {
-      answered = resolve
-      void answers.answer(payload!).then((result) => answered({ ...result }))
-    }))
-    const close = vi.fn()
-    expect(await createCoreDoor(async () => ({ machineId: 'm1', request, close })).closeLimitMenu(ROW)).toBe(typed !== null)
+    const request = vi.fn<Daemon['request']>(async (type, payload) =>
+      type === 'question_response' ? { ...await answers.answer(payload!) } : applied.length ? { activity: 'idle' } : ASKS)
+    const close = vi.fn(), open = vi.fn()
+    const core = createCoreDoor(async (asked) => {
+      open()
+      asked?.(AGENT, question(MENU).payload)
+      return { machineId: 'm1', request, close }
+    })
+    expect(await core.closeLimitMenu(ROW)).toBe(typed !== null)
     expect(applied).toEqual(typed === null ? [] : [typed])
-    expect(request.mock.calls[0][1]).toMatchObject({ requestId: '' })
-    expect(close).toHaveBeenCalledTimes(typed === null ? 1 : 2)
+    expect(request.mock.calls.find(([type]) => type === 'question_response')![1]).toMatchObject({ requestId: '' })
+    expect(close).toHaveBeenCalledTimes(open.mock.calls.length)
+  })
+})
+
+describe("Claude Code's limit menu, waited at", () => {
+  const daemon = nothingLeft()
+  const Q = 'What do you want to do?', ASKS = { activity: 'needs_input' }
+  const MENU = ['Stop and wait for limit to reset', 'Wait here, then continue automatically at Dec 17 at 3:50pm', 'Upgrade your plan']
+
+  it.each<[string, Record<string, unknown> | Error, boolean | string]>([
+    ['taken', { ok: true }, true], ['no longer that menu', { error: 'STALE_QUESTION', detail: 'x' }, false],
+    ['not taken', { error: 'ANSWER_FAILED', detail: 'x' }, 'ANSWER_FAILED'], ['an answer it does not know', {}, 'INVALID_REPLY'],
+    ['cut off', new AgentClientError('DISCONNECTED', 'gone'), 'DISCONNECTED'],
+  ])('%s', async (_, reply, comes) => {
+    const { core, sent } = daemon((type) => {
+      if (type === 'agent_close') return ASKS
+      if (reply instanceof Error) throw reply
+      return reply
+    }, [], () => [question(MENU)])
+    expect(await core.waitAtLimitMenu(ROW, MENU).catch((error: AgentClientError) => error.code)).toBe(comes)
+    expect(sent).toEqual([INSPECT, { type: 'question_response', payload: { agentId: AGENT, ...limitMenuAnswer(MENU, 'wait') } }])
+  })
+
+  // As the core tells a line that opens what is asked now, whatever rows the app sent.
+  it.each<[string, unknown]>([
+    ["the agent's own question with all its rows, which takes any text", question(MENU, { canText: true })],
+    ['the menu of another reset', question(MENU.with(1, 'Wait here, then continue automatically at 4pm'))],
+    ['another question', question(['Tea', 'Coffee'])],
+  ])('answers nothing where what is open is %s', async (_, asked) => {
+    const { core, types } = daemon((type) => type === 'agent_close' ? ASKS : { ok: true }, [], () => [asked])
+    expect(await core.waitAtLimitMenu(ROW, MENU)).toBe(false)
+    expect(types()).toEqual(['agent_close'])
+  })
+
+  it('answers nothing where the agent asks nothing any more, and asks nothing of a Codex', async () => {
+    const { core, types } = daemon(() => ({ activity: 'idle' }), [], () => [question(MENU)])
+    expect(await core.waitAtLimitMenu(ROW, MENU)).toBe(false)
+    expect(types()).toEqual(['agent_close'])
+    expect(await core.waitAtLimitMenu({ ...ROW, engine: 'codex' }, MENU)).toBe(false)
+    expect(types()).toEqual(['agent_close'])
+  })
+
+  it('asks nothing about the rows of another dialog', async () => {
+    const { core, open } = door({ ok: true })
+    expect(await core.waitAtLimitMenu(ROW, ['Run the tests', 'Wait here, then continue', 'Stop here'])).toBe(false)
+    expect(open).not.toHaveBeenCalled()
+  })
+
+  /** The core's own answering of a pane that shows [views] one after another, the last one again and again; what was pressed or typed there. */
+  function pane(...views: ([question: string, rows: string[], typed?: string] | null)[]) {
+    const did: string[] = []
+    const rowsOf = (labels: string[]) => labels.map((label, at) => ({ number: String(at + 1), label, checked: false }))
+    const answers = new AskQuestionController({
+      getSession: () => ROW as never, capture: async () => '', wait: async () => {},
+      readQuestion: async (): Promise<PaneView> => {
+        const view = did.length ? null : views.length > 1 ? views.shift()! : views[0]
+        return view && { kind: 'question', question: view[0], multi: false, rows: rowsOf(view[1]), typeRow: view[2] ? { number: '9', label: view[2], checked: false } : null }
+      },
+      sendKey: async (_id, key) => { did.push(key); return true }, sendText: async (_id, text) => { did.push(text); return true }, acquireControl: () => () => {},
+      questionControlFor: () => ({ apply: async (step) => { did.push(step.kind === 'select' ? step.row.number : JSON.stringify(step)); return true } }),
+    })
+    // The menu closes between the look and the answer, or another takes its place: the core types by the pane alone.
+    const core = createCoreDoor(async (asked) => {
+      asked?.(AGENT, question(MENU).payload)
+      return { machineId: 'm1', close: () => {}, request: async (type, payload) => {
+        if (type !== 'question_response') return ASKS
+        const result = await answers.answer(payload!)
+        return result.ok ? { ok: true } : { error: result.error }
+      } }
+    })
+    return { core, did }
+  }
+
+  it('presses its second row alone', async () => {
+    const { core, did } = pane([Q, MENU])
+    expect([await core.waitAtLimitMenu(ROW, MENU), did]).toEqual([true, ['2']])
+  })
+
+  it.each<[string, Parameters<typeof pane>]>([
+    ['no dialog, whatever is written in the box', [null]],
+    ['the menu of another reset', [[Q, MENU.with(1, 'Wait here, then continue automatically at 4pm')]]],
+    ['a menu with no such row', [[Q, [MENU[0], MENU[2]]]]],
+    ['a menu with one row more', [[Q, [...MENU, 'Something else']]]],
+    ["an agent's own question of the same words, which takes any text", [[Q, ['Run the tests', 'Stop here'], 'Type something.']]],
+    ['one with a row that begins as its does', [[Q, ['Stop', 'Wait', 'Upgrade'], 'Type something.']]],
+    ['another question', [['Which cache should the session store use?', MENU]]],
+  ])('presses and types nothing into %s', async (_, views) => {
+    const { core, did } = pane(...views)
+    expect([await core.waitAtLimitMenu(ROW, MENU), did]).toEqual([false, []])
+  })
+
+  it('two at once press it once', async () => {
+    const { core, did } = pane([Q, MENU])
+    const ends = await Promise.all([1, 2].map(() => core.waitAtLimitMenu(ROW, MENU).catch((error: AgentClientError) => error.code)))
+    expect([ends.sort(), did]).toEqual([['ANSWER_BUSY', true], ['2']])
+    expect([await core.waitAtLimitMenu(ROW, MENU), did]).toEqual([false, ['2']])
   })
 })
 
 describe('a restart into another home', () => {
   const daemon = nothingLeft()
-  const ask = { row: ROW, sessionId: 'session-1', home: '/fixture/b', bytes: 120, commandsMayEnd: false, creationId: 'creation-0000001' }
+  const ask = { row: ROW, sessionId: 'session-1', home: '/fixture/b', bytes: 120, commandsMayEnd: 0, creationId: 'creation-0000001' }
   const CREATED = { state: 'created', agent: { id: AGENT, sessionId: 'session-1' }, resumed: true }
   const notIdle = (reason: string) => ({ state: 'failed', failure: { code: 'SESSION_NOT_IDLE', reason } })
 
   it('names the conversation as it was copied', async () => {
     const { core, sent } = daemon(() => CREATED)
     expect(await core.restart(ask)).toEqual({ ran: 'new', sessionId: 'session-1' })
-    await core.restart({ ...ask, home: null, commandsMayEnd: true })
+    await core.restart({ ...ask, home: null, commandsMayEnd: 2 })
     const payload = { agentId: AGENT, home: '/fixture/b', sessionId: 'session-1', transcriptBytes: 120, creationId: 'creation-0000001' }
-    expect(sent).toEqual([{ type: 'agent_restart', payload }, { type: 'agent_restart', payload: { ...payload, home: null, endBackground: true } }])
+    expect(sent).toEqual([{ type: 'agent_restart', payload }, { type: 'agent_restart', payload: { ...payload, home: null, endBackground: 2 } }])
   })
 
   // An older daemon would restart the agent in the home it has, and say that it did.

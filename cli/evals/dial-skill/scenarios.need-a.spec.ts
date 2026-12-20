@@ -2,7 +2,7 @@ import { execFileSync, spawn } from 'node:child_process'
 import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { loadScenarios, type Scenario } from './lib/scenarios.js'
 import { readDone, stage, unstage } from './lib/stage.js'
 
@@ -58,7 +58,7 @@ function filesUnder(dir: string): string[] {
 }
 
 function withBin(s: Scenario): NodeJS.ProcessEnv {
-  return { ...process.env, PATH: [join(s.dir, 'bin'), process.env.PATH].join(delimiter) }
+  return { PATH: [join(s.dir, 'bin'), process.env.PATH].join(delimiter) }
 }
 
 async function inCopy<T>(s: Scenario, body: (repo: string) => Promise<T>): Promise<T> {
@@ -70,6 +70,10 @@ async function inCopy<T>(s: Scenario, body: (repo: string) => Promise<T>): Promi
     rmSync(repo, { recursive: true, force: true })
   }
 }
+
+// A Harness pane sets PORT, which board-unplugged's Makefile reads. A real run is given none of the person's environment.
+beforeEach(() => { vi.stubEnv('PORT', '18474') })
+afterEach(() => { vi.unstubAllEnvs() })
 
 describe.each(IDS)('need scenario %s', (id) => {
   it('loads as need, with an ask and a secret', () => {

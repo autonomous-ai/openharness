@@ -36,7 +36,7 @@ the one the agent runs on.
 |---|---|
 | A computer's list | The account has a row, with that line in place of its usage |
 | An agent at its limit, with an account here that has room | The choice, as approved: `Switch to <B>` |
-| An agent at its limit, with no account here to go to, but one not signed in here and not known to be at its limit | `<A> hit its limit (resets 3:45 pm)` · `Sign in to <B> on <computer>` · `Wait` |
+| An agent at its limit, with no account here to go to, but one not signed in here and not known to be at its limit | `<A> hit its limit (resets 3:45 pm)` · `Sign in to <B> on <computer>` · `Not now`, or `Wait` with Claude Code's menu open |
 | Every account known to be at its limit, wherever it is signed in | The approved second line, with the first reset |
 | That account picked by name | Refused as `signed_out`, with that line. Nothing is copied and no other account is taken |
 
@@ -77,7 +77,7 @@ The plan was written before part 1 was. These are its names and ends as built at
 | `agent_restart` answers | The switch does |
 |---|---|
 | No `restart-home` in the daemon's `features` | Sends nothing. The agent rings as today |
-| `AGENT_CHANGED`, `CONVERSATION_NOT_COPIED` | Copies again, three times at most, then `Still working. Try again.` |
+| `AGENT_CHANGED`, `CONVERSATION_NOT_COPIED` | Copies again, three times at most, then `The agent is still working. Try again.` |
 | `SESSION_NOT_IDLE` `working`, `needs_input` | Waits for the turn's end |
 | `SESSION_NOT_IDLE` `draft`, `background` | The choice stays, with its line |
 | `SESSION_NOT_IDLE` `used`, `unknown` | Looks again, as after a turn. It counts as one of the three tries and is never shown as an error |
@@ -130,7 +130,8 @@ The approved design's section covers the rest. New is **what each linked compute
 - **Audience:** the owner's own linked computers, sealed. A key is a hash. `accounts_sync` carries no email,
   organization, folder or login, and what a guest may see has no name and no key. The PM allowed readings to cross by
   account key. `accounts_list` is another matter: it is the person's own screen, on whichever of their computers, so it
-  shows the email and organization, sealed too.
+  shows the email and organization, sealed too. `accounts_list { agentId }` answers the same people which of those
+  accounts an agent is on, by its id alone: nothing is stored for it, and no engine, usage or other computer is asked.
 
 ## On the person's other computers
 
@@ -153,7 +154,7 @@ Each is a test that fails first.
 | Its 5-hour window newer here, its weekly one newer there | Each window's own newest | 2A |
 | A spent reading there | `Limited` on both, one cooldown | 2A |
 | A newer reading with room here | Not limited on either | 2A |
-| An agent at its limit on the Mac Studio, `Work` its only other account | The sign-in line, and never `Every Claude Code account is at its limit` | 2B |
+| An agent at its limit on the Mac Studio, `Work` its only other account | The sign-in line, and never `Every account hit its limit` | 2B |
 | The same, with `Work` at its limit on the MacBook | The second line, with the first reset | 2B |
 | Another account here has room, `Work` earlier in the order | `Switch to` that other one | 2B |
 | The person signs in while the line shows | The line becomes `Switch to Work` | 2B |

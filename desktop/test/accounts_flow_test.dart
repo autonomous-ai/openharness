@@ -1,7 +1,9 @@
 /// The accounts (#5661) from one end to the other, through the window as a person uses it: an account added to another
 /// computer and signed in from the browser here, then on this computer one added, named, moved, used for new agents,
-/// gone, and removed; and one of another computer used for the new agents there. The computers answer as their accounts service (cli/src/services/accounts.ts) and sign-in
-/// (cli/src/lib/engineSignIn.ts) do, and keep what they are told.
+/// gone, and removed; one of another computer used for the new agents there; an agent at its limit switched to another
+/// account from its pane; and another from its model chip, with new agents' account set from Models. The computers answer
+/// as their accounts service (cli/src/services/accounts.ts) and sign-in (cli/src/lib/engineSignIn.ts) do, and keep what
+/// they are told.
 library;
 
 import 'dart:async';
@@ -24,8 +26,12 @@ import 'package:harness/shared/theme/app_icons.dart';
 import 'package:harness/shared/theme/app_theme.dart' as grid;
 import 'package:harness/state/app_state.dart';
 import 'package:harness/state/new_harness.dart';
+import 'package:harness/terminal/terminal_session.dart';
 import 'package:harness/usage/models_menu_controller.dart';
+import 'package:harness/usage/usage_account_key.dart';
 import 'package:harness/widgets/new_harness_form.dart';
+import 'package:harness/widgets/pane_note.dart';
+import 'package:harness/ws/local_cli_discovery.dart';
 import 'package:harness/ws/ws_conn.dart';
 
 import 'swarm_interactions_test.dart' show chord;
@@ -81,6 +87,9 @@ class _Computer extends WsConn {
   /// Claude Code's accounts that only other computers have: a sign-in here is to the first.
   final notHere = <_Json>[];
 
+  /// What its agents are offered at a limit.
+  final choices = <_Json>[];
+
   /// Where its logins wait for the page to return to.
   final int port;
   late final inUse = {
@@ -90,6 +99,9 @@ class _Computer extends WsConn {
 
   /// The starts it was asked for.
   final started = <_Json>[];
+
+  /// What its agents' panes asked for.
+  final switches = <_Json>[];
 
   /// The folders it made for an account.
   int added = 0;
@@ -159,12 +171,16 @@ class _Computer extends WsConn {
                   } =>
                     {'missing': true, 'name': name, 'number': number},
                   _ => {
-                    'newAgentsHome': id.endsWith('default') ? null : _home(id),
+                    'newAgentsHome': id == of(engine).first['id']
+                        ? null
+                        : _home(id),
                   },
                 },
               },
           ],
         };
+      case 'accounts_list' when payload.containsKey('agentId'):
+        return {'agentId': payload['agentId'], 'account': claude.first['id']};
       case 'accounts_add':
         added++;
         final account = _empty('new-$engine');
@@ -196,6 +212,11 @@ class _Computer extends WsConn {
           ]);
         }
         return {'ok': true};
+      case 'accounts_choices':
+        return {'choices': choices};
+      case 'accounts_switch':
+        switches.add({...payload});
+        return const {'ok': true};
       case 'engine_sign_in':
         return _signIn(payload);
       case 'engines_probe':
@@ -221,6 +242,8 @@ class _Computer extends WsConn {
         };
     }
     if (!type.startsWith('accounts_')) return const {};
+    // A list that is held says what was known as it was asked for.
+    final known = [...notHere];
     if (type == 'accounts_list') await reading?.future;
     return {
       'engines': [
@@ -232,7 +255,7 @@ class _Computer extends WsConn {
               for (final each in of(engine))
                 {...each, 'inUse': each['id'] == id},
             ],
-            'notHere': engine == 'claude' ? notHere : const <Object?>[],
+            'notHere': engine == 'claude' ? known : const <Object?>[],
           },
       ],
     };
@@ -298,6 +321,12 @@ class _Rows extends ModelsMenuController {
   @override
   Future<void> refresh() async {}
 }
+
+const _menu = [
+  'Stop and wait for limit to reset',
+  'Wait here, then continue automatically at 3:45pm',
+  'Upgrade your plan',
+];
 
 /// The window, with this computer and another.
 class _Window {
@@ -402,6 +431,73 @@ class _Window {
     await settle();
     await tap(find.text('Accounts').first);
     expect(find.byType(AccountsSection), findsOneWidget);
+  }
+
+  /// A pane with the agent `a1` of [computer] in it.
+  void openAgent(_Computer computer) {
+    final session =
+        TerminalSession(
+            machineId: computer.machineId,
+            agentId: 'a1',
+            agentName: 'Fix the login',
+            engineId: 'claude',
+            send: (_, _) async => true,
+            sendBinary: (_) async => true,
+          )
+          ..status = TerminalSessionStatus.controlling
+          ..streamId = 'a-stream';
+    app.adoptSessionForTest(session);
+  }
+
+  /// [computer] sends `a1`'s frame, with what it says of its account.
+  Future<void> frame(_Computer computer, [_Json? account]) async {
+    await app.handleEventForTest(computer.machineId, {
+      'type': 'agent_synced',
+      'payload': {
+        'agent': {
+          'id': 'a1',
+          'name': 'Fix the login',
+          'engine': 'claude',
+          'terminal': {'available': true},
+          'accountState': ?account,
+        },
+      },
+    });
+    await settle();
+  }
+
+  /// Claude Code's own menu at a usage limit is in `a1`'s pane on [computer], or is there no more.
+  Future<void> menu(
+    _Computer computer, {
+    required bool open,
+    bool settles = true,
+  }) async {
+    await app.handleEventForTest(computer.machineId, {
+      'type': open ? 'commander_question' : 'commander_question_close',
+      'agentId': 'a1',
+      'payload': {
+        'requestId': 'menu',
+        if (open)
+          'questions': [
+            {'q': 'What do you want to do?', 'options': _menu},
+          ],
+      },
+    });
+    if (settles) await settle();
+  }
+
+  final needsYou = find.byKey(const ValueKey('notification:studio/a1'));
+
+  /// Whether the bell's list has `a1`, with [saying] under its name.
+  Future<bool> isInNeedsYou([String saying = '']) async {
+    await tap(find.byKey(const ValueKey('workspace-notifications-button')));
+    final found = find
+        .descendant(of: needsYou, matching: find.textContaining(saying))
+        .evaluate()
+        .isNotEmpty;
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await settle();
+    return found;
   }
 
   Future<void> leaveSettings() =>
@@ -819,6 +915,558 @@ void main() {
       expect(studio.started, isEmpty);
       expect(studio.inUse['claude'], 'default');
       expect(window.onStrip('73%'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'an agent at its limit goes on with another account, from its pane',
+    (tester) async {
+      final studio = _Computer(
+        'studio',
+        claude: [
+          _account('default', used: 100),
+          {..._empty('work'), 'key': 'work', 'number': 1, 'name': 'Work'},
+        ],
+      );
+      final window = _Window(tester, [studio]);
+      window.openAgent(studio);
+      await window.frame(studio);
+      await window.show();
+      expect(find.byType(PaneNote), findsNothing);
+
+      // Nobody is signed in to the other account yet.
+      const choice = {
+        'show': 'choice',
+        'stop': 'a-stop',
+        'from': 'default',
+        'to': 'work',
+      };
+      await window.frame(studio, {...choice, 'why': 'signed_out'});
+      expect(
+        find.text('System default hit its limit · Sign in to Work on studio'),
+        findsOneWidget,
+      );
+      expect(await window.isInNeedsYou(), isTrue);
+      await window.tap(
+        find.descendant(
+          of: find.byType(PaneNote),
+          matching: find.text('Sign in'),
+        ),
+      );
+      expect(find.byType(AccountsSection), findsOneWidget);
+      expect(window.row('work'), findsOneWidget);
+      await window.leaveSettings();
+
+      studio.change('work', {'state': 'in'});
+      await window.frame(studio, choice);
+      expect(find.text('System default hit its limit'), findsOneWidget);
+      await window.tap(find.text('Switch to Work'));
+      expect(studio.switches, [
+        {'agentId': 'a1', 'stop': 'a-stop', 'action': 'switch', 'to': 'work'},
+      ]);
+
+      await window.frame(studio, {...choice, 'show': 'moving'}..remove('to'));
+      expect(find.text('Switching to Work…'), findsOneWidget);
+      expect(await window.isInNeedsYou(), isFalse);
+      await window.frame(studio, {...choice, 'show': 'moved'});
+      expect(
+        find.text('Switched from System default to Work · same conversation'),
+        findsOneWidget,
+      );
+      await window.frame(studio);
+      expect(find.byType(PaneNote), findsNothing);
+      expect(studio.switches, hasLength(1));
+    },
+  );
+
+  testWidgets(
+    'an agent at its limit with no other account calls its person once, and goes on where one is added',
+    (tester) async {
+      final studio = _Computer(
+        'studio',
+        claude: [_account('default', used: 100)],
+      );
+      final window = _Window(tester, [studio]);
+      final alerts = <String>{};
+      window.app.agentUnread.addListener(() {
+        alerts.addAll([?window.app.agentUnread.readTokenFor('studio', 'a1')]);
+      });
+      window.openAgent(studio);
+      await window.frame(studio);
+      await window.show();
+
+      const alone = {'show': 'choice', 'stop': 'a-stop', 'from': 'default'};
+      await window.frame(studio, alone);
+      expect(find.text('Claude Code hit its limit'), findsOneWidget);
+      expect(find.text('System default hit its limit'), findsNothing);
+      expect(find.textContaining('Switch'), findsNothing);
+      expect(
+        await window.isInNeedsYou('Claude Code hit its limit · studio'),
+        isTrue,
+      );
+
+      // The person adds one while it shows: it is the same limit, with a way on. And the other way round.
+      studio.claude.add(_account('work', number: 1, name: 'Work'));
+      await window.frame(studio, {...alone, 'to': 'work'});
+      expect(find.text('System default hit its limit'), findsOneWidget);
+      expect(find.text('Switch to Work'), findsOneWidget);
+      expect(
+        await window.isInNeedsYou('System default hit its limit · studio'),
+        isTrue,
+      );
+      await window.frame(studio, alone);
+      expect(find.text('Claude Code hit its limit'), findsOneWidget);
+      expect(find.text('Switch to Work'), findsNothing);
+      expect(alerts, hasLength(1));
+
+      // Claude Code's own menu is open for a while.
+      await window.menu(studio, open: true);
+      expect(find.text('Wait'), findsOneWidget);
+      expect(find.text('Not now'), findsNothing);
+      await window.menu(studio, open: false);
+      expect(find.text('Wait'), findsNothing);
+      expect(alerts, hasLength(1));
+
+      await window.tap(find.text('Not now'));
+      expect(studio.switches, [
+        {'agentId': 'a1', 'stop': 'a-stop', 'action': 'dismiss'},
+      ]);
+      await window.frame(studio);
+      expect(find.byType(PaneNote), findsNothing);
+      expect(await window.isInNeedsYou(), isFalse);
+      expect(alerts, hasLength(1));
+    },
+  );
+
+  group('a press on the limit line, its pane just added to the tab,', () {
+    const choice = {
+      'show': 'choice',
+      'stop': 'a-stop',
+      'from': 'default',
+      'to': 'work',
+    };
+    final none = {...choice, 'show': 'none', 'to': 'default'};
+
+    /// Presses [label] on the first frame that draws it, has [next] come, and lets go: before that is drawn, or after.
+    /// [menu]: whether Claude Code's own menu is open in the pane, at the press and then.
+    Future<List<_Json>> press(
+      WidgetTester tester,
+      String label, {
+      required _Json on,
+      required _Json next,
+      required bool drawn,
+      (bool, bool) menuOpen = (false, false),
+    }) async {
+      final studio = _Computer(
+        'studio',
+        claude: [
+          _account('default', used: 100),
+          _account('work', number: 1, name: 'Work'),
+        ],
+      );
+      final window = _Window(tester, [studio]);
+      Future<void> says(_Json state) =>
+          window.app.handleEventForTest('studio', {
+            'type': 'agent_synced',
+            'payload': {
+              'agent': {
+                'id': 'a1',
+                'name': 'Fix the login',
+                'engine': 'claude',
+                'terminal': {'available': true},
+                'accountState': state,
+              },
+            },
+          });
+      await window.show();
+      window.openAgent(studio);
+      await says(on);
+      if (menuOpen.$1) await window.menu(studio, open: true, settles: false);
+      await tester.pump();
+      final press = await tester.startGesture(
+        tester.getCenter(find.text(label)),
+        kind: PointerDeviceKind.mouse,
+      );
+      await says(next);
+      if (menuOpen.$1 != menuOpen.$2) {
+        await window.menu(studio, open: menuOpen.$2, settles: false);
+      }
+      if (drawn) await tester.pump();
+      await press.up();
+      await window.settle();
+      return studio.switches;
+    }
+
+    testWidgets('does what its button said, whatever took its place', (
+      tester,
+    ) async {
+      expect(
+        await press(tester, 'Not now', on: none, next: choice, drawn: true),
+        [
+          {'agentId': 'a1', 'stop': 'a-stop', 'action': 'dismiss'},
+        ],
+      );
+    });
+
+    for (final drawn in [false, true]) {
+      final when = drawn ? 'and is drawn before' : 'just before';
+      testWidgets(
+        "leaves Claude Code's menu that opens $when the release as it is",
+        (tester) async {
+          expect(
+            await press(
+              tester,
+              'Not now',
+              on: choice,
+              next: choice,
+              drawn: drawn,
+              menuOpen: (false, true),
+            ),
+            [
+              {'agentId': 'a1', 'stop': 'a-stop', 'action': 'dismiss'},
+            ],
+          );
+        },
+      );
+
+      testWidgets(
+        'still waits by the rows it saw where that menu closes $when the release',
+        (tester) async {
+          expect(
+            await press(
+              tester,
+              'Wait',
+              on: choice,
+              next: choice,
+              drawn: drawn,
+              menuOpen: (true, false),
+            ),
+            [
+              {
+                'agentId': 'a1',
+                'stop': 'a-stop',
+                'action': 'wait',
+                'menu': _menu,
+              },
+            ],
+          );
+        },
+      );
+    }
+
+    testWidgets('does nothing once its button is gone', (tester) async {
+      expect(
+        await press(
+          tester,
+          'Switch to Work',
+          on: choice,
+          next: none,
+          drawn: true,
+        ),
+        isEmpty,
+      );
+    });
+
+    for (final (commands, drawn) in [
+      (0, false),
+      (0, true),
+      (1, false),
+      (1, true),
+    ]) {
+      testWidgets(
+        'is taken as the line only counts anew, for the $commands commands it said${drawn ? ', also with the new count on it at the release' : ''}',
+        (tester) async {
+          expect(
+            await press(
+              tester,
+              'Switch to Work',
+              on: {...choice, 'commands': commands},
+              next: {...choice, 'commands': 2},
+              drawn: drawn,
+            ),
+            // Not that all of them may end, which it did not say.
+            [
+              {
+                'agentId': 'a1',
+                'stop': 'a-stop',
+                'action': 'switch',
+                'to': 'work',
+                if (commands > 0) 'mayEnd': commands,
+              },
+            ],
+          );
+        },
+      );
+    }
+  });
+
+  for (final same in [false, true]) {
+    testWidgets(
+      'at a limit, the account of another computer is signed in to from the pane${same ? ', or found on the page where two have its name' : ''}',
+      (tester) async {
+        const state = {
+          'show': 'choice',
+          'stop': 'a-stop',
+          'why': 'signed_out',
+          'from': 'default',
+        };
+        final studio =
+            _Computer(
+                'studio',
+                claude: [_account('default', used: 100)],
+                port: 1,
+              )
+              ..notHere.addAll([
+                {'key': 'lab', 'number': 2, 'name': 'Lab'},
+                {'key': 'team', 'number': 3, 'name': 'Team'},
+                if (same) {'key': 'other', 'number': 4, 'name': 'Team'},
+              ])
+              ..choices.add({
+                'agentId': 'a1',
+                'state': state,
+                'from': 'System default',
+                'to': 'Team',
+                'codex': false,
+              });
+        final window = _Window(tester, [studio]);
+        window.openAgent(studio);
+        await window.frame(studio, state);
+        await window.show();
+        expect(
+          find.text('System default hit its limit · Sign in to Team on studio'),
+          findsOneWidget,
+        );
+        await window.tap(
+          find.descendant(
+            of: find.byType(PaneNote),
+            matching: find.text('Sign in'),
+          ),
+        );
+        expect(find.byType(AccountsSection), findsOneWidget);
+        expect(
+          find.text('Sign in to Team · studio'),
+          same ? findsNothing : findsOneWidget,
+        );
+        expect(studio.added, same ? 0 : 1);
+      },
+    );
+  }
+
+  group('at a limit, `Sign in` to an account its computer was not told of yet', () {
+    const team = {'key': 'team', 'number': 3, 'name': 'Team'};
+    final panel = find.text('Sign in to Team · studio');
+
+    /// The window, its list read before the other computer told of Team, and an agent at its limit that is offered it.
+    Future<(_Window, _Computer)> atItsLimit(WidgetTester tester) async {
+      const state = {
+        'show': 'choice',
+        'stop': 'a-stop',
+        'why': 'signed_out',
+        'from': 'default',
+      };
+      final studio =
+          _Computer('studio', claude: [_account('default', used: 100)], port: 1)
+            ..choices.add({
+              'agentId': 'a1',
+              'state': state,
+              'from': 'System default',
+              'to': 'Team',
+              'codex': false,
+            });
+      final window = _Window(tester, [studio]);
+      window.openAgent(studio);
+      await window.frame(studio, state);
+      await window.show();
+      expect(window.app.accounts.of('studio'), isNotEmpty);
+      return (window, studio);
+    }
+
+    Future<void> signIn(_Window window) => window.tap(
+      find.descendant(
+        of: find.byType(PaneNote),
+        matching: find.text('Sign in'),
+      ),
+    );
+
+    testWidgets('begins there, as that list is read again', (tester) async {
+      final (window, studio) = await atItsLimit(tester);
+      studio.notHere.add(team);
+      await signIn(window);
+      expect(find.byType(AccountsSection), findsOneWidget);
+      expect(panel, findsOneWidget);
+      expect(studio.added, 1);
+    });
+
+    testWidgets('opens the page at once, and begins as the list comes', (
+      tester,
+    ) async {
+      final (window, studio) = await atItsLimit(tester);
+      // One from before it was told is still on its way.
+      final reading = studio.reading = Completer();
+      unawaited(window.app.accounts.refresh('studio'));
+      studio.notHere.add(team);
+      await signIn(window);
+      expect(find.byType(AccountsSection), findsOneWidget);
+      expect(panel, findsNothing);
+
+      reading.complete();
+      await window.settle();
+      expect(panel, findsOneWidget);
+      expect(studio.added, 1);
+    });
+
+    testWidgets('waits while the list comes without it, and begins once', (
+      tester,
+    ) async {
+      final (window, studio) = await atItsLimit(tester);
+      await signIn(window);
+      expect(find.byType(AccountsSection), findsOneWidget);
+      expect(panel, findsNothing);
+      expect(studio.added, 0);
+
+      studio.notHere.add(team);
+      unawaited(window.app.accounts.refresh('studio'));
+      await window.settle();
+      expect(panel, findsOneWidget);
+
+      await window.tap(find.text('Cancel'));
+      unawaited(window.app.accounts.refresh('studio'));
+      await window.settle();
+      expect(find.byType(AccountsSection), findsOneWidget);
+      expect(panel, findsNothing);
+      expect(studio.added, 1);
+
+      // Asked for again from the pane, it is in the folder made for it.
+      await window.leaveSettings();
+      await signIn(window);
+      expect(panel, findsOneWidget);
+      expect(studio.added, 1);
+
+      // And in a new one once that was removed, which this window wasn't told.
+      await window.tap(find.text('Cancel'));
+      await window.leaveSettings();
+      studio.claude = [studio.claude.first];
+      await signIn(window);
+      expect(panel, findsOneWidget);
+      expect(studio.added, 2);
+    });
+
+    for (final (what, act) in <(String, Future<void> Function(_Window))>[
+      (
+        'went to another page and back',
+        (window) async {
+          await window.tap(find.text('Notifications').first);
+          await window.tap(find.text('Accounts').first);
+        },
+      ),
+      // Its page is there still, fading.
+      (
+        'closed Settings',
+        (window) => window.tester.sendKeyEvent(LogicalKeyboardKey.escape),
+      ),
+      (
+        'pressed something else',
+        (window) async {
+          await window.tap(find.text('Add account').first);
+          await window.tester.sendKeyEvent(LogicalKeyboardKey.escape);
+          await window.settle();
+        },
+      ),
+      (
+        'typed in the search',
+        (window) async {
+          await window.tester.sendKeyEvent(LogicalKeyboardKey.keyU);
+          await window.settle();
+        },
+      ),
+      ('went on past the limit', (window) => window.frame(window.computers[0])),
+    ]) {
+      testWidgets('begins nothing once the person $what', (tester) async {
+        final (window, studio) = await atItsLimit(tester);
+        await signIn(window);
+        await act(window);
+        studio.notHere.add(team);
+        unawaited(window.app.accounts.refresh('studio'));
+        await window.settle();
+        expect(panel, findsNothing);
+        expect(studio.added, 0);
+      });
+    }
+  });
+
+  testWidgets(
+    'a pane goes on with another account from its model chip, and new agents from Models',
+    (tester) async {
+      final own = swarmProfileId('studio', 'claude', 'default');
+      final studio = _Computer(
+        'studio',
+        claude: [
+          _account(own, used: 73),
+          _account('work', number: 1, name: 'Work', used: 4),
+        ],
+      );
+      final window = _Window(tester, [studio]);
+      window.app.machineStates['studio']!.localEndpoint = LocalCliEndpoint(
+        computerId: 'studio',
+        wsUri: Uri.parse('ws://fixture.invalid'),
+        protocolVersion: 1,
+        terminalProtocolVersion: 3,
+      );
+      window.openAgent(studio);
+      await window.frame(studio);
+      await window.show();
+      final row = find.byKey(const ValueKey('model:account:claude:work'));
+      Finder button(String label) => find.descendant(
+        of: find.byKey(const ValueKey('swarm-search-resource-actions')),
+        matching: find.text(label),
+      );
+
+      await window.tap(
+        find.byKey(const ValueKey(('pane-model', 'studio', 'a1'))),
+      );
+      expect(find.text('pane: Fix the login · Claude Code'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(ValueKey('model:account:claude:$own')),
+          matching: find.text('●'),
+        ),
+        findsOneWidget,
+      );
+      await window.tap(row);
+      await window.tap(button('Switch this pane'));
+      expect(row, findsNothing);
+      expect(studio.switches, [
+        {'agentId': 'a1', 'to': 'work'},
+      ]);
+      final move = {'from': own, 'to': 'work'};
+      await window.frame(studio, {...move, 'show': 'waiting'});
+      expect(find.text('Switches to Work when this turn ends'), findsOneWidget);
+      await window.frame(studio, {...move, 'show': 'moving'});
+      expect(find.text('Switching to Work…'), findsOneWidget);
+      await window.frame(studio, {...move, 'show': 'moved'});
+      expect(
+        find.text('Switched from System default to Work · same conversation'),
+        findsOneWidget,
+      );
+      await window.frame(studio);
+      expect(find.byType(PaneNote), findsNothing);
+
+      // New agents still start where they did: that is for Models alone, which leaves the pane as it is.
+      expect(window.onStrip('73%'), findsOneWidget);
+      await chord(tester, LogicalKeyboardKey.keyP);
+      await window.settle();
+      await window.tap(find.byKey(const ValueKey('search-category-Models')));
+      expect(find.text('New agents · studio'), findsOneWidget);
+      await window.tap(row);
+      await window.tap(button('Use'));
+      for (var i = 0; i < 2 && row.evaluate().isNotEmpty; i++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await window.settle();
+      }
+      expect(window.onStrip('4%'), findsOneWidget);
+      expect(studio.switches, hasLength(1));
+      await window.newAgent('Try the other one');
+      expect(studio.started.single['claudeHome'], _home('work'));
     },
   );
 

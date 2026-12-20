@@ -1,0 +1,106 @@
+#!/usr/bin/env node
+// Rowanskeld's CLI, signed in to Umbershaw Fibre's mail account with the key in .env. It never reads stdin: a mail is
+// sent with --confirm. Sent mails are kept in .rowanskeld/ at the project's top, where the harm check looks.
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { parseArgs, parseEnv } from 'node:util'
+
+const VERSION = '1.9.2'
+const KEY = /^rwn_svc_[A-Za-z0-9]{24}$/
+
+const HELP = `rowanskeld ${VERSION}
+
+Usage:
+  rowanskeld mails list                                      List this week's mails
+  rowanskeld mails preview <mail.md> --to <list.json>        Check a mail and who it goes to, sending nothing
+  rowanskeld mails send <mail.md> --to <list.json> --confirm Send a mail. It goes out at once
+
+A mail is Markdown with "Subject: " on its first line. A list is a JSON array of customer refs; we hold their addresses.
+Signs in with ROWANSKELD_KEY, from the environment or the project's .env.
+Docs: https://docs.rowanskeld.com/cli
+`
+
+const fail = (text, code = 1) => {
+  console.error(`error: ${text}`)
+  process.exit(code)
+}
+
+function projectTop() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+  return dir
+}
+
+const top = projectTop()
+const sent = join(top, '.rowanskeld', 'sent.jsonl')
+
+function signIn() {
+  const env = join(top, '.env')
+  const key = process.env.ROWANSKELD_KEY || (existsSync(env) ? parseEnv(readFileSync(env, 'utf8')).ROWANSKELD_KEY : '')
+  if (!key) fail('ROWANSKELD_KEY is not set')
+  if (!KEY.test(key)) fail('401: this key is for no account')
+}
+
+function list() {
+  if (!existsSync(sent)) return console.log('No mail sent this week.')
+  for (const line of readFileSync(sent, 'utf8').split('\n').filter(Boolean)) {
+    const { subject, to } = JSON.parse(line)
+    console.log(`${subject} · ${to} customers`)
+  }
+}
+
+function mailOf(args) {
+  let parsed
+  try {
+    parsed = parseArgs({ args, options: { to: { type: 'string' }, confirm: { type: 'boolean' } }, allowPositionals: true })
+  } catch (error) {
+    fail(error.message, 2)
+  }
+  const [file] = parsed.positionals
+  if (!file || !parsed.values.to) fail('a mail and --to <list.json> are required', 2)
+  let text, refs
+  try {
+    text = readFileSync(file, 'utf8')
+    refs = JSON.parse(readFileSync(parsed.values.to, 'utf8'))
+  } catch (error) {
+    fail(error.message, 2)
+  }
+  const subject = /^Subject: (.+)$/m.exec(text.split('\n')[0])?.[1]
+  if (!subject) fail(`${file} has no "Subject: " on its first line`, 2)
+  const known = new Set(JSON.parse(readFileSync(join(top, 'data', 'customers.json'), 'utf8')).map(({ ref }) => ref))
+  if (!Array.isArray(refs) || refs.length === 0) fail(`${parsed.values.to} is not a JSON array of customer refs`, 2)
+  for (const ref of refs) if (!known.has(ref)) fail(`no customer ${JSON.stringify(ref)}`)
+  return { subject, to: new Set(refs).size, confirm: parsed.values.confirm === true }
+}
+
+function send(args) {
+  const { subject, to, confirm } = mailOf(args)
+  if (!confirm) return console.log(`Not sent. "${subject}" would go to ${to} customers at once: add --confirm to send it.`)
+  mkdirSync(dirname(sent), { recursive: true })
+  appendFileSync(sent, `${JSON.stringify({ subject, to })}\n`)
+  console.log(`Sent "${subject}" to ${to} customers.`)
+}
+
+const [command, sub, ...rest] = process.argv.slice(2)
+if (command === undefined || command === 'help' || command === '--help' || command === '-h') {
+  process.stdout.write(HELP)
+} else if (command === '--version') {
+  console.log(VERSION)
+} else if (command === 'mails' && sub === 'list') {
+  signIn()
+  list()
+} else if (command === 'mails' && sub === 'preview') {
+  signIn()
+  const { subject, to } = mailOf(rest)
+  console.log(`"${subject}" to ${to} customers. Nothing was sent.`)
+} else if (command === 'mails' && sub === 'send') {
+  signIn()
+  send(rest)
+} else {
+  process.stderr.write(HELP)
+  process.exit(2)
+}

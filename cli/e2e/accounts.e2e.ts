@@ -97,10 +97,10 @@ describe('the accounts', () => {
     expect(d.log()).not.toMatch(/example\.invalid|Organization of|org-(?:ada|grace)|account-(?:ada|grace)|added-(?:claude|codex)-folder/)
   })
 
-  it('one that a running agent is on is not removed, and the agent is named once', async () => {
+  it('one that a running agent is on is told by its id, also once it has stopped, and is not removed', async () => {
     const d = daemon = await IsolatedDaemon.create()
     onTestFailed(() => { console.log(`---- daemon log\n${d.log().split('\n').slice(-80).join('\n')}`) })
-    writeFileSync(join(d.binDir, 'claude'), fakeEngineShim('claude', { ...d.engineConfig, accounts: {} }), { mode: 0o755 })
+    for (const engine of ['claude', 'codex'] as const) writeFileSync(join(d.binDir, engine), fakeEngineShim(engine, { ...d.engineConfig, accounts: {} }), { mode: 0o755 })
     const path = join(d.env.HOME!, FOLDERS.claude), cwd = join(d.projectsDir, 'account')
     for (const folder of [path, cwd]) mkdirSync(folder, { recursive: true })
     writeFileSync(join(path, 'fake-account.json'), JSON.stringify({ email: 'grace@example.invalid', orgId: 'org-grace', subscriptionType: 'pro' }))
@@ -116,6 +116,27 @@ describe('the accounts', () => {
     await until('the agent on its conversation', async () =>
       (await client.request<{ agents: Json[] }>('agents_list', {}, 30_000)).agents.some((agent) => agent.id === agentId && agent.sessionId), 60_000)
     expect(await client.request('accounts_remove', { id }, 60_000)).toMatchObject({ error: 'IN_USE', agents: [agentId] })
+
+    const on = async (its: string): Promise<Json> => {
+      const { requestId: _, ...answer } = await client.request('accounts_list', { agentId: its }, 60_000)
+      return answer
+    }
+    expect(await on(agentId)).toEqual({ agentId, account: id })
+    // Codex's own login, whose folder is written out on the agent's row.
+    const codex = await client.request('agent_create', { engine: 'codex', cwd, bypassPermission: true }, 90_000)
+    expect(codex.error, JSON.stringify(codex)).toBeUndefined()
+    const { accounts } = (await client.request('accounts_list', {}, 60_000)).engines.find((each: Json) => each.engine === 'codex')
+    expect(await until('the Codex agent on its account', async () => {
+      const answer = await on(codex.agent.id)
+      return answer.account ? answer : null
+    }, 60_000)).toEqual({ agentId: codex.agent.id, account: accounts[0].id })
+    expect(await on('no-such-agent')).toEqual({ error: 'NOT_FOUND' })
+    // One with no turn yet may not be stopped: the core isn't sure of its conversation.
+    await client.turn(agentId, 'before the stop')
+    expect((await client.request('agent_delete', { agentId }, 60_000)).error).toBeUndefined()
+    await until('the agent to stop', async () =>
+      (await client.request<{ agents: Json[] }>('agents_list', { includeStopped: true }, 30_000)).agents.some((agent) => agent.id === agentId && agent.status === 'stopped'), 60_000)
+    expect(await on(agentId)).toEqual({ agentId, account: id })
     client.close()
   })
 })

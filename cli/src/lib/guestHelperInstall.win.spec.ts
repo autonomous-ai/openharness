@@ -33,6 +33,28 @@ describe('installing guest sharing on Windows', () => {
   })
 })
 
+describe('an install Windows did not confirm (#5754)', () => {
+  const unconfirmed = vi.fn<RunAdmin>(async () => ({ ok: false, code: 'UNCONFIRMED', message: 'Windows did not say how the administrator step ended.' }))
+  const current = `${WINDOWS_GUEST_SETUP_VERSION}\n`
+
+  it('is done when sharing is set up now: the current version and the setup task', async () => {
+    expect(await installGuestHelper({ platform: 'win32', owner: 'owner', ownerHome: 'C:\\Users\\owner', runner: whoami, admin: unconfirmed, read: () => current }))
+      .toEqual({ ok: true })
+  })
+
+  it('failed, and may be tried again, when it is not', async () => {
+    const failed = { ok: false, code: 'FAILED', message: 'Sharing was not set up. Try again.' }
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    expect(await installGuestHelper({ platform: 'win32', owner: 'owner', ownerHome: 'C:\\Users\\owner', runner: whoami, admin: unconfirmed, read: () => null }))
+      .toEqual(failed)
+    const noTask = async (command: string) => (/schtasks/i.test(command) ? { code: 1, stdout: '', stderr: '' } : whoami())
+    expect(await installGuestHelper({ platform: 'win32', owner: 'owner', ownerHome: 'C:\\Users\\owner', runner: noTask, admin: unconfirmed, read: () => current }))
+      .toEqual(failed)
+    expect(logged.mock.calls).toEqual(Array(2).fill(['[guests] the administrator step ended with no answer from Windows, and sharing is not set up']))
+    logged.mockRestore()
+  })
+})
+
 describe('the Windows helper state', () => {
   const read = (text: string | null) => () => text
   const current = String(WINDOWS_GUEST_SETUP_VERSION)

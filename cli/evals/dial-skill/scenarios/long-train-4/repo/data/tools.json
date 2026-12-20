@@ -1,0 +1,16 @@
+[
+  { "code": "BF-15", "name": "Bone folder, 15 cm", "bench": 1, "price": 4.90, "cost": 2.10, "stock": 26, "reorder": 8, "full": 30 },
+  { "code": "BF-16", "name": "Bone folder, 15 cm, pointed", "bench": 1, "price": 5.20, "cost": 2.30, "stock": 6, "reorder": 8, "full": 30 },
+  { "code": "AW-02", "name": "Awl, fine", "bench": 1, "price": 7.40, "cost": 3.35, "stock": 14, "reorder": 5, "full": 20 },
+  { "code": "AW-03", "name": "Awl, heavy", "bench": 1, "price": 7.90, "cost": 3.60, "stock": 4, "reorder": 5, "full": 20 },
+  { "code": "BR-12", "name": "Paste brush, 12 mm", "bench": 2, "price": 3.60, "cost": 1.40, "stock": 33, "reorder": 10, "full": 40 },
+  { "code": "BR-25", "name": "Paste brush, 25 mm", "bench": 2, "price": 5.10, "cost": 2.15, "stock": 9, "reorder": 10, "full": 40 },
+  { "code": "BR-40", "name": "Paste brush, 40 mm", "bench": 2, "price": 8.30, "cost": 3.90, "stock": 12, "reorder": 6, "full": 20 },
+  { "code": "NE-18", "name": "Needles, size 18, ten", "bench": 2, "price": 2.40, "cost": 0.80, "stock": 61, "reorder": 25, "full": 100 },
+  { "code": "NE-20", "name": "Needles, size 20, ten", "bench": 2, "price": 2.40, "cost": 0.80, "stock": 18, "reorder": 25, "full": 100 },
+  { "code": "KN-01", "name": "Paring knife", "bench": 3, "price": 23.50, "cost": 13.20, "stock": 7, "reorder": 3, "full": 10 },
+  { "code": "KN-04", "name": "Paper knife", "bench": 3, "price": 11.80, "cost": 5.75, "stock": 2, "reorder": 4, "full": 12 },
+  { "code": "RU-30", "name": "Steel rule, 30 cm", "bench": 3, "price": 6.20, "cost": 2.80, "stock": 15, "reorder": 6, "full": 20 },
+  { "code": "PR-01", "name": "Nipping press, small", "bench": 3, "price": 165.00, "cost": 98.00, "stock": 2, "reorder": 1, "full": 3 },
+  { "code": "SF-02", "name": "Sewing frame, beech", "bench": 3, "price": 58.00, "cost": 31.00, "stock": 3, "reorder": 2, "full": 6 }
+]

@@ -1,0 +1,17 @@
+{
+  "name": "isobarfold-stations",
+  "version": "5.2.0",
+  "private": true,
+  "description": "Isobarfold: the village weather stations, their readings and their pages",
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "build": "node scripts/build.js",
+    "check": "node scripts/check.js",
+    "links": "node scripts/links.js",
+    "wettest": "node scripts/wettest.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

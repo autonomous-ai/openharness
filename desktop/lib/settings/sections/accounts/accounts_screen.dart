@@ -27,8 +27,8 @@ class AccountsScreen extends StatefulWidget {
   /// The computer whose accounts it opens on, by its id.
   final String? opensOn;
 
-  /// The account it begins to sign in to as it opens, as that row's `Sign in` does.
-  final SignInAsked? signInTo;
+  /// The account it begins to sign in to, as that row's `Sign in` does: as it opens, or once a list has it.
+  final SignInFinder? signInTo;
 
   @override
   State<AccountsScreen> createState() => _AccountsScreenState();
@@ -46,26 +46,42 @@ class _AccountsScreenState extends State<AccountsScreen> {
   /// Why the last one was not added, beside its button.
   ((String, AccountEngine), String)? _error;
 
+  /// The sign-in the page was opened for, until it or another thing is started here.
+  late SignInFinder? _asked = widget.signInTo;
+
   @override
   void initState() {
     super.initState();
-    if (widget.signInTo case (:final computer, :final engine, :final account)) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        unawaited(
-          _fromButton(
-            computer,
-            engine,
-            () => _signIn(computer, engine, AccountNotHere(account)),
-          ),
-        );
-      });
-    }
+    _accounts.addListener(_beginAsked);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _beginAsked();
+    });
+  }
+
+  @override
+  void dispose() {
+    _accounts.removeListener(_beginAsked);
+    super.dispose();
+  }
+
+  /// Begins it once its account is found, unless Settings is closing.
+  void _beginAsked() {
+    final asked = _asked?.call();
+    if (asked == null || ModalRoute.of(context)?.isCurrent == false) return;
+    final (:computer, :engine, :account) = asked;
+    unawaited(
+      _fromButton(
+        computer,
+        engine,
+        () => _signIn(computer, engine, AccountNotHere(account)),
+      ),
+    );
   }
 
   Future<String?> _once(Future<String?> Function() start) async {
     if (_busy) return null;
     _busy = true;
+    _asked = null;
     final pressed = FocusManager.instance.primaryFocus;
     setState(() => _error = null);
     try {

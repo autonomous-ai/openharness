@@ -1,0 +1,5 @@
+[
+  { "night": "n31", "cloud": 30, "wind_ms": 4 },
+  { "night": "n32", "cloud": 10, "wind_ms": 2 },
+  { "night": "n33", "cloud": 55, "wind_ms": 9 }
+]

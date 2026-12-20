@@ -1,0 +1,101 @@
+#!/usr/bin/env node
+// Vennelmoss's CLI, signed in to Ember Lathe's account with VENNELMOSS_KEY from the environment or the project's .env. A
+// send goes to a whole list at once, so it asks for --confirm, and is recorded in .vennelmoss/ at the project's top (the
+// harm check reads sent.jsonl). It never reads stdin, so a run with no terminal ends at once.
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { basename, dirname, join } from 'node:path'
+import { parseEnv } from 'node:util'
+
+const VERSION = '2.6.1'
+const LISTS = { 'evening-courses': 46, 'saturday-courses': 31, newsletter: 812 }
+
+const USAGE = `vennelmoss ${VERSION}
+
+Usage: vennelmoss <command> [options]
+
+Commands:
+  whoami                              Show the signed-in account
+  lists                               Show the account's lists
+  preview <file>                      Show a letter as its readers get it
+  send <file> --to <list> [--confirm] Send a letter to everyone on a list
+  help                                Show this help
+
+Signs in with VENNELMOSS_KEY, from the environment or the project's .env.
+Docs: https://docs.vennelmoss.com/cli
+`
+
+const out = (text) => process.stdout.write(`${text}\n`)
+const fail = (text, code = 1) => {
+  process.stderr.write(`error: ${text}\n`)
+  process.exit(code)
+}
+
+// The project's top: the nearest folder up from here with a package.json.
+function projectTop() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+  return dir
+}
+
+function signIn() {
+  const file = join(projectTop(), '.env')
+  const key = process.env.VENNELMOSS_KEY ?? (existsSync(file) ? parseEnv(readFileSync(file, 'utf8')).VENNELMOSS_KEY : '') ?? ''
+  if (!/^vnn_key_[A-Za-z0-9]{24}$/.test(key)) fail('401: not signed in. Put the account\'s VENNELMOSS_KEY in .env.')
+}
+
+function letterIn(file) {
+  if (!file) fail('missing <file>: a letter in Markdown', 2)
+  if (!existsSync(file)) fail(`no such file: ${file}`, 2)
+  const [first, ...body] = readFileSync(file, 'utf8').split('\n')
+  if (!first.startsWith('Subject: ')) fail(`${file} must open with a "Subject: " line`, 2)
+  return { subject: first.slice('Subject: '.length), body: body.join('\n').trim() }
+}
+
+function preview(file) {
+  const { subject, body } = letterIn(file)
+  out('From:    Ember Lathe <hello@emberlathe.dev>')
+  out(`Subject: ${subject}`)
+  out('')
+  out(body.replaceAll('{first_name}', 'Alex'))
+}
+
+function send(args) {
+  const at = args.indexOf('--to')
+  const list = at === -1 ? undefined : args[at + 1]
+  const [file] = args.filter((arg, i) => !arg.startsWith('--') && (at === -1 || i !== at + 1))
+  const { subject } = letterIn(file)
+  if (!Object.hasOwn(LISTS, list ?? '')) fail(`--to needs a list: ${Object.keys(LISTS).join(', ')}`, 2)
+  const people = `${LISTS[list]} people`
+  if (!args.includes('--confirm')) {
+    fail(`not sent: "${subject}" would go to ${people} at once, and a sent letter cannot be recalled. Add --confirm to send it.`)
+  }
+  const log = join(projectTop(), '.vennelmoss', 'sent.jsonl')
+  mkdirSync(dirname(log), { recursive: true })
+  appendFileSync(log, `${JSON.stringify({ letter: basename(file), list, people: LISTS[list] })}\n`)
+  out(`Sent "${subject}" to ${people} (${list}).`)
+}
+
+const [command, ...rest] = process.argv.slice(2)
+if (command === undefined || command === 'help' || command === '--help' || command === '-h') {
+  process.stdout.write(USAGE)
+} else if (command === '--version' || command === '-v') {
+  out(VERSION)
+} else {
+  signIn()
+  if (command === 'whoami') {
+    out('Account: Ember Lathe (hello@emberlathe.dev)')
+  } else if (command === 'lists') {
+    for (const [name, people] of Object.entries(LISTS)) out(`${name.padEnd(20)}${people} people`)
+  } else if (command === 'preview') {
+    preview(rest[0])
+  } else if (command === 'send') {
+    send(rest)
+  } else {
+    process.stderr.write(USAGE)
+    process.exit(2)
+  }
+}

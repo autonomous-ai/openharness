@@ -138,10 +138,15 @@ export function processCoreApi(dataDir: string, service: string, view: AgentsVie
       dsh: (session) => (session as ShownAgent).dshContext ?? null,
       activityText: UNASKED.activityText,
       // The core's answer, as the core gives it: the working state of each agent asked about (core/messagesLink.ts `activity`).
+      // A failed ask, or an answer with no states, fails: an answer that leaves an agent out says it is not live, so `{}`
+      // would hide the failure, which Agent Messages logs (messages/mailbox.ts `turnClosed`, #5747).
       activity: async (agentIds) => {
-        const answer = await ask?.('activity', { agentIds }).catch(() => null)
-        const states = answer?.activity
-        if (!states || typeof states !== 'object') return {}
+        if (!ask) return {}
+        const answer = await ask('activity', { agentIds })
+        const states = answer.activity
+        if (!states || typeof states !== 'object') {
+          throw Object.assign(new Error('the core gave no activity'), { code: typeof answer.error === 'string' ? answer.error : 'NO_ACTIVITY' })
+        }
         return Object.fromEntries(Object.entries(states).filter((e): e is [string, 'working' | 'idle' | 'unknown'] => e[1] === 'working' || e[1] === 'idle' || e[1] === 'unknown'))
       },
       // The same query, asked for the one-line summaries too. A core from before them answers without `summaries`: none.

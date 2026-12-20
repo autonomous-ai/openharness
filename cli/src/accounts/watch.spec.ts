@@ -10,8 +10,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentView } from '../core/api.js'
 import { pathToWatch } from '../lib/pathToWatch.js'
 import { LOOK_MS } from './answered.js'
+import { createChoices } from './choices.js'
 import { counts } from './rules.js'
 import type { FoundStop } from './stops.js'
+import { createAccountStore, readAccountKeys } from './store.js'
 import { createStopWatch, QUIET_MS, TAIL_BYTES } from './watch.js'
 
 /** What the disk is asked, passed on to the real one. `hold` keeps one ask of one file waiting. `asks`: each, by its path.
@@ -96,7 +98,7 @@ const saidAt = (at: number, words: string): string => {
 }
 
 let root: string, path: string
-let stops: { found: FoundStop; row: AgentView }[], lines: string[], wrote: string[]
+let stops: { found: FoundStop; row: AgentView }[], lines: string[], wrote: [agentId: string, at: number][]
 /** What was read, and when the stop it ended in was. */
 let reads: { row: AgentView; lines: readonly string[]; last: number | null }[]
 let follow: ReturnType<typeof createStopWatch>
@@ -113,7 +115,7 @@ beforeEach(() => {
   reads = []
   follow = createStopWatch({
     onRead: (of, read, last) => { reads.push({ row: of, lines: read, last: last && last.at }) },
-    onStop: (found, of) => { stops.push({ found, row: of }) }, onAsked: (agentId) => { wrote.push(agentId) }, log: (line) => { lines.push(line) },
+    onStop: (found, of) => { stops.push({ found, row: of }) }, onAsked: (...its) => { wrote.push(its) }, log: (line) => { lines.push(line) },
   })
 })
 afterEach(async () => {
@@ -227,7 +229,7 @@ describe('a stop that comes while its agent is followed', () => {
     appendFileSync(path, written(AT + MINUTE))
     watches[0].tell()
     await quiet()
-    expect([wrote, stops.length]).toEqual([['agent-1'], 1])
+    expect([wrote, stops.length]).toEqual([[['agent-1', AT + MINUTE]], 1])
   })
 
   it('of Codex, whose stops go by the second: a prompt from before it, written again, is none the person wrote after', async () => {
@@ -245,7 +247,7 @@ describe('a stop that comes while its agent is followed', () => {
     appendFileSync(file, written(at + MINUTE))
     follow.row(its)
     await quiet()
-    expect([stops.length, wrote]).toEqual([1, ['agent-2']])
+    expect([stops.length, wrote]).toEqual([1, [['agent-2', at + MINUTE]]])
   })
 
   it('is looked for once the file has been quiet, and a row puts that off no further', async () => {
@@ -472,6 +474,62 @@ describe('Codex\'s stop', () => {
     follow.row(row({ engine: 'codex', model: 'gpt-5.3-codex-spark' }))
     await quiet()
     expect(stops.map(({ found }) => found)).toEqual([expect.objectContaining({ model: null, stop: expect.objectContaining({ window: 'model', model: name }) })])
+  })
+})
+
+describe('a refusal written while the read of its message is still going', () => {
+  const codex = fixture('codex-five-hour')
+  /** The turn as written [later]: its refusal is the last line. */
+  const turn = (engine: 'claude' | 'codex', later: number): string[] => (engine === 'codex' ? codex : CLAUDE.slice(0, STOP + 1)).map((line) => {
+    const its = JSON.parse(line)
+    if (its.timestamp) its.timestamp = new Date(Date.parse(its.timestamp) + later).toISOString()
+    if (its.payload?.completed_at) its.payload.completed_at += later / 1000
+    return JSON.stringify(its)
+  })
+
+  it.each(['claude', 'codex'] as const)('%s: its person is told once, though the message is heard after it', async (engine) => {
+    const at = engine === 'codex' ? Date.parse(JSON.parse(codex.at(-1)!).timestamp) : AT, home = join(root, 'home'), data = join(root, 'data')
+    clock(at - MINUTE)
+    const watches = fakeWatches(), file = join(home, ...engine === 'codex' ? ['.codex', 'sessions'] : ['.claude', 'projects', 'p'], 'a.jsonl')
+    mkdirSync(dirname(file), { recursive: true }); mkdirSync(data, { mode: 0o700 })
+    const env = async () => ({}), store = createAccountStore(data, { machineId: 'machine-1', now: Date.now, home, env }), key = 'a'.repeat(16)
+    await store.look()
+    await store.setKey(store.list(engine)[0].id, key)
+    const told: (number | null)[] = [], made: Promise<void>[] = []
+    const choices = createChoices({
+      store, home, env, now: Date.now, keys: () => readAccountKeys(data), reading: async () => null, commands: async () => 0,
+      identity: async () => ({ state: 'in', key, email: null, organization: null, plan: null }),
+      changed: (agentId) => { told.push(choices.at(agentId)?.stop.at ?? null) }, cooled: () => {}, allLimited: () => {},
+    })
+    const both = createStopWatch({ onStop: (...its) => { made.push(choices.stopped(...its)) }, onAsked: choices.asked, log: (line) => { lines.push(line) } })
+    try {
+      writeFileSync(file, text(turn(engine, 0)))
+      both.row(row({ engine, transcriptPath: file }))
+      vi.setSystemTime(at + 100)
+      await quiet()
+      await Promise.all(made)
+      expect(told).toEqual([at])
+
+      const next = turn(engine, 2_000), read = holding('read', file)
+      appendFileSync(file, text(next.slice(0, -1)))
+      watches[0].tell()
+      await vi.advanceTimersByTimeAsync(QUIET_MS)
+      await read.waits
+      appendFileSync(file, text(next.slice(-1)))
+      vi.setSystemTime(at + 5_000)
+      watches[0].tell()
+      read.answer()
+      await looked()
+      expect(told).toEqual([at, null])
+      await quiet()
+      await Promise.all(made)
+      expect(made).toHaveLength(2)
+      expect(told).toEqual([at, null, at + 2_000])
+      expect(lines).toEqual([])
+    } finally {
+      both.close()
+      choices.close()
+    }
   })
 })
 

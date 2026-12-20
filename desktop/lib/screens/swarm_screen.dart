@@ -700,6 +700,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
     app.changeCompanionAgent = _changeCompanionAgent;
     app.canChangeCompanionAgent = _canChangeCompanionAgent;
     app.openAgentPicker = _openPaneAgents;
+    app.openAccounts = _openAccounts;
     app.agentChangeNotice = _showPaneActionHint;
     app.notificationOffer = _offerNotifications;
     _keymap.addListener(_keymapChanged);
@@ -849,7 +850,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
     app.modelManager.addListener(_modelManagerChanged);
     _modelsRequests = app.modelsRequests.listen((_) {
       if (mounted && !_modelsVisible) {
-        _toggleModels(ModelSearchSection.local);
+        _toggleModels(section: ModelSearchSection.local);
       }
     });
     if (!kUnderTest) {
@@ -948,6 +949,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
       app.canChangeCompanionAgent = null;
     }
     if (app.openAgentPicker == _openPaneAgents) app.openAgentPicker = null;
+    if (app.openAccounts == _openAccounts) app.openAccounts = null;
     if (app.notificationOffer == _offerNotifications) {
       app.notificationOffer = null;
     }
@@ -2533,7 +2535,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
       return;
     }
     if (call.method == 'models') {
-      _togglePaneModels();
+      _toggleModels();
       await WidgetsBinding.instance.endOfFrame;
       return;
     }
@@ -2707,7 +2709,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
           app.toggleComposer(app.focusedPaneId!);
         }
       case 'runLocalModel':
-        _toggleModels(ModelSearchSection.local);
+        _toggleModels(section: ModelSearchSection.local);
       case 'splitRight':
         unawaited(_splitAgent(PaneResizeAxis.x));
       case 'splitDown':
@@ -3479,7 +3481,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
   Future<void> _settings([
     SettingsSection? section,
     String? accountsOn,
-    SignInAsked? signInTo,
+    SignInFinder? signInTo,
   ]) => _dialog(
     () => showSettingsScreen(
       context,
@@ -3493,6 +3495,9 @@ class _SwarmScreenState extends State<SwarmScreen> {
       compactBelow: widget.chrome?.compactBelow ?? 0,
     ),
   );
+
+  void _openAccounts(String machineId, {SignInFinder? signInTo}) =>
+      unawaited(_settings(SettingsSection.accounts, machineId, signInTo));
 
   void _titlebarCoverChanged() {
     if (mounted && _menuHost) _syncNative();
@@ -3750,17 +3755,22 @@ class _SwarmScreenState extends State<SwarmScreen> {
     },
   );
 
-  void _openResourcePicker(String prefix) {
+  void _openResourcePicker(String prefix, {WorkspacePaneContext? modelsPane}) {
     dismissTransientMenus();
     if (_search?.scopePrefix == prefix) {
       _dismissSearch();
       return;
     }
+    final asks = _search?.modelsPane;
+    if (modelsPane?.agentId != asks?.agentId ||
+        modelsPane?.pane.machineId != asks?.machineId) {
+      _closeSearch();
+    }
     if (_search != null) {
       _search!.setQuery(prefix);
       _focusSearch();
     } else {
-      _openSearch(adding: true, query: prefix);
+      _openSearch(adding: true, query: prefix, modelsPane: modelsPane);
     }
   }
 
@@ -6065,11 +6075,15 @@ class _SwarmScreenState extends State<SwarmScreen> {
     }
   }
 
-  void _toggleModels([ModelSearchSection? section]) {
+  /// [pane]: the one whose model chip was clicked.
+  void _toggleModels({
+    ModelSearchSection? section,
+    WorkspacePaneContext? pane,
+  }) {
     _modelSelectionTarget = null;
     _search?.setModelSelection(null, null);
     _onboarding.acknowledge(OnboardingStep.models);
-    _openResourcePicker(':');
+    _openResourcePicker(':', modelsPane: pane);
     // A tab opens on its section with nothing typed: a `:local` filter was
     // text the person had to delete before searching every model.
     if (section != null && _search?.isModelMode == true) {
@@ -6124,10 +6138,8 @@ class _SwarmScreenState extends State<SwarmScreen> {
       ),
     );
     if (opens == null || !mounted) return;
-    await _settings(SettingsSection.accounts, null, opens.signInTo);
+    await _settings(SettingsSection.accounts, null, () => opens.signInTo);
   }
-
-  void _togglePaneModels() => _toggleModels();
 
   void _openPaneAgents(String machineId, String agentId) {
     final pane = app.panes
@@ -6158,7 +6170,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
     app.focusPane(pane.id);
     final focused = WorkspacePaneContext.focused(app);
     if (focused != null && _canSwitchFocusedModel(focused)) {
-      _togglePaneModels();
+      _toggleModels(pane: focused);
     }
   }
 
@@ -6185,10 +6197,9 @@ class _SwarmScreenState extends State<SwarmScreen> {
         final entry = search.models?.entries[row.modelId];
         return current != null
             ? entry?.gridModel?.id.toLowerCase() == current.toLowerCase()
-            : entry?.subscription?['engine'] == focused.engine &&
-                  search.canSelectModel(row);
+            : search.isFocusedLogin(row);
       });
-      if (index >= 0) search.move(index - search.cursor);
+      search.place(index);
     }
 
     selectCurrent();
@@ -6246,6 +6257,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
     PaneSplitRequest? split,
     String query = '',
     HarnessPlacement? placement,
+    WorkspacePaneContext? modelsPane,
   }) {
     if (_search != null ||
         !mounted ||
@@ -6290,6 +6302,12 @@ class _SwarmScreenState extends State<SwarmScreen> {
       selectOnEmptyQuery: split != null,
       // Results read downward from the input.
       resultsFromBottom: false,
+      modelsPane: modelsPane == null
+          ? null
+          : (
+              machineId: modelsPane.pane.machineId,
+              agentId: modelsPane.agentId!,
+            ),
       noteFor: _easterNote,
       split: split,
       placement:
@@ -6456,7 +6474,13 @@ class _SwarmScreenState extends State<SwarmScreen> {
       _modelSearchVisible = search.isModelMode;
       app.modelManager.setPanelVisible(_modelSearchVisible);
       _pickerModels?.setVisible(_modelSearchVisible);
-      if (_modelSearchVisible) _bindModelSelection();
+      if (_modelSearchVisible) {
+        _bindModelSelection();
+        // What is listed may be from before a sign-in made outside Harness.
+        if (_pickerModels?.accountsMachineId case final machineId?) {
+          unawaited(app.accounts.refresh(machineId));
+        }
+      }
       if (_modelSearchVisible && !kUnderTest) {
         unawaited(app.modelManager.refresh());
         unawaited(app.modelManager.apis.refresh());
@@ -6561,24 +6585,17 @@ class _SwarmScreenState extends State<SwarmScreen> {
       await _search!.getModel(choice.destination);
       return;
     }
+    if (_search!.isAccountRow(choice.destination)) {
+      await _pickAccount(choice.destination);
+      return;
+    }
     if (choice.destination.isModel &&
         (_search!.canSelectModel(choice.destination) ||
             _search!.canGetModelForUse(choice.destination))) {
       final search = _search!;
       if (search.usingModelId != null) return;
       final chosenFor = _modelSelectionTarget;
-      bool current() {
-        final now = WorkspacePaneContext.focused(app);
-        return mounted &&
-            identical(_search, search) &&
-            search.isModelMode &&
-            chosenFor != null &&
-            now != null &&
-            now.pane.id == chosenFor.pane.id &&
-            now.agentId == chosenFor.agentId &&
-            now.pane.machineId == chosenFor.pane.machineId &&
-            _canSwitchFocusedModel(now);
-      }
+      bool current() => _choosesFor(search, chosenFor);
 
       if (!current()) return;
       // A saved API's model. Decided first: the rest of this branch reads "no grid model" as the
@@ -6682,15 +6699,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
     // row selected before it in charge, so clicking Add machine after a machine did nothing
     // (2026-10-15). A phone shows the same row's page (swarmSearchRowSelectsOnly).
     if (swarmSearchRowSelectsOnly(_search!, choice.destination)) {
-      final index = _search!.rows.indexWhere(
-        (row) => row.id == choice.destination.id,
-      );
-      if (index >= 0) _search!.move(index - _search!.cursor);
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _search?.selected?.id == choice.destination.id) {
-          _previewControls.invoke('picker.focus_actions');
-        }
-      });
+      _selectForActions(choice.destination);
       return;
     }
     if (choice.destination.addsClaudeAccount) {
@@ -6786,6 +6795,68 @@ class _SwarmScreenState extends State<SwarmScreen> {
     }
   }
 
+  /// A row that was clicked. One of an account is only selected: its button says what a pick does, and Return on the row
+  /// does that.
+  void _chooseListed(SwarmSearchSelection choice) {
+    if (_search?.isAccountRow(choice.destination) == true) {
+      _selectForActions(choice.destination);
+    } else {
+      unawaited(_chooseSearch(choice));
+    }
+  }
+
+  void _selectRow(SwarmDestination destination) {
+    final index = _search!.rows.indexWhere((row) => row.id == destination.id);
+    if (index >= 0) _search!.move(index - _search!.cursor);
+  }
+
+  void _selectForActions(SwarmDestination destination) {
+    _selectRow(destination);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _search?.selected?.id == destination.id) {
+        _previewControls.invoke('picker.focus_actions');
+      }
+    });
+  }
+
+  /// Whether [search] is open still and the pane [chosenFor] has the focus, with the same agent.
+  bool _choosesFor(
+    SwarmSearchController search,
+    WorkspacePaneContext? chosenFor,
+  ) {
+    final now = WorkspacePaneContext.focused(app);
+    return mounted &&
+        identical(_search, search) &&
+        search.isModelMode &&
+        chosenFor != null &&
+        now != null &&
+        now.pane.id == chosenFor.pane.id &&
+        now.agentId == chosenFor.agentId &&
+        now.pane.machineId == chosenFor.pane.machineId &&
+        _canSwitchFocusedModel(now);
+  }
+
+  Future<void> _pickAccount(SwarmDestination row) async {
+    final search = _search!;
+    _selectRow(row);
+    if (search.modelsPane != null &&
+        !_choosesFor(search, _modelSelectionTarget)) {
+      return;
+    }
+    final (:done, :said) = await search.pickAccount(
+      row,
+      h24: MediaQuery.alwaysUse24HourFormatOf(context),
+    );
+    if (!mounted) return;
+    if (!identical(_search, search)) {
+      if (said != null) _showPaneActionHint(said);
+    } else if (done && search.modelsPane != null) {
+      _closeSearch();
+    } else if (said != null && !search.hasPreview) {
+      search.togglePreview();
+    }
+  }
+
   void _chooseStartSearch(SwarmSearchSelection choice) {
     final row = choice.destination;
     if (row.isCreate && row.id != kSwarmCreateRowId) {
@@ -6831,7 +6902,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
       search: search,
       editing: _searchText,
       focusNode: _searchFocus,
-      onChoose: _chooseSearch,
+      onChoose: _chooseListed,
       onClose: _dismissSearch,
       onRefocus: _focusSearch,
       previewBuilder: preview,
@@ -7517,7 +7588,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
     'machine.link': _openMachines,
     'machines.manage': _manageMachines,
     'machines.list': _openMachines,
-    'models.list': _togglePaneModels,
+    'models.list': _toggleModels,
     'harnesses.list': _toggleSessions,
     'harnesses.manage': _toggleHarnessControls,
     'machines.connections': _openMachines,
@@ -8435,7 +8506,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
           title: _footerModelLabel,
           detail: _footerModelDetail,
           onPressed: _shortcutsEnabled
-              ? () => _toggleModels(ModelSearchSection.local)
+              ? () => _toggleModels(section: ModelSearchSection.local)
               : null,
         ),
         if (subscriptions) ...[
@@ -8662,7 +8733,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
                   'workspace-models',
                   _footerModelLabel,
                   _footerModelDetail,
-                  () => _toggleModels(ModelSearchSection.local),
+                  () => _toggleModels(section: ModelSearchSection.local),
                   countWidths[2] * countScale,
                 ),
                 if (usage.accounts.isNotEmpty && usageWidth > 0)

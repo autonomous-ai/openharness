@@ -1,0 +1,10 @@
+{
+  "name": "pump-manuals",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "toc": "node src/toc.js",
+    "footer": "node src/footer.js",
+    "test": "node --test"
+  }
+}

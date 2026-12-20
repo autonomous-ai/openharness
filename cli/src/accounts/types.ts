@@ -106,9 +106,10 @@ export interface SwitchRecord {
   /** Null: not at a limit, a silent move unless `self`. */
   stop: string | null
   from: string
+  /** Of a tap, the account its button named: that one or nowhere. Of an automatic one, `from` until one is chosen. */
   to: string
   by: SwitchBy
-  /** `to` was picked by name, so no other account takes its place. */
+  /** `to` was picked by name, whatever is offered: it is waited for, and a refusal says why. */
   named: boolean
   /** The agent asked for itself. */
   self: boolean

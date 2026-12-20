@@ -1,0 +1,10 @@
+{
+  "name": "bitternhow-office",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "arrears": "node src/arrears.js",
+    "gate": "node src/gate.js"
+  }
+}

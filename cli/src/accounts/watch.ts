@@ -25,7 +25,7 @@ import { errorKind } from '../lib/log.js'
 import { pathToWatch } from '../lib/pathToWatch.js'
 import { answeredAt, leadsTo } from './answered.js'
 import { counts } from './rules.js'
-import { askedSince, stopIn, whichStop, type FoundStop } from './stops.js'
+import { lastAsked, stopIn, whichStop, type FoundStop } from './stops.js'
 import type { AccountEngine } from './types.js'
 
 /** How long a file has been left alone before it is looked at: a turn's end is several writes. */
@@ -81,8 +81,9 @@ export function createStopWatch({ onRead, onStop, onAsked, log: write }: {
    *  when the computer slept: the agent is still stopped and rings, and `counts` (rules.ts) says whether more follows. Not
    *  waited for, and one that fails is not told again: how far it got isn't known here. */
   onStop(found: FoundStop, row: AgentView): void | Promise<void>
-  /** The person wrote to an agent after the last stop told of it. */
-  onAsked(agentId: string): void
+  /** The person wrote to an agent after the last stop told of it: their newest message is of [at]. Its refusal can have been
+   *  written by now. */
+  onAsked(agentId: string, at: number): void
   log(line: string): void
 }): {
   row(row: AgentView): void
@@ -177,7 +178,10 @@ export function createStopWatch({ onRead, onStop, onAsked, log: write }: {
       const found = stopIn(engine, agentId, read.lines, agent.row.model)
       onRead(agent.row, read.lines, found && !isSources(agent.row, found) ? found : null)
       if (found) tell(agent, transcript, found)
-      else if (agent.stoppedAt !== undefined && askedSince(engine, read.lines, agent.stoppedAt)) onAsked(agentId)
+      else if (agent.stoppedAt !== undefined) {
+        const asked = lastAsked(engine, read.lines)
+        if (asked > agent.stoppedAt) onAsked(agentId, asked)
+      }
     }
     if (!transcript.watcher) return later(agent, transcript)
     transcript.well = true

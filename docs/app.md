@@ -82,8 +82,9 @@ in through your browser, for another computer too, or uses a folder you choose. 
 signed in to again or removed from its ⋯. The status bar shows what is used of the account in use on
 this computer; click it to pick the one new agents start on.
 
-The **Models** menu shows how much of each engine's subscription is left, for local and remote machines
-alike. Settings ▸ Usage is a separate token ledger read from Claude's and Codex's transcripts and
+**Models** in the picker lists your accounts with how much of each is used. Opened from a pane's model
+name, it switches that Claude Code pane to another account in the same conversation; opened alone, it
+picks the account new agents start on. Settings ▸ Usage is a separate token ledger read from Claude's and Codex's transcripts and
 OpenCode's database, off per provider until you switch it on.
 
 ## Machines

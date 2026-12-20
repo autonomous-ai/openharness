@@ -185,7 +185,7 @@ async function restartAsTheCore({ row: { agentId }, sessionId, home: into, bytes
   if (!it) return { refused: 'other' }
   const { row, doing } = it
   if (doing.state !== 'idle') return { refused: doing.state === 'unknown' || doing.state === 'unreadable' ? 'changed' : doing.state }
-  if (doing.commands && !commandsMayEnd) return { refused: 'commands' }
+  if (doing.commands > commandsMayEnd) return { refused: 'commands' }
   if (row.sessionId !== sessionId || statSync(row.transcriptPath!).size !== bytes) return { refused: 'changed' }
   const { engine } = row, codex = engine === 'codex'
   const was = (codex ? row.codexHome : row.claudeHome) ?? folder('default', engine as AccountEngine), to = into ?? folder('default', engine as AccountEngine)
@@ -253,6 +253,8 @@ const env = async (): Promise<NodeJS.ProcessEnv> => {
   if (broken === 'env') throw failure('EIO')
   return { HOME: home, CODEX_HOME: folder('default', 'codex') }
 }
+/** Whether the agent's line names the account that was tapped still, once its choice was made again. */
+let offers = false
 /** The accounts that are being taken off. */
 const leaving = new Set<string>()
 /** The agents whose conversation an engine has open that no row says, and the folders that were looked in for one. */
@@ -311,6 +313,7 @@ async function open(): Promise<void> {
       return elsewhere.has(agentId)
     },
     leaving: (account) => leaving.has(account),
+    offers: async () => offers,
     cooled: (entries) => { told.push(...entries.map(({ key, window }) => `${key} ${window}`)) },
     dataDir: data, home, env, now: () => now,
     log: (text) => { logged.push(text) },
@@ -322,8 +325,12 @@ async function open(): Promise<void> {
 }
 type SwitchWhyOf = NonNullable<Awaited<ReturnType<typeof switcher.check>>>
 type Want = Parameters<typeof switcher.ask>[0]
-const ask = ({ row = rowOf(), ...over }: Partial<Want> = {}): ReturnType<typeof switcher.ask> =>
-  switcher.ask({ row, stop: stopOf(row.agentId), to: null, by: 'tap', mayEnd: 0, ...over })
+/** A tap names the first account that isn't the agent's own, as its line does. */
+const ask = ({ row = rowOf(), by = 'tap', ...over }: Partial<Want> = {}): ReturnType<typeof switcher.ask> => {
+  const engine = row.engine as AccountEngine, on = (engine === 'codex' ? row.codexHome : row.claudeHome) ?? null
+  const offered = by === 'tap' ? store.list(engine).find(({ home: its }) => its !== on) ?? null : null
+  return switcher.ask({ row, stop: stopOf(row.agentId), to: offered, by, mayEnd: 0, ...over })
+}
 /** How a switch that was taken ends. */
 const switched = async (over: Partial<Want> = {}): Promise<string> => {
   const asked = ask(over)
@@ -357,7 +364,7 @@ const untouched = (agentId = 'agent-1', on = 'default'): void => {
 const copies = (): number => did.calls.filter((call) => call === 'copy').length
 
 beforeEach(() => {
-  leaving.clear(); elsewhere.clear(); looked.length = 0
+  leaving.clear(); elsewhere.clear(); offers = false; looked.length = 0
   root = realpathSync(mkdtempSync(join(tmpdir(), 'accounts-switch-')))
   home = join(root, 'home'); data = join(root, 'data')
   for (const path of [home, folder('default'), folder('default', 'codex')]) mkdirSync(path, { recursive: true })
@@ -396,7 +403,7 @@ describe('an agent at its limit', () => {
     ])
     expect(restarts).toEqual([{
       row: expect.objectContaining({ agentId: 'agent-1' }), sessionId: idOf(1), home: folder('b'), bytes: Buffer.byteLength(before),
-      commandsMayEnd: false, creationId: saved.find(({ step }) => step === 'restarting')!.creationId,
+      commandsMayEnd: 0, creationId: saved.find(({ step }) => step === 'restarting')!.creationId,
     }])
     expect(said).toEqual([{ agentId: 'agent-1', text: MESSAGE, inputId: expect.stringMatching(/^program:[0-9a-f-]{36}$/) }])
     expect(said[0].inputId).toBe(saved.at(-1)!.inputId)
@@ -429,7 +436,7 @@ describe('an agent at its limit', () => {
 
   it.each<[string, Look, object]>([
     ['unsent text', { state: 'draft', dialog: null, commands: 0 }, { why: 'draft' }],
-    ['background commands', { state: 'idle', dialog: null, commands: 2 }, { why: 'commands', commands: 2 }],
+    ['background commands', { state: 'idle', dialog: null, commands: 2 }, { why: 'commands', commands: 2, resetsAt: stopOf().resetsAt }],
     ['a question', { state: 'asks', dialog: 'permission', commands: 0 }, { why: 'busy' }],
     ['another agent in its place', { state: 'unknown', dialog: null, commands: 0 }, { why: 'busy' }],
   ])('with %s is left as it is, and the row says why', async (_, doing, why) => {
@@ -440,7 +447,7 @@ describe('an agent at its limit', () => {
     untouched()
     // Text in the box is looked at twice.
     expect([...new Set(did.calls)]).toEqual(['saved waiting', 'closeLimitMenu', 'settled'])
-    expect(switcher.state('agent-1')).toEqual({ show: 'refused', stop: STOP, from: id('default'), ...why })
+    expect(switcher.state('agent-1')).toEqual({ show: 'refused', stop: STOP, from: id('default'), to: id('b'), ...why })
     // The choice stays: nobody answered that stop, and nobody picked.
     expect([store.handled(STOP), store.pickedAt('agent-1'), store.switches(now)]).toEqual([false, 0, []])
     expect(ends).toEqual([['claude', 'tap', 'refused']])
@@ -455,7 +462,7 @@ describe('an agent at its limit', () => {
     await vi.advanceTimersByTimeAsync(30 * SECOND)
     expect(await ended).toBe('refused')
     untouched()
-    expect(switcher.state('agent-1')).toEqual({ show: 'refused', stop: STOP, from: id('default'), why: 'busy' })
+    expect(switcher.state('agent-1')).toEqual({ show: 'refused', stop: STOP, from: id('default'), to: id('b'), why: 'busy' })
   })
 
   it('with background commands goes once the person said that they may end', async () => {
@@ -463,7 +470,20 @@ describe('an agent at its limit', () => {
     agent()
     does({ state: 'idle', dialog: null, commands: 2 })
     expect(await switched({ mayEnd: 2 })).toBe('done')
-    expect(restarts).toMatchObject([{ commandsMayEnd: true }])
+    expect(restarts).toMatchObject([{ commandsMayEnd: 2 }])
+  })
+
+  it('with one more command that began after the last count says the new count too, and ends none', async () => {
+    await start('b')
+    agent()
+    does({ state: 'idle', dialog: null, commands: 2 })
+    instead.push((_, as) => {
+      does({ state: 'idle', dialog: null, commands: 3 })
+      return as()
+    })
+    expect(await switched({ mayEnd: 2 })).toBe('refused')
+    expect(switcher.state('agent-1')).toMatchObject({ show: 'refused', why: 'commands', commands: 3 })
+    expect([restarts.length, rowOf().claudeHome]).toEqual([1, null])
   })
 
   it('with one more command than the person was told of says the new count, and ends none', async () => {
@@ -502,13 +522,13 @@ describe('an agent at its limit', () => {
   })
 })
 
-describe('the account it goes to', () => {
+describe('the account an automatic switch goes to', () => {
   const reset = NOW + 3 * HOUR
   /** Who takes the agent, and who `next` said would just before. */
   async function taken(): Promise<string | null> {
     const next = await switcher.next('claude', { key: keyOf('default'), model: OPUS })
     expect([saved, store.cooldowns(now).length, told]).toEqual([[], 0, []])
-    const end = await switched()
+    const end = await switched({ by: 'auto' })
     expect(end).toBe(next.to ? 'done' : 'no_account')
     const to = next.to && nameOf(next.to)
     if (to) expect(rowOf().transcriptPath).toContain(folder(to))
@@ -537,10 +557,10 @@ describe('the account it goes to', () => {
     agent()
     await store.cool([{ engine: 'claude', key: keyOf('default'), window: 'five_hour', until: reset, hitAt: NOW }], now)
     signedIn.set('b', { state: 'out' })
-    expect(await switched()).toBe('no_account')
+    expect(await switched({ by: 'auto' })).toBe('no_account')
     untouched()
     expect(switcher.state('agent-1')).toEqual({ show: 'none', stop: STOP, from: id('default'), to: id('default'), resetsAt: reset })
-    expect(ends).toEqual([['claude', 'tap', 'no_account']])
+    expect(ends).toEqual([['claude', 'auto', 'no_account']])
   })
 
   it.each<[string, Partial<UsageWindow>]>([
@@ -578,7 +598,7 @@ describe('the account it goes to', () => {
     write(limited(NOW - MINUTE).replace('\n', `\n${JSON.stringify({ type: 'api-request', params: { model: 'claude-sonnet-5-5' } })}\n`))
     usage.set('b', async () => [window(20), window(100, { window: 'model', model: 'Sonnet' })])
     expect(row.model).toBe(OPUS)
-    expect(await switched()).toBe('done')
+    expect(await switched({ by: 'auto' })).toBe('done')
     expect(rowOf().transcriptPath).toContain(folder('c'))
   })
 
@@ -590,7 +610,7 @@ describe('the account it goes to', () => {
     readings.set(keyOf('b'), [window(40)])
     readings.set(keyOf('c'), [window(100, { resetsAt: reset })])
     usage.set('b', read)
-    const ended = switched()
+    const ended = switched({ by: 'auto' })
     if (what.startsWith('no answer')) {
       await until(() => did.calls.includes('usage b'))
       await vi.advanceTimersByTimeAsync(5 * SECOND)
@@ -604,7 +624,7 @@ describe('the account it goes to', () => {
     agent()
     signedIn.set('b', { state: 'in', key: keyOf('b2'), email: null, organization: null, plan: null })
     usage.set('b', async () => [window(100, { resetsAt: reset })])
-    expect(await switched()).toBe('done')
+    expect(await switched({ by: 'auto' })).toBe('done')
     expect(store.cooldowns(now)).toEqual([])
   })
 
@@ -614,9 +634,67 @@ describe('the account it goes to', () => {
     rmSync(join(data, 'accounts.json'))
     mkdirSync(join(data, 'accounts.json'))
     await open()
-    expect(await switched()).toBe('went_back')
+    expect(await switched({ by: 'auto' })).toBe('went_back')
     untouched('agent-1', 'b')
     await expect(switcher.next('claude', { key: keyOf('b'), model: null })).rejects.toThrow()
+  })
+})
+
+describe('a tap goes to the account its button named, or nowhere', () => {
+  const reset = NOW + 3 * HOUR
+  const nowhere = (): void => {
+    untouched()
+    expect([copies(), did.calls.includes('setup'), ...['b', 'c'].map((name) => existsSync(join(folder(name), 'projects')))]).toEqual([0, false, false, false])
+    expect([store.handled(STOP), store.pickedAt('agent-1'), store.switches(now)]).toEqual([false, 0, []])
+  }
+
+  it.each<[string, () => unknown]>([
+    ['the order was changed', () => store.order('claude', ['c', 'b'].map((name) => id(name)))],
+    ['it is spent by its fresh reading', () => usage.set('b', async () => [window(100, { resetsAt: reset })])],
+    ['it was signed out', () => signedIn.set('b', { state: 'out' })],
+    ['it is being taken off', () => leaving.add(id('b'))],
+  ])('%s since: nothing is copied, its row says nothing of that one, and a tap on the new one goes there', async (_, happens) => {
+    await start('b', 'c')
+    agent()
+    await happens()
+    expect(await switched({ to: account('b') })).toBe('refused')
+    nowhere()
+    expect(switcher.state('agent-1')).toBeNull()
+    expect(ends).toEqual([['claude', 'tap', 'refused']])
+    expect(await switched({ to: account('c') })).toBe('done')
+    expect(rowOf().transcriptPath).toContain(folder('c'))
+  })
+
+  it('it is spent while the agent comes to rest', async () => {
+    await start('b', 'c')
+    agent()
+    does(WORKING)
+    const ended = switched({ to: account('b') })
+    await until(() => watching === 1)
+    usage.set('b', async () => [window(100, { resetsAt: reset })])
+    does(IDLE)
+    expect(await ended).toBe('refused')
+    nowhere()
+    expect(switcher.state('agent-1')).toBeNull()
+  })
+
+  it('none is left: its choice says so, not the switch', async () => {
+    await start('b')
+    agent()
+    signedIn.set('b', { state: 'out' })
+    expect(await switched()).toBe('no_account')
+    nowhere()
+    expect(switcher.state('agent-1')).toBeNull()
+  })
+
+  it('its line names that one still, as it only didn\'t answer just now: the row says that it was not switched', async () => {
+    await start('b', 'c')
+    agent()
+    offers = true
+    signedIn.set('b', { state: 'unknown' })
+    expect(await switched({ to: account('b') })).toBe('refused')
+    nowhere()
+    expect(switcher.state('agent-1')).toEqual({ show: 'refused', stop: STOP, from: id('default'), to: id('b'), why: 'busy' })
   })
 })
 
@@ -642,7 +720,7 @@ describe('the account it is on', () => {
       agent()
       signedIn.set('default', who)
       signedIn.set('b', { state: 'in', key: keyOf('default'), email: null, organization: null, plan: null })
-      expect(await switched()).toBe('done')
+      expect(await switched({ by: 'auto' })).toBe('done')
       expect(rowOf().transcriptPath).toContain(folder('c'))
     })
 
@@ -2067,7 +2145,7 @@ describe('an account that is gone to', () => {
     leaving.add(id('b'))
     expect(await switched({ stop: null, to: account('b'), named: true } as Partial<Want>)).toBe('refused')
     expect([switcher.state('agent-1')?.why, copies()]).toEqual(['signed_out', 0])
-    expect(await switched()).toBe('done')
+    expect(await switched({ by: 'auto' })).toBe('done')
     expect(rowOf().claudeHome).toBe(folder('c'))
   })
 

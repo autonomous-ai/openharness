@@ -1058,29 +1058,25 @@ describe.runIf(windows)('install.ps1, run again over a live install', { timeout:
   }
   const last = (text: string) => text.split(/\r?\n/).at(-1)
   /**
-   * Around one call: Start-Process hands back the process it starts, and the call is timed (#5527, #5559). START_LINE,
-   * in the call's finally, then says how `start` ended and whether the call threw: the call sets $returned as its last
-   * statement. (Each call has a runspace of its own, so the stand-in goes with it.)
+   * Around one call: the call is timed (#5527, #5559), and START_LINE, in the call's finally, says how long it took and
+   * whether it threw: the call sets $returned as its last statement.
    */
-  const STARTS = `function Start-Process { $p = Microsoft.PowerShell.Management\\Start-Process @args; $global:HarnessStart = $p; $p }
-      $clock = [Diagnostics.Stopwatch]::StartNew(); $returned = $false`
-  const START_LINE = `"start: exit $(if ($global:HarnessStart) { $global:HarnessStart.ExitCode } else { 'none' }); the restart took $($clock.ElapsedMilliseconds) ms$(if (-not $returned) { '; it threw' })"`
+  const STARTS = '$clock = [Diagnostics.Stopwatch]::StartNew(); $returned = $false'
+  const START_LINE = `"the restart took $($clock.ElapsedMilliseconds) ms$(if (-not $returned) { '; it threw' })"`
   /**
    * Why a restart over [harness] answered as it did, for a failure's message to name: the fake never ran `start` (no
-   * such line in its log), no start line (the host ended before its finally), `start` ran but not through the stand-in,
-   * `start` exited N and the call then threw, `start` exited non-zero (its own code), or `start` exited 0 and the status
-   * after it said safe mode.
+   * such line in its log), no restart line (the host ended before its finally), the call threw, `start` exited non-zero
+   * (no `status` after it), or `start` exited 0 and the status after it said safe mode. The exit code of `start` is read
+   * whole since #5754, so the calls say which.
    */
   function named(harness: { calls: () => string[] }, stdout: string, stderr: string) {
     const calls = harness.calls()
-    const start = stdout.split(/\r?\n/).find((line) => line.startsWith('start: '))
-    const code = start && /exit (\S+);/.exec(start)?.[1]
+    const line = stdout.split(/\r?\n/).find((each) => each.startsWith('the restart took '))
     const why = !calls.includes('start') ? 'the fake never ran start'
-      : !code ? 'no start line'
-        : code === 'none' ? 'start ran, but not through the stand-in for Start-Process'
-          : start.endsWith('; it threw') ? `start exited ${code}, then the call threw`
-            : code !== '0' ? `start exited ${code}` : 'start exited 0, then safe mode'
-    return { why, message: `${why}${start ? `; ${start}` : ''}; calls ${calls.join(' ')}; stdout ${stdout}; stderr ${stderr}` }
+      : !line ? 'no restart line'
+        : line.endsWith('; it threw') ? 'the call threw'
+          : calls.at(-1) === 'start' ? 'start exited non-zero' : 'start exited 0, then safe mode'
+    return { why, message: `${why}${line ? `; ${line}` : ''}; calls ${calls.join(' ')}; stdout ${stdout}; stderr ${stderr}` }
   }
   /** Restart-HarnessDaemon over [harness] with [args]: its answer, and why it answered so. */
   async function restart(harness: { command: string; calls: () => string[] }, args = `-Before '1.0.0' -After '1.0.1'`) {
@@ -1097,6 +1093,21 @@ describe.runIf(windows)('install.ps1, run again over a live install', { timeout:
     const { run, answer, message } = await restart(harness)
     expect(answer, message).toBe('True')
     expect(run.stdout).toContain('Moving the running Harness from 1.0.0 to 1.0.1')
+    expect(harness.calls()).toEqual(['status', 'stop', 'start', 'status'])
+  })
+
+  it('reads the exit code of a `harness start` that ended before the installer looked at it (#5754)', async () => {
+    // Windows PowerShell 5.1's Start-Process hands back a process it found again by its id, having closed the handle it
+    // started it with: once the process has ended, nothing holds what it exited with. On a loaded runner the fake's
+    // `start` ended that soon (run 50499106490), and a start that worked read as one that did not. This stand-in returns
+    // only after the process has gone, which a slow return can always do.
+    const harness = fakeHarness('running - backend connected')
+    const late = `function Start-Process {
+        $p = Microsoft.PowerShell.Management\\Start-Process @args
+        while (Get-Process -Id $p.Id -ErrorAction SilentlyContinue) { Start-Sleep -Milliseconds 20 }
+        $p }`
+    const run = await ps(`${late}; Restart-HarnessDaemon -Command '${harness.command}' -Before '1.0.0' -After '1.0.1'`)
+    expect(last(run.stdout), `calls ${harness.calls().join(' ')}; stdout ${run.stdout}; stderr ${run.stderr}`).toBe('True')
     expect(harness.calls()).toEqual(['status', 'stop', 'start', 'status'])
   })
 
@@ -1145,7 +1156,7 @@ describe.runIf(windows)('install.ps1, run again over a live install', { timeout:
     const harness = fakeHarness('running - backend connected', ['if "%1"=="start" exit /b 3'])
     const { run, answer, why, message } = await restart(harness)
     expect(answer, message).toBe('did-not-start')
-    expect(why).toBe('start exited 3')
+    expect(why).toBe('start exited non-zero')
     expect(run.stdout).toContain("Harness did not start again on version 1.0.1. Run 'harness start --restart'.")
   })
 
@@ -1173,7 +1184,7 @@ describe.runIf(windows)('install.ps1, run again over a live install', { timeout:
     const harness = fakeHarness('running - backend connected', ['if "%1"=="start" exit /b 3'])
     const { run, answer, why, message } = await restart(harness, `-Before '1.0.1' -After '1.0.1' -PtyBefore '2.0.0' -PtyAfter '2.0.1'`)
     expect(answer, message).toBe('did-not-start')
-    expect(why).toBe('start exited 3')
+    expect(why).toBe('start exited non-zero')
     expect(run.stdout).toContain("Harness did not start again on terminal host 2.0.1. Run 'harness start --restart'.")
   })
 
@@ -1266,7 +1277,7 @@ describe.runIf(windows)('install.ps1, run again over a live install', { timeout:
   const WARNS = 'echo a line on stderr 1>&2'
   /**
    * [call] with its error stream redirected: its answers, in <> (an error record as its text), and the lines it printed.
-   * [timed]: the restart's [harness], around Start-Process, so a failure names why.
+   * [timed]: the restart's [harness], timed, so a failure names why.
    */
   const redirected = async (call: string, timed?: { calls: () => string[] }) => {
     const run = await ps(timed ? `${STARTS}

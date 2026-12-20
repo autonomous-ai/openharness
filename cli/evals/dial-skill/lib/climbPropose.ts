@@ -174,17 +174,17 @@ const plain = (text: string | undefined) => text?.replace(/\r\n?/g, '\n').replac
  *  names a train case (`terms`, from trainTerms) fits those cases, not new ones, so its train mean would overstate it. */
 export function candidateFault(c: Candidate, best: Staged, earlier: readonly Staged[], terms: readonly string[]): string | null {
   if (!c.text.startsWith('---\nname: dial\n')) return 'not a skill file'
-  let description: string
-  try {
-    description = skillDescriptionOf(c.text)
-  } catch {
-    return 'no description line'
-  }
   // The probe checks the first name and description; a loader that takes the last would list a skill the probe never
   // checked, or no dial skill at all.
   const front = c.text.slice(4, c.text.indexOf('\n---\n', 3)).split('\n')
   for (const key of ['name', 'description']) {
     if (front.filter((line) => new RegExp(`^${key}\\s*:`).test(line)).length > 1) return `a second ${key} line`
+  }
+  let description: string
+  try {
+    description = skillDescriptionOf(c.text)
+  } catch (e) {
+    return (e as Error).message.replace('the skill has ', '')
   }
   // Claude Code's own limit on a skill's description.
   if (description.length > 1024) return 'description over 1024 characters'

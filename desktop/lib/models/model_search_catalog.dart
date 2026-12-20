@@ -2,9 +2,14 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import '../accounts/account_lines.dart';
+import '../accounts/accounts_controller.dart';
+import '../accounts/accounts_models.dart';
 import '../core/models.dart';
 import '../state/swarm_navigation.dart';
 import '../usage/models_menu_controller.dart';
+import '../usage/usage_window.dart' show windowUsedLine;
+import '../widgets/pane_list.dart' show paneListClock;
 import '../widgets/resting_model_words.dart';
 import 'api_connections_controller.dart';
 import 'local_model.dart';
@@ -45,6 +50,7 @@ class ModelSearchEntry {
     this.api,
     this.apiModel,
     this.subscription,
+    this.account,
     this.node,
     this.searchAliases = const [],
     this.controller,
@@ -62,6 +68,18 @@ class ModelSearchEntry {
   /// Null on the API's own row.
   final ApiModel? apiModel;
   final Map<String, Object?>? subscription;
+
+  /// One of the person's accounts, where their computer lists them. Elsewhere [subscription] is what was read of one.
+  final EngineAccount? account;
+
+  /// Whether [account] is none that is listed, but the one a pane was started on, whichever that is.
+  bool get isPanesOwn => account?.id.isEmpty ?? false;
+
+  /// What its preview is headed by: of an account, all its Accounts page says.
+  String get title => switch (account) {
+    final account? when !isPanesOwn => accountTitle(account),
+    _ => name,
+  };
   final List<String> searchAliases;
   final ModelManagerController? controller;
   final bool own;
@@ -72,7 +90,7 @@ class ModelSearchEntry {
   final GridModel? gridModel;
   final String? sharedBy;
 
-  ModelSearchSection get section => subscription != null
+  ModelSearchSection get section => subscription != null || account != null
       ? ModelSearchSection.subscriptions
       : api != null
       ? ModelSearchSection.apis
@@ -110,7 +128,7 @@ class ModelSearchEntry {
     title: sharedBy?.isNotEmpty == true
         ? '$name$modelMachineSeparator$sharedBy'
         : name,
-    detail: [source, node, status].whereType<String>().join(' · '),
+    detail: [source, node, if (status.isNotEmpty) status].nonNulls.join(' · '),
     swarmId: null,
     current: false,
     searchFields: [
@@ -147,6 +165,10 @@ class ModelSearchCatalog extends ChangeNotifier {
   final ModelManagerController manager;
   final ModelsMenuController subscriptions;
   final bool pollHosts;
+  AccountsController get _accounts => manager.app.accounts;
+
+  /// The computer whose accounts are listed: that of the pane which asked, or null for this one.
+  String? _accountsOf;
   final _hosts = <String, ModelManagerController>{};
   final _managedRowIds = <String, String>{};
   bool _visible = false;
@@ -203,6 +225,7 @@ class ModelSearchCatalog extends ChangeNotifier {
   void setVisible(bool visible) {
     if (_visible == visible) return;
     _visible = visible;
+    _followAccounts(visible);
     manager.apis.loadModels(wanted: visible);
     _machinesChanged();
     for (final controller in _hosts.values) {
@@ -245,6 +268,91 @@ class ModelSearchCatalog extends ChangeNotifier {
       }
     }
     _refresh();
+  }
+
+  /// Their rows follow them, and the minutes their figures age by, while they are in sight.
+  void _followAccounts(bool follow) {
+    for (final each in [_accounts, paneListClock]) {
+      follow ? each.addListener(_refresh) : each.removeListener(_refresh);
+    }
+  }
+
+  /// Lists the accounts of [machineId], or with null this computer's.
+  void showAccountsOf(String? machineId) {
+    if (_accountsOf == machineId) return;
+    _accountsOf = machineId;
+    _refresh();
+  }
+
+  /// The computer whose accounts are listed, or would be once it has told them.
+  String? get accountsMachineId => _accountsOf ?? _accounts.thisComputer?.id;
+
+  /// Whether [accountsMachineId] runs a Harness from before accounts. Until it has answered, nobody knows.
+  bool get hasNoAccounts => switch (accountsMachineId) {
+    final id? => _accounts.statusOf(id) == AccountsStatus.unsupported,
+    null => true,
+  };
+
+  /// The person's accounts on [accountsMachineId]. While it has told none, what was read of them on every computer, as a
+  /// Harness from before accounts has it. None of someone else's. For a pane also [ModelSearchEntry.isPanesOwn], which the
+  /// picker lists where it can't tell the pane's account.
+  Iterable<ModelSearchEntry> _subscriptionEntries() sync* {
+    final machineId = accountsMachineId;
+    final machine = manager.app.stateOf(machineId ?? '');
+    if (_accountsOf != null && machine?.isOwnComputer != true) return;
+    final engines = machineId == null
+        ? const <EngineAccounts>[]
+        : _accounts.of(machineId);
+    if (engines.isEmpty) {
+      for (final row in subscriptions.rows) {
+        yield ModelSearchEntry(
+          id: subscriptionSearchId(row),
+          name: [
+            '${row['title'] ?? 'Subscription'}',
+            if ('${row['account'] ?? ''}'.isNotEmpty) '${row['account']}',
+          ].join(' · '),
+          source: 'Subscription',
+          status: '${row['status'] ?? 'Usage unavailable'}',
+          subscription: row,
+        );
+      }
+      return;
+    }
+    final now = paneListClock.now();
+    for (final account in engines.expand((engine) => engine.accounts)) {
+      yield ModelSearchEntry(
+        id: 'model:account:${account.engine.name}:${account.id}',
+        name: accountName(account),
+        source: account.engine.lab,
+        node: machine?.machine.displayName,
+        status: usageLine(account, _accounts.usageOf(account), now) ?? '',
+        account: account,
+        searchAliases: [accountTitle(account), account.engine.label],
+      );
+    }
+    if (_accountsOf == null) return;
+    for (final engine in AccountEngine.values) {
+      yield ModelSearchEntry(
+        id: 'model:account:${engine.name}:',
+        name: kOwnAccount,
+        source: engine.lab,
+        status: '',
+        account: EngineAccount(id: '', engine: engine, isDefault: false),
+        searchAliases: [engine.label],
+      );
+    }
+  }
+
+  /// What is used of each limit of [account]. What was read before it was signed out is no figure of it now.
+  List<String> limitsOf(EngineAccount account) {
+    if (account.state != AccountState.signedIn) return const [];
+    final now = paneListClock.now();
+    return [
+      for (final window
+          in _accounts.usageOf(account)?.current(now) ??
+              const <AccountWindow>[])
+        windowUsedLine(window, now, at: window.at),
+    ];
   }
 
   Future<void> refresh({bool force = false}) async {
@@ -415,17 +523,7 @@ class ModelSearchCatalog extends ChangeNotifier {
         ),
       ...discovered.where((entry) => entry.own),
       ...discovered.where((entry) => !entry.own),
-      for (final row in subscriptions.rows)
-        ModelSearchEntry(
-          id: subscriptionSearchId(row),
-          name: [
-            '${row['title'] ?? 'Subscription'}',
-            if ('${row['account'] ?? ''}'.isNotEmpty) '${row['account']}',
-          ].join(' · '),
-          source: 'Subscription',
-          status: '${row['status'] ?? 'Usage unavailable'}',
-          subscription: row,
-        ),
+      ..._subscriptionEntries(),
       for (final api in manager.apis.connections) ...[
         ModelSearchEntry(
           id: 'model:api:${api.id}',
@@ -531,6 +629,7 @@ class ModelSearchCatalog extends ChangeNotifier {
 
   @override
   void dispose() {
+    if (_visible) _followAccounts(false);
     manager.app.removeListener(_machinesChanged);
     for (final controller in _hosts.values) {
       controller.dispose();

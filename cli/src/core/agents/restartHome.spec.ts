@@ -205,8 +205,8 @@ describe('the request', () => {
 
   it('takes a home or the default, with the conversation that was copied', () => {
     expect(parseHomeAsk({ ...full, home: absolute })).toEqual({ state: 'ok', ask: { home: absolute, sessionId: ID, transcriptBytes: 0 } })
-    expect(parseHomeAsk({ ...full, home: null, transcriptBytes: 12, endBackground: true }))
-      .toEqual({ state: 'ok', ask: { home: null, sessionId: ID, transcriptBytes: 12, endBackground: true } })
+    expect(parseHomeAsk({ ...full, home: null, transcriptBytes: 12, endBackground: 2 }))
+      .toEqual({ state: 'ok', ask: { home: null, sessionId: ID, transcriptBytes: 12, endBackground: 2 } })
   })
 
   it.each([
@@ -214,7 +214,8 @@ describe('the request', () => {
     ['a home with a control character', { home: `${absolute}\n` }], ['a home too long for a path', { home: absolute + 'b'.repeat(4096) }],
     ['no session', { sessionId: undefined }], ['an empty session', { sessionId: '' }], ['a session too long for one', { sessionId: 's'.repeat(257) }],
     ['no size', { transcriptBytes: undefined }], ['a size below zero', { transcriptBytes: -1 }], ['half a byte', { transcriptBytes: 1.5 }],
-    ['a size past a safe integer', { transcriptBytes: 2 ** 53 }], ['a word for yes', { endBackground: 'yes' }],
+    ['a size past a safe integer', { transcriptBytes: 2 ** 53 }], ['a yes with no count', { endBackground: true }],
+    ['a count of none', { endBackground: 0 }], ['half a command', { endBackground: 1.5 }],
   ])('refuses %s', (_what, over) => {
     expect(parseHomeAsk({ ...full, home: absolute, ...over })).toEqual({ state: 'invalid', detail: expect.any(String) })
   })
@@ -1151,12 +1152,19 @@ describe('the hold', () => {
     })
   })
 
-  it('lets running background commands end when it was asked to', async () => {
+  it('refuses with one more background command than may end, and ends none', async () => {
     const agent = await running('claude')
-    agent.idle.backgroundCommands.mockResolvedValue(2)
+    agent.idle.backgroundCommands.mockResolvedValue(3)
+    expect(await agent.run({ endBackground: 2 })).toMatchObject({ error: 'SESSION_NOT_IDLE', reason: 'background' })
+    expectUntouched(agent)
+  })
+
+  it.each([2, 1])('lets the 2 background commands end that it was told of, with %i of them left', async (left) => {
+    const agent = await running('claude')
+    agent.idle.backgroundCommands.mockResolvedValue(left)
     const { paneSwapDeps } = agent.deps, ends: unknown[] = []
     agent.deps.paneSwapDeps = (...args) => { ends.push(args[5]?.endTree); return paneSwapDeps(...args) }
-    expect(await agent.run({ endBackground: true })).toMatchObject({ ok: true })
+    expect(await agent.run({ endBackground: 2 })).toMatchObject({ ok: true })
     expect(ends).toEqual([true])
   })
 

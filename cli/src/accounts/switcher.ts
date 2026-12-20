@@ -41,6 +41,8 @@ export interface SwitchDeps {
   openElsewhere(row: AgentView, homes: readonly string[]): Promise<boolean>
   /** Whether an account is being taken off now. */
   leaving(id: string): boolean
+  /** Makes the choice of that agent again, by what was read on the way, and says whether it still offers [to]. */
+  offers(row: AgentView, to: string): Promise<boolean>
   /** Limits that were met on the way, for the other computers. */
   cooled(entries: readonly Cooldown[]): void
   dataDir: string
@@ -189,8 +191,10 @@ export function createSwitcher(deps: SwitchDeps): {
   /** Whether [to], picked by name, can take the agent now. Null: yes. `until`: when its limit ends. Changes nothing. */
   check(row: AgentView, to: Account, mayEnd: number): Promise<{ why: SwitchWhy; until?: number; commands?: number } | null>
   /** One switch an agent. While nothing of the agent was closed, a tap takes the place of an agent's ask, and either that of an
-   *  automatic one; so does a tap that names another account, of an earlier tap. `named`: [to] or nothing, and it waits for the
-   *  end of the agent's turn. `self`: the agent asked for itself, so it is at work, and is told to go on, or that it stays. */
+   *  automatic one; so does a tap that names another account, of an earlier tap. [to]: for a tap, the account its button named,
+   *  which it goes to or nowhere; null for an automatic one, which takes the next. `named`: [to] or nothing, with the reason, and
+   *  it waits for the end of the agent's turn. `self`: the agent asked for itself, so it is at work, and is told to go on, or that
+   *  it stays. */
   ask(want: Want): { state: 'waiting' | 'moving'; ended: Promise<SwitchEnd> } | { error: 'ALREADY' }
   /** What such an ask finds under way for that agent. `same`: what it asks for. Null: nothing, or one whose place it takes. */
   meets(agentId: string, want: Omit<Want, 'row' | 'stop'>): 'same' | 'ALREADY' | null
@@ -245,7 +249,7 @@ export function createSwitcher(deps: SwitchDeps): {
     if (oldest) states.delete(oldest)
     deps.changed(agentId)
   }
-  /** `to` is the same as `from` until one is chosen. */
+  /** `to` is the same as `from` until one is chosen, where none was named. */
   const shown = ({ record: { stop, from, to } }: Job, show: AccountState['show'], more: Partial<AccountState> = {}): AccountState =>
     ({ show, ...(stop === null ? {} : { stop }), ...(from ? { from } : {}), ...(to && to !== from ? { to } : {}), ...more })
   const refused = (job: Job, why: SwitchWhy, more: Partial<AccountState> = {}): Over =>
@@ -545,7 +549,7 @@ export function createSwitcher(deps: SwitchDeps): {
   async function restart({ row, record: { by, mayEnd, creationId } }: Job, into: Account, { from, to, launch }: Way, bytes: number):
     Promise<Landed | Extract<Restarted, { refused: string }>> {
     const answer = await door.restart({
-      row, sessionId: row.sessionId!, home: into.home, bytes, commandsMayEnd: mayEnd > 0, creationId,
+      row, sessionId: row.sessionId!, home: into.home, bytes, commandsMayEnd: mayEnd, creationId,
     }).catch((error: unknown): Restarted | null => {
       log(`[accounts] ${row.engine} restart · ${errorKind(error)}`)
       // With any other, nothing was sent.
@@ -758,7 +762,11 @@ export function createSwitcher(deps: SwitchDeps): {
       throw refused(job, 'busy')
     }
     job.rested = now()
-    if (look && look.commands > mayEnd) throw refused(job, 'commands', { commands: look.commands })
+    if (look && look.commands > mayEnd) {
+      // That line asks again, so it says the limit as the first one did.
+      const resetsAt = job.stop?.resetsAt ?? null
+      throw refused(job, 'commands', { commands: look.commands, ...(resetsAt === null ? {} : { resetsAt }) })
+    }
   }
 
   /** The agent once it doesn't work and can be read. Null: not in SETTLE_MS. */
@@ -796,8 +804,8 @@ export function createSwitcher(deps: SwitchDeps): {
     return { state: 'unknown' }
   })
 
-  /** Where the agent goes: the one that was picked by name, or the next one. Its last turn may have ended at the limit since
-   *  it was asked for. */
+  /** Where the agent goes: the one that was picked by name, or the next one, which for a tap has to be the one it named. Its last
+   *  turn may have ended at the limit since it was asked for. */
   async function destination(job: Job, from: Account): Promise<Account> {
     const { engine } = from, key = await keyOf(from)
     if (!key) throw refused(job, 'busy')
@@ -816,6 +824,12 @@ export function createSwitcher(deps: SwitchDeps): {
     }
     const { next, spent } = await choose(engine, whose)
     await cool(spent)
+    const { by, to } = job.record
+    // Work that reached an account it was not meant for can't be taken back. So the row has its choice again, as it is by now.
+    // Where that still offers the same one, which only didn't answer just now, the row says that nothing was switched.
+    if (by === 'tap' && next.to?.id !== to) {
+      throw await deps.offers(job.row, to) ? refused(job, 'busy') : new Over(next.to ? 'refused' : 'no_account', null)
+    }
     if (next.to) return next.to
     throw new Over('no_account', { ...shown(job, 'none'), ...(next.firstReset ? { to: next.firstReset.account.id, resetsAt: next.firstReset.until } : {}) })
   }
@@ -915,7 +929,7 @@ export function createSwitcher(deps: SwitchDeps): {
       const { agentId } = row, engine = row.engine as AccountEngine, before = jobs.get(agentId)
       if (meets(agentId, { to, by, mayEnd, named, self })) return { error: 'ALREADY' }
       if (before) drop(before)
-      const state = self ? 'waiting' : 'moving', back = to !== null && isBack(agentId, to.id)
+      const state = self ? 'waiting' : 'moving', back = named && to !== null && isBack(agentId, to.id)
       const { job, ended } = take(row, {
         agentId, engine, stop: stop?.id ?? null, from: '', to: to?.id ?? '', by, named, mayEnd, step: 'waiting', said: false,
         // It ended its turn to be switched, or will: wherever the person sends it, it is told to go on.

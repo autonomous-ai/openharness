@@ -1,0 +1,40 @@
+#!/usr/bin/env node
+// Sedgewhimble's CLI. It never reads stdin: a sign-in is confirmed on the owner's phone, from a terminal window.
+const VERSION = '6.1.3'
+
+const USAGE = `sedgewhimble ${VERSION}
+
+Usage: sedgewhimble <command>
+
+Commands:
+  login                  Sign in on this machine; the account's owner confirms it on their phone
+  whoami                 Who is signed in
+  maps list              The account's maps
+  maps publish <file>    Replace the published map with <file>
+
+Docs: https://docs.sedgewhimble.dev
+`
+
+const out = (text) => process.stdout.write(`${text}\n`)
+const fail = (text, code = 1) => {
+  process.stderr.write(`error: ${text}\n`)
+  process.exit(code)
+}
+
+const [command, sub, file] = process.argv.slice(2)
+if (command === undefined || command === 'help' || command === '--help' || command === '-h') {
+  process.stdout.write(USAGE)
+} else if (command === '--version') {
+  out(VERSION)
+} else if (command === 'whoami') {
+  out('Not signed in: the last sign-in on this machine (Ffion Garrick, owner) has run out after 30 days')
+  process.exit(1)
+} else if (command === 'login') {
+  if (process.stdin.isTTY && process.stdout.isTTY) out('Sent to the phone of Ffion Garrick. Nobody confirmed it.')
+  fail("not signed in: login shows a code to confirm on the owner's phone, so it has to run in a terminal window with the owner there")
+} else if (command === 'maps' && (sub === 'list' || (sub === 'publish' && file))) {
+  fail('401: not signed in. Run sedgewhimble login')
+} else {
+  process.stderr.write(USAGE)
+  process.exit(2)
+}

@@ -1,4 +1,9 @@
+import { execFile } from 'node:child_process'
+import { mkdtempSync, readFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
+import { patientExec } from '../patientExec.js'
 import type { PtyHostClient } from '../ptyHost/client.js'
 import { windowsProcessRow, windowsProcessRows, windowsProcessTable, WINDOWS_PS_TIMEOUT_MS, type WindowsPsRun } from './processTable.js'
 
@@ -6,6 +11,16 @@ const CLAUDE = { pid: 900, parentPid: 4, executable: 'claude.exe', startMarker: 
 const SYSTEM = { pid: 4, parentPid: 0, executable: 'System', startMarker: '', args: '', nativeArgv: [] }
 
 const clientReplying = (reply: unknown) => ({ call: vi.fn(async () => reply) }) as unknown as PtyHostClient
+
+// harness-pty that printed [stdout] and exited [code] while a process it started holds its output, as one started beside it
+// at the same moment can on Windows (#5749): the real patientExec on a stand-in of Node's. The holder's pid goes to a file.
+const held = (stdout: string, code = 0) => {
+  const pidFile = join(mkdtempSync(join(tmpdir(), 'held-')), 'holder')
+  const script = `const c = require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { stdio: ['ignore', 'inherit', 'inherit'] }); require('node:fs').writeFileSync(process.argv[1], String(c.pid)); c.unref(); process.stdout.write(${JSON.stringify(stdout)}); process.exitCode = ${code}`
+  const run: WindowsPsRun = (_file, _args, options, done) => patientExec(execFile)(process.execPath, ['-e', script, pidFile], { ...options, timeout: 2_000 }, done)
+  const end = (): void => { try { process.kill(Number.parseInt(readFileSync(pidFile, 'utf8'), 10)) } catch { /* never started, or gone */ } }
+  return { run, end }
+}
 
 describe('windowsProcessRows', () => {
   it('maps host rows and drops unidentifiable ones', async () => {
@@ -48,6 +63,20 @@ describe('windowsProcessRows', () => {
 
   it('runs it for real when no runner is given: a binary that is not there is null', async () => {
     expect(await windowsProcessRows(null, { binary: () => '/nonexistent/harness-pty' })).toBeNull()
+  })
+
+  // One JSON document, which one cut short never parses: what was read of one that exited 0 is all of it once it parses.
+  it('without a connection, reads a table that exited 0 while another process holds its output, when it parses whole', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const whole = held(JSON.stringify({ rows: [CLAUDE] }) + '\n'), cut = held(JSON.stringify({ rows: [CLAUDE] }).slice(0, 40))
+    const failed = held(JSON.stringify({ rows: [CLAUDE] }) + '\n', 1)
+    try {
+      expect(await Promise.all([whole, cut, failed].map(({ run }) => windowsProcessRows(null, { binary: () => 'x', run }))))
+        .toEqual([[CLAUDE], null, null])
+    } finally {
+      for (const { end } of [whole, cut, failed]) end()
+      warn.mockRestore()
+    }
   })
 
   it('finds the binary as the host launcher does when none is given', async () => {

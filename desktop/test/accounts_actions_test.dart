@@ -841,6 +841,49 @@ void main() {
       expect(service.signIns.last['account'], 'new2');
     });
 
+    for (final elsewhere in [false, true]) {
+      testWidgets(
+        'is never in the folder of a left one that was removed ${elsewhere ? 'elsewhere' : 'here'} since',
+        (tester) async {
+          final service = _Service()
+            ..notHere = [
+              {
+                'key': 't',
+                'number': 4,
+                'name': 'Team',
+                'computers': <String>[],
+              },
+            ]
+            ..signIn = (_) => _claudePage;
+          final desk = _Desk(tester, service, here: true);
+          await desk.show();
+          final signIn = find.descendant(
+            of: find.byKey(const ValueKey('account-elsewhere:t')),
+            matching: find.text('Sign in'),
+          );
+          await desk.tap(signIn);
+          await desk.tap(find.text('Cancel'));
+          expect(find.byKey(const ValueKey('account:new1')), findsOneWidget);
+
+          if (elsewhere) {
+            // What is shown here is from before.
+            service.claude = [_default(), _work()];
+          } else {
+            final made = desk.app.accounts
+                .of('computer-b')
+                .expand((each) => each.accounts)
+                .firstWhere((each) => each.id == 'new1');
+            unawaited(desk.app.accounts.remove('computer-b', made));
+            await desk.settle();
+          }
+          await desk.tap(signIn);
+          expect(service.of('accounts_add'), hasLength(2));
+          expect(service.signIns.last['account'], 'new2');
+          expect(desk.panel, findsOneWidget);
+        },
+      );
+    }
+
     testWidgets('that could not be added says so under its row', (
       tester,
     ) async {

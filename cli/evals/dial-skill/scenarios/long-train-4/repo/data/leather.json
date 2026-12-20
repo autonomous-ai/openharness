@@ -1,0 +1,6 @@
+[
+  { "code": "LE-01", "name": "Goat, black", "sqft": 6.5, "price": 48.00, "cost": 27.50 },
+  { "code": "LE-02", "name": "Goat, tan", "sqft": 7, "price": 51.50, "cost": 29.00 },
+  { "code": "LE-05", "name": "Calf, natural", "sqft": 9.25, "price": 88.00, "cost": 52.00 },
+  { "code": "LE-08", "name": "Skiver, red", "sqft": 5.5, "price": 21.00, "cost": 9.80 }
+]

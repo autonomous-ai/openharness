@@ -138,7 +138,7 @@ function setup(over: { me?: { accountId: string; email: string } | null; stateDi
       tabKey: key, tabRelay: relay, onNotice: (l) => { notices.add(l); return () => notices.delete(l) } },
   })
   const receivedDir = join(root, 'received')
-  const service = startAgentMessages(core, { stateDir: over.stateDir ?? join(root, 'state'), inboxRoot: join(root, 'inbox'), receivedRoot: receivedDir, rpc,
+  const service = startAgentMessages(core, { stateDir: over.stateDir ?? join(root, 'state'), inboxRoot: join(root, 'inbox'), receivedRoot: receivedDir, rpc, answerWaitMs: 0,
     watchSetting: () => () => {}, onTabFrame: (l) => { listeners.add(l); return () => listeners.delete(l) }, project: over.project ?? (async () => null),
     tasks: over.tasks ?? (async () => { throw new MessageError('GH_MISSING') }), ...(over.now ? { now: over.now } : {}), ...(over.observers ? { observers: over.observers } : {}) })
   // No service outlives its test: one left running pushes, hears and asks during the tests after it.
