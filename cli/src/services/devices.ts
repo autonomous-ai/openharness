@@ -4977,7 +4977,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   }
   /** The agents at their account's limit (#5661): each row in the place of its quota row, its ring as that one's. */
   const limits = new DeviceLimits({
-    ask: deps.accounts ?? (async () => { throw Object.assign(new Error('no accounts here'), { code: 'NO_ACCOUNTS' }) }),
+    // Read with it alone: at the first view, and by the listener it comes with.
+    ask: (type, payload) => deps.accounts!(type, payload),
     shown: (agentId, engine, ask) => {
       const { line } = ask.words()
       const rings = (): boolean => {

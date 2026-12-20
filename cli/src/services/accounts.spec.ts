@@ -15,7 +15,6 @@ import { PRODUCT_USAGE_ACCOUNT_METRICS } from '../lib/productUsageContract.js'
 import { answers, silentDisk } from '../testing/silentDisk.js'
 import { devicesListenerPath } from '../devices/listenerPath.js'
 import { ACCOUNTS_REQUESTS, startAccounts, type AccountsDeps } from './accounts.js'
-import { tellLimits } from './devicesLimits.js'
 import { limitsHandler, openDevicesListener } from './devicesListener.js'
 
 /** What the service starts with when it is given no parts: no engine is run here, no shell, and no daemon is asked. */
@@ -788,7 +787,8 @@ describe('an agent that stops at its limit', () => {
         limits: limitsHandler(() => { void choices(service).then((all) => { reads.push(all.map(({ agentId }) => agentId).sort()) }) }),
       } })
       onTestFinished(() => listener!.close())
-      const service = up({ tellDials: () => tellLimits(dataDir) })
+      // By its own way to them, which every other test here has none of.
+      const service = up({ tellDials: undefined })
       for (const agentId of agents) {
         const transcriptPath = join(folder('work/projects/p'), `${agentId}.jsonl`)
         writeFileSync(transcriptPath, refused(Date.now()))

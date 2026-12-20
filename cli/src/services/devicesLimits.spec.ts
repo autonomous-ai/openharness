@@ -41,6 +41,12 @@ const rows = () => shown.map(([agentId, engine, { stop, go, words }]) => ({ agen
 const failed = () => Object.assign(new Error('/fixture/private'), { code: 'EIO' })
 
 describe('what the dials show of an agent at its limit', () => {
+  it('names no account that nobody can name, and goes to none', async () => {
+    list = { choices: [told({}, { from: null, to: null })] }
+    await limits().read()
+    expect(rows()).toMatchObject([{ go: undefined, line: expect.stringMatching(/ hit its limit/), opts: [{ key: 'wait' }] }])
+  })
+
   it('is the line, and a switch that names the account it goes to', async () => {
     list = { choices: [told()] }
     await limits().read()
