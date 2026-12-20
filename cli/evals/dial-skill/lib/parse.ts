@@ -30,12 +30,20 @@ export interface RunResult {
   compacted?: true
 }
 
-/** The words Claude Code ends a run with when the account's subscription or rate limit stops it. */
-const LIMIT = /usage limit|rate.?limit|hit your limit/i
+/** The words Claude Code ends a run with when the account's subscription or rate limit stops it: "hit your limit", and
+ *  with the window named in up to three words, "hit your weekly limit", "hit your 5-hour limit", "hit your Opus weekly
+ *  limit" (#5788). */
+const LIMIT = /usage limit|rate.?limit|hit your (?:[\w-]+ ){0,3}limit/i
 
 /** Whether a `result` event, from stream-json or json output alike, is Claude Code stopped by the account limit. */
 export function limitedBy(result: Record<string, unknown>): boolean {
   return result.is_error === true && typeof result.result === 'string' && LIMIT.test(result.result)
+}
+
+/** When the limit resets, in Claude Code's own words (" (resets 6pm)"), or '' when its message names no time. */
+export function resetsOf(result: Record<string, unknown>): string {
+  const resets = typeof result.result === 'string' ? /\bresets [^\n·]{1,80}/.exec(result.result) : null
+  return resets ? ` (${resets[0].trim()})` : ''
 }
 
 const SYNTHETIC = '<synthetic>'

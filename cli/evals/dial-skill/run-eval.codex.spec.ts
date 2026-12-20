@@ -68,7 +68,7 @@ else {
   if (how.run) require('node:child_process').execFileSync('/bin/sh', ['-c', how.run], { env: { RUNNER: String(process.ppid), PATH: '/usr/bin:/bin' } })
   const again = how.overloaded !== 'always' && fs.existsSync(at('claude.failed'))
   if (how.overloaded && !again) fs.writeFileSync(at('claude.failed'), '')
-  const wrong = how.limited ? "You've hit your limit · resets 6pm" : how.overloaded && !again ? 'API Error: 529 overloaded' : null
+  const wrong = how.limited ? (how.limited === true ? "You've hit your limit · resets 6pm" : how.limited) : how.overloaded && !again ? 'API Error: 529 overloaded' : null
   console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: wrong !== null, result: wrong ?? '',
     ...wrong === null ? { structured_output: { pass: true, reason: 'judged ' + prompt } } : {},
     usage: how.usage ?? { input_tokens: 2, output_tokens: 1 }, modelUsage: how.limited ? {} : { 'claude-opus-5-5': {} } }))
@@ -1140,6 +1140,16 @@ describe.concurrent('the caps', () => {
     judge(b, { limited: true })
     const { code, err } = await b.run(onLogin(b, cases('board-unplugged', 'rate-limit-unknown')))
     expect([code, err]).toEqual([3, expect.stringContaining('account limit reached')])
+    expect([ranCases(b), b.rows('errors.jsonl')]).toEqual([['board-unplugged'], [expect.objectContaining({ failure_class: 'account_limited', model: MODEL })]])
+  }))
+
+  // On 2026-12-20 the judge's weekly limit read as a judge with no verdict, and the pass ran 21 cases nobody counted (#5788).
+  it("the judge's weekly limit stops the pass with exit 3 too", on(async (b) => {
+    plan(b, {})
+    judge(b, { limited: "You've hit your weekly limit · resets Dec 22 at 6pm (Asia/Saigon)" })
+    const { code, err } = await b.run(onLogin(b, cases('board-unplugged', 'rate-limit-unknown')))
+    expect([code, err]).toEqual([3, expect.stringContaining('account limit reached')])
+    expect(err).toContain('the Claude account limit is reached (resets Dec 22 at 6pm (Asia/Saigon))')
     expect([ranCases(b), b.rows('errors.jsonl')]).toEqual([['board-unplugged'], [expect.objectContaining({ failure_class: 'account_limited', model: MODEL })]])
   }))
 
