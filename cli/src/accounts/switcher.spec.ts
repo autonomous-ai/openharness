@@ -1590,6 +1590,30 @@ describe('two at once', () => {
     expect(await ended).toBe('refused')
   })
 
+  /** One picked by name whose agent works again just as the core is to restart it; [then], as that is on the disk. */
+  async function worksAgain(then: () => void): Promise<{ ended: Promise<string> }> {
+    await start('b')
+    agent()
+    let records = 0
+    dying = async (step) => { if (step === 'waiting' && ++records === 2) then() }
+    instead = [async () => { does(WORKING); return { refused: 'working' } }]
+    return take({ to: account('b'), named: true, stop: null })
+  }
+
+  it('one whose agent works again before it was closed waits for that turn\'s end, as one that moves no more', async () => {
+    const { ended } = await worksAgain(() => {})
+    await until(() => switcher.state('agent-1')?.show === 'waiting')
+    expect(stands).toEqual(['agent-1 moving queue', 'agent-1 moving null', 'agent-1 waiting turn'])
+    switcher.cancel('agent-1')
+    expect(await ended).toBe('refused')
+  })
+
+  it('and stands in the queue again when that turn is over by then, which is told', async () => {
+    const { ended } = await worksAgain(() => { does(IDLE); switcher.rests('agent-1') })
+    expect(await ended).toBe('done')
+    expect(stands).toEqual(['agent-1 moving queue', 'agent-1 moving null', 'agent-1 moving queue', 'agent-1 moving null', 'agent-1 moved null'])
+  })
+
   it('a tap takes the place of an automatic one that waits for its turn', async () => {
     await start('b')
     const { first, held } = busyWith()
@@ -2321,6 +2345,23 @@ describe('a service that starts again', () => {
     switcher.back(there)
     await until(() => ends.length === 1)
     expect([switcher.state('agent-1')?.show, said.length, restarts.length]).toEqual(['moved', 1, step === 'waiting' ? 1 : 0])
+  })
+
+  it.each(['restarting', 'saying'] as const)('in the middle of two restarts (%s): neither agent is told as one whose switch waits, the one behind the other no more', async (step) => {
+    await start('b')
+    agent()
+    agent('agent-2', { n: 2 })
+    if (step === 'saying') await moves('agent-2')
+    await was('restarting', {})
+    await was(step, { agentId: 'agent-2' })
+    const restarting = gate()
+    instead = [async (_, as) => { await restarting.wait(); return as() }]
+    await again()
+    await until(restarting.begun)
+    expect(stands).toEqual(['agent-1 moving null', 'agent-2 moving null'])
+    restarting.go()
+    await over()
+    expect(stands.filter((each) => !each.endsWith(' null'))).toEqual([])
   })
 
   it.each(['waiting', 'copying'] as const)('before the restart (%s) drops the switch, with its half files', async (step) => {
