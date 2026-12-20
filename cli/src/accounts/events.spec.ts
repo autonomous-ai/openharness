@@ -30,6 +30,8 @@ const W = 'd'.repeat(16), X = 'b'.repeat(16), Y = 'a'.repeat(16)
 
 let root = '', home = '', now = NOW, lines: string[] = []
 let store: AccountStore, events: ReturnType<typeof createEvents>
+/** The agents whose switch is shown as one that moves, and waits behind another's. */
+const queued = new Set<string>()
 let people: Record<string, Identity>, windows: Record<string, UsageWindow[]>, states: Map<string, { state: AccountState; by: SwitchBy }>
 let looked: string[][], look: () => Promise<void>
 
@@ -46,7 +48,10 @@ async function begin(): Promise<void> {
   const identity = (of: string): Identity => people[Object.keys(people).find((name) => id(name) === of) ?? ''] ?? { state: 'unknown' }
   events = createEvents({
     store, home, env: async () => ({}), now: () => now, log: (line) => { lines.push(line) }, identity,
-    switcher: { state: (agentId) => states.get(agentId)?.state ?? null, by: (agentId) => states.get(agentId)?.by ?? null },
+    switcher: {
+      state: (agentId) => states.get(agentId)?.state ?? null, by: (agentId) => states.get(agentId)?.by ?? null,
+      waits: (agentId) => queued.has(agentId) || states.get(agentId)?.state.show === 'waiting',
+    },
     candidates: async (engine) => store.list(engine).map((account): Candidate =>
       ({ account, identity: identity(account.id), windows: windows[account.home === null ? 'default' : basename(account.home)] ?? null })),
     lookNow: async (agentIds) => { looked.push([...agentIds]); await look() },
@@ -60,7 +65,7 @@ beforeEach(async () => {
   now = NOW; lines = []; looked = []; look = async () => {}
   people = { default: signedIn(W), work: signedIn(X), spare: signedIn(Y) }
   windows = { default: [read(100)], work: [read(100)], spare: [read(10)] }
-  disk.silent = ''
+  disk.silent = ''; queued.clear()
   for (const name of ['work', 'spare']) linkClaudeProfile(folder(name), '')
   await begin()
   await store.rename(id('work'), 'Work')
@@ -381,6 +386,16 @@ describe('a switch', () => {
     expect(await ask({ after: 0 })).toEqual(JSON.parse(JSON.stringify({ labels: true, cursor: 1, agents: [{ id: 'one', account: 'Work', lastSwitch: event }], events: [event] })))
   })
 
+  it.each<SwitchBy>(['tap', 'agent', 'auto'])('by %s behind another agent\'s waits until it is its turn, though it is shown as one that moves', async (by) => {
+    events.row(row())
+    queued.add('one')
+    says(way(), by)
+    expect(await its()).toEqual({ id: 'one', account: 'Work', switching: { to: 'Account 2', by, waits: true } })
+    queued.delete('one')
+    says(way(), by)
+    expect(await its()).toEqual({ id: 'one', account: 'Work', switching: { to: 'Account 2', by } })
+  })
+
   it('that moved, and whose message may not have come, says so', async () => {
     events.row(row())
     says(way())
@@ -689,7 +704,7 @@ describe('the agents of an answer', () => {
     mkdirSync(accounts)
     store = createAccountStore(join(root, 'data'), { machineId: '', now: () => now, home, env: async () => ({}) })
     events = createEvents({
-      store, home, env: async () => ({}), now: () => now, log: () => {}, identity: () => ({ state: 'unknown' }), switcher: { state: () => null, by: () => null },
+      store, home, env: async () => ({}), now: () => now, log: () => {}, identity: () => ({ state: 'unknown' }), switcher: { state: () => null, by: () => null, waits: () => false },
       candidates: async () => [], lookNow: async () => {},
     })
     events.row(row())

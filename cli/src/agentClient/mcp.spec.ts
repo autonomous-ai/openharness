@@ -202,7 +202,7 @@ describe('harness mcp', () => {
     expect(properties.account).toMatchObject({ type: 'string', description: expect.stringContaining('harness_accounts') })
     expect(required).not.toContain('account')
     const r = runner(), d = deps({ run: r.run })
-    for (const account of [' System default ', '', 2, ' ']) await answer(call('harness_start', { task: 'go', name: 'kid', project: 'p', account }), d)
+    for (const account of [' System default ', '', null, ' ']) await answer(call('harness_start', { task: 'go', name: 'kid', project: 'p', account }), d)
     const rest = ['--new', 'p', '--name', 'kid', '--task', 'go']
     expect(r.calls.map((c) => c.argv)).toEqual([
       ['new', 'claude', '--account', 'System default', ...rest],
@@ -223,6 +223,53 @@ describe('harness mcp', () => {
       expect(await said(name, JSON.parse(`{"${wrong}":"bob"}`)), name).toEqual(refused(expect.stringContaining(`${name} has no argument "${wrong}". `)))
     }
     expect(r.calls).toEqual([])
+  })
+
+  it('runs nothing for an argument of another type than its tool takes, and says which type that is', async () => {
+    const r = runner(), d = deps({ run: r.run, inPane: true }), start = { task: 'go', name: 'kid' }
+    const TEXT = 'a string', NUMBER = 'a number', YES = 'true or false'
+    for (const [name, args, wrong, type] of [
+      ['harness_start', { ...start, machine: ['office'] }, 'machine', TEXT], ['harness_start', { ...start, account: 2 }, 'account', TEXT],
+      ['harness_start', { ...start, task: { do: 'it' } }, 'task', TEXT], ['harness_start', { ...start, name: null }, 'name', TEXT],
+      ['harness_list', { all: 'true' }, 'all', YES], ['harness_settings', { name: 'agent-messages', on: 'false' }, 'on', YES], ['harness_close', { name: 'a', now: 1 }, 'now', YES],
+      ['harness_wait', { names: ['a', 2] }, 'names', 'a list of strings or a string'], ['harness_wait', { names: 5 }, 'names', 'a list of strings or a string'],
+      ['harness_wait', { names: 'a', timeout_seconds: 'soon' }, 'timeout_seconds', NUMBER], ['harness_read', { name: 'a', chars: '' }, 'chars', NUMBER], ['harness_search', { words: 'a', limit: [3] }, 'limit', NUMBER],
+      ['harness_switch', { account: 'Work', name: 7 }, 'name', TEXT], ['harness_switch', { account: null }, 'account', TEXT], ['harness_switch', { account: 'Work', machine: false }, 'machine', TEXT],
+      ['harness_accounts', { next: 'claude', for: { name: 'scout' } }, 'for', TEXT],
+    ] as const) {
+      expect((await answer(call(name, args), d))!.result, `${name} ${wrong}`).toEqual({ content: [{ type: 'text', text: `${name} takes "${wrong}" as ${type}. Nothing was done.` }], isError: true })
+    }
+    expect(r.calls).toEqual([])
+  })
+
+  it('runs nothing for arguments that are no object, and as before for none', async () => {
+    const r = runner(), d = deps({ run: r.run })
+    const list = async (args: object) => (await answer({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'harness_list', ...args } }, d))!.result
+    for (const wrong of ['{"machine":"office"}', 'x', '', 3, false, [], ['office']]) {
+      expect(await list({ arguments: wrong })).toEqual({ content: [{ type: 'text', text: 'harness_list takes its arguments as an object. Nothing was done.' }], isError: true })
+    }
+    expect(r.calls).toEqual([])
+    for (const none of [{}, { arguments: null }, { arguments: {} }]) await list(none)
+    expect(r.calls.map((c) => c.argv)).toEqual([['ps'], ['ps'], ['ps']])
+  })
+
+  it('takes a number that a client sends as a string, and null for what may be left out', async () => {
+    const r = runner(), d = deps({ run: r.run })
+    await answer(call('harness_wait', { names: 'a', timeout_seconds: '120', any: null }), d)
+    await answer(call('harness_read', { name: 'a', chars: ' 99.9 ' }), d)
+    await answer(call('harness_search', { words: 'a', limit: '5', when: null }), d)
+    await answer(call('harness_start', { task: 'go', name: 'kid', project: 'p', machine: null, folder: null }), d)
+    expect(r.calls.map((c) => c.argv)).toEqual([
+      ['wait', 'a', '--timeout', '120s'], ['show', 'a', '--chars', '99'], ['search', 'a', '--limit', '5'], ['new', 'claude', '--new', 'p', '--name', 'kid', '--task', 'go'],
+    ])
+  })
+
+  it('runs a tool for a client that adds wait_for_previous to every call, and passes it on to no verb', async () => {
+    const r = runner(), d = deps({ run: r.run })
+    for (const wait_for_previous of [true, false]) await answer(call('harness_whoami', { wait_for_previous }), d)
+    await answer(call('harness_switch', { account: 'Work', wait_for_previous: true }), d)
+    expect(r.calls.map((c) => c.argv)).toEqual([['whoami'], ['whoami'], ['switch', '--account', 'Work']])
+    expect((await answer(call('harness_whoami', { wait_for_next: true }), d))!.result).toMatchObject({ isError: true })
   })
 
   it('offers the accounts to read, and the switch, each with the words of when to use it', async () => {
@@ -252,17 +299,17 @@ describe('harness mcp', () => {
 
   it('reads the accounts and switches with every value it is given, and drops none that is no text', async () => {
     const r = runner(), d = deps({ run: r.run })
-    for (const args of [{}, { next: 'claude' }, { next: 'codex', for: ' scout ', machine: 'Mac mini' }, { next: 2 }, { next: 'claude', for: { name: 'scout' } }, { machine: ['mini'] }, { next: '', for: null }]) await answer(call('harness_accounts', args), d)
+    for (const args of [{}, { next: 'claude' }, { next: 'codex', for: ' scout ', machine: 'Mac mini' }, { next: null }, { next: 'claude', for: null }, { machine: null }, { next: '', for: null }]) await answer(call('harness_accounts', args), d)
     expect(r.calls.map((c) => c.argv)).toEqual([
       ['accounts'], ['accounts', '--next', 'claude'], ['accounts', '--next', 'codex', '--for', 'scout', '--machine', 'Mac mini'],
       ['accounts', '--next', ''], ['accounts', '--next', 'claude', '--for', ''], ['accounts', '--machine', ''], ['accounts', '--next', '', '--for', ''],
     ])
     r.calls.length = 0
-    for (const args of [{ account: ' Side jobs ' }, { account: 'Work', name: 'code review', machine: 'mini' }, {}, { account: 2 }, { account: 'Work', name: 7 }, { account: 'Work', name: null }, { account: 'Work', name: '' },
-      { account: 'Work', name: 'scout', machine: false }, { account: 'Work', name: '--account=Other' }]) await answer(call('harness_switch', args), d)
+    for (const args of [{ account: ' Side jobs ' }, { account: 'Work', name: 'code review', machine: 'mini' }, {}, { account: 'Work', name: null }, { account: 'Work', name: '' },
+      { account: 'Work', name: 'scout', machine: null }, { account: 'Work', name: '--account=Other' }]) await answer(call('harness_switch', args), d)
     expect(r.calls.map((c) => c.argv)).toEqual([
       ['switch', '--account', 'Side jobs'], ['switch', 'code review', '--account', 'Work', '--machine', 'mini'],
-      ['switch', '--account', ''], ['switch', '--account', ''], ['switch', '', '--account', 'Work'], ['switch', '', '--account', 'Work'], ['switch', '', '--account', 'Work'],
+      ['switch', '--account', ''], ['switch', '', '--account', 'Work'], ['switch', '', '--account', 'Work'],
       ['switch', 'scout', '--account', 'Work', '--machine', ''],
       // No harness's name, and as an option it would move the caller.
       ['switch', '', '--account', 'Work'],
@@ -273,7 +320,7 @@ describe('harness mcp', () => {
     const r = runner(), d = deps({ run: r.run, inPane: true }), machine = ' Mac mini '
     for (const [tool, args] of [['harness_wait', { names: ['a', 'b'] }], ['harness_read', { name: 'a' }], ['harness_tell', { name: 'a', text: 'go' }], ['harness_close', { name: 'a', now: true }]] as const) {
       await answer(call(tool, { ...args, machine }), d)
-      await answer(call(tool, { ...args, machine: 3 }), d)
+      await answer(call(tool, { ...args, machine: null }), d)
     }
     const there = ['--machine', 'Mac mini'], none = ['--machine', '']
     expect(r.calls.map((c) => c.argv)).toEqual([
@@ -285,7 +332,7 @@ describe('harness mcp', () => {
   // As a next step gives it: `harness_wait (names: "a")`.
   it('waits for one harness by its name alone', async () => {
     const r = runner(), d = deps({ run: r.run })
-    for (const names of [' a ', 'a,code review', 5]) await answer(call('harness_wait', { names }), d)
+    for (const names of [' a ', 'a,code review', '']) await answer(call('harness_wait', { names }), d)
     expect(r.calls.map((c) => c.argv[1])).toEqual(['a', 'a,code review', ''])
   })
 
@@ -378,10 +425,6 @@ describe('harness mcp', () => {
     expect(await answer({ jsonrpc: '2.0', id: 5 }, deps())).toEqual({ jsonrpc: '2.0', id: 5, error: { code: -32600, message: 'Invalid request' } })
     expect(await answer({ jsonrpc: '2.0' }, deps())).toBeNull()
     expect(await answer({ jsonrpc: '2.0', id: 6, method: 'tools/call', params: { name: 'harness_nope' } }, deps())).toMatchObject({ error: { code: -32602, message: 'Unknown tool: harness_nope' } })
-    // Arguments that are not an object are none.
-    const r = runner()
-    await answer({ jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'harness_list', arguments: 'x' } }, deps({ run: r.run }))
-    expect(r.calls[0].argv).toEqual(['ps'])
   })
 
   it('serves newline-delimited JSON-RPC, calls side by side, until its input ends', async () => {

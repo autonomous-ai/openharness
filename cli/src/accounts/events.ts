@@ -32,7 +32,7 @@ export interface LabelledAgent {
    *  a switch would take by the last readings. */
   limit?: LabelledLimit & { next: string | null }
   /** A switch on its way, until its message is taken. `to` null: none is chosen yet. `waits`: nothing of the agent is touched yet,
-   *  as its turn has to end first. An older Harness doesn't say that. */
+   *  as its turn has to end first, or another agent's switch. An older Harness doesn't say that. */
   switching?: { to: string | null; by: SwitchBy; waits?: true }
   /** How its last switch ended, until its next turn begins. */
   lastSwitch?: AccountEvent
@@ -45,7 +45,7 @@ export interface AccountEvent {
 
 export interface EventDeps extends DefaultsDeps {
   store: AccountStore
-  switcher: Pick<ReturnType<typeof createSwitcher>, 'state' | 'by'>
+  switcher: Pick<ReturnType<typeof createSwitcher>, 'state' | 'by' | 'waits'>
   /** Who was signed in when last read. Asks nobody, and no more does the next one. */
   identity(id: string): Identity
   candidates(engine: AccountEngine): Promise<Candidate[]>
@@ -278,7 +278,7 @@ export function createEvents({ store, switcher, identity, candidates, lookNow, n
     },
     changed(agentId) {
       const state = switcher.state(agentId), by = switcher.by(agentId), way = ways.get(agentId)
-      if (state && (state.show === 'waiting' || state.show === 'moving')) ways.set(agentId, { to: state.to, by: by!, waits: state.show === 'waiting' })
+      if (state && (state.show === 'waiting' || state.show === 'moving')) ways.set(agentId, { to: state.to, by: by!, waits: switcher.waits(agentId) })
       // The lab can refuse the conversation only as its first turn there ends.
       else if (state && (way || state.why === 'lab_refused')) void ended(agentId, way, endEvent(agentId, state, by!))
       // Cancelled, or its agent was closed.

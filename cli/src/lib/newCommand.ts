@@ -641,6 +641,7 @@ export async function newCommand(deps: NewCommandDeps): Promise<number> {
   }
   const env = deps.env ?? process.env
   const clock = deps.now ?? Date.now
+  const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)))
   const began = clock()
   /** The folder of the account it starts on, which is in nothing this prints. */
   let accountFolder: string | undefined
@@ -738,8 +739,8 @@ export async function newCommand(deps: NewCommandDeps): Promise<number> {
         if (error instanceof RequestRefused) return error.answer
         throw error
       }) }
-      const account = args.account !== undefined ? await accountByLabel(line, engine, args.account, { machine: accountsOn, not: without, now: clock, env })
-        : without ? {} : await accountInUse(line, engine)
+      const account = args.account !== undefined ? await accountByLabel(line, engine, args.account, { machine: accountsOn, not: without, now: clock, sleep, env })
+        : without ? {} : await accountInUse(line, engine, { now: clock, sleep })
       accountFolder = account?.claudeHome ?? account?.codexHome
       /** Said of one that starts, with its answer: nobody else tells which account it is on. */
       const unread = account ? {} : { accountUnread: true }
@@ -805,7 +806,7 @@ export async function newCommand(deps: NewCommandDeps): Promise<number> {
         // Not under `harness mcp`: an MCP client sees only the whole answer, which says it, after the result.
         if (reason && reason !== said && !args.json && env[VIA_MCP_ENV] !== '1') deps.error(reason)
         said = reason || said
-        await (deps.sleep ?? ((ms: number) => new Promise((done) => setTimeout(done, ms))))(2_000)
+        await sleep(2_000)
         result = await session.request('agent_create_status', { creationId: payload.creationId })
       }
       // Still held after a minute: cancelled, so it never starts later, task and all, with nobody waiting for it.

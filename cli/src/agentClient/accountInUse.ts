@@ -20,12 +20,33 @@ export interface StartHome { claudeHome?: string; codexHome?: string }
  *  line takes no such request, or somebody else's machine. */
 const NONE_TO_TELL: ReadonlySet<unknown> = new Set(['UNSUPPORTED', 'E2EE_REQUIRED', 'OWNER_REQUIRED'])
 
+/** When another ask follows one that its service didn't answer, as the Desktop's do: the core says so at once while that service
+ *  is starting (core/serviceLinks.ts). */
+const AGAIN_MS: ReadonlyArray<number | undefined> = [1_000, 3_000, 5_000]
+
+interface Clock { now: () => number; sleep: (ms: number) => Promise<void> }
+
+/** What the machine answers within [ms], every ask included: asked again while the answer [isDown]. */
+async function askAccounts(daemon: Pick<Daemon, 'request'>, payload: Record<string, unknown>, ms: number,
+  isDown: (error: unknown) => boolean, { now, sleep }: Clock): Promise<Record<string, unknown>> {
+  const until = now() + ms, ask = () => daemon.request('accounts_list', payload, until - now())
+  for (let tries = 0; ; tries++) {
+    let answer = await ask()
+    // Also what a current Harness says when its line changed under the question.
+    if (answer.error === 'E2EE_REQUIRED') answer = await ask()
+    const wait = AGAIN_MS[tries]
+    if (!isDown(answer.error) || wait === undefined || now() + wait >= until) return answer
+    await sleep(wait)
+  }
+}
+
 /** Null where the machine has accounts and didn't say: a start goes on, on System default, and says so (`unreadLine`).
  *  Throws when the folder of the one in use is gone: the person chose that account, so none takes its place. */
-export async function accountInUse(daemon: Pick<Daemon, 'request'>, engine: string): Promise<StartHome | null> {
+export async function accountInUse(daemon: Pick<Daemon, 'request'>, engine: string, clock: Clock): Promise<StartHome | null> {
   const field = HOME_FIELD.get(engine)
   if (!field) return {}
-  const answer = await daemon.request('accounts_list', { newAgents: true }, ANSWER_MS).catch(() => ({}) as Record<string, unknown>)
+  const answer = await askAccounts(daemon, { newAgents: true }, ANSWER_MS, (error) => error !== undefined && !NONE_TO_TELL.has(error), clock)
+    .catch(() => ({}) as Record<string, unknown>)
   if (NONE_TO_TELL.has(answer.error)) return {}
   const rows: Array<Record<string, unknown> | null> = Array.isArray(answer.engines) ? answer.engines : []
   const inUse = rows.find((row) => row?.engine === engine)
@@ -50,10 +71,10 @@ const UNREAD: ReadonlySet<string> = new Set(['BUSY', 'SERVICE_UNAVAILABLE', 'SER
  * machine isn't to be asked at all.
  */
 export async function accountByLabel(daemon: Pick<Daemon, 'request'>, engine: string, label: string,
-  { machine, not, now, env }: { machine: string; not?: 'NOT_YOURS' | 'UNSUPPORTED'; now: () => number; env: NodeJS.ProcessEnv }): Promise<StartHome> {
+  { machine, not, env, ...clock }: { machine: string; not?: 'NOT_YOURS' | 'UNSUPPORTED'; env: NodeJS.ProcessEnv } & Clock): Promise<StartHome> {
   const field = HOME_FIELD.get(engine)
   const answer: Record<string, unknown> = !field ? { error: 'NO_ACCOUNTS' } : not ? { error: not }
-    : await daemon.request('accounts_list', { labels: true, engine, start: label }, LABEL_MS).catch((error: unknown) => {
+    : await askAccounts(daemon, { labels: true, engine, start: label }, LABEL_MS, (error) => error === 'SERVICE_UNAVAILABLE', clock).catch((error: unknown) => {
       if (error instanceof AgentClientError && error.code === 'TIMEOUT') return { error: 'SERVICE_UNAVAILABLE' }
       throw error
     })
@@ -66,7 +87,7 @@ export async function accountByLabel(daemon: Pick<Daemon, 'request'>, engine: st
   const code = SAID_AS.get(String(answer.error)) ?? String(answer.error)
   if (code === 'NOT_YOURS') throw new AgentClientError(code, `Only ${machine}'s owner can choose its accounts. Leave the account out.`)
   if (UNREAD.has(code)) throw new AgentClientError(code, `Couldn't read the accounts on ${machine}. Try again.`)
-  const facts = { name: engineName(engine), engine: engineName(engine), machine, to, answer, now: now(), env }
+  const facts = { name: engineName(engine), engine: engineName(engine), machine, to, answer, now: clock.now(), env }
   const line = isRefusal(code) ? LABEL_REFUSALS[code](facts) : null
   throw line ? new AgentClientError(code, line) : new AgentClientError('UNSUPPORTED', LABEL_REFUSALS.UNSUPPORTED(facts)!)
 }

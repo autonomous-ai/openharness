@@ -1526,6 +1526,30 @@ describe('two at once', () => {
     expect(said).toHaveLength(6)
   })
 
+  it.each<[SwitchBy, object, 'moving' | 'waiting']>([
+    ['tap', {}, 'moving'], ['auto', {}, 'moving'], ['agent', { named: true }, 'moving'], ['agent', { named: true, self: true }, 'waiting'],
+  ])('one by %s %o that waits behind another is shown as ever, and has touched nothing until it goes to its account', async (by, over, show) => {
+    await start('b')
+    const { first, held } = busyWith()
+    agent()
+    await until(held.begun)
+    expect(switcher.waits('agent-9')).toBe(false)
+    const copying = gate()
+    const { state, ended } = take({ by, ...(by === 'auto' ? {} : { to: account('b') }), ...over })
+    expect([state, switcher.state('agent-1')?.show, switcher.waits('agent-1')]).toEqual([show, show, true])
+    did.copying = copying.wait
+    changed.length = 0
+    held.go()
+    await first
+    await until(copying.begun)
+    expect([switcher.state('agent-1')?.show, switcher.waits('agent-1')]).toEqual(['moving', false])
+    // Whoever tells of it is told.
+    expect(changed).toContain('agent-1')
+    copying.go()
+    expect(await ended).toBe('done')
+    expect(switcher.waits('agent-1')).toBe(false)
+  })
+
   it('a tap takes the place of an automatic one that waits for its turn', async () => {
     await start('b')
     const { first, held } = busyWith()
@@ -1757,6 +1781,7 @@ describe('an agent at work that was picked an account for', () => {
     const { ended } = take(pick())
     await waits()
     expect(switcher.state('agent-1')).toEqual({ show: 'waiting', from: id('default'), to: id('b') })
+    expect(switcher.waits('agent-1')).toBe(true)
     expect(store.switches(now)).toMatchObject([{ agentId: 'agent-1', step: 'waiting', named: true, to: id('b') }])
     expect(await take({ row: agent('agent-2', { n: 2 }) }).ended).toBe('done')
     untouched()

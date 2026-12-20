@@ -308,6 +308,8 @@ function deps(argv: string[], socket: FakeSocket, over: Partial<NewCommandDeps> 
     env: { HOME: '/nonexistent/home', CODEX_HOME: '/nonexistent/codex' },
     // Never the account's own desk.
     desk: () => door(),
+    // No spec waits for real between two asks.
+    sleep: async () => {},
     timeoutMs: 200, out, err, ...over,
   }
 }
@@ -1380,11 +1382,21 @@ describe('harness new: the account in use (#5661)', () => {
     } finally { rmSync(dataDir, { recursive: true, force: true }) }
   })
 
+  it('starts on it while the accounts service is starting, and says nothing', async () => {
+    let asks = 0, at = 0
+    const socket = new FakeSocket((frame) => frame.type === 'accounts_list' ? ++asks < 4 ? { error: 'SERVICE_UNAVAILABLE' } : inUse()
+      : frame.type === 'agent_create' ? { state: 'created', agent: { id: 'a1', name: 'kid' } } : null, here)
+    const d = deps(['claude', 'kid'], socket, { now: () => at, sleep: async (ms) => { at += ms } })
+    expect(await newCommand(d)).toBe(0)
+    expect(created(socket)).toMatchObject({ claudeHome: WORK })
+    expect([asks, at, d.err]).toEqual([4, 9_000, []])
+  })
+
   it('waits 10 s for the accounts, as the Desktop does, and not as long as for a start', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
       const socket = machine(null)
-      const code = newCommand(deps(['claude'], socket, { timeoutMs: undefined }))
+      const code = newCommand(deps(['claude'], socket, { timeoutMs: undefined, now: () => 0 }))
       await vi.advanceTimersByTimeAsync(9_999)
       expect(types(socket)).toEqual(['machine_select', 'accounts_list'])
       await vi.advanceTimersByTimeAsync(1)
@@ -1529,7 +1541,8 @@ describe('harness new --account <label> (#5661)', () => {
     ['part 2, which lists them all', { engines: [{ engine: 'claude', accounts: [{ email: EMAIL }], newAgentsHome: PLANTED }] }, UPDATE, 1, 'UNSUPPORTED'],
   ])('is refused with nothing started: %s', async (_, answer, line, exit, code = String(answer?.error)) => {
     for (const origin of [undefined, async () => agentStarting().origin]) {
-      const asked = ['machine_select', 'accounts_list'], argv = ['claude', 'kid', '--account', 'Work', '--', 'go']
+      // A service that may only be starting is asked again.
+      const asked = ['machine_select', ...Array(answer?.error === 'SERVICE_UNAVAILABLE' ? 4 : 1).fill('accounts_list')], argv = ['claude', 'kid', '--account', 'Work', '--', 'go']
       expect(await run(argv, machine(answer), { origin })).toEqual({ code: exit, out: [], err: [line], types: asked })
       const json = await run([...argv.slice(0, 2), '--json', ...argv.slice(2)], machine(answer), { origin })
       expect([json.code, json.err, json.types, JSON.parse(json.out[0]!)]).toEqual([exit, [], asked, { ok: false, error: line, code, ...(exit === 5 ? { next: [] } : {}) }])

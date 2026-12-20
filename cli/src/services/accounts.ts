@@ -97,7 +97,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   /** What happened to the agents is kept in the write of a stop's limit, or of a switch's end: those two write through it. */
   const events = createEvents({
     store, home, env, now, log, identity: (id) => identityOf(id),
-    switcher: { state: (agentId) => switcher.state(agentId), by: (agentId) => switcher.by(agentId) },
+    switcher: { state: (agentId) => switcher.state(agentId), by: (agentId) => switcher.by(agentId), waits: (agentId) => switcher.waits(agentId) },
     candidates: (engine) => labels.candidates(engine), lookNow: (agentIds) => watch.lookNow(agentIds),
   })
   const choices = createChoices({

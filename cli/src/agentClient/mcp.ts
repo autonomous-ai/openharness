@@ -39,6 +39,10 @@ Each answer ends with Next: the call to make next. A refusal is final: do not re
 const WAIT_DEFAULT_S = 45
 const WAIT_MAX_S = 600
 
+/** What an argument may be, as its tool's JSON Schema says it. */
+type Kind = { type: 'string' | 'number' | 'boolean' } | { type: 'array'; items: Kind; minItems?: number } | { anyOf: Kind[] }
+type Property = Kind & Record<string, unknown>
+
 interface Tool {
   name: string
   description: string
@@ -52,16 +56,35 @@ interface Tool {
 export const STARTABLE_AGENTS = ENGINES.filter((engine) => engine !== TERMINAL_ENGINE)
 
 const str = (value: unknown): string => (typeof value === 'string' ? value.trim() : '')
-/** An option that was given, passed on to be refused where it is no text: dropped, the verb would do it to another. */
+/** Some clients send a number as a string. NaN for what is none. */
+const num = (value: unknown): number => typeof value === 'number' ? value : typeof value === 'string' && value.trim() ? Number(value) : NaN
+/** An option that was given, passed on to be refused where it is null: dropped, the verb would do it to another. */
 const given = (flag: string, value: unknown): string[] => value === undefined ? [] : [flag, str(value)]
-const ON_MACHINE = { type: 'string', description: 'Another of the person\'s machines, by name (harness_machines), when it is there.' }
-const schema = (properties: Record<string, unknown>, required: string[] = []) => ({ type: 'object', properties, required, additionalProperties: false })
+const ON_MACHINE: Property = { type: 'string', description: 'Another of the person\'s machines, by name (harness_machines), when it is there.' }
+const schema = (properties: Record<string, Property>, required: string[] = []) => ({ type: 'object', properties, required, additionalProperties: false })
 
-/** Why nothing runs for [args], or null: one that [tool] doesn't have. Left out without a word, the verb would do it to another, as
- *  `harness_switch` with `names` moved its caller. */
-function wrongArgument({ name, inputSchema }: Tool, args: Record<string, unknown>): string | null {
-  const takes = Object.keys(inputSchema.properties), wrong = Object.keys(args).find((key) => !takes.includes(key))
-  if (wrong === undefined) return null
+/** Gemini CLI adds this optional boolean to the schema of every tool, for its own order of calls, and passes it on with the
+ *  arguments. It says nothing to a verb. */
+const CLIENTS_OWN = 'wait_for_previous'
+
+const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
+const isOf = (value: unknown, kind: Kind): boolean => 'anyOf' in kind ? kind.anyOf.some((each) => isOf(value, each))
+  : kind.type === 'array' ? Array.isArray(value) && value.every((each) => isOf(each, kind.items))
+  : kind.type === 'number' ? !Number.isNaN(num(value)) : typeof value === kind.type
+const KINDS = { string: 'a string', number: 'a number', boolean: 'true or false', array: 'a list of strings' } as const
+const kindSaid = (kind: Kind): string => 'anyOf' in kind ? kind.anyOf.map(kindSaid).join(' or ') : KINDS[kind.type]
+
+/** Why nothing runs for [args], or null: one that [tool] doesn't have, or of another type. Left out without a word, the verb would
+ *  do it to another, as `harness_switch` with `names` moved its caller, and `harness_start` with a list for `machine` started here. */
+function wrongArgument({ name, inputSchema }: Tool, args: unknown): string | null {
+  if (!isObject(args)) return `${name} takes its arguments as an object. Nothing was done.`
+  const takes = Object.keys(inputSchema.properties), wrong = Object.keys(args).find((key) => !takes.includes(key) && key !== CLIENTS_OWN)
+  if (wrong === undefined) {
+    // Null for one that may be left out is the verb's to read.
+    const other = Object.entries(inputSchema.properties).find(([key, kind]) =>
+      Object.hasOwn(args, key) && !(args[key] === null && !inputSchema.required.includes(key)) && !isOf(args[key], kind))
+    return other ? `${name} takes "${other[0]}" as ${kindSaid(other[1])}. Nothing was done.` : null
+  }
   return `${name} has no argument "${clip(wrong.replace(/\p{Cc}+/gu, ' '), 40)}". It takes${takes.length ? `: ${takes.join(', ')}` : ' none'}. Nothing was done.`
 }
 
@@ -89,7 +112,7 @@ export const TOOLS: Tool[] = [
     description: 'Search the conversations on this computer for the words that say them: every turn of every harness, live or stopped. It finds where something was already said or decided, before starting new work.',
     inputSchema: schema({ words: { type: 'string', description: 'The words to find, as you would say them.' }, limit: { type: 'number', minimum: 1, description: 'How many results (10 by default).' }, when: { type: 'string', description: 'Limit to a time range, as the CLI words it: "last week", "yesterday", "3 days ago", "on monday".' } }, ['words']),
     annotations: { readOnlyHint: true },
-    argv: (a) => ['search', str(a.words), ...(str(a.when) ? [str(a.when)] : []), ...(typeof a.limit === 'number' && a.limit > 0 ? ['--limit', String(Math.floor(a.limit))] : [])],
+    argv: (a) => ['search', str(a.words), ...(str(a.when) ? [str(a.when)] : []), ...(num(a.limit) > 0 ? ['--limit', String(Math.floor(num(a.limit)))] : [])],
   },
   {
     name: 'harness_machines',
@@ -154,7 +177,7 @@ export const TOOLS: Tool[] = [
     annotations: { readOnlyHint: true },
     argv: (a) => {
       const names = (Array.isArray(a.names) ? a.names : [a.names]).map(str).filter(Boolean)
-      const seconds = typeof a.timeout_seconds === 'number' && a.timeout_seconds > 0 ? Math.min(Math.ceil(a.timeout_seconds), WAIT_MAX_S) : WAIT_DEFAULT_S
+      const seconds = num(a.timeout_seconds) > 0 ? Math.min(Math.ceil(num(a.timeout_seconds)), WAIT_MAX_S) : WAIT_DEFAULT_S
       return ['wait', ...given('--machine', a.machine), names.join(','), ...(a.any === true ? ['--any'] : []), '--timeout', `${seconds}s`]
     },
   },
@@ -163,7 +186,7 @@ export const TOOLS: Tool[] = [
     description: 'A harness\'s state and its last turn: what it was asked and what it answered, and how many background commands it still runs when idle.',
     inputSchema: schema({ name: { type: 'string' }, machine: ON_MACHINE, chars: { type: 'number', minimum: 1, description: 'How much of the answer (4000 characters by default).' } }, ['name']),
     annotations: { readOnlyHint: true },
-    argv: (a) => ['show', ...given('--machine', a.machine), str(a.name), ...(typeof a.chars === 'number' && a.chars > 0 ? ['--chars', String(Math.floor(a.chars))] : [])],
+    argv: (a) => ['show', ...given('--machine', a.machine), str(a.name), ...(num(a.chars) > 0 ? ['--chars', String(Math.floor(num(a.chars)))] : [])],
   },
   {
     name: 'harness_tell',
@@ -292,7 +315,7 @@ export async function answer(message: Message, deps: McpDeps, state: { client?: 
     case 'tools/call': {
       const tool = tools.find((t) => t.name === message.params?.name)
       if (!tool) return fail(-32602, `Unknown tool: ${String(message.params?.name)}`)
-      const args = (message.params?.arguments && typeof message.params.arguments === 'object' ? message.params.arguments : {}) as Record<string, unknown>
+      const args = (message.params?.arguments ?? {}) as Record<string, unknown>
       const wrong = wrongArgument(tool, args)
       // As a tool's result, which its model reads and can put right.
       if (wrong) return reply({ content: [{ type: 'text', text: wrong }], isError: true })
