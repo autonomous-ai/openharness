@@ -13144,6 +13144,19 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           })
         })
 
+        it('is read as the devices start, with no word of it since', async () => {
+          let first = (): void => {}
+          const { port, service } = limited({ onFirstView: (run) => { first = run } })
+          service.choices = [told()]
+          port.swarms(null)
+          await host().listAgentSnapshot()
+          await plugged([PICKS], async ([dial]) => {
+            first()
+            await vi.advanceTimersByTimeAsync(5_000)
+            expect(items(framed(dial, 'needs').at(-1))).toEqual([expect.objectContaining({ agentId: 'h1', act: 'm', text: expect.stringContaining('Work hit its limit') })])
+          })
+        })
+
         it('goes with its agent', async () => {
           const { port, nudge } = limited()
           port.swarms(null)
