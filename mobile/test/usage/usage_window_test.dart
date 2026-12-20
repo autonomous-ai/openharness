@@ -132,7 +132,7 @@ void main() {
           ],
         );
         expect(reading.tightest!.label, 'Session');
-        expect(reading.tightest!.remainingLabel, '3% remaining');
+        expect(reading.tightest!.usedLabel, '97% used');
       },
     );
   });
@@ -213,41 +213,41 @@ void main() {
   });
 
   group('usage pressure', () {
-    // The desktop's thresholds, on what is LEFT: neutral above 20%, amber from
-    // 20% down to 6%, red at 5% and below.
-    UsageWindow left(double remaining) =>
-        UsageWindow(label: 'Weekly', usedPercent: 100 - remaining);
+    // The desktop's thresholds: neutral below 80% used, amber from there, red
+    // from 95%.
+    UsageWindow used(double percent) =>
+        UsageWindow(label: 'Weekly', usedPercent: percent);
 
-    test('calm at 21% left, amber at 20% and at 6%, red at 5%', () {
-      expect(left(21).pressure, UsagePressure.calm);
-      expect(left(kUsageLowRemaining.toDouble()).pressure, UsagePressure.warn);
-      expect(left(6).pressure, UsagePressure.warn);
+    test('calm at 79% used, amber at 80% and at 94%, red at 95%', () {
+      expect(used(0).pressure, UsagePressure.calm);
+      expect(used(79).pressure, UsagePressure.calm);
+      expect(used(kUsageLowUsed.toDouble()).pressure, UsagePressure.warn);
+      expect(used(94).pressure, UsagePressure.warn);
       expect(
-        left(kUsageCriticalRemaining.toDouble()).pressure,
+        used(kUsageCriticalUsed.toDouble()).pressure,
         UsagePressure.critical,
       );
-      expect(left(0).pressure, UsagePressure.critical);
-      expect(left(100).pressure, UsagePressure.calm);
+      expect(used(100).pressure, UsagePressure.critical);
     });
 
     test('judged on the whole percent it prints, as the desktop judges it', () {
-      // 20.5% left prints as 20%, and a figure printed as 20% is amber.
-      expect(left(20.5).remainingLabel, '20% remaining');
-      expect(left(20.5).pressure, UsagePressure.warn);
-      expect(left(5.9).remainingLabel, '5% remaining');
-      expect(left(5.9).pressure, UsagePressure.critical);
+      // 79.5% prints as 80%, and a figure printed as 80% is amber.
+      expect(used(79.5).usedLabel, '80% used');
+      expect(used(79.5).pressure, UsagePressure.warn);
+      expect(used(79.4).usedLabel, '79% used');
+      expect(used(79.4).pressure, UsagePressure.calm);
+      expect(used(94.5).usedLabel, '95% used');
+      expect(used(94.5).pressure, UsagePressure.critical);
     });
 
-    test('remaining is worded as the desktop words it, never rounded away', () {
-      expect(left(80).remainingLabel, '80% remaining');
-      expect(left(0.4).remainingLabel, '<1% remaining');
-      expect(left(0).remainingLabel, '0% remaining');
-      // A partly spent window never reads as untouched.
-      expect(left(99.6).remainingLabel, '99% remaining');
-      expect(
-        const UsageWindow(label: 'Weekly', usedPercent: double.nan).pressure,
-        UsagePressure.calm,
-      );
+    test('used is worded as the desktop words it, never rounded away', () {
+      expect(used(20).usedLabel, '20% used');
+      expect(used(0).usedLabel, '0% used');
+      expect(used(100).usedLabel, '100% used');
+      // A partly spent window reads neither untouched nor gone.
+      expect(used(0.4).usedLabel, '<1% used');
+      expect(used(99.6).usedLabel, '99% used');
+      expect(used(double.nan).pressure, UsagePressure.calm);
     });
   });
 }

@@ -240,7 +240,7 @@ void main() {
       rig.api.onMachines = () async => [remoteMachine('m')];
       await rig.app.bootstrap();
       await settle();
-      lastUsageSummary.value = '15% remaining';
+      lastUsageSummary.value = '85% used';
 
       await rig.app.logout();
 
@@ -330,7 +330,7 @@ void main() {
         rig.api.onMachines = () async => [remoteMachine('m')];
         await rig.app.bootstrap();
         await settle();
-        lastUsageSummary.value = '15% remaining';
+        lastUsageSummary.value = '85% used';
 
         rig.app.authFailureForTest('Your sign-in expired. Sign in again.');
 

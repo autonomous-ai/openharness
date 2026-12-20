@@ -61,7 +61,7 @@ void main() {
   });
 
   test(
-    'a live figure: what the limiting window has left, then each one',
+    'a live figure: what is used of the limiting window, then each one',
     () async {
       final controller = menu(() => [reading(account: '0123456789abcdef')]);
       await controller.refresh();
@@ -72,11 +72,11 @@ void main() {
       expect(row['account'], '012345');
       // The SESSION window: the weekly one reads healthier while the shorter
       // window is what stops work first.
-      expect(row['status'], '29% remaining');
+      expect(row['status'], '71% used');
       expect(row['details'], [
         'Limiting window: Session',
-        'Session — 29% remaining · resets in 2h 5m',
-        'Weekly — 60% remaining',
+        'Session — 71% used · resets in 2h 5m',
+        'Weekly — 40% used',
       ]);
     },
   );
@@ -96,7 +96,7 @@ void main() {
     },
   );
 
-  test('a sliver left is "<1%", never rounded down to nothing', () async {
+  test('a sliver left is 99%, never rounded up to spent', () async {
     final controller = menu(
       () => [
         reading(
@@ -105,30 +105,27 @@ void main() {
       ],
     );
     await controller.refresh();
-    expect(controller.rows.single['status'], '<1% remaining');
+    expect(controller.rows.single['status'], '99% used');
   });
 
-  test(
-    'a spent window is 0%, and a partial balance never reads 100%',
-    () async {
-      final controller = menu(
-        () => [
-          reading(
-            windows: const [
-              UsageWindow(label: 'Session', usedPercent: 100),
-              UsageWindow(label: 'Weekly', usedPercent: 0.4),
-            ],
-          ),
-        ],
-      );
-      await controller.refresh();
-      expect(controller.rows.single['details'], [
-        'Limiting window: Session',
-        'Session — 0% remaining',
-        'Weekly — 99% remaining',
-      ]);
-    },
-  );
+  test('a spent window is 100%, and one just begun never reads 0%', () async {
+    final controller = menu(
+      () => [
+        reading(
+          windows: const [
+            UsageWindow(label: 'Session', usedPercent: 100),
+            UsageWindow(label: 'Weekly', usedPercent: 0.4),
+          ],
+        ),
+      ],
+    );
+    await controller.refresh();
+    expect(controller.rows.single['details'], [
+      'Limiting window: Session',
+      'Session — 100% used',
+      'Weekly — <1% used',
+    ]);
+  });
 
   group('a reading that can no longer be stood behind', () {
     test('older than two minutes: unavailable, and says why', () async {
@@ -156,7 +153,7 @@ void main() {
         ],
       );
       await controller.refresh();
-      expect(controller.rows.single['status'], '29% remaining');
+      expect(controller.rows.single['status'], '71% used');
       // The reading is barely a minute old, but the session window reset
       // after it was taken: its 71% describes a window that is gone.
       now = now.add(const Duration(seconds: 45));
