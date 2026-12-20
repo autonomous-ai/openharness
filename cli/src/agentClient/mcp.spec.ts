@@ -215,12 +215,12 @@ describe('harness mcp', () => {
     expect(accounts.inputSchema).toMatchObject({ required: [], properties: { next: { enum: ['claude', 'codex'] }, for: { type: 'string' }, machine: { type: 'string' } } })
     expect(Object.keys(accounts.inputSchema.properties)).toEqual(['next', 'for', 'machine'])
     expect(accounts.description).toBe('The person\'s Claude Code and Codex accounts on each machine, by label: how much of the 5-hour and weekly limits is used, when each resets, and which harnesses run on each. '
-      + 'Read it before heavy work, and before you start several harnesses: spread them over accounts with room. next: the account an automatic switch would pick, for the harness in for, else for you; with none that has room, the first reset.')
+      + 'Read it before heavy work, and before you start several harnesses: spread them over accounts with room. next: the account to go to now, for the harness in for, else for you, or for a new one; with none that has room, the first reset.')
     // Without these Codex asks, or refuses where nobody can be asked.
     expect(move.annotations).toEqual({ destructiveHint: false, idempotentHint: true, openWorldHint: false })
     expect(move.inputSchema.required).toEqual(['account'])
     expect(Object.keys(move.inputSchema.properties)).toEqual(['account', 'name', 'machine'])
-    expect(move.description).toBe('Move an agent to another of the person\'s accounts on its machine, in the same pane and conversation. Use it for an agent at its limit, or for yourself before heavy work your account has no room for; '
+    expect(move.description).toBe('Move a Claude Code agent to another of the person\'s accounts on its machine, in the same pane and conversation; Codex agents can\'t be switched yet. Use it for an agent at its limit, or for yourself before heavy work your account has no room for; '
       + 'pick an account with room from harness_accounts. It answers how it ended; for an agent still working, harness_wait tells you. Leave name out for yourself: it happens when this turn ends, then you are told to go on. '
       + 'Never switch back and forth. A refusal is final.')
     expect(of('harness_list').description).toContain('its account')

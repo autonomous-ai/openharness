@@ -341,6 +341,16 @@ describe('the next step, for an agent', () => {
     expect(await nextOf(here([standing('a'), standing('b', late), standing('c', { next: null })]))).toEqual(run('b', 'it stands at its weekly limit'))
   })
 
+  it('a Codex agent is not switched yet: a new one is started on the account that has room', async () => {
+    const CODY = { limit: "cody stands at its 5-hour limit, and Codex agents can't be switched yet" }
+    const its = () => ({ list: listed([], both), agents: [standing('cody')] }), cody = frame('cody', { engine: 'codex' })
+    expect(await nextOf(new Machine('m', [...TEAM(), cody], its()))).toEqual([{ run: 'harness new codex --account Work', when: CODY.limit }])
+    const mini = () => ({ mini: new Machine('mini', [cody], its()) })
+    expect(await nextOf(new Machine('m', TEAM()), { others: mini() })).toEqual([{ run: 'harness new codex --account Work --machine "Mac mini"', when: CODY.limit }])
+    expect(await nextOf(new Machine('m', TEAM()), { env: { [VIA_MCP_ENV]: '1' }, others: mini() }))
+      .toEqual([{ run: 'harness_start (agent: "codex", account: "Work", machine: "Mac mini")', when: CODY.limit }])
+  })
+
   it('one here before one on another machine, which is named with its machine', async () => {
     const mini = () => new Machine('mini', [frame('scout')], { list: listed(both), agents: [standing('scout', { resetsAt: at('22T09:00') })] })
     expect(await nextOf(STUDIO(), { others: { mini: mini() } })).toEqual([{ run: 'harness switch reviewer --account Work', when: WHEN }])
@@ -535,7 +545,7 @@ describe('what is typed', () => {
 
 The Claude Code and Codex accounts on your machines, by the person's own labels: how much of the 5-hour and the weekly
 limit is used, when each resets, and which harnesses run on each.
---next: the account an automatic switch would pick now, for the harness --for names, else for you. It moves nothing and
+--next: the account to go to now, for the harness --for names, else for you, or for a new one. It moves nothing and
 keeps no place. With none that has room it says the first reset, and exits 1.`)
   })
 })

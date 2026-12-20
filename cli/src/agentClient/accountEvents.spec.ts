@@ -73,7 +73,7 @@ class Service {
 }
 
 const frame = (id: string, over: Partial<Frame> = {}): Frame => ({
-  id, sessionId: `s-${id}`, name: id, engine: 'codex', status: 'active', activity: { state: 'working' }, tmuxPane: `%${id}`,
+  id, sessionId: `s-${id}`, name: id, engine: 'claude', status: 'active', activity: { state: 'working' }, tmuxPane: `%${id}`,
   project: { cwd: `/work/${id}`, branch: 'main' }, createdAt: '2026-12-19T13:00:00Z', updatedAt: '2026-12-19T13:59:00Z', ...over,
 })
 
@@ -250,8 +250,8 @@ describe.each(['here', 'on another machine'])('a harness %s', (where) => {
       p.bob.service.next = next
       return (await wait(p, { 10_000: stops(p, { limit: { ...LIMIT, next: null } }) })).out.at(-1)!
     }
-    expect(await its({ labels: true, after: 'Personal', next: null, firstReset: { label: 'Work', until: RESET - 15 * MINUTE } })).toBe('Next: tell the person: every Codex account is at its limit, first reset 3:30 pm')
-    expect(await its({ error: 'BUSY' })).toBe('Next: tell the person: every Codex account is at its limit')
+    expect(await its({ labels: true, after: 'Personal', next: null, firstReset: { label: 'Work', until: RESET - 15 * MINUTE } })).toBe('Next: tell the person: every Claude Code account is at its limit, first reset 3:30 pm')
+    expect(await its({ error: 'BUSY' })).toBe('Next: tell the person: every Claude Code account is at its limit')
     expect(await its({ labels: true, after: 'Personal', next: { label: 'Spare one', email: EMAIL }, firstReset: null })).toBe(`Next: harness switch bob --account "Spare one"${place(where).option}  (to have it go on there)`)
   })
 
@@ -291,8 +291,8 @@ describe.each(['here', 'on another machine'])('a harness %s', (where) => {
     ])
     const q = place(where), json = lines(await watch(q, moved(q), '--json')), at = (ms: number) => new Date(Date.parse(json[0].at) + ms).toISOString()
     expect(json.slice(1, 3)).toEqual([
-      { event: 'limit', at: at(10_000), name: 'bob', id: 'bob', agent: 'Codex', state: 'idle', account: 'Personal', limit: { window: '5h', resetsAt: ISO, next: 'Work' } },
-      { event: 'switched', at: at(40_000), name: 'bob', id: 'bob', agent: 'Codex', state: 'working', from: 'Personal', to: 'Work', by: 'auto' },
+      { event: 'limit', at: at(10_000), name: 'bob', id: 'bob', agent: 'Claude Code', state: 'idle', account: 'Personal', limit: { window: '5h', resetsAt: ISO, next: 'Work' } },
+      { event: 'switched', at: at(40_000), name: 'bob', id: 'bob', agent: 'Claude Code', state: 'working', from: 'Personal', to: 'Work', by: 'auto' },
     ])
   })
 
@@ -506,6 +506,18 @@ describe('several at once', () => {
     const accounts = accountsFollowed(Date.now, () => {}), dev = { daemon: p.here, frame: p.here.frames.at(-1)!, remote: false }
     accounts.look([dev])
     expect([accounts.now(dev), await accounts.fresh(dev), accounts.news(dev), accounts.stoppedAt(dev)]).toEqual([null, null, [], null])
+  })
+
+  it.each<[string, NodeJS.ProcessEnv, string]>([
+    ['here', {}, 'harness new codex --account Work'],
+    ['on another machine', {}, 'harness new codex --account Work --machine office'],
+    ['on another machine', { HARNESS_VIA_MCP: '1' }, 'harness_start (agent: "codex", account: "Work", machine: "office")'],
+  ])('a Codex agent is not switched yet: %s, the next step starts a new one on the account with room %j', async (where, env, step) => {
+    const p = place(where)
+    p.bob.frames = p.bob.frames.map((each) => each.id === 'bob' ? { ...each, engine: 'codex' } : each)
+    const its = await ran(waitCommand, [...p.at, 'bob'], p.here, { office: p.office, env,
+      then: { 10_000: () => { p.bob.idles('bob'); p.bob.service.tell('bob', { kind: 'limit', limit: LIMIT }, { account: 'Personal', limit: STANDS }) } } })
+    expect([its.code, its.out.at(-1)]).toEqual([EXIT.needsInput, `Next: ${step}  (to start a new one there: Codex agents can't be switched yet)`])
   })
 
   it('through the tools, the next step is a tool call', async () => {
@@ -727,9 +739,9 @@ describe('what a look means', () => {
   ])('%s', (_, looked, its, end) => { expect(waitEnds(looked, its)).toBe(end) })
 
   it('a limit never offers an account by a name that is none, and reads well with none', () => {
-    const end = (over: Partial<LabelledAgent>, next: string | null) => limitEnd({ ...at, ...over, limit: { ...LIMIT, next } }, 'Codex', NOW, null, (label) => `switch ${label}`)
+    const end = (over: Partial<LabelledAgent>, next: string | null) => limitEnd({ ...at, ...over, limit: { ...LIMIT, next } }, 'Codex', NOW, null, (label) => ({ run: `switch ${label}`, when: 'to go on' }))
     expect(end({ account: 'Unknown account' }, 'Unknown account')).toEqual({ said: 'at its 5-hour limit, resets 3:45 pm', next: [{ tell: 'tell the person: every Codex account is at its limit' }] })
-    expect(end({ account: undefined }, 'Work')).toEqual({ said: 'at its 5-hour limit, resets 3:45 pm', next: [{ run: 'switch Work', when: 'to have it go on there' }] })
+    expect(end({ account: undefined }, 'Work')).toEqual({ said: 'at its 5-hour limit, resets 3:45 pm', next: [{ run: 'switch Work', when: 'to go on' }] })
     expect(end({ account: null }, null).said).toBe('at its 5-hour limit, resets 3:45 pm')
     expect(end({ account: 'System default' }, null).said).toBe('at its 5-hour limit, resets 3:45 pm')
     expect(end({ account: 'System default' }, 'Work').said).toBe('at its 5-hour limit on System default, resets 3:45 pm')

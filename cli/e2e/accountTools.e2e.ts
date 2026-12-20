@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { afterAll, beforeAll, expect, it, onTestFailed } from 'vitest'
 import { AccountAgent, AccountsDaemon, GO_ON, type TestAccount } from './harness/accounts.js'
 import { CLI_ROOT, until } from './harness/daemon.js'
-import { holdStart, type HomeEngine } from './harness/movedHomes.js'
+import { holdStart } from './harness/movedHomes.js'
 
 let on: AccountsDaemon
 beforeAll(async () => { on = await AccountsDaemon.start() }, 120_000)
@@ -39,18 +39,18 @@ async function named(account: TestAccount, name: string): Promise<TestAccount> {
   return account
 }
 
-it.each<HomeEngine>(['claude', 'codex'])('%s: an agent moves another by harness switch, to an account by its label: the same pane and conversation, and no message', async (engine) => {
+it('an agent moves another by harness switch, to an account by its label: the same pane and conversation, and no message', async () => {
   const { d, client } = on, from = d.log().length
   onTestFailed(() => { console.log(`---- daemon log\n${d.log().slice(from).split('\n').slice(-120).join('\n')}`) })
-  const a = await named(await on.account(engine), 'Personal'), b = await named(await on.account(engine), 'Work')
-  const lead = await AccountAgent.begin(on, engine === 'claude' ? a : await on.account('claude')), agent = await AccountAgent.begin(on, a)
+  const a = await named(await on.account('claude'), 'Personal'), b = await named(await on.account('claude'), 'Work')
+  const lead = await AccountAgent.begin(on, a), agent = await AccountAgent.begin(on, a)
   expect((await client.request('agent_update', { agentId: agent.id, name: 'reviewer' })).error).toBeUndefined()
   const before = await agent.row()
 
   const moved = await harness(lead, 'switch', 'reviewer', '--account', 'work')
   expect(moved).toMatchObject({ code: 0, out: 'reviewer is on Work now, same conversation.', err: '' })
   const after = await agent.row()
-  expect(after).toMatchObject({ id: before.id, sessionId: before.sessionId, tmuxPane: before.tmuxPane, status: 'active', [engine === 'claude' ? 'claudeHome' : 'codexHome']: b.home })
+  expect(after).toMatchObject({ id: before.id, sessionId: before.sessionId, tmuxPane: before.tmuxPane, status: 'active', claudeHome: b.home })
   expect([agent.said(b, 'before the limit'), agent.said(b, GO_ON)]).toEqual([1, 0])
 
   const again = await harness(lead, 'switch', 'reviewer', '--account', 'Work', '--json')
@@ -63,11 +63,11 @@ it.each<HomeEngine>(['claude', 'codex'])('%s: an agent moves another by harness 
   await on.clear()
 })
 
-it.each<HomeEngine>(['claude', 'codex'])('%s: harness wait ends as the agent stops at its limit, and once it is switched waits for the turn it goes on with', async (engine) => {
+it('harness wait ends as the agent stops at its limit, and once it is switched waits for the turn it goes on with', async () => {
   const { d, client } = on, from = d.log().length
   onTestFailed(() => { console.log(`---- daemon log\n${d.log().slice(from).split('\n').slice(-120).join('\n')}`) })
-  const a = await named(await on.account(engine), 'Personal'), b = await named(await on.account(engine), 'Work')
-  const lead = await AccountAgent.begin(on, engine === 'claude' ? b : await on.account('claude')), agent = await AccountAgent.begin(on, a)
+  const a = await named(await on.account('claude'), 'Personal'), b = await named(await on.account('claude'), 'Work')
+  const lead = await AccountAgent.begin(on, b), agent = await AccountAgent.begin(on, a)
   expect((await client.request('agent_update', { agentId: agent.id, name: 'reviewer' })).error).toBeUndefined()
 
   agent.send('!hold')
@@ -97,5 +97,28 @@ it.each<HomeEngine>(['claude', 'codex'])('%s: harness wait ends as the agent sto
   const said = watching.out().split('\n').map((line) => line.replace(/^\S+ reviewer: /, '').replace(/(?<=resets ).*/, '…').replace(/(?<=^(?:working|done|needs person)):.*/, ''))
   expect(said.filter((line) => line !== 'working')).toEqual(['limit: 5-hour limit on Personal, resets …', 'needs person', 'switched: Personal to Work, by an agent', 'done'])
   expect(JSON.stringify([stopped, done, watching.out()])).not.toMatch(/example\.invalid|made up/)
+  await on.clear()
+})
+
+it('a Codex agent at its limit stays: harness wait starts a new one on the account with room, and harness switch is refused', async () => {
+  const { d, client } = on, from = d.log().length
+  onTestFailed(() => { console.log(`---- daemon log\n${d.log().slice(from).split('\n').slice(-120).join('\n')}`) })
+  const a = await named(await on.account('codex'), 'Personal'), b = await named(await on.account('codex'), 'Work')
+  const lead = await AccountAgent.begin(on, await on.account('claude')), agent = await AccountAgent.begin(on, a)
+  expect((await client.request('agent_update', { agentId: agent.id, name: 'reviewer' })).error).toBeUndefined()
+  const before = await agent.row()
+
+  agent.send('!hold')
+  await until('its turn', () => agent.said(a, '!hold') === 1, 30_000, 20)
+  const waiting = await begun(lead, 'wait', 'reviewer')
+  await agent.limit('five_hour')
+  const stopped = await waiting.end()
+  expect([stopped.code, stopped.err, stopped.out.split('\n').at(-1)]).toEqual([3, '', "Next: harness new codex --account Work  (to start a new one there: Codex agents can't be switched yet)"])
+
+  const asked = await harness(lead, 'switch', 'reviewer', '--account', 'work')
+  expect(asked).toMatchObject({ code: 5, out: '', err: "Codex agents can't be switched yet. Start a new one there: harness new codex --account Work" })
+  expect(await agent.row()).toMatchObject({ id: before.id, sessionId: before.sessionId, tmuxPane: before.tmuxPane, status: 'active', codexHome: a.home })
+  expect([agent.said(b, 'before the limit'), agent.said(a, GO_ON), agent.engines().length]).toEqual([0, 0, 1])
+  expect(JSON.stringify([stopped, asked])).not.toMatch(/example\.invalid/)
   await on.clear()
 })

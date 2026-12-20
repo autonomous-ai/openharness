@@ -144,9 +144,20 @@ describe('what a switch comes to', () => {
 
   it("names the agent's own engine, and the reset by a 24-hour clock where the computer has one", async () => {
     expect((await run(['api-tests', '--account', 'Work'], { error: 'UNKNOWN_ACCOUNT' })).err).toBe('No Codex account has that name on Mac Studio. Run: harness accounts')
-    expect((await run(['api-tests', '--account', 'Work'], stays('LAB_REFUSED'))).err).toBe("Codex can't continue this conversation on Work. Go back: harness switch api-tests --account Personal")
     clock.h24 = true
     expect((await run(other, stays('NO_ROOM', { resetsAt: RESET }))).err).toBe('Work is at its limit until 15:45.')
+  })
+
+  it('a Codex agent stays, and a new one is started there: its line, exit 5, and the same as JSON', async () => {
+    const codex = ['api-tests', '--account', 'Work'], STAYS = "Codex agents can't be switched yet. Start a new one there: "
+    const said = async (account: string, argv = codex, over: Parameters<typeof run>[2] = {}) => (await run(argv, { error: 'CODEX_STAYS', account }, over)).err
+    const line = `${STAYS}harness new codex --account Work`, { code, json } = await run([...codex, '--json'], { error: 'CODEX_STAYS', account: 'Work' })
+    expect([code, json()]).toEqual([EXIT.refused, { agent: 'api-tests', result: 'refused', from: null, account: 'Work', code: 'CODEX_STAYS', detail: line }])
+    expect(await said('Work')).toBe(line)
+    expect(await said('System default')).toBe(`${STAYS}harness new codex --account "System default"`)
+    expect(await said('Work', codex, { env: { [VIA_MCP_ENV]: '1' } })).toBe(`${STAYS}harness_start (agent: "codex", account: "Work")`)
+    const office = new Machine('office-id', [frame('scout', { engine: 'codex' })], { error: 'CODEX_STAYS', account: 'Work' })
+    expect(await said('Work', ['scout', '--account', 'Work', '--machine', 'Mac mini'], { office })).toBe(`${STAYS}harness new codex --account Work --machine "Mac mini"`)
   })
 
   it("an agent in its maker's cloud is on no account here, and nothing is asked", async () => {
@@ -376,8 +387,8 @@ describe('what is typed', () => {
     expect([code, out, asked]).toEqual([EXIT.ok, SWITCH_USAGE, []])
     expect(out).toBe(`Usage: harness switch [<name>] --account <label> [--machine <name>] [--json]
 
-Moves an agent to another of the person's accounts on its machine: same pane, same conversation. With no name, you:
-it happens when this turn ends. Labels: harness accounts
+Moves a Claude Code agent to another of the person's accounts on its machine: same pane, same conversation. With no
+name, you: it happens when this turn ends. Labels: harness accounts. Codex agents can't be switched yet.
 Anthropic or OpenAI may see moving at a limit as avoiding it, and lock an account.`)
   })
 })
