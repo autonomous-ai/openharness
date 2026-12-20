@@ -225,6 +225,14 @@ describe('harness mcp', () => {
     expect(r.calls).toEqual([])
   })
 
+  it('runs a tool for a client that adds wait_for_previous to every call, and passes it on to no verb', async () => {
+    const r = runner(), d = deps({ run: r.run })
+    for (const wait_for_previous of [true, false]) await answer(call('harness_whoami', { wait_for_previous }), d)
+    await answer(call('harness_switch', { account: 'Work', wait_for_previous: true }), d)
+    expect(r.calls.map((c) => c.argv)).toEqual([['whoami'], ['whoami'], ['switch', '--account', 'Work']])
+    expect((await answer(call('harness_whoami', { wait_for_next: true }), d))!.result).toMatchObject({ isError: true })
+  })
+
   it('offers the accounts to read, and the switch, each with the words of when to use it', async () => {
     const { tools } = (await answer({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, deps()))!.result as { tools: Listed[] }
     const of = (name: string) => tools.find((tool) => tool.name === name)!
