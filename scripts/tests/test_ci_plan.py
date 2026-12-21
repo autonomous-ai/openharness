@@ -1229,6 +1229,11 @@ class SelectionTests(unittest.TestCase):
         extra = sorted(planner.WINDOWS_SPEC_IMPORTS - (run - others))
         self.assertEqual(extra, [], "no Windows spec imports these, or another rule selects windows-e2e for them: "
                                     "remove them from scripts/windows-spec-imports.txt:\n" + "\n".join(extra))
+        # The hand tables name only what the walk cannot see, so what a spec imports is said once, in the list.
+        hand = sorted(run & {*planner.WINDOWS_ENGINE_PATHS, *planner.WINDOWS_FOLLOWER_PATHS,
+                             *planner.WINDOWS_SPEC_MODULES})
+        self.assertEqual(hand, [], "a Windows spec imports these: move them from their hand table in scripts/ci-plan.py "
+                                   "to scripts/windows-spec-imports.txt:\n" + "\n".join(hand))
         entries = planner.local_checks.path_entries((REPOSITORY / "scripts/windows-spec-imports.txt").read_text())
         self.assertEqual(list(entries), sorted(set(entries)), "keep scripts/windows-spec-imports.txt sorted, once each")
         for path in sorted(run):
