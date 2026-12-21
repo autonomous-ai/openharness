@@ -309,7 +309,7 @@ static void needs_fixture(void)
     static const uint32_t AGES[] = { 240, 720, 3540, 7200, 10800, 86400 };   // how long ago each asked: 4m, 12m, 59m, 2h, 3h, 1d
     for (int i = 0; i < count; i++) rows[i].age_s = AGES[i];
     pod_model_needs_on(&M, true, true);
-    pod_model_needs(&M, rows, count, count, T0);
+    pod_model_needs(&M, rows, count, T0);
 }
 
 // need:<page>: the card screen up over fw's screen, on the page its name says (the row ids of needs_fixture).
@@ -327,7 +327,7 @@ static bool need_screen(const char *screen)
     if (!id || !open_agent("fw")) return false;
     if (!strcmp(page, "ignored:last")) {   // a frame with billing-migrate alone (needs_fixture's first row)
         const ht_need_t one = M.needs.row[0];
-        pod_model_needs(&M, &one, 1, 1, T0);
+        pod_model_needs(&M, &one, 1, T0);
     }
     const bool menu = !strncmp(page, "menu", 4);
     ht_need_t u = need_row("u1", "fw", "firmware-pro", "claude", HT_NEED_PICK, HT_NEED_PANE, "",
@@ -344,7 +344,7 @@ static bool need_screen(const char *screen)
             snprintf(u.opt[i].label, sizeof u.opt[i].label, "%s", labels[i]);
         }
         u.opts = 3;
-        pod_model_needs(&M, &u, 1, 1, T0);
+        pod_model_needs(&M, &u, 1, T0);
     }
     if (!ht_needs_open(&M.needs, id, false, T0)) return false;
     if (menu) {
@@ -357,7 +357,7 @@ static bool need_screen(const char *screen)
         if (!strcmp(page, "menu:upgrade") || !strcmp(page, "menu:closed")) {   // the list that answers the Send
             snprintf(u.text, sizeof u.text, "%s", !strcmp(page, "menu:upgrade") ? "Upgrade on your computer."
                                                                                  : "Not sent: the menu closed on your computer.");
-            pod_model_needs(&M, &u, 1, 1, T0);
+            pod_model_needs(&M, &u, 1, T0);
         }
         if (!strcmp(page, "menu:line") || longest) ht_needs_tick(&M.needs, T0 + HT_NEEDS_PICK_MS);   // no answer in 10 s
         return true;

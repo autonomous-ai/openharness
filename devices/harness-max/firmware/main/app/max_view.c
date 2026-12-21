@@ -993,7 +993,7 @@ static uint32_t talk(ht_scene_t *s, const max_talk_t *t, uint32_t now_ms, max_hi
 }
 
 // The bell while a card waits, on the Overview and No agents yet: its disc at the app column's foot, v5's bell on it,
-// the badge with the count over the disc's top right, and the bell's hit. The count is at most 24 (8 rows and 16
+// the badge with the count over the disc's top right, and the bell's hit. The count is at most 36 (20 rows and 16
 // entries): one or two digits.
 static void bell_at_foot(ht_scene_t *s, const max_screen_t *screen, max_hits_t *hits)
 {
@@ -1362,9 +1362,9 @@ static uint32_t card(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms,
         }
         centred(s, BUTTON_DRAWN_X, BUTTON_DRAWN_W, TAP_Y, &mx_rg_30, REST, TAP_TO_OPEN);
     }
-    if (n->total >= 2) {
+    if (n->count >= 2) {   // over the rows held, which are all a swipe reaches (#5826)
         char kn[24];
-        snprintf(kn, sizeof kn, "%d/%d", n->index + 1, n->total);
+        snprintf(kn, sizeof kn, "%d/%d", n->index + 1, n->count);
         centred(s, BUTTON_DRAWN_X, BUTTON_DRAWN_W, KN_Y, &mx_sb_30, DIM, kn);
     }
 

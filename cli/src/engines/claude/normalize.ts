@@ -872,6 +872,9 @@ export function newTurnState(): TurnState {
 // `max_tokens`/`refusal` are included so a turn that ends on them still closes from the JSONL alone.
 const TERMINAL_STOP_REASONS = new Set(['end_turn', 'stop_sequence', 'max_tokens', 'refusal'])
 
+/** Claude Code's sub-agent tool: `Agent`, `Task` in older Claude Code (lib/commander.ts reads both). */
+const SUBAGENT_TOOLS = new Set(['Agent', 'Task'])
+
 /**
  * Convert ONE appended JSONL line into live events. Derives turn_started/turn_ended from content:
  *  - a real user prompt  → (turn_ended if one was open) + turn_started{userMessage}
@@ -896,12 +899,15 @@ export function lineToEvents(rawLine: string, state: TurnState): LiveEvent[] {
   // continuation after the boundary just streams under it) instead of the summary opening a fake turn.
   const compact = compactEventFromRaw(raw)
   if (compact) return compact
-  // A sub-agent or a background command finished. In a turn it is that turn's. While the agent rests, Claude Code answers it
-  // with a turn of its own (real 2.1.353), prompt and Stop hooks too: that turn starts with the answer, below. One it never
-  // answers (an older Claude Code, or one stopped first) is no turn, or the agent would be at work until its next one.
+  // A sub-agent or a background command finished. In a turn it is that turn's. A background command's, while the agent rests,
+  // Claude Code answers with a turn of its own (real 2.1.353), prompt and Stop hooks too: that turn starts with the answer,
+  // below. One it never answers (an older Claude Code, or one stopped first) is no turn, or the agent would be at work until
+  // its next one. A sub-agent's is its lead's: the lead's turn stays open while its sub-agents run, to the Stop after its
+  // wrap-up (engines/kit/stopHook.ts), so the answer is that wrap-up, not a turn.
   const finished = taskNotificationEvent(raw)
   if (finished) {
-    if (!state.turnOpen && raw.type === 'user') state.notice = finished.payload.summary ?? ''
+    const subagent = SUBAGENT_TOOLS.has(state.toolIdToName.get(finished.payload.id) ?? '')
+    if (!state.turnOpen && raw.type === 'user' && !subagent) state.notice = finished.payload.summary ?? ''
     return [finished]
   }
   // A Stop hook that blocked or gave additional context: the pass's end_turn closed the turn Claude Code works on in.

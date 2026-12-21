@@ -477,6 +477,7 @@ void main() {
               'This conversation is open somewhere else. Close it first.',
           SwitchWhy.signedOut: 'Sign in to Work on Mac Studio',
           SwitchWhy.busy: 'The agent is still working. Try again.',
+          SwitchWhy.waited: "Its turn didn't end in 30 minutes. Try again.",
           SwitchWhy.disk: 'Not enough disk space to switch',
           SwitchWhy.wentBack: 'Work did not start. Still on Personal.',
           SwitchWhy.labRefused:

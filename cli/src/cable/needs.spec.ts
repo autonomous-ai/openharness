@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { dialText } from './dialText.js'
 import {
-  cardAct, DIALOG_ROW_ID, Needs, NeedsDial, QUESTION_ROW_ID, QUOTA_ROW_ID, STOPPED_KEPT, STOPPED_LINE, STOPPED_ROW_ID,
+  cardAct, DIALOG_ROW_ID, Needs, NeedsDial, needsFrames, QUESTION_ROW_ID, QUOTA_ROW_ID, STOPPED_KEPT, STOPPED_LINE, STOPPED_ROW_ID,
   type ChoiceAsk, type ChoiceGo, type NeedRow, type PaneMenu,
   type RemoteNeed, type RemoteRowNeed,
 } from './needs.js'
@@ -95,11 +95,11 @@ const nth = (n: number, over: Partial<NeedRow> = {}): NeedRow =>
 interface Item { id: string; name: string; machine: string; engine: string; text: string; where: string; ageS: number; ring?: true; take?: true }
 const who = (agentId: string) => ({ name: `Agent ${agentId}`, machine: 'Mac' })
 /** A dial greeted at [greetedAt], and its frames: [at] is how long past CLOCK, and past the monotonic 0, it is asked for.
- *  [ages]: it says `needsAge` (#5735). */
-function dial(greetedAt: number | undefined = 0, picks = false, ages = false) {
+ *  [ages]: it says `needsAge` (#5735). [rows20]: it says `needsRows` (#5826). */
+function dial(greetedAt: number | undefined = 0, picks = false, ages = false, rows20 = false) {
   const of = new NeedsDial()
   if (greetedAt !== undefined) of.greeted(greetedAt)
-  const frame = (rows: NeedRow[], at = 60_000, always = false, names = who) => of.frame(rows, names, at, CLOCK + at, always, picks, ages)
+  const frame = (rows: NeedRow[], at = 60_000, always = false, names = who) => of.frame(rows, names, at, CLOCK + at, always, picks, ages, rows20)
   const items = (rows: NeedRow[], at = 60_000, names = who): Item[] | undefined =>
     frame(rows, at, false, names)?.items as Item[] | undefined
   /** Each row of the next frame by its id, with `r` and `t` for its ring and take. */
@@ -373,7 +373,7 @@ describe("a wait's row", () => {
     const first = row()
     advance(5_000)
     wait('Run it?', true, 2)
-    expect(row()).toEqual(first)
+    expect(row()).toEqual({ ...first, again: CLOCK + 5_000 })
   })
 
   it("has no row while a window's tab covers it, and comes back as it was", () => {
@@ -669,7 +669,7 @@ describe('an ignored row', () => {
     wait('Run it?', true, 1)
     expect(needs.rows()).toEqual([])
     wait('Run it?', true, 2)
-    expect(row()).toEqual(first)
+    expect(row()).toEqual({ ...first, again: CLOCK + 5_000 })
     expect(needs.ignore(first.id, 'wait')).toBe(true)
   })
 
@@ -1969,11 +1969,11 @@ describe("a dial's frame", () => {
     expect(frame([row(over)])).toBeDefined()
   })
 
-  it('is sent again for a name, and for a row past the eight', () => {
+  it('is sent again for a name, and not for a row past the eight, which the dial was never told of', () => {
     const { frame } = dial()
     const nine = Array.from({ length: 9 }, (_, n) => nth(n))
     frame(nine)
-    expect(frame(nine.slice(1))).toMatchObject({ total: 8 })
+    expect(frame(nine.slice(1))).toBeUndefined()
     expect(frame(nine.slice(1), 60_000, false, () => ({ name: 'Another', machine: 'Mac' }))).toBeDefined()
   })
 
@@ -1986,11 +1986,11 @@ describe("a dial's frame", () => {
   })
 
   // One agent's many cards must not hide another agent's only one (#4830).
-  it("ten cards of one agent and one of another: the other's row and the first agent's seven newest, total 11", () => {
+  it("ten cards of one agent and one of another: the other's row and the first agent's seven newest", () => {
     const other = row({ id: 'b0000000', agentId: 'a2', at: CLOCK, newAt: undefined })
     const ten = Array.from({ length: 10 }, (_, n) => nth(n + 1, { newAt: undefined }))
     const frame = dial().frame([other, ...ten])
-    expect(frame?.total).toBe(11)
+    expect(frame?.total).toBe(8)
     expect((frame?.items as Item[]).map(({ id }) => id)).toEqual([...Array.from({ length: 7 }, (_, n) => nth(10 - n).id), other.id])
   })
 
@@ -2011,7 +2011,7 @@ describe("a dial's frame", () => {
     const ten = Array.from({ length: 10 }, (_, n) => nth(n))
     const other = row({ id: 'b0000000', agentId: 'a2', at: CLOCK + 20_000, newAt: undefined })
     const frame = dial().frame([...ten, other])
-    expect(frame?.total).toBe(11)
+    expect(frame?.total).toBe(8)
     expect((frame?.items as Item[]).map(({ id }) => id)).toEqual(Array.from({ length: 8 }, (_, n) => nth(9 - n).id))
   })
 })
@@ -2296,10 +2296,10 @@ describe('the eight a frame holds', () => {
     expect(dial().items([nth(1), nth(2)])?.map(({ id }) => id)).toEqual([nth(2).id, nth(1).id])
   })
 
-  it('are the eight newest of ten, newest first, with how many there are', () => {
+  it('are the eight newest of ten, newest first, and the total is those eight', () => {
     const ten = Array.from({ length: 10 }, (_, n) => nth(n + 1, { newAt: undefined }))
     const frame = dial().frame(ten)
-    expect(frame?.total).toBe(10)
+    expect(frame?.total).toBe(8)
     expect((frame?.items as Item[]).map(({ id }) => id)).toEqual(ids(3, 10).reverse())
   })
 
@@ -2309,8 +2309,133 @@ describe('the eight a frame holds', () => {
     expect(dial(50_000).marks(ten)).toEqual([...ids(4, 10).reverse(), `${nth(1).id} r t`])
   })
 
-  it('never say more than 999 of them', () => {
-    expect(dial().frame(Array.from({ length: 1_000 }, (_, n) => nth(n)))?.total).toBe(999)
+  // A counter's total is what a swipe reaches (#5826: the Pro drew 8/50).
+  it.each([[false, 8], [true, 20]])('of fifty, needsRows %s: the %d newest and that total', (rows20, held) => {
+    const frame = dial(0, false, false, rows20).frame(Array.from({ length: 50 }, (_, n) => nth(n, { newAt: undefined })))
+    expect(frame?.total).toBe(held)
+    expect((frame?.items as Item[]).map(({ id }) => id)).toEqual(ids(50 - held, 49).reverse())
+  })
+})
+
+describe('the twenty newest the dials are shown (#5826)', () => {
+  const cards = (from: number, to: number): NeedCard[] => Array.from({ length: to - from + 1 }, (_, n) =>
+    card({ id: String(from + n).padStart(8, '0'), at: CLOCK + from + n, newAt: undefined }))
+  const id = (n: number) => String(n).padStart(8, '0')
+
+  it('drop the oldest past twenty, and touch nothing of theirs', () => {
+    const { needs, state } = desk(cards(1, 25))
+    expect(needs.shownRows().map((row) => row.id)).toEqual(cards(6, 25).map((each) => each.id))
+    // Still open where they were asked, and told to the account's other computers.
+    expect(state.cards).toHaveLength(25)
+    expect(needs.rows(true)).toHaveLength(25)
+  })
+
+  it('never bring a dropped one back as others go', () => {
+    const { needs, state } = desk(cards(1, 25))
+    needs.shownRows()
+    state.cards = cards(1, 15)
+    expect(needs.shownRows().map((row) => row.id)).toEqual(cards(6, 15).map((each) => each.id))
+    state.cards = cards(1, 5)
+    expect(needs.shownRows()).toEqual([])
+  })
+
+  it('keep one dropped while it is off every list', () => {
+    const { needs, state } = desk(cards(1, 21))
+    needs.shownRows()
+    state.unlisted.add('a1')
+    expect(needs.shownRows()).toEqual([])
+    state.unlisted.delete('a1')
+    state.cards = cards(1, 3)
+    expect(needs.shownRows().map((row) => row.id)).toEqual([id(2), id(3)])
+  })
+
+  it('show a dropped one again once it is new again', () => {
+    const { needs, state, advance } = desk(cards(1, 21))
+    expect(needs.shownRows().map((row) => row.id)).not.toContain(id(1))
+    advance(60_000)
+    state.cards = [card({ id: id(1), at: CLOCK + 1, newAt: state.now }), ...cards(2, 21)]
+    const shown = needs.shownRows().map((row) => row.id)
+    expect(shown).toContain(id(1))
+    expect(shown).not.toContain(id(2))
+    expect(shown).toHaveLength(20)
+  })
+
+  // The next prompt of a wait, and the next queued question, take the row in place: its id, its time and its ring stay.
+  it.each(['wait', 'question'] as const)('show a dropped %s again once its agent asks the next one in its place, quiet', (kind) => {
+    const { needs, state, advance, wait } = desk()
+    if (kind === 'wait') wait('Run it?')
+    else needs.pane('a1', 'req-1', 'Which scope?')
+    const [first] = needs.shownRows()
+    advance(60_000)
+    state.cards = cards(1, 20)
+    expect(needs.shownRows().map((row) => row.id)).not.toContain(first!.id)
+    // The same one told again is still the dropped one.
+    if (kind === 'wait') wait('Run it?')
+    expect(needs.shownRows()).toHaveLength(20)
+    advance(60_000)
+    if (kind === 'wait') wait('Run it?', true, 2)
+    else needs.pane('a1', 'req-2', 'And which name?', 'question', { follows: true })
+    // The oldest card makes room for it.
+    const shown = needs.shownRows()
+    expect(shown.map((row) => row.id)).not.toContain(id(1))
+    expect(shown.find((row) => row.id === first!.id)).toMatchObject({ at: first!.at, newAt: first!.newAt })
+    expect(shown).toHaveLength(20)
+  })
+
+  // Another computer's row says only its new words (#5683).
+  it('show a dropped row of another computer again once it says something else', () => {
+    const { needs, state } = desk(cards(1, 20))
+    const theirs = (line: string): RemoteRowNeed => ({ machine: 'Mini', row: {
+      row: 'r00000001', id: 'q0000001', kind: 'question', agentId: 'b1', agent: { name: 'B' }, line, at: CLOCK - 60_000, act: '',
+    } as unknown as RemoteRowNeed['row'] })
+    state.remoteRows = [theirs('Which scope?')]
+    expect(needs.shownRows().map((row) => row.id)).not.toContain('r00000001')
+    state.cards = cards(1, 5)
+    expect(needs.shownRows().map((row) => row.id)).not.toContain('r00000001')
+    state.remoteRows = [theirs('And which name?')]
+    expect(needs.shownRows().map((row) => row.id)).toContain('r00000001')
+  })
+
+  // A menu's row and the quota row it stands for are one need: no dial is shown both (NeedRow.pick).
+  it('count a need told two ways once', () => {
+    const { needs, state } = desk(cards(1, 19))
+    state.clock += 60_000
+    const labels = { stop: 'Stop', wait: 'Wait', upgrade: 'Upgrade' }
+    needs.quota('a2', { line: 'Usage limit reached', host: 'harness', rings: () => false })
+    needs.pane('a2', 'req-1', 'Usage limit reached', 'question', { menu: {
+      question: { key: 'q', q: 'q', multi: false, options: Object.values(labels) }, labels, opts: [{ key: 'stop', label: 'Stop' }] } })
+    const shown = needs.shownRows()
+    expect(shown.filter(({ kind }) => kind === 'card')).toHaveLength(19)
+    expect(shown.filter(({ pick }) => pick !== undefined)).toHaveLength(2)
+  })
+})
+
+describe('the frames of a list (#5826)', () => {
+  const list = (length: number) => dial(0, false, false, true).frame(Array.from({ length }, (_, n) => nth(n)))!
+
+  it.each([0, 1, 8])('one, as before, of %d rows', (length) => {
+    const frame = list(length)
+    expect(needsFrames(frame, 7)).toStrictEqual([frame])
+  })
+
+  it('three of twenty rows: eight at a time, each naming its list and place, all but the last with more to come', () => {
+    const frame = list(20)
+    const parts = needsFrames(frame, 7)
+    expect(parts.map(({ items, ...rest }) => ({ ...rest, items: items.length }))).toStrictEqual([
+      { t: 'needs', total: 20, list: 7, offset: 0, more: true, items: 8 },
+      { t: 'needs', total: 20, list: 7, offset: 8, more: true, items: 8 },
+      { t: 'needs', total: 20, list: 7, offset: 16, items: 4 },
+    ])
+    expect(parts.flatMap(({ items }) => items)).toStrictEqual(frame.items)
+  })
+
+  it('each within the cap with every field as wide as it can be', () => {
+    const frame = dial(0, false, true, true).frame(Array.from({ length: 20 }, (_, n) => row({
+      id: `${String(n).padStart(2, '0')}${'"'.repeat(13)}`, agentId: '"'.repeat(47), engine: '"'.repeat(11), text: '"'.repeat(239),
+      where: '"'.repeat(23), act: 'vc', at: 0, newAt: 999_999_999_999,
+    })), 60_000, false, () => ({ name: '"'.repeat(39), machine: '"'.repeat(39) }))!
+    expect(frame.items).toHaveLength(20)
+    for (const part of needsFrames(frame, 999)) expect(Buffer.byteLength(JSON.stringify(part))).toBeLessThanOrEqual(7_936)
   })
 })
 

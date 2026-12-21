@@ -59,6 +59,8 @@ typedef struct {
 static cable_agent_t     *s_agents;
 static int                s_agent_count;
 static bool               s_agents_building;
+// The `needs` list its frames are building, by its number; -1: none.
+static int s_needs_list = -1;
 static SemaphoreHandle_t  s_agents_lock;
 
 // The machine wheel, staged and gated here rather than in the UI. `cable_machines_end()` answers the one
@@ -275,6 +277,7 @@ static void send_hello(void)
     // This dial shows the Needs you rows and answers them once the welcome lists `needs` (Diego, 2026-11-30). An older
     // daemon ignores the field and sends today's question frames and drawer rows.
     msg_string(&root, "needs", "v1");
+    msg_string(&root, "needsRows", "v1");   // holds HT_NEEDS_MAX rows, a list in several frames (#5826)
     // The dial has no clock of its own: this asks for the daemon's `clock` frame (handle_clock), the only date it has.
     // An older daemon ignores the field and sends none, so nothing seasonal is shown.
     msg_string(&root, "clock", "v1");
@@ -979,6 +982,7 @@ static void link_down(const char *why)
     cable_link_set_log_framing(false);
     fw_update_abort("session down");   // no more slices are coming; the running image is untouched
     pet_forget_transfer();             // likewise a half-received pet pack; the held packs stay
+    s_needs_list = -1;                 // and a half-received list
     ESP_LOGI(TAG, "session down (%s)", why);
 }
 
@@ -1211,7 +1215,15 @@ static void handle_needs(const cJSON *p)
     const cJSON *items = cJSON_GetObjectItemCaseSensitive(p, "items"), *it = NULL;
     if (!cable_client_supports(CABLE_FEATURE_NEEDS) || !cJSON_IsArray(items)) return;
     static EXT_RAM_BSS_ATTR ht_need_t rows[HT_NEEDS_MAX];   // static: too much for the reader task's stack
-    int n = 0;
+    // A list of more rows than a frame holds comes in several (#5826): each names its list and its first row's place, and
+    // all but the last say `more`. The rows shown stay until the last lands. One of another list, or after a lost one, is
+    // left out, and so is all that follows it.
+    static int seen, n;   // the items read of this list, and the rows kept of them
+    const cJSON *at = cJSON_GetObjectItemCaseSensitive(p, "offset"), *of = cJSON_GetObjectItemCaseSensitive(p, "list");
+    const int offset = cJSON_IsNumber(at) ? at->valueint : 0, list = cJSON_IsNumber(of) ? of->valueint : 0;
+    if (!offset) { seen = n = 0; s_needs_list = list; }
+    else if (list != s_needs_list || offset != seen) { s_needs_list = -1; return; }
+    seen += cJSON_GetArraySize(items);
     cJSON_ArrayForEach(it, items) {
         if (n >= HT_NEEDS_MAX) break;
         ht_need_t *row = &rows[n];
@@ -1246,6 +1258,8 @@ static void handle_needs(const cJSON *p)
         if (row->once) row->stamp = (uint64_t)once->valuedouble;
         n++;
     }
+    if (bool_of(p, "more")) return;
+    s_needs_list = -1;
     if (ui_needs_replace(rows, n, count_of(p, "total"))) audio_notify_done();
 }
 

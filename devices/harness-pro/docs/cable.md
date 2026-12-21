@@ -39,6 +39,7 @@ Full key list, in the order the Pro sends it:
 | `needs` | `"v1"` | capability |
 | `needsPick` | `"v1"` | capability, beside `needs`: the dial picks a row of Claude Code's usage-limit menu (#5326, section 2) |
 | `needsAge` | `"v1"` | capability, beside `needs`: a row's `ageS` may pass a day (below); the Pro shows how long ago each row asked (#5735, section 2); the Max takes the longer ages and shows none |
+| `needsRows` | `"v1"` | capability, beside `needs`: the dial keeps 20 rows and takes a list in several frames (#5826, section 2). A dial without it is sent 8, in one frame |
 | `clock` | `"v1"` | capability: the Pro, for Pets' holiday look (#5141); the round dial since #5142, which takes only the date, for its seasonal look; the Max takes it and ignores it |
 | `wake` | `"v1"` | capability: the Pro lights a dark glass quietly (#5553); the Max takes it and ignores it |
 | `glass` | `"v1"` | capability: the Pro takes `sleep`, and goes dark only after the computer's `sleep`, the button's hold or the locked minute (#5553); the Max takes it and ignores it |
@@ -68,6 +69,7 @@ Capabilities are per session: they reset on a new port and on close, like the br
 | `appCards: "v1"` | `working` on each `apps` row; on the window's tab, a `harness` row first | `working`: integer **0..count**, the app's agents mid-turn. On the window's tab the rows start with `{id:"harness", name:"Harness", count, waiting, working}`: the window's agents, every tab's once each, any machine's, `waiting` and `working` by their last cards; no such row when the window lists no agent; the other apps after it, at most 15. A change of `working` alone pushes `apps`: at most once a second while the list is an app's ring (the machine list's gap), at once on the window's tab. No welcome feature: an older daemon sends no `working`, which reads as 0. A device that does not say `appCards` gets today's `apps` frame byte for byte. |
 | `needs: "v1"` | the `needs` frame, `agent.open.id`; feature `needs` in `welcome.features` | Below. |
 | `needsAge: "v1"` | beside `needs: "v1"`, each `needs` row's real `ageS` | `ageS` 0..8553600 (99 days), where any other dial is told 0..86400. Any other value, or none, keeps today's frame byte for byte. No welcome feature. The widest frame, every age at seven digits, stays within 7,936 B (#5735). |
+| `needsRows: "v1"` | beside `needs: "v1"`, up to 20 `needs` rows, 8 a frame | `list`, `offset` and `more` on a list of more than 8 rows (section 2). An older daemon ignores it and sends 8 |
 | `clock: "v1"` | the `clock` frame | `{t:"clock", epochS, offsetMin, h24}`. Below. No welcome feature. |
 | `wake: "v1"` | the `wake` frame | `{t:"wake"}`, no fields, no reply. Below. No welcome feature. |
 | `glass: "v1"` | the `sleep` frame | `{t:"sleep"}`, no fields, no reply. Below. No welcome feature. |
@@ -94,7 +96,9 @@ when the row rings it is told one `turn.error` whose `message` is that line, for
 that agent opens the shell a pane's stop left) is a row of its own in one frame, `needs`,
 daemon to dial. It is the whole list, replaced on arrival: sent at attach after the drawer, as the answer to an
 `agents.list` ends, and when a row changes or rings (what no event tells is read each second); a change of `ageS` alone
-sends none. The rows that words took (the one a Voice answered, all of that agent's for plain words) are gone before that
+sends none. The dials are shown the 20 newest rows (Diego, 2026-12-21, #5826): an older one is dropped from the dials alone
+and stays dropped as others go, until it is new again or its agent asks again in it; after a restart of the daemon an old
+one may come back, quiet, where there is room. Its agent still waits, and the account's other computers are still told it. The rows that words took (the one a Voice answered, all of that agent's for plain words) are gone before that
 voice's `voice.transcript`, or that draft's `draft.state`. A press of a card that is refused (no card to pin, a `clarify`
 the daemon looked at) is answered after the list, in case the frame that took the card was lost. The dial takes the frame
 only once its welcome lists `needs`. A Pro that says it gets at most 15 names in all (`needsText`, `needsIgnore` and
@@ -103,8 +107,9 @@ only once its welcome lists `needs`. A Pro that says it gets at most 15 names in
 | Field | Type | Limit | Meaning |
 |---|---|---|---|
 | `t` | `"needs"` | | |
-| `total` | int | 0..999 | all rows, for `n/m` past eight |
-| `items` | array | 8 | those that ring, then the newest, sent newest first (Diego, 2026-12-03); the limits below keep the frame within 7,936 B |
+| `total` | int | 0..20 | the rows this dial is sent, all frames together (#5826). An older daemon counts every row it has, to 999 |
+| `items` | array | 8 a frame | of 8 rows, or 20 for a dial that says `needsRows: "v1"` (#5826): those that ring, then each agent's newest, then the newest, sent newest first (Diego, 2026-12-03); the limits below keep the frame within 7,936 B |
+| `list`, `offset`, `more` | int 1..999, int, `true` | | only on a list of more than 8 rows, sent 8 a frame: the list's number, the place of the frame's first row, and `more` on all but the last. The dial takes the list when the last lands. With a frame lost it keeps the rows it has: the Pro and the Max then ask by `resync`, and the round dial waits for the next list |
 | `.id` | string | 1..15 B | a card: its 8 hex digits; a wait: `w` and 8 hex; a pane question: `q` and 8 hex; a quota stop: `u` and 8 hex; a pane dialog: `d` and 8 hex; a stopped turn: `s` and 8 hex |
 | `.agentId` | string | 1..47 B | a row whose `id` or `agentId` the dial cannot keep whole, or with no text, is not sent |
 | `.name`, `.machine` | string | 39 B | |
