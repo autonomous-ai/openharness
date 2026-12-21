@@ -1253,7 +1253,8 @@ bar's menu that line is a row of its own, which opens this page with the same
 sign-in begun; one that could not begin says why beside `Add account`.
 
 Under `This machine`, each engine has its heading with `Add account` at the right,
-then System default, the count and Search, and the added accounts, which a grip on
+which starts a sign-in at once (an account comes by a sign-in alone, never from a
+folder), then System default, the count and Search, and the added accounts, which a grip on
 the left drags into order. One alone has no grip, nor do rows a search found. ⋯ is
 `Use`, for new agents on that computer, where the account isn't in use and could
 be, `Rename`, `Sign in again`, `Move up` and `Move down`, which order as the drag

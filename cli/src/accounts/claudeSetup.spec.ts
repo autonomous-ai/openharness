@@ -1,4 +1,5 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { inspect } from 'node:util'
@@ -76,6 +77,82 @@ const theirs = (settings: Json) => write(join(source, 'settings.json'), settings
 const own = (settings: Json) => write(join(home, 'settings.json'), settings)
 const here = (): Json => read(join(home, 'settings.json'))
 const line = (command: string): HookBlock => ({ hooks: [{ type: 'command', command }] })
+
+// Only the sign-in and Claude Code's runtime state are the account's own: every other folder of System default is that
+// folder, linked, so an install or an update there is one here at once, and nothing is copied (#5844).
+describe('Claude Code\'s folders', () => {
+  const put = (path: string, text: string, folder = source): void => write(join(folder, path), text)
+  const there = (path: string): string | null => existsSync(join(home, path)) ? readFileSync(join(home, path), 'utf8') : null
+  const recordFile = () => join(dataDir, 'accounts-setup', '0123456789abcdef.json')
+
+  it('each comes as a link to System default\'s, with no file copied, and what is new there is here at once', async () => {
+    put('skills/review/SKILL.md', 'Review it.')
+    put('plugins/cache/market/tool/1.0.0/a.md', 'A')
+    put('agents/tester.md', 'Test it.')
+    put('a-tool-of-theirs/notes.md', 'Mine.')
+    expect(await prepare()).toEqual({ changed: 4, left: 0 })
+    for (const folder of ['skills', 'plugins', 'agents', 'a-tool-of-theirs']) expect(realpathSync(join(home, folder))).toBe(realpathSync(join(source, folder)))
+    expect(readdirSync(home).filter((name) => !lstatSync(join(home, name)).isSymbolicLink())).toEqual([])
+    put('skills/new/SKILL.md', 'New.')
+    expect(there('skills/new/SKILL.md')).toBe('New.')
+    // Nothing more to do at the next call.
+    expect(await prepare()).toEqual({ changed: 0, left: 0 })
+  })
+
+  it('its runtime state, the sign-in and hidden folders stay the account\'s own: none of them comes', async () => {
+    for (const path of ['projects/-made-up/a.jsonl', 'sessions/a.json', 'statsig/a', 'todos/a.json', 'file-history/a/b', 'shell-snapshots/a.sh',
+      'ide/a.lock', 'cache/a', 'plans/a.md', '.credentials.json', 'history.jsonl', '.hidden/a', 'daemon-state/a', 'agent-memory-x/a',
+      'settings.json.bak', 'settings.local.json.old', 'keybindings copy.json', 'stats-cache.json']) put(path, 'made-up')
+    expect(await prepare()).toEqual({ changed: 0, left: 0 })
+    expect(readdirSync(home)).toEqual([])
+  })
+
+  it('a file at the top comes as a copy, and CLAUDE.md as an import of the person\'s own, so it is theirs as it changes', async () => {
+    put('CLAUDE.md', 'Be short.')
+    put('keybindings.json', '{}')
+    expect(await prepare()).toEqual({ changed: 2, left: 0 })
+    expect([there('CLAUDE.md'), there('keybindings.json')]).toEqual(['@~/.claude/CLAUDE.md\n', '{}'])
+  })
+
+  it('CLAUDE.md of a System default the person moved comes as it is: ~/.claude is not theirs', async () => {
+    const moved = join(root, 'elsewhere')
+    put('CLAUDE.md', 'Be short.', moved)
+    expect(await prepare({}, moved)).toEqual({ changed: 1, left: 0 })
+    expect(there('CLAUDE.md')).toBe('Be short.')
+  })
+
+  it('in a folder the person made, nothing is linked or written: it is theirs as it was', async () => {
+    put('skills/review/SKILL.md', 'Review it.')
+    put('CLAUDE.md', 'Be short.')
+    expect(await prepare({}, source, false)).toEqual({ changed: 0, left: 0 })
+    expect(readdirSync(home)).toEqual([])
+  })
+
+  it('a folder the account has of its own stays, and is counted as left out', async () => {
+    put('skills/review/SKILL.md', 'Review it.')
+    put('skills/mine/SKILL.md', 'Mine.', home)
+    expect(await prepare()).toEqual({ changed: 0, left: 1 })
+    expect(lstatSync(join(home, 'skills')).isSymbolicLink()).toBe(false)
+    expect(there('skills/mine/SKILL.md')).toBe('Mine.')
+  })
+
+  it('a folder an earlier release copied makes way for the link, with the plugin records it merged there', async () => {
+    put('plugins/cache/market/tool/1.0.0/a.md', 'A')
+    put('plugins/installed_plugins.json', '{"version":2,"plugins":{}}')
+    put('plugins/cache/market/tool/1.0.0/a.md', 'A', home)
+    put('plugins/installed_plugins.json', '{"version":2,"plugins":{"x":[]}}', home)
+    const { size, mtimeMs: time } = statSync(join(source, 'plugins/cache/market/tool/1.0.0/a.md'))
+    const hash = createHash('sha256').update('A').digest('hex')
+    mkdirSync(dirname(recordFile()), { recursive: true })
+    writeFileSync(recordFile(), JSON.stringify({ files: { 'plugins/cache/market/tool/1.0.0/a.md': { hash, size, time } },
+      merged: { 'plugins/installed_plugins.json': { size: 1, time: 1, withKey: 0, hashes: {} } } }))
+    const before = readdirSync(source, { recursive: true }).sort()
+    expect(await prepare()).toEqual({ changed: 1, left: 0 })
+    expect(realpathSync(join(home, 'plugins'))).toBe(realpathSync(join(source, 'plugins')))
+    expect(readdirSync(home)).toEqual(['plugins'])
+    expect(readdirSync(source, { recursive: true }).sort()).toEqual(before)
+  })
+})
 
 describe('settings', () => {
   it('arrive by key, and what the account has itself stays', async () => {
@@ -263,12 +340,57 @@ const theirFile = () => join(person, '.claude.json')
 const servers = (mcpServers: Json) => write(theirFile(), { mcpServers })
 const ownFile = () => join(home, '.claude.json')
 
+// Only the sign-in differs between accounts: the person's preferences, and what they allowed and trusted in each
+// project, are theirs whichever account an agent runs on (#5844).
+describe('what Claude Code keeps of the person in .claude.json', () => {
+  it('their preferences and each project\'s permissions and trust arrive; the login, its counters and the rest stay the account\'s', async () => {
+    write(theirFile(), {
+      theme: 'dark', editorMode: 'vim', autoUpdates: false, hasCompletedOnboarding: true, numStartups: 7, tipsHistory: { a: 1 },
+      oauthAccount: { emailAddress: 'made-up@example.invalid' }, bypassPermissionsModeAccepted: true, userID: 'made-up-id',
+      projects: { '/made-up/app': { allowedTools: ['Bash(npm test)'], hasTrustDialogAccepted: true, enabledMcpjsonServers: ['db'], lastSessionId: 'made-up-session', lastCost: 3 } },
+    })
+    write(ownFile(), { theme: 'light', numStartups: 1, userID: 'own-id', projects: { '/made-up/app': { lastSessionId: 'own-session' }, '/made-up/other': { allowedTools: [] } } })
+    // A key the account had before Harness wrote any is its own, as everywhere.
+    expect(await prepare()).toEqual({ changed: 6, left: 0 })
+    expect(read(ownFile())).toEqual({
+      theme: 'light', editorMode: 'vim', autoUpdates: false, hasCompletedOnboarding: true, numStartups: 1, userID: 'own-id',
+      projects: {
+        '/made-up/app': { lastSessionId: 'own-session', allowedTools: ['Bash(npm test)'], hasTrustDialogAccepted: true, enabledMcpjsonServers: ['db'] },
+        '/made-up/other': { allowedTools: [] },
+      },
+    })
+    const record = readFileSync(join(dataDir, 'accounts-setup', '0123456789abcdef.json'), 'utf8')
+    for (const word of ['made-up', 'example.invalid', 'npm test', 'theme', 'dark']) expect(record + logged.join('\n')).not.toContain(word)
+  })
+
+  it('one the account changed is left, and one it did not follows the person\'s', async () => {
+    write(theirFile(), { theme: 'dark', editorMode: 'vim', projects: { '/made-up/app': { allowedTools: ['a'] } } })
+    await prepare()
+    write(ownFile(), { theme: 'light', editorMode: 'vim', projects: { '/made-up/app': { allowedTools: ['a'] } } })
+    write(theirFile(), { theme: 'dark-daltonized', editorMode: 'normal', projects: { '/made-up/app': { allowedTools: ['a', 'b'] } } })
+    expect(await prepare()).toEqual({ changed: 2, left: 0 })
+    expect(read(ownFile())).toEqual({ theme: 'light', editorMode: 'normal', projects: { '/made-up/app': { allowedTools: ['a', 'b'] } } })
+  })
+
+  it('a variable that names a key, or takes Claude Code to another folder or off the subscription, stays behind', async () => {
+    write(theirFile(), { env: { EDITOR: 'vim', ANTHROPIC_API_KEY: 'made-up', CLAUDE_CONFIG_DIR: '/made-up', MY_TOKEN: 'made-up' } })
+    await prepare()
+    expect(read(ownFile())).toEqual({ env: { EDITOR: 'vim' } })
+  })
+
+  it('an onboarding not done is no news: only a done one comes', async () => {
+    write(theirFile(), { hasCompletedOnboarding: false, theme: 'dark' })
+    await prepare()
+    expect(read(ownFile())).toEqual({ theme: 'dark' })
+  })
+})
+
 describe('MCP servers', () => {
 
-  it('of the person arrive by name, and nothing else of that file', async () => {
+  it('of the person arrive by name, and not the login nor its counts', async () => {
     write(theirFile(), {
       mcpServers: { notes: { type: 'stdio', command: 'notes', args: ['serve'], env: { NOTES_DIR: '/tmp/notes' } }, web: { type: 'http', url: 'https://mcp.invalid/mcp' } },
-      oauthAccount: { emailAddress: 'made-up@example.invalid' }, projects: { '/made-up': { mcpServers: { inner: { command: 'inner' } } } }, numStartups: 7,
+      oauthAccount: { emailAddress: 'made-up@example.invalid' }, numStartups: 7,
     })
     write(ownFile(), { numStartups: 1, oauthAccount: { emailAddress: 'other@example.invalid' }, mcpServers: { mine: { command: 'mine' } } })
     expect(await prepare()).toEqual({ changed: 2, left: 0 })
@@ -388,7 +510,7 @@ describe('MCP servers come whole, also one that holds a key', () => {
     ['the write fails', () => Object.assign(refused, { path: '.claude.json', code: 'EIO' }), { changed: 1, left: 1 }],
     ['the disk is full as they are written', () => Object.assign(refused, { path: '.claude.json', code: 'ENOSPC' }), 'ENOSPC'],
     ['the disk is full before they are', () => { theirs({ model: 'opus' }); Object.assign(refused, { path: 'settings.json', code: 'ENOSPC' }) }, 'ENOSPC'],
-    ['the copy fails half-way', () => { mkdirSync(join(home, 'CLAUDE.md.harness-part'), { recursive: true }) }, { changed: 2, left: 1 }],
+    ['the copy fails half-way', () => { write(join(source, 'keybindings.json'), {}); mkdirSync(join(home, 'keybindings.json.harness-part'), { recursive: true }) }, { changed: 3, left: 1 }],
   ])('no name, value or address of one is in a log line, an error, the record or the answer when %s', async (_, break_, ends) => {
     expect(() => JSON.parse(broken)).toThrow(MARK)
     write(join(source, 'CLAUDE.md'), 'Be short.')
@@ -427,65 +549,16 @@ describe('whether something holds a key', () => {
   ])('no, where it names one %s', (_, server) => expect(holdsKey(server)).toBe(false))
 })
 
+// Linked whole: their records name System default's folder, which is where they are in every account (#5844).
 describe('plugins', () => {
-  const plugins = (folder: string, ids: string[]) => {
-    for (const id of ids) write(join(source, 'plugins/cache/market', id, '1.0.0/skills/do/SKILL.md'), id)
-    write(join(source, 'plugins/marketplaces/market/.claude-plugin/marketplace.json'), '{}')
-    write(join(source, 'plugins/installed_plugins.json'), {
-      version: 2,
-      plugins: Object.fromEntries(ids.map((id) => [`${id}@market`, [{ scope: 'user', installPath: join(folder, 'plugins/cache/market', id, '1.0.0'), version: '1.0.0' }]])),
-    })
-    write(join(source, 'plugins/known_marketplaces.json'), {
-      market: { source: { source: 'github', repo: 'example/market' }, installLocation: join(folder, 'plugins/marketplaces/market') },
-      local: { source: { source: 'directory', path: join(person, 'market') }, installLocation: join(person, 'market') },
-      beside: { source: { source: 'directory', path: join(folder, 'my-market') }, installLocation: join(folder, 'my-market') },
-      closed: { source: { source: 'git', url: 'https://made-up-value@git.invalid/market.git' }, installLocation: join(folder, 'plugins/marketplaces/closed') },
-    })
-  }
-
-  it('arrive whole, and their records name the new folder', async () => {
-    plugins(source, ['a'])
-    write(join(source, 'plugins/data/a/state.json'), 'made-up-value')
-    expect((await prepare()).left).toBe(1)
-    expect(readFileSync(join(home, 'plugins/cache/market/a/1.0.0/skills/do/SKILL.md'), 'utf8')).toBe('a')
-    expect(read(join(home, 'plugins/installed_plugins.json'))).toEqual({
-      version: 2, plugins: { 'a@market': [{ scope: 'user', installPath: join(home, 'plugins/cache/market/a/1.0.0'), version: '1.0.0' }] },
-    })
-    expect(read(join(home, 'plugins/known_marketplaces.json'))).toEqual({
-      market: { source: { source: 'github', repo: 'example/market' }, installLocation: join(home, 'plugins/marketplaces/market') },
-      local: { source: { source: 'directory', path: join(person, 'market') }, installLocation: join(person, 'market') },
-      beside: { source: { source: 'directory', path: join(source, 'my-market') }, installLocation: join(source, 'my-market') },
-    })
-    expect(readdirSync(join(home, 'plugins')).sort()).toEqual(['cache', 'installed_plugins.json', 'known_marketplaces.json', 'marketplaces'])
-  })
-
-  it('leave a clone\'s git config behind: its address can hold a token', async () => {
-    plugins(source, ['a'])
-    for (const path of ['config', 'modules/inner/config', 'HEAD']) write(join(source, 'plugins/marketplaces/market/.git', path), 'made-up-value')
+  it('are System default\'s own folder, so one installed there later is in the account at once, its records as they are', async () => {
+    write(join(source, 'plugins/cache/market/a/1.0.0/skills/do/SKILL.md'), 'a')
+    const installed = { version: 2, plugins: { 'a@market': [{ scope: 'user', installPath: join(source, 'plugins/cache/market/a/1.0.0') }] } }
+    write(join(source, 'plugins/installed_plugins.json'), installed)
     await prepare()
-    expect(readdirSync(join(home, 'plugins/marketplaces/market/.git'))).toEqual(['HEAD'])
-  })
-
-  it('do so too when System default is a link and its records name the real folder', async () => {
-    const dotfiles = join(person, 'dotfiles')
-    mkdirSync(dotfiles)
-    rmSync(source, { recursive: true })
-    symlinkSync(dotfiles, source, 'junction')
-    plugins(realpathSync(dotfiles), ['a'])
-    await prepare()
-    expect(read(join(home, 'plugins/installed_plugins.json')).plugins['a@market'][0].installPath).toBe(join(home, 'plugins/cache/market/a/1.0.0'))
-  })
-
-  it('installed later arrive, and the account\'s own and the ones it removed are left', async () => {
-    plugins(source, ['a', 'b'])
-    await prepare()
-    const record = read(join(home, 'plugins/installed_plugins.json'))
-    delete record.plugins['b@market']
-    record.plugins['mine@market'] = [{ scope: 'user', installPath: '/mine' }]
-    write(join(home, 'plugins/installed_plugins.json'), record)
-    plugins(source, ['a', 'b', 'c'])
-    await prepare()
-    expect(Object.keys(read(join(home, 'plugins/installed_plugins.json')).plugins)).toEqual(['a@market', 'mine@market', 'c@market'])
-    expect(readFileSync(join(home, 'plugins/cache/market/c/1.0.0/skills/do/SKILL.md'), 'utf8')).toBe('c')
+    expect(realpathSync(join(home, 'plugins'))).toBe(realpathSync(join(source, 'plugins')))
+    write(join(source, 'plugins/cache/market/b/1.0.0/skills/do/SKILL.md'), 'b')
+    expect(readFileSync(join(home, 'plugins/cache/market/b/1.0.0/skills/do/SKILL.md'), 'utf8')).toBe('b')
+    expect(read(join(home, 'plugins/installed_plugins.json'))).toEqual(installed)
   })
 })

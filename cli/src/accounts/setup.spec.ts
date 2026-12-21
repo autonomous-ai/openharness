@@ -18,6 +18,13 @@ vi.mock('../engines/kit/transcriptOpen.js', async (real) => {
   const actual = await real<typeof import('../engines/kit/transcriptOpen.js')>()
   return { ...actual, openTranscript: (path: string) => { seen.opened.push(path); seen.opening(path); return actual.openTranscript(path) } }
 })
+// The engine that copies, as Codex's part does: Claude Code's folders are linked whole now (claudeSetup.spec.ts).
+vi.mock('./claudeSetup.js', async (real) => {
+  const actual = await real<typeof import('./claudeSetup.js')>()
+  const copied = ['CLAUDE.md', 'keybindings.json', 'rules', 'output-styles', 'agents', 'commands', 'skills', 'plugins']
+  const stays = /(?:^|\/)\.credentials\.json$|^plugins\/data(?:\/|$)|(?:^|\/)\.git\/(?:modules\/.+\/)?config(?:\.worktree)?$/
+  return { ...actual, claudeSetup: { copied, stays: (path: string) => stays.test(path), merged: actual.claudeSetup.merged } }
+})
 vi.mock('./files.js', async (real) => {
   const actual = await real<typeof import('./files.js')>()
   return {

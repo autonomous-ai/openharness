@@ -13,7 +13,6 @@ const kOtherMachines = 'Other machines';
 const kSearchAccounts = 'Search';
 const kAddAccount = 'Add account';
 const kAdding = 'Adding…';
-const kUseFolder = 'Use a folder';
 const kUse = 'Use';
 const kSwitchPane = 'Switch this pane';
 const kSwitchAnyway = 'Switch anyway';
@@ -174,9 +173,6 @@ String addError(
   AccountEngine engine,
   String computer,
 ) => switch (answer['error']) {
-  'NOT_FOUND' => "That isn't a folder.",
-  'INVALID_PATH' => "Harness can't use that folder.",
-  'NOT_ANSWERING' => kNotAnswering,
   'TOO_MANY' => '${engine.label} has 32 accounts already.',
   _ =>
     _computerError(answer, computer) ?? "Couldn't add the account. Try again.",

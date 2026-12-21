@@ -107,7 +107,8 @@ function findSubmitPair(lines: string[]): { row: string; index: number } | null 
 function findTabBarDialog(lines: string[]): number {
   for (let i = lines.length - 1; i >= 0; i--) {
     const line = lines[i].trim()
-    if (!/^[●◯✔✓]/.test(line) || !line.includes('|')) continue   // answered tabs turn into ✔
+    // Answered tabs turn into ✔. Each tab has its own glyph, which tells the bar from `● Bash(git log | head)` (#5828).
+    if (!/^[●◯✔✓].*\|\s*[●◯✔✓]/.test(line)) continue
     // Only a tab bar with a numbered list under it is a question; the same glyphs appear in prose.
     for (let j = i + 1; j < lines.length && j - i <= 8; j++) {
       const row = parseRow(lines[j])

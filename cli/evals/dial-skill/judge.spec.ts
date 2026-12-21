@@ -117,6 +117,7 @@ describe('claudeJudge', () => {
     expect(flag('--setting-sources')).toBe('project')
     expect(flag('--system-prompt')).toBe(RUBRICS.actionable)
     expect(argv).toContain('--no-session-persistence')
+    expect(argv).toContain('--strict-mcp-config')
     expect(JSON.parse(flag('--json-schema'))).toMatchObject({ required: ['pass', 'reason'] })
     expect(files).toEqual([])
     expect(cwd.startsWith(tmpdir()) || cwd.startsWith('/private' + tmpdir())).toBe(true)

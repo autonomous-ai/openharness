@@ -11,7 +11,7 @@
 // climb flow's window and waits its resume_hours after an account limit, as that climb does. Exits as runAudit says.
 
 import { join } from 'node:path';
-import { AGENT_CONFIG, sessionEnv } from './lib/agents.ts';
+import { AGENT_CONFIG, judgeEnv } from './lib/agents.ts';
 import { AUDIT_ROWS, ENGINE_NAMES } from './lib/audit.ts';
 import { runAudit } from './lib/auditRun.ts';
 import { realClock } from './lib/climbClock.ts';
@@ -69,7 +69,7 @@ try {
   try {
     ({ exit } = await runAudit({ evalDir: import.meta.dirname, engine, rows: rows ?? [...AUDIT_ROWS[engine]], capUsd, scenarios: loadScenarios(), ...settings, final, out }, {
       clock: realClock,
-      judgeOf: (model, rubrics) => claudeJudge({ claudeBin: AGENT_CONFIG.claudeBin, env: sessionEnv(), timeoutMs: JUDGE_TIMEOUT_MS, model, rubrics }),
+      judgeOf: (model, rubrics) => claudeJudge({ claudeBin: AGENT_CONFIG.claudeBin, env: judgeEnv(), timeoutMs: JUDGE_TIMEOUT_MS, model, rubrics }),
       ledgerFile: files.ledger,
       log: (line) => console.log(line),
     }));

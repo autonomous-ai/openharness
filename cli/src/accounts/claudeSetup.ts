@@ -4,7 +4,7 @@
  * that holds a key: without them an agent loses its tools at a switch. Harness's hooks and permission rules don't: it
  * installs them in each folder itself.
  */
-import { isAbsolute, join, relative, sep } from 'node:path'
+import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { hooks } from '../engines/claude/hookContract.js'
 import { harnessRules, writtenRuleFiles } from '../engines/kit/hookSettings.js'
 import { isMessagesBlock } from '../engines/kit/messagesHook.js'
@@ -18,32 +18,71 @@ import type { EngineSetup, MergedFile, SetupFolders } from './setup.js'
 
 type Json = Record<string, unknown>
 /** Where a value stands in a file: a key, or a key of a key's. */
-type Path = readonly [outer: string, inner?: string]
+type Path = readonly string[]
 
-const COPIED = ['CLAUDE.md', 'keybindings.json', 'rules', 'output-styles', 'agents', 'commands', 'skills', 'plugins']
+/**
+ * What Claude Code keeps of each folder's own, as it runs: the sign-in, the sessions and their history, its caches and
+ * records. All else of System default's folder is the person's setup, and comes (#5844): their skills, agents, commands,
+ * plugins, and any folder another tool keeps there.
+ */
+const RUNTIME = new Set(['.claude.json', '.claude.json.backup', '.credentials.json', '.session_ingress_token', 'active-time.json',
+  'antproto.json', 'api-dumps', 'backups', 'bridge-spawn', 'cache', 'ccr', 'ccr-home-seed.json', 'chrome', 'computer-use.lock',
+  'daemon', 'debug', 'downloads', 'dump-prompts', 'feedback', 'feedback-bundles', 'file-history', 'file-transfers',
+  'gh-pr-status-cache.json', 'hfi-auth.json', 'history.jsonl', 'ide', 'image-cache', 'jobs', 'local', 'local-settings', 'logs',
+  'loop.md', 'mcp-discovery-cache', 'mcp-needs-auth-cache.json', 'mcp-skill-archives', 'paste-cache', 'plans',
+  'policy-limits.json', 'project-settings', 'projects', 'remote', 'remote-control', 'remote-settings.json', 'scratch',
+  'seed-admin', 'server-sessions.json', 'server.lock', 'session-env', 'sessions', 'shares', 'shell-snapshots', 'startup-perf',
+  'state', 'stats-cache.json', 'statsig', 'storage-v2', 'systemd', 'tasks', 'teams', 'telemetry', 'todos', 'traces', 'transcripts', 'uploads',
+  'usage-data'])
+/** Claude Code's own too: hidden, of its daemon, and each folder's agent memory. */
+const OWN_NAME = /^(?:\.|daemon|agent-memory)/
+/** A saved or half-written copy of a file, which can hold keys gone from the file itself. */
+const SAVED_COPY = /\.(?:bak|backup|orig|old)\d*(?:[-_ ~][^.]*)?(?:\.[\d\-_:tz]+)*$|\.tmp$|~$|\.tmp\.(?:[0-9a-f]{8}|\d+\.[0-9a-f]{12})$|\.json\.(?:bak|backup|orig|old)\d*(?:\.[^.]+)*$|\.(?:bak|backup|orig|old)\d*\.(?:json[5cl]?|ya?ml|toml|txt|ini|env|conf|cfg|xml|plist|db|sqlite3?)$| (?:- )?copy(?: \d+| \(\d+\))?\.(?:json[5cl]?|ya?ml|toml|txt|ini|env|conf|cfg|xml|plist|db|sqlite3?)$/
+/** The person's own memory, read where it is, so it is theirs as it changes. */
+const MEMORY = '@~/.claude/CLAUDE.md\n'
+/** What an earlier release merged in `plugins/`, which is linked now. */
+const PLUGIN_RECORDS = ['plugins/installed_plugins.json', 'plugins/known_marketplaces.json']
 
-/** A login; what a plugin keeps for itself as it runs, its own sign-ins too; and a clone's git config, whose address can
- *  hold a token. A plugin runs without the last two, and a marketplace is cloned again at its next update. */
-const STAYS = /(?:^|\/)\.credentials\.json$|^plugins\/data(?:\/|$)|(?:^|\/)\.git\/(?:modules\/.+\/)?config(?:\.worktree)?$/
+/** Lowercase: on a disk that ignores case, `Settings.JSON` is settings.json. */
+const isOwn = (name: string): boolean => RUNTIME.has(name.toLowerCase()) || OWN_NAME.test(name)
 
 /** Settings that sign in, or print what does. */
 const SIGN_IN = /^forceLogin|Helper$|AuthRefresh$|CredentialExport$/
+/**
+ * What the person chose in Claude Code, kept in `.claude.json`. A key not named here is the account's: the login, and
+ * what Claude Code counts and records. `apiKeyHelper` is a sign-in, and `bypassPermissionsModeAccepted` a consent one
+ * account gave, not every account's.
+ */
+const PREFERENCES = ['installMethod', 'autoUpdates', 'autoUpdatesProtectedForNative', 'theme', 'verbose', 'preferredNotifChannel',
+  'shiftEnterKeyBindingInstalled', 'editorMode', 'hasUsedBackslashReturn', 'autoCompactEnabled', 'autoScrollEnabled',
+  'showTurnDuration', 'externalEditorContext', 'showMessageTimestamps', 'diffTool', 'todoFeatureEnabled', 'showExpandedTodos',
+  'briefTranscript', 'diffSidebarOpen', 'messageIdleNotifThresholdMs', 'autoConnectIde', 'autoInstallIdeExtension',
+  'fileCheckpointingEnabled', 'terminalProgressBarEnabled', 'showStatusInTerminalTab', 'taskCompleteNotifEnabled',
+  'inputNeededNotifEnabled', 'agentPushNotifEnabled', 'respectGitignore', 'claudeInChromeDefaultEnabled',
+  'hasCompletedClaudeInChromeOnboarding', 'lspRecommendationDisabled', 'lspRecommendationNeverPlugins', 'copyFullResponse',
+  'copyOnSelect', 'leftArrowOpensAgents', 'defaultToAgentsView', 'prStatusFooterEnabled', 'remoteControlAtStartup',
+  'autoUploadSessions', 'autoAddRemoteControlDaemonWorker', 'remoteDialogSeen', 'workflowSizeGuideline', 'favoritePlugins',
+  'preferTmuxOverIterm2', 'codeReviewLastEffort', 'codeReviewLastMaxFindings']
+/** What the person allowed and trusted in each project. */
+const PROJECT_CHOICES = ['allowedTools', 'mcpContextUris', 'mcpServers', 'enabledMcpjsonServers', 'disabledMcpjsonServers',
+  'hasClaudeMdExternalIncludesApproved', 'hasTrustDialogAccepted']
 /** Settings whose own keys come one by one, so that one the account changed keeps only itself as it is. */
 const BY_KEY = new Set(['env', 'hooks', 'permissions', 'enabledPlugins', 'extraKnownMarketplaces'])
 /** What takes Claude Code off the account's subscription, or to another folder than the account's. */
 const ELSEWHERE = new Set([...CLAUDE_ENV, 'CLAUDE_CONFIG_DIR'])
 
 export const claudeSetup: EngineSetup = {
-  copied: COPIED,
-  stays: (path) => STAYS.test(path),
+  copied: [],
+  shared: {
+    folder: (name) => !isOwn(name),
+    // settings.json is merged by key: a sign-in of the person's in it must not come, nor Claude Code's own write break a
+    // link by replacing the file.
+    file: (name) => !isOwn(name) && name.toLowerCase() !== 'settings.json' && (name.toLowerCase() === 'settings.local.json' || !SAVED_COPY.test(name.toLowerCase())),
+  },
+  says: (path, { source }, personal) => path === 'CLAUDE.md' && resolve(source) === resolve(personal, '.claude') ? MEMORY : null,
+  merges: PLUGIN_RECORDS,
+  stays: () => false,
   merged: [
-    // The records of the plugins first, as settings.json names the ones that are on.
-    jsonFile('plugins/installed_plugins.json', function* (root, folders) {
-      for (const [path, value] of entries(root, (name) => name === 'plugins')) yield [path, moved(value, folders)]
-    }),
-    jsonFile('plugins/known_marketplaces.json', function* (root, folders) {
-      for (const [path, value] of entries(root)) yield [path, moved(value, folders)]
-    }),
     jsonFile('settings.json', function* (root) {
       for (const [path, value] of entries(root, (name) => BY_KEY.has(name))) {
         const [outer, inner] = path
@@ -51,10 +90,19 @@ export const claudeSetup: EngineSetup = {
         yield [path, harnessPart(path, value, false)]
       }
     }),
-    // Its servers alone: the rest of that file is the login's, and what Claude Code remembers of the person.
+    // The person's choices alone: the rest of that file is the login's, and Claude Code's own counters and records.
     jsonFile('.claude.json', function* (root) {
       for (const [name, server] of Object.entries(isRecord(root.mcpServers) ? root.mcpServers : {})) {
         if (!isConnection(server)) yield [['mcpServers', name], server]
+      }
+      for (const key of PREFERENCES) if (own(root, key) !== undefined) yield [[key], root[key]]
+      for (const [name, value] of Object.entries(isRecord(root.env) ? root.env : {})) {
+        if (!namesKey(name, String(value)) && !ELSEWHERE.has(name.toUpperCase())) yield [['env', name], value]
+      }
+      // Done is news; not done is a fresh folder's own.
+      if (root.hasCompletedOnboarding === true) yield [['hasCompletedOnboarding'], true]
+      for (const [project, entry] of Object.entries(isRecord(root.projects) ? root.projects : {})) {
+        if (isRecord(entry)) for (const key of PROJECT_CHOICES) if (own(entry, key) !== undefined) yield [['projects', project, key], entry[key]]
       }
     }, {
       from: (_source, env) => join(launchHomeOf({ variable: 'CLAUDE_CONFIG_DIR', otherwise: 'home' }, null, env), '.claude.json'),
@@ -89,31 +137,31 @@ function jsonFile(name: string, wanted: (root: Json, folders: SetupFolders) => I
       return {
         at(key) {
           const path = JSON.parse(key) as Path
-          const [outer, inner] = path
-          let value = own(root, outer)
-          if (inner !== undefined && value !== undefined) {
+          let value: unknown = root
+          for (const name of path) {
+            if (value === undefined) break
             // Not what Claude Code has there, so the account's own: no text of a key is empty.
             if (!isRecord(value)) return ''
-            value = own(value, inner)
+            value = own(value, name)
           }
           return JSON.stringify(harnessPart(path, value, false))
         },
         put(key, text) {
           const path = JSON.parse(key) as Path
-          const [outer, inner] = path
           const value: unknown = JSON.parse(text)
-          // A new object each time: to assign a key named `__proto__` would set none.
-          if (inner === undefined) root = { ...root, [outer]: value }
-          else {
-            const group = own(root, outer) as Json | undefined ?? {}
-            const harness = harnessPart(path, own(group, inner), true)
-            root = { ...root, [outer]: { ...group, [inner]: Array.isArray(harness) ? [...value as unknown[], ...harness] : value } }
-          }
+          const harness = harnessPart(path, path.reduce<unknown>((at, name) => isRecord(at) ? own(at, name) : undefined, root), true)
+          root = placed(root, path, Array.isArray(harness) ? [...value as unknown[], ...harness] : value)
         },
         text: () => `${JSON.stringify(root, null, 2)}\n`,
       }
     },
   }
+}
+
+/** [group] with [value] at [path], each object on the way a new one: to assign a key named `__proto__` would set none. */
+function placed(group: Json, [name, ...rest]: Path, value: unknown): Json {
+  const inner = own(group, name)
+  return { ...group, [name]: rest.length ? placed(isRecord(inner) ? inner : {}, rest, value) : value }
 }
 
 /** Each value of [root] by its path, those of a key that [byKey] takes one by one. */
@@ -150,15 +198,6 @@ export function isConnection(server: unknown): boolean {
   const { args, url } = server
   return Array.isArray(args) && /(?:^|[\\/])mcp-shim\.mjs$/.test(String(args[0]))
     || /^http:\/\/127\.0\.0\.1:\d+\/[\w-]{32,}\/[^/]+\/mcp$/.test(String(url))
-}
-
-/** [value] with each path to what was copied from System default's folder under the account's. */
-function moved(value: unknown, folders: SetupFolders): unknown {
-  if (Array.isArray(value)) return value.map((item) => moved(item, folders))
-  if (isRecord(value)) return Object.fromEntries(Object.entries(value).map(([name, item]) => [name, moved(item, folders)]))
-  if (typeof value !== 'string' || !isAbsolute(value)) return value
-  const inside = [folders.source, folders.real].map((folder) => relative(folder, value)).find(staysInside)
-  return inside !== undefined && COPIED.includes(inside.split(sep)[0]) ? join(folders.home, inside) : value
 }
 
 /** What a key, a token or a password is named, in a variable, a field, a header or an option. */

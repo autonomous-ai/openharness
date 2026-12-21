@@ -143,6 +143,8 @@ const signIn = (folder: string, account: Record<string, unknown> = { email: EMAI
 const signedIn = (folder: string): boolean => existsSync(join(folder, 'fake-account.json'))
 /** What the person has in System default, of each engine. */
 const INSTRUCTIONS = { claude: 'CLAUDE.md', codex: 'AGENTS.md' }
+/** What they say in an account: Claude Code's imports the person's own (#5844). */
+const SAID = { claude: '@~/.claude/CLAUDE.md\n', codex: 'Be short.' }
 function hasSetup(): void {
   for (const engine of ENGINES) {
     mkdirSync(join(home, `.${engine}`), { recursive: true })
@@ -209,7 +211,7 @@ describe('a folder made', () => {
     expect(added(engine)).toEqual([(answer as { account: Account }).account])
     expect(there(engine)).toEqual(['1', '2'])
     if (process.platform !== 'win32') expect(statSync(folder).mode & 0o777).toBe(0o700)
-    expect(readFileSync(join(folder, INSTRUCTIONS[engine]), 'utf8')).toBe('Be short.')
+    expect(readFileSync(join(folder, INSTRUCTIONS[engine]), 'utf8')).toBe(SAID[engine])
     expect([started, asked.mock.calls]).toEqual([[], []])
   })
 
@@ -248,7 +250,7 @@ describe('a folder made', () => {
       const answer = await folders().make('claude', 'one')
       expect(answer).toMatchObject({ account: { home: join(places('claude'), '1'), made: true, number: 1 } })
       expect([there('claude'), added('claude').length]).toEqual([['1'], 1])
-      expect(readFileSync(join(places('claude'), '1', 'CLAUDE.md'), 'utf8')).toBe('Be short.')
+      expect(readFileSync(join(places('claude'), '1', 'CLAUDE.md'), 'utf8')).toBe(SAID.claude)
     })
   })
 
@@ -385,12 +387,17 @@ describe('a folder made that nobody signed in to, taken away', () => {
     writeFileSync(join(mine, 'mine.md'), 'Mine.')
     mkdirSync(join(home, `.${engine}`, 'skills'), { recursive: true })
     symlinkSync(mine, join(home, `.${engine}`, 'skills', 'linked'), 'junction')
+    const theirs = join(home, `.${engine}`)
+    const before = readdirSync(theirs, { recursive: true }).sort()
     const account = await adding(engine)
     expect(readFileSync(join(account.home, 'skills', 'linked', 'mine.md'), 'utf8')).toBe('Mine.')
+    // Claude Code's is System default's own skills folder, linked whole (#5844).
+    expect(lstatSync(join(account.home, 'skills')).isSymbolicLink()).toBe(engine === 'claude')
     expect(existsSync(setupRecord(account))).toBe(true)
     await take(account)
     expect([there(engine), added(engine), existsSync(setupRecord(account))]).toEqual([[], [], false])
     expect(readFileSync(join(mine, 'mine.md'), 'utf8')).toBe('Mine.')
+    expect(readdirSync(theirs, { recursive: true }).sort()).toEqual(before)
     await store.look()
     expect([added(engine), newStore().list(engine).length]).toEqual([[], 1])
     // Nothing is known of it, so the next one starts as if it had never been.
