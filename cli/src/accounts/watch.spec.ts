@@ -18,12 +18,14 @@ import { createStopWatch, QUIET_MS, TAIL_BYTES } from './watch.js'
 
 /** What the disk is asked, passed on to the real one. `hold` keeps one ask of one file waiting. `asks`: each, by its path.
  *  `reads`: where each read began and how much it asked for. `born`: each file has the same number, as ext4
- *  gives a new file that of one just deleted, and was made at this time. */
+ *  gives a new file that of one just deleted, and was made at this time. `slow`: how many ms each file the spec writes or
+ *  renames takes, as on a disk under load: a case's time must not be the disk's. */
 type Ask = 'readlink' | 'stat' | 'open' | 'read'
 const disk = vi.hoisted(() => ({
   hold: null as ((ask: Ask, path: string) => Promise<void> | undefined) | null,
   answer: (): void => {},
   born: null as bigint | null,
+  slow: 0,
   under: new Set<Promise<unknown>>(),
   asks: [] as [Ask, string][],
   opened: [] as FileHandle[],
@@ -64,7 +66,13 @@ vi.mock('node:fs/promises', async (real) => {
 })
 vi.mock('node:fs', async (real) => {
   const fs = await real<typeof import('node:fs')>()
-  return { ...fs, watch: vi.fn(fs.watch) }
+  const slowly = (): void => { if (disk.slow) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, disk.slow) }
+  return {
+    ...fs,
+    watch: vi.fn(fs.watch),
+    writeFileSync: (...args: Parameters<typeof fs.writeFileSync>) => { slowly(); fs.writeFileSync(...args) },
+    renameSync: (...args: Parameters<typeof fs.renameSync>) => { slowly(); fs.renameSync(...args) },
+  }
 })
 vi.mock('../lib/pathToWatch.js', async (real) => {
   const actual = await real<typeof import('../lib/pathToWatch.js')>()
@@ -127,6 +135,7 @@ afterEach(async () => {
   await vi.waitFor(() => expect(disk.opened.map((handle) => handle.fd).filter((fd) => fd !== -1)).toEqual([]))
   disk.opened.length = disk.reads.length = disk.asks.length = 0
   disk.born = null
+  disk.slow = 0
   vi.mocked(watch).mockReset()
   vi.mocked(pathToWatch).mockReset()
   rmSync(root, { recursive: true, force: true })
@@ -1163,11 +1172,14 @@ describe('a watch that ends', () => {
     await quiet()
     await passed(MINUTE)
     vi.mocked(pathToWatch).mockReturnValue(undefined)
+    // On the Mac Studio under load (2026-12-21) a rename took 49 ms, and 600 of them outlasted the case's 30 s. Vitest
+    // gave the case up but could not stop it: it went on writing and moving the clock in the 21 cases after it (#5867).
+    // So the file is replaced where a look sees it, by its birth, and the disk is asked nothing each second.
+    disk.slow = 50
     const before = asked().length
     watches[0].tell()
     for (let second = 0; second < 600; second++) {
-      writeFileSync(`${path}.new`, BEFORE)
-      renameSync(`${path}.new`, path)
+      disk.born = BigInt(second)
       await passed(1_000)
     }
     // The event's, and five made again by themselves: the sixth comes 27 minutes after it.
