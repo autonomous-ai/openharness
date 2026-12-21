@@ -255,7 +255,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   async function read(account: Account, fresh: boolean, failures: Failures): Promise<SharedAccount[]> {
     const { id, engine } = account, { identity, changed } = await whoIs(account, fresh, failures)
     if (identity.state !== 'in') return changed
-    const usage = await failures.of('usage not read', door.usage(engine, id))
+    const usage = await failures.of('usage not read', door.usage(engine, id, fresh))
     // The last report under that folder can be from before somebody else signed in there.
     if (usage?.key === identity.key) seen.set(id, { identity, windows: usage.windows })
     return changed
