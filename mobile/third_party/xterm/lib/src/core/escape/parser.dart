@@ -290,7 +290,8 @@ class EscapeParser {
 
       if (char > Ascii.NULL && char < Ascii.num0) {
         // intermediates.add(char);
-        _csi.hasIntermediate = true;
+        // Control characters below space are not intermediates.
+        if (char >= Ascii.space) _csi.hasIntermediate = true;
         continue;
       }
 
