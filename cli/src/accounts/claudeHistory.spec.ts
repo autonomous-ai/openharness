@@ -2,7 +2,7 @@ import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSyn
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { HISTORY_FOLDERS, HISTORY_LIMITS, mergeIntoLink, shareHistory } from './claudeHistory.js'
+import { HISTORY_FOLDERS, HISTORY_LIMITS, shareHistory } from './claudeHistory.js'
 
 const PROJECT = '-Users-person-work-app'
 const windows = process.platform === 'win32'
@@ -104,6 +104,39 @@ describe('what the account held already (an earlier release, or an agent that ra
     expect(first.left).toBe(process.platform === 'win32' ? 1 : 0)
     await share()
     expect([read(source, `projects/${PROJECT}/session-2.jsonl`), leadsToSource('projects')]).toEqual(['one\ntwo\n', true])
+  })
+
+  it.each([
+    ['a conversation of its own', ''],
+    ['one a switch copied, gone on with here', 'turn 1\n'],
+  ])('%s, written by path as the pass runs, as Claude Code does, stays one file with every line in order', async (_, theirs) => {
+    const path = `projects/${PROJECT}/session-2.jsonl`
+    // The project is System default's too, and many entries move before this one.
+    put(source, `projects/${PROJECT}/session-1.jsonl`, 'theirs\n')
+    if (theirs) put(source, path, theirs)
+    for (let n = 0; n < 300; n++) put(home, `projects/-a-${n}/s.jsonl`, `${n}\n`)
+    put(home, path, 'turn 1\n')
+    const written = ['turn 1']
+    let running = true
+    // An engine that appends a line at each turn of the loop, by its path under the account's folder, as long as the pass runs.
+    const writer = (async () => {
+      for (let n = 2; running; n++) {
+        await new Promise((done) => setImmediate(done))
+        try {
+          appendFileSync(join(home, path), `turn ${n}\n`)
+          written.push(`turn ${n}`)
+        } catch (error) {
+          // Its folder is between two names for a moment: the line is written at the next turn.
+          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+          n--
+        }
+      }
+    })()
+    try { await share() } finally { running = false }
+    await writer
+    expect(written.length).toBeGreaterThan(2)
+    expect(read(source, path)).toBe(`${written.join('\n')}\n`)
+    expect(readdirSync(home).filter((name) => name.includes('harness-merge'))).toEqual([])
   })
 
   it('a conversation a switch copied and that went on there takes the place of the shorter, and the shorter of it goes', async () => {
@@ -266,15 +299,6 @@ describe('what is not a history folder of its own', () => {
     writeFileSync(join(root, 'person'), 'a file where its folder would be')
     expect(await share()).toMatchObject({ linked: 0, left: 1 })
     expect(readdirSync(home)).toEqual([])
-  })
-})
-
-describe('a plugin\'s data folder (the setup side)', () => {
-  it('merges into System default\'s by the same rules, and is a link', async () => {
-    put(home, 'plugins/data/p/state.json', '{"s":1}')
-    expect(await mergeIntoLink(join(home, 'plugins/data'), join(source, 'plugins/data'))).toBe('linked')
-    expect(read(source, 'plugins/data/p/state.json')).toBe('{"s":1}')
-    expect(await mergeIntoLink(join(home, 'plugins/data'), join(source, 'plugins/data'))).toBe('unchanged')
   })
 })
 

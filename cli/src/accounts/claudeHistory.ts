@@ -83,13 +83,6 @@ function counted(outcome: Outcome, result: HistoryShare, leave: (reason: string)
   else if (outcome !== 'unchanged') leave(outcome)
 }
 
-/** [own] made a link to [shared], its entries moved there first, as a history folder's: for a plugin's `data` folder
- *  (setup.ts). `linked`, `unchanged`, or why it stays as it is. */
-export function mergeIntoLink(own: string, shared: string): Promise<Outcome> {
-  const result = { linked: 0, moved: 0, kept: 0, left: 0 }
-  return mergeInto(own, shared, { number: null, result, budget: HISTORY_LIMITS.entries, held: () => { result.kept++ } })
-}
-
 async function mergeInto(own: string, shared: string, merge: Merge): Promise<Outcome> {
   await mkdir(shared, { recursive: true, mode: 0o700 })
   // What a call before left: clashes, or entries a call cut short had still to move.
@@ -111,6 +104,10 @@ async function mergeInto(own: string, shared: string, merge: Merge): Promise<Out
   if (there) {
     // A file moves by a new name for its bytes, which another disk can't give.
     if ((await stat(own, { bigint: true })).dev !== device) return 'another disk'
+    // Each file is System default's too before the link is: an engine that appends by its path, as Claude Code does, writes on
+    // in the same file through the folder or the link. With the link first, a line written before the move reached its file
+    // would begin a new one there, and the conversation would be in two.
+    if (!await gather(own, shared, merge, top)) return 'more next time'
     waiting = await free(`${own}${MERGING}`)
     await moveAside(own, waiting)
   }
@@ -121,6 +118,41 @@ async function mergeInto(own: string, shared: string, merge: Merge): Promise<Out
   }
   if (waiting) await drain(waiting, shared, merge, top)
   return 'linked'
+}
+
+/** Each file of [from] given its name in [to] too, the same file, where [to] has none or has the start of it: a conversation
+ *  a switch copied and that went on in [from]. What else [to] has is the drain's to settle. False: past what one call looks
+ *  at, so nothing is linked this time. */
+async function gather(from: string, to: string, merge: Merge, under = ''): Promise<boolean> {
+  for (const name of (await readdir(from)).sort()) {
+    if (merge.budget-- <= 0) return false
+    const [at, into, path] = [join(from, name), join(to, name), under ? `${under}/${name}` : name]
+    // One that can't be given its name here, as one another process holds, is left for the drain, which moves it or counts it.
+    try {
+      const item = await lstat(at, { bigint: true }), existing = await present(into)
+      if (item.isDirectory()) {
+        if (!existing) await mkdir(into, { mode: 0o700 })
+        if ((!existing || existing.isDirectory()) && !await gather(at, into, merge, path)) return false
+      } else if (item.isFile() && !existing) {
+        await link(at, into)
+        merge.result.moved++
+      } else if (item.isFile() && existing?.isFile() && !isMemory(path) && !sameFile(item, existing) && item.size > existing.size
+        && BigInt(await sameFor(at, into)) === existing.size) {
+        // Its name in [to] goes to the longer, by a name beside that then takes its place: [to]'s never lacks the file.
+        const beside = await free(`${into}${MERGING}`)
+        await link(at, beside)
+        await rename(beside, into)
+        merge.result.moved++
+      }
+    } catch { continue }
+  }
+  return true
+}
+
+const sameFile = (a: BigIntStats, b: BigIntStats): boolean => a.dev === b.dev && a.ino === b.ino
+const isMemory = (path: string): boolean => {
+  const parts = path.split('/')
+  return parts.length === 4 && parts[0] === 'projects' && parts[2] === 'memory'
 }
 
 /** [from]'s entries into [to], and [from] gone once nothing is left in it. */
@@ -146,10 +178,9 @@ async function drain(from: string, to: string, merge: Merge, under = ''): Promis
 /** A file of the account's beside one of System default's of the same name. */
 async function settle(at: string, into: string, item: BigIntStats, existing: BigIntStats, merge: Merge, path: string): Promise<void> {
   // The same file already, by a second name.
-  if (item.dev === existing.dev && item.ino === existing.ino) return void await unlink(at)
-  const parts = path.split('/')
-  if (parts.length === 4 && parts[0] === 'projects' && parts[2] === 'memory') {
-    await joinMemory(at, dirname(into), parts[3], merge.number)
+  if (sameFile(item, existing)) return void await unlink(at)
+  if (isMemory(path)) {
+    await joinMemory(at, dirname(into), basename(path), merge.number)
     merge.result.moved++
     return void await unlink(at)
   }
