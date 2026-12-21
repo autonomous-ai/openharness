@@ -99,10 +99,11 @@ describe('Claude Code\'s folders', () => {
     expect(await prepare()).toEqual({ changed: 0, left: 0 })
   })
 
-  it('its runtime state, the sign-in and hidden folders stay the account\'s own: none of them comes', async () => {
+  it('its runtime state, anything named for a sign-in and hidden folders stay the account\'s own: none of them comes', async () => {
     for (const path of ['projects/-made-up/a.jsonl', 'sessions/a.json', 'statsig/a', 'todos/a.json', 'file-history/a/b', 'shell-snapshots/a.sh',
       'ide/a.lock', 'cache/a', 'plans/a.md', '.credentials.json', 'history.jsonl', '.hidden/a', 'daemon-state/a', 'agent-memory-x/a',
-      'settings.json.bak', 'settings.local.json.old', 'keybindings copy.json', 'stats-cache.json']) put(path, 'made-up')
+      'settings.json.bak', 'settings.local.json.old', 'keybindings copy.json', 'stats-cache.json',
+      'hfi-auth.json', 'other-Credentials.json', 'Session-Token', 'oauth-cache/a']) put(path, 'made-up')
     expect(await prepare()).toEqual({ changed: 0, left: 0 })
     expect(readdirSync(home)).toEqual([])
   })

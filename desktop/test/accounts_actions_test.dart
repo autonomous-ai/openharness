@@ -1488,7 +1488,7 @@ void main() {
       final other = _Desk(tester, service, here: false);
       await other.show(brightness: brightness, size: const Size(900, 560));
       await other.add();
-      await capture('add-menu-other-computer');
+      await capture('add-other-computer');
     });
   }
 }
