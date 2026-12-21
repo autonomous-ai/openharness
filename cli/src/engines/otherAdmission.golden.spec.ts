@@ -18,6 +18,7 @@ import { fileURLToPath } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it, vi, beforeEach } from 'vitest'
 import { hashOf } from '../lib/log.js'
 import { REGISTRY_WRITE_DEADLINE_MS } from '../lib/registryPersistence.js'
+import { removeRegistryAgent } from '../testing/registryFixtures.js'
 
 // A registry write the disk stalls past its deadline fails by design (the product's 5 s bound); no case here means it
 // to. A loaded runner expired one (#5240): the deadline, and the clock a write checks it on, are held off the host's.
@@ -167,7 +168,7 @@ describe('how the core admits a Hermes session and learns its home', () => {
           forgetStoreHomes(HERMES_HOMES)
         }
         const tmuxPane = `%${++pane}`
-        ;(await m.registry.registry.openProcessAgent({ engine: 'hermes', tmuxPane, cwd: '/work/h', processIdentity: { pid: 20_000 + pane, startMarker: START, executable: 'python3' } }))
+        const { agentId } = (await m.registry.registry.openProcessAgent({ engine: 'hermes', tmuxPane, cwd: '/work/h', processIdentity: { pid: 20_000 + pane, startMarker: START, executable: 'python3' } }))!.entry
         registered.length = 0
         logs.length = 0
         const response = await fetch(`http://127.0.0.1:${started.port}/api/hook/session-start`, {
@@ -181,6 +182,10 @@ describe('how the core admits a Hermes session and learns its home', () => {
         const homes = (registered as Array<{ hermesHome: string | null }>).flatMap(entry => entry.hermesHome ? [entry.hermesHome] : [])
         results.push([label, response.status, answer, [...registered], logs.filter((line) => line.startsWith('[hooks]'))
           .map(line => homes.reduce((named, known) => named.replace(`home=${hashOf(known)}`, `home=hashOf(${known})`), line))])
+        // Each case ends as its engine would: gone, its held delivery goes stale at its next retry and stops logging.
+        expect(await removeRegistryAgent(m.registry.registry, agentId)).toBe(true)
+        const ended = Date.now() + 10_000
+        while (holding.has(agentId) && Date.now() < ended) await new Promise((resolve) => setTimeout(resolve, 20))
       }
       check('admission', results)
     } finally {
