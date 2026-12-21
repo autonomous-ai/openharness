@@ -185,8 +185,7 @@ describe('how the core admits a Hermes session and learns its home', () => {
         // Each case ends as its engine would: gone, its held delivery goes stale at its next retry, and logs that before
         // the next case clears the log.
         expect(await removeRegistryAgent(m.registry.registry, agentId)).toBe(true)
-        const ended = Date.now() + 10_000
-        while (holding.has(agentId) && Date.now() < ended) await new Promise((resolve) => setTimeout(resolve, 20))
+        await vi.waitFor(() => expect(holding.has(agentId), label).toBe(false), { timeout: 10_000 })
       }
       check('admission', results)
     } finally {
