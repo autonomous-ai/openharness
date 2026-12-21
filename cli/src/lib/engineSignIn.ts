@@ -180,7 +180,8 @@ export const SIGN_IN_PINS = {
 
 /** Which check refused a page: its characters or its reading as a URL (`form`), its scheme, its host, its path, a
  *  fragment, its client or its redirect. The log names it, never the page, so a page Claude Code or Codex changed is told
- *  from another program's (#5411). `unconfirmed`: Claude's opaque page with no page from BROWSER that passed (#5460). */
+ *  from another program's (#5411). `unconfirmed`: Claude's opaque page beside a page from BROWSER that is not a localhost
+ *  one (#5460); with no page from BROWSER at all, nothing is refused ([EngineSignIns] `look`, #5844). */
 export type SignInRefusal = 'form' | 'scheme' | 'host' | 'path' | 'fragment' | 'client' | 'redirect' | 'unconfirmed'
 
 /** [page] as the phone is sent it, when it is [engine]'s own sign-in page, else the check that refused it. Each is read
@@ -310,10 +311,11 @@ const ACCOUNT: Record<SignInEngine, string> = { claude: 'Claude', codex: 'ChatGP
 /** The engine sign-in's area: a refused page, a login that ended unsigned, one that could not start, and an engine not
  *  here, by its engine. Never the login's own output, which mixes in other programs' words (#5366), nor an error's
  *  (#5390). */
-type EngineSignInLineKind = `${SignInEngine}${'PageRefused' | 'NotStarted' | 'NotInstalled'}` | SignInEngine
+type EngineSignInLineKind = `${SignInEngine}${'PageRefused' | 'NotStarted' | 'NotInstalled'}` | SignInEngine | 'claudeNoPage'
 const ENGINE_SIGN_IN_LINES: KnownLines<EngineSignInLineKind> = {
   claudePageRefused: 'That sign-in page isn\'t Claude\'s. Try again.',
   codexPageRefused: 'That sign-in page isn\'t Codex\'s. Try again.',
+  claudeNoPage: 'Claude Code did not open its sign-in page. Try again.',
   claude: 'Claude did not take it. Try again.',
   codex: 'Codex did not take it. Try again.',
   claudeNotStarted: 'Harness can\'t start Claude Code on this computer.',
@@ -568,6 +570,13 @@ export class EngineSignIns {
     const local = job.login.page?.() ?? null
     // With no BROWSER, no localhost page is on its way, and the code page is not held back for one (#5390).
     if (!local && job.login.page && this.now() - job.codeAt < (job.opaque ? OPAQUE_PAGE_WAIT_MS : LOCAL_PAGE_WAIT_MS)) return
+    // Nothing was refused when no page came: the person is not sent looking for a wrong one (#5844).
+    if (!local && job.opaque) {
+      this.end(job)
+      job.result = { error: 'SIGN_IN_FAILED', detail: lineOf(ENGINE_SIGN_IN_LINES, 'claudeNoPage') }
+      this.log('[engine-sign-in] claude · no page from BROWSER')
+      return
+    }
     // The phone opens the localhost page first, so it is checked and sent as the printed one is (#5366).
     const checked = local && loopbackRedirectOf(local) ? signInPage('claude', local, 'browser')
       : job.opaque ? { refused: 'unconfirmed' as const } : { page: job.codeUrl }
