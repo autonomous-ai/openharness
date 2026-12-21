@@ -1242,6 +1242,20 @@ class SelectionTests(unittest.TestCase):
                 self.assertEqual(planner.e2e_plan([path], {"windows-e2e"})["windows_arm64"],
                                  planner.windows_only(path))
 
+    def test_the_windows_spec_imports_list_is_read_bounded_and_fails_loudly(self):
+        # The planner reads the list at import: one over its bound, or none, fails the plan rather than select nothing.
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, planner.WINDOWS_SPEC_IMPORTS_FILE)
+            path.write_bytes(b"# A note.\r\ncli/src/a.ts\r\n\r\ncli/src/b.ts\n")
+            self.assertEqual(planner.path_list(path, 64), {"cli/src/a.ts", "cli/src/b.ts"})
+            path.write_bytes(b"x" * 65)
+            with self.assertRaisesRegex(ValueError, "windows-spec-imports.txt is over 64 bytes"):
+                planner.path_list(path, 64)
+            path.unlink()
+            with self.assertRaises(FileNotFoundError):
+                planner.path_list(path, 64)
+        self.assertIn("cli/src/config/env.ts", planner.WINDOWS_SPEC_IMPORTS)
+
     def test_what_a_windows_spec_runs_is_its_imports_but_types_and_what_it_loads(self):
         # vi.importActual runs the real module vitest.setup.ts stands in for (claudeLists.windows.real.spec.ts), and
         # `import { type A }` is erased with its names, as `import type` is. A file outside cli/ it loads is one too:
