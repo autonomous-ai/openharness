@@ -86,6 +86,7 @@ typedef enum {
     POD_A_NEED_IGNORE,  // the Pro's card's ✕: clears the page's row where the daemon takes needs.ignore (#5179)
     POD_A_NEED_REPLY, POD_A_NEED_CLARIFY,
     POD_A_NEED_OPEN,    // the letter or the name
+    POD_A_NEED_OPEN_ROOM,   // under the letter of a page with no button: a tap opens as the letter's, a drag scrolls nothing (#5823)
     POD_A_NEED_PICK,    // a choice of a menu row (#5326): arg its index; it sends nothing (pod_card_pick)
     POD_A_NEED_SEND,    // the menu row's Send: needs.pick of the choice picked
     POD_A_RECAP_TEXT,   // hit only: the Recap bubble when its text has more than 8 rows; arg the scroll end in px. The glue

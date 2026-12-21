@@ -583,8 +583,8 @@ void main() {
       }
 
       /// The helper the move starts for [harness], run to its end as the app
-      /// runs it.
-      Future<ProcessResult> runHelper(String harness) async {
+      /// runs it, with [path] first on its PATH where set.
+      Future<ProcessResult> runHelper(String harness, {String? path}) async {
         final fake = FakeHost()..paths.add(harness);
         await InstallMove(
           host: fake,
@@ -597,7 +597,13 @@ void main() {
         // Linux's pgrep, unlike macOS's, finds its own ancestors: a helper
         // whose command line named the new copy would always find it running.
         expect(command.join(' '), isNot(contains('Tim.AppImage')));
-        return Process.run(command.first, command.sublist(1));
+        return Process.run(
+          command.first,
+          command.sublist(1),
+          environment: path == null
+              ? null
+              : {'PATH': '$path:${Platform.environment['PATH']}'},
+        );
       }
 
       Future<void> eventually(bool Function() condition) async {
@@ -619,8 +625,23 @@ void main() {
             tim,
             r'case "$0" in *Harness.AppImage) touch "$0.reopened";; esac',
           );
-          final result = await runHelper(harness);
+          // pgrep finds nothing, and says what it was asked. The real one
+          // can still find the copy that "ends at once": a Mac that checks a
+          // new program before its first run (over a second on one of ours)
+          // holds it past the helper's one-second look.
+          final bin = Directory(p.join(dir.path, 'bin'))..createSync();
+          final asked = p.join(dir.path, 'pgrep.args');
+          appImage(
+            p.join(bin.path, 'pgrep'),
+            'printf "%s\\n" "\$@" > \'$asked\'\nexit 1',
+          );
+          final result = await runHelper(harness, path: bin.path);
           expect(result.exitCode, 0, reason: '${result.stderr}');
+          // It looked for the renamed copy by its whole path.
+          expect(File(asked).readAsLinesSync(), [
+            '-f',
+            tim.replaceAll('.', r'\.'),
+          ]);
           expect(File(tim).existsSync(), isFalse);
           expect(File(harness).existsSync(), isTrue);
           await eventually(() => File('$harness.reopened').existsSync());

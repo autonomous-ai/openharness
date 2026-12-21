@@ -552,6 +552,21 @@ static void page_buttons_hit_at_the_edge(void)
     CHECK(missed > 0);   // the field's misses, as the stretch made them
 }
 
+// The letter's open: the name's row has its own, above it.
+static const pod_hit_t *letter_open(void)
+{
+    for (int i = 0; i < F.hit_count; i++) if (F.hits[i].action == POD_A_NEED_OPEN && F.hits[i].y == 100) return &F.hits[i];
+    return NULL;
+}
+// A page with no button opens its agent wherever it is tapped, from its letter to the end of the words under it: told
+// `Tap to open`, a person taps the words, or the room over them (#5823).
+static bool opens_all_down(const char *id, int index)
+{
+    const pod_hit_t *letter = letter_open(), *room = hit_of(POD_A_NEED_OPEN_ROOM);
+    return letter && room && hit_is(room, 40, letter->y + letter->h, 640, 688 - letter->y - letter->h) && !strcmp(room->id, id) &&
+           room->arg == index;
+}
+
 static void page_reply_alone(void)
 {
     page_rows();
@@ -562,6 +577,7 @@ static void page_reply_alone(void)
     const ht_run_t *reply = text_run("Reply");
     CHECK(reply && abs(reply->x + reply->w / 2 - 360) <= 2);
     CHECK(!strcmp(hit_of(POD_A_NEED_REPLY)->id, "n2") && hit_of(POD_A_NEED_REPLY)->arg == 1);
+    CHECK(letter_open() && !hit_of(POD_A_NEED_OPEN_ROOM));   // a near miss of Reply opens nothing
     CHECK(kn_beside_x("2/2"));
 }
 
@@ -572,8 +588,8 @@ static void page_answer_in(void)
     rows(3, 3, 2);
     draw_page();
     CHECK(centred(text_run("Answer in Ghostty"), &ph_sb_32, 0x8F8790, 604, 688));   // Q3
-    CHECK(no_buttons() && !text_run("Tap to open"));
-    CHECK(F.hit_count == 3 && F.hits[2].action == POD_A_NEED_IGNORE && x_is("n3", 2));
+    CHECK(no_buttons() && !text_run("Tap to open") && opens_all_down("n3", 2));
+    CHECK(F.hit_count == 4 && F.hits[3].action == POD_A_NEED_IGNORE && x_is("n3", 2));
 }
 
 static void page_tap_to_open(void)
@@ -583,7 +599,7 @@ static void page_tap_to_open(void)
     rows(3, 3, 2);
     draw_page();
     CHECK(centred(text_run("Tap to open"), &ph_sb_32, 0x8F8790, 604, 688));   // Q3
-    CHECK(no_buttons() && !text_run("Answer in Harness"));
+    CHECK(no_buttons() && !text_run("Answer in Harness") && opens_all_down("n4", 2));
 }
 
 static void page_proceeding(void)
@@ -595,7 +611,7 @@ static void page_proceeding(void)
     draw_page();
     CHECK(no_buttons() && !text_run("Tap to open"));
     for (int i = 0; i < S.count; i++) CHECK(S.runs[i].pro_kind != K_TEXT || strncmp(S.runs[i].text, "Answer in", 9));   // A2
-    CHECK(F.hit_count == 3 && x_is("n5", 2) && hit_of(POD_A_NEED_OPEN));
+    CHECK(F.hit_count == 4 && x_is("n5", 2) && opens_all_down("n5", 2));
 }
 
 static void page_one_row(void)
@@ -821,8 +837,7 @@ static void page_menu(void)
     }
     CHECK(centred(text_run("Send"), &ph_sb_32, ph_mix(0x3EE05B, PH_AGENT_BG, 40), 604, 688) && !hit_of(POD_A_NEED_SEND));
     CHECK(no_buttons() && !text_run("Tap to open") && x_is("u1", 0) && dismiss_drawn() && name_in_room());
-    const pod_hit_t *letter = NULL;   // the letter's open, above the choices
-    for (int i = 0; i < F.hit_count; i++) if (F.hits[i].action == POD_A_NEED_OPEN && F.hits[i].y == 100) letter = &F.hits[i];
+    const pod_hit_t *letter = letter_open();   // above the choices
     CHECK(letter && letter->x == 40 && letter->w == 640 && letter->y + letter->h <= MENU_CHOICE_Y - HT_NEEDS_PITCH);
     // A pick: its choice green, Send on.
     M.needs.row[0].pick = 2;

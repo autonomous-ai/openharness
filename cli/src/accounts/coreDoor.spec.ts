@@ -85,6 +85,16 @@ describe("an account's usage, as usage_read says it", () => {
     expect(close).toHaveBeenCalledTimes(1)
   })
 
+  it('afresh, as a Refresh of that account asks it, or by what is known alone, as a stop at a limit does', async () => {
+    const { core, request } = door({ providers: [] })
+    await core.usage('claude', 'id-1', 'fresh')
+    await core.usage('claude', 'id-1', 'known')
+    expect(request.mock.calls).toEqual([
+      ['usage_read', { profile: { engine: 'claude', id: 'id-1' }, fresh: true }],
+      ['usage_read', { profile: { engine: 'claude', id: 'id-1' }, known: true }],
+    ])
+  })
+
   it.each<[string, Record<string, unknown>]>([
     ['nobody known', { providers: [{ provider: 'claude', account: null, windows: [WINDOW] }] }],
     ['no report', { providers: [{ provider: 'claude', account: KEY, outcome: 'unreachable' }] }],

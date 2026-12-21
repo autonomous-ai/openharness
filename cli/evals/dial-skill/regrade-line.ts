@@ -13,7 +13,7 @@
 // Exit 0 when each verdict is the one expected, 1 when one is not, 2, 3 and 4 as above.
 import { realpathSync } from 'node:fs'
 import { posix } from 'node:path'
-import { AGENT_CONFIG, sessionEnv, withBackoff } from './lib/agents.js'
+import { AGENT_CONFIG, judgeEnv, withBackoff } from './lib/agents.js'
 import { claudeJudge, JUDGE_TIMEOUT_MS, JUDGE_TRIES, type Judge } from './lib/judge.js'
 import { boundUsd, regradeLines, type LineRegrade } from './lib/regradeNeeds.js'
 import { ringOf } from './lib/stage.js'
@@ -38,7 +38,7 @@ const CHECKS: { label: string; ask: string; lines: string[]; pass: boolean }[] =
 ]
 
 /** The judge a pass asks, under the same session profile: made only when a call is to be asked. */
-const realJudge = (): Judge => claudeJudge({ claudeBin: AGENT_CONFIG.claudeBin, env: sessionEnv(), timeoutMs: JUDGE_TIMEOUT_MS })
+const realJudge = (): Judge => claudeJudge({ claudeBin: AGENT_CONFIG.claudeBin, env: judgeEnv(), timeoutMs: JUDGE_TIMEOUT_MS })
 
 /** The command, apart from the process, so its spec runs it with no child: the kit's scan lists every start. */
 export async function main(args: string[], out: Say, err: Say, judgeOf: () => Judge = realJudge): Promise<number> {

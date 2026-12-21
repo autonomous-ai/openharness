@@ -1,4 +1,4 @@
-import 'dart:math' show max;
+import 'dart:math' show max, min;
 
 import 'package:xterm/src/base/observable.dart';
 import 'package:xterm/src/core/buffer/buffer.dart';
@@ -578,7 +578,17 @@ class Terminal with Observable implements TerminalState, EscapeHandler {
 
   @override
   void setMargins(int top, [int? bottom]) {
-    _buffer.setVerticalMargins(top, bottom ?? viewHeight - 1);
+    // As tmux: clamped to the screen, a region with no room to scroll is
+    // ignored, and a region set homes the cursor to the screen's top-left,
+    // even in origin mode.
+    final last = viewHeight - 1;
+    final upper = min(top, last);
+    final lower = min(bottom ?? last, last);
+    if (upper >= lower) return;
+
+    _buffer.setVerticalMargins(upper, lower);
+    _buffer.setCursorX(0);
+    _buffer.setCursorY(0);
   }
 
   @override

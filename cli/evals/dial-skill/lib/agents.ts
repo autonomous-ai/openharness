@@ -3,9 +3,9 @@
  * always) that bounds the score and checks the grader without spending tokens.
  */
 import { execFile, execFileSync, spawn } from 'node:child_process'
-import { realpathSync } from 'node:fs'
+import { realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, dirname, join, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { parseClaudeStream, type RunResult } from './parse.js'
 import type { AgentKind, Scenario } from './scenarios.js'
@@ -186,6 +186,30 @@ export function sessionEnv(): NodeJS.ProcessEnv {
   for (const key of ['HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'TERM', 'TMPDIR'])
     if (process.env[key] !== undefined) env[key] = process.env[key]
   return env
+}
+
+/** The env the judge runs under: the session's, and, when JUDGE_CLAUDE_CONFIG_DIR names one, a Harness account folder for
+ *  its profile, so it can judge on another account the person signed in on the Desktop (#5468). The guard keeps those
+ *  folders from every other run; the judge alone may use one, as it reads nothing there: no tools, no user settings, no
+ *  MCP, an empty cwd and no session kept (lib/judge.ts). Its login stays where Claude Code keeps it. */
+export function judgeEnv(): NodeJS.ProcessEnv {
+  const env = sessionEnv()
+  const dir = process.env.JUDGE_CLAUDE_CONFIG_DIR
+  if (!dir) return env
+  if (!isAccountFolder(dir)) throw new Error('JUDGE_CLAUDE_CONFIG_DIR must name a Harness account folder, ~/.harness/claude-profiles/<n>')
+  return { ...env, CLAUDE_CONFIG_DIR: dir }
+}
+
+/** A folder, as it really is, right in ~/.harness/claude-profiles: one a link leads elsewhere from is not. Named whole: the
+ *  judge runs in an empty folder of its own, where a relative path would name another. */
+function isAccountFolder(dir: string): boolean {
+  if (!isAbsolute(dir)) return false
+  try {
+    const real = realpathSync(resolve(dir))
+    return statSync(real).isDirectory() && dirname(real) === realpathSync(join(homedir(), '.harness', 'claude-profiles'))
+  } catch {
+    return false
+  }
 }
 
 // Transient provider errors (429 / overloaded / 5xx) retry with jittered exponential backoff - a zero-delay retry loop
