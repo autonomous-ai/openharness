@@ -1197,23 +1197,41 @@ describe('a walked screen\'s rows as a dial answers them', () => {
 // account switch for it was refused `busy`, and Close took it for an agent at work (#5661).
 describe('Claude Code\'s own wait for a limit\'s reset', () => {
   const WAIT = own('limit-wait-2.1.353-transcribed.txt')
+  // 2.1.354 at 80 × 24, the real run's pane: it adds `∷ Usage limit reached · set to continue automatically at 6pm` above
+  // the prompt, a notice and no spinner, which reads as no work too.
+  const WAIT_354 = own('limit-wait-2.1.354-80x24.txt')
   const work = (capture: string) => screen.inspect(capture).busy
 
   it('is rest, not work, also wrapped at a narrow width', () => {
     expect(work(WAIT)).toBe(false)
+    expect(work(WAIT_354)).toBe(false)
+    expect(screen.inspect(WAIT_354).activity).toBeNull()
     // 60 columns keep the line whole; narrower, it can wrap before its `esc to cancel`.
     const wrapped = (at: string) => WAIT.replace(`6pm · ${at}`, `6pm ·\n    ${at}`)
     expect(work(wrapped('esc to cancel'))).toBe(false)
   })
 
-  // A teammate's message typed there would end Claude Code's wait and run on the limited account: it waits, as at work.
-  it('holds a teammate\'s message', () => {
-    expect(screen.inspect(WAIT).teamHold).toBe('team_waiting_idle')
+  // A teammate's message typed there would end Claude Code's wait and run on the limited account: it waits, by a hold of
+  // its own, which the close, the restart and the account switch read as rest (#5661: the real run's switch was refused
+  // `busy` while the hold was `team_waiting_idle`). The engine worker's reading carries it to the core.
+  it('holds a teammate\'s message by a hold of its own', () => {
+    for (const capture of [WAIT, WAIT_354]) {
+      const read = screen.inspect(capture)
+      expect({ teamHold: read.teamHold, messageHold: read.messageHold, question: read.question, dialog: read.dialog })
+        .toEqual({ teamHold: 'team_waiting_limit', messageHold: null, question: null, dialog: null })
+      expect(screenReading(structuredClone(read))).toBe(true)
+    }
+  })
+
+  it('leaves a real dialog\'s `Esc to cancel` the person\'s, holding as before', () => {
+    expect(screen.inspect(own('question-2opt-2.1.339-60x13.txt')).teamHold).toBe('team_waiting_user')
   })
 
   it('leaves a turn\'s `esc to interrupt` and a real `esc to cancel` work, beside it too', () => {
-    const under = (line: string) => WAIT.replace('  ⚠ Usage limit reached', `${line}\n  ⚠ Usage limit reached`)
-    expect(work(under('✻ Pondering… (12s · esc to interrupt)'))).toBe(true)
-    expect(work(under('  Running the tests… · esc to cancel'))).toBe(true)
+    for (const capture of [WAIT, WAIT_354]) {
+      const under = (line: string) => capture.replace('  ⚠ Usage limit reached', `${line}\n  ⚠ Usage limit reached`)
+      expect(work(under('✻ Pondering… (12s · esc to interrupt)'))).toBe(true)
+      expect(work(under('  Running the tests… · esc to cancel'))).toBe(true)
+    }
   })
 })
