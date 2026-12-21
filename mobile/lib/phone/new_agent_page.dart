@@ -33,8 +33,9 @@ import 'new_agent_chooser.dart';
 import 'settings_page.dart' show PhoneSettingsButton;
 import 'tty.dart';
 import 'tty_controls.dart';
-import 'voice_captions.dart';
+import 'voice_bar_line.dart';
 import 'voice_input_controller.dart';
+import 'voice_mic_action.dart' show voiceSwipeDown;
 
 /// Starting an agent from the phone: a folder on that machine, and an engine to
 /// run there.
@@ -319,6 +320,12 @@ class _NewAgentPageState extends State<NewAgentPage> {
     if (widget.voice == null) setState(() {});
     if (voice.status == VoiceInputStatus.listening) {
       unawaited(voice.submit(_addToTask));
+      return;
+    }
+    // A take kept here or on a terminal page (the pager's controller): the tap sends it into the
+    // task, as the terminal's mic sends it to its agent. A new take would drop it.
+    if (voice.kept != null) {
+      unawaited(voice.retryKept(_addToTask));
       return;
     }
     if (voice.status == VoiceInputStatus.idle) {
@@ -1568,14 +1575,11 @@ class _NewAgentPageState extends State<NewAgentPage> {
                                           ),
                                       ],
                                     ),
-                                    // The take's words as they are spoken, and its line, above the
-                                    // field and its mic, as above the terminal's (#5723).
+                                    // The take's line above the field and its mic, as above the
+                                    // terminal's (#5723).
                                     if (_voiceIfAny case final voice?) ...[
                                       const SizedBox(height: 8),
-                                      VoiceCaptions(
-                                        voice: voice,
-                                        sendTo: () => _addToTask,
-                                      ),
+                                      VoiceStatusText(voice: voice),
                                     ],
                                     const SizedBox(height: 6),
                                     TtyField(
@@ -1600,8 +1604,8 @@ class _NewAgentPageState extends State<NewAgentPage> {
                                             listenable:
                                                 _voiceIfAny ?? const _Silent(),
                                             builder: (context, _) {
-                                              final status =
-                                                  _voiceIfAny?.status;
+                                              final voice = _voiceIfAny;
+                                              final status = voice?.status;
                                               return TtyFieldMic(
                                                 live:
                                                     status ==
@@ -1610,7 +1614,11 @@ class _NewAgentPageState extends State<NewAgentPage> {
                                                     status ==
                                                         VoiceInputStatus
                                                             .starting,
+                                                retry: voice?.kept != null,
                                                 onTap: _pressed ? null : _talk,
+                                                onSwipeDown: voice == null
+                                                    ? null
+                                                    : voiceSwipeDown(voice),
                                               );
                                             },
                                           ),

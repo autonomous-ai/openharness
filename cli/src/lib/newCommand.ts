@@ -4,10 +4,12 @@ import { openLocalWs } from './localTransport.js'
 import { statSync } from 'node:fs'
 import { readdir, readFile, realpath } from 'node:fs/promises'
 import { dirname, isAbsolute, join, posix, resolve, win32 } from 'node:path'
-import { addressOf, atMachineRefusal, EXIT, machineOption, refusalNext, REFUSED_CODES, step, VIA_MCP_ENV } from '../agentClient/commands.js'
-import { AgentClientError } from '../agentClient/daemon.js'
+import { accountByLabel, accountInUse, unreadLine } from '../agentClient/accountInUse.js'
+import { addressOf, atMachineRefusal, EXIT, machineNameOf, machineOption, refusalNext, REFUSED_CODES, step, VIA_MCP_ENV } from '../agentClient/commands.js'
+import { AgentClientError, type Daemon } from '../agentClient/daemon.js'
 import { pickTab, place, placedLine, tabWord, type DeskDoor, type Refused } from '../agentClient/deskTab.js'
 import { ProgramRecords, readProgramToken } from '../agentClient/program.js'
+import { accountOption, neverEmail } from '../agentClient/switch.js'
 import { formatNext, type NextStep } from '../agentClient/next.js'
 import { folderTrust } from '../engines/launchPrep.js'
 import { ENGINES, type AgentEngine } from '../engines/types.js'
@@ -55,6 +57,8 @@ export interface NewArgs {
   acuLimit: number | null
   /** The model to launch with, as the engine names it (`haiku`, `gpt-5.4-mini`); the machine checks it (lib/launchModel.ts). */
   model: string | null
+  /** The label of the account to start on (agentClient/accountInUse.ts); the one in use when none was named. */
+  account?: string
   /** The desk tab to open it in, by its name or the start of its id (agentClient/deskTab.ts); null when none was named. */
   tab: string | null
   /** OpenClaw's `--local` state folder, absolute: its runtime and tools run in the pane's process, on that folder. */
@@ -88,6 +92,7 @@ export const NEW_USAGE = [
   '                   harness new codex -- fix the flaky login test',
   '  --name <n>     the harness\'s name until the agent titles its session',
   '  --model <m>    the model it launches with, as the agent names it: haiku, opus, gpt-5.4-mini',
+  '  --account <a>  the account it starts on, by its label (harness accounts); the one in use when left out',
   '  --tab <name>   open it in that tab of yours, by its name or the start of its id',
   '  --local <dir>  OpenClaw only: run it and its tools in this process, on the state folder <dir> (you make it)',
   '  --repo <r>    a cloud coding agent\'s GitHub repository: owner/name or https://github.com/owner/name',
@@ -124,6 +129,7 @@ export function parseNewArgs(argv: string[], env: { cwd: string; home: string; p
   let repo: string | null = null
   let acuLimit: number | null = null
   let model: string | null = null
+  let account: string | undefined
   let tab: string | null = null
   let local: string | null = null
   let programTokenFile: string | null = null
@@ -153,6 +159,12 @@ export function parseNewArgs(argv: string[], env: { cwd: string; home: string; p
       model = value(word, i).trim()
       if (!model) throw new NewUsageError('--model needs a value.')
       i++
+    }
+    // With `=` too, as `harness switch` takes it: an unknown option is repeated, and this one may hold an email.
+    else if (word === '--account' || word.startsWith('--account=')) {
+      account = (word === '--account' ? value(word, i) : word.slice('--account='.length)).trim()
+      if (!account) throw new NewUsageError('--account needs a value.')
+      if (word === '--account') i++
     }
     else if (word === '--tab') {
       tab = value(word, i).trim()
@@ -255,7 +267,7 @@ export function parseNewArgs(argv: string[], env: { cwd: string; home: string; p
   if (programTokenFile !== null) programTokenFile = path.resolve(env.cwd, programTokenFile)
   refuse(refusedFlag('--program-token-file', programTokenFile, platform))
   if (machine === null) refuse(refusedFolder(cwd, platform))
-  return { agent: words[0] ?? 'claude', machine, cwd, projectName, mode, prompt, name, repo, acuLimit, model, tab, local, programTokenFile, json }
+  return { agent: words[0] ?? 'claude', machine, cwd, projectName, mode, prompt, name, repo, acuLimit, model, account, tab, local, programTokenFile, json }
 }
 
 /** The `agent_create` payload for [args]: the same fields the app's box sends. [baseEngine] is the
@@ -427,9 +439,14 @@ export interface NewOrigin {
 /** How long `harness new` takes at most to answer an agent: within Codex's one-minute MCP tool timeout, with room. */
 export const AGENT_ANSWER_MS = 40_000
 
+const ACCOUNT_REFUSED = 'The machine can\'t start an agent on the account in use. Choose another account.'
+const NAMED_REFUSED = 'The machine can\'t start an agent on that account. Choose another account.'
 const ERRORS: Record<string, string> = {
   INVALID_CWD: 'That folder does not exist on the machine.',
   INVALID_ENGINE: 'That agent is not one this machine knows.',
+  // `harness new` names no home but an account's (agentClient/accountInUse.ts).
+  INVALID_CLAUDE_HOME: ACCOUNT_REFUSED,
+  INVALID_CODEX_HOME: ACCOUNT_REFUSED,
   INVALID_DSH: 'That harness is not in the machine\'s catalog, or does not run on that engine.',
   PROJECT_EXISTS: 'A project with that name already exists. Choose another name, or name its folder to start in it.',
   PROMPT_UNSUPPORTED: 'That agent cannot be started with a first message. Run it again without --task.',
@@ -467,7 +484,8 @@ async function repositoryRoots(real: string): Promise<string[]> {
  * Whether [engine] will stop on its "Do you trust this folder?" question before it starts in [cwd] on this computer:
  * 'empty' for an empty folder, 'content' for one with something in it. Null when it will not ask (it trusts the folder,
  * asks no such question, or Harness answers it as the engine starts) and when the folder cannot be read, which the
- * machine then says.
+ * machine then says. [profile]: the folder of the account it starts on, which keeps a trust of its own; null for System
+ * default.
  *
  * Harness answers the question only for a folder it made empty, directly inside its projects root (core/agents/
  * launches.ts): never for a folder anyone merely named, since Claude Code's trust is inherited downward and an empty
@@ -475,8 +493,8 @@ async function repositoryRoots(real: string): Promise<string[]> {
  * folder of its own (`mktemp -d`) started Claude Code on a question only the person could answer, and could only
  * report that it was waiting (a clean VM, CLI 0.3.75, 2026-10-11).
  */
-export async function trustAsked(engine: string, cwd: string, home: string, environment: NodeJS.ProcessEnv): Promise<'empty' | 'content' | null> {
-  const trust = ENGINE_NAMES.has(engine) ? folderTrust(engine as AgentEngine, null, environment) : null
+export async function trustAsked(engine: string, cwd: string, home: string, environment: NodeJS.ProcessEnv, profile: string | null = null): Promise<'empty' | 'content' | null> {
+  const trust = ENGINE_NAMES.has(engine) ? folderTrust(engine as AgentEngine, profile, environment) : null
   if (!trust) return null
   let real: string
   let names: string[]
@@ -492,20 +510,27 @@ export async function trustAsked(engine: string, cwd: string, home: string, envi
 /** [path] under [home] as `~/…`. */
 const tildeOf = (path: string, home: string): string => (path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path)
 
+/** The account [args] name, as it stays in a command that is to be run instead: without it, that one starts on another. */
+const accountStep = (args: NewArgs): { flag: string; arg: string } => {
+  if (args.account === undefined) return { flag: '', arg: '' }
+  const { flag, arg } = accountOption(args.account)
+  return { flag: ` ${flag}`, arg: `, ${arg}` }
+}
+
 /** How the caller starts [args] in a new project [project] instead: the shell's words, or the tool `harness mcp` offers. */
 function projectStep(args: NewArgs, project: string, env: NodeJS.ProcessEnv): string {
-  if (env[VIA_MCP_ENV] === '1') return `harness_start (project: "${project}", …)`
+  if (env[VIA_MCP_ENV] === '1') return `harness_start (project: "${project}"${accountStep(args).arg}, …)`
   const name = args.name === null ? '' : ` --name ${/^[\w.-]+$/.test(args.name) ? args.name : JSON.stringify(args.name)}`
-  return `harness new ${args.agent} ${project}${name} -- …`
+  return `harness new ${args.agent} ${project}${name}${accountStep(args).flag} -- …`
 }
 
 /** How the caller starts [args] in the existing [folder] instead: the shell's words, or the tool `harness mcp` offers. */
 function folderStep(args: NewArgs, folder: string, env: NodeJS.ProcessEnv): string {
-  if (env[VIA_MCP_ENV] === '1') return `harness_start (folder: "${folder}"${args.machine === null ? '' : `, machine: "${args.machine}"`}, …)`
+  if (env[VIA_MCP_ENV] === '1') return `harness_start (folder: "${folder}"${args.machine === null ? '' : `, machine: "${args.machine}"`}${accountStep(args).arg}, …)`
   const name = args.name === null ? '' : ` --name ${/^[\w.-]+$/.test(args.name) ? args.name : JSON.stringify(args.name)}`
   const machine = args.machine === null ? '' : ` ${machineOption(args.machine)}`
   // Quoted, `~/` still means the home: parseNewArgs reads it, not the shell.
-  return `harness new ${args.agent}${machine} ${/^[\w./~-]+$/.test(folder) ? folder : JSON.stringify(folder)}${name}${args.prompt ? ' -- …' : ''}`
+  return `harness new ${args.agent}${machine} ${/^[\w./~-]+$/.test(folder) ? folder : JSON.stringify(folder)}${name}${accountStep(args).flag}${args.prompt ? ' -- …' : ''}`
 }
 
 /**
@@ -523,9 +548,14 @@ function projectExists(args: NewArgs, folder: string | null, at: { local: boolea
     + folderStep(args, shown, env)
 }
 
+/** A request the machine refused, with all it answered: what is said of it may be another's words than these. */
+class RequestRefused extends Error {
+  constructor(message: string, readonly answer: Record<string, unknown>) { super(message) }
+}
+
 /** One loopback session with the daemon: select the machine, then ask, one request at a time. */
 export function daemonSession(deps: Pick<NewCommandDeps, 'port' | 'connect' | 'timeoutMs'>, machineId: string): Promise<{
-  request: (type: string, payload: Record<string, unknown>) => Promise<Record<string, unknown>>
+  request: (type: string, payload?: Record<string, unknown>, timeoutMs?: number) => Promise<Record<string, unknown>>
   close: () => void
   /** What the daemon says it can do (localWsServer.ts `LOCAL_TOOL_FEATURES`); none from one older than the list. */
   features: string[]
@@ -534,7 +564,9 @@ export function daemonSession(deps: Pick<NewCommandDeps, 'port' | 'connect' | 't
     const socket = openLocalWs(env.ADAPTER_DATA_DIR, deps.port, deps.connect)
     const waiting = new Map<string, { done: (payload: Record<string, unknown>) => void; fail: (error: Error) => void; timer: NodeJS.Timeout }>()
     let ready = false
+    let lost: Error | null = null
     const failAll = (error: Error): void => {
+      lost ??= error
       for (const entry of waiting.values()) { clearTimeout(entry.timer); entry.fail(error) }
       waiting.clear()
       if (!ready) rejectSession(error)
@@ -556,9 +588,11 @@ export function daemonSession(deps: Pick<NewCommandDeps, 'port' | 'connect' | 't
         resolveSession({
           close: () => socket.close(),
           features: Array.isArray(features) ? features.filter((feature): feature is string => typeof feature === 'string') : [],
-          request: (type, payload) => new Promise((done, fail) => {
+          request: (type, payload, timeoutMs = Infinity) => new Promise((done, fail) => {
+            // Nothing answers on a line that has gone: the one asked before may have been done without its answer.
+            if (lost) { fail(lost); return }
             const requestId = randomUUID()
-            const timer = setTimeout(() => { waiting.delete(requestId); fail(new Error(`Harness did not answer ${type} in time.`)) }, deps.timeoutMs ?? 90_000)
+            const timer = setTimeout(() => { waiting.delete(requestId); fail(new AgentClientError('TIMEOUT', `Harness did not answer ${type} in time.`)) }, Math.min(timeoutMs, deps.timeoutMs ?? 90_000))
             waiting.set(requestId, { done, fail, timer })
             socket.send(JSON.stringify({ type, payload: { ...payload, requestId } }))
           }),
@@ -573,7 +607,7 @@ export function daemonSession(deps: Pick<NewCommandDeps, 'port' | 'connect' | 't
       if (frame.payload.error != null) {
         const code = String(frame.payload.error)
         const detail = typeof frame.payload.detail === 'string' && frame.payload.detail ? ` (${frame.payload.detail})` : ''
-        entry.fail(new Error(`${ERRORS[code] ?? code}${detail}`))
+        entry.fail(new RequestRefused(`${ERRORS[code] ?? code}${detail}`, frame.payload))
       } else entry.done(frame.payload)
     })
   })
@@ -607,8 +641,12 @@ export async function newCommand(deps: NewCommandDeps): Promise<number> {
   }
   const env = deps.env ?? process.env
   const clock = deps.now ?? Date.now
+  const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)))
   const began = clock()
+  /** The folder of the account it starts on, which is in nothing this prints. */
+  let accountFolder: string | undefined
   try {
+    if (args.account?.includes('@')) throw new AgentClientError('UNKNOWN_ACCOUNT', neverEmail(env))
     // A program's own harness (#4393): its token read first, so a file that proves nothing starts nothing.
     const program = args.programTokenFile !== null ? readProgramToken(args.programTokenFile) : null
     const origin = (await deps.origin?.()) ?? null
@@ -633,11 +671,13 @@ export async function newCommand(deps: NewCommandDeps): Promise<number> {
     let machineId = deps.localMachineId
     let machineLabel = 'this computer'
     let local = true
+    let theirs = false
     if (args.machine !== null) {
       const machine = resolveNewMachine(args.machine, await deps.listMachines())
       machineId = machine.machineId
       machineLabel = machine.current ? 'this computer' : machine.label
       local = machine.current
+      theirs = machine.sharedBy !== undefined
     }
     // A start left pending on another machine is looked for there: `harness ps` alone lists this one, which is how
     // the lamp lost its harness on office (review of #1333).
@@ -688,14 +728,29 @@ export async function newCommand(deps: NewCommandDeps): Promise<number> {
         if (entry.installed === false) throw new Error(`Install it first: harness dsh install ${args.agent}`)
         if (typeof entry.engine === 'string' && entry.engine) baseEngine = entry.engine
       }
+      const store = args.agent.includes('/')
+      const engine = store ? baseEngine : args.agent
+      // Someone else's machine keeps its accounts to itself. This computer's Harness from before `restart-home` has none;
+      // another machine doesn't say what it can do, so it is asked.
+      const without = theirs ? 'NOT_YOURS' : local && !session.features.includes('restart-home') ? 'UNSUPPORTED' : undefined
+      const accountsOn = local ? machineNameOf(deps.dataDir ?? config.ADAPTER_DATA_DIR) : machineLabel
+      // Asked as another machine's agents are (agentClient/daemon.ts): a refusal is an answer, which says why.
+      const line: Pick<Daemon, 'request'> = { request: (...asked) => session.request(...asked).catch((error: unknown) => {
+        if (error instanceof RequestRefused) return error.answer
+        throw error
+      }) }
+      const account = args.account !== undefined ? await accountByLabel(line, engine, args.account, { machine: accountsOn, not: without, now: clock, sleep, env })
+        : without ? {} : await accountInUse(line, engine, { now: clock, sleep })
+      accountFolder = account?.claudeHome ?? account?.codexHome
+      /** Said of one that starts, with its answer: nobody else tells which account it is on. */
+      const unread = account ? {} : { accountUnread: true }
+      const sayUnread = (name: string): void => { if (!account) deps.error(unreadLine(accountsOn, name)) }
       // An agent naming a folder Harness did not make: its engine may stop on a question only the person can answer.
       // Read here, where the engine's settings are; another machine's are not, and the person at a terminal is there
       // to answer it.
       let trustNote: string | null = null
       if (origin && local && cwd !== null) {
-        const store = args.agent.includes('/')
-        const engine = store ? baseEngine : args.agent
-        const asks = await trustAsked(engine, cwd, deps.home, env)
+        const asks = await trustAsked(engine, cwd, deps.home, env, accountFolder)
         const project = projectFolderSlug(args.name ?? '') ?? 'review'
         const instead = projectStep(args, project, env)
         // Empty, it holds nothing the new harness needs: a project of its own does the same with no one asked. A store
@@ -718,7 +773,7 @@ export async function newCommand(deps: NewCommandDeps): Promise<number> {
       // named: it goes in that one, and a window would open it beside its starter as well.
       const parent = origin && local && args.tab === null ? origin.parentAgentId ?? null : null
       const payload: Record<string, unknown> = {
-        ...newAgentPayload(asked, cwd, baseEngine), ...(origin ? { startedBy: 'agent' } : {}),
+        ...newAgentPayload(asked, cwd, baseEngine), ...account, ...(origin ? { startedBy: 'agent' } : {}),
         ...(parent ? { parentAgentId: parent } : {}),
       }
       let result = await session.request('agent_create', payload)
@@ -751,7 +806,7 @@ export async function newCommand(deps: NewCommandDeps): Promise<number> {
         // Not under `harness mcp`: an MCP client sees only the whole answer, which says it, after the result.
         if (reason && reason !== said && !args.json && env[VIA_MCP_ENV] !== '1') deps.error(reason)
         said = reason || said
-        await (deps.sleep ?? ((ms: number) => new Promise((done) => setTimeout(done, ms))))(2_000)
+        await sleep(2_000)
         result = await session.request('agent_create_status', { creationId: payload.creationId })
       }
       // Still held after a minute: cancelled, so it never starts later, task and all, with nobody waiting for it.
@@ -769,7 +824,8 @@ export async function newCommand(deps: NewCommandDeps): Promise<number> {
         const note = `${name || 'The harness'} on ${machineLabel}: installing ${engineName(String(payload.engine))}. It starts by itself once installed; do not start it again.`
           // Not recorded, no later command knows its tab.
           + (picked.tab && !unrecorded ? ` Your next harness command then puts it in ${tabWord(picked.tab)}.` : '')
-        deps.output(args.json ? JSON.stringify({ ok: true, pending: true, machineId, creationId, name, note, next }) : `${note}\n${formatNext(next)}`)
+        sayUnread(name || 'the harness')
+        deps.output(args.json ? JSON.stringify({ ok: true, pending: true, machineId, creationId, name, note, ...unread, next }) : `${note}\n${formatNext(next)}`)
         return 0
       }
       if (result.state === 'pending') {
@@ -802,7 +858,8 @@ export async function newCommand(deps: NewCommandDeps): Promise<number> {
           : ERRORS[code] ? `${ERRORS[code]}${detail ? ` (${detail})` : ''}` : detail || code || 'The harness could not be started.'
           : `Harness could not confirm the harness started (${String(result.state)}). Check with \`${psThere}\` before starting another.`)
       }
-      const agent = (result.agent ?? {}) as Record<string, unknown>
+      const agent = { ...result.agent as Record<string, unknown> | undefined }
+      if (args.account !== undefined || accountFolder) { delete agent.claudeHome; delete agent.codexHome }
       // Recorded as the program's (agentClient/program.ts), by its id: a restart, a sign-in or a sign-out keeps it.
       if (program && typeof agent.id === 'string' && agent.id) {
         const at = clock()
@@ -831,7 +888,8 @@ export async function newCommand(deps: NewCommandDeps): Promise<number> {
       // An agent is told it is starting (never that its task is done), what changed, and what to run next.
       const told = origin?.answer(agent, { local, machine: args.machine })
       const effect = seen ?? told?.effect
-      if (args.json) deps.output(JSON.stringify({ ok: true, machineId, agent, ...(trustNote ? { note: trustNote } : {}), ...(effect !== undefined ? { effect } : {}), ...(told ? { next: told.next } : {}) }))
+      sayUnread(String(agent.name ?? args.name ?? 'the harness'))
+      if (args.json) deps.output(JSON.stringify({ ok: true, machineId, agent, ...(trustNote ? { note: trustNote } : {}), ...(effect !== undefined ? { effect } : {}), ...unread, ...(told ? { next: told.next } : {}) }))
       else if (origin && told) {
         const project = (agent.project ?? {}) as Record<string, unknown>
         const folder = typeof project.cwd === 'string' ? project.cwd : cwd
@@ -859,12 +917,16 @@ export async function newCommand(deps: NewCommandDeps): Promise<number> {
       return 0
     } finally { session.close() }
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error)
+    const said = error instanceof Error ? error.message : String(error)
+    const words = args.account === undefined ? said : said.replace(ACCOUNT_REFUSED, NAMED_REFUSED)
+    // The machine's own words of a start that failed may have it.
+    const message = accountFolder ? words.replaceAll(accountFolder, '…') : words
     // Refused (a limit, the person's setting, a pane whose harness is gone): not a failure to retry.
     const refused = error instanceof AgentClientError && REFUSED_CODES.has(error.code) ? error : null
     if (args.json) {
       deps.output(JSON.stringify({ ok: false, error: message,
-        ...(refused ? { code: refused.code, ...(refused.reason ? { reason: refused.reason } : {}), next: refusalNext(env, refused) } : {}) }))
+        ...(refused ? { code: refused.code, ...(refused.reason ? { reason: refused.reason } : {}), next: refusalNext(env, refused) }
+          : args.account !== undefined && error instanceof AgentClientError ? { code: error.code } : {}) }))
     } else {
       deps.error(message)
       const next = refused && formatNext(refusalNext(env, refused))

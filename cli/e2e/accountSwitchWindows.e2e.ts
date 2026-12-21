@@ -9,7 +9,9 @@
  * - to a folder with spaces and Vietnamese letters, where the conversation's path is longer than Windows' old 260;
  * - to a Codex folder linked in other letters than the disk's;
  * - the core, with the service in it, is killed while a switch waits: the next one goes on with it;
- * - while 100 MB are copied, another agent's typing is answered at once.
+ * - while 100 MB are copied, another agent's typing is answered at once;
+ * - an agent's own commands, in its pane and in a plain console: the accounts, a switch of another agent and of itself to an
+ *   account whose label has a space, and a wait that ends at a limit, with no console window.
  * Windows only: the Linux and macOS e2e runs find this file and skip it.
  */
 import { createHash, randomUUID } from 'node:crypto'
@@ -291,5 +293,81 @@ $file.Close()`, { HELD: transcript, READY: held, LET_GO: letGo }, 170_000)
     expect(Number(copied[2])).toBeGreaterThanOrEqual(100)
     expect(echoes.length).toBeGreaterThan(10)
     expect(slowest).toBeLessThan(AT_ONCE_MS)
+  })
+
+  /** `harness <args>` as the shell of [pane] runs it, none for a plain console: what it ended with and printed. */
+  const harness = async (pane: string | null, ...args: string[]): Promise<{ code: number | null; out: string; err: string }> => {
+    // It is started with this very env before it returns, so the variable is set on it and taken off after.
+    if (pane) d.env.HARNESS_PANE = pane
+    const ran = d.harness(args)
+    delete d.env.HARNESS_PANE
+    const { code, stdout, stderr } = await ran
+    expect(`${stdout}${stderr}`).not.toMatch(/example\.invalid|Organization of|org-(?:ada|grace|linus)/)
+    return { code, out: stdout.trim(), err: stderr.trim() }
+  }
+  /** An agent of Claude Code called [name], on System default, and its pane as its shell is told it. */
+  async function called(name: string): Promise<Json> {
+    const agent = await agentOf('claude', name)
+    await answered('agent_update', { agentId: agent.id, name })
+    const { terminal } = (await row(agent.id))!, { instance, paneId } = terminal.runtimes.find(({ backend }: Json) => backend === 'ptyhost')
+    return { ...agent, name, pane: `${instance}:${paneId}` }
+  }
+  /** Until the function it returns is called, [agent] is in a turn. */
+  async function atWork({ id, name }: Json): Promise<() => void> {
+    const started = client.next((frame) => frame.type === 'turn_started' && frame.agentId === id, 60_000, 'the turn')
+    client.send('message', { agentId: id, content: `!until ${name}` })
+    await started
+    return () => writeFileSync(join(d.root, `${name}.release`), 'the whole answer')
+  }
+
+  it("the agents' commands, in a pane and in a plain console: the accounts, a switch to one whose label has a space, and no console window", async () => {
+    showLog()
+    const { id: to, home } = accounts.claude.made
+    await answered('accounts_update', { engine: 'claude', action: 'rename', id: to, name: 'Công ty 2' })
+    const lead = await called('lead'), reviewer = await called('reviewer'), there = transcriptOf('claude', home, reviewer)
+    expect(await consoleWindowsDuring(a.dir, async () => {
+      const inPane = await harness(lead.pane, 'accounts'), inConsole = await harness(null, 'accounts')
+      expect([inPane.code, inPane.err, inConsole.code, inConsole.err]).toEqual([0, '', 0, ''])
+      expect(inPane.out).toMatch(/\n {4}System default [^]*\n {6}you, [^]*\n {4}Công ty 2 /)
+      expect(inConsole.out).toMatch(/\n {4}Công ty 2 /)
+      expect(inConsole.out).not.toMatch(/\byou\b/)
+
+      expect(await harness(lead.pane, 'switch', 'reviewer', '--account', 'Công ty 2')).toEqual({ code: 0, out: 'reviewer is on Công ty 2 now, same conversation.', err: '' })
+      expect(await row(reviewer.id)).toMatchObject({ id: reviewer.id, sessionId: reviewer.sessionId, status: 'active', claudeHome: home })
+      // It stood at no limit, so it is told nothing.
+      expect(toldIn(there)).toBe(0)
+      expect(await harness(null, 'switch', '--account', 'Công ty 2')).toMatchObject({ code: 2, out: '', err: expect.stringMatching(/^You are not in a Harness pane\./) })
+    })).toBe('')
+  })
+
+  it('an agent that switches itself in its pane: it moves once its turn has ended, and is told once to go on', async () => {
+    showLog()
+    const { id: to, home } = accounts.claude.made
+    await answered('accounts_update', { engine: 'claude', action: 'rename', id: to, name: 'Công ty 2' })
+    const agent = await called('itself'), there = transcriptOf('claude', home, agent), release = await atWork(agent)
+    expect(await consoleWindowsDuring(a.dir, async () => {
+      expect(await harness(agent.pane, 'switch', '--account', 'Công ty 2')).toEqual({
+        code: 0, out: 'Switches to Công ty 2 when this turn ends, in the same conversation. Then you are told to go on.', err: '' })
+      expect(existsSync(there)).toBe(false)
+      release()
+      await until('the message in the conversation', () => existsSync(there) && toldIn(there) === 1, 120_000, 100)
+    })).toBe('')
+    expect(await row(agent.id)).toMatchObject({ id: agent.id, sessionId: agent.sessionId, status: 'active', claudeHome: home })
+    expect(readFileSync(there, 'utf8')).toContain('the whole answer')
+  })
+
+  it("harness wait ends as the agent stops at its limit, with the service in the core's process", async () => {
+    showLog()
+    const lead = await called('waits'), agent = await called('stops')
+    client.send('message', { agentId: agent.id, content: '!hold' })
+    await until('its turn', () => readFileSync(transcriptOf('claude', defaultHome('claude'), agent), 'utf8').includes('!hold'), 30_000, 50)
+    expect(await consoleWindowsDuring(a.dir, async () => {
+      const waiting = harness(lead.pane, 'wait', 'stops', '--timeout', '50s')
+      client.send('message', { agentId: agent.id, content: '!limit five_hour' })
+      const { code, out, err } = await waiting
+      expect([code, err]).toEqual([3, ''])
+      expect(out).toMatch(/^stops: needs the person · at its 5-hour limit on System default, resets \S/)
+      expect(out).toMatch(/\nNext: harness switch stops --account /)
+    })).toBe('')
   })
 })

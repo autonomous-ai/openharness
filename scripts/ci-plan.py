@@ -506,7 +506,7 @@ DEPENDS = {
     "tui": ("THIRD_PARTY_NOTICES.md", "cli/package.json", "os/network.py", "os/onboarding.py", "os/root/usr/bin/hn",
             "tests/fixtures/shared-pane-layouts.json"),
     # device-install.spec.ts holds the one-line installer's app-list entry to the vectors. LISTING_FILES: above.
-    "website": ("backend/src/", "cli/packages/harness-mcp/", "cli/src/agentClient/commands.ts", "cli/src/agentClient/readUsage.ts", "cli/src/lib/newCommand.ts",
+    "website": ("backend/src/", "cli/packages/harness-mcp/", "cli/src/agentClient/accounts.ts", "cli/src/agentClient/commands.ts", "cli/src/agentClient/readUsage.ts", "cli/src/agentClient/switch.ts", "cli/src/lib/newCommand.ts",
                 "cli/src/messages/command.ts", "desktop/lib/core/phone_app_links.dart",
                 "docs/branding/app-logo/harness-app-icon-512.png",
                 "tests/fixtures/app-list-entry-vectors.json", *LISTING_FILES),
@@ -737,7 +737,7 @@ PR_READS = {
     # device-install.spec.ts holds the one-line installer's app-list entry to the vectors.
     # backend/src/lib/: its Hub contract specs import the backend's contract modules, named without an extension.
     # LISTING_FILES: what listings.spec.ts and agents-site.spec.ts read or check from outside website/ (above).
-    "website": ("backend/src/lib/", "cli/packages/harness-mcp/", "cli/src/agentClient/commands.ts", "cli/src/agentClient/readUsage.ts", "cli/src/lib/newCommand.ts",
+    "website": ("backend/src/lib/", "cli/packages/harness-mcp/", "cli/src/agentClient/accounts.ts", "cli/src/agentClient/commands.ts", "cli/src/agentClient/readUsage.ts", "cli/src/agentClient/switch.ts", "cli/src/lib/newCommand.ts",
                 "cli/src/messages/command.ts", "desktop/lib/core/phone_app_links.dart",
                 "docs/branding/app-logo/harness-app-icon-512.png",
                 "tests/fixtures/app-list-entry-vectors.json", *LISTING_FILES),

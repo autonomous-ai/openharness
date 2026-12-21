@@ -117,7 +117,7 @@ export interface HookSettings {
  */
 export const HARNESS_AGENT_TOOLS = {
   whoami: 'harness_whoami', ps: 'harness_list', search: 'harness_search', machines: 'harness_machines', show: 'harness_read', wait: 'harness_wait', new: 'harness_start', close: 'harness_close', send: 'harness_send',
-  tell: 'harness_tell',
+  tell: 'harness_tell', accounts: 'harness_accounts', switch: 'harness_switch',
 } as const
 /** Agent commands that are a shell command only, never an MCP tool: `browser` drives the agent's own browser, and
  *  nothing of it is MCP (docs/superpowers/specs/2026-11-11-browser-from-chat-design.md). The agent starts and stops its

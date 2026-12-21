@@ -287,6 +287,40 @@ it('adds the rules an earlier release did not have to a Claude Code list that ha
   expect(allow).toHaveLength(claudeRules().length)
 })
 
+// What an agent may run on an update, without the person touching anything: the rules are written again before each start.
+it('gives the settings an earlier release wrote the rules for the accounts and the switch, and changes nothing else there', async () => {
+  const launcher = join(env.HARNESS_BIN_DIR, 'harness'), added = ['accounts', 'switch']
+  const home = join(root, 'claude'), file = join(home, claude.settings.fileName)
+  mkdirSync(home)
+  const before = ['Bash(npm test:*)', ...claudeRules({ bash: added, mcp: added })]
+  writeFileSync(file, JSON.stringify({ permissions: { allow: before } }))
+  expect(await installHookSettings('claude', claude.settings, 19473, home)).toBe(true)
+  const { allow } = JSON.parse(readFileSync(file, 'utf8')).permissions
+  expect(allow).toEqual([...before, ...added.flatMap((verb) =>
+    [`Bash(harness ${verb}:*)`, `Bash(${launcher} ${verb}:*)`, `mcp__harness__harness_${verb}`, `mcp__plugin_harness_harness__harness_${verb}`])])
+  const codexHome = join(root, 'codex'), rules = join(codexHome, 'rules', 'harness.rules')
+  mkdirSync(join(codexHome, 'rules'), { recursive: true })
+  writeFileSync(rules, codexRulesFile().replace('accounts, switch, ', '').replaceAll('"accounts", "switch", ', ''))
+  expect(await installHookSettings('codex', codex.settings, 19473, codexHome)).toBe(true)
+  expect(readFileSync(rules, 'utf8')).toBe(codexRulesFile())
+})
+
+it('never allows the switch where the person denied it or asks about it, as a command or as a tool', async () => {
+  const launcher = join(env.HARNESS_BIN_DIR, 'harness'), home = join(root, 'claude'), file = join(home, claude.settings.fileName)
+  mkdirSync(home)
+  const cases: Array<[permissions: { deny?: string[]; ask?: string[] }, skip: Parameters<typeof claudeRules>[0]]> = [
+    [{ deny: ['Bash(harness switch:*)'] }, { bash: ['switch'] }], [{ ask: [`Bash(${launcher} switch:*)`] }, { bash: ['switch'] }],
+    [{ deny: ['mcp__harness__harness_switch'] }, { mcp: ['switch'] }], [{ ask: ['mcp__plugin_harness_harness__harness_switch'], deny: ['Bash(harness accounts:*)'] }, { mcp: ['switch'], bash: ['accounts'] }],
+  ]
+  for (const [permissions, skip] of cases) {
+    writeFileSync(file, JSON.stringify({ permissions }))
+    expect(await installHookSettings('claude', claude.settings, 19473, home)).toBe(true)
+    const { allow, ...theirs } = JSON.parse(readFileSync(file, 'utf8')).permissions
+    expect(theirs).toEqual(permissions)
+    expect(allow).toEqual(claudeRules(skip))
+  }
+})
+
 // Claude Code's list keeps what is in it: a rule an earlier release wrote, naming a file the install did not write, stays
 // allowed unless the next write takes it out.
 it('takes out of Claude Code\'s list a rule of Harness\'s naming a file the install did not write, and keeps the person\'s', async () => {
@@ -430,8 +464,8 @@ it('harnessRules gives a command a group of its own', () => {
 
 /** Harness's Codex rules file on this computer, byte for byte. */
 const codexRulesFile = (): string => {
-  const verbs = '["whoami", "ps", "search", "machines", "show", "wait", "new", "close", "send", "tell", "browser", "keys"]'
-  return "# Written by Harness, which rewrites it: do not edit. Its agent commands (harness whoami, ps, search, machines, show, wait, new, close, send, tell, browser, keys, device notify)\n"
+  const verbs = '["whoami", "ps", "search", "machines", "show", "wait", "new", "close", "send", "tell", "accounts", "switch", "browser", "keys"]'
+  return "# Written by Harness, which rewrites it: do not edit. Its agent commands (harness whoami, ps, search, machines, show, wait, new, close, send, tell, accounts, switch, browser, keys, device notify)\n"
     + "# need Harness's daemon, which Codex's sandbox cannot reach, so they run outside it without asking. What each\n"
     + '# may do is for Harness to decide: Settings > Experimental, and an agent gives work to and closes only what it started.\n'
     // Only the launcher's path counts as `harness` by its last part: not a `harness` an agent wrote elsewhere.

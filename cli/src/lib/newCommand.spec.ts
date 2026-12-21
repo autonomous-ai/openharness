@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { EventEmitter } from 'node:events'
-import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { machineChoices, newAgentPayload, newCommand, NewUsageError, parseNewArgs, resolveNewMachine, trustAsked, type NewCommandDeps, type NewSocket } from './newCommand.js'
@@ -9,6 +9,11 @@ import { AgentClientError } from '../agentClient/daemon.js'
 import type { DeskDoor, DeskTab } from '../agentClient/deskTab.js'
 import type { LedgerMember } from '../agentClient/ledger.js'
 import type { StartWord } from '../messages/startLog.js'
+
+/** The computer's clock: UTC, 12-hour. */
+vi.mock('../cable/dialClock.js', async (original) => ({
+  ...await original<typeof import('../cable/dialClock.js')>(), hour24: () => false, localOffsetMin: () => 0,
+}))
 
 // POSIX paths, read by POSIX rules wherever the spec runs: on Windows the shell's paths are read as Windows ones.
 const env = { cwd: '/work/repo', home: '/home/me', platform: 'linux' as const }
@@ -303,6 +308,8 @@ function deps(argv: string[], socket: FakeSocket, over: Partial<NewCommandDeps> 
     env: { HOME: '/nonexistent/home', CODEX_HOME: '/nonexistent/codex' },
     // Never the account's own desk.
     desk: () => door(),
+    // No spec waits for real between two asks.
+    sleep: async () => {},
     timeoutMs: 200, out, err, ...over,
   }
 }
@@ -378,8 +385,8 @@ describe('harness new: the daemon', () => {
     const d = deps(['codex', '--machine', 'mini', '~/code/auth', '--json'], socket)
     expect(await newCommand(d)).toBe(0)
     expect(socket.sent[0]!.payload.machineId).toBe('m1')
-    expect(socket.sent.map((frame) => frame.type)).toEqual(['machine_select', 'fs_list_dir', 'agent_create'])
-    expect(socket.sent[2]!.payload.cwd).toBe('/Users/mini/code/auth')
+    expect(socket.sent.map((frame) => frame.type)).toEqual(['machine_select', 'fs_list_dir', 'accounts_list', 'agent_create'])
+    expect(socket.sent[3]!.payload.cwd).toBe('/Users/mini/code/auth')
     expect(JSON.parse(d.out[0]!)).toMatchObject({ ok: true, machineId: 'm1', agent: { id: 'a2' } })
   })
 
@@ -1262,5 +1269,355 @@ describe('harness new: the tab it opens in (#5656)', () => {
       expect(d.err[0]).toBe('--tab needs a value.')
       expect(d.err.at(-1)).toContain('  --tab <name>   open it in that tab of yours, by its name or the start of its id')
     }
+  })
+})
+
+describe('harness new: the account in use (#5661)', () => {
+  const WORK = '/home/ada/.harness/claude-profiles/1', TEAM = '/home/ada/.harness/codex-profiles/2'
+  const here = { machineId: 'm2', transport: 'local', features: ['restart-home'] }, there = { machineId: 'm1', e2ee: false }
+  type Row = Record<string, unknown>
+  const inUse = (claude: Row = { newAgentsHome: WORK }, codex: Row = { newAgentsHome: TEAM }) =>
+    ({ engines: [{ engine: 'claude', newAgents: 'c1', ...claude }, { engine: 'codex', newAgents: 'x1', ...codex }] })
+  /** A machine with accounts: [accounts] is its answer about them, null for none, and [create] its answer to the start. */
+  const machine = (accounts: Row | null, over: { connected?: Row; create?: Row } = {}) => new FakeSocket((frame) =>
+    frame.type === 'accounts_list' ? accounts
+      : frame.type === 'dsh_list' ? { dsh: [{ id: 'owner/kit', engine: 'codex', installed: true }] }
+      : frame.type === 'agent_create' ? over.create ?? { state: 'created', agent: { id: 'a1', name: 'kid' } } : null, over.connected ?? here)
+  const types = (socket: FakeSocket) => socket.sent.map((frame) => frame.type)
+  const created = (socket: FakeSocket) => socket.sent.find((frame) => frame.type === 'agent_create')?.payload
+  const said = (d: { out: string[]; err: string[] }) => [...d.out, ...d.err].join('\n')
+
+  it('starts on it, each engine on its own, a store harness on its engine\'s', async () => {
+    for (const [agent, home] of [['claude', { claudeHome: WORK }], ['codex', { codexHome: TEAM }], ['owner/kit', { codexHome: TEAM }]] as const) {
+      const socket = machine(inUse())
+      const d = deps([agent, '/work/repo'], socket)
+      expect(await newCommand(d)).toBe(0)
+      expect(created(socket)).toMatchObject(home)
+      expect(Object.keys(created(socket)!).filter((key) => key.endsWith('Home'))).toEqual(Object.keys(home))
+      expect(socket.sent.find((frame) => frame.type === 'accounts_list')!.payload).toEqual({ newAgents: true, requestId: expect.any(String) })
+      expect(d.out).toEqual(['Created kid on this computer in /work/repo.', 'Open it in Harness with ⌘O.'])
+    }
+  })
+
+  it('starts on it from an agent\'s shell too, whatever account that agent is on, and through harness_start', async () => {
+    const { origin } = agentStarting()
+    const shell = { HOME: '/nonexistent/home', CLAUDE_CONFIG_DIR: '/nonexistent/shell-claude', CODEX_HOME: '/nonexistent/shell-codex' }
+    for (const env of [shell, { ...shell, HARNESS_VIA_MCP: '1' }]) {
+      for (const [agent, home] of [['claude', { claudeHome: WORK }], ['codex', { codexHome: TEAM }]] as const) {
+        const socket = machine(inUse())
+        expect(await newCommand(deps([agent, 'kid', '--', 'go'], socket, { origin: async () => origin, env }))).toBe(0)
+        expect(created(socket)).toMatchObject({ startedBy: 'agent', ...home })
+      }
+      // System default in use: none, never the shell's.
+      const socket = machine(inUse({ newAgentsHome: null }, { newAgentsHome: null }))
+      expect(await newCommand(deps(['claude', 'kid', '--', 'go'], socket, { origin: async () => origin, env }))).toBe(0)
+      expect(Object.keys(created(socket)!).filter((key) => key.endsWith('Home'))).toEqual([])
+      expect(JSON.stringify(socket.sent)).not.toContain('/nonexistent')
+    }
+  })
+
+  it('asks the machine it starts on', async () => {
+    const socket = machine(inUse(), { connected: there })
+    expect(await newCommand(deps(['claude', '--machine', 'mini', 'kid'], socket))).toBe(0)
+    expect(socket.sent[0]!.payload.machineId).toBe('m1')
+    expect(types(socket)).toEqual(['machine_select', 'accounts_list', 'agent_create'])
+    expect(created(socket)).toMatchObject({ claudeHome: WORK })
+  })
+
+  it('asks nothing for an engine with no accounts, of an older Harness here, or of someone else\'s machine', async () => {
+    for (const agent of ['opencode', 'terminal']) {
+      const socket = machine(inUse())
+      expect(await newCommand(deps([agent], socket))).toBe(0)
+      expect(types(socket)).toEqual(['machine_select', 'agent_create'])
+    }
+    const older = machine(inUse(), { connected: { ...here, features: ['openclaw-local', 'dial-watch'] } })
+    expect(await newCommand(deps(['claude'], older))).toBe(0)
+    expect(types(older)).toEqual(['machine_select', 'agent_create'])
+    const theirs = machine(inUse(), { connected: { ...there, machineId: 'm3' } })
+    expect(await newCommand(deps(['claude', '--machine', 'theirs', 'kid'], theirs, {
+      listMachines: async () => [{ machineId: 'm3', label: 'theirs', status: 'online', current: false, sharedBy: 'Kim' }],
+    }))).toBe(0)
+    expect(types(theirs)).toEqual(['machine_select', 'agent_create'])
+  })
+
+  it('starts on System default when the accounts are refused or do not answer, and says so but for an older Harness', async () => {
+    for (const answer of [{ error: 'UNSUPPORTED', detail: WORK }, { error: 'SERVICE_UNAVAILABLE' }, null]) {
+      const line = answer?.error === 'UNSUPPORTED' ? [] : ['Couldn\'t read the accounts on Mac mini, so kid starts on System default.']
+      const socket = machine(answer, { connected: there })
+      const d = deps(['claude', '--machine', 'mini', 'kid'], socket)
+      expect(await newCommand(d)).toBe(0)
+      expect(created(socket)).not.toHaveProperty('claudeHome')
+      expect(d.out).toEqual(['Created kid on Mac mini.', 'Open it in Harness with ⌘O.',
+        'Read it: harness show --machine mini kid · wait for it: harness wait --machine mini kid'])
+      expect(d.err).toEqual(line)
+      const json = deps(['claude', '--machine', 'mini', 'kid', '--json'], machine(answer, { connected: there }))
+      expect(await newCommand(json)).toBe(0)
+      expect(json.err).toEqual(line)
+      expect(JSON.parse(json.out[0]!)).toEqual({ ok: true, machineId: 'm1', agent: { id: 'a1', name: 'kid' }, ...(line.length ? { accountUnread: true } : {}) })
+    }
+  })
+
+  it('says that the accounts were not read of this computer by its name, to an agent too, and only of what starts', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'new-unread-')), down = { error: 'SERVICE_UNAVAILABLE' }
+    writeFileSync(join(dataDir, 'machine-name'), 'Mac Studio\n')
+    try {
+      const line = 'Couldn\'t read the accounts on Mac Studio, so kid starts on System default.'
+      const agents = deps(['claude', 'p', '--name', 'kid', '--', 'go'], machine(down), { dataDir, origin: async () => agentStarting().origin })
+      expect([await newCommand(agents), agents.err]).toEqual([0, [line]])
+      const refused = deps(['claude', 'kid'], machine(down, { create: { state: 'failed', failure: { code: 'INVALID_CWD' } } }), { dataDir })
+      expect([await newCommand(refused), refused.err]).toEqual([1, ['That folder does not exist on the machine.']])
+      // Its engine is being installed: it starts by itself, and nobody is told later.
+      const install = { state: 'pending', held: { service: 'install', detail: 'Installing Claude Code.' } }
+      for (const json of [[], ['--json']]) {
+        const socket = new FakeSocket((frame) => frame.type === 'accounts_list' ? down : frame.type.startsWith('agent_create') ? install : null, here)
+        let at = 0
+        const d = deps(['claude', 'p', '--name', 'kid', ...json, '--', 'go'], socket, { dataDir, now: () => at, sleep: async (ms) => { at += ms }, origin: async () => agentStarting().origin })
+        expect(await newCommand(d)).toBe(0)
+        expect(d.err).toContain(line)
+        if (json.length) expect(JSON.parse(d.out[0]!)).toMatchObject({ pending: true, accountUnread: true })
+      }
+      // With no account of its engine there is none to read.
+      const other = deps(['opencode', 'kid'], machine(down), { dataDir })
+      expect([await newCommand(other), other.err]).toEqual([0, []])
+    } finally { rmSync(dataDir, { recursive: true, force: true }) }
+  })
+
+  it('starts on it while the accounts service is starting, and says nothing', async () => {
+    let asks = 0, at = 0
+    const socket = new FakeSocket((frame) => frame.type === 'accounts_list' ? ++asks < 4 ? { error: 'SERVICE_UNAVAILABLE' } : inUse()
+      : frame.type === 'agent_create' ? { state: 'created', agent: { id: 'a1', name: 'kid' } } : null, here)
+    const d = deps(['claude', 'kid'], socket, { now: () => at, sleep: async (ms) => { at += ms } })
+    expect(await newCommand(d)).toBe(0)
+    expect(created(socket)).toMatchObject({ claudeHome: WORK })
+    expect([asks, at, d.err]).toEqual([4, 9_000, []])
+  })
+
+  it('waits 10 s for the accounts, as the Desktop does, and not as long as for a start', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const socket = machine(null)
+      const code = newCommand(deps(['claude'], socket, { timeoutMs: undefined, now: () => 0 }))
+      await vi.advanceTimersByTimeAsync(9_999)
+      expect(types(socket)).toEqual(['machine_select', 'accounts_list'])
+      await vi.advanceTimersByTimeAsync(1)
+      expect(await code).toBe(0)
+      expect(types(socket)).toEqual(['machine_select', 'accounts_list', 'agent_create'])
+    } finally { vi.useRealTimers() }
+  })
+
+  it('says at once that the line went while it asked', async () => {
+    const socket: FakeSocket = new FakeSocket((frame) => {
+      if (frame.type === 'accounts_list') socket.emit('close', 1006, '')
+      return null
+    }, here)
+    const d = deps(['claude'], socket, { timeoutMs: undefined })
+    expect(await newCommand(d)).toBe(1)
+    expect(d.err).toEqual(['The connection to Harness closed (1006).'])
+    expect(types(socket)).toEqual(['machine_select', 'accounts_list'])
+  })
+
+  it('starts nothing when its folder is gone, never on another account', async () => {
+    const gone = inUse({ missing: true, name: 'Work', number: 1 })
+    const words = 'Work\'s folder is gone. Choose another account.'
+    const socket = machine(gone)
+    const d = deps(['claude'], socket)
+    expect(await newCommand(d)).toBe(1)
+    expect([d.out, d.err]).toEqual([[], [words]])
+    expect(types(socket)).toEqual(['machine_select', 'accounts_list'])
+    const json = deps(['claude', '--json'], machine(gone))
+    expect(await newCommand(json)).toBe(1)
+    expect(json.out).toEqual([JSON.stringify({ ok: false, error: words })])
+    // Codex's account is there.
+    expect(await newCommand(deps(['codex'], machine(gone)))).toBe(0)
+  })
+
+  it('says in words that the machine refused its folder, and never names it', async () => {
+    const detail = 'claudeHome is not a Claude profile of this machine'
+    for (const create of [{ error: 'INVALID_CLAUDE_HOME', detail }, { state: 'failed', failure: { code: 'INVALID_CLAUDE_HOME', detail } }]) {
+      const d = deps(['claude'], machine(inUse(), { create }))
+      expect(await newCommand(d)).toBe(1)
+      expect(d.err).toEqual([`The machine can't start an agent on the account in use. Choose another account. (${detail})`])
+    }
+    const codex = deps(['codex'], machine(inUse(), { create: { error: 'INVALID_CODEX_HOME' } }))
+    expect(await newCommand(codex)).toBe(1)
+    expect(codex.err).toEqual(['The machine can\'t start an agent on the account in use. Choose another account.'])
+  })
+
+  it('leaves its folder out of --json, and a harness on System default as it was', async () => {
+    const agent = { id: 'a1', name: 'kid', engine: 'claude', codexHome: null, claudeHome: WORK, project: { cwd: '/work/repo' } }
+    const d = deps(['claude', '--json'], machine(inUse(), { create: { state: 'created', agent } }))
+    expect(await newCommand(d)).toBe(0)
+    expect(JSON.parse(d.out[0]!).agent).toEqual({ id: 'a1', name: 'kid', engine: 'claude', project: { cwd: '/work/repo' } })
+    expect(said(d)).not.toContain(WORK)
+    const own = { ...agent, engine: 'codex', codexHome: '/home/ada/.codex', claudeHome: null }
+    const plain = deps(['codex', '--json'], machine(inUse({}, { newAgentsHome: null }), { create: { state: 'created', agent: own } }))
+    expect(await newCommand(plain)).toBe(0)
+    expect(JSON.parse(plain.out[0]!).agent).toEqual(own)
+  })
+
+  it('reads the folder\'s trust where the new agent does: in that account\'s folder', async () => {
+    const c = computer()
+    const work = c.folder('work', 'README.md'), account = c.folder('account')
+    const trust = (home: string) => writeFileSync(join(home, '.claude.json'), JSON.stringify({ projects: { [realpathSync(work)]: { hasTrustDialogAccepted: true } } }))
+    const start = async () => {
+      const d = deps(['claude', work, '--name', 'kid', '--', 'go'], machine(inUse({ newAgentsHome: account })), { origin: async () => agentStarting().origin, env: c.env, home: c.home })
+      expect(await newCommand(d)).toBe(0)
+      expect(said(d)).not.toContain(account)
+      return said(d)
+    }
+    trust(c.home)
+    expect(await start()).toContain(`Claude Code will ask the person to trust ${work}`)
+    trust(account)
+    expect(await start()).not.toContain('will ask the person')
+  })
+})
+
+describe('harness new --account <label> (#5661)', () => {
+  type Row = Record<string, unknown>
+  const PLANTED = '/home/planted/claude-profiles/1', EMAIL = 'planted@example.invalid'
+  const NOW = Date.parse('2026-12-19T12:00:00Z'), RESET = Date.parse('2026-12-19T15:45:00Z')
+  const here = { machineId: 'm2', transport: 'local', features: ['restart-home'] }, there = { machineId: 'm1', e2ee: false }
+  const dataDir = mkdtempSync(join(tmpdir(), 'new-account-'))
+  writeFileSync(join(dataDir, 'machine-name'), 'Mac Studio\n')
+  const WORK = { labels: true, account: 'Work', claudeHome: PLANTED }
+  /** A machine that gives a label that [answer], null for none, and Spare to whoever asks for the account in use. */
+  const machine = (answer: Row | null, over: { connected?: Row; create?: Row } = {}) => new FakeSocket((frame) =>
+    frame.type === 'accounts_list' ? frame.payload.newAgents ? { engines: [{ engine: 'claude', newAgents: 'c2', newAgentsHome: '/home/planted/spare' }] } : answer
+      : frame.type === 'dsh_list' ? { dsh: [{ id: 'owner/kit', engine: 'codex', installed: true }, { id: 'owner/open', engine: 'opencode', installed: true }] }
+      : frame.type === 'agent_create' ? over.create ?? { state: 'created', agent: { id: 'a1', name: 'kid', claudeHome: PLANTED, codexHome: PLANTED } } : null, over.connected ?? here)
+  const types = (socket: FakeSocket) => socket.sent.map((frame) => frame.type)
+  const created = (socket: FakeSocket) => socket.sent.find((frame) => frame.type === 'agent_create')?.payload
+  /** `harness new <argv>` there: how it ended, with nothing in it that isn't a label. */
+  async function run(argv: string[], socket: FakeSocket, over: Partial<NewCommandDeps> = {}) {
+    const d = deps(argv, socket, { dataDir, now: () => NOW, ...over })
+    const code = await newCommand(d), said = [...d.out, ...d.err].join('\n')
+    expect(said).not.toMatch(/planted|@example/)
+    return { code, out: d.out, err: d.err, types: types(socket) }
+  }
+
+  it('starts on that account and on no other, an agent\'s too, with a model beside it', async () => {
+    for (const over of [{}, { origin: async () => agentStarting().origin }]) {
+      const socket = machine(WORK)
+      expect(await run(['claude', 'kid', '--account', 'Work', '--model', 'haiku', '--', 'go'], socket, over)).toMatchObject({ code: 0, types: ['machine_select', 'accounts_list', 'agent_create'] })
+      expect(socket.sent[1]!.payload).toEqual({ labels: true, engine: 'claude', start: 'Work', requestId: expect.any(String) })
+      expect(created(socket)).toMatchObject({ claudeHome: PLANTED, model: 'haiku' })
+    }
+    const store = machine({ labels: true, account: 'Work', codexHome: PLANTED })
+    expect(await run(['owner/kit', 'kid', '--account=Work'], store)).toMatchObject({ code: 0 })
+    expect(store.sent.find((frame) => frame.type === 'accounts_list')!.payload).toMatchObject({ engine: 'codex', start: 'Work' })
+    expect(created(store)).toMatchObject({ codexHome: PLANTED })
+  })
+
+  it('on System default carries no folder, with another account in use, and prints none', async () => {
+    for (const json of [[], ['--json']]) {
+      const socket = machine({ labels: true, account: 'System default' })
+      expect(await run(['claude', 'kid', '--account', 'System default', ...json], socket)).toMatchObject({ code: 0, err: [] })
+      expect(Object.keys(created(socket)!).filter((key) => key.endsWith('Home'))).toEqual([])
+    }
+  })
+
+  it('with --machine is that machine\'s label', async () => {
+    const socket = machine(WORK, { connected: there })
+    expect(await run(['claude', '--machine', 'mini', 'kid', '--account', 'Work'], socket)).toMatchObject({ code: 0, types: ['machine_select', 'accounts_list', 'agent_create'] })
+    expect(socket.sent[0]!.payload.machineId).toBe('m1')
+    expect(created(socket)).toMatchObject({ claudeHome: PLANTED })
+    expect((await run(['claude', '--machine', 'mini', 'kid', '--account', 'Work'], machine({ error: 'UNKNOWN_ACCOUNT' }, { connected: there }))).err)
+      .toEqual(['No Claude Code account has that name on Mac mini. Run: harness accounts'])
+  })
+
+  const UNREAD = 'Couldn\'t read the accounts on Mac Studio. Try again.', UPDATE = 'Update Harness on Mac Studio to switch accounts.'
+  const OWNER = 'Only Mac Studio\'s owner can choose its accounts. Leave the account out.'
+  it.each<[string, Row | null, string, number, string?]>([
+    ['no such label', { error: 'UNKNOWN_ACCOUNT' }, 'No Claude Code account has that name on Mac Studio. Run: harness accounts', 1],
+    ['two with that label', { error: 'SAME_LABEL' }, 'Two Claude Code accounts have that name on Mac Studio. Ask the person to rename one: Settings ▸ Agents ▸ Accounts.', 5],
+    ['signed out, gone, leaving, or on a key', { error: 'SIGNED_OUT', account: 'Work', detail: PLANTED }, 'Work is not signed in with a subscription on Mac Studio. Ask the person: Settings ▸ Agents ▸ Accounts.', 5],
+    ['at its limit', { error: 'NO_ROOM', account: 'Work', resetsAt: RESET }, 'Work is at its limit until 3:45 pm.', 5],
+    ['a guest', { error: 'GUEST_NOT_ALLOWED', message: EMAIL }, OWNER, 5, 'NOT_YOURS'],
+    ['another account on a verified machine share', { error: 'OWNER_REQUIRED' }, OWNER, 5, 'NOT_YOURS'],
+    ['an account that can\'t be read', { error: 'BUSY', account: 'Work' }, UNREAD, 1],
+    ['a service that is down', { error: 'SERVICE_UNAVAILABLE', message: PLANTED }, UNREAD, 1],
+    ['no answer', null, UNREAD, 1, 'SERVICE_UNAVAILABLE'],
+    ['an older Harness', { error: 'UNSUPPORTED' }, UPDATE, 1],
+    ['part 2, which lists them all', { engines: [{ engine: 'claude', accounts: [{ email: EMAIL }], newAgentsHome: PLANTED }] }, UPDATE, 1, 'UNSUPPORTED'],
+  ])('is refused with nothing started: %s', async (_, answer, line, exit, code = String(answer?.error)) => {
+    for (const origin of [undefined, async () => agentStarting().origin]) {
+      // A service that may only be starting is asked again.
+      const asked = ['machine_select', ...Array(answer?.error === 'SERVICE_UNAVAILABLE' ? 4 : 1).fill('accounts_list')], argv = ['claude', 'kid', '--account', 'Work', '--', 'go']
+      expect(await run(argv, machine(answer), { origin })).toEqual({ code: exit, out: [], err: [line], types: asked })
+      const json = await run([...argv.slice(0, 2), '--json', ...argv.slice(2)], machine(answer), { origin })
+      expect([json.code, json.err, json.types, JSON.parse(json.out[0]!)]).toEqual([exit, [], asked, { ok: false, error: line, code, ...(exit === 5 ? { next: [] } : {}) }])
+    }
+  })
+
+  it('waits for the account to be read, not 2 s as for the one in use, and gives up after 30', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const socket = machine(null), over = run(['claude', '--account', 'Work'], socket, { timeoutMs: undefined })
+      await vi.advanceTimersByTimeAsync(29_999)
+      expect(types(socket)).toEqual(['machine_select', 'accounts_list'])
+      await vi.advanceTimersByTimeAsync(1)
+      expect(await over).toEqual({ code: 1, out: [], err: [UNREAD], types: ['machine_select', 'accounts_list'] })
+    } finally { vi.useRealTimers() }
+  })
+
+  it('where the account in use is not asked for, it is refused and never left out', async () => {
+    const older = { ...here, features: ['openclaw-local', 'dial-watch'] }
+    expect(await run(['claude', '--account', 'Work'], machine(WORK, { connected: older }))).toEqual({ code: 1, out: [], err: [UPDATE], types: ['machine_select'] })
+    const theirs = { listMachines: async () => [{ machineId: 'm3', label: 'theirs', status: 'online', current: false, sharedBy: 'Kim' }] }
+    expect(await run(['claude', '--machine', 'theirs', 'kid', '--account', 'Work'], machine(WORK, { connected: { ...there, machineId: 'm3' } }), theirs))
+      .toEqual({ code: 5, out: [], err: ['Only theirs\'s owner can choose its accounts. Leave the account out.'], types: ['machine_select'] })
+    for (const [agent, name, asked] of [['opencode', 'OpenCode', []], ['terminal', 'Terminal', []], ['owner/open', 'OpenCode', ['dsh_list']]] as const) {
+      expect(await run([agent, '--account', 'Work'], machine(WORK)))
+        .toEqual({ code: 5, out: [], err: [`${name} does not run on an account Harness can switch.`], types: ['machine_select', ...asked] })
+    }
+    const local = mkdtempSync(join(tmpdir(), 'new-account-local-'))
+    expect(await run(['openclaw', '--local', local, '--account', 'Work'], machine(WORK, { connected: { ...here, features: [...here.features, 'openclaw-local'] } })))
+      .toEqual({ code: 5, out: [], err: ['OpenClaw does not run on an account Harness can switch.'], types: ['machine_select'] })
+  })
+
+  it('an email is refused before anybody is asked, and is in no word of it', async () => {
+    const line = 'Use the account\'s label, never its email. Run: harness accounts'
+    for (const typed of [['--account', EMAIL], [`--account=${EMAIL}`], ['--account', '@work']]) {
+      const socket = machine(WORK), origin = vi.fn(async () => null)
+      expect(await run(['claude', ...typed], socket, { origin })).toEqual({ code: 1, out: [], err: [line], types: [] })
+      const json = await run(['claude', '--json', ...typed], socket, { origin })
+      expect([json.code, JSON.parse(json.out[0]!), json.types]).toEqual([1, { ok: false, error: line, code: 'UNKNOWN_ACCOUNT' }, []])
+      expect(origin).not.toHaveBeenCalled()
+    }
+    expect((await run(['claude', '--account', EMAIL], machine(WORK), { env: { HARNESS_VIA_MCP: '1' } })).err).toEqual(['Use the account\'s label, never its email. Run: harness_accounts'])
+  })
+
+  it('with no label is the usage, exit 2, with nothing sent', async () => {
+    for (const typed of [['--account'], ['--account', ' '], ['--account='], ['--account', '--json']]) {
+      const { code, err, types } = await run(['claude', ...typed], machine(WORK))
+      expect([code, err[0], types]).toEqual([2, '--account needs a value.', []])
+      expect(err[2]).toContain('\n  --account <a>')
+    }
+  })
+
+  it('whose folder the machine then refuses is not called the one in use', async () => {
+    for (const create of [{ error: 'INVALID_CLAUDE_HOME' }, { state: 'failed', failure: { code: 'INVALID_CLAUDE_HOME' } }]) {
+      expect((await run(['claude', '--account', 'Work'], machine(WORK, { create }))).err).toEqual(['The machine can\'t start an agent on that account. Choose another account.'])
+    }
+  })
+
+  it('whose folder is in what the machine says of a start that failed is not named, nor is the one in use', async () => {
+    const detail = (folder: string) => `Command failed: tmux new-session -e CLAUDE_CONFIG_DIR=${folder}`
+    for (const [typed, folder] of [[['--account', 'Work'], PLANTED], [[], '/home/planted/spare']] as const) {
+      for (const create of [{ error: 'SPAWN_FAILED', detail: detail(folder) }, { state: 'failed', failure: { code: 'SPAWN_FAILED', detail: detail(folder) } }]) {
+        expect((await run(['claude', ...typed], machine(WORK, { create }))).err).toEqual([`The agent could not be started. (${detail('…')})`])
+      }
+    }
+  })
+
+  it('stays in the command that is to be run instead', async () => {
+    const exists = { state: 'failed', failure: { code: 'PROJECT_EXISTS', existingFolder: '/home/me/harnesses/kid' } }
+    const argv = ['claude', 'kid', '--account', 'System default'], system = { labels: true, account: 'System default' }
+    expect((await run(argv, machine(system, { create: exists }))).err[0]).toMatch(/: harness new claude ~\/harnesses\/kid --account "System default"$/)
+    expect((await run(argv, machine(system, { create: exists }), { env: { HARNESS_VIA_MCP: '1' } })).err[0]).toMatch(/: harness_start \(folder: "~\/harnesses\/kid", account: "System default", …\)$/)
+    const c = computer(), over = { origin: async () => agentStarting().origin, home: c.home }
+    const empty = ['claude', c.folder('empty'), '--name', 'kid', '--account', 'Work', '--', 'go']
+    expect((await run(empty, machine(WORK), { ...over, env: c.env })).err[0]).toContain(' harness new claude kid --name kid --account Work -- …  (')
+    expect((await run(empty, machine(WORK), { ...over, env: { ...c.env, HARNESS_VIA_MCP: '1' } })).err[0]).toContain(' harness_start (project: "kid", account: "Work", …)  (')
   })
 })

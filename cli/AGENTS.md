@@ -82,6 +82,15 @@ service process runs one or more services, each on its own link to the core. In 
 | orchestrator, sharing, memory, router, cloud (cloud agents) | the experiments | on demand: on a request, or saved state at start |
 | agentBrowser | the agent browser: Podman, its setup, one container per agent whose Browser is on, and the viewers' streams of each browser's screen (`src/services/agentBrowser.ts`) | on demand: an agent whose Browser is on, a request, or its state file at start |
 
+What stops a round of switches, an agent's ask for another account after another (`src/accounts/`, #5661):
+
+- An agent may move one agent once in 10 minutes, itself too, unless that agent is at its limit (`heldUntil` and `HOLD_MS` in
+  `switcher.ts`). The hold is in memory: after a restart of the service one more move may come sooner.
+- An account at its limit is refused (`NO_ROOM`), so with every account spent nothing moves. Asks for one agent go one after
+  another (`askByLabel.ts`), and the same ask twice moves it once.
+- A person's switch is never held, and goes before an agent's. No label moves a Codex agent yet, whoever asks
+  (`switchesAgents` in `shared.ts`).
+
 `HARNESSD_SERVICES` names a subset to run in their own processes, by service or by process.
 `HARNESSD_SERVICES=none` runs every service in the core's process, for debugging or a quick way back. How
 to add a service, and how to make one start on demand, is in [src/services/AGENTS.md](src/services/AGENTS.md).

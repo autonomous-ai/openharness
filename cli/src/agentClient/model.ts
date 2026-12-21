@@ -8,6 +8,7 @@ import type { EngineLiveness } from '../lib/paneEngineProcess.js'
 import { MISSING_HELPER, REPLACED_PROGRAM, TRANSCRIPT_REPLACED } from '../engines/kit/identityScan.js'
 import { isOpenclawLocalStopped, OPENCLAW_STATES } from '../engines/openclaw/contract.js'
 import { engineName } from '../messages/model.js'
+import type { AgentAccount } from './agentAccounts.js'
 import type { Ledger, LedgerMember } from './ledger.js'
 
 /** The part of the daemon's `AgentFrame` (lib/agentFrame.ts) the verbs read. */
@@ -65,7 +66,8 @@ export interface Caller extends LedgerMember {
  *  `held`: one Harness cannot follow until the person acts (`namedStateOf`). */
 export type State = 'working' | 'idle' | 'needs-input' | 'held' | 'stopped' | 'offline' | 'unknown' | 'installing' | 'starting' | 'failed'
 
-export interface Row {
+/** With the account it runs on, its limit and its switch, as far as its machine says (agentAccounts.ts). */
+export interface Row extends AgentAccount {
   name: string
   id: string
   agent: string

@@ -462,6 +462,38 @@ void main() {
       );
     });
 
+    test(
+      "the voice limits' 429 says which, and when the day's comes back",
+      () async {
+        final reset = DateTime.utc(2026, 12, 21, 7, 5);
+        backend.answer = (_, index) => (
+          status: 429,
+          body: {
+            'success': false,
+            'error': index == 0
+                ? {'code': 'RATE_LIMITED', 'message': 'Too many voice clips'}
+                : {
+                    'code': 'DAILY_VOICE_LIMIT_REACHED',
+                    'message': 'Daily voice limit reached',
+                    'limitSeconds': 3600,
+                    'resetAt': reset.toIso8601String(),
+                  },
+          },
+        );
+        for (final (daily, resetAt) in [(false, null), (true, reset)]) {
+          await expectLater(
+            client(_Tokens(['t'])).transcribeVoice(Uint8List(4), lang: 'en'),
+            throwsA(
+              isA<VoiceLimitException>()
+                  .having((e) => e.daily, 'daily', daily)
+                  .having((e) => e.resetAt, 'resetAt', resetAt)
+                  .having((e) => e.status, 'status', 429),
+            ),
+          );
+        }
+      },
+    );
+
     test('a take sent again asks for the second transcriber', () async {
       backend.answer = (_, _) =>
           (status: 200, body: ok({'transcript': 'xin chào', 'fallback': true}));

@@ -2,23 +2,23 @@ import 'dart:async';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness_mobile/api/api_client.dart' show VoiceLimitException;
 import 'package:harness_mobile/auth/auth_session.dart';
 import 'package:harness_mobile/core/config.dart';
 import 'package:harness_mobile/phone/terminal_page.dart';
 import 'package:harness_mobile/phone/voice_input_controller.dart';
+import 'package:harness_mobile/phone/voice_mic_button.dart';
+import 'package:harness_mobile/phone/voice_mic_face.dart';
 import 'package:harness_mobile/shared/theme/app_theme.dart';
-import 'package:harness_mobile/shared/theme/color_palette.dart';
 import 'package:harness_mobile/state/app_state.dart';
 import 'package:harness_mobile/terminal/terminal_session.dart';
 
 import 'voice_fakes.dart';
 
-/// Every state of a take on an agent's page, as a person goes through it (#5723, direction A):
-/// speaking with no words, a mic that hears nothing, the network gone, a take called off and
-/// brought back, one that could not be transcribed, the long wait of a second try, the limits, and
-/// a take ended by the app leaving — each with its line, and its buttons on the card.
+/// Every state of a take on an agent's page, as a person goes through it (#5803): no words on
+/// screen while speaking, only the mic's faces and, when something went wrong, its one line.
+/// The take still streams underneath, and its final text is sent once at the stop.
 void main() {
   late AppNotifier app;
   late TerminalSession session;
@@ -30,8 +30,6 @@ void main() {
   late List<(String, Object)> sent;
 
   final mic = find.byKey(const ValueKey('voice-mic'));
-  final card = find.byKey(const ValueKey('voice-captions'));
-  Finder button(String label) => find.byKey(ValueKey('voice-captions-$label'));
 
   final offline = DioException(
     requestOptions: RequestOptions(path: '/api/voice/stt'),
@@ -101,6 +99,9 @@ void main() {
       if (type == 'message') (payload as Map)['content'],
   ];
 
+  VoiceMicFace face(WidgetTester tester) =>
+      tester.widget<VoiceMicButton>(find.byType(VoiceMicButton)).face;
+
   /// Talks for [ms], a tenth of a second at a time, as a microphone delivers.
   Future<void> talk(WidgetTester tester, int ms, {int amplitude = 9000}) async {
     for (var spoken = 0; spoken < ms; spoken += 100) {
@@ -117,7 +118,24 @@ void main() {
     }
   }
 
-  /// Starts a take and says something the stream confirms.
+  /// Nothing of the take is on screen: no words, no listening words, no clock.
+  void expectNoWords() {
+    for (final text in [
+      'Sửa lỗi đăng nhập,',
+      'rồi chạy',
+      'Sửa lỗi đăng nhập, rồi chạy',
+      'listening…',
+      'hearing you…',
+      '0:00',
+      '0:01',
+      'VI',
+    ]) {
+      expect(find.text(text), findsNothing, reason: text);
+    }
+    expect(find.textContaining('Sửa'), findsNothing);
+  }
+
+  /// Starts a take and says something the stream confirms, then drops the stream.
   Future<void> startSaying(WidgetTester tester, String words) async {
     await tester.tap(mic);
     await tester.pump();
@@ -126,177 +144,121 @@ void main() {
     await tester.pump();
   }
 
-  testWidgets('4 · speaking with no words: said at 3 s, and that the audio is '
-      'kept at 6 s', (tester) async {
+  testWidgets('a streamed take shows no words while it is spoken, and its '
+      'final text is sent once at the stop', (tester) async {
     await open(tester);
     await tester.tap(mic);
     await tester.pump();
-    await talk(tester, 3100);
-    expect(find.text('hearing you · no words yet'), findsOneWidget);
-    expect(find.text('hearing you…'), findsOneWidget);
-    await talk(tester, 3000);
-    expect(find.text('no words yet · audio is kept'), findsOneWidget);
-    voice.clear();
+    expect(face(tester), VoiceMicFace.listening);
+    await talk(tester, 1400);
+    backend.socket
+      ..partial('Sửa lỗi đăng nhập,', isFinal: true, end: 0.3)
+      ..partial('rồi chạy');
     await tester.pump();
+    expectNoWords();
+    expect(face(tester), VoiceMicFace.listening);
+
+    await tester.tap(mic);
+    await tester.pump();
+    expect(backend.socket.said, ['finalize']);
+    backend.socket.done('Sửa lỗi đăng nhập, rồi chạy lại.');
+    await settle(tester);
+
+    expect(messages(), ['Sửa lỗi đăng nhập, rồi chạy lại.']);
+    expect(batch.calls, isEmpty);
+    expectNoWords();
+    await tester.pump(const Duration(seconds: 2));
+    expect(messages(), hasLength(1));
   });
 
-  testWidgets('5 · no sound from the mic, while the take runs', (tester) async {
+  /// The status line above the mic, if anything is on it.
+  final statusLine = find.byWidgetPredicate(
+    (widget) => widget.runtimeType.toString() == '_StatusLine',
+  );
+
+  for (final (name, record) in <(String, Future<void> Function(WidgetTester))>[
+    (
+      'a socket lost mid-take',
+      (tester) async {
+        await talk(tester, 500);
+        backend.socket.drop();
+        await tester.pump();
+        await talk(tester, 3000);
+      },
+    ),
+    ('a long take with a voice and no words', (tester) => talk(tester, 6100)),
+    ('a dead mic from the start', (tester) => talk(tester, 6100, amplitude: 0)),
+  ]) {
+    testWidgets('$name: no line while the take records', (tester) async {
+      await open(tester);
+      await tester.tap(mic);
+      await tester.pump();
+      await record(tester);
+      expect(voice.status, VoiceInputStatus.listening);
+      expect(voice.notice, isNull);
+      expect(statusLine, findsNothing);
+      expect(face(tester), VoiceMicFace.listening);
+      voice.clear();
+      await tester.pump();
+    });
+  }
+
+  testWidgets('a dead mic says so at the stop, and keeps nothing', (
+    tester,
+  ) async {
     await open(tester);
     await tester.tap(mic);
     await tester.pump();
     await talk(tester, 3100, amplitude: 0);
+    await tester.tap(mic);
+    await settle(tester);
     expect(
       find.text('no sound from the mic · check its input'),
       findsOneWidget,
     );
-    expect(find.text('listening…'), findsOneWidget);
-    voice.clear();
-    await tester.pump();
+    expect(statusLine, findsOneWidget);
+    expect(voice.kept, isNull);
+    expect(messages(), isEmpty);
+    await tester.pump(VoiceInputController.noticeLinger);
   });
 
-  testWidgets('6 · the network drops: live words paused at once, the whole '
-      'take kept at the stop; Copy, then Retry sends it', (tester) async {
-    final copied = <String>[];
-    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-      SystemChannels.platform,
-      (call) async {
-        if (call.method == 'Clipboard.setData') {
-          copied.add((call.arguments as Map)['text'] as String);
-        }
-        return null;
-      },
-    );
+  testWidgets('offline at the stop: its line and the retry face; a tap sends '
+      'it, once', (tester) async {
     await open(tester);
-    await startSaying(tester, 'Sửa lỗi đăng nhập trên trang web,');
+    await startSaying(tester, 'một hai');
     backend.socket.drop();
-    await tester.pump();
-    expect(find.text('live words paused · still recording'), findsOneWidget);
-
     await talk(tester, 500);
     batch.error = offline;
     await tester.tap(mic);
     await settle(tester);
 
     expect(messages(), isEmpty);
-    expect(find.text('offline · the whole take is kept'), findsOneWidget);
-    expect(find.text('heard so far'), findsOneWidget);
-    expect(find.text('Sửa lỗi đăng nhập trên trang web,'), findsOneWidget);
-    expect(button('Delete'), findsOneWidget);
-
-    await tester.tap(button('Copy'));
-    await tester.pump();
-    expect(copied, ['Sửa lỗi đăng nhập trên trang web,']);
-    expect(find.text('Copied'), findsOneWidget);
-    await tester.pump(const Duration(seconds: 2));
+    expect(find.text('offline · tap the mic to send'), findsOneWidget);
+    expect(face(tester), VoiceMicFace.retry);
+    // The line stays while the take is kept.
+    await tester.pump(VoiceInputController.noticeLinger * 2);
+    expect(find.text('offline · tap the mic to send'), findsOneWidget);
 
     batch
       ..error = null
-      ..replies.add('Sửa lỗi đăng nhập trên trang web, rồi chạy lại các test.');
-    await tester.tap(button('Retry'));
-    await settle(tester);
-    expect(messages(), [
-      'Sửa lỗi đăng nhập trên trang web, rồi chạy lại các test.',
-    ]);
-    expect(find.text('offline · the whole take is kept'), findsNothing);
-    await tester.pump(const Duration(seconds: 2));
-    expect(card, findsNothing);
-  });
-
-  for (final (why, fail) in <(String, void Function(FakeVoiceStreamBackend))>[
-    ('no sign-in', (backend) => backend.tokenFails = true),
-    ('no upgrade', (backend) => backend.readyAtOnce = false),
-    ('no ready', (backend) => backend.neverReady = true),
-  ]) {
-    testWidgets('6 · live words that never start ($why): paused, said at '
-        'once', (tester) async {
-      fail(backend);
-      await open(tester);
-      await tester.tap(mic);
-      // Within the open and ready waits, and no buffer to wake the page.
-      for (var i = 0; i < 45; i++) {
-        await tester.pump(const Duration(milliseconds: 100));
-      }
-      expect(find.text('live words paused · still recording'), findsOneWidget);
-      voice.clear();
-      await tester.pump();
-    });
-  }
-
-  testWidgets('too many takes is said while the take runs, not as paused', (
-    tester,
-  ) async {
-    backend.refusals.add(429);
-    await open(tester);
+      ..pending = Completer<String>();
     await tester.tap(mic);
     await tester.pump();
-    await tester.pump();
-    expect(find.text('too many takes · wait a minute'), findsOneWidget);
-    expect(find.text('live words paused · still recording'), findsNothing);
-    voice.clear();
-    await tester.pump();
-  });
+    // The kept take heard again: the mic busy, and no line.
+    expect(face(tester), VoiceMicFace.busy);
+    expect(find.text('offline · tap the mic to send'), findsNothing);
+    expectNoWords();
 
-  testWidgets('8 · swipe down to cancel, Undo, then Send: sent once', (
-    tester,
-  ) async {
-    await open(tester);
-    await startSaying(tester, 'chạy lại các test');
-    await tester.drag(mic, const Offset(0, 60));
-    await tester.pump();
-    await tester.pump();
-
-    expect(messages(), isEmpty);
-    expect(card, findsNothing);
-    expect(find.text('cancelled'), findsOneWidget);
-    await tester.tap(button('Undo'));
-    await tester.pump();
-
-    expect(find.text('back · not sent'), findsOneWidget);
-    expect(find.text('kept · not sent'), findsOneWidget);
-    expect(find.text('chạy lại các test'), findsOneWidget);
-    batch.replies.add('chạy lại các test');
-    await tester.tap(button('Send'));
+    batch.pending!.complete('một hai ba');
     await settle(tester);
-    expect(messages(), ['chạy lại các test']);
-    await tester.pump(const Duration(seconds: 2));
-  });
-
-  testWidgets('8 · after Undo, a tap on the mic sends the take, once', (
-    tester,
-  ) async {
-    await open(tester);
-    await startSaying(tester, 'chạy lại các test');
-    await tester.drag(mic, const Offset(0, 60));
-    await tester.pump();
-    await tester.pump();
-    await tester.tap(button('Undo'));
-    await tester.pump();
-    expect(find.text('back · not sent'), findsOneWidget);
-
-    batch.replies.add('chạy lại các test');
-    await tester.tap(mic);
-    await settle(tester);
-    expect(messages(), ['chạy lại các test']);
+    expect(messages(), ['một hai ba']);
     expect(recorder.starts, 1, reason: 'no new take was started');
+    expect(voice.kept, isNull);
     await tester.pump(const Duration(seconds: 2));
   });
 
-  testWidgets('8 · without Undo, the take goes after 5 s', (tester) async {
-    await open(tester);
-    await startSaying(tester, 'không gửi');
-    await tester.drag(mic, const Offset(0, 60));
-    await tester.pump();
-    expect(button('Undo'), findsOneWidget);
-    await tester.pump(VoiceInputController.noticeLinger);
-    await tester.pump();
-    expect(button('Undo'), findsNothing);
-    expect(find.text('cancelled'), findsNothing);
-    expect(voice.kept, isNull);
-    expect(messages(), isEmpty);
-  });
-
-  testWidgets("9 · couldn't transcribe: audio kept, Delete or Retry without "
-      'speaking again', (tester) async {
+  testWidgets("couldn't transcribe: its line and the retry face; a tap sends "
+      'it, once', (tester) async {
     await open(tester);
     await tester.tap(mic);
     await tester.pump();
@@ -306,129 +268,23 @@ void main() {
     await tester.tap(mic);
     await settle(tester);
 
-    expect(find.text("couldn't transcribe · audio kept"), findsOneWidget);
-    expect(find.text('take 0:00'), findsOneWidget);
-    expect(find.text('0:00 of speech · kept on this phone'), findsOneWidget);
-    expect(button('Copy'), findsNothing, reason: 'nothing heard to copy');
-
-    await tester.tap(button('Delete'));
-    await tester.pump();
-    expect(card, findsNothing);
-    expect(find.text("couldn't transcribe · audio kept"), findsNothing);
+    expect(find.text("couldn't transcribe · tap the mic"), findsOneWidget);
+    expect(face(tester), VoiceMicFace.retry);
     expect(messages(), isEmpty);
-  });
-
-  testWidgets('the mic on a kept take is its Retry', (tester) async {
-    await open(tester);
-    await startSaying(tester, 'một hai');
-    backend.socket.drop();
-    await talk(tester, 500);
-    batch.error = offline;
-    await tester.tap(mic);
-    await settle(tester);
-    expect(voice.kept, isNotNull);
 
     batch
-      ..error = null
-      ..replies.add('một hai ba');
+      ..fails = false
+      ..replies.add('chạy lại các test');
     await tester.tap(mic);
     await settle(tester);
-    expect(messages(), ['một hai ba']);
+    expect(messages(), ['chạy lại các test']);
     expect(recorder.starts, 1, reason: 'no new take was started');
+    expect(find.text("couldn't transcribe · tap the mic"), findsNothing);
     await tester.pump(const Duration(seconds: 2));
   });
 
-  testWidgets('after no words heard, the mic starts a new take, which '
-      'replaces the kept one', (tester) async {
-    await open(tester);
-    await tester.tap(mic);
-    await tester.pump();
-    await talk(tester, 600);
-    await tester.tap(mic);
-    backend.socket.done('');
-    await settle(tester);
-    expect(find.text('no words heard · audio is kept'), findsOneWidget);
-    expect(button('Retry'), findsOneWidget);
-
-    await tester.tap(mic);
-    await tester.pump();
-    expect(voice.status, VoiceInputStatus.listening);
-    expect(recorder.starts, 2);
-    expect(voice.kept, isNull);
-    voice.clear();
-    await tester.pump();
-  });
-
-  testWidgets('after too many takes, the mic starts a new take', (
-    tester,
-  ) async {
-    backend.refusals.add(429);
-    await open(tester);
-    await tester.tap(mic);
-    await tester.pump();
-    await talk(tester, 500);
-    await tester.tap(mic);
-    await settle(tester);
-    expect(voice.kept?.why, VoiceKeptWhy.refused);
-
-    await tester.tap(mic);
-    await tester.pump();
-    expect(voice.status, VoiceInputStatus.listening);
-    expect(recorder.starts, 2);
-    expect(batch.calls, isEmpty);
-    voice.clear();
-    await tester.pump();
-  });
-
-  testWidgets('the long wait of a second try has its line on the card', (
-    tester,
-  ) async {
-    await open(tester);
-    await tester.tap(mic);
-    await tester.pump();
-    await talk(tester, 1500);
-    expect(find.text('hearing you…'), findsOneWidget);
-    backend.socket.drop();
-    batch.offersFallback = true;
-    final first = batch.pending = Completer<String>();
-    await tester.tap(mic);
-    await tester.pump();
-    // The first answer is empty; the second try is held open.
-    batch.pending = Completer<String>();
-    first.complete('');
-    await tester.pump();
-    await tester.pump();
-
-    expect(find.byKey(const ValueKey('voice-captions-wait')), findsOneWidget);
-    expect(
-      find.textContaining(RegExp(r'^trying again · \d:\d\d · audio is kept$')),
-      findsOneWidget,
-    );
-    // Said on the card, not again on the line under it.
-    expect(find.text('trying again · audio is kept'), findsNothing);
-    // The recording is over: the card does not say it hears anyone.
-    expect(find.text('hearing you…'), findsNothing);
-    expect(find.text('listening…'), findsNothing);
-    voice.cancel();
-    await tester.pump(VoiceInputController.noticeLinger);
-  });
-
-  testWidgets('too many takes: said, and the take kept', (tester) async {
-    backend.refusals.add(429);
-    await open(tester);
-    await tester.tap(mic);
-    await tester.pump();
-    await talk(tester, 500);
-    await tester.tap(mic);
-    await settle(tester);
-    expect(find.text('too many takes · wait a minute'), findsOneWidget);
-    expect(button('Retry'), findsOneWidget);
-    expect(batch.calls, isEmpty);
-  });
-
-  testWidgets('the app leaving ends the take: kept with Retry, nothing sent', (
-    tester,
-  ) async {
+  testWidgets('the app leaving ends the take: its line, nothing sent by '
+      'itself; a tap sends it, once', (tester) async {
     await open(tester);
     await startSaying(tester, 'một hai ba');
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
@@ -437,16 +293,172 @@ void main() {
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await settle(tester);
+    await tester.pump(VoiceInputController.noticeLinger * 2);
 
     expect(messages(), isEmpty);
-    expect(find.text('take interrupted · audio is kept'), findsOneWidget);
-    expect(find.text('một hai ba'), findsOneWidget);
-    expect(button('Retry'), findsOneWidget);
+    expect(find.text('take interrupted · tap the mic to send'), findsOneWidget);
+    expect(face(tester), VoiceMicFace.retry);
+    expectNoWords();
+
+    batch.replies.add('một hai ba');
+    await tester.tap(mic);
+    await settle(tester);
+    expect(messages(), ['một hai ba']);
+    expect(batch.calls.single.fallback, isFalse);
+    await tester.pump(const Duration(seconds: 2));
   });
 
-  testWidgets('VoiceOver: the buttons say what they do, and the line is '
-      'announced', (tester) async {
-    final semantics = tester.ensureSemantics();
+  testWidgets('no words after the second try: its line, nothing kept; a tap '
+      'starts a new take', (tester) async {
+    await open(tester);
+    await tester.tap(mic);
+    await tester.pump();
+    await talk(tester, 600);
+    final again = batch.pending = Completer<String>();
+    await tester.tap(mic);
+    backend.socket.done('');
+    await settle(tester);
+
+    // The second try: its line, and the mic busy.
+    expect(find.text('trying again · audio is kept'), findsOneWidget);
+    expect(face(tester), VoiceMicFace.busy);
+    expect(batch.calls.single.fallback, isTrue);
+
+    again.complete('');
+    await settle(tester);
+    expect(find.text('no words heard'), findsOneWidget);
+    expect(voice.kept, isNull);
+    expect(face(tester), VoiceMicFace.talk);
+
+    await tester.tap(mic);
+    await tester.pump();
+    expect(voice.status, VoiceInputStatus.listening);
+    expect(recorder.starts, 2);
+    expect(messages(), isEmpty);
+    voice.clear();
+    await tester.pump();
+  });
+
+  for (final (name, refuse, line) in <(String, void Function(), String)>[
+    (
+      'too many takes',
+      () => backend.refusals.add(429),
+      'too many takes · wait a minute',
+    ),
+    (
+      'a spent day',
+      () => backend.socket.say({
+        'type': 'error',
+        'code': 'DAILY_VOICE_LIMIT_REACHED',
+        'resetAt': DateTime(2026, 12, 20, 7, 5).toUtc().toIso8601String(),
+      }),
+      'voice limit reached · resets 07:05',
+    ),
+  ]) {
+    testWidgets('$name: no line while the take records; at the stop its line, '
+        'nothing kept; a tap starts a new take', (tester) async {
+      await open(tester);
+      if (name == 'too many takes') refuse();
+      await tester.tap(mic);
+      await tester.pump();
+      if (name != 'too many takes') refuse();
+      await talk(tester, 500);
+      expect(find.text(line), findsNothing);
+
+      await tester.tap(mic);
+      await settle(tester);
+      expect(find.text(line), findsOneWidget);
+      expect(voice.kept, isNull);
+      expect(batch.calls, isEmpty);
+      expect(face(tester), VoiceMicFace.talk);
+
+      await tester.tap(mic);
+      await tester.pump();
+      expect(voice.status, VoiceInputStatus.listening);
+      expect(recorder.starts, 2);
+      expect(messages(), isEmpty);
+      voice.clear();
+      await tester.pump();
+    });
+  }
+
+  for (final (name, refusal, line) in <(String, VoiceLimitException, String)>[
+    (
+      'too many takes',
+      VoiceLimitException('Too many voice clips', daily: false),
+      'too many takes · wait a minute',
+    ),
+    (
+      'a spent day',
+      VoiceLimitException(
+        'Daily voice limit reached',
+        daily: true,
+        resetAt: DateTime(2026, 12, 20, 7, 5),
+      ),
+      'voice limit reached · resets 07:05',
+    ),
+  ]) {
+    testWidgets('$name from the batch path, the stream failed: its line at the '
+        'stop, nothing kept', (tester) async {
+      await open(tester);
+      await tester.tap(mic);
+      await tester.pump();
+      await talk(tester, 500);
+      backend.socket.say({'type': 'error', 'code': 'UPSTREAM_FAILED'});
+      batch.error = refusal;
+      await tester.tap(mic);
+      await settle(tester);
+
+      expect(find.text(line), findsOneWidget);
+      expect(voice.kept, isNull);
+      expect(face(tester), VoiceMicFace.talk);
+      expect(messages(), isEmpty);
+      await tester.pump(VoiceInputController.noticeLinger);
+    });
+  }
+
+  testWidgets('a swipe down while listening drops the take: nothing sent, no '
+      'line, nothing kept', (tester) async {
+    await open(tester);
+    await startSaying(tester, 'không gửi');
+    await tester.drag(mic, const Offset(0, 60));
+    await settle(tester);
+
+    expect(messages(), isEmpty);
+    expect(voice.kept, isNull);
+    expect(voice.notice, isNull);
+    expect(find.text('cancelled'), findsNothing);
+    expect(find.text('Undo'), findsNothing);
+    expect(face(tester), VoiceMicFace.talk);
+    expect(backend.socket.said, ['close']);
+    await tester.pump(VoiceInputController.noticeLinger);
+    expect(voice.kept, isNull);
+  });
+
+  testWidgets('a swipe down during the second try drops the take: nothing '
+      'sent, nothing kept', (tester) async {
+    await open(tester);
+    await tester.tap(mic);
+    await tester.pump();
+    await talk(tester, 600);
+    batch.pending = Completer<String>();
+    await tester.tap(mic);
+    backend.socket.done('');
+    await settle(tester);
+    expect(find.text('trying again · audio is kept'), findsOneWidget);
+
+    await tester.drag(mic, const Offset(0, 60));
+    await settle(tester);
+    expect(batch.calls.last.cancel.isCancelled, isTrue);
+    expect(find.text('trying again · audio is kept'), findsNothing);
+    expect(voice.kept, isNull);
+    expect(voice.notice, isNull);
+    expect(messages(), isEmpty);
+    expect(face(tester), VoiceMicFace.talk);
+  });
+
+  testWidgets("a swipe down on a kept take's retry face deletes it, and its "
+      'line', (tester) async {
     await open(tester);
     await startSaying(tester, 'một hai');
     backend.socket.drop();
@@ -454,68 +466,14 @@ void main() {
     batch.error = offline;
     await tester.tap(mic);
     await settle(tester);
+    expect(face(tester), VoiceMicFace.retry);
 
-    for (final label in ['Delete', 'Copy', 'Retry']) {
-      final node = tester.getSemantics(button(label));
-      expect(node.label, label);
-      expect(node.flagsCollection.isButton, isTrue);
-    }
-    final line = tester.getSemantics(
-      find.text('offline · the whole take is kept'),
-    );
-    expect(line.flagsCollection.isLiveRegion, isTrue);
-    semantics.dispose();
+    await tester.drag(mic, const Offset(0, 60));
+    await settle(tester);
+    expect(voice.kept, isNull);
+    expect(find.text('offline · tap the mic to send'), findsNothing);
+    expect(face(tester), VoiceMicFace.talk);
+    expect(messages(), isEmpty);
+    expect(batch.calls, hasLength(1), reason: 'nothing was heard again');
   });
-
-  for (final light in [false, true]) {
-    testWidgets('${light ? 'light' : 'dark'}: the words read on the card', (
-      tester,
-    ) async {
-      if (light) {
-        AppTheme.palette.value = HarnessPalette.paper;
-        AppTheme.brightness.value = Brightness.light;
-        AppTheme.terminalPaletteOverride.value = HarnessPalette.paper;
-      }
-      addTearDown(() {
-        AppTheme.palette.value = HarnessPalette.graphite;
-        AppTheme.brightness.value = Brightness.dark;
-        AppTheme.terminalPaletteOverride.value = null;
-      });
-      await open(tester);
-      await tester.tap(mic);
-      await tester.pump();
-      await talk(tester, 300);
-      backend.socket
-        ..partial('Sửa lỗi,', isFinal: true, end: 0.3)
-        ..partial('rồi chạy');
-      await tester.pump();
-
-      final box = tester.widget<DecoratedBox>(
-        find.descendant(of: card, matching: find.byType(DecoratedBox)).first,
-      );
-      final ground = (box.decoration as BoxDecoration).color!;
-      expect(ground.computeLuminance() > .5, light);
-      final words = tester.widget<RichText>(
-        find.descendant(
-          of: find.byKey(const ValueKey('voice-captions-words')),
-          matching: find.byType(RichText),
-        ),
-      );
-      // The text's own span, under the one the default style wraps it in.
-      final span = (words.text as TextSpan).children!.single as TextSpan;
-      final settled = span.style!.color!;
-      final unsettled = (span.children!.last as TextSpan).style!.color!;
-      // Settled words at body contrast; the open ones faint but still readable.
-      expect(_contrast(settled, ground), greaterThan(7));
-      expect(_contrast(unsettled, ground), greaterThan(4.5));
-      voice.clear();
-      await tester.pump();
-    });
-  }
-}
-
-double _contrast(Color a, Color b) {
-  final la = a.computeLuminance(), lb = b.computeLuminance();
-  final hi = la > lb ? la : lb, lo = la > lb ? lb : la;
-  return (hi + 0.05) / (lo + 0.05);
 }

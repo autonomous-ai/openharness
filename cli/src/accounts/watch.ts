@@ -73,7 +73,10 @@ interface Followed {
   stoppedAt?: number
 }
 
-export function createStopWatch({ onStop, onAsked, log: write }: {
+export function createStopWatch({ onRead, onStop, onAsked, log: write }: {
+  /** What a look read, before any stop in it is told, with the one that the agent's last turn ended at: also one that is told already, or
+   *  too old to tell. Null where those lines end in none: they may say nothing of a turn. */
+  onRead(row: AgentView, lines: readonly string[], last: FoundStop | null): void
   /** Each stop once. Of a guest's agent `stop` is null: the account is the owner's to change. Its reset may have passed, as
    *  when the computer slept: the agent is still stopped and rings, and `counts` (rules.ts) says whether more follows. Not
    *  waited for, and one that fails is not told again: how far it got isn't known here. */
@@ -82,12 +85,18 @@ export function createStopWatch({ onStop, onAsked, log: write }: {
    *  written by now. */
   onAsked(agentId: string, at: number): void
   log(line: string): void
-}): { row(row: AgentView): void; ended(agentId: string): void; close(): void } {
+}): {
+  row(row: AgentView): void
+  /** Looks at those agents now, though their files are not quiet yet. Resolves once it has, and never rejects. */
+  lookNow(agentIds: readonly string[]): Promise<void>
+  ended(agentId: string): void
+  close(): void
+} {
   const agents = new Map<string, Followed>()
   /** To be looked at, one at a time: so one read is in memory at once, and hundreds of rows told together ask the disk one
    *  question at a time. One that doesn't answer is given up (answered.ts), and the next has its turn. */
   const due = new Set<Followed>()
-  let looking = false
+  let looking: Promise<void> | null = null
   let closed = false
   // One that cannot be written stops no look.
   const log = (line: string): void => { try { write(line) } catch { /* Nowhere to say it. */ } }
@@ -121,11 +130,11 @@ export function createStopWatch({ onStop, onAsked, log: write }: {
 
   function lookAt(agent: Followed): void {
     due.add(agent)
-    if (!looking) void lookAtDue()
+    // Begun after it is set, as it can end at once.
+    looking ??= Promise.resolve().then(lookAtDue)
   }
 
   async function lookAtDue(): Promise<void> {
-    looking = true
     try {
       for (const agent of due) {
         due.delete(agent)
@@ -133,7 +142,7 @@ export function createStopWatch({ onStop, onAsked, log: write }: {
         if (!transcript) continue
         try { await look(agent, transcript) } catch (error) { failed(agent, transcript, error) }
       }
-    } finally { looking = false }
+    } finally { looking = null }
   }
 
   async function look(agent: Followed, transcript: Transcript): Promise<void> {
@@ -167,6 +176,7 @@ export function createStopWatch({ onStop, onAsked, log: write }: {
       transcript.size = read.size
       transcript.next = read.next
       const found = stopIn(engine, agentId, read.lines, agent.row.model)
+      onRead(agent.row, read.lines, found && !isSources(agent.row, found) ? found : null)
       if (found) tell(agent, transcript, found)
       else if (agent.stoppedAt !== undefined) {
         const asked = lastAsked(engine, read.lines)
@@ -179,10 +189,8 @@ export function createStopWatch({ onStop, onAsked, log: write }: {
   }
 
   function tell(agent: Followed, { engine, since }: Transcript, found: FoundStop): void {
-    const { at, quota, stop } = found, which = whichStop(engine, at), { forkedFrom, registeredAt, boundAt } = agent.row
-    if (agent.told.includes(which)) return
-    // What a fork's file holds from before the fork is its source's, as for its tokens (lib/agentTokenUsage.ts).
-    if (forkedFrom && at < registeredAt) return
+    const { at, quota, stop } = found, which = whichStop(engine, at), { registeredAt, boundAt } = agent.row
+    if (agent.told.includes(which) || isSources(agent.row, found)) return
     // A new conversation's first prompt can be refused before the core says which file is its own, also in an agent opened
     // long ago. One that comes back has its old conversation, with no time until its engine has started.
     const grace = (boundAt ?? registeredAt) > since - MINUTE ? MINUTE : 0
@@ -275,6 +283,10 @@ export function createStopWatch({ onStop, onAsked, log: write }: {
       // Rows can come faster than the quiet is long, so one doesn't begin it again.
       if (!transcript.timer) soon(agent, transcript)
     },
+    async lookNow(agentIds) {
+      for (const agent of agentIds.map((agentId) => agents.get(agentId))) if (agent?.transcript) lookAt(agent)
+      await looking
+    },
     ended(agentId) {
       const agent = agents.get(agentId)
       if (agent) drop(agent)
@@ -287,6 +299,9 @@ export function createStopWatch({ onStop, onAsked, log: write }: {
     },
   }
 }
+
+/** What a fork's file holds from before the fork is its source's, as for its tokens (lib/agentTokenUsage.ts). */
+const isSources = ({ forkedFrom, registeredAt }: AgentView, { at }: FoundStop): boolean => !!forkedFrom && at < registeredAt
 
 /** The whole lines of the file from [from] on, where a line begins, TAIL_BYTES of it at most, and where it was read to. The
  *  first may be cut. A file that is shorter by now, or has no line end before [from] any more, was cut, and is read from its

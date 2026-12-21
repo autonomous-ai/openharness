@@ -52,7 +52,7 @@ describe("the pages and skill agents read", () => {
   });
 
   // The agent commands each page must teach, and where each command's usage (its options) is written.
-  const AGENT_VERBS = ["whoami", "ps", "new", "wait", "show", "send", "close"];
+  const AGENT_VERBS = ["whoami", "ps", "new", "wait", "show", "send", "close", "accounts", "switch"];
   const usageSources: Record<string, [string, string]> = {
     whoami: ["cli/src/agentClient/commands.ts", "WHOAMI_USAGE"],
     ps: ["cli/src/agentClient/readUsage.ts", "PS_USAGE"],
@@ -61,6 +61,8 @@ describe("the pages and skill agents read", () => {
     close: ["cli/src/agentClient/commands.ts", "CLOSE_USAGE"],
     new: ["cli/src/lib/newCommand.ts", "NEW_USAGE"],
     send: ["cli/src/messages/command.ts", "SEND_USAGE"],
+    accounts: ["cli/src/agentClient/accounts.ts", "ACCOUNTS_USAGE"],
+    switch: ["cli/src/agentClient/switch.ts", "SWITCH_USAGE"],
   };
   /** The options a verb's usage names: every `--word` from `export const X` to the next export. */
   function usageFlags(verb: string): Set<string> {
@@ -80,7 +82,8 @@ describe("the pages and skill agents read", () => {
   function agentCalls(text: string, html: boolean): Array<{ verb: string; flags: string[]; line: string }> {
     const calls: Array<{ verb: string; flags: string[]; line: string }> = [];
     for (const code of codeIn(text, html)) {
-      for (const m of code.matchAll(/(?:^|[\s;&|(])harness ([a-z][a-z-]*)([^\n]*)/gm)) {
+      // A line of the guide names two: each has its own options.
+      for (const m of code.matchAll(/(?:^|[\s;&|(])harness ([a-z][a-z-]*)([^\n]*?)(?=[\s;&|(]harness [a-z]|$)/gm)) {
         if (!AGENT_VERBS.includes(m[1]) && m[1] !== "whoami") continue;
         const rest = m[2].split(/\s--\s|&&|\|\||;|\|/)[0];
         calls.push({ verb: m[1], flags: [...rest.matchAll(/(?:^|[\s[(|])(--[a-z][a-z-]*)/g)].map((f) => f[1]), line: `harness ${m[1]}${m[2]}` });
@@ -119,6 +122,12 @@ describe("the pages and skill agents read", () => {
   ] as const)("%s names machines with --machine, never @", (_, text, html) => {
     // `harness new claude @office` became a project called "@office" on this machine; the CLI refuses it (#1333).
     for (const call of agentCalls(text, html)) expect(call.line.split(/\s--\s/)[0], call.line).not.toMatch(/\s@[A-Za-z]/);
+  });
+
+  it.each([["/agents", page], ["/llms.txt", llms], ["SKILL.md", skill]] as const)("%s names the accounts' tools, says a switch is for Claude Code, and never asks for an email", (_, text) => {
+    for (const tool of ["harness_accounts", "harness_switch"]) expect(text).toContain(tool);
+    expect(text).toContain("Codex agents can't be switched yet");
+    expect(text).not.toMatch(/e-?mail/i);
   });
 
   it("gives the exit codes the agent commands return", () => {
