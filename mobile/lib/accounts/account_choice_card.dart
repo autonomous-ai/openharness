@@ -184,7 +184,11 @@ class _AccountChoiceCardState extends State<AccountChoiceCard> {
           (label: kUseCodex, isMain: true, act: () => widget.onUseCodex(agent)),
         leave,
       ],
-      AgentAccountShow.waiting => [tap(kCancelSwitch, SwitchTap.cancel)],
+      AgentAccountShow.waiting => [
+        if (choice.engine.switchesAgents)
+          tap(nowLabel(state.uncounted ? null : state.commands), SwitchTap.now),
+        tap(kCancelSwitch, SwitchTap.cancel),
+      ],
       AgentAccountShow.moving || AgentAccountShow.moved => const [],
       AgentAccountShow.refused => switch (state.why) {
         SwitchWhy.labRefused => [tap(goBackLabel(choice.from), SwitchTap.back)],

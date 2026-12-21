@@ -137,6 +137,50 @@ void main() {
     },
   );
 
+  test('a switch made at once says it stopped the turn, and what outlived it (#5869)', () {
+    final waiting = _agent({'show': 'waiting', 'to': 'lab', 'commands': 2})
+        .accountState!;
+    expect(
+      (waiting.commands, waiting.mayEnd, waiting.uncounted),
+      (2, 2, false),
+    );
+    // Where its commands can't be counted (Windows).
+    final uncounted = _agent({
+      'show': 'waiting',
+      'to': 'lab',
+      'uncounted': true,
+    }).accountState!;
+    expect((uncounted.uncounted, uncounted.mayEnd), (true, 0));
+    expect(uncounted.withTo('other').uncounted, isTrue);
+    final moved = _agent({
+      'show': 'moved',
+      'from': 'work',
+      'to': 'lab',
+      'stoppedTurn': true,
+      'commands': 2,
+      'survivors': 1,
+    }).accountState!;
+    expect((moved.stoppedTurn, moved.commands, moved.survivors), (true, 2, 1));
+    expect(moved.withTo('other').stoppedTurn, isTrue);
+    expect(moved.withTo('other').survivors, 1);
+    // An older Harness says neither, and what can't be read is none: a switch that went through is then no row (#5852).
+    for (final said in const <Map<String, Object?>>[
+      {'show': 'moved'},
+      {'show': 'moved', 'stoppedTurn': 'yes', 'survivors': -1},
+      {'show': 'moved', 'stoppedTurn': 1, 'survivors': '2', 'uncounted': 'yes'},
+    ]) {
+      expect(_agent(said).accountState, isNull, reason: '$said');
+    }
+    bool same(Object? a, Object? b) =>
+        AppNotifier.agentsEqual([_agent(a)], [_agent(b)]);
+    const plain = {'show': 'moved', 'to': 'lab'};
+    const now = {...plain, 'stoppedTurn': true};
+    expect(same(plain, now), isFalse);
+    expect(same(now, {...now, 'survivors': 1}), isFalse);
+    const waits = {'show': 'waiting', 'to': 'lab'};
+    expect(same(waits, {...waits, 'uncounted': true}), isFalse);
+  });
+
   test('it stays with the agent through a change of something else', () {
     final agent = _agent(_choice);
     expect(agent.copyWith(name: 'Other').accountState, agent.accountState);
