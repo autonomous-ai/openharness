@@ -280,6 +280,15 @@ describe("the judge's profile", () => {
     }
   })
 
+  it('is refused by a relative path, even one that leads to an account folder from here: the judge runs in another folder', () => {
+    vi.spyOn(process, 'cwd').mockReturnValue(accounts())
+    for (const at of ['1', './1', '../claude-profiles/1']) {
+      vi.stubEnv('JUDGE_CLAUDE_CONFIG_DIR', at)
+      expect(() => judgeEnv(), at).toThrow(NOT_ACCOUNT)
+    }
+    vi.restoreAllMocks()
+  })
+
   it('still needs a session profile the guard allows', () => {
     vi.stubEnv('JUDGE_CLAUDE_CONFIG_DIR', join(accounts(), '1'))
     vi.stubEnv('CLAUDE_CONFIG_DIR', join(root, 'home', '.codex', 'p'))
