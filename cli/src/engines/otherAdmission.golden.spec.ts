@@ -128,15 +128,15 @@ describe('how the core admits a Hermes session and learns its home', () => {
 
     const registered: unknown[] = []
     const logs: string[] = []
-    // Per agent, the reason its delivery is held, as the core tells a client.
-    const holding = new Map<string, string>()
+    // The agents whose delivery is held, as the core tells a client.
+    const holding = new Set<string>()
     const log = vi.spyOn(console, 'log').mockImplementation((...args: unknown[]) => { logs.push(args.map(String).join(' ')) })
     let server: Server | null = null
     try {
       const started = await m.hookServer.startHookServer(0, {
         onRegistered: (entry) => { registered.push({ sessionId: entry.sessionId, engine: entry.engine, hermesHome: entry.hermesHome ?? null }) },
         onSessionEnd: () => {},
-        onAdmissionHeld: (agentId, reason) => { if (reason === undefined) holding.delete(agentId); else holding.set(agentId, reason) },
+        onAdmissionHeld: (agentId, reason) => { if (reason === undefined) holding.delete(agentId); else holding.add(agentId) },
       // This spec fakes the platform, so the real lookup of who is calling cannot run (lib/peerAccount.spec.ts tests it).
       }, { peerAccount: async () => true })
       server = started.server
@@ -182,7 +182,8 @@ describe('how the core admits a Hermes session and learns its home', () => {
         const homes = (registered as Array<{ hermesHome: string | null }>).flatMap(entry => entry.hermesHome ? [entry.hermesHome] : [])
         results.push([label, response.status, answer, [...registered], logs.filter((line) => line.startsWith('[hooks]'))
           .map(line => homes.reduce((named, known) => named.replace(`home=${hashOf(known)}`, `home=hashOf(${known})`), line))])
-        // Each case ends as its engine would: gone, its held delivery goes stale at its next retry and stops logging.
+        // Each case ends as its engine would: gone, its held delivery goes stale at its next retry, and logs that before
+        // the next case clears the log.
         expect(await removeRegistryAgent(m.registry.registry, agentId)).toBe(true)
         const ended = Date.now() + 10_000
         while (holding.has(agentId) && Date.now() < ended) await new Promise((resolve) => setTimeout(resolve, 20))
