@@ -682,10 +682,8 @@ export class DeviceLink {
   async rpc(type: string, payload: Record<string, unknown> = {}, machineId = '', options: { sealedOnly?: true; timeoutMs?: number } = {}): Promise<Record<string, unknown>> {
     if (options.sealedOnly && !this.opts.peer(machineId)) throw new Error(NOT_LINKED)
     const timeoutMs = options.timeoutMs ?? (type === 'agents_list' ? LIST_TIMEOUT_MS : RPC_TIMEOUT_MS)
-    const opening = this.now()
-    await this.opened(timeoutMs)
     // What the socket's opening took is the request's own time too; the handshake below has a time of its own.
-    const waitMs = timeoutMs - (this.now() - opening)
+    const waitMs = timeoutMs - await this.opened(timeoutMs)
     if (waitMs <= 0) throw new Error(NOT_CONNECTED)
     if (machineId) await this.establish(machineId)
     // Never in the clear to a linked machine: `send()` seals only for a session that is up, and one can go
@@ -724,16 +722,18 @@ export class DeviceLink {
    * The lane's socket open: at once when it is, else at its next opening, waited [ms] at most: heard, never polled. A
    * dial's attach syncs the account's other computers just before the cable host asks for the lane, and a send-only lane
    * is held as its sessions are started: failed then, a sync waited a minute for its next try. NOT_CONNECTED with no
-   * socket open in time.
+   * socket open in time. Says how long [ms] it waited: 0 for a socket already open, with no clock read, as two reads
+   * around no wait can straddle a millisecond and take it off a request's time (#5848).
    */
-  private opened(ms: number): Promise<void> {
-    if (this.ws?.readyState === WebSocket.OPEN) return Promise.resolve()
-    return new Promise<void>((resolve, reject) => {
+  private opened(ms: number): Promise<number> {
+    if (this.ws?.readyState === WebSocket.OPEN) return Promise.resolve(0)
+    const from = this.now()
+    return new Promise<number>((resolve, reject) => {
       const settle = (err?: Error): void => {
         clearTimeout(timer)
         unheard()
         this.openWaits.delete(settle)
-        if (err) reject(err); else resolve()
+        if (err) reject(err); else resolve(this.now() - from)
       }
       const timer = setTimeout(() => settle(new Error(NOT_CONNECTED)), ms)
       const unheard = this.onOpen(() => settle())

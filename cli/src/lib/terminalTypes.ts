@@ -229,6 +229,10 @@ export interface TerminalStreamSnapshot {
 export interface TerminalStreamSink {
   onData: (bytes: Uint8Array) => void
   onClose: (reason: string) => void
+  /** The pane's process was replaced in place, and its screen reset with no byte to say so: tmux's `respawn-pane`
+   *  clears the pane, homes the cursor and leaves the alternate screen, and a control client is sent only the new
+   *  process's output (#5842). The pty host draws its reset as output, and never calls this. */
+  onRespawn?: () => void
 }
 
 /** A live byte-oriented terminal stream. Implementations must preserve input/output order. */
