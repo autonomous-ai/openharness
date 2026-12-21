@@ -9,9 +9,12 @@
  * transcript (accounts/watch.ts).
  *
  * An agent that stops at its account's limit is offered the next account on its own row (`accountState`), by ids alone, as
- * a guest may see that row, and the same row says how its switch goes (accounts/switcher.ts).
+ * a guest may see that row, and the same row says how its switch goes (accounts/switcher.ts). With the automatic setting on
+ * (`switch_accounts`, lib/agentSettings.ts) it takes that account by itself, and the other agents on that account follow it
+ * (accounts/automatic.ts).
  */
 import { createAdding } from '../accounts/adding.js'
+import { createAutomatic } from '../accounts/automatic.js'
 import { createAskByLabel, stillOn } from '../accounts/askByLabel.js'
 import { accountOf, createChoices, type Choice } from '../accounts/choices.js'
 import { accountMachines, isLinked } from '../accounts/computers.js'
@@ -21,7 +24,7 @@ import { createExchange, type ExchangeDeps } from '../accounts/exchange.js'
 import { readSettings } from '../accounts/files.js'
 import { createFolders, type FoldersDeps } from '../accounts/folders.js'
 import { createIdentities } from '../accounts/identity.js'
-import { createLabels } from '../accounts/labels.js'
+import { agentsOn, createLabels } from '../accounts/labels.js'
 import { offeredFolders, type Offered } from '../accounts/offered.js'
 import { newest, untilOf } from '../accounts/rules.js'
 import { isName, nameOf } from '../accounts/shared.js'
@@ -35,8 +38,10 @@ import { createStopWatch } from '../accounts/watch.js'
 import { openDaemon, whereFor, type Daemon } from '../agentClient/daemon.js'
 import type { AgentView, Asker, CoreApi, ServiceRequest, ServiceRequests } from '../core/api.js'
 import { accountHome } from '../lib/accountHome.js'
+import { agentSettingsPath, readAgentSettings } from '../lib/agentSettings.js'
 import { errorKind } from '../lib/log.js'
 import { loginShellAnswers } from '../lib/loginShellEnv.js'
+import { watchSettingFile } from '../messages/settingWatch.js'
 import { tellLimits } from './devicesLimits.js'
 import { internalOnThrow } from './requestErrors.js'
 
@@ -74,6 +79,8 @@ export interface AccountsDeps extends Pick<ExchangeDeps, 'machines' | 'linked' |
   tellDials(): Promise<void>
   home: string
   now(): number
+  /** How a change of the setting's file is heard (messages/settingWatch.ts). */
+  watchSetting(path: string, changed: () => void): () => void
 }
 
 /** What is known of one account since the service started: who is signed in, and the last reading taken here of it. */
@@ -88,6 +95,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     local = () => openDaemon(whereFor(undefined)),
     tellDials = () => tellLimits(core.dataDir),
     machines = () => accountMachines(), linked = isLinked, open = (machineId: string) => openDaemon(whereFor(undefined), machineId),
+    watchSetting = watchSettingFile,
   } = deps
   // The core's own id, as the usage service has it: an account by another id is one that usage_read doesn't know.
   // A login shell that failed or was slow is no error: all here go by what this process knows until it is asked again, a
@@ -127,8 +135,10 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     identity: (account) => readNow(account), reading,
     commands: async (row) => (await door.look(row)).commands,
     changed: (agentId) => {
+      const choice = choices.at(agentId), row = running.get(agentId)
+      // Before the row shows it, so that it shows the switch.
+      if (row && choice?.state.to && offers(choice, choice.state.to) && settingNow()) automatic.stop(row, choice.stop)
       mark(agentId)
-      const choice = choices.at(agentId)
       if (!choice || choice.state.show !== 'choice' || choice.state.why || !choice.state.to || offeredStop.get(agentId) === choice.stop.id) return
       offeredStop.set(agentId, choice.stop.id)
       countStop('offered', choice.stop)
@@ -187,6 +197,13 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     ended: (agentId) => { void turnEnded(agentId) },
     rests: (agentId) => { switcher.rests(agentId) },
     caughtUp: () => { void goOn() },
+  })
+  /** The ends of the turns of the agents the automatic setting waits for, on a line of their own. */
+  let movesTurns: ReturnType<typeof createTurnWatch> | undefined
+  const automatic = createAutomatic({
+    switcher, now, log: (line) => { console.log(line) },
+    agents: agentsOf, look: (row) => door.look(row), cooldowns: (at) => store.cooldowns(at), pickedAt: (agentId) => store.pickedAt(agentId),
+    turns: (hear) => movesTurns = createTurnWatch({ open: local, log: (line) => { console.log(line) }, ...hear }),
   })
   const watch = createStopWatch({
     onRead: events.read, onStop: (found, row) => events.stopped(found, row, () => stopped(found, row)), onAsked: choices.asked, log,
@@ -249,7 +266,54 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     return windows.some((each) => each.length) ? newest(windows) : null
   }
 
-  function cooled(cooldowns: readonly Cooldown[]): void { exchange.send({ cooldowns: [...cooldowns] }) }
+  function cooled(cooldowns: readonly Cooldown[]): void {
+    exchange.send({ cooldowns: [...cooldowns] })
+    limitsHeard()
+  }
+
+  /** Every limit there is now, for the automatic setting, which moves the agents once for each: by whichever way it came, a stop
+   *  here, a reading or another computer. */
+  function limitsHeard(): void {
+    settingNow()
+    for (const limit of store.cooldowns(now())) automatic.cooled(limit)
+  }
+
+  /** The agents of [engine] that run here, each with whose account it is on as last read: nobody's with an API key. */
+  async function agentsOf(engine: AccountEngine): Promise<{ row: AgentView; key: string | null }[]> {
+    await store.look()
+    const on = await agentsOn(eachOnce(await rows()), { store, home, env, log })
+    return store.list(engine).flatMap((account) => (on.get(account.id) ?? []).map((row) => ({ row, key: whose(account) })))
+  }
+
+  /** The automatic setting, as its file says: read again whenever that may have changed, and at a stop or a limit, where it
+   *  counts. A file that wasn't there as the service started is watched by nothing, so one found on is watched from then. */
+  const settingFile = agentSettingsPath(core.dataDir)
+  let switching = false
+  const heardSetting = (): void => {
+    switching = readAgentSettings(core.dataDir).switchAccounts
+    automatic.on(switching)
+  }
+  let unwatch = watchSetting(settingFile, heardSetting)
+  heardSetting()
+  function settingNow(): boolean {
+    const was = switching
+    heardSetting()
+    if (switching && !was) {
+      unwatch()
+      unwatch = watchSetting(settingFile, heardSetting)
+    }
+    return switching
+  }
+
+  /** An agent here was used: a computer that slept through a limit that another one told of hears it so, and its agents on that
+   *  account move. The others are asked when they were asked over 10 minutes ago, and this looks no more than once a minute. */
+  let usedAt = -Infinity
+  function used(): void {
+    const at = now()
+    if (!switching || Math.abs(at - usedAt) < ASKED_MS) return
+    usedAt = at
+    void askOthers(ASKED_FOR_STOP_MS).catch((error: unknown) => { log(`others not asked · ${errorKind(error)}`) })
+  }
 
   /** Answers the records it changed, for the other computers. */
   async function read(account: Account, fresh: boolean, failures: Failures): Promise<SharedAccount[]> {
@@ -270,12 +334,14 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     })))
     await exchange.read()
     choices.again()
+    limitsHeard()
   }
 
   /** What they hold may change a choice, whenever it comes. */
   const askOthers = async (olderThanMs?: number): Promise<void> => {
     await exchange.ask(olderThanMs)
     choices.again()
+    limitsHeard()
     toldDials()
   }
 
@@ -409,6 +475,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     if (event.kind === 'running' && isEngine(event.session.engine)) {
       if (!running.has(event.session.agentId)) choices.back(event.session.agentId)
       running.set(event.session.agentId, event.session)
+      used()
       inConversation(event.session.agentId)
       watch.row(event.session)
       mark(event.session.agentId)
@@ -500,7 +567,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
           ...(key !== null && first < i ? { sameAs: accounts[first].id } : {}),
         }
       }),
-      newAgents: inUse, offered,
+      newAgents: inUse, offered, left: automatic.left(engine),
       ...(same && !store.isDismissed(engine) ? { sameAsDefault: same.id } : {}),
       notHere: notHere(engine, heard, new Set(accounts.flatMap((account) => [account.key, whose(account)]))),
     }
@@ -664,6 +731,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   }).catch((error) => log(`agents not looked at · ${errorKind(error)}`))
   reconnected(() => {
     turns.again()
+    movesTurns?.again()
     void goOn()
   })
 
@@ -682,7 +750,10 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     ...own('accounts_remove', remove),
     ...own('accounts_sync', async (payload) => {
       const answer = await exchange.take(payload)
-      if (payload.cooldowns !== undefined) choices.again()
+      if (payload.cooldowns !== undefined) {
+        choices.again()
+        limitsHeard()
+      }
       toldDials()
       return { ...answer }
     }),

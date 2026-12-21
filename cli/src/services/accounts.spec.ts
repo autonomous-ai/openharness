@@ -10,9 +10,11 @@ import type { AgentLife, AgentView, Asker, CoreApi, ServiceRequests } from '../c
 import { harnessPath } from '../config/harnessHome.js'
 import { isAdded, signInOver } from '../lib/addingAccount.js'
 import type { SignInStands } from '../lib/engineSignIn.js'
+import { agentSettingsPath } from '../lib/agentSettings.js'
 import { LINKED_FILE, profileId } from '../lib/claudeHomes.js'
 import { linkClaudeProfile } from '../lib/claudeProfiles.js'
 import { createFrameParts } from '../core/frameParts.js'
+import { setAgentSettingsForTest, signedOutForTest } from '../testing/agentSettings.js'
 import { fakeCore } from '../testing/fakeCore.js'
 import { PRODUCT_USAGE_ACCOUNT_METRICS } from '../lib/productUsageContract.js'
 import { answers, silentDisk } from '../testing/silentDisk.js'
@@ -182,11 +184,11 @@ describe('the list', () => {
         { id: idOf('claude default'), key: W, number: null, name: null, email: 'ada@example.invalid', organization: 'Example Org', plan: 'max', state: 'in', inUse: true, limitedUntil: null, usage: [read(10)] },
         { id: idOf('work'), key: X, number: 1, name: null, email: 'grace@example.invalid', organization: 'Example Org', plan: 'pro', state: 'in', inUse: false, limitedUntil: null, usage: [read(40)] },
       ],
-      newAgents: idOf('claude default'), offered: [{ path: join(home, '.claude-old'), label: '.claude-old' }], notHere: [],
+      newAgents: idOf('claude default'), offered: [{ path: join(home, '.claude-old'), label: '.claude-old' }], left: 0, notHere: [],
     }, {
       engine: 'codex',
       accounts: [{ id: idOf('codex default'), key: null, number: null, name: null, email: null, organization: null, plan: null, state: 'out', inUse: true, limitedUntil: null, usage: [] }],
-      newAgents: idOf('codex default'), offered: [], notHere: [],
+      newAgents: idOf('codex default'), offered: [], left: 0, notHere: [],
     }] })
   })
 
@@ -2273,6 +2275,172 @@ describe('an agent that stops at its limit', () => {
         const text = JSON.stringify(answers) + logged.join('\n')
         expect(text).not.toMatch(/planted|@|example|accounts-service-/i)
         for (const secret of [X, Y, ...['work', 'spare', 'third'].map((name) => idOf(name))]) expect(text).not.toContain(secret)
+      })
+    })
+
+    describe('by the automatic setting', () => {
+      const dataDir = () => join(root, 'data')
+      beforeEach(() => { setAgentSettingsForTest(dataDir(), { switchAccounts: true }) })
+      afterEach(() => { signedOutForTest() })
+      const autoEnds = () => counted.filter((metric) => metric.startsWith('account_switch_'))
+      /** It stops at its limit, and its row has said something since. */
+      const stopsThere = async (): Promise<string> => {
+        begin()
+        stop(service)
+        await soon(() => expect(service.published.length).toBeGreaterThan(0))
+        return service.published[0][1].accountState.stop
+      }
+
+      it.each<[string, () => void]>([
+        ['off', () => { setAgentSettingsForTest(dataDir(), { switchAccounts: false }) }],
+        ['not there', () => { rmSync(agentSettingsPath(dataDir())) }],
+        ['unreadable', () => { writeFileSync(agentSettingsPath(dataDir()), '{ not json') }],
+        ["another account's", () => { setAgentSettingsForTest(dataDir(), { switchAccounts: true }); signedOutForTest() }],
+      ])('%s: the agent at its limit has its choice, and nothing moves', async (_, given) => {
+        given()
+        await offeredOne()
+        await settled()
+        expect([last(), restarts, autoEnds()]).toEqual([offered(), [], []])
+      })
+
+      it('on: the agent at its limit goes on under the next account with no tap, and is told to go on once', async () => {
+        const id = await stopsThere()
+        await soon(() => expect(last()).toEqual({ show: 'moved', stop: id, from: idOf('work'), to: idOf('spare') }))
+        expect([restarts.map(({ home: to, commandsMayEnd }) => [to, commandsMayEnd]), said, await choices(service)]).toEqual([[[join(home, 'spare'), 0]], [said1], []])
+        expect(service.published.map(([, fields]) => fields.accountState?.show)).not.toContain('choice')
+        await soon(() => expect(autoEnds()).toEqual(['account_switch_claude_auto_done']))
+      })
+
+      it.each<[string, Look, Json]>([
+        ['background commands', { ...IDLE, commands: 2 }, { why: 'commands', commands: 2, resetsAt: expect.any(Number) }],
+        ['unsent text', { ...IDLE, state: 'draft' }, { why: 'draft' }],
+      ])('with %s: the switch\'s own row says so, and nothing is ended or thrown away', async (_, look, says) => {
+        doing = look
+        const id = await stopsThere()
+        await soon(() => expect(last()).toMatchObject({ show: 'refused', stop: id, from: idOf('work'), ...says }))
+        expect(restarts).toEqual([])
+        // Once is enough: the person chooses from here.
+        await service.ask('accounts_list')
+        await settled()
+        expect(autoEnds()).toEqual(['account_switch_claude_auto_refused'])
+      })
+
+      it('its next account at its limit too is a new stop, and the chain ends there: none is picked again', async () => {
+        const id = await stopsThere()
+        await soon(() => expect(last()).toMatchObject({ show: 'moved', stop: id }))
+        usage.spare = { key: Y, windows: [room(100)] }
+        const later = Date.now() + 1_000
+        appendFileSync(agent.transcriptPath!, refused(later).split('\n').filter((line) => !line.includes('"type":"user"')).join('\n'))
+        service.tell({ kind: 'running', session: agent })
+        await soon(() => expect(last()).toMatchObject({ show: 'none', from: idOf('spare') }))
+        await settled()
+        expect([restarts.length, said]).toEqual([1, [said1]])
+      })
+
+      describe('the other agents on that account', () => {
+        /** Agents on `work` that stand at no limit, each in its conversation; and what the daemon is asked to follow. */
+        let team: AgentView[], looks: Record<string, Look>, hold: Promise<void> | null
+        let lines: { agentIds: readonly string[]; tell(agentId: string, type: string): void }[]
+        const member = (n: number): AgentView => {
+          const sessionId = `00000000-0000-4000-8000-00000000010${n}`, transcriptPath = join(folder('work/projects/p'), `${sessionId}.jsonl`)
+          writeFileSync(transcriptPath, `${JSON.stringify({ type: 'user', sessionId, timestamp: new Date(Date.now() - MINUTE).toISOString(), message: { role: 'user', content: 'go' } })}\n`)
+          return row({ agentId: `member-${n}`, sessionId, transcriptPath })
+        }
+        beforeEach(() => { team = [member(1), member(2)]; looks = {}; hold = null; lines = [] })
+        const crew = async (over: Partial<AccountsDeps> = {}): Promise<Service> => {
+          service = up({
+            rows: async () => team,
+            local: async () => ({ machineId: 'here', request: vi.fn(), close: () => {}, watch: async (agentIds, heard) => {
+              lines.push({ agentIds, tell: (agentId, type) => { heard(agentId, { type, payload: {} }) } })
+              return true
+            } }),
+            door: door({
+              look: async ({ agentId }) => looks[agentId] ?? IDLE, settled: async ({ agentId }) => looks[agentId] ?? IDLE,
+              say: async (_id, text) => { said.push(text); return 'taken' },
+              restart: async (ask) => {
+                restarts.push(ask)
+                await hold
+                const at = team.findIndex(({ agentId }) => agentId === ask.row.agentId)
+                service.tell({ kind: 'ended', agentId: ask.row.agentId })
+                team[at] = { ...team[at], claudeHome: ask.home, transcriptPath: join(ask.home!, 'projects', 'p', `${ask.sessionId}.jsonl`) }
+                service.tell({ kind: 'running', session: team[at] })
+                return { ran: 'new', sessionId: ask.sessionId }
+              },
+            }),
+            ...over,
+          })
+          for (const each of team) service.tell({ kind: 'running', session: each })
+          // Who is signed in where is known, as it is once the person or a stop has read it.
+          await list(service)
+          return service
+        }
+        const limitOf = (key: string, at = Date.now()) => ({ engine: 'claude', key, window: 'five_hour', until: at + HOUR, hitAt: at - MINUTE })
+        const moved = (n: number) => ['member-' + n, { accountState: { show: 'moved', from: idOf('work'), to: idOf('spare') } }]
+        const left = async (): Promise<number> => (await list(service)).left
+
+        it('a limit another computer tells of moves them one after another, silently, and the list says how many are left', async () => {
+          let go!: () => void
+          hold = new Promise((resolve) => { go = resolve })
+          await crew()
+          await service.ask('accounts_sync', { at: Date.now(), cooldowns: [limitOf(X)] }, AWAY)
+          await soon(() => expect(restarts).toHaveLength(1))
+          await settled()
+          expect([restarts.length, await left()]).toEqual([1, 2])
+          go()
+          await soon(() => expect(service.published).toEqual(expect.arrayContaining([moved(1), moved(2)])))
+          expect([restarts.map(({ row: { agentId }, home: to }) => [agentId, to]), said, await left()])
+            .toEqual([[['member-1', join(home, 'spare')], ['member-2', join(home, 'spare')]], [], 0])
+          await soon(() => expect(autoEnds()).toEqual(['account_switch_claude_auto_done', 'account_switch_claude_auto_done']))
+        })
+
+        it('a busy one moves once its turn ends', async () => {
+          looks = { 'member-1': { ...IDLE, state: 'working' } }
+          await crew()
+          await service.ask('accounts_sync', { at: Date.now(), cooldowns: [limitOf(X)] }, AWAY)
+          await soon(() => expect(service.published).toContainEqual(moved(2)))
+          await settled()
+          expect([restarts.map(({ row: { agentId } }) => agentId), await left()]).toEqual([['member-2'], 1])
+          looks = {}
+          lines.findLast(({ agentIds }) => agentIds.includes('member-1'))!.tell('member-1', 'turn_ended')
+          await soon(() => expect(service.published).toContainEqual(moved(1)))
+          expect(said).toEqual([])
+        })
+
+        it('a computer that slept through the limit hears of it as an agent there is next used, and then moves them', async () => {
+          let clock = Date.now()
+          await crew({ now: () => clock })
+          other.answer = async () => ({ at: clock, cooldowns: [limitOf(X, clock)], shared: [], accounts: [] })
+          service.tell({ kind: 'running', session: team[0] })
+          await settled()
+          expect(restarts).toEqual([])
+          clock += 11 * MINUTE
+          service.tell({ kind: 'running', session: team[0] })
+          await soon(() => expect(service.published).toEqual(expect.arrayContaining([moved(1), moved(2)])))
+          expect(said).toEqual([])
+        })
+
+        it('none moves for a limit of another account, nor with the setting off', async () => {
+          await crew()
+          await service.ask('accounts_sync', { at: Date.now(), cooldowns: [limitOf(Y)] }, AWAY)
+          setAgentSettingsForTest(dataDir(), { switchAccounts: false })
+          await service.ask('accounts_sync', { at: Date.now(), cooldowns: [limitOf(X)] }, AWAY)
+          await settled()
+          expect([restarts, await left()]).toEqual([[], 0])
+        })
+
+        it('turned off midway: the one that restarts ends there, and the rest stay', async () => {
+          let go!: () => void, changed!: () => void
+          hold = new Promise((resolve) => { go = resolve })
+          await crew({ watchSetting: (_path, heard) => { changed = heard; return () => {} } })
+          await service.ask('accounts_sync', { at: Date.now(), cooldowns: [limitOf(X)] }, AWAY)
+          await soon(() => expect(restarts).toHaveLength(1))
+          setAgentSettingsForTest(dataDir(), { switchAccounts: false })
+          changed()
+          go()
+          await soon(() => expect(service.published).toContainEqual(moved(1)))
+          await settled()
+          expect([restarts.length, await left()]).toEqual([1, 0])
+        })
       })
     })
   })
