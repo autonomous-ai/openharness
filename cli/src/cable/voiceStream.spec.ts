@@ -20,6 +20,13 @@ function hum(seconds: number, amplitude: number): Buffer {
   return pcm
 }
 
+/** `seconds` of a room with nobody speaking: the same faint hum all through, so nothing stands over it. */
+function room(seconds: number): Buffer {
+  const pcm = Buffer.alloc(Math.round(seconds * 16_000) * 2)
+  for (let i = 0; i < pcm.length / 2; i++) pcm.writeInt16LE(Math.round(Math.sin((2 * Math.PI * 200 * i) / 16_000) * 100), i * 2)
+  return pcm
+}
+
 /** `pcm` in the Pro's 1 KB cable frames. */
 const frames = (pcm: Buffer, size = 1024): Buffer[] => {
   const out: Buffer[] = []
@@ -420,8 +427,11 @@ describe('VoiceStream: when the stream fails', () => {
   })
 
   // Today's path raises a quiet voice before its first upload; the stream sends it as it came (#5804).
-  it('a quiet voice the stream heard no words in: sent once more, raised as today\'s path raises it, and its words are the turn\'s', async () => {
-    const quiet = hum(2, 400)
+  it.each([
+    ['a quiet voice', hum(2, 400), 1],
+    // The room outweighs the voice over the whole recording; today's path raises its last segment by its own voice.
+    ['a quiet voice after a minute of the room', Buffer.concat([room(60), hum(4, 400)]), 2],
+  ])('%s the stream heard no words in: sent once more, raised as today\'s path raises it, and its words are the turn\'s', async (_, quiet, uploads) => {
     const today: Buffer[] = []
     const segments = new VoiceSegments({ rate: 16_000, lang: 'en', timer: realTimer, transcribe: async (pcm) => { today.push(pcm); return { transcript: '', fallback: false } } })
     segments.push(quiet)
@@ -433,20 +443,22 @@ describe('VoiceStream: when the stream fails', () => {
     const finished = stream.finish()
     await vi.waitFor(() => expect(p.types()).toEqual(['finalize']))
     p.say({ type: 'done', text: '', ms: 100 })
-    await vi.waitFor(() => expect(calls).toHaveLength(1))
-    expect(calls[0]!.pcm).not.toEqual(quiet)
-    expect(calls[0]!.pcm).toEqual(today[0])
-    expect(calls[0]!.fallback).toBe(false)
-    calls[0]!.resolve('softly said')
+    for (let i = 0; i < uploads; i++) {
+      await vi.waitFor(() => expect(calls).toHaveLength(i + 1))
+      calls[i]!.resolve(i === uploads - 1 ? 'softly said' : '')
+    }
     await expect(finished).resolves.toBe('softly said')
+    expect(Buffer.concat(calls.map((call) => call.pcm)).equals(quiet)).toBe(false)
+    expect(calls.map((call, i) => call.pcm.equals(today[i]!) && !call.fallback)).toEqual(today.map(() => true))
     expect(stream.level()).toEqual(segments.level())
-    expect(calls).toHaveLength(1)
+    expect(calls).toHaveLength(uploads)
     stream.abort()
     expect(streamLine(lines)).toEqual([expect.stringMatching(/ end=batch kind=quiet$/)])
   })
 
   it.each([
     ['a silent take', hum(2, 0), ''],
+    ['a minute of the room', room(64), ''],
     ['a quiet take under a second', hum(0.98, 400), ''],
     ['a quiet voice the stream found words in', hum(2, 400), 'softly said'],
   ])('%s: no upload after the stream\'s final', async (_, pcm, text) => {

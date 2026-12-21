@@ -375,6 +375,29 @@ describe('a Pro that says voiceStream v1', () => {
     expect(transcribe).toHaveBeenCalledTimes(1)
   })
 
+  it('a quiet voice after a minute of the room: its words reach the agent once', async () => {
+    const minute = Buffer.alloc(60 * 32_000)
+    for (let i = 0; i < minute.length / 2; i++) minute.writeInt16LE(Math.round(Math.sin(i * Math.PI / 40) * 100), i * 2)
+    // The room goes up first, on its own, and has no words.
+    const transcribe = vi.fn(async (pcm: Buffer) => transcription(pcm.length < 10 * 32_000 ? 'softly said' : ''))
+    const { port, host, lines, backend, greet, begin, end, answered } = await talk({ transcribe })
+    await greet(STREAM_HELLO)
+    begin({ agentId: 'a1' })
+    await vi.waitFor(() => expect(backend.peers).toHaveLength(1))
+    const peer = backend.peers[0]!
+    peer.say({ type: 'ready', model: 'nova-3' })
+    for (let at = 0; at < minute.length; at += 8_000) port.pcm(minute.subarray(at, at + 8_000))
+    for (const frame of [...softly(), ...softly()]) port.pcm(frame)
+    end()
+    await vi.waitFor(() => expect(peer.texts).toEqual([{ type: 'finalize' }]))
+    peer.say({ type: 'done', text: '', ms: 90 })
+    await answered()
+    await vi.waitFor(() => expect(lines).toContainEqual(expect.stringMatching(/^cable: voice stream /)))
+    expect(port.voice()).toEqual([expect.objectContaining({ t: 'voice.transcript', agentId: 'a1', text: 'softly said' })])
+    expect(host.sendTurn).toHaveBeenCalledTimes(1)
+    expect(transcribe).toHaveBeenCalledTimes(2)
+  })
+
   it('a quiet voice whose retry finds no words either: "Didn\'t catch that" once, and no third try', async () => {
     const transcribe = vi.fn(async (_pcm: Buffer) => transcription('', true))
     const { port, host, lines, backend, greet, begin, end, answered } = await talk({ transcribe })
