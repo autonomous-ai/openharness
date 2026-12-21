@@ -1172,14 +1172,14 @@ describe('a watch that ends', () => {
     await quiet()
     await passed(MINUTE)
     vi.mocked(pathToWatch).mockReturnValue(undefined)
-    // As the Mac Studio's under load (2026-12-21): a rename took 49 ms, and 600 of them outlasted the case's 30 s. The
-    // case vitest gave up on went on, and wrote and moved the clock in the 21 cases after it.
+    // On the Mac Studio under load (2026-12-21) a rename took 49 ms, and 600 of them outlasted the case's 30 s. Vitest
+    // gave the case up but could not stop it: it went on writing and moving the clock in the 21 cases after it (#5867).
+    // So the file is replaced where a look sees it, by its birth, and the disk is asked nothing each second.
     disk.slow = 50
     const before = asked().length
     watches[0].tell()
     for (let second = 0; second < 600; second++) {
-      writeFileSync(`${path}.new`, BEFORE)
-      renameSync(`${path}.new`, path)
+      disk.born = BigInt(second)
       await passed(1_000)
     }
     // The event's, and five made again by themselves: the sixth comes 27 minutes after it.
