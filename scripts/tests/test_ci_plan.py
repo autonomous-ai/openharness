@@ -1182,7 +1182,8 @@ class SelectionTests(unittest.TestCase):
     def test_every_windows_spec_names_a_module_that_exists(self):
         # A spec's module named from the spec's name that does not exist selects nothing: a change to
         # registryPersistence.ts, which registryLock.publish.spec.ts tests, planned no windows-e2e (#5865). A spec
-        # whose module is named otherwise says so in WINDOWS_SPEC_MODULE_NAMES, or None there, which only a spec takes.
+        # whose modules are named otherwise names them, or none, in WINDOWS_SPEC_MODULE_NAMES, which holds only specs
+        # in WINDOWS_SPECS.
         full_checkout(self, "cli/src/core/agents/hostMove.ts")
         for module in sorted(planner.WINDOWS_SPEC_MODULES):
             with self.subTest(module=module):
@@ -1190,8 +1191,11 @@ class SelectionTests(unittest.TestCase):
         for spec in planner.WINDOWS_SPEC_MODULE_NAMES:
             with self.subTest(spec=spec):
                 self.assertIn(spec, planner.WINDOWS_SPECS)
+        # A spec can test more than one: windowsHooks.spec.ts installs Copilot's and Command Code's hooks through
+        # nativeHookSettings.ts on Windows, and hostMove.real.spec.ts moves an agent with lib/hostMove/moveAgent.ts.
         for path in ("cli/src/lib/registryPersistence.ts", "cli/src/core/agents/hostMove.ts",
-                     "cli/src/engines/kit/hookSettings.ts"):
+                     "cli/src/lib/hostMove/moveAgent.ts", "cli/src/engines/kit/hookSettings.ts",
+                     "cli/src/engines/kit/nativeHookSettings.ts"):
             with self.subTest(path=path):
                 self.assertTrue(planner.windows_e2e(path))
 
