@@ -860,8 +860,9 @@ const HAS_SCRIPT = (process.platform === 'darwin' || process.platform === 'linux
 
 /**
  * `harness login [args]` with stdin a terminal, as over SSH, and its stdout and stderr each a pipe of their own, so
- * what the CLI writes is read apart from the terminal's echo of what is typed. Once it asks for the URL the browser
- * landed on, [paste] is typed. `open` and `xdg-open` are no-ops: no browser opens on the computer running the test.
+ * what the CLI writes is read apart from the terminal's echo of what is typed. [paste] is typed at once, as a paste the
+ * terminal holds until the CLI reads it. `open` and `xdg-open` are no-ops: no browser opens on the computer running
+ * the test.
  */
 function loginAtTerminal(root: string, backendUrl: string, args: string[], paste: string): Promise<{ status: number | null; stdout: string; stderr: string }> {
   const dir = mkdtempSync(join(tmpdir(), 'harness-cli-tty-'))
@@ -879,13 +880,10 @@ function loginAtTerminal(root: string, backendUrl: string, args: string[], paste
     const child = spawn('sh', ['-c', `cat ${quote(keyboard)} | ${script}`], { cwd: CLI_ROOT, env, stdio: ['ignore', 'ignore', 'ignore'] })
     const keys = createWriteStream(keyboard)
     keys.on('error', () => {})
+    keys.end(`${paste}\n`)
     let stdout = ''
     let stderr = ''
-    let typed = false
-    createReadStream(out).on('data', (c) => {
-      stdout += c.toString()
-      if (!typed && stdout.includes('paste the URL')) { typed = true; keys.end(`${paste}\n`) }
-    })
+    createReadStream(out).on('data', (c) => { stdout += c.toString() })
     createReadStream(err).on('data', (c) => { stderr += c.toString() })
     child.once('close', (status) => { keys.destroy(); resolve({ status, stdout, stderr }) })
   })
