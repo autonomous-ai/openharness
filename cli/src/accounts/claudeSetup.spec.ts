@@ -83,6 +83,8 @@ const line = (command: string): HookBlock => ({ hooks: [{ type: 'command', comma
 // folder, linked, so an install or an update there is one here at once, and nothing is copied (#5844).
 /** History folders, the prompts and the Windows record of their link, which every account shares (claudeHistory.ts). */
 const isHistory = (path: string): boolean => [...HISTORY_FOLDERS, 'history.jsonl', 'history.jsonl.harness-link'].includes(path.split(/[\\/]/)[0]!)
+/** Which file or folder [path] is: a link, or on Windows the prompts' hard link, is the one it leads to. */
+const fileOf = (path: string): string => { const { dev, ino } = statSync(path, { bigint: true }); return `${dev}:${ino}` }
 /** What [folder] holds besides the history. */
 const setupIn = (folder: string): string[] => readdirSync(folder).filter((name) => !isHistory(name)).sort()
 
@@ -98,7 +100,7 @@ describe('Claude Code\'s folders', () => {
     put('a-tool-of-theirs/notes.md', 'Mine.')
     expect(await prepare()).toEqual({ changed: 4, left: 0 })
     for (const folder of ['skills', 'plugins', 'agents', 'a-tool-of-theirs']) expect(realpathSync(join(home, folder))).toBe(realpathSync(join(source, folder)))
-    expect(readdirSync(home).filter((name) => !lstatSync(join(home, name)).isSymbolicLink())).toEqual([])
+    expect(setupIn(home).filter((name) => !lstatSync(join(home, name)).isSymbolicLink())).toEqual([])
     put('skills/new/SKILL.md', 'New.')
     expect(there('skills/new/SKILL.md')).toBe('New.')
     // Nothing more to do at the next call.
@@ -113,7 +115,7 @@ describe('Claude Code\'s folders', () => {
     expect(await prepare()).toEqual({ changed: 0, left: 0 })
     // The history is every account's, by its links (claudeHistory.ts): what is left is the account's own.
     expect(setupIn(home)).toEqual([])
-    for (const name of [...HISTORY_FOLDERS, 'history.jsonl']) expect(realpathSync(join(home, name))).toBe(realpathSync(join(source, name)))
+    for (const name of [...HISTORY_FOLDERS, 'history.jsonl']) expect(fileOf(join(home, name))).toBe(fileOf(join(source, name)))
   })
 
   it('a file at the top comes as a copy, and CLAUDE.md as an import of the person\'s own, so it is theirs as it changes', async () => {
