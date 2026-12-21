@@ -21,13 +21,12 @@ import { CableSession, type CableAgent, type CableHost, type CablePort } from '.
 import { DialLog } from './dialLog.js'
 import type { Transcription } from './voiceSegments.js'
 
-/** A port whose two ends are both in this process: the dial speaks with `say`; `sent` is what it was told, and `seqs`
- *  each frame's `seq`, taken off the message. */
+/** A port whose two ends are both in this process: the dial speaks with `say`; `sent` is what it was told, each frame's
+ *  `seq` taken off the message. */
 class LoopbackPort implements CablePort {
   readonly path = '/dev/loopback'
   isOpen = true
   readonly sent: Array<Record<string, unknown>> = []
-  readonly seqs: Array<number | undefined> = []
   private decoder = new CableDecoder()
   constructor(private readonly onData: (chunk: Buffer) => void, private readonly onClosed: (why: string) => void) {}
   async write(bytes: Uint8Array): Promise<void> {
@@ -35,7 +34,6 @@ class LoopbackPort implements CablePort {
       if (frame.type !== CableType.Json) return
       const { seq, ...message } = JSON.parse(Buffer.from(frame.payload).toString('utf8')) as Record<string, unknown>
       this.sent.push(message)
-      this.seqs.push(seq as number | undefined)
     })
   }
   async close(why = 'closed'): Promise<void> {
@@ -327,6 +325,22 @@ describe('a Pro that says voiceStream v1', () => {
     expect(host.sendTurn).not.toHaveBeenCalled()
     expect(transcribe).not.toHaveBeenCalled()
     expect(lines).toContainEqual(expect.stringMatching(/ end=error kind=aborted$/))
+  })
+
+  it('the Pro aborts mid-turn: the stream is closed, and the next turn opens its own', async () => {
+    const { port, backend, greet, begin, speak } = await talk()
+    await greet(STREAM_HELLO)
+    begin({ agentId: 'a1' })
+    await vi.waitFor(() => expect(backend.peers).toHaveLength(1))
+    backend.peers[0]!.say({ type: 'ready', model: 'nova-3' })
+    speak()
+    backend.peers[0]!.say({ type: 'partial', text: 'one', final: false, start: 0, end: 0.2 })
+    await vi.waitFor(() => expect(backend.peers[0]!.bytes()).toBe(12_800))
+    port.say({ t: 'voice.abort', uploadId: 'u1' })
+    await vi.waitFor(() => expect(backend.peers[0]!.texts).toEqual([{ type: 'close' }]))
+    begin({ agentId: 'a1', uploadId: 'u2' })
+    await vi.waitFor(() => expect(backend.peers).toHaveLength(2))
+    expect(port.partials()).toEqual([])
   })
 
   it('past the length cap: the same line as today, and the stream is closed', async () => {

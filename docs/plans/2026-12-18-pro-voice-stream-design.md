@@ -128,6 +128,8 @@ Today nothing shows while he talks. After the tap that stops, the screen waits a
 
 ### 5.2 The protocol, end to end
 
+> Replaced by #5804: the daemon sends the Pro no `voice.partial`; the Pro keeps its own Talk screen. The stream underneath stays.
+
 ```
 Pro ──PCM 0x02 (1 KB / 32 ms)──▶ daemon ──binary WS (same chunk)──▶ backend ──binary──▶ Deepgram live
 Pro ◀──voice.partial (≤ 10/s)── daemon ◀──{partial}/{done}────────── backend ◀──Results── Deepgram
@@ -416,10 +418,10 @@ Widening the set later is one condition in `voice.begin`.
 
 ## 7. Measures (no content, no identifiers)
 
-**Daemon, one line per stream turn:**
+**Daemon, one line per stream turn** (#5804 took out `shown=`, as the Pro is sent no `voice.partial`):
 
 ```
-cable: voice stream open=<ms> first=<ms> lag=<p50 ms> partials=<n> shown=<n> final=<ms> end=done|batch|again|error kind=<code>
+cable: voice stream open=<ms> first=<ms> lag=<p50 ms> partials=<n> final=<ms> end=done|batch|again|error kind=<code>
 ```
 
 **Backend, one line per stream:**
