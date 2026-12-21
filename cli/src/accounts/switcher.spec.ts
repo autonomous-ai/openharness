@@ -104,8 +104,9 @@ let saying: ((agentId: string) => Promise<'taken' | 'rejected' | 'unsure'>)[]
  *  stops, and the agent rests. */
 let pressed: string[]
 let escaping: ((agentId: string) => Promise<'taken' | 'rejected' | 'possibly'>)[]
-/** The background commands each agent runs, and how many of them still run once it was restarted. */
-let commands: Map<string, number>
+/** The background commands each agent runs, and how many of them still run once it was restarted. Null: they can't be counted
+ *  there, as on Windows. */
+let commands: Map<string, number | null>
 let surviving: number
 
 const IDLE: Look = { state: 'idle', dialog: null, commands: 0 }
@@ -354,7 +355,10 @@ async function open(): Promise<void> {
       if (its !== stands.at(-1)) stands.push(its)
     },
     ended: (...end) => { ends.push(end) },
-    background: async ({ agentId }) => ({ count: commands.get(agentId) ?? 0, left: async () => surviving }),
+    background: async ({ agentId }) => {
+      const count = commands.get(agentId)
+      return count === null ? null : { count: count ?? 0, left: async () => surviving }
+    },
     stays: (from, to, why) => ['draft', 'unsure', 'lab_refused'].includes(why) ? null : `Still on ${nameOf(from)}: ${to ? nameOf(to) : 'gone'} ${why}`,
   }
   switcher = createSwitcher(deps)
@@ -2370,6 +2374,21 @@ describe('Now: a switch that waits for a turn stops it', () => {
     expect(await ended).toBe('done')
     expect(restarts.map(({ commandsMayEnd }) => commandsMayEnd)).toEqual([3])
     expect(switcher.state('agent-1')).toEqual({ ...MOVED(), commands: 3 })
+  })
+
+  it("says where its background commands can't be counted, as on Windows, and its Now stops the turn all the same", async () => {
+    commands.set('agent-1', null)
+    const { ended } = await parked()
+    const waiting = { show: 'waiting', from: id('default'), to: id('b'), uncounted: true }
+    expect(switcher.state('agent-1')).toEqual(waiting)
+    // An Esc the pane did not take parks it again, still uncounted.
+    escaping = [async () => 'rejected']
+    await switcher.hurry('agent-1', 0)
+    await until(() => pressed.length === 1 && switcher.waits('agent-1') === 'turn')
+    expect(switcher.state('agent-1')).toEqual(waiting)
+    await switcher.hurry('agent-1', 0)
+    expect(await ended).toBe('done')
+    expect([pressed, switcher.state('agent-1')]).toEqual([['agent-1', 'agent-1'], MOVED()])
   })
 
   it('with an Esc the pane did not take waits for the turn again, and a later Now presses it again', async () => {

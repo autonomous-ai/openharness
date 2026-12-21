@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { createCoreDoor, type Look } from '../accounts/coreDoor.js'
 import { stopIn } from '../accounts/stops.js'
 import type { ExchangeDeps } from '../accounts/exchange.js'
-import type { Account, AccountEngine, Heard, Identity, SharedAccount, UsageWindow } from '../accounts/types.js'
+import type { Account, AccountEngine, AccountState, Heard, Identity, SharedAccount, UsageWindow } from '../accounts/types.js'
 import type { AgentLife, AgentView, Asker, CoreApi, ServiceRequests } from '../core/api.js'
 import { harnessPath } from '../config/harnessHome.js'
 import { isAdded, signInOver } from '../lib/addingAccount.js'
@@ -1749,7 +1749,7 @@ describe('an agent that stops at its limit', () => {
       let pressed: number
       beforeEach(() => { pressed = 0 })
       /** At work, with two background commands, and switched to `spare` once its turn ends. */
-      const waits = async (over: Partial<AccountsDeps> = {}): Promise<void> => {
+      const waits = async (over: Partial<AccountsDeps> = {}, counted: Partial<AccountState> = { commands: 2 }): Promise<void> => {
         writeFileSync(path, '')
         doing = { ...IDLE, state: 'working' }
         begin({
@@ -1771,8 +1771,14 @@ describe('an agent that stops at its limit', () => {
           }), ...over,
         }).tell({ kind: 'running', session: agent })
         await pick({ to: idOf('spare') })
-        await soon(() => expect(last()).toEqual({ show: 'waiting', from: idOf('work'), to: idOf('spare'), commands: 2 }))
+        await soon(() => expect(last()).toEqual({ show: 'waiting', from: idOf('work'), to: idOf('spare'), ...counted }))
       }
+
+      it("where its commands can't be counted (Windows), its row says so, and Now stops its turn", async () => {
+        await waits({ background: async () => null }, { uncounted: true })
+        expect(await pick({ action: 'now', mayEnd: 0 })).toEqual({ ok: true })
+        await soon(() => expect(pressed).toBe(1))
+      })
 
       it('its turn is stopped, and it moves with nothing typed: the row says so', async () => {
         await waits()

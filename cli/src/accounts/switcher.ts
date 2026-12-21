@@ -152,8 +152,9 @@ interface Job {
   spoke?: boolean
   /** When its agent was last found idle. */
   rested?: number
-  /** Its agent's background commands as it was last parked, or as a Now found more than it may stop. */
-  commands?: number
+  /** Its agent's background commands as it was last parked, or as a Now found more than it may stop. Null: they can't be counted
+   *  here, so its row says a Now stops them rather than a count. */
+  commands?: number | null
   /** How many turns had ended as Esc was pressed: the one it stopped ends after. */
   pressed?: number
   /** What a Now stopped besides the turn: the background commands, and those of them that still ran after. */
@@ -324,7 +325,7 @@ export function createSwitcher(deps: SwitchDeps): {
       return enqueue(job)
     }
     job.parked = true
-    show(job.record, shown(job, 'waiting', job.commands ? { commands: job.commands } : {}))
+    show(job.record, shown(job, 'waiting', job.commands === null ? { uncounted: true } : job.commands ? { commands: job.commands } : {}))
     arm()
     const { engine, by } = job.record
     log(`[accounts] ${engine} switch · ${by} · waits · ${job.waitsOn}`)
@@ -819,7 +820,7 @@ export function createSwitcher(deps: SwitchDeps): {
     if (named && job.record.now && (look?.state === 'working' || look?.state === 'asks')) look = await stopTurn(job, look.state)
     const state = look?.state ?? 'working'
     if (named && (state === 'working' || state === 'asks')) {
-      job.commands = (await background(row))?.count
+      job.commands = (await background(row))?.count ?? null
       return park(job, look ? state : 'unreadable')
     }
     if (state === 'draft') throw refused(job, 'draft')
@@ -842,8 +843,8 @@ export function createSwitcher(deps: SwitchDeps): {
   async function stopTurn(job: Job, state: 'working' | 'asks'): Promise<Look> {
     const { row, record: { engine, mayEnd } } = job
     if (!job.record.interrupted) {
-      const commands = (await background(row))?.count ?? 0
-      if (commands > mayEnd) return slow(job, state, 'commands', commands)
+      const commands = (await background(row))?.count ?? null
+      if (commands !== null && commands > mayEnd) return slow(job, state, 'commands', commands)
       // A service that starts again after this presses it no more.
       await save(job, job.record.step, { interrupted: true })
       job.pressed = job.turns
@@ -857,8 +858,8 @@ export function createSwitcher(deps: SwitchDeps): {
     throw refused(job, 'busy')
   }
 
-  /** The Now is over: it waits for the turn's end as before it, with the [commands] that run. */
-  async function slow(job: Job, state: 'working' | 'asks', why: string, commands: number): Promise<never> {
+  /** The Now is over: it waits for the turn's end as before it, with the [commands] that run, null where they can't be counted. */
+  async function slow(job: Job, state: 'working' | 'asks', why: string, commands: number | null): Promise<never> {
     log(`[accounts] ${job.record.engine} switch · now · ${why}`)
     const { now: _, interrupted: __, ...before } = job.record
     job.record = before
