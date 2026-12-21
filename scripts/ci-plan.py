@@ -10,9 +10,10 @@ A change under scripts/, .github/workflows/ or .github/actions/, or to the root'
 GNUmakefile) or Git files (.gitattributes, .gitignore, .gitmodules), or a .gitattributes at any depth, in any letter
 case, runs every suite (linux-e2e: its canary; windows-e2e: at least x64, arm64 too for Windows-only code such as
 windows.yml): 14 of the last 100 merges to main up to fa58fc81d7 (5 before). The planner's own scripts
-(PLANNER_FILES: ci-plan.py and local-checks.py) and scripts/tests/, exactly so named, keep their own selection: the
-planner's scripts also run the jobs that run them (windows-e2e; the CLI suite for ci-plan.py), and scripts/tests/ runs
-in process checks, a file of it another job runs selecting that job's suite (ALSO).
+(PLANNER_FILES: ci-plan.py, local-checks.py and the list windows-spec-imports.txt) and scripts/tests/, exactly so named,
+keep their own selection: the planner's scripts also run the jobs that run them (windows-e2e; the CLI suite for
+ci-plan.py), and scripts/tests/ runs in process checks, a file of it another job runs selecting that job's suite
+(ALSO).
 A change to a component, to a file an end-to-end suite runs as its own, to this planner, its test, the tables it reads,
 scripts/local-checks.py or the CLI lists they copy runs the repository-wide cross-read scan and the planner's other
 full-checkout tests on a full checkout. A file under scripts/tests/ that only process checks run runs neither.
@@ -119,18 +120,20 @@ ALSO.update({f"store/tools/{name}": "store" for name in (
 # test_ci_plan's repository-wide scan and its other full-checkout tests skip in process-checks' sparse checkout, where
 # two undeclared reads slipped in: their own job runs them on a full checkout. They run for a change to the planner, its
 # test, the files it loads beside it (DEPENDS takes the desktop's tables from record-ci-validation.py; CliNodeRangeTests
-# hold local-checks.py's Node guard to ci.yml's CLI_NODE_VERSION and cli/package.json) and the CLI's lists its tables
+# hold local-checks.py's Node guard to ci.yml's CLI_NODE_VERSION and cli/package.json; its walk of the Windows specs
+# holds windows-spec-imports.txt) and the CLI's lists its tables
 # copy (dialHosts.ts's DIAL_HOST_FILES, the CI config's exclude), and select() adds them for any change to a file a
 # component or an end-to-end suite runs as its own: an undeclared read an ordinary component pull request added was
 # found only by the next planner pull request or make merge-pr's reuse check, and the scan costs about 0.5
 # runner-minutes (measured in #4526).
 ALSO.update({path: "cross-read-scan" for path in ("scripts/ci-plan.py", "scripts/tests/test_ci_plan.py",
                                                   "scripts/record-ci-validation.py", "scripts/local-checks.py",
-                                                  "cli/e2e/harness/dialHosts.ts", "cli/vitest.e2e.ci.config.ts")})
-# The planner itself keeps its own selection (ALSO: the cross-read scan; PR_READS: windows-e2e, and the CLI suite for
-# ci-plan.py; plus select()) rather than every suite's: how main's planner judges every PR is handled apart, and a
-# change to these files already needs two reviews.
-PLANNER_FILES = frozenset({"scripts/ci-plan.py", "scripts/local-checks.py"})
+                                                  "scripts/windows-spec-imports.txt", "cli/e2e/harness/dialHosts.ts",
+                                                  "cli/vitest.e2e.ci.config.ts")})
+# The planner itself, with the list it loads (WINDOWS_SPEC_IMPORTS_FILE), keeps its own selection (ALSO: the cross-read
+# scan; PR_READS: windows-e2e, and the CLI suite for ci-plan.py; plus select()) rather than every suite's: how main's
+# planner judges every PR is handled apart, and a change to these files already needs two reviews.
+PLANNER_FILES = frozenset({"scripts/ci-plan.py", "scripts/local-checks.py", "scripts/windows-spec-imports.txt"})
 # Narrower directories that add a suite on top of their component's (the ESP32 builds and golden screens).
 SUBCOMPONENTS = {"devices/harness-pro/": "pro", "devices/harness-max/": "max", "devices/harness-eye/": "eye"}
 
@@ -740,7 +743,8 @@ PR_READS = {
                 "cli/src/messages/command.ts", "desktop/lib/core/phone_app_links.dart",
                 "docs/branding/app-logo/harness-app-icon-512.png",
                 "tests/fixtures/app-list-entry-vectors.json", *LISTING_FILES),
-    # windows.yml loads ci-plan.py, and with it local-checks.py, for its spec list: x64 alone, neither is Windows-only.
+    # windows.yml loads ci-plan.py, and with it local-checks.py and the Windows spec imports' list, for its spec list:
+    # x64 alone, none is Windows-only.
     "windows-e2e": tuple(sorted(PLANNER_FILES)),
 }
 # Folders inside a suite's own component that its PR jobs never read: the CLI's typecheck and unit
