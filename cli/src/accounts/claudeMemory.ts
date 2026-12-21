@@ -83,7 +83,10 @@ async function joinProject(project: string, target: string, number: number | nul
     }
     if (files.length) {
       await mkdir(target, { recursive: true, mode: 0o700 })
-      for (const file of files) joined = await joinFile(join(memory, file.name), target, file.name, number) || joined
+      // The index first: the lines it brings come before those of the files that come in beside.
+      for (const file of files.sort((a, b) => Number(b.name === INDEX) - Number(a.name === INDEX) || (a.name < b.name ? -1 : 1))) {
+        joined = await joinFile(join(memory, file.name), target, file.name, number) || joined
+      }
       // Kept, whole: what an agent wrote there meanwhile is in it.
       await rename(memory, await asideOf(project))
     } else await rmdir(memory)
@@ -96,22 +99,30 @@ async function joinProject(project: string, target: string, number: number | nul
 /** [from] into [folder] as [name], or beside it; the index by its lines. True when something was added. */
 async function joinFile(from: string, folder: string, name: string, number: number | null): Promise<boolean> {
   if (name === INDEX) {
-    const own = await linesOrNone(join(folder, INDEX))
-    if (own === null) return copyNew(from, join(folder, INDEX))
-    const lacked = (await linesOrNone(from) ?? []).filter((line) => !own.includes(line))
-    if (!lacked.length) return false
-    // A break first, for an index whose last line has none: the next line must not join it.
-    const ended = !own.length || await endsWithBreak(join(folder, INDEX))
-    await appendFile(join(folder, INDEX), `${ended ? '' : '\n'}${lacked.join('\n')}\n`)
-    return true
+    if (await linesOrNone(join(folder, INDEX)) === null) return copyNew(from, join(folder, INDEX))
+    return indexed(folder, await linesOrNone(from) ?? [])
   }
   const hash = await hashOf(from)
   for (const each of besides(name, number)) {
     const found = await hashOf(join(folder, each)).catch(missingAsNull)
-    if (found === null) return copyNew(from, join(folder, each))
-    if (found === hash) return false
+    const copied = found === null && await copyNew(from, join(folder, each))
+    if (!copied && found !== hash) continue
+    // One beside another of its name is in no index: a line of its own there, or it is kept and forgotten.
+    const listed = each !== name && await indexed(folder, [`- [${each}](${each}) — from ${number === null ? 'an added account' : `Account ${number}`}`])
+    return copied || listed
   }
   throw Object.assign(new Error('no name beside it'), { code: 'EEXIST' })
+}
+
+/** [lines] that [folder]'s index lacks, added at its end; the index made with them when there is none. True when any. */
+async function indexed(folder: string, lines: string[]): Promise<boolean> {
+  const own = await linesOrNone(join(folder, INDEX)) ?? []
+  const lacked = lines.filter((line) => !own.includes(line))
+  if (!lacked.length) return false
+  // A break first, for an index whose last line has none: the next line must not join it.
+  const ended = !own.length || await endsWithBreak(join(folder, INDEX))
+  await appendFile(join(folder, INDEX), `${ended ? '' : '\n'}${lacked.join('\n')}\n`)
+  return true
 }
 
 /** A copy that never takes the place of a file there. */

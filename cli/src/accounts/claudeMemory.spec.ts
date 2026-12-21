@@ -96,7 +96,7 @@ describe('memory an account already holds (switched before this, or a project fi
       if (name === 'MEMORY.md') expect(after[name].startsWith(text)).toBe(true)
       else expect(after[name]).toBe(text)
     }
-    expect(after['MEMORY.md']).toBe('- [User](user.md) — who they are\n- [Style](style.md) — how they like it\n- [Release](release.md) — the window\n')
+    expect(after['MEMORY.md']).toBe('- [User](user.md) — who they are\n- [Style](style.md) — how they like it\n- [Release](release.md) — the window\n- [style.3.md](style.3.md) — from Account 3\n')
     expect(after['release.md']).toBe('07:00-16:00\n')
     // The same name with other words: beside it, never over it.
     expect(after['style.3.md']).toBe('long\n')
@@ -123,13 +123,35 @@ describe('memory an account already holds (switched before this, or a project fi
     expect(readdirSync(join(home, 'projects', PROJECT))).toEqual(['memory'])
   })
 
+  it('that comes in beside one of the same name is in the index, so it is remembered too', async () => {
+    put(source, 'MEMORY.md', '- [Style](style.md) — how they like it\n')
+    put(source, 'style.md', 'short\n')
+    put(home, 'MEMORY.md', '- [Style](style.md) — how they like it\n')
+    put(home, 'style.md', 'long\n')
+    await joinMemory({ home, source, number: 3 })
+    expect(read(source, 'MEMORY.md')).toBe('- [Style](style.md) — how they like it\n- [style.3.md](style.3.md) — from Account 3\n')
+    // Joined again, nothing is added twice.
+    await joinMemory({ home: other, source, number: 3 })
+    expect(read(source, 'MEMORY.md').match(/style\.3\.md/g)).toHaveLength(2)
+  })
+
+  it('that comes in beside with no index anywhere starts one', async () => {
+    put(source, 'user.md', 'default\n')
+    put(home, 'user.md', 'mine\n')
+    await joinMemory({ home, source, number: 1 })
+    expect(read(source, 'MEMORY.md')).toBe('- [user.1.md](user.1.md) — from Account 1\n')
+  })
+
   it('of two accounts for one project: neither is written over', async () => {
     put(source, 'user.md', 'default\n')
     put(home, 'user.md', 'one\n')
     put(other, 'user.md', 'two\n')
     await joinMemory({ home, source, number: 1 })
     await joinMemory({ home: other, source, number: 2 })
-    expect(snapshot()).toEqual({ 'user.md': 'default\n', 'user.1.md': 'one\n', 'user.2.md': 'two\n' })
+    expect(snapshot()).toEqual({
+      'user.md': 'default\n', 'user.1.md': 'one\n', 'user.2.md': 'two\n',
+      'MEMORY.md': '- [user.1.md](user.1.md) — from Account 1\n- [user.2.md](user.2.md) — from Account 2\n',
+    })
   })
 
   it('cut short and joined again adds nothing twice', async () => {
@@ -224,6 +246,7 @@ describe('what is no memory folder, or more than one', () => {
     put(home, 'user.md', 'mine\n')
     await joinMemory({ home, source, number: null })
     expect(read(source, 'user.account.md')).toBe('mine\n')
+    expect(read(source, 'MEMORY.md')).toBe('- [user.account.md](user.account.md) — from an added account\n')
   })
 
   it('kept aside before keeps that one too', async () => {
