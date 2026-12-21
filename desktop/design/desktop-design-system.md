@@ -1341,8 +1341,9 @@ Where this computer has 2 or more accounts of an engine, its control shows each 
 `[Claude] 94% · 65% · 100% · 1%`. The one new agents use comes first in the bar's ink; the others follow
 in the order of Settings ▸ Accounts, quieter, with the same amber and red; `—` for one with no reading. The
 same account in a second folder counts once. At most 4 figures, then `+2`. The bar shows no age there (it
-would read as a figure); the tooltip has one line for each account, `Work — 65% used · resets in 3h 11m`,
-named as the Models picker names it. A click opens the accounts menu, as for one account. Where the bar
+would read as a figure); each figure has its own tooltip, `Work · 65% used · resets in 3h 11m`, named as the
+Models picker names it (the first with its engine), and a screen reader hears it as `Work, 65% used`; `+2`'s
+lists the accounts it stands for. A click on any opens the accounts menu, as for one account. Where the bar
 has no room for every figure, each engine keeps its first alone; only then do engines go under `+N`. One
 account, the one in use with its folder gone, and a computer that has not told its accounts read as above.
 

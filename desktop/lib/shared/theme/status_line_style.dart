@@ -430,6 +430,8 @@ class StatusLinePaintSegment {
     this.background, {
     this.branchSymbol = false,
     this.dropsFirst = false,
+    this.tooltip,
+    this.label,
   });
   final String text;
   final Color foreground;
@@ -439,12 +441,18 @@ class StatusLinePaintSegment {
   /// [StatusLineSegment.dropsFirst]: AppKit leaves it out as Flutter does.
   final bool dropsFirst;
 
+  /// Its own tooltip and what a screen reader hears of it, where it says something of its own: one account's figure
+  /// among several. The segments next to each other with the same are one.
+  final String? tooltip, label;
+
   Map<String, Object> toJson() => {
     'text': text,
     'foreground': foreground.toARGB32(),
     if (background != null) 'background': background!.toARGB32(),
     if (branchSymbol) 'branchSymbol': true,
     if (dropsFirst) 'dropsFirst': true,
+    'tooltip': ?tooltip,
+    'label': ?label,
   };
 }
 

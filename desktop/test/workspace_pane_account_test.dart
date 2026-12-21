@@ -443,14 +443,17 @@ void main() {
           );
         } else {
           // A button named by what it says; its tooltip has the windows, and a screen reader hears them as its hint.
-          expect(find.bySemanticsLabel('Work, 4% used'), findsOneWidget);
+          // The subscriptions at the left name Work's figure too.
+          final named = find.descendant(
+            of: find.byKey(const ValueKey('workspace-pane-context')),
+            matching: find.bySemanticsLabel('Work, 4% used'),
+          );
+          expect(named, findsOneWidget);
           final tooltip = RegExp(
             r'^Work\nClaude Code\n4% used · resets in 3h 0m',
           );
           expect(find.byTooltip(tooltip), findsOneWidget);
-          final node = tester
-              .getSemantics(find.bySemanticsLabel('Work, 4% used'))
-              .getSemanticsData();
+          final node = tester.getSemantics(named).getSemanticsData();
           expect(node.hint, matches(tooltip));
           expect(node.hasAction(SemanticsAction.tap), isTrue);
         }

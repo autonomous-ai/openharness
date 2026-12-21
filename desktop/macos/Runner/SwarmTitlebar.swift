@@ -1477,6 +1477,25 @@ private struct SwarmStatusSegment {
   let branchSymbol: Bool
   /// Left out first where the context is too wide: the account's figure.
   var dropsFirst = false
+  /// Its own tooltip and VoiceOver name, where it is one account's figure among several. Those next to each other with
+  /// the same tooltip are one.
+  var tooltip: String? = nil
+  var label: String? = nil
+}
+
+/// One account's figure in a control of several, for VoiceOver: named, and pressed as its control is.
+private final class SwarmFigureElement: NSAccessibilityElement {
+  weak var button: SwarmContextButton?
+  var rect = NSRect.zero
+  override func accessibilityFrame() -> NSRect {
+    guard let button, button.window != nil else { return .zero }
+    return NSAccessibility.screenRect(fromView: button, rect: rect)
+  }
+  override func accessibilityPerformPress() -> Bool {
+    guard let button, button.isEnabled else { return false }
+    button.performClick(nil)
+    return true
+  }
 }
 
 /// Same one-cell branch drawing as Flutter; no private-use font glyphs.
@@ -1502,7 +1521,7 @@ private func drawStatusBranch(in rect: NSRect, color: NSColor) {
 
 /// Dart sends the same resolved segments that Flutter uses for its previews.
 /// Shapes are drawn in cells; no Powerline/Nerd Font installation is needed.
-private final class SwarmContextButton: SwarmIconButton {
+private final class SwarmContextButton: SwarmIconButton, NSViewToolTipOwner {
   fileprivate static var statusIcons = SwarmHistoryIcons()
   var onField: ((String, Int) -> Void)?
   fileprivate private(set) var fieldButtons: [SwarmContextButton] = []
@@ -1527,6 +1546,11 @@ private final class SwarmContextButton: SwarmIconButton {
   /// False while the context is too wide for what goes first (Flutter's `StatusLineParts.narrow`).
   private var showsAll = true { didSet { if showsAll != oldValue { needsDisplay = true } } }
   private var segments: [SwarmStatusSegment] { showsAll ? allSegments : allSegments.filter { !$0.dropsFirst } }
+  /// Each figure's tooltip, over where it is drawn, and its VoiceOver element.
+  fileprivate private(set) var figureTips: [(rect: NSRect, tooltip: String)] = []
+  fileprivate private(set) var figureElements: [SwarmFigureElement] = []
+  /// The fields VoiceOver reaches; a field of several figures is reached figure by figure.
+  private var accessibleFields: [SwarmContextButton]?
   private var segmented = false
   private var roundedSeparators = false
   private var roundedStart = false
@@ -1584,7 +1608,8 @@ private final class SwarmContextButton: SwarmIconButton {
         foreground: statusColor(part["foreground"], fallback: foreground),
         background: part["background"] == nil ? nil : statusColor(part["background"], fallback: foreground),
         branchSymbol: part["branchSymbol"] as? Bool == true,
-        dropsFirst: part["dropsFirst"] as? Bool == true)
+        dropsFirst: part["dropsFirst"] as? Bool == true,
+        tooltip: part["tooltip"] as? String, label: part["label"] as? String)
     }
     let fields = context?["fields"] as? [[String: Any]] ?? []
     while fieldButtons.count > fields.count { fieldButtons.removeLast().removeFromSuperview() }
@@ -1605,7 +1630,7 @@ private final class SwarmContextButton: SwarmIconButton {
       // A field whose tooltip says more is named apart: `Work, 65% used`.
       button.setAccessibilityLabel(values["label"] as? String ?? values["detail"] as? String ?? values["text"] as? String)
     }
-    setAccessibilityChildren(fields.isEmpty ? nil : fieldButtons.filter { $0.field != nil })
+    accessibleFields = fields.isEmpty ? nil : fieldButtons.filter { $0.field != nil }
     field = context?["field"] as? String
     paneId = context?["paneId"] as? Int
     if context?["overflowFields"] as? Bool == true {
@@ -1634,8 +1659,63 @@ private final class SwarmContextButton: SwarmIconButton {
     needsLayout = true
   }
 
+  override func accessibilityChildren() -> [Any]? {
+    guard let accessibleFields else { return super.accessibilityChildren() }
+    return accessibleFields.flatMap { field -> [Any] in field.figureElements.isEmpty ? [field] : field.figureElements }
+  }
+
+  /// Where each figure with a tooltip of its own is drawn: the first with the mark and gutter before it, the last
+  /// with the room after it, each ` · ` with the figure after it.
+  private func figureParts() -> [(rect: NSRect, tooltip: String, label: String?)] {
+    guard !isSegmented, segments.contains(where: { $0.tooltip != nil }) else { return [] }
+    var parts: [(rect: NSRect, tooltip: String, label: String?)] = []
+    var x = min(contentPadding, bounds.width / 2) + iconWidth
+    for segment in segments {
+      let width = attributed(segment.text, segment.foreground).size().width
+      if let tooltip = segment.tooltip {
+        if let last = parts.last, last.tooltip == tooltip {
+          parts[parts.count - 1].rect.size.width = x + width - last.rect.minX
+        } else {
+          let start = parts.isEmpty ? 0 : x
+          parts.append((NSRect(x: start, y: 0, width: x + width - start, height: bounds.height), tooltip, segment.label))
+        }
+      }
+      x += width
+    }
+    if let last = parts.last { parts[parts.count - 1].rect.size.width = max(0, bounds.width - last.rect.minX) }
+    return parts.filter { $0.rect.minX < bounds.width }
+  }
+
+  func view(_ view: NSView, stringForToolTip tag: NSView.ToolTipTag, point: NSPoint,
+    userData data: UnsafeMutableRawPointer?) -> String {
+    figureTips.first { $0.rect.contains(point) }?.tooltip ?? ""
+  }
+
+  /// Tool-tip rects and VoiceOver elements, one for each figure, again at each layout.
+  private func updateFigureTips() -> Bool {
+    let parts = figureParts()
+    if !figureTips.isEmpty { removeAllToolTips() }
+    figureTips = parts.map { ($0.rect, $0.tooltip) }
+    figureElements = parts.map { part in
+      let element = SwarmFigureElement()
+      element.button = self
+      element.rect = part.rect
+      element.setAccessibilityRole(.button)
+      element.setAccessibilityLabel(part.label ?? part.tooltip)
+      element.setAccessibilityHelp(part.tooltip)
+      element.setAccessibilityParent(superview)
+      return element
+    }
+    guard !parts.isEmpty else { return false }
+    toolTip = nil
+    for part in parts { addToolTip(part.rect, owner: self, userData: nil) }
+    setAccessibilityHelp(nil)
+    return true
+  }
+
   private func updateTooltip() {
     guard fieldButtons.isEmpty else { toolTip = nil; return }
+    if updateFigureTips() { return }
     let extra = detail?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     let hints = [
       preferredWidth > bounds.width && !text.isEmpty ? text : nil,
@@ -1692,7 +1772,7 @@ private final class SwarmContextButton: SwarmIconButton {
         "interactive": true, "segments": [["text": "+\(hidden)"]]], enabled: isEnabled)
       overflowButton.setAccessibilityLabel(label)
       overflowButton.frame = NSRect(x: x, y: 0, width: min(overflowWidth(hidden), max(0, bounds.width - x)), height: bounds.height)
-      setAccessibilityChildren(fieldButtons.filter { !$0.isHidden } + (hidden == 0 ? [] : [overflowButton]))
+      accessibleFields = fieldButtons.filter { !$0.isHidden } + (hidden == 0 ? [] : [overflowButton])
       return
     }
     var widths = natural

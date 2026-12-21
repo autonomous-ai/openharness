@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 
 import '../accounts/account_lines.dart';
@@ -14,8 +12,14 @@ import 'workspace_bar_control.dart';
 
 enum WorkspaceUsageTone { normal, low, exhausted }
 
-/// What is used of another account of the engine: its percent, and its colour.
-typedef WorkspaceUsageFigure = ({String figure, WorkspaceUsageTone tone});
+/// What is used of one account of the engine, in a control of several: its percent and colour, what a screen reader
+/// hears of it, `Work, 61% used`, and its tooltip, `Work · 61% used · resets in 3h`.
+typedef WorkspaceUsageFigure = ({
+  String figure,
+  WorkspaceUsageTone tone,
+  String label,
+  String tooltip,
+});
 
 /// One control of the strip: an engine's account in use here, or one account of the computers' reports.
 class WorkspaceSubscriptionAccount {
@@ -30,8 +34,8 @@ class WorkspaceSubscriptionAccount {
     this.used,
     this.note,
     this.limits = const [],
-    this.others = const [],
-    this.more = 0,
+    this.perAccount = const [],
+    this.unshown = const [],
   });
 
   /// Names nobody: it is a key and goes to the native bar.
@@ -54,11 +58,18 @@ class WorkspaceSubscriptionAccount {
   /// Each limit with its age, once it is an old figure, and its reset. With [others], one line for each account.
   final List<String> limits;
 
-  /// This computer's other accounts of the engine, after the one in use, in the order of Settings ▸ Accounts.
-  final List<WorkspaceUsageFigure> others;
+  /// This computer's accounts of the engine, the one in use first, then in the order of Settings ▸ Accounts; none where
+  /// it has one.
+  final List<WorkspaceUsageFigure> perAccount;
 
-  /// How many more accounts it has than [maxFigures]: `+N`.
-  final int more;
+  /// The ones past [maxFigures]: `+N`.
+  final List<WorkspaceUsageFigure> unshown;
+
+  /// Its other accounts, after the one in use.
+  Iterable<WorkspaceUsageFigure> get others => perAccount.skip(1);
+
+  /// How many more accounts it has than [maxFigures].
+  int get more => unshown.length;
 
   /// The most figures a control shows.
   static const maxFigures = 4;
@@ -123,19 +134,35 @@ class WorkspaceSubscriptionAccount {
       Color.lerp(surface, foreground, .55)!,
       surface,
     );
+    // The engine is said with the first, as its mark is drawn with it.
+    final first = perAccount.firstOrNull;
     return [
-      StatusLinePaintSegment(figure, ink(foreground, surface), null),
-      for (final other in others) ...[
-        StatusLinePaintSegment(' · ', quiet, null, dropsFirst: true),
+      StatusLinePaintSegment(
+        figure,
+        ink(foreground, surface),
+        null,
+        tooltip: first == null ? null : '$name\n${first.tooltip}',
+        label: first == null ? null : '$name: ${first.label}',
+      ),
+      for (final other in others)
+        for (final text in [' · ', other.figure])
+          StatusLinePaintSegment(
+            text,
+            text == ' · ' ? quiet : _ink(other.tone, quiet, surface),
+            null,
+            dropsFirst: true,
+            tooltip: other.tooltip,
+            label: other.label,
+          ),
+      if (more > 0)
         StatusLinePaintSegment(
-          other.figure,
-          _ink(other.tone, quiet, surface),
+          ' +$more',
+          quiet,
           null,
           dropsFirst: true,
+          tooltip: unshown.map((each) => each.tooltip).join('\n'),
+          label: '$more more: ${unshown.map((each) => each.label).join('; ')}',
         ),
-      ],
-      if (more > 0)
-        StatusLinePaintSegment(' +$more', quiet, null, dropsFirst: true),
     ];
   }
 
@@ -269,6 +296,14 @@ class WorkspaceSubscriptionUsage {
       // Its age is in the tooltip: in the bar it would read as another figure.
       String percent(WorkspaceSubscriptionAccount each) =>
           each.figure.split(' · ').first;
+      // Named as its row is, with what its row says of it.
+      WorkspaceUsageFigure named(WorkspaceSubscriptionAccount each) => (
+        figure: percent(each),
+        tone: each.tone,
+        label:
+            '${each.name}, ${percent(each) == WorkspaceSubscriptionAccount.unknown ? each.note : '${percent(each)} used'}',
+        tooltip: '${each.name} · ${each.note}',
+      );
       accounts.add(
         WorkspaceSubscriptionAccount(
           id: inUse.id,
@@ -277,17 +312,18 @@ class WorkspaceSubscriptionUsage {
           figure: percent(inUse),
           tone: inUse.tone,
           limits: [for (final each in shown) '${each.name} — ${each.note}'],
-          others: [
-            for (final each
-                in shown
-                    .skip(1)
-                    .take(WorkspaceSubscriptionAccount.maxFigures - 1))
-              (figure: percent(each), tone: each.tone),
+          perAccount: [
+            for (final each in shown.take(
+              WorkspaceSubscriptionAccount.maxFigures,
+            ))
+              named(each),
           ],
-          more: math.max(
-            0,
-            shown.length - WorkspaceSubscriptionAccount.maxFigures,
-          ),
+          unshown: [
+            for (final each in shown.skip(
+              WorkspaceSubscriptionAccount.maxFigures,
+            ))
+              named(each),
+          ],
         ),
       );
     }
@@ -365,6 +401,12 @@ class WorkspaceSubscriptionUsage {
   };
 }
 
+typedef _Part = ({
+  List<StatusLinePaintSegment> segments,
+  String label,
+  String tooltip,
+});
+
 /// Whole account controls, with +N for overflow instead of clipped percentages.
 class WorkspaceSubscriptionStrip extends StatelessWidget {
   const WorkspaceSubscriptionStrip({
@@ -415,49 +457,30 @@ class WorkspaceSubscriptionStrip extends StatelessWidget {
         children: [
           for (var i = 0; i < count; i++)
             SizedBox(
+              key: ValueKey('workspace-subscription:${usage.accounts[i].id}'),
               width: widths[i],
               height: height,
               child: Builder(
-                builder: (control) => WorkspaceBarControl(
-                  key: ValueKey(
-                    'workspace-subscription:${usage.accounts[i].id}',
-                  ),
-                  label: usage.accounts[i].detail,
-                  tooltip: usage.accounts[i].detail,
-                  onPressed: onOpen == null
-                      ? null
-                      : () => onOpen!(usage.accounts[i].id, control),
-                  builder: (context, emphasized) => Padding(
-                    padding: EdgeInsets.symmetric(horizontal: cell.width),
-                    child: Row(
-                      children: [
-                        EngineMark(
-                          engine: usage.accounts[i].engine,
-                          size: iconSize,
+                builder: (control) {
+                  final account = usage.accounts[i];
+                  final parts = _parts(account, narrow: narrow);
+                  return Row(
+                    children: [
+                      for (final (index, part) in parts.indexed)
+                        _part(
+                          part,
+                          // The mark and the gutters go with the figures at the ends: no gap says nothing.
+                          first: index == 0 ? account.engine : null,
+                          last: index == parts.length - 1,
+                          cell: cell,
+                          iconSize: iconSize,
+                          onPressed: onOpen == null
+                              ? null
+                              : () => onOpen!(account.id, control),
                         ),
-                        SizedBox(width: cell.width),
-                        Text.rich(
-                          TextSpan(
-                            children: [
-                              for (final segment in usage.accounts[i].paint(
-                                foreground,
-                                surface,
-                              ))
-                                if (!narrow || !segment.dropsFirst)
-                                  TextSpan(
-                                    text: segment.text,
-                                    style: TextStyle(color: segment.foreground),
-                                  ),
-                            ],
-                          ),
-                          maxLines: 1,
-                          softWrap: false,
-                          style: workspaceBarTextStyle(emphasized: emphasized),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
+                    ],
+                  );
+                },
               ),
             ),
           if (count < widths.length)
@@ -497,4 +520,74 @@ class WorkspaceSubscriptionStrip extends StatelessWidget {
       );
     },
   );
+
+  /// What [account]'s control draws, in parts that each say whose they are: one for each figure where it has several,
+  /// each ` · ` with the figure after it; else one, which says it all. Those [narrow] leaves out go with their words.
+  List<_Part> _parts(
+    WorkspaceSubscriptionAccount account, {
+    required bool narrow,
+  }) {
+    final parts = <_Part>[];
+    for (final segment in account.paint(foreground, surface)) {
+      if (narrow && segment.dropsFirst) continue;
+      final last = parts.lastOrNull;
+      if (last != null && last.tooltip == (segment.tooltip ?? account.detail)) {
+        last.segments.add(segment);
+      } else {
+        parts.add((
+          segments: [segment],
+          label: segment.label ?? account.detail,
+          tooltip: segment.tooltip ?? account.detail,
+        ));
+      }
+    }
+    return parts;
+  }
+
+  Widget _part(
+    _Part part, {
+    required String? first,
+    required bool last,
+    required Size cell,
+    required double iconSize,
+    required VoidCallback? onPressed,
+  }) {
+    final control = WorkspaceBarControl(
+      label: part.label,
+      tooltip: part.tooltip,
+      hint: part.tooltip == part.label ? null : part.tooltip,
+      onPressed: onPressed,
+      builder: (context, emphasized) => Padding(
+        padding: EdgeInsets.only(
+          left: first == null ? 0 : cell.width,
+          right: last ? cell.width : 0,
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (first != null) ...[
+              EngineMark(engine: first, size: iconSize),
+              SizedBox(width: cell.width),
+            ],
+            Text.rich(
+              TextSpan(
+                children: [
+                  for (final segment in part.segments)
+                    TextSpan(
+                      text: segment.text,
+                      style: TextStyle(color: segment.foreground),
+                    ),
+                ],
+              ),
+              maxLines: 1,
+              softWrap: false,
+              style: workspaceBarTextStyle(emphasized: emphasized),
+            ),
+          ],
+        ),
+      ),
+    );
+    // The last has what room is left, so a click there opens the menu too.
+    return last ? Expanded(child: control) : control;
+  }
 }
