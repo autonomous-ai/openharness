@@ -560,11 +560,16 @@ class AccountsController extends ChangeNotifier {
       return;
     }
     if (_isSwitching(id)) return;
-    if (tap == SwitchTap.go && !agent.engine.switchesAgents) return;
+    if ((tap == SwitchTap.go || tap == SwitchTap.now) &&
+        !agent.engine.switchesAgents) {
+      return;
+    }
     final stop = state.stop;
     final answer = await _switch(id, {
       ...switch (tap) {
         SwitchTap.cancel => const {'action': 'cancel'},
+        // The commands its button named as it was pressed: where more run by then, nothing stops, and it says the new count.
+        SwitchTap.now => {'action': 'now', 'mayEnd': mayEnd ?? state.mayEnd},
         SwitchTap.go when stop == null => {'to': to ?? state.to},
         SwitchTap.back when stop == null => {'to': state.from},
         SwitchTap.go => {
@@ -662,7 +667,8 @@ class AccountsController extends ChangeNotifier {
   /// knows, as it was sent and its own answer never came.
   static bool _goesOn(Object? error, Object? action) => switch (error) {
     null || 'ALREADY' || 'ALREADY_ON' || 'UNREACHABLE' => true,
-    'NOT_FOUND' => action == 'cancel',
+    // The switch is gone: it was made, or cancelled elsewhere, meanwhile.
+    'NOT_FOUND' => action == 'cancel' || action == 'now',
     _ => false,
   };
 

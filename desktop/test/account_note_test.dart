@@ -171,9 +171,13 @@ class _Pane {
             engineId: 'claude',
             send: (type, payload) async {
               if (payload['rows'] case final int tall) rows.add(tall);
+              if (type.contains('input')) typed.add(type);
               return true;
             },
-            sendBinary: (_) async => true,
+            sendBinary: (_) async {
+              typed.add('binary');
+              return true;
+            },
           )
           ..status = TerminalSessionStatus.controlling
           ..streamId = 'stream-1';
@@ -194,6 +198,9 @@ class _Pane {
 
   /// How tall its terminal told the computer it is.
   final rows = <int>[];
+
+  /// What was typed into the agent's terminal.
+  final typed = <String>[];
   late final _Computer computer = _Computer(on);
   late final AppNotifier app;
   late final TerminalSession session;
@@ -213,6 +220,18 @@ class _Pane {
     });
     await settle();
   }
+
+  /// The agent's turn starts, or ends.
+  Future<void> turn(String type) async {
+    await app.handleEventForTest(on, {
+      'type': type,
+      'agentId': 'a1',
+      'payload': const <String, dynamic>{},
+    });
+    await settle();
+  }
+
+  bool get working => app.stateOf(on)!.processingAgentIds.contains('a1');
 
   /// The agent's pane shows [rows] under [q].
   Future<void> asks(List<String> rows, {String q = _menuAsks}) async {
@@ -594,11 +613,102 @@ void main() {
     expect(pane.computer.switches, isEmpty);
   });
 
+  testWidgets(
+    'one that waits for the turn is made now: its turn stops, and the agent rests (#5869)',
+    (tester) async {
+      final pane = _Pane(tester);
+      await pane.open({'show': 'waiting', 'from': 'default', 'to': 'work'});
+      await pane.turn('turn_started');
+      expect(pane.working, isTrue);
+      expect(pane.shown, 'Switches to Work when this turn ends | Now | Cancel');
+      // The press is the consent: nothing asks again.
+      await pane.tap('Now');
+      expect(find.byType(Dialog), findsNothing);
+      expect(pane.computer.switches, [
+        {'agentId': 'a1', 'action': 'now', 'mayEnd': 0},
+      ]);
+      await pane.frame({'show': 'moving', 'from': 'default', 'to': 'work'});
+      expect(pane.shown, 'Switching to Work…');
+      await pane.turn('turn_ended');
+      await pane.frame({
+        'show': 'moved',
+        'from': 'default',
+        'to': 'work',
+        'stoppedTurn': true,
+      });
+      expect(pane.shown, 'On Work · stopped its turn to switch');
+      expect(pane.working, isFalse);
+      // Harness types nothing for the person after a Now.
+      expect(pane.typed, isEmpty);
+      expect(pane.computer.switches, hasLength(1));
+    },
+  );
+
+  testWidgets(
+    'Now names the background commands it stops, sends that many, and says what outlived it',
+    (tester) async {
+      final pane = _Pane(tester);
+      await pane.open({
+        'show': 'waiting',
+        'from': 'default',
+        'to': 'work',
+        'commands': 1,
+      });
+      expect(pane.buttons, ['Now · stops 1 command', 'Cancel']);
+      await pane.frame({
+        'show': 'waiting',
+        'from': 'default',
+        'to': 'work',
+        'commands': 2,
+      });
+      expect(pane.buttons, ['Now · stops 2 commands', 'Cancel']);
+      await pane.tap('Now · stops 2 commands');
+      expect(pane.computer.switches.single, {
+        'agentId': 'a1',
+        'action': 'now',
+        'mayEnd': 2,
+      });
+      await pane.frame({
+        'show': 'moved',
+        'from': 'default',
+        'to': 'work',
+        'stoppedTurn': true,
+        'commands': 2,
+        'survivors': 1,
+      });
+      expect(
+        pane.shown,
+        "On Work · stopped its turn to switch · 1 command didn't stop",
+      );
+    },
+  );
+
+  testWidgets('a Now whose switch is gone says nothing; one refused says so', (
+    tester,
+  ) async {
+    final pane = _Pane(tester);
+    const waiting = {'show': 'waiting', 'from': 'default', 'to': 'work'};
+    await pane.open(waiting);
+    pane.computer.answer = const {'error': 'NOT_FOUND'};
+    await pane.tap('Now');
+    expect(pane.line, 'Switches to Work when this turn ends');
+    // Its computer says what came of it.
+    await pane.frame(null);
+    expect(pane.line, isNull);
+    await pane.frame({...waiting, 'commands': 0});
+    pane.computer.answer = const {'error': 'INTERNAL'};
+    await pane.tap('Now');
+    expect(
+      pane.shown,
+      "Couldn't switch the account. Try again. | Now | Cancel",
+    );
+  });
+
   testWidgets('one that waits for the turn can be cancelled', (tester) async {
     final pane = _Pane(tester);
     await pane.open({'show': 'waiting', 'from': 'default', 'to': 'work'});
     expect(pane.line, 'Switches to Work when this turn ends');
-    expect(pane.buttons, ['Cancel']);
+    expect(pane.buttons, ['Now', 'Cancel']);
     await pane.tap('Cancel');
     expect(pane.computer.switches, [
       {'agentId': 'a1', 'action': 'cancel'},

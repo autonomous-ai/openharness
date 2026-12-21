@@ -1196,10 +1196,13 @@ account hit its limit · Work resets 3:45 pm` (`first reset 3:45 pm` where nobod
 where Codex has room, `Use Codex` first, and `Not now`. `Not now` takes the line away and does nothing more. While Claude Code's own
 limit menu is open in the pane it says `Wait`, and has Claude Code wait in that menu too,
 so the agent goes on by itself at the reset. It is one button whose word follows the
-menu, and a press does what it said as it was pressed. With the arrows mark: `Switches to Work when this turn ends` and `Cancel`
-(a turn that hasn't ended in 30 minutes says `Its turn didn't end in 30 minutes. Try again.`),
+menu, and a press does what it said as it was pressed. With the arrows mark: `Switches to Work when this turn ends` with `Now`
+and `Cancel` (a turn that hasn't ended in 30 minutes says `Its turn didn't end in 30 minutes. Try again.`),
 `Switching to Work…`, `Switched from Personal to Work · same
-conversation`. A switch that was not made says why, such as `Send or clear your
+conversation`. `Now` stops the turn and switches at once; it reads `Now · stops 2 commands` where background
+commands run, and sends that count. The press is the consent: no dialog follows. The agent then waits at its
+prompt, as Harness types nothing for it: `On Work · stopped its turn to switch`, with ` · 1 command didn't
+stop` where one outlived it. A Codex agent's waiting switch has `Cancel` alone. A switch that was not made says why, such as `Send or clear your
 text first`, with `Switch to Work` and `Not now`. Where more background commands run
 than the line had said, it asks again in the first one's words, limit and all. `Work
 already has another copy of this conversation` has `Not now` alone, as a switch would

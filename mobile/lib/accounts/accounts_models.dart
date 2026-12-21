@@ -60,6 +60,8 @@ class AgentAccountState {
     this.to,
     this.resetsAt,
     this.commands = 0,
+    this.stoppedTurn = false,
+    this.survivors = 0,
   });
 
   final AgentAccountShow show;
@@ -72,8 +74,14 @@ class AgentAccountState {
   final String? from, to;
   final DateTime? resetsAt;
 
-  /// The background commands that a switch ends.
+  /// The background commands that a switch ends: of one made at once, those it stopped.
   final int commands;
+
+  /// A switch was made at once: the agent's turn was stopped for it, and it rests at its prompt.
+  final bool stoppedTurn;
+
+  /// The background commands still running after a switch made at once.
+  final int survivors;
 
   /// Null also for a state or a reason that only a newer Harness knows: nothing is said then, and nothing is offered.
   static AgentAccountState? read(Object? value) {
@@ -84,6 +92,7 @@ class AgentAccountState {
         .firstOrNull;
     if (show == null || value['why'] != null && why == null) return null;
     final commands = _number(value['commands']) ?? 0;
+    final survivors = _number(value['survivors']) ?? 0;
     return AgentAccountState(
       show: show,
       stop: _text(value['stop']),
@@ -92,6 +101,8 @@ class AgentAccountState {
       to: _text(value['to']),
       resetsAt: _time(value['resetsAt']),
       commands: commands > 0 ? commands : 0,
+      stoppedTurn: value['stoppedTurn'] == true,
+      survivors: survivors > 0 ? survivors : 0,
     );
   }
 
@@ -111,10 +122,13 @@ class AgentAccountState {
       stop != null &&
       (isOffer || show == AgentAccountShow.refused && why != SwitchWhy.stopped);
 
-  /// How many background commands a tap under the line about it may end: the [commands], where it names them.
+  /// How many background commands a tap under the line about it may end: the [commands], where it or its button names
+  /// them.
   int get mayEnd =>
       why == SwitchWhy.commands ||
-          why == null && show == AgentAccountShow.choice
+          why == null &&
+              (show == AgentAccountShow.choice ||
+                  show == AgentAccountShow.waiting)
       ? commands
       : 0;
 
@@ -132,9 +146,12 @@ class AgentAccountState {
     to: this.to ?? to,
     resetsAt: resetsAt,
     commands: commands,
+    stoppedTurn: stoppedTurn,
+    survivors: survivors,
   );
 
-  Object get _all => (show, stop, why, from, to, resetsAt, commands);
+  Object get _all =>
+      (show, stop, why, from, to, resetsAt, commands, stoppedTurn, survivors);
 
   @override
   bool operator ==(Object other) =>
@@ -146,7 +163,8 @@ class AgentAccountState {
 
 /// What a person can answer about an agent's account. [go]: switch it. [wait]: at its limit, in Claude Code's own menu as
 /// well. [dismiss]: the line alone goes. [cancel]: not the switch that waits, or the line of one that was not made is read.
-enum SwitchTap { go, wait, dismiss, back, cancel }
+/// [now]: the switch that waits stops the agent's turn and is made at once.
+enum SwitchTap { go, wait, dismiss, back, cancel, now }
 
 /// What the phone shows an agent's owner of its account, as `AccountsController.choice` has it now.
 class AccountChoice {

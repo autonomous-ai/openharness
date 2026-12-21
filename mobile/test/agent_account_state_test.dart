@@ -116,6 +116,37 @@ void main() {
     },
   );
 
+  test('a switch made at once says it stopped the turn, and what outlived it (#5869)', () {
+    final waiting = _agent({'show': 'waiting', 'to': 'lab', 'commands': 2})
+        .accountState!;
+    expect((waiting.commands, waiting.mayEnd), (2, 2));
+    final moved = _agent({
+      'show': 'moved',
+      'from': 'work',
+      'to': 'lab',
+      'stoppedTurn': true,
+      'commands': 2,
+      'survivors': 1,
+    }).accountState!;
+    expect((moved.stoppedTurn, moved.commands, moved.survivors), (true, 2, 1));
+    expect(moved.withTo('other').stoppedTurn, isTrue);
+    expect(moved.withTo('other').survivors, 1);
+    // An older Harness says neither; what can't be read is none.
+    for (final said in const <Map<String, Object?>>[
+      {'show': 'moved'},
+      {'show': 'moved', 'stoppedTurn': 'yes', 'survivors': -1},
+      {'show': 'moved', 'stoppedTurn': 1, 'survivors': '2'},
+    ]) {
+      final state = _agent(said).accountState!;
+      expect((state.stoppedTurn, state.survivors), (false, 0), reason: '$said');
+    }
+    bool same(Object? a, Object? b) =>
+        AppNotifier.agentsEqual([_agent(a)], [_agent(b)]);
+    const plain = {'show': 'moved', 'to': 'lab'};
+    expect(same(plain, {...plain, 'stoppedTurn': true}), isFalse);
+    expect(same(plain, {...plain, 'survivors': 1}), isFalse);
+  });
+
   test('it stays with the agent through a change of something else', () {
     final agent = _agent(_choice);
     expect(agent.copyWith(name: 'Other').accountState, agent.accountState);

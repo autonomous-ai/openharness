@@ -233,6 +233,11 @@ const kWait = 'Wait', kNotNow = 'Not now';
 const kUseCodex = 'Use Codex';
 const kCancelSwitch = 'Cancel';
 
+/// Stops the turn a switch waits for and switches at once, ending [commands] background commands with it: the press is the
+/// consent.
+String nowLabel(int commands) =>
+    ['Now', if (commands > 0) 'stops ${_commands(commands)}'].join(' · ');
+
 /// All that is said of a switch to someone the agent is shared with.
 const kSwitchedAccounts = 'Switched accounts';
 
@@ -296,6 +301,12 @@ String? agentAccountLine(
     ].join(' '),
     AgentAccountShow.moving =>
       '${['Switching', if (to != null) 'to $to'].join(' ')}…',
+    // Made at once: the agent rests at its prompt, and nothing was typed for the person.
+    AgentAccountShow.moved when state.stoppedTurn => [
+      to == null ? kSwitchedAccounts : 'On $to',
+      'stopped its turn to switch',
+      if (state.survivors > 0) "${_commands(state.survivors)} didn't stop",
+    ].join(' · '),
     AgentAccountShow.moved =>
       '${switch ((from, to)) {
         (final from?, final to?) => 'Switched from $from to $to',
@@ -365,7 +376,11 @@ String _atLimit(String line, String? reset) =>
     reset == null ? line : '$line (resets $reset)';
 
 String _commandsLine(int count) =>
-    '$count background ${count == 1 ? 'command' : 'commands'} will stop';
+    '$count background ${_noun(count)} will stop';
+
+String _commands(int count) => '$count ${_noun(count)}';
+
+String _noun(int count) => count == 1 ? 'command' : 'commands';
 
 const _weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const _months = [
