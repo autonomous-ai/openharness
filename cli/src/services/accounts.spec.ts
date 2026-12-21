@@ -1257,25 +1257,81 @@ describe('an agent that stops at its limit', () => {
       service.ask('accounts_switch', { agentId: 'one', stop, action: 'switch', to: idOf('spare'), ...over }, asker)
     const said1 = 'Continue where you left off. Use the same models as before, subagents too.'
     const last = () => service.published.at(-1)?.[1].accountState
+    /** Its switch went through: the log says so, once, and its row says nothing of it (#5852). */
+    const isMoved = () => soon(() => {
+      expect(logged.filter((line) => /^\[accounts\] \w+ switch · \w+ · done$/.test(line))).toHaveLength(1)
+      expect(last()).toBeUndefined()
+    })
 
     it('by one tap: its conversation goes on in the next account, and it is told to go on once', async () => {
       const id = await offeredOne()
       expect(await tap(id)).toEqual({ ok: true })
-      await soon(() => expect(last()).toEqual({ show: 'moved', stop: id, from: idOf('work'), to: idOf('spare') }))
+      await isMoved()
       expect(restarts.map(({ home: to, sessionId }) => [to, sessionId])).toEqual([[join(home, 'spare'), SESSION]])
       expect([said, await choices(service)]).toEqual([[said1], []])
       expect(readFileSync(join(home, 'spare', 'projects', 'p', `${SESSION}.jsonl`), 'utf8')).toBe(readFileSync(path, 'utf8'))
-      expect(service.published.map(([, fields]) => fields.accountState.show)).toContain('moving')
+      expect(service.published.map(([, fields]) => fields.accountState?.show)).toContain('moving')
       expect(JSON.stringify(service.published)).not.toMatch(/example|accounts-service-/)
       // The same tap from another app.
       expect(await tap(id)).toEqual({ error: 'STALE_STOP' })
-      // Its first turn there has ended.
+      // Its first turn there has ended, and another.
       await soon(() => expect(turns.agentIds).toEqual(['one']))
-      turns.end('one')
-      await soon(() => expect(service.published.at(-1)).toEqual(['one', {}]))
+      const sent = service.published.length
       turns.end('one')
       await settled()
-      expect([restarts.length, said.length]).toEqual([1, 1])
+      turns.end('one')
+      await settled()
+      expect([restarts.length, said.length, service.published.length]).toEqual([1, 1, sent])
+    })
+
+    // A line that stayed until the agent's next turn ended asked nothing of the person, and never seemed to go (#5852).
+    describe('its row says only what asks something of the person', () => {
+      const shows = () => service.published.map(([, fields]) => fields.accountState?.show)
+
+      it('none once it has moved, while the tool that asked for it is told it is done', async () => {
+        writeFileSync(path, '')
+        begin().tell({ kind: 'running', session: agent })
+        expect(await service.ask('accounts_switch', { agentId: 'one', label: 'Account 2', by: 'agent' }))
+          .toEqual({ state: 'done', account: 'Account 2', from: 'Account 1' })
+        // Its moves on the way, then nothing.
+        expect([shows().filter((show) => show !== 'moving'), restarts.map(({ home: to }) => to)]).toEqual([[undefined], [join(home, 'spare')]])
+      })
+
+      it('waiting, while its agent is at work', async () => {
+        writeFileSync(path, '')
+        doing = { ...IDLE, state: 'working' }
+        begin().tell({ kind: 'running', session: agent })
+        await pick({ to: idOf('spare') })
+        await soon(() => expect(last()).toEqual({ show: 'waiting', from: idOf('work'), to: idOf('spare') }))
+        expect(await pick({ action: 'cancel' })).toEqual({ ok: true })
+      })
+
+      it('moving, while it is under way', async () => {
+        let go!: () => void
+        const open = new Promise<void>((resolve) => { go = resolve })
+        const id = await offeredOne()
+        instead = [async () => { await open; moves(join(home, 'spare')); return { ran: 'new', sessionId: SESSION } }]
+        await tap(id)
+        await soon(() => expect(restarts).toHaveLength(1))
+        expect(last()).toMatchObject({ show: 'moving', stop: id })
+        go()
+        await soon(() => expect(logged).toContain('[accounts] claude switch · tap · done'))
+      })
+
+      it('unsure, when its agent may not have gone on', async () => {
+        const id = await offeredOne({ door: door({
+          restart: async (ask) => { moves(ask.home); return { ran: 'new', sessionId: ask.sessionId } }, say: async () => 'rejected',
+        }) })
+        await tap(id)
+        await soon(() => expect(last()).toEqual({ show: 'moved', why: 'unsure', stop: id, from: idOf('work'), to: idOf('spare') }))
+      })
+
+      it('refused, when it did not start there', async () => {
+        const id = await offeredOne()
+        instead = [async () => { moves(join(home, 'work')); return { ran: 'old', sessionId: SESSION } }]
+        await tap(id)
+        await soon(() => expect(last()).toMatchObject({ show: 'refused', why: 'went_back', stop: id }))
+      })
     })
 
     const says = (...accounts: Heard['accounts']) => async () => ({ at: Date.now(), cooldowns: [], shared: [], accounts })
@@ -1295,7 +1351,7 @@ describe('an agent that stops at its limit', () => {
       expect(await service.ask('accounts_list', { labels: true, next: 'claude', agentId: 'one' })).toMatchObject({ after: 'Account 1', next: { label } })
       expect(restarts).toEqual([])
       await tap(id, { to: idOf(to) })
-      await soon(() => expect(last()).toMatchObject({ show: 'moved', to: idOf(to) }))
+      await isMoved()
       expect(claude(await service.ask('accounts_list', { labels: true })).accounts.filter((each: Json) => each.agents.length)).toMatchObject([{ label, agents: ['one'] }])
     })
 
@@ -1349,7 +1405,8 @@ describe('an agent that stops at its limit', () => {
         stays()
         expect([last(), shows().includes('moving')]).toEqual([THIRD(), false])
         expect(await tap(id, { to: idOf('third') }, asker)).toEqual({ ok: true })
-        await soon(() => expect(last()).toMatchObject({ show: 'moved', to: idOf('third') }))
+        await isMoved()
+        expect(restarts.at(-1)!.home).toBe(join(home, 'third'))
       })
 
       it.each<[string, () => unknown]>([
@@ -1366,7 +1423,8 @@ describe('an agent that stops at its limit', () => {
         await soon(() => expect(service.published.slice(shows().lastIndexOf('moving') + 1)).toEqual([['one', { accountState: THIRD() }]]))
         stays()
         expect(await tap(id, { to: idOf('third') })).toEqual({ ok: true })
-        await soon(() => expect(last()).toMatchObject({ show: 'moved', to: idOf('third') }))
+        await isMoved()
+        expect(restarts.at(-1)!.home).toBe(join(home, 'third'))
       })
 
       it.each<[string, () => unknown, () => Json]>([
@@ -1479,7 +1537,7 @@ describe('an agent that stops at its limit', () => {
       // Not offered while it is under way.
       expect(await choices(service)).toEqual([])
       go()
-      await soon(() => expect(last()).toMatchObject({ show: 'moved' }))
+      await isMoved()
     })
 
     it.each(['wait', 'dismiss'])('%s takes the choice off the row, once', async (action) => {
@@ -1573,7 +1631,7 @@ describe('an agent that stops at its limit', () => {
       await soon(() => expect(last()).toEqual(refusal))
       expect(await choices(service)).toEqual([expect.objectContaining({ state: refusal, from: 'Account 1', to: 'Account 2' })])
       await tap(id, { mayEnd: 2 })
-      await soon(() => expect(last()).toMatchObject({ show: 'moved' }))
+      await isMoved()
       expect(restarts.map(({ commandsMayEnd }) => commandsMayEnd)).toEqual([2])
     })
 
@@ -1592,7 +1650,7 @@ describe('an agent that stops at its limit', () => {
       const id = await offeredOne()
       real.elsewhere = elsewhere
       await tap(id)
-      await soon(() => expect(last()).toMatchObject({ show: 'moved' }))
+      await isMoved()
       expect(logged.filter((each) => each.includes(line)).length).toBeGreaterThan(0)
       expect(logged.join()).not.toContain('/fixture/private')
     })
@@ -1613,7 +1671,7 @@ describe('an agent that stops at its limit', () => {
       await soon(() => expect(last()).toMatchObject({ show: 'refused', why: 'went_back', stop: id }))
       expect(await choices(service)).toHaveLength(1)
       await tap(id)
-      await soon(() => expect(last()).toMatchObject({ show: 'moved' }))
+      await isMoved()
     })
 
     it('a new limit after a refusal is a new choice', async () => {
@@ -1652,7 +1710,7 @@ describe('an agent that stops at its limit', () => {
       expect(await choices(service)).toEqual([])
       doing = IDLE
       expect(await pick({ stop: id, action: 'back' })).toEqual({ ok: true })
-      await soon(() => expect(last()).toEqual({ show: 'moved', from: idOf('spare'), to: idOf('work') }))
+      await isMoved()
       expect([restarts.at(-1)!.home, said]).toEqual([join(home, 'work'), []])
     })
 
@@ -1663,7 +1721,7 @@ describe('an agent that stops at its limit', () => {
       it('as it is done', async () => {
         const id = await offeredOne()
         await pick({ stop: id, action: 'switch', to: idOf('spare') })
-        await soon(() => expect(last()).toMatchObject({ show: 'moved' }))
+        await isMoved()
         await soon(() => expect(ends()).toEqual(['account_switch_claude_tap_done']))
         // A tap too late, and the end of its first turn there.
         await pick({ stop: id, action: 'switch', to: idOf('spare') })
@@ -1721,8 +1779,8 @@ describe('an agent that stops at its limit', () => {
       writeFileSync(path, refused(at).split('\n').filter((line) => !line.includes('isApiErrorMessage')).join('\n'))
       begin().tell({ kind: 'running', session: agent })
       expect(await pick({ to: idOf('spare') })).toEqual({ state: 'moving' })
-      await soon(() => expect(last()).toEqual({ show: 'moved', from: idOf('work'), to: idOf('spare') }))
-      expect(said).toEqual([])
+      await isMoved()
+      expect([restarts.map(({ home: to }) => to), said]).toEqual([[join(home, 'spare')], []])
       // Too late: it has moved.
       expect(await pick({ action: 'cancel' })).toEqual({ error: 'NOT_FOUND' })
     })
@@ -1740,7 +1798,7 @@ describe('an agent that stops at its limit', () => {
       await soon(() => expect(last()?.show).toBe('waiting'))
       doing = IDLE
       turns.end('one')
-      await soon(() => expect(last()).toMatchObject({ show: 'moved' }))
+      await isMoved()
       expect(restarts).toHaveLength(1)
     })
 
@@ -1759,7 +1817,7 @@ describe('an agent that stops at its limit', () => {
       expect(restarts).toEqual([])
       agent = { ...agent, active }
       service.tell({ kind: 'running', session: agent })
-      await soon(() => expect(last()).toMatchObject({ show: 'moved' }))
+      await isMoved()
     })
 
     it('picked by name at a question, it goes once the person answered that', async () => {
@@ -1770,7 +1828,7 @@ describe('an agent that stops at its limit', () => {
       await soon(() => expect([last()?.show, turns.agentIds]).toEqual(['waiting', ['one']]))
       doing = IDLE
       turns.answered('one')
-      await soon(() => expect(last()).toMatchObject({ show: 'moved' }))
+      await isMoved()
     })
 
     it('the ends of turns are heard first of those that wait, then of the last ones', async () => {
@@ -1807,7 +1865,7 @@ describe('an agent that stops at its limit', () => {
       await soon(() => expect(restarts).toHaveLength(1))
       expect(await service.ask('accounts_remove', { id: idOf('spare') })).toEqual({ error: 'IN_USE', agents: ['one'] })
       go()
-      await soon(() => expect(last()).toMatchObject({ show: 'moved' }))
+      await isMoved()
     })
 
     it('an account is none to go to while it is being taken off', async () => {
@@ -1867,8 +1925,8 @@ describe('an agent that stops at its limit', () => {
       await soon(async () => expect((await choices(service)).map(({ agentId }) => agentId).sort()).toEqual(['one', 'two']))
     })
 
-    it.each<[string, string, object]>([
-      ['it is there: the stop is the old account\'s, and cools no other', 'spare', { show: 'moved' }],
+    it.each<[string, string, object | undefined]>([
+      ['it is there: the stop is the old account\'s, and cools no other', 'spare', undefined],
       ['it is back: the choice is there again', 'work', { show: 'refused', why: 'went_back' }],
     ])('one that was being restarted as the service ended, and %s', async (_, on, shown) => {
       const to = join(home, on, 'projects', 'p', `${SESSION}.jsonl`)
@@ -1900,7 +1958,10 @@ describe('an agent that stops at its limit', () => {
       // doesn't know yet where its agent is.
       await soon(() => expect(service.published.map(([id, { accountState }]) => [id, accountState.show])).toContainEqual(['two', 'choice']))
       look()
-      await soon(() => expect(service.published.findLast(([id]) => id === 'one')?.[1].accountState).toMatchObject(shown))
+      await soon(() => {
+        expect(service.published.findLast(([id]) => id === 'one')?.[1].accountState).toEqual(shown && expect.objectContaining(shown))
+        if (!shown) expect(logged).toContain('[accounts] claude switch · tap · done')
+      })
       const cooled = JSON.parse(readFileSync(join(root, 'data', 'accounts-state.json'), 'utf8')).cooldowns as { key: string }[]
       expect((cooled ?? []).filter(({ key }) => key === Y)).toEqual([])
       if (on === 'work') await soon(async () => expect(await choices(service)).toHaveLength(2))
@@ -1944,9 +2005,12 @@ describe('an agent that stops at its limit', () => {
     })
 
     it('the line goes at the end of a turn whose conversation can\'t be read, and with its agent', async () => {
-      const id = await offeredOne()
+      // Unsure, which is the line that stays until then.
+      const id = await offeredOne({ door: door({
+        restart: async (ask) => { moves(ask.home); return { ran: 'new', sessionId: ask.sessionId } }, say: async () => 'rejected',
+      }) })
       await tap(id)
-      await soon(() => expect([last()?.show, turns.agentIds]).toEqual(['moved', ['one']]))
+      await soon(() => expect([last(), turns.agentIds]).toEqual([expect.objectContaining({ show: 'moved', why: 'unsure' }), ['one']]))
       rmSync(agent.transcriptPath!)
       turns.end('one')
       await soon(() => expect(service.published.at(-1)).toEqual(['one', {}]))
@@ -1960,7 +2024,7 @@ describe('an agent that stops at its limit', () => {
     it('a daemon that follows no agent, or lists none, is one line each, and the switch is made', async () => {
       const id = await offeredOne({ local: undefined })
       await tap(id)
-      await soon(() => expect(last()).toMatchObject({ show: 'moved' }))
+      await isMoved()
       await soon(() => expect(logged.filter((line) => line.includes('turns not followed'))).toHaveLength(1))
       begin({ rows: async () => { throw Object.assign(new Error('x'), { code: 'EMADEUP' }) } })
       reconnect()
@@ -1999,7 +2063,7 @@ describe('an agent that stops at its limit', () => {
       down = false
       reconnect()
       service.tell({ kind: 'running', session: agent })
-      await soon(() => expect(last()).toMatchObject({ show: 'moved', to: idOf('spare') }))
+      await isMoved()
       expect([restarts, said]).toEqual([[], []])
     })
 
@@ -2104,7 +2168,8 @@ describe('an agent that stops at its limit', () => {
         }
         service.tell({ kind: 'running', session: agent })
       }
-      const isOver = () => soon(() => expect(['moved', 'refused']).toContain(last()?.show))
+      /** What it waited for or did is over: its row says nothing more, or why it was not switched. */
+      const isOver = () => soon(() => expect(['waiting', 'moving']).not.toContain(last()?.show))
 
       it('an idle one with room moves as by a tap, with the same steps in the same order, and by an agent', async () => {
         const steps: string[][] = []
@@ -2122,7 +2187,7 @@ describe('an agent that stops at its limit', () => {
             expect(await pick({ to: idOf('spare') })).toEqual({ state: 'moving' })
             await isOver()
           } else expect(await ask()).toEqual({ state: 'done', ...both })
-          expect(last()).toEqual({ show: 'moved', from: idOf('work'), to: idOf('spare') })
+          expect(last()).toBeUndefined()
           // Whether it is at work is looked at once more.
           steps.push(how === 'tap' ? did : did.filter((_, i) => did.indexOf('look') + 2 !== i))
         }
@@ -2161,7 +2226,7 @@ describe('an agent that stops at its limit', () => {
         doing = IDLE
         turns.end('one')
         await isOver()
-        expect([last().show, restarts.length, said]).toEqual(['moved', 1, told])
+        expect([last(), restarts.length, said]).toEqual([undefined, 1, told])
       })
 
       it('one that asks for itself waits, and is told to go on once it moved', async () => {
@@ -2173,7 +2238,7 @@ describe('an agent that stops at its limit', () => {
         doing = IDLE
         turns.end('one')
         await isOver()
-        expect([last().show, restarts.length, said]).toEqual(['moved', 1, [said1]])
+        expect([last(), restarts.length, said]).toEqual([undefined, 1, [said1]])
       })
 
       it('one that asks for itself is told that it stays, once, when the account is at its limit by then', async () => {
@@ -2346,8 +2411,7 @@ describe('an agent that stops at its limit', () => {
         closed.abort()
         expect(await asked).toEqual({ state: 'moving', ...both })
         go()
-        await isOver()
-        expect(last()).toMatchObject({ show: 'moved' })
+        await isMoved()
       })
 
       it.each<[string, () => Promise<Awaited<ReturnType<AccountsDeps['door']['restart']>>>, string]>([
@@ -2401,7 +2465,7 @@ describe('an agent that stops at its limit', () => {
       it('goes no further there once the next case runs, and reaches none of what is that case\'s', async () => {
         const first = held!
         expect(await tap(await offeredOne())).toEqual({ ok: true })
-        await soon(() => expect(last()).toMatchObject({ show: 'moved' }))
+        await isMoved()
         await soon(() => expect(turns.agentIds).toEqual(['one']))
         const mine = turns, lines = [...logged], told = [...said], asked = restarts.length, late = first.case.late
         first.release()
@@ -2417,7 +2481,7 @@ describe('an agent that stops at its limit', () => {
         expect(() => { first.tell({ kind: 'running', session: agent }) }).toThrow(CaseOver)
         expect(first.case.thrown).toBe(thrown + 1)
         expect([turns, logged]).toEqual([mine, lines])
-        // Its turn there ends on its own switch.
+        // Its turn there ends on its own switch, and its row still says nothing of it.
         turns.end('one')
         await soon(() => expect(last()).toBeUndefined())
       })
