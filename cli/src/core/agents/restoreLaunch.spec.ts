@@ -421,7 +421,7 @@ describe('a Claude Code started by hand on an account of its own, at boot (#5751
   it('in a home nobody added: fails in words, and nothing is launched', async () => {
     const { deps, build } = setup()
     expect(await build(byHand(join(root, 'stranger')), { resumeSessionId: 'conversation', current: () => true })).toEqual({ error: 'HOME_UNSUPPORTED',
-      detail: 'This conversation is in a Claude Code folder that isn\'t one of your accounts. Add it in Accounts, then resume.' })
+      detail: 'This conversation is in a Claude Code folder that isn\'t one of your accounts, so Harness can\'t resume it. Open it there by hand.' })
     expect(deps.relaunchOverrides).not.toHaveBeenCalled()
     expect(deps.launch).not.toHaveBeenCalled()
   })

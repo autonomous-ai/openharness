@@ -746,7 +746,7 @@ describe('production resume handler', () => {
     it('in a home nobody added: refused in words, and nothing is started', async () => {
       byHand(join(homes, 'stranger'))
       expect(await start()).toEqual({ ok: false, error: 'HOME_UNSUPPORTED',
-        detail: 'This conversation is in a Claude Code folder that isn\'t one of your accounts. Add it in Accounts, then resume.' })
+        detail: 'This conversation is in a Claude Code folder that isn\'t one of your accounts, so Harness can\'t resume it. Open it there by hand.' })
       expect(deps.relaunchOverrides).not.toHaveBeenCalled()
       expect(create).not.toHaveBeenCalled()
     })

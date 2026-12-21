@@ -568,7 +568,7 @@ describe('a Claude Code started by hand in a home that was added', () => {
     if (typed === null) return skip('this disk has no such name')
     const before = contents(root), deps = world()
     expect(await prepareHomeRestart(deps, byHand(typed), ask(b), always)).toEqual({ ok: false, error: 'HOME_UNSUPPORTED',
-      detail: 'This conversation is in a Claude Code folder that isn\'t one of your accounts. Add it in Accounts, then restart.' })
+      detail: 'This conversation is in a Claude Code folder that isn\'t one of your accounts, so Harness can\'t restart it. Open it there by hand.' })
     expect(contents(root)).toEqual(before)
     expect(deps.native).not.toHaveBeenCalled()
     expect(deps.relaunchOverrides).not.toHaveBeenCalled()
@@ -654,7 +654,7 @@ describe('a Claude Code started by hand, resumed, restarted or restored (#5751)'
     expect(await inItsHome({ ...byHand(root), transcriptPath: join(root, 'a', `${ID}.jsonl`) }, 'restore')).toBe('unknown')
     expect(log()).toEqual(Array(3).fill('[restore] agent-1 · home · unknown'))
     expect(homeRefusal('unknown', 'restart')).toEqual({ ok: false, error: 'HOME_UNSUPPORTED',
-      detail: 'This conversation is in a Claude Code folder that isn\'t one of your accounts. Add it in Accounts, then restart.' })
+      detail: 'This conversation is in a Claude Code folder that isn\'t one of your accounts, so Harness can\'t restart it. Open it there by hand.' })
   })
 
   it('on a computer that does not answer: no home is looked up, and the relaunch is refused', async () => {

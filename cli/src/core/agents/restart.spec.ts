@@ -1160,7 +1160,7 @@ describe('a Claude Code started by hand on an account of its own (#5751)', () =>
   it('in a home nobody added: refused in words, before anything is stopped', async () => {
     const run = setup(byHand(join(root, 'stranger')))
     expect(await run.restart('a1')).toEqual({ ok: false, error: 'HOME_UNSUPPORTED',
-      detail: 'This conversation is in a Claude Code folder that isn\'t one of your accounts. Add it in Accounts, then restart.' })
+      detail: 'This conversation is in a Claude Code folder that isn\'t one of your accounts, so Harness can\'t restart it. Open it there by hand.' })
     expect(run.deps.relaunchOverrides).not.toHaveBeenCalled()
     expect(restartAgent).not.toHaveBeenCalled()
   })
