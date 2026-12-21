@@ -77,7 +77,8 @@ export interface AccountsDeps extends Pick<ExchangeDeps, 'machines' | 'linked' |
 }
 
 /** What is known of one account since the service started: who is signed in, and the last reading taken here of it. */
-/** `read`: its usage was asked for since the service started, of the account signed in there now, and the ask has ended. */
+/** `read`: its usage was asked for since the service started, of the account signed in there now, not by what is known alone,
+ *  and the ask has ended. */
 interface Seen { identity: Identity; windows: UsageWindow[]; read?: boolean }
 
 /** [deps]: the real ones unless given. */
@@ -258,8 +259,9 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     if (identity.state !== 'in') return changed
     const usage = await failures.of('usage not read', door.usage(engine, id, asked))
     // The last report under that folder can be from before somebody else signed in there.
-    // whoIs has just set what it keeps.
-    seen.set(id, { identity, windows: usage?.key === identity.key ? usage.windows : seen.get(id)!.windows, read: true })
+    // whoIs has just set what it keeps. A read by what is known asked no engine, so it says nothing of whether one answers.
+    const kept = seen.get(id)!
+    seen.set(id, { identity, windows: usage?.key === identity.key ? usage.windows : kept.windows, read: asked === 'known' ? kept.read : true })
     return changed
   }
 
