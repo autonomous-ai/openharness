@@ -2480,13 +2480,12 @@ describe('a service that starts again', () => {
   ])('with the agent on the old account asks the core by the same id, and the restart %s', async (_, answer, end, state) => {
     await start('b')
     agent()
-    const { row } = agents.get('agent-1')!, to = join(folder('b'), 'projects', '-work-app', basename(row.transcriptPath!))
-    mkdirSync(dirname(to), { recursive: true })
-    writeFileSync(to, readFileSync(row.transcriptPath!))
+    // The conversation is one file under both accounts: what the restart there writes is in it too.
+    const { row } = agents.get('agent-1')!, bytes = statSync(row.transcriptPath!).size
     instead = [answer]
     const { creationId } = await left('restarting')
     await over()
-    expect(restarts).toMatchObject([{ creationId, home: folder('b'), bytes: statSync(row.transcriptPath!).size }])
+    expect(restarts).toMatchObject([{ creationId, home: folder('b'), bytes }])
     expect(copies()).toBe(0)
     expect(switcher.state('agent-1')).toMatchObject(state)
     expect(ends).toEqual([['claude', 'tap', end]])
@@ -2619,7 +2618,8 @@ describe('a service that starts again', () => {
     await was('saying', { agentId: 'agent-3' })
     await again()
     await until(() => switcher.state('agent-2')?.show === 'waiting' && ends.length === 2)
-    expect([restarted(), said.map(({ agentId }) => agentId)]).toEqual([['agent-1 b'], ['agent-3']])
+    // The first's conversation is the one file under both accounts, so it goes on there.
+    expect([restarted(), said.map(({ agentId }) => agentId), ends]).toEqual([['agent-1 b'], ['agent-1', 'agent-3'], [['claude', 'auto', 'done'], ['claude', 'tap', 'done']]])
     does(IDLE, 'agent-2')
     switcher.turnEnded(rowOf('agent-2'), false)
     await over()
