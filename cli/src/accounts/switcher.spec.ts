@@ -1444,6 +1444,17 @@ describe('the first turn after a switch', () => {
     expect(ends).toEqual([['codex', 'tap', 'done'], ['codex', 'tap', 'server_refused']])
   })
 
+  it('that ends in an error before the switch has ended, in a conversation that can\'t be read, says nothing', async () => {
+    await codex()
+    saying = [async () => {
+      switcher.turnEnded({ ...rowOf(), transcriptPath: join(dirname(rowOf().transcriptPath!), 'gone.jsonl') }, true)
+      return 'taken'
+    }]
+    expect(await switched({ stop })).toBe('done')
+    await until(() => logged.some((text) => text.includes('codex turn not read')))
+    expect([switcher.state('agent-1')?.show, ends.length]).toEqual(['moved', 1])
+  })
+
   it('that ends well before the switch has ended leaves it moved', async () => {
     await codex()
     saying = [async () => { turn(); return 'taken' }]
