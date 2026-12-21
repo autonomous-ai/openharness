@@ -264,9 +264,8 @@ void main() {
       await voice.stopListening();
       expect(
         voiceStatus(voice, tty)?.text,
-        VoiceNotice.noWordsHeard.toLowerCase(),
+        VoiceNotice.nothingHeard.toLowerCase(),
       );
-      voice.deleteKept();
 
       stt.replies.add('deploy');
       await voice.startListening();

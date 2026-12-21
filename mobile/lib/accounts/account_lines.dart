@@ -1,8 +1,72 @@
-/// Every word the phone says about an agent's account: the Desktop's own, for each case (`account_lines.dart` there,
+/// Every word the phone says about an account: the Desktop's own, for each case (`account_lines.dart` there,
 /// docs/plans/2026-12-18-account-switch-plan.md, "Copy, exact"). In step with it.
 library;
 
+import '../usage/usage_window.dart';
 import 'accounts_models.dart';
+
+/// The account new agents start on.
+const kActive = 'Active';
+const kRename = 'Rename', kMoveUp = 'Move up', kMoveDown = 'Move down';
+const kAccountName = 'Account name';
+const kAccountsFooter = 'Add, sign in or remove on a computer.';
+const kNameTooLong = 'Use at most $kNameMax characters.';
+
+/// Of an account's name, in code points, as the computer counts them (cli/src/accounts/shared.ts `isName`).
+const kNameMax = 64;
+
+const _systemDefault = 'System default';
+
+/// An account as its row names it.
+String accountTitle(EngineAccount account) {
+  final name = account.name;
+  return account.isDefault && name != null && !name.contains('@')
+      ? '$_systemDefault · $name'
+      : accountName(account);
+}
+
+/// An account as another line names it.
+String accountName(EngineAccount account) => account.isDefault
+    ? _systemDefault
+    : _accountName(account.name, account.number);
+
+/// What [account] is called with no name of its own.
+String unnamedAccount(EngineAccount account) =>
+    _accountName(null, account.number);
+
+/// What is used of [account], by [usage], with its reset, or with its age once it is an old figure; or why it isn't
+/// known. Null: nothing has read it yet.
+String? usageLine(EngineAccount account, AccountUsage? usage, DateTime now) {
+  switch (account.state) {
+    case AccountState.signedOut:
+      return 'Signed out';
+    case AccountState.apiKey:
+      return 'Uses an API key';
+    case AccountState.missing:
+      return 'Folder not found';
+    case AccountState.unknown:
+      return "Couldn't check the sign-in";
+    case AccountState.signedIn:
+  }
+  if (account.limitedUntil?.isAfter(now) ?? false) {
+    return withReset('Limited', account.limitedUntil, now);
+  }
+  final shown = usage?.shown(now);
+  if (shown == null) {
+    return usage?.isOfAccount ?? false ? 'Usage unavailable' : null;
+  }
+  final used = '${percentUsed(shown.usedPercent)} used';
+  return switch (oldAge(shown.at, now)) {
+    final age? => '$used · $age ago',
+    null => withReset(used, shown.resetsAt, now),
+  };
+}
+
+String useOnLabel(String computer) => 'Use on $computer';
+
+/// Why a rename, a move or a pick was not kept.
+String changeError(String computer) =>
+    "Couldn't change it on $computer. Try again.";
 
 /// Leaves a limit as it is: with Claude Code's own menu open in the pane, which then goes on by itself at the reset, and
 /// anywhere else. The second also takes a line away that is about none.
@@ -16,6 +80,20 @@ String switchToLabel(String? to) =>
 
 String goBackLabel(String? from) =>
     ['Go back', if (from != null) 'to $from'].join(' ');
+
+String unreadLine(String computer) =>
+    "Couldn't read the accounts on $computer.";
+
+/// Why a new agent was not started: its account's folder is gone.
+String startGoneLine(String? name, int? number) =>
+    "${_accountName(name, number)}'s folder is gone. Choose another account.";
+
+/// Why a new agent was not started: its account isn't known.
+String startUnreadLine(String computer) => '${unreadLine(computer)} Try again.';
+
+/// An account with no name of its own goes by the number it was given. An email is no name.
+String _accountName(String? name, int? number) =>
+    name != null && !name.contains('@') ? name : ['Account', ?number].join(' ');
 
 /// All that is said of a switch to someone the agent is shared with.
 const kSwitchedAccounts = 'Switched accounts';
@@ -191,8 +269,10 @@ String updateError(Object? error, String computer) => error == 'NOT_FOUND'
     ? 'That account was removed.'
     : _computerError(error, computer) ?? "Couldn't save that. Try again.";
 
+String updateLine(String computer) => 'Update Harness on $computer.';
+
 String? _computerError(Object? error, String computer) => switch (error) {
   'UNREACHABLE' => unreachableLine(computer),
-  'UNSUPPORTED' => 'Update Harness on $computer.',
+  'UNSUPPORTED' => updateLine(computer),
   _ => null,
 };

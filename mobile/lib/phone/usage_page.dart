@@ -316,7 +316,7 @@ class _EmptyUsage extends StatelessWidget {
   }
 }
 
-/// One account: its provider, where it was read, what is left of its tightest
+/// One account: its provider, where it was read, what is used of its tightest
 /// window — and, once expanded, every window it reports.
 ///
 /// Expanding in place rather than pushing a page of its own: an account has at
@@ -545,9 +545,9 @@ class _WindowRow extends StatelessWidget {
               ),
             ),
             Text(
-              window.remainingLabel,
+              window.usedLabel,
               style: TextStyle(
-                // Amber at 20% left, red at 5%. The figure is exact either way,
+                // Amber at 80% used, red at 95%. The figure is exact either way,
                 // so the colour is not carrying the number — it is carrying the
                 // moment the number starts to matter.
                 color: usagePressureInk(
@@ -591,15 +591,13 @@ Color usagePressureInk(UsagePressure pressure, Color calm) =>
       UsagePressure.critical => AppPalette.usageCritical,
     };
 
-/// What is left of one window.
-///
-/// Filled with the REMAINDER, as the desktop's meter is: under a figure that
-/// says `80% remaining`, a bar a fifth full would read as the opposite.
+/// What is used of one window: a bar a fifth full under a figure that says
+/// `20% used`.
 ///
 /// Drawn 6px and fully rounded, in the **account's own colour** — the same
 /// colour as the mark at the head of the card. Turns amber at
-/// [kUsageLowRemaining] left and red at [kUsageCriticalRemaining], from the
-/// same [usagePressureOf] the figure above it uses: a bar that changed hue at
+/// [kUsageLowUsed] and red at [kUsageCriticalUsed], from the same
+/// [usagePressureOf] the figure above it uses: a bar that changed hue at
 /// a different number would make one window look like two readings.
 class UsageBar extends StatelessWidget {
   const UsageBar({
@@ -609,8 +607,7 @@ class UsageBar extends StatelessWidget {
     this.height = 6,
   });
 
-  /// How much of the window is spent, as the vendor reports it. The bar draws
-  /// what is left of it.
+  /// How much of the window is spent, as the vendor reports it.
   final double usedPercent;
 
   /// The account's colour. Overridden once the window is nearly spent, because
@@ -623,7 +620,7 @@ class UsageBar extends StatelessWidget {
   ///
   /// Below this a band of colour reads as a rendering artefact rather than a
   /// quantity, so a small percentage is over-represented on purpose. A window
-  /// with 2% left is *not* one with nothing left, and the bar has to be able to
+  /// with 2% used is *not* one nobody has touched, and the bar has to be able to
   /// say so — the exact figure is printed right above it, so nothing is lost by
   /// rounding up.
   static const double _minFill = 4;
@@ -639,12 +636,11 @@ class UsageBar extends StatelessWidget {
         child: LayoutBuilder(
           builder: (context, constraints) {
             final full = constraints.maxWidth;
-            final left = usageRemainingOf(usedPercent);
-            final measured = left.isFinite
-                ? full * (left / 100).clamp(0.0, 1.0)
+            final measured = usedPercent.isFinite
+                ? full * (usedPercent / 100).clamp(0.0, 1.0)
                 : 0.0;
-            // Zero stays zero: a spent window draws no colour at all, or the
-            // bar would claim an allowance that is gone.
+            // Zero stays zero: an untouched window draws no colour at all, or
+            // the bar would claim work nobody did.
             final width = measured <= 0
                 ? 0.0
                 : measured.clamp(_minFill, full).toDouble();
@@ -672,7 +668,7 @@ class UsageBar extends StatelessWidget {
 }
 
 /// The summary a settings row prints for the whole page — the headline of the
-/// account with the least left, worded as its card words it, because the one
+/// account closest to its limit, worded as its card words it, because the one
 /// worth a glance from a list of rows is the account closest to running out.
 ///
 /// Null when there is nothing to summarise, which the row leaves blank rather
@@ -686,5 +682,5 @@ String? usageSummaryLabel(List<UsageAccount> accounts) {
       worst = window;
     }
   }
-  return worst?.remainingLabel;
+  return worst?.usedLabel;
 }

@@ -63,8 +63,14 @@ class PagerConn extends WsConn {
     String type, {
     Map<String, dynamic> payload = const {},
     Duration timeout = const Duration(seconds: 20),
-  }) async => {};
+  }) async => type == 'accounts_list' ? throw noAccounts : {};
 }
+
+/// What a computer says whose Harness is from before accounts: an agent starts on it as it always did.
+const noAccounts = WsRequestFailure(
+  responseType: 'accounts_list_result',
+  code: 'UNSUPPORTED',
+);
 
 const pagerAgentIds = ['a', 'b', 'c', 'd'];
 

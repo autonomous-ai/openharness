@@ -109,8 +109,7 @@ target_compile_definitions(${COMPONENT_LIB} PRIVATE HT_NEEDS_PITCH=48 HT_NEEDS_W
 # daemon offers a Max the `harness-max` manifest key, and nothing while that key is absent from the manifest.
 # The Pro's build sets neither.
 target_compile_definitions(${COMPONENT_LIB} PRIVATE "CABLE_BOARD=\"max\"" CABLE_HELLO_OTA=1)
-# The Max draws no live words: its hello never offers the voice stream (#5666), so the daemon keeps its turns on the
-# batch path and sends it no voice.partial.
+# The Max's hello never offers the voice stream (#5666): the daemon keeps its turns on the batch path.
 target_compile_definitions(${COMPONENT_LIB} PRIVATE CABLE_HELLO_VOICE_STREAM=0)
 
 # As the Pro: snprintf() truncates safely, and -O2's format-truncation analysis errors on same-size copies.

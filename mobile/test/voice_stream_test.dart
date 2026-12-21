@@ -12,15 +12,12 @@ import 'voice_fakes.dart';
 /// sends, when, and what each way a stream can end becomes for the take (#5723, design §2 and §3).
 void main() {
   late FakeVoiceStreamBackend backend;
-  late int changes;
-
   setUp(() {
     backend = FakeVoiceStreamBackend();
-    changes = 0;
   });
 
   VoiceStream open({String lang = 'vi'}) =>
-      VoiceStream(backend.dial, lang: lang, onChange: () => changes++);
+      VoiceStream(backend.dial, lang: lang);
 
   Uint8List audio(int bytes) => Uint8List(bytes);
 
@@ -80,22 +77,15 @@ void main() {
     },
   );
 
-  test('partials: confirmed words settle, the newest stay open, and a whole '
-      'done is the take', () {
+  test('partials, then a whole done: the done is the take', () {
     fakeAsync((async) {
       final stream = open();
       async.flushMicrotasks();
       final socket = backend.socket;
       socket.partial('Sửa lối');
-      async.flushMicrotasks();
-      expect((stream.settled, stream.unsettled), ('', 'Sửa lối'));
-
       socket.partial('Sửa lỗi đăng nhập,', isFinal: true, end: 1.2);
       socket.partial('rồi chạy');
       async.flushMicrotasks();
-      expect(stream.settled, 'Sửa lỗi đăng nhập,');
-      expect(stream.unsettled, 'rồi chạy');
-      expect(changes, 3);
 
       VoiceStreamEnd? end;
       unawaited(stream.finish().then((value) => end = value));
@@ -211,17 +201,15 @@ void main() {
     });
   });
 
-  test('a socket lost mid-take says so at once, and is not reopened', () {
+  test('a socket lost mid-take is counted, and is not reopened', () {
     fakeAsync((async) {
       final stream = open();
       async.flushMicrotasks();
       backend.socket.partial('một', isFinal: true, end: 0.5);
       async.flushMicrotasks();
-      final before = changes;
       backend.socket.drop();
       async.flushMicrotasks();
       expect(stream.lost, isTrue);
-      expect(changes, before + 1);
       expect(stream.measuresLine('batch', Duration.zero), endsWith('lost=1'));
 
       stream.push(audio(3200));
@@ -329,15 +317,22 @@ void main() {
     });
   });
 
-  test('Japanese joins its words with no space', () {
+  test('Japanese joins its confirmed words with no space, and keeps the open '
+      'ones out', () {
     fakeAsync((async) {
       final stream = open(lang: 'ja');
       async.flushMicrotasks();
       backend.socket
         ..partial('こんにちは', isFinal: true, end: 1)
-        ..partial('世界', isFinal: true, end: 2);
+        ..partial('世界', isFinal: true, end: 2)
+        ..partial('です');
       async.flushMicrotasks();
-      expect(stream.settled, 'こんにちは世界');
+      backend.socket.drop();
+      async.flushMicrotasks();
+      VoiceStreamEnd? end;
+      unawaited(stream.finish().then((value) => end = value));
+      async.flushMicrotasks();
+      expect((end! as VoiceStreamFailed).confirmed, 'こんにちは世界');
     });
   });
 

@@ -1079,6 +1079,9 @@ class WsConn {
       // Never to which account.
       case 'accounts_switch':
         return '{agentId: ${payload['agentId']}, action: ${payload['action']}}';
+      // Nor whose, or what it is called.
+      case 'accounts_update':
+        return '{engine: ${payload['engine']}, action: ${payload['action']}}';
     }
     return summariseForLog(payload);
   }

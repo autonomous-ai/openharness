@@ -82,10 +82,10 @@ class SampleRuntime implements SampleHarnessHost {
   SampleConnection connectionFor(String machineId) => _connectionFor(machineId);
 
   /// Voice input for the sample's pager: a microphone that records nothing, heard as
-  /// [transcriber] says, its words streamed as a real take's are.
+  /// [transcriber] says, streamed as a real take is.
   VoiceInputController voiceController() => VoiceInputController(
     transcriber: (_, _, {required fallback, required cancel}) =>
-        transcriber.transcribe(fallback: fallback),
+        transcriber.transcribe(),
     recorder: SampleVoiceRecorder(every: every),
     stream: transcriber.stream,
   );

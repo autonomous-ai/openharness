@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'composing_keyboard.dart';
 import 'tty.dart';
+import 'voice_mic_button.dart' show MicSwipeDown;
 
 /// The phone's controls, drawn in the terminal's face — the pieces that make a screen read as a
 /// phone app at a glance while still looking like it lives in a terminal.
@@ -529,44 +531,75 @@ class _TtyFieldState extends State<TtyField> {
 
 /// A small round mic for inside a field — tap to talk into it.
 class TtyFieldMic extends StatelessWidget {
-  const TtyFieldMic({super.key, required this.onTap, this.live = false});
+  const TtyFieldMic({
+    super.key,
+    required this.onTap,
+    this.live = false,
+    this.retry = false,
+    this.onSwipeDown,
+  });
 
   final VoidCallback? onTap;
 
   /// Recording: drawn red.
   final bool live;
 
+  /// A take is kept, and the tap sends it: drawn as the terminal mic's retry face.
+  final bool retry;
+
+  /// A swipe down: throws the take away, or deletes the kept one ([MicSwipeDown]).
+  final VoidCallback? onSwipeDown;
+
   @override
   Widget build(BuildContext context) {
     final tty = Tty.of(context);
     return Semantics(
       button: true,
-      label: live ? 'Stop and use what was said' : 'Say it',
+      label: live
+          ? 'Stop and use what was said'
+          : retry
+          ? 'Send again'
+          : 'Say it',
       excludeSemantics: true,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: onTap == null
-            ? null
-            : () {
-                HapticFeedback.lightImpact();
-                onTap!();
-              },
-        child: SizedBox(
-          width: 44,
-          height: 44,
-          child: Center(
-            child: Container(
-              width: 32,
-              height: 32,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: live ? tty.red : Colors.transparent,
-                border: live ? null : Border.all(color: tty.dim),
-              ),
-              child: Icon(
-                live ? LucideIcons.arrowUp300 : LucideIcons.mic300,
-                size: 18,
-                color: live ? tty.onFill(tty.theme.brightWhite) : tty.text,
+      // VoiceOver keeps one-finger swipes for itself: the swipe down is an action.
+      onDismiss: onSwipeDown,
+      customSemanticsActions: onSwipeDown == null
+          ? null
+          : {
+              CustomSemanticsAction(label: retry ? 'Delete' : 'Cancel'):
+                  onSwipeDown!,
+            },
+      child: MicSwipeDown(
+        onSwipeDown: onSwipeDown,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onTap == null
+              ? null
+              : () {
+                  HapticFeedback.lightImpact();
+                  onTap!();
+                },
+          child: SizedBox(
+            width: 44,
+            height: 44,
+            child: Center(
+              child: Container(
+                width: 32,
+                height: 32,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: live ? tty.red : Colors.transparent,
+                  border: live ? null : Border.all(color: tty.dim),
+                ),
+                child: Icon(
+                  live
+                      ? LucideIcons.arrowUp300
+                      : retry
+                      ? LucideIcons.rotateCcw300
+                      : LucideIcons.mic300,
+                  size: 18,
+                  color: live ? tty.onFill(tty.theme.brightWhite) : tty.text,
+                ),
               ),
             ),
           ),

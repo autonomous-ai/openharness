@@ -4,6 +4,8 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import 'package:harness_mobile/accounts/account_lines.dart';
+import 'package:harness_mobile/accounts/accounts_controller.dart';
 import 'package:harness_mobile/core/codex_profiles.dart';
 import 'package:harness_mobile/core/first_task.dart';
 import 'package:harness_mobile/core/first_engine.dart';
@@ -31,8 +33,9 @@ import 'new_agent_chooser.dart';
 import 'settings_page.dart' show PhoneSettingsButton;
 import 'tty.dart';
 import 'tty_controls.dart';
-import 'voice_captions.dart';
+import 'voice_bar_line.dart';
 import 'voice_input_controller.dart';
+import 'voice_mic_action.dart' show voiceSwipeDown;
 
 /// Starting an agent from the phone: a folder on that machine, and an engine to
 /// run there.
@@ -123,8 +126,7 @@ class _NewAgentPageState extends State<NewAgentPage> {
   GridModel? _model;
 
   /// Codex state folders this machine reported, and the one chosen. Null is the
-  /// machine's own default `CODEX_HOME`, which is what the desktop dialog calls
-  /// "default profile" and what it starts on.
+  /// machine's own to say: the account its new agents start on.
   List<LocalCodexProfile> _codexProfiles = const [];
   LocalCodexProfile? _codexProfile;
   bool _codexProfilesLoaded = false;
@@ -250,6 +252,7 @@ class _NewAgentPageState extends State<NewAgentPage> {
   @override
   void dispose() {
     _holdCheck?.cancel();
+    widget.notifier.accounts.closeFor(this);
     _keepDraft();
     _task.dispose();
     _attachments.dispose();
@@ -317,6 +320,12 @@ class _NewAgentPageState extends State<NewAgentPage> {
     if (widget.voice == null) setState(() {});
     if (voice.status == VoiceInputStatus.listening) {
       unawaited(voice.submit(_addToTask));
+      return;
+    }
+    // A take kept here or on a terminal page (the pager's controller): the tap sends it into the
+    // task, as the terminal's mic sends it to its agent. A new take would drop it.
+    if (voice.kept != null) {
+      unawaited(voice.retryKept(_addToTask));
       return;
     }
     if (voice.status == VoiceInputStatus.idle) {
@@ -425,7 +434,9 @@ class _NewAgentPageState extends State<NewAgentPage> {
           .probeEngines(_machineId)
           .then((_) => _adoptDefaultEngine()),
     );
-    unawaited(_loadCodexProfiles());
+    unawaited(
+      _loadCodexProfiles(widget.notifier.accounts.openFor(this, _machineId)),
+    );
   }
 
   /// Moves the form to another machine.
@@ -647,8 +658,8 @@ class _NewAgentPageState extends State<NewAgentPage> {
   }
 
   /// Discovery runs on the MACHINE, never on this device — the phone has no
-  /// Codex config of its own and the agent will not run here anyway.
-  Future<void> _loadCodexProfiles() async {
+  /// Codex config of its own and the agent will not run here anyway. [accountsRead]: the machine's accounts are known.
+  Future<void> _loadCodexProfiles(Future<void> accountsRead) async {
     final machineId = _machineId;
     final result = await widget.notifier.listCodexProfiles(machineId);
     // A late answer from a machine the form has since moved off belongs to nobody.
@@ -663,10 +674,33 @@ class _NewAgentPageState extends State<NewAgentPage> {
     setState(() {
       _codexProfiles = profiles;
       _codexProfilesLoaded = true;
-      // Exactly one, and there is nothing to choose between — the desktop
-      // dialog settles on it the same way.
-      if (profiles.length == 1) _codexProfile = profiles.single;
     });
+    // Exactly one, and there is nothing to choose between. Not where the machine has accounts: that folder is one of them
+    // there, and another may be in use.
+    if (profiles.length != 1) return;
+    await accountsRead;
+    if (!mounted ||
+        machineId != _machineId ||
+        _locked ||
+        widget.notifier.accounts.startsOn(machineId, 'codex') != null) {
+      return;
+    }
+    setState(() => _codexProfile = profiles.single);
+  }
+
+  String get _noAnswer =>
+      'No answer from ${_machine?.machine.displayName ?? 'the computer'}';
+
+  /// What the agent starts on with no profile picked.
+  String get _noProfileLabel {
+    final accounts = widget.notifier.accounts;
+    return switch (accounts.startsOn(_machineId, 'codex')) {
+      null => 'Default',
+      (account: final account?) => accountTitle(account),
+      _ when accounts.statusOf(_machineId) == AccountsStatus.failed =>
+        _noAnswer,
+      _ => 'Reading…',
+    };
   }
 
   /// Codex can be pointed at a state folder; nothing else can, and the CLI has
@@ -1001,6 +1035,7 @@ class _NewAgentPageState extends State<NewAgentPage> {
                       branchName: _branchName,
                       placeholder: _placeholder ?? 'new-branch',
                     ));
+    final messenger = ScaffoldMessenger.maybeOf(context);
     final error = await widget.notifier.createAgent(
       _machineId,
       engine: engine,
@@ -1011,8 +1046,8 @@ class _NewAgentPageState extends State<NewAgentPage> {
       // Omitted for an engine with no modes, rather than sent as the default: the CLI refuses a
       // mode an engine lacks, and "the default" is the machine's to decide there.
       permissionMode: _permissionModes.isEmpty ? null : _permissionMode,
-      // Only for Codex, and only when chosen: omitted, the machine launches
-      // with its own default CODEX_HOME.
+      // Only for Codex, and only when chosen: omitted, it starts on the account
+      // in use there.
       codexHome: _showsCodexProfile ? _codexProfile?.path : null,
       model: _model,
       deskTabId: widget.deskTabId,
@@ -1025,6 +1060,10 @@ class _NewAgentPageState extends State<NewAgentPage> {
       // to the machine.
       name: task.isEmpty ? null : taskProjectTitle(task),
     );
+    // Left while its account was asked for: said on the app's messenger, which outlives this form.
+    if (!mounted && creation.heldByAccount && error != null) {
+      messenger?.showSnackBar(SnackBar(content: Text(error)));
+    }
     _answered(creation, engine, error);
   }
 
@@ -1407,7 +1446,8 @@ class _NewAgentPageState extends State<NewAgentPage> {
                                 if (_optionsOpen && _showsCodexProfile)
                                   TtyFormRow(
                                     label: 'profile',
-                                    value: _codexProfile?.label ?? 'Default',
+                                    value:
+                                        _codexProfile?.label ?? _noProfileLabel,
                                     onTap: _locked
                                         ? null
                                         : () => unawaited(_chooseProfile()),
@@ -1419,7 +1459,7 @@ class _NewAgentPageState extends State<NewAgentPage> {
                                     value: _gitLoading
                                         ? 'Reading…'
                                         : _gitFailed
-                                        ? 'No answer from the computer'
+                                        ? _noAnswer
                                         : info != null
                                         ? _branchTitle
                                         : _project != null
@@ -1535,14 +1575,11 @@ class _NewAgentPageState extends State<NewAgentPage> {
                                           ),
                                       ],
                                     ),
-                                    // The take's words as they are spoken, and its line, above the
-                                    // field and its mic, as above the terminal's (#5723).
+                                    // The take's line above the field and its mic, as above the
+                                    // terminal's (#5723).
                                     if (_voiceIfAny case final voice?) ...[
                                       const SizedBox(height: 8),
-                                      VoiceCaptions(
-                                        voice: voice,
-                                        sendTo: () => _addToTask,
-                                      ),
+                                      VoiceStatusText(voice: voice),
                                     ],
                                     const SizedBox(height: 6),
                                     TtyField(
@@ -1567,8 +1604,8 @@ class _NewAgentPageState extends State<NewAgentPage> {
                                             listenable:
                                                 _voiceIfAny ?? const _Silent(),
                                             builder: (context, _) {
-                                              final status =
-                                                  _voiceIfAny?.status;
+                                              final voice = _voiceIfAny;
+                                              final status = voice?.status;
                                               return TtyFieldMic(
                                                 live:
                                                     status ==
@@ -1577,7 +1614,11 @@ class _NewAgentPageState extends State<NewAgentPage> {
                                                     status ==
                                                         VoiceInputStatus
                                                             .starting,
+                                                retry: voice?.kept != null,
                                                 onTap: _pressed ? null : _talk,
+                                                onSwipeDown: voice == null
+                                                    ? null
+                                                    : voiceSwipeDown(voice),
                                               );
                                             },
                                           ),
@@ -2032,7 +2073,7 @@ class _NewAgentPageState extends State<NewAgentPage> {
       items: [
         ChooserItem(
           value: const _ProfileChoice(null),
-          title: 'Default',
+          title: _noProfileLabel,
           subtitle: _codexProfilesLoaded ? null : 'Looking for others…',
           icon: LucideIcons.user300,
           selected: _codexProfile == null,
@@ -2047,7 +2088,7 @@ class _NewAgentPageState extends State<NewAgentPage> {
           ),
       ],
     );
-    // Put away without a pick: the profile stays what it was. Default is a pick, of no profile.
+    // Put away without a pick: the profile stays what it was. The first is a pick, of no profile.
     if (picked == null || !mounted) return;
     setState(() => _codexProfile = picked.profile);
   }
