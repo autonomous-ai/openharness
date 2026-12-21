@@ -1049,6 +1049,9 @@ model ExperimentalSettings {
   /// A program acting for the person (a lamp's lamp-tasks, not an agent) may give more work to an idle harness of
   /// theirs in a pane (`harness reply`, cli/src/messages/replyLocal.ts, #1628). Off by default.
   programsReply        Boolean @default(false)
+  /// At a usage limit, the person's agents move to their next Claude Code or Codex account by themselves (#5661). Off
+  /// unless true: a row from before has none.
+  switchAccounts       Boolean?
   /// Hachi's switch, read by nothing since #5466; kept so no migration drops the column.
   hachi                Boolean @default(false)
   revision         Int     @default(0)

@@ -9,8 +9,9 @@ import { prisma } from './prisma.js'
  *  another: an agent may give more work to a harness it started (`harness tell`), behind a switch of its own because a
  *  harness another started gets no exception from Agent Messages (owner, 2026-10-11). `programs_reply` is the last: a
  *  program acting for the person, such as a lamp, may give more work to an idle harness of theirs in a pane (`harness
- *  reply`, #1628), a switch apart from `agents_tell_agents`, which is about agents. */
-export const experimentalFeatures = ['focus_bar_creature', 'share_button', 'devices_tab', 'agents_start_agents', 'agent_pull_request_line', 'agent_messages', 'agent_messages_hide_summary', 'agents_tell_agents', 'programs_reply'] as const
+ *  reply`, #1628), a switch apart from `agents_tell_agents`, which is about agents. `switch_accounts`: at a usage limit, the
+ *  person's agents move to their next Claude Code or Codex account by themselves (#5661). */
+export const experimentalFeatures = ['focus_bar_creature', 'share_button', 'devices_tab', 'agents_start_agents', 'agent_pull_request_line', 'agent_messages', 'agent_messages_hide_summary', 'agents_tell_agents', 'programs_reply', 'switch_accounts'] as const
 export type ExperimentalFeature = typeof experimentalFeatures[number]
 export const experimentalSettingsId = (userId: string): string =>
   createHash('sha256').update(JSON.stringify(['experimental-settings', userId])).digest('hex').slice(0, 24)
@@ -20,8 +21,9 @@ const FIELDS = {
   focus_bar_creature: 'focusBarCreature', share_button: 'shareButton', devices_tab: 'devicesTab',
   agents_start_agents: 'agentsStartAgents', agent_pull_request_line: 'agentPullRequestLine', agent_messages: 'agentMessages',
   agent_messages_hide_summary: 'agentMessagesHideSummary', agents_tell_agents: 'agentsTellAgents', programs_reply: 'programsReply',
+  switch_accounts: 'switchAccounts',
 } as const satisfies Record<ExperimentalFeature, string>
-type Row = { [K in (typeof FIELDS)[ExperimentalFeature]]?: boolean } & { revision: number }
+type Row = { [K in (typeof FIELDS)[ExperimentalFeature]]?: boolean | null } & { revision: number }
 
 const snapshot = (row: Row | null) => ({
   revision: row?.revision ?? 0,
