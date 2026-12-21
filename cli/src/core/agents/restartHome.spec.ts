@@ -733,14 +733,22 @@ async function hookServer(engine: Engine, { agentId }: { agentId: string }, pass
     agentReconciler: { triggerHint: async () => { await pass(); return true }, nudge: () => {}, activity: () => {} } })
   const bound = vi.fn(), started = await startHookServer(0, { onRegistered: bound, onSessionEnd: () => {}, resolveHookAgent }, { peerAccount: async () => true })
   server = started.server
+  let replied = () => {}
   return {
     bound,
     /** Discovery's record of the engine in the pane: its process alone, no home. */
     discovered: () => registry.confirmLaunch(agentId, { processIdentity: computer.engine! }),
+    /** A loaded machine's disk, with no clock: the next registry write, the hook's, waits for the hook's first answer, which
+     *  the core gives a write still under way after its own 250 ms. */
+    slowDisk: () => {
+      const heard = new Promise<void>((resolve) => { replied = resolve })
+      disk.wait = async () => { disk.wait = undefined; await heard }
+    },
     hook: async (transcriptPath: string) => {
       const answer = await fetch(`http://127.0.0.1:${started.port}/api/hook/session-start`, { method: 'POST',
         headers: { 'content-type': 'application/json', 'x-harness-hook-token': readHookCredential(process.env.ADAPTER_DATA_DIR!)!, 'x-harness-hook-fired-at': String(Date.now()) },
         body: JSON.stringify({ engine, sessionId: ID, transcriptPath, tmuxPane: PANE.paneId, callerPid: computer.engine!.pid, cwd: join(root, 'work'), hookEvent: 'SessionStart' }) })
+      replied()
       return answer.json()
     },
   }
@@ -1454,23 +1462,29 @@ describe('the hold', () => {
         expect(agent.respawns).toHaveLength(1)
       })
 
-    it('is not called done while only discovery has recorded it, and its hook settles it later', async () => {
-      const agent = await running(engine), { discovered, hook } = await hookServer(engine, agent)
+    it.each(['before', 'after'])('is not called done while only discovery has recorded it, and its hook settles it later, written %s its answer', async (written) => {
+      const agent = await running(engine), { discovered, hook, slowDisk } = await hookServer(engine, agent)
       agent.during.publish = async () => { await discovered(); throw Error('ENOSPC') }
       expect(await agent.run()).toEqual({ ok: false, error: 'RESTART_FAILED', detail: expect.any(String) })
       expect(agent.row()).toMatchObject({ ...agent.inHome(agent.a), launch: { state: 'ready', home: { home: agent.b } } })
+      if (written === 'after') slowDisk()
       await hook(join(agent.b, PLACE[engine]))
       expect(agent.row()).toMatchObject({ ...agent.inHome(agent.b), processIdentity: { startMarker: 'start 1' } })
     })
 
-    it('goes back to the old home when the engine ended after its hook settled the new one', async () => {
-      const agent = await running(engine, { starts: ['engine', 'engine'] }), { discovered, hook } = await hookServer(engine, agent)
+    it.each(['before', 'after'])('goes back to the old home when the engine ended after its hook settled the new one, written %s its answer', async (written) => {
+      const agent = await running(engine, { starts: ['engine', 'engine'] }), { discovered, hook, slowDisk } = await hookServer(engine, agent)
+      let settled: RegisteredSession | undefined
       agent.during.publish = async () => {
         agent.during.publish = undefined
-        await discovered(); await hook(join(agent.b, PLACE[engine]))
+        await discovered()
+        if (written === 'after') slowDisk()
+        await hook(join(agent.b, PLACE[engine]))
+        settled = structuredClone(agent.row())
         Object.assign(computer, { engine: null, processes: [] })
       }
       expect(await agent.run()).toMatchObject({ error: 'RESTART_FAILED', reason: 'old_home' })
+      expect(settled).toMatchObject(agent.inHome(agent.b))
       for (const row of [agent.row()!, saved()]) expect(row).toMatchObject({ ...agent.inHome(agent.a), launch: { state: 'ready' }, processIdentity: { startMarker: 'start 2' } })
     })
   })
