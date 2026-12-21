@@ -144,15 +144,15 @@ static const char *needs(const char *name)
         return screen.kind == MAX_SCREEN_OVERVIEW && screen.waiting == 2 ? NULL : "no bell for two waiting";
     }
     if (!strcmp(name, "bell-12")) {   // eight rows that wait in Notices, and four turns filed as asked to be told
-        ht_need_t rows[HT_NEEDS_MAX];
-        for (int i = 0; i < HT_NEEDS_MAX; i++) {
+        ht_need_t rows[8];
+        for (int i = 0; i < 8; i++) {
             char id[8], agent[16];
             snprintf(id, sizeof id, "w%d", i);
             snprintf(agent, sizeof agent, "away-%d", i);
             rows[i] = need(id, agent, "claude", HT_NEED_CARD, HT_NEED_VOICE, "", "Ship it?");
             rows[i].take = false;
         }
-        max_feed_needs(&f, rows, HT_NEEDS_MAX, T_TAKE);
+        max_feed_needs(&f, rows, 8, T_TAKE);
         static const char *const told[] = {"auth-refactor", "flaky-e2e", "migrate-db", "docs-pass"};
         for (int i = 0; i < 4; i++)
             max_feed_summary(&f, told[i], "", "Done.", "", false, POD_TIER_LIST, NOW - 60000 + (uint32_t)i * 1000);
