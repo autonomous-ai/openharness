@@ -26,7 +26,7 @@ import { createFolders, type FoldersDeps } from '../accounts/folders.js'
 import { createIdentities } from '../accounts/identity.js'
 import { agentsOn, createLabels } from '../accounts/labels.js'
 import { offeredFolders, type Offered } from '../accounts/offered.js'
-import { newest, untilOf } from '../accounts/rules.js'
+import { blocked, newest, nextAccount, untilOf } from '../accounts/rules.js'
 import { isName, nameOf } from '../accounts/shared.js'
 import { endedInError, type FoundStop } from '../accounts/stops.js'
 import { createAccountStore, isCount, launchEnv, readAccountKeys } from '../accounts/store.js'
@@ -516,10 +516,26 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
    *  answered only where it is the one in use. */
   async function newAgents(): Promise<Record<string, unknown>> {
     await store.look()
-    return { engines: ENGINES.map((engine) => {
-      const { account: { id, home: folder, name, number }, there } = store.picked(engine)
+    const starts = await Promise.all(ENGINES.map(startsOn))
+    return { engines: ENGINES.map((engine, i) => {
+      const { account: { id, home: folder, name, number }, there } = store.picked(engine), on = starts[i]
+      if (on.id !== id) return { engine, newAgents: on.id, newAgentsHome: on.home }
       return { engine, newAgents: id, ...(there ? { newAgentsHome: folder } : { missing: true, name, number }) }
     }) }
+  }
+
+  /** Where new agents of [engine] start: the account in use, but with the automatic setting on and that one at its limit, the
+   *  account a switch would go to now, from what is known; with none to go to, the one in use still. It stays the one in use, and
+   *  is where they start again at its reset. A new agent's model isn't known yet, so a model's week skips nothing. */
+  async function startsOn(engine: AccountEngine): Promise<Account> {
+    const { account } = store.picked(engine), key = whose(account), at = now()
+    if (key === null || !blocked(key, null, store.cooldowns(at), at) || !settingNow()) return account
+    try {
+      return nextAccount({ key, model: null }, await labels.candidates(engine), store.cooldowns(at), at).to ?? account
+    } catch (error) {
+      log(`next account for new agents not told · ${errorKind(error)}`)
+      return account
+    }
   }
 
   /** The account that agent is on, for an app that marks it: as light as [newAgents]. Null: none of those listed, as for an
@@ -545,10 +561,11 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     const offered = await Promise.all(ENGINES.map((engine) => failures.of('folders to offer not found',
       env().then((environment) => offeredFolders(engine, store.list(engine), { home, environment })))))
     failures.log()
-    return { engines: ENGINES.map((engine, i) => engineShown(engine, offered[i] ?? [])) }
+    const starts = await Promise.all(ENGINES.map(startsOn))
+    return { engines: ENGINES.map((engine, i) => engineShown(engine, offered[i] ?? [], starts[i].id)) }
   }
 
-  function engineShown(engine: AccountEngine, offered: Offered[]): Record<string, unknown> {
+  function engineShown(engine: AccountEngine, offered: Offered[], newAgents: string): Record<string, unknown> {
     const accounts = store.list(engine).filter((account) => !account.adding), keys = accounts.map(whose), inUse = store.picked(engine).account.id
     const heard = elsewhere(engine), read = [...signedIn(engine), ...heard]
     // One model's week leaves the account its others, so it is in `usage` alone.
@@ -567,7 +584,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
           ...(key !== null && first < i ? { sameAs: accounts[first].id } : {}),
         }
       }),
-      newAgents: inUse, offered, left: automatic.left(engine),
+      newAgents, offered, left: automatic.left(engine),
       ...(same && !store.isDismissed(engine) ? { sameAsDefault: same.id } : {}),
       notHere: notHere(engine, heard, new Set(accounts.flatMap((account) => [account.key, whose(account)]))),
     }

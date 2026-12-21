@@ -330,6 +330,47 @@ describe('where new agents start', () => {
     expect(rows(await list(service), ...shown)[1]).toEqual(before)
   })
 
+  describe('with the automatic setting (#5661)', () => {
+    const dataDir = () => join(root, 'data')
+    const limit = (key: string) => ({ engine: 'claude', key, window: 'five_hour', until: now + HOUR, hitAt: now })
+    afterEach(() => { signedOutForTest() })
+    /** `work` in use, `spare` after it, both signed in and read. */
+    const two = async (on: boolean): Promise<Service> => {
+      link('work'); link('spare')
+      people = { work: signedIn(X), spare: signedIn(Y) }
+      setAgentSettingsForTest(dataDir(), { switchAccounts: on })
+      const service = started()
+      await service.ask('accounts_update', { engine: 'claude', action: 'use', id: idOf('work') })
+      await list(service)
+      return service
+    }
+
+    it('on: skips the account in use while it is at its limit, which stays in use, and is back at its reset', async () => {
+      const service = await two(true)
+      await service.ask('accounts_sync', { at: now, cooldowns: [limit(X)] }, AWAY)
+      expect(claude(await start(service))).toEqual({ engine: 'claude', newAgents: idOf('spare'), newAgentsHome: join(home, 'spare') })
+      const shown = await list(service)
+      expect([shown.newAgents, rows(shown, 'inUse').flat()]).toEqual([idOf('spare'), [false, true, false]])
+      now += HOUR + MINUTE
+      expect(claude(await start(service))).toEqual({ engine: 'claude', newAgents: idOf('work'), newAgentsHome: join(home, 'work') })
+      expect((await list(service)).newAgents).toBe(idOf('work'))
+    })
+
+    it('off: new agents start on the account in use, at its limit or not', async () => {
+      const service = await two(false)
+      await service.ask('accounts_sync', { at: now, cooldowns: [limit(X)] }, AWAY)
+      expect(claude(await start(service))).toMatchObject({ newAgents: idOf('work') })
+      expect((await list(service)).newAgents).toBe(idOf('work'))
+    })
+
+    it('on, with every account at its limit: the account in use', async () => {
+      const service = await two(true)
+      await service.ask('accounts_sync', { at: now, cooldowns: [limit(X), limit(Y)] }, AWAY)
+      expect(claude(await start(service))).toMatchObject({ newAgents: idOf('work') })
+      expect((await list(service)).newAgents).toBe(idOf('work'))
+    })
+  })
+
   it('is an error while the accounts cannot be read, never System default', async () => {
     const file = join(root, 'data', 'accounts.json')
     mkdirSync(file)
