@@ -15,8 +15,11 @@ export const STREAM_OPEN_MS = 3_000
 export const STREAM_READY_MS = 4_000
 /** From voice.end to a whole `done`. The backend's own finalize wait is 2 s, so a whole done lands before this. */
 export const STREAM_FINAL_MS = 2_500
-/** The fallback's longest clip, the route's FALLBACK_MAX_MS: a longer one is not sent again. */
-const AGAIN_MAX_SECONDS = 60
+/** The longest and the largest clip the backend's fallback takes (FALLBACK_MAX_MS, and FALLBACK_MAX_BYTES past its room
+ *  for the header, in backend/src/routes/voice.ts): voiceStream.spec.ts fails when they differ. Past either the route
+ *  would ask Deepgram, which the stream already did, so the clip is not sent again. */
+export const AGAIN_MAX_SECONDS = 305
+export const AGAIN_MAX_BYTES = AGAIN_MAX_SECONDS * 16_000 * 2
 /** The word lags a turn keeps for its p50: about 25 minutes of partials, past the 615 s a turn may run. */
 const LAGS_MAX = 2_048
 /** The backend's frames: a result's text is at most 4 KB. */
@@ -164,14 +167,15 @@ export class VoiceStream implements VoiceRecording {
 
   /**
    * After a whole `done` with no words for speech the gate heard: the kept clip, as it came, to the backend's fallback
-   * transcriber, since the stream has tried Deepgram already (design §5.3). Once, for a clip of 60 s at most. A
+   * transcriber, since the stream has tried Deepgram already (design §5.3). Once, for a clip the fallback takes. A
    * takeover's is today's path's own.
    */
   again(ms: number): Promise<{ text: string; end: AgainEnd }> | undefined {
     if (this.batch) return this.batch.again(ms)
     const used = this.againUsed
     this.againUsed = true
-    if (used || !this.emptyDone || this.aborted || ms <= 0 || this.bytes > AGAIN_MAX_SECONDS * this.rate * 2) return undefined
+    if (used || !this.emptyDone || this.aborted || ms <= 0 ||
+      this.bytes > Math.min(AGAIN_MAX_SECONDS * this.rate * 2, AGAIN_MAX_BYTES)) return undefined
     this.retries = 1
     this.end = 'again'
     const pcm = this.clip()

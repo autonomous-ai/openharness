@@ -263,8 +263,8 @@ Pro ◀──voice.transcript (as today)── daemon ◀──{done, text}─�
 - It runs when the stream's whole `done` came back empty and the gate heard speech.
 - It posts the kept clip, unchanged, through today's `transcribe(..., {fallback: true})`, always with the fallback. That is gpt-4o-transcribe, then Deepgram pre-recorded if it fails.
 - **This is a new rule for the new flow.** Today's `VoiceSegments.again` offers the fallback only when the backend offered it. A stream that heard speech and returned nothing has already tried Deepgram, so the retry goes straight to the other engine.
-- Only for clips ≤ 60 s, the route's `FALLBACK_MAX_MS`.
-- Over 60 s it returns undefined, as `VoiceSegments.again` does for a multi-segment clip. An empty answer then ends as "Didn't catch that".
+- Only for clips ≤ 305 s, the route's `FALLBACK_MAX_MS` (#5804; 60 s before), and its `FALLBACK_MAX_BYTES`.
+- Over that it returns undefined, as `VoiceSegments.again` does for a multi-segment clip. An empty answer then ends as "Didn't catch that".
 
 **`abort()`:** sends `close`, closes the socket and drops the kept clip.
 
@@ -308,7 +308,7 @@ Pro ◀──voice.transcript (as today)── daemon ◀──{done, text}─�
 
 **`done` with empty text while the gate heard speech**
 - When it shows: after `voice.end`.
-- What happens: `again()`, gpt-4o-transcribe on the kept clip (≤ 60 s, §5.3). Then "Didn't catch that" only if that is empty too.
+- What happens: `again()`, gpt-4o-transcribe on the kept clip (≤ 305 s, §5.3). Then "Didn't catch that" only if that is empty too.
 
 **`done` with empty text, gate heard nothing**
 - When it shows: after `voice.end`.
