@@ -1278,7 +1278,7 @@ the account's `switch_accounts` experiment, one choice for all its computers, an
 not listed in Settings ▸ Experimental. A click shows the new state at once; a
 refused write turns it back, with the reason in error ink and `Refresh`. Until the
 account's experiments are read, and from a backend without it, nothing is drawn.
-While agents move, an engine's heading says how many are left, `3 left to move`, in
+While agents move, an engine's heading says how many are left, `Moving 3 agents`, in
 secondary tabular figures; with none, nothing. While the page is open, each change of
 an agent's account on a computer asks that computer for the count alone.
 

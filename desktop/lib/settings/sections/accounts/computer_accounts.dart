@@ -234,7 +234,7 @@ class _EngineState extends State<_Engine> {
                     Semantics(
                       liveRegion: true,
                       child: Text(
-                        leftToMove(engine.left),
+                        movingAgents(engine.left),
                         style: AppType.body(
                           color: AppPalette.textSecondary,
                           fontFeatures: AppFont.tabularFigures,

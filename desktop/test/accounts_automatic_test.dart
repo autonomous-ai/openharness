@@ -295,7 +295,7 @@ void main() {
     expect(find.text(_title), findsNothing);
   });
 
-  testWidgets('3 left to move, on the engine\'s row while agents move', (
+  testWidgets('Moving 3 agents, on the engine\'s row while agents move', (
     tester,
   ) async {
     final f = _Fixture(tester, left: 3);
@@ -303,7 +303,7 @@ void main() {
     expect(
       find.descendant(
         of: find.byKey(const ValueKey('accounts:m:claude')),
-        matching: find.text('3 left to move'),
+        matching: find.text('Moving 3 agents'),
       ),
       findsOneWidget,
     );
@@ -314,17 +314,17 @@ void main() {
     (tester) async {
       final f = _Fixture(tester, left: 2);
       await f.show();
-      expect(find.text('2 left to move'), findsOneWidget);
+      expect(find.text('Moving 2 agents'), findsOneWidget);
       expect(f.daemon.leftAsked, 0, reason: 'the list said it');
       f.daemon.left = 1;
       await f.agent('a1', 'moved');
       expect(f.daemon.leftAsked, 1);
-      expect(find.text('1 left to move'), findsOneWidget);
-      expect(find.text('2 left to move'), findsNothing);
+      expect(find.text('Moving 1 agent'), findsOneWidget);
+      expect(find.text('Moving 2 agents'), findsNothing);
       f.daemon.left = 0;
       await f.agent('a2', 'moved');
       expect(f.daemon.leftAsked, 2);
-      expect(find.textContaining('left to move'), findsNothing);
+      expect(find.textContaining('Moving'), findsNothing);
       // The same state again is no change.
       await f.agent('a2', 'moved');
       expect(f.daemon.leftAsked, 2);
@@ -351,16 +351,16 @@ void main() {
       f.daemon.hold!.complete();
       await tester.pumpAndSettle();
       expect(f.daemon.leftAsked, 2, reason: 'one more, never a queue');
-      expect(find.text('1 left to move'), findsOneWidget);
+      expect(find.text('Moving 1 agent'), findsOneWidget);
     },
   );
 
   testWidgets('with the page closed, a change asks nothing', (tester) async {
     final f = _Fixture(tester, left: 2);
     await f.show();
-    expect(find.text('2 left to move'), findsOneWidget);
+    expect(find.text('Moving 2 agents'), findsOneWidget);
     await f.show(const SizedBox());
-    expect(find.text('2 left to move'), findsNothing);
+    expect(find.text('Moving 2 agents'), findsNothing);
     await f.agent('a1', 'moved');
     expect(f.daemon.leftAsked, 0);
   });
@@ -370,7 +370,7 @@ void main() {
       final f = _Fixture(tester, left: left);
       await f.show();
       expect(find.text('Claude Code'), findsOneWidget);
-      expect(find.textContaining('left to move'), findsNothing);
+      expect(find.textContaining('Moving'), findsNothing);
     });
   }
 }
