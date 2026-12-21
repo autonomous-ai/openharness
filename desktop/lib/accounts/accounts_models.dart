@@ -312,6 +312,7 @@ class EngineAccount {
     this.inUse = false,
     this.limitedUntil,
     this.usage,
+    this.usageUnavailable = false,
     this.sameAs,
   });
 
@@ -350,6 +351,10 @@ class EngineAccount {
   /// That computer's newest reading, or null. `AccountsController.usageOf` is the newest of all computers'.
   final AccountUsage? usage;
 
+  /// That computer asked for its usage and was told nothing of its limits: not the same as not asked yet (#5819). An older
+  /// CLI never says it.
+  final bool usageUnavailable;
+
   /// The first account in the list that is the same one.
   final String? sameAs;
 
@@ -376,6 +381,7 @@ class EngineAccount {
     inUse: inUse,
     limitedUntil: limitedUntil,
     usage: usage,
+    usageUnavailable: usageUnavailable,
     sameAs: sameAs,
   );
 
@@ -407,6 +413,7 @@ class EngineAccount {
       inUse: value['inUse'] == true,
       limitedUntil: _time(value['limitedUntil']),
       usage: AccountUsage.listFrom(value['usage']),
+      usageUnavailable: value['usageUnavailable'] == true,
       sameAs: _text(value['sameAs']),
     );
   }
