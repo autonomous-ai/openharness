@@ -1,6 +1,6 @@
 import {
   chmodSync,
-  existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync,
+  existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, delimiter, dirname, join } from 'node:path'
@@ -10,6 +10,7 @@ import type { AgentView } from '../core/api.js'
 import { LINKED_FILE as CLAUDE_LINKED } from '../lib/claudeHomes.js'
 import { linkClaudeProfile } from '../lib/claudeProfiles.js'
 import { LINKED_FILE as CODEX_LINKED } from '../lib/codexHomes.js'
+import { HISTORY_FOLDERS } from './claudeHistory.js'
 import { linkCodexProfile } from '../lib/codexProfiles.js'
 import { CLAUDE_ENV } from '../lib/engineAccount.js'
 import { startEngine, type EngineProcess, type EngineStart } from '../lib/engineProcess.js'
@@ -358,6 +359,23 @@ describe('a folder made that nobody signed in to, taken away', () => {
     await take(account)
     expect(there('claude')).toEqual([])
     expect(readdirSync(memory(join(home, '.claude'))).sort()).toEqual(['learned.md', 'user.md'])
+  }, SLOW)
+
+  it('claude: no file behind its history links goes, each counted before and after (#5844)', async () => {
+    const shared = join(home, '.claude')
+    for (const part of HISTORY_FOLDERS) {
+      mkdirSync(join(shared, part, 'deep', 'deeper'), { recursive: true })
+      for (const at of ['a.json', 'deep/b.json', 'deep/deeper/c.json']) writeFileSync(join(shared, part, at), part)
+    }
+    writeFileSync(join(shared, 'history.jsonl'), '{"display":"x"}\n')
+    const count = (): number => readdirSync(shared, { recursive: true }).length
+    const before = count()
+    const account = await adding('claude')
+    for (const part of HISTORY_FOLDERS) expect(lstatSync(join(account.home, part)).isSymbolicLink()).toBe(true)
+    writeFileSync(join(account.home, 'projects', 'by-the-account.json'), '{}')
+    await take(account)
+    expect([there('claude'), count()]).toEqual([[], before + 1])
+    for (const part of HISTORY_FOLDERS) expect(readFileSync(join(shared, part, 'deep', 'deeper', 'c.json'), 'utf8')).toBe(part)
   }, SLOW)
 
   it.each(ENGINES)('%s: the folder, its setup and its record, and what its links lead to stays', async (engine) => {
