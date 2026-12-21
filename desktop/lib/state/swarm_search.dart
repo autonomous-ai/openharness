@@ -10,6 +10,7 @@ import 'package:collection/collection.dart' show compareNatural;
 
 import '../accounts/account_lines.dart';
 import '../accounts/accounts_models.dart';
+import '../accounts/pane_accounts.dart';
 import '../models/api_connections_controller.dart'
     show ApiConnection, ApiModel, agentOnApiModel;
 import '../models/local_model.dart';
@@ -71,9 +72,6 @@ class SwarmSearchDraft {
   final SwarmGroupScope? groupScope;
 }
 
-/// What tells which account an agent runs on.
-typedef _AgentPlace = ({String? home, String? session});
-
 /// One search session, shared by the native/Flutter input and its results.
 /// Keystrokes only filter the cached catalog; they never query a machine.
 class SwarmSearchController extends ChangeNotifier {
@@ -119,6 +117,7 @@ class SwarmSearchController extends ChangeNotifier {
     _refresh();
     app.addListener(_refresh);
     app.addListener(_readPaneAccount);
+    app.paneAccounts.addListener(_paneAccountAgain);
     app.experimentalFeatures.addListener(_refresh);
     projects?.addListener(_refresh);
     models?.addListener(_modelsChanged);
@@ -323,9 +322,11 @@ class SwarmSearchController extends ChangeNotifier {
       .where(_isPaneOwn)
       .firstOrNull;
 
-  /// What [modelsPane]'s agent was on when its computer was asked which account it runs on, and what that said. A folder
-  /// alone doesn't always tell: it can be a link, and Codex's own is written out where System default's id has none.
-  ({_AgentPlace place, ({String? id})? said})? _paneAccount;
+  /// What [modelsPane]'s agent was on when its computer was asked which account it runs on, and what that said.
+  ({PanePlace place, ({String? id})? said})? _paneAccount;
+
+  /// How many times the pane's computer had connected when [_paneAccount] was asked.
+  int _paneConnects = 0;
 
   /// Asked as the picker opens, and again when the agent has another home or conversation meanwhile.
   void _readPaneAccount() {
@@ -334,14 +335,28 @@ class SwarmSearchController extends ChangeNotifier {
     final place = _placeOf(agent);
     if (_paneAccount?.place == place) return;
     _paneAccount = (place: place, said: null);
-    app.accounts.accountOf(modelsPane!.machineId, agent.id).then((said) {
+    _paneConnects = app.paneAccounts.connectsOf(modelsPane!.machineId);
+    app.paneAccounts.of(modelsPane!.machineId, agent.id, place).then((said) {
       if (_disposed || _paneAccount?.place != place) return;
       _paneAccount = (place: place, said: said);
       _modelsChanged();
     });
   }
 
-  static _AgentPlace _placeOf(Agent agent) =>
+  /// A computer connected again: what the pane's didn't say, it is asked again. One still on its way is the same
+  /// question ([PaneAccounts.of]).
+  void _paneAccountAgain() {
+    final machineId = modelsPane?.machineId;
+    if (_paneAccount?.said != null ||
+        machineId == null ||
+        app.paneAccounts.connectsOf(machineId) == _paneConnects) {
+      return;
+    }
+    _paneAccount = null;
+    _readPaneAccount();
+  }
+
+  static PanePlace _placeOf(Agent agent) =>
       (home: agent.claudeHome ?? agent.codexHome, session: agent.sessionId);
 
   /// Whether [account] is the one [modelsPane]'s agent is signed in with, also while it runs on another model.
@@ -2927,6 +2942,7 @@ class SwarmSearchController extends ChangeNotifier {
     if (_modelUseWait?.isCompleted == false) _modelUseWait!.complete();
     app.removeListener(_refresh);
     app.removeListener(_readPaneAccount);
+    app.paneAccounts.removeListener(_paneAccountAgain);
     app.experimentalFeatures.removeListener(_refresh);
     projects?.removeListener(_refresh);
     models?.removeListener(_modelsChanged);

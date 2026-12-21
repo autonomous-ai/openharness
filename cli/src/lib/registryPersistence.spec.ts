@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest'
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import type { BigIntStats, Stats } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -31,6 +31,10 @@ vi.mock('node:fs', async original => {
     rmSync: (...args: Parameters<typeof actual.rmSync>) => {
       interleave.remove?.(String(args[0]))
       return actual.rmSync(...args)
+    },
+    rmdirSync: (...args: Parameters<typeof actual.rmdirSync>) => {
+      interleave.remove?.(String(args[0]))
+      return actual.rmdirSync(...args)
     },
     unlinkSync: (...args: Parameters<typeof actual.unlinkSync>) => {
       interleave.remove?.(String(args[0]))
@@ -80,6 +84,7 @@ vi.mock('node:fs/promises', async original => {
 })
 
 import { RegistryWriteQueue, prepareRegistryImage, registryFileLock } from './registryPersistence.js'
+import { RENAME_TRIES } from './secureState.js'
 let directory: string, lock: string, owner: string
 const deferred = () => {
   let resolve!: () => void
@@ -360,6 +365,183 @@ it('a lock is never there without its owner', async () => {
   interleave.rename = () => look('rename')
   expect(await registryFileLock(directory, deadline(), async () => 'held')).toBe('held')
   expect(violations).toEqual([])
+})
+
+// #5835: a release that deleted its owner file, then its folder, killed in between left a folder with no owner, which
+// the next core waited 5 s for, past its 2 s busy bound, and went to safe mode.
+it.each([['its own', 0], ["a dead owner's", 2_147_483_647]] as const)('%s lock, released, is never there without its owner', async (_label, dead) => {
+  if (dead) { mkdirSync(lock, { mode: 0o700 }); publish('dead-owner', dead) }
+  const violations: string[] = []
+  interleave.remove = path => { if (existsSync(lock) && !existsSync(owner)) violations.push(basename(path)) }
+  expect(await registryFileLock(directory, deadline(), async () => 'held')).toBe('held')
+  expect(violations).toEqual([])
+  expect(lockEntries()).toEqual([])
+})
+
+describe('a release renames the lock aside, then removes that folder', () => {
+  // Windows refuses a rename or a removal while another process holds a file in the folder (a reader, an antivirus).
+  const refusal = (code: string) => Object.assign(new Error('held'), { code })
+  /** Whether [path] is this process's folder of a lock's shape, or a file in one. */
+  const movedAt = (path: string) => [path, dirname(path)].some(folder => dirname(folder) === directory
+    && basename(folder).startsWith(`registry.json.lock.${process.pid}.`) && folder.endsWith('.tmp'))
+  /** An older build's lock: a folder its writer made, never filled, 10 s ago. */
+  const ownerless = () => {
+    mkdirSync(lock, { mode: 0o700 })
+    const old = new Date(Date.now() - 10_000)
+    utimesSync(lock, old, old)
+  }
+  let warn: MockInstance<typeof console.warn>
+  // A slow acquire is also logged, as a slow lock phase, at most once a minute: that line is not the release's.
+  const lines = () => warn.mock.calls.map(([line]) => String(line)).filter(line => !line.startsWith('[registry] slow persistence'))
+  beforeEach(() => { warn = vi.spyOn(console, 'warn').mockImplementation(() => {}) })
+
+  it('a release refused a rename for a moment renames the lock on a later try', async () => {
+    let moves = 0
+    interleave.rename = from => { if (from === lock && ++moves < 3) throw refusal('EBUSY') }
+    expect(await registryFileLock(directory, deadline(), async () => 'held')).toBe('held')
+    expect(moves).toBe(3)
+    expect(lines()).toEqual([])
+    expect(lockEntries()).toEqual([])
+  })
+
+  it.each([['its own lock', false], ["an older build's ownerless lock", true]] as const)(
+    '%s, every rename refused, is released in place, said once per release', async (_label, older) => {
+      if (older) ownerless()
+      let moves = 0
+      interleave.rename = from => { if (from === lock) { moves++; throw refusal('EPERM') } }
+      expect(await registryFileLock(directory, deadline(), async () => 'held')).toBe('held')
+      // The ownerless lock is released twice: by the takeover, then by the writer's own release.
+      if (!older) expect(moves).toBe(RENAME_TRIES)
+      expect(lines()).toEqual(Array(older ? 2 : 1).fill('[registry] lock move refused; released in place · EPERM'))
+      expect(lockEntries()).toEqual([])
+    })
+
+  // The release of a write that failed on its deadline runs past it, as that write's cleanup: it does not wait.
+  it('a release past its deadline that is refused a rename releases the lock in place at once', async () => {
+    const limit = deadline()
+    let moves = 0
+    interleave.rename = from => { if (from === lock) { moves++; throw refusal('EPERM') } }
+    expect(await registryFileLock(directory, limit, async () => {
+      vi.spyOn(performance, 'now').mockReturnValue(limit.expires)
+      return 'held'
+    })).toBe('held')
+    expect(moves).toBe(1)
+    expect(lines()).toEqual(['[registry] lock move refused; released in place · EPERM'])
+    expect(lockEntries()).toEqual([])
+  })
+
+  // The in-place release deletes the owner file before it looks at the folder again: a yield after the last refused
+  // move let a lock published meanwhile lose its owner file, and be left there without it.
+  it('a release refused its last move removes the lock in place with no yield since its look', async () => {
+    const limit = deadline()
+    interleave.rename = from => { if (from === lock) { queueMicrotask(replace); throw refusal('EPERM') } }
+    expect(await registryFileLock(directory, limit, async () => {
+      vi.spyOn(performance, 'now').mockReturnValue(limit.expires)
+      return 'held'
+    })).toBe('held')
+    expect(JSON.parse(readFileSync(owner, 'utf8')).token).toBe('replacement-owner')
+  })
+
+  // Two writers take over the same dead lock: the one that renames it second finds it gone. This takeover runs outside
+  // any catch, so an error there would fail the write.
+  it("an older build's lock that is gone before the release renames it is no error, and the writer takes the lock", async () => {
+    ownerless()
+    let gone = false
+    interleave.rename = from => { if (from === lock && !gone) { gone = true; rmSync(lock, { recursive: true }) } }
+    expect(await registryFileLock(directory, deadline(), async () => 'taken')).toBe('taken')
+    expect(gone).toBe(true)
+    expect(lines()).toEqual([])
+    expect(lockEntries()).toEqual([])
+  })
+
+  // Between the release's last look and its move, another writer freed the lock and published its own: a move by name
+  // took that live writer's lock, which then failed its write as "ownership changed" (a core's first write: safe mode).
+  it('a lock replaced just before the release renames it stays, whole, with its owner', async () => {
+    let replaced = false
+    interleave.rename = from => { if (from === lock && !replaced) { replaced = true; replace() } }
+    expect(await registryFileLock(directory, deadline(), async () => 'held')).toBe('held')
+    expect(replaced).toBe(true)
+    expect(JSON.parse(readFileSync(owner, 'utf8')).token).toBe('replacement-owner')
+    expect(lines()).toEqual([])
+    expect(lockEntries()).toEqual(['registry.json.lock'])
+  })
+
+  it.each([["a dead owner's lock", true], ["an older build's ownerless lock", false]] as const)(
+    '%s another writer took over just before the move is left to that writer', async (_label, dead) => {
+      if (dead) { mkdirSync(lock, { mode: 0o700 }); publish('dead-owner', 2_147_483_647) } else ownerless()
+      let replaced = false
+      interleave.rename = from => { if (from === lock && !replaced) { replaced = true; replace() } }
+      const apply = vi.fn(async () => {})
+      expect(await registryFileLock(directory, deadline(300), apply).catch(error => error)).toBeInstanceOf(Error)
+      expect(replaced).toBe(true)
+      expect(apply).not.toHaveBeenCalled()
+      expect(JSON.parse(readFileSync(owner, 'utf8')).token).toBe('replacement-owner')
+      expect(lockEntries()).toEqual(['registry.json.lock'])
+    })
+
+  // An older build publishes its lock as an empty folder, then writes its owner: one made in that gap has no owner yet,
+  // and is new, so it goes back to its writer too.
+  it("an older build's lock made just before the move, its owner not yet written, is left to that writer", async () => {
+    ownerless()
+    let replaced = false
+    interleave.rename = from => {
+      if (from === lock && !replaced) { replaced = true; rmSync(lock, { recursive: true }); mkdirSync(lock, { mode: 0o700 }) }
+    }
+    const apply = vi.fn(async () => {})
+    expect(await registryFileLock(directory, deadline(300), apply).catch(error => error)).toBeInstanceOf(Error)
+    expect(replaced).toBe(true)
+    expect(apply).not.toHaveBeenCalled()
+    expect(lockEntries()).toEqual(['registry.json.lock'])
+    expect(readdirSync(lock)).toEqual([])
+  })
+
+  // Windows on FAT can give a file renamed to a longer name another file id, so the folder moved is told by its owner.
+  it('a lock its move gives another file id, as FAT does, is released', async () => {
+    interleave.statSync = (path, value) => movedAt(path) ? withIno(value, LARGE_INO) : value
+    expect(await registryFileLock(directory, deadline(), async () => 'held')).toBe('held')
+    expect(lines()).toEqual([])
+    expect(lockEntries()).toEqual([])
+  })
+
+  it('a lock moved aside by that race that cannot go back, a third lock being there, is named once', async () => {
+    let replaced = false
+    interleave.rename = (from, to) => {
+      if (from === lock && !replaced) { replaced = true; replace() }
+      else if (replaced && to === lock) { mkdirSync(lock, { mode: 0o700 }); publish('third-owner') }
+    }
+    expect(await registryFileLock(directory, deadline(), async () => 'held')).toBe('held')
+    expect(lines()).toEqual([expect.stringMatching(/^\[registry\] another writer's lock left aside · (ENOTEMPTY|EEXIST|EPERM)$/)])
+    expect(JSON.parse(readFileSync(owner, 'utf8')).token).toBe('third-owner')
+    expect(lockEntries()).toEqual(expect.arrayContaining(['registry.json.lock']))
+    expect(lockEntries()).toHaveLength(2)
+  })
+
+  it('a renamed lock that Windows holds for a moment is removed on a later try', async () => {
+    let refusals = 0
+    interleave.remove = path => { if (movedAt(path) && basename(path) === 'owner.json' && ++refusals < 3) throw refusal('EBUSY') }
+    expect(await registryFileLock(directory, deadline(), async () => 'held')).toBe('held')
+    expect(refusals).toBe(3)
+    expect(lines()).toEqual([])
+    expect(lockEntries()).toEqual([])
+  })
+
+  it('a renamed lock still held after every try is left behind, named once without its path', async () => {
+    let refusals = 0
+    interleave.remove = path => { if (movedAt(path) && basename(path) === 'owner.json') { refusals++; throw refusal('EBUSY') } }
+    expect(await registryFileLock(directory, deadline(), async () => 'held')).toBe('held')
+    expect(refusals).toBe(RENAME_TRIES)
+    expect(lines()).toEqual(['[registry] lock folder left behind · EBUSY'])
+    expect(existsSync(lock)).toBe(false)
+    expect(lockEntries()).toEqual([expect.stringMatching(/^registry\.json\.lock\.\d+\..+\.tmp$/)])
+  })
+
+  it('a rename that fails for another reason is reported, and the lock stays with its owner', async () => {
+    interleave.rename = from => { if (from === lock) throw refusal('EIO') }
+    expect(await registryFileLock(directory, deadline(), async () => 'held')).toBe('held')
+    expect(lines()).toEqual(['[registry] lock cleanup refused an unsafe owner · EIO'])
+    expect(existsSync(owner)).toBe(true)
+    expect(lockEntries()).toEqual(['registry.json.lock'])
+  })
 })
 
 it('a writer stopped while it takes the lock does not hold it', async () => {

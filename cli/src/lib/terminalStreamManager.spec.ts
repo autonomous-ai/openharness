@@ -1949,6 +1949,48 @@ describe('TerminalStreamManager', () => {
     })
   })
 
+  // tmux's respawn-pane resets the pane's screen and tells a control client nothing of it: a view kept the old screen,
+  // and the new agent drew over it (#5842).
+  describe('a pane whose process is replaced in place', () => {
+    let reasons: unknown[]
+    const keyframes = () => binarySent.filter((f) => f.frame.kind === TerminalBinaryKind.keyframe).length
+
+    beforeEach(async () => {
+      await manager.stop()
+      reasons = []
+      manager = newManager({ diagnostic: (event, fields) => { if (event === 'keyframe_sent') reasons.push(fields.reason) } })
+    })
+
+    it('gives the stream one keyframe for it', async () => {
+      await manager.handleFrame('web-1', 'terminal_open', { requestId: 'open', protocolVersion: 3, agentId: 'agent-1', cols: 100, rows: 30 })
+      stream.snapshotBytes = Buffer.from('\u001bcthe new screen')
+      sink!.onRespawn!()
+      await vi.waitFor(() => expect(reasons).toEqual(['open', 'respawn']))
+      expect([stream.snapshots, keyframes()]).toEqual([2, 2])
+      expect(Buffer.from(binarySent.at(-1)!.frame.bytes).toString()).toBe('\u001bcthe new screen')
+    })
+
+    it('takes another after a keyframe being taken as it happened, which may have been cut ahead of it', async () => {
+      await manager.handleFrame('web-1', 'terminal_open', { requestId: 'open', protocolVersion: 3, agentId: 'agent-1', cols: 100, rows: 30 })
+      const streamId = String(sent.findLast((f) => f.type === 'terminal_ready')!.payload.streamId)
+      stream.onSnapshot = (count) => { if (count === 2) sink!.onRespawn!() }
+      await manager.handleFrame('web-1', 'terminal_resync', { streamId })
+      await vi.waitFor(() => expect(reasons).toEqual(['open', 'resync', 'respawn']))
+      expect([stream.snapshots, keyframes()]).toEqual([3, 3])
+    })
+
+    it('needs none before the stream is ready: its opening keyframe is taken after', async () => {
+      const open = terminals.openStream.bind(terminals)
+      terminals.openStream = async (...args: Parameters<TerminalBackendCoordinator['openStream']>) => {
+        args[2].onRespawn!()
+        return open(...args)
+      }
+      await manager.handleFrame('web-1', 'terminal_open', { requestId: 'open', protocolVersion: 3, agentId: 'agent-1', cols: 100, rows: 30 })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(reasons).toEqual(['open'])
+    })
+  })
+
   describe('while an agent changes host', () => {
     const oldPane = { backend: 'ptyhost' as const, instance: 'p2', paneId: '%1' }
     const newPane = { backend: 'ptyhost' as const, instance: 'p2-0.5.0', paneId: '%7' }
@@ -2194,6 +2236,17 @@ describe('TerminalStreamManager', () => {
       await manager.handleFrame('web-1', 'terminal_resize', { streamId, resizeSeq: 1, cols: 90, rows: 20 })
       await swap()
       expect(opens[1].size).toEqual({ cols: 90, rows: 20 })
+    })
+
+    it('a retargeted stream takes a keyframe when its new pane\'s process is replaced in place, never its old pane\'s (#5842)', async () => {
+      await openFrame('web-1')
+      await swap()
+      const [before, after] = opens
+      expect([before.stream.snapshots, after.stream.snapshots]).toEqual([1, 1])
+      before.sink.onRespawn!()
+      after.sink.onRespawn!()
+      await vi.waitFor(() => expect(after.stream.snapshots).toBe(2))
+      expect(before.stream.snapshots).toBe(1)
     })
 
     it('an open stream follows a retarget with no close, and gets the new pane\'s output', async () => {

@@ -42,7 +42,7 @@ Full key list, in the order the Pro sends it:
 | `clock` | `"v1"` | capability: the Pro, for Pets' holiday look (#5141); the round dial since #5142, which takes only the date, for its seasonal look; the Max takes it and ignores it |
 | `wake` | `"v1"` | capability: the Pro lights a dark glass quietly (#5553); the Max takes it and ignores it |
 | `glass` | `"v1"` | capability: the Pro takes `sleep`, and goes dark only after the computer's `sleep`, the button's hold or the locked minute (#5553); the Max takes it and ignores it |
-| `voiceStream` | `"v1"` | capability: the daemon may stream the Pro's Talk turn to its transcriber (#5666); the Pro draws nothing from it (#5804); behind `CABLE_HELLO_VOICE_STREAM` in `pro_cable.c`, which the Max's build sets to 0, so the Max never sends it |
+| `voiceStream` | `"v1"` | capability: the daemon may stream the Pro's Talk turn or a card's Reply to its transcriber (#5666, #5804); the Pro draws nothing from it (#5804); behind `CABLE_HELLO_VOICE_STREAM` in `pro_cable.c`, which the Max's build sets to 0, so the Max never sends it |
 
 Dropped from the branch's hello: `speech` (`pcm16-v1`). The Pro does not take speech output.
 
@@ -71,7 +71,7 @@ Capabilities are per session: they reset on a new port and on close, like the br
 | `clock: "v1"` | the `clock` frame | `{t:"clock", epochS, offsetMin, h24}`. Below. No welcome feature. |
 | `wake: "v1"` | the `wake` frame | `{t:"wake"}`, no fields, no reply. Below. No welcome feature. |
 | `glass: "v1"` | the `sleep` frame | `{t:"sleep"}`, no fields, no reply. Below. No welcome feature. |
-| `voiceStream: "v1"` | a Talk turn may stream | No frame of its own; an older daemon's `voice.partial` is ignored. Below. No welcome feature. |
+| `voiceStream: "v1"` | a Talk turn or a card's Reply may stream | No frame of its own; an older daemon's `voice.partial` is ignored. Below. No welcome feature. |
 
 **`needs: "v1"`** (docs/plans/2026-11-30-notice-reply-design.md; the round dial's firmware since #4711). The Pro says it too
 (docs/plans/2026-12-03-pro-notice-design.md): each row is a page of its own over the screen, with Reply and Clarify, and
@@ -371,15 +371,15 @@ the `sleep`s a voice held off and the rest screens shown: `glass sleeps=lock:N,b
 then the pet's asks (above): `asks=status:N,needs:N,failed:N,closed:N`.
 The Max takes both frames and ignores them.
 
-**`voiceStream: "v1"`: a Talk turn may stream** (#5666, docs/plans/2026-12-18-pro-voice-stream-design.md section 5.2).
-The daemon may stream a Talk turn (not a card's Reply) of a device whose hello says it and `board: "pro"` to its
+**`voiceStream: "v1"`: a Talk turn or a card's Reply may stream** (#5666, docs/plans/2026-12-18-pro-voice-stream-design.md section 5.2).
+The daemon may stream a Talk turn or a card's Reply of a device whose hello says it and `board: "pro"` to its
 transcriber; the turn ends as a batch turn does, with one `voice.transcript` or `voice.error`. The Pro draws no words
-while you speak (#5804): Talk keeps its listening and sending screens, and `voice.transcript`'s `text` draws nothing. A
-daemon from before #5804 still sends `{t:"voice.partial", uploadId, n, text, stable, cut, state}` while the turn is
-spoken; the Pro reads it no more and counts it as any frame it does not use (`msg_unknown` in the heartbeat). A
-`voice.transcript` or `voice.error` that names another upload than the one opened last never ends the open voice
-(`pro_app_voice_result`): the Pro makes the recording's upload id as Talk opens, before its `voice.begin` goes out, and
-a `voice.abort` ends the open upload, so its late replies are dropped too.
+while you speak (#5804): Talk and the Reply keep their listening and sending screens, and `voice.transcript`'s `text`
+draws nothing. A daemon from before #5804 still sends `{t:"voice.partial", uploadId, n, text, stable, cut, state}` while
+the turn is spoken; the Pro reads it no more and counts it as any frame it does not use (`msg_unknown` in the
+heartbeat). A `voice.transcript` or `voice.error` that names another upload than the one opened last never ends the open
+voice (`pro_app_voice_result`): the Pro makes the recording's upload id as Talk opens, before its `voice.begin` goes
+out, and a `voice.abort` ends the open upload, so its late replies are dropped too.
 
 **Voice to the agent the board names.** For a device whose hello says `swarms: "members-v1"` (the Pro and the Max), the
 daemon never swaps a `voice.begin`'s `agentId` for the window's focused agent: the board sends the agent it shows. The

@@ -17,6 +17,29 @@ import 'support/real_fonts.dart';
 
 void main() {
   setUpAll(loadRealFonts);
+  test('every theme draws the account before its machine', () {
+    for (final style in StatusLineStyle.values) {
+      final parts = statusLineParts(
+        provider: '',
+        machine: 'Mac Studio',
+        project: 'openharness',
+        branch: 'main',
+        style: style,
+        separateMachine: true,
+        account: (name: 'Work', figure: '65%', ink: null),
+      );
+      final fields = [for (final c in parts.components) c.field].nonNulls;
+      expect(fields.first, StatusLineField.account, reason: style.label);
+      expect(
+        fields.toList().indexOf(StatusLineField.machine),
+        greaterThan(0),
+        reason: style.label,
+      );
+      expect(parts.narrow.text, isNot(contains('65%')), reason: style.label);
+      expect(parts.narrow.text, contains('Work'), reason: style.label);
+    }
+  });
+
   testWidgets(
     'a long branch shortens in the middle before machine and project',
     (tester) async {
@@ -37,7 +60,11 @@ void main() {
                 parts: parts,
                 color: true,
                 links: {
-                  StatusLineField.branch: (label: branch, onPressed: () {}),
+                  StatusLineField.branch: (
+                    label: branch,
+                    tooltip: null,
+                    onPressed: () {},
+                  ),
                 },
               ),
             ),

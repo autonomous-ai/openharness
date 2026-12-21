@@ -329,9 +329,15 @@ impl Attachment {
 }
 
 /// What a fresh Windows console's first frame does to the screen it is given (`Pane::respawn`):
-/// attributes reset, the screen cleared into history, the cursor home.
+/// attributes reset, the screen cleared into history, the cursor home. First, what tmux's respawn
+/// resets (`screen_reinit`, and the parser's reset): a child killed in the alternate screen with the
+/// mouse or bracketed paste on (Claude Code's fullscreen view) left the grid and every view there,
+/// and the next child drew into it (#5842). So the normal screen, and its modes as tmux leaves them:
+/// no mouse, focus or bracketed paste reports, normal cursor keys and keypad, replace not insert,
+/// no origin mode, autowrap, a visible cursor, the whole screen as the scroll region.
 #[cfg(any(windows, test))]
-const FRESH_CONSOLE: &[u8] = b"\x1b[m\x1b[2J\x1b[H";
+const FRESH_CONSOLE: &[u8] = b"\x1b[?1049l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1005l\x1b[?1006l\
+\x1b[?1004l\x1b[?2004l\x1b[?1l\x1b>\x1b[4l\x1b[?6l\x1b[?7h\x1b[?25h\x1b[r\x1b[m\x1b[2J\x1b[H";
 
 /// The next child of a pane, which `Pane::start` starts.
 pub struct Prepared {
@@ -1905,6 +1911,55 @@ mod tests {
         // What is drawn next starts at the top left, as a new console's first line does.
         pane.draw_from_host(b"second");
         assert!(pane.capture(None, false).0.starts_with("second"));
+    }
+
+    /// A child killed in the alternate screen with its modes on (Claude Code's fullscreen view): the next one starts on
+    /// the normal screen with them off, as tmux's respawn leaves it, in the grid and in the bytes every stream draws (#5842).
+    #[test]
+    fn a_fresh_console_frame_leaves_the_alternate_screen_and_the_modes_the_last_child_set() {
+        let (tx, rx) = channel();
+        let modes = "\\033[?1049h\\033[?1000h\\033[?1002h\\033[?1003h\\033[?1005h\\033[?1006h\\033[?1004h\\033[?2004h\
+                     \\033[?25l\\033[?1h\\033=\\033[4h\\033[?6h\\033[?7l\\033[2;5r\\033[31m";
+        let script = format!("printf 'main\\n{modes}ALT'");
+        let pane = Pane::spawn("%16".into(), sh(&script), 1000, tx).unwrap();
+        assert!(wait_for(&rx, |e| matches!(e, PaneEvent::Exited { .. })));
+        assert!(
+            pane.mode()
+                .contains(TermMode::ALT_SCREEN | TermMode::MOUSE_MOTION)
+        );
+        let (_, seq) = pane.capture(None, false);
+        pane.draw_from_host(FRESH_CONSOLE);
+        let set = pane.mode();
+        let off = TermMode::ALT_SCREEN
+            | TermMode::MOUSE_MODE
+            | TermMode::UTF8_MOUSE
+            | TermMode::SGR_MOUSE
+            | TermMode::FOCUS_IN_OUT
+            | TermMode::BRACKETED_PASTE
+            | TermMode::APP_CURSOR
+            | TermMode::APP_KEYPAD
+            | TermMode::INSERT
+            | TermMode::ORIGIN;
+        assert!(!set.intersects(off), "{set:?}");
+        assert!(
+            set.contains(TermMode::SHOW_CURSOR | TermMode::LINE_WRAP),
+            "{set:?}"
+        );
+        let (all, _) = pane.capture(Some(100), false);
+        assert!(all.contains("main") && !all.contains("ALT"), "{all:?}");
+        assert!(wait_for(
+            &rx,
+            |e| matches!(e, PaneEvent::Output { seq: s, bytes } if *s == seq + 1 && &bytes[..] == FRESH_CONSOLE)
+        ));
+        // Drawn at the top left in the default colours, with no scroll region left to hold it.
+        pane.draw_from_host(b"next\r\n1\r\n2\r\n3\r\n4\r\n5\r\n6");
+        let (visible, _) = pane.capture(None, false);
+        assert!(visible.starts_with("next\n1\n2\n3\n4\n5\n6"), "{visible:?}");
+        let (styled, _) = pane.capture(None, true);
+        assert!(
+            !styled.contains("\x1b[31m") && !styled.contains("\x1b[0;31m"),
+            "{styled:?}"
+        );
     }
 
     /// Its start ends as the wait for it does: one of the two has the process, never neither.
