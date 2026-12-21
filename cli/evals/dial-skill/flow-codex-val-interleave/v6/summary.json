@@ -1,0 +1,25 @@
+{
+  "description": "v6",
+  "label": "v6",
+  "target": "skill",
+  "environment": {
+    "commit": "d5eb179a731ee6aeba7a891cfbb5b1da4881684f",
+    "lockfile": "cli/package-lock.json",
+    "lockfile_sha256": "a34129cd9a7323b3242d8dbcff6e7df5f1791d94bb75c7afeb093068b559f6da",
+    "claude_version": "2.1.353 (Claude Code)",
+    "codex_version": "0.172.0",
+    "codex_sha256": {
+      "codex-code-mode-host": "0694f0e5c606a0015786cb94fb527b9526b4d892574cf5ba0e6bc7618cbc0d9d",
+      "codex": "f30a99714dc984876864239ef60563949b1e21421a7c9180422f51fd39186bc6"
+    },
+    "model": "gpt-6.2-sol",
+    "effort": "low",
+    "agent_timeout_s": 1260,
+    "case_timeout_s": 1500,
+    "judge_model": "claude-opus-5-5",
+    "judge_effort": "low",
+    "harness_sha": "a391e0fea4de1f054c7828289bf4fba8a70e5d22e1769ff35e048263c599d8f6",
+    "rubric_sha": "9e6d7d4e8be762a401f47fcdbe675e610f15d936bf4ce85c3e5642295565761f",
+    "date": "2026-12-21"
+  }
+}
