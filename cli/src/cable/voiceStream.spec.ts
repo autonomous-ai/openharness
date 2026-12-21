@@ -508,16 +508,20 @@ describe('VoiceStream: when the stream fails', () => {
     expect(streamLine(lines)).toEqual([expect.stringMatching(new RegExp(` end=error kind=${code}$`))])
   })
 
-  it('a 429 at the upgrade is the rate limit: today\'s words at the end, no batch path', async () => {
+  it('a 429 at the upgrade, the minute\'s limit: the batch path at once, and the words of a talk that goes on are the turn\'s', async () => {
     const { stream, backend, push, calls, lines } = await setup({ refusals: [429] })
-    await vi.waitFor(() => expect(backend.upgrades).toHaveLength(1))
     push(hum(1, 3000))
-    // Whether the refusal has come yet or not: the end waits for it.
+    await vi.waitFor(() => expect(backend.upgrades).toHaveLength(1))
+    await vi.waitFor(() => expect(stream.counts().segments).toBe(0))
+    push(hum(1, 2000))
     const finished = stream.finish()
-    await expect(finished).rejects.toMatchObject({ kind: 'quota' })
-    expect(calls).toEqual([])
+    expect(calls).toHaveLength(1)
+    expect(calls[0]!.pcm).toEqual(Buffer.concat([hum(1, 3000), hum(1, 2000)]))
+    calls[0]!.resolve('the batch words')
+    await expect(finished).resolves.toBe('the batch words')
+    expect(backend.upgrades).toHaveLength(1)
     stream.abort()
-    expect(streamLine(lines)).toEqual([expect.stringMatching(/ end=error kind=http429$/)])
+    expect(streamLine(lines)).toEqual([expect.stringMatching(/ end=batch kind=http429$/)])
   })
 
   it('a second 401, after the fresh token: the batch path', async () => {

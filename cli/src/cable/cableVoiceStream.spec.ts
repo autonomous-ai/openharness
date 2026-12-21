@@ -18,6 +18,7 @@ import { CableDecoder, CableType, encodeCableFrame } from './cableFrame.js'
 import { DaemonCableHost, type CableHostWiring } from './cableHost.js'
 import { env } from '../config/env.js'
 import { CableSession, type CableAgent, type CableHost, type CablePort } from './cableSession.js'
+import { DeviceLine } from './deviceLine.js'
 import { DialLog } from './dialLog.js'
 import type { Transcription } from './voiceSegments.js'
 
@@ -63,12 +64,17 @@ class Peer {
   bytes(): number { return this.audio.reduce((n, chunk) => n + chunk.length, 0) }
 }
 
-/** `/api/voice-stream-ws` on a local port. */
-async function fakeBackend() {
+/** `/api/voice-stream-ws` on a local port; `refused` answers every upgrade with that status. */
+async function fakeBackend(refused?: number) {
   const server = createServer()
   const wss = new WebSocketServer({ noServer: true, handleProtocols: (protocols) => [...protocols][0] ?? false })
   const peers: Peer[] = []
-  server.on('upgrade', (req, socket, head) => wss.handleUpgrade(req, socket, head, (ws) => peers.push(new Peer(ws))))
+  const upgrades: string[] = []
+  server.on('upgrade', (req, socket, head) => {
+    upgrades.push(req.url ?? '')
+    if (refused) socket.end(`HTTP/1.1 ${refused} Refused\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`)
+    else wss.handleUpgrade(req, socket, head, (ws) => peers.push(new Peer(ws)))
+  })
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
   onTestFinished(() => {
     for (const peer of peers) peer.ws.terminate()
@@ -76,7 +82,7 @@ async function fakeBackend() {
     return new Promise<void>((resolve) => server.close(() => resolve()))
   })
   const url = `ws://127.0.0.1:${(server.address() as AddressInfo).port}/api/voice-stream-ws`
-  return { url, peers }
+  return { url, peers, upgrades }
 }
 
 const agents: CableAgent[] = [{ id: 'a1', name: 'Fix login screen', engine: 'claude' },
@@ -88,8 +94,8 @@ const PRO_HELLO = { t: 'hello', product: 'harness', mac: 'aa:bb', fw: '0.1.30', 
   swarms: 'members-v1' }
 const MAX_HELLO = { ...PRO_HELLO, board: 'max', hw: 'harness-max' }
 
-async function talk(over: Partial<CableHost> = {}) {
-  const backend = await fakeBackend()
+async function talk(over: Partial<CableHost> = {}, refused?: number) {
+  const backend = await fakeBackend(refused)
   const lines: string[] = []
   const voiceStreamDial = vi.fn((lang: string, sampleRate: number) =>
     ({ url: `${backend.url}?lang=${lang}&sr=${sampleRate}`, token: async () => 'test-access-token' }))
@@ -271,6 +277,22 @@ describe('a Pro that says voiceStream v1', () => {
     expect(transcribe).not.toHaveBeenCalled()
     expect(host.sendTurn).not.toHaveBeenCalled()
     await vi.waitFor(() => expect(lines).toContainEqual(expect.stringMatching(/ end=error kind=DAILY_VOICE_LIMIT_REACHED$/)))
+  })
+
+  // The batch upload counts against the same minute (backend/src/lib/rateLimit.ts).
+  it('the minute\'s limit refuses the stream, then the batch upload: "Voice service busy" once, and nothing tried again', async () => {
+    const transcribe = vi.fn(async (_pcm: Buffer): Promise<Transcription> => { throw new DeviceLine('quota') })
+    const { port, host, lines, backend, greet, begin, speak, end, answered } = await talk({ transcribe }, 429)
+    await greet(STREAM_HELLO)
+    begin({ agentId: 'a1' })
+    await vi.waitFor(() => expect(backend.upgrades).toHaveLength(1))
+    speak(); end()
+    await answered()
+    await vi.waitFor(() => expect(lines).toContainEqual(expect.stringMatching(/ end=batch kind=http429$/)))
+    expect(port.voice()).toEqual([{ t: 'voice.error', uploadId: 'u1', message: 'Voice service busy. Try again shortly' }])
+    expect(transcribe).toHaveBeenCalledTimes(1)
+    expect(backend.upgrades).toHaveLength(1)
+    expect(host.sendTurn).not.toHaveBeenCalled()
   })
 
   it('an empty whole done for speech the gate heard: the fallback on the kept clip, and its words reach the agent', async () => {
