@@ -175,16 +175,16 @@ int ph_need_letter(ht_scene_t *, int top, int window, const char *text, const ht
 // under it, its choices (640 x 76 from x 40, y 306, 88 apart, to 558; the picked one as Reply, the rest as Clarify,
 // labels in ph_sb_26 cut to 600 px), the daemon's line in the 46 px under them (its cell y 563..599, centred in 558..604),
 // and Send alone (x 215; `Sending` while its pick is on its way; no hit until a choice is picked); dimmed as the
-// buttons are. Hits, in this order (arg the page's index, id the row id): the letter (POD_A_NEED_OPEN), with no `act`
-// the room under it to y 688 (POD_A_NEED_OPEN_ROOM, #5823), the name row (POD_A_NEED_OPEN), the choices (POD_A_NEED_PICK, arg the choice's index), the buttons, Dismiss
-// (POD_A_NEED_IGNORE; no row: arg 0, no id). Writes m->needs_lines. While
+// buttons are. Hits, in this order (arg the page's index, id the row id): the name row and the letter (POD_A_NEED_OPEN),
+// with no `act` the room under the letter to y 688 (POD_A_NEED_OPEN_ROOM, #5823), the choices (POD_A_NEED_PICK, arg the
+// choice's index), the buttons, Dismiss (POD_A_NEED_IGNORE; no row: arg 0, no id). Writes m->needs_lines. While
 // card.replying: ph_talk_scene for the kept engine and name alone.
 void ph_view_need(pod_out_frame_t *, const pod_nav_t *, pod_model_t *, uint32_t now_ms);
 // The scene's while replying, else the age's next turnover (pod_age_next_ms; a day past 99 days), with no page a
 // minute.
 uint32_t ph_need_next_ms(const pod_nav_t *, const pod_model_t *, uint32_t now_ms);
 // The card's body for the page's row, all of the above from the daemon's line down (none: nothing, needs_lines 0). Hits: the
-// letter, then the buttons.
+// letter, then the buttons, or with none the room under the letter.
 void ph_need_body(pod_out_frame_t *, pod_model_t *);
 // t on one line within w px of f (control characters as spaces), cut with an ellipsis right after the last kept letter or word.
 void ph_fit(char *out, size_t cap, const char *t, const ht_pro_font_t *f, int w);

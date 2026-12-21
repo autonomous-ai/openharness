@@ -3038,6 +3038,25 @@ static void tap_words_open(void) {
     }
 }
 
+// A finger that rolls over the letter's edge is still one tap on the page (#5823).
+static void tap_over_letter_edge(void) {
+    for (int up = 0; up < 2; up++) {
+        needs_fresh();
+        to_agent(0, 0);
+        const ht_need_t p = need_("p1", "a3", HT_NEED_PANE, 0, true);
+        feed(1, &p, 1000);
+        CHECK(pod_ui_needs_take(&U, 1000));
+        render(2000);
+        int edge = 0;
+        for (int i = 0; i < U.frame.hit_count; i++)
+            if (U.frame.hits[i].action == POD_A_NEED_OPEN_ROOM) edge = U.frame.hits[i].y;
+        CHECK(edge > 100);
+        t_(true, 360, edge + (up ? 2 : -2), 2000);
+        const pod_out_t o = t_(false, 360, edge + (up ? -2 : 2), 2050);
+        CHECK(o.fx == POD_FX_AGENT_OPEN && !strcmp(o.agent, "a3"));
+    }
+}
+
 // Under the letter only a tap is the page's: a swipe up from the bottom edge scrolls no text on its way, and a sideways
 // swipe, however uneven, turns the page as it did (#5823).
 static void room_under_letter_swipes(void) {
@@ -5112,6 +5131,7 @@ int main(void) {
     card_band_tap_opens_no_room();
     tap_pane_row();
     tap_words_open();
+    tap_over_letter_edge();
     room_under_letter_swipes();
     dead_time();
     notices_row_opens_page();
