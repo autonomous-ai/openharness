@@ -40,7 +40,8 @@ export function personDialogOf(modal: PaneModal): PersonDialog | null {
 const ESC_TO_INTERRUPT = /esc(?:ape)? to (?:interrupt|cancel|stop)/i
 /** Claude Code's own wait for a usage limit's reset (2.1.353): `Continuing automatically at 6pm · esc to cancel`. No turn runs,
  *  its agent rests at its limit, so that `esc to cancel` is no work (#5661). */
-const LIMIT_WAIT = /continuing automatically at\b[^·]{0,40}·\s*esc to cancel/i
+// A narrow pane can break that line anywhere, `esc to cancel` itself too: so any space between its words (#5661).
+const LIMIT_WAIT = /continuing\s+automatically\s+at\b[^·]{0,40}·\s*esc\s+to\s+cancel/i
 const LIMIT_WAITS = new RegExp(LIMIT_WAIT.source, 'gi')
 const atWork = (text: string): boolean => ESC_TO_INTERRUPT.test(text.replace(LIMIT_WAITS, ''))
 export function assembleScreen(engine: AgentEngine, capture: string, pane: PaneInspection, question: PaneView,

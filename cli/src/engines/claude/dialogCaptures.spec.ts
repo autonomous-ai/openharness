@@ -1211,6 +1211,17 @@ describe('Claude Code\'s own wait for a limit\'s reset', () => {
     expect(work(wrapped('esc to cancel'))).toBe(false)
   })
 
+  // Narrower still, `esc to cancel` itself can break, after `esc` or after `to`: the wait is the same, and still holds a
+  // teammate's message (#5661, the PO's review of #5889).
+  it('holds wherever its `esc to cancel` breaks', () => {
+    for (const broken of ['esc\n    to cancel', 'esc to\n    cancel', '\n    esc to\n    cancel']) {
+      const capture = WAIT.replace('6pm · esc to cancel', `6pm · ${broken}`)
+      expect(capture).not.toBe(WAIT)
+      expect({ work: work(capture), teamHold: screen.inspect(capture).teamHold }, broken)
+        .toEqual({ work: false, teamHold: 'team_waiting_limit' })
+    }
+  })
+
   // A teammate's message typed there would end Claude Code's wait and run on the limited account: it waits, by a hold of
   // its own, which the close, the restart and the account switch read as rest (#5661: the real run's switch was refused
   // `busy` while the hold was `team_waiting_idle`). The engine worker's reading carries it to the core.
