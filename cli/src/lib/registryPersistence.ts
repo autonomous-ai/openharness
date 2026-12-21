@@ -35,10 +35,26 @@ function measure(phase: PersistencePhase, started: number, depth = 0): void {
   console.warn(`[registry] slow persistence phase=${phase} elapsedMs=${Math.round(elapsed)} queueDepth=${depth}`)
 }
 
+/** Each of this file's own reasons, as the log names it: the log says only an error's kind, and a core that went to safe
+ *  mode for one said no more (#5835). */
+const REASON_CODES: Readonly<Record<string, string>> = {
+  'registry is closing': 'CLOSING',
+  'write queue is full': 'QUEUE_FULL',
+  'duplicate write cleanup': 'DUPLICATE_CLEANUP',
+  'write deadline exceeded': 'WRITE_DEADLINE',
+  'registry lock owner could not be read safely': 'LOCK_OWNER_UNREADABLE',
+  'registry lock has unsafe owner, mode, or type': 'LOCK_UNSAFE',
+  'registry lock owner has unsafe owner, mode, or type': 'LOCK_OWNER_UNSAFE',
+  'registry lock is busy': 'LOCK_BUSY',
+  'registry lock ownership changed': 'LOCK_OWNERSHIP_CHANGED',
+}
+
 export class RegistryPersistenceUnavailable extends Error {
-  // The disk's code rides on `cause` for the log line (errorKind), not as `code`: readers of `code` answer clients.
+  // The disk's code, or else the reason's, rides on `cause` for the log line (errorKind), not as `code`: readers of `code`
+  // answer clients.
   constructor(reason: string, disk?: string) {
-    super(`Registry persistence unavailable: ${reason}`, disk === undefined ? undefined : { cause: { code: disk } })
+    const code = disk ?? (Object.hasOwn(REASON_CODES, reason) ? REASON_CODES[reason] : undefined)
+    super(`Registry persistence unavailable: ${reason}`, code === undefined ? undefined : { cause: { code } })
     this.name = 'RegistryPersistenceUnavailable'
   }
 }

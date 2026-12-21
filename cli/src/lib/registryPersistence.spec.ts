@@ -79,7 +79,8 @@ vi.mock('node:fs/promises', async original => {
   }
 })
 
-import { RegistryWriteQueue, prepareRegistryImage, registryFileLock } from './registryPersistence.js'
+import { errorKind } from './log.js'
+import { RegistryPersistenceUnavailable, RegistryWriteQueue, prepareRegistryImage, registryFileLock } from './registryPersistence.js'
 let directory: string, lock: string, owner: string
 const deferred = () => {
   let resolve!: () => void
@@ -319,8 +320,10 @@ it('a held lock is busy 2 s after it is first found held, not 2 s after the call
     return value
   }
   const apply = vi.fn(async () => {})
-  expect(await registryFileLock(directory, limit, apply).catch(error => error))
-    .toMatchObject({ message: expect.stringContaining('registry lock is busy') })
+  const busy = await registryFileLock(directory, limit, apply).catch(error => error)
+  expect(busy).toMatchObject({ message: expect.stringContaining('registry lock is busy') })
+  // Named in the log, which says only an error's kind: a core that went to safe mode for it said no more (#5835).
+  expect(errorKind(busy)).toBe('RegistryPersistenceUnavailable LOCK_BUSY')
   expect(elapsed).toBe(3_600)
   expect(apply).not.toHaveBeenCalled()
   expect(JSON.parse(readFileSync(owner, 'utf8')).token).toBe('held')
@@ -464,4 +467,21 @@ describe('an image whose temporary Windows still holds', () => {
     await expect(save()).rejects.toMatchObject({ code: 'EACCES' })
     expect(temporaries()).toHaveLength(1)
   })
+})
+
+// Each of its own reasons has a code of its own, as the log names it; the disk's code, where there is one, comes first.
+it.each([
+  ['registry is closing', 'CLOSING'], ['write queue is full', 'QUEUE_FULL'], ['duplicate write cleanup', 'DUPLICATE_CLEANUP'],
+  ['write deadline exceeded', 'WRITE_DEADLINE'], ['registry lock owner could not be read safely', 'LOCK_OWNER_UNREADABLE'],
+  ['registry lock has unsafe owner, mode, or type', 'LOCK_UNSAFE'], ['registry lock owner has unsafe owner, mode, or type', 'LOCK_OWNER_UNSAFE'],
+  ['registry lock is busy', 'LOCK_BUSY'], ['registry lock ownership changed', 'LOCK_OWNERSHIP_CHANGED'],
+])('%s: named %s in the log', (reason, code) => {
+  expect(errorKind(new RegistryPersistenceUnavailable(reason))).toBe(`RegistryPersistenceUnavailable ${code}`)
+  expect(errorKind(new RegistryPersistenceUnavailable(reason, 'ENOSPC'))).toBe('RegistryPersistenceUnavailable ENOSPC')
+  // Not the error's own `code`: readers of that answer clients.
+  expect(new RegistryPersistenceUnavailable(reason)).not.toHaveProperty('code')
+})
+
+it('a reason of another file\'s words has no code', () => {
+  expect(errorKind(new RegistryPersistenceUnavailable('name storage is full'))).toBe('RegistryPersistenceUnavailable')
 })
