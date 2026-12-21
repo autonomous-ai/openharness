@@ -558,9 +558,9 @@ export function createSwitcher(deps: SwitchDeps): {
     try {
       const files = await filesOf(row, from, to, launch)
       if (row.engine === 'claude' && !await isSameFile(files.transcript.to, files.transcript.from)) {
+        // Its history is its own: on another disk than System default's, where it isn't linked (claudeHistory.ts).
         log('[accounts] claude switch · history apart')
-        // Nothing was closed: it is still where it was.
-        return { ok: false, why: 'went_back' } as const
+        return { ok: false, why: 'history_apart' } as const
       }
       const copied = await copySession(files)
       return copied.ok ? { ...copied, path: files.transcript.to } : copied

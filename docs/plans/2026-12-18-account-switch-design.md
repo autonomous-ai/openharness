@@ -642,6 +642,7 @@ Each is a test that fails first, in the part that owns it.
 | The choice tapped twice, or on two devices | One switch |
 | The resume fails | Back on the old account, same conversation, reason shown |
 | The destination has another copy | Refused before anything closes |
+| A Claude Code account whose history is its own, on another disk | Refused before anything closes, `history_apart`, said on the row |
 | A switch back to the first account | Its older copy is replaced, nothing lost |
 | A forked Codex thread | Its parents are carried |
 | Codex refuses the owner at the launch | Back on the old account, named on the row |

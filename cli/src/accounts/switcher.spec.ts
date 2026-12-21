@@ -960,16 +960,16 @@ describe('the copy and the restart', () => {
     expect(copies()).toBe(1)
   })
 
-  it("one whose history is apart, as its folder links elsewhere, is no switch: nothing is closed", async () => {
+  it("one whose history is its own, as on another disk, is no switch: nothing is closed, and the person is told why", async () => {
     await start('b')
     agent()
-    // A link of its own elsewhere, which the history step leaves as it is.
+    // Its own history elsewhere, as the history step leaves one on another disk.
     rmSync(join(folder('b'), 'projects'))
     mkdirSync(join(root, 'elsewhere'))
     symlinkSync(join(root, 'elsewhere'), join(folder('b'), 'projects'), 'junction')
-    expect(await switched()).toBe('went_back')
+    expect(await switched()).toBe('refused')
     untouched()
-    expect([copies(), switcher.state('agent-1')?.why]).toEqual([0, 'went_back'])
+    expect([copies(), switcher.state('agent-1')]).toMatchObject([0, { show: 'refused', why: 'history_apart', to: store.list('claude').find(({ home: its }) => its === folder('b'))!.id }])
     expect(logged).toContain('[accounts] claude switch · history apart')
   })
 

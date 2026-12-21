@@ -32,7 +32,7 @@ export interface SessionFiles { transcript: SessionFile; others: SessionFile[]; 
 /** `bytes`: the transcript's size as copied, which the restart names. `total`: all that was written. */
 type SessionCopied =
   | { ok: true; bytes: number; total: number; ms: number }
-  | { ok: false; why: 'other_copy' | 'disk' | 'failed' }
+  | { ok: false; why: 'other_copy' | 'disk' | 'failed' | 'history_apart' }
 
 const OTHER_COPY = 'OTHER_COPY'
 const WHY: Record<string, 'other_copy' | 'disk'> = { [OTHER_COPY]: 'other_copy', ENOSPC: 'disk', EDQUOT: 'disk' }

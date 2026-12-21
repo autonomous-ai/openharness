@@ -130,6 +130,7 @@ describe('what a switch comes to', () => {
     ['nobody could look in time', { error: 'BUSY' }, 'reviewer did not switch: still working. Try again.', 1],
     ['no disk space', stays('DISK'), 'reviewer did not switch: not enough disk space to switch.', 1],
     ['another copy there', stays('OTHER_COPY'), 'reviewer did not switch: Work already has another copy of this conversation.', 1],
+    ['its history on another disk', stays('HISTORY_APART'), 'reviewer did not switch: Work keeps its history on another disk.', 1],
     ['cancelled', stays('CANCELLED'), 'reviewer did not switch: it was cancelled.', 1],
     ['nobody knows where it is', stays('UNSURE'), "Couldn't switch reviewer to Work. Check the agent.", 1],
     ['its engine ended', stays('STOPPED'), 'reviewer stopped during the switch to Work. Its conversation is kept; the person can resume it.', 1],

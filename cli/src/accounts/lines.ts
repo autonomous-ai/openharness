@@ -57,6 +57,7 @@ export function choiceWords(parts: ChoiceParts, now: number, clock: Clock, menu?
     no_room: (from, to) => `${limit(to || 'The other account')} · Still on ${from || 'this account'}`,
     unsure: (_, to) => `Couldn't switch${to && ` to ${to}`} · Check the agent`,
     lab_refused: (_, to) => `${ENGINES[engine]} can't continue this conversation on ${to || 'the other account'}`,
+    history_apart: (from) => `History on another disk · Still on ${from || 'this account'}`,
   }
   const line = show === 'refused' ? refused[why ?? 'unsure']
     : show === 'none' ? (_: string, to: string) => `Every ${ACCOUNTS[engine]} account hit its limit${resets && ` · ${to ? `${to} resets` : 'first reset'} ${resets}`}`

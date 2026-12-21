@@ -1201,8 +1201,8 @@ menu, and a press does what it said as it was pressed. With the arrows mark: `Sw
 conversation`. A switch that was not made says why, such as `Send or clear your
 text first`, with `Switch to Work` and `Not now`. Where more background commands run
 than the line had said, it asks again in the first one's words, limit and all. `Work
-already has another copy of this conversation` has `Not now` alone, as a switch would
-be refused again; `Claude Code can't continue this conversation on Work` has `Go back to
+already has another copy of this conversation` and `Work keeps its history on another
+disk. Still on Personal.` have `Not now` alone, as a switch would be refused again; `Claude Code can't continue this conversation on Work` has `Go back to
 Personal`. A Codex agent is offered no switch yet
 (`AccountEngine.switchesAgents`): its limit's line has `Not now` alone, and what its
 computer says of a switch asked elsewhere still shows, with `Go back to Personal`

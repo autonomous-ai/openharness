@@ -64,6 +64,7 @@ describe('words too long for a dial', () => {
     ['the reset of the first', { show: 'none' }, / resets 3:45 pm$/],
     ['why it is still there', { show: 'refused', why: 'went_back' }, / did not start · Still on R.*$/],
     ['what the lab refused', { show: 'refused', why: 'lab_refused' }, /^Claude Code can't continue this conversation on Research/],
+    ['a history on another disk', { show: 'refused', why: 'history_apart' }, /^History on another disk · Still on R/],
   ])('cuts the names, never %s', (_, over, kept) => {
     const { line } = words({ from: LONG, to: LONG, ...over })
     expect(bytes(line)).toBeLessThanOrEqual(LINE_MAX)

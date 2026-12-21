@@ -406,6 +406,7 @@ void main() {
         (_refused('draft', stop: 'stop-1'), ['Switch to Work']),
         (_refused('no_room', stop: 'stop-1'), <String>[]),
         (_refused('other_copy', stop: 'stop-1'), <String>[]),
+        (_refused('history_apart', stop: 'stop-1'), <String>[]),
       ]) {
         final pane = _Pane(tester);
         pane.app.openAccounts = (_, {signInTo}) {};
@@ -634,6 +635,11 @@ void main() {
       (
         _refused('other_copy', stop: 'stop-1'),
         'Work already has another copy of this conversation',
+        ['Not now'],
+      ),
+      (
+        _refused('history_apart'),
+        'Work keeps its history on another disk. Still on System default.',
         ['Not now'],
       ),
       (

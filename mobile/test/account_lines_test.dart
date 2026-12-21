@@ -183,6 +183,8 @@ void main() {
         SwitchWhy.stopped: null,
         SwitchWhy.noRoom:
             'Work hit its limit (resets 3:45 pm) · Still on Personal',
+        SwitchWhy.historyApart:
+            'Work keeps its history on another disk. Still on Personal.',
       },
     );
     expect(
