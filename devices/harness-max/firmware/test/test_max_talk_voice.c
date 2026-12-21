@@ -645,7 +645,7 @@ static void card_on_the_glass(void)
     c1.act = HT_NEED_VOICE;
     c1.take = true;
     lock();
-    max_feed_needs(&F, &c1, 1, 1, now);
+    max_feed_needs(&F, &c1, 1, now);
     unlock();
     feed_step();
     CHECK(F.card.up && !F.card.replying);

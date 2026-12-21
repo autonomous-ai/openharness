@@ -289,12 +289,12 @@ static ht_need_t row_of(const char *id, const char *agent, const char *name, con
     r.kind = kind;
     return r;
 }
-// The model holds R[0..count) with `total`, its page R[index], linked; the nav is Home with the card screen up.
-static void rows(int count, int total, int index)
+// The model holds R[0..count), its page R[index], linked; the nav is Home with the card screen up.
+static void rows(int count, int index)
 {
     pod_model_needs_on(&M, false, false);   // a fresh list: no send, Again, line or text left from the last check
     pod_model_needs_on(&M, true, true);
-    pod_model_needs(&M, R, count, total, 1000);
+    pod_model_needs(&M, R, count, 1000);
     CHECK(ht_needs_open(&M.needs, R[index].id, false, 1000) && M.needs.index == index);
     pod_model_link(&M, true);
     pod_nav_init(&N);
@@ -439,7 +439,7 @@ static void page_rows(void)
 static void page_two_buttons(void)
 {
     page_rows();
-    rows(2, 2, 0);
+    rows(2, 0);
     draw_page();
     CHECK(S.background == ht_rgb(PH_AGENT_BG));
     // the hits, in this order: the letter and the name row, Reply, Clarify, then Dismiss (scanned last to first: it wins)
@@ -474,7 +474,7 @@ static void page_two_buttons(void)
 
     // a long name is cut short of the row; no name: the agent's id
     snprintf(R[0].name, sizeof R[0].name, "%s", "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW");
-    rows(2, 2, 0);
+    rows(2, 0);
     draw_page();
     for (int i = 0; i < S.count; i++)
         if (S.runs[i].pro_kind == K_TEXT && S.runs[i].pro_font == &ph_sb_32 && S.runs[i].y < 80) {
@@ -485,12 +485,12 @@ static void page_two_buttons(void)
         }
     CHECK(name_in_room() && dismiss_drawn());
     R[0].name[0] = 0;
-    rows(2, 2, 0);
+    rows(2, 0);
     draw_page();
     CHECK(text_run("a1"));
 
     // no name and no engine, its agent held: the agent's name and its engine's logo (Codex's, as R[1]'s page draws it)
-    rows(2, 2, 1);
+    rows(2, 1);
     draw_page();
     const ht_run_t *codex = logo_run();
     const ht_pro_bitmap_t codex_logo = codex ? codex->bitmap : (ht_pro_bitmap_t){0};
@@ -498,7 +498,7 @@ static void page_two_buttons(void)
     pod_model_agents_begin(&M);
     pod_model_agent(&M, "a1", "billing", "codex", "Mac");
     pod_model_agents_end(&M);
-    rows(2, 2, 0);
+    rows(2, 0);
     draw_page();
     const ht_run_t *held = logo_run();
     CHECK(codex && text_run("billing") && !text_run("a1") && held && held->bitmap.pixels == codex_logo.pixels && held->bitmap.asset == codex_logo.asset);
@@ -533,7 +533,7 @@ static void page_buttons_hit_at_the_edge(void)
     static const int TRUE_X[] = { 0, 36, 198, 360, 522, 684, 698 }, TRUE_Y[] = { 0, 36, 198, 360, 522, 684, 719 };
     static const int REPORTED_X[] = { 0, 11, 205, 365, 527, 717, 719 }, REPORTED_Y[] = { 0, 14, 201, 361, 525, 713, 719 };
     page_rows();
-    rows(2, 2, 0);
+    rows(2, 0);
     draw_page();
     const pod_action_t buttons[] = { POD_A_NEED_REPLY, POD_A_NEED_CLARIFY };
     int missed = 0;
@@ -570,7 +570,7 @@ static bool opens_all_down(const char *id, int index)
 static void page_reply_alone(void)
 {
     page_rows();
-    rows(2, 2, 1);
+    rows(2, 1);
     draw_page();
     CHECK(hit_is(hit_of(POD_A_NEED_REPLY), 215, 604, 290, 84) && !hit_of(POD_A_NEED_CLARIFY) && !text_run("Clarify"));
     CHECK(rect_at(K_RECT_AA, 215, 604, 290, 84, 0x3EE05B));
@@ -585,7 +585,7 @@ static void page_answer_in(void)
 {
     page_rows();
     R[2] = row_of("n3", "a3", "deploy-web", "claude", 0, HT_NEED_CARD, "Ghostty", "Claude needs your permission to use Bash");
-    rows(3, 3, 2);
+    rows(3, 2);
     draw_page();
     CHECK(centred(text_run("Answer in Ghostty"), &ph_sb_32, 0x8F8790, 604, 688));   // Q3
     CHECK(no_buttons() && !text_run("Tap to open") && opens_all_down("n3", 2));
@@ -596,7 +596,7 @@ static void page_tap_to_open(void)
 {
     page_rows();
     R[2] = row_of("n4", "h4", "harness-pane", "claude", 0, HT_NEED_PANE, "Harness", "Which branch should I base it on?");
-    rows(3, 3, 2);
+    rows(3, 2);
     draw_page();
     CHECK(centred(text_run("Tap to open"), &ph_sb_32, 0x8F8790, 604, 688));   // Q3
     CHECK(no_buttons() && !text_run("Answer in Harness") && opens_all_down("n4", 2));
@@ -606,7 +606,7 @@ static void page_proceeding(void)
 {
     page_rows();
     R[2] = row_of("n5", "a5", "night-build", "claude", 0, HT_NEED_CARD, "", "Going on with the build; nothing to answer.");
-    rows(3, 3, 2);
+    rows(3, 2);
     CHECK(ht_need_proceeds(&M.needs.row[2]));
     draw_page();
     CHECK(no_buttons() && !text_run("Tap to open"));
@@ -617,14 +617,14 @@ static void page_proceeding(void)
 static void page_one_row(void)
 {
     page_rows();
-    rows(1, 1, 0);
+    rows(1, 0);
     draw_page();
     for (int i = 0; i < S.count; i++) CHECK(S.runs[i].pro_kind != K_TEXT || !strchr(S.runs[i].text, '/'));
     CHECK(hit_of(POD_A_NEED_REPLY) && hit_of(POD_A_NEED_CLARIFY));
     // No k/N: the name centres in the room left of Dismiss, and a long one is cut to it (#5603).
     CHECK(dismiss_drawn() && x_is("n1", 0) && name_in_room());
     snprintf(R[0].name, sizeof R[0].name, "%s", "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW");
-    rows(1, 1, 0);
+    rows(1, 0);
     draw_page();
     CHECK(name_in_room() && dismiss_drawn());
     for (int i = 0; i < S.count; i++)
@@ -632,7 +632,7 @@ static void page_one_row(void)
             CHECK(strstr(S.runs[i].text, "\xe2\x80\xa6") && S.runs[i].x + S.runs[i].w > 540 - 16 - 40);
 }
 
-// Dismiss and the widest k/N the Pro can draw (k at most HT_NEEDS_MAX, N at most 999: wider than "10/10") beside the
+// Dismiss and the widest k/N the Pro can draw (k and N at most HT_NEEDS_MAX: wider than "10/10") beside the
 // longest name, of the widest glyph: all within the 720 px glass and its 24 px margins, none over another (#5603).
 // The Pets faces are Inter whatever PRO_FONT says; run.sh runs this under both.
 static void dismiss_row_fits(void)
@@ -640,7 +640,7 @@ static void dismiss_row_fits(void)
     char widest[16] = "", kn[16];
     int widest_w = 0, at_k = 1, at_n = 1;
     for (int k = 1; k <= HT_NEEDS_MAX; k++)
-        for (int t = k; t <= 999; t++) {
+        for (int t = k; t <= HT_NEEDS_MAX; t++) {
             snprintf(kn, sizeof kn, "%d/%d", k, t);
             const int w = ht_pro_width(&ph_sb_26, kn);
             if (w > widest_w) { widest_w = w; at_k = k; at_n = t; snprintf(widest, sizeof widest, "%s", kn); }
@@ -656,8 +656,8 @@ static void dismiss_row_fits(void)
         while (strlen(R[i].name) + strlen(glyph) < sizeof R[i].name) strcat(R[i].name, glyph);   // 39 B, the most
     }
     for (int pages = 0; pages < 2; pages++) {
-        if (pages) rows(HT_NEEDS_MAX, at_n, at_k - 1);
-        else rows(1, 1, 0);
+        if (pages) rows(at_n, at_k - 1);
+        else rows(1, 0);
         draw_page();
         CHECK(dismiss_drawn() && name_in_room());
         const ht_run_t *k = pages ? text_run(widest) : NULL, *logo = logo_run(), *d = text_run("Dismiss");
@@ -670,22 +670,27 @@ static void dismiss_row_fits(void)
 
 static void page_total(void)
 {
-    for (int i = 0; i < 8; i++) {
+    for (int i = 0; i < HT_NEEDS_MAX; i++) {
         char id[8], agent[8];
         snprintf(id, sizeof id, "r%d", i);
         snprintf(agent, sizeof agent, "a%d", i);
         R[i] = row_of(id, agent, agent, "claude", HT_NEED_VOICE, HT_NEED_CARD, "Orca", "A question");
     }
-    rows(8, 12, 2);
+    rows(8, 2);
     draw_page();
-    CHECK(kn_beside_x("3/12"));
+    CHECK(kn_beside_x("3/8"));
+    rows(HT_NEEDS_MAX, HT_NEEDS_MAX - 1);   // the last a swipe reaches (#5826: this page said 8/50)
+    draw_page();
+    CHECK(kn_beside_x("20/20"));
+    rows(8, 2);
+    draw_page();
     CHECK(!strcmp(hit_of(POD_A_NEED_REPLY)->id, "r2"));
 }
 
 static void page_line(void)
 {
     page_rows();
-    rows(2, 2, 0);
+    rows(2, 0);
     char ask[2][16];
     CHECK(ht_need_texts_sync(&M.texts, &M.needs, true, 2000, ask) == 2 && ht_need_texts_land(&M.texts, "n1", LONG_TEXT));   // more than a window
     draw_page();
@@ -726,7 +731,7 @@ static void page_line(void)
 static void page_line_cut_at_space(void)
 {
     page_rows();
-    rows(2, 2, 0);
+    rows(2, 0);
     snprintf(M.needs.line_id, sizeof M.needs.line_id, "%s", "n1");
     for (int k = 0; k < 8; k++) {   // a few lead widths, so the cut lands on a space in some
         int len = snprintf(M.needs.line, sizeof M.needs.line, "%.*s", k, "WWWWWWWW");
@@ -747,7 +752,7 @@ static void page_line_cut_at_space(void)
 static void page_offline(void)
 {
     page_rows();
-    rows(2, 2, 0);
+    rows(2, 0);
     pod_model_link(&M, false);
     draw_page();
     CHECK(paper()->fg == ht_rgb(PH_LETTER_OFF));
@@ -769,7 +774,7 @@ static void page_offline(void)
 static void page_again_sending(void)
 {
     page_rows();
-    rows(2, 2, 0);
+    rows(2, 0);
     snprintf(M.needs.again, sizeof M.needs.again, "%s", "n1");
     draw_page();
     CHECK(text_run("Again") && !text_run("Reply") && text_run("Again")->fg == ht_rgb(0x3EE05B) && hit_of(POD_A_NEED_REPLY));
@@ -828,7 +833,7 @@ static bool menu_line_between(const char *line)
 static void page_menu(void)
 {
     menu_row();
-    rows(1, 1, 0);
+    rows(1, 0);
     draw_page();
     // Three choices down the card, each its label centred; nothing picked: Send dimmed, with no hit. No other button.
     for (int i = 0; i < 3; i++) {
@@ -859,7 +864,7 @@ static void page_menu(void)
     pod_model_link(&M, true);
     // The row's text is what the daemon says came of it: the letter draws it.
     snprintf(R[0].text, sizeof R[0].text, "Not sent: the menu closed on your computer.");
-    rows(1, 1, 0);
+    rows(1, 0);
     draw_page();
     bool closed = false;   // in the letter's two lines
     for (int i = 0; i < S.count; i++) closed |= S.runs[i].pro_kind == K_TEXT && !strncmp(S.runs[i].text, "Not sent: the menu", 18);
@@ -879,7 +884,7 @@ static void page_menu_malformed(void)
     R[0].act = 0;
     R[0].opts = 0;
     memset(R[0].opt, 0, sizeof R[0].opt);
-    rows(1, 1, 0);
+    rows(1, 0);
     draw_page();
     CHECK(centred(text_run("Tap to open"), &ph_sb_32, 0x8F8790, 604, 688));
     CHECK(!pick_hit(0) && !text_run("Send") && !hit_of(POD_A_NEED_SEND) && !text_run(MENU_LABELS[0]));
@@ -966,7 +971,7 @@ static void menu_letter_whole(void)
 static void page_whole_text(void)
 {
     page_rows();
-    rows(2, 2, 0);
+    rows(2, 0);
     draw_page();
     CHECK(M.needs_lines == 1 && text_run("Map XBT to BTC tonight?"));
     char ask[2][16];
@@ -1004,7 +1009,7 @@ static void page_age(void)
     R[2].age_s = 59;
     R[3].age_s = 86400;
     R[4].age_s = 3599;
-    rows(5, 5, 0);
+    rows(5, 0);
     draw_page();
     CHECK(age_under_letter("4m") && paper()->pro_height == 46 + 56);   // a short letter: the age right under it
     CHECK(hit_is(hit_of(POD_A_NEED_REPLY), 60, 604, 290, 84) && hit_is(hit_of(POD_A_NEED_CLARIFY), 370, 604, 290, 84));
@@ -1038,7 +1043,7 @@ static void page_age(void)
     pod_model_link(&M, true);
     const char *const want[] = {"4m", "2h", "now", "1d", "59m"};   // Reply alone, a permission, a pane, a proceeding card
     for (int k = 1; k < 5; k++) {
-        rows(5, 5, k);
+        rows(5, k);
         draw_page();
         CHECK(age_under_letter(want[k]));
     }
@@ -1053,7 +1058,7 @@ static void page_menu_age(void)
     menu_row();
     snprintf(R[0].text, sizeof R[0].text, "%s", "Usage limit reached \xc2\xb7 Resets Dec 17 12:50 PM");
     R[0].age_s = 1080;   // 18m
-    rows(1, 1, 0);
+    rows(1, 0);
     CHECK(ph_need_layout(R[0].text, L, 48) == 2);
     char line[2][HT_TEXT_BYTES];
     for (int i = 0; i < 2; i++) {
@@ -1084,7 +1089,7 @@ static pod_out_frame_t F2;
 static void page_reply_scene(void)
 {
     page_rows();
-    rows(2, 2, 0);
+    rows(2, 0);
     N.card.replying = true;
     N.card.reply_ms = 1000;
     snprintf(N.card.reply_engine, sizeof N.card.reply_engine, "%s", "claude");
@@ -1103,7 +1108,7 @@ static void page_reply_scene(void)
         CHECK(no_x() && (sending ? F.hit_count == 0 : F.hit_count == 1 && F.hits[0].action == POD_A_TALK && F.hits[0].w == POD_W));
     }
     // the row gone meanwhile: the scene stays
-    pod_model_needs(&M, R, 0, 0, 6000);
+    pod_model_needs(&M, R, 0, 6000);
     N.card.reply_sending = false;
     draw_page();
     CHECK(hit_of(POD_A_TALK) && no_x() && text_run("billing-migrate"));
@@ -1122,7 +1127,7 @@ static void card_over_stack(void)
     const pod_view_t views[4][3] = { {POD_V_TABS}, {POD_V_TABS, POD_V_TAB, POD_V_AGENT}, {POD_V_TABS, POD_V_TAB, POD_V_RECAP}, {POD_V_TABS, POD_V_INBOX} };
     const int depth[4] = {1, 3, 3, 2};
     for (int v = 0; v < 4; v++) {
-        rows(2, 2, 0);
+        rows(2, 0);
         N.depth = (uint8_t)depth[v];
         for (int k = 0; k < depth[v]; k++) {
             N.stack[k].view = views[v][k];
@@ -1152,7 +1157,7 @@ static void next_ms(void)
 {
     pod_model_reset(&M);
     page_rows();
-    rows(2, 2, 0);   // asked at 1000: "now" until 61000
+    rows(2, 0);   // asked at 1000: "now" until 61000
     for (uint32_t now = 5000; now < 5600; now += 97)
         CHECK(ph_need_next_ms(&N, &M, now) == 61000 - now && pod_view_next_ms(&N, &M, now) == 61000 - now);
     // Each turnover a second away, drawn as it turns, then the next: a minute, an hour, a day on (no 60 s beat).
@@ -1161,7 +1166,7 @@ static void next_ms(void)
     for (int i = 0; i < 3; i++) {
         R[0].age_s = turn[i].age_s;
         pod_model_reset(&M);   // the clock back to rows()' 1000
-        rows(2, 2, 0);
+        rows(2, 0);
         draw_page();
         CHECK(age_under_letter(turn[i].before) && ph_need_next_ms(&N, &M, 1000) == 1000);
         pod_model_clock(&M, 1999);
@@ -1173,19 +1178,19 @@ static void next_ms(void)
     }
     // Past a day from the daemon (needsAge): 25 and 50 days.
     R[0].age_s = 25 * 86400;
-    rows(2, 2, 0);
+    rows(2, 0);
     draw_page();
     CHECK(age_under_letter("25d") && ph_need_next_ms(&N, &M, 1000) == 86400000);
     R[0].age_s = 50 * 86400;
-    rows(2, 2, 0);
+    rows(2, 0);
     draw_page();
     CHECK(age_under_letter("50d") && ph_need_next_ms(&N, &M, 4000) == 86400000 - 3000);
     R[0].age_s = HT_NEEDS_AGE_MAX_S;   // 99d, the most it says: it never turns
-    rows(2, 2, 0);
+    rows(2, 0);
     draw_page();
     CHECK(age_under_letter("99d") && ph_need_next_ms(&N, &M, 1000) == 86400000);   // a day: never a wrapped wake
     R[0].age_s = 0;
-    rows(2, 2, 0);
+    rows(2, 0);
     N.card.replying = true;
     N.card.reply_ms = 1000;
     snprintf(N.card.reply_engine, sizeof N.card.reply_engine, "%s", "claude");
@@ -1212,11 +1217,11 @@ static void next_ms(void)
         pod_model_clock(&M, got);
         pod_model_needs_on(&M, true, true);
         R[0].age_s = 86400;
-        CHECK(!pod_model_needs(&M, R, 1, 1, got) && ht_needs_open(&M.needs, "n1", false, got));
+        CHECK(!pod_model_needs(&M, R, 1, got) && ht_needs_open(&M.needs, "n1", false, got));
         pod_model_link(&M, true);
         for (uint32_t d = 1; d <= 26; d++) {   // a day at a time
             pod_model_clock(&M, d < 26 ? got + d * 86400000u : later);
-            if (daily) CHECK(!pod_model_needs(&M, R, 1, 1, M.clock_ms));
+            if (daily) CHECK(!pod_model_needs(&M, R, 1, M.clock_ms));
         }
         CHECK(M.clock_ms == later && later < got);
         draw_page();

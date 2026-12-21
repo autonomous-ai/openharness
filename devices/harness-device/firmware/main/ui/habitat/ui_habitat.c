@@ -2304,7 +2304,7 @@ static void render_needs(ht_scene_t *f)
     }
     while (f->count < pills + 4) ht_text(f, 0, 0, 1, mid, BG, BG, "");
     char count[16] = "";
-    if (needs.total > 1) snprintf(count, sizeof count, "%d/%d", current + 1, needs.total);
+    if (needs.count > 1) snprintf(count, sizeof count, "%d/%d", current + 1, needs.count);   // what a swipe reaches (#5826)
     focus_put(f, FACE_CX(340), css_line(small, 20, 416, 28), 340, small, color(0x8a8a99), BG, count, true);
 }
 static void render_list(ht_scene_t *f)

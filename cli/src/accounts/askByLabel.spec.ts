@@ -80,7 +80,7 @@ describe('an ask by a label', () => {
   it.each<[string, AccountState | null, object]>([
     ['it waits for its agent after all', { show: 'waiting', from: 'a', to: 'b' }, { state: 'waiting', ...both }],
     ['it moved, and nobody knows if the message was taken', { show: 'moved', why: 'unsure', from: 'a', to: 'b' }, { state: 'done', ...both }],
-    ...(['busy', 'disk', 'draft', 'other_copy', 'two_panes', 'signed_out', 'went_back', 'lab_refused', 'stopped', 'unsure'] as const).map(
+    ...(['busy', 'waited', 'disk', 'draft', 'other_copy', 'two_panes', 'signed_out', 'went_back', 'lab_refused', 'stopped', 'unsure'] as const).map(
       (why): [string, AccountState, object] => [why, { show: 'refused', why, from: 'a', to: 'b' }, { error: why.toUpperCase(), ...both }]),
     ['no_room', { show: 'refused', why: 'no_room', from: 'a', to: 'b', resetsAt: NOW + MINUTE }, { error: 'NO_ROOM', ...both, resetsAt: NOW + MINUTE }],
     ['commands', { show: 'refused', why: 'commands', from: 'a', to: 'b', commands: 2 }, { error: 'COMMANDS', ...both, commands: 2 }],

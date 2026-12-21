@@ -269,7 +269,7 @@ static void send_needs(void)
         r->take = rnd() % 2;
         r->ring = rnd() % 4 == 0;
     }
-    pro_app_needs(need_rows, n, n + (int)(rnd() % 3));
+    pro_app_needs(need_rows, n);
 }
 
 // A whole text, for the page on the glass or any row id; up to the daemon's 959 B.

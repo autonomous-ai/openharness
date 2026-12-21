@@ -332,7 +332,7 @@ void max_feed_needs_on(max_feed_t *f, bool needs, bool text)
 
 // The rows, their lines cleaned as the Pro cleans them. A ring that may take the glass but is held back by a finger,
 // the quiet after a touch or the voice shows the toast (decision 14) while the card is not on the glass.
-bool max_feed_needs(max_feed_t *f, const ht_need_t *rows, int count, int total, uint32_t now_ms)
+bool max_feed_needs(max_feed_t *f, const ht_need_t *rows, int count, uint32_t now_ms)
 {
     if (count > HT_NEEDS_MAX) count = HT_NEEDS_MAX;
     for (int i = 0; i < count; i++) {
@@ -340,7 +340,7 @@ bool max_feed_needs(max_feed_t *f, const ht_need_t *rows, int count, int total, 
         pod_recap_preview(f->need_rows[i].text, sizeof f->need_rows[i].text, rows[i].text, false);
     }
     pod_card_res_t r;
-    const bool rings = pod_card_needs(f->model, &f->card, f->need_rows, count, total, now_ms, &r);
+    const bool rings = pod_card_needs(f->model, &f->card, f->need_rows, count, now_ms, &r);
     card_apply(f, &r);
     const ht_needs_guard_t g = card_guard(f, now_ms);
     const bool held_back = g.finger || g.voice || since(now_ms, g.last_touch) < (int32_t)HT_NEEDS_QUIET_MS;

@@ -63,8 +63,8 @@ describe('the hook\'s gate', () => {
     const record = line.indexOf('try { record(input, data) }')
     expect(line.lastIndexOf('if (!refusedPath(data) && !refusedPath(process.env.CLAUDE_CONFIG_DIR?.trim())) {', record)).toBeGreaterThan(0)
     // The person's own line still runs when only the record's folder is off this computer; a shell off it never does.
-    expect(line.indexOf('if (!command || refusedPath(bash)) process.exit(0)')).toBeLessThan(line.indexOf('spawn('))
-    expect(line.indexOf('if (!command || refusedPath(bash)) process.exit(0)')).toBeGreaterThan(record)
+    expect(line.indexOf('if (!command || refusedPath(bash)) return')).toBeLessThan(line.indexOf('spawn('))
+    expect(line.indexOf('if (!command || refusedPath(bash)) return')).toBeGreaterThan(record)
   })
 })
 

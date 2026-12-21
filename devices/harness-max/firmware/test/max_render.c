@@ -138,21 +138,21 @@ static const char *needs(const char *name)
     max_feed_needs_on(&f, true, true);
     if (!strcmp(name, "bell-2")) {   // two rows that wait in Notices: neither takes the glass
         fix.take = rate.take = false;
-        max_feed_needs(&f, (ht_need_t[]){fix, rate}, 2, 2, T_TAKE);
+        max_feed_needs(&f, (ht_need_t[]){fix, rate}, 2, T_TAKE);
         max_feed_card_tick(&f, NOW);
         max_feed_screen(&f, &screen);
         return screen.kind == MAX_SCREEN_OVERVIEW && screen.waiting == 2 ? NULL : "no bell for two waiting";
     }
     if (!strcmp(name, "bell-12")) {   // eight rows that wait in Notices, and four turns filed as asked to be told
-        ht_need_t rows[HT_NEEDS_MAX];
-        for (int i = 0; i < HT_NEEDS_MAX; i++) {
+        ht_need_t rows[8];
+        for (int i = 0; i < 8; i++) {
             char id[8], agent[16];
             snprintf(id, sizeof id, "w%d", i);
             snprintf(agent, sizeof agent, "away-%d", i);
             rows[i] = need(id, agent, "claude", HT_NEED_CARD, HT_NEED_VOICE, "", "Ship it?");
             rows[i].take = false;
         }
-        max_feed_needs(&f, rows, HT_NEEDS_MAX, HT_NEEDS_MAX, T_TAKE);
+        max_feed_needs(&f, rows, 8, T_TAKE);
         static const char *const told[] = {"auth-refactor", "flaky-e2e", "migrate-db", "docs-pass"};
         for (int i = 0; i < 4; i++)
             max_feed_summary(&f, told[i], "", "Done.", "", false, POD_TIER_LIST, NOW - 60000 + (uint32_t)i * 1000);
@@ -163,7 +163,7 @@ static const char *needs(const char *name)
     if (!strcmp(name, "toast")) {   // fix-login rings under a finger: the toast, and the card after the lift
         fix.ring = true;
         max_feed_touch(&f, true, NOW - 1000);
-        max_feed_needs(&f, &fix, 1, 1, NOW - 500);
+        max_feed_needs(&f, &fix, 1, NOW - 500);
         max_feed_card_tick(&f, NOW);
         max_feed_screen(&f, &screen);
         return screen.kind == MAX_SCREEN_OVERVIEW && screen.toast ? NULL : "no toast over the Overview";
@@ -188,12 +188,12 @@ static const char *needs(const char *name)
     }
     menu.opts = 3;
     const bool menu_card = !strncmp(name, "card-menu", 9);
-    if (menu_card) max_feed_needs(&f, &menu, 1, 1, T_TAKE);
-    else if (!strcmp(name, "card-viet")) max_feed_needs(&f, &viet, 1, 1, T_TAKE);
-    else if (!strcmp(name, "card-reply-alone")) max_feed_needs(&f, &rate, 1, 1, T_TAKE);
-    else if (!strcmp(name, "card-answer-in")) max_feed_needs(&f, &perm, 1, 1, T_TAKE);
-    else if (!strcmp(name, "card-kn")) max_feed_needs(&f, (ht_need_t[]){fix, rate, perm}, 3, 3, T_TAKE);
-    else max_feed_needs(&f, &fix, 1, 1, T_TAKE);
+    if (menu_card) max_feed_needs(&f, &menu, 1, T_TAKE);
+    else if (!strcmp(name, "card-viet")) max_feed_needs(&f, &viet, 1, T_TAKE);
+    else if (!strcmp(name, "card-reply-alone")) max_feed_needs(&f, &rate, 1, T_TAKE);
+    else if (!strcmp(name, "card-answer-in")) max_feed_needs(&f, &perm, 1, T_TAKE);
+    else if (!strcmp(name, "card-kn")) max_feed_needs(&f, (ht_need_t[]){fix, rate, perm}, 3, T_TAKE);
+    else max_feed_needs(&f, &fix, 1, T_TAKE);
     if (!max_feed_card_tick(&f, T_TAKE)) return "the card did not take the glass";
     if (!strcmp(name, "card-kn") && !max_feed_card_turn(&f, +1, T_PRESS)) return "no second page";
     if (menu_card && strcmp(name, "card-menu")) {   // a pick (Upgrade's for its line, else Wait), then its Send
@@ -206,7 +206,7 @@ static const char *needs(const char *name)
         if (strcmp(name, "card-menu-picked")) max_feed_pick_sent(&f, "u1", true);   // its frame went
         if (upgrade || !strcmp(name, "card-menu-closed")) {   // the list that answers it
             strcpy(menu.text, upgrade ? "Upgrade on your computer." : "Not sent: the menu closed on your computer.");
-            max_feed_needs(&f, &menu, 1, 1, T_PRESS + 1000);
+            max_feed_needs(&f, &menu, 1, T_PRESS + 1000);
         }
     }
     if (!strcmp(name, "card-sending") && !clarify()) return "the Clarify did not go out";

@@ -428,6 +428,7 @@ lib/pathToWatch.ts
 lib/patientExec.ts
 lib/peerAccount.ts
 lib/piSessionHome.ts
+lib/processEnd.ts
 lib/processEvidence.ts
 lib/processHeldFiles.ts
 lib/processLiveness.ts

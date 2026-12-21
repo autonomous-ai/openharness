@@ -309,6 +309,21 @@ describe('an agent followed until it no longer works', () => {
     expect(await settled).toMatchObject({ state: 'idle' })
   })
 
+  // A switch that waits for a turn's end wakes at a rest no turn end was heard for (#5849): a question is no rest.
+  it('until it is at rest, when that is asked: idle, or with unsent text', async () => {
+    for (const rest of ['idle', 'draft']) {
+      const { core, lines, doing } = working('needs_input')
+      const rested = core.rested(ROW, never())
+      await tick()
+      doing.now = 'unknown'
+      lines[0].push('agent_activity')
+      await tick()
+      doing.now = rest
+      lines[0].push('agent_activity')
+      expect(await rested).toMatchObject({ state: rest })
+    }
+  })
+
   it('does not look for a change of another agent', async () => {
     const { core, lines, looks } = working()
     const off = new AbortController()
