@@ -626,6 +626,18 @@ describe('the Command Code question dialog', () => {
     ])
   })
 
+  it('reads a tab bar whose first tab has a pipe in its name', () => {
+    expect(parseQuestionPane('● Read | write | ◯ Review\n\nWhich mode?\n\n❯ 1. Both\n  2. Read only\n'))
+      .toMatchObject({ kind: 'question', question: 'Which mode?' })
+  })
+
+  // Read as the tab bar, a tool line with a pipe made a question of any list an agent wrote under it, titled by the first
+  // text over the list, and rang the person's dial (#5828).
+  it.each(['claude', 'codex', 'commandcode', 'copilot', 'hermes', 'muse', 'opencode', 'agy'] as const)('%s: a tool line with a pipe is no tab bar', (engine) => {
+    const pane = '● Bash(git log | head -5)\n\n  Done. Next:\n\n  1. Fix the parser\n  2. Update the spec\n'
+    expect(parseEngineQuestionPane(engine, pane)).toBeNull()
+  })
+
   it('keeps the free-text row out of the options', () => {
     // Claude writes "Type something.", Command Code "Type something..." — treated as an option it would
     // both pollute the device's list and leave a voice answer nowhere to go.

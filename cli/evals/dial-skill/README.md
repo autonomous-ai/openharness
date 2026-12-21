@@ -710,6 +710,10 @@ npx tsx evals/dial-skill/regrade-line.ts --check-lines --spend-cap-usd <N>
   `--setting-sources project`, so the person's hooks never fire into the live daemon and the person's own skills are
   not loaded: only Claude Code's bundled skills, the dial skill and, in `crowd` and `name-only`, the crowd's skills
   and its `CLAUDE.md`. Every variant runs the same way.
+- The judge may run on another account: `JUDGE_CLAUDE_CONFIG_DIR` names a Harness account folder
+  (`~/.harness/claude-profiles/<n>`, one the Desktop signed in), by path, and the judge alone runs under it. The guard
+  keeps those folders from every other run (an agent, its probe, the climb's proposer: refused, exit 2); the judge reads
+  nothing there (no tools, no user settings, no MCP, an empty cwd, no session kept). Anything else it names is refused.
 - Every claude.ai connector is off (`disableClaudeAiConnectors`), and `PushNotification`, `RemoteTrigger`,
   `SendMessage` and `ListAgents` are denied to the agent, so a run never reaches the person's accounts, phone or other
   Claude sessions, and the eval does not measure push competing with the dial.
@@ -874,7 +878,7 @@ home, the exec cap and the spend cap.
 - Codex 0.172.0 is the first `codex` on `PATH`. A script or another wrapper, one in the account's home and one with no
   `codex-code-mode-host` beside it are refused (exit 2). Each file of its folder is pinned by real path and SHA-256,
   and looked at again before each start and after each run. A folder there has a path and no hash.
-- The judge is Claude, so `claude` and `CLAUDE_CONFIG_DIR` are as in Run.
+- The judge is Claude, so `claude` and `CLAUDE_CONFIG_DIR` are as in Run (or `JUDGE_CLAUDE_CONFIG_DIR`, Isolation).
 - A Codex that a spec starts counts as another Codex when its home is one the login is refreshed from (below). A trial
   on a stub is `stubPass.real.spec.ts`.
 - `--codex-auth`: the login's real path. A plain file of this user with one name, outside the repo and the home, that

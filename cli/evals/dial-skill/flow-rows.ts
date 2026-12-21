@@ -11,7 +11,7 @@
 // asks the judge for the verdicts a lifted pick left unread and rewrites the rows; exit 1 when there is none. A judge call
 // that still fails leaves its row as it is and stops there: exit 3 at the account limit, 4 on any other failure.
 import { homedir, hostname, userInfo } from 'node:os'
-import { AGENT_CONFIG, sessionEnv } from './lib/agents.js'
+import { AGENT_CONFIG, judgeEnv } from './lib/agents.js'
 import { regradeFlow, regradeReaderFlow, scrubFlow, supersedeFlow } from './lib/flow-rows.js'
 import { claudeJudge, JUDGE_TIMEOUT_MS } from './lib/judge.js'
 
@@ -49,7 +49,7 @@ try {
     const variant = rest[0]
     const apply = rest.length === 2
     // The judge a pass asks, under the same session profile; a dry run asks none.
-    const judge = apply ? claudeJudge({ claudeBin: AGENT_CONFIG.claudeBin, env: sessionEnv(), timeoutMs: JUDGE_TIMEOUT_MS }) : undefined
+    const judge = apply ? claudeJudge({ claudeBin: AGENT_CONFIG.claudeBin, env: judgeEnv(), timeoutMs: JUDGE_TIMEOUT_MS }) : undefined
     const { reread, left, stopped } = await regradeReaderFlow(flow, variant, { apply, at: new Date().toISOString(), judge })
     const upTo = apply ? '' : 'up to '
     for (const { id, rep, changes, judged } of reread) {
