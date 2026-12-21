@@ -200,6 +200,31 @@ async function restartAsTheCore({ row: { agentId }, sessionId, home: into, bytes
   return { ran: 'new', sessionId }
 }
 
+/** The first look of the agent that [is] so, as the door follows it. One that is gone is `unknown`. */
+async function follow({ agentId }: AgentView, signal: AbortSignal, is: (look: Look) => boolean): Promise<Look> {
+  watching++
+  try {
+    for (;;) {
+      const doing = agents.get(agentId)?.doing ?? { state: 'unknown', dialog: null, commands: 0 }
+      if (is(doing)) return doing
+      // It may have ended as the last change was heard.
+      signal.throwIfAborted()
+      let wake!: () => void, stop!: () => void
+      try {
+        await new Promise<void>((resolve, reject) => {
+          wake = resolve
+          stop = () => { reject(signal.reason) }
+          heard.add(wake)
+          signal.addEventListener('abort', stop)
+        })
+      } finally {
+        heard.delete(wake)
+        signal.removeEventListener('abort', stop)
+      }
+    }
+  } finally { watching-- }
+}
+
 const door: SwitchDeps['door'] = {
   look: async ({ agentId }) => {
     // The last one before it is told to go on.
@@ -209,28 +234,11 @@ const door: SwitchDeps['door'] = {
     did.calls.push('look')
     return agents.get(agentId)?.doing ?? { state: 'unknown', dialog: null, commands: 0 }
   },
-  settled: async ({ agentId }, signal) => {
+  settled: async (row, signal) => {
     did.calls.push('settled')
-    watching++
-    try {
-      for (;;) {
-        const doing = agents.get(agentId)?.doing
-        if (!doing || !['working', 'unreadable'].includes(doing.state)) return doing ?? { state: 'unknown', dialog: null, commands: 0 }
-        let wake!: () => void, stop!: () => void
-        try {
-          await new Promise<void>((resolve, reject) => {
-            wake = resolve
-            stop = () => { reject(signal.reason) }
-            heard.add(wake)
-            signal.addEventListener('abort', stop)
-          })
-        } finally {
-          heard.delete(wake)
-          signal.removeEventListener('abort', stop)
-        }
-      }
-    } finally { watching-- }
+    return follow(row, signal, ({ state }) => !['working', 'unreadable'].includes(state))
   },
+  rested: (row, signal) => follow(row, signal, ({ state }) => state === 'idle' || state === 'draft'),
   closeLimitMenu: async () => { did.calls.push('closeLimitMenu'); return false },
   restart: async (ask) => {
     did.calls.push('restart')
@@ -1906,6 +1914,43 @@ describe('an agent at work that was picked an account for', () => {
     expect(await ended).toBe('done')
   })
 
+  // The look said it worked, or asked, or couldn't be read, though it was at rest by then, or its screen drew the work a moment
+  // longer than any change was pushed: no turn end came, and it waited 30 minutes for nothing (#5849).
+  it.each<[string, Look, string]>([
+    ['at work', WORKING, 'working'],
+    ['at a question', { state: 'asks', dialog: 'permission', commands: 0 }, 'asks'],
+    ['that can\'t be read', UNREADABLE, 'unreadable'],
+  ])('%s that comes to rest with no turn end heard of moves, as its looks are followed: it says once why it waits', async (_, doing, why) => {
+    await start('b')
+    agent('agent-1', { lines: '' })
+    does(doing)
+    const { ended } = take(pick())
+    if (doing === UNREADABLE) {
+      await until(() => watching === 1)
+      await vi.advanceTimersByTimeAsync(30 * SECOND)
+    }
+    await waits()
+    expect(logged.filter((each) => each.includes(' waits'))).toEqual([`[accounts] claude switch · tap · waits · ${why}`])
+    does(IDLE)
+    await until(() => restarts.length === 1)
+    expect(await ended).toBe('done')
+    expect(switcher.state('agent-1')).toEqual({ show: 'moved', from: id('default'), to: id('b') })
+  })
+
+  it('still at work once its looks were followed for 30 s waits on with no watch left, and its turn\'s end moves it', async () => {
+    await start('b')
+    agent('agent-1', { lines: '' })
+    does(WORKING)
+    const { ended } = take(pick())
+    await waits()
+    await until(() => watching === 1)
+    await vi.advanceTimersByTimeAsync(30 * SECOND)
+    await until(() => watching === 0)
+    expect([switcher.waits('agent-1'), vi.getTimerCount(), heard.size]).toEqual(['turn', 1, 0])
+    ends_('')
+    expect(await ended).toBe('done')
+  })
+
   it('and its turn ends on the limit: it is told to go on, and that stop is answered', async () => {
     await start('b')
     agent('agent-1', { lines: '' })
@@ -1973,16 +2018,19 @@ describe('an agent at work that was picked an account for', () => {
     now += 10 * MINUTE
     const second = take({ ...pick(), row: rowOf('agent-2') })
     await waits('agent-2')
+    // Once their looks were followed for 30 s.
+    await vi.advanceTimersByTimeAsync(30 * SECOND)
+    await until(() => watching === 0)
     expect(vi.getTimerCount()).toBe(1)
     now = NOW + 30 * MINUTE
     await vi.advanceTimersByTimeAsync(30 * MINUTE)
     expect(await first.ended).toBe('refused')
-    expect(switcher.state('agent-1')).toEqual({ show: 'refused', from: id('default'), to: id('b'), why: 'busy' })
+    expect(switcher.state('agent-1')).toEqual({ show: 'refused', from: id('default'), to: id('b'), why: 'waited' })
     expect([switcher.state('agent-2')?.show, vi.getTimerCount()]).toEqual(['waiting', 1])
     untouched()
     // The row still says it once the turn that took so long is over, and no longer after the next one.
     switcher.turnEnded(rowOf('agent-1'), false)
-    expect(switcher.state('agent-1')?.why).toBe('busy')
+    expect(switcher.state('agent-1')?.why).toBe('waited')
     switcher.turnEnded(rowOf('agent-1'), false)
     expect(switcher.state('agent-1')).toBeNull()
     now += 10 * MINUTE
@@ -2110,7 +2158,7 @@ describe('an agent at work that was picked an account for', () => {
     switcher.gone('agent-1')
     await switcher.resume([rowOf()])
     switcher.turnEnded(rowOf(), false)
-    await until(() => switcher.state('agent-1')?.show === 'waiting' && vi.getTimerCount() === 1)
+    await until(() => switcher.state('agent-1')?.show === 'waiting' && switcher.waits('agent-1') === 'turn')
     untouched()
     agents.get('agent-1')!.row = row
     switcher.back(row)
@@ -2158,11 +2206,11 @@ describe('an agent at work that was picked an account for', () => {
     await waits()
     const looks = did.calls.filter((call) => call === 'look').length
     switcher.rests('agent-1')
-    await until(() => did.calls.at(-1) === 'look' && vi.getTimerCount() === 1)
+    await until(() => did.calls.at(-1) === 'look' && switcher.waits('agent-1') === 'turn')
     // Its prompt isn't drawn again yet.
     does(UNREADABLE)
     switcher.rests('agent-1')
-    await until(() => watching === 1)
+    await until(() => watching === 1 && did.calls.at(-1) === 'settled')
     expect(did.calls.filter((call) => call === 'look')).toHaveLength(looks + 2)
     does(IDLE)
     switcher.rests('nobody')
@@ -2178,9 +2226,12 @@ describe('an agent at work that was picked an account for', () => {
     await waits()
     now += 20 * MINUTE
     switcher.turnEnded(rowOf(), false)
-    await until(() => watching === 1)
+    await until(() => watching === 1 && did.calls.at(-1) === 'settled')
     await vi.advanceTimersByTimeAsync(30 * SECOND)
-    await until(() => watching === 0 && switcher.state('agent-1')?.show === 'waiting')
+    // Its looks are followed for 30 s more, as it waits again.
+    await until(() => switcher.waits('agent-1') === 'turn')
+    await vi.advanceTimersByTimeAsync(30 * SECOND)
+    await until(() => watching === 0)
     expect(store.switches(now)).toMatchObject([{ step: 'waiting', at: NOW }])
     now = NOW + 30 * MINUTE
     await vi.advanceTimersByTimeAsync(10 * MINUTE)
@@ -2195,7 +2246,7 @@ describe('an agent at work that was picked an account for', () => {
     const { ended } = take(pick())
     await waits()
     await switcher.resume([rowOf()])
-    await until(() => switcher.state('agent-1')?.show === 'waiting' && vi.getTimerCount() === 1)
+    await until(() => switcher.state('agent-1')?.show === 'waiting' && switcher.waits('agent-1') === 'turn')
     does(IDLE)
     await switcher.resume([rowOf()])
     expect(await ended).toBe('done')
@@ -2223,7 +2274,7 @@ describe('an agent at work that was picked an account for', () => {
     const taken = take(pick('b', { by: 'agent', self: true }))
     expect(taken.state).toBe('waiting')
     expect(switcher.state('agent-1')).toMatchObject({ show: 'waiting', to: id('b') })
-    await until(() => store.switches(now).length === 1 && vi.getTimerCount() === 1)
+    await until(() => store.switches(now).length === 1 && switcher.waits('agent-1') === 'turn')
     now += MINUTE
     ends_(asked('a word the person typed during the turn', now - 1) + line('assistant', 'switching', now))
     expect(await taken.ended).toBe('done')
@@ -2432,13 +2483,13 @@ describe('a service that starts again', () => {
     does(WORKING)
     now += 20 * MINUTE
     await left(step, { named: true, stop: null })
-    await until(() => switcher.state('agent-1')?.show === 'waiting' && vi.getTimerCount() === 1)
+    await until(() => switcher.state('agent-1')?.show === 'waiting' && switcher.waits('agent-1') === 'turn')
     expect(store.switches(now)).toMatchObject([{ step: 'waiting', at: NOW }])
     now = NOW + 30 * MINUTE
     await vi.advanceTimersByTimeAsync(10 * MINUTE)
     await over()
     untouched()
-    expect(switcher.state('agent-1')).toEqual({ show: 'refused', why: 'busy', from: id('default'), to: id('b') })
+    expect(switcher.state('agent-1')).toEqual({ show: 'refused', why: 'waited', from: id('default'), to: id('b') })
     expect(ends).toEqual([['claude', 'tap', 'refused']])
   })
 
@@ -2460,7 +2511,7 @@ describe('a service that starts again', () => {
     await left('waiting', { named: true })
     await over()
     untouched()
-    expect([did.calls, switcher.state('agent-1')?.why]).toEqual([[], 'busy'])
+    expect([did.calls, switcher.state('agent-1')?.why]).toEqual([[], 'waited'])
   })
 
   it.each<[string, Partial<SwitchRecord>, number]>([
@@ -2745,7 +2796,7 @@ describe('an agent that asked for itself', () => {
   /** It asked, and its turn goes on for a minute. */
   async function asks(over: Partial<Want> = {}): Promise<{ ended: Promise<string> }> {
     const { ended } = take(own('b', over))
-    await until(() => store.switches(now).length === 1 && vi.getTimerCount() === 1)
+    await until(() => store.switches(now).length === 1 && switcher.waits('agent-1') === 'turn')
     now += MINUTE
     return { ended }
   }
@@ -2830,7 +2881,7 @@ describe('an agent that asked for itself', () => {
     const { ended } = await asks()
     now = NOW + 30 * MINUTE
     await vi.advanceTimersByTimeAsync(30 * MINUTE)
-    expect([await ended, switcher.state('agent-1')?.why]).toEqual(['refused', 'busy'])
+    expect([await ended, switcher.state('agent-1')?.why]).toEqual(['refused', 'waited'])
     const again = await asks()
     switcher.cancel('agent-1')
     expect(await again.ended).toBe('refused')
@@ -2863,7 +2914,7 @@ describe('an agent that asked for itself', () => {
     does(WORKING)
     writeFileSync(rowOf().transcriptPath!, codexTurn(NOW - MINUTE))
     const { ended } = take({ ...own(), to: account('b', 'codex') })
-    await until(() => store.switches(now).length === 1 && vi.getTimerCount() === 1)
+    await until(() => store.switches(now).length === 1 && switcher.waits('agent-1') === 'turn')
     const id = rowOf().sessionId
     saying = [async () => { const it = agents.get('agent-1')!; it.row = { ...it.row, sessionId: 'another' }; return 'unsure' }]
     instead = [(_, as) => as(), async (_, as) => { const it = agents.get('agent-1')!; it.row = { ...it.row, sessionId: id }; return as() }]

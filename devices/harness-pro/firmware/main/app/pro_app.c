@@ -705,7 +705,7 @@ static bool needs_new_row(const ht_needs_t *list, const need_id_t *held, int hel
 // beep's coalescing as for any other); a page that takes the screen lights a dark glass. With the clock up, any row that
 // waits on the person takes it too, in the clock's place (#5553): a new one, or one held there that comes to wait (a
 // button given: no new row). So the take runs before the ring or the new row, a change, ends the clock.
-void pro_app_needs(const ht_need_t *rows, int count, int total)
+void pro_app_needs(const ht_need_t *rows, int count)
 {
     if (count > HT_NEEDS_MAX) count = HT_NEEDS_MAX;
     pro_app_lock();
@@ -718,7 +718,7 @@ void pro_app_needs(const ht_need_t *rows, int count, int total)
     need_id_t held[HT_NEEDS_MAX];
     const int held_n = list->count;
     for (int i = 0; i < held_n; i++) memcpy(held[i], list->row[i].id, sizeof held[i]);
-    const bool rings = pod_ui_needs(&s_pod, s_need_rows, count, total, now);
+    const bool rings = pod_ui_needs(&s_pod, s_need_rows, count, now);
     const bool took = pod_ui_needs_take(&s_pod, now);
     if (rings) alert_locked();
     if (took || needs_new_row(list, held, held_n)) noticed();   // a card taking the screen: under the lock that puts it up

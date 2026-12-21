@@ -140,7 +140,7 @@ void max_feed_summary(max_feed_t *f, const char *id, const char *text, const cha
 void max_feed_question(max_feed_t *f, const char *id, const char *request, const char *text);
 void max_feed_question_close(max_feed_t *f, const char *id, const char *request);
 void max_feed_needs_on(max_feed_t *f, bool needs, bool text);   // off: the card closes with the rows
-bool max_feed_needs(max_feed_t *f, const ht_need_t *rows, int count, int total, uint32_t now_ms);  // true: a row rings
+bool max_feed_needs(max_feed_t *f, const ht_need_t *rows, int count, uint32_t now_ms);  // true: a row rings
 
 // The Needs you card (spec Part (b)): pod_card.c's state machine, with the Max's toast, bell and chime.
 // The card on the glass: whole texts, touches, the take and the next edge.

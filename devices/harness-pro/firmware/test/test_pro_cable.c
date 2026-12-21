@@ -162,9 +162,9 @@ static int hint_calls;
 static pod_link_hint_t hint_now;
 void pro_app_link_hint(pod_link_hint_t hint) { hint_calls++; hint_now = hint; }
 static ht_need_t rec_needs[HT_NEEDS_MAX];
-void pro_app_needs(const ht_need_t *rows, int count, int total)
+void pro_app_needs(const ht_need_t *rows, int count)
 {
-    ev_t *e = add(EV_NEEDS, NULL); e->n1 = count; e->n2 = total;
+    ev_t *e = add(EV_NEEDS, NULL); e->n1 = count;
     CHECK(count >= 0 && count <= HT_NEEDS_MAX);
     memcpy(rec_needs, rows, (size_t)count * sizeof *rows);
 }
@@ -416,6 +416,7 @@ static void welcome(void)
 
 // The worst `needs` frame the daemon sends: 8 rows, every field at its limit in three-byte letters (each sent as a \u
 // escape), an `ageS` of 99 days (8553600), a `once` of 999999999999 and a `total` of 999. The caller frees it.
+#define NEEDS_FRAME 8   // the rows the daemon puts in one frame
 static char *needs_worst_frame(void)
 {
     char *s = NULL;
@@ -423,7 +424,7 @@ static char *needs_worst_frame(void)
     FILE *f = open_memstream(&s, &len);
     CHECK(f);
     fputs("{\"t\":\"needs\",\"total\":999,\"items\":[", f);
-    for (int i = 0; i < HT_NEEDS_MAX; i++) {
+    for (int i = 0; i < NEEDS_FRAME; i++) {
         char *id = repeat(NEEDS_ELL, 4), *agent = repeat(NEEDS_ELL, 15), *name = repeat(NEEDS_ELL, 13);
         char *engine = repeat(NEEDS_ELL, 3), *text = repeat(NEEDS_ELL, 79), *where = repeat(NEEDS_ELL, 7);
         fprintf(f, "%s{\"id\":\"%sr%dx\",\"agentId\":\"%sab\",\"name\":\"%s\",\"machine\":\"%s\",\"engine\":\"%sab\","
@@ -2372,6 +2373,53 @@ static char *quoted(const char *unit, int times)
     return s;
 }
 
+// One frame of list `list`: `count` rows of `row` from the place `offset`, `more` or the last.
+static void needs_part(int list, int offset, int count, bool more, const char *row)
+{
+    char *s = NULL;
+    size_t len = 0;
+    FILE *f = open_memstream(&s, &len);
+    CHECK(f);
+    fprintf(f, "{\"t\":\"needs\",\"total\":20,\"list\":%d,\"offset\":%d,%s\"items\":[", list, offset, more ? "\"more\":true," : "");
+    for (int i = 0; i < count; i++) fprintf(f, "%s%s", i ? "," : "", row);
+    fputs("]}", f);
+    fclose(f);
+    feed(s);
+    free(s);
+}
+
+// A list of twenty comes in three frames and lands once, whole, with the last (#5826). One with a frame missing, or with
+// another list's, lands nothing: the rows there are stay, and the next whole list is taken.
+static void needs_parts(void)
+{
+    feed(NEEDS_WELCOME);
+    char *a = need_row(0, "\"aa\""), *b = need_row(0, "\"bb\""), *c = need_row(0, "\"cc\"");
+    reset();
+    needs_part(1, 0, 8, true, a);
+    needs_part(1, 8, 8, true, b);
+    CHECK(nev == 0);
+    needs_part(1, 16, 4, false, c);
+    CHECK(nev == 1 && evs[0].kind == EV_NEEDS && evs[0].n1 == 20);
+    CHECK(!strcmp(rec_needs[0].id, "aa") && !strcmp(rec_needs[7].id, "aa") && !strcmp(rec_needs[8].id, "bb"));
+    CHECK(!strcmp(rec_needs[15].id, "bb") && !strcmp(rec_needs[16].id, "cc") && !strcmp(rec_needs[19].id, "cc"));
+    reset();
+    needs_part(2, 0, 8, true, a);    // its second is lost
+    needs_part(2, 16, 4, false, c);
+    needs_part(3, 0, 8, true, a);    // its second is lost, and the next list's first
+    needs_part(4, 8, 8, true, b);
+    needs_part(3, 8, 8, true, b);    // nothing of a list that was given up is taken after
+    needs_part(3, 16, 4, false, c);
+    needs_part(5, 0, 8, true, a);    // the last one again: its end came already
+    needs_part(5, 8, 2, false, b);
+    needs_part(5, 8, 2, false, b);
+    CHECK(nev == 1 && evs[0].n1 == 10);
+    reset();
+    needs_part(6, 0, 8, true, a);    // a new list takes the place of a half-built one
+    needs_part(7, 0, 1, false, c);
+    CHECK(nev == 1 && evs[0].n1 == 1 && !strcmp(rec_needs[0].id, "cc"));
+    free(a); free(b); free(c);
+}
+
 static void needs_rows(void)
 {
     feed(NEEDS_WELCOME);
@@ -2382,7 +2430,7 @@ static void needs_rows(void)
          "{\"id\":\"w2\",\"agentId\":\"a2\",\"text\":\"Waiting on you\",\"ageS\":86400,\"kind\":\"wait\",\"act\":\"v\"},"
          "{\"id\":\"p3\",\"agentId\":\"a3\",\"name\":\"Gamma\",\"engine\":\"codex\",\"text\":\"Allow?\",\"where\":\"Terminal\","
          "\"ageS\":7,\"kind\":\"pane\",\"act\":\"xc\",\"ring\":false}]}");
-    CHECK(nev == 1 && evs[0].kind == EV_NEEDS && evs[0].n1 == 3 && evs[0].n2 == 4);
+    CHECK(nev == 1 && evs[0].kind == EV_NEEDS && evs[0].n1 == 3);
     const ht_need_t *r = rec_needs;
     CHECK(!strcmp(r[0].id, "c1") && !strcmp(r[0].agent, "a1") && !strcmp(r[0].name, "Alpha") && !strcmp(r[0].engine, "claude"));
     CHECK(!strcmp(r[0].text, "Ship it?") && !strcmp(r[0].where, "") && r[0].kind == HT_NEED_CARD);
@@ -2436,12 +2484,11 @@ static void needs_rows(void)
     feed("{\"t\":\"needs\",\"total\":1}");
     feed("{\"t\":\"needs\",\"total\":1,\"items\":{}}");
     CHECK(nev == 0);
-    // More than 8 rows: the first 8.
+    // More rows than are held: the first HT_NEEDS_MAX.
     char *good = need_row(-1, NULL);
     reset();
-    feedf("{\"t\":\"needs\",\"total\":9,\"items\":[%s,%s,%s,%s,%s,%s,%s,%s,%s]}", good, good, good, good, good, good, good,
-          good, good);
-    CHECK(nev == 1 && evs[0].n1 == HT_NEEDS_MAX && evs[0].n2 == 9);
+    needs_part(1, 0, HT_NEEDS_MAX + 1, false, good);
+    CHECK(nev == 1 && evs[0].n1 == HT_NEEDS_MAX);
     // Without the feature: nothing.
     welcome();
     reset();
@@ -2450,7 +2497,7 @@ static void needs_rows(void)
     free(good);
 }
 
-// All 8 rows of the worst frame land whole (Review Focus 5).
+// All the rows of the worst frame land whole (Review Focus 5).
 static void needs_worst_case(void)
 {
     feed(NEEDS_WELCOME);
@@ -2458,8 +2505,8 @@ static void needs_worst_case(void)
     reset();
     feed(s);
     free(s);
-    CHECK(nev == 1 && evs[0].kind == EV_NEEDS && evs[0].n1 == HT_NEEDS_MAX && evs[0].n2 == 999);
-    for (int i = 0; i < HT_NEEDS_MAX; i++) {
+    CHECK(nev == 1 && evs[0].kind == EV_NEEDS && evs[0].n1 == NEEDS_FRAME);
+    for (int i = 0; i < NEEDS_FRAME; i++) {
         const ht_need_t *r = &rec_needs[i];
         CHECK(strlen(r->id) == 15 && strlen(r->agent) == 47 && strlen(r->name) == 39 && strlen(r->engine) == 11);
         CHECK(strlen(r->text) == 239 && strlen(r->where) == 23 && utf8_ok(r->text) && r->ring && r->take);
@@ -2476,7 +2523,7 @@ static void needs_row_ignores_app(void)
     CHECK(asprintf(&old_app, "%.*s,\"app\":\"orca\"}", (int)strlen(old) - 1, old) > 0);
     reset();
     feedf("{\"t\":\"needs\",\"total\":3,\"items\":[%s,%s,%s]}", with, without, old_app);
-    CHECK(nev == 1 && evs[0].kind == EV_NEEDS && evs[0].n1 == 2 && evs[0].n2 == 3);
+    CHECK(nev == 1 && evs[0].kind == EV_NEEDS && evs[0].n1 == 2);
     CHECK(!strcmp(rec_needs[0].id, "ok") && !memcmp(&rec_needs[0], &rec_needs[1], sizeof rec_needs[0]));
     free(with); free(without); free(old); free(old_app);
 }
@@ -3272,6 +3319,7 @@ int main(void)
     features_needs();
     welcome_needs_on();
     needs_rows();
+    needs_parts();
     needs_worst_case();
     needs_row_ignores_app();
     needs_menu_rows();

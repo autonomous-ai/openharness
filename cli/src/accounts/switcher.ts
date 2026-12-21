@@ -30,7 +30,7 @@ import { TAIL_BYTES } from './watch.js'
 
 export interface SwitchDeps {
   store: AccountStore
-  door: Pick<CoreDoor, 'look' | 'settled' | 'closeLimitMenu' | 'restart' | 'say' | 'usage'>
+  door: Pick<CoreDoor, 'look' | 'settled' | 'rested' | 'closeLimitMenu' | 'restart' | 'say' | 'usage'>
   identities: { read(account: Account, fresh?: boolean): Promise<Identity> }
   /** Every agent of this computer, the stopped ones too, as the core itself says now: what it told before may be from before a
    *  restart. Rejects when it can't be asked. */
@@ -101,6 +101,8 @@ class Over extends Error {
 
 /** It waits for its agent's turn to end. */
 const PARKED = new Over('refused', null)
+/** Why it waits: what the agent's look said, `unreadable` when none came, or the agent is `away`. */
+type WaitsOn = 'working' | 'asks' | 'unreadable' | 'away'
 
 interface Job {
   /** As it was last seen. */
@@ -121,6 +123,10 @@ interface Job {
   seen: number
   /** It waits for the next one, and holds no place in the queue. */
   parked?: boolean
+  /** Why it was parked last. */
+  waitsOn?: WaitsOn
+  /** Ends the follow of its agent's looks while it is parked. */
+  following?: AbortController
   /** Something of its agent changed since it was last looked at: it is to be looked at again. */
   stirred?: boolean
   /** Back to the account the agent came from, as its lab refused the conversation here: that one's limit doesn't count. */
@@ -304,6 +310,22 @@ export function createSwitcher(deps: SwitchDeps): {
     job.parked = true
     show(job.record, shown(job, 'waiting'))
     arm()
+    const { engine, by } = job.record
+    log(`[accounts] ${engine} switch · ${by} · waits · ${job.waitsOn}`)
+    if (job.waitsOn !== 'away') follow(job)
+  }
+
+  /** A turn's end is pushed, but an agent can come to rest with none heard of: its look said it worked as its screen still drew
+   *  the work while Stop hooks ran, or it couldn't be read. It waited 30 minutes for the next turn then (#5849). So its looks
+   *  are followed for SETTLE_MS, and the first at rest wakes it. A follow holds one of the door's WATCHES places, so no longer. */
+  function follow(job: Job): void {
+    const over = new AbortController()
+    job.following = over
+    void inTime(SETTLE_MS, (signal) => door.rested(job.row, signal), over.signal).then((look) => {
+      if (look && !over.signal.aborted && job.parked) wake(job)
+    }, (error: unknown) => {
+      if (!over.signal.aborted) log(`[accounts] ${job.record.engine} agent not followed · ${errorKind(error)}`)
+    })
   }
 
   /** Null: nothing more is done for it. */
@@ -328,11 +350,12 @@ export function createSwitcher(deps: SwitchDeps): {
 
   async function end(job: Job, { end, state, open }: Over): Promise<void> {
     const { agentId, engine, by } = job.record
+    job.following?.abort()
     jobs.delete(agentId)
     show(job.record, state)
     const its = states.get(agentId), why = state?.why
     // It stays in another conversation, where that message is at work yet.
-    if (its) its.awaits = why === 'busy' || state?.show === 'refused' && why === 'unsure' && job.told === job.turns
+    if (its) its.awaits = why === 'busy' || why === 'waited' || state?.show === 'refused' && why === 'unsure' && job.told === job.turns
     log(`[accounts] ${engine} switch · ${by} · ${end}${state?.why ? ` · ${state.why}` : ''}`)
     if (!open) {
       await forget(agentId)
@@ -361,7 +384,7 @@ export function createSwitcher(deps: SwitchDeps): {
     timer = setTimeout(() => {
       for (const job of waiting) if (job.parked && until(job) <= now()) {
         job.parked = false
-        void end(job, refused(job, 'busy'))
+        void end(job, refused(job, 'waited'))
       }
       arm()
     }, Math.max(0, Math.min(...waiting.map(until)) - now()))
@@ -370,6 +393,7 @@ export function createSwitcher(deps: SwitchDeps): {
   /** It is looked at again, in its place in the queue. */
   function wake(job: Job): void {
     job.stirred = true
+    job.following?.abort()
     if (!job.parked) return
     job.parked = false
     arm()
@@ -382,6 +406,7 @@ export function createSwitcher(deps: SwitchDeps): {
   function drop(job: Job): void {
     jobs.delete(job.record.agentId)
     job.gone.abort()
+    job.following?.abort()
     if (queue.includes(job)) queue.splice(queue.indexOf(job), 1)
     job.parked = false
     arm()
@@ -512,7 +537,8 @@ export function createSwitcher(deps: SwitchDeps): {
       })
       // It was told already that it stays.
       if (!named || said) throw new Over('refused', null)
-      if (now() - at >= WAIT_MS) throw refused(job, 'busy')
+      // One that was copying had seen its turn end.
+      if (now() - at >= WAIT_MS) throw refused(job, step === 'waiting' ? 'waited' : 'busy')
       return move(job)
     }
     if (!from || !to) throw refused(job, 'unsure')
@@ -736,13 +762,14 @@ export function createSwitcher(deps: SwitchDeps): {
     if (!row.active) {
       if (!job.record.named) throw new Over('refused', null)
       job.away = true
-      return park(job)
+      return park(job, 'away')
     }
     if (isOpenTwice(row, rows)) throw refused(job, 'two_panes')
     job.row = row
   }
 
-  async function park(job: Job): Promise<never> {
+  async function park(job: Job, on: WaitsOn): Promise<never> {
+    job.waitsOn = on
     if (job.record.step !== 'waiting') await save(job, 'waiting', { at: job.asked })
     throw PARKED
   }
@@ -771,7 +798,7 @@ export function createSwitcher(deps: SwitchDeps): {
     job.gone.signal.throwIfAborted()
     const state = look?.state ?? 'working'
     if (named && (state === 'working' || state === 'asks')) {
-      return park(job)
+      return park(job, look ? state : 'unreadable')
     }
     if (state === 'draft') throw refused(job, 'draft')
     if (state !== 'idle') {
