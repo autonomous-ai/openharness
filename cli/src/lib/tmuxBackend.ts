@@ -420,9 +420,15 @@ export class TmuxBackend implements TerminalBackend<TmuxRuntimeRef> {
       if (variables.length) runScript(command, 5_000, done)
       else run('tmux', command, { timeout: 5_000 }, done)
     })
+    if (result.error?.code === 'HARNESS_CANCELLED') return terminalActionNotStarted(result.error.message)
+    if (result.error?.code === 'ENOENT') return terminalActionNotStarted('tmux is unavailable')
+    // tmux cleared the pane and told its control clients nothing, so a window and a phone kept the old screen and the
+    // new agent drew over it (#5842): every stream open on the pane takes a keyframe. Here, where every respawn of a
+    // tmux pane the daemon makes goes (a restart, an account switch, a retarget, a restore, a move), whether or not it
+    // then started. One respawn is not the daemon's: a native launch whose guard fails replaces itself, inside tmux, with
+    // the held shell (nativePaneHold.ts). It is left: the respawn that ends the hold, into the engine, comes through here.
+    TmuxControlStream.respawned(runtime.paneId)
     if (!result.error) return TERMINAL_ACTION_SUCCEEDED
-    if (result.error.code === 'HARNESS_CANCELLED') return terminalActionNotStarted(result.error.message)
-    if (result.error.code === 'ENOENT') return terminalActionNotStarted('tmux is unavailable')
     // `-k` means the old process may already be gone even though the new one never started, so this
     // cannot be reported as "nothing happened".
     const detail = result.stderr.trim().split('\n')[0]?.slice(0, 200) || result.error.message.slice(0, 200)

@@ -179,13 +179,16 @@ describe('the workspaces service', () => {
       vi.mocked(gitFolderAnswer).mockImplementationOnce((await vi.importActual<typeof import('../lib/gitProjectFolder.js')>('../lib/gitProjectFolder.js')).gitFolderAnswer)
       let cleaned!: () => void
       const gate = new Promise<void>(resolve => { cleaned = resolve })
+      // #5858: the clone's end is made before the clone starts. Made after its writes, it was not there yet on a busy
+      // computer when the test, seeing only the folder, called it.
       let finish!: () => void
+      const finished = new Promise<void>(resolve => { finish = resolve })
       const staging = join(root, '.harness-clone-new')
       const run = vi.fn(() => ({
         done: (async () => {
           await mkdir(staging)
           await writeFile(join(staging, 'owner.json'), JSON.stringify({ pid: 1 }))
-          await new Promise<void>(resolve => { finish = resolve })
+          await finished
           await mkdir(join(root, 'repo'))
           return { cwd: join(root, 'repo'), via: 'https' as const }
         })(),

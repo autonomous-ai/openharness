@@ -80,3 +80,27 @@ describe('tmux control pipe failure', () => {
     })
   }
 })
+
+// tmux tells a control client nothing of a respawn-pane but the new process's output (#5842): the backend tells the
+// streams open on that pane, and those alone.
+describe('a pane respawned in place', () => {
+  it('tells the streams open on it, not those on another pane, nor one closed, nor a sink that does not ask', async () => {
+    const open = async (paneId: string, onRespawn?: () => void) => {
+      controlClient()
+      const opened = await TmuxControlStream.open(paneId, { cols: 80, rows: 24 }, { onData: () => {}, onClose: () => {}, ...(onRespawn ? { onRespawn } : {}) })
+      if (opened.state !== 'succeeded') throw new Error(opened.reason)
+      return opened.value
+    }
+    const told = { one: vi.fn(), other: vi.fn(), closed: vi.fn() }
+    const one = await open('%1', told.one)
+    const other = await open('%2', told.other)
+    const closed = await open('%1', told.closed)
+    const silent = await open('%1')
+    await closed.close()
+    TmuxControlStream.respawned('%1')
+    expect([told.one.mock.calls.length, told.other.mock.calls.length, told.closed.mock.calls.length]).toEqual([1, 0, 0])
+    for (const stream of [one, other, silent]) await stream.close()
+    TmuxControlStream.respawned('%1')
+    expect(told.one).toHaveBeenCalledTimes(1)
+  })
+})

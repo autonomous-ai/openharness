@@ -5,6 +5,7 @@ library;
 import 'dart:async';
 
 import 'package:clock/clock.dart';
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -16,6 +17,8 @@ import 'package:harness/core/models.dart';
 import 'package:harness/screens/swarm_screen.dart';
 import 'package:harness/settings/sections/accounts/accounts_section.dart';
 import 'package:harness/shared/theme/app_theme.dart' as grid;
+import 'package:harness/shared/theme/status_line_style.dart'
+    show statusLineInkOnSurface;
 import 'package:harness/state/app_state.dart';
 import 'package:harness/usage/models_menu_controller.dart';
 import 'package:harness/widgets/desktop_search_panel.dart';
@@ -204,6 +207,14 @@ class _Fixture {
 
   Finder control(String id) =>
       find.byKey(ValueKey('workspace-subscription:$id'));
+
+  /// What [id]'s control draws, each figure in its own part.
+  String figures(String id) => [
+    for (final text in tester.widgetList<Text>(
+      find.descendant(of: control(id), matching: find.byType(Text)),
+    ))
+      text.data ?? text.textSpan!.toPlainText(),
+  ].join();
   Finder get menu => find.byKey(const ValueKey('accounts-menu'));
   Finder says(String text) =>
       find.descendant(of: menu, matching: find.text(text));
@@ -474,14 +485,8 @@ void main() {
       final f = _Fixture(tester, [studio, book]);
       await f.show();
       // The account's newest reading, on any computer.
-      expect(
-        find.descendant(of: f.control('claude'), matching: find.text('80%')),
-        findsOneWidget,
-      );
-      expect(
-        find.descendant(of: f.control('codex'), matching: find.text('12%')),
-        findsOneWidget,
-      );
+      expect(f.figures('claude'), '80% · 4% · — · — +2');
+      expect(f.figures('codex'), '12%');
       await f.tap(f.control('claude'));
       expect(f.rows.refreshes, 0, reason: 'The list is read');
       expect(find.byType(DesktopSearchPanel), findsNothing);
@@ -529,10 +534,7 @@ void main() {
       await f.tap(f.says('Use Work on this machine'));
       expect(f.says('Work'), findsOneWidget);
       expect(f.says('Use System default on this machine'), findsOneWidget);
-      expect(
-        find.descendant(of: f.control('claude'), matching: find.text('4%')),
-        findsOneWidget,
-      );
+      expect(f.figures('claude'), '4% · 80% · — · — +2');
       studio.hold!.complete();
       await tester.pumpAndSettle();
       expect(f.picks(studio).map((each) => each['id']), ['work']);
@@ -581,10 +583,7 @@ void main() {
       );
       final f = _Fixture(tester, [studio, book]);
       await f.show();
-      expect(
-        find.descendant(of: f.control('claude'), matching: find.text('—')),
-        findsOneWidget,
-      );
+      expect(f.figures('claude'), '—');
       final usage = WorkspaceSubscriptionUsage.of(
         f.app.accounts,
         const [],
@@ -605,10 +604,7 @@ void main() {
       expect(f.says('Folder not found'), findsOneWidget);
       await f.tap(f.says('Use System default on this machine'));
       expect(f.picks(studio).single['id'], 'default');
-      expect(
-        find.descendant(of: f.control('claude'), matching: find.text('73%')),
-        findsOneWidget,
-      );
+      expect(f.figures('claude'), '73% · —');
     },
   );
 
@@ -624,10 +620,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(f.says('Use Work on this machine'), findsOneWidget);
     expect(f.says("Couldn't save that. Try again."), findsOneWidget);
-    expect(
-      find.descendant(of: f.control('claude'), matching: find.text('73%')),
-      findsOneWidget,
-    );
+    expect(f.figures('claude'), '73% · 4% · — · — +2');
     // Closed before the answer, the window says it.
     studio.hold = Completer();
     await f.tap(f.says('Use Work on this machine'));
@@ -697,10 +690,8 @@ void main() {
       ),
     ]);
     await f.show();
-    expect(
-      find.descendant(of: f.control('claude'), matching: find.text('61% · 2h')),
-      findsOneWidget,
-    );
+    // With another account beside it, the age is in the tooltip alone: in the bar it would read as a figure.
+    expect(f.figures('claude'), '61% · 61%');
     await f.tap(f.control('claude'));
     expect(f.says('61% used · 2h ago'), findsOneWidget);
     expect(f.says('61% used · resets in 3h 11m'), findsOneWidget);
@@ -888,7 +879,7 @@ void main() {
         for (final field in usage['fields'] as List)
           (field['field'], field['text']),
       ],
-      [('claude', '73%'), ('codex', '12%')],
+      [('claude', '73% · 4% · — · — +2'), ('codex', '12%')],
     );
     expect('$usage', isNot(contains('example.invalid')));
     expect('$usage', isNot(contains(RegExp('left|remaining|allowance'))));
@@ -905,7 +896,7 @@ void main() {
     expect(
       ((f.updates.last['subscriptionUsage']! as Map)['fields'] as List)
           .first['text'],
-      '4%',
+      '4% · 73% · — · — +2',
     );
   });
 
@@ -986,5 +977,228 @@ void main() {
     );
     await f.tap(f.says('Manage accounts…'));
     expect(f.menu, findsNothing);
+  });
+
+  group('every account of an engine here, in the bar', () {
+    List<_Json> accounts(int count, {String inUse = 'default'}) => [
+      for (final (id, number, name, used) in [
+        ('default', null, 'Personal', 73.0),
+        ('work', 1, 'Work', 4.0),
+        ('lab', 2, 'Lab', null),
+        ('big', 3, null, 85.0),
+        ('team', 4, 'Team', 1.0),
+      ].take(count))
+        _account(
+          id,
+          number: number,
+          name: name,
+          inUse: id == inUse,
+          usage: [?(used == null ? null : _read(used))],
+        ),
+    ];
+
+    for (final native in [false, true]) {
+      final on = native ? 'in the Mac\'s payload' : 'on the Flutter footer';
+
+      /// What the bar draws for Claude Code, and each part's colour.
+      List<(String, Color)> drawn(_Fixture f) {
+        if (native) {
+          final usage = f.updates.last['subscriptionUsage']! as Map;
+          final field = (usage['fields'] as List).cast<Map>().firstWhere(
+            (each) => each['field'] == 'claude',
+          );
+          return [
+            for (final each in (field['segments'] as List).cast<Map>())
+              (each['text'] as String, Color(each['foreground'] as int)),
+          ];
+        }
+        // One span for each part, each in its own colour.
+        return [
+          for (final text in f.tester.widgetList<Text>(
+            find.descendant(
+              of: f.control('claude'),
+              matching: find.byType(Text),
+            ),
+          ))
+            for (final span
+                in (text.textSpan as TextSpan?)?.children?.cast<TextSpan>() ??
+                    [TextSpan(text: text.data, style: text.style)])
+              (span.text!, span.style!.color!),
+        ];
+      }
+
+      String said(_Fixture f) => drawn(f).map((each) => each.$1).join();
+
+      testWidgets('1, 2, 4 and 5 accounts ($on)', (tester) async {
+        for (final (count, figures) in [
+          (1, '73%'),
+          (2, '73% · 4%'),
+          (4, '73% · 4% · — · 85%'),
+          (5, '73% · 4% · — · 85% +1'),
+        ]) {
+          // A new window for each.
+          await tester.pumpWidget(const SizedBox());
+          final f = _Fixture(tester, [
+            _Daemon('studio', claude: accounts(count)),
+          ], native: native);
+          await f.show();
+          expect(said(f), figures, reason: '$count accounts');
+          if (count == 1) continue;
+          final parts = drawn(f);
+          final surface = grid.AppTheme.palette.value.workspace;
+          // The one in use in the bar's ink, the others quieter.
+          final quiet = parts[1].$2;
+          expect(parts.first.$2, isNot(quiet));
+          expect(parts[2].$2, quiet);
+          if (count >= 4) {
+            expect(
+              parts[6].$2,
+              statusLineInkOnSurface(grid.AppPalette.usageLow, surface),
+            );
+          }
+          final tooltip = [
+            'Claude Code',
+            'System default — 73% used · resets in 3h 11m',
+            'Work — 4% used · resets in 3h 11m',
+            if (count >= 4) ...[
+              'Lab — Usage unavailable',
+              'Account 3 — 85% used · resets in 3h 11m',
+            ],
+            if (count == 5) 'Team — 1% used · resets in 3h 11m',
+          ].join('\n');
+          if (native) {
+            final usage = f.updates.last['subscriptionUsage']! as Map;
+            expect((usage['fields'] as List).first['detail'], tooltip);
+          }
+        }
+      });
+
+      testWidgets('each figure says whose it is ($on)', (tester) async {
+        final semantics = tester.ensureSemantics();
+        final f = _Fixture(tester, [
+          _Daemon('studio', claude: accounts(5)),
+        ], native: native);
+        await f.show();
+        // Each figure's tooltip and what a screen reader hears, the ` · ` before it with it.
+        const figures = [
+          (
+            '73%',
+            'Claude Code\nSystem default · 73% used · resets in 3h 11m',
+            'Claude Code: System default, 73% used',
+          ),
+          ('4%', 'Work · 4% used · resets in 3h 11m', 'Work, 4% used'),
+          ('—', 'Lab · Usage unavailable', 'Lab, Usage unavailable'),
+          (
+            '85%',
+            'Account 3 · 85% used · resets in 3h 11m',
+            'Account 3, 85% used',
+          ),
+          (' +1', 'Team · 1% used · resets in 3h 11m', '1 more: Team, 1% used'),
+        ];
+        if (native) {
+          final usage = f.updates.last['subscriptionUsage']! as Map;
+          final field = (usage['fields'] as List).cast<Map>().first;
+          final segments = (field['segments'] as List).cast<Map>();
+          expect(
+            [
+              for (final each in segments)
+                (each['text'], each['tooltip'], each['label']),
+            ],
+            [
+              for (final (index, (figure, tooltip, label)) in figures.indexed)
+                if (index == 0)
+                  (figure, tooltip, label)
+                else if (index < 4) ...[
+                  (' · ', tooltip, label),
+                  (figure, tooltip, label),
+                ] else
+                  (figure, tooltip, label),
+            ],
+          );
+          expect('$usage', isNot(contains('example.invalid')));
+          semantics.dispose();
+          return;
+        }
+        final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+        addTearDown(mouse.removePointer);
+        for (final (_, tooltip, label) in figures) {
+          final figure = find.byTooltip(tooltip);
+          expect(figure, findsOneWidget, reason: tooltip);
+          await mouse.moveTo(tester.getCenter(figure));
+          await tester.pump(const Duration(seconds: 1));
+          expect(find.text(tooltip), findsOneWidget, reason: 'hovered');
+          await mouse.moveTo(Offset.zero);
+          await tester.pumpAndSettle();
+          // One node for each figure, named, and a press opens the menu.
+          final node = tester.getSemantics(find.bySemanticsLabel(label));
+          expect(
+            node.getSemanticsData().hasAction(SemanticsAction.tap),
+            isTrue,
+          );
+        }
+        // The control as a whole says no more than its figures.
+        expect(find.bySemanticsLabel(RegExp('^Claude Code\n')), findsNothing);
+        tester.semantics.tap(find.semantics.byLabel('Work, 4% used'));
+        await tester.pumpAndSettle();
+        expect(f.menu, findsOneWidget);
+        expect(f.says('Use Work on this machine'), findsOneWidget);
+        semantics.dispose();
+      });
+
+      testWidgets('another in use comes first; a click opens the menu ($on)', (
+        tester,
+      ) async {
+        final studio = _Daemon('studio', claude: accounts(4));
+        final f = _Fixture(tester, [studio], native: native);
+        await f.show();
+        await (native ? f.nativeClick('claude') : f.tap(f.control('claude')));
+        expect(f.menu, findsOneWidget);
+        await f.tap(f.says('Use Work on this machine'));
+        await tester.pumpAndSettle();
+        expect(said(f), '4% · 73% · — · 85%');
+      });
+    }
+
+    testWidgets('a narrow window keeps the first figure alone', (tester) async {
+      final semantics = tester.ensureSemantics();
+      final f = _Fixture(tester, [
+        _Daemon(
+          'studio',
+          claude: accounts(5),
+          codex: [
+            _account('c', inUse: true, usage: [_read(12)]),
+          ],
+        ),
+      ]);
+      await f.show();
+
+      expect(f.figures('claude'), '73% · 4% · — · 85% +1');
+      const work = 'Work · 4% used · resets in 3h 11m';
+      expect(find.byTooltip(work), findsOneWidget);
+      tester.view.physicalSize = const Size(800, 800);
+      await tester.pumpAndSettle();
+      expect(f.figures('claude'), '73%');
+      // A figure left out takes its tooltip and name with it.
+      expect(find.byTooltip(work), findsNothing);
+      expect(find.bySemanticsLabel('Work, 4% used'), findsNothing);
+      expect(
+        find.byTooltip(
+          'Claude Code\nSystem default · 73% used · resets in 3h 11m',
+        ),
+        findsOneWidget,
+      );
+      expect(f.control('codex'), findsOneWidget);
+      // Engines go under +N only after that.
+      tester.view.physicalSize = const Size(720, 800);
+      await tester.pumpAndSettle();
+      expect(f.figures('claude'), '73%');
+      expect(f.control('codex'), findsNothing);
+      expect(
+        find.byKey(const ValueKey('workspace-subscriptions-overflow')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+      semantics.dispose();
+    });
   });
 }

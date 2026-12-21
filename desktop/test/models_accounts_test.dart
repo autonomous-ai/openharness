@@ -1320,13 +1320,14 @@ void main() {
           final (_, window) = await opened(tester, computer: studio);
           expect(find.text('●'), findsNothing);
           await window.frame(studio);
-          expect(studio.located, ['a1']);
+          // The footer asks, then the picker as it opens: what wasn't said isn't kept.
+          expect(studio.located, ['a1', 'a1']);
 
           studio.runsOn = {'a1': _id(account)};
           for (var i = 0; i < 2; i++) {
             await window.frame(studio, session: 'conversation-1');
           }
-          expect(studio.located, ['a1', 'a1']);
+          expect(studio.located, ['a1', 'a1', 'a1']);
           expect(window.said(account).first, '●');
           expect(find.text('●'), findsOneWidget);
           expect(window.search.selected?.id, window.idOf(account));
@@ -1757,8 +1758,9 @@ void main() {
         ..runsOn = {'a1': _id('work')};
       final window = _Window(tester, [studio]);
       await window.openAgent(studio, account: 'link');
-      await window.show();
+      // Held from the footer's question on: the picker is told the same answer.
       studio.locating = Completer();
+      await window.show();
       await window.openChip();
       expect(window.search.selected?.title, 'System default');
       studio.locating!.complete();
@@ -1769,8 +1771,9 @@ void main() {
       expect(window.search.selected?.title, 'Work');
       await window.close();
 
-      // Not from under a row that the person chose.
+      // Not from under a row that the person chose, for its next conversation.
       studio.locating = Completer();
+      await window.frame(studio, account: 'link', session: 'conversation-2');
       await window.openChip();
       await window.select('lab');
       studio.locating!.complete();

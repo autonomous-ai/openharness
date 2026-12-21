@@ -3020,6 +3020,7 @@ do {
   try strip.checkShareAction()
   try strip.checkHarnessMonitor()
   try strip.checkInventoryFooter()
+  try strip.checkFigureTooltips()
   try strip.checkTopActions()
   try SwarmTabStrip(frame: NSRect(x: 0, y: 0, width: 900, height: 40)).checkTabActivityButton()
   try checkIconTooltipTracking()
@@ -3147,6 +3148,65 @@ private extension SwarmTabStrip {
       for account in subscriptionUsageButton.fieldButtons { account.performClick(nil) }
       try checkTitlebar(calls.count == before, "Covered footers cannot navigate or select accounts")
     }
+  }
+
+  /// An engine with several accounts: each figure has its own tooltip and VoiceOver element, and a narrow footer takes
+  /// them away with the figures.
+  func checkFigureTooltips() throws {
+    let ink = Int64(0xfff5f5f5), quiet = Int64(0xff9a9a9a)
+    let figures = [
+      ("73%", "Claude Code\nSystem default · 73% used · resets in 3h", "Claude Code: System default, 73% used"),
+      ("4%", "Work · 4% used · resets in 3h", "Work, 4% used"),
+      ("—", "Lab · Usage unavailable", "Lab, Usage unavailable"),
+      (" +1", "Team · 1% used · resets in 3h", "1 more: Team, 1% used"),
+    ]
+    var segments: [[String: Any]] = []
+    for (index, (figure, tooltip, label)) in figures.enumerated() {
+      let named: [String: Any] = ["foreground": index == 0 ? ink : quiet, "dropsFirst": index > 0,
+        "tooltip": tooltip, "label": label]
+      if index > 0 && index < 3 { segments.append(named.merging(["text": " · "]) { $1 }) }
+      segments.append(named.merging(["text": figure]) { $1 })
+    }
+    let field: [String: Any] = ["text": "73% · 4% · — +1", "iconEngine": "claude", "iconAsset": "",
+      "field": "claude", "paneId": 0, "interactive": true, "label": "Claude Code",
+      "detail": "Claude Code\nSystem default — 73% used", "segments": segments]
+    let state: [String: Any] = ["enabled": true, "tabs": [["id": "work", "name": "Work"]], "activeId": "work",
+      "barStyle": ["size": 13, "foreground": ink],
+      "subscriptionUsage": ["text": "Subscriptions", "interactive": true,
+        "paddedFields": true, "overflowFields": true, "fields": [field]]]
+    var calls: [(String, Any?)] = []
+    emit = { calls.append(($0, $1)) }
+    setFrameSize(NSSize(width: 1280, height: 40))
+    update(state)
+    layoutSubtreeIfNeeded()
+    let button = subscriptionUsageButton.fieldButtons[0]
+    let tips = button.figureTips
+    try checkTitlebar(button.toolTip == nil && tips.map(\.tooltip) == figures.map(\.1),
+      "Each figure has its own tooltip, not the control's: \(tips.map(\.tooltip))")
+    try checkTitlebar(tips.first?.rect.minX == 0 && abs((tips.last?.rect.maxX ?? 0) - button.bounds.width) < 0.5 &&
+      zip(tips, tips.dropFirst()).allSatisfy { abs($0.rect.maxX - $1.rect.minX) < 0.01 && $0.rect.width > 0 },
+      "The figures' tooltips cover the field, with no gap and no overlap: \(tips.map(\.rect))")
+    for tip in tips {
+      try checkTitlebar(button.view(button, stringForToolTip: 0, point: NSPoint(x: tip.rect.midX, y: tip.rect.midY),
+        userData: nil) == tip.tooltip, "AppKit asks for \(tip.tooltip) over its figure")
+    }
+    let named = (subscriptionUsageButton.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityElement }
+    try checkTitlebar(named.map { $0.accessibilityLabel() } == figures.map(\.2) &&
+      named.allSatisfy { $0.accessibilityRole() == .button },
+      "VoiceOver reaches each figure by its account's name")
+    _ = named[1].accessibilityPerformPress()
+    try checkTitlebar(calls.map(\.0) == ["subscriptions"] && (calls.last?.1 as? [String: String])?["id"] == "claude",
+      "A figure's press opens its engine's accounts menu")
+    update(state)
+    layoutSubtreeIfNeeded()
+    try checkTitlebar(subscriptionUsageButton.fieldButtons[0].figureTips.count == tips.count,
+      "An update draws the same tooltips again, never twice")
+    // Narrower than every figure: the first stays alone, and the others' tooltips and names go with them.
+    subscriptionUsageButton.setFrameSize(NSSize(width: button.frame.width - 1, height: subscriptionUsageButton.frame.height))
+    subscriptionUsageButton.layoutSubtreeIfNeeded()
+    try checkTitlebar(button.figureTips.map(\.tooltip) == [figures[0].1] &&
+      (subscriptionUsageButton.accessibilityChildren() ?? []).count == 1,
+      "A narrow footer keeps the first figure's tooltip alone: \(button.figureTips.map(\.tooltip))")
   }
 
   func checkHarnessMonitor() throws {
