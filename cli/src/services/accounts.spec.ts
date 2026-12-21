@@ -943,6 +943,17 @@ describe('an agent that stops at its limit', () => {
     expect(new Set(asked)).toEqual(new Set(['known']))
   })
 
+  it('a stop\'s read by what is known, with nothing known, says no usage is unavailable: Claude Code was not asked (#5819)', async () => {
+    usage = { work: usage.work! }
+    // Only a stop's reads answer: any other would run Claude Code, and holds here.
+    const service = up({ door: door({ usage: async (_engine, id, how) => how !== 'known' ? new Promise<never>(() => {}) : id === idOf('work') ? usage.work! : null }) })
+    await settled()
+    stop(service)
+    await soon(() => expect(service.published).toHaveLength(1))
+    const shown = claude(await service.ask('accounts_update', { engine: 'claude', action: 'rename', id: idOf('spare'), name: 'Spare' }) as Json)
+    expect(Object.fromEntries(shown.accounts.map((row: Json) => [row.id, row.usageUnavailable]))[idOf('spare')]).toBeUndefined()
+  })
+
   describe('the dials are told', () => {
     const TICK = () => new Promise((resolve) => setImmediate(resolve))
 
