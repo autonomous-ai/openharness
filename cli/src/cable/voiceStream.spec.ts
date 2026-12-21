@@ -584,6 +584,20 @@ describe('VoiceStream: when the stream fails', () => {
     expect(streamLine(lines)).toEqual([expect.stringMatching(/ end=batch kind=http401$/)])
   })
 
+  it('a 401, then a 429 with the fresh token: the batch path, and no third try', async () => {
+    const { stream, backend, push, calls, lines } = await setup({ refusals: [401, 429] })
+    push(hum(1, 3000))
+    await vi.waitFor(() => expect(stream.counts().segments).toBe(0))
+    expect(backend.upgrades.map((u) => u.protocol)).toEqual(['token-1', 'token-2'])
+    const finished = stream.finish()
+    expect(calls.map((call) => call.pcm)).toEqual([hum(1, 3000)])
+    calls[0]!.resolve('words')
+    await expect(finished).resolves.toBe('words')
+    expect(backend.upgrades).toHaveLength(2)
+    stream.abort()
+    expect(streamLine(lines)).toEqual([expect.stringMatching(/ end=batch kind=http429$/)])
+  })
+
   it('a takeover late in a 10-minute clip posts only the tail, as one segment', async () => {
     const { stream, peer, calls } = await setup()
     const p = await peer()

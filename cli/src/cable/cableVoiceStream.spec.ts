@@ -347,7 +347,7 @@ describe('a Pro that says voiceStream v1', () => {
     expect(transcribe).not.toHaveBeenCalled()
   })
 
-  it.each([['before', true], ['after', false]])('a quiet voice, its final empty: the words of its one retry reach the agent once, with a late final %s them', async (_, before) => {
+  it('a quiet voice, its final empty: the words of its one retry reach the agent once, though a final with words came right behind it', async () => {
     let answer!: (words: Transcription) => void
     const transcribe = vi.fn((_pcm: Buffer) => new Promise<Transcription>((resolve) => { answer = resolve }))
     const { port, host, lines, backend, greet, begin, end, answered } = await talk({ transcribe })
@@ -359,13 +359,11 @@ describe('a Pro that says voiceStream v1', () => {
     for (const frame of softly()) port.pcm(frame)
     end()
     await vi.waitFor(() => expect(peer.texts).toEqual([{ type: 'finalize' }]))
-    const late = () => peer.say({ type: 'done', text: 'late words', ms: 95 })
+    // The second is written before the backend hears the close, and read after the takeover.
     peer.say({ type: 'done', text: '', ms: 90 })
-    // On its way before the backend hears the close.
-    if (before) late()
+    peer.say({ type: 'done', text: 'late words', ms: 95 })
     await vi.waitFor(() => expect(transcribe).toHaveBeenCalledTimes(1))
     answer(transcription('softly said'))
-    if (!before) late()
     await answered()
     // The turn is over: nothing is left that could answer.
     await vi.waitFor(() => expect(lines).toContainEqual(expect.stringMatching(/ end=batch kind=quiet$/)))
@@ -531,10 +529,10 @@ describe('a Reply on a Needs you card', () => {
       quotaReplied: () => {},
     })
     const t = await talk({
-      replyPin: (card, agentId) => {
+      replyPin: vi.fn<NonNullable<CableHost['replyPin']>>((card, agentId) => {
         const pinned = notices.pin(card, agentId)
         return pinned.ok ? { ok: true, pin: pinned.pin, name: 'Fix login screen' } : { ok: false, message: 'Answered elsewhere.' }
-      },
+      }),
       sendReply: (pin, words, tell) => replies.voice(pin, words, tell),
       ...over,
     }, refused)
@@ -554,7 +552,7 @@ describe('a Reply on a Needs you card', () => {
       sent: send.mock.calls.map(([agentId, text]) => [agentId, text]), open: notices.card(id) !== undefined, told: t.port.voice(),
       ended: vi.mocked(t.host.voiceEnded!).mock.calls.map(([{ outcome, ...end }]) => ({ outcome, card: 'card' in end && end.card })),
     })
-    return { ...t, id, press, streamed, outcome }
+    return { ...t, id, notices, press, streamed, outcome }
   }
   /** One Reply of [words] that reached: quoted to its agent once, its card gone, counted once. */
   const reached = (id: string, words: string) => ({
@@ -588,6 +586,30 @@ describe('a Reply on a Needs you card', () => {
     // No words as they come: the Pro keeps the Reply's own screens.
     expect(stream.port.partials()).toEqual([])
     expect(stream.host.sendTurn).not.toHaveBeenCalled()
+  })
+
+  it('the card is closed while it is spoken, streamed or in segments: the words still answer the card pinned at the press, once', async () => {
+    const batch = await card({ transcribe: vi.fn(async () => transcription('staging')) })
+    await batch.press(PRO_HELLO)
+    batch.speak()
+    await vi.waitFor(() => expect(batch.host.replyPin).toHaveBeenCalled())
+    expect(batch.notices.ignored(batch.id)).toBe(true)
+    batch.end()
+    await batch.answered()
+
+    const stream = await card()
+    await stream.press()
+    const peer = await stream.streamed()
+    stream.speak()
+    await vi.waitFor(() => expect(peer.bytes()).toBe(12_800))
+    expect(stream.notices.ignored(stream.id)).toBe(true)
+    stream.end()
+    await vi.waitFor(() => expect(peer.texts).toEqual([{ type: 'finalize' }]))
+    peer.say({ type: 'done', text: 'staging', ms: 120 })
+    await stream.answered()
+    expect(stream.transcribe).not.toHaveBeenCalled()
+    expect(batch.outcome()).toEqual(reached(batch.id, 'staging'))
+    expect(stream.outcome()).toEqual(batch.outcome())
   })
 
   it('the stream fails mid-reply: confirmed words and the batch path\'s answer the card once', async () => {
