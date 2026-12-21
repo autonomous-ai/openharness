@@ -128,9 +128,10 @@ message after it. It needs no entry in the core's list of turn deliverers.
 - **System default** is the engine's normal login on this machine: the login shell's `CLAUDE_CONFIG_DIR` or
   `CODEX_HOME`, else `~/.claude` or `~/.codex`. It is used as is and never moved or changed. It is always first in the
   order.
-- **Added accounts** are the folders the person linked or signed in through Harness, in the order they drag. Folders
-  today's list finds by itself (`~/.claude-*` and others) are offered under `Add account`. They are never a destination
-  until added.
+- **Added accounts** are signed in through Harness, each in a folder Harness makes, in the order they drag (#5844). A
+  folder the person made is never added: `accounts_add` with a path answers `FOLDER_REFUSED`. One an earlier release
+  added leaves the list at the next start, once in the log, with its files untouched; the core still knows it, so an
+  agent on it resumes there.
 - **Identity** comes from the engine's CLI, asked under that folder:
   - Claude Code: `claude auth status --json` gives the email, organization and plan. The account key is a hash of the
     email and the stored login's organization, made as `accountKey` makes Codex's. When the two organizations it prints
@@ -241,20 +242,19 @@ One at a time on a machine. For an agent:
      account it reached. The line then offers the new one, or says what is true by then, with no second alert;
    - **an automatic switch** chooses again;
    - **an account picked by name** is never replaced: the switch ends there and says why.
-4. **Copy the session's files** into the new folder, each written beside its place and renamed into it. The old process
-   only reads by then, so nothing is closed yet.
-   - Claude Code: the transcript, its `subagents` and `tool-results`, `tasks/<id>` and `file-history/<id>`;
-   - Codex: the rollout at the same dated path, its parents', and its subagents': Codex looks an earlier subagent up
-     there, and so do the agent's cards.
+4. **Bring the session's files** to the new folder. The old process only reads by then, so nothing is closed yet.
+   - Claude Code: nothing is copied. Every account's history is System default's ([below](#history)), so the
+     conversation is one file under both. The switch checks that it is: an account whose history is its own, on
+     another disk, is refused before anything closes, with `<B> keeps its history on another disk`.
+   - Codex: the rollout at the same dated path, its parents', and its subagents', each written beside its place and
+     renamed into it: Codex looks an earlier subagent up there, and so do the agent's cards.
 
    The switch keeps how far each file went. A copy already there is replaced only when the conversation in it is the
    beginning of the newer one; the bookkeeping lines an engine adds as it exits don't count. A forked Codex thread's
    parent already there is kept, archived or not, when it is the same as far as the fork reads it. Otherwise the switch
    stops here and says `<B> already has another copy of this conversation`. So it does for a copy that changed while the
    files were copied, and for a Codex conversation that goes back to an account it was on before an earlier prompt was
-   edited: Codex there would go on in the old one, under the same id. A Claude Code task that is finished here is removed
-   there too, when Claude Code's own record here says it removed it; without that record, or with one transcript shared by
-   both accounts, it stays and shows as open.
+   edited: Codex there would go on in the old one, under the same id.
 5. **Restart through the core** into the new home, naming the session and the size of the transcript it copied. The core
    holds the agent's input meanwhile, and starts it again on the old account itself if it does not come back. If it
    starts but cannot go on there, in another conversation or refused, the service sends it back the same way. The row
@@ -456,11 +456,30 @@ account folder would bring the agent back without them, and its subagents on oth
     an agent would lose its tools at a switch. They go only into a folder Harness made, whose `.claude.json` is the
     person's alone to read (0600). No value of a server's `env` or headers is in a log line, an error or an answer to
     an app. Nothing else of that file is kept, logged or used.
-- **A folder the person made** is used as it is. If Claude Code asks a question of its own there as it starts, such as
-  about a project's MCP server approved only in the old account, the start runs out of time and the harness goes back.
-  Harness answers no such question for the person, and never writes to the project.
 - Codex: the same for `config.toml`, `AGENTS.md`, `AGENTS.override.md`, `rules`, `skills` and `prompts`. Another model
   provider never comes: it would take the account off its subscription.
+
+### History
+
+Claude Code keeps a conversation's files at the top of its folder. An added account's are System default's, so every
+account has every conversation, memory and prompt, and a switch copies none of them (#5844).
+
+- **Linked:** `projects` (memory too), `session-env`, `file-history`, `shell-snapshots`, `todos`, `paste-cache`,
+  `tasks`, `plans` and `transcripts` are links to System default's folders: junctions on Windows. `sessions` stays the
+  account's own. `history.jsonl` gets the account's lines System default's lacks, then is a link to it, or on Windows a
+  hard link with a record beside it.
+- **When:** as Harness makes the folder, before anyone signs in, and at a start for an account an earlier release made.
+  That start pass looks only at accounts not linked yet.
+- **What the account held already** moves in: a folder by a rename, a file by a hard link and then an unlink, so an
+  engine that has it open writes on where it moved to. A file System default has too stays beside, under
+  `<name>.harness-merge`: a transcript where one is the start of the other is the longer one; a memory file comes in
+  beside, with a line in the memory's index. A call cut short goes on at the next one, and loses nothing. At most 200,000
+  entries a call.
+- **Left as it is:** a folder that is a link of the person's own, something that is not a folder, and history on another
+  disk than System default's, where a rename is not enough: that account keeps its own, and a switch to or from it is
+  refused. On Windows, a folder with a file open in it waits for the next call.
+- **Removing** an account, or a folder nobody signed in to, removes the links and never what they lead to.
+- **The log** says counts and reasons, never a name: `[accounts] claude history · linked 10 · moved 3 · kept 1`.
 
 ### The accounts screen
 
@@ -469,7 +488,7 @@ Settings ▸ Agents ▸ Accounts, in our words and design system:
 - **Top:** `Switch accounts automatically`, marked Beta, with `At a usage limit, agents move to the next account in this
   order and carry on.` and the warning `The labs may treat this as avoiding their limits and lock the account.`
 - **Per engine:** the System default row, then search with a count, then the added accounts in order, dragged to change
-  it, and `Add account` with its menu (`Sign in`, `Use a folder…`).
+  it, and `Add account`, which signs in.
 - **An added account's row:** name, `This machine`, `Active`, organization and plan, the usage bar with percent used and
   `resets in 3h 11m`, refresh, and ⋯. Signed out: `Sign in to see usage`. At its limit: `Limited`.
 - An account with no name of the person's also says `Account 2`, which is what agents call it.
@@ -477,8 +496,7 @@ Settings ▸ Agents ▸ Accounts, in our words and design system:
   default's is `Use` alone, also while it is signed out.
 - **Remove** takes the account out of Harness. For a folder Harness made, it first signs out with the engine's own
   logout. Conversations stay on disk. It is refused while an agent runs on the account.
-- **Other machines ›** shows another machine's accounts, with the same rows and menus. Only `Use a folder…` differs: it
-  offers the folders found there, as a folder picker shows this computer's own.
+- **Other machines ›** shows another machine's accounts, with the same rows and menus.
 - **Signing in** is the same for this computer and any other ([below](#signing-in-here-or-on-another-computer)).
 
 **Status bar:** each engine's accounts with percent used. A click lists them, with `Use <B> on this machine` and `Manage
@@ -630,7 +648,7 @@ Each is a test that fails first, in the part that owns it.
 | Background commands running | A tap goes ahead after the line; automatic asks |
 | A message of the person's already on its way | Delivered once, in place of the continue message |
 | The engine's limit menu open | Closed first, then switched |
-| A turn that starts between the copy and the stop | Nothing closed; copied again, three times at most |
+| A turn that starts between the copy and the stop (Codex) | Nothing closed; copied again, three times at most |
 | A message sent during the restart | Held, and delivered once to the engine that runs after it |
 | The core stops between the old engine's stop and the new one's publication | Settled from the first hook: one engine, and a row that names its home |
 | Neither home brings the engine back | None runs, the held input is refused to its senders, the agent can be resumed |
@@ -641,9 +659,9 @@ Each is a test that fails first, in the part that owns it.
 | The dial's open card | Still open and answerable after the switch |
 | The choice tapped twice, or on two devices | One switch |
 | The resume fails | Back on the old account, same conversation, reason shown |
-| The destination has another copy | Refused before anything closes |
+| The destination has another copy (Codex) | Refused before anything closes |
 | A Claude Code account whose history is its own, on another disk | Refused before anything closes, `history_apart`, said on the row |
-| A switch back to the first account | Its older copy is replaced, nothing lost |
+| A switch back to the first account (Codex) | Its older copy is replaced, nothing lost |
 | A forked Codex thread | Its parents are carried |
 | Codex refuses the owner at the launch | Back on the old account, named on the row |
 | The server refuses Codex's history at the first turn | Named on the row, with `Go back to <A>`; no fresh chat, no second try |
@@ -693,7 +711,7 @@ Harness; the pull request of each part has it reviewed with its code.
 
 | Record | Created | Updated | Ends | Lost or purged | Again under the same key |
 |---|---|---|---|---|---|
-| Account (this machine's file) | Added or linked | Its last key, in use | Removed: a mark here, as today's list finds Harness's folders by itself | Folder gone: shown as missing, then removed by hand | Linked again: same folder |
+| Account (this machine's file) | Added by a sign-in | Its last key, in use | Removed: a mark here, as today's list finds Harness's folders by itself | Folder gone: shown as missing, then removed by hand | Linked again: same folder |
 | Mark of an account being added (an empty file in its folder) | With the folder | Never | A finished sign-in, or with the folder when nobody signed in | Lost: a signed-out account, listed, removed by hand | Asked again: the same folder and mark |
 | An account's name, place and number (each linked machine's file, by key, 64 an engine) | As the account is first signed in | Name and place: the last change wins. Number: the first given wins | Stays when the account is removed, as another machine may have it | Over 64: those with no folder here, the longest unchanged first. The file lost: asked of the others; with none, numbered again in the list's order | The same name, place and number |
 | Cooldown (this machine's file, 64 at most) | A stop here, a spent reading, or another machine's | The later `until` wins; set aside here by a hand pick | At `until`, or a reading with room: marked so until then, for the machines that missed it | Dropped past 31 days or over 64, earliest end first | A new stop makes a new one |
@@ -703,7 +721,8 @@ Harness; the pull request of each part has it reviewed with its code.
 | Event: a limit or a switch's end (with the switch file, 64 at most) | With the stop or the switch's end | Never | After a day | Over 64: the oldest; the file lost: what it held is not told | Same stop or switch, one event |
 | Handled stop (with the switch file) | Handled | Never | Its reset passes | With its agent | Same stop, same key |
 | Record of the setup copied into a folder Harness made (hashes only) | With the folder | At each copy | With `Remove…` | Lost: files already there count as the account's own | Made again at the next copy |
-| Copied session | Step 4 | By the engine | By the engine's own clean-up | Stays after the agent is deleted, as any session does | Replaced when it is the beginning of the newer one |
+| Copied session (Codex) | Step 4 | By the engine | By the engine's own clean-up | Stays after the agent is deleted, as any session does | Replaced when it is the beginning of the newer one |
+| Claude Code history (System default's, linked) | At the folder's making, or a start | By the engine | Never by Harness: a removal takes the links only | A call cut short goes on at the next | Clashes kept beside under `.harness-merge` |
 
 **2. Concurrency.** The service is the one writer of its files, written beside and renamed. One queue per machine for
 switches; a pick jumps it, and one waiting for a turn's end holds no place in it. The core's restart holds its own
