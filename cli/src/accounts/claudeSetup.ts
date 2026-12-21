@@ -4,7 +4,7 @@
  * that holds a key: without them an agent loses its tools at a switch. Harness's hooks and permission rules don't: it
  * installs them in each folder itself.
  */
-import { isAbsolute, join, relative, sep } from 'node:path'
+import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { hooks } from '../engines/claude/hookContract.js'
 import { harnessRules, writtenRuleFiles } from '../engines/kit/hookSettings.js'
 import { isMessagesBlock } from '../engines/kit/messagesHook.js'
@@ -20,11 +20,31 @@ type Json = Record<string, unknown>
 /** Where a value stands in a file: a key, or a key of a key's. */
 type Path = readonly [outer: string, inner?: string]
 
-const COPIED = ['CLAUDE.md', 'keybindings.json', 'rules', 'output-styles', 'agents', 'commands', 'skills', 'plugins']
+/**
+ * What Claude Code keeps of each folder's own, as it runs: the sign-in, the sessions and their history, its caches and
+ * records. All else of System default's folder is the person's setup, and comes (#5844): their skills, agents, commands,
+ * plugins, and any folder another tool keeps there.
+ */
+const RUNTIME = new Set(['.claude.json', '.claude.json.backup', '.credentials.json', '.session_ingress_token', 'active-time.json',
+  'antproto.json', 'api-dumps', 'backups', 'bridge-spawn', 'cache', 'ccr', 'ccr-home-seed.json', 'chrome', 'computer-use.lock',
+  'daemon', 'debug', 'downloads', 'dump-prompts', 'feedback', 'feedback-bundles', 'file-history', 'file-transfers',
+  'gh-pr-status-cache.json', 'hfi-auth.json', 'history.jsonl', 'ide', 'image-cache', 'jobs', 'local', 'local-settings', 'logs',
+  'loop.md', 'mcp-discovery-cache', 'mcp-needs-auth-cache.json', 'mcp-skill-archives', 'paste-cache', 'plans',
+  'policy-limits.json', 'project-settings', 'projects', 'remote', 'remote-control', 'remote-settings.json', 'scratch',
+  'seed-admin', 'server-sessions.json', 'server.lock', 'session-env', 'sessions', 'shares', 'shell-snapshots', 'startup-perf',
+  'state', 'stats-cache.json', 'statsig', 'storage-v2', 'systemd', 'tasks', 'teams', 'telemetry', 'todos', 'traces', 'transcripts', 'uploads',
+  'usage-data'])
+/** Claude Code's own too: hidden, of its daemon, and each folder's agent memory. */
+const OWN_NAME = /^(?:\.|daemon|agent-memory)/
+/** A saved or half-written copy of a file, which can hold keys gone from the file itself. */
+const SAVED_COPY = /\.(?:bak|backup|orig|old)\d*(?:[-_ ~][^.]*)?(?:\.[\d\-_:tz]+)*$|\.tmp$|~$|\.tmp\.(?:[0-9a-f]{8}|\d+\.[0-9a-f]{12})$|\.json\.(?:bak|backup|orig|old)\d*(?:\.[^.]+)*$|\.(?:bak|backup|orig|old)\d*\.(?:json[5cl]?|ya?ml|toml|txt|ini|env|conf|cfg|xml|plist|db|sqlite3?)$| (?:- )?copy(?: \d+| \(\d+\))?\.(?:json[5cl]?|ya?ml|toml|txt|ini|env|conf|cfg|xml|plist|db|sqlite3?)$/
+/** The person's own memory, read where it is, so it is theirs as it changes. */
+const MEMORY = '@~/.claude/CLAUDE.md\n'
+/** What an earlier release merged in `plugins/`, which is linked now. */
+const PLUGIN_RECORDS = ['plugins/installed_plugins.json', 'plugins/known_marketplaces.json']
 
-/** A login; what a plugin keeps for itself as it runs, its own sign-ins too; and a clone's git config, whose address can
- *  hold a token. A plugin runs without the last two, and a marketplace is cloned again at its next update. */
-const STAYS = /(?:^|\/)\.credentials\.json$|^plugins\/data(?:\/|$)|(?:^|\/)\.git\/(?:modules\/.+\/)?config(?:\.worktree)?$/
+/** Lowercase: on a disk that ignores case, `Settings.JSON` is settings.json. */
+const isOwn = (name: string): boolean => RUNTIME.has(name.toLowerCase()) || OWN_NAME.test(name)
 
 /** Settings that sign in, or print what does. */
 const SIGN_IN = /^forceLogin|Helper$|AuthRefresh$|CredentialExport$/
@@ -34,16 +54,17 @@ const BY_KEY = new Set(['env', 'hooks', 'permissions', 'enabledPlugins', 'extraK
 const ELSEWHERE = new Set([...CLAUDE_ENV, 'CLAUDE_CONFIG_DIR'])
 
 export const claudeSetup: EngineSetup = {
-  copied: COPIED,
-  stays: (path) => STAYS.test(path),
+  copied: [],
+  shared: {
+    folder: (name) => !isOwn(name),
+    // settings.json is merged by key: a sign-in of the person's in it must not come, nor Claude Code's own write break a
+    // link by replacing the file.
+    file: (name) => !isOwn(name) && name.toLowerCase() !== 'settings.json' && (name.toLowerCase() === 'settings.local.json' || !SAVED_COPY.test(name.toLowerCase())),
+  },
+  says: (path, { source }, personal) => path === 'CLAUDE.md' && resolve(source) === resolve(personal, '.claude') ? MEMORY : null,
+  merges: PLUGIN_RECORDS,
+  stays: () => false,
   merged: [
-    // The records of the plugins first, as settings.json names the ones that are on.
-    jsonFile('plugins/installed_plugins.json', function* (root, folders) {
-      for (const [path, value] of entries(root, (name) => name === 'plugins')) yield [path, moved(value, folders)]
-    }),
-    jsonFile('plugins/known_marketplaces.json', function* (root, folders) {
-      for (const [path, value] of entries(root)) yield [path, moved(value, folders)]
-    }),
     jsonFile('settings.json', function* (root) {
       for (const [path, value] of entries(root, (name) => BY_KEY.has(name))) {
         const [outer, inner] = path
@@ -150,15 +171,6 @@ export function isConnection(server: unknown): boolean {
   const { args, url } = server
   return Array.isArray(args) && /(?:^|[\\/])mcp-shim\.mjs$/.test(String(args[0]))
     || /^http:\/\/127\.0\.0\.1:\d+\/[\w-]{32,}\/[^/]+\/mcp$/.test(String(url))
-}
-
-/** [value] with each path to what was copied from System default's folder under the account's. */
-function moved(value: unknown, folders: SetupFolders): unknown {
-  if (Array.isArray(value)) return value.map((item) => moved(item, folders))
-  if (isRecord(value)) return Object.fromEntries(Object.entries(value).map(([name, item]) => [name, moved(item, folders)]))
-  if (typeof value !== 'string' || !isAbsolute(value)) return value
-  const inside = [folders.source, folders.real].map((folder) => relative(folder, value)).find(staysInside)
-  return inside !== undefined && COPIED.includes(inside.split(sep)[0]) ? join(folders.home, inside) : value
 }
 
 /** What a key, a token or a password is named, in a variable, a field, a header or an option. */

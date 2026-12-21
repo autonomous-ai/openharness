@@ -263,6 +263,50 @@ const theirFile = () => join(person, '.claude.json')
 const servers = (mcpServers: Json) => write(theirFile(), { mcpServers })
 const ownFile = () => join(home, '.claude.json')
 
+// Only the sign-in differs between accounts: the person's preferences, and what they allowed and trusted in each
+// project, are theirs whichever account an agent runs on (#5844).
+describe('what Claude Code keeps of the person in .claude.json', () => {
+  it('their preferences and each project\'s permissions and trust arrive; the login, its counters and the rest stay the account\'s', async () => {
+    write(theirFile(), {
+      theme: 'dark', editorMode: 'vim', autoUpdates: false, hasCompletedOnboarding: true, numStartups: 7, tipsHistory: { a: 1 },
+      oauthAccount: { emailAddress: 'made-up@example.invalid' }, bypassPermissionsModeAccepted: true, userID: 'made-up-id',
+      projects: { '/made-up/app': { allowedTools: ['Bash(npm test)'], hasTrustDialogAccepted: true, enabledMcpjsonServers: ['db'], lastSessionId: 'made-up-session', lastCost: 3 } },
+    })
+    write(ownFile(), { theme: 'light', numStartups: 1, userID: 'own-id', projects: { '/made-up/app': { lastSessionId: 'own-session' }, '/made-up/other': { allowedTools: [] } } })
+    expect(await prepare()).toEqual({ changed: 7, left: 0 })
+    expect(read(ownFile())).toEqual({
+      theme: 'dark', editorMode: 'vim', autoUpdates: false, hasCompletedOnboarding: true, numStartups: 1, userID: 'own-id',
+      projects: {
+        '/made-up/app': { lastSessionId: 'own-session', allowedTools: ['Bash(npm test)'], hasTrustDialogAccepted: true, enabledMcpjsonServers: ['db'] },
+        '/made-up/other': { allowedTools: [] },
+      },
+    })
+    const record = readFileSync(join(dataDir, 'accounts-setup', '0123456789abcdef.json'), 'utf8')
+    for (const word of ['made-up', 'example.invalid', 'npm test', 'theme', 'dark']) expect(record + logged.join('\n')).not.toContain(word)
+  })
+
+  it('one the account changed is left, and one it did not follows the person\'s', async () => {
+    write(theirFile(), { theme: 'dark', editorMode: 'vim', projects: { '/made-up/app': { allowedTools: ['a'] } } })
+    await prepare()
+    write(ownFile(), { theme: 'light', editorMode: 'vim', projects: { '/made-up/app': { allowedTools: ['a'] } } })
+    write(theirFile(), { theme: 'dark-daltonized', editorMode: 'normal', projects: { '/made-up/app': { allowedTools: ['a', 'b'] } } })
+    expect(await prepare()).toEqual({ changed: 2, left: 0 })
+    expect(read(ownFile())).toEqual({ theme: 'light', editorMode: 'normal', projects: { '/made-up/app': { allowedTools: ['a', 'b'] } } })
+  })
+
+  it('a variable that names a key, or takes Claude Code to another folder or off the subscription, stays behind', async () => {
+    write(theirFile(), { env: { EDITOR: 'vim', ANTHROPIC_API_KEY: 'made-up', CLAUDE_CONFIG_DIR: '/made-up', MY_TOKEN: 'made-up' } })
+    await prepare()
+    expect(read(ownFile())).toEqual({ env: { EDITOR: 'vim' } })
+  })
+
+  it('an onboarding not done is no news: only a done one comes', async () => {
+    write(theirFile(), { hasCompletedOnboarding: false, theme: 'dark' })
+    await prepare()
+    expect(read(ownFile())).toEqual({ theme: 'dark' })
+  })
+})
+
 describe('MCP servers', () => {
 
   it('of the person arrive by name, and nothing else of that file', async () => {
