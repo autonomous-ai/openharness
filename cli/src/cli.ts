@@ -33,7 +33,7 @@ import { startCoreProcess } from './coreProcess.js'
 import { backendHttpBase } from './lib/backendHttpBase.js'
 import { GRID_MINT_TIMEOUT_MS, requestJson, postJson, controlPlaneAuth } from './lib/controlPlane.js'
 import { LEGACY_LOG_FILE, MACHINE_NAME_FILE, tildify, computerId, thisDeviceLabel, DAEMON_LOG_FILE, HARNESSD_STATUS_FILE, daemonPort, failForegroundStart, isAlive, readPid } from './lib/daemonState.js'
-import { onError } from './lib/commandFailure.js'
+import { onError, onErrorExit } from './lib/commandFailure.js'
 import { endHere } from './lib/processEnd.js'
 import { BACKEND_LINES } from './lib/backendLine.js'
 import { knownCode, lineOf, shownLine } from './lib/knownLine.js'
@@ -1300,10 +1300,10 @@ function daemonIdentity(): string {
   return readAuthSession()?.machineId || computerId()
 }
 
-/** [daemonIdentity] for the commands that cannot go on without it: a failure ends the command, said as `onError` says
- *  it (most read it while making their arguments, outside the promise whose `catch` would). */
+/** [daemonIdentity] for the commands that cannot go on without it: a failure ends the command, said as `onErrorExit`
+ *  says it (most read it while making their arguments, outside the promise whose `catch` would). */
 function wantedDaemonIdentity(): string {
-  try { return daemonIdentity() } catch (error) { return onError(error) }
+  try { return daemonIdentity() } catch (error) { return onErrorExit(error) }
 }
 
 /** Whether a daemon that serves `machineId` serves this sign-in. A computer-id that cannot be read says nothing
@@ -2934,7 +2934,7 @@ const newCommandDesk = () => deskDoor({ ...whereFor(undefined), port: daemonPort
 
 switch (cmd) {
   case 'privacy':
-    privacyCommand(args[0], flags.includes('--json')).catch(onError)
+    privacyCommand(args[0], flags.includes('--json')).catch(onErrorExit)
     break
   case 'send':
     sendCommand(rest).then(code => { process.exitCode = code }).catch(onError)
@@ -2970,7 +2970,7 @@ switch (cmd) {
   }
   case 'browser':
     // An agent drives the browser its person started for it (agentClient/browser.ts).
-    browserCommand(rest).then(code => { process.exitCode = code }).catch(onError)
+    browserCommand(rest).then(code => { process.exitCode = code }).catch(onErrorExit)
     break
   case 'mcp': {
     const pane = sendPane(process.env)
@@ -3000,10 +3000,10 @@ switch (cmd) {
     break
   case 'accounts':
     // The account's own machines: one that someone else shares has their accounts.
-    accountsCommand(rest, { machines: ownedMachines }).then(code => { process.exitCode = code }).catch(onError)
+    accountsCommand(rest, { machines: ownedMachines }).then(code => { process.exitCode = code }).catch(onErrorExit)
     break
   case 'switch':
-    switchCommand(rest, { machines: usableMachines }).then(code => { process.exitCode = code }).catch(onError)
+    switchCommand(rest, { machines: usableMachines }).then(code => { process.exitCode = code }).catch(onErrorExit)
     break
   case 'close':
     closeCommand(rest, { machines: usableMachines, ask: askLine, terminal: process.stdin.isTTY === true && process.stdout.isTTY === true }).then(code => { process.exitCode = code }).catch(onError)
@@ -3012,7 +3012,7 @@ switch (cmd) {
     deleteCommand(rest, { ask: askLine, terminal: process.stdin.isTTY === true && process.stdout.isTTY === true }).then(code => { process.exitCode = code }).catch(onError)
     break
   case 'orchestrator':
-    orchestratorCommand(rest).then(code => { process.exitCode = code }).catch(onError)
+    orchestratorCommand(rest).then(code => { process.exitCode = code }).catch(onErrorExit)
     break
   case 'login': {
     // The result line goes out FIRST (loginCommand prints it), then the daemon is swapped onto the
@@ -3026,15 +3026,15 @@ switch (cmd) {
         method: signInMethodFlag(flags) ?? (flags.includes('--json') || !process.stdin.isTTY ? undefined : 'ask'),
       })
         .then((outcome) => outcome.signedIn ? restartDaemonForIdentity(outcome.stoppedDaemon || daemonWasRunning) : undefined))
-      .catch(onError)
+      .catch(onErrorExit)
     break
   }
   case 'auth':
     if (args[0] !== 'status') { console.error('Unknown command: auth ' + (args[0] ?? '')); usage(1) }
-    else authStatusCommand(flags.includes('--json')).catch(onError)
+    else authStatusCommand(flags.includes('--json')).catch(onErrorExit)
     break
   case 'logout':
-    logout().catch(onError)
+    logout().catch(onErrorExit)
     break
   case 'start': {
     // Reading the options never starts, stops or touches anything.
@@ -3044,10 +3044,10 @@ switch (cmd) {
     const dump = flags.find((f) => f === '--device-dump' || f.startsWith('--device-dump='))
     // Checked where it resolves: a relative file typed in a folder on another computer is on it too.
     const dumpFile = dump?.startsWith('--device-dump=') ? resolve(dump.slice('--device-dump='.length)) : null
-    if (dumpFile !== null && refusedPath(dumpFile)) onError(new LocalPathRefused('--device-dump'))
+    if (dumpFile !== null && refusedPath(dumpFile)) onErrorExit(new LocalPathRefused('--device-dump'))
     if (dump) process.env.HARNESS_DEVICE_DUMP = dumpFile ?? '1'
     startCommand(foreground, repair, flags.includes('--if-down'), flags.includes(AT_LOGON_FLAG), flags.includes('--restart'))
-      .catch(foreground ? failForegroundStart : onError)
+      .catch(foreground ? failForegroundStart : onErrorExit)
     break
   }
   case 'join':
@@ -3068,7 +3068,7 @@ switch (cmd) {
     startCoreProcess(SCRIPT_PATH)
     break
   case 'autonomous-device':
-    runAutonomousDeviceCommand(rest, env.ADAPTER_DATA_DIR, daemonPort()).then(code => { process.exitCode = code }).catch(onError)
+    runAutonomousDeviceCommand(rest, env.ADAPTER_DATA_DIR, daemonPort()).then(code => { process.exitCode = code }).catch(onErrorExit)
     break
   case 'hardware': {
     const daemon: DevicesClientDeps = {
@@ -3079,11 +3079,11 @@ switch (cmd) {
     const run = rest[0] === 'watch'
       ? runDialWatch(rest.slice(1), { ...daemon, stdin: process.stdin, print: (line) => console.log(line), printError: (line) => console.error(line) })
       : runDevicesCommand(rest, daemon)
-    run.then(code => { process.exitCode = code }).catch(onError)
+    run.then(code => { process.exitCode = code }).catch(onErrorExit)
     break
   }
   case 'pair':
-    pairCommand(args[0]).catch(onError)
+    pairCommand(args[0]).catch(onErrorExit)
     break
   case 'browser-link':
   case 'e2ee-link':
@@ -3092,10 +3092,10 @@ switch (cmd) {
     console.error(`\n  ✗ harness ${cmd} was removed: the web client is retired. Use the desktop or phone app.\n`)
     process.exit(1)
   case 'pairings':
-    pairingsCommand().catch(onError)
+    pairingsCommand().catch(onErrorExit)
     break
   case 'grid':
-    if (args[0] === 'login') gridLoginCommand(flags.includes('--force'), flags.includes('--json')).catch(onError)
+    if (args[0] === 'login') gridLoginCommand(flags.includes('--force'), flags.includes('--json')).catch(onErrorExit)
     else if (args[0] === 'setup') {
       gridSetupCommand({
         port: daemonPort(),
@@ -3104,27 +3104,27 @@ switch (cmd) {
         connect: (url, headers) => new NewCommandSocket(url, { headers }),
         output: (line) => console.log(line),
         error: (line) => console.error(line),
-      }).then((code) => { process.exitCode = code }).catch(onError)
+      }).then((code) => { process.exitCode = code }).catch(onErrorExit)
     }
     // Everything but the verb, in the order it was typed — a passthrough that allow-listed flags
     // would be a second place that has to know what `grid logout` accepts. Only the FIRST `logout`
     // token goes: filtering by value instead would eat an option's *value* the day `grid logout`
     // takes one, forwarding the flag with nothing behind it.
-    else if (args[0] === 'logout') gridLogoutCommand(withoutFirst(rest, 'logout')).catch(onError)
-    else if (args[0] === 'env') gridEnvCommand(args[1]).catch(onError)
+    else if (args[0] === 'logout') gridLogoutCommand(withoutFirst(rest, 'logout')).catch(onErrorExit)
+    else if (args[0] === 'env') gridEnvCommand(args[1]).catch(onErrorExit)
     else { console.error(`Unknown command: grid ${args[0] ?? ''}`); usage(1) }
     break
   case 'dsh':
     dshCommand(args[0], args[0] === undefined ? rest : withoutFirst(rest, args[0]))
       .then((code) => { process.exitCode = code })
-      .catch(onError)
+      .catch(onErrorExit)
     break
   case 'api':
     apiCommand(rest, new ApiConnections(env.ADAPTER_DATA_DIR))
-      .then(code => { process.exitCode = code }).catch(onError)
+      .then(code => { process.exitCode = code }).catch(onErrorExit)
     break
   case 'connections':
-    connectionsCommand(rest).then(code => { process.exitCode = code }).catch(onError)
+    connectionsCommand(rest).then(code => { process.exitCode = code }).catch(onErrorExit)
     break
   case 'new':
     // `rest`, not args/flags: a first message and a folder are words in the order they were typed.
@@ -3141,7 +3141,7 @@ switch (cmd) {
       error: (line) => console.error(line),
       origin: () => agentOrigin(),
       desk: newCommandDesk,
-    }).then((code) => { process.exitCode = code }).catch(onError)
+    }).then((code) => { process.exitCode = code }).catch(onErrorExit)
     break
   case 'ensure': {
     // A program's own harness, kept across its tasks (#4393): `harness new`'s own launch, behind the program's token,
@@ -3162,14 +3162,14 @@ switch (cmd) {
         })
         return { code, lines }
       },
-    }).then((code) => { process.exitCode = code }).catch(onError)
+    }).then((code) => { process.exitCode = code }).catch(onErrorExit)
     break
   }
   case 'shell-launch':
-    import('./shellLaunch.js').then(({ shellLaunch }) => shellLaunch(rest)).then((code) => { process.exitCode = code }).catch(onError)
+    import('./shellLaunch.js').then(({ shellLaunch }) => shellLaunch(rest)).then((code) => { process.exitCode = code }).catch(onErrorExit)
     break
   case 'tui':
-    tuiCommand(rest, { port: env.PORT, dataDir: env.ADAPTER_DATA_DIR, identity: wantedDaemonIdentity }).then((code) => { process.exitCode = code }).catch(onError)
+    tuiCommand(rest, { port: env.PORT, dataDir: env.ADAPTER_DATA_DIR, identity: wantedDaemonIdentity }).then((code) => { process.exitCode = code }).catch(onErrorExit)
     break
   case 'remote':
     remoteCommand({
@@ -3184,7 +3184,7 @@ switch (cmd) {
       input: process.stdin,
       output: process.stdout,
       error: (line) => console.error(line),
-    }).then((code) => { process.exitCode = code }).catch(onError)
+    }).then((code) => { process.exitCode = code }).catch(onErrorExit)
     break
   case 'search':
     process.exitCode = searchCommand({
@@ -3204,22 +3204,22 @@ switch (cmd) {
       import('./e2e/runGridSwitchTrace.js')
         .then(({ runGridSwitch }) => runGridSwitch())
         .then((r) => { process.exitCode = r.error || r.stuck ? 1 : 0 })
-        .catch(onError)
+        .catch(onErrorExit)
     } else if (args[0] === 'plan') {
-      import('./e2e/plan.js').then(({ planCommand }) => planCommand(flags.includes('--json'))).catch(onError)
+      import('./e2e/plan.js').then(({ planCommand }) => planCommand(flags.includes('--json'))).catch(onErrorExit)
     } else { console.error(`Unknown command: e2e ${args[0] ?? ''} (grid-switch | plan)`); usage(1) }
     break
   case 'machines':
-    if (!args[0]) machinesListCommand(flags.includes('--json')).catch(onError)
-    else if (args[0] === 'list') machinesListCommand(flags.includes('--json')).catch(onError)
+    if (!args[0]) machinesListCommand(flags.includes('--json')).catch(onErrorExit)
+    else if (args[0] === 'list') machinesListCommand(flags.includes('--json')).catch(onErrorExit)
     else if (args[0] === 'delete' || args[0] === 'rm') {
-      machinesDeleteCommand(args[1], flags.includes('--yes')).catch(onError)
+      machinesDeleteCommand(args[1], flags.includes('--yes')).catch(onErrorExit)
     } else if (args[0] === 'engines') {
       // The raw words after `engines`: `--engine <name>` takes a value the args/flags split would separate.
       import('./lib/machineEngines.js')
         .then(({ runMachinesEngines }) => runMachinesEngines(rest.slice(rest.indexOf('engines') + 1), env.ADAPTER_DATA_DIR, daemonPort()))
         .then((code) => { process.exitCode = code })
-        .catch(onError)
+        .catch(onErrorExit)
     } else { console.error(`Unknown command: machines ${args[0]}`); usage(1) }
     break
   case 'link':
@@ -3227,17 +3227,17 @@ switch (cmd) {
     // the positional machine id, and a machine's display name routinely contains spaces.
     if (args[0] === 'connect') {
       const displayName = flags.find((flag) => flag.startsWith('--name='))?.slice('--name='.length)
-      linkConnectCommand(args[1], flags.includes('--stdin'), flags.includes('--json'), displayName).catch(onError)
+      linkConnectCommand(args[1], flags.includes('--stdin'), flags.includes('--json'), displayName).catch(onErrorExit)
     }
-    else if (args[0] === 'list') linkListCommand().catch(onError)
-    else if (args[0] === 'unlink') linkUnlinkCommand(args[1]).catch(onError)
+    else if (args[0] === 'list') linkListCommand().catch(onErrorExit)
+    else if (args[0] === 'unlink') linkUnlinkCommand(args[1]).catch(onErrorExit)
     else { console.error(`Unknown command: link ${args[0] ?? ''}`); usage(1) }
     break
   case 'group':
-    groupCommand(args[0], args[1], flags.includes('--json')).catch(onError)
+    groupCommand(args[0], args[1], flags.includes('--json')).catch(onErrorExit)
     break
   case 'devices':
-    devicesCommand(args[0], args[1], flags).catch(onError)
+    devicesCommand(args[0], args[1], flags).catch(onErrorExit)
     break
   case 'device':
     runDeviceCommand(rest, {
@@ -3270,37 +3270,37 @@ switch (cmd) {
       env: process.env,
       out: (line) => console.log(line),
       err: (line) => console.error(line),
-    }).then((code) => { process.exitCode = code }).catch(onError)
+    }).then((code) => { process.exitCode = code }).catch(onErrorExit)
     break
   case 'remote-password':
-    if (args[0] === 'set') remotePasswordSetCommand(flags.includes('--json'), flags.includes('--stdin')).catch(onError)
-    else if (args[0] === 'clear') remotePasswordClearCommand(flags.includes('--json')).catch(onError)
-    else if (args[0] === 'status') remotePasswordStatusCommand(flags.includes('--json')).catch(onError)
+    if (args[0] === 'set') remotePasswordSetCommand(flags.includes('--json'), flags.includes('--stdin')).catch(onErrorExit)
+    else if (args[0] === 'clear') remotePasswordClearCommand(flags.includes('--json')).catch(onErrorExit)
+    else if (args[0] === 'status') remotePasswordStatusCommand(flags.includes('--json')).catch(onErrorExit)
     else { console.error(`Unknown command: remote-password ${args[0] ?? ''}`); usage(1) }
     break
   case 'unpair':
-    unpairCommand(args[0], flags.includes('--all') || flags.includes('-a')).catch(onError)
+    unpairCommand(args[0], flags.includes('--all') || flags.includes('-a')).catch(onErrorExit)
     break
   // Hidden deprecated aliases (superseded by pairings / unpair) — kept so early scripts don't break.
   case 'pairs':
   case 'list-pairs':
     console.error(`(note: "${cmd}" is deprecated — use "harness pairings")`)
-    pairingsCommand().catch(onError)
+    pairingsCommand().catch(onErrorExit)
     break
   case 'revoke':
     console.error('(note: "revoke" is deprecated — use "harness unpair <#|fingerprint>")')
-    unpairCommand(args[0], false).catch(onError)
+    unpairCommand(args[0], false).catch(onErrorExit)
     break
   case 'revoke-all':
     console.error('(note: "revoke-all" is deprecated — use "harness unpair --all")')
-    unpairCommand(undefined, true).catch(onError)
+    unpairCommand(undefined, true).catch(onErrorExit)
     break
   case 'stop':
-    stop().catch(onError)
+    stop().catch(onErrorExit)
     break
   case 'service':
     serviceCommand(rest, serviceCommandDeps({ relaunch: () => launch(false), tildify }))
-      .then((code) => { process.exitCode = code }).catch(onError)
+      .then((code) => { process.exitCode = code }).catch(onErrorExit)
     break
   case '__remove-team-account': // internal: Desktop asks the person, then runs this hidden (team/remove.ts)
     import('./team/remove.js')
@@ -3308,10 +3308,10 @@ switch (cmd) {
         const result = await removeTeamAccount(teamRemovalDeps())
         console.log(JSON.stringify(result))
         process.exitCode = result.ok ? 0 : 1
-      }).catch(onError)
+      }).catch(onErrorExit)
     break
   case 'reset':
-    resetCommand().catch(onError)
+    resetCommand().catch(onErrorExit)
     break
   case 'uninstall':
     // Loaded only here: the engines' hook declarations and the Windows helpers are not every command's. Exits as soon
@@ -3328,10 +3328,10 @@ switch (cmd) {
       })
     break
   case 'status':
-    status().catch(onError)
+    status().catch(onErrorExit)
     break
   case 'hooks': // loaded only here: the engines' hook declarations are not every command's
-    import('./engines/hooksCommand.js').then(({ hooksCommand }) => { process.exitCode = hooksCommand(args[0], daemonPort()) }).catch(onError)
+    import('./engines/hooksCommand.js').then(({ hooksCommand }) => { process.exitCode = hooksCommand(args[0], daemonPort()) }).catch(onErrorExit)
     break
   case 'logs':
     if (args[0] === 'export') {
@@ -3343,18 +3343,18 @@ switch (cmd) {
           env: process.env, nodeVersion: process.version, osRelease: release(), exists: existsSync, run: runCommand,
         }),
         out: (line) => console.log(line),
-      }).then(() => process.exit(0)).catch(onError)
+      }).then(() => process.exit(0)).catch(onErrorExit)
     } else { console.error(`Unknown command: logs ${args[0] ?? ''}`); usage(1) }
     break
   case 'update':
-    updateCommand(flags.includes('--force')).catch(onError)
+    updateCommand(flags.includes('--force')).catch(onErrorExit)
     break
   case 'flash':
     // Everything after `flash` belongs to the flasher, not to us — see lib/flash.ts on why the flags
     // are not parsed here. Its exit code is ours, so `harness flash --detect-only` works in a script.
     flashCommand(process.argv.slice(3))
       .then((code) => { process.exitCode = code })
-      .catch(onError)
+      .catch(onErrorExit)
     break
   default:
     console.error(`Unknown command: ${cmd}`)
