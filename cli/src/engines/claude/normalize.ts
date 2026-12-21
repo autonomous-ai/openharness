@@ -823,6 +823,8 @@ export interface TurnState {
   at?: number
   /** The last record read was Claude Code's own end of a continued pass (`turn_duration`), which no Stop follows. */
   over?: boolean
+  /** A task's notice read while no turn was open, by its summary: Claude Code's answer to it starts a turn. */
+  notice?: string
 }
 
 /**
@@ -895,15 +897,12 @@ export function lineToEvents(rawLine: string, state: TurnState): LiveEvent[] {
   const compact = compactEventFromRaw(raw)
   if (compact) return compact
   // A sub-agent or a background command finished. In a turn it is that turn's. While the agent rests, Claude Code answers it
-  // with a turn of its own (real 2.1.353), prompt and Stop hooks too: that turn starts here, its end is read as any other.
+  // with a turn of its own (real 2.1.353), prompt and Stop hooks too: that turn starts with the answer, below. One it never
+  // answers (an older Claude Code, or one stopped first) is no turn, or the agent would be at work until its next one.
   const finished = taskNotificationEvent(raw)
   if (finished) {
-    if (state.turnOpen || raw.type !== 'user') return [finished]
-    state.turnOpen = true
-    state.opened = (state.opened ?? 0) + 1
-    state.pendingTools.clear()
-    state.continued = false
-    return [finished, { type: 'turn_started', payload: { userMessage: finished.payload.summary ?? '' } }]
+    if (!state.turnOpen && raw.type === 'user') state.notice = finished.payload.summary ?? ''
+    return [finished]
   }
   // A Stop hook that blocked or gave additional context: the pass's end_turn closed the turn Claude Code works on in.
   // Open it again.
@@ -943,6 +942,7 @@ export function lineToEvents(rawLine: string, state: TurnState): LiveEvent[] {
     const userText = realUserText(msg)
     if (userText !== null) {
       // New prompt (typed in the terminal OR injected from the web) — starts a turn.
+      state.notice = undefined
       if (state.turnOpen) events.push({ type: 'turn_ended', payload: {} })
       state.turnOpen = true
       state.opened = (state.opened ?? 0) + 1
@@ -961,6 +961,14 @@ export function lineToEvents(rawLine: string, state: TurnState): LiveEvent[] {
   }
 
   // assistant
+  if (!state.turnOpen && state.notice !== undefined) {
+    state.turnOpen = true
+    state.opened = (state.opened ?? 0) + 1
+    state.pendingTools.clear()
+    state.continued = false
+    events.push({ type: 'turn_started', payload: { userMessage: state.notice } })
+  }
+  state.notice = undefined
   const before = events.length
   events.push(...assistantEvents(msg, state.toolIdToName, state.thinkingPrefix ?? 'thinking-live-', state.thinkingCounter))
   state.thinkingCounter += events.slice(before).filter((e) => e.type === 'thinking_delta').length

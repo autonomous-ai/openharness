@@ -250,15 +250,25 @@ describe('a turn Claude Code starts itself, at a task\'s end', () => {
   const answer = (uuid: string) => line({ type: 'assistant', uuid, message: { role: 'assistant', content: [{ type: 'text', text: 'it passed' }], stop_reason: 'end_turn' } })
   const finished = { type: 'subagent_finished', payload: { id: 'toolu_1', status: 'completed', summary: SUMMARY } }
 
-  it('is a turn when it rests: it starts at the notice and ends with its answer', () => {
+  it('is a turn when it rests: it starts with its answer and ends with it', () => {
     const state = newTurnState()
     lineToEvents(userPrompt('u1', 'run it in the background'), state)
     lineToEvents(answer('a1'), state)
     expect(state.turnOpen).toBe(false)
-    expect(lineToEvents(notice('n1'), state)).toEqual([finished, { type: 'turn_started', payload: { userMessage: SUMMARY } }])
-    expect(state.turnOpen).toBe(true)
-    expect(lineToEvents(answer('a2'), state)).toContainEqual({ type: 'turn_ended', payload: {} })
+    expect(lineToEvents(notice('n1'), state)).toEqual([finished])
+    // Its answer shows it is a turn: the turn starts there, told by the notice's summary, and ends with it.
+    expect(lineToEvents(answer('a2'), state)).toEqual([{ type: 'turn_started', payload: { userMessage: SUMMARY } },
+      { type: 'text_delta', payload: { content: 'it passed' } }, { type: 'turn_ended', payload: {} }])
     expect(state.turnOpen).toBe(false)
+  })
+
+  it('is no turn until its answer comes: one never answered leaves the agent at rest (#5851 core review)', () => {
+    const state = newTurnState()
+    expect(lineToEvents(notice('n1'), state)).toEqual([finished])
+    expect(state.turnOpen).toBe(false)
+    // The person types next, as Claude Code (an older one, or stopped) never answered it: that is the turn, with its words.
+    expect(lineToEvents(userPrompt('u2', 'go on'), state)).toEqual([{ type: 'turn_started', payload: { userMessage: 'go on' } }])
+    expect(lineToEvents(answer('a2'), state)).toEqual([{ type: 'text_delta', payload: { content: 'it passed' } }, { type: 'turn_ended', payload: {} }])
   })
 
   it('during a turn starts none and ends none', () => {
