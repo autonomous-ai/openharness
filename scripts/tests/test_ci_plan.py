@@ -1179,18 +1179,21 @@ class SelectionTests(unittest.TestCase):
                 self.assertIn("windows-e2e", planner.select([path])[0])
                 self.assertTrue(planner.windows_e2e(path))
 
-    def test_every_windows_spec_names_a_module_that_exists(self):
-        # A spec's module named from the spec's name that does not exist selects nothing: a change to
-        # registryPersistence.ts, which registryLock.publish.spec.ts tests, planned no windows-e2e (#5865). A spec
-        # whose modules are named otherwise names them, or none, in WINDOWS_SPEC_MODULE_NAMES, which holds only specs
-        # in WINDOWS_SPECS.
+    def test_every_module_a_windows_spec_tests_but_does_not_import_is_named(self):
+        # A spec's module named from the spec's name that did not exist selected nothing: a change to
+        # registryPersistence.ts, which registryLock.publish.spec.ts tests, planned no windows-e2e (#5865). What a spec
+        # imports is listed from its walk; WINDOWS_SPEC_MODULE_NAMES names only what a spec in WINDOWS_SPECS tests
+        # without importing it, which no other rule selects.
         full_checkout(self, "cli/src/core/agents/hostMove.ts")
-        for module in sorted(planner.WINDOWS_SPEC_MODULES):
-            with self.subTest(module=module):
-                self.assertTrue((REPOSITORY / module).is_file())
-        for spec in planner.WINDOWS_SPEC_MODULE_NAMES:
-            with self.subTest(spec=spec):
-                self.assertIn(spec, planner.WINDOWS_SPECS)
+        imports = windows_spec_imports(REPOSITORY)
+        for spec, modules in planner.WINDOWS_SPEC_MODULE_NAMES.items():
+            self.assertIn(spec, planner.WINDOWS_SPECS)
+            for module in modules:
+                with self.subTest(spec=spec, module=module):
+                    self.assertTrue((REPOSITORY / module).is_file())
+                    self.assertNotIn(module, imports[spec])
+                    with mock.patch.object(planner, "WINDOWS_SPEC_MODULES", set()):
+                        self.assertFalse(planner.windows_e2e(module))
         # A spec can test more than one: windowsHooks.spec.ts installs Copilot's and Command Code's hooks through
         # nativeHookSettings.ts on Windows, hostMove.real.spec.ts moves an agent with lib/hostMove/moveAgent.ts, its
         # gate holding the input typed meanwhile and its seed the old pane's lines (that spec runs only on Windows), and
@@ -1245,17 +1248,6 @@ class SelectionTests(unittest.TestCase):
                 self.assertIn("windows-e2e", planner.select([path])[0])
                 self.assertEqual(planner.e2e_plan([path], {"windows-e2e"})["windows_arm64"],
                                  planner.windows_only(path))
-
-    def test_every_windows_folder_spec_import_listed_is_one_only_the_list_selects(self):
-        # A module the specs stop running would select windows-e2e for nothing, and one another rule selects would be
-        # selected by two.
-        full_checkout(self, "cli/src/lib/windows")
-        run = set().union(*windows_spec_imports(REPOSITORY).values())
-        for path in planner.WINDOWS_SPEC_FOLDER_IMPORTS:
-            with self.subTest(path=path):
-                self.assertIn(path, run)
-                with mock.patch.object(planner, "WINDOWS_SPEC_FOLDER_IMPORTS", ()):
-                    self.assertFalse(planner.windows_e2e(path))
 
     def test_what_a_windows_spec_runs_is_its_imports_but_types_and_what_it_loads(self):
         # vi.importActual runs the real module vitest.setup.ts stands in for (claudeLists.windows.real.spec.ts), and
@@ -3581,6 +3573,7 @@ class MainPlannerTests(unittest.TestCase):
         (self.root / "scripts/ci-plan.py").write_text(planner_source)
         (self.root / "scripts/record-ci-validation.py").write_text((scripts / "record-ci-validation.py").read_text())
         (self.root / "scripts/local-checks.py").write_text((scripts / "local-checks.py").read_text())
+        (self.root / "scripts/windows-spec-imports.txt").write_text((scripts / "windows-spec-imports.txt").read_text())
         self.git("add", "-A")
         self.git("commit", "-qm", "main")
         return self.git("rev-parse", "HEAD")
@@ -3876,8 +3869,7 @@ class FullCheckoutTests(unittest.TestCase):
              "SelectionTests.test_the_harness_the_app_eval_files_run_runs_them",
              "SelectionTests.test_what_the_windows_e2e_harness_imports_is_listed",
              "SelectionTests.test_what_the_windows_specs_import_is_listed_unless_another_rule_runs_windows_e2e",
-             "SelectionTests.test_every_windows_folder_spec_import_listed_is_one_only_the_list_selects",
-             "SelectionTests.test_every_windows_spec_names_a_module_that_exists",
+             "SelectionTests.test_every_module_a_windows_spec_tests_but_does_not_import_is_named",
              "SelectionTests.test_what_the_store_pipe_test_imports_is_listed",
              "SelectionTests.test_every_declared_input_exists",
              "SelectionTests.test_the_files_directories_list_harness_from_select_the_website_suite",

@@ -139,7 +139,7 @@ SUBCOMPONENTS = {"devices/harness-pro/": "pro", "devices/harness-max/": "max", "
 # costs many times a unit suite (windows-e2e about 43 runner-minutes, the Device suites about 200 together), so only a
 # change to code its jobs exercise runs one, and a typical CLI pull request runs none. A file their tests merely read
 # runs its component's unit suite; reuse after Update branch still counts it (DEPENDS).
-# windows-e2e: windows.yml's specs (both of its `$paths` lists, cli/-relative there), each with the module it tests.
+# windows-e2e: windows.yml's specs (both of its `$paths` lists, cli/-relative there), each with what it imports.
 WINDOWS_SPECS = (
     "cli/src/lib/ptyHostBackend.contract.spec.ts", "cli/src/lib/ptyHostBackend.spec.ts",
     "cli/src/lib/ptyHostBackend.restart.spec.ts", "cli/src/lib/ptyHost/", "cli/src/lib/windows/",
@@ -198,59 +198,33 @@ WINDOWS_FOLLOWER_PATHS = ("cli/src/inboxEntry.ts", "cli/src/deviceClaude/inboxCo
 # WINDOWS_SPECS: engineCommand.windows.real.spec.ts (cli/src/lib/windows/) is their one proof on Windows.
 WINDOWS_ENGINE_PATHS = ("cli/src/lib/engineProcess.ts", "cli/src/lib/engineLines.ts",
                         "cli/src/testing/fakeEngineProgram.ts")
-# windows-e2e: what a test file windows.yml's 'src/lib/windows/' filter takes runs from outside that folder (its imports
-# but types, and what it loads by new URL) that no other rule selects: the spec, whatever its name and wherever else it
-# runs, proves it on Windows there. test_ci_plan walks the specs.
-WINDOWS_SPEC_FOLDER_IMPORTS = (
-    "cli/src/agentClient/ensure.ts", "cli/src/cloud/bridge.ts",
-    "cli/src/config/localPath.ts", "cli/src/core/agents/create.ts", "cli/src/core/agents/heldLaunches.ts",
-    "cli/src/dsh/preparation.ts", "cli/src/dsh/shell.ts", "cli/src/harnessd/platform.ts", "cli/src/localWsServer.ts",
-    "cli/src/testing/fakePid.ts", "cli/src/testing/sourceFiles.ts",
-    *(f"cli/src/engines/{name}.ts" for name in ("claude/lists", "codex/hookContract", "commandcode/contract",
-                                                 "copilot/contract", "hooks", "kit/nativeEvidence",
-                                                 "kit/nativeHookFiles", "kit/notifyHooks", "nativeHooks",
-                                                 "nativeLaunch", "providerMoves")),
-    *(f"cli/src/lib/{name}.ts" for name in ("accountHome", "agentCreationReceipt", "autonomous-device/resultJournal",
-                                             "binaryOnPath", "codexRateLimits", "connectors/agents", "connectors/bridge",
-                                             "connectors/mcpShimSource", "connectors/store", "daemonEndpoint",
-                                             "daemonRecord", "daemonSpawnLock", "engineAccount", "guestAccounts",
-                                             "guestRunner", "handoffAuthority", "hookAuth", "localSocket", "localTransport", "log", "nativePaneHold",
-                                             "oneshot", "patientExec", "peerAccount", "processLiveness", "processSignals",
-                                             "processTable", "publishedGridConfig", "registry", "runtimeInstall",
-                                             "selfUpdate", "sessionSearch/externals/support", "signOut",
-                                             "terminalBackend.contract", "terminalRuntime")),
-    # gitBashNode.spec.ts runs them in Git Bash.
-    "store/tools/runtimes.sh", "store/tools/local-ai/toolchain/node.sh",
-)
-# A spec whose modules are named otherwise, or none where another rule already selects what it tests.
+# windows-e2e: what windows.yml's specs import (each spec WINDOWS_SPECS names and each test file its folders take,
+# whatever its name: their imports but types, and what they load by new URL), that no other rule selects: a spec proves
+# what it imports on Windows. Direct imports only: what those import in turn has specs of its own, and walking it would
+# run windows-e2e for most CLI pull requests. A list beside this script, one path a line, which test_ci_plan holds to
+# its walk of the specs: the plan job's checkout has no cli/src/ to walk.
+WINDOWS_SPEC_IMPORTS_FILE = "windows-spec-imports.txt"
+# About 6 KB with 175 entries.
+WINDOWS_SPEC_IMPORTS_BYTES_MAX = 64 * 1024
+
+
+def path_list(path, limit):
+    """The entries of a path list (local_checks.path_entries), refused above limit bytes."""
+    with open(path, "rb") as file:
+        data = file.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError(f"{path.name} is over {limit} bytes")
+    return frozenset(local_checks.path_entries(data.decode("utf-8")))
+
+
+WINDOWS_SPEC_IMPORTS = path_list(Path(__file__).with_name(WINDOWS_SPEC_IMPORTS_FILE), WINDOWS_SPEC_IMPORTS_BYTES_MAX)
+# windows-e2e: a module a spec tests that it does not import itself, which the walk cannot see.
 WINDOWS_SPEC_MODULE_NAMES = {
-    "cli/src/lib/registryLock.publish.spec.ts": ("cli/src/lib/registryPersistence.ts",),
-    # Both test the purge's deletion of an engine's own history; the second checks its proof on its own too.
-    "cli/src/lib/nativeHistoryAuthority.spec.ts": ("cli/src/lib/purgeAgentService.ts",),
-    "cli/src/lib/nativeHistoryDeletion.spec.ts": ("cli/src/lib/purgeAgentService.ts",
-                                                  "cli/src/lib/nativeHistoryEvidence.ts"),
-    # The real move between two terminal hosts: core/agents/hostMove.ts on lib/hostMove/moveAgent.ts, with the gate that
-    # holds the input typed meanwhile and the seed of the old pane's lines. Only windows-e2e runs it.
-    "cli/src/lib/hostMove/hostMove.real.spec.ts": ("cli/src/core/agents/hostMove.ts",
-                                                   "cli/src/lib/hostMove/moveAgent.ts",
-                                                   "cli/src/lib/hostMove/gate.ts", "cli/src/lib/hostMove/seed.ts"),
-    "cli/src/cable/serialWindows.spec.ts": ("cli/src/cable/windowsSerial.ts",),
-    # The hook line each engine's settings get on Windows, by hookSettings.ts and, for the engines whose hooks are a
-    # file of their own, nativeHookSettings.ts; notifyHooks.ts, which it tests too, is in WINDOWS_SPEC_FOLDER_IMPORTS.
-    "cli/src/engines/kit/windowsHooks.spec.ts": ("cli/src/engines/kit/hookSettings.ts",
-                                                 "cli/src/engines/kit/nativeHookSettings.ts"),
-    # The dial plugin's hooks: plugins/harness-device/'s folder rule.
-    "cli/src/harnessDevicePlugin.spec.ts": (),
-    # cli/hook/notify.mjs: cli/hook/'s folder rule.
-    "cli/src/hookCaller.windows.real.spec.ts": (),
-    # The Windows scripts they drive (install.ps1, cli/scripts/windows-ci/), which windows_only() selects.
-    "cli/src/scripts/installPs1.spec.ts": (), "cli/src/scripts/opencodeCi.spec.ts": (),
-    "cli/src/scripts/windowsCiChecks.spec.ts": (),
+    # The real move between two terminal hosts: core/agents/hostMove.ts on lib/hostMove/moveAgent.ts, with the seed of
+    # the old pane's lines. Only windows-e2e runs it.
+    "cli/src/lib/hostMove/hostMove.real.spec.ts": ("cli/src/lib/hostMove/moveAgent.ts", "cli/src/lib/hostMove/seed.ts"),
 }
-# Any other spec tests the module beside it named up to its first dot: secureState.spec.ts tests secureState.ts.
-WINDOWS_SPEC_MODULES = {module for spec in WINDOWS_SPECS if not spec.endswith("/") for module in
-                        WINDOWS_SPEC_MODULE_NAMES.get(spec, (str(PurePosixPath(spec).with_name(
-                            PurePosixPath(spec).name.split(".")[0] + ".ts")),))}
+WINDOWS_SPEC_MODULES = {module for modules in WINDOWS_SPEC_MODULE_NAMES.values() for module in modules}
 # windows-e2e: the Store's pipe test, cross-platform JS that storePackagesPipe.windows.spec.ts runs and no other job
 # does, and what it and the pipe script (store/tools/windows-ci/, windows_only) import under store/: the pipe client, the
 # agents' transports they drive (audit W1) with the copy of the client each imports, and the test's temporary folders.
@@ -910,8 +884,8 @@ def windows_only(path):
 def windows_e2e(path):
     """What windows-e2e tests: Windows-only code, cross-platform code with win32 branches that broke only on Windows
     (#4513: the devices, the cable, the engines' hook scripts, the dial plugins), the flasher windows.yml runs, its
-    specs with the modules they test, what its specs in cli/src/lib/windows/ run from outside it, the inbox follower
-    its install check runs, what starts an engine's command, the Store's pipe test with what it imports,
+    specs with what they import and the modules they test, the inbox follower its install check runs, what starts an
+    engine's command, the Store's pipe test with what it imports,
     and the dial desk bundle dialWindowsTools.e2e.ts builds and runs, with the harness and the testing helpers it and
     windows.yml's e2e config run."""
     return windows_only(path) or not windows_docs(path) and (
@@ -919,7 +893,7 @@ def windows_e2e(path):
                          "website/src/app/flash-circle.ps1/", "cli/scripts/windows-dial-e2e/"))
         or re.match(r"plugins/harness-device[^/]*/", path) is not None
         or path in WINDOWS_SPEC_MODULES or path in WINDOWS_E2E_HARNESS_PATHS or path in WINDOWS_STORE_PIPE_PATHS
-        or path in WINDOWS_FOLLOWER_PATHS or path in WINDOWS_ENGINE_PATHS or path in WINDOWS_SPEC_FOLDER_IMPORTS
+        or path in WINDOWS_FOLLOWER_PATHS or path in WINDOWS_ENGINE_PATHS or path in WINDOWS_SPEC_IMPORTS
         or any(covers(spec, path) for spec in WINDOWS_SPECS))
 
 
@@ -1510,9 +1484,9 @@ def main_planner(root, base):
     try:
         with tempfile.TemporaryDirectory(prefix="main-ci-plan-") as folder:
             names = ["ci-plan.py", "record-ci-validation.py"]
-            # Older reviewed bases predate the local-receipt module.
-            if git(root, "ls-tree", sha(base), "--", "scripts/local-checks.py"):
-                names.append("local-checks.py")
+            # Older reviewed bases predate the local-receipt module and the Windows spec imports' list.
+            names += [name for name in ("local-checks.py", WINDOWS_SPEC_IMPORTS_FILE)
+                      if git(root, "ls-tree", sha(base), "--", f"scripts/{name}")]
             for name in names:
                 data = subprocess.check_output(["git", "show", f"{sha(base)}:scripts/{name}"], cwd=root,
                                                stderr=subprocess.PIPE, timeout=15)
