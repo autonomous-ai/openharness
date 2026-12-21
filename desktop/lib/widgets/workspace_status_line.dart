@@ -10,7 +10,12 @@ import '../shared/theme/workspace_bar_style.dart';
 import 'status_line.dart';
 import 'workspace_bar_control.dart';
 
-typedef StatusLineLink = ({String label, VoidCallback? onPressed});
+/// [label] names the field; [tooltip], where it says more, is shown on hover.
+typedef StatusLineLink = ({
+  String label,
+  String? tooltip,
+  VoidCallback? onPressed,
+});
 
 List<double> workspaceStatusLineWidthsOf(
   BuildContext context,
@@ -32,7 +37,8 @@ List<double> workspaceStatusLineWidthsOf(
   ];
 }
 
-// Shorten a branch before squeezing machine/project. Below twelve cells the
+// Where it is too wide, the account's figure goes first. Then a branch is
+// shortened before machine/project are squeezed. Below twelve cells the
 // ordinary shared cap takes over so no field can crowd out all the others.
 List<double> _fitContextWidths(
   StatusLineParts parts,
@@ -74,12 +80,19 @@ class WorkspaceStatusLine extends StatelessWidget {
     );
     final cell = workspaceBarCellSizeOf(context);
     final height = workspaceBarControlHeight(context);
-    final components = parts.components;
-    final widths = workspaceStatusLineWidthsOf(context, parts);
+    final full = workspaceStatusLineWidthsOf(context, parts);
     return LayoutBuilder(
       builder: (context, constraints) {
+        final narrow =
+            parts.narrows &&
+            full.fold(0.0, (a, b) => a + b) > constraints.maxWidth;
+        final shown = narrow ? parts.narrow : parts;
+        final components = shown.components;
+        final widths = narrow
+            ? workspaceStatusLineWidthsOf(context, shown)
+            : full;
         final fitted = _fitContextWidths(
-          parts,
+          shown,
           widths,
           constraints.maxWidth,
           cell.width,
@@ -121,7 +134,8 @@ class WorkspaceStatusLine extends StatelessWidget {
                           'workspace-context-${component.field!.name}',
                         ),
                         label: link.label,
-                        tooltip: link.label,
+                        tooltip: link.tooltip ?? link.label,
+                        hint: link.tooltip,
                         onPressed: link.onPressed,
                         builder: body,
                       );

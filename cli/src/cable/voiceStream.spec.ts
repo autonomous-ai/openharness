@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -5,7 +6,7 @@ import { WebSocketServer, type RawData, type WebSocket as ServerSocket } from 'w
 
 import { DeviceLine } from './deviceLine.js'
 import { realTimer, VoiceSegments, type SegmentTimer, type SegmentTranscriber, type Transcription } from './voiceSegments.js'
-import { VoiceStream } from './voiceStream.js'
+import { AGAIN_MAX_BYTES, AGAIN_MAX_SECONDS, VoiceStream } from './voiceStream.js'
 
 /** Bytes in one second of 16 kHz mono 16-bit audio. */
 const SECOND = 32_000
@@ -537,6 +538,15 @@ describe('VoiceStream: when the stream fails', () => {
     expect(stream.again(10_000)).toBeUndefined()
     expect(calls).toEqual([])
   }, 30_000)
+
+  it('the clips it sends again are the ones the backend\'s fallback takes', () => {
+    const route = readFileSync(new URL('../../../backend/src/routes/voice.ts', import.meta.url), 'utf8')
+    const number = (text: string | undefined) => Number(text?.replaceAll('_', ''))
+    expect(number(/^const FALLBACK_MAX_MS = ([\d_]+)$/m.exec(route)?.[1])).toBe(AGAIN_MAX_SECONDS * 1000)
+    // Its bytes past the header's room, which the WAV's header fits in.
+    const bytes = /^const FALLBACK_MAX_BYTES = (\d+) \* ([\d_]+) \* (\d+) \+ 64 \* 1024$/m.exec(route)
+    expect(number(bytes?.[1]) * number(bytes?.[2]) * number(bytes?.[3])).toBe(AGAIN_MAX_BYTES)
+  })
 
   it.each([
     ['DAILY_VOICE_LIMIT_REACHED', 'quota'],

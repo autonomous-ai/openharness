@@ -22,6 +22,9 @@ io.open = (async (...args: Parameters<typeof io.open>) => {
 }) as typeof io.open
 const sync = fs.fsyncSync
 fs.fsyncSync = fd => { if (phase === 'published' && fs.fstatSync(fd).isDirectory()) halt(phase); sync(fd) }
+const unlink = fs.unlinkSync
+// Stopped right after a release deletes its owner file, before its folder goes, wherever that folder then is.
+fs.unlinkSync = path => { unlink(path); if (phase === 'releasing' && basename(String(path)) === 'owner.json') halt(phase) }
 syncBuiltinESMExports()
 const { registryFileLock, prepareRegistryImage } = await import('../registryPersistence.js')
 const expires = performance.now() + 10_000

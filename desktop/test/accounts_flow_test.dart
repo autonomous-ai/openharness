@@ -612,8 +612,17 @@ class _Window {
 
   Finder get strip =>
       find.byKey(const ValueKey('workspace-subscription:claude'));
-  Finder onStrip(String text) =>
-      find.descendant(of: strip, matching: find.text(text));
+
+  /// The strip says [text] of the account in use: first, before the others' figures.
+  Finder onStrip(String text) => find.descendant(
+    of: strip,
+    matching: find.byWidgetPredicate(
+      (widget) =>
+          widget is Text &&
+          RegExp('^${RegExp.escape(text)}( · | \\+|\$)')
+              .hasMatch(widget.data ?? widget.textSpan?.toPlainText() ?? ''),
+    ),
+  );
 
   Future<void> useFromTheBar(String name) async {
     await tap(strip);
@@ -1593,7 +1602,7 @@ void main() {
         void barSays(String figure, String detail) => native
             ? expect(window.nativeUsage, startsWith('Claude Code\n$detail'))
             : expect(window.onStrip(figure), findsOneWidget);
-        barSays('61%', 'Work\n61% used');
+        barSays('61%', 'Work — 61% used');
 
         studio
           ..change('work', {'state': 'missing'})

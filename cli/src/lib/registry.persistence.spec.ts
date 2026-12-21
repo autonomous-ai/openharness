@@ -2,7 +2,7 @@ import { removeRegistryAgent } from '../testing/registryFixtures.js'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { fork, type ChildProcess } from 'node:child_process'
 import { on, once } from 'node:events'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -283,7 +283,7 @@ it('publishes a resumed owner only after durability and rejects cancelled resume
   expect(rows()).toEqual([])
 })
 
-it.each(['taking', 'prepared', 'published'])('recovers a real writer killed at %s without losing peer metadata', async phase => {
+it.each(['taking', 'prepared', 'published', 'releasing'])('recovers a real writer killed at %s without losing peer metadata', async phase => {
   holder = fork(fileURLToPath(new URL('./__fixtures__/registryCrashWriter.ts', import.meta.url)), [directory, phase], {
     ...ownProcessGroup(), execArgv: ['--import', fileURLToPath(new URL('../../node_modules/tsx/dist/loader.mjs', import.meta.url))], stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
     env: { ...process.env, ADAPTER_DATA_DIR: directory },
@@ -296,10 +296,13 @@ it.each(['taking', 'prepared', 'published'])('recovers a real writer killed at %
   holder.kill('SIGKILL')
   await exited
   holder = undefined
-  expect(rows()[0].title).toBe(phase === 'published' ? 'peer crash metadata' : null)
+  // What it left at the lock's name: nothing, or a whole lock its dead owner names; never one the next write waits for.
+  const lock = join(directory, 'registry.json.lock')
+  expect(existsSync(lock) ? readdirSync(lock) : null).toEqual(['taking', 'releasing'].includes(phase) ? null : ['owner.json'])
+  expect(rows()[0].title).toBe(['published', 'releasing'].includes(phase) ? 'peer crash metadata' : null)
   const committed = await registry.setClosePlan(input.agentId, plan)
   expect(committed?.closePlan).toEqual(plan)
-  expect(rows()[0].title).toBe(phase === 'published' ? 'peer crash metadata' : null)
+  expect(rows()[0].title).toBe(['published', 'releasing'].includes(phase) ? 'peer crash metadata' : null)
   expect(rows()[0].closePlan).toEqual(plan)
 })
 
