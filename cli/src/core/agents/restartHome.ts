@@ -176,9 +176,9 @@ export async function inItsHome(session: RegisteredSession, what: 'restart' | 'r
  *  it works in, which answered. */
 export const HOME_HELD = 'The computer this agent\'s account folder is on does not answer. It starts by itself once it does.'
 
-/** What the person is told of a conversation in no home [inItsHome] can tell, with the [verb] that tries again. */
+/** What the person is told of a conversation in no home [inItsHome] can tell, with the [verb] Harness can't do there. */
 export const unknownHome = (verb: 'restart' | 'resume'): string =>
-  `This conversation is in a Claude Code folder that isn't one of your accounts. Add it in Accounts, then ${verb}.`
+  `This conversation is in a Claude Code folder that isn't one of your accounts, so Harness can't ${verb} it. Open it there by hand.`
 
 /** Why a [verb] of a harness [inItsHome] could not place was refused. */
 export function homeRefusal(home: 'unknown' | 'not-answering', verb: 'restart' | 'resume'): Refusal {
