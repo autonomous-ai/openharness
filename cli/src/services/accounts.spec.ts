@@ -62,6 +62,8 @@ let people: Record<string, Identity>, usage: Record<string, { key: string; windo
 let stands: SignInStands
 /** The identities asked for, by the folder's name, with whether afresh. */
 let asked: [string, boolean][]
+/** The usage asked for, by the account's id, with whether afresh. */
+let usageAsked: [string, boolean][]
 /** The person's other computer: what it was sent, and what it answers. Null: it is off. */
 let other: { sent: Json[]; answer: (() => Promise<Json>) | null }
 
@@ -69,7 +71,7 @@ beforeEach(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), 'accounts-service-')))
   home = join(root, 'home')
   mkdirSync(home); mkdirSync(join(root, 'data'), { mode: 0o700 })
-  now = NOW; logged = []; counted = []; real.elsewhere = async () => false; people = {}; usage = {}; asked = []; stands = 'none'
+  now = NOW; logged = []; counted = []; real.elsewhere = async () => false; people = {}; usage = {}; asked = []; usageAsked = []; stands = 'none'
   other = { sent: [], answer: null }
   for (const level of ['log', 'info', 'warn', 'error'] as const) vi.spyOn(console, level).mockImplementation((...line) => { logged.push(line.map(String).join(' ')) })
 })
@@ -140,7 +142,10 @@ function started(over: Partial<AccountsDeps> = {}, machineId = '', put?: CoreApi
       } },
       door: {
         link: async (_engine, path) => { linkClaudeProfile(path, machineId); return { path } },
-        usage: async (_engine, id) => usage[Object.keys(usage).find((name) => idOf(name, machineId) === id) ?? ''] ?? null,
+        usage: async (_engine, id, fresh = false) => {
+          usageAsked.push([id, fresh])
+          return usage[Object.keys(usage).find((name) => idOf(name, machineId) === id) ?? ''] ?? null
+        },
         endSignIn: async () => {},
         signInStands: async () => stands,
         ...CORE,
@@ -207,6 +212,11 @@ describe('the list', () => {
     const service = started()
     await list(service, { refresh: idOf('work') })
     expect(asked).toEqual(expect.arrayContaining([['claude default', false], ['work', true], ['codex default', false]]))
+    // Claude Code's own /usage, which stands 5 minutes, is asked again for that account alone (#5807).
+    people = { 'claude default': signedIn(W), work: signedIn(X) }
+    usageAsked = []
+    await list(service, { refresh: idOf('work') })
+    expect(usageAsked).toEqual(expect.arrayContaining([[idOf('claude default'), false], [idOf('work'), true]]))
   })
 
   it('keeps the key of one signed out, shows it no usage, and changes nothing for one it could not ask', async () => {
@@ -2338,7 +2348,7 @@ describe('the list by label, for the tools of the person\'s agents', () => {
       { label: 'Work', state: 'ready', fiveHour: { usedPercent: 40 }, week: { usedPercent: 61 }, newAgents: false },
     ])
     expect(away).toMatchObject({ labels: true, engines: [{ engine: 'claude', accounts }, { engine: 'codex', accounts: [{ label: 'System default', state: 'signed_out' }] }] })
-    const isDefault = ['claude', idOf('claude default')], isWork = ['claude', idOf('work')]
+    const isDefault = ['claude', idOf('claude default'), false], isWork = ['claude', idOf('work'), false]
     expect([asked.sort(), asks.mock.calls]).toEqual([[['claude default', false], ['codex default', false], ['work', false]], [isDefault, isWork]])
     usage.work = { key: X, windows: [read(44, NOW + MINUTE / 2)] }
     asks.mockClear(); now += MINUTE / 2 - 1
