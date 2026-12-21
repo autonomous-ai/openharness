@@ -2463,7 +2463,7 @@ describe('an agent that stops at its limit', () => {
       it('goes no further there once the next case runs, and reaches none of what is that case\'s', async () => {
         const first = held!
         expect(await tap(await offeredOne())).toEqual({ ok: true })
-        await soon(() => expect(last()).toMatchObject({ show: 'moved' }))
+        await isMoved()
         await soon(() => expect(turns.agentIds).toEqual(['one']))
         const mine = turns, lines = [...logged], told = [...said], asked = restarts.length, late = first.case.late
         first.release()
@@ -2479,7 +2479,7 @@ describe('an agent that stops at its limit', () => {
         expect(() => { first.tell({ kind: 'running', session: agent }) }).toThrow(CaseOver)
         expect(first.case.thrown).toBe(thrown + 1)
         expect([turns, logged]).toEqual([mine, lines])
-        // Its turn there ends on its own switch.
+        // Its turn there ends on its own switch, and its row still says nothing of it.
         turns.end('one')
         await soon(() => expect(last()).toBeUndefined())
       })
