@@ -639,6 +639,15 @@ arrow then. `no words heard`, `no sound from the mic · check its input`,
 `take lost · nothing was sent` and the limits' lines keep nothing. A swipe down
 while it records drops the take with no line.
 
+**Phone agent's account** (`mobile/lib/phone/terminal_page.dart`,
+`mobile/lib/accounts/agent_account_line.dart`, #5852): the phone has no
+footer, so the agent page's menu has an `Account` row in its first card, its
+value the account's name and what is used of it (`Work · 37% used`), with a
+chevron: it opens Settings ▸ Accounts. Only for the person's own Claude Code
+and Codex agents, on a computer with two or more accounts of that engine. It
+is asked once as the menu opens (`accounts_list {agentId}`), never on a timer;
+with no answer, or one that names no account, there is no row.
+
 **Another account's harness** (`mobile/lib/phone/terminal_page.dart`, #5592)
 offers what the Desktop's shared pane offers its grant, with its words, and
 nothing else. Under the title, the shared bar's line: `<engine> · <owner>`;
@@ -1198,8 +1207,8 @@ limit menu is open in the pane it says `Wait`, and has Claude Code wait in that 
 so the agent goes on by itself at the reset. It is one button whose word follows the
 menu, and a press does what it said as it was pressed. With the arrows mark: `Switches to Work when this turn ends` with `Now`
 and `Cancel` (a turn that hasn't ended in 30 minutes says `Its turn didn't end in 30 minutes. Try again.`),
-`Switching to Work…`, `Switched from Personal to Work · same
-conversation`. `Now` stops the turn and switches at once; it reads `Now · stops 2 commands` where background
+`Switching to Work…`, and `Switched to Work. Check that it went on.` where it may not have. A switch
+that went through asks nothing, so the line goes, but for one made by `Now`. `Now` stops the turn and switches at once; it reads `Now · stops 2 commands` where background
 commands run, and sends that count, or `Now · stops its commands` where they can't be counted (Windows). The press is the consent: no dialog follows. The agent then waits at its
 prompt, as Harness types nothing for it: `On Work · stopped its turn to switch`, with ` · 1 command didn't
 stop` where one outlived it. A Codex agent's waiting switch has `Cancel` alone. A switch that was not made says why, such as `Send or clear your
@@ -1214,7 +1223,7 @@ where Codex refused it: the way out of that one, not an offer. `Switch to Work`
 comes once the account's name was read, not before. A tap dims the buttons until the
 agent's next frame, and one that was not taken says why in the line's place. An
 account is named as on the Accounts page, never by an email. On someone else's
-computer it says `Switched accounts` alone. The same limit is one row in Needs you
+computer there is no line: whose accounts those are is the owner's to know. The same limit is one row in Needs you
 and one alert, gone with the line or once a switch begins. The next turn that this
 limit refuses has both again and no second alert, until one has ended well
 and the next has begun.

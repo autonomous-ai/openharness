@@ -243,7 +243,7 @@ String nowLabel(int? commands) => [
     'stops ${_commands(commands)}',
 ].join(' · ');
 
-/// All that is said of a switch to someone the agent is shared with.
+/// What a Now's line says of the account it switched to where that one has no name here.
 const kSwitchedAccounts = 'Switched accounts';
 
 /// [to]: the account's name, or null for one nobody can name.
@@ -306,19 +306,14 @@ String? agentAccountLine(
     ].join(' '),
     AgentAccountShow.moving =>
       '${['Switching', if (to != null) 'to $to'].join(' ')}…',
-    // Made at once: the agent rests at its prompt, and nothing was typed for the person.
+    // Made by a Now, it stays: the agent rests at its prompt, and nothing was typed for the person.
     AgentAccountShow.moved when state.stoppedTurn => [
       to == null ? kSwitchedAccounts : 'On $to',
       'stopped its turn to switch',
       if (state.survivors > 0) "${_commands(state.survivors)} didn't stop",
     ].join(' · '),
-    AgentAccountShow.moved =>
-      '${switch ((from, to)) {
-        (final from?, final to?) => 'Switched from $from to $to',
-        (null, final to?) => 'Switched to $to',
-        _ => kSwitchedAccounts,
-      }} · same conversation',
-    AgentAccountShow.refused => null,
+    // One that went through asks nothing (#5852).
+    AgentAccountShow.moved || AgentAccountShow.refused => null,
   };
 }
 

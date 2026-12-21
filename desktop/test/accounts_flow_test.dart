@@ -1019,9 +1019,15 @@ void main() {
       await window.frame(studio, {...choice, 'show': 'moving'}..remove('to'));
       expect(find.text('Switching to Work…'), findsOneWidget);
       expect(await window.isInNeedsYou(), isFalse);
+      // It went through: its line goes, which asks nothing more (#5852). An older Harness's word for that is no line either.
+      await window.frame(studio);
+      expect(find.byType(PaneNote), findsNothing);
       await window.frame(studio, {...choice, 'show': 'moved'});
+      expect(find.byType(PaneNote), findsNothing);
+      // One that may not have gone on keeps its line until the agent's next turn.
+      await window.frame(studio, {...choice, 'show': 'moved', 'why': 'unsure'});
       expect(
-        find.text('Switched from System default to Work · same conversation'),
+        find.text('Switched to Work. Check that it went on.'),
         findsOneWidget,
       );
       await window.frame(studio);
@@ -1559,12 +1565,10 @@ void main() {
       expect(find.text('Switches to Work when this turn ends'), findsOneWidget);
       await window.frame(studio, {...move, 'show': 'moving'});
       expect(find.text('Switching to Work…'), findsOneWidget);
-      await window.frame(studio, {...move, 'show': 'moved'});
-      expect(
-        find.text('Switched from System default to Work · same conversation'),
-        findsOneWidget,
-      );
+      // It went through, and its line goes (#5852).
       await window.frame(studio);
+      expect(find.byType(PaneNote), findsNothing);
+      await window.frame(studio, {...move, 'show': 'moved'});
       expect(find.byType(PaneNote), findsNothing);
 
       // New agents still start where they did: that is for Models alone, which leaves the pane as it is.

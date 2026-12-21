@@ -1,7 +1,10 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { PassThrough } from 'node:stream'
+import { fileURLToPath } from 'node:url'
+import { STUCK_EXIT } from '../lib/windows/__fixtures__/stuckExit.js'
 import { parseNewArgs } from '../lib/newCommand.js'
 import { setAgentSettingsForTest } from '../testing/agentSettings.js'
 import { accountsCommand } from './accounts.js'
@@ -478,6 +481,46 @@ describe('harness mcp', () => {
     expect(await served).toBe(0)
     expect(JSON.parse(written.at(-1)!)).toEqual({ jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text: 'wait' }] } })
   })
+
+  // process.exit can hang for good (nodejs/node#54918): a failing mcp ends by itself (#5784), so what a call it started
+  // still holds would hold it too. Today's exit left such a call running, and so does this.
+  it('lets go of the calls still running when its input fails, and ends by itself (#5784)', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mcp-ends-'))
+    const pidFile = join(dir, 'sleeper.pid'), sleeper = join(dir, 'sleeper.mjs'), server = join(dir, 'server.mjs')
+    // A file, not --eval: harnessRunner hands its child this process's Node options and a script.
+    writeFileSync(sleeper, `import { writeFileSync } from 'node:fs'
+writeFileSync(${JSON.stringify(pidFile)}, String(process.pid))
+setInterval(() => {}, 1 << 30)
+`)
+    writeFileSync(server, `import { existsSync } from 'node:fs'
+import { PassThrough } from 'node:stream'
+import { harnessRunner, mcpCommand } from ${JSON.stringify(new URL('./mcp.ts', import.meta.url).href)}
+import { onError } from ${JSON.stringify(new URL('../lib/commandFailure.ts', import.meta.url).href)}
+const run = harnessRunner(${JSON.stringify(sleeper)})
+const input = new PassThrough()
+mcpCommand({ run, letGo: run.letGo, env: {}, session: 's' }, input, new PassThrough()).catch(onError)
+input.write(${JSON.stringify(`${JSON.stringify(call('harness_list'))}\n`)})
+const bound = Date.now() + 20_000
+const started = () => existsSync(${JSON.stringify(pidFile)}) ? input.destroy(new Error('stdin failed'))
+  : Date.now() < bound ? setTimeout(started, 20) : input.destroy(new Error('the call never started'))
+started()
+`)
+    const windowsEnv = Object.fromEntries(['TEMP', 'TMP', 'SystemRoot'].flatMap((name) => process.env[name] ? [[name, process.env[name]!]] : []))
+    try {
+      const loader = fileURLToPath(new URL('../../node_modules/tsx/dist/loader.mjs', import.meta.url))
+      const ran = spawnSync(process.execPath, ['--import', loader, '--import', STUCK_EXIT, server], {
+        encoding: 'utf8', timeout: 30_000, killSignal: 'SIGKILL', windowsHide: true,
+        env: { ...windowsEnv, PATH: dirname(process.execPath), HOME: dir, USERPROFILE: dir, TMUX_TMPDIR: dir, ADAPTER_DATA_DIR: join(dir, 'data') },
+      })
+      expect({ status: ran.status, stdout: ran.stdout }).toEqual({ status: 1, stdout: '' })
+      expect(ran.stderr).toMatch(/^Failed to start adapter: Error: stdin failed\n/)
+      const pid = Number(readFileSync(pidFile, 'utf8'))
+      expect(() => process.kill(pid, 0)).not.toThrow()
+    } finally {
+      if (existsSync(pidFile)) try { process.kill(Number(readFileSync(pidFile, 'utf8'))) } catch { /* already gone */ }
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }, 60_000)
 })
 
 /**

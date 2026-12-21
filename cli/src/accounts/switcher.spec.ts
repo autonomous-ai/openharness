@@ -1466,6 +1466,35 @@ describe('the first turn after a switch', () => {
     expect(switcher.state('agent-1')).toBeNull()
   })
 
+  // #5860: the 0.7.78 run's cli-e2e, where the turn the message to go on began ended in Codex's error 2 ms before the
+  // switch did: that turn was counted for the switch, and nobody read it.
+  it('that Codex\'s server refuses before the switch has ended is named on the row too', async () => {
+    await codex()
+    saying = [async () => { turn('bad_request'); return 'taken' }]
+    expect(await switched({ stop })).toBe('done')
+    await until(() => ends.length === 2)
+    expect(switcher.state('agent-1')).toEqual({ show: 'refused', why: 'lab_refused', stop: stop.id, from: id('default', 'codex'), to: id('b', 'codex') })
+    expect(ends).toEqual([['codex', 'tap', 'done'], ['codex', 'tap', 'server_refused']])
+  })
+
+  it('that ends in an error before the switch has ended, in a conversation that can\'t be read, says nothing', async () => {
+    await codex()
+    saying = [async () => {
+      switcher.turnEnded({ ...rowOf(), transcriptPath: join(dirname(rowOf().transcriptPath!), 'gone.jsonl') }, true)
+      return 'taken'
+    }]
+    expect(await switched({ stop })).toBe('done')
+    await until(() => logged.some((text) => text.includes('codex turn not read')))
+    expect([switcher.state('agent-1')?.show, ends.length]).toEqual(['moved', 1])
+  })
+
+  it('that ends well before the switch has ended leaves it moved', async () => {
+    await codex()
+    saying = [async () => { turn(); return 'taken' }]
+    expect(await switched({ stop })).toBe('done')
+    expect([switcher.state('agent-1')?.show, ends]).toEqual(['moved', [['codex', 'tap', 'done']]])
+  })
+
   it.each([['a limit', 'usage_limit_exceeded'], ['an overload', 'server_overloaded'], ['no error', undefined]])('that ends with %s is none of that: the line goes', async (_, error) => {
     await codex()
     await switched({ stop })

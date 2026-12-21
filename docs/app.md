@@ -82,7 +82,8 @@ in through your browser, for another computer too, or uses a folder you choose. 
 signed in to again or removed from its ⋯. The status bar shows what is used of the account in use on
 this computer; click it to pick the one new agents start on.
 The phone's Settings ▸ Accounts shows the same for each computer: pick the one new agents start on, rename, or change the
-order. Accounts are added, signed in to and removed on a computer.
+order. Accounts are added, signed in to and removed on a computer. An agent's ⋯ on the phone names the account it
+runs on, where its computer has two or more.
 
 **Models** in the picker lists your accounts with how much of each is used. Opened from a pane's model
 name, it switches that Claude Code pane to another account in the same conversation; opened alone, it

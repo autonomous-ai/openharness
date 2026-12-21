@@ -1594,19 +1594,17 @@ class _Gallery extends StatelessWidget {
           ),
           section(
             'account-note',
-            'An agent\'s account under its pane\'s header: every state, and on '
-                'someone else\'s computer; then 300 wide, and there at twice '
-                'the text size',
+            'An agent\'s account under its pane\'s header: every state; then '
+                '300 wide, and there at twice the text size',
             [
               for (final agent in _accountStates.keys)
                 _accountNote(accountsApp, agent),
-              _accountNote(accountsApp, 'moved', shared: true),
               for (final scale in const [1.0, 2.0])
                 for (final agent in const [
                   'commands',
                   'sign-in',
                   'none',
-                  'moved',
+                  'moved-in-doubt',
                 ])
                   _accountNote(accountsApp, agent, width: 300, scale: scale),
             ],
@@ -1619,8 +1617,8 @@ class _Gallery extends StatelessWidget {
 
 /// What each agent's frame says of its account: a limit with a switch, with commands that end, with a sign-in first, with
 /// no other account, also with Claude Code's own menu open ([_atMenu]), with every account at its limit; a switch that waits,
-/// with commands its Now stops or can't count, goes on, was made, after a limit and not, at once with a command that outlived it, or in
-/// doubt; and each reason for none.
+/// with commands its Now stops or can't count, goes on, may not have gone on (one that went through says nothing, #5852), or
+/// was made by a Now, also with a command that outlived it; and each reason for none.
 const _atMenu = 'at-menu';
 final _accountStates = () {
   // Within a day, and the same words whenever it runs.
@@ -1657,14 +1655,12 @@ final _accountStates = () {
     'waiting-commands': state('waiting', stop: null, commands: 2),
     'waiting-uncounted': {...state('waiting', stop: null), 'uncounted': true},
     'moving': state('moving'),
-    'moved': state('moved'),
     'moved-now': {...state('moved'), 'stoppedTurn': true},
     'moved-now-survivors': {
       ...state('moved', commands: 2),
       'stoppedTurn': true,
       'survivors': 1,
     },
-    'moved-at-no-limit': state('moved', stop: null),
     'moved-in-doubt': state('moved', why: 'unsure'),
     for (final why in const [
       'draft',
@@ -1691,7 +1687,6 @@ final _accountStates = () {
 Widget _accountNote(
   AppNotifier app,
   String agentId, {
-  bool shared = false,
   double width = 720,
   double scale = 1,
 }) {
@@ -1705,15 +1700,7 @@ Widget _accountNote(
         width: width,
         child: AccountNote(
           notifier: app,
-          machine: shared
-              ? MachineState(
-                  const Machine(
-                    machineId: 'm',
-                    authMode: MachineAuthMode.remote,
-                    isShared: true,
-                  ),
-                )
-              : machine,
+          machine: machine,
           agent: machine.agents.firstWhere((each) => each.id == agentId),
           onResized: () {},
         ),

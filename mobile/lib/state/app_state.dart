@@ -6369,8 +6369,8 @@ class AppNotifier extends ChangeNotifier {
   String? accountLine(String machineId, Agent agent, {required bool h24}) {
     final machine = stateOf(machineId);
     if (machine == null) return null;
-    // Whose accounts those are is the owner's to know.
-    if (!machine.machine.isOwn) return guestAccountLine(agent.accountState);
+    // Whose accounts those are is the owner's to know (#5852).
+    if (!machine.machine.isOwn) return null;
     final choice = _accounts?.choice(machineId, agent.id);
     return choice == null
         ? null

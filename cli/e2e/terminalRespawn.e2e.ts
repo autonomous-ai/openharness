@@ -117,7 +117,7 @@ it('a switch to another account, in the same pane: the window and the phone over
     await bothViewsRedraw(world, on.client, agent.id, OLD_WORDS, () => agent.turn(OLD_WORDS), async () => {
       const { answer, mark } = await agent.tap({ to: b.id })
       expect(answer).toEqual({ state: 'moving' })
-      expect(await agent.shows(/moved|refused|none/, mark)).toMatchObject({ show: 'moved', to: b.id })
+      expect(await agent.ended(mark)).toBeUndefined()
       expect(await agent.row()).toMatchObject({ tmuxPane: before.tmuxPane, claudeHome: b.home })
     })
   } finally {

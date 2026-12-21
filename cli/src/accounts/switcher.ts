@@ -150,6 +150,9 @@ interface Job {
   told?: number
   /** A message was left for the core, or it isn't known whether one was: no other follows. */
   spoke?: boolean
+  /** Since then, the last of its turns ended in an error, as its row was then: read once the switch has ended, as a turn
+   *  that ends after it is (#5860). */
+  erred?: AgentView
   /** When its agent was last found idle. */
   rested?: number
   /** Its agent's background commands as it was last parked, or as a Now found more than it may stop. Null: they can't be counted
@@ -381,6 +384,10 @@ export function createSwitcher(deps: SwitchDeps): {
       deps.ended(engine, by, end)
     }
     job.finish(end)
+    const moved = states.get(agentId)
+    if (job.erred && moved?.state.show === 'moved') {
+      void firstTurn(job.erred, moved).catch((failed: unknown) => { log(`[accounts] ${engine} turn not read · ${errorKind(failed)}`) })
+    }
   }
   async function forget(agentId: string): Promise<void> {
     over.add(agentId)
@@ -1117,6 +1124,7 @@ export function createSwitcher(deps: SwitchDeps): {
       const job = jobs.get(row.agentId), was = states.get(row.agentId)
       if (job) {
         job.turns++
+        if (job.spoke) job.erred = error ? row : undefined
         return wake(job)
       }
       if (!was) return

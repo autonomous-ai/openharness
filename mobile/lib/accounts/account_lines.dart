@@ -84,6 +84,9 @@ String nowLabel(int? commands) => [
     'stops ${_commands(commands)}',
 ].join(' · ');
 
+/// What a Now's line says of the account it switched to where that one has no name here.
+const kSwitchedAccounts = 'Switched accounts';
+
 /// [to]: the account's name, or null for one nobody can name.
 String switchToLabel(String? to) =>
     ['Switch', if (to != null) 'to $to'].join(' ');
@@ -104,13 +107,6 @@ String startUnreadLine(String computer) => '${unreadLine(computer)} Try again.';
 /// An account with no name of its own goes by the number it was given. An email is no name.
 String _accountName(String? name, int? number) =>
     name != null && !name.contains('@') ? name : ['Account', ?number].join(' ');
-
-/// All that is said of a switch to someone the agent is shared with.
-const kSwitchedAccounts = 'Switched accounts';
-
-/// What someone else's agent says of its account: whose those are is its owner's to know. Null: nothing.
-String? guestAccountLine(AgentAccountState? state) =>
-    state?.show == AgentAccountShow.moved ? kSwitchedAccounts : null;
 
 /// What a notice says of an agent of [engine] at its limit. It is read on a lock screen, so it names no account.
 String limitNoticeLine(
@@ -176,19 +172,14 @@ String? agentAccountLine(
     ].join(' '),
     AgentAccountShow.moving =>
       '${['Switching', if (to != null) 'to $to'].join(' ')}…',
-    // Made at once: the agent rests at its prompt, and nothing was typed for the person.
+    // Made by a Now, it stays: the agent rests at its prompt, and nothing was typed for the person.
     AgentAccountShow.moved when state.stoppedTurn => [
       to == null ? kSwitchedAccounts : 'On $to',
       'stopped its turn to switch',
       if (state.survivors > 0) "${_commands(state.survivors)} didn't stop",
     ].join(' · '),
-    AgentAccountShow.moved =>
-      '${switch ((from, to)) {
-        (final from?, final to?) => 'Switched from $from to $to',
-        (null, final to?) => 'Switched to $to',
-        _ => kSwitchedAccounts,
-      }} · same conversation',
-    AgentAccountShow.refused => null,
+    // One that went through asks nothing (#5852).
+    AgentAccountShow.moved || AgentAccountShow.refused => null,
   };
 }
 

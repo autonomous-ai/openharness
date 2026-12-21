@@ -41,11 +41,14 @@ void main() {
       ('none', AgentAccountShow.none),
       ('waiting', AgentAccountShow.waiting),
       ('moving', AgentAccountShow.moving),
-      ('moved', AgentAccountShow.moved),
       ('refused', AgentAccountShow.refused),
     ]) {
       expect(_agent({'show': said}).accountState!.show, show);
     }
+    expect(
+      _agent({'show': 'moved', 'why': 'unsure'}).accountState!.show,
+      AgentAccountShow.moved,
+    );
     for (final (said, why) in const [
       ('draft', SwitchWhy.draft),
       ('commands', SwitchWhy.commands),
@@ -63,6 +66,22 @@ void main() {
     ]) {
       expect(_agent({'show': 'refused', 'why': said}).accountState!.why, why);
     }
+  });
+
+  // It asked nothing of the person, and stayed until the agent's next turn ended (#5852). This release's daemon sends none.
+  test('a switch that went through is none, as an older Harness sends it', () {
+    for (final said in const [
+      {'show': 'moved', 'stop': 'stop-1', 'from': 'work', 'to': 'lab'},
+      {'show': 'moved', 'from': 'work', 'to': 'lab'},
+      {'show': 'moved'},
+    ]) {
+      expect(_agent(said).accountState, isNull, reason: '$said');
+    }
+    // One that may not have gone on is still said.
+    expect(
+      _agent({'show': 'moved', 'why': 'unsure', 'to': 'lab'}).accountState?.why,
+      SwitchWhy.unsure,
+    );
   });
 
   test('an older Harness sends none, and what a newer one adds is none', () {
@@ -142,25 +161,22 @@ void main() {
     expect((moved.stoppedTurn, moved.commands, moved.survivors), (true, 2, 1));
     expect(moved.withTo('other').stoppedTurn, isTrue);
     expect(moved.withTo('other').survivors, 1);
-    // An older Harness says neither; what can't be read is none.
+    // An older Harness says neither, and what can't be read is none: a switch that went through is then no row (#5852).
     for (final said in const <Map<String, Object?>>[
       {'show': 'moved'},
       {'show': 'moved', 'stoppedTurn': 'yes', 'survivors': -1},
       {'show': 'moved', 'stoppedTurn': 1, 'survivors': '2', 'uncounted': 'yes'},
     ]) {
-      final state = _agent(said).accountState!;
-      expect(
-        (state.stoppedTurn, state.survivors, state.uncounted),
-        (false, 0, false),
-        reason: '$said',
-      );
+      expect(_agent(said).accountState, isNull, reason: '$said');
     }
     bool same(Object? a, Object? b) =>
         AppNotifier.agentsEqual([_agent(a)], [_agent(b)]);
     const plain = {'show': 'moved', 'to': 'lab'};
-    expect(same(plain, {...plain, 'stoppedTurn': true}), isFalse);
-    expect(same(plain, {...plain, 'survivors': 1}), isFalse);
-    expect(same(plain, {...plain, 'uncounted': true}), isFalse);
+    const now = {...plain, 'stoppedTurn': true};
+    expect(same(plain, now), isFalse);
+    expect(same(now, {...now, 'survivors': 1}), isFalse);
+    const waits = {'show': 'waiting', 'to': 'lab'};
+    expect(same(waits, {...waits, 'uncounted': true}), isFalse);
   });
 
   test('it stays with the agent through a change of something else', () {
