@@ -377,7 +377,7 @@ async function removeLock(lock: string, identity: Pick<BigIntStats, 'dev' | 'ino
     }
     // Another writer can free the lock and publish its own between the look and the move (two writers taking over one
     // dead lock): the folder moved then holds another owner, and goes back, so a live owner's lock is never taken. Its
-    // owner tells, not its file id: Windows on FAT gives a folder renamed to a longer name another id.
+    // owner tells, not its file id: Windows on FAT can give a folder renamed to a longer name another id.
     const found = readOwnerNow(join(moved, 'owner.json')).owner
     if (expected ? !found || !sameOwner(found, expected) : Number(found?.pid) > 0 && !!found?.token) {
       try { renameSync(moved, lock) } catch (error) { console.warn(`[registry] another writer's lock left aside · ${errorKind(error)}`) }

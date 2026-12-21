@@ -454,8 +454,8 @@ describe('a release renames the lock aside, then removes that folder', () => {
     expect(lockEntries()).toEqual([])
   })
 
-  // Between the release's last look and its move, another writer freed the lock and published its own: the move takes
-  // that live writer's lock, which then fails its write as "ownership changed" (a core's first write: safe mode).
+  // Between the release's last look and its move, another writer freed the lock and published its own: a move by name
+  // took that live writer's lock, which then failed its write as "ownership changed" (a core's first write: safe mode).
   it('a lock replaced just before the release renames it stays, whole, with its owner', async () => {
     let replaced = false
     interleave.rename = from => { if (from === lock && !replaced) { replaced = true; replace() } }
@@ -479,7 +479,7 @@ describe('a release renames the lock aside, then removes that folder', () => {
       expect(lockEntries()).toEqual(['registry.json.lock'])
     })
 
-  // Windows on FAT gives a file renamed to a longer name another file id, so the folder moved is told by its owner.
+  // Windows on FAT can give a file renamed to a longer name another file id, so the folder moved is told by its owner.
   it('a lock its move gives another file id, as FAT does, is released', async () => {
     interleave.statSync = (path, value) => movedAt(path) ? withIno(value, LARGE_INO) : value
     expect(await registryFileLock(directory, deadline(), async () => 'held')).toBe('held')
