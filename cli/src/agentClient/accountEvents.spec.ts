@@ -917,6 +917,7 @@ describe('how an event is said', () => {
     ['on a full disk', not({ why: 'disk' }), 'not switched: not enough disk space, still on Personal'],
     ['with another copy there', not({ why: 'other_copy' }), 'not switched: Work already has another copy of this conversation, still on Personal'],
     ['with its history on another disk', not({ why: 'history_apart' }), 'not switched: Work keeps its history on another disk, still on Personal'],
+    ['to one not ready yet', not({ why: 'not_ready' }), "not switched: Work isn't ready yet, still on Personal"],
     ['refused by the lab', not({ why: 'lab_refused', account: 'Work' }), 'not switched: Codex can\'t continue this conversation on Work'],
     ['with no end known', not({ why: 'unsure' }), 'not switched: it is not known how it ended, check the agent'],
     ['that stopped', not({ why: 'stopped' }), 'not switched: it stopped on the way'],

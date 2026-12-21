@@ -489,6 +489,7 @@ void main() {
               'Work hit its limit (resets 3:45 pm) · Still on Personal',
           SwitchWhy.historyApart:
               'Work keeps its history on another disk. Still on Personal.',
+          SwitchWhy.notReady: "Work isn't ready yet. Try again.",
         },
       );
       expect(

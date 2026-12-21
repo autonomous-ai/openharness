@@ -59,6 +59,7 @@ export function choiceWords(parts: ChoiceParts, now: number, clock: Clock, menu?
     unsure: (_, to) => `Couldn't switch${to && ` to ${to}`} · Check the agent`,
     lab_refused: (_, to) => `${ENGINES[engine]} can't continue this conversation on ${to || 'the other account'}`,
     history_apart: (from) => `History on another disk · Still on ${from || 'this account'}`,
+    not_ready: (_, to) => `${to || 'The other account'} isn't ready yet · Try again`,
   }
   const line = show === 'refused' ? refused[why ?? 'unsure']
     : show === 'none' ? (_: string, to: string) => `Every ${ACCOUNTS[engine]} account hit its limit${resets && ` · ${to ? `${to} resets` : 'first reset'} ${resets}`}`

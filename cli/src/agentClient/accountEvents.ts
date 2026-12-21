@@ -175,6 +175,7 @@ const WHY: Record<SwitchWhy, (its: Switch) => string> = {
   unsure: () => 'it is not known how it ended, check the agent',
   stopped: () => 'it stopped on the way',
   history_apart: ({ to }) => `${to ?? 'the other account'} keeps its history on another disk`,
+  not_ready: ({ to }) => `${to ?? 'the other account'} isn't ready yet`,
 }
 /** After these it isn't where it was, or nobody can tell. */
 const LEFT: ReadonlySet<SwitchWhy | undefined> = new Set(['lab_refused', 'unsure', 'stopped'])

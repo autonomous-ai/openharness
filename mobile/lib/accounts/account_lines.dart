@@ -210,6 +210,8 @@ String? switchWhyLine(
       '${_atLimit(_hitLimit(first), reset)} · Still on ${from ?? 'this account'}',
     SwitchWhy.historyApart =>
       '$first keeps its history on another disk. Still on ${from ?? 'this account'}.',
+    // Its history is linked at the next try.
+    SwitchWhy.notReady => "$first isn't ready yet. Try again.",
   };
 }
 

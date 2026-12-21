@@ -244,8 +244,10 @@ One at a time on a machine. For an agent:
    - **an account picked by name** is never replaced: the switch ends there and says why.
 4. **Bring the session's files** to the new folder. The old process only reads by then, so nothing is closed yet.
    - Claude Code: nothing is copied. Every account's history is System default's ([below](#history)), so the
-     conversation is one file under both. The switch checks that it is: an account whose history is its own, on
-     another disk, is refused before anything closes, with `<B> keeps its history on another disk`.
+     conversation is one file under both. Before it looks, the switch links both accounts' history again, which does
+     nothing to one linked already. An account whose history stays its own, on another disk, is refused before anything
+     closes, with `<B> keeps its history on another disk`. One that could not be linked this time, as a Windows folder
+     with a file open in it, is refused the same way with `<B> isn't ready yet. Try again.`, and the next try links it.
    - Codex: the rollout at the same dated path, its parents', and its subagents', each written beside its place and
      renamed into it: Codex looks an earlier subagent up there, and so do the agent's cards.
 
@@ -474,14 +476,16 @@ account has every conversation, memory and prompt, and a switch copies none of t
   hard link with a record beside it.
 - **When:** as Harness makes the folder, before anyone signs in, and at a start for an account an earlier release made.
   That start pass looks only at accounts not linked yet.
-- **What the account held already** moves in: a folder by a rename, a file by a hard link and then an unlink, so an
-  engine that has it open writes on where it moved to. A file System default has too stays beside, under
+- **What the account held already** moves in, before the link: each file first gets its name in System default's folder
+  too, the same file by a hard link. Claude Code appends to a conversation by its path, so a line it writes while the
+  move runs lands in that one file, through the folder or through the link. Then the folder is set aside, the link
+  placed, and the names in it that are left go. A file System default has too stays beside, under
   `<name>.harness-merge`: a transcript where one is the start of the other is the longer one; a memory file comes in
   beside, with a line in the memory's index. A call cut short goes on at the next one, and loses nothing. At most 200,000
-  entries a call.
+  entries a call: a folder past that stays the account's own until a later call.
 - **Left as it is:** a folder that is a link of the person's own, something that is not a folder, and history on another
   disk than System default's, where a rename is not enough: that account keeps its own, and a switch to or from it is
-  refused. On Windows, a folder with a file open in it waits for the next call.
+  refused. On Windows, a folder with a file open in it waits for the next call: the next switch, or the next start.
 - **Removing** an account, or a folder nobody signed in to, removes the links and never what they lead to.
 - **The log** says counts and reasons, never a name: `[accounts] claude history · linked 10 · moved 3 · kept 1`.
 
@@ -665,6 +669,7 @@ Each is a test that fails first, in the part that owns it.
 | The resume fails | Back on the old account, same conversation, reason shown |
 | The destination has another copy (Codex) | Refused before anything closes |
 | A Claude Code account whose history is its own, on another disk | Refused before anything closes, `history_apart`, said on the row |
+| A Claude Code account whose history could not be linked this time (Windows, a file open) | Linked again at the switch; if it still can't be, refused before anything closes, `not_ready`, and the next try links it |
 | A switch back to the first account (Codex) | Its older copy is replaced, nothing lost |
 | A forked Codex thread | Its parents are carried |
 | Codex refuses the owner at the launch | Back on the old account, named on the row |

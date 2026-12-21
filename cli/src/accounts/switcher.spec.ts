@@ -1,8 +1,9 @@
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { HISTORY_FOLDERS } from './claudeHistory.js'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, relative } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { harnessRoot } from '../config/harnessHome.js'
 import type { AgentView } from '../core/api.js'
 import { LINKED_FILE as CLAUDE_LINKED, profileId } from '../lib/claudeHomes.js'
 import { linkClaudeProfile } from '../lib/claudeProfiles.js'
@@ -979,6 +980,48 @@ describe('the copy and the restart', () => {
     untouched()
     expect([copies(), switcher.state('agent-1')]).toMatchObject([0, { show: 'refused', why: 'history_apart', to: store.list('claude').find(({ home: its }) => its === folder('b'))!.id }])
     expect(logged).toContain('[accounts] claude switch · history apart')
+  })
+
+  /** An account Harness made whose history isn't linked yet, as one an earlier release made, or one Windows left with a file
+   *  open at the start (claudeHistory.ts): its agent at its limit, its conversation in the account's own `projects`. */
+  async function notLinkedYet(): Promise<string> {
+    await start('b')
+    const made = join(harnessRoot('data', home), 'claude-profiles', 'm')
+    mkdirSync(made, { recursive: true })
+    linkClaudeProfile(made, MACHINE)
+    await open()
+    signedIn.set('m', { state: 'in', key: keyOf('m'), email: 'person9@example.invalid', organization: null, plan: null })
+    await store.setKey(id('m'), keyOf('m'))
+    const row = agent()
+    const transcriptPath = join(made, 'projects', '-work-app', `${idOf(1)}.jsonl`)
+    mkdirSync(dirname(transcriptPath), { recursive: true })
+    writeFileSync(transcriptPath, readFileSync(row.transcriptPath!))
+    rmSync(row.transcriptPath!)
+    agents.get('agent-1')!.row = { ...row, transcriptPath, claudeHome: made }
+    return made
+  }
+
+  it("one whose history isn't linked yet is linked at the switch, which then goes on: there is no other try to wait for", async () => {
+    await notLinkedYet()
+    expect(await switched()).toBe('done')
+    expect(realpathSync(rowOf().transcriptPath!)).toBe(realpathSync(join(folder('default'), 'projects', '-work-app', `${idOf(1)}.jsonl`)))
+  })
+
+  // Windows takes no mode that refuses a write.
+  it.skipIf(process.platform === 'win32')("one that can't be linked now, on the same disk, isn't ready: nothing is closed, and it isn't said to be on another disk", async () => {
+    const made = await notLinkedYet()
+    mkdirSync(join(folder('default'), 'projects', '-work-app'), { recursive: true })
+    chmodSync(join(folder('default'), 'projects', '-work-app'), 0o500)
+    chmodSync(made, 0o500)
+    try {
+      expect(await switched()).toBe('refused')
+    } finally {
+      chmodSync(made, 0o700)
+      chmodSync(join(folder('default'), 'projects', '-work-app'), 0o700)
+    }
+    expect(restarts).toEqual([])
+    expect(switcher.state('agent-1')).toMatchObject({ show: 'refused', why: 'not_ready', to: id('default') })
+    expect(logged).toContain('[accounts] claude switch · history not linked yet')
   })
 
   it('takes the file the conversation is in by then, as of a Codex prompt that was edited', async () => {

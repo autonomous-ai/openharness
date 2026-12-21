@@ -76,6 +76,19 @@ export async function isShared(home: string): Promise<boolean> {
   return true
 }
 
+/** Whether [home]'s history stays its own however often it is tried again: a folder of it on another disk than [source]'s,
+ *  System default's, or one the account has as a link elsewhere or as a file. Not one that only waits, as a folder Windows
+ *  won't rename while a file in it is open. */
+export async function keptApart(home: string, source: string): Promise<boolean> {
+  const device = (await stat(source, { bigint: true })).dev
+  for (const name of HISTORY_FOLDERS) {
+    const there = await present(join(home, name))
+    if (!there) continue
+    if (there.isSymbolicLink() ? !await sameTarget(join(home, name), join(source, name)) : !there.isDirectory() || there.dev !== device) return true
+  }
+  return false
+}
+
 export type Outcome = 'linked' | 'unchanged' | string
 
 function counted(outcome: Outcome, result: HistoryShare, leave: (reason: string) => void): void {

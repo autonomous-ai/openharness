@@ -49,7 +49,8 @@ enum SwitchWhy {
   unsure('unsure'),
   stopped('stopped'),
   noRoom('no_room'),
-  historyApart('history_apart');
+  historyApart('history_apart'),
+  notReady('not_ready');
 
   const SwitchWhy(this.code);
 

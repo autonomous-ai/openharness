@@ -653,6 +653,11 @@ void main() {
         ['Switch to Work', 'Not now'],
       ),
       (
+        _refused('not_ready'),
+        "Work isn't ready yet. Try again.",
+        ['Switch to Work', 'Not now'],
+      ),
+      (
         _refused('disk'),
         'Not enough disk space to switch',
         ['Switch to Work', 'Not now'],
