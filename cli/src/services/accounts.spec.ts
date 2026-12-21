@@ -2691,6 +2691,15 @@ describe('a part that fails', () => {
     expect(logged.join('\n')).not.toContain('ada')
   })
 
+  it('environment: a login shell that failed is no error, and the list comes by what this process knows', async () => {
+    link('a'); link('b')
+    people = { a: signedIn(X), b: signedIn(Y) }
+    const service = started({ env: failing })
+    expect((await list(service)).accounts).toHaveLength(3)
+    await settled()
+    expect(lines()).toEqual([])
+  })
+
   it('store: the same, and a change that could not be kept is an error', async () => {
     link('a')
     const service = started()
