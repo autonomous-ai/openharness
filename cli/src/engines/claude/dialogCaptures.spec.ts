@@ -1191,3 +1191,22 @@ describe('a walked screen\'s rows as a dial answers them', () => {
     }
   })
 })
+
+// Claude Code 2.1.353 answers a usage limit by waiting for its reset itself: `Continuing automatically at 6pm · esc to cancel`
+// under an empty prompt (the pane of a real run, 2026-12-22). No turn runs: its agent rests at its limit. Read as work, an
+// account switch for it was refused `busy`, and Close took it for an agent at work (#5661).
+describe('Claude Code\'s own wait for a limit\'s reset', () => {
+  const WAIT = own('limit-wait-2.1.353-transcribed.txt')
+  const work = (capture: string) => screen.inspect(capture).busy
+
+  it('is rest, not work', () => {
+    expect(work(WAIT)).toBe(false)
+    expect(screen.inspect(WAIT).teamHold).toBeNull()
+  })
+
+  it('leaves a turn\'s `esc to interrupt` and a real `esc to cancel` work, beside it too', () => {
+    const under = (line: string) => WAIT.replace('  ⚠ Usage limit reached', `${line}\n  ⚠ Usage limit reached`)
+    expect(work(under('✻ Pondering… (12s · esc to interrupt)'))).toBe(true)
+    expect(work(under('  Running the tests… · esc to cancel'))).toBe(true)
+  })
+})

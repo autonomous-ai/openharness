@@ -38,6 +38,10 @@ export function personDialogOf(modal: PaneModal): PersonDialog | null {
 }
 /** What a TUI at work shows under its spinner or in its footer. */
 const ESC_TO_INTERRUPT = /esc(?:ape)? to (?:interrupt|cancel|stop)/i
+/** Claude Code's own wait for a usage limit's reset (2.1.353): `Continuing automatically at 6pm · esc to cancel`. No turn runs,
+ *  its agent rests at its limit, so that `esc to cancel` is no work (#5661). */
+const LIMIT_WAIT = /continuing automatically at\b[^·]*·\s*esc to cancel/gi
+const atWork = (text: string): boolean => ESC_TO_INTERRUPT.test(text.replace(LIMIT_WAIT, ''))
 export function assembleScreen(engine: AgentEngine, capture: string, pane: PaneInspection, question: PaneView,
   modal: PaneModal = null, composer?: ComposerState, activity: ScreenReading['activity'] = null, stoppedGoal = false,
   typesWhileBusy = false): ScreenReading {
@@ -51,7 +55,7 @@ export function assembleScreen(engine: AgentEngine, capture: string, pane: PaneI
   // spinner the engine's reader does not know (pushed up by a long todo list, say) left a working pane idle to them. A
   // dialog's `Esc to cancel` stays the person's to answer.
   const busy = !!activity || /\bgoal\s+active\b|\bpursuing goal\b|\b[1-9]\d*\s+background\s+(?:tasks?|agents?)\b/i.test(footer)
-    || (typesWhileBusy && pane.idle && !question && ESC_TO_INTERRUPT.test(footer))
+    || (typesWhileBusy && pane.idle && !question && atWork(footer))
   const dialog = question ? null : personDialogOf(modal)
   return { pane, question, messageHold, teamHold: teamHold(engine, capture, pane, question, typesWhileBusy), activity, busy, stoppedGoal, dialog,
     ...dialog && BEFORE_CONVERSATION.has(dialog) ? { beforeConversation: true } : {} }
@@ -63,7 +67,7 @@ export function teamHold(engine: AgentEngine, capture: string, pane: PaneInspect
   // Past a dialog and a draft, a pane not idle shows no prompt to type into.
   if (!pane.idle) return 'team_waiting_idle'
   const lines = capture.split('\n').map(stripVTControlCharacters)
-  if (!allowBusy && ESC_TO_INTERRUPT.test(lines.slice(-15).join('\n'))) return 'team_waiting_idle'
+  if (!allowBusy && atWork(lines.slice(-15).join('\n'))) return 'team_waiting_idle'
   // These composers permit an empty first line followed by a multiline human draft.
   // The general profile inspector only needs the first line; team delivery needs every line.
   if (['claude', 'codex', 'cursor', 'hermes'].includes(engine)) {
