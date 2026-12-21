@@ -12,8 +12,9 @@
  * Outside a pane, or in a tmux pane the person opened (ownPane): tells the devices what the session did
  *   (postObserved), and registers nothing.
  *
- * Always exits 0 quickly and swallows every error, so it can never block or
- * delay claude's session start/teardown.
+ * Always ends with 0 quickly, by itself and never by process.exit (#5784), and
+ * swallows every error, so it can never block or delay claude's session
+ * start/teardown.
  */
 
 import http from 'node:http'
@@ -325,12 +326,14 @@ function isDevinSession(input, p) {
 function readStdin() {
   return new Promise((resolve) => {
     let data = ''
+    // Safety: if stdin never ends, don't hang. The hook ends by itself (main()), so past the wait it lets go of stdin,
+    // which the exit used to cut, and once stdin ends the timer holds it no longer.
+    const wait = setTimeout(() => { resolve(data); process.stdin.destroy() }, 1000)
+    const read = () => { clearTimeout(wait); resolve(data) }
     process.stdin.setEncoding('utf8')
     process.stdin.on('data', (c) => (data += c))
-    process.stdin.on('end', () => resolve(data))
-    process.stdin.on('error', () => resolve(data))
-    // Safety: if stdin never ends, don't hang.
-    setTimeout(() => resolve(data), 1000)
+    process.stdin.on('end', read)
+    process.stdin.on('error', read)
   })
 }
 
@@ -547,10 +550,10 @@ function post(port, path, body, onResponse, facts = {}) {
 /**
  * post() for a session outside a pane, which only the devices hear of (core/observedHook.ts): written, never waited on.
  * The engine waits for this hook, and nothing in the daemon's answer changes what the hook does. So it resolves once
- * the request is handed to the socket ('finish'), which the exit in main()'s finally then cannot cut, never on the
- * answer, so a daemon that takes the request and never answers cannot hold the engine. Only a daemon that accepts no
- * connection holds it, at most the hook's budget: a shorter timer would let a loaded machine, which can stall the hook
- * past it right after req.end, end the hook before the request is written.
+ * the request is handed to the socket ('finish'), never on the answer, and lets go of the socket then: the request
+ * already written still reaches the daemon as the hook ends, and a daemon that takes it and never answers cannot hold
+ * the engine. Only a daemon that accepts no connection holds it, at most the hook's budget: a shorter timer would let a
+ * loaded machine, which can stall the hook past it right after req.end, end the hook before the request is written.
  */
 function postObserved(port, body) {
   return new Promise((resolve) => {
@@ -565,7 +568,7 @@ function postObserved(port, body) {
     })
     const writing = setTimeout(() => { req.destroy(); resolve() }, Math.max(1, remainingBudget()))
     const done = () => { clearTimeout(writing); resolve() }
-    req.on('finish', done)
+    req.on('finish', () => { req.socket?.unref(); done() })
     req.on('error', done)
     req.end(payload)
   })
@@ -3190,9 +3193,19 @@ async function main() {
   if (ok === false && !held) await fallbackRegister(input, engine, tmuxPane)
 }
 
+// An engine may close the hook's stdout or stderr before the hook writes to it (the `{}` below, the admission line).
+// process.exit in the write's callback used to come before the write's `error`; ending by itself, the hook hears it,
+// and unheard it crashes the hook with a stack and code 1, which the engine shows as a failed hook (#5784).
+process.stdout.on('error', () => {})
+process.stderr.on('error', () => {})
+
 main()
   .catch(() => {})
   .finally(() => {
+    // The hook ends by itself, once nothing holds it, never by process.exit: Node can lock up inside it
+    // (nodejs/node#54918), and the engine waits on its hook meanwhile. #5775 measured 24 of 120 starts hung with
+    // process.exit under two V8 switches, 0 of 120 that ended by themselves (#5784).
+    process.exitCode = 0
     // Cursor and Hermes parse the hook's stdout as JSON; `{}` is the explicit no-op (for Hermes it also
     // guarantees a pre_llm_call hook never injects context). Claude/Codex want no stdout at all.
     const e = argEngine()
@@ -3201,6 +3214,5 @@ main()
     // — there `decision` is required, and `{}` reads as a denial (measured: every tool call of the turn
     // came back "Tool call denied by pre-tool hook").
     // Copilot parses stdout as JSON too; `{}` is the documented no-op for every event installed here.
-    if (e === 'cursor' || e === 'hermes' || e === 'agy' || e === 'copilot') process.stdout.write('{}\n', () => process.exit(0))
-    else process.exit(0)
+    if (e === 'cursor' || e === 'hermes' || e === 'agy' || e === 'copilot') process.stdout.write('{}\n')
   })
