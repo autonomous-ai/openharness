@@ -279,7 +279,9 @@ describe('Agent Messages\' mailbox', () => {
     const waiting = t.accept()
     // Working last: its words turn into NO_TOOL_CALL's once it has taken nothing for HOOKLESS_MS.
     const refusals = { team_waiting_draft: 'PANE_DRAFT', team_waiting_user: 'PANE_DIALOG', team_waiting_unavailable: 'PANE_UNAVAILABLE',
-      team_waiting_control: 'PANE_WRITE_WAITING', [TERMINAL_LEASE_REFUSED]: 'PANE_LEASE', team_waiting_idle: 'AGENT_WORKING' } as const
+      team_waiting_control: 'PANE_WRITE_WAITING', [TERMINAL_LEASE_REFUSED]: 'PANE_LEASE',
+      // Claude Code's own wait for a limit's reset (#5661): no turn runs, so not working; the message waits for its next run.
+      team_waiting_limit: 'PANE_NOT_READY', team_waiting_idle: 'AGENT_WORKING' } as const
     for (const [refusal, code] of Object.entries(refusals)) {
       t.tick(waiting.nextTryAt - t.now())
       t.mailbox.pump()

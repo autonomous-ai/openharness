@@ -445,6 +445,23 @@ it('reads a Claude Code or Codex showing esc to interrupt as working, its spinne
     '  ⏵⏵ bypass permissions on (shift+tab to cycle) · esc to interrupt', ''].join('\n'), false, false)).toBe('working')
 })
 
+// #5661, a real run: Claude Code 2.1.354 at its weekly limit waits for the reset itself, under an empty prompt. Its hold of a
+// teammate's message read as `unknown` here, and the account switch, the restart and Close took that for a harness not idle.
+it('reads Claude Code\'s own wait for a limit\'s reset as idle, its turn closed or not known; an open turn or a dialog as before', () => {
+  const claude = { ...row, engine: 'claude' as const }
+  const fixture = (name: string) => readFileSync(join(import.meta.dirname, '..', 'engines', 'claude', '__fixtures__', name), 'utf8')
+  for (const name of ['limit-wait-2.1.354-80x24.txt', 'limit-wait-2.1.353-transcribed.txt']) {
+    const wait = fixture(name)
+    expect(inspectCloseActivity(claude, wait, false, false), name).toBe('idle')
+    expect(inspectCloseActivity(claude, wait, undefined, false), name).toBe('idle')
+    expect(inspectCloseActivity(claude, wait, true, false), name).toBe('working')
+    expect(inspectCloseActivity(claude, wait, false, true), name).toBe('needs_input')
+    expect(inspectCloseActivity(claude, wait.replace('  ⚠ Usage limit reached', '✻ Pondering… (12s · esc to interrupt)\n  ⚠ Usage limit reached'),
+      false, false), name).toBe('working')
+  }
+  expect(inspectCloseActivity(claude, fixture('question-2opt-2.1.339-60x13.txt'), false, false)).toBe('needs_input')
+})
+
 // Found end to end (e2e/openclawShow.e2e.ts row 5): an OpenClaw whose launch failed, its first task never taken over a
 // history that never loaded, could be closed only with --now, though the person is told to close it and start again.
 it('reads an OpenClaw whose first task was never taken as idle, unless a run shows on its screen or a turn is open', () => {

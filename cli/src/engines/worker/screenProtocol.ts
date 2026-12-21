@@ -27,7 +27,7 @@ const DIALOGS = ['account', 'trust', 'sign_in', 'update', 'model', 'bypass', 'ap
   'daemon', 'sandbox', 'verify',
   // Codex's safety stops (#5653).
   'safety']
-const TEAM_HOLDS = ['team_waiting_unavailable', 'team_waiting_user', 'team_waiting_draft', 'team_waiting_idle']
+const TEAM_HOLDS = ['team_waiting_unavailable', 'team_waiting_user', 'team_waiting_draft', 'team_waiting_idle', 'team_waiting_limit']
 const fields = (value: Record<string, unknown>, names: string[]) => Object.keys(value).every(key => names.includes(key))
 const text = (value: unknown, max = SCREEN_CAPTURE_BYTES): value is string => typeof value === 'string' && value.length <= max
 const flag = (value: unknown) => value === undefined || typeof value === 'boolean'
