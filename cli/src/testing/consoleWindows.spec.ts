@@ -1,7 +1,10 @@
 /** Whose a console window is, by the programs that led to it (e2e/harness/consoleWindows.ts, #5772): the judgement, on every
  *  platform. What the watch sees on Windows is dialWindowsTools.e2e.ts's. */
-import { describe, expect, it } from 'vitest'
-import { readWindow } from '../../e2e/harness/consoleWindows.js'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import { classicHost, readWindow } from '../../e2e/harness/consoleWindows.js'
 
 const OURS = 4100
 /** A line of the watch: the window's class, then each program that led to it, the last one first. */
@@ -58,5 +61,42 @@ describe('readWindow', () => {
     const at = '13410000000000000'
     expect(readWindow(`ConsoleWindowClass|900|${at}1|ping.exe|700|${at}2|svchost.exe|600|${at}0|services.exe`, OURS).ours).toBe(true)
     expect(readWindow(`ConsoleWindowClass|900|${at}2|ping.exe|700|${at}1|svchost.exe|600|${at}0|services.exe`, OURS).ours).toBe(false)
+  })
+})
+
+describe('classicHost', () => {
+  const CLASSIC = '{B23D10C0-E52E-411E-9D5B-C09FDF709C7D}'
+  const dir = mkdtempSync(join(tmpdir(), 'console-choice-'))
+  const saved = join(dir, 'choice.json')
+  afterEach(() => rmSync(saved, { force: true }))
+  /** The account's choice, in memory: Windows Terminal for both. */
+  const account = (values: Array<string | null> = ['{terminal-console}', '{terminal}']) => ({
+    values, read: () => [...values], write: (next: Array<string | null>) => { values.splice(0, values.length, ...next) },
+  })
+
+  it('makes new consoles the classic host\'s, and puts the account\'s choice back after', () => {
+    const choice = account()
+    const undo = classicHost(saved, choice)
+    expect(choice.values).toEqual([CLASSIC, CLASSIC])
+    undo()
+    expect(choice.values).toEqual(['{terminal-console}', '{terminal}'])
+    expect(existsSync(saved)).toBe(false)
+  })
+
+  it('a choice that was none is none again', () => {
+    const choice = account([null, null])
+    classicHost(saved, choice)()
+    expect(choice.values).toEqual([null, null])
+  })
+
+  // A run killed midway never undoes: what it found is kept in [saved] first, and the next watch puts it back before it reads.
+  it('a watch killed midway leaves what it found, and the next puts it back', () => {
+    const choice = account()
+    classicHost(saved, choice)
+    expect(existsSync(saved)).toBe(true)
+    const undo = classicHost(saved, choice)
+    expect(choice.values).toEqual([CLASSIC, CLASSIC])
+    undo()
+    expect(choice.values).toEqual(['{terminal-console}', '{terminal}'])
   })
 })
