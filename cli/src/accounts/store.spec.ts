@@ -11,13 +11,15 @@ import { LINKED_FILE as CODEX_LINKED } from '../lib/codexHomes.js'
 import { linkCodexProfile } from '../lib/codexProfiles.js'
 import { LOOK_MS } from './answered.js'
 import { NAME_MAX, SHARED_MAX } from './shared.js'
-import { createAccountStore, readAccountFolder, readAccountKeys, type AccountStore } from './store.js'
+import { createAccountStore, readAccountFolder, readAccountKeys, type AccountStore, type NewEvent } from './store.js'
 import type { AccountEngine, Cooldown, Heard, SharedAccount, Stop, SwitchRecord, UsageWindow } from './types.js'
 
 /** A folder on a volume that does not answer: a look at it ends when [answer] is called. */
 const silent = vi.hoisted(() => ({ folder: '', looks: 0, answer: () => {} }))
 /** A folder whose flush fails, as on some network drives. */
 const unflushed = vi.hoisted(() => ({ folder: '' }))
+/** How often the second file was written. */
+const writes = vi.hoisted(() => ({ ofState: 0 }))
 vi.mock('node:fs/promises', async (original) => {
   const actual = await original<typeof import('node:fs/promises')>()
   return { ...actual,
@@ -30,6 +32,7 @@ vi.mock('node:fs/promises', async (original) => {
     }) as typeof actual.stat,
     open: (async (path: string, ...how: [string, number?]) => {
       if (path === unflushed.folder) throw Object.assign(new Error('EINVAL: fixture'), { code: 'EINVAL' })
+      if (String(path).includes('accounts-state.json')) writes.ofState++
       return actual.open(path, ...how)
     }) as typeof actual.open,
   }
@@ -853,6 +856,109 @@ describe('cooldowns', () => {
   })
 })
 
+/** A stop at the 5-hour limit of the account `work`. */
+const happened = (over: Partial<NewEvent> = {}): NewEvent =>
+  ({ agentId: 'agent-1', at: NOW, account: 'work', kind: 'limit', limit: { window: '5h', resetsAt: NOW + HOUR }, ...over }) as NewEvent
+
+describe('what happened to the agents', () => {
+  const STATE = 'accounts-state.json'
+  const switched = (over: object = {}): NewEvent => ({ agentId: 'agent-1', at: NOW + 5, account: 'home', kind: 'switched', by: 'agent', from: 'work', to: 'home', ...over })
+  const write = (value: object) => writeFileSync(file(STATE), JSON.stringify(value), { mode: 0o600 })
+
+  it('is kept in the write of the stop\'s limit, of the end of its switch, or in one of its own, numbered, over a restart too', async () => {
+    const store = await started()
+    writes.ofState = 0
+    expect(await store.cool([cooldown(W)], now, [happened()])).toEqual([cooldown(W)])
+    await store.endSwitch('agent-1', [switched()])
+    const credits = happened({ agentId: 'agent-2', account: null, limit: { window: 'other', resetsAt: null } })
+    await store.happened([credits])
+    expect(writes.ofState).toBe(3)
+    for (const each of [store, opened()]) {
+      expect([each.events(now), each.seq()]).toEqual([[{ seq: 1, ...happened() }, { seq: 2, ...switched() }, { seq: 3, ...credits }], 3])
+    }
+  })
+
+  it('is told once: the same again, after a restart too, is none, and writes nothing', async () => {
+    await (await started()).happened([happened(), happened()])
+    const store = opened()
+    writes.ofState = 0
+    await store.happened([happened()])
+    await store.cool([], now, [happened({ limit: { window: 'other', resetsAt: null } } as Partial<NewEvent>)])
+    expect([writes.ofState, store.seq()]).toEqual([0, 1])
+    // The same moment of another agent, and a later one of its own.
+    await store.happened([happened({ agentId: 'agent-2' }), happened({ at: NOW + 1 })])
+    expect(store.events(now).map(({ seq, agentId, at }) => [seq, agentId, at])).toEqual([[1, 'agent-1', NOW], [2, 'agent-2', NOW], [3, 'agent-1', NOW + 1]])
+  })
+
+  it('of a day ago is none, and the numbers go on', async () => {
+    const store = await started()
+    await store.happened([happened({ at: NOW - DAY }), happened({ at: NOW - DAY + 1 })])
+    expect(store.events(now).map(({ seq, at }) => [seq, at])).toEqual([[1, NOW - DAY + 1]])
+    now = NOW + 1
+    expect([store.events(now), store.seq(), opened().seq()]).toEqual([[], 1, 1])
+    await store.happened([happened({ at: now })])
+    expect(JSON.parse(readFileSync(file(STATE), 'utf8'))).toMatchObject({ events: [{ seq: 2 }], seq: 2 })
+  })
+
+  it('is the last 64: one more drops the first, which is not told again as its transcript is read again', async () => {
+    const store = await started()
+    for (let i = 0; i < 65; i++) await store.happened([happened({ at: NOW + i })])
+    await store.happened([happened()])
+    for (const each of [store, opened()]) {
+      expect(each.events(now).map(({ seq }) => seq)).toEqual(Array.from({ length: 64 }, (_, i) => i + 2))
+      expect(each.seq()).toBe(65)
+    }
+  })
+
+  it('a file from before there was any loads with all it has, and one without them again starts from the first', async () => {
+    const before = { cooldowns: [cooldown(W)], picks: [{ agentId: 'agent-1', at: NOW }], handled: [], switches: [] }
+    write(before)
+    const store = await started()
+    expect([store.events(now), store.seq(), store.limits(now), store.pickedAt('agent-1')]).toEqual([[], 0, [cooldown(W)], NOW])
+    await store.happened([happened()])
+    // An older version finds all it had as it was, and leaves out what it doesn't know with its next change.
+    expect(JSON.parse(readFileSync(file(STATE), 'utf8'))).toEqual({ ...before, events: [{ seq: 1, ...happened() }], seq: 1 })
+    write(before)
+    expect([opened().events(now), opened().seq()]).toEqual([[], 0])
+  })
+
+  it('the numbers never go back: not below the last that is kept, in a file that lost count', async () => {
+    const events = [{ seq: 9, ...switched() }, { seq: 7, ...happened() }]
+    for (const seq of [3, -1, '12', undefined]) {
+      write({ events, seq })
+      const store = opened()
+      expect([store.events(now).map((each) => each.seq), store.seq()]).toEqual([[7, 9], 9])
+    }
+  })
+
+  it.each<[string, unknown]>([
+    ['that is nothing', null], ['with no number', { ...happened() }], ['of no agent', { seq: 1, ...happened({ agentId: '' }) }],
+    ['of no time', { seq: 1, ...happened(), at: 'noon' }], ['of an account that is no id', { seq: 1, ...happened(), account: 5 }],
+    ['of another kind', { seq: 1, ...happened(), kind: 'sleeping' }], ['of a limit that is none', { seq: 1, ...happened(), limit: null }],
+    ['of another window', { seq: 1, ...happened(), limit: { window: 'year', resetsAt: null } }],
+    ['of a limit that resets at no time', { seq: 1, ...happened(), limit: { window: 'week' } }],
+    ['of a switch nobody asked for', { seq: 1, ...switched(), by: 'cat' }],
+  ])('one in the file %s is dropped, its neighbors stay', async (_, bad) => {
+    const kept = [{ seq: 1, ...happened() }, { seq: 3, ...switched({ kind: 'not_switched', why: 'went_back' }) }]
+    write({ events: [kept[0], bad, kept[1]], seq: 3 })
+    expect(opened().events(now)).toEqual(kept)
+  })
+
+  it('one in the file has nothing that is not its own', () => {
+    const planted = 'planted@example.invalid'
+    const model = { window: 'model', model: 'Opus', resetsAt: null } as const
+    write({ events: [
+      { seq: 1, ...happened({ limit: { ...model, email: planted } } as object), email: planted, by: planted },
+      { seq: 2, ...happened({ limit: { window: 'model', model: 7, resetsAt: null } } as object) },
+      { seq: 3, ...switched({ why: planted, to: 5, from: undefined }), limit: planted },
+    ], seq: 3 })
+    const bare = { agentId: 'agent-1', at: NOW + 5, account: 'home', kind: 'switched', by: 'agent' }
+    expect(opened().events(now)).toEqual([
+      { seq: 1, ...happened({ limit: model }) }, { seq: 2, ...happened({ limit: { window: 'model', resetsAt: null } }) }, { seq: 3, ...bare },
+    ])
+  })
+})
+
 describe('what the switch keeps', () => {
   const stop = (over: Partial<Stop> = {}): Stop => ({
     id: 'stop-1', agentId: 'agent-1', engine: 'claude', window: 'five_hour', model: null, resetsAt: NOW + HOUR, at: NOW, ...over,
@@ -905,9 +1011,11 @@ describe('what the switch keeps', () => {
       await store.handle(stop({ id: `of ${agentId}`, agentId }))
       await store.saveSwitch(switching({ agentId }))
     }
+    await store.happened([happened({ agentId: 'agent-2' }), happened()])
     await store.onlyAgents(['agent-2', 'agent-3'])
-    const { picks, handled, switches } = kept()
-    expect([picks, handled, switches].map((list) => list.map((each: { agentId: string }) => each.agentId))).toEqual([['agent-2'], ['agent-2'], ['agent-2']])
+    const { picks, handled, switches, events, seq } = kept()
+    expect([picks, handled, switches, events].map((list) => list.map((each: { agentId: string }) => each.agentId))).toEqual([['agent-2'], ['agent-2'], ['agent-2'], ['agent-2']])
+    expect(seq).toBe(2)
   })
 
   it('256 agents at most, the newest', async () => {

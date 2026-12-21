@@ -183,6 +183,14 @@ curl -fsSL https://raw.githubusercontent.com/autonomous-ai/openharness/main/plug
         from inside a harness.</td></tr>
       <tr><td><code>harness close NAME [--now]</code></td><td>Save its screen and stop it. Its conversation is kept, and
         the person can resume it. Refused while it is working, unless <code>--now</code>.</td></tr>
+      <tr><td><code>harness accounts [--next claude]</code></td><td>The person's Claude Code and Codex accounts, by label:
+        how much of their limits is used, when each resets, and which harnesses run on each. <code>--next</code> gives
+        the one to go to now. Read it before heavy work, and start several harnesses on different accounts, with
+        <code>harness new claude --account LABEL</code>. <code>harness accounts --help</code> says what to do at a
+        limit.</td></tr>
+      <tr><td><code>harness switch [NAME] --account LABEL</code></td><td>Move a Claude Code agent to another of those
+        accounts, in the same conversation; without a name, you. Codex agents can't be switched yet: start a new one
+        on the account with room.</td></tr>
     </tbody>
   </table>
   </div>
@@ -292,11 +300,13 @@ harness new codex --machine mini ~/code/app --name train -- "Run the training sc
       <tr><td><code>harness_list</code></td><td><code>all?</code></td><td><code>harness ps</code></td></tr>
       <tr><td><code>harness_start</code></td><td><code>task</code>, <code>name</code>, <code>folder?</code> or
         <code>project?</code> (a new project for scratch or new work), <code>agent?</code> (<code>claude</code> or
-        <code>codex</code>), <code>machine?</code>, <code>tab?</code></td><td><code>harness new</code></td></tr>
+        <code>codex</code>), <code>account?</code>, <code>machine?</code>, <code>tab?</code></td><td><code>harness new</code></td></tr>
       <tr><td><code>harness_wait</code></td><td><code>names</code>, <code>any?</code>, <code>timeout_seconds?</code>
         (120 by default, 600 at most; if they are still working, call it again)</td><td><code>harness wait</code></td></tr>
       <tr><td><code>harness_read</code></td><td><code>name</code>, <code>chars?</code></td><td><code>harness show</code></td></tr>
       <tr><td><code>harness_close</code></td><td><code>name</code>, <code>now?</code></td><td><code>harness close</code></td></tr>
+      <tr><td><code>harness_accounts</code></td><td><code>next?</code>, <code>for?</code>, <code>machine?</code></td><td><code>harness accounts</code></td></tr>
+      <tr><td><code>harness_switch</code></td><td><code>account</code>, <code>name?</code>, <code>machine?</code></td><td><code>harness switch</code></td></tr>
       <tr><td><code>harness_send</code></td><td><code>to</code>, <code>text</code>; offered only when the server runs
         inside a harness, to any harness of its account while Agent Messages are on</td><td><code>harness send</code></td></tr>
     </tbody>

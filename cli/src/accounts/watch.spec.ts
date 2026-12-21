@@ -99,6 +99,8 @@ const saidAt = (at: number, words: string): string => {
 
 let root: string, path: string
 let stops: { found: FoundStop; row: AgentView }[], lines: string[], wrote: [agentId: string, at: number][]
+/** What was read, and when the stop it ended in was. */
+let reads: { row: AgentView; lines: readonly string[]; last: number | null }[]
 let follow: ReturnType<typeof createStopWatch>
 const row = (over: Partial<AgentView> = {}): AgentView => ({ agentId: 'agent-1', engine: 'claude', transcriptPath: path, ...over }) as AgentView
 const other = (over: Partial<AgentView> = {}): AgentView => row({ agentId: 'agent-2', transcriptPath: join(root, 'two', 'b.jsonl'), ...over })
@@ -110,7 +112,11 @@ beforeEach(() => {
   stops = []
   lines = []
   wrote = []
-  follow = createStopWatch({ onStop: (found, of) => { stops.push({ found, row: of }) }, onAsked: (...its) => { wrote.push(its) }, log: (line) => { lines.push(line) } })
+  reads = []
+  follow = createStopWatch({
+    onRead: (of, read, last) => { reads.push({ row: of, lines: read, last: last && last.at }) },
+    onStop: (found, of) => { stops.push({ found, row: of }) }, onAsked: (...its) => { wrote.push(its) }, log: (line) => { lines.push(line) },
+  })
 })
 afterEach(async () => {
   follow.close()
@@ -336,7 +342,7 @@ describe('a stop that comes while its agent is followed', () => {
     let told = 0
     const unhandled = vi.fn()
     process.on('unhandledRejection', unhandled)
-    const failing = createStopWatch({ onStop: () => { told++; return fails() }, onAsked: () => {}, log: (line) => { lines.push(line) } })
+    const failing = createStopWatch({ onRead: () => {}, onStop: () => { told++; return fails() }, onAsked: () => {}, log: (line) => { lines.push(line) } })
     failing.row(row())
     failing.row(other())
     await quiet()
@@ -354,6 +360,88 @@ describe('a stop that comes while its agent is followed', () => {
     expect(told).toBe(2)
     expect(unhandled).not.toHaveBeenCalled()
     expect(lines).toEqual(Array(2).fill('telling a stop failed · TypeError'))
+  })
+})
+
+describe('what a look read', () => {
+  it('is handed on before its stop is told, with that stop each time those lines are read, and none for lines that end in none', async () => {
+    clock(AT - MINUTE)
+    const watches = fakeWatches()
+    writeFileSync(path, BEFORE)
+    follow.row(row())
+    await quiet()
+    expect(reads).toEqual([{ row: row(), lines: BEFORE.split('\n'), last: null }])
+    appendFileSync(path, REFUSED)
+    watches[0].tell()
+    await quiet()
+    expect([reads.length, reads[1].last, stops.length]).toEqual([2, AT, 1])
+    appendFileSync(path, AFTER)
+    watches[0].tell()
+    await quiet()
+    expect([reads.length, reads[2].last]).toEqual([3, null])
+    // No change, nothing read.
+    watches[0].tell()
+    await quiet()
+    expect(reads).toHaveLength(3)
+    // Put in its place, as by a rename, it is read again: told already, it is still the last.
+    unlinkSync(path)
+    writeFileSync(path, BEFORE + REFUSED)
+    follow.row(row())
+    await quiet()
+    expect([reads[3].last, stops.length]).toEqual([AT, 1])
+  })
+
+  it('has a stop that is too old to tell, and none that is the source\'s of a fork', async () => {
+    clock(RESETS + HOUR)
+    fakeWatches()
+    writeFileSync(path, BEFORE + REFUSED)
+    writeFileSync(other().transcriptPath!, BEFORE + REFUSED)
+    follow.row(row())
+    follow.row(other({ forkedFrom: { agentId: 'agent-1' } as AgentView['forkedFrom'], registeredAt: AT + 1 }))
+    await quiet()
+    expect([reads.map(({ last }) => last), stops]).toEqual([[AT, null], []])
+  })
+})
+
+describe('a look that is asked for', () => {
+  it('reads what the file has gained by then, with no quiet and no event, and ends once it has', async () => {
+    clock(AT - MINUTE)
+    fakeWatches()
+    writeFileSync(path, BEFORE)
+    follow.row(row())
+    await quiet()
+    appendFileSync(path, REFUSED)
+    await follow.lookNow(['agent-1', 'agent-2'])
+    expect(stops).toEqual([{ found: fiveHour, row: row() }])
+    const before = asked().length
+    await follow.lookNow([])
+    expect(asked()).toHaveLength(before)
+  })
+
+  it('waits for one that is under way, and looks once more after it', async () => {
+    clock(AT - MINUTE)
+    const watches = fakeWatches()
+    writeFileSync(path, BEFORE)
+    follow.row(row())
+    const read = holding('read', path)
+    await vi.advanceTimersByTimeAsync(QUIET_MS)
+    await read.waits
+    appendFileSync(path, REFUSED)
+    let over = false
+    const looks = follow.lookNow(['agent-1']).then(() => { over = true })
+    await new Promise((resolve) => setImmediate(resolve))
+    expect([over, stops]).toEqual([false, []])
+    read.answer()
+    await looks
+    expect([stops.length, watches.length]).toEqual([1, 1])
+  })
+
+  it('of one whose file is not there, or that has ended, is over at once', async () => {
+    follow.row(row())
+    await follow.lookNow(['agent-1'])
+    follow.ended('agent-1')
+    await follow.lookNow(['agent-1'])
+    expect([reads, stops, lines]).toEqual([[], [], []])
   })
 })
 
@@ -413,7 +501,7 @@ describe('a refusal written while the read of its message is still going', () =>
       identity: async () => ({ state: 'in', key, email: null, organization: null, plan: null }),
       changed: (agentId) => { told.push(choices.at(agentId)?.stop.at ?? null) }, cooled: () => {}, allLimited: () => {},
     })
-    const both = createStopWatch({ onStop: (...its) => { made.push(choices.stopped(...its)) }, onAsked: choices.asked, log: (line) => { lines.push(line) } })
+    const both = createStopWatch({ onRead: () => {}, onStop: (...its) => { made.push(choices.stopped(...its)) }, onAsked: choices.asked, log: (line) => { lines.push(line) } })
     try {
       writeFileSync(file, text(turn(engine, 0)))
       both.row(row({ engine, transcriptPath: file }))
@@ -552,7 +640,7 @@ describe('a stop already there as an agent is first followed', () => {
     }],
     ['the service started again', async () => {
       follow.close()
-      follow = createStopWatch({ onStop: (found, of) => { stops.push({ found, row: of }) }, onAsked: () => {}, log: () => {} })
+      follow = createStopWatch({ onRead: () => {}, onStop: (found, of) => { stops.push({ found, row: of }) }, onAsked: () => {}, log: () => {} })
       return old()
     }],
   ])('with no reset, told before %s, is not told again', async (_, again) => {
@@ -1262,6 +1350,7 @@ describe('a log that throws, or a disk that rejects with anything', () => {
       clock(AT - MINUTE)
       fakeWatches()
       const told: string[] = [], failing = createStopWatch({
+        onRead: () => {},
         onAsked: () => {},
         onStop: (_found, { agentId }) => { told.push(agentId) }, log: () => { throw new Error('the log is closed') },
       })
@@ -1281,6 +1370,7 @@ describe('a log that throws, or a disk that rejects with anything', () => {
     clock(AT - MINUTE)
     const watches = fakeWatches(), told: string[] = []
     const failing = createStopWatch({
+      onRead: () => {},
       onAsked: () => {},
       onStop: ({ quota }) => { told.push(quota.kind); throw new Error() }, log: () => { throw new Error('the log is closed') },
     })
@@ -1423,7 +1513,7 @@ describe('an end', () => {
   })
 
   it('the agent\'s end as its stop is told leaves no watch and no timer', async () => {
-    const ending = createStopWatch({ onStop: (found, of) => { stops.push({ found, row: of }); ending.ended(of.agentId) }, onAsked: () => {}, log: () => {} })
+    const ending = createStopWatch({ onRead: () => {}, onStop: (found, of) => { stops.push({ found, row: of }); ending.ended(of.agentId) }, onAsked: () => {}, log: () => {} })
     ending.row(row())
     await quiet()
     expect([stops.length, open(watches), vi.getTimerCount()]).toEqual([1, [], 0])

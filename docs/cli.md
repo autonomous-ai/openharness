@@ -285,9 +285,93 @@ the tab is full (a tab holds 128 harnesses), or the tab is shared with another a
 it. With no `--tab`, a harness an agent starts opens in the agent's tab, on this computer or another (`--machine`): the
 first tab showing the agent that has room. It is refused when every such tab is full.
 
+A new Claude Code or Codex harness starts on the [account](#accounts) in use on its machine, as the Desktop's do, also from
+an agent's shell that is on another, and `harness ensure`'s new one too. The machine is asked for it, and asked again while
+its accounts service is starting, 10 s at most in all. With no answer by then the harness starts on System default, and
+stderr says so: `Couldn't read the accounts on Mac Studio, so reviewer starts on System default.` `--json` of both commands
+then has `"accountUnread": true`. A Harness from before accounts starts it there without a word. When the folder of the
+account in use is gone, nothing is started: `Work's folder is gone. Choose another account.` The folder is in nothing either
+command prints.
+
+`--account <label>` starts it on that account instead, by the label `harness accounts` gives on the machine it starts on
+(`System default`, the name you gave it, or `Account 2`); `harness_start` takes it as `account`. The machine reads the account
+as it is now, 30 s at most, and is asked again while its accounts service is starting. No other account takes its place:
+refused, nothing is started, and `--json` has the `code`.
+
+| `code` | When | Exit |
+|---|---|---|
+| `UNKNOWN_ACCOUNT` | No account has that label, or it has an `@`: an email is never sent, nor said again | 1 |
+| `SAME_LABEL` | Two accounts have it | 5 |
+| `SIGNED_OUT` | Signed out, on an API key, its folder is gone, or it is being removed | 5 |
+| `NO_ROOM` | At its limit | 5 |
+| `NO_ACCOUNTS` | The agent is not Claude Code or Codex | 5 |
+| `NOT_YOURS` | The machine is another account's, shared with you | 5 |
+| `UNSUPPORTED` | The machine's Harness is too old | 1 |
+| `BUSY`, `SERVICE_UNAVAILABLE`, `SERVICE_FAILED`, `INTERNAL` | The account could not be read: try again | 1 |
+
 `harness ps`, `show`, `wait`, `watch` and `close` take `--machine <name>` too, to read, wait for or close a
 harness on another of your machines: `harness new claude --machine office --name check -- …`, then
 `harness wait --machine office check` and `harness show --machine office check`.
+
+`harness accounts` (`harness_accounts`) says the Claude Code and Codex [accounts](#accounts) on each of the person's
+machines, by their labels alone, never an email: how much of the 5-hour and the weekly limit is used, when each resets,
+and which harnesses run on each. Each machine has 10 s, and 32 others are asked at most. To an agent it ends with the step
+for a harness that stands at a limit. `--next <claude|codex>` gives the one account to go to now, for you, for the harness
+`--for` names, or for a new one. It moves nothing and keeps no place; with none that has room it says the first reset and
+exits 1. `harness accounts --help` ends with the guide for agents: heavy work, a limit, several agents, every account
+spent. The skill has the same.
+
+```
+{"you", "machines": [{"machine", "current", "state": "ok" | "unreachable" | "unsupported" | "refused" | "failed" | "not_asked",
+  "detail"?, "engines"?: [{"engine", "accounts": [{"label", "state", "fiveHour", "week", "readAt", "limited", "limitedModels",
+  "agents", "moreAgents", "newAgents", "yours"}]}]}], "otherMachines"?, "next"}
+{"machine", "engine", "after", "next", "firstReset", "code"?: "NONE_HAS_ROOM"}                      with --next
+```
+
+`harness switch [<name>] --account <label>` (`harness_switch`) moves a Claude Code agent to another account on its machine,
+in the same pane and conversation, as the person's own [switch](#accounts) does. With no name it moves the agent that asks,
+when its turn ends, and then tells it to go on. Nothing asks the person first: Claude Code and Codex run both commands and
+both tools without a question. Anthropic or OpenAI may see moving at a limit as avoiding it, and lock an account. Codex
+agents can't be switched yet: nobody has seen a real one go on with a conversation from another account's folder. A new one
+starts there with `harness new codex --account <label>`.
+
+An agent that works is moved when its turn ends, within 30 minutes, and an answer comes within 25 s: `harness wait` says how
+it ended. It ends no background commands and touches no unsent text: either refuses it. An agent may move one agent once in 10 minutes,
+unless that one is at its limit. The person always may, and their switch goes first.
+
+`--json` answers `{"agent", "result", "from", "account", "code"?, "detail"?, "next"?}`, with `result` one of `switched`,
+`already_there`, `waiting`, `switching`, `went_back` and `refused`. The last two have the `code`:
+
+| `code` | When | Exit |
+|---|---|---|
+| `UNKNOWN_ACCOUNT` | No account has that label, or it has an `@` | 1 |
+| `SAME_LABEL`, `SIGNED_OUT`, `NO_ROOM` | As for `harness new --account` | 5 |
+| `CODEX_STAYS` | A Codex agent: the line says how to start a new one there | 5 |
+| `NO_ACCOUNTS` | Another engine, an API key, a local or API model | 5 |
+| `DRAFT`, `COMMANDS` | It has unsent text, or background commands that would stop | 5 |
+| `TOO_SOON` | An agent moved it less than 10 minutes ago | 5 |
+| `ALREADY` | The person's own switch is under way | 5 |
+| `TWO_PANES` | Its conversation is open in another pane | 5 |
+| `NOT_YOURS`, `NOT_RUNNING` | It is a guest's or another account's, or it was closed | 5 |
+| `NOT_IN_PANE` | No name, and not in a Harness pane | 2 |
+| `WENT_BACK`, `LAB_REFUSED` | The account did not start, so it is where it was; or the engine's maker refused the conversation there | 1 |
+| `BUSY`, `DISK`, `OTHER_COPY`, `CANCELLED`, `UNSURE`, `STOPPED` | It did not go through: the line says why | 1 |
+| `UNSUPPORTED` | The machine's Harness is too old | 1 |
+
+What the other commands say of accounts, by label, where the machine's service answers in 2 s:
+
+- **`harness ps`** has a column `ACCOUNT` once a harness runs on an account other than System default. **`harness show`** has
+  the lines `account:` and `limit:`, on System default only at a limit with another account to go to.
+- **`--json` of `ps`, `show` and `wait`** has `account` (`null`: on none; left out: not known), `limit`
+  (`{"window": "5h" | "week" | "model" | "other", "model"?, "resetsAt", "next"}`, `next` the account with room) and
+  `switching` (`{"to", "by": "tap" | "agent" | "auto", "waits"?: "turn" | "queue"}`, `waits` until the agent is touched: for
+  its turn to end, or in the queue behind other switches), each only where there is one.
+- **`harness wait`** ends with exit 3 for a harness that stopped at a limit, with the next step: `harness switch`, or for
+  Codex `harness new codex --account <label>`, or the first reset to tell the person. One that is being switched is waited
+  for until it is done on the other account; while the switch only waits, a question, a stop or a close ends the wait as
+  ever, and so does an agent whose switch waits for its turn to end though it has been idle for 2 minutes. `--json` has `accountEvents`, what happened meanwhile, and `lastSwitch`.
+- **`harness watch`** has three events more: `limit` (then `needs_person`, unless it is being switched), `switched` (`from`,
+  `to`, `by`) and `not_switched` (the same, and `why`).
 
 `harness close <name>`, run by the person, is refused while the harness is working or waiting for the person, unless
 `--now`, before anything is asked. It first asks the computer the harness runs on how many live harnesses it started,
@@ -442,6 +526,8 @@ Yours: <open> open · <starts> of <max starts> starts in the last <minutes> minu
 When its tab is full, the second line is `Can start harnesses: only in another tab.`, with why and how.
 
 Run by the person, it prints the first line only: `You: the person, on <machine>.`
+
+A tool of `harness mcp` refuses an argument it doesn't have or of another type, says which, and does nothing.
 
 Every agent verb ends with what to run next, in one shape (`--json` gives the same as `next`, and `new` and `close`
 add `effect`, what changed):
