@@ -369,6 +369,9 @@ const cancelled = ({ result }: Job): boolean => result === CANCELLED
 
 /** How long after its printed page Claude's localhost one may still be on its way from BROWSER. */
 export const LOCAL_PAGE_WAIT_MS = 3_000
+/** How long the opaque page waits for it: never sent alone, it has no code page to fall back on. Claude Code 2.1.353 on a
+ *  MacBook Pro handed BROWSER its page 3.6 s after printing the opaque one (#5844). */
+export const OPAQUE_PAGE_WAIT_MS = 30_000
 
 /** What a request for an account does with a sign-in. One with none of these asks how the last one stands. */
 const DOES = ['operationId', 'start', 'callback', 'code', 'device', 'cancel'] as const
@@ -564,7 +567,7 @@ export class EngineSignIns {
     if (job.result.state !== 'starting' || !job.codeUrl) return
     const local = job.login.page?.() ?? null
     // With no BROWSER, no localhost page is on its way, and the code page is not held back for one (#5390).
-    if (!local && job.login.page && this.now() - job.codeAt < LOCAL_PAGE_WAIT_MS) return
+    if (!local && job.login.page && this.now() - job.codeAt < (job.opaque ? OPAQUE_PAGE_WAIT_MS : LOCAL_PAGE_WAIT_MS)) return
     // The phone opens the localhost page first, so it is checked and sent as the printed one is (#5366).
     const checked = local && loopbackRedirectOf(local) ? signInPage('claude', local, 'browser')
       : job.opaque ? { refused: 'unconfirmed' as const } : { page: job.codeUrl }
