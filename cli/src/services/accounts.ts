@@ -587,6 +587,9 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
       return { ok: true }
     }
     if (action !== 'back' && (action !== 'switch' || !isText(to))) return INVALID
+    const engine = running.get(agentId)?.engine
+    // A tap is judged by its choice as made again for what came before it, as a change of the order: not by the one it replaces.
+    if (action === 'switch' && isEngine(engine)) await choices.made(engine)
     const row = running.get(agentId), choice = choices.at(agentId)
     if (action === 'back') {
       const was = switcher.state(agentId)

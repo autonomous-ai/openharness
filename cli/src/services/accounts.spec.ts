@@ -1262,7 +1262,7 @@ describe('an agent that stops at its limit', () => {
         const id = await offeredOne(reads())
         expect(last()).toEqual(offered())
         await order('third', 'spare', 'work')
-        await soon(() => expect(last()).toEqual(THIRD()))
+        // At once, while the choice is being made again: a tap is judged by the one the order makes, not by the one before.
         expect(await tap(id, {}, asker)).toEqual({ error: 'STALE_OFFER' })
         await settled()
         stays()
