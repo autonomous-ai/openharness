@@ -308,6 +308,8 @@ A second failure is a real failure. A recorded flaky test is still a bug: its ow
 | `preserves native arguments, first messages and healthy installer effects` (`cli/src/engines/nativeLaunchCompatibility.golden.spec.ts`): timed out at 17 s with the Mac Studio's load near 20, on a PR that changes no engine launch (#5821); 2 of 2 alone | `cli-core`, run locally on a Mac | 2026-12-21 | #5821 at `8e25e4496e` |
 | `reads a message with its parts as one unit: its data once, its parts in order, never split` (`cli/src/lib/sqlitePage.spec.ts`): timed out at 32 s with the Mac Studio's load near 16, on a PR that changes no store (#5821); 9 of 9 alone | `cli-core`, run locally on a Mac | 2026-12-21 | #5821 at `8e25e4496e` |
 | `requires exactly one watch from the selected payload version, keeping one result an array` (`cli/src/scripts/windowsCiChecks.spec.ts`, `check-install.ps1`): `spawnSync powershell.exe ETIMEDOUT`, on a PR that changes no Windows code (#5846) | `windows-pty` (x64) | 2026-12-21 | [50745901046](https://github.com/autonomous-ai/openharness/actions/runs/50745901046) (attempt 2) |
+| `codex: … its server refuses the conversation at the first turn` (`cli/e2e/accountSwitch.e2e.ts`): 60 s with no `refused` frame after `error` and `turn_ended`, on `main` at `bc5ce5460d`; passed at `537a7c9dcc` (#5860) | `cli-e2e` (shard 10) | 2026-12-21 | [50757581457](https://github.com/autonomous-ai/openharness/actions/runs/50757581457) |
+| `not started: a Codex at its limit rings the dial once` (`cli/e2e/accountsEdge.e2e.ts:110`): the first `needs` frame with the row had no ring, on `main` at `bc5ce5460d` (#5860) | `cli-e2e` (shard 2) | 2026-12-21 | [50757581457](https://github.com/autonomous-ai/openharness/actions/runs/50757581457) |
 
 ### Suite details
 
