@@ -135,13 +135,20 @@ describe('the process table the devices read on macOS', () => {
     const node = realpathSync(process.execPath)
     const titled = `process.title = ${JSON.stringify(`${node} 127.0.0.1:63834`)}; setTimeout(() => {}, 60_000)`
     const children = [spawn(node, ['-e', 'setTimeout(() => {}, 60_000)']), spawn(node, ['-e', titled])]
+    // And one on a terminal of its own, so a terminal's device is read whether the run has a terminal or none (#5859).
+    const onTerminal = spawn('script', ['-q', '/dev/null', node, '-e', 'setTimeout(() => {}, 60_000)'], { stdio: 'ignore' })
+    let terminal: number | undefined
     try {
       // Until `ps` shows each child as it will be read: the second with its new title.
       for (const deadline = Date.now() + 10_000; ;) {
         const shown = execFileSync('ps', ['-o', 'pid=,args=', '-p', children.map((child) => child.pid).join(',')], { encoding: 'utf8' })
         // Its `-e` script holds the address too, so the line counts only once `-e` is gone from it: the title is set.
         const lines = shown.trim().split('\n')
-        if (lines.length === 2 && lines.some((line) => line.includes(' 127.0.0.1:63834') && !line.includes(' -e '))) break
+        // The program `script` started, once it is on its terminal.
+        terminal ??= execFileSync('ps', ['-axo', 'pid=,ppid=,tty='], { encoding: 'utf8' }).split('\n')
+          .map((line) => line.trim().split(/\s+/)).find(([, parent, tty]) => Number(parent) === onTerminal.pid && tty.startsWith('ttys'))
+          ?.map(Number)[0]
+        if (terminal && lines.length === 2 && lines.some((line) => line.includes(' 127.0.0.1:63834') && !line.includes(' -e '))) break
         if (Date.now() > deadline) throw new Error(`the children never showed as started: ${shown}`)
         await new Promise((resolve) => setImmediate(resolve))
       }
@@ -159,7 +166,7 @@ describe('the process table the devices read on macOS', () => {
       expect({ ...titled, commandPath: undefined }).toEqual({ ...said, commandPath: undefined })
       // Parents and terminals of its own processes alone: another on this Mac may lose its parent, or leave its
       // terminal, between one read and the next (#5859).
-      const ours = [process.pid, plain!.pid, titled!.pid]
+      const ours = [process.pid, plain!.pid, titled!.pid, terminal]
       const ttys = new Map(execFileSync('ps', ['-o', 'pid=,tty=', '-p', ours.join(',')], { encoding: 'utf8' }).trim().split('\n')
         .map((line): [number, string] => [Number(line.trim().split(/\s+/)[0]), line.trim().split(/\s+/)[1]]))
       for (const pid of ours) {
@@ -167,8 +174,10 @@ describe('the process table the devices read on macOS', () => {
         expect(row.parentPid, String(pid)).toBe(theirs.get(pid)!.parentPid)
         expect(row.tty ?? '??', String(pid)).toBe(ttys.get(pid))
       }
+      expect(mine.find((one) => one.pid === terminal)!.tty).toMatch(/^ttys\d{3}$/)
     } finally {
-      for (const child of children) child.kill()
+      for (const child of [...children, onTerminal]) child.kill()
+      if (terminal) process.kill(terminal)
     }
   })
 })
