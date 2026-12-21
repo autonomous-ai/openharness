@@ -98,7 +98,10 @@ class AgentAccountState {
     // A switch that went through asks nothing, and its line stayed until the agent's next turn ended (#5852). This
     // release's daemon sends none; an older one's is none here too.
     // One a Now made stays: the agent rests at its prompt, as its turn was stopped (#5869).
-    if (show == AgentAccountShow.moved && why == null && value['stoppedTurn'] != true) return null;
+    if (show == AgentAccountShow.moved &&
+        why == null &&
+        value['stoppedTurn'] != true)
+      return null;
     final commands = _number(value['commands']) ?? 0;
     final survivors = _number(value['survivors']) ?? 0;
     return AgentAccountState(
