@@ -1,3 +1,4 @@
+import collections
 import copy
 import hashlib
 import importlib.util
@@ -118,28 +119,38 @@ UNFOLLOWED = re.compile(r"""\bimport\s*\((?!\s*(?:'[^']*'|"[^"]*"|`(?:[^`$]|\$(?
                         r"""|\bcreateRequire\b|\bimport\.meta\.resolve\b""")
 
 
+def loads(root, path):
+    """The files `path` loads by a relative path when run (LOADED), and each load it could not follow, as 'file: what':
+    a form it does not read, a relative path that names no file, or one into node_modules, an installed package's file,
+    which is reported whether the package is installed or not, so what is reported is the same on every checkout."""
+    text = (root / path).read_text()
+    read = {match.end() for pattern in (LOADED, TYPE_ONLY) for match in pattern.finditer(text)}
+    unread = [*UNFOLLOWED.finditer(text), *(match for match in RELATIVE_FROM.finditer(text) if match.end() not in read)]
+    files, unfollowed = [], [f"{path}: {text[match.start():match.start() + 60].splitlines()[0]}" for match in unread]
+    for groups in LOADED.findall(text):
+        spec = next(group for group in groups if group)
+        if "node_modules" in spec.split("/"):
+            unfollowed.append(f"{path}: {spec} is an installed package's")
+        elif found := imported(root, path, spec):
+            files.append(found)
+        else:
+            unfollowed.append(f"{path}: {spec} names no file")
+    return files, unfollowed
+
+
 def runtime_imports(root, source):
     """The source and every file it loads when run, through the relative imports and re-exports of each in turn: not a
-    type-only one, which TypeScript's loaders (tsx, vitest) erase. With it, each load it could not follow, as
-    'file: what': a relative path that names no file, or a form it does not read, so a missed file fails, not passes."""
+    type-only one, which TypeScript's loaders (tsx, vitest) erase. With it, each load it could not follow (loads), so a
+    missed file fails, not passes."""
     seen, todo, unfollowed = set(), [source], []
     while todo:
         path = todo.pop()
         if path in seen:
             continue
         seen.add(path)
-        text = (root / path).read_text()
-        read = {match.end() for pattern in (LOADED, TYPE_ONLY) for match in pattern.finditer(text)}
-        unread = [*UNFOLLOWED.finditer(text),
-                  *(match for match in RELATIVE_FROM.finditer(text) if match.end() not in read)]
-        unfollowed += [f"{path}: {text[match.start():match.start() + 60].splitlines()[0]}" for match in unread]
-        for groups in LOADED.findall(text):
-            spec = next(group for group in groups if group)
-            found = imported(root, path, spec)
-            if found:
-                todo.append(found)
-            else:
-                unfollowed.append(f"{path}: {spec} names no file")
+        files, unread = loads(root, path)
+        todo += files
+        unfollowed += unread
     return seen, unfollowed
 
 
@@ -170,23 +181,82 @@ def vitest_glob(pattern):
                               for part in re.split(r"(\*\*/|\*)", pattern)) + r"\Z")
 
 
-def windows_spec_imports(root):
+# The loads of the specs windows.yml runs that windows_spec_imports cannot read, each as loads reports it: none hides a
+# module a spec runs. Exact, each as often as it occurs: a new one, or one that no longer occurs, fails the walk.
+WINDOWS_SPEC_UNREAD = (
+    # A folder by new URL, a root a spec runs or reads from: no module.
+    "cli/src/devices/codexPluginTrust.spec.ts: ../../../plugins/harness-device names no file",
+    "cli/src/devices/codexPluginTrust.spec.ts: ../../../plugins/harness-device names no file",
+    "cli/src/harnessDevicePlugin.spec.ts: ../.. names no file",
+    "cli/src/lib/tied.spec.ts: ../.. names no file",
+    "cli/src/lib/uninstall/removal.real.spec.ts: ../../.. names no file",
+    "cli/src/lib/windows/claudeLists.windows.real.spec.ts: ../../.. names no file",
+    "cli/src/lib/windows/codexQueue.windows.real.spec.ts: ../../.. names no file",
+    "cli/src/lib/windows/dataFolderClaim.real.spec.ts: ../../.. names no file",
+    "cli/src/lib/windows/engineAccount.windows.real.spec.ts: ../../.. names no file",
+    "cli/src/lib/windows/engineProcess.windows.real.spec.ts: ../../.. names no file",
+    "cli/src/lib/windows/noWindow.spec.ts: ../.. names no file",
+    "cli/src/lib/windows/oneshot.windows.real.spec.ts: ../../.. names no file",
+    "cli/src/lib/windows/powershellModules.spec.ts: ../.. names no file",
+    "cli/src/lib/windows/providerMove.windows.real.spec.ts: ../../.. names no file",
+    "cli/src/lib/windows/systemProgram.spec.ts: ../.. names no file",
+    # A scratch folder by new URL, which the spec writes into.
+    "cli/src/messages/command.windows.spec.ts: ../.tmp/ names no file",
+    # tsx's loader by new URL, for a child process: an installed package, no file of the repository.
+    "cli/src/lib/engineCommand.spec.ts: ../../node_modules/tsx/dist/loader.mjs is an installed package's",
+    "cli/src/lib/engineRuns.spec.ts: ../../node_modules/tsx/dist/loader.mjs is an installed package's",
+    "cli/src/lib/fileLock.spec.ts: ../../node_modules/tsx/dist/loader.mjs is an installed package's",
+    "cli/src/lib/windows/engineCommand.windows.real.spec.ts: ../../../node_modules/tsx/dist/loader.mjs is an installed "
+    "package's",
+    # An import() in a child process's script, of a module the spec names by new URL, which the walk reads: the
+    # variable named is that URL.
+    "cli/src/cable/windowsSerial.spec.ts: import(${JSON.stringify(source)})",
+    "cli/src/deviceClaude/codexTurn.spec.ts: import(${JSON.stringify(reader)})",
+    "cli/src/lib/engineCommand.spec.ts: import(${JSON.stringify(SOURCE)})",
+    "cli/src/lib/engineRuns.spec.ts: import(${JSON.stringify(SOURCE)})",
+    "cli/src/lib/fileLock.spec.ts: import(${JSON.stringify(SOURCE)})",
+    "cli/src/lib/windows/claudeLists.windows.real.spec.ts: import(${q(LISTS)})",
+    "cli/src/lib/windows/claudeLists.windows.real.spec.ts: import(${q(PROCESS)})",
+    "cli/src/lib/windows/codexQueue.windows.real.spec.ts: import(${q(QUEUE)})",
+    "cli/src/lib/windows/engineAccount.windows.real.spec.ts: import(${JSON.stringify(ACCOUNT)})",
+    "cli/src/lib/windows/engineAccount.windows.real.spec.ts: import(${JSON.stringify(PROCESS)})",
+    "cli/src/lib/windows/engineCommand.windows.real.spec.ts: import(${JSON.stringify(RECORD)})",
+    "cli/src/lib/windows/engineCommand.windows.real.spec.ts: import(${JSON.stringify(SOURCE)})",
+    "cli/src/lib/windows/engineProcess.windows.real.spec.ts: import(${JSON.stringify(SOURCE)})",
+    "cli/src/lib/windows/oneshot.windows.real.spec.ts: import(${q(SOURCE)})",
+    "cli/src/lib/windows/providerMove.windows.real.spec.ts: import(${q(MOVES)})",
+    # createRequire, imported and called once to find tsx's path: a package, no file of the repository.
+    "cli/src/deviceClaude/codexTurn.spec.ts: createRequire } from 'node:module'",
+    "cli/src/deviceClaude/codexTurn.spec.ts: createRequire(import.meta.url).resolve('tsx')).href",
+    # A comment's words: "a fresh import (vi.resetModules)".
+    "cli/src/hookServer.wait.spec.ts: import (vi.resetModules).",
+)
+
+
+def windows_spec_imports(root, allowed=()):
     """Each tracked test file windows.yml runs, whatever its name, with the tracked files it imports directly but other
     test files. Vitest takes each of windows.yml's filters as a case-insensitive substring of a test file's path from
-    cli/, among the files cli/vitest.config.ts includes."""
+    cli/, among the files cli/vitest.config.ts includes. A load the walk cannot read (loads) could hide a module a spec
+    runs, so it raises unless `allowed` names it, as often as it occurs; one `allowed` names that does not occur raises
+    too, so no allowance outlives its load."""
     tracked = {path for path in git_fixture.git(root, "ls-files", "-z").split("\0") if path}
     include = [vitest_glob(glob) for glob in config_list((root / "cli/vitest.config.ts").read_text(), "include")]
     tests = {path for path in tracked if any(glob.match(posixpath.relpath(path, "cli")) for glob in include)}
     filters = [entry for listed in windows_yml_paths(root) for entry in listed]
-    imports = {}
+    imports, unread = {}, []
     for spec in sorted(path for path in tests
                        if any(entry.lower() in posixpath.relpath(path, "cli").lower() for entry in filters)):
-        found = set()
-        for groups in LOADED.findall((root / spec).read_text()):
-            path = imported(root, spec, next(group for group in groups if group))
-            if path in tracked and path not in tests:
-                found.add(path)
-        imports[spec] = found
+        files, unfollowed = loads(root, spec)
+        imports[spec] = {path for path in files if path in tracked and path not in tests}
+        unread += unfollowed
+    new, stale = collections.Counter(unread) - collections.Counter(allowed), \
+        collections.Counter(allowed) - collections.Counter(unread)
+    if new or stale:
+        raise ValueError("a Windows spec loads these by a form or path the walk cannot read: name the module by a "
+                         "literal path, or add the load to WINDOWS_SPEC_UNREAD with why it hides none:\n"
+                         + "\n".join(sorted(new.elements()))
+                         + "\nWINDOWS_SPEC_UNREAD allows these, which no spec loads any more: remove them:\n"
+                         + "\n".join(sorted(stale.elements())))
     return imports
 
 
@@ -1176,7 +1246,7 @@ class SelectionTests(unittest.TestCase):
         # imports is listed from its walk; WINDOWS_SPEC_MODULE_NAMES names only what a spec in WINDOWS_SPECS tests
         # without importing it, which no other rule selects.
         full_checkout(self, "cli/src/core/agents/hostMove.ts")
-        imports = windows_spec_imports(REPOSITORY)
+        imports = windows_spec_imports(REPOSITORY, WINDOWS_SPEC_UNREAD)
         for spec, modules in planner.WINDOWS_SPEC_MODULE_NAMES.items():
             self.assertIn(spec, planner.WINDOWS_SPECS)
             for module in modules:
@@ -1217,7 +1287,7 @@ class SelectionTests(unittest.TestCase):
         # selects, so each is selected one way. On x64 alone, but Windows-only code (ptyHostBackend.ts), which runs on
         # arm64 too.
         full_checkout(self, "cli/src/lib/windows")
-        imports = windows_spec_imports(REPOSITORY)
+        imports = windows_spec_imports(REPOSITORY, WINDOWS_SPEC_UNREAD)
         # An empty walk would pass: a spec WINDOWS_SPECS names, and one only a folder takes, whatever its name.
         self.assertIn("cli/src/lib/daemonState.ts", imports.get("cli/src/lib/pidFileSettle.spec.ts", set()))
         self.assertIn("cli/src/lib/codexRateLimits.ts",
@@ -1267,7 +1337,8 @@ class SelectionTests(unittest.TestCase):
         # spec WINDOWS_SPECS names is walked as one its folders take, and a test file a spec imports is no module. A
         # re-export loads its module as an import does, and so does an import() of a literal in backticks. A vi.mock()
         # or vi.doMock() loads its module when its factory loads the original (ptyHostBackend.spec.ts runs
-        # paneEngineProcess.ts), in quotes or backticks, on its line or the next; a vi.unmock() loads nothing.
+        # paneEngineProcess.ts), in quotes or backticks, on its line or the next; a vi.unmock() loads nothing. A folder
+        # by new URL names no file: the walk reports it, allowed here.
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             spec = "cli/src/lib/windows/a.spec.ts"
@@ -1308,7 +1379,7 @@ class SelectionTests(unittest.TestCase):
                 (root / path).write_text(text)
             git_fixture.init(root)
             git_fixture.git(root, "add", "-A")
-            self.assertEqual(windows_spec_imports(root), {spec: {
+            self.assertEqual(windows_spec_imports(root, [f"{spec}: ../../.. names no file"]), {spec: {
                 "cli/src/lib/multi.ts", "cli/src/lib/mixed.ts", "cli/src/lib/effect.ts", "cli/src/lib/windows/here.ts",
                 "cli/src/loaded.ts", "cli/src/lib/dynamic.ts", "cli/src/lib/actual.ts", "store/tools/script.sh",
                 "cli/src/lib/reexported.ts", "cli/src/lib/ticked.ts", "cli/src/lib/mocked.ts",
