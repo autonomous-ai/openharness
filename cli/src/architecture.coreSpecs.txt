@@ -884,6 +884,7 @@ lib/terminalClose.real.spec.ts
 lib/terminalEnvironment.spec.ts
 lib/terminalHandoff.spec.ts
 lib/terminalRuntime.spec.ts
+lib/terminalStreamManager.respawn.spec.ts
 lib/terminalStreamManager.spec.ts
 lib/tmux.paneLookup.spec.ts
 lib/tmux.paneProcessTree.spec.ts

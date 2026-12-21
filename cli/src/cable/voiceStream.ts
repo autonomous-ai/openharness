@@ -15,11 +15,11 @@ export const STREAM_OPEN_MS = 3_000
 export const STREAM_READY_MS = 4_000
 /** From voice.end to a whole `done`. The backend's own finalize wait is 2 s, so a whole done lands before this. */
 export const STREAM_FINAL_MS = 2_500
-/** The longest and the largest clip the backend's fallback takes. They must match FALLBACK_MAX_MS, and FALLBACK_MAX_BYTES
- *  past its room for the header (backend/src/routes/voice.ts:64). Past either the route would ask Deepgram, which the
- *  stream already did, so the clip is not sent again. */
-const AGAIN_MAX_SECONDS = 305
-const AGAIN_MAX_BYTES = AGAIN_MAX_SECONDS * 16_000 * 2
+/** The longest and the largest clip the backend's fallback takes (FALLBACK_MAX_MS, and FALLBACK_MAX_BYTES past its room
+ *  for the header, in backend/src/routes/voice.ts): voiceStream.spec.ts fails when they differ. Past either the route
+ *  would ask Deepgram, which the stream already did, so the clip is not sent again. */
+export const AGAIN_MAX_SECONDS = 305
+export const AGAIN_MAX_BYTES = AGAIN_MAX_SECONDS * 16_000 * 2
 /** The word lags a turn keeps for its p50: about 25 minutes of partials, past the 615 s a turn may run. */
 const LAGS_MAX = 2_048
 /** The confirmed words a turn may hold, in characters: over 100 a second for all of its 615 s, where fast speech is about
