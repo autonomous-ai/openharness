@@ -19526,11 +19526,15 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
     // back, however long the start took. Counted from the first attach's reads, with the core's first view in.
     it('a time no row came back for goes 2 minutes after the first attach read the agents, not 2 minutes after the start', async () => {
       writeFileSync(FILE(), JSON.stringify({ v: 1, rows: [KEPT] }))
-      const { port } = devices({ core: bound() })
+      // The attach's read of the Claude app's store ends a second after the attach, as a disk under load made it (#5790).
+      let release!: () => void
+      const held = new Promise<void>((done) => { release = done })
+      const { port } = devices({ core: bound(), claudeAppStore: { ...emptyClaudeStore, folders: () => held.then(() => emptyClaudeStore.folders()) } })
       asked(port)
       await vi.advanceTimersByTimeAsync(10 * MINUTE)
       expect(keys()).toEqual(['q:h9', 'q:h1'])
       void seen.host.watching!(true)
+      setTimeout(release, 1_000)
       await vi.advanceTimersByTimeAsync(MINUTE)
       // A change within the 2 minutes writes the entry still waiting.
       asked(port, 'q_0d4f8b37')
