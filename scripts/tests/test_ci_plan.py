@@ -1322,6 +1322,40 @@ class SelectionTests(unittest.TestCase):
                 with self.subTest(pattern=pattern), self.assertRaises(ValueError):
                     vitest_glob(pattern)
 
+    def test_a_load_the_windows_spec_walk_cannot_read_fails_unless_allowed_exactly(self):
+        # A spec that loaded a module by a form the walk does not read (an import() of a variable), or by a path that
+        # names no file, listed nothing and passed: a change to that module planned no windows-e2e. It fails as it does
+        # in runtime_imports, unless allowed as runtime_imports reports it, and an allowed load that no longer occurs
+        # fails too. A path into node_modules is reported whether the package is installed or not, so the allow list is
+        # the same on every checkout.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            spec = "cli/src/lib/windows/a.spec.ts"
+            lines = ["const hidden = '../hidden.js'", "await import(hidden)",
+                     "const gone = new URL('../gone.ts', import.meta.url)",
+                     "const loader = new URL('../../../node_modules/tsx/dist/loader.mjs', import.meta.url)"]
+            workflow = (REPOSITORY / ".github/workflows/windows.yml").read_text()
+            for path, text in [(spec, "\n".join(lines) + "\n"), ("cli/src/lib/hidden.ts", "export {}\n"),
+                               ("cli/node_modules/tsx/dist/loader.mjs", "export {}\n"),
+                               (".github/workflows/windows.yml", workflow),
+                               ("scripts/ci-plan.py", "WINDOWS_SPECS = ('cli/src/lib/windows/',)\n"),
+                               ("cli/vitest.config.ts", "export default defineConfig({ test: { include: ['src/**/*.spec.ts'] } })\n")]:
+                (root / path).parent.mkdir(parents=True, exist_ok=True)
+                (root / path).write_text(text)
+            git_fixture.init(root)
+            git_fixture.git(root, "add", "-A")
+            unread = [f"{spec}: import(hidden)", f"{spec}: ../gone.ts names no file",
+                      f"{spec}: ../../../node_modules/tsx/dist/loader.mjs is an installed package's"]
+            with self.assertRaisesRegex(ValueError, re.escape(unread[0])):
+                windows_spec_imports(root)
+            for missing in unread:
+                with self.subTest(missing=missing), self.assertRaisesRegex(ValueError, re.escape(missing)):
+                    windows_spec_imports(root, [entry for entry in unread if entry != missing])
+            self.assertEqual(windows_spec_imports(root, unread), {spec: set()})
+            for stale in (f"{spec}: import(other)", unread[0]):
+                with self.subTest(stale=stale), self.assertRaisesRegex(ValueError, re.escape(stale)):
+                    windows_spec_imports(root, [*unread, stale])
+
     def test_every_spec_windows_yml_runs_selects_windows_end_to_end(self):
         # Vitest takes each name as a filter (filterFiles): a case-insensitive substring of a test file's path from cli/,
         # so 'src/lib/windows' also ran src/lib/windowSurfaces.spec.ts, which windows-e2e does not run on. A folder ends
