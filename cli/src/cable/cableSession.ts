@@ -690,8 +690,8 @@ export interface CableHost {
    *  recording that ended without its words being wanted; a host may ignore it. `options.fallback` asks the backend for
    *  its fallback transcriber, and the answer says whether one exists for this language (#5574). */
   transcribe(pcm: Buffer, sampleRate: number, lang: string, signal?: AbortSignal, options?: TranscribeOptions): Promise<Transcription>
-  /** Where a Pro's Talk turn streams as it is spoken (#5666), with the sign-in it carries; undefined, or absent, and the
-   *  turn goes in segments, as today. */
+  /** Where a Pro's Talk turn or a card's Reply streams as it is spoken (#5666), with the sign-in it carries; undefined,
+   *  or absent, and the turn goes in segments, as today. */
   voiceStreamDial?(lang: string, sampleRate: number): VoiceStreamDial | undefined
   /** Which agent the words belong to. Scored locally first; only a genuine tie should cost a network call. */
   route(transcript: string, agents: CableAgent[]): Promise<RouteDecision>
@@ -1088,9 +1088,9 @@ export class CableSession {
   /** `hello.glass` is `v1` with `hello.wake` `v1` (#5553): its glass turns off only when the computer locks, so it is sent a
    *  bare `sleep` then. A Pro without both keeps its own idle sleep and is sent nothing. */
   private glassOn = false
-  /** `hello.voiceStream` is `v1` (#5666): a Pro's Talk turn may stream to the backend; the Pro is sent only its final
-   *  text, as a batch turn's (#5804). Taken only with `hello.board` `pro`, so a Max build that says it by mistake keeps
-   *  its segments. */
+  /** `hello.voiceStream` is `v1` (#5666): a Pro's Talk turn or a card's Reply may stream to the backend; the Pro is sent
+   *  only its final text, as a batch turn's (#5804). Taken only with `hello.board` `pro`, so a Max build that says it by
+   *  mistake keeps its segments. */
   private voiceStreamOn = false
   /** This port's welcome named `ask` (#5643): its Pro's asks are taken from then on. */
   private asksOn = false
@@ -2691,11 +2691,12 @@ export class CableSession {
         if (!refusedAtDone) {
           const { rate, lang } = this.voice
           const transcribe: SegmentTranscriber = (pcm, signal, options) => this.host.transcribe(pcm, rate, lang, signal, options)
-          // A Talk turn, to the agent on the Pro's screen or routed (design §5.6): a card's Reply and every other purpose
-          // keep the segments. Widening the set is this one condition.
-          const talkTurn = !('replyId' in msg) && !formVoice && !searchVoice && !draftVoice && !questionVoice && !carryVoice &&
+          // A Talk turn, to the agent on the Pro's screen or routed, or a card's Reply, which carries no other purpose
+          // (`alone`, above): every other purpose keeps the segments (design §5.6, #5804). Widening the set is this one
+          // condition.
+          const streams = !formVoice && !searchVoice && !draftVoice && !questionVoice && !carryVoice &&
             !('selectionId' in msg) && !('cmd' in msg)
-          const dial = talkTurn && this.voiceStreamOn && this.greetedBoard === 'pro' ? this.host.voiceStreamDial?.(lang, rate) : undefined
+          const dial = streams && this.voiceStreamOn && this.greetedBoard === 'pro' ? this.host.voiceStreamDial?.(lang, rate) : undefined
           this.voiceSegments = dial
             ? new VoiceStream({ rate, lang, dial, transcribe, timer: realTimer, log: (line) => this.log(line) })
             : new VoiceSegments({ rate, lang, timer: realTimer, transcribe })

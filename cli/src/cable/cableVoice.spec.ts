@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -17,7 +17,7 @@ vi.mock('../config/env.js', async (original) => ({ env: {
 
 import { heardClip } from './__fixtures__/heardClip.js'
 import { CableDecoder, CableType, encodeCableFrame } from './cableFrame.js'
-import { DaemonCableHost, VOICE_STREAM_FILE, type CableHostWiring } from './cableHost.js'
+import { DaemonCableHost, type CableHostWiring } from './cableHost.js'
 import { CableSession, type CableAgent, type CableHost, type CablePort, type WindowRoute } from './cableSession.js'
 import { DeviceLine } from './deviceLine.js'
 import { DialLog } from './dialLog.js'
@@ -69,11 +69,10 @@ describe('cabled voice transcription', () => {
     expect((options?.body as Buffer).includes(Buffer.from('WAVE'))).toBe(true)
   })
 
-  // #5666: a Pro's Talk turn streams to the backend's socket, the token as its first subprotocol and never in the URL.
+  // #5666, #5804: every Pro's Talk turn streams to the backend's socket, the token as its first subprotocol and never in
+  // the URL; a host that cannot sign the socket gives none, and the turn goes in segments.
   it('the stream\'s dial: the backend socket with the turn\'s language, rate and environment, and the core\'s sign-in', async () => {
-    const file = join(mkdtempSync(join(tmpdir(), 'cable-stream-file-')), VOICE_STREAM_FILE)
-    writeFileSync(file, '')
-    const { host } = setup({ voiceStreamFile: file })
+    const { host } = setup()
     const dial = host.voiceStreamDial('vi', 16000)
     expect(dial?.url).toBe('wss://api.example.test/api/voice-stream-ws?lang=vi&sr=16000&autonomousEnv=prod')
     await expect(dial?.token({ force: true, failedToken: 'old' })).resolves.toBe('test-access-token')
@@ -82,27 +81,9 @@ describe('cabled voice transcription', () => {
     expect(host.voiceStreamDial('vi', 16000)).toBeUndefined()
   })
 
-  // A temporary test gate (#5666): streaming is off until the file is there, and each Talk turn looks again.
-  it('the pro-voice-stream file: none, no dial and no line; there, a dial and one line a turn; gone, none again', () => {
-    const file = join(mkdtempSync(join(tmpdir(), 'cable-stream-file-')), VOICE_STREAM_FILE)
-    const { host, log } = setup({ voiceStreamFile: file })
-    const streamLines = () => log.mock.calls.map(([line]) => line).filter((line) => line === 'cable: voice stream on (pro-voice-stream file)')
-    expect(host.voiceStreamDial('vi', 16000)).toBeUndefined()
-    expect(streamLines()).toEqual([])
-    writeFileSync(file, '')
-    expect(host.voiceStreamDial('vi', 16000)?.url).toContain('/api/voice-stream-ws?')
-    expect(host.voiceStreamDial('vi', 16000)).toBeDefined()
-    expect(streamLines()).toHaveLength(2)
-    rmSync(file)
-    expect(host.voiceStreamDial('vi', 16000)).toBeUndefined()
-    expect(streamLines()).toHaveLength(2)
-  })
-
-  it('the pro-voice-stream file that cannot be read is off, and so is a host given no path', () => {
-    const notAFolder = join(mkdtempSync(join(tmpdir(), 'cable-stream-file-')), 'plain')
-    writeFileSync(notAFolder, '')
-    expect(setup({ voiceStreamFile: join(notAFolder, VOICE_STREAM_FILE) }).host.voiceStreamDial('vi', 16000)).toBeUndefined()
-    expect(setup().host.voiceStreamDial('vi', 16000)).toBeUndefined()
+  it('no dial with no sign-in to hand the socket, or with the devices\' tests\' transcriber', () => {
+    expect(setup({ accessToken: undefined }).host.voiceStreamDial('vi', 16000)).toBeUndefined()
+    expect(setup({ transcribe: vi.fn() }).host.voiceStreamDial('vi', 16000)).toBeUndefined()
   })
 
   it('asks for the fallback with fallback=1, and reads whether the answer offers one (#5574)', async () => {
