@@ -38,7 +38,7 @@ afterAll(async () => { await on?.close() })
  *  real path is under System default's, and only its text names the account. */
 async function typedOnAccount(): Promise<{ agent: AccountAgent; before: Json }> {
   // One of Harness's own ran on that account before: its hooks are in the folder, and the daemon knows it.
-  const a = await on!.account('claude', { byHarness: true })
+  const a = await on!.account('claude')
   await AccountAgent.begin(on!, a)
   const agent = await AccountAgent.typed(on!, a), before = await agent.row()
   expect(before).toMatchObject({ engine: 'claude', claudeHome: null })
