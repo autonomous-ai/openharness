@@ -880,10 +880,12 @@ function loginAtTerminal(root: string, backendUrl: string, args: string[], paste
     const child = spawn('sh', ['-c', `cat ${quote(keyboard)} | ${script}`], { cwd: CLI_ROOT, env, stdio: ['ignore', 'ignore', 'ignore'] })
     const keys = createWriteStream(keyboard)
     keys.on('error', () => {})
-    keys.end(`${paste}\n`)
+    keys.write(`${paste}\n`)
     let stdout = ''
     let stderr = ''
-    createReadStream(out).on('data', (c) => { stdout += c.toString() })
+    // Apple's script writes ^D at once on end-of-input, ahead of a line it still queues, so the keyboard closes only
+    // once the CLI is done (#5857).
+    createReadStream(out).on('data', (c) => { stdout += c.toString() }).on('end', () => keys.end())
     createReadStream(err).on('data', (c) => { stderr += c.toString() })
     child.once('close', (status) => { keys.destroy(); resolve({ status, stdout, stderr }) })
   })
