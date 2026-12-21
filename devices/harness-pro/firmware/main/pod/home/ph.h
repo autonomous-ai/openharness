@@ -175,8 +175,8 @@ int ph_need_letter(ht_scene_t *, int top, int window, const char *text, const ht
 // under it, its choices (640 x 76 from x 40, y 306, 88 apart, to 558; the picked one as Reply, the rest as Clarify,
 // labels in ph_sb_26 cut to 600 px), the daemon's line in the 46 px under them (its cell y 563..599, centred in 558..604),
 // and Send alone (x 215; `Sending` while its pick is on its way; no hit until a choice is picked); dimmed as the
-// buttons are. Hits, in this order (arg the page's index, id the row id): the letter and the
-// name row (POD_A_NEED_OPEN), the choices (POD_A_NEED_PICK, arg the choice's index), the buttons, Dismiss
+// buttons are. Hits, in this order (arg the page's index, id the row id): the letter, with no `act` down to y 688
+// (#5823), and the name row (POD_A_NEED_OPEN), the choices (POD_A_NEED_PICK, arg the choice's index), the buttons, Dismiss
 // (POD_A_NEED_IGNORE; no row: arg 0, no id). Writes m->needs_lines. While
 // card.replying: ph_talk_scene for the kept engine and name alone.
 void ph_view_need(pod_out_frame_t *, const pod_nav_t *, pod_model_t *, uint32_t now_ms);

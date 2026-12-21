@@ -3023,6 +3023,21 @@ static void tap_pane_row(void) {
     CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "p2") && !strcmp(top()->agent, "a1"));
 }
 
+// Told `Tap to open`, a person taps the words, or the room between them and a short letter: the letter's own tap (#5823).
+static void tap_words_open(void) {
+    static const int AT[] = {400, 646};
+    for (unsigned i = 0; i < sizeof AT / sizeof AT[0]; i++) {
+        needs_fresh();
+        to_agent(0, 0);
+        const ht_need_t p = need_("p1", "a3", HT_NEED_PANE, 0, true);
+        feed(1, &p, 1000);
+        CHECK(pod_ui_needs_take(&U, 1000));
+        render(2000);
+        const pod_out_t o = tap_(360, AT[i], 2000);
+        CHECK(o.fx == POD_FX_AGENT_OPEN && !strcmp(o.agent, "a3") && !pod_ui_card_up(&U) && !strcmp(top()->agent, "a3"));
+    }
+}
+
 static void dead_time(void) {
     needs_fresh();
     to_agent(0, 0);
@@ -5063,6 +5078,7 @@ int main(void) {
     tap_letter_opens();
     card_band_tap_opens_no_room();
     tap_pane_row();
+    tap_words_open();
     dead_time();
     notices_row_opens_page();
     reply_tap();
