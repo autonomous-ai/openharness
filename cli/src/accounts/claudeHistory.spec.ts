@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, closeSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync, writeSync } from 'node:fs'
+import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, closeSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync, writeSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -159,6 +159,21 @@ describe('what the account held already (an earlier release, or an agent that ra
     expect(existsSync(join(home, 'todos.harness-merge'))).toBe(false)
   })
 
+  // Windows takes no mode that refuses a write.
+  it.skipIf(windows)('an entry that can\'t move leaves the rest moving: it waits beside for the next call', async () => {
+    put(source, 'todos/held/a.json', '[0]')
+    put(home, 'todos/held/b.json', '[1]')
+    put(home, 'todos/t9.json', '[9]')
+    chmodSync(join(source, 'todos', 'held'), 0o500)
+    try {
+      await share()
+      expect([read(source, 'todos/t9.json'), read(home, 'todos/t9.json'), leadsToSource('todos')]).toEqual(['[9]', '[9]', true])
+      expect(readdirSync(home).filter((name) => name.startsWith('todos.harness-merge'))).toEqual(['todos.harness-merge'])
+    } finally { chmodSync(join(source, 'todos', 'held'), 0o700) }
+    await share()
+    expect([read(source, 'todos/held/b.json'), existsSync(join(home, 'todos.harness-merge'))]).toEqual(['[1]', false])
+  })
+
   it('past what one call looks at, moves the rest at the next', async () => {
     vi.spyOn(HISTORY_LIMITS, 'entries', 'get').mockReturnValue(2)
     for (const n of [1, 2, 3, 4]) put(home, `todos/t${n}.json`, `[${n}]`)
@@ -198,11 +213,38 @@ describe('the prompts typed, set aside', () => {
     expect(read(source, 'history.jsonl')).toBe('{"p":"a"}\n{"p":"late"}\n')
   })
 
+  it.skipIf(windows)('one that can\'t be read leaves the prompts linked all the same, and waits', async () => {
+    put(home, 'history.jsonl.harness-merge', '{"p":"held"}\n')
+    chmodSync(join(home, 'history.jsonl.harness-merge'), 0o000)
+    try {
+      await share()
+      expect(leadsToSource('history.jsonl')).toBe(true)
+    } finally { chmodSync(join(home, 'history.jsonl.harness-merge'), 0o600) }
+    await share()
+    expect(read(source, 'history.jsonl')).toBe('{"p":"held"}\n')
+  })
+
   it('from calls cut short come in the order they were set aside, the tenth after the second', async () => {
     for (const [suffix, n] of [['', 1], ['-2', 2], ['-10', 10]] as const) put(home, `history.jsonl.harness-merge${suffix}`, `{"p":${n}}\n`)
     symlinkSync(join(source, 'history.jsonl'), join(home, 'history.jsonl'))
     await share()
     expect(read(source, 'history.jsonl')).toBe('{"p":1}\n{"p":2}\n{"p":10}\n')
+  })
+})
+
+describe('the prompts on Windows, a hard link with a record of it', () => {
+  it.runIf(windows)('without its record, made by no hard link: one that can\'t be written leaves the file the account\'s', async () => {
+    put(home, 'history.jsonl', '{"p":"own"}\n')
+    mkdirSync(join(home, 'history.jsonl.harness-link'))
+    await share()
+    expect([leadsToSource('history.jsonl'), read(home, 'history.jsonl')]).toEqual([false, '{"p":"own"}\n'])
+  })
+
+  it.runIf(windows)('linked with no record yet: the record is written', async () => {
+    await share()
+    rmSync(join(home, 'history.jsonl.harness-link'))
+    await share()
+    expect(existsSync(join(home, 'history.jsonl.harness-link'))).toBe(true)
   })
 })
 

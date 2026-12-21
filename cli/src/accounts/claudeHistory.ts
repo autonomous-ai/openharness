@@ -41,6 +41,8 @@ interface Merge {
   result: HistoryShare
   /** Entries still to look at. */
   budget: number
+  /** An entry that could not move, by why: it waits beside for the next call. */
+  held: (reason: string) => void
 }
 
 /** [home]'s history linked to [source]'s, System default's. Never rejects: a folder it could not do stays as it was, and is
@@ -49,7 +51,7 @@ export async function shareHistory({ home, source, number }: { home: string; sou
   const result: HistoryShare = { linked: 0, moved: 0, kept: 0, left: 0 }
   const why = new Map<string, number>()
   const leave = (reason: string): void => { result.left++; why.set(reason, (why.get(reason) ?? 0) + 1) }
-  const merge: Merge = { number, result, budget: HISTORY_LIMITS.entries }
+  const merge: Merge = { number, result, budget: HISTORY_LIMITS.entries, held: (reason) => { result.kept++; why.set(reason, (why.get(reason) ?? 0) + 1) } }
   try {
     // A folder that does not answer, as a network volume's, is asked no more this time (answered.ts).
     await answered(source, () => mkdir(source, { recursive: true, mode: 0o700 }))
@@ -62,7 +64,7 @@ export async function shareHistory({ home, source, number }: { home: string; sou
   } catch (error) { leave(errorKind(error)) }
   if (result.linked || result.moved || result.kept || result.left) {
     const reasons = [...why].map(([reason, count]) => ` · ${reason}${count > 1 ? ` ×${count}` : ''}`).join('')
-    console.log(`[accounts] claude history · linked ${result.linked} · moved ${result.moved} · kept ${result.kept}${result.left ? ` · left ${result.left}${reasons}` : ''}`)
+    console.log(`[accounts] claude history · linked ${result.linked} · moved ${result.moved} · kept ${result.kept}${result.left ? ` · left ${result.left}` : ''}${reasons}`)
   }
   return result
 }
@@ -84,7 +86,8 @@ function counted(outcome: Outcome, result: HistoryShare, leave: (reason: string)
 /** [own] made a link to [shared], its entries moved there first, as a history folder's: for a plugin's `data` folder
  *  (setup.ts). `linked`, `unchanged`, or why it stays as it is. */
 export function mergeIntoLink(own: string, shared: string): Promise<Outcome> {
-  return mergeInto(own, shared, { number: null, result: { linked: 0, moved: 0, kept: 0, left: 0 }, budget: HISTORY_LIMITS.entries })
+  const result = { linked: 0, moved: 0, kept: 0, left: 0 }
+  return mergeInto(own, shared, { number: null, result, budget: HISTORY_LIMITS.entries, held: () => { result.kept++ } })
 }
 
 async function mergeInto(own: string, shared: string, merge: Merge): Promise<Outcome> {
@@ -92,14 +95,22 @@ async function mergeInto(own: string, shared: string, merge: Merge): Promise<Out
   // What a call before left: clashes, or entries a call cut short had still to move.
   // Paths below are said from the top of the engine's folder: `projects/<project>/memory/<name>`.
   const top = basename(shared)
-  for (const waiting of await mergingBeside(own)) await drain(waiting, shared, merge, top)
+  const device = (await stat(shared, { bigint: true })).dev
+  for (const waiting of await mergingBeside(own)) {
+    // System default moved to another disk since: it goes back to being the account's own, whole.
+    if ((await stat(waiting, { bigint: true })).dev !== device) {
+      if (!await present(own)) await moveAside(waiting, own)
+      return 'another disk'
+    }
+    await drain(waiting, shared, merge, top)
+  }
   const there = await present(own)
   if (there?.isSymbolicLink()) return await sameTarget(own, shared) ? 'unchanged' : 'its own link'
   if (there && !there.isDirectory()) return 'not a folder'
   let waiting: string | undefined
   if (there) {
     // A file moves by a new name for its bytes, which another disk can't give.
-    if ((await stat(own, { bigint: true })).dev !== (await stat(shared, { bigint: true })).dev) return 'another disk'
+    if ((await stat(own, { bigint: true })).dev !== device) return 'another disk'
     waiting = await free(`${own}${MERGING}`)
     await moveAside(own, waiting)
   }
@@ -117,14 +128,17 @@ async function drain(from: string, to: string, merge: Merge, under = ''): Promis
   for (const name of (await readdir(from)).sort()) {
     if (merge.budget-- <= 0) return
     const [at, into, path] = [join(from, name), join(to, name), under ? `${under}/${name}` : name]
-    const item = await lstat(at, { bigint: true }), existing = await present(into)
-    if (!existing) {
-      if (await moveIn(at, into, item)) merge.result.moved++
-      else if (item.isDirectory() && (await present(into))?.isDirectory()) await drain(at, into, merge, path)
+    // One entry held, as a file another process locks, stops none of the rest.
+    try {
+      const item = await lstat(at, { bigint: true }), existing = await present(into)
+      if (!existing) {
+        if (await moveIn(at, into, item)) merge.result.moved++
+        else if (item.isDirectory() && (await present(into))?.isDirectory()) await drain(at, into, merge, path)
+        else merge.result.kept++
+      } else if (item.isDirectory() && existing.isDirectory()) await drain(at, into, merge, path)
+      else if (item.isFile() && existing.isFile()) await settle(at, into, item, existing, merge, path)
       else merge.result.kept++
-    } else if (item.isDirectory() && existing.isDirectory()) await drain(at, into, merge, path)
-    else if (item.isFile() && existing.isFile()) await settle(at, into, item, existing, merge, path)
-    else merge.result.kept++
+    } catch (error) { merge.held(errorKind(error)) }
   }
   if (!(await readdir(from)).length) await rmdir(from)
 }
@@ -173,7 +187,10 @@ async function moveIn(at: string, into: string, item: BigIntStats): Promise<bool
 async function sharePrompts(home: string, source: string): Promise<Outcome> {
   const [own, shared] = [join(home, PROMPTS), join(source, PROMPTS)]
   await appendFile(shared, '', { mode: 0o600 })
-  for (const waiting of await mergingBeside(own)) await drainPrompts(waiting, shared)
+  for (const waiting of await mergingBeside(own)) {
+    // One that can't be read now waits for the next call, and the link is made all the same.
+    try { await drainPrompts(waiting, shared) } catch (error) { console.log(`[accounts] claude history · prompts wait · ${errorKind(error)}`) }
+  }
   const there = await present(own)
   if (there?.isSymbolicLink()) return await sameTarget(own, shared) ? 'unchanged' : 'its own link'
   if (there && !there.isFile()) return 'not a file'
@@ -181,7 +198,12 @@ async function sharePrompts(home: string, source: string): Promise<Outcome> {
   const sharedIs = identity(await stat(shared, { bigint: true }))
   let replaced = false
   if (windows && there) {
-    if (identity(there) === sharedIs) return 'unchanged'
+    if (identity(there) === sharedIs) {
+      // Without its record a later shared file put in its place would be taken for this one's, and get back what was deleted.
+      // Looked at, not read: each link made writes its own, so one that is there is this one's.
+      if (!await present(join(home, PROMPTS_LINK))) await atomicWriteFileAsync(join(home, PROMPTS_LINK), `${sharedIs}\n`, 'cache')
+      return 'unchanged'
+    }
     if (there.dev !== (await stat(shared, { bigint: true })).dev) return 'another disk'
     // Its old link, to a file put in the shared one's place since: what it holds was taken out there, and stays out.
     replaced = identity(there) === await linkRecord(home)
@@ -194,7 +216,11 @@ async function sharePrompts(home: string, source: string): Promise<Outcome> {
   try {
     if (windows) {
       await link(shared, own)
-      await atomicWriteFileAsync(join(home, PROMPTS_LINK), `${sharedIs}\n`, 'cache')
+      // A link with no record of it is none: see above.
+      await atomicWriteFileAsync(join(home, PROMPTS_LINK), `${sharedIs}\n`, 'cache').catch(async (error: unknown) => {
+        await unlink(own)
+        throw error
+      })
     } else await symlink(shared, own)
   } catch (error) {
     if (waiting && !await present(own)) await rename(waiting, own)
