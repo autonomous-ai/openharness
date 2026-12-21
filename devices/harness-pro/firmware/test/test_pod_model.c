@@ -1633,14 +1633,14 @@ static void pod_model_test_asks_from_rows(void) {
     pod_model_needs_on(&M, true, true);
     ht_need_t rows[] = {card("r1", "a1", "Ship it?"), waiting("r2", "a2", "Waiting on you"),
                         need("r3", "a3", "Pick one", HT_NEED_PANE, 0, "")};
-    pod_model_needs(&M, rows, 3, 3, 100);
+    pod_model_needs(&M, rows, 3, 100);
     CHECK(not_asking(a, POD_IDLE) && asks_with(b, "Waiting on you") && asks_with(c, "Pick one"));
 
     ht_need_t two[] = {waiting("r4", "a1", "Newest"), waiting("r1", "a1", "Ship it?")};   // newest first: the first's line
-    pod_model_needs(&M, two, 2, 2, 200);
+    pod_model_needs(&M, two, 2, 200);
     CHECK(asks_with(a, "Newest") && not_asking(b, POD_IDLE));
     ht_need_t card_first[] = {card("r8", "a1", "Merge the branch?"), waiting("r4", "a1", "Newest")};   // a card ahead: the wait's
-    pod_model_needs(&M, card_first, 2, 2, 210);
+    pod_model_needs(&M, card_first, 2, 210);
     CHECK(asks_with(a, "Newest"));
 
     // A proceeding card asks nothing: the face keeps its working or resting state (A2).
@@ -1648,11 +1648,11 @@ static void pod_model_test_asks_from_rows(void) {
     pod_model_turn(&M, "a2", "started", NULL, 0, 300);
     pod_model_turn(&M, "a2", "done", NULL, 0, 310);
     ht_need_t goes[] = {proceeding("r5", "a1"), proceeding("r6", "a2")};
-    pod_model_needs(&M, goes, 2, 2, 320);
+    pod_model_needs(&M, goes, 2, 320);
     CHECK(M.needs.count == 2 && not_asking(a, POD_WORKING) && not_asking(b, POD_DONE));
     // Behind a proceeding card, the agent's row that waits on the person is still its line.
     ht_need_t mixed[] = {proceeding("r5", "a1"), waiting("r7", "a1", "Older ask")};
-    pod_model_needs(&M, mixed, 2, 2, 330);
+    pod_model_needs(&M, mixed, 2, 330);
     CHECK(asks_with(a, "Older ask"));
 }
 
@@ -1665,7 +1665,7 @@ static void pod_model_test_card_keeps_the_recap(void) {
     pod_model_recap(&M, "a1", "Fixed the bug. Added a test.", false);
     pod_model_turn(&M, "a1", "done", NULL, 0, 200);
     ht_need_t rows[] = {card("r1", "a1", "Merge the branch?")};
-    pod_model_needs(&M, rows, 1, 1, 300);
+    pod_model_needs(&M, rows, 1, 300);
     CHECK(not_asking(a, POD_DONE) && pod_model_opens_on_recap(&M, a));
 }
 
@@ -1675,7 +1675,7 @@ static void pod_model_test_rows_outlive_turns(void) {
     const pod_agent_t *a = pod_model_find(&M, "a1");
     pod_model_needs_on(&M, true, true);
     ht_need_t rows[] = {waiting("r1", "a1", "Ship it?")};
-    pod_model_needs(&M, rows, 1, 1, 100);
+    pod_model_needs(&M, rows, 1, 100);
     pod_model_turn(&M, "a1", "started", NULL, 0, 200);
     CHECK(asks_with(a, "Ship it?"));
     pod_model_turn(&M, "a1", "done", NULL, 0, 300);
@@ -1684,7 +1684,7 @@ static void pod_model_test_rows_outlive_turns(void) {
     pod_model_question(&M, "a1", "Which file?");
     pod_model_question_close(&M, "a1");
     CHECK(asks_with(a, "Ship it?"));
-    pod_model_needs(&M, NULL, 0, 0, 500);                       // a frame without it ends it
+    pod_model_needs(&M, NULL, 0, 500);                       // a frame without it ends it
     CHECK(not_asking(a, POD_WORKING));
 }
 
@@ -1698,7 +1698,7 @@ static void pod_model_test_stored_ask_without_row(void) {
     pod_model_library_status(&M, "a2", "question", 100);       // no words, no row: mid-turn
     CHECK(b->state == POD_WORKING && not_asking(b, POD_WORKING));
     ht_need_t rows[] = {waiting("r1", "a1", "Ship it?")};
-    pod_model_needs(&M, rows, 1, 1, 200);
+    pod_model_needs(&M, rows, 1, 200);
     CHECK(asks_with(a, "Ship it?"));                            // a row's line over the stored words
 }
 
@@ -1744,9 +1744,9 @@ static void pod_model_test_offline_asks(void) {
     far = offline_member();
     pod_model_needs_on(&M, true, true);
     ht_need_t rows[] = {waiting("r1", "far", "Ship it?")};
-    pod_model_needs(&M, rows, 1, 1, 100);
+    pod_model_needs(&M, rows, 1, 100);
     CHECK(asks_with(far, "Ship it?"));
-    pod_model_needs(&M, NULL, 0, 0, 200);
+    pod_model_needs(&M, NULL, 0, 200);
     CHECK(not_asking(far, POD_OFFLINE));
 }
 
@@ -1758,9 +1758,9 @@ static void pod_model_test_notice_count_rows(void) {
     CHECK(pod_notice_count(&M) == 2);                           // needs off: as today
     pod_model_needs_on(&M, true, true);
     ht_need_t rows[] = {card("r1", "a1", "Ship it?"), card("r2", "a1", "Older"), proceeding("r3", "a2")};
-    pod_model_needs(&M, rows, 3, 3, 200);
+    pod_model_needs(&M, rows, 3, 200);
     CHECK(pod_notice_count(&M) == 3 + 1);                       // a proceeding card is a row; a1's entry waits
-    pod_model_needs(&M, NULL, 0, 0, 300);
+    pod_model_needs(&M, NULL, 0, 300);
     CHECK(pod_notice_count(&M) == 2);
 }
 
@@ -1770,10 +1770,10 @@ static void pod_model_test_proceeding_row_goes(void) {
     pod_model_unread_add(&M, "a2", "Beta", "done two", 5, 100);
     pod_model_needs_on(&M, true, true);
     ht_need_t goes[] = {proceeding("r1", "a2")};
-    pod_model_needs(&M, goes, 1, 1, 200);
+    pod_model_needs(&M, goes, 1, 200);
     CHECK(pod_model_holds_row(&M, "a2") && pod_notice_count(&M) == 1);   // the row; a2's entry waits
     ht_need_t next[] = {card("r2", "a1", "Ship it?")};
-    pod_model_needs(&M, next, 1, 1, 300);
+    pod_model_needs(&M, next, 1, 300);
     CHECK(!pod_model_holds_row(&M, "a2") && pod_notice_count(&M) == 1 + 1);
 }
 
@@ -1804,14 +1804,14 @@ static void pod_model_test_needs_off_forgets(void) {
     pod_model_needs_on(&M, true, true);
     CHECK(M.needs_on && M.texts_on);
     ht_need_t rows[] = {waiting("r1", "a1", "Ship it?")};
-    pod_model_needs(&M, rows, 1, 1, 100);
+    pod_model_needs(&M, rows, 1, 100);
     snprintf(M.texts.slot[0].id, sizeof M.texts.slot[0].id, "r1");
     M.texts.slot[0].held = true;
     pod_model_needs_on(&M, true, false);                        // text off: the slots go, the rows stay
     CHECK(M.needs_on && !M.texts_on && !M.texts.slot[0].id[0] && M.needs.count == 1 && asks_with(a, "Ship it?"));
     pod_model_needs_on(&M, false, false);                       // off: the rows go
     CHECK(!M.needs_on && M.needs.count == 0 && !pod_model_asks(&M, a));
-    CHECK(!pod_model_needs(&M, rows, 1, 1, 200) && M.needs.count == 0);   // a frame while off keeps nothing
+    CHECK(!pod_model_needs(&M, rows, 1, 200) && M.needs.count == 0);   // a frame while off keeps nothing
     pod_model_library_status(&M, "a2", "question", 300);       // and who asks is today's again
     CHECK(asks_with(b, ""));
 }
@@ -1825,10 +1825,10 @@ static void pod_model_test_needs_revision(void) {
     pod_model_needs_on(&M, true, true);                         // unchanged: no redraw
     CHECK(M.revision == rev);
     ht_need_t rows[] = {card("r1", "a1", "Ship it?")};
-    CHECK(!pod_model_needs(&M, rows, 1, 1, 100) && M.revision != rev);
+    CHECK(!pod_model_needs(&M, rows, 1, 100) && M.revision != rev);
     rev = M.revision;
     rows[0].ring = true;
-    CHECK(pod_model_needs(&M, rows, 1, 1, 200) && M.revision != rev);   // true: a row rings
+    CHECK(pod_model_needs(&M, rows, 1, 200) && M.revision != rev);   // true: a row rings
     rev = M.revision;
     pod_model_needs_on(&M, false, false);
     CHECK(M.revision != rev);
@@ -1845,7 +1845,7 @@ static void pod_model_test_needs_age_on_a_quiet_link(void) {
     ht_need_t rows[] = {waiting("r1", "a1", "Ship it?")};
     rows[0].age_s = 86400;
     const uint32_t t0 = 0xFFFF0000u;
-    pod_model_needs(&M, rows, 1, 1, t0);
+    pod_model_needs(&M, rows, 1, t0);
     const ht_need_t *r = &M.needs.row[0];
     const uint32_t rev = M.revision;
     char age[8];

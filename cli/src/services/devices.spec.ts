@@ -12431,11 +12431,11 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         .toEqual([[ID, [{ key: 'prompt', q: 'npm test · answer in Orca', options: ['In Orca'] }]]])
       await vi.advanceTimersByTimeAsync(1_000)
       port.observed(asked({ summary: 'npm run build' }))
-      expect(rows()).toEqual([{ ...row, id, text: 'npm run build' }])
+      expect(rows()).toEqual([{ ...row, id, text: 'npm run build', again: expect.any(Number) }])
       port.swarms(TAB)
       expect(rows()).toEqual([])
       port.swarms(null)
-      expect(rows()).toEqual([{ ...row, id, text: 'npm run build' }])
+      expect(rows()).toEqual([{ ...row, id, text: 'npm run build', again: expect.any(Number) }])
       await stop(port)
       expect(rows()).toEqual([])
       // A new wait, whose prompt names nothing.
@@ -14211,8 +14211,9 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       it('past the rows kept the oldest closes, said in fixed words', () => {
         const { port } = devices({ core: exited('claude') })
         for (let n = 0; n <= STOPPED_KEPT; n += 1) port.card(stoppedIn(`t${n}`))
-        expect(rows()).toHaveLength(STOPPED_KEPT)
-        expect(rows().some(({ agentId }) => agentId === 't0')).toBe(false)
+        // The dials are shown the twenty newest of those kept (#5826).
+        expect(rows().map(({ agentId }) => agentId).sort()).toEqual(
+          Array.from({ length: 20 }, (_, n) => `t${STOPPED_KEPT - n}`).sort())
         expect(stoppedLines().filter((line) => line.includes('closed'))).toEqual(['[device] stopped · closed · kept'])
       })
 
@@ -17683,7 +17684,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           // Its next prompt, in the same words: back as it was, so neither ringing nor taking the screen.
           port.observed(asked())
           await vi.advanceTimersByTimeAsync(0)
-          expect(rows()).toEqual([row])
+          expect(rows()).toEqual([{ ...row, again: expect.any(Number) }])
           expect(lasts(pros)).toEqual([[expect.objectContaining({ id: row.id, kind: 'wait' })], [expect.objectContaining({ id: row.id })]])
           // The prompt itself stays on the round dial.
           expect([framed(round, 'question'), framed(round, 'question.close')]).toEqual([[expect.objectContaining({ agentId: ID })], []])

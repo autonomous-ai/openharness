@@ -229,7 +229,7 @@ bool pro_cable_needs_ignore(const char *id) {
 // needs.pick: the menu's Sends in order (#5326).
 // during: a list the daemon sends while the frame waits on the busy link (review L1), fed before the send returns.
 static struct { int n; char id[8][16], key[8][8]; const ht_need_t *during; } PK;
-void pro_app_needs(const ht_need_t *rows, int count, int total);
+void pro_app_needs(const ht_need_t *rows, int count);
 bool pro_cable_needs_pick(const char *id, const char *key) {
     CHECK(LOCK_DEPTH == 0);
     if (PK.n < 8) {
@@ -237,7 +237,7 @@ bool pro_cable_needs_pick(const char *id, const char *key) {
         snprintf(PK.key[PK.n], sizeof PK.key[0], "%s", key);
     }
     PK.n++;
-    if (PK.during) pro_app_needs(PK.during, 1, 1);
+    if (PK.during) pro_app_needs(PK.during, 1);
     return !UNSENT;
 }
 // The clarify sends; `fail`: the next does not go; `answer`: the daemon's ok lands before the send returns (the cable_link
@@ -1092,7 +1092,7 @@ static void *cable_task(void *arg) {
         r->take = r->ring = true;
     }
     snprintf(CN[0].agent, sizeof CN[0].agent, "a2");
-    pro_app_needs(CN, HT_NEEDS_MAX, HT_NEEDS_MAX);
+    pro_app_needs(CN, HT_NEEDS_MAX);
     CHECK(pod_ui_card_up(&U) && !strcmp(ht_needs_page(&U.model.needs)->id, CN[0].id));
     memset(CNT, 'w', sizeof CNT - 1);
     for (size_t i = 5; i < sizeof CNT - 1; i += 6) CNT[i] = ' ';
@@ -3093,21 +3093,21 @@ static void rows_ring_beep_wake(void) {
     ht_need_t c1 = need_row("c1", "a1", HT_NEED_CARD, HT_NEED_VOICE, false, true);
     ht_need_t c2 = need_row("c2", "a3", HT_NEED_CARD, HT_NEED_VOICE, false, true);
     pro_app_sleep(PRO_SLEEP_BUTTON);
-    pro_app_needs(&c1, 1, 1);
+    pro_app_needs(&c1, 1);
     CHECK(LOCK_DEPTH == 0 && BEEPS == 1 && !pro_app_asleep() && !pod_ui_card_up(&U));
     now += 1000;
-    pro_app_needs((ht_need_t[]){c2, c1}, 2, 2);
+    pro_app_needs((ht_need_t[]){c2, c1}, 2);
     CHECK(BEEPS == 1);   // coalesced
     // The same rows without a ring: no beep, no wake.
     c1.ring = c2.ring = false;
     pro_app_sleep(PRO_SLEEP_BUTTON);
     now += POD_BEEP_COALESCE_MS;
-    pro_app_needs((ht_need_t[]){c2, c1}, 2, 2);
+    pro_app_needs((ht_need_t[]){c2, c1}, 2);
     CHECK(BEEPS == 1 && pro_app_asleep());
     // Muted: the wake, no beep.
     MUTED = true;
     c1.ring = true;
-    pro_app_needs((ht_need_t[]){c2, c1}, 2, 2);
+    pro_app_needs((ht_need_t[]){c2, c1}, 2);
     CHECK(BEEPS == 1 && !pro_app_asleep());
 }
 
@@ -3117,7 +3117,7 @@ static void rows_ring_beep_wake(void) {
 static void rows_resent_after_relink_are_quiet(void) {
     needs_setup();
     ht_need_t c1 = need_row("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE, true, true);
-    pro_app_needs(&c1, 1, 1);
+    pro_app_needs(&c1, 1);
     CHECK(BEEPS == 1 && pod_ui_card_up(&U));
     pro_app_link(false, NULL);
     CHECK(!pod_ui_card_up(&U) && U.model.needs.count == 0);
@@ -3126,11 +3126,11 @@ static void rows_resent_after_relink_are_quiet(void) {
     now += POD_BEEP_COALESCE_MS;
     pro_app_sleep(PRO_SLEEP_BUTTON);
     c1.ring = c1.take = false;
-    pro_app_needs(&c1, 1, 1);
+    pro_app_needs(&c1, 1);
     pro_app_tick();
     CHECK(LOCK_DEPTH == 0 && BEEPS == 1 && pro_app_asleep() && !pod_ui_card_up(&U) && U.model.needs.count == 1);
     ht_need_t c2 = need_row("c2", "a3", HT_NEED_CARD, HT_NEED_VOICE, true, true);
-    pro_app_needs((ht_need_t[]){c2, c1}, 2, 2);
+    pro_app_needs((ht_need_t[]){c2, c1}, 2);
     CHECK(BEEPS == 2 && !pro_app_asleep() && pod_ui_card_up(&U) && !strcmp(ht_needs_page(&U.model.needs)->id, "c2"));
 }
 
@@ -3158,7 +3158,7 @@ static void unlock_wakes_quietly(void) {
     CHECK(!pro_app_asleep());
     // A card up when the glass went dark: the unlock lights it to the card, not the rest screen.
     ht_need_t c1 = need_row("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE, true, false);
-    pro_app_needs(&c1, 1, 1);
+    pro_app_needs(&c1, 1);
     CHECK(pod_ui_card_up(&U));
     pro_app_host_sleep();
     pro_app_host_wake();
@@ -3233,7 +3233,7 @@ static int ROW_N;
 static void card_setup(void) {   // a row in Notices that may take the screen later; it waits on nobody, so the clock shows over it
     needs_setup();
     ROW = need_row("c1", "a2", HT_NEED_CARD, 0, false, false);
-    pro_app_needs(&ROW, 1, 1);
+    pro_app_needs(&ROW, 1);
 }
 static void turn_setup(void) {   // a1 in a running turn
     notif_setup();
@@ -3242,14 +3242,14 @@ static void turn_setup(void) {   // a1 in a running turn
 static void change_row(void) {   // a new row, which neither rings nor takes the screen; it waits on the person
     ht_need_t r = need_row("", "a2", HT_NEED_CARD, HT_NEED_VOICE, false, false);
     snprintf(r.id, sizeof r.id, "n%d", ++ROW_N);
-    pro_app_needs(&r, 1, 1);
+    pro_app_needs(&r, 1);
     CHECK(BEEPS == 0);
 }
 static void change_card(void) {   // the row in Notices takes the screen, with no ring; then its row goes, which is no change
     ROW.take = true;
-    pro_app_needs(&ROW, 1, 1);
+    pro_app_needs(&ROW, 1);
     CHECK(pod_ui_card_up(&U) && BEEPS == 0);
-    pro_app_needs(NULL, 0, 0);
+    pro_app_needs(NULL, 0);
     CHECK(!pod_ui_card_up(&U));
 }
 static void change_alert(void) {   // a question, filed as an alert (needs off)
@@ -3336,7 +3336,7 @@ static void card_stays_over_the_clock(void) {
     needs_setup();
     field_measures_t m;
     ht_need_t c1 = need_row("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE, true, false);
-    pro_app_needs(&c1, 1, 1);
+    pro_app_needs(&c1, 1);
     CHECK(pod_ui_card_up(&U));
     const uint32_t start = now;
     now = start + POD_REST_AFTER_MS;
@@ -3361,12 +3361,12 @@ static void rest_on(void) {
 static void button_on_the_clock_shows_the_waiting_card(void) {
     needs_setup();
     ht_need_t c1 = need_row("c1", "a2", HT_NEED_CARD, 0, false, false);   // in Notices: it never took the screen
-    pro_app_needs(&c1, 1, 1);
+    pro_app_needs(&c1, 1);
     rest_on();
     U.touched = true;
     U.last_touch_ms = now;
     c1.act = HT_NEED_VOICE;
-    pro_app_needs(&c1, 1, 1);
+    pro_app_needs(&c1, 1);
     CHECK(!pod_ui_card_up(&U) && pod_ui_resting(&U));
     pro_app_button_press();
     pro_app_button_hold();
@@ -3395,7 +3395,7 @@ static void alert_ends_the_rest_screen_under_its_lock(void) {
     rest_on();
     ROW.take = true;
     AFTER_GIVE = note_resting;
-    pro_app_needs(&ROW, 1, 1);
+    pro_app_needs(&ROW, 1);
     CHECK(AFTER_GIVE == NULL && LOCK_DEPTH == 0 && pod_ui_card_up(&U) && !pod_ui_resting(&U));
     if (RESTING_AFTER) fprintf(stderr, "card: the clock outlived its lock\n");
     else ended++;
@@ -3413,7 +3413,7 @@ static void alert_ends_the_rest_screen_under_its_lock(void) {
     U.touched = true;
     U.last_touch_ms = now;
     ROW.take = true;
-    pro_app_needs(&ROW, 1, 1);
+    pro_app_needs(&ROW, 1);
     CHECK(!pod_ui_card_up(&U) && pod_ui_resting(&U));
     now += HT_NEEDS_QUIET_MS;
     AFTER_GIVE = note_resting;
@@ -3431,7 +3431,7 @@ static void alert_ends_the_rest_screen_under_its_lock(void) {
 static void card_aside_c1(void) {   // c1 took the screen by itself, then the button set it aside once its 0.7 s were over
     needs_setup();
     ht_need_t c1 = need_row("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE, true, false);
-    pro_app_needs(&c1, 1, 1);
+    pro_app_needs(&c1, 1);
     CHECK(pod_ui_card_up(&U));
     now += HT_NEEDS_DEAD_MS;
     pro_app_button_press();
@@ -3465,7 +3465,7 @@ static void rest_due_shows_the_waiting_card(void) {
     // One that never took the screen, in Notices, comes the same way.
     needs_setup();
     ht_need_t c2 = need_row("c2", "a3", HT_NEED_CARD, HT_NEED_VOICE, false, false);
-    pro_app_needs(&c2, 1, 1);
+    pro_app_needs(&c2, 1);
     changed_now();
     now += POD_REST_AFTER_MS;
     pro_app_glass_tick();
@@ -3479,7 +3479,7 @@ static void swipe_aside_then_rest_shows_the_card(void) {
     const int depth = U.nav.depth;
     const pod_view_t view = top();
     ht_need_t c1 = need_row("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE, true, false);
-    pro_app_needs(&c1, 1, 1);
+    pro_app_needs(&c1, 1);
     render();
     CHECK(pod_ui_card_up(&U));
     now += HT_NEEDS_DEAD_MS;
@@ -3530,7 +3530,7 @@ static void rest_due_with_nothing_waiting_shows_the_clock(void) {
     field_measures_t m;
     needs_setup();
     ht_need_t told = need_row("c6", "a2", HT_NEED_CARD, 0, false, false);
-    pro_app_needs(&told, 1, 1);
+    pro_app_needs(&told, 1);
     rest_on();
     pro_app_field_measures(&m);
     CHECK(LOCK_DEPTH == 0 && pod_ui_resting(&U) && !pod_ui_card_up(&U) && m.rests == 1);
@@ -3543,11 +3543,11 @@ static void rest_due_with_nothing_waiting_shows_the_clock(void) {
 static void row_that_comes_to_wait_replaces_the_clock(void) {
     needs_setup();
     ht_need_t c1 = need_row("c1", "a2", HT_NEED_CARD, 0, false, false);   // waits on nobody: the clock shows over it
-    pro_app_needs(&c1, 1, 1);
+    pro_app_needs(&c1, 1);
     rest_on();
     (void)pro_app_test_take_dirty();
     c1.act = HT_NEED_VOICE;
-    pro_app_needs(&c1, 1, 1);
+    pro_app_needs(&c1, 1);
     CHECK(LOCK_DEPTH == 0 && pod_ui_card_up(&U) && !pod_ui_resting(&U) && !strcmp(page(), "c1"));
     CHECK(!pro_app_asleep() && BEEPS == 0 && pro_app_test_take_dirty());
     const uint32_t came = now;
@@ -3561,14 +3561,14 @@ static void row_that_comes_to_wait_replaces_the_clock(void) {
     // that clears the quiet.
     needs_setup();
     c1.act = 0;
-    pro_app_needs(&c1, 1, 1);
+    pro_app_needs(&c1, 1);
     change_touch();
     const uint32_t touched = now;
     pro_app_host_sleep();
     pro_app_host_wake();
     CHECK(LOCK_DEPTH == 0 && pod_ui_resting(&U) && !pro_app_asleep());
     c1.act = HT_NEED_VOICE;
-    pro_app_needs(&c1, 1, 1);
+    pro_app_needs(&c1, 1);
     CHECK(LOCK_DEPTH == 0 && pod_ui_resting(&U) && !pod_ui_card_up(&U));
     now = touched + HT_NEEDS_QUIET_MS - 1;
     pro_app_tick();
@@ -3579,11 +3579,11 @@ static void row_that_comes_to_wait_replaces_the_clock(void) {
     // Dark with the clock: nothing lights it but the unlock.
     needs_setup();
     c1.act = 0;
-    pro_app_needs(&c1, 1, 1);
+    pro_app_needs(&c1, 1);
     rest_on();
     pro_app_host_sleep();
     c1.act = HT_NEED_VOICE;
-    pro_app_needs(&c1, 1, 1);
+    pro_app_needs(&c1, 1);
     pro_app_tick();
     CHECK(LOCK_DEPTH == 0 && pro_app_asleep() && !pod_ui_card_up(&U) && BEEPS == 0);
     pro_app_host_wake();
@@ -3600,7 +3600,7 @@ static void new_row_replaces_the_clock(void) {
         rest_on();
         (void)pro_app_test_take_dirty();
         ht_need_t c1 = need_row("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE, false, ring);
-        pro_app_needs(&c1, 1, 1);
+        pro_app_needs(&c1, 1);
         if (!pod_ui_card_up(&U)) fprintf(stderr, "ring %d: no card\n", ring);
         CHECK(LOCK_DEPTH == 0 && pod_ui_card_up(&U) && !pod_ui_resting(&U) && !strcmp(page(), "c1"));
         CHECK(!pro_app_asleep() && BEEPS == ring && pro_app_test_take_dirty());
@@ -3795,7 +3795,7 @@ static void take_wakes_asleep(void) {
     needs_setup();
     ht_need_t c1 = need_row("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE, true, false);
     pro_app_sleep(PRO_SLEEP_BUTTON);
-    pro_app_needs(&c1, 1, 1);
+    pro_app_needs(&c1, 1);
     CHECK(LOCK_DEPTH == 0 && pod_ui_card_up(&U) && !pro_app_asleep() && BEEPS == 0);
     // A touch under 2 s old holds the next one back; the glass sleeps meanwhile and the tick still takes it.
     needs_setup();
@@ -3803,7 +3803,7 @@ static void take_wakes_asleep(void) {
     U.last_touch_ms = now;
     const uint32_t touched = now;
     pro_app_sleep(PRO_SLEEP_BUTTON);
-    pro_app_needs(&c1, 1, 1);
+    pro_app_needs(&c1, 1);
     CHECK(!pod_ui_card_up(&U) && pro_app_asleep());
     now = touched + HT_NEEDS_QUIET_MS - 1;
     pro_app_tick();
@@ -3818,7 +3818,7 @@ static void text_asks_sent(void) {
     needs_setup();
     ht_need_t c1 = need_row("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE, true, false);
     ht_need_t c2 = need_row("c2", "a3", HT_NEED_CARD, HT_NEED_VOICE, false, false);
-    pro_app_needs((ht_need_t[]){c1, c2}, 2, 2);
+    pro_app_needs((ht_need_t[]){c1, c2}, 2);
     CHECK(pod_ui_card_up(&U) && NT.n == 2 && !strcmp(NT.id[0], "c1") && !strcmp(NT.id[1], "c2"));
     pro_app_needs_text("c1", "The whole text.");
     pro_app_sleep(PRO_SLEEP_BUTTON);
@@ -3838,7 +3838,7 @@ static void text_cleaned(void) {
     needs_setup();
     ht_need_t c1 = need_row("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE, true, false);
     snprintf(c1.text, sizeof c1.text, "  Ship\n\n it\t now?  ");
-    pro_app_needs(&c1, 1, 1);
+    pro_app_needs(&c1, 1);
     CHECK(!strcmp(U.model.needs.row[0].text, "Ship it now?"));
     pro_app_needs_text("c1", "The\n whole   text.\n");
     const ht_need_text_t *t = &U.model.texts.slot[0];   // the page's slot
@@ -3857,7 +3857,7 @@ static void pane_question_quiet(void) {
     CHECK(asks_of("a3") && !strcmp(asks_of("a3"), "Which branch?"));
     ht_need_t p = need_row("p1", "a3", HT_NEED_PANE, 0, false, true);
     snprintf(p.text, sizeof p.text, "Pick a branch");
-    pro_app_needs(&p, 1, 1);
+    pro_app_needs(&p, 1);
     CHECK(asks_of("a3") && !strcmp(asks_of("a3"), "Pick a branch") && BEEPS == 1);
     notif_room();
     pro_app_question("a3", "r1", "Which branch?", false);
@@ -3898,12 +3898,12 @@ static void gate_reads_rows(void) {
     needs_setup();
     CHECK(pro_app_voice_block_reason("a1") == NULL);
     ht_need_t c1 = need_row("c1", "a1", HT_NEED_CARD, HT_NEED_VOICE, false, false);
-    pro_app_needs(&c1, 1, 1);
+    pro_app_needs(&c1, 1);
     CHECK(pro_app_voice_block_reason("a1") == NULL);
     ht_need_t w1 = need_row("w1", "a1", HT_NEED_WAIT, 0, false, false);
-    pro_app_needs(&w1, 1, 1);
+    pro_app_needs(&w1, 1);
     CHECK(pro_app_voice_block_reason("a1") && !strcmp(pro_app_voice_block_reason("a1"), "Answer its question first."));
-    pro_app_needs(NULL, 0, 0);
+    pro_app_needs(NULL, 0);
     CHECK(pro_app_voice_block_reason("a1") == NULL);
     pro_app_question("a1", "r1", "Which?", false);
     CHECK(pro_app_voice_block_reason("a1") && !strcmp(pro_app_voice_block_reason("a1"), "Answer its question first."));
@@ -3919,7 +3919,7 @@ static void needs_text_keeps_its_ellipsis(void) {
     needs_setup();
     ht_need_t c1 = need_row("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE, true, false);
     snprintf(c1.text, sizeof c1.text, "%s", "Waiting \xc2\xb7 Send the logs? \xc2\xb7 Suggest: Ask the user to export logs now, then d\xe2\x80\xa6");
-    pro_app_needs(&c1, 1, 1);
+    pro_app_needs(&c1, 1);
     CHECK(!strcmp(U.model.needs.row[0].text + strlen(U.model.needs.row[0].text) - 4, "d\xe2\x80\xa6"));
     pro_app_needs_text("c1", "Waiting \xc2\xb7 Send the logs? \xc2\xb7 Suggest: Ask the user to export logs now, then drop them\xe2\x80\xa6");
     bool landed = false;
@@ -3938,7 +3938,7 @@ static void card_drag_never_fires_a_button(void) {
     needs_setup();
     IG.supported = true;
     ht_need_t c1 = need_row("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE | HT_NEED_CLARIFY, true, false);
-    pro_app_needs(&c1, 1, 1);
+    pro_app_needs(&c1, 1);
     static char whole[900];
     whole[0] = 0;
     for (int i = 0; i < 30; i++) snprintf(whole + strlen(whole), sizeof whole - strlen(whole), "Line %02d of the long notice. ", i);
@@ -3963,7 +3963,7 @@ static void card_drag_never_fires_a_button(void) {
     render();
     CHECK(R.opens == 1 && !strcmp(R.open_id, "a2"));
     // From Reply's lower part, in the bottom zone: the screen's own swipe up home, as anywhere there; still no Reply.
-    pro_app_needs(&c1, 1, 1);
+    pro_app_needs(&c1, 1);
     now += 1000;
     render();
     memset(&R, 0, sizeof R);
@@ -3976,12 +3976,12 @@ static void card_drag_never_fires_a_button(void) {
 static void welcome_without_needs(void) {
     needs_setup();
     ht_need_t c1 = need_row("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE, true, false);
-    pro_app_needs(&c1, 1, 1);
+    pro_app_needs(&c1, 1);
     CHECK(pod_ui_card_up(&U) && U.model.needs.count == 1);
     (void)pro_app_test_take_dirty();
     pro_app_needs_on(false, false);
     CHECK(LOCK_DEPTH == 0 && !pod_ui_card_up(&U) && U.model.needs.count == 0 && pro_app_test_take_dirty());
-    pro_app_needs(&c1, 1, 1);
+    pro_app_needs(&c1, 1);
     CHECK(!pod_ui_card_up(&U) && U.model.needs.count == 0);
 }
 
@@ -3992,7 +3992,7 @@ static void card_c1(void) {
     memset(&CL, 0, sizeof CL);
     pro_app_needs_on(true, true);
     ht_need_t c1 = need_row("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE | HT_NEED_CLARIFY, true, false);
-    pro_app_needs(&c1, 1, 1);
+    pro_app_needs(&c1, 1);
     CHECK(pod_ui_card_up(&U) && U.model.needs.by_itself);
     render();
 }
@@ -4119,7 +4119,7 @@ static void toast_in_the_pill_ends_under_a_card_or_talk(void) {
     render();
     CHECK(drawn("Queued for Alpha."));
     ht_need_t c1 = need_row("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE, true, false);
-    pro_app_needs(&c1, 1, 1);
+    pro_app_needs(&c1, 1);
     CHECK(pod_ui_card_up(&U));
     render();
     CHECK(LOCK_DEPTH == 0 && !U.notice_on && !drawn("Queued for Alpha."));
@@ -4132,7 +4132,7 @@ static void toast_in_the_pill_ends_under_a_card_or_talk(void) {
     notif_room();
     pro_app_needs_on(true, true);
     fw_update_ui_failed();
-    pro_app_needs(&c1, 1, 1);
+    pro_app_needs(&c1, 1);
     CHECK(pod_ui_card_up(&U));
     render();
     CHECK(U.notice_on && U.notice_bad && drawn("Update failed \xc2\xb7 trying again later"));
@@ -4206,7 +4206,7 @@ static void button_starts_quiet(void) {
     card_c1();
     ht_need_t c1 = need_row("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE | HT_NEED_CLARIFY, true, false);
     ht_need_t c3 = need_row("c3", "a3", HT_NEED_CARD, HT_NEED_VOICE, true, false);
-    pro_app_needs((ht_need_t[]){c3, c1}, 2, 2);
+    pro_app_needs((ht_need_t[]){c3, c1}, 2);
     CHECK(pod_ui_card_up(&U) && !strcmp(ht_needs_page(&U.model.needs)->id, "c1"));
     now += HT_NEEDS_DEAD_MS;
     const uint32_t pressed = now;
@@ -4231,7 +4231,7 @@ static void x_sends_ignore(void) {
     pro_app_needs_on(true, true);
     ht_need_t c1 = need_row("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE | HT_NEED_CLARIFY, true, false);
     ht_need_t c3 = need_row("c3", "a3", HT_NEED_CARD, HT_NEED_VOICE, true, false);
-    pro_app_needs((ht_need_t[]){c1, c3}, 2, 2);
+    pro_app_needs((ht_need_t[]){c1, c3}, 2);
     now += HT_NEEDS_DEAD_MS;
     render();
     tap(POD_A_NEED_IGNORE, 0);
@@ -4258,7 +4258,7 @@ static void menu_send_perform(void) {
         snprintf(u.opt[i].label, sizeof u.opt[i].label, "%s", labels[i]);
     }
     u.opts = 3;
-    pro_app_needs(&u, 1, 1);
+    pro_app_needs(&u, 1);
     CHECK(pod_ui_card_up(&U) && !strcmp(ht_needs_page(&U.model.needs)->id, "u1"));
     now += HT_NEEDS_DEAD_MS;
     render();
@@ -4269,7 +4269,7 @@ static void menu_send_perform(void) {
     tap(POD_A_NEED_SEND, 0);
     CHECK(LOCK_DEPTH == 0 && PK.n == 1 && !strcmp(PK.id[0], "u1") && !strcmp(PK.key[0], "wait"));
     CHECK(!strcmp(U.model.needs.sending, "u1") && !U.notice_on);
-    pro_app_needs(&u, 1, 1);   // the daemon's answer
+    pro_app_needs(&u, 1);   // the daemon's answer
     CHECK(LOCK_DEPTH == 0 && !U.model.needs.sending[0] && pod_ui_card_up(&U));
     render();
     tap(POD_A_NEED_PICK, 2);
@@ -4296,7 +4296,7 @@ static void menu_send_perform(void) {
     tap(POD_A_NEED_SEND, 0);
     PK.during = NULL;
     CHECK(PK.n == 4 && !strcmp(U.model.needs.sending, "u1") && U.model.needs.row[0].pick == 3);
-    pro_app_needs(&u, 1, 1);
+    pro_app_needs(&u, 1);
     CHECK(!U.model.needs.sending[0] && !U.model.needs.row[0].pick);
 }
 
@@ -4667,7 +4667,7 @@ static void actions_not_sent_say_so(void) {
     pro_app_needs_on(true, true);
     ht_need_t c1 = need_row("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE | HT_NEED_CLARIFY, true, false);
     ht_need_t c3 = need_row("c3", "a3", HT_NEED_CARD, HT_NEED_VOICE, true, false);
-    pro_app_needs((ht_need_t[]){c1, c3}, 2, 2);
+    pro_app_needs((ht_need_t[]){c1, c3}, 2);
     now += HT_NEEDS_DEAD_MS;
     render();
     UNSENT = true;
@@ -4684,7 +4684,7 @@ static void actions_not_sent_say_so(void) {
     CL.fail = false;
     needs_setup();
     UNSENT = true;
-    pro_app_needs((ht_need_t[]){need_row("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE, true, false)}, 1, 1);
+    pro_app_needs((ht_need_t[]){need_row("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE, true, false)}, 1);
     CHECK(pod_ui_card_up(&U) && NT.n == 1 && !U.notice_on);
     UNSENT = false;
     notif_setup();

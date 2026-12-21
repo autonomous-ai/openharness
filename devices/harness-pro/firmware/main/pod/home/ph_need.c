@@ -165,9 +165,9 @@ void ph_view_need(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint
         // below. The logo sits at the card's left margin, the letter's edge, and the name after it, cut to what is left
         // of the row: centred, the row read as shifted left (Diego, 12-18, #5603 option B).
         int right = DISMISS_X - KN_GAP;
-        if (n->total >= 2) {
+        if (n->count >= 2) {   // over the rows held, which are all a swipe reaches (#5826)
             char kn[16];
-            snprintf(kn, sizeof kn, "%d/%d", n->index + 1, n->total);
+            snprintf(kn, sizeof kn, "%d/%d", n->index + 1, n->count);
             const int kw = ht_pro_width(&ph_sb_26, kn), kx = DISMISS_X - KN_GAP - kw;
             ph_text(s, kx, NAME_Y + NAME_H / 2, kw + 2, &ph_sb_26, PH_ROOM_MUTED, kn);
             right = kx - KN_GAP;

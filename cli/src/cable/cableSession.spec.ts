@@ -10214,6 +10214,38 @@ describe('the Needs you rows (docs/plans/2026-11-30-notice-reply-design.md, "The
       await session.syncNeeds(true)
       expect(ofType(port, 'needs').at(-1)?.items).toMatchObject([{ id: '0a1b2c3d', ageS: 86_400 }])
     })
+
+    // A dial that keeps twenty rows says needsRows (#5826); any other is told eight, and that they are all there is.
+    const twenty = () => Array.from({ length: 20 }, (_, n) => needRow({ id: `${n}`.padStart(8, '0') }))
+    it.each<[string, Record<string, unknown>]>([
+      ['absent', {}], ['true', { needsRows: true }], ['20', { needsRows: 20 }], ['v2', { needsRows: 'v2' }],
+    ])('needsRows %s: eight of twenty rows, in one frame', async (_, says) => {
+      const { host, state } = desk()
+      state.rows = twenty()
+      const { session, port } = await greeted(host, { ...NEEDS, ...says })
+      clear(port)
+      await session.syncNeeds(true)
+      const [frame, ...more] = ofType(port, 'needs')
+      expect(more).toEqual([])
+      expect(frame).toMatchObject({ total: 8 })
+      expect(frame!.items).toHaveLength(8)
+      for (const key of ['list', 'offset', 'more']) expect(frame).not.toHaveProperty(key)
+    })
+
+    it('needsRows v1: twenty rows in three frames of one list, and another number for the next', async () => {
+      const { host, state } = desk()
+      state.rows = twenty()
+      const { session, port } = await greeted(host, { ...NEEDS, needsRows: 'v1' })
+      clear(port)
+      await session.syncNeeds(true)
+      await session.syncNeeds(true)
+      const frames = ofType(port, 'needs')
+      expect(frames.map(({ total, offset, more, items }) => [total, offset, more, (items as unknown[]).length])).toEqual(
+        [[20, 0, true, 8], [20, 8, true, 8], [20, 16, undefined, 4], [20, 0, true, 8], [20, 8, true, 8], [20, 16, undefined, 4]])
+      const [first, second] = [frames.slice(0, 3), frames.slice(3)].map((list) => new Set(list.map(({ list: number }) => number)))
+      expect([first!.size, second!.size]).toEqual([1, 1])
+      expect([...second!]).not.toEqual([...first!])
+    })
   })
 
   describe('needs.text (docs/plans/2026-12-02-notice-long-design.md, "The cable")', () => {
