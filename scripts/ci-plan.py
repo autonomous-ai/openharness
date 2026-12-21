@@ -201,12 +201,13 @@ WINDOWS_FOLLOWER_PATHS = ("cli/src/inboxEntry.ts", "cli/src/deviceClaude/inboxCo
 # engineCommand.windows.real.spec.ts (cli/src/lib/windows/) runs it through engineCommand.ts, its one proof on Windows.
 WINDOWS_ENGINE_PATHS = ("cli/src/lib/engineLines.ts",)
 # windows-e2e: what windows.yml's specs import (each spec WINDOWS_SPECS names and each test file its folders take,
-# whatever its name: their imports but types, and what they load by new URL), that no other rule selects: a spec proves
-# what it imports on Windows. Direct imports only: what those import in turn has specs of its own, and walking it would
-# run windows-e2e for most CLI pull requests. A list beside this script, one path a line, which test_ci_plan holds to
-# its walk of the specs: the plan job's checkout has no cli/src/ to walk.
+# whatever its name: their imports but types, what they load by new URL and what they name in vi.mock() or
+# vi.doMock()), that no other rule selects: a spec proves what it imports on Windows. Direct imports only: what those
+# import in turn has specs of its own, and walking it would run windows-e2e for most CLI pull requests. A list beside
+# this script, one path a line, which test_ci_plan holds to its walk of the specs: the plan job's checkout has no
+# cli/src/ to walk.
 WINDOWS_SPEC_IMPORTS_FILE = "windows-spec-imports.txt"
-# About 6 KB with 175 entries.
+# About 6 KB with 185 entries.
 WINDOWS_SPEC_IMPORTS_BYTES_MAX = 64 * 1024
 
 

@@ -1,5 +1,6 @@
 # What windows.yml's specs import that no other rule of scripts/ci-plan.py selects windows-e2e for (its
-# WINDOWS_SPEC_IMPORTS), one path a line, sorted. A spec's direct imports only, but types, and what it loads by new URL.
+# WINDOWS_SPEC_IMPORTS), one path a line, sorted. A spec's direct imports only, but types, and what it loads by new URL
+# or names in vi.mock() or vi.doMock().
 # test_ci_plan walks the specs and names each path to add or remove.
 cli/e2e/harness/fakeEngineAccounts.mjs
 cli/scripts/lib/claudePluginBundle.mjs
@@ -53,6 +54,7 @@ cli/src/engines/kit/nativeHookSettings.ts
 cli/src/engines/kit/nativeHookYaml.ts
 cli/src/engines/kit/nativePaths.ts
 cli/src/engines/kit/nativePlugin.ts
+cli/src/engines/kit/nativeVersion.ts
 cli/src/engines/kit/notifyHooks.ts
 cli/src/engines/kit/projectFolder.ts
 cli/src/engines/kit/sessionLocation.ts
@@ -74,6 +76,7 @@ cli/src/lib/agentCreationReceipt.ts
 cli/src/lib/agentHandoff.ts
 cli/src/lib/autonomous-device/resultJournal.ts
 cli/src/lib/binaryOnPath.ts
+cli/src/lib/bootId.ts
 cli/src/lib/callerPane.ts
 cli/src/lib/codexProfileDiscovery.ts
 cli/src/lib/codexProfiles.ts
@@ -92,10 +95,13 @@ cli/src/lib/engineAccount.ts
 cli/src/lib/engineBin.ts
 cli/src/lib/engineCommand.ts
 cli/src/lib/engineHomes.ts
+cli/src/lib/engineInstall.ts
+cli/src/lib/engineLaunch.ts
 cli/src/lib/engineProcess.ts
 cli/src/lib/engineRuns.ts
 cli/src/lib/engineSignIn.ts
 cli/src/lib/fileLock.ts
+cli/src/lib/folderCheck.ts
 cli/src/lib/guestAccounts.ts
 cli/src/lib/guestRunner.ts
 cli/src/lib/handoffAuthority.ts
@@ -109,10 +115,13 @@ cli/src/lib/localCredential.ts
 cli/src/lib/localSocket.ts
 cli/src/lib/localTransport.ts
 cli/src/lib/log.ts
+cli/src/lib/loginShellEnv.ts
+cli/src/lib/nativeHandoffRead.ts
 cli/src/lib/nativeHistoryEvidence.ts
 cli/src/lib/nativePaneHold.ts
 cli/src/lib/nodeRuntime.ts
 cli/src/lib/oneshot.ts
+cli/src/lib/paneEngineProcess.ts
 cli/src/lib/patientExec.ts
 cli/src/lib/peerAccount.ts
 cli/src/lib/pidFileSettle.ts

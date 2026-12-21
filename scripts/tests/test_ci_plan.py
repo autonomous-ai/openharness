@@ -103,7 +103,8 @@ CLAUSE = r"""[^'"`;(){}=]*?(?:\{[^'"`;(){}=]*\}[^'"`;(){}=]*?)?"""
 LOADED = re.compile(r"""(?m)""" + STATEMENT + r"""(?:import|export)(?!\s+type\s)(?!\s*""" + TYPE_NAMES
                     + r"""\s*from\b)\b\s*""" + CLAUSE + r"""\bfrom\s*""" + RELATIVE_LITERAL
                     + r"""|""" + STATEMENT + r"""import\s*""" + RELATIVE_LITERAL
-                    + r"""|(?<!typeof )\b(?:import|vi\.(?:importActual|mock|doMock)(?:<[^>]*>)?)\s*\(\s*""" + RELATIVE_LITERAL
+                    + r"""|(?<!typeof )\b(?:import|vi\.(?:importActual|mock|doMock)(?:<[^>]*>)?)\s*\(\s*"""
+                    + RELATIVE_LITERAL
                     + r"""|\bnew URL\(\s*""" + RELATIVE_LITERAL + r"""\s*,\s*import\.meta\.url""")
 # A type-only import or re-export, which loads nothing, and any `from` of a relative path: each such `from` must end one
 # LOADED or TYPE_ONLY reads, or runtime_imports reports it, as a statement it could not read may load the file.
@@ -1138,8 +1139,7 @@ class SelectionTests(unittest.TestCase):
 
     def test_a_cross_platform_file_outside_the_lists_runs_no_end_to_end_suite(self):
         # The spec's negative: a typical CLI change pays for none of them.
-        for path in ("cli/src/lib/tmuxBackend.ts", "cli/src/core/agents.ts", "cli/src/lib/engineLaunch.ts",
-                     "desktop/windows/runner/main.cpp"):
+        for path in ("cli/src/lib/tmuxBackend.ts", "cli/src/core/agents.ts", "desktop/windows/runner/main.cpp"):
             with self.subTest(path=path):
                 self.assertEqual(planner.select([path])[0] & planner.E2E, set())
 
@@ -1786,9 +1786,10 @@ class SelectionTests(unittest.TestCase):
 
     def test_a_file_another_suite_reads_selects_that_suite(self):
         # #4033 changed the CLI's engineLaunch.ts, which Desktop's and the phone's first-task tests read; its CI ran the
-        # CLI's suite only, and main's Desktop CI went red until #4035. companions and pty import the CLI's code.
+        # CLI's suite only, and main's Desktop CI went red until #4035. companions and pty import the CLI's code, and
+        # ptyHostBackend.restart.spec.ts runs it on Windows through vi.mock.
         self.assertEqual(planner.select(["cli/src/lib/engineLaunch.ts"])[0],
-                         {"cli", "companions", "cross-read-scan", "desktop", "mobile", "pty"})
+                         {"cli", "companions", "cross-read-scan", "desktop", "mobile", "pty", "windows-e2e"})
         self.assertEqual(planner.select(["cli/src/lib/tmuxBackend.ts"])[0], {"cli", "companions", "cross-read-scan", "pty"})
         # A desktop file only the desktop reads runs the desktop alone; one the phone's and the CLI's tests read runs all.
         self.assertEqual(planner.select(["desktop/lib/widgets/pane_grid.dart"])[0], {"cross-read-scan", "desktop"})
