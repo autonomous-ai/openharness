@@ -1570,13 +1570,13 @@ class _Gallery extends StatelessWidget {
             [
               for (final agent in _accountStates.keys)
                 _accountNote(accountsApp, agent),
-              _accountNote(accountsApp, 'moved', shared: true),
+              _accountNote(accountsApp, 'moved-in-doubt', shared: true),
               for (final scale in const [1.0, 2.0])
                 for (final agent in const [
                   'commands',
                   'sign-in',
                   'none',
-                  'moved',
+                  'moved-in-doubt',
                 ])
                   _accountNote(accountsApp, agent, width: 300, scale: scale),
             ],
@@ -1588,7 +1588,8 @@ class _Gallery extends StatelessWidget {
 }
 
 /// What each agent's frame says of its account: a limit with a switch, with commands that end, with a sign-in first, with
-/// no other account, also with Claude Code's own menu open ([_atMenu]), with every account at its limit; a switch that waits, goes on, was made, after a limit and not, or in doubt; and each
+/// no other account, also with Claude Code's own menu open ([_atMenu]), with every account at its limit; a switch that waits, goes on, or may not
+/// have gone on (one that went through says nothing, #5852); and each
 /// reason for none.
 const _atMenu = 'at-menu';
 final _accountStates = () {
@@ -1624,8 +1625,6 @@ final _accountStates = () {
     'none': state('none', to: 'full'),
     'waiting': state('waiting', stop: null),
     'moving': state('moving'),
-    'moved': state('moved'),
-    'moved-at-no-limit': state('moved', stop: null),
     'moved-in-doubt': state('moved', why: 'unsure'),
     for (final why in const [
       'draft',

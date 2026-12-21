@@ -1197,8 +1197,8 @@ where Codex has room, `Use Codex` first, and `Not now`. `Not now` takes the line
 limit menu is open in the pane it says `Wait`, and has Claude Code wait in that menu too,
 so the agent goes on by itself at the reset. It is one button whose word follows the
 menu, and a press does what it said as it was pressed. With the arrows mark: `Switches to Work when this turn ends` and `Cancel`,
-`Switching to Work…`, `Switched from Personal to Work · same
-conversation`. A switch that was not made says why, such as `Send or clear your
+`Switching to Work…`, and `Switched to Work. Check that it went on.` where it may not have. A switch
+that went through asks nothing, so the line goes. A switch that was not made says why, such as `Send or clear your
 text first`, with `Switch to Work` and `Not now`. Where more background commands run
 than the line had said, it asks again in the first one's words, limit and all. `Work
 already has another copy of this conversation` has `Not now` alone, as a switch would
@@ -1210,7 +1210,7 @@ where Codex refused it: the way out of that one, not an offer. `Switch to Work`
 comes once the account's name was read, not before. A tap dims the buttons until the
 agent's next frame, and one that was not taken says why in the line's place. An
 account is named as on the Accounts page, never by an email. On someone else's
-computer it says `Switched accounts` alone. The same limit is one row in Needs you
+computer it says `Switched accounts` alone, of a switch that may not have gone on. The same limit is one row in Needs you
 and one alert, gone with the line or once a switch begins. The next turn that this
 limit refuses has both again and no second alert, until one has ended well
 and the next has begun.

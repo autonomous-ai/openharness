@@ -233,7 +233,7 @@ const kWait = 'Wait', kNotNow = 'Not now';
 const kUseCodex = 'Use Codex';
 const kCancelSwitch = 'Cancel';
 
-/// All that is said of a switch to someone the agent is shared with.
+/// All that is said to someone the agent is shared with: of a switch that may not have gone on, the one a pane still tells.
 const kSwitchedAccounts = 'Switched accounts';
 
 /// [to]: the account's name, or null for one nobody can name.
@@ -296,13 +296,8 @@ String? agentAccountLine(
     ].join(' '),
     AgentAccountShow.moving =>
       '${['Switching', if (to != null) 'to $to'].join(' ')}…',
-    AgentAccountShow.moved =>
-      '${switch ((from, to)) {
-        (final from?, final to?) => 'Switched from $from to $to',
-        (null, final to?) => 'Switched to $to',
-        _ => kSwitchedAccounts,
-      }} · same conversation',
-    AgentAccountShow.refused => null,
+    // One that went through asks nothing (#5852).
+    AgentAccountShow.moved || AgentAccountShow.refused => null,
   };
 }
 

@@ -62,8 +62,9 @@ class _AccountNoteState extends State<AccountNote> {
                   listenable: notifier.accounts,
                   builder: (context, _) => _ownersLine(context),
                 )
-              // Whose accounts those are is the owner's to know.
-              : agent.accountState?.show == AgentAccountShow.moved
+              // Whose accounts those are is the owner's to know: a switch that may not have gone on is all that is said.
+              : agent.accountState?.show == AgentAccountShow.moved &&
+                    agent.accountState?.why == SwitchWhy.unsure
               ? const PaneNote(
                   icon: AppIcons.arrowRightLeft,
                   text: kSwitchedAccounts,
