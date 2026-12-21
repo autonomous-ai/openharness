@@ -4,14 +4,14 @@
  * and conversation on the other account; and each way a switch ends without that, with nothing closed or lost. Every account
  * is made up.
  */
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { afterAll, afterEach, beforeEach, describe, expect, it, onTestFailed } from 'vitest'
 import { sid } from '../src/lib/log.js'
-import { AccountAgent, AccountsDaemon, GO_ON, losesConversations, refuses, type Json, type TestAccount } from './harness/accounts.js'
+import { AccountAgent, AccountsDaemon, fileOf, GO_ON, losesConversations, refuses, type Json, type TestAccount } from './harness/accounts.js'
 import type { Frame } from './harness/client.js'
 import { IsolatedDaemon, until } from './harness/daemon.js'
-import { copyNow, holdPaste, holdStart, refuseResumes, type HomeEngine } from './harness/movedHomes.js'
+import { copyNow, holdPaste, holdStart, refuseResumes, releaseTurn, type HomeEngine } from './harness/movedHomes.js'
 
 const ACCOUNT_SCREEN = 'This session belongs to another account'
 let on: AccountsDaemon | undefined
@@ -50,16 +50,30 @@ async function runsOn(agent: AccountAgent, at: TestAccount, before: Json): Promi
   expect(row[agent.engine === 'claude' ? 'claudeHome' : 'codexHome']).toBe(at.home ?? (agent.engine === 'codex' ? at.files : null))
   expect(agent.engines()).toHaveLength(1)
   expect(await agent.screen()).not.toContain(ACCOUNT_SCREEN)
+  if (agent.engine === 'claude') expect(fileOf(agent.transcript(at))).toBe(fileOf(agent.transcript(agent.a)))
 }
 
-/** Nothing was closed, and nothing of the conversation is on [b]. */
+/** Nothing was closed, and nothing of the conversation was copied to [b]. */
 async function untouched(agent: AccountAgent, b: TestAccount, running: number[]): Promise<void> {
   expect(agent.engines()).toEqual(running)
-  expect(agent.transcript(b)).toBeUndefined()
+  notCopied(agent, b)
 }
 
-/** The moment the conversation's copy is in [b]'s folder: the old engine runs still, for half a second at least. */
-const copied = (agent: AccountAgent, b: TestAccount) => until('the copy', () => agent.transcript(b), 60_000, 2)
+/** Codex's conversation is not in [b]'s folder; Claude Code's is the one file every account has (#5844). */
+function notCopied(agent: AccountAgent, b: TestAccount): void {
+  if (agent.engine === 'codex') expect(agent.transcript(b)).toBeUndefined()
+  else expect(fileOf(agent.transcript(b))).toBe(fileOf(agent.transcript(agent.a)))
+}
+
+/** How many times the other account's folder has what was said [times] on this one: Claude Code's conversation is one file
+ *  under every account (#5844), Codex's copy there stays as it was copied. */
+const elsewhere = (engine: HomeEngine, times: number): number => engine === 'claude' ? times : 0
+
+/** The moment the conversation is in [b]'s folder, the old engine running still, for half a second at least: Codex's copy
+ *  there, or the switch's look at Claude Code's, which is there already (#5844). [from]: the daemon's log before the tap. */
+const copied = (agent: AccountAgent, b: TestAccount, from: number) => agent.engine === 'codex'
+  ? until('the copy', () => agent.transcript(b), 60_000, 2)
+  : until('the look at the conversation there', () => agent.on.d.log().slice(from).includes('[accounts] session copied'), 60_000, 2)
 
 describe.each<HomeEngine>(['claude', 'codex'])('%s: an agent goes on under another account', (engine) => {
   it('at a limit: the choice, one tap, and the same conversation on the other account, told once to go on', async () => {
@@ -72,14 +86,14 @@ describe.each<HomeEngine>(['claude', 'codex'])('%s: an agent goes on under anoth
     await runsOn(agent, b, before)
     expect(agent.engines()).not.toContain(old)
     expect(['before the limit', '!limit five_hour', GO_ON].map((text) => agent.said(b, text))).toEqual([1, 1, 1])
-    expect(agent.said(a, GO_ON)).toBe(0)
+    expect(agent.said(a, GO_ON)).toBe(elsewhere(engine, 1))
     expect(await agent.choice()).toBeUndefined()
     await agent.turn('after it')
     await until('its line to go', () => !agent.shown(from).at(-1), 10_000, 20)
     // From the choice on: a frame with nothing may come before it, or have come already. `moving` is told again once it is known where to.
     const all = agent.shown(from).map((state) => state?.show), shows = all.slice(all.findIndex(Boolean))
     expect(shows.filter((show, i) => i === 0 || show !== shows[i - 1])).toEqual(['choice', 'moving', 'moved', undefined])
-    expect([agent.said(a, 'after it'), agent.said(b, 'after it'), agent.said(b, GO_ON)]).toEqual([0, 1, 1])
+    expect([agent.said(a, 'after it'), agent.said(b, 'after it'), agent.said(b, GO_ON)]).toEqual([elsewhere(engine, 1), 1, 1])
   })
 
   it('at a limit with no other account: told alone and never switched, until it is dismissed, and offered one that is added meanwhile', async () => {
@@ -181,18 +195,18 @@ describe.each<HomeEngine>(['claude', 'codex'])('%s: an agent goes on under anoth
     await until('its turn', () => agent.said(b, sent) === 1, 30_000, 20)
     rmSync(begin)
     await agent.turn('after it')
-    expect([sent, GO_ON].map((text) => [agent.said(a, text), agent.said(b, text)])).toEqual([[0, 1], [0, 0]])
+    expect([sent, GO_ON].map((text) => [agent.said(a, text), agent.said(b, text)])).toEqual([[elsewhere(engine, 1), 1], [0, 0]])
   })
 
   it('a turn begun after the copy: nothing is closed until it ends, it is copied again, and comes along whole', async () => {
     const { a, b, agent } = await pair(engine), before = await agent.row(), running = agent.engines(), { d } = on!
     const { stop } = await agent.limit('five_hour'), from = d.log().length
     const { mark } = await agent.tap({ stop, action: 'switch', to: b.id })
-    await copied(agent, b)
+    await copied(agent, b, from)
     agent.send('!until turn')
     await until('the turn on the old account', () => agent.said(a, '!until turn') === 1, 30_000, 20)
     expect(agent.engines()).toEqual(running)
-    writeFileSync(join(d.root, 'turn.release'), 'the end of the turn')
+    releaseTurn(d, 'turn', 'the end of the turn')
     expect(await agent.shows(/moved|refused|none/, mark, 120_000)).toMatchObject({ show: 'moved', to: b.id })
     rmSync(join(d.root, 'turn.release'))
     expect(d.log().slice(from).match(/\[accounts\] session copied/g)!.length).toBeGreaterThan(1)
@@ -208,9 +222,9 @@ describe.each<HomeEngine>(['claude', 'codex'])('%s: an agent goes on under anoth
     agent.send('in the new conversation')
     agent.sessionId = (await until('the new conversation', async () => { const row = await agent.row(); return row.sessionId !== first && row }, 30_000, 50)).sessionId
     await agent.turn('once more there')
-    const { stop } = await agent.limit('five_hour'), { mark } = await agent.tap({ stop, action: 'switch', to: b.id })
+    const { stop } = await agent.limit('five_hour'), from = on!.d.log().length, { mark } = await agent.tap({ stop, action: 'switch', to: b.id })
     await agent.shows('moving', mark)
-    await copied(agent, b)
+    await copied(agent, b, from)
     agent.send(`!resume ${first}`)
     agent.send('back in the first one')
     await until('the first conversation again', async () => (await agent.row()).sessionId === first, 30_000, 50)
@@ -229,7 +243,7 @@ describe.each<HomeEngine>(['claude', 'codex'])('%s: an agent goes on under anoth
     await runsOn(agent, a, before)
     expect(await agent.choice()).toMatchObject({ state: { why: 'went_back', stop } })
     await agent.turn('after it')
-    expect(['after it', GO_ON].map((text) => [agent.said(a, text), agent.said(b, text)])).toEqual([[1, 0], [0, 0]])
+    expect(['after it', GO_ON].map((text) => [agent.said(a, text), agent.said(b, text)])).toEqual([[1, elsewhere(engine, 1)], [0, 0]])
   })
 
   // The core restarts an agent in the conversation it is in alone, so the way back to the old account is refused: only the row
@@ -245,23 +259,8 @@ describe.each<HomeEngine>(['claude', 'codex'])('%s: an agent goes on under anoth
     await agent.turn('in the new one')
   })
 
-  it('another copy of the conversation there: the switch is refused before anything is closed, and that copy stays as it is', async () => {
-    const { a, b, agent } = await pair(engine), running = agent.engines()
-    const { stop } = await agent.limit('five_hour')
-    // As it was gone on with there: the same beginning, and then another turn.
-    copyNow(engine, a, b, agent.sessionId)
-    const there = agent.transcript(b)!, lines = readFileSync(there, 'utf8').trimEnd().split('\n').slice(0, -1)
-    const said = lines.find((line) => line.includes('before the limit') && JSON.parse(line).type !== 'event_msg')!
-    const other = `${[...lines, said.replaceAll('before the limit', 'gone on with there')].join('\n')}\n`
-    writeFileSync(there, other)
-    expect(await agent.switched(stop)).toEqual({ show: 'refused', why: 'other_copy', stop, from: a.id, to: b.id })
-    expect(agent.engines()).toEqual(running)
-    expect(readFileSync(there, 'utf8')).toBe(other)
-    await agent.turn('after it')
-    expect([agent.said(a, 'after it'), agent.said(b, 'after it')]).toEqual([1, 0])
-  })
-
-  it('there and back: the first account\'s older copy is replaced, with every turn in it', async () => {
+  // Codex's older copy on the first account is replaced; Claude Code's conversation is the one file there (#5844).
+  it('there and back: every turn is on the first account again', async () => {
     const { a, b, agent } = await pair(engine), before = await agent.row()
     const there = await agent.tap({ to: b.id })
     expect(there.answer).toEqual({ state: 'moving' })
@@ -272,7 +271,7 @@ describe.each<HomeEngine>(['claude', 'codex'])('%s: an agent goes on under anoth
     await runsOn(agent, a, before)
     await agent.turn('back on the first')
     expect(['before the limit', 'on the other account', GO_ON, 'back on the first'].map((text) => agent.said(a, text))).toEqual([1, 1, 1, 1])
-    expect(agent.said(b, GO_ON)).toBe(0)
+    expect(agent.said(b, GO_ON)).toBe(elsewhere(engine, 1))
   })
 
   it('an account that runs on a key of its own: an agent there gets no choice, and one at its limit doesn\'t go there', async () => {
@@ -290,7 +289,7 @@ describe.each<HomeEngine>(['claude', 'codex'])('%s: an agent goes on under anoth
     expect(keyed.shown(mark).filter(Boolean)).toEqual([])
     expect(await agent.switched(choice.stop)).toMatchObject({ show: 'moved', to: c.id })
     await runsOn(agent, c, before)
-    expect(agent.transcript(b)).toBeUndefined()
+    notCopied(agent, b)
   })
 
   it.each<[string, (b: TestAccount, c: TestAccount) => unknown]>([
@@ -310,7 +309,8 @@ describe.each<HomeEngine>(['claude', 'codex'])('%s: an agent goes on under anoth
     expect(agent.said(agent.a, GO_ON)).toBe(0)
     expect(await agent.switched(stop)).toEqual({ show: 'moved', stop, from: agent.a.id, to: c.id })
     await runsOn(agent, c, before)
-    expect([agent.transcript(b), agent.said(c, GO_ON)]).toEqual([undefined, 1])
+    notCopied(agent, b)
+    expect(agent.said(c, GO_ON)).toBe(1)
   })
 
   it('the other account at its limit since the choice: nothing of the conversation goes there, and the agent stays', async () => {
@@ -368,9 +368,9 @@ describe.each<HomeEngine>(['claude', 'codex'])('%s: an agent goes on under anoth
     const { answer, mark } = await agent.tap({ to: b.id })
     expect(answer.error).toBeUndefined()
     await agent.shows('waiting', mark)
-    expect(agent.transcript(b)).toBeUndefined()
+    notCopied(agent, b)
     expect(agent.engines()).toEqual(running)
-    writeFileSync(join(d.root, 'picked.release'), 'the whole answer')
+    releaseTurn(d, 'picked', 'the whole answer')
     expect(await agent.shows(/moved|refused|none/, mark, 120_000)).toEqual({ show: 'moved', from: a.id, to: b.id })
     rmSync(join(d.root, 'picked.release'))
     await runsOn(agent, b, before)
@@ -381,7 +381,7 @@ describe.each<HomeEngine>(['claude', 'codex'])('%s: an agent goes on under anoth
 
 describe.each<HomeEngine>(['claude', 'codex'])('%s: a folder that Harness made', (engine) => {
   it('has the person\'s own setup by the time an agent goes on there: a skill, an agent and an MCP server', async () => {
-    const a = await on!.systemDefault(engine), b = await on!.account(engine, { byHarness: true })
+    const a = await on!.systemDefault(engine), b = await on!.account(engine)
     // Added since that folder was made: the switch brings it.
     const setUp = on!.setsUp(a)
     const agent = await AccountAgent.begin(on!, a), before = await agent.row()
@@ -400,17 +400,81 @@ describe.each<HomeEngine>(['claude', 'codex'])('%s: a folder that Harness made',
 
 describe('claude: its memory (#5832)', () => {
   it('is there when it goes on under another account, and what it learns there is the person\'s', async () => {
-    const a = await on!.systemDefault('claude'), b = await on!.account('claude', { byHarness: true })
+    const a = await on!.systemDefault('claude'), b = await on!.account('claude')
     const memory = (at: TestAccount): string => join(at.files, 'projects', '-e2e-memory-project', 'memory')
     mkdirSync(memory(a), { recursive: true })
     writeFileSync(join(memory(a), 'MEMORY.md'), '- [User](user.md) — who they are\n')
     writeFileSync(join(memory(a), 'user.md'), 'the person\n')
+    // System default's own folder, before any switch: nothing is copied for it (#5844).
+    expect(readFileSync(join(memory(b), 'user.md'), 'utf8')).toBe('the person\n')
     const agent = await AccountAgent.begin(on!, a)
     const { stop } = await agent.limit()
     expect(await agent.switched(stop)).toMatchObject({ show: 'moved', to: b.id })
     expect(readFileSync(join(memory(b), 'user.md'), 'utf8')).toBe('the person\n')
     writeFileSync(join(memory(b), 'learned.md'), 'on the other account\n')
     expect(readFileSync(join(memory(a), 'learned.md'), 'utf8')).toBe('on the other account\n')
+  })
+})
+
+describe('claude: one conversation under every account (#5844)', () => {
+  it('a switch between two accounts copies nothing: the conversation is one file, by inode, and the same before and after', async () => {
+    const { a, b, agent } = await pair('claude'), before = await agent.row(), { d } = on!
+    const file = agent.transcript(a)!, was = { file: fileOf(file), text: readFileSync(file, 'utf8') }, from = d.log().length
+    // System default's, where every account's `projects` leads.
+    expect(realpathSync(file).startsWith(realpathSync(d.engineConfig.claudeProjectsDir))).toBe(true)
+    const { stop } = await agent.limit()
+    expect(await agent.switched(stop)).toEqual({ show: 'moved', stop, from: a.id, to: b.id })
+    await runsOn(agent, b, before)
+    expect([fileOf(agent.transcript(a)), fileOf(agent.transcript(b))]).toEqual([was.file, was.file])
+    expect(readFileSync(file, 'utf8').startsWith(was.text)).toBe(true)
+    const copies = d.log().slice(from).match(/\[accounts\] session copied · \d+ files/g)
+    expect(copies?.length).toBeGreaterThan(0)
+    expect(new Set(copies)).toEqual(new Set(['[accounts] session copied · 0 files']))
+    await agent.turn('after it')
+    expect([agent.said(a, 'after it'), agent.said(b, 'after it'), agent.said(b, GO_ON)]).toEqual([1, 1, 1])
+    expect(fileOf(agent.transcript(b))).toBe(was.file)
+  })
+
+  it('an account whose history is on another disk is refused before anything closes, and its row says why', async () => {
+    const { a, b, agent } = await pair('claude'), running = agent.engines(), { d } = on!
+    // As on another disk, where it can't be linked: a folder of its own. A real one here would be linked by the setup a switch
+    // brings first; a link elsewhere is left as it is.
+    const projects = join(b.files, 'projects'), apart = join(d.root, `apart-${b.id}`)
+    mkdirSync(apart)
+    unlinkSync(projects)
+    symlinkSync(apart, projects)
+    const { stop } = await agent.limit()
+    expect(await agent.switched(stop)).toEqual({ show: 'refused', why: 'history_apart', stop, from: a.id, to: b.id })
+    expect(await agent.choice()).toMatchObject({ state: { show: 'refused', why: 'history_apart', stop } })
+    expect(agent.engines()).toEqual(running)
+    expect((await agent.row()).claudeHome).toBe(a.home)
+    expect(readdirSync(apart)).toEqual([])
+    await agent.turn('after it')
+    expect([agent.said(a, 'after it'), agent.said(a, GO_ON), agent.transcript(b)]).toEqual([1, 0, undefined])
+  })
+
+  it('two agents on two accounts in one project at once: both conversations whole, nothing lost', async () => {
+    const a = await on!.account('claude'), b = await on!.account('claude'), { d } = on!
+    const first = await AccountAgent.begin(on!, a), second = await AccountAgent.begin(on!, b, undefined, first.cwd)
+    const [one, two] = [first.transcript(a)!, second.transcript(b)!].map((path) => realpathSync(path))
+    expect([dirname(one) === dirname(two), one === two]).toEqual([true, false])
+    // Both turns open at once, and ended by one release, then turns side by side.
+    for (const agent of [first, second]) agent.send('!until together')
+    await until('both turns', () => first.said(a, '!until together') === 1 && second.said(b, '!until together') === 1, 30_000, 20)
+    const ends = [first, second].map((agent) => on!.client.waitFor((frame) => frame.type === 'turn_ended' && frame.agentId === agent.id, 60_000, 'its turn to end', on!.client.frames.length))
+    releaseTurn(d, 'together', 'both at once')
+    await Promise.all(ends)
+    rmSync(join(d.root, 'together.release'))
+    const said = Array.from({ length: 5 }, (_, n) => n + 1)
+    for (const n of said) await Promise.all([first.turn(`first ${n}`), second.turn(`second ${n}`)])
+    for (const [agent, at, name, file] of [[first, a, 'first', one], [second, b, 'second', two]] as const) {
+      const lines = readFileSync(file, 'utf8').trimEnd().split('\n')
+      expect(() => lines.map((line) => JSON.parse(line))).not.toThrow()
+      expect(lines.every((line) => JSON.parse(line).sessionId === undefined || JSON.parse(line).sessionId === agent.sessionId)).toBe(true)
+      expect(['before the limit', '!until together', ...said.map((n) => `${name} ${n}`)].map((text) => agent.said(at, text))).toEqual(Array(7).fill(1))
+      expect(readFileSync(file, 'utf8')).toContain('both at once')
+    }
+    expect([first.said(a, 'second 1'), second.said(b, 'first 1')]).toEqual([0, 0])
   })
 })
 
@@ -426,7 +490,8 @@ describe('claude: an agent goes on under another account', () => {
     expect(choice).toMatchObject({ show: 'choice', from: a.id, to: b.id })
     expect(await agent.switched(stop)).toEqual({ show: 'moved', stop, from: a.id, to: b.id })
     await runsOn(agent, b, before)
-    expect(['before the limit', GO_ON].map((text) => [agent.said(a, text), agent.said(b, text)])).toEqual([[1, 1], [0, 1]])
+    // One file under both (#5844).
+    expect(['before the limit', GO_ON].map((text) => [agent.said(a, text), agent.said(b, text)])).toEqual([[1, 1], [1, 1]])
   })
 
   it('with the limit menu open: it is closed first, by its own "stop and wait"', async () => {
@@ -449,7 +514,8 @@ describe('claude: an agent goes on under another account', () => {
     const { answer, mark } = await agent.tap({ to: b.id })
     expect(answer.error).toBeUndefined()
     await agent.shows('waiting', mark)
-    expect([pressed(), agent.transcript(b)]).toEqual(['', undefined])
+    expect(pressed()).toBe('')
+    notCopied(agent, b)
     await d.tmux.run('send-keys', '-t', agent.pane, '2')
     expect(await agent.shows(/moved|refused|none/, mark, 120_000)).toEqual({ show: 'moved', from: a.id, to: b.id })
     expect(pressed()).toBe('2\n')
@@ -539,11 +605,28 @@ describe('claude: an agent goes on under another account', () => {
     expect(await agent.shows(/moved|refused|none/, back.mark)).toEqual({ show: 'moved', from: b.id, to: a.id })
     await runsOn(agent, a, before)
     await agent.turn('after it')
-    expect([agent.said(a, 'after it'), agent.said(b, 'after it'), agent.said(a, GO_ON)]).toEqual([1, 0, 1])
+    expect([agent.said(a, 'after it'), agent.said(b, 'after it'), agent.said(a, GO_ON)]).toEqual([1, 1, 1])
   })
 })
 
 describe('codex: an agent goes on under another account', () => {
+  // Claude Code's conversation is one file under every account (#5844): there is no other copy of it to find.
+  it('another copy of the conversation there: the switch is refused before anything is closed, and that copy stays as it is', async () => {
+    const { a, b, agent } = await pair('codex'), running = agent.engines()
+    const { stop } = await agent.limit('five_hour')
+    // As it was gone on with there: the same beginning, and then another turn.
+    copyNow('codex', a, b, agent.sessionId)
+    const there = agent.transcript(b)!, lines = readFileSync(there, 'utf8').trimEnd().split('\n').slice(0, -1)
+    const said = lines.find((line) => line.includes('before the limit') && JSON.parse(line).type !== 'event_msg')!
+    const other = `${[...lines, said.replaceAll('before the limit', 'gone on with there')].join('\n')}\n`
+    writeFileSync(there, other)
+    expect(await agent.switched(stop)).toEqual({ show: 'refused', why: 'other_copy', stop, from: a.id, to: b.id })
+    expect(agent.engines()).toEqual(running)
+    expect(readFileSync(there, 'utf8')).toBe(other)
+    await agent.turn('after it')
+    expect([agent.said(a, 'after it'), agent.said(b, 'after it')]).toEqual([1, 0])
+  })
+
   it('Codex refuses the other account at the launch: the agent is back on its own, and the row says so', async () => {
     const { a, b, agent } = await pair('codex'), before = await agent.row()
     refuses(b, 'owner')

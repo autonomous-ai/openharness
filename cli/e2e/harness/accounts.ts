@@ -1,7 +1,7 @@
 /**
  * A daemon whose fake engines keep accounts, and an agent on one of them, for the tests of the switch
  * (accountSwitch.e2e.ts). Every account is made up and signed in by a file in its folder (fakeEngineAccounts.mjs); the
- * folders are linked, asked for and answered as an app does it, through the local client alone.
+ * folders are made by Harness, asked for and answered as an app does it, through the local client alone.
  */
 import { execFileSync } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -12,7 +12,7 @@ import { sid } from '../../src/lib/log.js'
 import { startMarkerMs } from '../../src/lib/processProof.js'
 import { LocalClient, type Frame } from './client.js'
 import { fakeEngineShim, IsolatedDaemon, until } from './daemon.js'
-import { defaultHome, enginesOf, makeHome, timesSaid, transcriptOf, writeStartGate, type Home, type HomeEngine } from './movedHomes.js'
+import { defaultHome, enginesOf, timesSaid, transcriptOf, writeStartGate, type Home, type HomeEngine } from './movedHomes.js'
 
 export type Json = Record<string, any>
 /** What an agent that stood at its limit is told on the other account. */
@@ -79,12 +79,11 @@ export class AccountsDaemon {
     return engines
   }
 
-  /** An account nobody had before, or [as] one of another computer, signed in, in a folder of the person's own, or in one that
-   *  Harness makes. */
-  async account(engine: HomeEngine, { byHarness = false, as }: { byHarness?: boolean; as?: TestAccount } = {}): Promise<TestAccount> {
+  /** An account nobody had before, or [as] one of another computer, signed in, in a folder Harness makes: the only way one is
+   *  added (#5844). */
+  async account(engine: HomeEngine, { as }: { as?: TestAccount } = {}): Promise<TestAccount> {
     const name = `${engine}-${++made}`
-    const asked = byHarness ? { creationId: name } : { path: this.folder(engine, name).home! }
-    const { account, error } = await this.client.request('accounts_add', { engine, ...asked }, 60_000)
+    const { account, error } = await this.client.request('accounts_add', { engine, creationId: name }, 60_000)
     if (error) throw new Error(`accounts_add: ${error}`)
     const files = account.home as string
     const added = { engine, id: account.id, email: as?.email ?? `${name}@example.invalid`, home: files, files, settings: files, trust: join(files, engine === 'claude' ? '.claude.json' : 'config.toml') }
@@ -95,12 +94,6 @@ export class AccountsDaemon {
   async systemDefault(engine: HomeEngine): Promise<TestAccount> {
     const { accounts } = (await this.list()).find((each) => each.engine === engine)!
     return this.signedIn({ ...defaultHome(this.d, engine), engine, id: accounts[0].id, email: `${engine}-${++made}@example.invalid` })
-  }
-
-  private folder(engine: HomeEngine, name: string): Home {
-    const home = makeHome(this.d, engine, name)
-    if (engine === 'codex') mkdirSync(join(home.files, 'sessions'))
-    return home
   }
 
   private async signedIn(account: TestAccount): Promise<TestAccount> {
@@ -212,15 +205,22 @@ export const refuses = ({ settings }: Home, what: 'organization' | 'owner' | 'hi
 export const losesConversations = ({ settings }: Home): void => writeFileSync(join(settings, LOSES), '')
 
 /** One harness on an account, its first turn done: what a window sees of it, and what is on the disk. */
+/** Which file [path] is, by its inode: a Claude Code conversation is the one file under every account (#5844). */
+export const fileOf = (path: string | undefined): string | undefined => {
+  if (path === undefined) return undefined
+  const { dev, ino } = statSync(path, { bigint: true })
+  return `${dev}:${ino}`
+}
+
 export class AccountAgent {
   sessionId = ''
   pane = ''
   private constructor(readonly on: AccountsDaemon, readonly a: TestAccount, readonly id: string, readonly cwd: string, readonly engine = a.engine) {}
 
-  static async begin(on: AccountsDaemon, a: TestAccount, name?: string): Promise<AccountAgent> {
+  /** In a folder of its own, or in [cwd], another's. */
+  static async begin(on: AccountsDaemon, a: TestAccount, name?: string, cwd?: string): Promise<AccountAgent> {
     const { d, client } = on, from = d.log().length
-    const cwd = join(d.projectsDir, `project-${++made}`)
-    mkdirSync(cwd)
+    if (cwd === undefined) mkdirSync(cwd = join(d.projectsDir, `project-${++made}`))
     const created = await client.request('agent_create', { engine: a.engine, cwd, bypassPermission: true, ...(name ? { name } : {}), ...(a.home ? { [homeField(a.engine)]: a.home } : {}) }, 90_000)
     if (created.error) throw new Error(`agent_create: ${JSON.stringify(created)}`)
     const agent = new AccountAgent(on, a, created.agent.id, cwd)
