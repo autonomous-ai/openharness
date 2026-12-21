@@ -372,7 +372,7 @@ static void dispatch(action_t a) {
     else if (a.kind == A_AGENTS) panes_action(a);                // ui_habitat.c's own: the pages open on the pane on the face
     else if (a.kind == A_INBOX) notice_open();
     else if (a.kind == A_HOME) home_action(a);
-    else if (a.kind == A_NEED || a.kind == A_NEED_ASIDE) needs_action(a);
+    else if (a.kind == A_NEED || a.kind == A_NEED_WHERE || a.kind == A_NEED_ASIDE) needs_action(a);
     else if (a.kind == A_NEED_SEND) { presses++; press = a; if (needs_speaks) needs_action(a); }
     else if (a.kind == A_DESKTOP) desktop_action(a);
     else if (a.kind == A_UP || a.kind == A_DOWN) page_action(a);
@@ -1677,10 +1677,11 @@ static void needs_page_checks(const char *dir) {
     card.act=0; needs_show(&card,1,1); needs_portrait(dir,"needs-answer-in");
     r=drawn("Answer in Ghostty");
     assert(r && r->font==&ht_lv_inter_25.base && r->fg==color(0x8a8a99) && r->y==372 && abs(r->x+r->w/2-233)<=1);
-    assert(!pills() && s.hit_count==2 && target_of(A_NEED,0)->enabled);
+    assert(!pills() && s.hit_count==3 && target_of(A_NEED,0)->enabled && target_is(target_of(A_NEED_WHERE,0),60,352,346,78,true));
     card.kind=HT_NEED_WAIT; needs_show(&card,1,1); needs_page_holds(); assert(drawn("Answer in Ghostty") && !pills());
     card.kind=HT_NEED_PANE; COPY(card.where,"Harness"); needs_show(&card,1,1); needs_portrait(dir,"needs-tap");
     assert(drawn("Tap to open") && drawn("Tap to open")->y==372 && !drawn_anywhere("Answer in") && !pills());
+    assert(target_is(target_of(A_NEED_WHERE,0),60,352,346,78,true));
     card.kind=HT_NEED_CARD; card.where[0]=0; COPY(card.text,"Proceeding \xc2\xb7 Rename AuthGate everywhere? \xc2\xb7 Doing: rename");
     needs_show(&card,1,1); needs_portrait(dir,"needs-proceeding");
     assert(!drawn_anywhere("Answer in") && !drawn_anywhere("Tap to") && !pills() && s.hit_count==2);
@@ -2930,6 +2931,15 @@ static void needs_under_finger_checks(void) {
         needs_touch(12000,at[spot][0],at[spot][1]);   // drawn by now
         assert(desktop_opens==(spot==0) && presses==(spot==1) && (spot || !strcmp(last_queued.text,"c")) && (spot!=1 || !strcmp(press.text,"c")));
     }
+    // Where it is answered opens the agent too: told to tap it, a person taps the words (#5823). A swipe that begins on
+    // them turns the page, or sets it aside, as one that begins beside them does.
+    ht_need_t told[2]={needs_card(),needs_card()};
+    told[0].act=0; COPY(told[1].id,"next");
+    needs_show(told,2,2); scene_take(); assert(drawn("Answer in Ghostty"));
+    needs_touch(60000,233,386);
+    assert(desktop_opens==1 && !strcmp(last_queued.text,told[0].id) && !presses && !starts);
+    needs_show(told,2,2); scene_take(); needs_drag(60000,300,386,150,386); assert(needs_page_is("next") && !queued);
+    needs_show(told,2,2); scene_take(); needs_drag(60000,233,425,233,300); assert(s.view!=NEEDS && !queued);
     needs_up("ab",false); dispatch((action_t){.kind=A_NEED,.text="b"}); dispatch((action_t){.kind=A_NEED}); assert(!desktop_opens);
     view(HOME); dispatch((action_t){.kind=A_NEED,.text="a"}); dispatch((action_t){.kind=A_NEED_ASIDE}); assert(!desktop_opens && s.view==HOME);
     reset();
@@ -3434,12 +3444,13 @@ static bool faced(int agent) {
 }
 static bool clarify_back(void) { needs_closed(); return s.view==SETTINGS && s.offset==2 && s.active==1; }
 static void needs_clarify_checks(const char *dir) {
-    // A row with `v` alone has no target for it, and a press that names it there sends nothing; nor does a row with neither.
-    for(int act=0;act<2;act++) {
+    // A row with `v` alone has no target for it, and a press that names it there sends nothing; nor does a row with neither,
+    // where a tap opens its agent (#5823).
+    for(int act=0;act<2;act++) for(int touched=0;touched<2;touched++) {
         needs_at(SETTINGS); ht_need_t row=needs_card(); row.act=act ? HT_NEED_VOICE : 0;
         ui_needs_replace(&row,1,1); notice_open(); scene_take(); needs_speaks=true;
         assert(!target_of(A_NEED_SEND,HT_NEED_CLARIFY) && !drawn("Clarify"));
-        needs_touch(11000,380,386); assert(!presses);
+        if(touched) { needs_touch(11000,380,386); assert(!presses && desktop_opens==!act); continue; }
         dispatch((action_t){.kind=A_NEED_SEND,.value=HT_NEED_CLARIFY,.text="3fa91c2e"});
         assert(presses==1 && !queued && !needs.sending[0] && !needs.line_id[0] && needs_page_is("3fa91c2e"));
     }
