@@ -162,9 +162,10 @@ may lack symbolicated stacks until the matching symbols are supplied.
 | `1.0.15 (94)` | 2026-12-18 | TestFlight only. Shared tabs on the phone (#5627); its phone side needs the new CLI on the owner's computer. Signed and uploaded with the Xcode account. Built from `main` at `6b8a8b9797` |
 | `1.0.15 (95)` | 2026-12-18 | TestFlight only, no App Store submission. A tab holds up to 128 panes (#5642), released with backend v1.5.18 and Tim 1.4.82. Signed and uploaded with the Xcode account; processed `VALID`. Built from `main` at `1dc36c5c54` |
 | `1.0.15 (96)` | 2026-12-20 | TestFlight only, no App Store submission. Phone voice shows the words while you speak, keeps the whole take and retries once through the second transcriber (#5723, #5727, #5734); the emailed sign-in code takes 6 digits (#5739). Signed and uploaded with the Xcode account from the MacBook; Xcode again reported the non-blocking missing WebRTC dSYM. Built from `main` at `3f2f729c55`, with `+96` set only in the release worktree |
+| `1.0.15 (97)` | 2026-12-21 | TestFlight, and the build for App Review on the cancelled 1.0.14 record, as 1.0.15 with MANUAL release (the PM submits). No live words on screen while you speak, the stream kept underneath (#5803, #5805); the phone's Accounts page (#5661, #5802). Signed and uploaded with the Xcode account from the MacBook; Xcode again reported the non-blocking missing WebRTC dSYM. Built from `main` at `11ddcab0e4`, with `+97` set only in the release worktree |
 
-`pubspec.yaml` is at `1.0.15+95`, but build 96 is the last uploaded to App Store Connect: **bump the `+N` past 96 before the next upload.**
-Build 96 (1.0.15) is the last build in App Store Connect; 90 was used outside this record. Do not upload 96 or anything below
+`pubspec.yaml` is at `1.0.15+95`, but build 97 is the last uploaded to App Store Connect: **bump the `+N` past 97 before the next upload.**
+Build 97 (1.0.15) is the last build in App Store Connect; 90 was used outside this record. Do not upload 97 or anything below
 it again. Check App Store Connect before uploading if another release has happened meanwhile.
 
 ### Why the app is iPhone-only
