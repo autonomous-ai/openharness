@@ -225,9 +225,10 @@ WINDOWS_SPEC_FOLDER_IMPORTS = (
 # A spec whose modules are named otherwise, or none where another rule already selects what it tests.
 WINDOWS_SPEC_MODULE_NAMES = {
     "cli/src/lib/registryLock.publish.spec.ts": ("cli/src/lib/registryPersistence.ts",),
-    # Both test the purge's deletion of an engine's own history.
+    # Both test the purge's deletion of an engine's own history; the second checks its proof on its own too.
     "cli/src/lib/nativeHistoryAuthority.spec.ts": ("cli/src/lib/purgeAgentService.ts",),
-    "cli/src/lib/nativeHistoryDeletion.spec.ts": ("cli/src/lib/purgeAgentService.ts",),
+    "cli/src/lib/nativeHistoryDeletion.spec.ts": ("cli/src/lib/purgeAgentService.ts",
+                                                  "cli/src/lib/nativeHistoryEvidence.ts"),
     # The real move between two terminal hosts: core/agents/hostMove.ts on lib/hostMove/moveAgent.ts.
     "cli/src/lib/hostMove/hostMove.real.spec.ts": ("cli/src/core/agents/hostMove.ts",
                                                    "cli/src/lib/hostMove/moveAgent.ts"),
