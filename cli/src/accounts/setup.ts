@@ -9,6 +9,7 @@ import { createHash } from 'node:crypto'
 import type { Stats } from 'node:fs'
 import { lstat, mkdir, readdir, readlink, realpath, rename, rm, stat, unlink } from 'node:fs/promises'
 import { dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path'
+import { launchPersonalHome } from '../lib/engineHomes.js'
 import { pooled } from '../lib/github.js'
 import { errorKind } from '../lib/log.js'
 import { staysInside, within } from '../lib/pathContainment.js'
@@ -23,6 +24,14 @@ import type { Account, AccountEngine } from './types.js'
 export interface EngineSetup {
   /** Copied file by file, in this order: what is past the limits is the last of it. */
   copied: readonly string[]
+  /** What of the rest of System default's folder comes, by the name of what is in it: a folder as a link to that folder,
+   *  so it is the person's own and stays in step with nothing copied; a file as a copy. */
+  shared?: { folder(name: string): boolean; file(name: string): boolean }
+  /** What a file at [path] says in the account when that is not a copy of System default's, for a person whose home is
+   *  [personal]. */
+  says?(path: string, folders: SetupFolders, personal: string): string | null
+  /** Files an earlier release merged in a folder that is linked now: Harness's own, when the link takes that folder's place. */
+  merges?: readonly string[]
   /** What below them stays behind. */
   stays(path: string): boolean
   /** Merged by key once the files are there, in this order. */
@@ -123,6 +132,14 @@ async function bringSetup(id: string, engine: AccountEngine, home: string, part:
   }
 
   const { found, unseen } = await filesOf({ part, source, real, home, logins: [real, realHome], most, leave, failed })
+  const personal = launchPersonalHome(env)
+  /** What System default's [file] is to say in the account, when that is no copy of it. */
+  const said = ({ path, link }: Found): string | null => link ? null : part.says?.(path, paths, personal) ?? null
+  /** The hash of what [file] is to be in the account. */
+  const wanted = async (file: Found): Promise<string> => {
+    const text = said(file)
+    return file.link ? hashOfLink(file.link.target) : text === null ? hashOf(file.from) : sha256(text)
+  }
   const files: ToCopy[] = found.flatMap((file) => {
     const was = record.files.get(file.path)
     return sameLook(was, file) ? [] : [{ ...file, cut: was?.begun === true }]
@@ -164,7 +181,7 @@ async function bringSetup(id: string, engine: AccountEngine, home: string, part:
         await unlink(join(home, folder))
         record.files.delete(folder)
       } else if (there) return there.isDirectory()
-      if (filled.has(folder) && !part.copied.includes(folder)) return false
+      if (filled.has(folder) && !part.copied.includes(folder) && !part.shared) return false
       await mkdir(join(home, folder), { recursive: true, mode: 0o700 })
       return true
     }
@@ -182,6 +199,7 @@ async function bringSetup(id: string, engine: AccountEngine, home: string, part:
       const filled = new Set(entries.map(({ parentPath }) => parentPath))
       for (const entry of entries) {
         const there = join(entry.parentPath, entry.name), path = `${folder}/${relative(at, there).split(sep).join('/')}`
+        if (part.merges?.includes(path) && entry.isFile()) continue
         if (entry.isDirectory() ? !filled.has(there) : await hashThere(there) !== wrote.get(path)) return false
         wrote.delete(path)
       }
@@ -220,7 +238,8 @@ async function bringSetup(id: string, engine: AccountEngine, home: string, part:
       await rm(asideOf(join(home, path)), { recursive: true, force: true })
     }
 
-    async function bringFile({ path, from, size, time, link, cut }: ToCopy): Promise<void> {
+    async function bringFile(file: ToCopy): Promise<void> {
+      const { path, from, size, time, link, cut } = file
       const was = record.files.get(path)?.hash
       const to = join(home, path)
       let hash = was ?? OWN
@@ -239,11 +258,17 @@ async function bringSetup(id: string, engine: AccountEngine, home: string, part:
             await makeLink(link.target, to, link.folder)
             hash = hashOfLink(link.target)
           } else {
-            // not a state file: the person's own, whole or not at all
-            hash = (await copyFile(from, to, { size })).sha256
+            const text = said(file)
+            if (text === null) {
+              // not a state file: the person's own, whole or not at all
+              hash = (await copyFile(from, to, { size })).sha256
+            } else {
+              await atomicWriteFileAsync(to, text, 'cache')
+              hash = sha256(text)
+            }
           }
           changed++
-        } else if (cut && there === (link ? hashOfLink(link.target) : await hashOf(from))) hash = there
+        } else if (cut && there === await wanted(file)) hash = there
       }
       record.files.set(path, { hash, size, time })
     }
@@ -387,7 +412,32 @@ async function filesOf({ part, source, real, home, logins, most, leave, failed }
     return false
   }
 
-  for (const path of part.copied) if (!await visit(path)) break
+  for (const path of part.copied) if (!await visit(path)) return { found, unseen }
+  if (!part.shared) return { found, unseen }
+  for (const name of (await answeredAt(real, () => readdir(real))).sort()) {
+    if (stays(name) || part.copied.includes(name)) continue
+    const from = join(real, name)
+    try {
+      const there = await answered(from, () => stat(from))
+      if (there.isDirectory() && part.shared.folder(name)) {
+        // Linked by its name in System default, so the link follows where that leads; but never to a login.
+        const target = await answered(from, () => realpath(from))
+        if (target !== from && leadsToLogin(target)) continue
+        if (found.length === most.files) {
+          past()
+          break
+        }
+        found.push({ path: name, from, size: 0, time: 0, link: { target: resolve(source, name), folder: true } })
+      } else if (there.isFile() && part.shared.file(name)) {
+        if (!await visit(name)) break
+      }
+    } catch (error) {
+      if (!NOTHING_THERE.has(codeOf(error))) {
+        failed(error)
+        unseen.push(name)
+      }
+    }
+  }
   return { found, unseen }
 }
 
