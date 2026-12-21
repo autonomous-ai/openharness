@@ -175,6 +175,29 @@ describe('the prompts typed (history.jsonl)', () => {
   })
 })
 
+describe('the prompts typed, set aside', () => {
+  it('are kept while an engine that opened them before still writes there, and go once a call finds nothing new', async () => {
+    put(home, 'history.jsonl', '{"p":"a"}\n')
+    const open = openSync(join(home, 'history.jsonl'), 'a')
+    try {
+      await share()
+      writeSync(open, '{"p":"late"}\n')
+    } finally { closeSync(open) }
+    await share()
+    expect(read(source, 'history.jsonl')).toBe('{"p":"a"}\n{"p":"late"}\n')
+    await share()
+    expect(readdirSync(home).filter((name) => name.startsWith('history.jsonl.'))).toEqual([])
+    expect(read(source, 'history.jsonl')).toBe('{"p":"a"}\n{"p":"late"}\n')
+  })
+
+  it('from calls cut short come in the order they were set aside, the tenth after the second', async () => {
+    for (const [suffix, n] of [['', 1], ['-2', 2], ['-10', 10]] as const) put(home, `history.jsonl.harness-merge${suffix}`, `{"p":${n}}\n`)
+    symlinkSync(join(source, 'history.jsonl'), join(home, 'history.jsonl'))
+    await share()
+    expect(read(source, 'history.jsonl')).toBe('{"p":1}\n{"p":2}\n{"p":10}\n')
+  })
+})
+
 describe('what is not a history folder of its own', () => {
   it('stays as it is, each counted by its kind: a link elsewhere, a file', async () => {
     const elsewhere = join(root, 'elsewhere')

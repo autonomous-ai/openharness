@@ -17,7 +17,7 @@ import { basename, dirname, join, parse } from 'node:path'
 import { atomicWriteFileAsync } from '../lib/secureState.js'
 import { errorKind } from '../lib/log.js'
 import { answered } from './answered.js'
-import { hashOf, linesFrom, sameFor } from './files.js'
+import { hashOf, linesFrom, onceFree, sameFor } from './files.js'
 
 /** Claude Code's history, at the top of its folder. Not `sessions`. */
 export const HISTORY_FOLDERS = ['projects', 'session-env', 'file-history', 'shell-snapshots', 'todos', 'paste-cache', 'tasks', 'plans', 'transcripts'] as const
@@ -101,7 +101,7 @@ async function mergeInto(own: string, shared: string, merge: Merge): Promise<Out
     // A file moves by a new name for its bytes, which another disk can't give.
     if ((await stat(own, { bigint: true })).dev !== (await stat(shared, { bigint: true })).dev) return 'another disk'
     waiting = await free(`${own}${MERGING}`)
-    await rename(own, waiting)
+    await moveAside(own, waiting)
   }
   try { await symlink(shared, own, process.platform === 'win32' ? 'junction' : 'dir') } catch (error) {
     // Made again meanwhile (an engine that started): its entries go back with it.
@@ -173,10 +173,7 @@ async function moveIn(at: string, into: string, item: BigIntStats): Promise<bool
 async function sharePrompts(home: string, source: string): Promise<Outcome> {
   const [own, shared] = [join(home, PROMPTS), join(source, PROMPTS)]
   await appendFile(shared, '', { mode: 0o600 })
-  for (const waiting of await mergingBeside(own)) {
-    await appendLacking(waiting, shared)
-    await unlink(waiting)
-  }
+  for (const waiting of await mergingBeside(own)) await drainPrompts(waiting, shared)
   const there = await present(own)
   if (there?.isSymbolicLink()) return await sameTarget(own, shared) ? 'unchanged' : 'its own link'
   if (there && !there.isFile()) return 'not a file'
@@ -192,7 +189,7 @@ async function sharePrompts(home: string, source: string): Promise<Outcome> {
   let waiting: string | undefined
   if (there) {
     waiting = await free(`${own}${replaced ? '.harness-replaced' : MERGING}`)
-    await rename(own, waiting)
+    await moveAside(own, waiting)
   }
   try {
     if (windows) {
@@ -203,12 +200,25 @@ async function sharePrompts(home: string, source: string): Promise<Outcome> {
     if (waiting && !await present(own)) await rename(waiting, own)
     throw error
   }
-  if (waiting && !replaced) {
-    await appendLacking(waiting, shared)
-    await unlink(waiting)
-  }
+  if (waiting && !replaced) await drainPrompts(waiting, shared)
   return 'linked'
 }
+
+/** [waiting]'s lines into [shared]. It is kept until a later call finds it as it was then: an engine that opened it before it
+ *  was set aside may still write in it, and with it gone those lines would be lost. */
+async function drainPrompts(waiting: string, shared: string): Promise<void> {
+  const cursor = `${waiting}.offset`, { size } = await stat(waiting)
+  if (Number((await linesOf(cursor).catch(missingAsEmpty))[0]) === size) {
+    // The cursor first: one cut short between the two is drained again, and its lines are there already.
+    await unlink(cursor)
+    return void await unlink(waiting)
+  }
+  await appendLacking(waiting, shared)
+  await atomicWriteFileAsync(cursor, `${size}\n`, 'cache')
+}
+
+/** [from] renamed [to], tried again on Windows while an engine holds it. */
+const moveAside = (from: string, to: string): Promise<void> => onceFree(process.platform, () => rename(from, to))
 
 /** [from]'s lines that [to] lacks, at [to]'s end. A line over 1 MiB is not compared, and not brought. */
 async function appendLacking(from: string, to: string): Promise<void> {
@@ -268,11 +278,12 @@ async function endsWithBreak(path: string): Promise<boolean> {
   } finally { await handle.close() }
 }
 
-/** What waits beside [own] from a call before: `<name>.harness-merge`, `-2` and on. */
+/** What waits beside [own] from a call before, oldest first: `<name>.harness-merge`, then `-2` and on. */
 async function mergingBeside(own: string): Promise<string[]> {
   const prefix = `${basename(own)}${MERGING}`
-  return (await entries(dirname(own))).filter((entry) => entry.name === prefix || entry.name.startsWith(`${prefix}-`))
-    .map((entry) => join(dirname(own), entry.name)).sort()
+  const order = (name: string): number => name === prefix ? 1 : /^-\d+$/.test(name.slice(prefix.length)) ? Number(name.slice(prefix.length + 1)) : NaN
+  return (await entries(dirname(own))).map(({ name }) => [name, order(name)] as const).filter(([, at]) => !Number.isNaN(at))
+    .sort(([, a], [, b]) => a - b).map(([name]) => join(dirname(own), name))
 }
 
 async function free(path: string): Promise<string> {
