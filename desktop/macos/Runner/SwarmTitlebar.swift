@@ -1631,6 +1631,13 @@ private final class SwarmContextButton: SwarmIconButton {
     setAccessibilityHelp(toolTip)
   }
 
+  /// Its fields, each a button of its own, which accessibility lists as its children.
+  private var holdsFields: Bool { fieldButtons.contains { $0.field != nil } }
+  // A holder of fields is never pressed itself, so it stays disabled, and accessibility read it as a disabled button while
+  // its fields worked (#5852): it is a group of them instead.
+  override func accessibilityRole() -> NSAccessibility.Role? { holdsFields ? .group : super.accessibilityRole() }
+  override func isAccessibilityEnabled() -> Bool { holdsFields || super.isAccessibilityEnabled() }
+
   @objc private func openField(_ sender: SwarmContextButton) {
     guard fieldButtons.contains(where: { $0 === sender }), sender.isEnabled,
           let field = sender.field, let paneId = sender.paneId else { return }
