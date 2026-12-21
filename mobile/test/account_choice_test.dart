@@ -197,7 +197,7 @@ void main() {
       {'agentId': 'b', 'stop': 'stop-1', 'action': 'switch', 'to': 'id-to'},
     ]);
     await page.frame({...choiceState, 'show': 'waiting'});
-    expect(page.shown, 'Switches to Work when this turn ends | Cancel');
+    expect(page.shown, 'Switches to Work when this turn ends | Now | Cancel');
     await page.tap('Cancel');
     expect(page.sent.last, {'agentId': 'b', 'action': 'cancel'});
     await page.frame({...choiceState, 'show': 'moving'});
@@ -212,6 +212,97 @@ void main() {
     expect(page.shown, '');
     await page.frame({...choiceState, 'show': 'moved'});
     expect(page.shown, '');
+    await page.close();
+  });
+
+  testWidgets(
+    'Now: the switch that waits is made at once, and the agent rests (#5869)',
+    (tester) async {
+      final page = _Page(tester);
+      // The phone names the accounts of an offer, and keeps them through its switch.
+      await page.open(choiceState);
+      await page.frame({...choiceState, 'show': 'waiting'});
+      expect(page.shown, 'Switches to Work when this turn ends | Now | Cancel');
+      final typed = page.conn.frames.length;
+      // The press is the consent: nothing asks again.
+      await page.tap('Now');
+      expect(find.byType(Dialog), findsNothing);
+      expect(page.sent, [
+        {'agentId': 'b', 'action': 'now', 'mayEnd': 0},
+      ]);
+      await page.frame({...choiceState, 'show': 'moving'});
+      expect(page.shown, 'Switching to Work…');
+      await page.frame({...choiceState, 'show': 'moved', 'stoppedTurn': true});
+      expect(page.shown, 'On Work · stopped its turn to switch');
+      // Harness types nothing for the person after a Now.
+      expect(
+        page.conn.frames
+            .skip(typed)
+            .where((each) => each.$1 == 'terminal_input'),
+        isEmpty,
+      );
+      expect(page.sent, hasLength(1));
+      await page.close();
+    },
+  );
+
+  testWidgets(
+    "Now where its commands can't be counted says it stops them, and sends none",
+    (tester) async {
+      final page = _Page(tester);
+      await page.open(choiceState);
+      await page.frame({...choiceState, 'show': 'waiting', 'uncounted': true});
+      expect(page.shown, endsWith('| Now · stops its commands | Cancel'));
+      await page.tap('Now · stops its commands');
+      expect(page.sent.single, {'agentId': 'b', 'action': 'now', 'mayEnd': 0});
+      await page.close();
+    },
+  );
+
+  testWidgets(
+    'Now names the background commands it stops, and says what outlived it',
+    (tester) async {
+      final page = _Page(tester);
+      await page.open(choiceState);
+      await page.frame({...choiceState, 'show': 'waiting', 'commands': 1});
+      expect(page.shown, endsWith('| Now · stops 1 command | Cancel'));
+      await page.frame({...choiceState, 'show': 'waiting', 'commands': 2});
+      await page.tap('Now · stops 2 commands');
+      expect(page.sent.single, {'agentId': 'b', 'action': 'now', 'mayEnd': 2});
+      await page.frame({
+        ...choiceState,
+        'show': 'moved',
+        'stoppedTurn': true,
+        'commands': 2,
+        'survivors': 2,
+      });
+      expect(
+        page.shown,
+        "On Work · stopped its turn to switch · 2 commands didn't stop",
+      );
+      await page.close();
+    },
+  );
+
+  testWidgets('a Now whose switch is gone says nothing; one refused says so', (
+    tester,
+  ) async {
+    final page = _Page(tester);
+    final waiting = {...choiceState, 'show': 'waiting'};
+    await page.open(choiceState);
+    await page.frame(waiting);
+    page.answer = const {'error': 'NOT_FOUND'};
+    await page.tap('Now');
+    expect(page.shown, startsWith('Switches to Work when this turn ends'));
+    await page.frame(null);
+    expect(page.shown, '');
+    await page.frame(waiting);
+    page.answer = const {'error': 'INTERNAL'};
+    await page.tap('Now');
+    expect(
+      page.shown,
+      "Couldn't switch the account. Try again. | Now | Cancel",
+    );
     await page.close();
   });
 

@@ -488,6 +488,23 @@ describe('the session input controller\'s dependencies', () => {
     expect(run.calls.filter((call) => call.startsWith('submit'))).toEqual(['submit a1 from a teammate', 'submit cx from a teammate'])
   })
 
+  // #5661, a real run: Claude Code 2.1.354 waits for its limit's reset itself under an empty prompt. A message typed there
+  // would end that wait and run on the limited account: a team turn, a delivery and the Device's all wait, the team turn
+  // by the limit's own hold.
+  it('holds a team turn, a delivery and the Device\'s at Claude Code\'s own wait for a limit\'s reset', async () => {
+    const run = deps()
+    const wired = sessionInputDeps(run.deps, () => lock(run.calls))
+    const device = deviceInputDeps(run.deps, () => ({ acquireControl: () => null, submit: () => {}, cancelDelivery: () => false }))
+    run.setPane(readFileSync(new URL('../engines/claude/__fixtures__/limit-wait-2.1.354-80x24.txt', import.meta.url), 'utf8'))
+    expect(await wired.beforeTeamWrite!(agents.get('a1')!, 'team:service:messages:d1')).toBe('team_waiting_limit')
+    expect(await wired.injectTeam!('a1', 'from a teammate', 'team:service:messages:d1'))
+      .toEqual({ state: 'failed', dispatch: 'not_started', reason: 'team_waiting_limit' })
+    const draftHold = { state: 'failed', dispatch: 'not_started', reason: 'box_not_empty' }
+    expect(await wired.inject('a1', 'from the orchestrator', true)).toEqual(draftHold)
+    expect(await device.inject('a1', 'from the lamp')).toEqual(draftHold)
+    expect(run.calls.filter((call) => call.startsWith('submit'))).toEqual([])
+  })
+
   // #4843: after #4836 a delivery (the orchestrator's, a reply's, an agent browser's notice) to a working Claude Code or
   // Codex was typed into the composer as it stood, a person's draft included, and the two were sent together.
   it('types a delivery only into an empty box, read in the pane\'s lock, and a person\'s message as before', async () => {

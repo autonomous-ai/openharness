@@ -727,13 +727,14 @@ const stateFrom = (value: Record<string, unknown>, now: number): State => ({
 })
 
 function switchFrom(entry: unknown): SwitchRecord | null {
-  const { agentId, engine, stop, from, to, by, named, self, mayEnd, step, said, creationId, inputId, at } = fields(entry)
+  const { agentId, engine, stop, from, to, by, named, self, mayEnd, step, said, creationId, inputId, at, now, interrupted } = fields(entry)
   if (!isId(agentId) || !isEngine(engine) || (stop !== null && !isId(stop)) || !isId(from) || !isId(to)) return null
   if (!SWITCH_BY.includes(by as SwitchBy) || !STEPS.includes(step as SwitchRecord['step'])) return null
   if (!isId(creationId) || !isId(inputId) || !isTime(at, ANY_TIME)) return null
   return {
     agentId, engine, stop, from, to, by: by as SwitchBy, named: named === true, self: self === true, mayEnd: isCount(mayEnd) ? mayEnd : 0,
     step: step as SwitchRecord['step'], said: said === true, creationId, inputId, at,
+    ...(now === true ? { now } : {}), ...(interrupted === true ? { interrupted } : {}),
   }
 }
 

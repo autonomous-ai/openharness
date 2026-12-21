@@ -20,6 +20,8 @@ void main() {
     String? toId = 'work',
     DateTime? resetsAt,
     int commands = 0,
+    bool stoppedTurn = false,
+    int survivors = 0,
     AccountEngine engine = AccountEngine.claude,
     bool h24 = false,
   }) => agentAccountLine(
@@ -30,6 +32,8 @@ void main() {
       to: toId,
       resetsAt: resetsAt,
       commands: commands,
+      stoppedTurn: stoppedTurn,
+      survivors: survivors,
     ),
     engine: engine,
     computer: 'Mac Studio',
@@ -144,6 +148,38 @@ void main() {
       line(AgentAccountShow.moved, why: SwitchWhy.unsure),
       'Switched to Work. Check that it went on.',
     );
+  });
+
+  test('a switch made at once: its button, and the line after (#5869)', () {
+    expect(nowLabel(0), 'Now');
+    expect(nowLabel(1), 'Now · stops 1 command');
+    expect(nowLabel(2), 'Now · stops 2 commands');
+    // Where they can't be counted (Windows), the restart ends them all the same.
+    expect(nowLabel(null), 'Now · stops its commands');
+    // The waiting line names no commands: its button does.
+    expect(
+      line(AgentAccountShow.waiting, commands: 2),
+      'Switches to Work when this turn ends',
+    );
+    String? moved({String? to = 'Work', int commands = 0, int survivors = 0}) =>
+        line(
+          AgentAccountShow.moved,
+          to: to,
+          commands: commands,
+          stoppedTurn: true,
+          survivors: survivors,
+        );
+    expect(moved(), 'On Work · stopped its turn to switch');
+    expect(moved(commands: 2), 'On Work · stopped its turn to switch');
+    expect(
+      moved(commands: 2, survivors: 1),
+      "On Work · stopped its turn to switch · 1 command didn't stop",
+    );
+    expect(
+      moved(commands: 3, survivors: 2),
+      "On Work · stopped its turn to switch · 2 commands didn't stop",
+    );
+    expect(moved(to: null), 'Switched accounts · stopped its turn to switch');
   });
 
   test('why it was not made', () {

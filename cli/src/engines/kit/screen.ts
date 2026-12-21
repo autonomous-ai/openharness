@@ -40,7 +40,8 @@ export function personDialogOf(modal: PaneModal): PersonDialog | null {
 const ESC_TO_INTERRUPT = /esc(?:ape)? to (?:interrupt|cancel|stop)/i
 /** Claude Code's own wait for a usage limit's reset (2.1.353): `Continuing automatically at 6pm · esc to cancel`. No turn runs,
  *  its agent rests at its limit, so that `esc to cancel` is no work (#5661). */
-const LIMIT_WAIT = /continuing automatically at\b[^·]{0,40}·\s*esc to cancel/i
+// A narrow pane can break that line anywhere, `esc to cancel` itself too: so any space between its words (#5661).
+const LIMIT_WAIT = /continuing\s+automatically\s+at\b[^·]{0,40}·\s*esc\s+to\s+cancel/i
 const LIMIT_WAITS = new RegExp(LIMIT_WAIT.source, 'gi')
 const atWork = (text: string): boolean => ESC_TO_INTERRUPT.test(text.replace(LIMIT_WAITS, ''))
 export function assembleScreen(engine: AgentEngine, capture: string, pane: PaneInspection, question: PaneView,
@@ -71,8 +72,10 @@ export function teamHold(engine: AgentEngine, capture: string, pane: PaneInspect
   const tail = lines.slice(-15).join('\n')
   if (!allowBusy && ESC_TO_INTERRUPT.test(tail)) return 'team_waiting_idle'
   // Claude Code's wait for a limit's reset holds a teammate's message, though its engine takes typing at work: typed there,
-  // the message would end that wait and run on the limited account.
-  if (LIMIT_WAIT.test(tail)) return 'team_waiting_idle'
+  // the message would end that wait and run on the limited account. A hold of its own, as no turn runs: read as
+  // `team_waiting_idle`, the close's inspection called the agent `unknown`, and a real run's account switch at the limit
+  // was refused `busy` (#5661).
+  if (LIMIT_WAIT.test(tail)) return 'team_waiting_limit'
   // These composers permit an empty first line followed by a multiline human draft.
   // The general profile inspector only needs the first line; team delivery needs every line.
   if (['claude', 'codex', 'cursor', 'hermes'].includes(engine)) {

@@ -170,6 +170,36 @@ describe('what a switch comes to', () => {
   })
 })
 
+describe('--now: its turn is stopped for the switch', () => {
+  const NOW_ARGV = [...other, '--now']
+  const STOPPED = 'reviewer: stopped its turn, now on Work · same conversation'
+  const WAITS = '  It waits; send it a message to go on.'
+  it.each<[string, Json, string[], Json]>([
+    ['with no commands', {}, [STOPPED, WAITS], {}],
+    ['with one command it stopped', { commands: 1 }, [`${STOPPED} · stopped 1 command`, WAITS], { commands: 1 }],
+    ['with commands it stopped, one of which did not', { commands: 3, survivors: 1 }, [`${STOPPED} · stopped 3 commands`, WAITS, "  1 command didn't stop."], { commands: 3, survivors: 1 }],
+    ['with two that did not', { commands: 2, survivors: 2 }, [`${STOPPED} · stopped 2 commands`, WAITS, "  2 commands didn't stop."], { commands: 2, survivors: 2 }],
+  ])('%s: its lines, exit 0, and the same as JSON', async (_, more, lines, fields) => {
+    const answer = { state: 'done', ...BOTH, stoppedTurn: true, ...more }
+    const text = await run(NOW_ARGV, answer), json = await run([...NOW_ARGV, '--json'], answer)
+    expect([text.code, text.out, text.err, text.asked]).toEqual([EXIT.ok, lines.join('\n'), '', [{ agentId: 'reviewer', label: 'Work', by: 'agent', now: true }]])
+    expect([json.code, json.json()]).toEqual([EXIT.ok, { agent: 'reviewer', result: 'switched', ...BOTH, stoppedTurn: true, ...fields }])
+  })
+
+  it('of one at rest by then, it is moved as any switch is', async () => {
+    expect((await run(NOW_ARGV, { state: 'done', ...BOTH })).out).toBe('reviewer is on Work now, same conversation.')
+  })
+
+  it('is no agent\'s for itself, by no name or by its own: nothing is sent', async () => {
+    const LINE = '--now is for another agent: your own switch happens when your turn ends.'
+    for (const name of [[], ['lead']]) {
+      const text = await run([...name, '--account', 'Work', '--now']), json = await run([...name, '--account', 'Work', '--now', '--json'])
+      expect([text.code, text.out, text.err, text.asked]).toEqual([EXIT.usage, '', LINE, []])
+      expect([json.json(), json.asked]).toEqual([{ agent: 'lead', result: 'refused', from: null, account: null, code: 'NOW_ON_SELF', detail: LINE }, []])
+    }
+  })
+})
+
 describe('a machine with an older Harness', () => {
   const UPDATE = 'Update Harness on Mac Studio to switch accounts.'
   it.each<[string, Json]>([
@@ -394,10 +424,11 @@ describe('what is typed', () => {
   it('--help says what it does, and what the labs may make of it', async () => {
     const { code, out, asked } = await run(['--help'])
     expect([code, out, asked]).toEqual([EXIT.ok, SWITCH_USAGE, []])
-    expect(out).toBe(`Usage: harness switch [<name>] --account <label> [--machine <name>] [--json]
+    expect(out).toBe(`Usage: harness switch [<name>] --account <label> [--now] [--machine <name>] [--json]
 
 Moves a Claude Code agent to another of the person's accounts on its machine: same pane, same conversation. With no
 name, you: it happens when this turn ends. Labels: harness accounts. Codex agents can't be switched yet.
+--now stops another agent's turn, and its background commands, to switch it at once; it then waits for a message.
 Anthropic or OpenAI may see moving at a limit as avoiding it, and lock an account.`)
   })
 })
