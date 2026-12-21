@@ -53,6 +53,9 @@ const HERE: Asker = { local: true, owner: true }
 const AWAY: Asker = { local: false, owner: true, accountOwner: true }
 
 let root = '', home = '', now = NOW
+/** A case's own: whether it has ended, and how often its service reached for one of its parts after that (#5855). */
+interface Case { over: boolean; late: number }
+let own: Case = { over: false, late: 0 }
 let logged: string[] = []
 /** The product counts asked for, in order. */
 let counted: string[] = []
@@ -71,11 +74,13 @@ beforeEach(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), 'accounts-service-')))
   home = join(root, 'home')
   mkdirSync(home); mkdirSync(join(root, 'data'), { mode: 0o700 })
+  own = { over: false, late: 0 }
   now = NOW; logged = []; counted = []; real.elsewhere = async () => false; people = {}; usage = {}; asked = []; usageAsked = []; stands = 'none'
   other = { sent: [], answer: null }
   for (const level of ['log', 'info', 'warn', 'error'] as const) vi.spyOn(console, level).mockImplementation((...line) => { logged.push(line.map(String).join(' ')) })
 })
 afterEach(() => {
+  own.over = true
   vi.useRealTimers()
   vi.restoreAllMocks()
   // A choice still being made as its case ends may write once more.
@@ -103,6 +108,8 @@ const CORE: Pick<AccountsDeps['door'], 'moves' | 'look' | 'settled' | 'closeLimi
   moves: async () => true, look: async () => IDLE, settled: async () => IDLE, closeLimitMenu: async () => false, waitAtLimitMenu: async () => false,
   restart: async ({ sessionId }) => ({ ran: 'new', sessionId }), say: async () => 'taken',
 }
+/** The first case's restart, which the second answers, and that case's own (#5855). Set by those two cases alone. */
+let held: { release(): void; root: string; case: Case; rowsAfter: number } | undefined
 /** Whom the service follows for the end of a turn, and that end. */
 let turns: { agentIds: string[]; end(agentId: string): void; answered(agentId: string): void }
 
@@ -2302,6 +2309,39 @@ describe('an agent that stops at its limit', () => {
         const text = JSON.stringify(answers) + logged.join('\n')
         expect(text).not.toMatch(/planted|@|example|accounts-service-/i)
         for (const secret of [X, Y, ...['work', 'spare', 'third'].map((name) => idOf(name))]) expect(text).not.toContain(secret)
+      })
+    })
+
+    // A case's service is never stopped, as it lives as long as the daemon in the product: what it does once its case is
+    // over must be none of the next case's (#5855). The first case leaves its switch at the restart for the second to answer.
+    describe('whose case ends while it is under way', () => {
+      it('is left at its restart', async () => {
+        let release!: () => void
+        const answered = new Promise<void>((resolve) => { release = resolve })
+        const mine = own
+        instead = [async () => { await answered; return { ran: 'new', sessionId: SESSION } }]
+        expect(await tap(await offeredOne({ rows: async () => { if (mine.over) held!.rowsAfter++; return [agent] } }))).toEqual({ ok: true })
+        await soon(() => expect(restarts).toHaveLength(1))
+        held = { release, root, case: own, rowsAfter: 0 }
+      })
+
+      it('goes no further there once the next case runs, and reaches none of what is that case\'s', async () => {
+        const first = held!
+        expect(await tap(await offeredOne())).toEqual({ ok: true })
+        await soon(() => expect(last()).toMatchObject({ show: 'moved' }))
+        await soon(() => expect(turns.agentIds).toEqual(['one']))
+        const mine = turns, lines = [...logged], told = [...said], asked = restarts.length, late = first.case.late
+        first.release()
+        // Either it went on, or its restart's answer was held as late.
+        await soon(() => expect(turns !== mine || logged.length > lines.length || said.length > told.length || first.case.late > late).toBe(true))
+        expect(turns).toBe(mine)
+        expect(logged).toEqual(lines)
+        expect([said, restarts.length, first.rowsAfter]).toEqual([told, asked, 0])
+        expect(existsSync(first.root)).toBe(false)
+        expect(first.case.late).toBeGreaterThan(late)
+        // Its turn there ends on its own switch.
+        turns.end('one')
+        await soon(() => expect(last()).toBeUndefined())
       })
     })
   })
