@@ -364,3 +364,22 @@ it if one is dropped.
   ignored, and one that is set homes the cursor to the screen's top-left.
   Regression: `test/terminal_cursor_position_test.dart`, a table of each
   sequence with the screen and cursor tmux gave.
+
+- **SGR colours, colon numbers and the size of CSI and string sequences read
+  as tmux reads them** (`lib/src/core/escape/parser.dart`). Upstream read a
+  cut colour (`ESC[38;5m`) past its numbers, which threw a RangeError, read
+  colon forms (`ESC[4:3m`, `ESC[38:5:196m`, `ESC[38:2::r:g:bm`) as other
+  numbers, and kept an unfinished CSI, OSC or DCS whole, reading it again
+  from its start on every write (#5817). A cut colour now resets or is
+  skipped as in tmux 3.7; a colon form is split into its parts, `4:1` to
+  `4:5` drawn as the one underline there is and `58` read but not drawn; any
+  other command with a number split by `:` does nothing only when its handler
+  reads that number, and the modes skip just that one. A CSI past tmux's
+  limits (63 bytes of digits, `:` and `;`, 23 parameters, a number above
+  2147483647) is read to its final byte and does nothing; an OSC past
+  1048575 bytes (tmux's input-buffer-size) is read to its end and does
+  nothing, and only that much of it is held; a DCS, APC, PM or SOS body is
+  not held at all. A write that ends inside a CSI or string goes on from where
+  it stopped, so each write costs only its own bytes. Regression:
+  `test/terminal_sgr_and_limits_test.dart`, a table of each sequence with the
+  style or screen tmux gave, also written one character at a time.
