@@ -72,7 +72,7 @@ import { constants as OS } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DIAL_SKILLS } from '../../src/devices/dialSkill.ts';
-import { AGENT_CONFIG, claudeArgs, killAgents, runAgent, runFollowUp, sessionEnv, withBackoff } from './lib/agents.ts';
+import { AGENT_CONFIG, claudeArgs, judgeEnv, killAgents, runAgent, runFollowUp, withBackoff } from './lib/agents.ts';
 import { CODEX_VERSION, codexShas, codexTools, pinCodex, Refused } from './lib/codex.ts';
 import { BESIDE_MAX, CodexRunner, leftLines, Stop } from './lib/codexExec.ts';
 import { flagFault, NO_CODEX, takeFlag } from './lib/codexFlags.ts';
@@ -479,7 +479,7 @@ function agentTimeoutMs(timeoutS, calls) {
  *  Split and case ids match on their scenario part, so the stand-ins run their scenario's split. */
 async function loadCases(ctx) {
   // A pass on a stub starts no claude: it has neither an agent nor a judge of it.
-  const env = ctx.codex?.stub ? null : sessionEnv();
+  const env = ctx.codex?.stub ? null : judgeEnv();
   ctx.judge = env === null ? STAND_IN : claudeJudge({ claudeBin: AGENT_CONFIG.claudeBin, env, timeoutMs: JUDGE_TIMEOUT_MS });
   const scenarios = loadScenarios();
   const scenarioOf = id => String(id).split('.')[0];
