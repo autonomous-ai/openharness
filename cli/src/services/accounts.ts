@@ -653,6 +653,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
 
   void (async () => {
     await store.look()
+    void folders.setUpAll()
     await connected
     void adding.look()
     if (ENGINES.some((engine) => store.list(engine).length > 1)) await askOthers()

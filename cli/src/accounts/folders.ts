@@ -59,6 +59,9 @@ export interface Folders {
   takeUnused(id: string, rows: readonly AgentView[]): Promise<void>
   /** Whether that account is being taken off now, from the moment [remove] was asked. */
   isLeaving(id: string): boolean
+  /** The person's setup in each Claude Code folder Harness made, as before a switch, once a start: with it their memory, so
+   *  an agent moved before that remembers again (#5832). Never rejects. */
+  setUpAll(): Promise<void>
 }
 
 /** Of one engine, System default aside. */
@@ -123,6 +126,11 @@ export function createFolders({
       if (made) await takeBack(made, mark)
       return { error: 'FAILED' }
     }
+  }
+
+  async function setUpAll(): Promise<void> {
+    try { await store.look() } catch (error) { return log(`[accounts] setups not brought · ${errorKind(error)}`) }
+    for (const account of added('claude')) if (account.made) await setUp(account)
   }
 
   /** The person's setup, as far as it can come: without it the account is one all the same, and it is brought again before
@@ -260,6 +268,7 @@ export function createFolders({
     // In turn with those that are made: one may be given the same folder again.
     takeUnused: (id, rows) => inTurn(() => takeUnusedOne(id, rows)),
     isLeaving: (id) => removing.has(id),
+    setUpAll,
   }
 }
 

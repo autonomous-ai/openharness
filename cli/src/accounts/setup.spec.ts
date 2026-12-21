@@ -157,6 +157,25 @@ describe('what the person has in System default', () => {
   })
 })
 
+describe('their auto-memory (#5832)', () => {
+  it('is there for an agent that moves to the account, and what it learns there is System default\'s', async () => {
+    const memory = (folder: string): string => join(folder, 'projects', '-Users-person-app', 'memory')
+    mkdirSync(memory(source), { recursive: true })
+    writeFileSync(join(memory(source), 'MEMORY.md'), '- [User](user.md) — who they are\n')
+    writeFileSync(join(memory(source), 'user.md'), 'the person\n')
+    await prepare()
+    expect(readFileSync(join(memory(home), 'user.md'), 'utf8')).toBe('the person\n')
+    writeFileSync(join(memory(home), 'learned.md'), 'on the account\n')
+    expect(readFileSync(join(memory(source), 'learned.md'), 'utf8')).toBe('on the account\n')
+  })
+
+  it('is no Codex account\'s', async () => {
+    mkdirSync(join(source, 'projects', 'p', 'memory'), { recursive: true })
+    await prepare({}, account({ engine: 'codex' }))
+    expect(existsSync(join(home, 'projects'))).toBe(false)
+  })
+})
+
 describe('their rules, output styles and key bindings', () => {
   const all = ['rules/style.md', 'rules/team/tests.md', 'output-styles/short.md', 'keybindings.json']
 

@@ -4,7 +4,7 @@
  * and conversation on the other account; and each way a switch ends without that, with nothing closed or lost. Every account
  * is made up.
  */
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, afterEach, beforeEach, describe, expect, it, onTestFailed } from 'vitest'
 import { sid } from '../src/lib/log.js'
@@ -395,6 +395,22 @@ describe.each<HomeEngine>(['claude', 'codex'])('%s: a folder that Harness made',
       // What its definition there has it run: the agent itself runs another.
       expect(await agent.restarted()).toContain('subagent reviewer runs claude-sonnet-5-5 · max')
     }
+  })
+})
+
+describe('claude: its memory (#5832)', () => {
+  it('is there when it goes on under another account, and what it learns there is the person\'s', async () => {
+    const a = await on!.systemDefault('claude'), b = await on!.account('claude', { byHarness: true })
+    const memory = (at: TestAccount): string => join(at.files, 'projects', '-e2e-memory-project', 'memory')
+    mkdirSync(memory(a), { recursive: true })
+    writeFileSync(join(memory(a), 'MEMORY.md'), '- [User](user.md) — who they are\n')
+    writeFileSync(join(memory(a), 'user.md'), 'the person\n')
+    const agent = await AccountAgent.begin(on!, a)
+    const { stop } = await agent.limit()
+    expect(await agent.switched(stop)).toMatchObject({ show: 'moved', to: b.id })
+    expect(readFileSync(join(memory(b), 'user.md'), 'utf8')).toBe('the person\n')
+    writeFileSync(join(memory(b), 'learned.md'), 'on the other account\n')
+    expect(readFileSync(join(memory(a), 'learned.md'), 'utf8')).toBe('on the other account\n')
   })
 })
 

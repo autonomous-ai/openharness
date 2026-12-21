@@ -291,6 +291,23 @@ it('the 33rd account of an engine is too many: nothing is made and nothing is li
   expect(await service.make('codex', 'one')).toMatchObject({ account: { engine: 'codex' } })
 }, SLOW)
 
+describe('at a start', () => {
+  // Agents moved on 0.7.77 had an empty memory in the account's folder, and what they wrote since is theirs alone (#5832).
+  it('a Claude account\'s memory joins System default\'s, and is one with it from then on', async () => {
+    const memory = (folder: string): string => join(folder, 'projects', '-Users-person-app', 'memory')
+    const source = join(home, '.claude')
+    mkdirSync(memory(source), { recursive: true })
+    writeFileSync(join(memory(source), 'user.md'), 'the person')
+    const account = await made()
+    rmSync(memory(account.home), { recursive: true, force: true })
+    mkdirSync(memory(account.home), { recursive: true })
+    writeFileSync(join(memory(account.home), 'since.md'), 'learned since the switch')
+    await folders().setUpAll()
+    expect(readdirSync(memory(source)).sort()).toEqual(['since.md', 'user.md'])
+    expect(realpathSync(memory(account.home))).toBe(realpathSync(memory(source)))
+  }, SLOW)
+})
+
 describe('a folder linked', () => {
   it.each(ENGINES)('%s: the person\'s own is an account, and nothing is written there', async (engine) => {
     const folder = join(root, 'mine')
@@ -335,6 +352,17 @@ describe('a folder made that nobody signed in to, taken away', () => {
   const stays = ({ home: folder, engine }: Account & { home: string }, isAdding = true): void => {
     expect([existsSync(folder), added(engine).map((account) => account.adding === true)]).toEqual([true, [isAdding]])
   }
+
+  it('claude: the memory its agents wrote stays System default\'s (#5832)', async () => {
+    const memory = (folder: string): string => join(folder, 'projects', '-Users-person-app', 'memory')
+    mkdirSync(memory(join(home, '.claude')), { recursive: true })
+    writeFileSync(join(memory(join(home, '.claude')), 'user.md'), 'the person')
+    const account = await adding('claude')
+    writeFileSync(join(memory(account.home), 'learned.md'), 'on the account')
+    await take(account)
+    expect(there('claude')).toEqual([])
+    expect(readdirSync(memory(join(home, '.claude'))).sort()).toEqual(['learned.md', 'user.md'])
+  }, SLOW)
 
   it.each(ENGINES)('%s: the folder, its setup and its record, and what its links lead to stays', async (engine) => {
     hasSetup()

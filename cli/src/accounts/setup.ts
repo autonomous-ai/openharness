@@ -14,6 +14,7 @@ import { errorKind } from '../lib/log.js'
 import { staysInside, within } from '../lib/pathContainment.js'
 import { atomicWriteFileAsync, atomicWriteJsonAsync, jsonObject, requireState } from '../lib/secureState.js'
 import { answered, answeredAt } from './answered.js'
+import { joinMemory } from './claudeMemory.js'
 import { claudeSetup } from './claudeSetup.js'
 import { codexSetup } from './codexSetup.js'
 import { asideOf, COPIES_AT_ONCE, copyFile, hashOf, makeLink, readSettings, removePart } from './files.js'
@@ -97,7 +98,14 @@ export function prepareSetup(account: Account, source: string, deps: SetupDeps):
   if (!account.made || account.home === null || !part) return Promise.resolve({ changed: 0, left: 0 })
   const under = running.get(account.id)
   if (under) return under
-  const run = bringSetup(account.id, account.engine, account.home, part, source, deps).finally(() => running.delete(account.id))
+  const home = account.home
+  const run = bringSetup(account.id, account.engine, home, part, source, deps)
+    // Its memory too, one with System default's: without it an agent that moves forgets what it learned (#5832).
+    .then(async (done) => {
+      if (account.engine === 'claude') await joinMemory({ home, source, number: account.number })
+      return done
+    })
+    .finally(() => running.delete(account.id))
   running.set(account.id, run)
   return run
 }
