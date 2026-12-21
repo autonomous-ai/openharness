@@ -66,10 +66,9 @@ VoiceMicAction _tapAction(VoiceInputController voice, TerminalSession session) {
       VoiceMicFace.retry,
       onPressed: canSend ? send : null,
     ),
-    // A take kept after its words were lost on the way, or brought back with Undo: the tap sends
-    // it, as the card's Retry or Send does. After no words or a limit, the tap starts a new take,
-    // which replaces the kept one.
-    _ when voice.kept?.why.sendsOnTap ?? false => _face(
+    // A take kept after its words were lost on the way or it was cut off: the tap sends it, and a
+    // swipe down deletes it (`VoiceMicFab`).
+    _ when voice.kept != null => _face(
       VoiceMicFace.retry,
       onPressed: canSend
           ? () => unawaited(
@@ -89,6 +88,17 @@ VoiceMicAction _tapAction(VoiceInputController voice, TerminalSession session) {
           : null,
     ),
   };
+}
+
+/// A swipe down on a mic: drops a take being recorded or heard again, or deletes the kept take
+/// the mic's tap would send. Null when there is nothing to throw away.
+VoidCallback? voiceSwipeDown(VoiceInputController voice) {
+  if (voice.status == VoiceInputStatus.listening || voice.tryingAgain) {
+    return voice.clear;
+  }
+  // Not under words held from a failed send: the tap sends those.
+  if (voice.kept != null && voice.transcript.isEmpty) return voice.deleteKept;
+  return null;
 }
 
 /// Hold to talk, release to send — [VoiceMicMode.holdToTalk].

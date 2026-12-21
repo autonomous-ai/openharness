@@ -517,12 +517,28 @@ class ApiClient {
         receiveTimeout: Duration(minutes: fallback ? 3 : 2),
       ),
     );
+    if (res.statusCode == 429) throw _voiceLimit(res);
     final data = unwrapApiResponse(res) as Map<String, dynamic>;
     return (
       transcript: (data['transcript'] as String? ?? '').trim(),
       fallback: data['fallback'] == true,
     );
   }
+}
+
+/// `/api/voice/stt`'s 429, read from its envelope: `RATE_LIMITED`, or `DAILY_VOICE_LIMIT_REACHED`
+/// with its `resetAt`.
+VoiceLimitException _voiceLimit(Response res) {
+  final body = res.data;
+  final error = body is Map ? body['error'] : null;
+  final details = error is Map ? error : const {};
+  final message = details['message'];
+  final reset = details['resetAt'];
+  return VoiceLimitException(
+    message is String && message.isNotEmpty ? message : 'Request failed (429)',
+    daily: details['code'] == 'DAILY_VOICE_LIMIT_REACHED',
+    resetAt: reset is String ? DateTime.tryParse(reset) : null,
+  );
 }
 
 /// The session itself refused, which waiting will not mend: the backend's 401 after the token was
@@ -539,6 +555,16 @@ class ApiException implements Exception {
   ApiException(this.message, {this.status});
   @override
   String toString() => message;
+}
+
+/// `/api/voice/stt`'s 429: the voice limits said no, a final answer the take is not kept for — the
+/// per-minute count of clips, or the day's voice spent ([daily], until [resetAt]).
+class VoiceLimitException extends ApiException {
+  VoiceLimitException(super.message, {required this.daily, this.resetAt})
+    : super(status: 429);
+
+  final bool daily;
+  final DateTime? resetAt;
 }
 
 /// Unwraps the backend's `{success, data, error}` envelope, which both legs
