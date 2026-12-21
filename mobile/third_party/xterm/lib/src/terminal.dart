@@ -447,7 +447,6 @@ class Terminal with Observable implements TerminalState, EscapeHandler {
   }
 
   /// Resize the screen and notify local observers after buffer reflow.
-  @override
   void resize(
     int newWidth,
     int newHeight, [

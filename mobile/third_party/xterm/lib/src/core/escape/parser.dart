@@ -25,6 +25,12 @@ class EscapeParser {
   /// End of sequence or character being processed. Useful for debugging.
   int get tokenEnd => _queue.totalConsumed;
 
+  /// AUTONOMOUS PATCH (#5817): whether REP may repeat the last character
+  /// printed. As in tmux 3.7, it is forgotten at every control character and
+  /// after every sequence tmux knows, REP included, so REP repeats only what
+  /// was printed just before it.
+  var _canRepeat = false;
+
   void write(String chunk) {
     _queue.unrefConsumedBlocks();
     _queue.add(chunk);
@@ -58,10 +64,14 @@ class EscapeParser {
 
   void _processChar(int char) {
     if (char > _sbcHandlers.maxIndex) {
+      // A control character past the table is drawn, but is no character
+      // tmux would repeat.
+      _canRepeat = char >= Ascii.space;
       handler.writeChar(char);
       return;
     }
 
+    _canRepeat = false;
     final sbcHandler = _sbcHandlers[char];
     if (sbcHandler == null) {
       handler.unkownEscape(char);
@@ -80,10 +90,21 @@ class EscapeParser {
     final escapeHandler = _escHandlers[escapeChar];
 
     if (escapeHandler == null) {
+      // A lone ST, and RIS where this copy does not run it, are sequences
+      // tmux knows.
+      if (escapeChar == Ascii.backslash || escapeChar == Ascii.c) {
+        _canRepeat = false;
+      }
       handler.unkownEscape(escapeChar);
       return true;
     }
 
+    // A CSI or a charset is known to tmux only at its end, and forgets there.
+    if (escapeChar != Ascii.openBracket &&
+        escapeChar != Ascii.openParentheses &&
+        escapeChar != Ascii.closeParentheses) {
+      _canRepeat = false;
+    }
     return escapeHandler();
   }
 
@@ -263,6 +284,8 @@ class EscapeParser {
   bool _escHandleDesignateCharset0() {
     if (_queue.isEmpty) return false;
     int name = _queue.consume();
+    // tmux knows only the line-drawing set and ASCII.
+    if (name == Ascii.num0 || name == Ascii.B) _canRepeat = false;
     handler.designateCharset(0, name);
     return true;
   }
@@ -270,6 +293,8 @@ class EscapeParser {
   bool _escHandleDesignateCharset1() {
     if (_queue.isEmpty) return false;
     int name = _queue.consume();
+    // tmux knows only the line-drawing set and ASCII.
+    if (name == Ascii.num0 || name == Ascii.B) _canRepeat = false;
     handler.designateCharset(1, name);
     return true;
   }
@@ -353,7 +378,7 @@ class EscapeParser {
       if (atStart && char >= Ascii.lessThan && char <= Ascii.questionMark) {
         csi.prefix = char;
       } else if (char >= Ascii.space && char < Ascii.num0) {
-        csi.hasIntermediate = true;
+        csi.intermediate = csi.intermediate == 0 ? char : -1;
       }
       atStart = false;
     }
@@ -368,21 +393,54 @@ class EscapeParser {
 
   void _runCsi() {
     final csi = _csi;
-    // tmux drops a command past its limits. It reads no number from a
-    // parameter split by `:`, and a command whose handler reads one does
-    // nothing; one that reads only numbers before it runs.
-    if (csi.dropped ||
-        (csi.colons != 0 && csi.colons & _csiReads(csi.finalByte) != 0)) {
-      return;
+    // tmux drops a command past its limits.
+    if (csi.dropped) return;
+
+    // It reads no number from a parameter split by `:`, and a command whose
+    // handler reads one does nothing; one that reads only numbers before it
+    // runs.
+    if (csi.colons == 0 || csi.colons & _csiReads(csi.finalByte) == 0) {
+      final csiHandler = _csiHandlers[csi.finalByte];
+
+      if (csiHandler == null) {
+        handler.unknownCSI(csi.finalByte);
+      } else {
+        csiHandler();
+      }
     }
 
-    final csiHandler = _csiHandlers[_csi.finalByte];
+    if (_tmuxKnowsCsi(csi)) _canRepeat = false;
+  }
 
-    if (csiHandler == null) {
-      handler.unknownCSI(_csi.finalByte);
-    } else {
-      csiHandler();
-    }
+  /// AUTONOMOUS PATCH (#5817): the final bytes of the CSIs tmux 3.7 knows
+  /// with no marker or intermediate byte. A table, as it is read after every
+  /// CSI.
+  final _tmuxPlainCsi = List<bool>.generate(
+    128,
+    (byte) => '@ABCDEFGHJKLMPSTXZ`bcdfghlmnrstu'.codeUnits.contains(byte),
+  );
+
+  /// Whether tmux 3.7 knows [csi]. One it knows, even one that does nothing,
+  /// makes it forget the character REP repeats; one it does not know changes
+  /// nothing.
+  bool _tmuxKnowsCsi(_Csi csi) {
+    final finalByte = csi.finalByte;
+    return switch ((csi.prefix ?? 0) << 8 | csi.intermediate) {
+      0 => _tmuxPlainCsi[finalByte],
+      const (Ascii.questionMark << 8) => finalByte == Ascii.S ||
+          finalByte == Ascii.h ||
+          finalByte == Ascii.l ||
+          finalByte == Ascii.n,
+      const (Ascii.greaterThan << 8) => finalByte == Ascii.c ||
+          finalByte == Ascii.m ||
+          finalByte == Ascii.n ||
+          finalByte == Ascii.q,
+      Ascii.dollarSign ||
+      const (Ascii.questionMark << 8 | Ascii.dollarSign) =>
+        finalByte == Ascii.p,
+      Ascii.space => finalByte == Ascii.q,
+      _ => false,
+    };
   }
 
   late final _csiHandlers = FastLookupTable<_CsiHandler>({
@@ -433,6 +491,8 @@ class EscapeParser {
   ///
   /// https://terminalguide.namepad.de/seq/csi_sb/
   void _csiHandleRepeatPreviousCharacter() {
+    if (!_canRepeat) return;
+
     var amount = 1;
 
     if (_csi.params.isNotEmpty) {
@@ -833,7 +893,7 @@ class EscapeParser {
   void _csiHandleSetMargins() {
     // A marker or intermediate byte makes it another command (`ESC[?2004r`
     // restores modes); tmux ignores it here.
-    if (_csi.prefix != null || _csi.hasIntermediate) return;
+    if (_csi.prefix != null || _csi.intermediate != 0) return;
 
     // tmux reads a bottom of 0 as 1 (so `ESC[3;0r` is ignored) and an empty
     // one as the last row. Both arrive as 0; the common empty form wins.
@@ -863,15 +923,10 @@ class EscapeParser {
       case 5: // Raise Terminal Window
       case 6: // Lower Terminal Window
       case 7: // Refresh/Redraw Terminal Window
-        return;
+      // AUTONOMOUS PATCH (#5817): ignored, as tmux 3.7 ignores it. The screen
+      // is the size of its view; a size a program asks for could be any
+      // number, up to two billion rows.
       case 8: // Set Terminal Window Size (in characters)
-        // This CSI contains 2 more parameters: width and height.
-        if (_csi.params.length != 3) {
-          return;
-        }
-        final rows = _csi.params[1];
-        final cols = _csi.params[2];
-        handler.resize(cols, rows);
         return;
       // Window handling is currently no in the scope of the package.
       case 9: // Maximize Terminal Window
@@ -1338,8 +1393,9 @@ class _Csi {
 
   int? prefix;
 
-  /// Whether a byte from space to `/` came between the numbers.
-  bool hasIntermediate = false;
+  /// The byte from space to `/` that came between the numbers, 0 for none
+  /// and -1 for more than one.
+  int intermediate = 0;
 
   /// One number per `;`-separated parameter. An empty one is 0, with its bit
   /// set in [missing]; one split by `:` has its bit set in [colons] and holds
@@ -1371,7 +1427,7 @@ class _Csi {
 
   void begin() {
     prefix = null;
-    hasIntermediate = false;
+    intermediate = 0;
     params.clear();
     missing = 0;
     colons = 0;

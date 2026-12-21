@@ -374,7 +374,13 @@ it if one is dropped.
   cap, so `ESC[2147483647b` froze a pane for half a minute: it now repeats at
   most to the end of the cursor's line, as tmux does (`Buffer.columnsToEnd`),
   and every other count (ICH, DCH, ECH, IL, DL, SU, SD, CUU, CUD, CUF, CUB,
-  CNL, CPL) is capped at the screen's width or height before it runs.
+  CNL, CPL) is capped at the screen's width or height before it runs. REP
+  also repeated a character printed long before; as in tmux, the parser now
+  forgets it at every control character and after every escape sequence and
+  CSI tmux knows (REP itself too), and keeps it across one tmux does not
+  know or drops. `ESC[8;rows;cols t` resized the terminal to any size it
+  named, up to two billion rows; it is now ignored, as tmux ignores it, and
+  `resize` left the escape handler.
   Regression:
   `mobile/test/terminal_sgr_and_limits_test.dart`, a table of each sequence
   with the style or screen tmux gave, also written one character at a time.
