@@ -258,6 +258,7 @@ class EscapeParser {
     }
 
     _csi.params.clear();
+    _csi.hasIntermediate = false;
 
     // test whether the csi is a `CSI ? Ps ...` or `CSI Ps ...`. Private
     // markers are `<` to `?`; a leading `;` is an empty first number.
@@ -297,6 +298,7 @@ class EscapeParser {
 
       if (char > Ascii.NULL && char < Ascii.num0) {
         // intermediates.add(char);
+        _csi.hasIntermediate = true;
         continue;
       }
 
@@ -692,17 +694,17 @@ class EscapeParser {
   ///
   /// https://terminalguide.namepad.de/seq/csi_sr/
   void _csiHandleSetMargins() {
-    // As tmux: 0 or a missing number is the default, numbers past the second
-    // are ignored, a region with no room to scroll is ignored, and a region
-    // set moves the cursor home.
+    // A marker or intermediate byte makes it another command (`ESC[?2004r`
+    // restores modes); tmux ignores it here.
+    if (_csi.prefix != null || _csi.hasIntermediate) return;
+
+    // tmux reads a bottom of 0 as 1 (so `ESC[3;0r` is ignored) and an empty
+    // one as the last row. Both arrive as 0; the common empty form wins.
     final params = _csi.params;
     final top = params.isNotEmpty && params[0] > 0 ? params[0] : 1;
     final bottom = params.length > 1 && params[1] > 0 ? params[1] : null;
 
-    if (bottom != null && top >= bottom) return;
-
     handler.setMargins(top - 1, bottom == null ? null : bottom - 1);
-    handler.setCursor(0, 0);
   }
 
   /// `ESC [ Ps t` Window operations [DISPATCH]
@@ -1197,6 +1199,9 @@ class _Csi {
   });
 
   int? prefix;
+
+  /// Whether a byte from space to `/` came between the numbers.
+  bool hasIntermediate = false;
 
   List<int> params;
 
