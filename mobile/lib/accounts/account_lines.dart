@@ -35,7 +35,7 @@ String unnamedAccount(EngineAccount account) =>
     _accountName(null, account.number);
 
 /// What is used of [account], by [usage], with its reset, or with its age once it is an old figure; or why it isn't
-/// known. Null: nothing has read it yet.
+/// known. Null: nothing has read it yet, or a CLI too old to say that it did.
 String? usageLine(EngineAccount account, AccountUsage? usage, DateTime now) {
   switch (account.state) {
     case AccountState.signedOut:
@@ -53,7 +53,9 @@ String? usageLine(EngineAccount account, AccountUsage? usage, DateTime now) {
   }
   final shown = usage?.shown(now);
   if (shown == null) {
-    return usage?.isOfAccount ?? false ? 'Usage unavailable' : null;
+    return (usage?.isOfAccount ?? false) || account.usageUnavailable
+        ? 'Usage unavailable'
+        : null;
   }
   final used = '${percentUsed(shown.usedPercent)} used';
   return switch (oldAge(shown.at, now)) {
