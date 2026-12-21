@@ -26,6 +26,7 @@ class _Fixture {
       },
       canAsk: (_) => online,
       nameOf: (_) => 'Mac Studio',
+      computers: () => const [],
     )..addListener(() => changes++);
     addTearDown(controller.dispose);
   }

@@ -39,6 +39,7 @@ class _Conn extends PagerConn {
     }
     return switch (type) {
       'agent_create' || 'agent_create_status' => _created(payload),
+      'accounts_list' => throw noAccounts,
       _ => {},
     };
   }

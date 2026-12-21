@@ -10,6 +10,7 @@ import 'package:harness_mobile/phone/tty_controls.dart'
     show TtyFieldMic, TtyFormRow;
 import 'package:harness_mobile/state/app_state.dart';
 
+import '../accounts_list_fixture.dart';
 import 'edge_fixture.dart';
 
 /// New as somebody fills it in: every chooser, every option, the draft kept on the way out, a
@@ -83,6 +84,7 @@ void main() {
     List<Agent>? agents,
     Map<String, Map<String, dynamic>> overrides = const {},
     String? remembered,
+    Machine? machine,
   }) async {
     setPhone(tester, largePhone);
     final conn = EdgeConn({...answers, ...overrides}, startsAgents);
@@ -93,6 +95,7 @@ void main() {
     // The folder this phone last started in on `m`: the project row's default, ahead of the
     // latest harness's folder.
     if (remembered != null) await app.projectHistory.select('m', remembered);
+    if (machine != null) app.stateOf('m')!.machine = machine;
     app.stateOf('m')!
       ..projectFolderAvailable = makesProjects
       ..terminalCapabilityLoaded = true;
@@ -121,19 +124,22 @@ void main() {
     }
     await tester.pumpWidget(
       phoneApp(
-        Builder(
-          builder: (context) => TextButton(
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute<void>(
-                builder: (_) => NewAgentPage(
-                  notifier: app,
-                  machineId: 'm',
-                  folder: folder,
-                  voice: edgeVoice().voice,
+        // The app's own page under the form.
+        Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => NewAgentPage(
+                    notifier: app,
+                    machineId: 'm',
+                    folder: folder,
+                    voice: edgeVoice().voice,
+                  ),
                 ),
               ),
+              child: const Text('focus'),
             ),
-            child: const Text('focus'),
           ),
         ),
       ),
@@ -661,7 +667,7 @@ void main() {
     await tapInView(tester, find.text('options'));
     await frames(tester);
     expect(
-      find.text('No answer from the computer', findRichText: true),
+      find.text('No answer from studio', findRichText: true),
       findsOneWidget,
     );
     await close(tester, app);
@@ -692,6 +698,240 @@ void main() {
     expect(tester.takeException(), isNull);
     await close(tester, app);
   });
+
+  /// What `m` says of its accounts: Codex’s in use is Work, and nobody has read what Claude Code’s has used.
+  final accounts = {
+    'engines': [
+      {
+        ...FakeAccounts(
+              {
+                'claude': [accountJson('c'), accountJson('c2', number: 2)],
+              },
+              newAgents: {'claude': 'c2'},
+            ).list['engines'][0]
+            as Map<String, dynamic>,
+        'newAgentsHome': '/made/up/accounts/claude',
+      },
+      {
+        ...FakeAccounts(
+              {
+                'codex': [
+                  accountJson('system'),
+                  accountJson(
+                    'b',
+                    number: 1,
+                    name: 'Work',
+                    usage: [windowJson(61, at: DateTime.now())],
+                  ),
+                ],
+              },
+              newAgents: {'codex': 'b'},
+            ).list['engines'][0]
+            as Map<String, dynamic>,
+        'newAgentsHome': '/made/up/accounts/codex',
+      },
+    ],
+  };
+  const oneFolder = {
+    'codex_profiles_list': {
+      'profiles': [
+        {'path': '/home/ada/.codex-work', 'label': 'work'},
+      ],
+    },
+  };
+  Machine computer({bool shared = false, String? sessionKind}) => Machine(
+    machineId: 'm',
+    authMode: MachineAuthMode.remote,
+    name: 'studio',
+    shared: shared,
+    sessionKind: sessionKind,
+  );
+
+  // One linked Codex folder: where its Harness has accounts, that folder is one of them, and nobody picked it.
+  for (final (where, said, machine, asked, profile, home) in [
+    (
+      'with accounts, starts on the one in use',
+      accounts,
+      computer(),
+      [
+        <String, dynamic>{},
+        {'newAgents': true},
+      ],
+      'Work',
+      '/made/up/accounts/codex',
+    ),
+    for (final code in ['UNSUPPORTED', 'E2EE_REQUIRED'])
+      (
+        'from before accounts ($code), starts in it',
+        {'error': code},
+        computer(),
+        [
+          for (var i = 0; i < (code == 'UNSUPPORTED' ? 1 : 2); i++)
+            <String, dynamic>{},
+        ],
+        'work',
+        '/home/ada/.codex-work',
+      ),
+    for (final theirs in [
+      computer(shared: true),
+      computer(sessionKind: 'team'),
+    ])
+      (
+        'of somebody else (${theirs.sessionKind ?? 'shared'}) is not asked, '
+            'and starts in it',
+        accounts,
+        theirs,
+        null,
+        'work',
+        '/home/ada/.codex-work',
+      ),
+  ]) {
+    testWidgets('one linked Codex folder: a computer $where', (tester) async {
+      final (:app, :conn) = await openNew(
+        tester,
+        machine: machine,
+        overrides: {...oneFolder, 'accounts_list': said},
+      );
+      await choose(tester, 'agent', 'Codex');
+      await tapInView(tester, find.text('options'));
+      await frames(tester);
+      expect(formRow(tester, 'profile').value, profile);
+      await tapInView(tester, find.text('Start'));
+      await frames(tester, count: 20);
+      final created = conn.payloads['agent_create']!.single;
+      expect(created['codexHome'], home);
+      expect(conn.payloads['accounts_list'], asked);
+      await close(tester, app);
+    });
+  }
+
+  testWidgets('the form names the account that the agent starts on, with what '
+      'is used of it', (tester) async {
+    final (:app, :conn) = await openNew(
+      tester,
+      overrides: {'accounts_list': accounts},
+    );
+    Future<void> expectModel(String detail) async {
+      await tapInView(tester, find.text('model'));
+      await frames(tester);
+      expect(find.text(detail, findRichText: true), findsOneWidget);
+      expect(find.textContaining('Default', findRichText: true), findsNothing);
+      await tester.binding.handlePopRoute();
+      await frames(tester);
+    }
+
+    await tapInView(tester, find.text('options'));
+    await frames(tester);
+    await choose(tester, 'agent', 'Claude Code');
+    await expectModel('Account 2 on studio');
+
+    await choose(tester, 'agent', 'Codex');
+    expect(formRow(tester, 'profile').value, 'Work');
+    await expectModel('Work on studio · 61% used');
+    await tapInView(tester, find.text('profile'));
+    await frames(tester);
+    expect(find.text('Default', findRichText: true), findsNothing);
+    await tapInView(tester, find.text('home', findRichText: true).last);
+    await frames(tester);
+    // One picked by hand is said as it is.
+    expect(formRow(tester, 'profile').value, 'home');
+    await tapInView(tester, find.text('model'));
+    await frames(tester);
+    expect(find.text('home on studio', findRichText: true), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await frames(tester);
+    expect(conn.payloads['accounts_list'], hasLength(1));
+    await close(tester, app);
+  });
+
+  testWidgets('the form says no account while it can’t tell it', (
+    tester,
+  ) async {
+    final (:app, :conn) = await openNew(
+      tester,
+      overrides: {
+        'accounts_list': {'error': 'SERVICE_UNAVAILABLE'},
+      },
+    );
+    await choose(tester, 'agent', 'Codex');
+    await tapInView(tester, find.text('options'));
+    await frames(tester);
+    expect(formRow(tester, 'profile').value, 'Reading…');
+    await tapInView(tester, find.text('model'));
+    await frames(tester);
+    expect(
+      tester
+          .widgetList<FindRow>(find.byType(FindRow))
+          .singleWhere((row) => row.title == 'OpenAI')
+          .detail,
+      'studio',
+    );
+    expect(find.textContaining('Default', findRichText: true), findsNothing);
+    // It comes while the sheet is open.
+    conn.answers['accounts_list'] = accounts;
+    await tester.pump(const Duration(seconds: 1));
+    await frames(tester);
+    expect(
+      find.text('Work on studio · 61% used', findRichText: true),
+      findsOneWidget,
+    );
+    await tester.binding.handlePopRoute();
+    await frames(tester);
+    expect(formRow(tester, 'profile').value, 'Work');
+    await close(tester, app);
+
+    final failed = await openNew(
+      tester,
+      overrides: {
+        'accounts_list': {'error': 'INTERNAL'},
+      },
+    );
+    await choose(tester, 'agent', 'Codex');
+    await tapInView(tester, find.text('options'));
+    await frames(tester);
+    expect(formRow(tester, 'profile').value, 'No answer from studio');
+    await close(tester, failed.app);
+  });
+
+  testWidgets(
+    'a start held by its account says so also once the form is left',
+    (tester) async {
+      const line = "Couldn't read the accounts on studio. Try again.";
+      final (:app, :conn) = await openNew(
+        tester,
+        overrides: {
+          'accounts_list': {'error': 'SERVICE_UNAVAILABLE'},
+        },
+      );
+      await choose(tester, 'agent', 'Codex');
+      await tapInView(tester, find.text('Start'));
+      await frames(tester);
+      await tester.binding.handlePopRoute();
+      await frames(tester, count: 8);
+      expect(find.byType(NewAgentPage), findsNothing);
+      expect(find.text(line), findsNothing);
+      await tester.pump(const Duration(seconds: 11));
+      await frames(tester);
+      expect(find.text(line), findsOneWidget);
+      expect(conn.payloads['agent_create'], isNull);
+      await close(tester, app);
+
+      // On the form it is said there alone.
+      final stays = await openNew(
+        tester,
+        overrides: {
+          'accounts_list': {'error': 'SERVICE_UNAVAILABLE'},
+        },
+      );
+      await choose(tester, 'agent', 'Codex');
+      await tapInView(tester, find.text('Start'));
+      await tester.pump(const Duration(seconds: 11));
+      await frames(tester);
+      expect(find.text('✗ $line'), findsOneWidget);
+      expect(find.byType(SnackBar), findsNothing);
+      await close(tester, stays.app);
+    },
+  );
 
   for (final pickDefault in [false, true]) {
     testWidgets('the Profile sheet put away keeps the profile'

@@ -391,6 +391,7 @@ class _Conn extends PagerConn {
             'terminal': {'available': true},
           },
         },
+        'accounts_list' => throw noAccounts,
         _ => {},
       };
 }

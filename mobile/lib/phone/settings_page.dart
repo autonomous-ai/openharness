@@ -42,6 +42,7 @@ import 'usage_entry.dart';
 import 'voice_language.dart';
 import 'voice_language_store.dart';
 import 'account_profile_dialog.dart';
+import 'accounts_page.dart';
 
 /// The phone's Settings tab.
 ///
@@ -188,6 +189,9 @@ class _Body extends StatelessWidget {
           // alone, and that is deliberate: it is the only row here anybody opens twice.
           // No Stats row: counters this app keeps about itself are nobody's daily question.
           buildUsageSettingsRow(context, notifier),
+          // Not in the sample, whose computer has none.
+          if (_sample(context) == null)
+            ?buildAccountsSettingsRow(context, notifier),
           ?_privacyRow(context),
           _computersRow(context),
           ?_profileRow(context),
