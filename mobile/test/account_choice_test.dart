@@ -18,6 +18,7 @@ import 'package:harness_mobile/state/app_state.dart';
 import 'package:harness_mobile/ws/ws_conn.dart';
 
 import 'account_fixture.dart';
+import 'accounts_list_fixture.dart' show accountJson, windowJson;
 import 'phone_edge/edge_fixture.dart';
 import 'voice_fakes.dart';
 
@@ -63,6 +64,11 @@ class _Page {
           answer,
         ),
         'accounts_switch' => answer,
+        'accounts_list' when payload.containsKey('agentId') => {
+          'agentId': 'b',
+          'account': on,
+        },
+        'accounts_list' => accounts,
         _ => null,
       },
     )..handshaken = true;
@@ -82,6 +88,10 @@ class _Page {
   late final AppNotifier app;
   Json choices = namedChoice();
   Json answer = const {'ok': true};
+
+  /// Its computer's accounts, and the one the agent runs on.
+  Json accounts = const {'engines': <Object>[]};
+  String? on;
 
   /// What its computer last said of its account.
   Json? said;
@@ -124,6 +134,13 @@ class _Page {
             .evaluate())
       (text.widget as Text).data!,
   ].join(' | ');
+
+  /// The menu its title opens.
+  Future<void> menu() async {
+    await tester.tap(find.byKey(const ValueKey('terminal-title')));
+    await frames(tester);
+    await frames(tester);
+  }
 
   Finder button(String label) =>
       find.descendant(of: find.byKey(_card), matching: find.text(label));
@@ -169,9 +186,15 @@ void main() {
     expect(page.sent.last, {'agentId': 'b', 'action': 'cancel'});
     await page.frame({...choiceState, 'show': 'moving'});
     expect(page.shown, 'Switching to Work…');
-    await page.frame({...choiceState, 'show': 'moved'});
-    expect(page.shown, 'Switched from Personal to Work · same conversation');
+    // One that may not have gone on keeps its line until the agent's next turn.
+    await page.frame({...choiceState, 'show': 'moved', 'why': 'unsure'});
+    expect(page.shown, 'Switched to Work. Check that it went on.');
+    // The next one went through: its line goes, which asks nothing more (#5852). An older Harness's word for that is no line
+    // either.
+    await page.frame({...choiceState, 'show': 'moving'});
     await page.frame(null);
+    expect(page.shown, '');
+    await page.frame({...choiceState, 'show': 'moved'});
     expect(page.shown, '');
     await page.close();
   });
@@ -309,32 +332,106 @@ void main() {
     await page.close();
   });
 
-  testWidgets("someone else's computer: Switched accounts, and no button", (
-    tester,
-  ) async {
-    for (final machine in const [
-      Machine(
-        machineId: 'm',
-        authMode: MachineAuthMode.remote,
-        name: 'studio',
-        sessionKind: 'team',
-      ),
-      Machine(
-        machineId: 'm',
-        authMode: MachineAuthMode.remote,
-        name: 'studio',
-        shared: true,
-      ),
-    ]) {
-      final page = _Page(tester, machine: machine);
-      await page.open(choiceState);
-      expect(page.shown, '');
-      await page.frame({...choiceState, 'show': 'moved'});
-      expect(page.shown, 'Switched accounts');
-      expect(page.conn.payloads['accounts_choices'], isNull);
+  testWidgets(
+    "someone else's computer: Switched accounts where it may not have gone on, and no button",
+    (tester) async {
+      for (final machine in const [
+        Machine(
+          machineId: 'm',
+          authMode: MachineAuthMode.remote,
+          name: 'studio',
+          sessionKind: 'team',
+        ),
+        Machine(
+          machineId: 'm',
+          authMode: MachineAuthMode.remote,
+          name: 'studio',
+          shared: true,
+        ),
+      ]) {
+        final page = _Page(tester, machine: machine);
+        await page.open(choiceState);
+        expect(page.shown, '');
+        await page.frame({...choiceState, 'show': 'moved'});
+        expect(page.shown, '');
+        await page.frame({...choiceState, 'show': 'moved', 'why': 'unsure'});
+        expect(page.shown, 'Switched accounts');
+        expect(page.conn.payloads['accounts_choices'], isNull);
+        await page.close();
+      }
+    },
+  );
+
+  /// Claude Code's accounts on its computer: each a name and what is used of it.
+  Json claudeAccounts(List<(String, String, double)> accounts) => {
+    'engines': [
+      {
+        'engine': 'claude',
+        'accounts': [
+          for (final (i, (id, name, used)) in accounts.indexed)
+            accountJson(
+              id,
+              number: i + 1,
+              name: name,
+              usage: [windowJson(used, at: DateTime.now())],
+            ),
+        ],
+        'newAgents': accounts.first.$1,
+      },
+    ],
+  };
+
+  // The phone has no footer, and a switch that went through leaves no line on the page: its menu says it (#5852).
+  testWidgets(
+    "the agent's menu names the account it runs on, where its computer has two",
+    (tester) async {
+      final page = _Page(tester)
+        ..accounts = claudeAccounts([
+          ('id-from', 'Personal', 12),
+          ('id-to', 'Work', 37),
+        ])
+        ..on = 'id-to';
+      await page.open(null);
+      await page.menu();
+      expect(find.text('Work · 37% used'), findsOneWidget);
+      expect(
+        page.conn.payloads['accounts_list']!.map((each) => each['agentId']),
+        contains('b'),
+      );
       await page.close();
-    }
-  });
+    },
+  );
+
+  testWidgets(
+    "the agent's menu says no account where its computer has one, nor of someone else's agent",
+    (tester) async {
+      for (final machine in const [
+        null,
+        Machine(
+          machineId: 'm',
+          authMode: MachineAuthMode.remote,
+          name: 'studio',
+          shared: true,
+        ),
+      ]) {
+        final page = _Page(tester, machine: machine)
+          ..accounts = claudeAccounts(
+            machine == null
+                ? [('id-to', 'Work', 37)]
+                : [('id-from', 'Personal', 12), ('id-to', 'Work', 37)],
+          )
+          ..on = 'id-to';
+        await page.open(null);
+        await page.menu();
+        expect(find.textContaining('Work'), findsNothing);
+        expect([
+          for (final each in page.conn.payloads['accounts_list'] ?? const [])
+            each['agentId'],
+        ], isNot(contains('b')));
+        await page.close();
+      }
+    },
+  );
 
   testWidgets('it can be read and tapped on every phone, at every text size', (
     tester,

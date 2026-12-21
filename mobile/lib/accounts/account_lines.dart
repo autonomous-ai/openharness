@@ -95,12 +95,14 @@ String startUnreadLine(String computer) => '${unreadLine(computer)} Try again.';
 String _accountName(String? name, int? number) =>
     name != null && !name.contains('@') ? name : ['Account', ?number].join(' ');
 
-/// All that is said of a switch to someone the agent is shared with.
+/// All that is said to someone the agent is shared with: of a switch that may not have gone on.
 const kSwitchedAccounts = 'Switched accounts';
 
 /// What someone else's agent says of its account: whose those are is its owner's to know. Null: nothing.
 String? guestAccountLine(AgentAccountState? state) =>
-    state?.show == AgentAccountShow.moved ? kSwitchedAccounts : null;
+    state?.show == AgentAccountShow.moved && state?.why == SwitchWhy.unsure
+    ? kSwitchedAccounts
+    : null;
 
 /// What a notice says of an agent of [engine] at its limit. It is read on a lock screen, so it names no account.
 String limitNoticeLine(
@@ -166,13 +168,8 @@ String? agentAccountLine(
     ].join(' '),
     AgentAccountShow.moving =>
       '${['Switching', if (to != null) 'to $to'].join(' ')}…',
-    AgentAccountShow.moved =>
-      '${switch ((from, to)) {
-        (final from?, final to?) => 'Switched from $from to $to',
-        (null, final to?) => 'Switched to $to',
-        _ => kSwitchedAccounts,
-      }} · same conversation',
-    AgentAccountShow.refused => null,
+    // One that went through asks nothing (#5852).
+    AgentAccountShow.moved || AgentAccountShow.refused => null,
   };
 }
 

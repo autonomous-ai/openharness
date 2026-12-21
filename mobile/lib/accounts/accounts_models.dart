@@ -82,6 +82,9 @@ class AgentAccountState {
         .where((each) => each.code == value['why'])
         .firstOrNull;
     if (show == null || value['why'] != null && why == null) return null;
+    // A switch that went through asks nothing, and its line stayed until the agent's next turn ended (#5852). This
+    // release's daemon sends none; an older one's is none here too.
+    if (show == AgentAccountShow.moved && why == null) return null;
     final commands = _number(value['commands']) ?? 0;
     return AgentAccountState(
       show: show,
