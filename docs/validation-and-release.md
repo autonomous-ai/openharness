@@ -310,6 +310,7 @@ A second failure is a real failure. A recorded flaky test is still a bug: its ow
 | `requires exactly one watch from the selected payload version, keeping one result an array` (`cli/src/scripts/windowsCiChecks.spec.ts`, `check-install.ps1`): `spawnSync powershell.exe ETIMEDOUT`, on a PR that changes no Windows code (#5846) | `windows-pty` (x64) | 2026-12-21 | [50745901046](https://github.com/autonomous-ai/openharness/actions/runs/50745901046) (attempt 2) |
 | `codex: … its server refuses the conversation at the first turn` (`cli/e2e/accountSwitch.e2e.ts`): 60 s with no `refused` frame after `error` and `turn_ended`, on `main` at `bc5ce5460d`; passed at `537a7c9dcc` (#5860) | `cli-e2e` (shard 10) | 2026-12-21 | [50757581457](https://github.com/autonomous-ai/openharness/actions/runs/50757581457) |
 | `not started: a Codex at its limit rings the dial once` (`cli/e2e/accountsEdge.e2e.ts:110`): the first `needs` frame with the row had no ring, on `main` at `bc5ce5460d` (#5860) | `cli-e2e` (shard 2) | 2026-12-21 | [50757581457](https://github.com/autonomous-ai/openharness/actions/runs/50757581457) |
+| 22 cases of `cli/src/accounts/watch.spec.ts` at once (`a look that fails`, `a watch that ends`, …): a stop the case waits for is not told in time, with the Mac Studio's load near 20, on PRs that change no watch (#5861, #5866); on `main` too, and 2 of 5 runs alone (#5867) | `cli-core`, run locally on a Mac | 2026-12-21 | #5866 at `ef05da0c36` |
 
 ### Suite details
 
