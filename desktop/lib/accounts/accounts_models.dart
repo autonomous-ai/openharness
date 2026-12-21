@@ -526,10 +526,14 @@ class EngineAccounts {
     this.newAgents,
     this.sameAsDefault,
     this.notHere = const [],
+    this.left = 0,
   });
 
   final AccountEngine engine;
   final List<EngineAccount> accounts;
+
+  /// Agents still to move to another account by themselves, at a usage limit; 0 when none are.
+  final int left;
 
   /// The account new agents start on.
   final String? newAgents;
@@ -548,7 +552,30 @@ class EngineAccounts {
     newAgents: newAgents ?? this.newAgents,
     sameAsDefault: sameAsDefault,
     notHere: notHere ?? this.notHere,
+    left: left,
   );
+
+  /// With [left] agents still to move.
+  EngineAccounts withLeft(int left) => left == this.left
+      ? this
+      : EngineAccounts(
+          engine: engine,
+          accounts: accounts,
+          newAgents: newAgents,
+          sameAsDefault: sameAsDefault,
+          notHere: notHere,
+          left: left,
+        );
+
+  /// The engines' counts of an `accounts_list {left: true}` answer, or null when it holds no list of them.
+  static Map<AccountEngine, int>? leftFrom(Map<String, dynamic> answer) {
+    final engines = answer['engines'];
+    if (engines is! List) return null;
+    return {
+      for (final each in _list(engines).whereType<Map<Object?, Object?>>())
+        ?AccountEngine.values.asNameMap()[each['engine']]: _left(each['left']),
+    };
+  }
 
   /// With new agents starting on the account [id], when it is here.
   EngineAccounts startingOn(String id) => accounts.any((each) => each.id == id)
@@ -611,6 +638,7 @@ class EngineAccounts {
         for (final account in _list(value['notHere']))
           ?AccountElsewhere._from(account),
       ], (account) => account.key),
+      left: _left(value['left']),
     );
   }
 }
@@ -633,6 +661,12 @@ Iterable<Object?> _list(Object? value) =>
 String? _text(Object? value) =>
     value is String && value.isNotEmpty ? value : null;
 int? _number(Object? value) => value is int ? value : null;
+
+/// Agents still to move. A computer whose Harness predates the count names none.
+int _left(Object? value) => switch (_number(value)) {
+  final left? when left > 0 => left,
+  _ => 0,
+};
 
 /// Epoch milliseconds. What `DateTime` can't hold is none.
 DateTime? _time(Object? value) =>

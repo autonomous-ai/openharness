@@ -25,6 +25,7 @@ import 'package:harness/core/config.dart';
 import 'package:harness/core/models.dart';
 import 'package:harness/models/model_search_catalog.dart';
 import 'package:harness/notify/alert_sounds.dart';
+import 'package:harness/settings/experimental_features.dart';
 import 'package:harness/settings/sections/accounts/accounts_screen.dart';
 import 'package:harness/settings/sections/accounts/sign_in_panel.dart';
 import 'package:harness/settings/sections/connectors_section.dart';
@@ -503,7 +504,7 @@ Future<Future<void> Function()> _show(
   tester.view.devicePixelRatio = 1;
   await _decodePictures(tester, rootBundle);
   // Taller than the gallery needs: each section is its own image, so the page's height is in none of them.
-  tester.view.physicalSize = const Size(760, 16800);
+  tester.view.physicalSize = const Size(760, 17000);
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
     MaterialApp(
@@ -537,6 +538,7 @@ Future<Future<void> Function()> _show(
   // The accounts come in a frame of their own. They count by the Lists' clock, which tells every List of a new minute
   // as one more listens: it hears of one here, outside a frame, as a List can't be told while one is built.
   await accountsApp.accounts.refreshAll();
+  await accountsApp.experimentalFeatures.refresh();
   paneListClock.didChangeAppLifecycleState(AppLifecycleState.resumed);
   await tester.pump();
   await tester.pump();
@@ -1538,7 +1540,8 @@ class _Gallery extends StatelessWidget {
           ),
           section(
             'accounts',
-            'Accounts: System default in use, one with its usage, one signed '
+            'Accounts: Switch accounts automatically, on, with agents left to '
+                'move; System default in use, one with its usage, one signed '
                 'out, one read with nothing said, one at its limit, one that is System default\'s too, and '
                 'one signed in on another computer only; an old figure; the sign-in panel\'s '
                 'steps; the status bar\'s subscriptions, each account\'s percent, and the menu a click '
@@ -1788,7 +1791,7 @@ class _AccountsElements extends StatelessWidget {
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      SizedBox(width: 720, height: 960, child: AccountsScreen(notifier: app)),
+      SizedBox(width: 720, height: 1100, child: AccountsScreen(notifier: app)),
       // Nothing here takes the focus: the page has one, and the Close warning's Cancel is drawn with it.
       ExcludeFocus(
         child: Wrap(
@@ -1976,6 +1979,7 @@ AppNotifier _accountsApp() {
     authSession: AuthSession(),
     configStore: null,
     connectionForTest: _AccountsDaemon.new,
+    experimentalSettingsTransport: const _SwitchAccountsOn(),
   );
   for (final (id, name) in [('m', 'Mac Studio'), ('m2', 'MacBook Pro')]) {
     final machine = Machine(
@@ -1991,8 +1995,31 @@ AppNotifier _accountsApp() {
       ..connectionStatus = ConnectionStatus.connected;
   }
   return app
+    ..currentUser = const CurrentUserProfile(
+      id: 'u1',
+      email: 'ada@example.invalid',
+    )
     ..openAccounts = (_, {signInTo}) {}
     ..openAgentPicker = (_, _) {};
+}
+
+/// An account that has `Switch accounts automatically` on.
+class _SwitchAccountsOn implements ExperimentalSettingsTransport {
+  const _SwitchAccountsOn();
+
+  @override
+  Future<Map<String, dynamic>> read() async => {
+    'accountId': 'u1',
+    'revision': 1,
+    'features': {'switch_accounts': true},
+  };
+
+  @override
+  Future<Map<String, dynamic>> write(
+    String accountId,
+    ExperimentalFeature feature,
+    bool enabled,
+  ) => read();
 }
 
 /// This computer's System default for Claude Code, by the id an agent with no folder of its own has too.
@@ -2039,6 +2066,7 @@ class _AccountsDaemon extends WsConn {
           'engine': 'claude',
           'newAgents': _ownAccount,
           'sameAsDefault': 'same',
+          'left': 2,
           'accounts': [
             _account(_ownAccount, name: 'Personal', email: 'ada', used: 4),
             _account('work', number: 1, name: 'Work', email: 'grace', used: 61),

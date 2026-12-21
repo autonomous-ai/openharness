@@ -137,6 +137,10 @@ String sameAccountLine(EngineAccount other) =>
 
 String accountsCount(int count) => count == 1 ? '1 account' : '$count accounts';
 
+/// Agents still to move to another account by themselves, beside their engine's name: what they do, in the accounts' words.
+String movingAgents(int count) =>
+    count == 1 ? 'Moving 1 agent' : 'Moving $count agents';
+
 String unreachableLine(String computer) => "$computer isn't reachable.";
 
 String unreadLine(String computer) =>

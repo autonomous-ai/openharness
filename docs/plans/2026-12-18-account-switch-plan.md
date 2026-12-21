@@ -73,7 +73,7 @@ verbs (part 6). The core is changed by part 1 alone; one file here talks to it.
   | `refused` with `unsure`: Harness ended in the middle, or the engine came back in another conversation | `Couldn't switch to <B>. Check the agent.` |
   | `stopped` | None: today's row of a stopped agent, which can be resumed |
   | To the agent; a shared pane; outside a pane | `Continue where you left off. Use the same models as before, subagents too.`; `Switched accounts`; `<B> has room` |
-  | The screen, beyond the spec | `Folder not found` (a folder that is gone); `3 left to move`; `Same account as <A>` |
+  | The screen, beyond the spec | `Folder not found` (a folder that is gone); `Moving 3 agents`; `Same account as <A>` |
   | `Remove…`: `IN_USE`; `SIGN_OUT_FAILED` | `<A> is in use by <agent> and 2 more.`; `<A> is still signed in, so it stays. Try again.` |
   | `Use a folder…`: `NOT_FOUND`; `INVALID_PATH`; `NOT_ANSWERING` | `That isn't a folder.`; `Harness can't use that folder.`; `Couldn't reach that folder. Try again.` |
   | `TOO_MANY` | `Claude Code has 32 accounts already.` |
@@ -1704,8 +1704,8 @@ turned off (`kModelSheetEnabled`). So the phone switches an agent at its limit (
   on an engine's row); `desktop/test/accounts_automatic_test.dart`, the gallery's pictures,
   `desktop/design/desktop-design-system.md`.
 - **Red:** off at first, marked Beta, with both lines word for word · a click turns it on for the account and a refused
-  write turns it back with the reason · not in Settings ▸ Experimental · a backend without it: no toggle · `3 left to
-  move` while agents move.
+  write turns it back with the reason · not in Settings ▸ Experimental · a backend without it: no toggle · `Moving 3
+  agents` while agents move.
 - **Depends on:** 5.1, 5.3. **Effort:** high.
 
 ### Task 5.6: End to end, automatic

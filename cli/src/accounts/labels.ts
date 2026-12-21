@@ -91,7 +91,31 @@ export function byLabel(accounts: readonly Account[], label: string, isIn: (acco
 const isSame = (a: Account, b: Account): boolean => a.id === b.id || a.key !== null && a.key === b.key && isCalled(a, labelOf(b))
 
 /** Whether the agent of [row] can be on an account of the person's: not a guest's, nor one on a local, shared or API model. */
-const isOnOne = ({ guest, grid, gateway }: AgentView): boolean => !guest && !grid && !gateway
+export const isOnOne = ({ guest, grid, gateway }: AgentView): boolean => !guest && !grid && !gateway
+
+/** The agents that run on each account of the person's, by its id. Agents in one home are on one account, so each home is looked
+ *  at once. One that can't be told is on none, and the log says how many by kind. */
+export async function agentsOn(rows: readonly AgentView[], { store, log, ...defaults }: DefaultsDeps & {
+  store: Pick<AccountStore, 'list'>; log(line: string): void
+}): Promise<Map<string, AgentView[]>> {
+  const homes = new Map<string, Promise<Account | null>>(), on = new Map<string, AgentView[]>(), failures = new Map<string, number>()
+  for (const row of rows) {
+    const { engine, active, claudeHome, codexHome, transcriptPath } = row
+    if (!active || !isEngine(engine) || !isOnOne(row)) continue
+    const home = JSON.stringify([engine, claudeHome, codexHome, !transcriptPath, homeOf(row)])
+    const asked = homes.get(home) ?? accountOf(row, store.list(engine), defaults)
+    homes.set(home, asked)
+    try {
+      const account = await asked
+      if (account) on.set(account.id, [...on.get(account.id) ?? [], row])
+    } catch (error) {
+      const kind = errorKind(error)
+      failures.set(kind, (failures.get(kind) ?? 0) + 1)
+    }
+  }
+  for (const [kind, count] of failures) log(`agents' accounts not found · ${kind} · ${count}`)
+  return on
+}
 
 export function createLabels(deps: LabelDeps): {
   /** Answers `accounts_list { labels: true, agentId? }` with every account, and with `next` the account an agent of that engine
@@ -103,27 +127,6 @@ export function createLabels(deps: LabelDeps): {
   const { store, now, log } = deps
   /** Those there are to a tool: none that is being added. */
   const listed = (engine: AccountEngine): Account[] => store.list(engine).filter((account) => !account.adding)
-
-  /** The agents on each account, by its id. Agents in one home are on one account, so each home is looked at once. */
-  async function agentsOn(rows: readonly AgentView[]): Promise<Map<string, AgentView[]>> {
-    const homes = new Map<string, Promise<Account | null>>(), on = new Map<string, AgentView[]>(), failures = new Map<string, number>()
-    for (const row of rows) {
-      const { engine, active, claudeHome, codexHome, transcriptPath } = row
-      if (!active || !isEngine(engine) || !isOnOne(row)) continue
-      const home = JSON.stringify([engine, claudeHome, codexHome, !transcriptPath, homeOf(row)])
-      const asked = homes.get(home) ?? accountOf(row, store.list(engine), deps)
-      homes.set(home, asked)
-      try {
-        const account = await asked
-        if (account) on.set(account.id, [...on.get(account.id) ?? [], row])
-      } catch (error) {
-        const kind = errorKind(error)
-        failures.set(kind, (failures.get(kind) ?? 0) + 1)
-      }
-    }
-    for (const [kind, count] of failures) log(`agents' accounts not found · ${kind} · ${count}`)
-    return on
-  }
 
   /** The account whose [folders] these are. */
   async function labelled(folders: readonly Account[], on: ReadonlyMap<string, readonly AgentView[]>, agentId?: string): Promise<LabelledAccount> {
@@ -157,7 +160,7 @@ export function createLabels(deps: LabelDeps): {
   async function list(agentId: string | undefined): Promise<Record<string, unknown>> {
     await store.look()
     await deps.renew()
-    const on = await agentsOn(await deps.rows())
+    const on = await agentsOn(await deps.rows(), deps)
     return { labels: true, engines: await Promise.all(ENGINES.map(async (engine) => {
       const accounts = listed(engine), firsts = accounts.filter((account, i) => accounts.findIndex((each) => isSame(each, account)) === i)
       return { engine, accounts: await Promise.all(firsts.map((first) => labelled(accounts.filter((each) => isSame(each, first)), on, agentId))) }
@@ -216,7 +219,7 @@ export function createLabels(deps: LabelDeps): {
       await store.look()
       const rows = await deps.rows(), leaves = agentId === undefined ? null : await from(engine, agentId, rows)
       if (leaves && 'error' in leaves) return leaves
-      const on = await agentsOn(rows), found = await choice(engine, leaves, late)
+      const on = await agentsOn(rows, deps), found = await choice(engine, leaves, late)
       if ('error' in found) return found
       const { to } = found
       return {

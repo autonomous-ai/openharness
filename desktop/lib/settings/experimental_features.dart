@@ -57,6 +57,14 @@ enum ExperimentalFeature {
     'agents_tell_agents',
     'Agents can give more work to harnesses they started',
     'Turn on to let an agent send a harness it started its next task with harness tell, in the same conversation, on any of your machines.',
+  ),
+
+  /// At a usage limit, agents move to the next Claude Code or Codex account by themselves (#5661). Its switch is at
+  /// the top of Settings ▸ Accounts, beside the order it follows, and not in Settings ▸ Experimental.
+  switchAccounts(
+    'switch_accounts',
+    'Switch accounts automatically',
+    'At a usage limit, agents move to the next account in this order and carry on.',
   );
 
   const ExperimentalFeature(this.id, this.label, this.description);
@@ -76,7 +84,8 @@ enum ExperimentalFeature {
     agentPullRequestLine ||
     agentMessages ||
     agentMessagesHideSummary ||
-    agentsTellAgents => true,
+    agentsTellAgents ||
+    switchAccounts => true,
   };
 }
 

@@ -10,8 +10,16 @@
  *
  * An agent that stops at its account's limit is offered the next account on its own row (`accountState`), by ids alone, as
  * a guest may see that row, and the same row says how its switch goes, but for one that went through (accounts/switcher.ts).
+ * With the automatic setting on (`switch_accounts`, lib/agentSettings.ts) it takes that account by itself, and the other
+ * agents on that account follow it (accounts/automatic.ts).
  */
 import { createAdding } from '../accounts/adding.js'
+import { createAutomatic } from '../accounts/automatic.js'
+import { readSwitchAccounts } from '../accounts/setting.js'
+import { env as config } from '../config/env.js'
+import { savedDaemonPort } from '../lib/daemonRecord.js'
+import { localCredentialHeaders } from '../lib/localCredential.js'
+import { daemonFetch } from '../lib/localTransport.js'
 import { createAskByLabel, stillOn } from '../accounts/askByLabel.js'
 import { accountOf, createChoices, type Choice } from '../accounts/choices.js'
 import { accountMachines, isLinked } from '../accounts/computers.js'
@@ -21,8 +29,8 @@ import { createExchange, type ExchangeDeps } from '../accounts/exchange.js'
 import { readSettings } from '../accounts/files.js'
 import { createFolders, type FoldersDeps } from '../accounts/folders.js'
 import { createIdentities } from '../accounts/identity.js'
-import { createLabels } from '../accounts/labels.js'
-import { newest, untilOf } from '../accounts/rules.js'
+import { agentsOn, createLabels } from '../accounts/labels.js'
+import { blocked, newest, nextAccount, untilOf } from '../accounts/rules.js'
 import { isName, nameOf } from '../accounts/shared.js'
 import { endedInError, type FoundStop } from '../accounts/stops.js'
 import { createAccountStore, isCount, launchEnv, readAccountKeys } from '../accounts/store.js'
@@ -76,6 +84,8 @@ export interface AccountsDeps extends Pick<ExchangeDeps, 'machines' | 'linked' |
   background(row: AgentView): Promise<Background | null>
   home: string
   now(): number
+  /** Whether the automatic setting is on, as the account says now (accounts/setting.ts). Never rejects. */
+  switchAccounts(): Promise<boolean>
 }
 
 /** What is known of one account since the service started: who is signed in, and the last reading taken here of it. */
@@ -92,6 +102,10 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     local = () => openDaemon(whereFor(undefined)),
     tellDials = () => tellLimits(core.dataDir), background = backgroundOf,
     machines = () => accountMachines(), linked = isLinked, open = (machineId: string) => openDaemon(whereFor(undefined), machineId),
+    switchAccounts = () => {
+      const port = savedDaemonPort(core.dataDir, config.PORT)
+      return readSwitchAccounts({ fetch: daemonFetch(core.dataDir, port), port, headers: () => localCredentialHeaders(core.dataDir) })()
+    },
   } = deps
   // The core's own id, as the usage service has it: an account by another id is one that usage_read doesn't know.
   // A login shell that failed or was slow is no error: all here go by what this process knows until it is asked again, a
@@ -131,8 +145,15 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     identity: (account) => readNow(account), reading,
     commands: async (row) => (await door.look(row)).commands,
     changed: (agentId) => {
-      mark(agentId)
-      const choice = choices.at(agentId)
+      const choice = choices.at(agentId), row = running.get(agentId)
+      // Before the row shows it, so that it shows the switch.
+      if (row && choice?.state.to && offers(choice, choice.state.to)) {
+        const stop = choice.stop
+        void settingNow().then((on) => {
+          if (on) automatic.stop(row, stop)
+          mark(agentId)
+        })
+      } else mark(agentId)
       if (!choice || choice.state.show !== 'choice' || choice.state.why || !choice.state.to || offeredStop.get(agentId) === choice.stop.id) return
       offeredStop.set(agentId, choice.stop.id)
       countStop('offered', choice.stop)
@@ -192,6 +213,14 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     ended: (agentId) => { void turnEnded(agentId) },
     rests: (agentId) => { switcher.rests(agentId) },
     caughtUp: () => { void goOn() },
+  })
+  /** The ends of the turns of the agents the automatic setting waits for, on a line of their own. */
+  let movesTurns: ReturnType<typeof createTurnWatch> | undefined
+  const automatic = createAutomatic({
+    switcher, now, log: (line) => { console.log(line) },
+    agents: agentsOf, look: (row) => door.look(row), cooldowns: (at) => store.cooldowns(at), pickedAt: (agentId) => store.pickedAt(agentId),
+    turns: (hear) => movesTurns = createTurnWatch({ open: local, log: (line) => { console.log(line) }, ...hear }),
+    stillOn: () => settingNow(),
   })
   const watch = createStopWatch({
     onRead: events.read, onStop: (found, row) => events.stopped(found, row, () => stopped(found, row)), onAsked: choices.asked, log,
@@ -254,7 +283,50 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     return windows.some((each) => each.length) ? newest(windows) : null
   }
 
-  function cooled(cooldowns: readonly Cooldown[]): void { exchange.send({ cooldowns: [...cooldowns] }) }
+  function cooled(cooldowns: readonly Cooldown[]): void {
+    exchange.send({ cooldowns: [...cooldowns] })
+    limitsHeard()
+  }
+
+  /** Every limit there is now, for the automatic setting, which moves the agents once for each: by whichever way it came, a stop
+   *  here, a reading or another computer. */
+  function limitsHeard(): void {
+    void settingNow().then(() => { for (const limit of store.cooldowns(now())) automatic.cooled(limit) })
+  }
+
+  /** The agents of [engine] that run here, each with whose account it is on as last read: nobody's with an API key. */
+  async function agentsOf(engine: AccountEngine): Promise<{ row: AgentView; key: string | null }[]> {
+    await store.look()
+    const on = await agentsOn(eachOnce(await rows()), { store, home, env, log })
+    return store.list(engine).flatMap((account) => (on.get(account.id) ?? []).map((row) => ({ row, key: whose(account) })))
+  }
+
+  /** The automatic setting, as the account says: asked as the service starts, at a stop or a limit, before each silent move and
+   *  where new agents start while the account in use is at its limit, which is where it counts. Nothing tells this computer
+   *  when it changes elsewhere, and asking costs a look at the account: one ask at a time, which those who ask meanwhile share. */
+  let switching = false
+  let settingAsked: Promise<boolean> | null = null
+  function settingNow(): Promise<boolean> {
+    settingAsked ??= switchAccounts().then((on) => {
+      settingAsked = null
+      switching = on
+      automatic.on(on)
+      return on
+    })
+    return settingAsked
+  }
+  void settingNow()
+
+  /** An agent here was used: a computer that slept through a limit that another one told of hears it so, and its agents on that
+   *  account move. The others are asked when they were asked over 10 minutes ago, and this looks no more than once a minute. */
+  let usedAt = -Infinity
+  function used(): void {
+    const at = now()
+    if (!switching || Math.abs(at - usedAt) < ASKED_MS) return
+    usedAt = at
+    // It rejects nowhere: the exchange logs what fails in its round, and what follows is in memory or has its own catch.
+    void askOthers(ASKED_FOR_STOP_MS)
+  }
 
   /** Answers the records it changed, for the other computers. */
   async function read(account: Account, asked: UsageAsked | undefined, failures: Failures): Promise<SharedAccount[]> {
@@ -278,12 +350,14 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     })))
     await exchange.read()
     choices.again()
+    limitsHeard()
   }
 
   /** What they hold may change a choice, whenever it comes. */
   const askOthers = async (olderThanMs?: number): Promise<void> => {
     await exchange.ask(olderThanMs)
     choices.again()
+    limitsHeard()
     toldDials()
   }
 
@@ -418,6 +492,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     if (event.kind === 'running' && isEngine(event.session.engine)) {
       if (!running.has(event.session.agentId)) choices.back(event.session.agentId)
       running.set(event.session.agentId, event.session)
+      used()
       inConversation(event.session.agentId)
       watch.row(event.session)
       mark(event.session.agentId)
@@ -458,10 +533,22 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
    *  answered only where it is the one in use. */
   async function newAgents(): Promise<Record<string, unknown>> {
     await store.look()
-    return { engines: ENGINES.map((engine) => {
-      const { account: { id, home: folder, name, number }, there } = store.picked(engine)
+    const starts = await Promise.all(ENGINES.map(startsOn))
+    return { engines: ENGINES.map((engine, i) => {
+      const { account: { id, home: folder, name, number }, there } = store.picked(engine), on = starts[i]
+      if (on.id !== id) return { engine, newAgents: on.id, newAgentsHome: on.home }
       return { engine, newAgents: id, ...(there ? { newAgentsHome: folder } : { missing: true, name, number }) }
     }) }
+  }
+
+  /** Where new agents of [engine] start: the account in use, but with the automatic setting on and that one at its limit, the
+   *  account a switch would go to now, from what is known; with none to go to, the one in use still. It stays the one in use, and
+   *  is where they start again at its reset. A new agent's model isn't known yet, so a model's week skips nothing. */
+  async function startsOn(engine: AccountEngine): Promise<Account> {
+    const { account } = store.picked(engine), key = whose(account), at = now()
+    if (key === null || !blocked(key, null, store.cooldowns(at), at) || !await settingNow()) return account
+    // The candidates reject nowhere: each one's reading is what this process holds.
+    return nextAccount({ key, model: null }, await labels.candidates(engine), store.cooldowns(at), at).to ?? account
   }
 
   /** The account that agent is on, for an app that marks it: as light as [newAgents]. Null: none of those listed, as for an
@@ -485,10 +572,11 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
 
   async function shown(failures: Failures): Promise<Record<string, unknown>> {
     failures.log()
-    return { engines: ENGINES.map(engineShown) }
+    const starts = await Promise.all(ENGINES.map(startsOn))
+    return { engines: ENGINES.map((engine, i) => engineShown(engine, starts[i].id)) }
   }
 
-  function engineShown(engine: AccountEngine): Record<string, unknown> {
+  function engineShown(engine: AccountEngine, newAgents: string): Record<string, unknown> {
     const accounts = store.list(engine).filter((account) => !account.adding), keys = accounts.map(whose), inUse = store.picked(engine).account.id
     const heard = elsewhere(engine), read = [...signedIn(engine), ...heard]
     // One model's week leaves the account its others, so it is in `usage` alone.
@@ -509,7 +597,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
           ...(key !== null && first < i ? { sameAs: accounts[first].id } : {}),
         }
       }),
-      newAgents: inUse,
+      newAgents, left: automatic.left(engine),
       ...(same && !store.isDismissed(engine) ? { sameAsDefault: same.id } : {}),
       notHere: notHere(engine, heard, new Set(accounts.flatMap((account) => [account.key, whose(account)]))),
     }
@@ -682,6 +770,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   }).catch((error) => log(`agents not looked at · ${errorKind(error)}`))
   reconnected(() => {
     turns.again()
+    movesTurns?.again()
     void goOn()
   })
 
@@ -694,13 +783,18 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     ...own('accounts_list', (payload, _, closed) => payload.labels === true
       ? payload.start !== undefined ? asks.start(payload, closed)
         : payload.agents === undefined ? labels.answer(payload) : events.answer(payload, closed)
-      : payload.agentId !== undefined ? accountOn(payload.agentId) : payload.newAgents === true ? newAgents() : list(payload.refresh)),
+      : payload.agentId !== undefined ? accountOn(payload.agentId) : payload.newAgents === true ? newAgents()
+        // How many the automatic setting still moves, for a window that shows it as they go: from memory, no engine asked.
+        : payload.left === true ? { engines: ENGINES.map((engine) => ({ engine, left: automatic.left(engine) })) } : list(payload.refresh)),
     ...own('accounts_update', update),
     ...own('accounts_add', add),
     ...own('accounts_remove', remove),
     ...own('accounts_sync', async (payload) => {
       const answer = await exchange.take(payload)
-      if (payload.cooldowns !== undefined) choices.again()
+      if (payload.cooldowns !== undefined) {
+        choices.again()
+        limitsHeard()
+      }
       toldDials()
       return { ...answer }
     }),
