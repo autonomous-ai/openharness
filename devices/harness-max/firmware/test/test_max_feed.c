@@ -231,7 +231,7 @@ static void test_needs_row(void)
     strcpy(row.id, "n1");
     strcpy(row.agent, "b");
     strcpy(row.text, "Allow\n  this?");
-    max_feed_needs(&s_feed, &row, 1, 1, 2000);
+    max_feed_needs(&s_feed, &row, 1, 2000);
     CHECK(state("b") == MAX_STATE_NEEDS);
     CHECK(!strcmp(pod_model_asks(&s_model, agent("b")), "Allow this?"));
     CHECK(state("a") == MAX_STATE_RESTING);
@@ -241,7 +241,7 @@ static void test_needs_row(void)
     strcpy(card.agent, "a");
     strcpy(card.text, "Merge the branch?");
     const ht_need_t both[] = {card, row};
-    max_feed_needs(&s_feed, both, 2, 2, 2100);
+    max_feed_needs(&s_feed, both, 2, 2100);
     CHECK(state("a") == MAX_STATE_RESTING && !pod_model_asks(&s_model, agent("a")));
     CHECK(state("b") == MAX_STATE_NEEDS);
 }
@@ -881,7 +881,7 @@ static void test_why_not_talk(void)
     strcpy(row.id, "n1");
     strcpy(row.agent, "plain");
     strcpy(row.text, "Allow this?");
-    max_feed_needs(&s_feed, &row, 1, 1, 2000);
+    max_feed_needs(&s_feed, &row, 1, 2000);
     CHECK(!strcmp(why("plain"), "Answer its question first."));
     CHECK(why("blank") == NULL);
 
@@ -996,7 +996,7 @@ static void needs_fresh(void)
     C3 = need_("c3", "a4", HT_NEED_CARD, HT_NEED_VOICE, true);
 }
 
-static bool feed(int n, const ht_need_t *rows, uint32_t t) { return max_feed_needs(&s_feed, rows, n, n, t); }
+static bool feed(int n, const ht_need_t *rows, uint32_t t) { return max_feed_needs(&s_feed, rows, n, t); }
 static bool tick(uint32_t t) { return max_feed_card_tick(&s_feed, t); }
 static bool card_up(void) { return screen().kind == MAX_SCREEN_CARD; }
 static const char *page_id(void)
@@ -1089,8 +1089,8 @@ static void test_card_ring_returns_true(void)
     needs_fresh();
     ht_need_t r = C1;
     r.ring = true;
-    CHECK(max_feed_needs(&s_feed, &r, 1, 1, 1000));
-    CHECK(!max_feed_needs(&s_feed, &C1, 1, 1, 2000));
+    CHECK(max_feed_needs(&s_feed, &r, 1, 1000));
+    CHECK(!max_feed_needs(&s_feed, &C1, 1, 2000));
 }
 
 // row_gone_closes: a row that may take the screen stands in the place of the page's; with none, the card closes to the
@@ -1767,7 +1767,7 @@ static void test_card_turn(void)
 {
     card_two();
     CHECK(max_feed_card_turn(&s_feed, +1, T_TAKE + 1000));
-    CHECK(card_up() && !strcmp(page_id(), "c3") && s_model.needs.index == 1 && s_model.needs.total == 2);
+    CHECK(card_up() && !strcmp(page_id(), "c3") && s_model.needs.index == 1);
     const uint32_t rev = s_model.revision;
     CHECK(!max_feed_card_turn(&s_feed, +1, T_TAKE + 1100) && !strcmp(page_id(), "c3") && s_model.revision == rev);
     CHECK(max_feed_card_turn(&s_feed, -1, T_TAKE + 1200) && !strcmp(page_id(), "c1"));

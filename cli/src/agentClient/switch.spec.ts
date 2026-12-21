@@ -128,6 +128,7 @@ describe('what a switch comes to', () => {
     ['the lab refused, and nobody can tell where it was', { error: 'LAB_REFUSED', account: 'Work' }, "Claude Code can't continue this conversation on Work. Go back: harness switch reviewer --account <label>", 1],
     ['still working', stays('BUSY'), 'reviewer did not switch: still working. Try again.', 1],
     ['nobody could look in time', { error: 'BUSY' }, 'reviewer did not switch: still working. Try again.', 1],
+    ['its turn did not end in 30 minutes', stays('WAITED'), "reviewer did not switch: its turn didn't end in 30 minutes. Try again.", 1],
     ['no disk space', stays('DISK'), 'reviewer did not switch: not enough disk space to switch.', 1],
     ['another copy there', stays('OTHER_COPY'), 'reviewer did not switch: Work already has another copy of this conversation.', 1],
     ['its history on another disk', stays('HISTORY_APART'), 'reviewer did not switch: Work keeps its history on another disk.', 1],

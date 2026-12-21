@@ -112,6 +112,7 @@ const REFUSALS: Record<Uppercase<SwitchWhy> | keyof typeof LABEL_REFUSALS | 'TOO
   WENT_BACK: ({ name, to, from }) => to && `${to} did not start. ${name} is still on ${from ?? 'the account it was on'}, same conversation.`,
   LAB_REFUSED: ({ engine, to, back }) => to && `${engine} can't continue this conversation on ${to}. Go back: ${back}`,
   BUSY: ({ name }) => notSwitched(name, 'still working. Try again.'),
+  WAITED: ({ name }) => notSwitched(name, "its turn didn't end in 30 minutes. Try again."),
   DISK: ({ name }) => notSwitched(name, 'not enough disk space to switch.'),
   OTHER_COPY: ({ name, to }) => to && notSwitched(name, `${to} already has another copy of this conversation.`),
   HISTORY_APART: ({ name, to }) => to && notSwitched(name, `${to} keeps its history on another disk.`),

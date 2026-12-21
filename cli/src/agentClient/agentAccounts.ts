@@ -31,7 +31,7 @@ const LIMITS: Record<Limit['window'], string> = { '5h': '5-hour limit', week: 'w
 const BY: Record<SwitchBy, true> = { tap: true, agent: true, auto: true }
 const WAITS: Record<SwitchWaits, true> = { turn: true, queue: true }
 const WHY: Record<SwitchWhy, true> = { draft: true, commands: true, other_copy: true, two_panes: true, signed_out: true, busy: true,
-  disk: true, went_back: true, lab_refused: true, unsure: true, stopped: true, no_room: true, history_apart: true }
+  waited: true, disk: true, went_back: true, lab_refused: true, unsure: true, stopped: true, no_room: true, history_apart: true }
 
 /** All of [daemon]'s agents, or those named, by their ids. Null where it isn't known: an older Harness, a service that is down, one
  *  that takes too long. It never rejects. */

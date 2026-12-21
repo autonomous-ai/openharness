@@ -408,6 +408,7 @@ describe.each(['here', 'on another machine'])('a harness %s', (where) => {
     ['unsent text', { to: 'Work', why: 'draft' }, 'it has unsent text', { activity: 'draft' }],
     ['background commands', { to: 'Work', why: 'commands' }, 'background commands would stop', { activity: 'idle', backgroundCommands: 2 }],
     ['nobody knows what', { to: 'Work', why: 'busy' }, 'it was busy'],
+    ['a turn that ran long', { to: 'Work', why: 'waited' }, "its turn didn't end in 30 minutes"],
   ])('whose switch is refused at its turn\'s end for %s: both say so, and that the turn is done', async (_, its, why, screen) => {
     const [code, out, said] = await bothSay(({ bob }) => ({
       10_000: () => { bob.idles('bob', 'Done.', screen) },
