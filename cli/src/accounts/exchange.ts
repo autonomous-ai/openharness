@@ -204,9 +204,14 @@ export function createExchange(deps: ExchangeDeps): Exchange {
   return {
     send,
     ask: async (olderThanMs = 0) => {
-      const age = deps.now() - last.at
-      // Below nothing: the clock was set back since.
-      if (!running && age >= 0 && age < (last.answered ? olderThanMs : Math.min(olderThanMs, UNANSWERED_MS))) return
+      const isRecent = (): boolean => {
+        const age = deps.now() - last.at
+        // Below nothing: the clock was set back since.
+        return age >= 0 && age < (last.answered ? olderThanMs : Math.min(olderThanMs, UNANSWERED_MS))
+      }
+      // One under way was asked as it began: when that is too long ago, its answers are too, so it is asked again after it.
+      if (running && !isRecent()) await running
+      if (!running && isRecent()) return
       await run()
     },
     take: async (payload) => {

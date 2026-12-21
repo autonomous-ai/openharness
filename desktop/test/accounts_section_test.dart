@@ -95,7 +95,6 @@ class _Service {
       'engines': [
         {
           ..._inUse('claude', claude),
-          'offered': <Object?>[],
           'sameAsDefault': ?sameAsDefault,
           'notHere': notHere,
         },

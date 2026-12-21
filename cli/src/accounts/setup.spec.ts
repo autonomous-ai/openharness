@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { canLinkFiles } from '../testing/canLinkFiles.js'
 import { notAFile } from '../testing/notAFile.js'
 import { answers, silentDisk, VOLUME } from '../testing/silentDisk.js'
+import { HISTORY_FOLDERS } from './claudeHistory.js'
 import { prepareSetup, type SetupDeps } from './setup.js'
 import type { Account } from './types.js'
 
@@ -16,6 +17,13 @@ vi.mock('node:fs/promises', async (real) => (await import('../testing/silentDisk
 vi.mock('../engines/kit/transcriptOpen.js', async (real) => {
   const actual = await real<typeof import('../engines/kit/transcriptOpen.js')>()
   return { ...actual, openTranscript: (path: string) => { seen.opened.push(path); seen.opening(path); return actual.openTranscript(path) } }
+})
+// The engine that copies, as Codex's part does: Claude Code's folders are linked whole now (claudeSetup.spec.ts).
+vi.mock('./claudeSetup.js', async (real) => {
+  const actual = await real<typeof import('./claudeSetup.js')>()
+  const copied = ['CLAUDE.md', 'keybindings.json', 'rules', 'output-styles', 'agents', 'commands', 'skills', 'plugins']
+  const stays = /(?:^|\/)\.credentials\.json$|^plugins\/data(?:\/|$)|(?:^|\/)\.git\/(?:modules\/.+\/)?config(?:\.worktree)?$/
+  return { ...actual, claudeSetup: { copied, stays: (path: string) => stays.test(path), merged: actual.claudeSetup.merged } }
 })
 vi.mock('./files.js', async (real) => {
   const actual = await real<typeof import('./files.js')>()
@@ -39,6 +47,11 @@ vi.mock('./files.js', async (real) => {
 
 const posix = process.platform !== 'win32'
 const failsAt = (to: string): string | undefined => Object.entries(seen.fails).find(([end]) => to.replaceAll('\\', '/').endsWith(end))?.[1]
+/** What of [home] is the setup's: its history is claudeHistory.spec's. */
+// On Windows the prompts are a hard link, with its record beside it (claudeHistory.ts).
+const HISTORY = new Set<string>([...HISTORY_FOLDERS, 'history.jsonl', 'history.jsonl.harness-link'])
+const setupIn = (home: string): string[] => readdirSync(home).filter((name) => !HISTORY.has(name)).sort()
+
 let root = '', person = '', source = '', home = '', dataDir = ''
 let logged: string[] = []
 beforeEach(() => {
@@ -50,7 +63,11 @@ beforeEach(() => {
   for (const folder of [source, home, dataDir]) mkdirSync(folder, { recursive: true })
   Object.assign(seen, { opened: [], copied: [], fails: {}, meanwhile: () => {}, opening: () => {}, linking: () => {} })
   logged = []
-  for (const level of ['log', 'info', 'warn', 'error'] as const) vi.spyOn(console, level).mockImplementation((...line) => { logged.push(line.map(String).join(' ')) })
+  // The history step's own line is claudeHistory.spec's.
+  for (const level of ['log', 'info', 'warn', 'error'] as const) vi.spyOn(console, level).mockImplementation((...line) => {
+    const said = line.map(String).join(' ')
+    if (!said.startsWith('[accounts] claude history ·')) logged.push(said)
+  })
 })
 afterEach(async () => {
   await answers()
@@ -99,7 +116,7 @@ describe('what the person has in System default', () => {
     expect(await prepare()).toEqual({ changed: 5, left: 0 })
     expect([there('CLAUDE.md'), there('skills/review/SKILL.md'), there('skills/review/scripts/run.sh'), there('agents/tester.md'), there('commands/team/ship.md')])
       .toEqual(['Be short.', 'Review it.', '#!/bin/sh\n', 'Test it.', 'Ship it.'])
-    expect(readdirSync(home).sort()).toEqual(['CLAUDE.md', 'agents', 'commands', 'skills'])
+    expect(setupIn(home)).toEqual(['CLAUDE.md', 'agents', 'commands', 'skills'])
     expect(there('skills/review/.credentials.json')).toBeNull()
   })
 
@@ -153,7 +170,26 @@ describe('what the person has in System default', () => {
   it('is nothing for a person who has no such folder', async () => {
     rmSync(source, { recursive: true })
     expect(await prepare()).toEqual({ changed: 0, left: 0 })
-    expect(readdirSync(home)).toEqual([])
+    expect(setupIn(home)).toEqual([])
+  })
+})
+
+describe('their auto-memory (#5832)', () => {
+  it('is there for an agent that moves to the account, and what it learns there is System default\'s', async () => {
+    const memory = (folder: string): string => join(folder, 'projects', '-Users-person-app', 'memory')
+    mkdirSync(memory(source), { recursive: true })
+    writeFileSync(join(memory(source), 'MEMORY.md'), '- [User](user.md) — who they are\n')
+    writeFileSync(join(memory(source), 'user.md'), 'the person\n')
+    await prepare()
+    expect(readFileSync(join(memory(home), 'user.md'), 'utf8')).toBe('the person\n')
+    writeFileSync(join(memory(home), 'learned.md'), 'on the account\n')
+    expect(readFileSync(join(memory(source), 'learned.md'), 'utf8')).toBe('on the account\n')
+  })
+
+  it('is no Codex account\'s', async () => {
+    mkdirSync(join(source, 'projects', 'p', 'memory'), { recursive: true })
+    await prepare({}, account({ engine: 'codex' }))
+    expect(existsSync(join(home, 'projects'))).toBe(false)
   })
 })
 
@@ -195,7 +231,7 @@ describe('their rules, output styles and key bindings', () => {
     linkFolder(source, join(source, 'output-styles'))
     if (canLinkFiles) symlinkSync(join(source, '.credentials.json'), join(source, 'keybindings.json'))
     expect(await prepare()).toEqual({ changed: 1, left: 0 })
-    expect(readdirSync(home)).toEqual(['rules'])
+    expect(setupIn(home)).toEqual(['rules'])
     expect([links('rules'), there('rules/style.md')]).toEqual([join(person, 'dotfiles'), 'A rule.'])
   })
 })
@@ -591,7 +627,7 @@ describe('what the account has of its own', () => {
     put('settings.json', '{"model":"opus"}')
     expect(await prepare()).toEqual({ changed: 0, left: 0 })
     expect(readdirSync(elsewhere)).toEqual([])
-    expect(readdirSync(home).sort()).toEqual(['CLAUDE.md', 'settings.json', 'skills'])
+    expect(setupIn(home)).toEqual(['CLAUDE.md', 'settings.json', 'skills'])
   })
 
   it('a file where System default has a folder, and the other way round, stays', async () => {

@@ -22,7 +22,6 @@ import { readSettings } from '../accounts/files.js'
 import { createFolders, type FoldersDeps } from '../accounts/folders.js'
 import { createIdentities } from '../accounts/identity.js'
 import { createLabels } from '../accounts/labels.js'
-import { offeredFolders, type Offered } from '../accounts/offered.js'
 import { newest, untilOf } from '../accounts/rules.js'
 import { isName, nameOf } from '../accounts/shared.js'
 import { endedInError, type FoundStop } from '../accounts/stops.js'
@@ -481,13 +480,11 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   }
 
   async function shown(failures: Failures): Promise<Record<string, unknown>> {
-    const offered = await Promise.all(ENGINES.map((engine) => failures.of('folders to offer not found',
-      env().then((environment) => offeredFolders(engine, store.list(engine), { home, environment })))))
     failures.log()
-    return { engines: ENGINES.map((engine, i) => engineShown(engine, offered[i] ?? [])) }
+    return { engines: ENGINES.map(engineShown) }
   }
 
-  function engineShown(engine: AccountEngine, offered: Offered[]): Record<string, unknown> {
+  function engineShown(engine: AccountEngine): Record<string, unknown> {
     const accounts = store.list(engine).filter((account) => !account.adding), keys = accounts.map(whose), inUse = store.picked(engine).account.id
     const heard = elsewhere(engine), read = [...signedIn(engine), ...heard]
     // One model's week leaves the account its others, so it is in `usage` alone.
@@ -508,7 +505,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
           ...(key !== null && first < i ? { sameAs: accounts[first].id } : {}),
         }
       }),
-      newAgents: inUse, offered,
+      newAgents: inUse,
       ...(same && !store.isDismissed(engine) ? { sameAsDefault: same.id } : {}),
       notHere: notHere(engine, heard, new Set(accounts.flatMap((account) => [account.key, whose(account)]))),
     }
@@ -550,13 +547,12 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
 
   async function add({ engine, creationId, path }: Record<string, unknown>): Promise<Record<string, unknown>> {
     if (!isEngine(engine)) return INVALID
-    if (isText(creationId) && path === undefined) {
-      const made = await folders.make(engine, creationId)
-      if ('account' in made) void adding.look(made.account.id)
-      return made
-    }
-    if (isText(path) && creationId === undefined) return folders.link(engine, path)
-    return INVALID
+    // An account is added by a sign-in in a folder Harness makes (#5844). An older Desktop's folder is refused, by name.
+    if (path !== undefined) return { error: 'FOLDER_REFUSED' }
+    if (!isText(creationId)) return INVALID
+    const made = await folders.make(engine, creationId)
+    if ('account' in made) void adding.look(made.account.id)
+    return made
   }
 
   async function remove({ id }: Record<string, unknown>): Promise<Record<string, unknown>> {
@@ -599,6 +595,9 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
       return { ok: true }
     }
     if (action !== 'back' && (action !== 'switch' || !isText(to))) return INVALID
+    const engine = running.get(agentId)?.engine
+    // A tap is judged by its choice as made again for what came before it, as a change of the order: not by the one it replaces.
+    if (action === 'switch' && isEngine(engine)) await choices.made(engine)
     const row = running.get(agentId), choice = choices.at(agentId)
     if (action === 'back') {
       const was = switcher.state(agentId)
@@ -661,6 +660,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
 
   void (async () => {
     await store.look()
+    void folders.setUpAll()
     await connected
     void adding.look()
     if (ENGINES.some((engine) => store.list(engine).length > 1)) await askOthers()

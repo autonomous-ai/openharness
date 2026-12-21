@@ -7,6 +7,7 @@
  * taken for a yes: an account whose folder doesn't answer is none to go to, and an agent whose own can't be told stays.
  */
 import { randomUUID } from 'node:crypto'
+import { basename, dirname, join } from 'node:path'
 import { stat } from 'node:fs/promises'
 import type { AgentView } from '../core/api.js'
 import { codexTaskBoundary } from '../engines/codex/normalizer.js'
@@ -14,7 +15,7 @@ import { nativeFileKey } from '../engines/kit/nativePaths.js'
 import { errorKind } from '../lib/log.js'
 import { answered, leadsTo } from './answered.js'
 import { accountOf } from './choices.js'
-import { claudeFiles } from './claudeFiles.js'
+import { keptApart } from './claudeHistory.js'
 import { codexFiles } from './codexFiles.js'
 import { copySession, dropParts, orNothing, type SessionFiles } from './copy.js'
 import type { CoreDoor, Look, Restarted } from './coreDoor.js'
@@ -480,7 +481,9 @@ export function createSwitcher(deps: SwitchDeps): {
     job.to = to.id
     job.goes = true
     show(job.record, { ...shown(job, 'moving'), to: to.id })
-    if (to.home !== null) await prepareSetup(to, defaultFolder(engine, launch), { dataDir: deps.dataDir, env: launch })
+    // Each one's history too, System default's (claudeHistory.ts): one that wasn't linked at the start, as Windows leaves a
+    // folder with a file open in it, is tried again here.
+    for (const account of [to, from]) if (account.home !== null) await prepareSetup(account, defaultFolder(engine, launch), { dataDir: deps.dataDir, env: launch })
     const way = { from, to, launch }, key = await keyOf(to)
     let why: SwitchWhy = 'busy', other = false
     while (job.copies < COPIES_MAX) {
@@ -572,16 +575,32 @@ export function createSwitcher(deps: SwitchDeps): {
       return null
     })
 
-  const filesOf = ({ engine, transcriptPath, sessionId }: AgentView, from: Account, to: Account, launch: NodeJS.ProcessEnv): Promise<SessionFiles> =>
-    (engine === 'codex' ? codexFiles : claudeFiles)(folderOf(from, launch), folderOf(to, launch), transcriptPath!, sessionId!)
+  /** A Codex conversation's files. A Claude Code one's is its transcript alone, under [to]'s folder as under [from]'s: its
+   *  project's folder of `projects` is System default's for every account (claudeHistory.ts), so the copy finds it there. */
+  const filesOf = async ({ engine, transcriptPath, sessionId }: AgentView, from: Account, to: Account, launch: NodeJS.ProcessEnv): Promise<SessionFiles> => {
+    if (engine === 'codex') return codexFiles(folderOf(from, launch), folderOf(to, launch), transcriptPath!, sessionId!)
+    const there = join(folderOf(to, launch), 'projects', basename(dirname(transcriptPath!)), basename(transcriptPath!))
+    // One file, the same at both ends: no line of it is looked at.
+    return { transcript: { from: transcriptPath!, to: there }, others: [], isTalk: () => true }
+  }
 
   const isOpenElsewhere = (row: AgentView, { from, to, launch }: Way): Promise<boolean> =>
     deps.openElsewhere(row, [folderOf(from, launch), folderOf(to, launch)])
 
-  /** Copies the conversation as it is now. `path`: where its transcript is there. */
+  /** Copies the conversation as it is now. `path`: where its transcript is there. A Claude Code one is there already, as every
+   *  account's history is System default's (#5844): the copy finds the same file and writes nothing. One whose history is apart
+   *  is no switch. */
   async function copy(row: AgentView, { from, to, launch }: Way) {
     try {
-      const files = await filesOf(row, from, to, launch), copied = await copySession(files)
+      const files = await filesOf(row, from, to, launch)
+      if (row.engine === 'claude' && !await isSameFile(files.transcript.to, files.transcript.from)) {
+        // Its history is its own: for good, as on another disk than System default's, or until a later try links it.
+        const source = defaultFolder('claude', launch)
+        const apart = (await Promise.all([from, to].map((account) => keptApart(folderOf(account, launch), source)))).some(Boolean)
+        log(`[accounts] claude switch · history ${apart ? 'apart' : 'not linked yet'}`)
+        return { ok: false, why: apart ? 'history_apart' : 'not_ready' } as const
+      }
+      const copied = await copySession(files)
       return copied.ok ? { ...copied, path: files.transcript.to } : copied
     } catch (error) {
       if (codeOf(error) !== 'OTHER_COPY') throw error

@@ -1,6 +1,6 @@
 import {
   chmodSync,
-  existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync,
+  existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, delimiter, dirname, join } from 'node:path'
@@ -10,6 +10,7 @@ import type { AgentView } from '../core/api.js'
 import { LINKED_FILE as CLAUDE_LINKED } from '../lib/claudeHomes.js'
 import { linkClaudeProfile } from '../lib/claudeProfiles.js'
 import { LINKED_FILE as CODEX_LINKED } from '../lib/codexHomes.js'
+import { HISTORY_FOLDERS } from './claudeHistory.js'
 import { linkCodexProfile } from '../lib/codexProfiles.js'
 import { CLAUDE_ENV } from '../lib/engineAccount.js'
 import { startEngine, type EngineProcess, type EngineStart } from '../lib/engineProcess.js'
@@ -20,7 +21,8 @@ import { answers, silentDisk, VOLUME } from '../testing/silentDisk.js'
 import { readSettings } from './files.js'
 import { createFolders, type FoldersDeps } from './folders.js'
 import { createIdentities } from './identity.js'
-import { createAccountStore, readAccountFolder, type AccountStore } from './store.js'
+import { createAccountStore, linkedFolders, readAccountFolder, type AccountStore } from './store.js'
+import { claudeHomeListed } from '../lib/claudeHomes.js'
 import type { Account, AccountEngine } from './types.js'
 
 // A person's own engine is named by neither, and no file of Harness's environment fills them as a module loads it.
@@ -73,7 +75,11 @@ beforeEach(() => {
     logins.push(login)
     return login
   }, undefined, undefined, () => {}, () => {}, () => {})
-  for (const level of ['log', 'info', 'warn', 'error'] as const) vi.spyOn(console, level).mockImplementation((...line) => { logged.push(line.map(String).join(' ')) })
+  // The history step's own line is claudeHistory.spec's.
+  for (const level of ['log', 'info', 'warn', 'error'] as const) vi.spyOn(console, level).mockImplementation((...line) => {
+    const said = line.map(String).join(' ')
+    if (!said.startsWith('[accounts] claude history ·')) logged.push(said)
+  })
 })
 
 afterEach(async () => {
@@ -137,6 +143,8 @@ const signIn = (folder: string, account: Record<string, unknown> = { email: EMAI
 const signedIn = (folder: string): boolean => existsSync(join(folder, 'fake-account.json'))
 /** What the person has in System default, of each engine. */
 const INSTRUCTIONS = { claude: 'CLAUDE.md', codex: 'AGENTS.md' }
+/** What they say in an account: Claude Code's imports the person's own (#5844). */
+const SAID = { claude: '@~/.claude/CLAUDE.md\n', codex: 'Be short.' }
 function hasSetup(): void {
   for (const engine of ENGINES) {
     mkdirSync(join(home, `.${engine}`), { recursive: true })
@@ -168,14 +176,21 @@ async function made(engine: AccountEngine = 'claude', creationId = 'made-1'): Pr
   signIn(answer.account.home!)
   return answer.account as Account & { home: string }
 }
-/** One of the person's own folders, linked, and signed in. */
+/** A folder of the person's on the list, as an earlier release took one (#5844): the core knows it. */
+async function theirs(engine: AccountEngine, folder: string): Promise<Account & { home: string }> {
+  const linked = await link(engine, folder)
+  if ('error' in linked) throw new Error(String(linked.error))
+  await store.look()
+  const account = added(engine).find((each) => each.home !== null && realpathSync(each.home) === realpathSync(folder))
+  if (!account) throw new Error('not on the list')
+  return account as Account & { home: string }
+}
+/** One of the person's own folders, signed in, on the list. */
 async function mine(engine: AccountEngine = 'claude', name = 'mine'): Promise<Account & { home: string }> {
   const folder = join(root, name)
   mkdirSync(folder)
   signIn(folder)
-  const answer = await folders().link(engine, folder)
-  if ('error' in answer) throw new Error(answer.error)
-  return answer.account as Account & { home: string }
+  return theirs(engine, folder)
 }
 const row = (over: Partial<AgentView>): AgentView => ({ agentId: 'agent-1', engine: 'claude', transcriptPath: null, ...over } as AgentView)
 /** A promise to be settled by hand. */
@@ -196,7 +211,7 @@ describe('a folder made', () => {
     expect(added(engine)).toEqual([(answer as { account: Account }).account])
     expect(there(engine)).toEqual(['1', '2'])
     if (process.platform !== 'win32') expect(statSync(folder).mode & 0o777).toBe(0o700)
-    expect(readFileSync(join(folder, INSTRUCTIONS[engine]), 'utf8')).toBe('Be short.')
+    expect(readFileSync(join(folder, INSTRUCTIONS[engine]), 'utf8')).toBe(SAID[engine])
     expect([started, asked.mock.calls]).toEqual([[], []])
   })
 
@@ -235,7 +250,7 @@ describe('a folder made', () => {
       const answer = await folders().make('claude', 'one')
       expect(answer).toMatchObject({ account: { home: join(places('claude'), '1'), made: true, number: 1 } })
       expect([there('claude'), added('claude').length]).toEqual([['1'], 1])
-      expect(readFileSync(join(places('claude'), '1', 'CLAUDE.md'), 'utf8')).toBe('Be short.')
+      expect(readFileSync(join(places('claude'), '1', 'CLAUDE.md'), 'utf8')).toBe(SAID.claude)
     })
   })
 
@@ -278,49 +293,50 @@ it('the 33rd account of an engine is too many: nothing is made and nothing is li
     mkdirSync(join(root, `linked-${i}`))
     linkClaudeProfile(join(root, `linked-${i}`), MACHINE)
   }
-  mkdirSync(join(root, 'another'))
   const service = folders()
-  const answers = await Promise.all([service.make('claude', 'one'), service.make('claude', 'two'), service.link('claude', join(root, 'another'))])
-  expect(answers).toEqual([{ account: expect.anything() }, { error: 'TOO_MANY' }, { error: 'TOO_MANY' }])
+  const answers = await Promise.all([service.make('claude', 'one'), service.make('claude', 'two')])
+  expect(answers).toEqual([{ account: expect.anything() }, { error: 'TOO_MANY' }])
   await store.look()
   expect([added('claude').length, there('claude')]).toEqual([32, ['1']])
   // One that is there already is no 33rd, however it is asked for.
   expect(await service.make('claude', 'one')).toEqual(answers[0])
-  symlinkSync(join(root, 'linked-1'), join(root, 'a way to it'), 'junction')
-  expect(await service.link('claude', join(root, 'a way to it'))).toMatchObject({ account: { number: 1 } })
   expect(await service.make('codex', 'one')).toMatchObject({ account: { engine: 'codex' } })
 }, SLOW)
 
-describe('a folder linked', () => {
-  it.each(ENGINES)('%s: the person\'s own is an account, and nothing is written there', async (engine) => {
-    const folder = join(root, 'mine')
-    mkdirSync(folder)
-    hasSetup()
-    expect(await folders().link(engine, folder)).toEqual({ account: expect.objectContaining({ engine, home: folder, made: false, number: 1 }) })
-    expect(readdirSync(folder)).toEqual([])
-    expect([added(engine).length, started]).toEqual([1, []])
-  })
+describe('at a start', () => {
+  // One made by 0.7.78 or before keeps its history in its own folder: an agent moved there had none of the person's (#5832).
+  it("a Claude account's history joins System default's, and is one with it from then on", async () => {
+    const project = (folder: string): string => join(folder, 'projects', '-Users-person-app')
+    const source = join(home, '.claude')
+    mkdirSync(join(project(source), 'memory'), { recursive: true })
+    writeFileSync(join(project(source), 'memory', 'user.md'), 'the person')
+    const account = await made()
+    // As an earlier release left it: its own folder, not a link.
+    rmSync(join(account.home, 'projects'))
+    mkdirSync(join(project(account.home), 'memory'), { recursive: true })
+    writeFileSync(join(project(account.home), 'memory', 'since.md'), 'learned since the switch')
+    writeFileSync(join(project(account.home), 'a-conversation.jsonl'), '{"uuid":"1"}\n')
+    await folders().setUpAll()
+    expect(readdirSync(join(project(source), 'memory')).sort()).toEqual(['since.md', 'user.md'])
+    expect(readFileSync(join(project(source), 'a-conversation.jsonl'), 'utf8')).toBe('{"uuid":"1"}\n')
+    expect(realpathSync(join(account.home, 'projects'))).toBe(realpathSync(join(source, 'projects')))
+  }, SLOW)
+})
 
-  // On Windows a look at one can start WSL, or wait for a computer that does not answer.
-  it.each(['\\\\wsl$\\Ubuntu\\home\\someone', '\\\\wsl.localhost\\Ubuntu\\home\\someone', 'relative', ''])('%s is no path here, and the core is not asked', async (path) => {
-    const asked = vi.fn(link)
-    for (const engine of ENGINES) expect(await folders({ door: { link: asked, endSignIn, signInStands } }).link(engine, path)).toEqual({ error: 'INVALID_PATH' })
-    expect(asked).not.toHaveBeenCalled()
-  })
-
-  // The core waits for the disk as it links, and every service in its process with it.
-  it('one on a disk that does not answer is said to be, and the core is not asked', async () => {
-    const folder = silentDisk.path = join(root, 'mine'), asked = vi.fn(link)
-    mkdirSync(folder)
-    expect(await folders({ door: { link: asked, endSignIn, signInStands } }).link('claude', folder)).toEqual({ error: 'NOT_ANSWERING' })
-    expect(asked).not.toHaveBeenCalled()
-  })
-
-  it('a file, and one that is not there, are not found', async () => {
-    writeFileSync(join(root, 'file'), '')
-    for (const name of ['file', 'gone']) expect(await folders().link('claude', join(root, name))).toEqual({ error: 'NOT_FOUND' })
-    expect(added('claude')).toEqual([])
-  })
+describe("a folder of the person's, which an earlier release took as an account", () => {
+  it.each(ENGINES)('%s: leaves the list at a start, once, with nothing in it touched, and its agents still resume there', async (engine) => {
+    const account = await mine(engine), before = readdirSync(account.home).sort()
+    logged = []
+    await folders().setUpAll()
+    await store.look()
+    expect(added(engine)).toEqual([])
+    expect([readdirSync(account.home).sort(), signedIn(account.home), started]).toEqual([before, true, []])
+    // The core still knows it: a conversation there resumes there (#5751).
+    expect(linkedFolders(engine).has(account.home)).toBe(true)
+    if (engine === 'claude') expect(claudeHomeListed(account.home, { home })).toBe(true)
+    await folders().setUpAll()
+    expect(logged.filter((line) => line.includes("folder of the person's"))).toEqual([`[accounts] ${engine} folder of the person's · off the list`])
+  }, SLOW)
 })
 
 describe('a folder made that nobody signed in to, taken away', () => {
@@ -336,6 +352,34 @@ describe('a folder made that nobody signed in to, taken away', () => {
     expect([existsSync(folder), added(engine).map((account) => account.adding === true)]).toEqual([true, [isAdding]])
   }
 
+  it('claude: the memory its agents wrote stays System default\'s (#5832)', async () => {
+    const memory = (folder: string): string => join(folder, 'projects', '-Users-person-app', 'memory')
+    mkdirSync(memory(join(home, '.claude')), { recursive: true })
+    writeFileSync(join(memory(join(home, '.claude')), 'user.md'), 'the person')
+    const account = await adding('claude')
+    writeFileSync(join(memory(account.home), 'learned.md'), 'on the account')
+    await take(account)
+    expect(there('claude')).toEqual([])
+    expect(readdirSync(memory(join(home, '.claude'))).sort()).toEqual(['learned.md', 'user.md'])
+  }, SLOW)
+
+  it('claude: no file behind its history links goes, each counted before and after (#5844)', async () => {
+    const shared = join(home, '.claude')
+    for (const part of HISTORY_FOLDERS) {
+      mkdirSync(join(shared, part, 'deep', 'deeper'), { recursive: true })
+      for (const at of ['a.json', 'deep/b.json', 'deep/deeper/c.json']) writeFileSync(join(shared, part, at), part)
+    }
+    writeFileSync(join(shared, 'history.jsonl'), '{"display":"x"}\n')
+    const count = (): number => readdirSync(shared, { recursive: true }).length
+    const before = count()
+    const account = await adding('claude')
+    for (const part of HISTORY_FOLDERS) expect(lstatSync(join(account.home, part)).isSymbolicLink()).toBe(true)
+    writeFileSync(join(account.home, 'projects', 'by-the-account.json'), '{}')
+    await take(account)
+    expect([there('claude'), count()]).toEqual([[], before + 1])
+    for (const part of HISTORY_FOLDERS) expect(readFileSync(join(shared, part, 'deep', 'deeper', 'c.json'), 'utf8')).toBe(part)
+  }, SLOW)
+
   it.each(ENGINES)('%s: the folder, its setup and its record, and what its links lead to stays', async (engine) => {
     hasSetup()
     const mine = join(root, 'my skills')
@@ -343,12 +387,19 @@ describe('a folder made that nobody signed in to, taken away', () => {
     writeFileSync(join(mine, 'mine.md'), 'Mine.')
     mkdirSync(join(home, `.${engine}`, 'skills'), { recursive: true })
     symlinkSync(mine, join(home, `.${engine}`, 'skills', 'linked'), 'junction')
+    const theirs = join(home, `.${engine}`)
+    const before = readdirSync(theirs, { recursive: true }).sort()
     const account = await adding(engine)
     expect(readFileSync(join(account.home, 'skills', 'linked', 'mine.md'), 'utf8')).toBe('Mine.')
+    // Claude Code's is System default's own skills folder, linked whole (#5844).
+    expect(lstatSync(join(account.home, 'skills')).isSymbolicLink()).toBe(engine === 'claude')
     expect(existsSync(setupRecord(account))).toBe(true)
     await take(account)
     expect([there(engine), added(engine), existsSync(setupRecord(account))]).toEqual([[], [], false])
     expect(readFileSync(join(mine, 'mine.md'), 'utf8')).toBe('Mine.')
+    // What linking the history makes there (claudeHistory.ts) is empty, and nothing else changed.
+    const history = new Set([...HISTORY_FOLDERS, 'history.jsonl'])
+    expect(readdirSync(theirs, { recursive: true, encoding: 'utf8' }).filter((path) => !history.has(path)).sort()).toEqual(before)
     await store.look()
     expect([added(engine), newStore().list(engine).length]).toEqual([[], 1])
     // Nothing is known of it, so the next one starts as if it had never been.
@@ -488,11 +539,9 @@ describe('a folder made that nobody signed in to, taken away', () => {
       const folder = join(root, 'moved')
       mkdirSync(folder)
       writeFileSync(join(folder, ADDING), '')
-      const linked = await folders().link('claude', folder)
-      if ('error' in linked) throw new Error(linked.error)
-      await store.look()
+      const account = await theirs('claude', folder)
       expect(added('claude')[0]).not.toHaveProperty('adding')
-      await take(linked.account)
+      await take(account)
       expect(readdirSync(folder)).toEqual([ADDING])
     })
 
@@ -566,9 +615,8 @@ describe('an account removed', () => {
     expect(added(engine).map(({ id }) => id)).toEqual([other.id])
     expect(readdirSync(account.home)).toEqual(before)
     expect([existsSync(conversation), existsSync(setupRecord(account)), existsSync(setupRecord(other))]).toEqual([true, false, true])
-    // Offered again: linked, it is the same account, and no new one is ever put there.
+    // No new one is ever put there.
     expect(await folders().make(engine, 'made-3')).toMatchObject({ account: { home: join(places(engine), '3') } })
-    expect(await folders().link(engine, account.home)).toMatchObject({ account: { id: account.id, number: account.number, made: true } })
   }, SLOW)
 
   it.each(ENGINES)('%s, in the person\'s own folder: signed out nowhere, and its sign-in is left alone', async (engine) => {
@@ -717,7 +765,7 @@ describe('an account removed', () => {
       const own = join(root, 'mine'), way = join(places('claude'), '1')
       mkdirSync(own); signIn(own); mkdirSync(places('claude'), { recursive: true })
       symlinkSync(own, way, 'junction')
-      const { account } = await folders().link('claude', way) as { account: Account }
+      const account = await theirs('claude', way)
       expect(await folders().remove(account.id, [])).toEqual({ ok: true })
       expect([started, signedIn(own)]).toEqual([[], true])
     })

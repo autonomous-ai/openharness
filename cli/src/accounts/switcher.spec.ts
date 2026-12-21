@@ -1,7 +1,9 @@
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { HISTORY_FOLDERS } from './claudeHistory.js'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, relative } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { harnessRoot } from '../config/harnessHome.js'
 import type { AgentView } from '../core/api.js'
 import { LINKED_FILE as CLAUDE_LINKED, profileId } from '../lib/claudeHomes.js'
 import { linkClaudeProfile } from '../lib/claudeProfiles.js'
@@ -28,14 +30,6 @@ vi.mock('./copy.js', async (real) => {
   }, dropParts: async (files: SessionFiles) => {
     await did.dropping()
     return actual.dropParts(files)
-  } }
-})
-vi.mock('./claudeFiles.js', async (real) => {
-  const actual = await real<typeof import('./claudeFiles.js')>()
-  return { ...actual, claudeFiles: async (...args: Parameters<typeof actual.claudeFiles>) => {
-    did.calls.push('files')
-    await did.listing()
-    return actual.claudeFiles(...args)
   } }
 })
 vi.mock('./setup.js', async (real) => {
@@ -276,6 +270,11 @@ const looked: string[][] = []
 async function start(...names: string[]): Promise<void> {
   for (const name of names) {
     mkdirSync(folder(name), { recursive: true })
+    // As this release makes an account: its history is System default's (claudeHistory.ts).
+    for (const part of HISTORY_FOLDERS) {
+      mkdirSync(join(folder('default'), part), { recursive: true })
+      symlinkSync(join(folder('default'), part), join(folder(name), part), 'junction')
+    }
     linkClaudeProfile(folder(name), MACHINE)
   }
   await open()
@@ -414,7 +413,7 @@ describe('an agent at its limit', () => {
     expect([switcher.by('agent-1'), switcher.by('agent-2')]).toEqual(['tap', null])
     expect(await (taken as { ended: Promise<string> }).ended).toBe('done')
     expect(did.calls).toEqual([
-      'saved waiting', 'closeLimitMenu', 'settled', 'identity b', 'usage b', 'setup', 'saved copying', 'files', 'copy', 'identity b', 'saved restarting', 'restart',
+      'saved waiting', 'closeLimitMenu', 'settled', 'identity b', 'usage b', 'setup', 'saved copying', 'copy', 'identity b', 'saved restarting', 'restart',
       'look', 'saved saying', 'look', 'saved saying said', 'say', 'settled',
     ])
     expect(restarts).toEqual([{
@@ -565,7 +564,8 @@ describe('the account an automatic switch goes to', () => {
     agent()
     signedIn.set('b', who)
     expect(await taken()).toBe('c')
-    expect(existsSync(join(folder('b'), 'projects'))).toBe(false)
+    // Nothing went there: its history is System default's, so no folder of it tells.
+    expect(restarts.map(({ home: into }) => into)).not.toContain(folder('b'))
   })
 
   it('is never one that is being added, though its sign-in is there by now', async () => {
@@ -595,7 +595,8 @@ describe('the account an automatic switch goes to', () => {
     now += 1
     usage.set('b', async () => [window(100, { ...which, resetsAt: reset })])
     expect(await taken()).toBe('c')
-    expect(existsSync(join(folder('b'), 'projects'))).toBe(false)
+    // Nothing went there: its history is System default's, so no folder of it tells.
+    expect(restarts.map(({ home: into }) => into)).not.toContain(folder('b'))
     expect(store.cooldowns(now)).toEqual([{ engine: 'claude', key: keyOf('b'), window: 'five_hour', ...which, until: reset, hitAt: now }])
     expect(told).toEqual([`${keyOf('b')} ${which.window ?? 'five_hour'}`])
   })
@@ -667,7 +668,7 @@ describe('a tap goes to the account its button named, or nowhere', () => {
   const reset = NOW + 3 * HOUR
   const nowhere = (): void => {
     untouched()
-    expect([copies(), did.calls.includes('setup'), ...['b', 'c'].map((name) => existsSync(join(folder(name), 'projects')))]).toEqual([0, false, false, false])
+    expect([copies(), did.calls.includes('setup')]).toEqual([0, false])
     expect([store.handled(STOP), store.pickedAt('agent-1'), store.switches(now)]).toEqual([false, 0, []])
   }
 
@@ -939,39 +940,88 @@ describe('the copy and the restart', () => {
     expect([copies(), switcher.state('agent-1')?.why]).toEqual([0, why])
   })
 
-  /** The two ways a copy says that another one is there, and what each is asked: the files, and the copy. */
-  const OTHER: [string, (is: () => boolean) => void, [number, number]][] = [
-    ['as it lists the files', (is) => { did.listing = () => { if (is()) throw failure('OTHER_COPY') } }, [2, 0]],
-    ['at its end', (is) => { did.copying = () => is() ? { ok: false, why: 'other_copy' } : undefined }, [2, 2]],
-  ]
-  const files = (): number => did.calls.filter((call) => call === 'files').length
+  // A Claude Code conversation is copied nowhere (#5844): another copy there is Codex's alone.
+  it('another copy of the conversation there is said the second time: nothing is closed', async () => {
+    await codex()
+    did.copying = () => ({ ok: false, why: 'other_copy' })
+    expect(await switched({ stop: codexStop() })).toBe('refused')
+    expect([copies(), restarts.length, said.length]).toEqual([2, 0, 0])
+    expect(switcher.state('agent-1')).toMatchObject({ show: 'refused', why: 'other_copy' })
+  })
 
-  it.each(OTHER)('another copy of the conversation there, found %s, is said the second time: nothing is closed', async (_, finds, asked) => {
+  it('a file there that only changed just then is no other copy', async () => {
+    await codex()
+    let first = true
+    did.copying = () => [first, first = false][0] ? { ok: false, why: 'other_copy' } : undefined
+    expect(await switched({ stop: codexStop() })).toBe('done')
+    expect([copies(), restarts.length, said.length]).toEqual([2, 1, 1])
+  })
+
+  it("a Claude Code conversation is the same file under both accounts: nothing of it is copied", async () => {
     await start('b')
     agent()
-    finds(() => true)
+    const before = readFileSync(rowOf().transcriptPath!, 'utf8'), inode = statSync(rowOf().transcriptPath!).ino
+    expect(await switched()).toBe('done')
+    expect(statSync(rowOf().transcriptPath!).ino).toBe(inode)
+    expect(realpathSync(rowOf().transcriptPath!)).toBe(realpathSync(join(folder('default'), 'projects', '-work-app', `${idOf(1)}.jsonl`)))
+    // What it holds after is what it held, and the message that goes on.
+    expect(readFileSync(rowOf().transcriptPath!, 'utf8').startsWith(before)).toBe(true)
+    expect(copies()).toBe(1)
+  })
+
+  it("one whose history is its own, as on another disk, is no switch: nothing is closed, and the person is told why", async () => {
+    await start('b')
+    agent()
+    // Its own history elsewhere, as the history step leaves one on another disk.
+    rmSync(join(folder('b'), 'projects'))
+    mkdirSync(join(root, 'elsewhere'))
+    symlinkSync(join(root, 'elsewhere'), join(folder('b'), 'projects'), 'junction')
     expect(await switched()).toBe('refused')
     untouched()
-    expect([files(), copies()]).toEqual(asked)
-    expect(switcher.state('agent-1')).toEqual({ show: 'refused', stop: STOP, from: id('default'), to: id('b'), why: 'other_copy' })
+    expect([copies(), switcher.state('agent-1')]).toMatchObject([0, { show: 'refused', why: 'history_apart', to: store.list('claude').find(({ home: its }) => its === folder('b'))!.id }])
+    expect(logged).toContain('[accounts] claude switch · history apart')
   })
 
-  it.each(OTHER)('a file there that only changed just then, found %s, is no other copy', async (_, finds) => {
+  /** An account Harness made whose history isn't linked yet, as one an earlier release made, or one Windows left with a file
+   *  open at the start (claudeHistory.ts): its agent at its limit, its conversation in the account's own `projects`. */
+  async function notLinkedYet(): Promise<string> {
     await start('b')
-    agent()
-    let first = true
-    finds(() => [first, first = false][0])
+    const made = join(harnessRoot('data', home), 'claude-profiles', 'm')
+    mkdirSync(made, { recursive: true })
+    linkClaudeProfile(made, MACHINE)
+    await open()
+    signedIn.set('m', { state: 'in', key: keyOf('m'), email: 'person9@example.invalid', organization: null, plan: null })
+    await store.setKey(id('m'), keyOf('m'))
+    const row = agent()
+    const transcriptPath = join(made, 'projects', '-work-app', `${idOf(1)}.jsonl`)
+    mkdirSync(dirname(transcriptPath), { recursive: true })
+    writeFileSync(transcriptPath, readFileSync(row.transcriptPath!))
+    rmSync(row.transcriptPath!)
+    agents.get('agent-1')!.row = { ...row, transcriptPath, claudeHome: made }
+    return made
+  }
+
+  it("one whose history isn't linked yet is linked at the switch, which then goes on: there is no other try to wait for", async () => {
+    await notLinkedYet()
     expect(await switched()).toBe('done')
-    expect([files(), restarts.length, said.length]).toEqual([2, 1, 1])
+    expect(realpathSync(rowOf().transcriptPath!)).toBe(realpathSync(join(folder('default'), 'projects', '-work-app', `${idOf(1)}.jsonl`)))
   })
 
-  it('what is written while its files are listed is copied too: its size is from before', async () => {
-    await start('b')
-    agent()
-    did.listing = () => { if (files() === 1) write(line('system', 'a hook ran', NOW)) }
-    expect(await switched()).toBe('done')
-    expect([files(), copies(), restarts.length]).toEqual([2, 2, 1])
-    expect(readFileSync(rowOf().transcriptPath!, 'utf8')).toContain('a hook ran')
+  // Windows takes no mode that refuses a write.
+  it.skipIf(process.platform === 'win32')("one that can't be linked now, on the same disk, isn't ready: nothing is closed, and it isn't said to be on another disk", async () => {
+    const made = await notLinkedYet()
+    mkdirSync(join(folder('default'), 'projects', '-work-app'), { recursive: true })
+    chmodSync(join(folder('default'), 'projects', '-work-app'), 0o500)
+    chmodSync(made, 0o500)
+    try {
+      expect(await switched()).toBe('refused')
+    } finally {
+      chmodSync(made, 0o700)
+      chmodSync(join(folder('default'), 'projects', '-work-app'), 0o700)
+    }
+    expect(restarts).toEqual([])
+    expect(switcher.state('agent-1')).toMatchObject({ show: 'refused', why: 'not_ready', to: id('default') })
+    expect(logged).toContain('[accounts] claude switch · history not linked yet')
   })
 
   it('takes the file the conversation is in by then, as of a Codex prompt that was edited', async () => {
@@ -2553,13 +2603,12 @@ describe('a service that starts again', () => {
   ])('with the agent on the old account asks the core by the same id, and the restart %s', async (_, answer, end, state) => {
     await start('b')
     agent()
-    const { row } = agents.get('agent-1')!, to = join(folder('b'), 'projects', '-work-app', basename(row.transcriptPath!))
-    mkdirSync(dirname(to), { recursive: true })
-    writeFileSync(to, readFileSync(row.transcriptPath!))
+    // The conversation is one file under both accounts: what the restart there writes is in it too.
+    const { row } = agents.get('agent-1')!, bytes = statSync(row.transcriptPath!).size
     instead = [answer]
     const { creationId } = await left('restarting')
     await over()
-    expect(restarts).toMatchObject([{ creationId, home: folder('b'), bytes: statSync(row.transcriptPath!).size }])
+    expect(restarts).toMatchObject([{ creationId, home: folder('b'), bytes }])
     expect(copies()).toBe(0)
     expect(switcher.state('agent-1')).toMatchObject(state)
     expect(ends).toEqual([['claude', 'tap', end]])
@@ -2692,7 +2741,8 @@ describe('a service that starts again', () => {
     await was('saying', { agentId: 'agent-3' })
     await again()
     await until(() => switcher.state('agent-2')?.show === 'waiting' && ends.length === 2)
-    expect([restarted(), said.map(({ agentId }) => agentId)]).toEqual([['agent-1 b'], ['agent-3']])
+    // The first's conversation is the one file under both accounts, so it goes on there.
+    expect([restarted(), said.map(({ agentId }) => agentId), ends]).toEqual([['agent-1 b'], ['agent-1', 'agent-3'], [['claude', 'auto', 'done'], ['claude', 'tap', 'done']]])
     does(IDLE, 'agent-2')
     switcher.turnEnded(rowOf('agent-2'), false)
     await over()

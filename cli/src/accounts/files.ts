@@ -78,7 +78,8 @@ function startNext(): void {
   }
 }
 
-async function onceFree(platform: NodeJS.Platform, work: () => Promise<void>): Promise<void> {
+/** [work], tried again on Windows while another process holds what it touches. */
+export async function onceFree(platform: NodeJS.Platform, work: () => Promise<void>): Promise<void> {
   for (let tried = 1; ; tried++) {
     try { return await work() } catch (error) {
       if (platform !== 'win32' || tried >= RENAME_TRIES || !HELD.has(codeOf(error))) throw error
