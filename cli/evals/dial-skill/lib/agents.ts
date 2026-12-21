@@ -5,7 +5,7 @@
 import { execFile, execFileSync, spawn } from 'node:child_process'
 import { realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, dirname, join, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { parseClaudeStream, type RunResult } from './parse.js'
 import type { AgentKind, Scenario } from './scenarios.js'
@@ -200,8 +200,10 @@ export function judgeEnv(): NodeJS.ProcessEnv {
   return { ...env, CLAUDE_CONFIG_DIR: dir }
 }
 
-/** A folder, as it really is, right in ~/.harness/claude-profiles: one a link leads elsewhere from is not. */
+/** A folder, as it really is, right in ~/.harness/claude-profiles: one a link leads elsewhere from is not. Named whole: the
+ *  judge runs in an empty folder of its own, where a relative path would name another. */
 function isAccountFolder(dir: string): boolean {
+  if (!isAbsolute(dir)) return false
   try {
     const real = realpathSync(resolve(dir))
     return statSync(real).isDirectory() && dirname(real) === realpathSync(join(homedir(), '.harness', 'claude-profiles'))
