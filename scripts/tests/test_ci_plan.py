@@ -95,12 +95,15 @@ CLAUSE = r"""[^'"`;(){}=]*?(?:\{[^'"`;(){}=]*\}[^'"`;(){}=]*?)?"""
 # What a file loads by a relative path when run: a static import or re-export (`export { a } from`, `export * from`)
 # but a type-only one (`import type`, `export type`, or one whose names are all types), which is erased and runs
 # nothing; an import() of a literal but inside `typeof`; a vi.importActual(), which runs the real module vitest.setup.ts
-# stands in for; and a `new URL('...', import.meta.url)` a child process loads. A statement may follow another on its
+# stands in for; a vi.mock() or vi.doMock(), whose module runs when a factory loads the original or no factory is
+# given (vitest automocks it from the real one), counted whatever the factory, as only a parser could tell them apart
+# and a fully mocked module counted is an extra selection, never a missed one; and a `new URL('...', import.meta.url)`
+# a child process loads. A statement may follow another on its
 # line, with no space before a brace or quote.
 LOADED = re.compile(r"""(?m)""" + STATEMENT + r"""(?:import|export)(?!\s+type\s)(?!\s*""" + TYPE_NAMES
                     + r"""\s*from\b)\b\s*""" + CLAUSE + r"""\bfrom\s*""" + RELATIVE_LITERAL
                     + r"""|""" + STATEMENT + r"""import\s*""" + RELATIVE_LITERAL
-                    + r"""|(?<!typeof )\b(?:import|vi\.importActual(?:<[^>]*>)?)\s*\(\s*""" + RELATIVE_LITERAL
+                    + r"""|(?<!typeof )\b(?:import|vi\.(?:importActual|mock|doMock)(?:<[^>]*>)?)\s*\(\s*""" + RELATIVE_LITERAL
                     + r"""|\bnew URL\(\s*""" + RELATIVE_LITERAL + r"""\s*,\s*import\.meta\.url""")
 # A type-only import or re-export, which loads nothing, and any `from` of a relative path: each such `from` must end one
 # LOADED or TYPE_ONLY reads, or runtime_imports reports it, as a statement it could not read may load the file.
@@ -1262,7 +1265,9 @@ class SelectionTests(unittest.TestCase):
         # gitBashNode.spec.ts runs store/tools/runtimes.sh in Git Bash. A file vitest.config.ts's include leaves out is
         # not walked, and one it takes is, whatever its name: the config says what vitest collects, not the walk. A
         # spec WINDOWS_SPECS names is walked as one its folders take, and a test file a spec imports is no module. A
-        # re-export loads its module as an import does, and so does an import() of a literal in backticks.
+        # re-export loads its module as an import does, and so does an import() of a literal in backticks. A vi.mock()
+        # or vi.doMock() loads its module when its factory loads the original (ptyHostBackend.spec.ts runs
+        # paneEngineProcess.ts), in quotes or backticks, on its line or the next; a vi.unmock() loads nothing.
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             spec = "cli/src/lib/windows/a.spec.ts"
@@ -1276,10 +1281,14 @@ class SelectionTests(unittest.TestCase):
                      "const dynamic = await import('../dynamic.js')",
                      "const actual = await vi.importActual<typeof import('../actual.js')>('../actual.js')",
                      "export { reexported } from '../reexported.js'", "export type { Exported } from '../exportedType.js'",
-                     "const ticked = await import(`../ticked.js`)"]
+                     "const ticked = await import(`../ticked.js`)",
+                     "vi.mock('../mocked.js', async (importOriginal) => ({ ...(await importOriginal()) }))",
+                     "vi.mock(`../tickMocked.js`)", "vi.doMock(", "  '../doMocked.js', () => ({}))",
+                     "vi.unmock('../unmocked.js')"]
             modules = [*(f"cli/src/lib/{name}.ts" for name in ("multi", "mixed", "effect", "typeOnly", "inlineTypes",
                                                                 "typed", "dynamic", "actual", "windows/here",
-                                                                "reexported", "exportedType", "ticked")),
+                                                                "reexported", "exportedType", "ticked", "mocked",
+                                                                "tickMocked", "doMocked", "unmocked")),
                        "cli/src/loaded.ts", "store/tools/script.sh"]
             workflow = (REPOSITORY / ".github/workflows/windows.yml").read_text()
             config = "export default defineConfig({ test: { include: ['src/**/*.spec.ts', 'src/**/*.check.ts'] } })\n"
@@ -1302,7 +1311,8 @@ class SelectionTests(unittest.TestCase):
             self.assertEqual(windows_spec_imports(root), {spec: {
                 "cli/src/lib/multi.ts", "cli/src/lib/mixed.ts", "cli/src/lib/effect.ts", "cli/src/lib/windows/here.ts",
                 "cli/src/loaded.ts", "cli/src/lib/dynamic.ts", "cli/src/lib/actual.ts", "store/tools/script.sh",
-                "cli/src/lib/reexported.ts", "cli/src/lib/ticked.ts"},
+                "cli/src/lib/reexported.ts", "cli/src/lib/ticked.ts", "cli/src/lib/mocked.ts",
+                "cli/src/lib/tickMocked.ts", "cli/src/lib/doMocked.ts"},
                 "cli/src/lib/windows/taken.check.ts": {"cli/src/lib/taken.ts"},
                 "cli/src/lib/named.spec.ts": {"cli/src/lib/named.ts"}})
             # A glob the walk cannot read whole fails, rather than take no file: braces, an extglob or a group, an
