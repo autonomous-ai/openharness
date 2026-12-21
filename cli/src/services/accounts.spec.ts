@@ -155,7 +155,7 @@ function guarded<T>(of: Case, value: T): T {
   if (typeof value === 'function') {
     let sync = false
     return ((...args: unknown[]) => {
-      if (of.over && sync) { of.late++; throw new CaseOver() }
+      if (of.over && sync) { of.late++; of.thrown++; throw new CaseOver() }
       if (of.over) return late()
       // What the service gives it to call back, as the end of a turn, runs as the service's own, whoever calls it.
       const answer: unknown = value(...args.map((arg) => typeof arg === 'function' ? calledBack(of, arg as (...args: unknown[]) => unknown) : arg))
