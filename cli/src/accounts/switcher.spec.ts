@@ -1,4 +1,5 @@
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { HISTORY_FOLDERS } from './claudeHistory.js'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, relative } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -28,14 +29,6 @@ vi.mock('./copy.js', async (real) => {
   }, dropParts: async (files: SessionFiles) => {
     await did.dropping()
     return actual.dropParts(files)
-  } }
-})
-vi.mock('./claudeFiles.js', async (real) => {
-  const actual = await real<typeof import('./claudeFiles.js')>()
-  return { ...actual, claudeFiles: async (...args: Parameters<typeof actual.claudeFiles>) => {
-    did.calls.push('files')
-    await did.listing()
-    return actual.claudeFiles(...args)
   } }
 })
 vi.mock('./setup.js', async (real) => {
@@ -268,6 +261,11 @@ const looked: string[][] = []
 async function start(...names: string[]): Promise<void> {
   for (const name of names) {
     mkdirSync(folder(name), { recursive: true })
+    // As this release makes an account: its history is System default's (claudeHistory.ts).
+    for (const part of HISTORY_FOLDERS) {
+      mkdirSync(join(folder('default'), part), { recursive: true })
+      symlinkSync(join(folder('default'), part), join(folder(name), part), 'junction')
+    }
     linkClaudeProfile(folder(name), MACHINE)
   }
   await open()
@@ -557,7 +555,8 @@ describe('the account an automatic switch goes to', () => {
     agent()
     signedIn.set('b', who)
     expect(await taken()).toBe('c')
-    expect(existsSync(join(folder('b'), 'projects'))).toBe(false)
+    // Nothing went there: its history is System default's, so no folder of it tells.
+    expect(restarts.map(({ home: into }) => into)).not.toContain(folder('b'))
   })
 
   it('is never one that is being added, though its sign-in is there by now', async () => {
@@ -587,7 +586,8 @@ describe('the account an automatic switch goes to', () => {
     now += 1
     usage.set('b', async () => [window(100, { ...which, resetsAt: reset })])
     expect(await taken()).toBe('c')
-    expect(existsSync(join(folder('b'), 'projects'))).toBe(false)
+    // Nothing went there: its history is System default's, so no folder of it tells.
+    expect(restarts.map(({ home: into }) => into)).not.toContain(folder('b'))
     expect(store.cooldowns(now)).toEqual([{ engine: 'claude', key: keyOf('b'), window: 'five_hour', ...which, until: reset, hitAt: now }])
     expect(told).toEqual([`${keyOf('b')} ${which.window ?? 'five_hour'}`])
   })
@@ -659,7 +659,7 @@ describe('a tap goes to the account its button named, or nowhere', () => {
   const reset = NOW + 3 * HOUR
   const nowhere = (): void => {
     untouched()
-    expect([copies(), did.calls.includes('setup'), ...['b', 'c'].map((name) => existsSync(join(folder(name), 'projects')))]).toEqual([0, false, false, false])
+    expect([copies(), did.calls.includes('setup')]).toEqual([0, false])
     expect([store.handled(STOP), store.pickedAt('agent-1'), store.switches(now)]).toEqual([false, 0, []])
   }
 
@@ -931,39 +931,46 @@ describe('the copy and the restart', () => {
     expect([copies(), switcher.state('agent-1')?.why]).toEqual([0, why])
   })
 
-  /** The two ways a copy says that another one is there, and what each is asked: the files, and the copy. */
-  const OTHER: [string, (is: () => boolean) => void, [number, number]][] = [
-    ['as it lists the files', (is) => { did.listing = () => { if (is()) throw failure('OTHER_COPY') } }, [2, 0]],
-    ['at its end', (is) => { did.copying = () => is() ? { ok: false, why: 'other_copy' } : undefined }, [2, 2]],
-  ]
-  const files = (): number => did.calls.filter((call) => call === 'files').length
-
-  it.each(OTHER)('another copy of the conversation there, found %s, is said the second time: nothing is closed', async (_, finds, asked) => {
-    await start('b')
-    agent()
-    finds(() => true)
-    expect(await switched()).toBe('refused')
-    untouched()
-    expect([files(), copies()]).toEqual(asked)
-    expect(switcher.state('agent-1')).toEqual({ show: 'refused', stop: STOP, from: id('default'), to: id('b'), why: 'other_copy' })
+  // A Claude Code conversation is copied nowhere (#5844): another copy there is Codex's alone.
+  it('another copy of the conversation there is said the second time: nothing is closed', async () => {
+    await codex()
+    did.copying = () => ({ ok: false, why: 'other_copy' })
+    expect(await switched({ stop: codexStop() })).toBe('refused')
+    expect([copies(), restarts.length, said.length]).toEqual([2, 0, 0])
+    expect(switcher.state('agent-1')).toMatchObject({ show: 'refused', why: 'other_copy' })
   })
 
-  it.each(OTHER)('a file there that only changed just then, found %s, is no other copy', async (_, finds) => {
-    await start('b')
-    agent()
+  it('a file there that only changed just then is no other copy', async () => {
+    await codex()
     let first = true
-    finds(() => [first, first = false][0])
-    expect(await switched()).toBe('done')
-    expect([files(), restarts.length, said.length]).toEqual([2, 1, 1])
+    did.copying = () => [first, first = false][0] ? { ok: false, why: 'other_copy' } : undefined
+    expect(await switched({ stop: codexStop() })).toBe('done')
+    expect([copies(), restarts.length, said.length]).toEqual([2, 1, 1])
   })
 
-  it('what is written while its files are listed is copied too: its size is from before', async () => {
+  it("a Claude Code conversation is the same file under both accounts: nothing of it is copied", async () => {
     await start('b')
     agent()
-    did.listing = () => { if (files() === 1) write(line('system', 'a hook ran', NOW)) }
+    const before = readFileSync(rowOf().transcriptPath!, 'utf8'), inode = statSync(rowOf().transcriptPath!).ino
     expect(await switched()).toBe('done')
-    expect([files(), copies(), restarts.length]).toEqual([2, 2, 1])
-    expect(readFileSync(rowOf().transcriptPath!, 'utf8')).toContain('a hook ran')
+    expect(statSync(rowOf().transcriptPath!).ino).toBe(inode)
+    expect(realpathSync(rowOf().transcriptPath!)).toBe(realpathSync(join(folder('default'), 'projects', '-work-app', `${idOf(1)}.jsonl`)))
+    // What it holds after is what it held, and the message that goes on.
+    expect(readFileSync(rowOf().transcriptPath!, 'utf8').startsWith(before)).toBe(true)
+    expect(copies()).toBe(1)
+  })
+
+  it("one whose history is apart, as its folder links elsewhere, is no switch: nothing is closed", async () => {
+    await start('b')
+    agent()
+    // A link of its own elsewhere, which the history step leaves as it is.
+    rmSync(join(folder('b'), 'projects'))
+    mkdirSync(join(root, 'elsewhere'))
+    symlinkSync(join(root, 'elsewhere'), join(folder('b'), 'projects'), 'junction')
+    expect(await switched()).toBe('went_back')
+    untouched()
+    expect([copies(), switcher.state('agent-1')?.why]).toEqual([0, 'went_back'])
+    expect(logged).toContain('[accounts] claude switch · history apart')
   })
 
   it('takes the file the conversation is in by then, as of a Codex prompt that was edited', async () => {

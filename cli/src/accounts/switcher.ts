@@ -7,6 +7,7 @@
  * taken for a yes: an account whose folder doesn't answer is none to go to, and an agent whose own can't be told stays.
  */
 import { randomUUID } from 'node:crypto'
+import { basename, dirname, join } from 'node:path'
 import { stat } from 'node:fs/promises'
 import type { AgentView } from '../core/api.js'
 import { codexTaskBoundary } from '../engines/codex/normalizer.js'
@@ -14,7 +15,6 @@ import { nativeFileKey } from '../engines/kit/nativePaths.js'
 import { errorKind } from '../lib/log.js'
 import { answered, leadsTo } from './answered.js'
 import { accountOf } from './choices.js'
-import { claudeFiles } from './claudeFiles.js'
 import { codexFiles } from './codexFiles.js'
 import { copySession, dropParts, orNothing, type SessionFiles } from './copy.js'
 import type { CoreDoor, Look, Restarted } from './coreDoor.js'
@@ -500,7 +500,7 @@ export function createSwitcher(deps: SwitchDeps): {
     await store.look()
     const [from, to] = [record.from, record.to].map((id) => store.list(engine).find((account) => account.id === id))
     if (step === 'waiting' || step === 'copying') {
-      if (step === 'copying' && from && to) await filesOf(row, from, to, launch).then(dropParts).catch((error: unknown) => {
+      if (step === 'copying' && from && to && engine === 'codex') await filesOf(row, from, to, launch).then(dropParts).catch((error: unknown) => {
         log(`[accounts] ${engine} half files not dropped · ${errorKind(error)}`)
       })
       // It was told already that it stays.
@@ -521,7 +521,7 @@ export function createSwitcher(deps: SwitchDeps): {
       if (end.on) await atRest(job)
       // The core answers an id it knows with that one's end. One it was never asked for is made now.
       const { size } = await answered(row.transcriptPath!, () => stat(row.transcriptPath!))
-      path = (await filesOf(row, from, to, launch)).transcript.to
+      path = engine === 'codex' ? (await filesOf(row, from, to, launch)).transcript.to : claudeThere(row, to, launch)
       const asked = await restart(job, to, way, size)
       end = 'on' in asked ? asked : await settled()
     }
@@ -539,16 +539,34 @@ export function createSwitcher(deps: SwitchDeps): {
       return null
     })
 
-  const filesOf = ({ engine, transcriptPath, sessionId }: AgentView, from: Account, to: Account, launch: NodeJS.ProcessEnv): Promise<SessionFiles> =>
-    (engine === 'codex' ? codexFiles : claudeFiles)(folderOf(from, launch), folderOf(to, launch), transcriptPath!, sessionId!)
+  const filesOf = ({ transcriptPath, sessionId }: AgentView, from: Account, to: Account, launch: NodeJS.ProcessEnv): Promise<SessionFiles> =>
+    codexFiles(folderOf(from, launch), folderOf(to, launch), transcriptPath!, sessionId!)
+
+  /** Where a Claude Code conversation is under [to]'s folder: in its project's folder of `projects`, which is System default's
+   *  for every account (claudeHistory.ts). */
+  const claudeThere = ({ transcriptPath }: AgentView, to: Account, launch: NodeJS.ProcessEnv): string =>
+    join(folderOf(to, launch), 'projects', basename(dirname(transcriptPath!)), basename(transcriptPath!))
 
   const isOpenElsewhere = (row: AgentView, { from, to, launch }: Way): Promise<boolean> =>
     deps.openElsewhere(row, [folderOf(from, launch), folderOf(to, launch)])
 
-  /** Copies the conversation as it is now. `path`: where its transcript is there. */
+  /** Copies the conversation as it is now. `path`: where its transcript is there. A Claude Code one is there already, as every
+   *  account's history is System default's (#5844): the copy finds the same file and writes nothing. One whose history is apart
+   *  is no switch. */
   async function copy(row: AgentView, { from, to, launch }: Way) {
     try {
-      const files = await filesOf(row, from, to, launch), copied = await copySession(files)
+      let files: SessionFiles
+      if (row.engine === 'claude') {
+        const path = claudeThere(row, to, launch)
+        if (!await isSameFile(path, row.transcriptPath!)) {
+          log('[accounts] claude switch · history apart')
+          // Nothing was closed: it is still where it was.
+          return { ok: false, why: 'went_back' } as const
+        }
+        // One file, the same at both ends: no line of it is looked at.
+        files = { transcript: { from: row.transcriptPath!, to: path }, others: [], isTalk: () => true }
+      } else files = await filesOf(row, from, to, launch)
+      const copied = await copySession(files)
       return copied.ok ? { ...copied, path: files.transcript.to } : copied
     } catch (error) {
       if (codeOf(error) !== 'OTHER_COPY') throw error
