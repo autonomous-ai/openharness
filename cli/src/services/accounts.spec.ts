@@ -2484,6 +2484,52 @@ describe('an agent that stops at its limit', () => {
           await settled()
           expect([restarts.length, await left()]).toEqual([1, 0])
         })
+
+        it('a setting file that wasn\'t there as it starts is watched once it is found on, so that turning it off then is heard', async () => {
+          rmSync(agentSettingsPath(dataDir()))
+          let go!: () => void
+          hold = new Promise((resolve) => { go = resolve })
+          const watches: { heard: () => void; closed: boolean }[] = []
+          await crew({ watchSetting: (_path, heard) => {
+            const its = { heard, closed: false }
+            watches.push(its)
+            return () => { its.closed = true }
+          } })
+          setAgentSettingsForTest(dataDir(), { switchAccounts: true })
+          await service.ask('accounts_sync', { at: Date.now(), cooldowns: [limitOf(X)] }, AWAY)
+          await soon(() => expect(restarts).toHaveLength(1))
+          expect(watches.map(({ closed }) => closed)).toEqual([true, false])
+          setAgentSettingsForTest(dataDir(), { switchAccounts: false })
+          watches[1].heard()
+          go()
+          await soon(() => expect(service.published).toContainEqual(moved(1)))
+          await settled()
+          expect([restarts.length, await left()]).toEqual([1, 0])
+        })
+
+        it('agents that can\'t be read as a limit comes are logged by their kind, and none moves', async () => {
+          let broken = false
+          await crew({ rows: async () => {
+            if (broken) throw Object.assign(new Error('ada@example.invalid in /Users/ada'), { code: 'AGENTS_UNREAD' })
+            return team
+          } })
+          broken = true
+          logged = []
+          await service.ask('accounts_sync', { at: Date.now(), cooldowns: [limitOf(X)] }, AWAY)
+          await soon(() => expect(logged).toContain('[accounts] automatic · agents not read · AGENTS_UNREAD'))
+          await settled()
+          expect(restarts).toEqual([])
+          expect(logged.join('\n')).not.toContain('ada')
+        })
+
+        it('busy ones whose turns can\'t be followed wait, and that is logged by its kind', async () => {
+          looks = { 'member-1': { ...IDLE, state: 'working' }, 'member-2': { ...IDLE, state: 'working' } }
+          await crew({ local: async () => { throw Object.assign(new Error('ada@example.invalid'), { code: 'DAEMON_GONE' }) } })
+          await service.ask('accounts_sync', { at: Date.now(), cooldowns: [limitOf(X)] }, AWAY)
+          await soon(() => expect(logged).toContain('[accounts] turns not followed · DAEMON_GONE'))
+          expect([restarts, await left()]).toEqual([[], 2])
+          expect(logged.join('\n')).not.toContain('ada')
+        })
       })
     })
   })

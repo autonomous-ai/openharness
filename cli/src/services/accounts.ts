@@ -312,7 +312,8 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     const at = now()
     if (!switching || Math.abs(at - usedAt) < ASKED_MS) return
     usedAt = at
-    void askOthers(ASKED_FOR_STOP_MS).catch((error: unknown) => { log(`others not asked · ${errorKind(error)}`) })
+    // It rejects nowhere: the exchange logs what fails in its round, and what follows is in memory or has its own catch.
+    void askOthers(ASKED_FOR_STOP_MS)
   }
 
   /** Answers the records it changed, for the other computers. */
@@ -530,12 +531,8 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   async function startsOn(engine: AccountEngine): Promise<Account> {
     const { account } = store.picked(engine), key = whose(account), at = now()
     if (key === null || !blocked(key, null, store.cooldowns(at), at) || !settingNow()) return account
-    try {
-      return nextAccount({ key, model: null }, await labels.candidates(engine), store.cooldowns(at), at).to ?? account
-    } catch (error) {
-      log(`next account for new agents not told · ${errorKind(error)}`)
-      return account
-    }
+    // The candidates reject nowhere: each one's reading is what this process holds.
+    return nextAccount({ key, model: null }, await labels.candidates(engine), store.cooldowns(at), at).to ?? account
   }
 
   /** The account that agent is on, for an app that marks it: as light as [newAgents]. Null: none of those listed, as for an
