@@ -222,29 +222,32 @@ WINDOWS_SPEC_FOLDER_IMPORTS = (
     # gitBashNode.spec.ts runs them in Git Bash.
     "store/tools/runtimes.sh", "store/tools/local-ai/toolchain/node.sh",
 )
-# A spec whose module is named otherwise, or None where another rule already selects what it tests.
+# A spec whose modules are named otherwise, or none where another rule already selects what it tests.
 WINDOWS_SPEC_MODULE_NAMES = {
-    "cli/src/lib/registryLock.publish.spec.ts": "cli/src/lib/registryPersistence.ts",
+    "cli/src/lib/registryLock.publish.spec.ts": ("cli/src/lib/registryPersistence.ts",),
     # Both test the purge's deletion of an engine's own history.
-    "cli/src/lib/nativeHistoryAuthority.spec.ts": "cli/src/lib/purgeAgentService.ts",
-    "cli/src/lib/nativeHistoryDeletion.spec.ts": "cli/src/lib/purgeAgentService.ts",
-    # The real move between two terminal hosts, which core/agents/hostMove.ts runs.
-    "cli/src/lib/hostMove/hostMove.real.spec.ts": "cli/src/core/agents/hostMove.ts",
-    "cli/src/cable/serialWindows.spec.ts": "cli/src/cable/windowsSerial.ts",
-    # The hook line each engine's settings get on Windows; notifyHooks.ts, which it tests too, is in
-    # WINDOWS_SPEC_FOLDER_IMPORTS.
-    "cli/src/engines/kit/windowsHooks.spec.ts": "cli/src/engines/kit/hookSettings.ts",
+    "cli/src/lib/nativeHistoryAuthority.spec.ts": ("cli/src/lib/purgeAgentService.ts",),
+    "cli/src/lib/nativeHistoryDeletion.spec.ts": ("cli/src/lib/purgeAgentService.ts",),
+    # The real move between two terminal hosts: core/agents/hostMove.ts on lib/hostMove/moveAgent.ts.
+    "cli/src/lib/hostMove/hostMove.real.spec.ts": ("cli/src/core/agents/hostMove.ts",
+                                                   "cli/src/lib/hostMove/moveAgent.ts"),
+    "cli/src/cable/serialWindows.spec.ts": ("cli/src/cable/windowsSerial.ts",),
+    # The hook line each engine's settings get on Windows, by hookSettings.ts and, for the engines whose hooks are a
+    # file of their own, nativeHookSettings.ts; notifyHooks.ts, which it tests too, is in WINDOWS_SPEC_FOLDER_IMPORTS.
+    "cli/src/engines/kit/windowsHooks.spec.ts": ("cli/src/engines/kit/hookSettings.ts",
+                                                 "cli/src/engines/kit/nativeHookSettings.ts"),
     # The dial plugin's hooks: plugins/harness-device/'s folder rule.
-    "cli/src/harnessDevicePlugin.spec.ts": None,
+    "cli/src/harnessDevicePlugin.spec.ts": (),
     # cli/hook/notify.mjs: cli/hook/'s folder rule.
-    "cli/src/hookCaller.windows.real.spec.ts": None,
+    "cli/src/hookCaller.windows.real.spec.ts": (),
     # The Windows scripts they drive (install.ps1, cli/scripts/windows-ci/), which windows_only() selects.
-    "cli/src/scripts/installPs1.spec.ts": None, "cli/src/scripts/opencodeCi.spec.ts": None,
-    "cli/src/scripts/windowsCiChecks.spec.ts": None,
+    "cli/src/scripts/installPs1.spec.ts": (), "cli/src/scripts/opencodeCi.spec.ts": (),
+    "cli/src/scripts/windowsCiChecks.spec.ts": (),
 }
 # Any other spec tests the module beside it named up to its first dot: secureState.spec.ts tests secureState.ts.
-WINDOWS_SPEC_MODULES = {WINDOWS_SPEC_MODULE_NAMES.get(spec, str(PurePosixPath(spec).with_name(
-    PurePosixPath(spec).name.split(".")[0] + ".ts"))) for spec in WINDOWS_SPECS if not spec.endswith("/")} - {None}
+WINDOWS_SPEC_MODULES = {module for spec in WINDOWS_SPECS if not spec.endswith("/") for module in
+                        WINDOWS_SPEC_MODULE_NAMES.get(spec, (str(PurePosixPath(spec).with_name(
+                            PurePosixPath(spec).name.split(".")[0] + ".ts")),))}
 # windows-e2e: the Store's pipe test, cross-platform JS that storePackagesPipe.windows.spec.ts runs and no other job
 # does, and what it and the pipe script (store/tools/windows-ci/, windows_only) import under store/: the pipe client, the
 # agents' transports they drive (audit W1) with the copy of the client each imports, and the test's temporary folders.
