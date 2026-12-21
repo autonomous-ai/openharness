@@ -2927,6 +2927,29 @@ static void voice_partial_in(void)
     CHECK(partial("\"n\":20,\"text\":\"x\",\"stable\":0,\"state\":\"live\"") == 0);
 }
 
+// An old daemon's live words (#5804): a daemon from before #5804 still streams a Pro's Talk turn and sends voice.partial
+// while it is spoken. The Pro reads that frame no more: nothing reaches pro_app, whatever its shape, and it is counted
+// as any frame the Pro does not use (unknown, the heartbeat's msg_unknown), never as bad. voice.transcript's text draws
+// nothing either: pro_app gets its result alone.
+static void voice_partial_of_an_old_daemon(void)
+{
+    welcome();
+    CHECK(pro_cable_voice_begin("a", "en", 16000, "up1", NULL));
+    uint32_t bad0, unknown0, bad1, unknown1;
+    pro_cable_counters(&bad0, &unknown0);
+    reset();
+    feed("{\"t\":\"voice.partial\",\"uploadId\":\"up1\",\"n\":1,\"text\":\"Open a new pull\",\"stable\":4,\"cut\":false,\"state\":\"live\"}");
+    feed("{\"t\":\"voice.partial\",\"uploadId\":\"up1\",\"n\":2,\"text\":\"Open a new pull\",\"stable\":4,\"cut\":false,\"state\":\"batch\"}");
+    feed("{\"t\":\"voice.partial\",\"uploadId\":\"up1\",\"n\":0,\"text\":7}");
+    pro_cable_counters(&bad1, &unknown1);
+    CHECK(nev == 0 && nsent == 0);
+    CHECK(unknown1 == unknown0 + 3 && bad1 == bad0);
+    reset();
+    feed("{\"t\":\"voice.transcript\",\"uploadId\":\"up1\",\"agentId\":\"a\",\"text\":\"Open a new pull request.\"}");
+    CHECK(nev == 1 && evs[0].kind == EV_VOICE && evs[0].n1 == PRO_VOICE_OK && !strcmp(evs[0].a, "a") && !strcmp(evs[0].id, "up1"));
+    end_session();
+}
+
 static void hello_names_its_board(void)
 {
     cJSON *hello = a_hello();
@@ -3353,6 +3376,7 @@ int main(void)
     hello_names_its_board();
     hello_offers_the_voice_stream();
     voice_partial_in();
+    voice_partial_of_an_old_daemon();
     hello_says_wake();
     wake_in();
     hello_says_glass();
