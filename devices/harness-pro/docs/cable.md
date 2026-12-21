@@ -39,10 +39,11 @@ Full key list, in the order the Pro sends it:
 | `needs` | `"v1"` | capability |
 | `needsPick` | `"v1"` | capability, beside `needs`: the dial picks a row of Claude Code's usage-limit menu (#5326, section 2) |
 | `needsAge` | `"v1"` | capability, beside `needs`: a row's `ageS` may pass a day (below); the Pro shows how long ago each row asked (#5735, section 2); the Max takes the longer ages and shows none |
+| `needsRows` | `"v1"` | capability, beside `needs`: the dial keeps 20 rows and takes a list in several frames (#5826, section 2). A dial without it is sent 8, in one frame |
 | `clock` | `"v1"` | capability: the Pro, for Pets' holiday look (#5141); the round dial since #5142, which takes only the date, for its seasonal look; the Max takes it and ignores it |
 | `wake` | `"v1"` | capability: the Pro lights a dark glass quietly (#5553); the Max takes it and ignores it |
 | `glass` | `"v1"` | capability: the Pro takes `sleep`, and goes dark only after the computer's `sleep`, the button's hold or the locked minute (#5553); the Max takes it and ignores it |
-| `voiceStream` | `"v1"` | capability: the Pro's Talk draws the turn's words while it is spoken (`voice.partial`, #5666); behind `CABLE_HELLO_VOICE_STREAM` in `pro_cable.c`, which the Max's build sets to 0, so the Max never sends it |
+| `voiceStream` | `"v1"` | capability: the daemon may stream the Pro's Talk turn or a card's Reply to its transcriber (#5666, #5804); the Pro draws nothing from it (#5804); behind `CABLE_HELLO_VOICE_STREAM` in `pro_cable.c`, which the Max's build sets to 0, so the Max never sends it |
 
 Dropped from the branch's hello: `speech` (`pcm16-v1`). The Pro does not take speech output.
 
@@ -68,10 +69,11 @@ Capabilities are per session: they reset on a new port and on close, like the br
 | `appCards: "v1"` | `working` on each `apps` row; on the window's tab, a `harness` row first | `working`: integer **0..count**, the app's agents mid-turn. On the window's tab the rows start with `{id:"harness", name:"Harness", count, waiting, working}`: the window's agents, every tab's once each, any machine's, `waiting` and `working` by their last cards; no such row when the window lists no agent; the other apps after it, at most 15. A change of `working` alone pushes `apps`: at most once a second while the list is an app's ring (the machine list's gap), at once on the window's tab. No welcome feature: an older daemon sends no `working`, which reads as 0. A device that does not say `appCards` gets today's `apps` frame byte for byte. |
 | `needs: "v1"` | the `needs` frame, `agent.open.id`; feature `needs` in `welcome.features` | Below. |
 | `needsAge: "v1"` | beside `needs: "v1"`, each `needs` row's real `ageS` | `ageS` 0..8553600 (99 days), where any other dial is told 0..86400. Any other value, or none, keeps today's frame byte for byte. No welcome feature. The widest frame, every age at seven digits, stays within 7,936 B (#5735). |
+| `needsRows: "v1"` | beside `needs: "v1"`, up to 20 `needs` rows, 8 a frame | `list`, `offset` and `more` on a list of more than 8 rows (section 2). An older daemon ignores it and sends 8 |
 | `clock: "v1"` | the `clock` frame | `{t:"clock", epochS, offsetMin, h24}`. Below. No welcome feature. |
 | `wake: "v1"` | the `wake` frame | `{t:"wake"}`, no fields, no reply. Below. No welcome feature. |
 | `glass: "v1"` | the `sleep` frame | `{t:"sleep"}`, no fields, no reply. Below. No welcome feature. |
-| `voiceStream: "v1"` | a Talk turn may stream; the `voice.partial` frame | `{t:"voice.partial", uploadId, n, text, stable, cut, state}`. Below. No welcome feature. |
+| `voiceStream: "v1"` | a Talk turn or a card's Reply may stream | No frame of its own; an older daemon's `voice.partial` is ignored. Below. No welcome feature. |
 
 **`needs: "v1"`** (docs/plans/2026-11-30-notice-reply-design.md; the round dial's firmware since #4711). The Pro says it too
 (docs/plans/2026-12-03-pro-notice-design.md): each row is a page of its own over the screen, with Reply and Clarify, and
@@ -94,7 +96,9 @@ when the row rings it is told one `turn.error` whose `message` is that line, for
 that agent opens the shell a pane's stop left) is a row of its own in one frame, `needs`,
 daemon to dial. It is the whole list, replaced on arrival: sent at attach after the drawer, as the answer to an
 `agents.list` ends, and when a row changes or rings (what no event tells is read each second); a change of `ageS` alone
-sends none. The rows that words took (the one a Voice answered, all of that agent's for plain words) are gone before that
+sends none. The dials are shown the 20 newest rows (Diego, 2026-12-21, #5826): an older one is dropped from the dials alone
+and stays dropped as others go, until it is new again or its agent asks again in it; after a restart of the daemon an old
+one may come back, quiet, where there is room. Its agent still waits, and the account's other computers are still told it. The rows that words took (the one a Voice answered, all of that agent's for plain words) are gone before that
 voice's `voice.transcript`, or that draft's `draft.state`. A press of a card that is refused (no card to pin, a `clarify`
 the daemon looked at) is answered after the list, in case the frame that took the card was lost. The dial takes the frame
 only once its welcome lists `needs`. A Pro that says it gets at most 15 names in all (`needsText`, `needsIgnore` and
@@ -103,8 +107,9 @@ only once its welcome lists `needs`. A Pro that says it gets at most 15 names in
 | Field | Type | Limit | Meaning |
 |---|---|---|---|
 | `t` | `"needs"` | | |
-| `total` | int | 0..999 | all rows, for `n/m` past eight |
-| `items` | array | 8 | those that ring, then the newest, sent newest first (Diego, 2026-12-03); the limits below keep the frame within 7,936 B |
+| `total` | int | 0..20 | the rows this dial is sent, all frames together (#5826). An older daemon counts every row it has, to 999 |
+| `items` | array | 8 a frame | of 8 rows, or 20 for a dial that says `needsRows: "v1"` (#5826): those that ring, then each agent's newest, then the newest, sent newest first (Diego, 2026-12-03); the limits below keep the frame within 7,936 B |
+| `list`, `offset`, `more` | int 1..999, int, `true` | | only on a list of more than 8 rows, sent 8 a frame: the list's number, the place of the frame's first row, and `more` on all but the last. The dial takes the list when the last lands. With a frame lost it keeps the rows it has: the Pro and the Max then ask by `resync`, and the round dial waits for the next list |
 | `.id` | string | 1..15 B | a card: its 8 hex digits; a wait: `w` and 8 hex; a pane question: `q` and 8 hex; a quota stop: `u` and 8 hex; a pane dialog: `d` and 8 hex; a stopped turn: `s` and 8 hex |
 | `.agentId` | string | 1..47 B | a row whose `id` or `agentId` the dial cannot keep whole, or with no text, is not sent |
 | `.name`, `.machine` | string | 39 B | |
@@ -371,24 +376,15 @@ the `sleep`s a voice held off and the rest screens shown: `glass sleeps=lock:N,b
 then the pet's asks (above): `asks=status:N,needs:N,failed:N,closed:N`.
 The Max takes both frames and ignores them.
 
-**`voiceStream: "v1"`: the words while you speak** (#5666, docs/plans/2026-12-18-pro-voice-stream-design.md section
-5.2). The daemon may stream a Talk turn (not a card's Reply) of a device whose hello says it and `board: "pro"`, and
-sends `{t:"voice.partial", uploadId, n, text, stable, cut, state}` while it is spoken and until its `voice.transcript`:
-`n` 1, 2, 3 … per turn; `text` the whole visible tail, at most 400 UTF-8 bytes, cut at a word from the front (`cut` true
-then); `stable` the UTF-8 bytes of `text` confirmed, on a character boundary; `state` `"live"`, or `"batch"` once the
-stream failed and today's batch path finishes the turn. The Pro checks it in `pro_cable.c` and keeps one 512-byte
-buffer: another upload's partial is dropped (a `voice.abort` ends the open upload, so its late frames are dropped too);
-one of the wrong shape (no whole `n` of 1 or more, no string `text`, no whole `stable` of 0 or more, another `state`) is
-dropped and counted as bad; `text` is cut at the last whole character before a byte that is not UTF-8, its control bytes
-read as spaces, and past 511 bytes only its newest words are kept; `stable` is clamped to the text. Talk draws it
-(pod_nav.c) for the upload it opened, bound as it opens and before its `voice.begin` goes out, so the last turn's late
-partial never lands on it; a partial outside Talk, for another upload, or whose `n` is not past the last it took, is
-dropped, and one with no words before any changes nothing. In the same way a `voice.transcript` or `voice.error` that
-names another upload than the one opened last never ends the open voice (`pro_app_voice_result`). Its confirmed bytes
-are ink and the rest grey; after the stop tap all of it is ink; on `"batch"` the words not confirmed stay grey. `cut` is
-not read. `voice.transcript`'s `text`, when the turn showed live words, is drawn whole in ink for 400 ms before the sent
-scene. A Pro that gets no partial (an older daemon) draws today's screen, and an ask's sending screen (#5643) shows no
-words.
+**`voiceStream: "v1"`: a Talk turn or a card's Reply may stream** (#5666, docs/plans/2026-12-18-pro-voice-stream-design.md section 5.2).
+The daemon may stream a Talk turn or a card's Reply of a device whose hello says it and `board: "pro"` to its
+transcriber; the turn ends as a batch turn does, with one `voice.transcript` or `voice.error`. The Pro draws no words
+while you speak (#5804): Talk and the Reply keep their listening and sending screens, and `voice.transcript`'s `text`
+draws nothing. A daemon from before #5804 still sends `{t:"voice.partial", uploadId, n, text, stable, cut, state}` while
+the turn is spoken; the Pro reads it no more and counts it as any frame it does not use (`msg_unknown` in the
+heartbeat). A `voice.transcript` or `voice.error` that names another upload than the one opened last never ends the open
+voice (`pro_app_voice_result`): the Pro makes the recording's upload id as Talk opens, before its `voice.begin` goes
+out, and a `voice.abort` ends the open upload, so its late replies are dropped too.
 
 **Voice to the agent the board names.** For a device whose hello says `swarms: "members-v1"` (the Pro and the Max), the
 daemon never swaps a `voice.begin`'s `agentId` for the window's focused agent: the board sends the agent it shows. The
@@ -470,11 +466,10 @@ separately), every `speech.*` and the speech PCM frame (`0x05`), `models`, `noti
 `question.state`, `answer.receipt`, `draft.state`, `voice.draft`, `voice.question`, `voice.search`, `voice.form`,
 `selection.state`, `carry.state`, `form.state`, `visit.state`, `metrics.state` (and `metrics.get`),
 `player.overview`, `player.context` (parsed in the shared firmware but unused by Pod), `machine.selected`,
-`machine.error`, and the notification fields of `summary` (`silent`, `quiet`, `name`, `machine`), though it reads `tier` (below).
+`machine.error`, `voice.partial` (an older daemon's, above), and the notification fields of `summary` (`silent`, `quiet`, `name`, `machine`), though it reads `tier` (below).
 The Pro does use: `welcome`, `ping`, `agents.*`, `agent.updated`, `machines.*`, `swarms`, `apps` (item B), `focus`,
-`turn.started/activity/done/error`, `summary`, `question`, `question.close`, `player.library`, `voice.transcript` (and
-its `text`, #5666), `voice.partial`, `voice.error`, `needs`, `needs.text`, `clarify.result`, `ask.done`, `toast` (its
-`text` in the notice pill for 3 s; while a Needs
+`turn.started/activity/done/error`, `summary`, `question`, `question.close`, `player.library`, `voice.transcript`,
+`voice.error`, `needs`, `needs.text`, `clarify.result`, `ask.done`, `toast` (its `text` in the notice pill for 3 s; while a Needs
 you card or Talk is up it waits for them, the newest one only, and one older than 10 s is dropped; one shown ends when a
 card or Talk comes up); and sends `hello`, `machines.list`, `agents.list`,
 `player.library.get`, `agent.open` (with a row `id` on a tap, `reason: "swipe"` on a swipe), `scroll`, `app.pick` (item B), `needs.text`, `needs.ignore`, `clarify`, `ask`,

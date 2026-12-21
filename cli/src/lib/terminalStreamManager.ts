@@ -186,6 +186,8 @@ interface ActiveStream {
   repaintTail: Buffer
   snapshotting: boolean
   resyncing: boolean
+  /** The pane's process was replaced in place while a keyframe was being taken: one more follows it (`respawned`). */
+  respawnedMidKeyframe: boolean
   closing: boolean
   outputPaused: boolean
   stallTimer: ReturnType<typeof setTimeout> | null
@@ -608,6 +610,8 @@ export class TerminalStreamManager {
             this.deps.onOutput?.(session.agentId)
             void this.closeStream(state, reason, true)
           },
+          // Before the stream is ready, nothing: its opening keyframe is taken after.
+          onRespawn: () => { if (state?.subscription === 0) this.respawned(state) },
         }, this.deps.readOnly || watching)
       } catch {
         if (this.controllerByAgent.get(session.agentId) === ownerId) this.controllerByAgent.delete(session.agentId)
@@ -682,6 +686,7 @@ export class TerminalStreamManager {
         repaintTail: Buffer.alloc(0),
         snapshotting: false,
         resyncing: false,
+        respawnedMidKeyframe: false,
         closing: false,
         outputPaused: false,
         stallTimer: null,
@@ -1452,12 +1457,23 @@ export class TerminalStreamManager {
   }
 
   /**
-   * `reason`: what asked for it, for the log — an open, a resize, a client's resync, input that may have run, or the
-   * engine's print after a resize that began as live output; `print` says whether that print is still `printing`,
-   * which the snapshot then waits out, or `ended`.
+   * The pane's process was replaced in place (`TerminalStreamSink.onRespawn`): tmux reset its screen and sent no byte of
+   * it, so the view kept the old screen and the new agent drew over it, old rows and old line ends left (#5842). A
+   * keyframe replaces the view's screen with tmux's, and only output after its cut follows. A keyframe being taken as
+   * it came may have been cut before it: another follows that one.
+   */
+  private respawned(state: ActiveStream): void {
+    if (state.resyncing) state.respawnedMidKeyframe = true
+    else void this.sendKeyframe(state, 'respawn')
+  }
+
+  /**
+   * `reason`: what asked for it, for the log — an open, a resize, a client's resync, input that may have run, the
+   * engine's print after a resize that began as live output, or the pane's process replaced in place; `print` says
+   * whether that print is still `printing`, which the snapshot then waits out, or `ended`.
    */
   private async sendKeyframe(
-    state: ActiveStream, reason: 'open' | 'resize' | 'resync' | 'input' | 'repaint' | 'retarget', print?: 'printing' | 'ended',
+    state: ActiveStream, reason: 'open' | 'resize' | 'resync' | 'input' | 'repaint' | 'retarget' | 'respawn', print?: 'printing' | 'ended',
   ): Promise<void> {
     if (state.closing || state.resyncing) return
     const startedAt = this.now()
@@ -1594,6 +1610,10 @@ export class TerminalStreamManager {
     handle.endSnapshot()
     this.flushOutput(state)
     if (state.pendingBytes > PAUSE_HIGH_WATERMARK_BYTES && !state.outputPaused) void this.pauseOutput(state)
+    if (state.respawnedMidKeyframe) {
+      state.respawnedMidKeyframe = false
+      void this.sendKeyframe(state, 'respawn')
+    }
   }
 
   private sendSync(state: ActiveStream, now: number): void {
@@ -1827,6 +1847,7 @@ export class TerminalStreamManager {
           this.deps.onOutput?.(state.agentId)
           void this.closeStream(state, reason, true)
         },
+        onRespawn: () => { if (state.subscription === subscription) this.respawned(state) },
       }, this.deps.readOnly === true || state.watching)
     } catch (error) {
       opened = { state: 'failed', reason: error instanceof Error ? error.message : String(error) }

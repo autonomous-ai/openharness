@@ -115,14 +115,19 @@ describe('Harness environment loading', () => {
 
   it('ends it by an error thrown to the top, which Node does not report', async () => {
     const { loadEnvAtStart } = await import('./loadEnv.js')
-    const silenced = vi.spyOn(process, 'setUncaughtExceptionCaptureCallback').mockImplementation(() => {})
+    const { isEnded } = await import('../lib/processEnd.js')
+    // Vitest's own handling of uncaught errors stays untouched: the capture is recorded, not installed.
+    vi.spyOn(process, 'hasUncaughtExceptionCaptureCallback').mockReturnValueOnce(false).mockReturnValue(true)
+    const set = vi.spyOn(process, 'setUncaughtExceptionCaptureCallback').mockImplementation(() => {})
+    vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
     const was = process.exitCode
     try {
-      expect(() => loadEnvAtStart({ ADAPTER_DATA_DIR: '//127.0.0.1/x' }, 'win32', () => {})).toThrow('ADAPTER_DATA_DIR must be a full path on this computer.')
+      let thrown: unknown
+      try { loadEnvAtStart({ ADAPTER_DATA_DIR: '//127.0.0.1/x' }, 'win32', () => {}) } catch (e) { thrown = e }
+      expect(isEnded(thrown)).toBe(true)
       expect(process.exitCode).toBe(1)
-      expect(silenced).toHaveBeenCalledTimes(1)
-      expect(silenced.mock.calls[0]![0]!(new Error('x'))).toBeUndefined()
-    } finally { process.exitCode = was; silenced.mockRestore() }
+      expect(set).toHaveBeenCalledTimes(1)
+    } finally { process.exitCode = was; vi.restoreAllMocks() }
   })
 
   it('says in one line, and ends the start, when Windows keeps no profile for the account', async () => {

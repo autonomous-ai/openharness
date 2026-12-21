@@ -145,7 +145,7 @@ class ModelRow extends StatelessWidget {
   final VoidCallback onTap;
 
   /// A quiet word at the end of the row: the machine serving the model, or what
-  /// is left of a subscription.
+  /// is used of a subscription.
   final String? status;
 
   /// A quiet second line under [title] — which account the subscription row is

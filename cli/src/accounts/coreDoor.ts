@@ -22,10 +22,14 @@ export type Restarted =
   | { refused: 'working' | 'asks' | 'draft' | 'commands' | 'changed' | 'unsupported' | 'other' }
 
 /** Each rejects when the daemon can't be asked. */
+export type UsageAsked = 'fresh' | 'known'
+
 export interface CoreDoor {
   look(row: AgentView): Promise<Look>
   /** The first look that is neither `working` nor `unreadable`. It ends with [signal]. WATCHES at once: one more waits its turn. */
   settled(row: AgentView, signal: AbortSignal): Promise<Look>
+  /** The first look that is `idle` or `draft`, as [settled]. */
+  rested(row: AgentView, signal: AbortSignal): Promise<Look>
   /** Closes Claude Code's usage-limit menu, and waits until the core has let go of its question, MENU_MS at most. One that the
    *  core hasn't read yet is waited for as long. False when it wasn't there, or is still: a question that isn't the menu by
    *  all its rows is never answered. */
@@ -48,7 +52,9 @@ export interface CoreDoor {
   /** `path`: as it is linked now. */
   link(engine: AccountEngine, path: string): Promise<{ path: string } | { error: 'INVALID_PATH' | 'NOT_FOUND' }>
   /** The last report's windows, and whose they are: null when there is none, or nobody is known. It starts no Claude Code. */
-  usage(engine: AccountEngine, id: string): Promise<{ key: string; windows: UsageWindow[] } | null>
+  /** [asked]: `fresh`, not what was read of it minutes ago (a Refresh of that account); `known`, what is known now, with no
+   *  Claude Code asked (a stop at a limit, which must not wait for its /usage). */
+  usage(engine: AccountEngine, id: string, asked?: UsageAsked): Promise<{ key: string; windows: UsageWindow[] } | null>
   /** Ends every sign-in into an added account's folder, whoever began it. Once it resolves their processes are gone. */
   endSignIn(id: string): Promise<void>
   /** How the last sign-in into the account [id]'s folder stands. Rejects when that can't be told. */
@@ -270,6 +276,7 @@ export function createCoreDoor(connect: (asked?: Asked) => Promise<Daemon> = (as
       try { return await lookOn(line, row) } finally { line.close() }
     },
     settled: (row, signal) => watched(row, signal, ({ state }) => state !== 'working' && state !== 'unreadable'),
+    rested: (row, signal) => watched(row, signal, ({ state }) => state === 'idle' || state === 'draft'),
     async closeLimitMenu(row) {
       const rows = await openRows(row), stop = rows && limitMenuAnswer(rows, 'stop')
       if (!stop) return false
@@ -328,8 +335,8 @@ export function createCoreDoor(connect: (asked?: Asked) => Promise<Daemon> = (as
       if (typeof linked !== 'string') throw refusal(error, `Harness did not link the ${engine} folder.`)
       return { path: linked }
     },
-    async usage(engine, id) {
-      const askUsage = () => ask('usage_read', { profile: { engine, id } })
+    async usage(engine, id, asked) {
+      const askUsage = () => ask('usage_read', { profile: { engine, id }, ...asked ? { [asked]: true } : {} })
       let answer = await askUsage()
       if (answer.error === 'SERVICE_UNAVAILABLE') {
         await wait(AGAIN_MS)

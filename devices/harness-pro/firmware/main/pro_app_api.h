@@ -122,9 +122,9 @@ void pro_app_toast(const char *text);
 // cable here, so a later welcome without it turns the card's ✕ back to a set-aside.
 void pro_app_needs_on(bool needs, bool text);
 // The whole list of a `needs` frame, newest first, replacing the last one: 0..HT_NEEDS_MAX rows, each whole (a row with a
-// field missing or too long is not delivered), state and scroll 0. total is 0..999. A frame whose list is not an array is
+// field missing or too long is not delivered), state and scroll 0. A frame whose list is not an array is
 // not delivered.
-void pro_app_needs(const ht_need_t *rows, int count, int total);
+void pro_app_needs(const ht_need_t *rows, int count);
 // A card's whole text (`needs.text`): id 1..15 B, text 1..959 B, never cut. Only with both features.
 void pro_app_needs_text(const char *id, const char *text);
 // `clarify.result`: id 1..15 B, request 1..23 B. message NULL: none, or one too long for the page's line (120 B).
@@ -159,15 +159,6 @@ enum { PRO_VOICE_OK = 0, PRO_VOICE_ERROR = 1 };
 // `upload_id`: the reply's (NULL: none named). One that names another recording than the one opened last is dropped:
 // the cable holds the last turn's id until the next voice.begin goes out, and that turn's late reply must not end the next.
 void pro_app_voice_result(int kind, const char *text, const char *upload_id);
-// The words of the open turn for Talk (#5666), checked by pro_cable: whole UTF-8 (cut at the last whole character before
-// a bad byte), every control byte a space, the newest PRO_WORDS_MAX - 1 bytes from a word's start, and `stable` (the
-// confirmed bytes, drawn in ink) on a character's start within it. voice.partial: n >= 1, PRO_WORDS_LIVE, or
-// PRO_WORDS_BATCH once the stream failed and the batch path finishes the turn. voice.transcript with text: n 0,
-// PRO_WORDS_FINAL, all confirmed, just before its pro_app_voice_result. `upload_id`: the frame's (NULL: none named), the
-// cable's open one; only the Talk that opened that upload draws them.
-enum { PRO_WORDS_LIVE, PRO_WORDS_BATCH, PRO_WORDS_FINAL };
-#define PRO_WORDS_MAX 512
-void pro_app_voice_words(const char *upload_id, uint32_t n, const char *text, int stable, int state);
 
 // ---- machines ----
 // The machine list as applied (after `machines.end` or a `machine.updated` that changed a row), only when it

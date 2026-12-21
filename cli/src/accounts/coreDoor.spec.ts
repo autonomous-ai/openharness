@@ -85,6 +85,16 @@ describe("an account's usage, as usage_read says it", () => {
     expect(close).toHaveBeenCalledTimes(1)
   })
 
+  it('afresh, as a Refresh of that account asks it, or by what is known alone, as a stop at a limit does', async () => {
+    const { core, request } = door({ providers: [] })
+    await core.usage('claude', 'id-1', 'fresh')
+    await core.usage('claude', 'id-1', 'known')
+    expect(request.mock.calls).toEqual([
+      ['usage_read', { profile: { engine: 'claude', id: 'id-1' }, fresh: true }],
+      ['usage_read', { profile: { engine: 'claude', id: 'id-1' }, known: true }],
+    ])
+  })
+
   it.each<[string, Record<string, unknown>]>([
     ['nobody known', { providers: [{ provider: 'claude', account: null, windows: [WINDOW] }] }],
     ['no report', { providers: [{ provider: 'claude', account: KEY, outcome: 'unreachable' }] }],
@@ -297,6 +307,21 @@ describe('an agent followed until it no longer works', () => {
     doing.now = 'idle'
     await tick(1_000)
     expect(await settled).toMatchObject({ state: 'idle' })
+  })
+
+  // A switch that waits for a turn's end wakes at a rest no turn end was heard for (#5849): a question is no rest.
+  it('until it is at rest, when that is asked: idle, or with unsent text', async () => {
+    for (const rest of ['idle', 'draft']) {
+      const { core, lines, doing } = working('needs_input')
+      const rested = core.rested(ROW, never())
+      await tick()
+      doing.now = 'unknown'
+      lines[0].push('agent_activity')
+      await tick()
+      doing.now = rest
+      lines[0].push('agent_activity')
+      expect(await rested).toMatchObject({ state: rest })
+    }
   })
 
   it('does not look for a change of another agent', async () => {

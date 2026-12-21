@@ -20,6 +20,7 @@ import { engineName } from './lib/agentNames.js'
 import { hookRouteFile, publishHookRoute } from './lib/hookRoutes.js'
 import { hookTokenPath } from './lib/hookAuth.js'
 import { isTrustedLocal, listenLocalSocket, localSocketName, socketPathIn } from './lib/localSocket.js'
+import { STUCK_EXIT } from './lib/windows/__fixtures__/stuckExit.js'
 import { writeExecutable } from './testing/executableFixture.js'
 import { LARGE_INO, NEAR_INO } from './testing/largeFileId.js'
 import { notAFile } from './testing/notAFile.js'
@@ -48,7 +49,11 @@ function writeLegacyStateFile(path: string, value: string): void {
 }
 
 afterEach(async () => {
-  await Promise.all(servers.splice(0).map((server) => new Promise<void>((resolve) => server.close(() => resolve()))))
+  // A stand-in that never answers (collect(null)) keeps its connection: close waits on none.
+  await Promise.all(servers.splice(0).map((server) => new Promise<void>((resolve) => {
+    server.close(() => resolve())
+    server.closeAllConnections()
+  })))
   await Promise.all(netServers.splice(0).map((server) => new Promise<void>((resolve) => server.close(() => resolve()))))
   await Promise.all(pipeServers.splice(0).map((close) => close()))
   for (const dir of tmpDirs.splice(0)) rmSync(dir, { recursive: true, force: true })
@@ -161,6 +166,13 @@ interface RunHookOpts {
   psRunLog?: string
   /** Each chunk the hook writes to stderr is pushed here; without it they go to the test's own stderr. */
   stderr?: string[]
+  /** Under the STUCK_EXIT preload, where process.exit never returns: a hook that calls it is killed by its pid 20 s after
+   *  its start, and the run rejects with what it wrote to stderr. */
+  stuckExit?: boolean
+  /** Written to the hook's stdin in place of [input]'s JSON, and stdin never ended: an engine that never closes it. */
+  stdinLeftOpen?: string
+  /** The reader closes its end of the hook's stdout at once: an engine that closed it before the hook writes. */
+  stdoutClosed?: boolean
 }
 
 /**
@@ -440,6 +452,7 @@ fs.readFileSync = (path, ...args) => {
 }; syncBuiltinESMExports();\n`)
       env.NODE_OPTIONS = `${env.NODE_OPTIONS ?? ''} --import ${fixture}`.trim()
     }
+    if (opts.stuckExit) env.NODE_OPTIONS = `${env.NODE_OPTIONS ?? ''} --import ${STUCK_EXIT}`.trim()
     const args = [HOOK, '--port', String(opts.port)]
     if (opts.engine && opts.engine !== 'claude') args.push('--engine', opts.engine)
     if (opts.dataDir) args.push('--data-dir', opts.dataDir)
@@ -462,14 +475,28 @@ fs.readFileSync = (path, ...args) => {
       cwd: opts.cwd,
       stdio: ['pipe', 'pipe', 'pipe'],
     })
+    // Past what a hook took on a loaded machine (about 12 s at load 124, #4961): only one stuck in process.exit reaches it.
+    let stuck = false
+    const bound = opts.stuckExit ? setTimeout(() => { stuck = true; child.kill('SIGKILL') }, 20_000) : undefined
+    let said = ''
     child.stderr.setEncoding('utf8')
-    child.stderr.on('data', (chunk: string) => { if (opts.stderr) opts.stderr.push(chunk); else process.stderr.write(chunk) })
+    child.stderr.on('data', (chunk: string) => {
+      said += chunk
+      if (opts.stderr) opts.stderr.push(chunk); else process.stderr.write(chunk)
+    })
     let stdout = ''
     child.stdout.setEncoding('utf8')
     child.stdout.on('data', (chunk) => { stdout += chunk })
+    if (opts.stdoutClosed) child.stdout.destroy()
     child.on('error', reject)
-    child.on('close', (code) => code === 0 ? resolve(stdout) : reject(new Error(`notify.mjs exited ${code}`)))
-    child.stdin.end(opts.stdin ?? JSON.stringify(opts.input ?? {
+    child.on('close', (code) => {
+      clearTimeout(bound)
+      if (stuck) reject(new Error(`notify.mjs did not end: ${said}`))
+      else if (code === 0) resolve(stdout)
+      else reject(new Error(`notify.mjs exited ${code}`))
+    })
+    if (opts.stdinLeftOpen !== undefined) child.stdin.write(opts.stdinLeftOpen)
+    else child.stdin.end(opts.stdin ?? JSON.stringify(opts.input ?? {
       hook_event_name: 'SessionEnd',
       session_id: 'session-test',
       reason: 'logout',
@@ -478,8 +505,8 @@ fs.readFileSync = (path, ...args) => {
   }).finally(ended)
 }
 
-/** A throwaway localhost adapter that records every hook POST. */
-async function collect(response: Record<string, unknown> = {}, credential?: string): Promise<{ port: number; requests: Array<{ url: string; body: Record<string, unknown> }>; firedAts: Array<string | undefined>; headers: IncomingHttpHeaders[] }> {
+/** A throwaway localhost adapter that records every hook POST, and answers it with [response]; with null it never answers. */
+async function collect(response: Record<string, unknown> | null = {}, credential?: string): Promise<{ port: number; requests: Array<{ url: string; body: Record<string, unknown> }>; firedAts: Array<string | undefined>; headers: IncomingHttpHeaders[] }> {
   const requests: Array<{ url: string; body: Record<string, unknown> }> = []
   const firedAts: Array<string | undefined> = []
   const headers: IncomingHttpHeaders[] = []
@@ -495,7 +522,7 @@ async function collect(response: Record<string, unknown> = {}, credential?: stri
       requests.push({ url: req.url ?? '', body: JSON.parse(raw) as Record<string, unknown> })
       firedAts.push(req.headers['x-harness-hook-fired-at'] as string | undefined)
       headers.push(req.headers)
-      res.end(JSON.stringify(response))
+      if (response) res.end(JSON.stringify(response))
     })
   })
   servers.push(server)
@@ -560,6 +587,65 @@ describe('runHook', () => {
   it('counts a retried case\'s hooks attempt by attempt', { retry: 1, timeout: hookCase(1) }, async () => {
     await runHook({ port: 9 })
     if (++attempts === 1) throw new Error('the first attempt fails, so that the case runs again')
+  })
+})
+
+/**
+ * Node can lock up inside process.exit (nodejs/node#54918): #5775 saw 24 of 120 starts hang with it under two V8
+ * switches, 0 of 120 that ended by themselves. The engine waits on its hook, so the hook ends by itself, letting go of
+ * what still holds it. Under STUCK_EXIT every call of process.exit hangs, so a hook that still calls it is killed.
+ */
+describe('ends by itself, with process.exit stuck (#5784)', () => {
+  it('a claude Stop outside a pane, answered', async () => {
+    const { port, requests } = await collect()
+    const stderr: string[] = []
+    expect(await runHook({ port, stuckExit: true, stderr, input: { hook_event_name: 'Stop', session_id: 'sess-1', cwd: '/work/app' } })).toBe('')
+    expect(stderr).toEqual([])
+    await received(requests)
+    expect(requests.map((request) => request.url)).toEqual(['/api/hook/observed'])
+  })
+
+  it('a claude SessionStart in a Harness pane, answered', async () => {
+    const { port, requests } = await collect()
+    const stderr: string[] = []
+    expect(await runHook({ port, tmuxPane: '%42', stuckExit: true, stderr,
+      input: { hook_event_name: 'SessionStart', session_id: 'session-ends', cwd: '/tmp/demo' } })).toBe('')
+    expect(stderr).toEqual([])
+    expect(requests.map((request) => request.url)).toEqual(['/api/hook/session-start'])
+  })
+
+  it('a claude Stop outside a pane, which the daemon takes and never answers', async () => {
+    const { port, requests } = await collect(null)
+    const stderr: string[] = []
+    expect(await runHook({ port, stuckExit: true, stderr, input: { hook_event_name: 'Stop', session_id: 'sess-1', cwd: '/work/app' } })).toBe('')
+    expect(stderr).toEqual([])
+    await received(requests)
+    expect(requests.map((request) => request.url)).toEqual(['/api/hook/observed'])
+  })
+
+  it('a cursor stop outside a pane, answered, with its {} whole', async () => {
+    const { port, requests } = await collect()
+    const stderr: string[] = []
+    expect(await runHook({ port, engine: 'cursor', stuckExit: true, stderr,
+      input: { hook_event_name: 'stop', session_id: 'cursor-session', status: 'completed' } })).toBe('{}\n')
+    expect(stderr).toEqual([])
+    await received(requests)
+  })
+
+  it('stdin that is never closed, after its wait', async () => {
+    const stderr: string[] = []
+    expect(await runHook({ port: 9, stuckExit: true, stderr, stdinLeftOpen: '{"hook_event_name":"Stop"' })).toBe('')
+    expect(stderr).toEqual([])
+  })
+
+  // The exit in the write's callback came before the closed stdout's `error` event. A hook that ends by itself hears it,
+  // and unheard it crashes the hook with a stack and code 1, which the engine shows as a failed hook.
+  it('a cursor stop whose engine closed stdout before the hook writes, with code 0 and nothing on stderr', async () => {
+    const { port } = await collect()
+    const stderr: string[] = []
+    await runHook({ port, engine: 'cursor', stuckExit: true, stderr, stdoutClosed: true,
+      input: { hook_event_name: 'stop', session_id: 'cursor-session', status: 'completed' } })
+    expect(stderr).toEqual([])
   })
 })
 
@@ -3280,6 +3366,19 @@ describe('hook notify posts over the daemon\'s pipe on Windows (W1)', () => {
     await run(tcp.port, dataDir, preload)
     expect(requests.map((request) => request.url)).toEqual(['/api/hook/session-start'])
     expect(tcp.requests).toEqual([])
+  })
+
+  // The observed post is written, never waited on: a daemon that takes it and never answers holds nothing (#5784).
+  it('ends by itself outside a pane, with process.exit stuck, when the daemon takes the request and never answers (#5784)', async () => {
+    const { dataDir, token, id, socket, preload } = windowsData()
+    record(dataDir, 9, { pipe: `\\\\.\\pipe\\harness-${id}`, pid: process.pid })
+    const requests = await pipeDaemon(socket, token, () => {})
+    const stderr: string[] = []
+    expect(await runHook({ port: 9, dataDir, stuckExit: true, stderr, env: { NODE_OPTIONS: `--import ${pathToFileURL(preload).href}` },
+      input: { hook_event_name: 'Stop', session_id: 'sess-1', cwd: '/work/app' } })).toBe('')
+    expect(stderr).toEqual([])
+    await received(requests)
+    expect(requests.map((request) => request.url)).toEqual(['/api/hook/observed'])
   })
 
   it.each([

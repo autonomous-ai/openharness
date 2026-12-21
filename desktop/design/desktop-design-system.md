@@ -312,7 +312,7 @@ and dark, each section against its own images,
 `test/goldens/elements/<section>-{light,dark}.png`, so a pull request that
 changes one element changes only its section's images: `about`, `browser-setup`,
 `browser-settings`, `browser-pane`, `desk-sync`, `device-app`, `device-max`, `harness-eye`, `pane-area`, `pane-list`, `pane-marks`, `share`,
-`agent-messages`, `copied-chip`, `share-button`, `notification-inbox`, `connections-card`, `clone-pane`, `close-children`, `accounts`, `account-note` and
+`agent-messages`, `copied-chip`, `share-button`, `notification-inbox`, `connections-card`, `clone-pane`, `close-children`, `accounts`, `footer`, `account-note` and
 `models-accounts`.
 Words are left out of the comparison, since macOS and Linux smooth their edges differently; outside them
 at most 38 pixels of a section's image may differ, so a lost element fails. A
@@ -625,36 +625,19 @@ dialog's lines, each computer named by its name (the phone is none of them),
 and the same three actions: Close all (danger), Only <name>, Cancel. A long
 name in Only is cut with an ellipsis, so its row stays one line.
 
-**Voice captions** (`mobile/lib/phone/voice_captions.dart`, #5723): while a
-take runs, its words show in a card just above the mic and its status line,
-14 points in from each side, radius 14, one step up from the terminal's ground
-with a hairline border and a soft shadow. The card is the one exception to the
-terminal look's "no cards". Its top row, in the meta size and faint, has a red
-`●` and the take's clock on the left, and the language code on the right. Below
-it, the words are drawn at the row size: settled words in the text colour, and
-the newest, which may still change, faint with a dotted underline. Before the
-first word it reads `listening…`, then `hearing you…` once a voice is heard. It
-holds three lines, with a fourth fading up into its top edge. Then the right of
-the top row reads `<n> words · tap for all`, and a tap opens the whole take. A
-send that lands lifts the card away beside the mic's tick.
-The card stands on the status line in one column, so a line that wraps lifts
-the card rather than running into it. While a take records, silence says nothing,
-however long: the person may be thinking. The line says
-`hearing you · no words yet` only when the person is clearly speaking (judged
-against the take's own noise and speaking level) for 3 s with no new word,
-then `no words yet · audio is kept` at 6 s. It says
-`no sound from the mic · check its input` only for a mic dead from the take's
-start (3 s of digital silence), and `live words paused · still recording` in red
-when the live words stop. Before a voice is heard the card reads `listening…`. A second try puts `trying again · <m:ss> · audio is kept` in
-yellow under the words. A take that could not be sent stays on the card, kept:
-its top row reads `take <m:ss>` and `heard so far`, and its foot holds capsule
-buttons, `Delete`, `Copy` when words were heard, and the green `Retry`. Its
-line says why: `couldn't transcribe · audio kept` in red, then
-`offline · the whole take is kept`, `take interrupted · audio is kept` and the
-limits' lines in yellow. A take called off leaves only a green `Undo` over the
-faint `cancelled` for 5 s. Undone, it reads `kept · not sent` with `Delete` and
-`Send`. On the new-agent page the card and its line stand above the task field,
-and in Chat above the composer.
+**Phone voice** (`mobile/lib/phone/voice_bar_line.dart`, #5803): no words
+show while a take is spoken; the mic's face says what it is doing (green with
+its halo while it records, busy while it is heard or heard again). A line in
+the meta size shows only when something went wrong: above the mic on the
+terminal page, above the field on the new-agent page and over Chat's composer.
+`trying again · audio is kept` during the second try. A kept take, its mic on
+the retry face, reads `couldn't transcribe · tap the mic` in red, or
+`offline · tap the mic to send` or `take interrupted · tap the mic to send` in
+yellow; a tap sends it, a swipe down deletes it (VoiceOver: Delete). Chat's
+mic and the new-agent field's mic do the same; the field's mic draws the retry
+arrow then. `no words heard`, `no sound from the mic · check its input`,
+`take lost · nothing was sent` and the limits' lines keep nothing. A swipe down
+while it records drops the take with no line.
 
 **Another account's harness** (`mobile/lib/phone/terminal_page.dart`, #5592)
 offers what the Desktop's shared pane offers its grant, with its words, and
@@ -1213,7 +1196,8 @@ account hit its limit · Work resets 3:45 pm` (`first reset 3:45 pm` where nobod
 where Codex has room, `Use Codex` first, and `Not now`. `Not now` takes the line away and does nothing more. While Claude Code's own
 limit menu is open in the pane it says `Wait`, and has Claude Code wait in that menu too,
 so the agent goes on by itself at the reset. It is one button whose word follows the
-menu, and a press does what it said as it was pressed. With the arrows mark: `Switches to Work when this turn ends` and `Cancel`,
+menu, and a press does what it said as it was pressed. With the arrows mark: `Switches to Work when this turn ends` and `Cancel`
+(a turn that hasn't ended in 30 minutes says `Its turn didn't end in 30 minutes. Try again.`),
 `Switching to Work…`, `Switched from Personal to Work · same
 conversation`. A switch that was not made says why, such as `Send or clear your
 text first`, with `Switch to Work` and `Not now`. Where more background commands run
@@ -1324,7 +1308,8 @@ that can't be read `Couldn't read your shell's setup. Try again.`, on another
 computer `Couldn't read your shell's setup on Mac Studio. Try again.` A page that
 is not the engine's own login never opens: `That sign-in page isn't Claude's. Try
 again.`, or, where a newer Harness may know it, `Update Harness on this computer,
-then try again.`
+then try again.` When Claude Code opens no page at all, it is `Claude Code did not
+open its sign-in page. Try again.`
 
 **Show Agent Messages rows** (`AgentMessagesView`) — one row per message,
 newest last: the time (`14:02` today, `Oct 9 14:02` before) in an 88-point
@@ -1346,7 +1331,8 @@ A key command reads `keys: 2 Enter` as its line and `sent` or `not sent` as its
 state, its refusal on the reason line.
 
 **Focused workspace footer** — `Harnesses N`, `Machines N`, `Models N`, then subscription
-icons with the percentage used at the left; focused machine, project, branch and PR at the right.
+icons with the percentage used at the left; the focused pane's account, machine, project, branch and PR at
+the right.
 Harnesses counts connected owned sessions, including idle and starting sessions, and opens Harness
 Monitor. Machines counts linked owned computers, including this computer, and opens the `@` picker.
 Models counts distinct installed local model variants across those computers, running or stopped,
@@ -1365,6 +1351,31 @@ as `<1%`, and 99% until it is all used; zero is `0%`, unknown `—`. Once the fo
 is gone the figure is `—`, and the tooltip says `Work's folder is gone.` Color only the value; retain
 provider artwork. Omit an engine nobody is signed in to. Compact widths preserve whole account controls
 and expose overflow through `+N`.
+
+Where this computer has 2 or more accounts of an engine, its control shows each one's percent (gallery `footer`):
+`[Claude] 94% · 65% · 100% · 1%`. The one new agents use comes first in the bar's ink; the others follow
+in the order of Settings ▸ Accounts, quieter, with the same amber and red; `—` for one with no reading. The
+same account in a second folder counts once. At most 4 figures, then `+2`. The bar shows no age there (it
+would read as a figure); each figure has its own tooltip, `Work · 65% used · resets in 3h 11m`, named as the
+Models picker names it (the first with its engine), and a screen reader hears it as `Work, 65% used`; `+2`'s
+lists the accounts it stands for. A click on any opens the accounts menu, as for one account. Where the bar
+has no room for every figure, each engine keeps its first alone; only then do engines go under `+N`. One
+account, the one in use with its folder gone, and a computer that has not told its accounts read as above.
+
+**The focused pane's account** (gallery `accounts` and `footer`) — first in the context at the right, before the machine:
+`Work 65%`, the account as its pane and buttons name it (`System default`, never an email) and what is used of
+its tightest window, in the context's face, ink and joins; Powerline themes give it its own segment, the
+machine's colours turned round. The percent has the footer's colours; with no reading, the name alone. The
+tooltip has the windows and resets, as a subscription icon's has; a screen reader hears `Work, 65% used`, then
+the tooltip.
+A click opens the Models picker for that pane. Only for the person's own Claude Code or Codex pane whose
+computer has 2 or more accounts of that engine; a Codex one only shows, as no switch is offered yet. Nothing
+for other engines, a terminal, someone else's agent, an older Harness, or before its computer has said which
+account it is: never the previous pane's. It is asked once as a pane gets the focus and again only when the
+pane's folder or conversation changes, as after a switch; the Models picker uses the same answer. A computer
+that didn't answer is asked again at the pane's next focus or the picker's next open, and once when it connects
+again while its pane has the focus; never on a timer, one question on its way per agent. A narrow
+window drops the percent first and keeps the name, then shortens as below.
 
 **Accounts menu** (`WorkspaceAccountsMenu`; gallery `accounts`) — a click on a subscription opens its
 engine's accounts on this computer, `+N` every engine's. It behaves as a titlebar dropdown, 320

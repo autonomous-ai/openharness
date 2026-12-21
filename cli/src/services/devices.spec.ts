@@ -12431,11 +12431,11 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         .toEqual([[ID, [{ key: 'prompt', q: 'npm test · answer in Orca', options: ['In Orca'] }]]])
       await vi.advanceTimersByTimeAsync(1_000)
       port.observed(asked({ summary: 'npm run build' }))
-      expect(rows()).toEqual([{ ...row, id, text: 'npm run build' }])
+      expect(rows()).toEqual([{ ...row, id, text: 'npm run build', again: expect.any(Number) }])
       port.swarms(TAB)
       expect(rows()).toEqual([])
       port.swarms(null)
-      expect(rows()).toEqual([{ ...row, id, text: 'npm run build' }])
+      expect(rows()).toEqual([{ ...row, id, text: 'npm run build', again: expect.any(Number) }])
       await stop(port)
       expect(rows()).toEqual([])
       // A new wait, whose prompt names nothing.
@@ -14211,8 +14211,9 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       it('past the rows kept the oldest closes, said in fixed words', () => {
         const { port } = devices({ core: exited('claude') })
         for (let n = 0; n <= STOPPED_KEPT; n += 1) port.card(stoppedIn(`t${n}`))
-        expect(rows()).toHaveLength(STOPPED_KEPT)
-        expect(rows().some(({ agentId }) => agentId === 't0')).toBe(false)
+        // The dials are shown the twenty newest of those kept (#5826).
+        expect(rows().map(({ agentId }) => agentId).sort()).toEqual(
+          Array.from({ length: 20 }, (_, n) => `t${STOPPED_KEPT - n}`).sort())
         expect(stoppedLines().filter((line) => line.includes('closed'))).toEqual(['[device] stopped · closed · kept'])
       })
 
@@ -17683,7 +17684,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           // Its next prompt, in the same words: back as it was, so neither ringing nor taking the screen.
           port.observed(asked())
           await vi.advanceTimersByTimeAsync(0)
-          expect(rows()).toEqual([row])
+          expect(rows()).toEqual([{ ...row, again: expect.any(Number) }])
           expect(lasts(pros)).toEqual([[expect.objectContaining({ id: row.id, kind: 'wait' })], [expect.objectContaining({ id: row.id })]])
           // The prompt itself stays on the round dial.
           expect([framed(round, 'question'), framed(round, 'question.close')]).toEqual([[expect.objectContaining({ agentId: ID })], []])
@@ -19526,11 +19527,18 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
     // back, however long the start took. Counted from the first attach's reads, with the core's first view in.
     it('a time no row came back for goes 2 minutes after the first attach read the agents, not 2 minutes after the start', async () => {
       writeFileSync(FILE(), JSON.stringify({ v: 1, rows: [KEPT] }))
-      const { port } = devices({ core: bound() })
+      // The attach's read of the Claude app's store ends a second after the attach, as a disk under load made it (#5790).
+      let release!: () => void
+      const held = new Promise<void>((done) => { release = done })
+      const { port } = devices({ core: bound(), claudeAppStore: { ...emptyClaudeStore, folders: () => held.then(() => emptyClaudeStore.folders()) } })
       asked(port)
       await vi.advanceTimersByTimeAsync(10 * MINUTE)
       expect(keys()).toEqual(['q:h9', 'q:h1'])
-      void seen.host.watching!(true)
+      // The 2 minutes count from the reads' end, whenever it comes: the test waits for them, not for a time.
+      const reads = seen.host.watching!(true)
+      setTimeout(release, 1_000)
+      await vi.advanceTimersByTimeAsync(1_000)
+      await reads
       await vi.advanceTimersByTimeAsync(MINUTE)
       // A change within the 2 minutes writes the entry still waiting.
       asked(port, 'q_0d4f8b37')
@@ -19551,7 +19559,8 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           first()
         }
         if (viewFirst) view()
-        void seen.host.watching!(true)
+        // Its reads ended, whenever the disk lets them: the 2 minutes may count from them (#5790).
+        await seen.host.watching!(true)
         await vi.advanceTimersByTimeAsync(10 * MINUTE)
         asked(port)
         await vi.advanceTimersByTimeAsync(1_000)

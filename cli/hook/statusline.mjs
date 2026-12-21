@@ -188,16 +188,17 @@ async function main() {
     try { record(input, data) } catch { /* never in the way of the person's own line */ }
   }
   const command = ownCommand()
-  if (!command || refusedPath(bash)) process.exit(0)
+  if (!command || refusedPath(bash)) return
   // Through the shell, as Claude Code runs a status line command. No window on Windows, and no `detached`.
   const child = bash
     ? spawn(asGitBashRunsIt(command), { shell: bash, env: firstOnPath(process.env, dirname(bash)), stdio: ['pipe', 'inherit', 'inherit'], windowsHide: true })
     : spawn(command, { shell: true, stdio: ['pipe', 'inherit', 'inherit'], windowsHide: true })
-  child.on('error', () => process.exit(1))
-  child.on('exit', (code, signal) => process.exit(code ?? (signal ? 1 : 0)))
+  // The script ends by itself once the child is gone: Node's process.exit can hang for good (#5784).
+  child.on('error', () => { process.exitCode = 1 })
+  child.on('exit', (code, signal) => { process.exitCode = code ?? (signal ? 1 : 0) })
   // A command that does not read its input closes the pipe early.
   child.stdin.on('error', () => {})
   child.stdin.end(input)
 }
 
-main().catch(() => process.exit(0))
+main().catch(() => {})

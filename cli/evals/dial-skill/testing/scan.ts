@@ -28,7 +28,7 @@ export const LIST: List = {
     'seam.stock'],
   'lib/agents.ts': ['spawn(bin)', 'spawnGroup(cfg.claudeBin)', 'promisify(execFile)', "promisify(execFile)(join(st.root, 'bin', 'harness'))",
     "execFileSync('/usr/sbin/lsof') inherits", "execFileSync('/bin/sh') inherits", 'process.kill(pid)', 'process.kill(-pid)', 'process.kill(-child.pid)',
-    'process.env.CLAUDE_CONFIG_DIR', 'process.env[key]'],
+    'process.env.CLAUDE_CONFIG_DIR', 'process.env.JUDGE_CLAUDE_CONFIG_DIR', 'process.env[key]'],
   'lib/codex.ts': ['process.env.PATH'],
   'lib/codexExec.ts': ["execFileSync('/usr/sbin/lsof') inherits", "execFile('/usr/bin/caffeinate') inherits", 'seam.stub'],
   'lib/codexGuard.ts': [GIT],
@@ -64,7 +64,7 @@ export const LIST: List = {
   // The specs, with the real Codex and without.
   'agents.spec.ts': ['execFileSync(file) inherits', "execFileSync('mkfifo') inherits", 'execFileSync(bin) inherits', 'spawn(process.execPath) inherits',
     "spawnGroup('/bin/sleep')", "spawnGroup('/bin/sh')", 'process.kill(pid)', "require('node:child_process').spawn('/bin/sleep') inherits",
-    'require child_process'],
+    'require child_process', "vi.spyOn(process, 'cwd')"],
   'checks.login.real.spec.ts': PATH,
   'checks.login.spec.ts': [...PATH, ...KILL, 'process.kill(Number(pid))', "signal.call(process, pid, 'SIGKILL')", "signal.call(process, left[0]!, 'SIGKILL')", 'spawnSync(file)',
     'spawn(file)'],

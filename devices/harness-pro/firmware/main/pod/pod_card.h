@@ -25,7 +25,7 @@ void pod_card_glass_moved(pod_card_t *);                                    // c
 void pod_card_close(pod_model_t *, pod_card_t *, uint32_t now_ms, pod_card_res_t *);
 // A Notices row's tap: its page, opened by the person, so with no dead time.
 bool pod_card_open(pod_model_t *, pod_card_t *, const char *id, uint32_t now_ms, pod_card_res_t *); // false: row gone
-bool pod_card_needs(pod_model_t *, pod_card_t *, const ht_need_t *rows, int count, int total, uint32_t now_ms,
+bool pod_card_needs(pod_model_t *, pod_card_t *, const ht_need_t *rows, int count, uint32_t now_ms,
                     pod_card_res_t *);                                       // true: a row rings
 // Off: the screen closes, rows and texts go; text off: slots go.
 void pod_card_needs_on(pod_model_t *, pod_card_t *, bool needs, bool text, uint32_t now_ms, pod_card_res_t *);
@@ -53,7 +53,7 @@ const ht_need_t *pod_card_hit_page(const pod_model_t *, const char *hit_id); // 
 // True: the glass may change. NEED_ASIDE closes. NEED_IGNORE with c->ignore_on: the page's row leaves the list
 // (ht_needs_drop) and res->out is NEEDS_IGNORE("", row id); the page that follows came by itself, else the
 // screen closes; a hit drawn for another page clears nothing. Without c->ignore_on, or with no page, it closes as
-// NEED_ASIDE does. NEED_OPEN: a pane row of an agent the model holds closes, res->face names it (the owner opens its
+// NEED_ASIDE does. NEED_OPEN, and NEED_OPEN_ROOM alike: a pane row of an agent the model holds closes, res->face names it (the owner opens its
 // screen with its effect) and res->out is AGENT_OPEN(agent, "") for when that open emits none; any other page:
 // res->out = AGENT_OPEN(page agent, row id). NEED_REPLY: VOICE_BEGIN(agent, row) and the Reply records. NEED_CLARIFY:
 // CLARIFY(agent, row); pod_card_clarify starts the send. TALK: VOICE_END(reply agent, ""), once.

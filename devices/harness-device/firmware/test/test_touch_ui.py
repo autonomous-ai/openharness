@@ -372,7 +372,7 @@ static void dispatch(action_t a) {
     else if (a.kind == A_AGENTS) panes_action(a);                // ui_habitat.c's own: the pages open on the pane on the face
     else if (a.kind == A_INBOX) notice_open();
     else if (a.kind == A_HOME) home_action(a);
-    else if (a.kind == A_NEED || a.kind == A_NEED_ASIDE) needs_action(a);
+    else if (a.kind == A_NEED || a.kind == A_NEED_WHERE || a.kind == A_NEED_ASIDE) needs_action(a);
     else if (a.kind == A_NEED_SEND) { presses++; press = a; if (needs_speaks) needs_action(a); }
     else if (a.kind == A_DESKTOP) desktop_action(a);
     else if (a.kind == A_UP || a.kind == A_DOWN) page_action(a);
@@ -951,14 +951,14 @@ static void pane_notification_soak(void) {
             else ui_project_clear_all();
             break;
         case 10: {
-            // The Needs you rows (#4940): a frame of up to 8 from 64 ids (more than the dial remembers), some past the
+            // The Needs you rows (#4940): a frame of up to HT_NEEDS_MAX from 64 ids (more than the dial remembers), some past the
             // ones sent; the cable gone; the pill's door; back from the screen.
             unsigned what=(r>>16)&3; needs_ops[what]++;
             if(what==0) {
                 ht_need_t rows[HT_NEEDS_MAX]={0};
                 int count=(int)((r>>18)%(HT_NEEDS_MAX+1)), total=count+(int)((r>>22)%4);
                 for(int i=0;i<count;i++) {
-                    rows[i].kind=HT_NEED_CARD; rows[i].act=HT_NEED_VOICE; rows[i].ring=(r>>(24+i))&1;
+                    rows[i].kind=HT_NEED_CARD; rows[i].act=HT_NEED_VOICE; rows[i].ring=(r>>((24+i)&31))&1;
                     snprintf(rows[i].id,sizeof rows[i].id,"0000n%03u",((r>>8)+(unsigned)i*7)%64);
                     snprintf(rows[i].agent,sizeof rows[i].agent,"soak-%03u",((r>>8)+(unsigned)i)%256);
                     COPY(rows[i].text,"Which database should the retry queue use?");
@@ -1677,10 +1677,11 @@ static void needs_page_checks(const char *dir) {
     card.act=0; needs_show(&card,1,1); needs_portrait(dir,"needs-answer-in");
     r=drawn("Answer in Ghostty");
     assert(r && r->font==&ht_lv_inter_25.base && r->fg==color(0x8a8a99) && r->y==372 && abs(r->x+r->w/2-233)<=1);
-    assert(!pills() && s.hit_count==2 && target_of(A_NEED,0)->enabled);
+    assert(!pills() && s.hit_count==3 && target_of(A_NEED,0)->enabled && target_is(target_of(A_NEED_WHERE,0),60,352,346,78,true));
     card.kind=HT_NEED_WAIT; needs_show(&card,1,1); needs_page_holds(); assert(drawn("Answer in Ghostty") && !pills());
     card.kind=HT_NEED_PANE; COPY(card.where,"Harness"); needs_show(&card,1,1); needs_portrait(dir,"needs-tap");
     assert(drawn("Tap to open") && drawn("Tap to open")->y==372 && !drawn_anywhere("Answer in") && !pills());
+    assert(target_is(target_of(A_NEED_WHERE,0),60,352,346,78,true));
     card.kind=HT_NEED_CARD; card.where[0]=0; COPY(card.text,"Proceeding \xc2\xb7 Rename AuthGate everywhere? \xc2\xb7 Doing: rename");
     needs_show(&card,1,1); needs_portrait(dir,"needs-proceeding");
     assert(!drawn_anywhere("Answer in") && !drawn_anywhere("Tap to") && !pills() && s.hit_count==2);
@@ -1782,7 +1783,7 @@ static void needs_page_checks(const char *dir) {
     while(strlen(card.text)+3<sizeof card.text) strcat(card.text,"\xe1\xbb\x8b");   // ị: 7 px in Inter 30
     needs_show(&card,1,1); needs_page_holds(); runs_whole();
 
-    // Several: the page's own place among all there are, and an arrow on a side that has another.
+    // Several: the page's own place among those held, and an arrow on a side that has another.
     for(int i=0;i<HT_NEEDS_MAX;i++) {
         rows[i]=needs_card(); snprintf(rows[i].id,sizeof rows[i].id,"0000000%d",i);
         snprintf(rows[i].name,sizeof rows[i].name,"agent %d",i+1);
@@ -1801,8 +1802,9 @@ static void needs_page_checks(const char *dir) {
     assert(drawn("3/5") && voice_pill(97,"Reply",false) && clarify_pill("Clarify",false));
     ui_clarify_result(rows[1].id,"c-2",false,"Still sending."); needs_page_holds(); assert(drawn("3/5") && !drawn("Still sending."));
     ht_needs_turn(&needs,-1); needs_page_holds(); assert(drawn("Still sending.") && drawn("2/5"));
-    // More than the dial holds count too. The last page has no arrow on: there is no news.
-    needs_show(rows,8,999); ht_needs_turn(&needs,1); needs_page_holds(); assert(drawn("2/999"));
+    // What a swipe reaches, whatever an older daemon counts past it (#5826). The last page has no arrow on: there is no news.
+    needs_show(rows,8,50); ht_needs_turn(&needs,7); needs_page_holds(); assert(drawn("8/8") && !drawn("\xe2\x80\xba"));
+    needs_show(rows,HT_NEEDS_MAX,HT_NEEDS_MAX); ht_needs_turn(&needs,HT_NEEDS_MAX-1); needs_page_holds(); assert(drawn("20/20"));
     needs_show(rows,2,2); ht_needs_turn(&needs,1); needs_page_holds(); assert(drawn("2/2") && !drawn("\xe2\x80\xba"));
     ui_needs_replace(rows,1,1); needs_page_holds(); assert(drawn("agent 1") && !drawn_anywhere("1/1"));
     // Its runs stay in number while the pages slide, whatever buttons they have, and none leaves the glass.
@@ -2780,18 +2782,22 @@ static void needs_dead_checks(void) {
     // A finger already on its way: felt before the screen opened, and read by the screen after.
     needs_up("A",true); fake_ms=10003; habitat_touch(true,160,386,9996); assert(s.pressed<0);
     fake_ms=10075; habitat_touch(false,160,386,10071); assert(!presses && needs_page_is("a"));
-    // From the bell the person asked for it: it takes a finger at once. But not on a button the second tap of two on the bell,
-    // which is there under it by then (a page with Voice alone has it in the middle).
+    // From the bell the person asked for it: it takes a finger at once. But not on a button, or on
+    // where a page with none is answered, the second tap of two on the bell, which is there under it by then (a page with
+    // Voice alone has it in the middle).
     needs_up("a",false); needs_touch(10001,233,230); assert(desktop_opens==1);
     needs_up("a",false); needs_touch(10001,233,32); assert(s.view==HOME);
-    for(int door=0;door<2;door++) for(int act=1;act<3;act++) {
-        ht_need_t row=needs_card(); row.act=act==1 ? HT_NEED_VOICE : HT_NEED_VOICE|HT_NEED_CLARIFY;
+    for(int door=0;door<2;door++) for(int act=0;act<3;act++) {
+        ht_need_t row=needs_card(); row.act=act==0 ? 0 : act==1 ? HT_NEED_VOICE : HT_NEED_VOICE|HT_NEED_CLARIFY;
         needs_at(door ? SETTINGS : HOME); ui_needs_replace(&row,1,1); scene_take();
         if(door) { fake_ms=10075; dispatch((action_t){.kind=A_INBOX}); scene_take(); } else needs_touch(10000,233,420);
-        assert(needs_page_is("3fa91c2e")); int x=act==1 ? 233 : 300;
-        needs_touch(10275,x,420); assert(!presses && needs_page_is("3fa91c2e"));
-        needs_touch(10524,x,420); assert(!presses); needs_finger(true,x,420,10524); needs_finger(false,x,420,11600); assert(!presses);
-        needs_touch(10525+450,x,420); assert(presses==1 && press.value==(act==1 ? HT_NEED_VOICE : HT_NEED_CLARIFY));
+        assert(needs_page_is("3fa91c2e")); int x=act<2 ? 233 : 300;
+        needs_touch(10275,x,420); assert(!presses && !desktop_opens && needs_page_is("3fa91c2e"));
+        needs_touch(10524,x,420); assert(!presses && !desktop_opens);
+        needs_finger(true,x,420,10524); needs_finger(false,x,420,11600); assert(!presses && !desktop_opens);
+        needs_touch(10525+450,x,420);
+        if(!act) { assert(desktop_opens==1 && !presses && !strcmp(last_queued.text,"3fa91c2e")); continue; }
+        assert(presses==1 && press.value==(act==1 ? HT_NEED_VOICE : HT_NEED_CLARIFY));
     }
     // The bell that opens nothing, over a recording, holds no tap back.
     needs_at(HOME); needs_rows("a",10000); needs_touch(10000,233,220); assert(s.view==VOICE); fake_ms=10500; notice_open();
@@ -2930,6 +2936,16 @@ static void needs_under_finger_checks(void) {
         needs_touch(12000,at[spot][0],at[spot][1]);   // drawn by now
         assert(desktop_opens==(spot==0) && presses==(spot==1) && (spot || !strcmp(last_queued.text,"c")) && (spot!=1 || !strcmp(press.text,"c")));
     }
+    // Where it is answered opens the agent too: told to tap it, a person taps the words (#5823). A swipe that begins on
+    // them turns the page, or sets it aside, as one that begins beside them does.
+    ht_need_t told[2]={needs_card(),needs_card()};
+    told[0].act=0; COPY(told[1].id,"next");
+    needs_show(told,2,2); scene_take(); assert(drawn("Answer in Ghostty"));
+    needs_touch(60000,233,386);
+    assert(desktop_opens==1 && !strcmp(last_queued.text,told[0].id) && !presses && !starts);
+    needs_show(told,2,2); scene_take(); needs_turn_to("next"); needs_touch(60000,233,386); assert(!desktop_opens);   // not drawn yet
+    needs_show(told,2,2); scene_take(); needs_drag(60000,300,386,150,386); assert(needs_page_is("next") && !queued);
+    needs_show(told,2,2); scene_take(); needs_drag(60000,233,425,233,300); assert(s.view!=NEEDS && !queued);
     needs_up("ab",false); dispatch((action_t){.kind=A_NEED,.text="b"}); dispatch((action_t){.kind=A_NEED}); assert(!desktop_opens);
     view(HOME); dispatch((action_t){.kind=A_NEED,.text="a"}); dispatch((action_t){.kind=A_NEED_ASIDE}); assert(!desktop_opens && s.view==HOME);
     reset();
@@ -3434,12 +3450,13 @@ static bool faced(int agent) {
 }
 static bool clarify_back(void) { needs_closed(); return s.view==SETTINGS && s.offset==2 && s.active==1; }
 static void needs_clarify_checks(const char *dir) {
-    // A row with `v` alone has no target for it, and a press that names it there sends nothing; nor does a row with neither.
-    for(int act=0;act<2;act++) {
+    // A row with `v` alone has no target for it, and a press that names it there sends nothing; nor does a row with neither,
+    // where a tap opens its agent (#5823).
+    for(int act=0;act<2;act++) for(int touched=0;touched<2;touched++) {
         needs_at(SETTINGS); ht_need_t row=needs_card(); row.act=act ? HT_NEED_VOICE : 0;
         ui_needs_replace(&row,1,1); notice_open(); scene_take(); needs_speaks=true;
         assert(!target_of(A_NEED_SEND,HT_NEED_CLARIFY) && !drawn("Clarify"));
-        needs_touch(11000,380,386); assert(!presses);
+        if(touched) { needs_touch(11000,380,386); assert(!presses && desktop_opens==!act); continue; }
         dispatch((action_t){.kind=A_NEED_SEND,.value=HT_NEED_CLARIFY,.text="3fa91c2e"});
         assert(presses==1 && !queued && !needs.sending[0] && !needs.line_id[0] && needs_page_is("3fa91c2e"));
     }

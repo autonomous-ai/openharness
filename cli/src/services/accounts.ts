@@ -23,7 +23,7 @@ import { daemonFetch } from '../lib/localTransport.js'
 import { createAskByLabel, stillOn } from '../accounts/askByLabel.js'
 import { accountOf, createChoices, type Choice } from '../accounts/choices.js'
 import { accountMachines, isLinked } from '../accounts/computers.js'
-import { createCoreDoor, type CoreDoor } from '../accounts/coreDoor.js'
+import { createCoreDoor, type CoreDoor, type UsageAsked } from '../accounts/coreDoor.js'
 import { createEvents } from '../accounts/events.js'
 import { createExchange, type ExchangeDeps } from '../accounts/exchange.js'
 import { readSettings } from '../accounts/files.js'
@@ -324,20 +324,21 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   }
 
   /** Answers the records it changed, for the other computers. */
-  async function read(account: Account, fresh: boolean, failures: Failures): Promise<SharedAccount[]> {
-    const { id, engine } = account, { identity, changed } = await whoIs(account, fresh, failures)
+  async function read(account: Account, asked: UsageAsked | undefined, failures: Failures): Promise<SharedAccount[]> {
+    const { id, engine } = account, { identity, changed } = await whoIs(account, asked === 'fresh', failures)
     if (identity.state !== 'in') return changed
-    const usage = await failures.of('usage not read', door.usage(engine, id))
+    const usage = await failures.of('usage not read', door.usage(engine, id, asked))
     // The last report under that folder can be from before somebody else signed in there.
     if (usage?.key === identity.key) seen.set(id, { identity, windows: usage.windows })
     return changed
   }
 
-  /** Reads [accounts], one at a time of each engine, as its status commands run one at a time anyway. */
-  async function readAll(accounts: readonly Account[], failures: Failures, refresh?: unknown): Promise<void> {
+  /** Reads [accounts], one at a time of each engine, as its status commands run one at a time anyway. [asked]: how each one's
+   *  usage is asked for. */
+  async function readAll(accounts: readonly Account[], failures: Failures, asked: (account: Account) => UsageAsked | undefined): Promise<void> {
     await within(READ_WAIT_MS, Promise.all(ENGINES.map(async (engine) => {
       const shared: SharedAccount[] = []
-      for (const account of accounts) if (account.engine === engine) shared.push(...await read(account, account.id === refresh, failures))
+      for (const account of accounts) if (account.engine === engine) shared.push(...await read(account, asked(account), failures))
       exchange.send({ shared })
     })))
     await exchange.read()
@@ -363,7 +364,8 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
       // A core from before this can't move an agent: it rings as it always did. One that doesn't say may be able to.
       const moves = await failures.of('core not asked', door.moves())
       if (moves === false) return
-      await (fresh ??= freshen(failures, ASKED_FOR_STOP_MS).finally(() => { fresh = null }))
+      // By what is known: Claude Code's /usage is a run of seconds an account, and the switch reads the next one again.
+      await (fresh ??= freshen(failures, ASKED_FOR_STOP_MS, all, () => 'known').finally(() => { fresh = null }))
       failures.log()
     }
     // The old account's, in the copy that its switch made, or here again: that switch says which.
@@ -380,11 +382,11 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   /** What is chosen by, made new once for all the agents that stop together. */
   let fresh: Promise<void> | null = null
   /** The other computers are asked when they were asked longer ago than [askedMs]. */
-  async function freshen(failures: Failures, askedMs: number, accounts = all, refresh?: unknown): Promise<void> {
-    const asked = within(ASK_WAIT_MS, askOthers(askedMs))
+  async function freshen(failures: Failures, askedMs: number, accounts = all, usage: (account: Account) => UsageAsked | undefined = () => undefined): Promise<void> {
+    const others = within(ASK_WAIT_MS, askOthers(askedMs))
     await failures.of('folders not looked at', store.look())
-    await readAll(accounts(), failures, refresh)
-    await asked
+    await readAll(accounts(), failures, usage)
+    await others
   }
 
   /** What a tool's list has no word of, or an old one, is read once for all who ask at once. What comes after LABELS_WAIT_MS is in
@@ -515,7 +517,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
 
   async function list(refresh: unknown): Promise<Record<string, unknown>> {
     const failures = createFailures()
-    await freshen(failures, ASKED_MS, all, refresh)
+    await freshen(failures, ASKED_MS, all, (account) => account.id === refresh ? 'fresh' : undefined)
     return shown(failures)
   }
 
@@ -624,7 +626,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     // From memory, so that a name shows at once: only what nobody has read since the service started is.
     const failures = createFailures()
     const unread = all().filter((account) => !seen.has(account.id))
-    if (unread.length) await readAll(unread, failures)
+    if (unread.length) await readAll(unread, failures, () => undefined)
     return shown(failures)
   }
 
@@ -729,7 +731,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     rows: async () => eachOnce(await rows()), nameOf: (row) => core.agents.displayName(row),
     read: async (account) => {
       const failures = createFailures()
-      exchange.send({ shared: await read(account, false, failures) })
+      exchange.send({ shared: await read(account, undefined, failures) })
       failures.log()
     },
   })

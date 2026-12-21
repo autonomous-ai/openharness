@@ -100,7 +100,7 @@ bool pod_card_open(pod_model_t *m, pod_card_t *c, const char *id, uint32_t now_m
     return true;
 }
 
-bool pod_card_needs(pod_model_t *m, pod_card_t *c, const ht_need_t *rows, int count, int total, uint32_t now_ms,
+bool pod_card_needs(pod_model_t *m, pod_card_t *c, const ht_need_t *rows, int count, uint32_t now_ms,
                     pod_card_res_t *res)
 {
     res_clear(res);
@@ -110,7 +110,7 @@ bool pod_card_needs(pod_model_t *m, pod_card_t *c, const ht_need_t *rows, int co
     if (page) memcpy(shown, page->id, sizeof shown);
     // A Clarify's page is up. Never a Reply's: its scene is up, and the page is under it.
     const bool clarify = c->up && shown[0] && n->sending_kind == HT_NEED_CLARIFY && !strcmp(n->sending, shown);
-    const bool rings = pod_model_needs(m, rows, count, total, now_ms);
+    const bool rings = pod_model_needs(m, rows, count, now_ms);
     page = ht_needs_page(n);
     // A Reply's scene stays whatever the list does: its end says where it goes.
     if (c->up && !c->replying && (!page || page->state != HT_NEED_OPENED)) {   // no row may stand in its place
@@ -264,7 +264,8 @@ bool pod_card_act(pod_model_t *m, pod_card_t *c, pod_action_t action, const char
         if (!c->ignore_on || !ht_needs_page(n)) card_close(m, c, now_ms, res);   // an older daemon: the row stays, set aside
         else if (page) card_ignore(m, c, page, now_ms, res);                  // else drawn for another page: nothing
         return true;
-    case POD_A_NEED_OPEN: {
+    case POD_A_NEED_OPEN:
+    case POD_A_NEED_OPEN_ROOM: {
         if (!page) return true;
         // A pane question of an agent the owner holds opens its screen, as its Notices row's tap did before (Q4); any
         // other page stays, and its row id tells the daemon the tap moves no focus.

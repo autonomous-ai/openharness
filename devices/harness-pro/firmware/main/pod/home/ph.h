@@ -113,8 +113,7 @@ void ph_view_agent(pod_out_frame_t *, const pod_nav_t *, pod_model_t *, uint32_t
 // A new text of the same agent sets the frame's scroll back to 0.
 void ph_view_recap(pod_out_frame_t *, const pod_nav_t *, pod_model_t *, uint32_t now_ms);
 // Talk, in the room: only the pet and the agent's name (centred on top). Listening = the LISTEN scene at 2x, sending = the SEND scene at 2x. No bubbles, dots or wave;
-// one full-screen POD_A_TALK hit while listening. With the turn's words (nav->live, #5666): the pet at 1x on top and the words under it, the
-// confirmed in ink and the rest grey, three dots once stopped or batch; the final words in ink for POD_LIVE_FINAL_MS, then the sending scene.
+// one full-screen POD_A_TALK hit while listening.
 void ph_view_talk(pod_out_frame_t *, const pod_nav_t *, pod_model_t *, uint32_t now_ms);
 // Ms to its next change (ph_talk_scene_next_ms): a pet's LISTEN scene wakes every 33 ms frame (POD_PET_STEP_MS: its waves move with the
 // clock, and a frame costs ~3 ms on the Pro); a name without a pet, its effect's own steps; anything else the pet's next step, never
@@ -153,8 +152,6 @@ enum { PH_LETTER_OFF = 0xD9D3C9, PH_LETTER_OFF_INK = 0x6D665C };   // the letter
 // Greedy word wrap in ph_rg_36 within 572 px; a word wider than that breaks by width. Each line whole letters, at most
 // 127 B (a run's text), no leading space. At most `max` lines; the rest is dropped. Returns the count.
 int ph_need_layout(const char *text, ht_need_line_t *out, int max);
-// The same wrap within `width` px (Talk's words, ph_talk.c).
-int ph_wrap(const char *text, int width, ht_need_line_t *out, int max);
 // The letter at y `top` (100, or 146 under the daemon's line) whose text window is `window` px (HT_NEEDS_WINDOW,
 // HT_NEEDS_WINDOW_LINE or a menu's 2 * 46), its height min(n * 46, window) + 56, scrolled `scroll` px (clamped here): the rect, the lines
 // that meet the window, the cover rects (letter colour over the 28 px padding bands, the scene's ground 18 px beyond the
@@ -166,7 +163,7 @@ int ph_need_letter(ht_scene_t *, int top, int window, const char *text, const ht
 // Drawn by ph_render instead of the top frame while nav->card.up (mockup v3, frame 1). The page's row: its 44 px engine
 // logo at x 40 and the name after it (ph_sb_32, y 24..80; left, not centred: Diego, 12-18), cut to the room up to 16 px
 // short of k/N, or of Dismiss with one page; the name row's hit x 40..524), k/N (ph_sb_26, muted, on the name's row ending 16 px before
-// Dismiss) when total >= 2, Dismiss (#5603: a pill 156 x 56 at 540, 24 in Clarify's colours, `Dismiss` in ph_sb_26;
+// Dismiss) when count >= 2, Dismiss (#5603: a pill 156 x 56 at 540, 24 in Clarify's colours, `Dismiss` in ph_sb_26;
 // its hit the pill), the daemon's line at y 100..146 when
 // needs.line_id is the row's (the letter then from 146, window 326), the letter (the slot's whole text once held, laid out
 // once: its lines 0 -> laid out; else the row's line; eight lines, seven under the line, to y 528), and in the line under
@@ -178,16 +175,16 @@ int ph_need_letter(ht_scene_t *, int top, int window, const char *text, const ht
 // under it, its choices (640 x 76 from x 40, y 306, 88 apart, to 558; the picked one as Reply, the rest as Clarify,
 // labels in ph_sb_26 cut to 600 px), the daemon's line in the 46 px under them (its cell y 563..599, centred in 558..604),
 // and Send alone (x 215; `Sending` while its pick is on its way; no hit until a choice is picked); dimmed as the
-// buttons are. Hits, in this order (arg the page's index, id the row id): the letter and the
-// name row (POD_A_NEED_OPEN), the choices (POD_A_NEED_PICK, arg the choice's index), the buttons, Dismiss
-// (POD_A_NEED_IGNORE; no row: arg 0, no id). Writes m->needs_lines. While
+// buttons are. Hits, in this order (arg the page's index, id the row id): the name row and the letter (POD_A_NEED_OPEN),
+// with no `act` the room under the letter to y 688 (POD_A_NEED_OPEN_ROOM, #5823), the choices (POD_A_NEED_PICK, arg the
+// choice's index), the buttons, Dismiss (POD_A_NEED_IGNORE; no row: arg 0, no id). Writes m->needs_lines. While
 // card.replying: ph_talk_scene for the kept engine and name alone.
 void ph_view_need(pod_out_frame_t *, const pod_nav_t *, pod_model_t *, uint32_t now_ms);
 // The scene's while replying, else the age's next turnover (pod_age_next_ms; a day past 99 days), with no page a
 // minute.
 uint32_t ph_need_next_ms(const pod_nav_t *, const pod_model_t *, uint32_t now_ms);
 // The card's body for the page's row, all of the above from the daemon's line down (none: nothing, needs_lines 0). Hits: the
-// letter, then the buttons.
+// letter, then the buttons, or with none the room under the letter.
 void ph_need_body(pod_out_frame_t *, pod_model_t *);
 // t on one line within w px of f (control characters as spaces), cut with an ellipsis right after the last kept letter or word.
 void ph_fit(char *out, size_t cap, const char *t, const ht_pro_font_t *f, int w);

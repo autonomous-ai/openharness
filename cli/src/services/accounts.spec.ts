@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
@@ -55,6 +56,12 @@ const AWAY: Asker = { local: false, owner: true, accountOwner: true }
 let root = '', home = '', now = NOW
 /** What the account says of the automatic setting, as the daemon serves it. */
 let switchOn = false
+/** A case's own: whether it has ended, how often its service reached past that, by a part, a call back or a line, and how
+ *  often such a part threw [CaseOver] (#5855). */
+interface Case { over: boolean; late: number; thrown: number }
+let own: Case = { over: false, late: 0, thrown: 0 }
+/** The case whose service runs this: what it started, asked or was told, and all that came of it. */
+const serving = new AsyncLocalStorage<Case>()
 let logged: string[] = []
 /** The product counts asked for, in order. */
 let counted: string[] = []
@@ -64,6 +71,8 @@ let people: Record<string, Identity>, usage: Record<string, { key: string; windo
 let stands: SignInStands
 /** The identities asked for, by the folder's name, with whether afresh. */
 let asked: [string, boolean][]
+/** The usage asked for, by the account's id, with whether afresh. */
+let usageAsked: [string, string | undefined][]
 /** The person's other computer: what it was sent, and what it answers. Null: it is off. */
 let other: { sent: Json[]; answer: (() => Promise<Json>) | null }
 
@@ -71,11 +80,14 @@ beforeEach(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), 'accounts-service-')))
   home = join(root, 'home')
   mkdirSync(home); mkdirSync(join(root, 'data'), { mode: 0o700 })
-  now = NOW; switchOn = false; logged = []; counted = []; real.elsewhere = async () => false; people = {}; usage = {}; asked = []; stands = 'none'
+  own = { over: false, late: 0, thrown: 0 }
+  turns = NONE_FOLLOWED
+  now = NOW; switchOn = false; logged = []; counted = []; real.elsewhere = async () => false; people = {}; usage = {}; asked = []; usageAsked = []; stands = 'none'
   other = { sent: [], answer: null }
-  for (const level of ['log', 'info', 'warn', 'error'] as const) vi.spyOn(console, level).mockImplementation((...line) => { logged.push(line.map(String).join(' ')) })
+  for (const level of LEVELS) vi.spyOn(console, level).mockImplementation((...line) => { if (!isLate()) logged.push(line.map(String).join(' ')) })
 })
 afterEach(() => {
+  own.over = true
   vi.useRealTimers()
   vi.restoreAllMocks()
   // A choice still being made as its case ends may write once more.
@@ -99,12 +111,79 @@ const link = (name: string): void => { linkClaudeProfile(folder(name), '') }
 
 /** The daemon's part in a switch, where a case doesn't say otherwise: an idle agent, and everything asked of it is done. */
 const IDLE: Look = { state: 'idle', dialog: null, commands: 0 }
-const CORE: Pick<AccountsDeps['door'], 'moves' | 'look' | 'settled' | 'closeLimitMenu' | 'waitAtLimitMenu' | 'restart' | 'say'> = {
+const CORE: Pick<AccountsDeps['door'], 'moves' | 'look' | 'settled' | 'rested' | 'closeLimitMenu' | 'waitAtLimitMenu' | 'restart' | 'say'> = {
   moves: async () => true, look: async () => IDLE, settled: async () => IDLE, closeLimitMenu: async () => false, waitAtLimitMenu: async () => false,
+  // A switch that waits goes on at its agent's turn's end here, as its looks are followed in the switcher's own spec.
+  rested: (_row, signal) => new Promise((_, reject) => { signal.addEventListener('abort', () => { reject(signal.reason) }, { once: true }) }),
   restart: async ({ sessionId }) => ({ ran: 'new', sessionId }), say: async () => 'taken',
 }
+/** What a late part that returns no promise throws: it can't stall its old service's step, so it ends it. */
+class CaseOver extends Error {}
+// Such a throw surfaces where the old service doesn't catch it, as the next case runs or after the file: it is dropped here.
+// Vitest reports what reaches no listener but its own, so anything else is handed back to it. Never taken off: an old
+// service's timer can fire after the file's last case.
+for (const event of ['uncaughtException', 'unhandledRejection'] as const) {
+  const drop = (error: unknown, ...rest: unknown[]): void => {
+    if (error instanceof CaseOver) return
+    process.off(event, drop)
+    try { Reflect.apply(process.emit, process, [event, error, ...rest]) } finally { process.on(event, drop) }
+  }
+  process.on(event, drop)
+}
+const LEVELS = ['log', 'info', 'warn', 'error'] as const
+/** Whether this runs for a service whose case is over, as its timers fire and its files answer: what it logs then is none
+ *  of any case's, and is only counted. */
+function isLate(): boolean {
+  const of = serving.getStore()
+  if (of?.over) of.late++
+  return of?.over === true
+}
+// Under each case's spy, for the time between cases, when a line goes to the console itself. Never taken off either.
+for (const level of LEVELS) {
+  const shown = console[level]
+  console[level] = (...line: unknown[]) => { if (!isLate()) shown(...line) }
+}
+/** [value] as a service is given it, every part of it answering only while case [of] runs: the service is never stopped,
+ *  and a part it calls after that case, or an answer that comes after it, would reach the next case's root, `turns` and
+ *  fakes (#5855). Such a call or answer is counted, and gets a promise that never settles, so the service stops at that
+ *  step; a part that returned no promise in its case throws [CaseOver] instead. One never called in its case is taken for
+ *  one that returns a promise, as nearly all do. */
+function guarded<T>(of: Case, value: T): T {
+  const late = <A>(): Promise<A> => { of.late++; return new Promise<A>(() => {}) }
+  if (value instanceof Promise) {
+    return value.then((answer: unknown) => of.over ? late() : guarded(of, answer), (error: unknown) => {
+      if (of.over) return late()
+      throw error
+    }) as T
+  }
+  if (typeof value === 'function') {
+    let sync = false
+    return ((...args: unknown[]) => {
+      if (of.over && sync) { of.late++; of.thrown++; throw new CaseOver() }
+      if (of.over) return late()
+      // What the service gives it to call back, as the end of a turn, runs as the service's own, whoever calls it.
+      const answer: unknown = value(...args.map((arg) => typeof arg === 'function' ? calledBack(of, arg as (...args: unknown[]) => unknown) : arg))
+      sync = !(answer instanceof Promise)
+      return guarded(of, answer)
+    }) as T
+  }
+  if (value !== null && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype) {
+    return Object.fromEntries(Object.entries(value).map(([key, part]) => [key, guarded(of, part)])) as T
+  }
+  return value
+}
+/** [back], which a service gave one of its parts, run as that service's own; never once its case is over. */
+const calledBack = (of: Case, back: (...args: unknown[]) => unknown) => (...args: unknown[]): unknown => {
+  if (!of.over) return serving.run(of, () => back(...args))
+  of.late++
+}
+/** The first case's restart, which the second answers, and that case's own (#5855). Set by those two cases alone. */
+let held: { release(): void; root: string; case: Case; rowsAfter: number; tell: Service['tell'] } | undefined
 /** Whom the service follows for the end of a turn, and that end. */
 let turns: { agentIds: string[]; end(agentId: string): void; answered(agentId: string): void }
+/** Each case's own: one left from the last case would end a turn on that case's service. */
+const noneFollows = (): never => { throw new Error('no service of this case follows turns') }
+const NONE_FOLLOWED: typeof turns = { agentIds: [], end: noneFollows, answered: noneFollows }
 
 interface Service {
   ask(type: string, payload?: Json, asker?: Asker, closed?: AbortSignal): Promise<Json>
@@ -123,8 +202,8 @@ function started(over: Partial<AccountsDeps> = {}, machineId = '', put?: CoreApi
   let tell: (event: AgentLife) => void = () => {}
   const published: Service['published'] = []
   // Its own test's: one that ends late is none of the next test's.
-  const into = counted
-  const requests: ServiceRequests = startAccounts(
+  const into = counted, mine = own
+  const requests: ServiceRequests = serving.run(mine, () => startAccounts(
     fakeCore({ dataDir: join(root, 'data'), daemon: { machineId: () => machineId }, count: (metric) => { into.push(metric) }, agents: {
       follow: (listener, options) => { expect(options).toEqual({ each: true, frames: true }); tell = listener; return () => {} },
       publishFrame: (session, fields) => {
@@ -134,7 +213,7 @@ function started(over: Partial<AccountsDeps> = {}, machineId = '', put?: CoreApi
         if (JSON.stringify(was) !== JSON.stringify(fields)) published.push([session.agentId, JSON.parse(JSON.stringify(fields)) as Json])
       },
     } }),
-    {
+    guarded(mine, {
       home, now: () => now, env: async () => ({ PATH: '' }), shellAnswers: async () => true, switchAccounts: async () => switchOn,
       identities: { read: async (account, fresh = false) => {
         asked.push([nameOf(account), fresh])
@@ -142,7 +221,10 @@ function started(over: Partial<AccountsDeps> = {}, machineId = '', put?: CoreApi
       } },
       door: {
         link: async (_engine, path) => { linkClaudeProfile(path, machineId); return { path } },
-        usage: async (_engine, id) => usage[Object.keys(usage).find((name) => idOf(name, machineId) === id) ?? ''] ?? null,
+        usage: async (_engine, id, asked) => {
+          usageAsked.push([id, asked])
+          return usage[Object.keys(usage).find((name) => idOf(name, machineId) === id) ?? ''] ?? null
+        },
         endSignIn: async () => {},
         signInStands: async () => stands,
         ...CORE,
@@ -160,8 +242,11 @@ function started(over: Partial<AccountsDeps> = {}, machineId = '', put?: CoreApi
         close: () => {},
       })) as unknown as ExchangeDeps['open'],
       ...over,
-    })
-  return { ask: async (type, payload = {}, asker = HERE, closed) => await requests[type]!(payload, asker, closed) as Json, tell: (event) => tell(event), published }
+    })))
+  return {
+    ask: async (type, payload = {}, asker = HERE, closed) => await serving.run(mine, () => requests[type]!(payload, asker, closed)) as Json,
+    tell: (event) => { serving.run(mine, () => { tell(event) }) }, published,
+  }
 }
 const idOf = (name: string, machineId = ''): string => name.endsWith(' default')
   ? profileId(machineId, name.split(' ')[0] as AccountEngine, 'default') : profileId(machineId, 'claude', join(home, name))
@@ -209,6 +294,11 @@ describe('the list', () => {
     const service = started()
     await list(service, { refresh: idOf('work') })
     expect(asked).toEqual(expect.arrayContaining([['claude default', false], ['work', true], ['codex default', false]]))
+    // Claude Code's own /usage, which stands 5 minutes, is asked again for that account alone (#5807).
+    people = { 'claude default': signedIn(W), work: signedIn(X) }
+    usageAsked = []
+    await list(service, { refresh: idOf('work') })
+    expect(usageAsked).toEqual(expect.arrayContaining([[idOf('claude default'), undefined], [idOf('work'), 'fresh']]))
   })
 
   it('keeps the key of one signed out, shows it no usage, and changes nothing for one it could not ask', async () => {
@@ -820,6 +910,25 @@ describe('an agent that stops at its limit', () => {
     // The next look at the same agent has nothing new.
     service.tell({ kind: 'running', session: row({ model: 'claude-opus-5-5' }) })
     expect(service.published).toHaveLength(1)
+  })
+
+  // Claude Code's own /usage may take 1-10 s an account, read one after another: the offer doesn't wait for it, and the switch
+  // reads the account it goes to again anyway (accounts/switcher.ts `afresh`).
+  it('is offered by what is known, with no engine asked for its usage meanwhile (#5807)', async () => {
+    let stopping = false
+    const asked: Array<string | undefined> = []
+    const read: AccountsDeps['door']['usage'] = async (_engine, id, how) => {
+      if (stopping) asked.push(how)
+      if (stopping && how !== 'known') return new Promise<never>(() => {})
+      return usage[Object.keys(usage).find((name) => idOf(name) === id) ?? ''] ?? null
+    }
+    const service = up({ door: door({ usage: read }) })
+    await list(service)
+    stopping = true
+    stop(service)
+    await soon(() => expect(service.published).toEqual([['one', { accountState: offered() }]]))
+    expect(asked.length).toBeGreaterThan(0)
+    expect(new Set(asked)).toEqual(new Set(['known']))
   })
 
   describe('the dials are told', () => {
@@ -2502,6 +2611,44 @@ describe('an agent that stops at its limit', () => {
         })
       })
     })
+
+    // A case's service is never stopped, as it lives as long as the daemon in the product: what it does once its case is
+    // over must be none of the next case's (#5855). The first case leaves its switch at the restart for the second to answer.
+    describe('whose case ends while it is under way', () => {
+      it('is left at its restart', async () => {
+        let release!: () => void
+        const answered = new Promise<void>((resolve) => { release = resolve })
+        const mine = own
+        instead = [async () => { await answered; return { ran: 'new', sessionId: SESSION } }]
+        expect(await tap(await offeredOne({ rows: async () => { if (mine.over) held!.rowsAfter++; return [agent] } }))).toEqual({ ok: true })
+        await soon(() => expect(restarts).toHaveLength(1))
+        held = { release, root, case: own, rowsAfter: 0, tell: service.tell }
+      })
+
+      it('goes no further there once the next case runs, and reaches none of what is that case\'s', async () => {
+        const first = held!
+        expect(await tap(await offeredOne())).toEqual({ ok: true })
+        await soon(() => expect(last()).toMatchObject({ show: 'moved' }))
+        await soon(() => expect(turns.agentIds).toEqual(['one']))
+        const mine = turns, lines = [...logged], told = [...said], asked = restarts.length, late = first.case.late
+        first.release()
+        // Either it went on, or its restart's answer was held as late.
+        await soon(() => expect(turns !== mine || logged.length > lines.length || said.length > told.length || first.case.late > late).toBe(true))
+        expect(turns).toBe(mine)
+        expect(logged).toEqual(lines)
+        expect([said, restarts.length, first.rowsAfter]).toEqual([told, asked, 0])
+        expect(existsSync(first.root)).toBe(false)
+        expect(first.case.late).toBeGreaterThan(late)
+        // The core tells it of the agent there, and it reads its clock, which answered at once in its case: that step ends.
+        const thrown = first.case.thrown
+        expect(() => { first.tell({ kind: 'running', session: agent }) }).toThrow(CaseOver)
+        expect(first.case.thrown).toBe(thrown + 1)
+        expect([turns, logged]).toEqual([mine, lines])
+        // Its turn there ends on its own switch.
+        turns.end('one')
+        await soon(() => expect(last()).toBeUndefined())
+      })
+    })
   })
 
   it('agents that can\'t be read as it starts lose nothing that is kept for them', async () => {
@@ -2565,7 +2712,7 @@ describe('the list by label, for the tools of the person\'s agents', () => {
       { label: 'Work', state: 'ready', fiveHour: { usedPercent: 40 }, week: { usedPercent: 61 }, newAgents: false },
     ])
     expect(away).toMatchObject({ labels: true, engines: [{ engine: 'claude', accounts }, { engine: 'codex', accounts: [{ label: 'System default', state: 'signed_out' }] }] })
-    const isDefault = ['claude', idOf('claude default')], isWork = ['claude', idOf('work')]
+    const isDefault = ['claude', idOf('claude default'), undefined], isWork = ['claude', idOf('work'), undefined]
     expect([asked.sort(), asks.mock.calls]).toEqual([[['claude default', false], ['codex default', false], ['work', false]], [isDefault, isWork]])
     usage.work = { key: X, windows: [read(44, NOW + MINUTE / 2)] }
     asks.mockClear(); now += MINUTE / 2 - 1

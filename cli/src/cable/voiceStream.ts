@@ -3,7 +3,7 @@ import { WebSocket, type RawData } from 'ws'
 import { DeviceLine } from './deviceLine.js'
 import { FrameLevels, voiceOf } from './voiceGain.js'
 import { VoiceLevel } from './voiceLevel.js'
-import { recordingRate, VoiceSegments, type AgainEnd, type RecordingLevel, type SegmentCounts, type SegmentTimer,
+import { raisesAny, recordingRate, VoiceSegments, type AgainEnd, type RecordingLevel, type SegmentCounts, type SegmentTimer,
   type SegmentTranscriber, type VoiceRecording } from './voiceSegments.js'
 
 /** The backend's streaming speech socket (backend/src/lib/voiceStreamWs.ts). */
@@ -15,16 +15,16 @@ export const STREAM_OPEN_MS = 3_000
 export const STREAM_READY_MS = 4_000
 /** From voice.end to a whole `done`. The backend's own finalize wait is 2 s, so a whole done lands before this. */
 export const STREAM_FINAL_MS = 2_500
-/** At most one `voice.partial` per this. */
-export const PARTIAL_EVERY_MS = 200
-/** A partial's text: the Pro's buffer is 512 bytes. */
-export const PARTIAL_TEXT_MAX_BYTES = 400
-/** How far past the cut the front looks for a word's start. */
-const WORD_REACH_BYTES = 40
-/** The fallback's longest clip, the route's FALLBACK_MAX_MS: a longer one is not sent again. */
-const AGAIN_MAX_SECONDS = 60
+/** The longest and the largest clip the backend's fallback takes (FALLBACK_MAX_MS, and FALLBACK_MAX_BYTES past its room
+ *  for the header, in backend/src/routes/voice.ts): voiceStream.spec.ts fails when they differ. Past either the route
+ *  would ask Deepgram, which the stream already did, so the clip is not sent again. */
+export const AGAIN_MAX_SECONDS = 305
+export const AGAIN_MAX_BYTES = AGAIN_MAX_SECONDS * 16_000 * 2
 /** The word lags a turn keeps for its p50: about 25 minutes of partials, past the 615 s a turn may run. */
 const LAGS_MAX = 2_048
+/** The confirmed words a turn may hold, in characters: over 100 a second for all of its 615 s, where fast speech is about
+ *  30, so only a broken backend passes it. */
+const CONFIRMED_MAX = 64 * 1024
 /** The backend's frames: a result's text is at most 4 KB. */
 const MAX_PAYLOAD = 64 * 1024
 
@@ -35,89 +35,19 @@ const STREAM_CODES: ReadonlySet<string> = new Set(['DAILY_VOICE_LIMIT_REACHED', 
 /** Where a recording streams, and the account's sign-in it carries as its first subprotocol (cableHost.ts). */
 export interface VoiceStreamDial { url: string; token(options?: { force?: boolean; failedToken?: string }): Promise<string> }
 
-export type PartialState = 'live' | 'batch'
-/** What the Pro shows while the person talks: `text` the confirmed words, then the interim ones; `stable` the UTF-8
- *  bytes of it that are confirmed; `cut` when older words were dropped from the front; `batch` once the stream failed
- *  and today's path took over (design §5.2). */
-export interface PartialView { text: string; stable: number; cut: boolean; state: PartialState }
-
-/**
- * The words on the Pro's glass: NFC, so its precomposed Vietnamese letters match, and at most 400 UTF-8 bytes, cut from
- * the front at a word (at a character in a run with no space, Japanese's or an emoji's). `stable` falls between
- * characters, as the confirmed text ends on one.
- */
-export function partialView(confirmed: string, interim: string, joiner: string, state: PartialState): PartialView {
-  // Normalised whole: a combining mark that opens the interim words joins the confirmed letter before it, which is then
-  // no longer confirmed as it reads.
-  const whole = (confirmed && interim ? confirmed + joiner + interim : confirmed || interim).normalize('NFC')
-  const head = confirmed.normalize('NFC')
-  let same = 0
-  while (same < head.length && head.charCodeAt(same) === whole.charCodeAt(same)) same++
-  if (same < head.length && same > 0 && /[\ud800-\udbff]/.test(whole[same - 1]!)) same--
-  const headBytes = Buffer.byteLength(whole.slice(0, same))
-  const bytes = Buffer.from(whole)
-  if (bytes.length <= PARTIAL_TEXT_MAX_BYTES) return { text: whole, stable: headBytes, cut: false, state }
-  let from = bytes.length - PARTIAL_TEXT_MAX_BYTES
-  while ((bytes[from]! & 0xc0) === 0x80) from++
-  // To the next word only when it starts close by: a long run with no space (Japanese, a path) is cut at a character.
-  if (bytes[from - 1] !== 0x20) {
-    const space = bytes.subarray(from, from + WORD_REACH_BYTES).indexOf(0x20)
-    if (space !== -1 && from + space + 1 < bytes.length) from += space + 1
-  }
-  while (bytes[from] === 0x20) from++
-  return { text: bytes.subarray(from).toString('utf8'), stable: Math.max(0, headBytes - from), cut: true, state }
-}
-
-/** One view per change, at most one per PARTIAL_EVERY_MS: the newest waits for its turn, and an older one waiting is
- *  dropped for it. */
-class PartialPacer {
-  private last?: PartialView
-  private lastAt = -Infinity
-  private waiting?: PartialView
-  private handle?: unknown
-  private stopped = false
-
-  constructor(private readonly timer: SegmentTimer, private readonly now: () => number,
-    private readonly show: (view: PartialView) => void) {}
-
-  offer(view: PartialView): void {
-    if (this.stopped) return
-    this.waiting = view
-    if (this.handle !== undefined) return
-    const wait = this.lastAt + PARTIAL_EVERY_MS - this.now()
-    if (wait <= 0) this.flush()
-    else this.handle = this.timer.set(() => { this.handle = undefined; this.flush() }, wait)
-  }
-
-  stop(): void {
-    this.stopped = true
-    if (this.handle !== undefined) this.timer.clear(this.handle)
-    this.handle = undefined
-  }
-
-  private flush(): void {
-    const view = this.waiting
-    this.waiting = undefined
-    const last = this.last
-    if (!view || this.stopped || (last && last.text === view.text && last.stable === view.stable &&
-      last.cut === view.cut && last.state === view.state)) return
-    this.last = view
-    this.lastAt = this.now()
-    this.show(view)
-  }
-}
-
 type Phase = 'opening' | 'live' | 'done' | 'gone'
 type StreamEnd = 'done' | 'batch' | 'again' | 'error'
 
 /**
- * One Pro Talk turn streamed to the backend as it is spoken (#5666, design §5.3, §5.4): the words show while the person
- * talks, and the final text is one finalize round trip after the tap that stops.
+ * One Pro Talk turn or Reply streamed to the backend as it is spoken (#5666, design §5.3, §5.4): the final text is one
+ * finalize round trip after the tap that stops. The Pro is shown no words as they come: it keeps its own Listening
+ * screen (#5804).
  *
  * The audio is kept as it came, so when the stream cannot give a final it trusts (it would not open, dropped, said an
  * error, or no whole `done` came within 2.5 s of the end), the words it confirmed stay, and only the audio after the
- * last of them goes to a fresh VoiceSegments, today's path, with the chunks still to come. A day's quota spent or the
- * rate limit ends the turn in today's words instead: today's path would be refused the same way.
+ * last of them goes to a fresh VoiceSegments, today's path, with the chunks still to come. So does a quiet recording a
+ * whole `done` had no words for, all of it: today's path raises it, and the stream sent it as it came. A day's quota
+ * spent ends the turn in today's words instead: today's path would be refused the same way.
  */
 export class VoiceStream implements VoiceRecording {
   private readonly rate: number
@@ -128,7 +58,6 @@ export class VoiceStream implements VoiceRecording {
   private readonly timer: SegmentTimer
   private readonly now: () => number
   private readonly log: (line: string) => void
-  private readonly pacer: PartialPacer
   /** The recording as it came: what a takeover and again() send. Bounded by the session's VOICE_MAX_BYTES. */
   private chunks: Buffer[] = []
   private bytes = 0
@@ -146,11 +75,8 @@ export class VoiceStream implements VoiceRecording {
   /** The words Deepgram confirmed, joined, and where the last of them ends in the audio, in ms. */
   private confirmed = ''
   private confirmedMs = 0
-  private interim = ''
-  /** A partial has been offered to the Pro: a takeover shows its state then. */
-  private shownAny = false
   private batch?: VoiceSegments
-  /** The quota's or the rate limit's words, said at the end. */
+  /** The spent day's words, said at the end. */
   private refusal?: DeviceLine
   private finishing = false
   private waiting?: { resolve(text: string): void; reject(error: unknown): void }
@@ -170,14 +96,13 @@ export class VoiceStream implements VoiceRecording {
   private firstMs?: number
   private finalMs?: number
   private partials = 0
-  private shown = 0
   private readonly lags: number[] = []
   private end?: StreamEnd
   private kind = 'none'
   private reported = false
 
   constructor(options: { rate: number; lang: string; dial: VoiceStreamDial; transcribe: SegmentTranscriber;
-    timer: SegmentTimer; now?: () => number; onPartial(view: PartialView): void; log(line: string): void }) {
+    timer: SegmentTimer; now?: () => number; log(line: string): void }) {
     this.rate = recordingRate(options.rate)
     this.lang = options.lang
     // As VoiceSegments joins its texts: Japanese is written without spaces between words.
@@ -187,7 +112,6 @@ export class VoiceStream implements VoiceRecording {
     this.timer = options.timer
     this.now = options.now ?? (() => performance.now())
     this.log = options.log
-    this.pacer = new PartialPacer(this.timer, this.now, view => { this.shown++; options.onPartial(view) })
     this.startedAt = this.now()
     // Opened at once, so the first audio does not wait for it.
     this.open()
@@ -229,7 +153,6 @@ export class VoiceStream implements VoiceRecording {
     }
     this.leave()
     this.clearFinal()
-    this.pacer.stop()
     this.batch?.abort()
     this.againController?.abort()
     this.fail(new DOMException('Voice recording cancelled', 'AbortError'))
@@ -246,14 +169,15 @@ export class VoiceStream implements VoiceRecording {
 
   /**
    * After a whole `done` with no words for speech the gate heard: the kept clip, as it came, to the backend's fallback
-   * transcriber, since the stream has tried Deepgram already (design §5.3). Once, for a clip of 60 s at most. A
+   * transcriber, since the stream has tried Deepgram already (design §5.3). Once, for a clip the fallback takes. A
    * takeover's is today's path's own.
    */
   again(ms: number): Promise<{ text: string; end: AgainEnd }> | undefined {
     if (this.batch) return this.batch.again(ms)
     const used = this.againUsed
     this.againUsed = true
-    if (used || !this.emptyDone || this.aborted || ms <= 0 || this.bytes > AGAIN_MAX_SECONDS * this.rate * 2) return undefined
+    if (used || !this.emptyDone || this.aborted || ms <= 0 ||
+      this.bytes > Math.min(AGAIN_MAX_SECONDS * this.rate * 2, AGAIN_MAX_BYTES)) return undefined
     this.retries = 1
     this.end = 'again'
     const pcm = this.clip()
@@ -320,8 +244,6 @@ export class VoiceStream implements VoiceRecording {
       this.refreshed = true
       this.clearOpening()
       this.open()
-    } else if (status === 429) {
-      this.refuse(new DeviceLine('quota'), 'http429')
     } else if (this.phase === 'opening' || this.phase === 'live') {
       this.takeOver(status ? `http${status}` : this.phase === 'opening' ? 'unopened' : 'dropped')
     }
@@ -340,11 +262,16 @@ export class VoiceStream implements VoiceRecording {
     if (frame.type === 'done' && this.phase === 'live') {
       if (!this.finishing) return this.takeOver('unknown')
       if (frame.partial === true) return this.takeOver('partial')
+      const text = typeof frame.text === 'string' ? frame.text.trim() : ''
+      // A quiet voice, which today's path would raise. Once: the takeover hears no later frame, and again() is for speech
+      // the gate heard. It raises nothing under a second, and VoiceSegments sends no such recording the gate heard
+      // nothing in. Read only here, so a turn with words, or speech the gate heard, does not pay for it.
+      if (!text && !this.level().heard && raisesAny(this.clip(), this.rate)) return this.takeOver('quiet')
       this.phase = 'done'
-      this.emptyDone = typeof frame.text !== 'string' || !frame.text.trim()
+      this.emptyDone = !text
       this.end = 'done'
       this.leave()
-      return this.settle(typeof frame.text === 'string' ? frame.text.trim() : '')
+      return this.settle(text)
     }
     if (frame.type === 'error') {
       const code = typeof frame.code === 'string' && STREAM_CODES.has(frame.code) ? frame.code : 'unknown'
@@ -373,24 +300,20 @@ export class VoiceStream implements VoiceRecording {
       if (text && this.firstMs === undefined) this.firstMs = at - this.firstChunkAt
       if (endMs !== undefined && this.lags.length < LAGS_MAX) this.lags.push(at - (this.firstChunkAt + endMs))
     }
-    if (frame.final === true) {
-      if (text) this.confirmed = this.confirmed ? this.confirmed + this.joiner + text : text
-      if (endMs !== undefined) this.confirmedMs = Math.max(this.confirmedMs, endMs)
-      this.interim = ''
-    } else {
-      this.interim = text
+    if (frame.final !== true) return
+    if (text) this.confirmed = this.confirmed ? this.confirmed + this.joiner + text : text
+    if (this.confirmed.length > CONFIRMED_MAX) {
+      // No word of such a stream is trusted, nor where one ends: today's path hears the whole recording.
+      this.confirmed = ''
+      this.confirmedMs = 0
+      return this.takeOver('unknown')
     }
-    this.show('live')
-  }
-
-  private show(state: PartialState): void {
-    this.shownAny = true
-    this.pacer.offer(partialView(this.confirmed, this.interim, this.joiner, state))
+    if (endMs !== undefined) this.confirmedMs = Math.max(this.confirmedMs, endMs)
   }
 
   /**
-   * The stream gave no final it can trust: close it and hear nothing more from it, tell the Pro, and hand the audio after
-   * the last confirmed word, and the chunks still to come, to today's path (design §5.4).
+   * The stream gave no final it can trust: close it and hear nothing more from it, and hand the audio after the last
+   * confirmed word, and the chunks still to come, to today's path (design §5.4).
    */
   private takeOver(kind: string): void {
     if (this.phase === 'done' || this.phase === 'gone' || this.aborted) return
@@ -399,7 +322,6 @@ export class VoiceStream implements VoiceRecording {
     this.kind = kind
     this.leave()
     this.clearFinal()
-    if (this.shownAny) this.show('batch')
     // After confirmed words, a short quiet rest may still hold the last of them (from 250 ms: VoiceSegments).
     const batch = new VoiceSegments({ rate: this.rate, lang: this.lang, transcribe: this.transcribe, timer: this.timer,
       afterWords: this.confirmed !== '' })
@@ -433,7 +355,6 @@ export class VoiceStream implements VoiceRecording {
     if (this.settled || !this.waiting) return
     this.settled = true
     this.clearFinal()
-    this.pacer.stop()
     this.finalMs = this.now() - this.endAt
     this.waiting.resolve(text)
   }
@@ -442,7 +363,6 @@ export class VoiceStream implements VoiceRecording {
     if (this.settled || !this.waiting) return
     this.settled = true
     this.clearFinal()
-    this.pacer.stop()
     this.finalMs = this.now() - this.endAt
     this.waiting.reject(error)
   }
@@ -496,7 +416,7 @@ export class VoiceStream implements VoiceRecording {
     const ms = (value: number | undefined) => value === undefined ? '-' : String(Math.round(value))
     const lags = [...this.lags].sort((a, b) => a - b)
     this.log(`cable: voice stream open=${ms(this.openMs)} first=${ms(this.firstMs)} ` +
-      `lag=${ms(lags[Math.floor(lags.length / 2)])} partials=${this.partials} shown=${this.shown} ` +
+      `lag=${ms(lags[Math.floor(lags.length / 2)])} partials=${this.partials} ` +
       `final=${ms(this.finalMs)} end=${this.end ?? 'error'} kind=${this.kind}`)
   }
 }

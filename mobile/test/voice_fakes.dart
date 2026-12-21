@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart' show CancelToken;
@@ -38,47 +37,20 @@ class FakeVoiceRecorder implements VoiceRecorder {
   /// The system takes the microphone: a call answered, Siri.
   void interrupt() => _onInterrupted?.call();
 
-  /// [ms] of 16 kHz mono speech peaking at [amplitude] — speech-loud by default,
-  /// silence at 0 — shaped as speech is: syllables of 200 ms with 40 ms gaps
-  /// between them at a hundredth of the level. With [noise], room noise at that
-  /// RMS dBFS under it.
-  void speak(int ms, {int amplitude = 9000, double? noise}) {
+  /// [ms] of 16 kHz mono audio peaking at [amplitude]: speech-loud by default, silence at 0.
+  void speak(int ms, {int amplitude = 9000}) {
     final samples = ms * rate ~/ 1000;
-    final syllable = rate * 240 ~/ 1000;
-    final voiced = rate * 200 ~/ 1000;
-    final nz = noise == null ? null : _noise(samples, noise);
     final pcm = ByteData(samples * 2);
     for (var i = 0; i < samples; i++) {
-      final t = _sample++;
-      final level = t % syllable < voiced ? amplitude : amplitude ~/ 100;
-      final value = (t.isEven ? level : -level) + (nz?[i] ?? 0);
-      pcm.setInt16(i * 2, value.round().clamp(-32768, 32767), Endian.little);
+      pcm.setInt16(i * 2, i.isEven ? amplitude : -amplitude, Endian.little);
     }
     final bytes = pcm.buffer.asUint8List();
     _spoken.add(bytes);
     _onPcm?.call(bytes);
   }
 
-  /// [ms] of a room with nobody speaking: noise at [dbfs] RMS — −60 a quiet
-  /// room, −50 a fan, −40 a café.
-  void room(int ms, double dbfs) => speak(ms, amplitude: 0, noise: dbfs);
-
-  int _sample = 0;
-
   /// The rate this microphone records at, mono.
-  int rate = 16000;
-
-  @override
-  ({int rate, int channels}) get format => (rate: rate, channels: 1);
-  final math.Random _random = math.Random(5734);
-
-  /// White noise at [dbfs] RMS.
-  List<double> _noise(int samples, double dbfs) {
-    final scale = 32768 * math.pow(10, dbfs / 20) * math.sqrt(3);
-    return [
-      for (var i = 0; i < samples; i++) (_random.nextDouble() * 2 - 1) * scale,
-    ];
-  }
+  static const rate = 16000;
 
   @override
   Future<void> start(

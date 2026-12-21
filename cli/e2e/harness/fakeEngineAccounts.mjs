@@ -10,6 +10,8 @@
 //   - `fake-logout`: how a logout there goes wrong. `hang`: it answers nothing, still signed in; `fail`: exit 1, still signed
 //     in; `kept`: exit 0, still signed in; `removed`: exit 1, signed out all the same.
 //   - `fake-approved`: the one-time code was approved. It serves one login.
+//   - in `fake-account.json`, `usage`: the lines Claude Code's `/usage` says of its limits, as written, under the line of its
+//     plan (2.1.353). With none it says the plan alone, which Harness reads as no reading (lib/claudeUsage.ts).
 //
 // `accounts` in the wrapper's config, an object, keeps accounts: a home with no `fake-account.json` is signed out, and the
 // logins and logouts work. Without it such a home is signed in, with no name, as every test written before accounts needs,
@@ -93,6 +95,20 @@ function answerCodexApp(home) {
       : { id: message.id, error: { code: -32600, message: 'codex account authentication required to read rate limits' } })
   })
   process.stdin.on('end', () => process.exit(0))
+}
+
+/**
+ * `claude -p /usage --output-format json`, as the usage service asks it (lib/claudeUsage.ts): no turn, and it ends at once.
+ * Signed in, it says its plan and the limits [home]'s file names; signed out, the session's cost, as Claude Code does. Where
+ * the wrapper keeps no accounts a home is signed in. [home]: null for one outside the test's root.
+ */
+export function answerClaudeUsage(home, accounts) {
+  const account = home ? accountIn(home) : null
+  const result = account || !accounts
+    ? ['You are currently using your subscription to power your Claude Code usage', ...account?.usage?.length ? ['', ...account.usage] : []].join('\n')
+    : 'Estimated cost:        $0.0000\nTotal duration (API):  0s\nTotal duration (wall): 0s\n'
+      + 'Total code changes:    0 lines added, 0 lines removed\nUsage:                 0 input, 0 output, 0 cache read, 0 cache write'
+  process.stdout.write(`${JSON.stringify({ type: 'result', subtype: 'success', is_error: false, num_turns: 0, total_cost_usd: 0, result, local_command: 'usage' })}\n`)
 }
 
 async function logout(engine, home, accounts) {

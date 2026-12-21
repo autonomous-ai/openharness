@@ -77,7 +77,7 @@ void main() {
 
     expect(reads(rig, 'm'), 1);
     expect(reads(rig, 'n'), 1);
-    expect(find.text('60% remaining'), findsWidgets);
+    expect(find.text('40% used'), findsWidgets);
     await close(tester, rig);
   });
 

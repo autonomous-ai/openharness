@@ -167,10 +167,9 @@ static void settle(pod_out_t o)
         s_fxq[s_fxn++] = o;
         if (o.fx == POD_FX_VOICE_BEGIN) {   // in the lock that put Talk or the Reply up
             s_begin_pending = true;
-            // The recording's id, bound to Talk before its voice.begin goes out (#5666): the cable still holds the last
-            // turn's id until then, and that turn's late words must not land here.
+            // The recording's id, made before its voice.begin goes out (#5666): the cable still holds the last turn's id
+            // until then, and that turn's late reply must not end this one (pro_app_voice_result).
             snprintf(s_begin_upload, sizeof s_begin_upload, "%08lx%08lx", (unsigned long)esp_random(), (unsigned long)esp_random());
-            pod_nav_live_bind(&s_pod.nav, s_begin_upload);
         }
     }
     (void)pod_ui_start(&s_pod, ms());   // Pets: after the first swarms of a link, enter tab 0 (device-local: no agent.open to the desktop)
@@ -706,7 +705,7 @@ static bool needs_new_row(const ht_needs_t *list, const need_id_t *held, int hel
 // beep's coalescing as for any other); a page that takes the screen lights a dark glass. With the clock up, any row that
 // waits on the person takes it too, in the clock's place (#5553): a new one, or one held there that comes to wait (a
 // button given: no new row). So the take runs before the ring or the new row, a change, ends the clock.
-void pro_app_needs(const ht_need_t *rows, int count, int total)
+void pro_app_needs(const ht_need_t *rows, int count)
 {
     if (count > HT_NEEDS_MAX) count = HT_NEEDS_MAX;
     pro_app_lock();
@@ -719,7 +718,7 @@ void pro_app_needs(const ht_need_t *rows, int count, int total)
     need_id_t held[HT_NEEDS_MAX];
     const int held_n = list->count;
     for (int i = 0; i < held_n; i++) memcpy(held[i], list->row[i].id, sizeof held[i]);
-    const bool rings = pod_ui_needs(&s_pod, s_need_rows, count, total, now);
+    const bool rings = pod_ui_needs(&s_pod, s_need_rows, count, now);
     const bool took = pod_ui_needs_take(&s_pod, now);
     if (rings) alert_locked();
     if (took || needs_new_row(list, held, held_n)) noticed();   // a card taking the screen: under the lock that puts it up
@@ -918,17 +917,6 @@ void pro_app_voice_result(int kind, const char *text, const char *upload_id)
         pod_ui_notice(&s_pod, text && text[0] ? text : "Voice failed", now);
     change();
     leave();   // the page that came back asks its texts now, not at the next tick
-}
-
-// Talk's words while you speak and its final words (#5666), on the cable_link task: the nav keeps them only on Talk.
-_Static_assert(PRO_WORDS_MAX == POD_LIVE_BYTES, "pro_cable's words buffer and Talk's must agree");
-void pro_app_voice_words(const char *upload_id, uint32_t n, const char *text, int stable, int state)
-{
-    pro_app_lock();
-    const bool shown = state == PRO_WORDS_FINAL ? pod_nav_live_final(&s_pod.nav, upload_id, text, ms())
-                                                : pod_nav_live(&s_pod.nav, upload_id, n, text, stable, state == PRO_WORDS_BATCH);
-    if (shown) change();
-    pro_app_unlock();
 }
 
 // A sent voice's agent began a turn: its words reached it, though the link lost the result, and the daemon's replay of it

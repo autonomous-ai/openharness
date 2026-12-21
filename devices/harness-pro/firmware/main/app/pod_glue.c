@@ -564,6 +564,19 @@ static bool recap_drag(pod_ui_t *u, int y, uint32_t now_ms, bool *changed)
     return true;
 }
 
+static bool opens(const pod_hit_t *h) { return h->action == POD_A_NEED_OPEN || h->action == POD_A_NEED_OPEN_ROOM; }
+// The lift is on what the contact began on. The letter and the room under it are one place to tap (#5823).
+static bool lift_on(const pod_ui_t *u, int x, int y)
+{
+    if (inside(&u->hit, x, y)) return true;
+    if (!opens(&u->hit)) return false;
+    for (int i = 0; i < u->frame.hit_count; i++) {
+        const pod_hit_t *h = &u->frame.hits[i];
+        if (opens(h) && !strcmp(h->id, u->hit.id) && inside(h, x, y)) return true;
+    }
+    return false;
+}
+
 static pod_out_t card_lift(pod_ui_t *u, bool was, int x, int y, uint32_t now_ms, bool *changed)
 {
     pod_out_t none;
@@ -584,7 +597,7 @@ static pod_out_t card_lift(pod_ui_t *u, bool was, int x, int y, uint32_t now_ms,
         }
         return none;
     }
-    if (u->dragging || !u->hit_valid || !inside(&u->hit, x, y)) return none;
+    if (u->dragging || !u->hit_valid || !lift_on(u, x, y)) return none;
     if (u->hit.action == POD_A_NEED_PICK) {   // a menu's choice (#5326): picked here, nothing sent
         if (pod_card_pick(&u->model, c, u->hit.id, u->hit.arg, &r)) *changed = true;
         card_apply(u, &r);
@@ -1467,10 +1480,10 @@ static void card_close(pod_ui_t *u, uint32_t now_ms)
     card_apply(u, &r);
 }
 
-bool pod_ui_needs(pod_ui_t *u, const ht_need_t *rows, int count, int total, uint32_t now_ms)
+bool pod_ui_needs(pod_ui_t *u, const ht_need_t *rows, int count, uint32_t now_ms)
 {
     pod_card_res_t r;
-    const bool rings = pod_card_needs(&u->model, &u->nav.card, rows, count, total, now_ms, &r);
+    const bool rings = pod_card_needs(&u->model, &u->nav.card, rows, count, now_ms, &r);
     card_apply(u, &r);
     return rings;
 }

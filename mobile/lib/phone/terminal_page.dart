@@ -88,7 +88,6 @@ import 'tty.dart';
 import 'tty_controls.dart';
 import 'question_keys.dart';
 import 'voice_bar_line.dart';
-import 'voice_captions.dart';
 import 'voice_mic_button.dart';
 import 'phone_navigation.dart';
 import 'phone_shell_scope.dart';
@@ -3782,8 +3781,8 @@ class _TerminalPageState extends State<TerminalPage>
                                       _sheetCommands[agent?.engine] ?? const {},
                                 );
                                 if (session == null || blocked) return composer;
-                                // Chat's mic is the same take as the terminal's: its words and its
-                                // line stand over the composer (#5723).
+                                // Chat's mic is the same take as the terminal's: its line stands
+                                // over the composer (#5723).
                                 return Column(
                                   mainAxisSize: MainAxisSize.min,
                                   crossAxisAlignment:
@@ -3793,11 +3792,8 @@ class _TerminalPageState extends State<TerminalPage>
                                       padding: const EdgeInsets.symmetric(
                                         horizontal: 14,
                                       ),
-                                      child: VoiceCaptions(
+                                      child: VoiceStatusText(
                                         voice: widget.voice,
-                                        sendTo: () =>
-                                            session.voiceDeliver ??
-                                            session.sendComposerText,
                                       ),
                                     ),
                                     composer,
@@ -3942,11 +3938,6 @@ class _TerminalPageState extends State<TerminalPage>
                     // scrolls like any list; scrolling down is the way back to the stream.
                     // The line above the mic: what is going on, in a few words — see [_statusLine]. Not over a chat, nor
                     // over what stands in a shared one's place.
-                    //
-                    // ⚠️ **The take's captions card stands on it, in the same column** (#5723): a line that
-                    // wraps, or larger text, lifts the card rather than running into it. While the card
-                    // shows, the line keeps its one-line height when it says nothing, so the card does not
-                    // drop onto the mic as a line comes and goes.
                     if (!_ownsInput &&
                         _find == null &&
                         chat == null &&
@@ -3972,44 +3963,10 @@ class _TerminalPageState extends State<TerminalPage>
                                 : line is _FirstSessionSuggestion
                                 ? line
                                 : IgnorePointer(child: line);
-                            if (shared) {
-                              return Column(
-                                mainAxisSize: MainAxisSize.min,
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [?said, _accountCard()],
-                              );
-                            }
                             return Column(
                               mainAxisSize: MainAxisSize.min,
                               crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                Padding(
-                                  padding: const EdgeInsets.fromLTRB(
-                                    14,
-                                    0,
-                                    14,
-                                    4,
-                                  ),
-                                  child: VoiceCaptionsCard(
-                                    voice: widget.voice,
-                                    sendTo: session == null
-                                        ? null
-                                        : () =>
-                                              session.voiceDeliver ??
-                                              session.sendComposerText,
-                                  ),
-                                ),
-                                ConstrainedBox(
-                                  constraints: BoxConstraints(
-                                    minHeight:
-                                        VoiceCaptionsCard.shows(widget.voice)
-                                        ? _StatusLine.oneLine(context)
-                                        : 0,
-                                  ),
-                                  child: said,
-                                ),
-                                _accountCard(),
-                              ],
+                              children: [?said, _accountCard()],
                             );
                           },
                         ),
@@ -6094,10 +6051,6 @@ class _StatusLine extends StatelessWidget {
   final Color? color;
   final bool dot;
   static const double below = 6;
-
-  /// How tall the line is with one line of words, at the reader's text size.
-  static double oneLine(BuildContext context) =>
-      8 + MediaQuery.textScalerOf(context).scale(TtySize.meta) * 1.2 + below;
 
   @override
   Widget build(BuildContext context) {

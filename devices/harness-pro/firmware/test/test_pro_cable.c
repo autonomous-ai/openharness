@@ -49,7 +49,7 @@ static int checks;
 // ---- the recorder --------------------------------------------------------------------------------------
 enum { EV_STATS, EV_LINK, EV_AGENTS, EV_SWARMS, EV_LIBRARY, EV_CONTEXT, EV_TURN, EV_SUMMARY, EV_QUESTION, EV_QCLOSE, EV_FOCUS,
        EV_VOICE, EV_MACHINES, EV_NREPLACE, EV_NSEEN, EV_APPS, EV_NEEDS, EV_NTEXT, EV_CLARIFY, EV_RELINK, EV_WALL, EV_TOAST, EV_WAKE, EV_SLEEP,
-       EV_ASK, EV_WORDS };
+       EV_ASK };
 typedef struct { int kind; char id[64]; char a[2400], b[2400], c[2400], d[128]; long n1, n2, n3, n4, n5; } ev_t;
 #define EV_MAX 64
 static ev_t evs[EV_MAX];
@@ -138,10 +138,6 @@ void pro_app_voice_result(int kind, const char *text, const char *upload_id)
 {
     ev_t *e = add(EV_VOICE, upload_id); e->n1 = kind; put(e->a, text);
 }
-void pro_app_voice_words(const char *upload_id, uint32_t n, const char *text, int stable, int state)
-{
-    ev_t *e = add(EV_WORDS, upload_id); e->n1 = n; put(e->a, text); e->n2 = stable; e->n3 = state;
-}
 void pro_app_toast(const char *text) { ev_t *e = add(EV_TOAST, NULL); put(e->a, text); }
 void pro_app_machines(const cable_machine_t *rows, int count, const char *selected)
 {
@@ -166,9 +162,9 @@ static int hint_calls;
 static pod_link_hint_t hint_now;
 void pro_app_link_hint(pod_link_hint_t hint) { hint_calls++; hint_now = hint; }
 static ht_need_t rec_needs[HT_NEEDS_MAX];
-void pro_app_needs(const ht_need_t *rows, int count, int total)
+void pro_app_needs(const ht_need_t *rows, int count)
 {
-    ev_t *e = add(EV_NEEDS, NULL); e->n1 = count; e->n2 = total;
+    ev_t *e = add(EV_NEEDS, NULL); e->n1 = count;
     CHECK(count >= 0 && count <= HT_NEEDS_MAX);
     memcpy(rec_needs, rows, (size_t)count * sizeof *rows);
 }
@@ -420,6 +416,7 @@ static void welcome(void)
 
 // The worst `needs` frame the daemon sends: 8 rows, every field at its limit in three-byte letters (each sent as a \u
 // escape), an `ageS` of 99 days (8553600), a `once` of 999999999999 and a `total` of 999. The caller frees it.
+#define NEEDS_FRAME 8   // the rows the daemon puts in one frame
 static char *needs_worst_frame(void)
 {
     char *s = NULL;
@@ -427,7 +424,7 @@ static char *needs_worst_frame(void)
     FILE *f = open_memstream(&s, &len);
     CHECK(f);
     fputs("{\"t\":\"needs\",\"total\":999,\"items\":[", f);
-    for (int i = 0; i < HT_NEEDS_MAX; i++) {
+    for (int i = 0; i < NEEDS_FRAME; i++) {
         char *id = repeat(NEEDS_ELL, 4), *agent = repeat(NEEDS_ELL, 15), *name = repeat(NEEDS_ELL, 13);
         char *engine = repeat(NEEDS_ELL, 3), *text = repeat(NEEDS_ELL, 79), *where = repeat(NEEDS_ELL, 7);
         fprintf(f, "%s{\"id\":\"%sr%dx\",\"agentId\":\"%sab\",\"name\":\"%s\",\"machine\":\"%s\",\"engine\":\"%sab\","
@@ -2376,6 +2373,53 @@ static char *quoted(const char *unit, int times)
     return s;
 }
 
+// One frame of list `list`: `count` rows of `row` from the place `offset`, `more` or the last.
+static void needs_part(int list, int offset, int count, bool more, const char *row)
+{
+    char *s = NULL;
+    size_t len = 0;
+    FILE *f = open_memstream(&s, &len);
+    CHECK(f);
+    fprintf(f, "{\"t\":\"needs\",\"total\":20,\"list\":%d,\"offset\":%d,%s\"items\":[", list, offset, more ? "\"more\":true," : "");
+    for (int i = 0; i < count; i++) fprintf(f, "%s%s", i ? "," : "", row);
+    fputs("]}", f);
+    fclose(f);
+    feed(s);
+    free(s);
+}
+
+// A list of twenty comes in three frames and lands once, whole, with the last (#5826). One with a frame missing, or with
+// another list's, lands nothing: the rows there are stay, and the next whole list is taken.
+static void needs_parts(void)
+{
+    feed(NEEDS_WELCOME);
+    char *a = need_row(0, "\"aa\""), *b = need_row(0, "\"bb\""), *c = need_row(0, "\"cc\"");
+    reset();
+    needs_part(1, 0, 8, true, a);
+    needs_part(1, 8, 8, true, b);
+    CHECK(nev == 0);
+    needs_part(1, 16, 4, false, c);
+    CHECK(nev == 1 && evs[0].kind == EV_NEEDS && evs[0].n1 == 20);
+    CHECK(!strcmp(rec_needs[0].id, "aa") && !strcmp(rec_needs[7].id, "aa") && !strcmp(rec_needs[8].id, "bb"));
+    CHECK(!strcmp(rec_needs[15].id, "bb") && !strcmp(rec_needs[16].id, "cc") && !strcmp(rec_needs[19].id, "cc"));
+    reset();
+    needs_part(2, 0, 8, true, a);    // its second is lost
+    needs_part(2, 16, 4, false, c);
+    needs_part(3, 0, 8, true, a);    // its second is lost, and the next list's first
+    needs_part(4, 8, 8, true, b);
+    needs_part(3, 8, 8, true, b);    // nothing of a list that was given up is taken after
+    needs_part(3, 16, 4, false, c);
+    needs_part(5, 0, 8, true, a);    // the last one again: its end came already
+    needs_part(5, 8, 2, false, b);
+    needs_part(5, 8, 2, false, b);
+    CHECK(nev == 1 && evs[0].n1 == 10);
+    reset();
+    needs_part(6, 0, 8, true, a);    // a new list takes the place of a half-built one
+    needs_part(7, 0, 1, false, c);
+    CHECK(nev == 1 && evs[0].n1 == 1 && !strcmp(rec_needs[0].id, "cc"));
+    free(a); free(b); free(c);
+}
+
 static void needs_rows(void)
 {
     feed(NEEDS_WELCOME);
@@ -2386,7 +2430,7 @@ static void needs_rows(void)
          "{\"id\":\"w2\",\"agentId\":\"a2\",\"text\":\"Waiting on you\",\"ageS\":86400,\"kind\":\"wait\",\"act\":\"v\"},"
          "{\"id\":\"p3\",\"agentId\":\"a3\",\"name\":\"Gamma\",\"engine\":\"codex\",\"text\":\"Allow?\",\"where\":\"Terminal\","
          "\"ageS\":7,\"kind\":\"pane\",\"act\":\"xc\",\"ring\":false}]}");
-    CHECK(nev == 1 && evs[0].kind == EV_NEEDS && evs[0].n1 == 3 && evs[0].n2 == 4);
+    CHECK(nev == 1 && evs[0].kind == EV_NEEDS && evs[0].n1 == 3);
     const ht_need_t *r = rec_needs;
     CHECK(!strcmp(r[0].id, "c1") && !strcmp(r[0].agent, "a1") && !strcmp(r[0].name, "Alpha") && !strcmp(r[0].engine, "claude"));
     CHECK(!strcmp(r[0].text, "Ship it?") && !strcmp(r[0].where, "") && r[0].kind == HT_NEED_CARD);
@@ -2440,12 +2484,11 @@ static void needs_rows(void)
     feed("{\"t\":\"needs\",\"total\":1}");
     feed("{\"t\":\"needs\",\"total\":1,\"items\":{}}");
     CHECK(nev == 0);
-    // More than 8 rows: the first 8.
+    // More rows than are held: the first HT_NEEDS_MAX.
     char *good = need_row(-1, NULL);
     reset();
-    feedf("{\"t\":\"needs\",\"total\":9,\"items\":[%s,%s,%s,%s,%s,%s,%s,%s,%s]}", good, good, good, good, good, good, good,
-          good, good);
-    CHECK(nev == 1 && evs[0].n1 == HT_NEEDS_MAX && evs[0].n2 == 9);
+    needs_part(1, 0, HT_NEEDS_MAX + 1, false, good);
+    CHECK(nev == 1 && evs[0].n1 == HT_NEEDS_MAX);
     // Without the feature: nothing.
     welcome();
     reset();
@@ -2454,7 +2497,7 @@ static void needs_rows(void)
     free(good);
 }
 
-// All 8 rows of the worst frame land whole (Review Focus 5).
+// All the rows of the worst frame land whole (Review Focus 5).
 static void needs_worst_case(void)
 {
     feed(NEEDS_WELCOME);
@@ -2462,8 +2505,8 @@ static void needs_worst_case(void)
     reset();
     feed(s);
     free(s);
-    CHECK(nev == 1 && evs[0].kind == EV_NEEDS && evs[0].n1 == HT_NEEDS_MAX && evs[0].n2 == 999);
-    for (int i = 0; i < HT_NEEDS_MAX; i++) {
+    CHECK(nev == 1 && evs[0].kind == EV_NEEDS && evs[0].n1 == NEEDS_FRAME);
+    for (int i = 0; i < NEEDS_FRAME; i++) {
         const ht_need_t *r = &rec_needs[i];
         CHECK(strlen(r->id) == 15 && strlen(r->agent) == 47 && strlen(r->name) == 39 && strlen(r->engine) == 11);
         CHECK(strlen(r->text) == 239 && strlen(r->where) == 23 && utf8_ok(r->text) && r->ring && r->take);
@@ -2480,7 +2523,7 @@ static void needs_row_ignores_app(void)
     CHECK(asprintf(&old_app, "%.*s,\"app\":\"orca\"}", (int)strlen(old) - 1, old) > 0);
     reset();
     feedf("{\"t\":\"needs\",\"total\":3,\"items\":[%s,%s,%s]}", with, without, old_app);
-    CHECK(nev == 1 && evs[0].kind == EV_NEEDS && evs[0].n1 == 2 && evs[0].n2 == 3);
+    CHECK(nev == 1 && evs[0].kind == EV_NEEDS && evs[0].n1 == 2);
     CHECK(!strcmp(rec_needs[0].id, "ok") && !memcmp(&rec_needs[0], &rec_needs[1], sizeof rec_needs[0]));
     free(with); free(without); free(old); free(old_app);
 }
@@ -2807,7 +2850,8 @@ static void sleep_in(void)
 }
 
 // Both boards build this file (#5320): the hello names the board it was built for and offers the update path.
-// The voice stream (#5666): the Pro's hello offers it, the Max's build (CABLE_HELLO_VOICE_STREAM 0) never does.
+// The voice stream (#5666): the Pro's hello offers it (the daemon may stream its Talk turns), the Max's build
+// (CABLE_HELLO_VOICE_STREAM 0) never does.
 static void hello_offers_the_voice_stream(void)
 {
     cJSON *hello = a_hello();
@@ -2818,113 +2862,49 @@ static void hello_offers_the_voice_stream(void)
     end_session();
 }
 
-// One voice.partial for upload up1, and what pro_app got: the event count after it (0 or 1).
-static int partial(const char *fields)
-{
-    reset();
-    feedf("{\"t\":\"voice.partial\",\"uploadId\":\"up1\",%s}", fields);
-    CHECK(nev <= 1 && (nev == 0 || evs[0].kind == EV_WORDS));
-    return nev;
-}
-// voice.partial (#5666): the words of the open turn while it is spoken, checked before pro_app sees them.
-static void voice_partial_in(void)
+// A discarded upload is the open one no more (#5666): its late replies are dropped. A cancel of an older upload leaves
+// the open one.
+static void voice_reply_of_a_discarded_upload(void)
 {
     welcome();
-    reset();
-    CHECK(pro_cable_voice_begin("a", "en", 16000, "up1", NULL));
-    uint32_t bad0, unknown0, bad1, unknown1;
-    pro_cable_counters(&bad0, &unknown0);
-    // the open turn's words, as sent
-    CHECK(partial("\"n\":1,\"text\":\"Open a new pull\",\"stable\":4,\"cut\":false,\"state\":\"live\"") == 1);
-    CHECK(evs[0].n1 == 1 && !strcmp(evs[0].a, "Open a new pull") && evs[0].n2 == 4 && evs[0].n3 == PRO_WORDS_LIVE);
-    CHECK(!strcmp(evs[0].id, "up1"));   // pro_app matches it on the upload its Talk opened
-    CHECK(partial("\"n\":2,\"text\":\"Open a new pull\",\"stable\":4,\"cut\":false,\"state\":\"batch\"") == 1 && evs[0].n3 == PRO_WORDS_BATCH);
-    // another upload's, or none named: dropped, and not counted as bad (an old turn's partial may cross the new begin)
-    reset();
-    feed("{\"t\":\"voice.partial\",\"uploadId\":\"up0\",\"n\":3,\"text\":\"x\",\"stable\":0,\"state\":\"live\"}");
-    feed("{\"t\":\"voice.partial\",\"n\":3,\"text\":\"x\",\"stable\":0,\"state\":\"live\"}");
-    CHECK(nev == 0);
-    pro_cable_counters(&bad1, &unknown1);
-    CHECK(bad1 == bad0 && unknown1 == unknown0);
-    // a field missing or of the wrong shape: dropped and counted
-    CHECK(partial("\"n\":0,\"text\":\"x\",\"stable\":0,\"state\":\"live\"") == 0);
-    CHECK(partial("\"n\":1.5,\"text\":\"x\",\"stable\":0,\"state\":\"live\"") == 0);
-    CHECK(partial("\"text\":\"x\",\"stable\":0,\"state\":\"live\"") == 0);
-    CHECK(partial("\"n\":4,\"text\":7,\"stable\":0,\"state\":\"live\"") == 0);
-    CHECK(partial("\"n\":4,\"text\":\"x\",\"stable\":-1,\"state\":\"live\"") == 0);
-    CHECK(partial("\"n\":4,\"text\":\"x\",\"stable\":0,\"state\":\"done\"") == 0);
-    CHECK(partial("\"n\":4,\"text\":\"x\",\"stable\":0") == 0);
-    pro_cable_counters(&bad1, &unknown1);
-    CHECK(bad1 == bad0 + 7);
-    // stable past the end: the whole text; inside a letter: back to its start
-    CHECK(partial("\"n\":5,\"text\":\"Open\",\"stable\":99,\"state\":\"live\"") == 1 && evs[0].n2 == 4);
-    CHECK(partial("\"n\":6,\"text\":\"M\\u1edf ra\",\"stable\":2,\"state\":\"live\"") == 1 && evs[0].n2 == 1);
-    // bad UTF-8: cut at the last whole character before it
-    CHECK(partial("\"n\":7,\"text\":\"Open \xC3\",\"stable\":9,\"state\":\"live\"") == 1 && !strcmp(evs[0].a, "Open ") && evs[0].n2 == 5);
-    CHECK(partial("\"n\":8,\"text\":\"ab\xFF" "cd\",\"stable\":1,\"state\":\"live\"") == 1 && !strcmp(evs[0].a, "ab") && evs[0].n2 == 1);
-    CHECK(partial("\"n\":9,\"text\":\"ab\xE1\xBB" "cd\",\"stable\":0,\"state\":\"live\"") == 1 && !strcmp(evs[0].a, "ab"));
-    CHECK(partial("\"n\":10,\"text\":\"ab\xC0\xAF" "cd\",\"stable\":0,\"state\":\"live\"") == 1 && !strcmp(evs[0].a, "ab"));   // overlong
-    CHECK(partial("\"n\":11,\"text\":\"ab\xED\xA0\x80" "cd\",\"stable\":0,\"state\":\"live\"") == 1 && !strcmp(evs[0].a, "ab"));   // a surrogate
-    // a newline, return or tab (any control byte) reads as a space: one row of words
-    CHECK(partial("\"n\":12,\"text\":\"a\\nb\\tc\\rd\",\"stable\":0,\"state\":\"live\"") == 1 && !strcmp(evs[0].a, "a b c d"));
-    // over the buffer: the newest PRO_WORDS_MAX - 1 bytes, from a word start, stable moved with the cut
-    char *words = repeat("word\\u1edf ", 60);   // 60 x 8 B once parsed
-    char *more = repeat("abcdefg ", 20);        // 160 B, then "end": 643 B in all
-    reset();
-    feedf("{\"t\":\"voice.partial\",\"uploadId\":\"up1\",\"n\":13,\"text\":\"%s%send\",\"stable\":600,\"state\":\"live\"}", words, more);
-    CHECK(nev == 1 && evs[0].kind == EV_WORDS);
-    const size_t len = strlen(evs[0].a);
-    CHECK(len <= PRO_WORDS_MAX - 1 && len > PRO_WORDS_MAX - 1 - 9 && utf8_ok(evs[0].a));
-    CHECK(!strcmp(evs[0].a + len - 11, "abcdefg end") && !strncmp(evs[0].a, "word\xe1\xbb\x9f ", 8));   // a word's start
-    CHECK(evs[0].n2 == (long)(600 - (643 - len)));   // the confirmed bytes the cut kept
-    free(words); free(more);
-    // a newline right before the cut is a word's start as a space is: nothing more is dropped
-    char *xs = repeat("x", 99), *ys = repeat("y", 200), *zs = repeat("z", 310);   // 99 + 1 + 200 + 1 + 310 = 611 B
-    reset();
-    feedf("{\"t\":\"voice.partial\",\"uploadId\":\"up1\",\"n\":14,\"text\":\"%s\\n%s %s\",\"stable\":0,\"state\":\"live\"}", xs, ys, zs);
-    CHECK(nev == 1 && strlen(evs[0].a) == 511 && evs[0].a[0] == 'y');
-    free(xs); free(ys); free(zs);
-    // voice.transcript's words, before its result; none when it has no text, nothing for another upload
-    reset();
-    feed("{\"t\":\"voice.transcript\",\"uploadId\":\"up1\",\"agentId\":\"a\",\"text\":\"Open a new pull request.\"}");
-    CHECK(nev == 2 && evs[0].kind == EV_WORDS && evs[0].n3 == PRO_WORDS_FINAL && evs[0].n1 == 0);
-    CHECK(!strcmp(evs[0].a, "Open a new pull request.") && evs[0].n2 == 24 && evs[1].kind == EV_VOICE && evs[1].n1 == PRO_VOICE_OK);
-    CHECK(!strcmp(evs[0].id, "up1") && !strcmp(evs[1].id, "up1"));   // pro_app matches the result on its Talk's upload too
-    reset();
-    feed("{\"t\":\"voice.transcript\",\"uploadId\":\"up1\",\"agentId\":\"a\"}");
-    CHECK(nev == 1 && evs[0].kind == EV_VOICE);
-    reset();
-    feed("{\"t\":\"voice.transcript\",\"uploadId\":\"up0\",\"agentId\":\"a\",\"text\":\"x\"}");
-    CHECK(nev == 0);
-    // a long transcript: its newest words
-    char *story = repeat("lorem ipsum ", 250);   // 3000 B
-    reset();
-    feedf("{\"t\":\"voice.transcript\",\"uploadId\":\"up1\",\"agentId\":\"a\",\"text\":\"%sthe end.\"}", story);
-    CHECK(nev == 2 && evs[0].kind == EV_WORDS && strlen(evs[0].a) <= PRO_WORDS_MAX - 1 && evs[0].n2 == (long)strlen(evs[0].a));
-    CHECK(!strcmp(evs[0].a + strlen(evs[0].a) - 8, "the end.") && (!strncmp(evs[0].a, "lorem ", 6) || !strncmp(evs[0].a, "ipsum ", 6)));
-    free(story);
-    // a discarded upload is no longer the open one: its late words and replies are dropped (#5666)
-    CHECK(pro_cable_voice_cancel("up1"));
-    CHECK(partial("\"n\":30,\"text\":\"x\",\"stable\":0,\"state\":\"live\"") == 0);
+    CHECK(pro_cable_voice_begin("a", "en", 16000, "up1", NULL) && pro_cable_voice_cancel("up1"));
     reset();
     feed("{\"t\":\"voice.transcript\",\"uploadId\":\"up1\",\"agentId\":\"a\",\"text\":\"x\"}");
-    CHECK(nev == 0);
     feed("{\"t\":\"voice.error\",\"uploadId\":\"up1\",\"message\":\"Didn't catch that\"}");
     CHECK(nev == 0);
     CHECK(pro_cable_voice_begin("a", "en", 16000, "up2", NULL) && pro_cable_voice_abort("up2", "discarded"));
     reset();
-    feed("{\"t\":\"voice.partial\",\"uploadId\":\"up2\",\"n\":1,\"text\":\"x\",\"stable\":0,\"state\":\"live\"}");
     feed("{\"t\":\"voice.error\",\"uploadId\":\"up2\",\"message\":\"Didn't catch that\"}");
     feed("{\"t\":\"voice.transcript\",\"uploadId\":\"up2\",\"agentId\":\"a\",\"text\":\"x\"}");
     CHECK(nev == 0);
-    // a cancel of an older upload leaves the open one
     CHECK(pro_cable_voice_begin("a", "en", 16000, "up3", NULL) && pro_cable_voice_cancel("up2"));
     reset();
-    feed("{\"t\":\"voice.partial\",\"uploadId\":\"up3\",\"n\":1,\"text\":\"x\",\"stable\":0,\"state\":\"live\"}");
-    CHECK(nev == 1);
-    // outside a session: nothing
+    feed("{\"t\":\"voice.transcript\",\"uploadId\":\"up3\",\"agentId\":\"a\",\"text\":\"x\"}");
+    CHECK(nev == 1 && evs[0].kind == EV_VOICE && !strcmp(evs[0].id, "up3"));
     end_session();
-    CHECK(partial("\"n\":20,\"text\":\"x\",\"stable\":0,\"state\":\"live\"") == 0);
+}
+
+// An old daemon's live words (#5804): a daemon from before #5804 still streams a Pro's Talk turn and sends voice.partial
+// while it is spoken. The Pro reads that frame no more: nothing reaches pro_app, whatever its shape, and it is counted
+// as any frame the Pro does not use (unknown, the heartbeat's msg_unknown), never as bad. voice.transcript's text draws
+// nothing either: pro_app gets its result alone.
+static void voice_partial_of_an_old_daemon(void)
+{
+    welcome();
+    CHECK(pro_cable_voice_begin("a", "en", 16000, "up1", NULL));
+    uint32_t bad0, unknown0, bad1, unknown1;
+    pro_cable_counters(&bad0, &unknown0);
+    reset();
+    feed("{\"t\":\"voice.partial\",\"uploadId\":\"up1\",\"n\":1,\"text\":\"Open a new pull\",\"stable\":4,\"cut\":false,\"state\":\"live\"}");
+    feed("{\"t\":\"voice.partial\",\"uploadId\":\"up1\",\"n\":2,\"text\":\"Open a new pull\",\"stable\":4,\"cut\":false,\"state\":\"batch\"}");
+    feed("{\"t\":\"voice.partial\",\"uploadId\":\"up1\",\"n\":0,\"text\":7}");
+    pro_cable_counters(&bad1, &unknown1);
+    CHECK(nev == 0 && nsent == 0);
+    CHECK(unknown1 == unknown0 + 3 && bad1 == bad0);
+    reset();
+    feed("{\"t\":\"voice.transcript\",\"uploadId\":\"up1\",\"agentId\":\"a\",\"text\":\"Open a new pull request.\"}");
+    CHECK(nev == 1 && evs[0].kind == EV_VOICE && evs[0].n1 == PRO_VOICE_OK && !strcmp(evs[0].a, "a") && !strcmp(evs[0].id, "up1"));
+    end_session();
 }
 
 static void hello_names_its_board(void)
@@ -3339,6 +3319,7 @@ int main(void)
     features_needs();
     welcome_needs_on();
     needs_rows();
+    needs_parts();
     needs_worst_case();
     needs_row_ignores_app();
     needs_menu_rows();
@@ -3352,7 +3333,8 @@ int main(void)
     clock_drop_names_the_field();
     hello_names_its_board();
     hello_offers_the_voice_stream();
-    voice_partial_in();
+    voice_reply_of_a_discarded_upload();
+    voice_partial_of_an_old_daemon();
     hello_says_wake();
     wake_in();
     hello_says_glass();

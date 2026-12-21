@@ -1,10 +1,12 @@
-/// An agent's Claude Code or Codex account as its computer tells it (cli/src/services/accounts.ts): what is said of it at a
-/// usage limit. The phone's part of the Desktop's `accounts_models.dart`, and in step with it.
+/// Claude Code and Codex accounts as a computer tells of them (cli/src/services/accounts.ts): its list of them, and what is
+/// said of an agent's at a usage limit. The phone's part of the Desktop's `accounts_models.dart`, and in step with it.
 ///
 /// Nothing here throws on what a computer sent: it may run an older or a newer Harness, so what can't be read is left out.
 library;
 
 import 'package:flutter/foundation.dart' show immutable;
+
+import '../usage/usage_window.dart';
 
 enum AccountEngine {
   claude('Claude Code'),
@@ -34,6 +36,7 @@ enum SwitchWhy {
   twoPanes('two_panes'),
   signedOut('signed_out'),
   busy('busy'),
+  waited('waited'),
   disk('disk'),
   wentBack('went_back'),
   labRefused('lab_refused'),
@@ -183,6 +186,245 @@ class AccountChoice {
   final String? error;
 }
 
+/// Who an account's folder is signed in as. [apiKey]: not a subscription. [missing]: the folder is gone.
+enum AccountState { signedIn, signedOut, apiKey, missing, unknown }
+
+/// One of an account's two limits, or one model's own weekly one, as it was read [at].
+class AccountWindow extends UsageWindow {
+  const AccountWindow._({
+    required this.window,
+    required super.label,
+    required super.usedPercent,
+    required this.at,
+    super.resetsAt,
+    this.model,
+  });
+
+  final String window;
+
+  /// Null for a limit of the account itself.
+  final String? model;
+  final DateTime at;
+
+  /// Whether it has started over since it was read, or, with no reset named, may have.
+  bool isOver(DateTime now) => !now.isBefore(resetsAt ?? at.add(kUsageMaxAge));
+
+  static AccountWindow? _from(Object? value, DateTime now) {
+    if (value is! Map) return null;
+    final used = value['usedPercent'], at = _time(value['at']);
+    final window = value['window'];
+    final model = window == 'model' ? _text(value['model']) : null;
+    final label = switch (window) {
+      'five_hour' => 'Session',
+      'seven_day' => kWeeklyWindowLabel,
+      _ => model,
+    };
+    if (label == null || at == null || used is! num || !used.isFinite) {
+      return null;
+    }
+    return AccountWindow._(
+      window: '$window',
+      label: label,
+      usedPercent: used.clamp(0, 100).toDouble(),
+      resetsAt: _time(value['resetsAt']),
+      // A computer whose clock is ahead has read nothing later than now.
+      at: at.isAfter(now) ? now : at,
+      model: model,
+    );
+  }
+}
+
+/// An account's last reading of each window. Never of none: an account nobody has read has no usage, not 0%.
+class AccountUsage {
+  const AccountUsage._(this._windows);
+
+  final List<AccountWindow> _windows;
+
+  static AccountUsage? _listFrom(Object? value, DateTime now) => newest([
+    AccountUsage._([
+      for (final each in _list(value)) ?AccountWindow._from(each, now),
+    ]),
+  ]);
+
+  /// Those of the account's two limits. One model's week is not among them: it leaves the account its other models.
+  Iterable<AccountWindow> get _limits =>
+      _windows.where((each) => each.model == null);
+
+  /// Whether one of them has been read.
+  bool get isOfAccount => _limits.isNotEmpty;
+
+  /// The fuller of them, which is the one that stops it first. Null where neither still says what is used [now].
+  AccountWindow? shown(DateTime now) {
+    AccountWindow? most;
+    for (final each in _limits) {
+      if (each.isOver(now)) continue;
+      if (most == null || each.usedPercent > most.usedPercent) most = each;
+    }
+    return most;
+  }
+
+  /// Of several computers' readings of one account, each window's newest, as the service has it (cli/src/accounts/rules.ts).
+  static AccountUsage? newest(Iterable<AccountUsage> readings) {
+    final byWindow = <(String, String?), AccountWindow>{};
+    for (final each in readings.expand((usage) => usage._windows)) {
+      byWindow.update(
+        (each.window, each.model),
+        (other) => _isLater(each, other) ? each : other,
+        ifAbsent: () => each,
+      );
+    }
+    return byWindow.isEmpty ? null : AccountUsage._([...byWindow.values]);
+  }
+
+  static bool _isLater(AccountWindow a, AccountWindow b) {
+    final byTime = a.at.compareTo(b.at);
+    return byTime > 0 || byTime == 0 && a.usedPercent > b.usedPercent;
+  }
+}
+
+/// One account folder of a computer. Its email, organization and plan are not read: the phone shows none.
+class EngineAccount {
+  const EngineAccount._({
+    required this.id,
+    required this.engine,
+    required this.isDefault,
+    this.key,
+    this.number,
+    this.name,
+    this.state = AccountState.unknown,
+    this.limitedUntil,
+    this.usage,
+  });
+
+  final String id;
+  final AccountEngine engine;
+
+  /// System default: the engine's own login on that computer. It has no number, no place and no name of its own; [name]
+  /// is the one its account has where it was added.
+  final bool isDefault;
+
+  /// Whose it is or last was: the same on every computer. Null before anybody signed in.
+  final String? key;
+
+  /// The number in `Account 2`.
+  final int? number;
+
+  /// The person's own name for it.
+  final String? name;
+  final AccountState state;
+
+  /// When it has room again, while it is at its limit.
+  final DateTime? limitedUntil;
+
+  /// That computer's newest reading, or null. `AccountsController.usageOf` is the newest of all computers'.
+  final AccountUsage? usage;
+
+  /// Whether new agents can start on it there: not while nobody is signed in, or its folder is gone. System default can
+  /// be also signed out: with no other, it is the only way back from an account whose folder is gone.
+  bool get canUse =>
+      state != AccountState.missing &&
+      (state != AccountState.signedOut || isDefault);
+
+  EngineAccount named(String? name) => EngineAccount._(
+    id: id,
+    engine: engine,
+    isDefault: isDefault,
+    key: key,
+    number: number,
+    name: name,
+    state: state,
+    limitedUntil: limitedUntil,
+    usage: usage,
+  );
+
+  static EngineAccount? _from(
+    Object? value,
+    AccountEngine engine,
+    DateTime now, {
+    required bool isDefault,
+  }) {
+    if (value is! Map) return null;
+    final id = _text(value['id']);
+    if (id == null) return null;
+    return EngineAccount._(
+      id: id,
+      engine: engine,
+      isDefault: isDefault,
+      key: _text(value['key']),
+      number: _number(value['number']),
+      name: _text(value['name']),
+      state: switch (value['state']) {
+        'in' => AccountState.signedIn,
+        'out' => AccountState.signedOut,
+        'apiKey' => AccountState.apiKey,
+        'missing' => AccountState.missing,
+        _ => AccountState.unknown,
+      },
+      limitedUntil: _time(value['limitedUntil']),
+      usage: AccountUsage._listFrom(value['usage'], now),
+    );
+  }
+}
+
+/// One engine's accounts on one computer: System default first, then the added ones in the person's order.
+class EngineAccounts {
+  const EngineAccounts._(this.engine, this.accounts, this.newAgents);
+
+  final AccountEngine engine;
+  final List<EngineAccount> accounts;
+
+  /// The account new agents start on.
+  final String? newAgents;
+
+  EngineAccounts having(List<EngineAccount> accounts) =>
+      EngineAccounts._(engine, accounts, newAgents);
+
+  EngineAccounts startingOn(String id) =>
+      EngineAccounts._(engine, accounts, id);
+
+  /// The engines of an `accounts_list` or `accounts_update` answer, or null when it holds no list of them.
+  static List<EngineAccounts>? listFrom(
+    Map<String, dynamic> answer,
+    DateTime now,
+  ) {
+    final engines = answer['engines'];
+    if (engines is! List) return null;
+    return _once([
+      for (final each in _list(engines)) ?_from(each, now),
+    ], (each) => each.engine);
+  }
+
+  static EngineAccounts? _from(Object? value, DateTime now) {
+    if (value is! Map) return null;
+    final engine = AccountEngine.of(_text(value['engine']));
+    if (engine == null) return null;
+    return EngineAccounts._(
+      engine,
+      _once([
+        // System default is the first by its place alone: a list whose first row can't be read has none.
+        for (final (i, account) in _list(value['accounts']).indexed)
+          ?EngineAccount._from(account, engine, now, isDefault: i == 0),
+      ], (account) => account.id),
+      _text(value['newAgents']),
+    );
+  }
+}
+
+/// [items] without a second one of the same [id]: each is a row, and a row's id is its alone.
+List<T> _once<T>(List<T> items, Object Function(T) id) {
+  final seen = <Object>{};
+  return [
+    for (final item in items)
+      if (seen.add(id(item))) item,
+  ];
+}
+
+/// The most of anything that is read of one list, a little more than a computer keeps (cli/src/accounts/shared.ts
+/// `SHARED_MAX`, folders.ts `ACCOUNTS_MAX`): each is a row here, and another computer sent it.
+const _most = 64;
+
+Iterable<Object?> _list(Object? value) =>
+    value is List ? value.take(_most) : const [];
 String? _text(Object? value) =>
     value is String && value.isNotEmpty ? value : null;
 int? _number(Object? value) => value is int ? value : null;

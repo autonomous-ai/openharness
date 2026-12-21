@@ -39,7 +39,7 @@ import { PassageCarry, withCarriedPassage, type CarryRead } from './passageCarry
 import { VoiceDraft, type DraftPin } from './voiceDraft.js'
 import { dialText, noticeSummary } from './dialText.js'
 import { isMenuKey, type MenuKey, type MenuOpt } from './limitMenu.js'
-import { NeedsDial, questionRowId, QUOTA_ROW_ID, type NeedRow, type QuotaNew } from './needs.js'
+import { NeedsDial, needsFrames, questionRowId, QUOTA_ROW_ID, type NeedRow, type QuotaNew } from './needs.js'
 import { CLOCK_EVERY_MS, clockFrame } from './dialClock.js'
 import type { ReplyPin } from './notices.js'
 import { QuestionInbox, SHOWN_ONLY_PREFIX, type ReviewedAnswer, type AnswerReceipt, type QuestionSpeech } from './questionInbox.js'
@@ -690,8 +690,8 @@ export interface CableHost {
    *  recording that ended without its words being wanted; a host may ignore it. `options.fallback` asks the backend for
    *  its fallback transcriber, and the answer says whether one exists for this language (#5574). */
   transcribe(pcm: Buffer, sampleRate: number, lang: string, signal?: AbortSignal, options?: TranscribeOptions): Promise<Transcription>
-  /** Where a Pro's Talk turn streams as it is spoken (#5666), with the sign-in it carries; undefined, or absent, and the
-   *  turn goes in segments, as today. */
+  /** Where a Pro's Talk turn or a card's Reply streams as it is spoken (#5666), with the sign-in it carries; undefined,
+   *  or absent, and the turn goes in segments, as today. */
   voiceStreamDial?(lang: string, sampleRate: number): VoiceStreamDial | undefined
   /** Which agent the words belong to. Scored locally first; only a genuine tie should cost a network call. */
   route(transcript: string, agents: CableAgent[]): Promise<RouteDecision>
@@ -1034,6 +1034,11 @@ export class CableSession {
   /** `needsAge: 'v1'` beside `needs` (#5735): the dial draws a row's age past a day, so it is told each row's own, up to 99
    *  days. A dial that does not say it, the round dial and an older Pro among them, is told a day at most, as before. */
   private ages = false
+  /** `needsRows: 'v1'` beside `needs` (#5826): the dial keeps twenty rows and takes a list in several frames. A dial that
+   *  does not say it is told eight, in one. */
+  private rows20 = false
+  /** The last list sent in several frames, by which the dial tells its frames from another's. */
+  private needsList = 0
   private readonly needsDial = new NeedsDial()
   /** Each agent whose last turn's end this dial was told as news (turn.error, or a summary not silent), and whether it
    *  rang it, until its next turn starts: a quota stop's row told after it takes its place (quotaReplaced, #5343). The Max
@@ -1083,8 +1088,9 @@ export class CableSession {
   /** `hello.glass` is `v1` with `hello.wake` `v1` (#5553): its glass turns off only when the computer locks, so it is sent a
    *  bare `sleep` then. A Pro without both keeps its own idle sleep and is sent nothing. */
   private glassOn = false
-  /** `hello.voiceStream` is `v1` (#5666): a Pro's Talk turn streams to the backend, and its words are sent as they come
-   *  (`voice.partial`). Taken only with `hello.board` `pro`, so a Max build that says it by mistake keeps its segments. */
+  /** `hello.voiceStream` is `v1` (#5666): a Pro's Talk turn or a card's Reply may stream to the backend; the Pro is sent
+   *  only its final text, as a batch turn's (#5804). Taken only with `hello.board` `pro`, so a Max build that says it by
+   *  mistake keeps its segments. */
   private voiceStreamOn = false
   /** This port's welcome named `ask` (#5643): its Pro's asks are taken from then on. */
   private asksOn = false
@@ -1129,7 +1135,7 @@ export class CableSession {
 
   private resetCapabilities(): void {
     this.swarmMembers = this.longRecap = this.stepsActivity = this.statsTurn = this.playerCapable = this.appFilter = false
-    this.questionTier = this.appCards = this.needs = this.picks = this.ages = this.clockOn = this.wakeOn = this.glassOn = false
+    this.questionTier = this.appCards = this.needs = this.picks = this.ages = this.rows20 = this.clockOn = this.wakeOn = this.glassOn = false
     this.voiceStreamOn = false
     this.asksOn = false
     this.clockAt = -Infinity
@@ -1921,6 +1927,7 @@ export class CableSession {
         this.needs = str('needs') === NEEDS_V1 && this.host.needRows !== undefined
         this.picks = this.needs && str('needsPick') === 'v1' && this.host.needsPick !== undefined
         this.ages = this.needs && str('needsAge') === 'v1'
+        this.rows20 = this.needs && str('needsRows') === 'v1'
         this.clockOn = str('clock') === 'v1' && this.host.localClock !== undefined
         this.wakeOn = str('wake') === 'v1'
         // Only with `wake`: a glass put to sleep on a lock must be woken on the unlock, or it stays dark.
@@ -2684,12 +2691,14 @@ export class CableSession {
         if (!refusedAtDone) {
           const { rate, lang } = this.voice
           const transcribe: SegmentTranscriber = (pcm, signal, options) => this.host.transcribe(pcm, rate, lang, signal, options)
-          // A Talk turn, to the agent on the Pro's screen or routed (design §5.6): a card's Reply and every other purpose
-          // keep the segments. Widening the set is this one condition.
-          const talkTurn = !('replyId' in msg) && !formVoice && !searchVoice && !draftVoice && !questionVoice && !carryVoice &&
+          // A Talk turn, to the agent on the Pro's screen or routed, or a card's Reply, which carries no other purpose
+          // (`alone`, above): every other purpose keeps the segments (design §5.6, #5804). Widening the set is this one
+          // condition.
+          const streams = !formVoice && !searchVoice && !draftVoice && !questionVoice && !carryVoice &&
             !('selectionId' in msg) && !('cmd' in msg)
-          const dial = talkTurn && this.voiceStreamOn && this.greetedBoard === 'pro' ? this.host.voiceStreamDial?.(lang, rate) : undefined
-          this.voiceSegments = dial ? this.voiceStream(dial, rate, lang, transcribe)
+          const dial = streams && this.voiceStreamOn && this.greetedBoard === 'pro' ? this.host.voiceStreamDial?.(lang, rate) : undefined
+          this.voiceSegments = dial
+            ? new VoiceStream({ rate, lang, dial, transcribe, timer: realTimer, log: (line) => this.log(line) })
             : new VoiceSegments({ rate, lang, timer: realTimer, transcribe })
         }
         return
@@ -3121,18 +3130,6 @@ export class CableSession {
       return
     }
     this.voiceSegments?.push(chunk)
-  }
-
-  /** A Talk turn streamed as it is spoken: its words go to the Pro as `voice.partial`, numbered from 1, each frame with its
-   *  seq as every frame to a Pro, and none once the turn is answered, aborted or replaced (design §5.2). */
-  private voiceStream(dial: VoiceStreamDial, rate: number, lang: string, transcribe: SegmentTranscriber): VoiceStream {
-    const generation = this.voiceGeneration
-    const uploadId = this.voiceUploadId
-    let n = 0
-    return new VoiceStream({ rate, lang, dial, transcribe, timer: realTimer, log: (line) => this.log(line),
-      onPartial: (view) => {
-        if (generation === this.voiceGeneration) void this.send({ t: 'voice.partial', uploadId, n: ++n, ...view }).catch(() => undefined)
-      } })
   }
 
   /** Stops the current recording's uploads: wherever the voice generation moves on, its words are no longer wanted. */
@@ -4201,8 +4198,10 @@ export class CableSession {
     await this.listQueued(greets ? 'greeting needs' : 'needs', always, async (forced) => {
       if (!this.wantsNeeds || (this.greeting && !greets)) return
       const frame = this.needsDial.frame(this.host.needRows!(), (id) => this.whoIs(id), performance.now(), Date.now(), forced,
-        this.picks, this.ages)
-      if (frame) await this.send(frame)
+        this.picks, this.ages, this.rows20)
+      if (!frame) return
+      this.needsList = this.needsList % 999 + 1
+      for (const part of needsFrames(frame, this.needsList)) await this.send(part)
     })
   }
 

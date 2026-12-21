@@ -105,14 +105,18 @@ describe('the accounts beside the other services of the edge host', () => {
     expect(d.log()).toContain('[service accounts] did not start')
 
     const rowsOf = (frame: DialMessage): Json[] => ((frame.items ?? []) as Json[]).filter((row) => QUOTA_ROW_ID.test(String(row.id)) && row.agentId === id)
+    // One ring a stop (#5343): the row's, or its failed turn's card's when that card came first, as the row then takes the
+    // card's place and rings no second time (CableSession.quotaReplaced). Which comes first is the engine's order (#5860).
+    const rangOf = (frame: DialMessage): boolean => ((frame.items ?? []) as Json[]).some((row) => row.agentId === id && row.ring !== undefined)
+    const from = dial.messages.length
     c.send('message', { agentId: id, content: '!fail usage' })
-    const [row] = rowsOf(await dial.next((m) => m.t === 'needs' && rowsOf(m).length > 0, 60_000, 'the limit on the dial'))
-    expect(row).toMatchObject({ text: QUOTA_CASES.find((each) => each.row === 'Codex no time')!.line, ring: expect.anything() })
+    const [row] = rowsOf(await dial.next((m) => m.t === 'needs' && rowsOf(m).length > 0, 60_000, 'the limit on the dial', from))
+    expect(row).toMatchObject({ text: QUOTA_CASES.find((each) => each.row === 'Codex no time')!.line })
     // Its next turn takes the row away, so every ring it could have made is in by then.
     const since = dial.messages.length
     await c.turn(id, 'go on')
     await dial.next((m) => m.t === 'needs' && rowsOf(m).length === 0, 60_000, 'the row gone', since)
-    expect(dial.messages.filter((m) => m.t === 'needs' && rowsOf(m).some((each) => each.ring !== undefined))).toHaveLength(1)
+    expect(dial.messages.slice(from).filter((m) => m.t === 'needs' && rangOf(m))).toHaveLength(1)
   })
 
   it('a 200 MB setup brought into a folder Harness makes: the host goes on answering, is started once, and holds 64 MiB more at most', async () => {

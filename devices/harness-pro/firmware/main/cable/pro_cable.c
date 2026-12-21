@@ -35,9 +35,9 @@
 #include "esp_task_wdt.h"
 #include "task_stacks.h"
 
-// The hello's board, whether it offers the update path and whether it takes the voice stream's words (voice.partial,
-// #5666); another device that builds this file sets them (Harness Max: CABLE_BOARD="max", CABLE_HELLO_OTA=1,
-// CABLE_HELLO_VOICE_STREAM=0, as it draws no live words). The Pro's build sets none.
+// The hello's board, whether it offers the update path and whether the daemon may stream its Talk turns and card
+// replies (voiceStream, #5666, #5804); another device that builds this file sets them (Harness Max: CABLE_BOARD="max",
+// CABLE_HELLO_OTA=1, CABLE_HELLO_VOICE_STREAM=0, as its turns stay on the batch path). The Pro's build sets none.
 #ifndef CABLE_BOARD
 #define CABLE_BOARD "pro"
 #endif
@@ -284,11 +284,14 @@ static void send_hello(void)
     msg_settings(&root);
     msg_string(&root, "needs", "v1");
     msg_string(&root, "needsPick", "v1");   // the card draws a menu row's choices and sends needs.pick (#5326)
+    msg_string(&root, "needsRows", "v1");   // holds HT_NEEDS_MAX rows, a list in several frames (#5826)
     msg_string(&root, "needsAge", "v1");    // a row's ageS may pass a day, to 99: the card and Notices show it (#5735)
     msg_string(&root, "clock", "v1");
     msg_string(&root, "wake", "v1");
     msg_string(&root, "glass", "v1");   // dark only after `sleep`, the button's hold or the locked minute (#5553)
-    if (CABLE_HELLO_VOICE_STREAM) msg_string(&root, "voiceStream", "v1");   // Talk draws voice.partial's words (#5666)
+    // The daemon may stream a Talk turn's or a card reply's audio to its transcriber (#5666, #5804); the Pro draws
+    // nothing from it (#5804).
+    if (CABLE_HELLO_VOICE_STREAM) msg_string(&root, "voiceStream", "v1");
     send_json(root);
 }
 
@@ -464,8 +467,8 @@ bool pro_cable_voice_end(const char *upload_id)
     return send_voice_json(root);
 }
 
-// A discarded upload is the open one no more: its late partials and replies are dropped (#5666). One that is not the open
-// one (an older clip's cancel) leaves it.
+// A discarded upload is the open one no more: its late replies are dropped (#5666). One that is not the open one (an
+// older clip's cancel) leaves it.
 static void forget_upload(const char *upload_id)
 {
     if (!s_upload_lock || !upload_id || !upload_id[0]) return;
@@ -953,14 +956,25 @@ static bool need_opts(const cJSON *it, ht_need_t *row)
     return true;
 }
 
-// `needs` {total, items}: the whole list, replaced on arrival. A list that is not an array keeps the Pro's rows, as every
+// The `needs` list its frames are building, by its number; -1: none.
+static int s_needs_list = -1;
+
+// `needs` {items}: the whole list, replaced on arrival. A list that is not an array keeps the Pro's rows, as every
 // other malformed list does.
 static void handle_needs(const cJSON *p)
 {
     const cJSON *items = cJSON_GetObjectItemCaseSensitive(p, "items"), *it = NULL;
     if (!supports(CABLE_FEATURE_NEEDS) || !cJSON_IsArray(items)) return;
-    static ht_need_t rows[HT_NEEDS_MAX];   // static: too much for the cable_link task's 1 KB frame
-    int n = 0;
+    static EXT_RAM_BSS_ATTR ht_need_t rows[HT_NEEDS_MAX];   // 10.6 KB: too much for a stack, or for internal RAM
+    // A list of more rows than a frame holds comes in several (#5826): each names its list and its first row's place, and
+    // all but the last say `more`. The rows shown stay until the last lands. One of another list, or after a lost one, is
+    // left out, and so is all that follows it.
+    static int seen, n;   // the items read of this list, and the rows kept of them
+    const cJSON *at = cJSON_GetObjectItemCaseSensitive(p, "offset"), *of = cJSON_GetObjectItemCaseSensitive(p, "list");
+    const int offset = cJSON_IsNumber(at) ? at->valueint : 0, list = cJSON_IsNumber(of) ? of->valueint : 0;
+    if (!offset) { seen = n = 0; s_needs_list = list; }
+    else if (list != s_needs_list || offset != seen) { s_needs_list = -1; return; }
+    seen += cJSON_GetArraySize(items);
     cJSON_ArrayForEach(it, items) {
         if (n >= HT_NEEDS_MAX) break;
         ht_need_t *row = &rows[n];
@@ -995,10 +1009,9 @@ static void handle_needs(const cJSON *p)
         row->take = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(it, "take"));
         n++;
     }
-    // As the round's: a whole number 0..999; absent, negative, NaN or not a number is 0.
-    const cJSON *total = cJSON_GetObjectItemCaseSensitive(p, "total");
-    const double t = cJSON_IsNumber(total) ? total->valuedouble : 0;
-    pro_app_needs(rows, n, !(t > 0) ? 0 : t > 999 ? 999 : (int)t);
+    if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(p, "more"))) return;
+    s_needs_list = -1;
+    pro_app_needs(rows, n);
 }
 
 // `needs.text` {id, text}: a card's whole text. One that was cut would ask something else, so it is dropped whole.
@@ -1128,87 +1141,9 @@ static void handle_clock(const cJSON *p)
 
 // ── voice replies ───────────────────────────────────────────────────────────────────────────────────
 
-// The bytes of s that are whole UTF-8, up to the first byte that is not: a lead byte with its continuation bytes, in the
-// shortest form, never a surrogate nor past U+10FFFF.
-static size_t utf8_whole(const unsigned char *s, size_t n)
-{
-    size_t i = 0;
-    while (i < n) {
-        const unsigned c = s[i];
-        size_t k;
-        unsigned lo = 0x80, hi = 0xBF;   // the second byte's range
-        if (c < 0x80) { i++; continue; }
-        if (c >= 0xC2 && c <= 0xDF) k = 1;
-        else if (c >= 0xE0 && c <= 0xEF) { k = 2; if (c == 0xE0) lo = 0xA0; if (c == 0xED) hi = 0x9F; }
-        else if (c >= 0xF0 && c <= 0xF4) { k = 3; if (c == 0xF0) lo = 0x90; if (c == 0xF4) hi = 0x8F; }
-        else break;
-        if (i + k >= n || s[i + 1] < lo || s[i + 1] > hi) break;
-        size_t j = 2;
-        while (j <= k && (s[i + j] & 0xC0) == 0x80) j++;
-        if (j <= k) break;
-        i += k + 1;
-    }
-    return i;
-}
-
-// Talk's words (#5666), shaped here so pro_app only draws them: the whole UTF-8 of `text`, its newest PRO_WORDS_MAX - 1
-// bytes from a word's start (the daemon cuts the same way, at the front), control bytes as spaces. *stable is moved with
-// the cut and clamped to the words, on a character's start. One buffer, on the cable task alone.
-static EXT_RAM_BSS_ATTR char s_words[PRO_WORDS_MAX];
-static const char *words_of(const char *text, int *stable)
-{
-    const size_t whole = utf8_whole((const unsigned char *)text, strlen(text));
-    size_t from = 0;
-    if (whole > sizeof s_words - 1) {
-        from = whole - (sizeof s_words - 1);
-        while (from < whole && ((unsigned char)text[from] & 0xC0) == 0x80) from++;
-        // The cut word's rest goes too, when a word starts after it (after a space, a newline or any control byte).
-        if ((unsigned char)text[from - 1] > ' ') {
-            size_t at = from;
-            while (at < whole && (unsigned char)text[at] > ' ') at++;
-            if (at < whole) from = at + 1;
-        }
-    }
-    const size_t len = whole - from;
-    memcpy(s_words, text + from, len);
-    s_words[len] = 0;
-    for (size_t i = 0; i < len; i++) if ((unsigned char)s_words[i] < 0x20 || s_words[i] == 0x7F) s_words[i] = ' ';
-    size_t st = *stable < 0 || (size_t)*stable < from ? 0 : (size_t)*stable - from;
-    if (st > len) st = len;
-    while (st > 0 && ((unsigned char)s_words[st] & 0xC0) == 0x80) st--;   // a confirmed letter is drawn whole or not at all
-    *stable = (int)st;
-    return s_words;
-}
-
-// voice.partial {uploadId, n, text, stable, cut, state} (#5666): the open turn's words while it is spoken. Another upload's
-// is dropped (an old turn's may cross a new begin); a frame of the wrong shape is dropped and counted. `cut` is not read:
-// the tail is drawn the same either way.
-static void handle_voice_partial(const cJSON *p)
-{
-    const char *upload = str_of(p, "uploadId"), *text = str_of(p, "text"), *state = str_of(p, "state");
-    if (!upload || !upload_matches(upload)) return;
-    double n = 0, stable = 0;
-    const bool batch = state && !strcmp(state, "batch");
-    if (!text || !(batch || (state && !strcmp(state, "live"))) || !whole_number(p, "n", 1, UINT32_MAX, &n) ||
-        !whole_number(p, "stable", 0, INT_MAX, &stable)) {
-        s_bad++;
-        return;
-    }
-    int st = (int)stable;
-    const char *words = words_of(text, &st);
-    pro_app_voice_words(upload, (uint32_t)n, words, st, batch ? PRO_WORDS_BATCH : PRO_WORDS_LIVE);
-}
-
 static void handle_voice_transcript(const char *agent_id, const cJSON *p)
 {
     if (!upload_matches(str_of(p, "uploadId"))) return;
-    // Its words, all confirmed, before its result: Talk shows them before the sent scene (#5666).
-    const char *text = str_of(p, "text");
-    if (text && text[0]) {
-        int all = INT_MAX;
-        const char *words = words_of(text, &all);
-        pro_app_voice_words(str_of(p, "uploadId"), 0, words, all, PRO_WORDS_FINAL);
-    }
     // A route the daemon was unsure of waits for us to say yes. The Pod has nothing to ask, so it confirms.
     const char *route = str_of(p, "routeId");
     if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(p, "needsConfirm")) && route && agent_id) {
@@ -1300,6 +1235,7 @@ static void link_down(const char *why)
     atomic_store(&s_lib_requested, false);
     s_agents_building = false;
     s_agents_torn = false;
+    s_needs_list = -1;
     s_seq_last = -1;
     s_seq_on = false;
     s_forgotten = false;
@@ -1380,7 +1316,6 @@ static void handle_message(const cJSON *root)
     // An oversized identity must not turn into another pane through a bounded copy.
     if (agent_id && strnlen(agent_id, ID_MAX) >= ID_MAX) { s_bad++; return; }
     if (!strcmp(t, "voice.transcript")) { handle_voice_transcript(agent_id, p); return; }
-    if (!strcmp(t, "voice.partial")) { handle_voice_partial(p); return; }
     if (!strcmp(t, "voice.error")) { handle_voice_error(p); return; }
 
     const bool turn = !strncmp(t, "turn.", 5);

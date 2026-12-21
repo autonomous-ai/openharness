@@ -50,29 +50,19 @@ void main() {
     async.flushMicrotasks();
   }
 
-  test('the words show while they are spoken, and the whole done is sent '
+  test('the take streams while it is spoken, and the whole done is sent '
       'once, with no upload', () {
     fakeAsync((async) {
       start(async);
-      expect(voice.words, (settled: '', unsettled: ''));
-      expect(voice.heardVoice, isFalse);
-
       recorder.speak(1400);
       async.flushMicrotasks();
       expect(backend.socket.audioBytes, 1400 * 32);
-      expect(voice.heardVoice, isTrue);
 
-      backend.socket.partial('Sửa lối');
-      async.flushMicrotasks();
-      expect(voice.words, (settled: '', unsettled: 'Sửa lối'));
       backend.socket
+        ..partial('Sửa lối')
         ..partial('Sửa lỗi đăng nhập,', isFinal: true, end: 0.3)
         ..partial('rồi chạy');
       async.flushMicrotasks();
-      expect(voice.words, (
-        settled: 'Sửa lỗi đăng nhập,',
-        unsettled: 'rồi chạy',
-      ));
 
       unawaited(voice.submit(deliver));
       async.flushMicrotasks();
@@ -82,10 +72,6 @@ void main() {
 
       expect(delivered, ['Sửa lỗi đăng nhập, rồi chạy lại.']);
       expect(batch.calls, isEmpty);
-      expect(voice.words, (
-        settled: 'Sửa lỗi đăng nhập, rồi chạy lại.',
-        unsettled: '',
-      ));
       expect(voice.transcript, isEmpty);
     });
   });
@@ -246,7 +232,6 @@ void main() {
       start(async);
       recorder.speak(800, amplitude: 0);
       async.flushMicrotasks();
-      expect(voice.heardVoice, isFalse);
 
       unawaited(voice.submit(deliver));
       async.flushMicrotasks();
@@ -257,13 +242,12 @@ void main() {
     });
   });
 
-  test('a pretend take dials nothing, and shows its words', () {
+  test('a pretend take dials nothing', () {
     fakeAsync((async) {
       unawaited(voice.startListening(pretend: () => 'fix the login bug'));
       async.elapse(const Duration(seconds: 3));
 
       expect(backend.sockets, isEmpty);
-      expect(voice.words.settled, 'fix the login bug');
 
       unawaited(voice.submit(deliver));
       async.flushMicrotasks();

@@ -2414,7 +2414,7 @@ static void needs_ignoring(void) {
     needs_fresh();
     pod_ui_needs_on(&U, true, true, true, 0);
 }
-static bool feed(int n, const ht_need_t *rows, uint32_t t) { return pod_ui_needs(&U, rows, n, n, t); }
+static bool feed(int n, const ht_need_t *rows, uint32_t t) { return pod_ui_needs(&U, rows, n, t); }
 static bool holds(const char *id) {
     for (int i = 0; i < U.model.needs.count; i++) if (!strcmp(U.model.needs.row[i].id, id)) return true;
     return false;
@@ -2445,7 +2445,7 @@ static void take_and_guards(void) {
     CHECK(U.nav.depth == 3 && !strcmp(top()->agent, "a2"));          // the stack stays under it
     // A row while the card is up raises N alone.
     feed(2, (ht_need_t[]){C3, C1}, 4000);
-    CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "c1") && U.model.needs.total == 2 && !pod_ui_needs_take(&U, 9000));
+    CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "c1") && !pod_ui_needs_take(&U, 9000));
     // Set aside, the row that waited takes the screen; set aside too, neither opens by itself again.
     CHECK(pod_ui_card_aside(&U, 9000) && !pod_ui_card_up(&U));
     CHECK(pod_ui_needs_take(&U, 9000) && !strcmp(page_id(), "c3"));
@@ -2578,8 +2578,8 @@ static void ring_returns_true(void) {
     needs_fresh();
     ht_need_t r = C1;
     r.ring = true;
-    CHECK(pod_ui_needs(&U, &r, 1, 1, 1000));
-    CHECK(!pod_ui_needs(&U, &C1, 1, 1, 2000));
+    CHECK(pod_ui_needs(&U, &r, 1, 1000));
+    CHECK(!pod_ui_needs(&U, &C1, 1, 2000));
 }
 
 // While the card is up, a host focus, the window's tab and the start change only the stack under it.
@@ -2605,7 +2605,7 @@ static void card_over_stack(void) {
     pod_ui_needs_on(&U, true, true, false, 1000);
     feed_roster();
     ht_need_t r = need_("c9", "b", HT_NEED_CARD, HT_NEED_VOICE, true);
-    pod_ui_needs(&U, &r, 1, 1, 1000);
+    pod_ui_needs(&U, &r, 1, 1000);
     CHECK(pod_ui_needs_take(&U, 1000) && U.nav.depth == 1);
     feed_swarms(2);
     CHECK(pod_ui_start(&U, 2000) && U.nav.depth == 3 && pod_ui_card_up(&U));
@@ -2908,7 +2908,7 @@ static void x_ignore_next(void) {
     const pod_out_t o = x_on_c1(3, (ht_need_t[]){C1, C3, C2});
     CHECK(o.fx == POD_FX_NEEDS_IGNORE && !strcmp(o.row, "c1") && !o.agent[0]);
     CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "c3") && U.model.needs.by_itself && !holds("c1"));
-    CHECK(U.model.needs.count == 2 && U.model.needs.total == 2);
+    CHECK(U.model.needs.count == 2);
     CHECK(U.nav.depth == 3 && top()->view == POD_V_AGENT && !strcmp(top()->agent, "a1") && !pod_ui_talking(&U));
 }
 
@@ -2924,7 +2924,7 @@ static void x_ignore_notices_row(void) {
 static void x_ignore_last(void) {
     needs_ignoring();
     CHECK(x_on_c1(1, (ht_need_t[]){C1}).fx == POD_FX_NEEDS_IGNORE);
-    CHECK(!pod_ui_card_up(&U) && U.model.needs.count == 0 && U.model.needs.total == 0);
+    CHECK(!pod_ui_card_up(&U) && U.model.needs.count == 0);
     CHECK(U.nav.depth == 3 && top()->view == POD_V_AGENT && !strcmp(top()->agent, "a1") && !pod_ui_talking(&U));
 }
 
@@ -2970,7 +2970,7 @@ static void aside_with_ignore(void) {
         } else {
             CHECK(pod_ui_card_aside(&U, 2000));
         }
-        CHECK(!pod_ui_card_up(&U) && holds("c1") && U.model.needs.total == 1);
+        CHECK(!pod_ui_card_up(&U) && holds("c1"));
     }
 }
 
@@ -3021,6 +3021,73 @@ static void tap_pane_row(void) {
     o = tap_(360, LETTER_Y, 2000);
     CHECK(o.fx == POD_FX_AGENT_OPEN && !strcmp(o.agent, "zz") && !strcmp(o.row, "p2"));
     CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "p2") && !strcmp(top()->agent, "a1"));
+}
+
+// Told `Tap to open`, a person taps the words, or the room between them and a short letter: the letter's own tap (#5823).
+static void tap_words_open(void) {
+    static const int AT[] = {400, 646};
+    for (unsigned i = 0; i < sizeof AT / sizeof AT[0]; i++) {
+        needs_fresh();
+        to_agent(0, 0);
+        const ht_need_t p = need_("p1", "a3", HT_NEED_PANE, 0, true);
+        feed(1, &p, 1000);
+        CHECK(pod_ui_needs_take(&U, 1000));
+        render(2000);
+        const pod_out_t o = tap_(360, AT[i], 2000);
+        CHECK(o.fx == POD_FX_AGENT_OPEN && !strcmp(o.agent, "a3") && !pod_ui_card_up(&U) && !strcmp(top()->agent, "a3"));
+    }
+}
+
+// A finger that rolls over the letter's edge is still one tap on the page (#5823).
+static void tap_over_letter_edge(void) {
+    for (int up = 0; up < 2; up++) {
+        needs_fresh();
+        to_agent(0, 0);
+        const ht_need_t p = need_("p1", "a3", HT_NEED_PANE, 0, true);
+        feed(1, &p, 1000);
+        CHECK(pod_ui_needs_take(&U, 1000));
+        render(2000);
+        int edge = 0;
+        for (int i = 0; i < U.frame.hit_count; i++)
+            if (U.frame.hits[i].action == POD_A_NEED_OPEN_ROOM) edge = U.frame.hits[i].y;
+        CHECK(edge > 100);
+        t_(true, 360, edge + (up ? 2 : -2), 2000);
+        const pod_out_t o = t_(false, 360, edge + (up ? -2 : 2), 2050);
+        CHECK(o.fx == POD_FX_AGENT_OPEN && !strcmp(o.agent, "a3"));
+    }
+}
+
+// Under the letter only a tap is the page's: a swipe up from the bottom edge scrolls no text on its way, and a sideways
+// swipe, however uneven, turns the page as it did (#5823).
+static void room_under_letter_swipes(void) {
+    ht_need_t w = need_("w1", "a2", HT_NEED_CARD, 0, true);
+    strcpy(w.where, "Ghostty");
+    needs_fresh();
+    to_agent(0, 0);
+    feed(2, (ht_need_t[]){w, C3}, 1000);
+    CHECK(pod_ui_needs_take(&U, 1000) && !strcmp(page_id(), "w1"));
+    LONG[0] = 0;
+    for (int i = 0; i < 100; i++) strcat(LONG, "Ship it? ");
+    LONG[strlen(LONG) - 1] = 0;
+    pod_ui_needs_text(&U, "w1", LONG);
+    render(2000);
+    drag(650, 600, 2000);   // too short to set it aside
+    CHECK(pod_ui_card_up(&U) && scroll_of() == 0);
+    drag(400, 350, 3000);   // the letter's own still scrolls
+    CHECK(scroll_of() == 50);
+    render(4000);
+    t_(true, 600, 560, 4000);
+    t_(true, 590, 530, 4040);
+    t_(false, 400, 520, 4080);
+    CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "c3"));
+    // Where it is answered elsewhere, the tap on those words names the row, and the page stays.
+    needs_fresh();
+    to_agent(0, 0);
+    feed(1, &w, 1000);
+    CHECK(pod_ui_needs_take(&U, 1000));
+    render(2000);
+    const pod_out_t o = tap_(360, 646, 2000);
+    CHECK(o.fx == POD_FX_AGENT_OPEN && !strcmp(o.agent, "a2") && !strcmp(o.row, "w1") && pod_ui_card_up(&U));
 }
 
 static void dead_time(void) {
@@ -3615,11 +3682,11 @@ static void clarify_focus_moves_nothing(void) {
     pod_ui_needs_on(&U, true, true, false, 1000);
     feed_roster();
     ht_need_t r = need_("c9", "b", HT_NEED_CARD, HT_NEED_VOICE | HT_NEED_CLARIFY, true);
-    pod_ui_needs(&U, &r, 1, 1, 1000);
+    pod_ui_needs(&U, &r, 1, 1000);
     CHECK(pod_ui_needs_take(&U, 1000) && U.nav.depth == 1);
     render(2000);
     CHECK(tap_(CLARIFY_TAP, 2000).fx == POD_FX_CLARIFY && pod_ui_clarify(&U, "c9", "b", REQ, 2060));
-    pod_ui_needs(&U, NULL, 0, 0, 3000);
+    pod_ui_needs(&U, NULL, 0, 3000);
     CHECK(!pod_ui_card_up(&U) && U.nav.card.clarify_shut && U.nav.depth == 1);
     pod_ui_link(&U, false);
     pod_ui_link(&U, true);
@@ -3704,11 +3771,11 @@ static void clarify_button_or_gone_moves_nothing(void) {
     feed_swarms(2);
     CHECK(pod_ui_start(&U, 1000) && on_agent("a"));
     ht_need_t r = need_("c9", "b", HT_NEED_CARD, HT_NEED_VOICE | HT_NEED_CLARIFY, true);
-    pod_ui_needs(&U, &r, 1, 1, 1000);
+    pod_ui_needs(&U, &r, 1, 1000);
     CHECK(pod_ui_needs_take(&U, 1000));
     render(2000);
     CHECK(tap_(CLARIFY_TAP, 2000).fx == POD_FX_CLARIFY && pod_ui_clarify(&U, "c9", "b", REQ, 2060));
-    pod_ui_needs(&U, NULL, 0, 0, 3000);
+    pod_ui_needs(&U, NULL, 0, 3000);
     CHECK(!pod_ui_card_up(&U) && U.nav.card.clarify_shut && on_agent("a"));
     // Build names b alone now. Every tab's ids are known, so "a" is in no tab: a tab with a count and no ids would be a
     // trimmed frame, whose front tab keeps a Harness agent no tab names (pod_nav.c unplaced).
@@ -4825,7 +4892,7 @@ static void asks_guards(void) {
     asks_opened(1);   // a Needs you card takes the screen
     pod_ui_needs_on(&U, true, true, false, 2200);
     ht_need_t card = need_("c9", "a1", HT_NEED_CARD, HT_NEED_VOICE, true);
-    pod_ui_needs(&U, &card, 1, 1, 2200);
+    pod_ui_needs(&U, &card, 1, 2200);
     CHECK(pod_ui_needs_take(&U, 4200) && pod_ui_card_up(&U));
     render(4200);
     CHECK(!U.ask_open && U.frame.asks == POD_ASKS_OFF);
@@ -4916,7 +4983,7 @@ static void asks_failure_spares_a_voice(void) {
     act(POD_A_TABS, 0);
     pod_ui_needs_on(&U, true, true, false, t + 500);
     ht_need_t card = need_("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE | HT_NEED_CLARIFY, true);
-    pod_ui_needs(&U, &card, 1, 1, t + 500);
+    pod_ui_needs(&U, &card, 1, t + 500);
     CHECK(pod_ui_needs_take(&U, t + 2600) && pod_ui_card_up(&U));   // 2 s after the last touch
     render(t + 3700);
     CHECK(tap_(REPLY_TAP, t + 3700).fx == POD_FX_VOICE_BEGIN && pod_ui_replying(&U));
@@ -5063,6 +5130,9 @@ int main(void) {
     tap_letter_opens();
     card_band_tap_opens_no_room();
     tap_pane_row();
+    tap_words_open();
+    tap_over_letter_edge();
+    room_under_letter_swipes();
     dead_time();
     notices_row_opens_page();
     reply_tap();

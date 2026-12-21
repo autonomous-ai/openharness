@@ -117,6 +117,9 @@ void ph_need_body(pod_out_frame_t *f, pod_model_t *m)
         ph_text(s, LETTER_X + LETTER_W - AGE_IN - aw, top + h + HT_NEEDS_PITCH / 2, aw + 2, &ph_sb_26, PH_ROOM_MUTED, age);
     }
     pod_hit_add_id(f, LETTER_X, top, LETTER_W, h, POD_A_NEED_OPEN, n->index, row->id);
+    // With no button, the rest too, to the end of where it is answered: told `Tap to open`, a person taps those words, or
+    // the room a short letter leaves over them (#5823).
+    if (!row->act) pod_hit_add_id(f, LETTER_X, top + h, LETTER_W, BTN_Y + BTN_H - top - h, POD_A_NEED_OPEN_ROOM, n->index, row->id);
     if (said) {
         char line[sizeof n->line + 4];
         ph_fit(line, sizeof line, n->line, &ph_sb_26, LINE_W);
@@ -162,9 +165,9 @@ void ph_view_need(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint
         // below. The logo sits at the card's left margin, the letter's edge, and the name after it, cut to what is left
         // of the row: centred, the row read as shifted left (Diego, 12-18, #5603 option B).
         int right = DISMISS_X - KN_GAP;
-        if (n->total >= 2) {
+        if (n->count >= 2) {   // over the rows held, which are all a swipe reaches (#5826)
             char kn[16];
-            snprintf(kn, sizeof kn, "%d/%d", n->index + 1, n->total);
+            snprintf(kn, sizeof kn, "%d/%d", n->index + 1, n->count);
             const int kw = ht_pro_width(&ph_sb_26, kn), kx = DISMISS_X - KN_GAP - kw;
             ph_text(s, kx, NAME_Y + NAME_H / 2, kw + 2, &ph_sb_26, PH_ROOM_MUTED, kn);
             right = kx - KN_GAP;

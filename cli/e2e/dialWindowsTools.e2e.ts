@@ -219,8 +219,6 @@ describe('the Windows dial tools', () => {
     }
     // Windows' own service starts this one: no program of this run led to it.
     const create = `${modulesByPath('CimCmdlets')}\n[void](Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $env:LINE; CurrentDirectory = $env:DIR })`
-    // Where Windows Terminal shows the consoles, it stands before the program, and for whom it is started nobody can say.
-    const TERMINAL = String.raw`\w+ of (WindowsTerminal|OpenConsole)\.exe < svchost\.exe, for a program it does not name`
     // It starts itself again and ends a second later; only then does the second one open its window.
     writeFileSync(join(dir, 'left.cjs'), `const { spawn } = require('node:child_process')
       const run = (file, args) => spawn(file, args, { detached: true, stdio: 'ignore', windowsVerbatimArguments: file === 'cmd.exe' }).unref()
@@ -235,19 +233,20 @@ describe('the Windows dial tools', () => {
       }`)
     try {
       expect(await consoleWindowsDuring(dir, async () => { cmd(shows('seen')); await ended('seen') }))
-        .toMatch(new RegExp(`^(\\w+ of ping\\.exe < cmd\\.exe < node\\.exe|${TERMINAL})$`, 'im'))
+        .toMatch(/^ConsoleWindowClass of ping\.exe < cmd\.exe < node\.exe$/i)
       expect(await consoleWindowsDuring(dir, async () => {
         spawn(process.execPath, ['left.cjs', 'first'], { cwd: dir, detached: true, stdio: 'ignore' }).unref()
         await ended('left')
-      })).toMatch(new RegExp(`^(\\w+ of ping\\.exe < cmd\\.exe < node\\.exe < node\\.exe < node\\.exe|${TERMINAL})$`, 'im'))
+      })).toMatch(/^ConsoleWindowClass of ping\.exe < cmd\.exe < node\.exe < node\.exe < node\.exe$/i)
       expect(await consoleWindowsDuring(dir, async () => { cmd(shows('hidden'), { windowsHide: true }); await ended('hidden') })).toBe('')
       log.mockClear()
-      const theirs = await consoleWindowsDuring(dir, async () => {
+      // The classic host shows it, as the watch makes it for the run: it names its starters, even where Windows Terminal is
+      // the default (#5779, x64: there it named none, and it was taken for ours).
+      expect(await consoleWindowsDuring(dir, async () => {
         expect(await runPowershellAsync(create, { LINE: `cmd.exe /d /c "${shows('theirs')}"`, DIR: dir }, 60_000)).toMatchObject({ status: 0, stderr: '' })
         await ended('theirs')
-      })
-      for (const each of theirs.split('\n').filter(Boolean)) expect(each).toMatch(new RegExp(`^${TERMINAL}$`, 'i'))
-      expect(log.mock.calls.flat()).toEqual([expect.stringMatching(/^\[windows\] not ours: \w+ of cmd\.exe < WmiPrvSE\.exe < svchost\.exe < services\.exe$/i)])
+      })).toBe('')
+      expect(log.mock.calls.flat()).toEqual([expect.stringMatching(/^\[windows\] not ours: ConsoleWindowClass of cmd\.exe < WmiPrvSE\.exe < svchost\.exe < services\.exe$/i)])
     } finally {
       log.mockRestore()
       rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
