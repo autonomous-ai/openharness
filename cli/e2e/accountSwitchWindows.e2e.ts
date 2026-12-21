@@ -206,6 +206,24 @@ $file.Close()`, { HELD: transcript, READY: held, LET_GO: letGo }, 170_000)
     expect(there.length).toBeGreaterThan(OLD_MAX_PATH)
   })
 
+  it('claude, an agent started on an added account: it is on its conversation there, which is System default\'s one file, and its turns are read', async () => {
+    showLog()
+    const { home } = accounts.claude.made, cwd = join(d.root, 'work', 'started-there')
+    mkdirSync(cwd, { recursive: true })
+    const { agent } = await answered('agent_create', { engine: 'claude', cwd, bypassPermission: true, claudeHome: home })
+    const created = await until('it to be active there', async () => {
+      const there = await row(agent.id)
+      return there?.sessionId && there.status === 'active' && there
+    }, 60_000, 200)
+    expect(created.claudeHome).toBe(home)
+    await client.turn(agent.id, 'hello there')
+    const there = transcriptOf('claude', home, { sessionId: created.sessionId, cwd })
+    expect(readFileSync(there, 'utf8')).toContain('hello there')
+    // The history link is the only one followed: the core read it through the account's folder (#5844).
+    expect(sameFile(there, transcriptOf('claude', defaultHome('claude'), { sessionId: created.sessionId, cwd }))).toBe(true)
+    expect(d.log()).not.toMatch(/reparse point/)
+  })
+
   it.each(ENGINES)("%s at work, its next account picked by name: the core is killed while that waits, and once it is back the switch goes on at the turn's end", async (engine) => {
     showLog()
     const account = accounts[engine].made, name = `killed-${engine}`, agent = await agentOf(engine, name)
