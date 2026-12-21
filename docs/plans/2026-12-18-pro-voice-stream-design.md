@@ -343,7 +343,7 @@ Pro ◀──voice.transcript (as today)── daemon ◀──{done, text}─�
 - The backend charges the whole audio on a whole `done`, and otherwise only up to the last confirmed word (§5.5).
 - The backend's finalize deadline (2 s) is shorter than the daemon's (2.5 s), so a whole `done` always lands before the daemon gives up.
 - A daemon that gives up closes first and ignores what follows.
-- A batch takeover posts only the audio after the last confirmed word, and the batch route charges that, as today. So each second is charged once.
+- A batch takeover posts only the audio after the last confirmed word, and the batch route charges that, as today. So each second is charged once. A whole recording sent again after a `done` with no words (`again()`, or a quiet voice, #5804) is charged twice: by the stream and by the batch route.
 
 ### 5.5 Metering (backend)
 
@@ -372,14 +372,11 @@ The quota API reserves a known duration up front. A stream does not know its len
 
 ### 5.6 Which turns stream
 
-> #5804: a card's Reply streams too; the Pro keeps the card's own screens, and its words are handled as before.
-
 The Pro sends three kinds of turn (`pro_cable.c` `voice.begin`): to the agent on screen (`agentId`), routed (no `agentId`, Talk from Recap), and a card's Reply (`replyId`).
 
-**Stream:** the first two. Both are drawn by the Talk screen, which the mockup shows.
+**Stream:** all three. The first two are drawn by the Talk screen, which the mockup shows. A card's Reply streams since #5804: it draws the Talk scene from the card's own fields (`ph_need.c`) and ends on the card, and its words are handled as before.
 
 **Today's batch path, unchanged:**
-- **Reply on a card.** It draws the Talk scene from the card's own fields (`ph_need.c`) and ends on the card. Live text on the card is a later item if Diego wants it.
 - **Form, search, draft, question, carry and selection turns.** The Pro does not send these today. If it ever does, they keep the batch path.
 
 Widening the set later is one condition in `voice.begin`.
@@ -454,7 +451,7 @@ voice-stream {user, model, lang, audioMs, openMs, firstPartialMs, partials, fina
    - The guard: PR 1's real calls run the same vi clips through nova-3 and nova-2 live and count empty or short finals. If nova-3 empties more, stop and post.
    - The final always falls back to gpt-4o-transcribe when empty.
 2. **The finalize round trip may exceed 500 ms from Vietnam** (backend region, then Deepgram in the US). It is measured first (plan PR 1). If it is too slow, option B (§4) is the faster path, and Diego decides it.
-3. **Cost.** Deepgram's list price for live nova-3 is about 1.8× pre-recorded: about $0.0077 against $0.0043 a minute, with a lower promotional live rate posted. Confirm on our plan. Only the Pro's Talk-screen turns stream. A batch takeover pays the tail twice at most (stream uncharged, batch charged).
+3. **Cost.** Deepgram's list price for live nova-3 is about 1.8× pre-recorded: about $0.0077 against $0.0043 a minute, with a lower promotional live rate posted. Confirm on our plan. Only the Pro's Talk turns and card Replies stream. A batch takeover pays the tail twice at most (stream uncharged, batch charged).
 4. **Cable bandwidth.**
    - The uplink is unchanged at 32 KB/s; the Pro already streams it.
    - The new downlink is small: ≤ 5 frames/s, ≤ 600 B each, in practice 1–2/s. The newest frame repairs the screen.
