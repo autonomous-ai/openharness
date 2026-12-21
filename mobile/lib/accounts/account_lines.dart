@@ -75,9 +75,14 @@ const kUseCodex = 'Use Codex';
 const kCancelSwitch = 'Cancel';
 
 /// Stops the turn a switch waits for and switches at once, ending [commands] background commands with it: the press is the
-/// consent.
-String nowLabel(int commands) =>
-    ['Now', if (commands > 0) 'stops ${_commands(commands)}'].join(' · ');
+/// consent. Null where they can't be counted (Windows): the restart ends them all the same, so the button says so.
+String nowLabel(int? commands) => [
+  'Now',
+  if (commands == null)
+    'stops its commands'
+  else if (commands > 0)
+    'stops ${_commands(commands)}',
+].join(' · ');
 
 /// [to]: the account's name, or null for one nobody can name.
 String switchToLabel(String? to) =>

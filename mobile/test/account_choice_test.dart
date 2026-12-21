@@ -208,6 +208,19 @@ void main() {
   );
 
   testWidgets(
+    "Now where its commands can't be counted says it stops them, and sends none",
+    (tester) async {
+      final page = _Page(tester);
+      await page.open(choiceState);
+      await page.frame({...choiceState, 'show': 'waiting', 'uncounted': true});
+      expect(page.shown, endsWith('| Now · stops its commands | Cancel'));
+      await page.tap('Now · stops its commands');
+      expect(page.sent.single, {'agentId': 'b', 'action': 'now', 'mayEnd': 0});
+      await page.close();
+    },
+  );
+
+  testWidgets(
     'Now names the background commands it stops, and says what outlived it',
     (tester) async {
       final page = _Page(tester);

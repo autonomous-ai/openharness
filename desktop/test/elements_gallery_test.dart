@@ -1619,7 +1619,7 @@ class _Gallery extends StatelessWidget {
 
 /// What each agent's frame says of its account: a limit with a switch, with commands that end, with a sign-in first, with
 /// no other account, also with Claude Code's own menu open ([_atMenu]), with every account at its limit; a switch that waits,
-/// with commands its Now stops, goes on, was made, after a limit and not, at once with a command that outlived it, or in
+/// with commands its Now stops or can't count, goes on, was made, after a limit and not, at once with a command that outlived it, or in
 /// doubt; and each reason for none.
 const _atMenu = 'at-menu';
 final _accountStates = () {
@@ -1655,6 +1655,7 @@ final _accountStates = () {
     'none': state('none', to: 'full'),
     'waiting': state('waiting', stop: null),
     'waiting-commands': state('waiting', stop: null, commands: 2),
+    'waiting-uncounted': {...state('waiting', stop: null), 'uncounted': true},
     'moving': state('moving'),
     'moved': state('moved'),
     'moved-now': {...state('moved'), 'stoppedTurn': true},

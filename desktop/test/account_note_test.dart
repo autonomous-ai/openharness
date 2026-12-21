@@ -683,6 +683,26 @@ void main() {
     },
   );
 
+  testWidgets(
+    "Now where its commands can't be counted says it stops them, and sends none",
+    (tester) async {
+      final pane = _Pane(tester);
+      await pane.open({
+        'show': 'waiting',
+        'from': 'default',
+        'to': 'work',
+        'uncounted': true,
+      });
+      expect(pane.buttons, ['Now · stops its commands', 'Cancel']);
+      await pane.tap('Now · stops its commands');
+      expect(pane.computer.switches.single, {
+        'agentId': 'a1',
+        'action': 'now',
+        'mayEnd': 0,
+      });
+    },
+  );
+
   testWidgets('a Now whose switch is gone says nothing; one refused says so', (
     tester,
   ) async {

@@ -186,7 +186,7 @@ class _AccountChoiceCardState extends State<AccountChoiceCard> {
       ],
       AgentAccountShow.waiting => [
         if (choice.engine.switchesAgents)
-          tap(nowLabel(state.commands), SwitchTap.now),
+          tap(nowLabel(state.uncounted ? null : state.commands), SwitchTap.now),
         tap(kCancelSwitch, SwitchTap.cancel),
       ],
       AgentAccountShow.moving || AgentAccountShow.moved => const [],

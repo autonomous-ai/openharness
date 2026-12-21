@@ -468,6 +468,8 @@ void main() {
       expect(nowLabel(0), 'Now');
       expect(nowLabel(1), 'Now · stops 1 command');
       expect(nowLabel(2), 'Now · stops 2 commands');
+      // Where they can't be counted (Windows), the restart ends them all the same.
+      expect(nowLabel(null), 'Now · stops its commands');
       // The waiting line names no commands: its button does.
       expect(
         line(AgentAccountShow.waiting, commands: 2),

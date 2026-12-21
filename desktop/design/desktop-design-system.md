@@ -1200,7 +1200,7 @@ menu, and a press does what it said as it was pressed. With the arrows mark: `Sw
 and `Cancel` (a turn that hasn't ended in 30 minutes says `Its turn didn't end in 30 minutes. Try again.`),
 `Switching to Work…`, `Switched from Personal to Work · same
 conversation`. `Now` stops the turn and switches at once; it reads `Now · stops 2 commands` where background
-commands run, and sends that count. The press is the consent: no dialog follows. The agent then waits at its
+commands run, and sends that count, or `Now · stops its commands` where they can't be counted (Windows). The press is the consent: no dialog follows. The agent then waits at its
 prompt, as Harness types nothing for it: `On Work · stopped its turn to switch`, with ` · 1 command didn't
 stop` where one outlived it. A Codex agent's waiting switch has `Cancel` alone. A switch that was not made says why, such as `Send or clear your
 text first`, with `Switch to Work` and `Not now`. Where more background commands run

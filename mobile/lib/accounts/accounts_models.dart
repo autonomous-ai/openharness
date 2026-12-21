@@ -60,6 +60,7 @@ class AgentAccountState {
     this.to,
     this.resetsAt,
     this.commands = 0,
+    this.uncounted = false,
     this.stoppedTurn = false,
     this.survivors = 0,
   });
@@ -76,6 +77,9 @@ class AgentAccountState {
 
   /// The background commands that a switch ends: of one made at once, those it stopped.
   final int commands;
+
+  /// Its background commands can't be counted on its computer (Windows), so a Now says it stops them, with no count.
+  final bool uncounted;
 
   /// A switch was made at once: the agent's turn was stopped for it, and it rests at its prompt.
   final bool stoppedTurn;
@@ -101,6 +105,7 @@ class AgentAccountState {
       to: _text(value['to']),
       resetsAt: _time(value['resetsAt']),
       commands: commands > 0 ? commands : 0,
+      uncounted: value['uncounted'] == true,
       stoppedTurn: value['stoppedTurn'] == true,
       survivors: survivors > 0 ? survivors : 0,
     );
@@ -146,12 +151,23 @@ class AgentAccountState {
     to: this.to ?? to,
     resetsAt: resetsAt,
     commands: commands,
+    uncounted: uncounted,
     stoppedTurn: stoppedTurn,
     survivors: survivors,
   );
 
-  Object get _all =>
-      (show, stop, why, from, to, resetsAt, commands, stoppedTurn, survivors);
+  Object get _all => (
+    show,
+    stop,
+    why,
+    from,
+    to,
+    resetsAt,
+    commands,
+    uncounted,
+    stoppedTurn,
+    survivors,
+  );
 
   @override
   bool operator ==(Object other) =>

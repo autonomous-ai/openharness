@@ -119,7 +119,18 @@ void main() {
   test('a switch made at once says it stopped the turn, and what outlived it (#5869)', () {
     final waiting = _agent({'show': 'waiting', 'to': 'lab', 'commands': 2})
         .accountState!;
-    expect((waiting.commands, waiting.mayEnd), (2, 2));
+    expect(
+      (waiting.commands, waiting.mayEnd, waiting.uncounted),
+      (2, 2, false),
+    );
+    // Where its commands can't be counted (Windows).
+    final uncounted = _agent({
+      'show': 'waiting',
+      'to': 'lab',
+      'uncounted': true,
+    }).accountState!;
+    expect((uncounted.uncounted, uncounted.mayEnd), (true, 0));
+    expect(uncounted.withTo('other').uncounted, isTrue);
     final moved = _agent({
       'show': 'moved',
       'from': 'work',
@@ -135,16 +146,21 @@ void main() {
     for (final said in const <Map<String, Object?>>[
       {'show': 'moved'},
       {'show': 'moved', 'stoppedTurn': 'yes', 'survivors': -1},
-      {'show': 'moved', 'stoppedTurn': 1, 'survivors': '2'},
+      {'show': 'moved', 'stoppedTurn': 1, 'survivors': '2', 'uncounted': 'yes'},
     ]) {
       final state = _agent(said).accountState!;
-      expect((state.stoppedTurn, state.survivors), (false, 0), reason: '$said');
+      expect(
+        (state.stoppedTurn, state.survivors, state.uncounted),
+        (false, 0, false),
+        reason: '$said',
+      );
     }
     bool same(Object? a, Object? b) =>
         AppNotifier.agentsEqual([_agent(a)], [_agent(b)]);
     const plain = {'show': 'moved', 'to': 'lab'};
     expect(same(plain, {...plain, 'stoppedTurn': true}), isFalse);
     expect(same(plain, {...plain, 'survivors': 1}), isFalse);
+    expect(same(plain, {...plain, 'uncounted': true}), isFalse);
   });
 
   test('it stays with the agent through a change of something else', () {
