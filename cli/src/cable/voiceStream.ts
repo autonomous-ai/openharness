@@ -1,9 +1,9 @@
 import { WebSocket, type RawData } from 'ws'
 
 import { DeviceLine } from './deviceLine.js'
-import { FrameLevels, gainFor, voiceOf } from './voiceGain.js'
+import { FrameLevels, voiceOf } from './voiceGain.js'
 import { VoiceLevel } from './voiceLevel.js'
-import { recordingRate, VoiceSegments, type AgainEnd, type RecordingLevel, type SegmentCounts, type SegmentTimer,
+import { raisesAny, recordingRate, VoiceSegments, type AgainEnd, type RecordingLevel, type SegmentCounts, type SegmentTimer,
   type SegmentTranscriber, type VoiceRecording } from './voiceSegments.js'
 
 /** The backend's streaming speech socket (backend/src/lib/voiceStreamWs.ts). */
@@ -85,8 +85,6 @@ export class VoiceStream implements VoiceRecording {
   private againController?: AbortController
   private retries = 0
   private meter?: RecordingLevel
-  /** The gate heard nothing in the recording, and today's path would raise it. */
-  private quiet = false
   // The turn's line (design §7): numbers only.
   private readonly startedAt: number
   private firstChunkAt?: number
@@ -262,8 +260,10 @@ export class VoiceStream implements VoiceRecording {
       if (!this.finishing) return this.takeOver('unknown')
       if (frame.partial === true) return this.takeOver('partial')
       const text = typeof frame.text === 'string' ? frame.text.trim() : ''
-      // Once: the takeover hears no later frame, and again() is for speech the gate heard.
-      if (!text && this.quiet) return this.takeOver('quiet')
+      // A quiet voice, which today's path would raise. Once: the takeover hears no later frame, and again() is for speech
+      // the gate heard. It raises nothing under a second, and VoiceSegments sends no such recording the gate heard
+      // nothing in. Read only here, so a turn with words, or speech the gate heard, does not pay for it.
+      if (!text && !this.level().heard && raisesAny(this.clip(), this.rate)) return this.takeOver('quiet')
       this.phase = 'done'
       this.emptyDone = !text
       this.end = 'done'
@@ -397,10 +397,7 @@ export class VoiceStream implements VoiceRecording {
     level.add(pcm)
     const frames = new FrameLevels(Math.floor(this.rate / 50))
     frames.add(pcm)
-    const read = level.read()
-    // gainFor raises nothing under a second, and VoiceSegments sends no such recording the gate heard nothing in.
-    this.quiet = !read.heard && gainFor(frames) > 1
-    return { ...read, ...voiceOf(frames), gain: 0 }
+    return { ...level.read(), ...voiceOf(frames), gain: 0 }
   }
 
   /** The turn's one line, numbers only (design §7). */

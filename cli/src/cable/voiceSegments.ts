@@ -50,6 +50,47 @@ export interface VoiceRecording {
  *  states. */
 export const recordingRate = (rate: number): number => Math.floor(Math.min(48_000, Math.max(8_000, rate)))
 
+/** A segment's seconds, and where in it the cut window starts. */
+const SEGMENT_SECONDS = 60
+const WINDOW_START_SECONDS = 55
+
+/**
+ * The byte offset of the next cut of a segment's audio or more: the start of the quietest 20 ms frame in [55 s, 60 s),
+ * the latest on a tie, so a segment ends in a pause rather than inside a word. A whole number of samples, so no sample
+ * is split.
+ */
+function cutAt(pcm: Buffer, rate: number): number {
+  const frame = Math.floor(rate / 50)
+  let cut = 0
+  let quietest = Infinity
+  for (let start = Math.ceil(WINDOW_START_SECONDS * rate / frame) * frame; start + frame <= SEGMENT_SECONDS * rate; start += frame) {
+    let squares = 0
+    for (let i = start; i < start + frame; i++) {
+      const s = pcm.readInt16LE(i * 2)
+      squares += s * s
+    }
+    if (squares <= quietest) {
+      quietest = squares
+      cut = start
+    }
+  }
+  return cut * 2
+}
+
+/** Whether a VoiceSegments given this whole recording, at a rate recordingRate gives, would raise any segment of it: each
+ *  is judged by its own voice, so words after a long quiet are not outweighed by it. */
+export function raisesAny(pcm: Buffer, rate: number): boolean {
+  let rest = pcm
+  for (;;) {
+    const cut = rest.length >= SEGMENT_SECONDS * rate * 2 ? cutAt(rest, rate) : rest.length
+    const levels = new FrameLevels(Math.floor(rate / 50))
+    levels.add(rest.subarray(0, cut))
+    if (gainFor(levels) > 1) return true
+    if (cut === rest.length) return false
+    rest = rest.subarray(cut)
+  }
+}
+
 interface Segment { pcm: Buffer; retry: boolean }
 interface Attempt { controller: AbortController; timeout: unknown }
 
@@ -61,9 +102,9 @@ interface Attempt { controller: AbortController; timeout: unknown }
  * flight and the tail are left at Done.
  */
 export class VoiceSegments implements VoiceRecording {
-  /** Samples in a segment, where the cut window starts, and in a 20 ms frame; bytes in a second. */
+  private readonly rate: number
+  /** Samples in a segment and in a 20 ms frame; bytes in a second. */
   private readonly segmentSamples: number
-  private readonly windowStart: number
   private readonly frameSamples: number
   private readonly secondBytes: number
   private readonly lang: string
@@ -97,8 +138,8 @@ export class VoiceSegments implements VoiceRecording {
 
   constructor(options: { rate: number; lang: string; transcribe: SegmentTranscriber; timer: SegmentTimer; afterWords?: boolean }) {
     const rate = recordingRate(options.rate)
-    this.segmentSamples = 60 * rate
-    this.windowStart = 55 * rate
+    this.rate = rate
+    this.segmentSamples = SEGMENT_SECONDS * rate
     this.frameSamples = Math.floor(rate / 50)
     this.secondBytes = rate * 2
     this.runningLevel = new VoiceLevel(rate)
@@ -116,7 +157,7 @@ export class VoiceSegments implements VoiceRecording {
     this.pendingBytes += chunk.length
     while (this.pendingBytes >= this.segmentSamples * 2) {
       const pending = Buffer.concat(this.pending, this.pendingBytes)
-      const cut = this.cutAt(pending)
+      const cut = cutAt(pending, this.rate)
       // A copy, so the segment's memory is freed once its upload settles instead of being held by the rest.
       const rest = Buffer.from(pending.subarray(cut))
       this.pending = [rest]
@@ -177,29 +218,6 @@ export class VoiceSegments implements VoiceRecording {
 
   counts(): SegmentCounts {
     return { ...this.count }
-  }
-
-  /**
-   * The byte offset of the next cut: the start of the quietest 20 ms frame in [55 s, 60 s), the latest on a tie, so
-   * a segment ends in a pause rather than inside a word. A whole number of samples, so no sample is split.
-   */
-  private cutAt(pcm: Buffer): number {
-    const frame = this.frameSamples
-    const segmentEnd = this.segmentSamples
-    let cut = 0
-    let quietest = Infinity
-    for (let start = Math.ceil(this.windowStart / frame) * frame; start + frame <= segmentEnd; start += frame) {
-      let squares = 0
-      for (let i = start; i < start + frame; i++) {
-        const s = pcm.readInt16LE(i * 2)
-        squares += s * s
-      }
-      if (squares <= quietest) {
-        quietest = squares
-        cut = start
-      }
-    }
-    return cut * 2
   }
 
   private add(pcm: Buffer): void {
