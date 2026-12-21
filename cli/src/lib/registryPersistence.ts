@@ -309,15 +309,16 @@ function lockNow(lock: string, identity: Pick<BigIntStats, 'dev' | 'ino'>) {
   return stat.ino === identity.ino && stat.dev === identity.dev ? stat : null
 }
 
-/** The lock looked at is still there and may go: its owner the one expected or, with none expected, none for
- *  OWNERLESS_MS; and nothing in it but that owner's file. */
+/** A lock folder's owner lets it go: the one expected or, with none expected, none for OWNERLESS_MS. */
+function ownerLets(stat: BigIntStats, found: { owner: Owner | null; modified: number }, expected?: Owner): boolean {
+  return expected ? !!found.owner && sameOwner(found.owner, expected)
+    : !(Number(found.owner?.pid) > 0 && found.owner?.token) && Date.now() - Math.max(mtimeMsUp(stat), found.modified) > OWNERLESS_MS
+}
+
+/** The lock looked at is still there and may go: its owner lets it, and nothing in it but that owner's file. */
 function lockReleasable(lock: string, identity: Pick<BigIntStats, 'dev' | 'ino'>, expected?: Owner): boolean {
   const stat = lockNow(lock, identity)
-  if (!stat) return false
-  const current = readOwnerNow(join(lock, 'owner.json'))
-  if (expected ? !current.owner || !sameOwner(current.owner, expected)
-    : Number(current.owner?.pid) > 0 && !!current.owner?.token
-      || Date.now() - Math.max(mtimeMsUp(stat), current.modified) <= OWNERLESS_MS) return false
+  if (!stat || !ownerLets(stat, readOwnerNow(join(lock, 'owner.json')), expected)) return false
   // A protocol lock contains at most one file. Read at most two entries;
   // unexpected state must never turn core cleanup into a recursive walk.
   const directory = opendirSync(lock, { bufferSize: 1 })
@@ -328,12 +329,7 @@ function lockReleasable(lock: string, identity: Pick<BigIntStats, 'dev' | 'ino'>
       return false
     }
   } finally { directory.closeSync() }
-  if (!lockNow(lock, identity)) return false
-  const final = readOwnerNow(join(lock, 'owner.json'))
-  if (expected ? !final.owner || !sameOwner(final.owner, expected)
-    : Number(final.owner?.pid) > 0 && !!final.owner?.token
-      || Date.now() - Math.max(mtimeMsUp(stat), final.modified) <= OWNERLESS_MS) return false
-  return true
+  return !!lockNow(lock, identity) && ownerLets(stat, readOwnerNow(join(lock, 'owner.json')), expected)
 }
 
 /** Its owner file, then its folder: only for a lock Windows will not let be moved, as a kill between the two leaves a
@@ -376,10 +372,12 @@ async function removeLock(lock: string, identity: Pick<BigIntStats, 'dev' | 'ino
       return removeLockInPlace(lock, identity)
     }
     // Another writer can free the lock and publish its own between the look and the move (two writers taking over one
-    // dead lock): the folder moved then holds another owner, and goes back, so a live owner's lock is never taken. Its
-    // owner tells, not its file id: Windows on FAT can give a folder renamed to a longer name another id.
-    const found = readOwnerNow(join(moved, 'owner.json')).owner
-    if (expected ? !found || !sameOwner(found, expected) : Number(found?.pid) > 0 && !!found?.token) {
+    // dead lock, or an older build's folder, made empty and filled after): the folder moved then fails the look's owner
+    // test, by another owner or by being new, and goes back, so a live writer's lock is never taken. Its owner and its
+    // time tell, which a rename keeps, not its file id: Windows on FAT can give a folder renamed to a longer name another
+    // id. The move back fails onto a lock published meanwhile; onto an empty folder, which only an older build makes, it
+    // succeeds on macOS and Linux, as the publish below can.
+    if (!ownerLets(lstatSync(moved, { bigint: true }), readOwnerNow(join(moved, 'owner.json')), expected)) {
       try { renameSync(moved, lock) } catch (error) { console.warn(`[registry] another writer's lock left aside · ${errorKind(error)}`) }
       return false
     }
