@@ -238,6 +238,37 @@ describe('turn close on terminal stop reasons', () => {
   })
 })
 
+// Real Claude Code 2.1.353 (2026-12-21): a background command ended while its agent rested, and Claude Code answered its
+// notice with a turn of its own, prompt hook and Stop hook too. Read as no turn, the agent sat "at work" to a switch
+// asked for it, which waited for a turn's end that had passed (#5849).
+describe('a turn Claude Code starts itself, at a task\'s end', () => {
+  const SUMMARY = 'Background command "receipt" completed (exit code 0)'
+  const notice = (uuid: string) => line({
+    type: 'user', uuid, origin: { kind: 'task-notification' }, message: { role: 'user', content: '<task-notification>\n'
+      + `<task-id>b1</task-id>\n<tool-use-id>toolu_1</tool-use-id>\n<status>completed</status>\n<summary>${SUMMARY}</summary>\n</task-notification>` },
+  })
+  const answer = (uuid: string) => line({ type: 'assistant', uuid, message: { role: 'assistant', content: [{ type: 'text', text: 'it passed' }], stop_reason: 'end_turn' } })
+  const finished = { type: 'subagent_finished', payload: { id: 'toolu_1', status: 'completed', summary: SUMMARY } }
+
+  it('is a turn when it rests: it starts at the notice and ends with its answer', () => {
+    const state = newTurnState()
+    lineToEvents(userPrompt('u1', 'run it in the background'), state)
+    lineToEvents(answer('a1'), state)
+    expect(state.turnOpen).toBe(false)
+    expect(lineToEvents(notice('n1'), state)).toEqual([finished, { type: 'turn_started', payload: { userMessage: SUMMARY } }])
+    expect(state.turnOpen).toBe(true)
+    expect(lineToEvents(answer('a2'), state)).toContainEqual({ type: 'turn_ended', payload: {} })
+    expect(state.turnOpen).toBe(false)
+  })
+
+  it('during a turn starts none and ends none', () => {
+    const state = newTurnState()
+    lineToEvents(userPrompt('u1', 'run it in the background'), state)
+    expect(lineToEvents(notice('n1'), state)).toEqual([finished])
+    expect(state.turnOpen).toBe(true)
+  })
+})
+
 describe('bash-mode lines are not turns', () => {
   it('a !command line opens no turn and leaves an open one untouched', () => {
     const state = newTurnState()

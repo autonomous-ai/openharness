@@ -377,13 +377,13 @@ function userTextRaw(msg: NormalizedMessage): string | null {
  *   <task-notification><task-id>…</task-id><tool-use-id>toolu_018wkW…</tool-use-id>
  *   <output-file>…</output-file><status>completed</status><summary>Agent "…" finished…
  *
- * `stripSystemBlocks` erases the whole block, so it correctly starts no turn — but that also meant the
- * only signal a sub-agent had finished was being thrown away. Read it here, keyed by tool-use-id.
+ * `stripSystemBlocks` erases the whole block, which threw away the only signal a sub-agent had finished.
+ * Read it here, keyed by tool-use-id; whether it starts a turn is `lineToEvents`'s to say.
  *
  * Takes the RAW record, not a NormalizedMessage: `transformLine` already ran the strip (line ~304), so by
  * then the text block is empty and there is nothing left to parse.
  */
-function taskNotificationEvent(raw: Record<string, unknown>): LiveEvent | null {
+function taskNotificationEvent(raw: Record<string, unknown>): Extract<LiveEvent, { type: 'subagent_finished' }> | null {
   // One that finishes while its parent still works comes as a `queued_command` attachment, the more common
   // delivery (real 2.1.270–2.1.287). Read from user records alone, it never finished on the dial.
   const attachment = raw.type === 'attachment' ? raw.attachment as { type?: unknown; prompt?: unknown } | undefined : undefined
@@ -894,10 +894,17 @@ export function lineToEvents(rawLine: string, state: TurnState): LiveEvent[] {
   // continuation after the boundary just streams under it) instead of the summary opening a fake turn.
   const compact = compactEventFromRaw(raw)
   if (compact) return compact
-  // Sub-agent finished. Deliberately does NOT touch the turn state: the parent turn already closed on the
-  // launch ack, and this record is not a prompt.
+  // A sub-agent or a background command finished. In a turn it is that turn's. While the agent rests, Claude Code answers it
+  // with a turn of its own (real 2.1.353), prompt and Stop hooks too: that turn starts here, its end is read as any other.
   const finished = taskNotificationEvent(raw)
-  if (finished) return [finished]
+  if (finished) {
+    if (state.turnOpen || raw.type !== 'user') return [finished]
+    state.turnOpen = true
+    state.opened = (state.opened ?? 0) + 1
+    state.pendingTools.clear()
+    state.continued = false
+    return [finished, { type: 'turn_started', payload: { userMessage: finished.payload.summary ?? '' } }]
+  }
   // A Stop hook that blocked or gave additional context: the pass's end_turn closed the turn Claude Code works on in.
   // Open it again.
   const continued = stopHookContinuation(raw)
