@@ -36,7 +36,7 @@ it.each([['version'], ['version', '--json'], ['--version'], ['-v'], ['--help'], 
   ['help', 'agents'], ['nope'], ['auth', 'nope']])('harness %j ends by itself, as it ended with process.exit', (...args) => {
   const stuck = harness(args, true)
   expect(stuck).toEqual(harness(args, false))
-  expect(stuck.status).toBe(['nope', 'auth'].includes(args[0]) ? 1 : 0)
+  expect(stuck.status).toBe(['nope', 'auth'].includes(args[0] ?? '') ? 1 : 0)
 }, 90_000)
 
 it('says the same words', () => {

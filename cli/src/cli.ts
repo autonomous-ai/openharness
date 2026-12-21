@@ -34,6 +34,7 @@ import { backendHttpBase } from './lib/backendHttpBase.js'
 import { GRID_MINT_TIMEOUT_MS, requestJson, postJson, controlPlaneAuth } from './lib/controlPlane.js'
 import { LEGACY_LOG_FILE, MACHINE_NAME_FILE, tildify, computerId, thisDeviceLabel, DAEMON_LOG_FILE, HARNESSD_STATUS_FILE, daemonPort, failForegroundStart, isAlive, readPid } from './lib/daemonState.js'
 import { onError } from './lib/commandFailure.js'
+import { endHere } from './lib/processEnd.js'
 import { BACKEND_LINES } from './lib/backendLine.js'
 import { knownCode, lineOf, shownLine } from './lib/knownLine.js'
 import { LocalPathRefused, refusedPath } from './config/localPath.js'
@@ -157,6 +158,7 @@ Usage: harness start [options]
 
 The data folder is ~/.harness/cli/data under the HOME this runs with (or ADAPTER_DATA_DIR).`
 
+// Ends by itself, not by process.exit, which can hang for good (lib/processEnd.ts, #5784).
 function usage(exitCode = 0): never {
   // An agent is pointed to its own help first (agentClient/help.ts); one that asks gets it before the rest.
   console.log(helpFor(process.env, `harness v${VERSION} — connect this computer to your machine
@@ -329,7 +331,7 @@ no durable home, a container or CI job, pin ADAPTER_COMPUTER_ID instead.
 
 Env: BACKEND_WS_URL (${env.BACKEND_WS_URL}), WEB_URL (${env.WEB_URL}), ADAPTER_DATA_DIR,
      ADAPTER_COMPUTER_ID, CLAUDE_PROJECTS_DIR, PORT`))
-  process.exit(exitCode)
+  endHere(exitCode)
 }
 
 /** The `supervisor` row: who keeps the daemon running when it is not `harness start`. */
@@ -2914,14 +2916,14 @@ function withoutFirst(argv: string[], token: string): string[] {
   return at < 0 ? argv : [...argv.slice(0, at), ...argv.slice(at + 1)]
 }
 
-if (cmd === 'help' && args[0] === 'agents') { console.log(agentsHelp()); process.exit(0) }
+if (cmd === 'help' && args[0] === 'agents') { console.log(agentsHelp()); endHere(0) }
 if (!cmd || cmd === '--help' || cmd === '-h' || cmd === 'help') usage()
 // `--json` adds the terminal host protocol this build needs: the updater's canary reads it (lib/selfUpdate.ts
 // `runCanary`) to hold a build back until a host of that protocol is installed. A build from before prints its
 // version alone either way, which the canary reads as protocol 2.
 if (cmd === 'version' || cmd === '--version' || cmd === '-v') {
   console.log(flags.includes('--json') ? JSON.stringify({ version: VERSION, ptyProtocol: PTY_PROTOCOL }) : VERSION)
-  process.exit(0)
+  endHere(0)
 }
 // On Windows a command reads the process table through the terminal host this account installed, never one its
 // environment names; harnessd's own processes read their host's (lib/windows/commandProcessTable.ts).
