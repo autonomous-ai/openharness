@@ -3023,6 +3023,73 @@ static void tap_pane_row(void) {
     CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "p2") && !strcmp(top()->agent, "a1"));
 }
 
+// Told `Tap to open`, a person taps the words, or the room between them and a short letter: the letter's own tap (#5823).
+static void tap_words_open(void) {
+    static const int AT[] = {400, 646};
+    for (unsigned i = 0; i < sizeof AT / sizeof AT[0]; i++) {
+        needs_fresh();
+        to_agent(0, 0);
+        const ht_need_t p = need_("p1", "a3", HT_NEED_PANE, 0, true);
+        feed(1, &p, 1000);
+        CHECK(pod_ui_needs_take(&U, 1000));
+        render(2000);
+        const pod_out_t o = tap_(360, AT[i], 2000);
+        CHECK(o.fx == POD_FX_AGENT_OPEN && !strcmp(o.agent, "a3") && !pod_ui_card_up(&U) && !strcmp(top()->agent, "a3"));
+    }
+}
+
+// A finger that rolls over the letter's edge is still one tap on the page (#5823).
+static void tap_over_letter_edge(void) {
+    for (int up = 0; up < 2; up++) {
+        needs_fresh();
+        to_agent(0, 0);
+        const ht_need_t p = need_("p1", "a3", HT_NEED_PANE, 0, true);
+        feed(1, &p, 1000);
+        CHECK(pod_ui_needs_take(&U, 1000));
+        render(2000);
+        int edge = 0;
+        for (int i = 0; i < U.frame.hit_count; i++)
+            if (U.frame.hits[i].action == POD_A_NEED_OPEN_ROOM) edge = U.frame.hits[i].y;
+        CHECK(edge > 100);
+        t_(true, 360, edge + (up ? 2 : -2), 2000);
+        const pod_out_t o = t_(false, 360, edge + (up ? -2 : 2), 2050);
+        CHECK(o.fx == POD_FX_AGENT_OPEN && !strcmp(o.agent, "a3"));
+    }
+}
+
+// Under the letter only a tap is the page's: a swipe up from the bottom edge scrolls no text on its way, and a sideways
+// swipe, however uneven, turns the page as it did (#5823).
+static void room_under_letter_swipes(void) {
+    ht_need_t w = need_("w1", "a2", HT_NEED_CARD, 0, true);
+    strcpy(w.where, "Ghostty");
+    needs_fresh();
+    to_agent(0, 0);
+    feed(2, (ht_need_t[]){w, C3}, 1000);
+    CHECK(pod_ui_needs_take(&U, 1000) && !strcmp(page_id(), "w1"));
+    LONG[0] = 0;
+    for (int i = 0; i < 100; i++) strcat(LONG, "Ship it? ");
+    LONG[strlen(LONG) - 1] = 0;
+    pod_ui_needs_text(&U, "w1", LONG);
+    render(2000);
+    drag(650, 600, 2000);   // too short to set it aside
+    CHECK(pod_ui_card_up(&U) && scroll_of() == 0);
+    drag(400, 350, 3000);   // the letter's own still scrolls
+    CHECK(scroll_of() == 50);
+    render(4000);
+    t_(true, 600, 560, 4000);
+    t_(true, 590, 530, 4040);
+    t_(false, 400, 520, 4080);
+    CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "c3"));
+    // Where it is answered elsewhere, the tap on those words names the row, and the page stays.
+    needs_fresh();
+    to_agent(0, 0);
+    feed(1, &w, 1000);
+    CHECK(pod_ui_needs_take(&U, 1000));
+    render(2000);
+    const pod_out_t o = tap_(360, 646, 2000);
+    CHECK(o.fx == POD_FX_AGENT_OPEN && !strcmp(o.agent, "a2") && !strcmp(o.row, "w1") && pod_ui_card_up(&U));
+}
+
 static void dead_time(void) {
     needs_fresh();
     to_agent(0, 0);
@@ -5063,6 +5130,9 @@ int main(void) {
     tap_letter_opens();
     card_band_tap_opens_no_room();
     tap_pane_row();
+    tap_words_open();
+    tap_over_letter_edge();
+    room_under_letter_swipes();
     dead_time();
     notices_row_opens_page();
     reply_tap();

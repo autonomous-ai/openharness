@@ -264,7 +264,8 @@ bool pod_card_act(pod_model_t *m, pod_card_t *c, pod_action_t action, const char
         if (!c->ignore_on || !ht_needs_page(n)) card_close(m, c, now_ms, res);   // an older daemon: the row stays, set aside
         else if (page) card_ignore(m, c, page, now_ms, res);                  // else drawn for another page: nothing
         return true;
-    case POD_A_NEED_OPEN: {
+    case POD_A_NEED_OPEN:
+    case POD_A_NEED_OPEN_ROOM: {
         if (!page) return true;
         // A pane question of an agent the owner holds opens its screen, as its Notices row's tap did before (Q4); any
         // other page stays, and its row id tells the daemon the tap moves no focus.

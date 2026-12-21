@@ -165,7 +165,7 @@ import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { accountCommand, accountIn } from './fakeEngineAccounts.mjs'
+import { accountCommand, accountIn, answerClaudeUsage } from './fakeEngineAccounts.mjs'
 import { claudeLimit, codexLimit } from './fakeEngineLimits.mjs'
 import { definitionOf, keepSubagent, lastRun, runLines, settingsRun } from './fakeEngineModels.mjs'
 
@@ -595,6 +595,12 @@ export async function run(engine, config = {}, { native = false } = {}) {
   // and never answered, so every Claude models_list waited out the engine worker's 5 s deadline.
   if (engine === 'claude' && args[0] === '-p' && args[args.indexOf('--input-format') + 1] === 'stream-json') {
     answerClaudeLists()
+    return
+  }
+  // Since #5807 the usage service asks an account's own Claude Code its limits this way (lib/claudeUsage.ts). It runs no
+  // turn, no hook and keeps no session; taken for a launch, it never ended. So it is kept out of the launch-argv ledger.
+  if (engine === 'claude' && args[0] === '-p' && args[1] === '/usage') {
+    answerClaudeUsage(config.root && accountHome && within(config.root, accountHome) ? accountHome : null, config.accounts)
     return
   }
   // Every launch's argv, for a test to read what an agent was started with.

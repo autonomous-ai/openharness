@@ -390,6 +390,7 @@ static pod_out_t nav_act(pod_nav_t *n, pod_model_t *m, pod_action_t a, int arg, 
     case POD_A_NEED_REPLY:
     case POD_A_NEED_CLARIFY:
     case POD_A_NEED_OPEN:
+    case POD_A_NEED_OPEN_ROOM:
     case POD_A_NEED_PICK:
     case POD_A_NEED_SEND:
     case POD_A_RECAP_TEXT:
