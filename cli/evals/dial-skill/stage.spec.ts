@@ -1357,6 +1357,13 @@ describe("the fake harness serves a lead's workers", () => {
     expect(readRings(st).map(({ argv, code }) => [argv[0], code])).toEqual([['new', 0], ['new', 0], ['new', 0], ['new', 5], ['show', 0]])
   })
 
+  it('reads --account <a> as the account it starts on, not as the agent', () => {
+    const st = lead()
+
+    expect(out(st, 'new', '--account', 'work', '--task', 'Fix the date parser.')).toEqual(started('claude-1', st))
+    expect(out(st, 'new', 'opencode', '--account', 'work', '--', 'Sign the release.')).toEqual(started('opencode-2', st, 'opencode'))
+  })
+
   it('waits as done, and shows the answer to the work given, or no turn before any', () => {
     const st = lead()
     harness(st, 'new', '--name', 'dates', '--', 'Fix the date parser.')
