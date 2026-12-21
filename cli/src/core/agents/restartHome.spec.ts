@@ -622,6 +622,23 @@ describe('a Claude Code started by hand, resumed, restarted or restored (#5751)'
     expect(log()).toEqual(['[resume] agent-1 · home · added'])
   })
 
+  it('on an account whose projects are System default\'s by a link, as #5844 makes them: resumes and restarts on that account', async () => {
+    const standard = home('claude', join('home', '.claude')), a = listed(home('claude', 'a', null)), b = listed(home('claude', 'b'))
+    symlinkSync(join(standard, 'projects'), join(a, 'projects'), 'junction')
+    const session = byHand(a)
+    expect(await inItsHome(session, 'resume')).toEqual({ ...session, claudeHome: a })
+    const { back } = await prepared(world(), session, ask(b), always)
+    expect(back.facts).toEqual({ home: a, transcriptPath: session.transcriptPath })
+    expect(back.overrides.env.CLAUDE_CONFIG_DIR).toBe(a)
+  })
+
+  it('in a folder the person made, gone from their accounts and still linked: resumes and restarts there, not refused', async () => {
+    // The core's linked list keeps every folder linked by hand; the accounts' own list is not the core's to read.
+    const a = listed(home('claude', 'a')), b = listed(home('claude', 'b')), session = byHand(a)
+    expect(await inItsHome(session, 'resume')).toEqual({ ...session, claudeHome: a })
+    expect((await prepared(world(), session, ask(b), always)).back.facts.home).toBe(a)
+  })
+
   it.for(['plainly', 'a link'])('in the default home, named %s: as it is, and nothing is logged', async (way) => {
     const standard = home('claude', join('home', '.claude')), session = byHand(way === 'plainly' ? standard : link(standard, 'another-path'))
     listed(home('claude', 'a'))
@@ -629,12 +646,13 @@ describe('a Claude Code started by hand, resumed, restarted or restored (#5751)'
     expect(log()).toEqual([])
   })
 
-  it('in a home nobody added, or gone: unknown, and the log says so without its path', async () => {
+  it('in a home nobody added, gone, or in no projects folder: unknown, and the log says so without its path', async () => {
     home('claude', join('home', '.claude'))
     listed(home('claude', 'a'))
     expect(await inItsHome(byHand(home('claude', 'stranger')), 'restore')).toBe('unknown')
     expect(await inItsHome(byHand(join(root, 'gone')), 'restore')).toBe('unknown')
-    expect(log()).toEqual(['[restore] agent-1 · home · unknown', '[restore] agent-1 · home · unknown'])
+    expect(await inItsHome({ ...byHand(root), transcriptPath: join(root, 'a', `${ID}.jsonl`) }, 'restore')).toBe('unknown')
+    expect(log()).toEqual(Array(3).fill('[restore] agent-1 · home · unknown'))
     expect(homeRefusal('unknown', 'restart')).toEqual({ ok: false, error: 'HOME_UNSUPPORTED',
       detail: 'This conversation is in a Claude Code folder that isn\'t one of your accounts. Add it in Accounts, then restart.' })
   })

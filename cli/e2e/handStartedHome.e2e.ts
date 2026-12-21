@@ -4,6 +4,8 @@
  * one its conversation is in. A Codex started so is not here: its row learns its CODEX_HOME from the rollout its process
  * holds open. On the real daemon with the fake engines; every account is made up.
  */
+import { realpathSync } from 'node:fs'
+import { join } from 'node:path'
 import { afterAll, afterEach, beforeEach, describe, expect, it, onTestFailed } from 'vitest'
 import { AccountAgent, AccountsDaemon, type Json } from './harness/accounts.js'
 import { until } from './harness/daemon.js'
@@ -31,14 +33,17 @@ afterEach(async ({ task }) => {
 })
 afterAll(async () => { await on?.close() })
 
-/** A Claude Code typed by hand on an account the person added, which nothing but its conversation places there. */
+/** A Claude Code typed by hand on an account the person added, which nothing but its conversation places there. The account's
+ *  folder is one Harness made, as every account is (#5844): its projects are System default's by a link, so the conversation's
+ *  real path is under System default's, and only its text names the account. */
 async function typedOnAccount(): Promise<{ agent: AccountAgent; before: Json }> {
   // One of Harness's own ran on that account before: its hooks are in the folder, and the daemon knows it.
-  const a = await on!.account('claude')
+  const a = await on!.account('claude', { byHarness: true })
   await AccountAgent.begin(on!, a)
   const agent = await AccountAgent.typed(on!, a), before = await agent.row()
   expect(before).toMatchObject({ engine: 'claude', claudeHome: null })
   expect(agent.transcript(a)).toBeDefined()
+  expect(realpathSync(join(a.files, 'projects'))).toBe(realpathSync(on!.d.env.CLAUDE_PROJECTS_DIR!))
   return { agent, before }
 }
 
