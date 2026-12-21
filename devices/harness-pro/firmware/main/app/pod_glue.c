@@ -1480,10 +1480,10 @@ static void card_close(pod_ui_t *u, uint32_t now_ms)
     card_apply(u, &r);
 }
 
-bool pod_ui_needs(pod_ui_t *u, const ht_need_t *rows, int count, int total, uint32_t now_ms)
+bool pod_ui_needs(pod_ui_t *u, const ht_need_t *rows, int count, uint32_t now_ms)
 {
     pod_card_res_t r;
-    const bool rings = pod_card_needs(&u->model, &u->nav.card, rows, count, total, now_ms, &r);
+    const bool rings = pod_card_needs(&u->model, &u->nav.card, rows, count, now_ms, &r);
     card_apply(u, &r);
     return rings;
 }

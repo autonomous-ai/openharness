@@ -303,7 +303,7 @@ int pod_notice_count(const pod_model_t *);
 // on ends every stored question an agent's turn has moved past (kept without needs), with its ask entry.
 void pod_model_needs_on(pod_model_t *, bool on, bool text);
 // A `needs` frame (ht_needs_replace); ignored while needs is off. True: a row rings.
-bool pod_model_needs(pod_model_t *, const ht_need_t *rows, int count, int total, uint32_t now_ms);
+bool pod_model_needs(pod_model_t *, const ht_need_t *rows, int count, uint32_t now_ms);
 // The agent holds a row, a proceeding card too: Notices lists the row and hides the agent's unread entry.
 bool pod_model_holds_row(const pod_model_t *, const char *agent_id);
 // Who a row names, for its card and its Notices line: the row's name, else its held agent's, else its agent id; the

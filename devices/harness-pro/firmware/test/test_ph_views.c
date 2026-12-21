@@ -374,7 +374,7 @@ static void views_test_need_black(void)
     pod_model_reset(&B);
     pod_model_needs_on(&B, true, true);
     const ht_need_t row[] = {need_row("n1", "a1", "billing", "mystery", "Map XBT to BTC tonight?", HT_NEED_CARD, HT_NEED_VOICE | HT_NEED_CLARIFY)};
-    pod_model_needs(&B, row, 1, 1, 1000);
+    pod_model_needs(&B, row, 1, 1000);
     CHECK(ht_needs_open(&B.needs, "n1", false, 1000));
     pod_model_link(&B, false);
     pod_nav_init(&BN);
@@ -2203,7 +2203,7 @@ int main(void) {
         rows[0].age_s = 250;          // 4m, 50 s to 5m
         rows[1].age_s = 7200;         // 2h
         rows[2].age_s = 2 * 86400;    // 2d
-        pod_model_needs(&M, rows, 3, 3, now);
+        pod_model_needs(&M, rows, 3, now);
         {   // inbox_rows: the rows first in the frame's order, then the entries of agents that hold no row (a1's waits)
             pod_nav_init(&N); N.depth = 2; N.stack[0].view = POD_V_TABS; N.stack[1].view = POD_V_INBOX;
             fresh(); ph_view_inbox(&F, &N, &M, now);
@@ -2225,11 +2225,11 @@ int main(void) {
                                 need_row("e2", "a2", "bravo", "codex", "Wait?", HT_NEED_WAIT, 0)};
             wide[0].age_s = 3599;
             wide[1].age_s = 8553600;
-            pod_model_needs(&M, wide, 2, 2, now);
+            pod_model_needs(&M, wide, 2, now);
             N.stack[1].scroll = 0;
             fresh(); ph_view_inbox(&F, &N, &M, now);
             CHECK(text_run("asks \xc2\xb7 59m") && text_run("asks \xc2\xb7 99d"));
-            pod_model_needs(&M, rows, 3, 3, now);
+            pod_model_needs(&M, rows, 3, now);
         }
         {   // home_lines_rows: Home's lines are Notices' order, and its count is Notices' N
             ph_notice_line_t line[8];
@@ -2248,7 +2248,7 @@ int main(void) {
                 CHECK(a->x + ht_pro_width(&ph_sb_22, ages[k]) == 90 + 540 - 44 && nm->x + nm->w <= a->x - 16);
             }
             // an entry with no name (its agent off the roster) keeps its age on the name's line, clear of its text
-            pod_model_needs(&M, NULL, 0, 0, now);
+            pod_model_needs(&M, NULL, 0, now);
             pod_model_unread_add(&M, "zz", "", "Pick a colour?", 40, now - 600000u);
             pod_model_unread_read(&M, "a1");
             pod_model_unread_read(&M, "cur");
@@ -2258,7 +2258,7 @@ int main(void) {
             pod_model_unread_read(&M, "zz");
             pod_model_unread_add(&M, "a1", "alpha", "Fixed the login.", 40, now - 60000u);
             pod_model_unread_add(&M, "cur", "current", "Shipped the docs.", 40, now - 120000u);
-            pod_model_needs(&M, rows, 3, 3, now);
+            pod_model_needs(&M, rows, 3, now);
         }
         {   // inbox_row_pet: a row's pet is its own engine's, not its held agent's: r1's avatar is that of a codex row whose agent the Pro does not hold
             static uint16_t held[720 * 720], gone[720 * 720];
@@ -2266,7 +2266,7 @@ int main(void) {
             fresh(); ph_view_inbox(&F, &N, &M, now);
             ht_raster(&S, (ht_rect_t){0, 0, 720, 720}, held);
             const ht_need_t off[] = {need_row("r1", "gone", "alpha", "codex", "Ship the release now?", HT_NEED_CARD, HT_NEED_VOICE)};
-            pod_model_needs(&M, off, 1, 1, now);
+            pod_model_needs(&M, off, 1, now);
             fresh(); ph_view_inbox(&F, &N, &M, now);
             ht_raster(&S, (ht_rect_t){0, 0, 720, 720}, gone);
             bool same = true;
@@ -2277,7 +2277,7 @@ int main(void) {
             const ht_need_t bare[] = {
                 need_row("r1", "a1", "", "claude", "Ship the release now?", HT_NEED_CARD, HT_NEED_VOICE),
                 need_row("r9", "gone", "", "codex", "Pick a colour?", HT_NEED_CARD, HT_NEED_VOICE)};
-            pod_model_needs(&M, bare, 2, 2, now);
+            pod_model_needs(&M, bare, 2, now);
             pod_nav_init(&N); N.depth = 2; N.stack[0].view = POD_V_TABS; N.stack[1].view = POD_V_INBOX;
             fresh(); ph_view_inbox(&F, &N, &M, now);
             CHECK(text_run("alpha") && text_run("gone") && !text_run("Agent"));
@@ -2291,7 +2291,7 @@ int main(void) {
         }
         {   // inbox_row_of_unknown_agent: the row's own name and engine
             const ht_need_t ghost[] = {need_row("r9", "gone", "ghost", "codex", "Pick a colour?", HT_NEED_CARD, HT_NEED_VOICE)};
-            pod_model_needs(&M, ghost, 1, 1, now);
+            pod_model_needs(&M, ghost, 1, now);
             pod_nav_init(&N); N.depth = 2; N.stack[0].view = POD_V_TABS; N.stack[1].view = POD_V_INBOX;
             fresh(); ph_view_inbox(&F, &N, &M, now);
             CHECK(text_run("3 new") && text_run("ghost") && text_run("Pick a colour?") && hits_of(POD_A_NEED) == 1);
@@ -2305,7 +2305,7 @@ int main(void) {
                 need_row("r5", "a1", "alpha", "claude", "Merge the branch?", HT_NEED_CARD, HT_NEED_VOICE),
                 need_row("r6", "a1", "alpha", "claude", "Older ask?", HT_NEED_WAIT, 0),
                 need_row("r7", "a2", "bravo", "codex", "Going ahead", HT_NEED_CARD, 0)};
-            pod_model_needs(&M, two, 3, 3, now);
+            pod_model_needs(&M, two, 3, now);
             char band[2000];
             OPEN("a1", POD_V_AGENT);
             fresh(); ph_view_agent(&F, &N, &M, now);
@@ -2326,7 +2326,7 @@ int main(void) {
             CHECK(ph_room_scene(&M, pod_model_find(&M, "cur")) != POD_SCENE_ASK && pod_model_eff(&M, pod_model_find(&M, "cur")) == POD_WORKING);
         }
         {   // needs_band: `Needs you · N` hangs from the top edge on the agent screen and Overview while N rows wait (#4816)
-            pod_model_needs(&M, rows, 3, 3, now);   // r1 card, r2 wait, r3 pane, all BEHIND
+            pod_model_needs(&M, rows, 3, now);   // r1 card, r2 wait, r3 pane, all BEHIND
             const pod_agent_t *alpha = pod_model_find(&M, "a1");   // holds only a card: it does not ask, and has no recap
             CHECK(alpha && !pod_model_asks(&M, alpha) && !pod_model_opens_on_recap(&M, alpha));
             const int text_y = 22 - ph_sb_22.height * 15 / 32;   // ph_text's top for a line centred on y 22
@@ -2396,15 +2396,15 @@ int main(void) {
                 need_row("p0", "cur", "current", "codex", "Going ahead", HT_NEED_CARD, 0),
                 rows[0], rows[1], rows[2]};
             CHECK(ht_need_proceeds(&ahead[0]));
-            pod_model_needs(&M, ahead, 4, 4, now);
+            pod_model_needs(&M, ahead, 4, now);
             fresh(); ph_render(&F, &N, &M, now);
             CHECK_BAND(3, "r1");
             // Only progress-only rows: N 0, no band
-            pod_model_needs(&M, ahead, 1, 1, now);
+            pod_model_needs(&M, ahead, 1, now);
             fresh(); ph_render(&F, &N, &M, now);
             CHECK_NO_BAND();
             // Needs off: no band, the name back at its place, Talk's where Talk always had it, Overview's card where it was
-            pod_model_needs(&M, rows, 3, 3, now);
+            pod_model_needs(&M, rows, 3, now);
             pod_model_needs_on(&M, false, false);
             fresh(); ph_render(&F, &N, &M, now);
             CHECK_NO_BAND();
@@ -2418,7 +2418,7 @@ int main(void) {
             CHECK(hits_of(POD_A_ENTER_TAB) == 1 && nth_hit(POD_A_ENTER_TAB, 0)->y == 56);
             // An AGENT frame whose agent opens on its recap draws the recap before the nav flips it: the band too, as on Recap (#4933)
             pod_model_needs_on(&M, true, true);
-            pod_model_needs(&M, rows, 3, 3, now);
+            pod_model_needs(&M, rows, 3, now);
             pod_model_recap(&M, "a1", "Shipped the release.", false);
             CHECK(pod_model_opens_on_recap(&M, pod_model_find(&M, "a1")));
             OPEN("a1", POD_V_AGENT);
@@ -2443,7 +2443,7 @@ int main(void) {
                         CHECK_NO_BAND();
                         const int plain = recap_top();
                         pod_model_needs_on(&M, true, true);
-                        pod_model_needs(&M, rows, 3, 3, now);
+                        pod_model_needs(&M, rows, 3, now);
                         fresh(); ph_render(&F, &N, &M, now);
                         CHECK_BAND(3, "r1");
                         const int with = recap_top();

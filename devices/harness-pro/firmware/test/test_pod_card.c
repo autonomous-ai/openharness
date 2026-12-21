@@ -48,7 +48,7 @@ static void needs_fresh(void) {
     C2 = need_("c2", "a3", HT_NEED_CARD, HT_NEED_VOICE, false);
     C3 = need_("c3", "a4", HT_NEED_CARD, HT_NEED_VOICE, true);
 }
-static bool feed(int n, const ht_need_t *rows, uint32_t t) { return pod_card_needs(&M, &C, rows, n, n, t, &R); }
+static bool feed(int n, const ht_need_t *rows, uint32_t t) { return pod_card_needs(&M, &C, rows, n, t, &R); }
 // The guard of an owner nobody has touched: no quiet to wait out.
 static bool take(uint32_t t) {
     const ht_needs_guard_t g = pod_card_guard(&M, false, false, false, false, 0, t);
@@ -373,19 +373,19 @@ static void card_act_ignore(void) {
     const uint32_t rev = M.revision;
     CHECK(act(POD_A_NEED_IGNORE, "c1", 2000) && out_is(POD_FX_NEEDS_IGNORE, "", "c1"));
     CHECK(C.up && R.drop && R.redraw && !strcmp(page_id(), "c3") && M.needs.row[M.needs.index].state == HT_NEED_OPENED);
-    CHECK(M.needs.count == 1 && M.needs.total == 1 && M.revision != rev);
+    CHECK(M.needs.count == 1 && M.revision != rev);
     CHECK(M.needs.by_itself && M.needs.opened_ms == 2000);   // it came by itself: the dead time holds a second tap
     CHECK(slot_holds("c3") && !slot_holds("c1"));
     // The last row: the screen closes to what is under it.
     CHECK(act(POD_A_NEED_IGNORE, "c3", 3000) && out_is(POD_FX_NEEDS_IGNORE, "", "c3"));
-    CHECK(!C.up && R.drop && R.redraw && M.needs.count == 0 && M.needs.total == 0);
+    CHECK(!C.up && R.drop && R.redraw && M.needs.count == 0);
     // A stale hit, drawn for another page than the one up now: nothing clears.
     card_two();
     C.ignore_on = true;
     CHECK(act(POD_A_NEED_IGNORE, "c9", 2000) && R.out.fx == POD_FX_NONE && C.up && !R.drop && !R.redraw);
     CHECK(pod_card_turn(&M, &C, 1, 2100, &R) && !strcmp(page_id(), "c3"));
     CHECK(act(POD_A_NEED_IGNORE, "c1", 2200) && R.out.fx == POD_FX_NONE && C.up && !R.drop && !R.redraw);
-    CHECK(M.needs.count == 2 && M.needs.total == 2 && !strcmp(page_id(), "c3"));
+    CHECK(M.needs.count == 2 && !strcmp(page_id(), "c3"));
     // An older daemon: the page is set aside and its row stays.
     card_two();
     CHECK(act(POD_A_NEED_IGNORE, "c1", 2000) && R.out.fx == POD_FX_NONE && !C.up && R.drop && R.redraw);
