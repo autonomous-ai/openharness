@@ -13,7 +13,6 @@ import type { CorePorts } from '../core/api.js'
  */
 import type { CoreApi, ServiceRequests } from '../core/api.js'
 import { readCodexRateLimits, type CodexRateLimits, type CodexWindow } from '../lib/codexRateLimits.js'
-import { readClaudeUsage, type ClaudeUsageOptions, type ClaudeUsageRead } from '../lib/claudeUsage.js'
 import { isNoAnswer } from '../accounts/answered.js'
 import { isAccount, readAccountFolder, readAccountKeys } from '../accounts/store.js'
 import type { UsageWindow } from '../accounts/types.js'
@@ -47,8 +46,6 @@ export interface UsageReading {
 export interface UsageDeps {
   /** Codex's own read for a CODEX_HOME. Injected so a spec starts no real codex. */
   codex: (options: { codexHome?: string }) => Promise<CodexRateLimits>
-  /** Claude Code's own `/usage` for a folder (lib/claudeUsage.ts). Injected so a spec starts no real claude. */
-  claude: (options: Pick<ClaudeUsageOptions, 'configDir' | 'env' | 'fresh'>) => Promise<ClaudeUsageRead>
   now: () => number
   /** The environment a session launches with: its CLAUDE_CONFIG_DIR and CODEX_HOME are the default accounts' folders. */
   env: () => Promise<NodeJS.ProcessEnv>
@@ -59,7 +56,7 @@ export interface UsageDeps {
 // The login shell's variables over the daemon's, as every pane launches (lib/engineHomes.ts launchEnvironment). Read
 // here and not taken from that cache: this service may run in harnessd's edge process, where nothing else warms it.
 const DEPS: UsageDeps = {
-  codex: readCodexRateLimits, claude: readClaudeUsage, now: Date.now, env: async () => ({ ...process.env, ...await warmLoginShellEnvironment() }), profiles: {},
+  codex: readCodexRateLimits, now: Date.now, env: async () => ({ ...process.env, ...await warmLoginShellEnvironment() }), profiles: {},
 }
 /** How long one Codex read stands for its home. Desktop reads a machine after a turn ends there, when it connects or a
  *  usage menu opens, at most once a minute, again about 2 minutes after a late or busy reply, and every 45 minutes as a
@@ -130,7 +127,7 @@ export function startUsage(core: CoreApi, deps: UsageDeps = DEPS): ServiceReques
     // With a profile it answers for that one account only, and only to the machine's owner. A guest never asks: its
     // policy refuses usage_read (core/guestPolicy.ts).
     usage_read: internalOnThrow('usage_read', async (payload, asker) => {
-      const { profile: wanted, fresh } = payload as { profile?: { engine?: unknown; id?: unknown }; fresh?: unknown }
+      const wanted = (payload as { profile?: { engine?: unknown; id?: unknown } } | undefined)?.profile
       let only: Wanted = {}
       if (wanted) {
         if (!asker.owner) return { error: 'OWNER_REQUIRED' }
@@ -144,17 +141,8 @@ export function startUsage(core: CoreApi, deps: UsageDeps = DEPS): ServiceReques
       const keys = readAccountKeys(core.dataDir)
       const signedIn = (engine: UsageProviderId) =>
         keys[home(engine) === undefined ? profileId(core.daemon.machineId(), engine, 'default') : String(wanted!.id)]
-      // Asked by account (the accounts' list, its Refresh, a switch's pick), with no recent report, Claude Code itself is
-      // asked: never on the plain read, which the models menu and the phone ask often.
-      const claude = async (launch: NodeJS.ProcessEnv): Promise<UsageReading> => {
-        const configDir = home('claude') ?? launch.CLAUDE_CONFIG_DIR
-        const reading = claudeReading(readClaudeReport(core.dataDir, configDir), signedIn('claude'), deps.now())
-        if (!wanted || reading.outcome === 'answered') return reading
-        const read = await deps.claude({ configDir, env: launch, fresh: fresh === true })
-        return read.ok ? claudeReading(read.report, signedIn('claude'), deps.now()) : reading
-      }
       return deps.env().then((launch) => Promise.all([
-        ...(only.engine !== 'codex' ? [claude(launch)] : []),
+        ...(only.engine !== 'codex' ? [claudeReading(readClaudeReport(core.dataDir, home('claude') ?? launch.CLAUDE_CONFIG_DIR), signedIn('claude'), deps.now())] : []),
         ...(only.engine !== 'claude' ? [codex(launchCodexHome(home('codex'), launch), signedIn('codex')?.key).then((read) => codexReading(read, deps.now()))] : []),
       ])).then(
         (providers) => ({ providers }),
