@@ -617,6 +617,7 @@ void main() {
       List<Json> usage, {
       String state = 'in',
       DateTime? limitedUntil,
+      bool usageUnavailable = false,
     }) {
       final account = EngineAccounts.listFrom(
         FakeAccounts({
@@ -626,6 +627,7 @@ void main() {
               state: state,
               limitedUntil: limitedUntil,
               usage: usage,
+              usageUnavailable: usageUnavailable,
             ),
           ],
         }).list,
@@ -677,6 +679,15 @@ void main() {
         'Usage unavailable',
       );
       expect(line(const []), isNull);
+    });
+
+    test('says that its computer read it and was told nothing (#5819)', () {
+      expect(line(const [], usageUnavailable: true), 'Usage unavailable');
+      // A figure read since is the line.
+      expect(
+        line([windowJson(61, at: _ago(minute))], usageUnavailable: true),
+        '61% used',
+      );
     });
 
     test('says why nothing can start on it, or that there is no figure', () {

@@ -229,6 +229,39 @@ void main() {
     await close(tester, rig);
   });
 
+  testWidgets('an account its computer read and was told nothing of says '
+      'Usage unavailable; one not read yet says nothing (#5819)', (
+    tester,
+  ) async {
+    final rig = await phone(
+      tester,
+      first: FakeAccounts(
+        {
+          'claude': [
+            accountJson('system', name: 'Own'),
+            accountJson(
+              'fresh',
+              number: 1,
+              name: 'Work',
+              usageUnavailable: true,
+            ),
+            accountJson('later', number: 2, name: 'Side'),
+          ],
+        },
+        newAgents: {'claude': 'fresh'},
+      ),
+    );
+    await openSettings(tester, rig.app);
+    await tapInView(tester, find.text('Accounts'));
+    await frames(tester);
+    expect(rows(tester, 'm'), [
+      'System default · Own',
+      'Work | Usage unavailable | Active',
+      'Side',
+    ]);
+    await close(tester, rig);
+  });
+
   testWidgets('the row is not there with nobody’s own computer, nor in the '
       'sample', (tester) async {
     setPhone(tester, largePhone);

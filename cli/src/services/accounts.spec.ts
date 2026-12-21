@@ -3,7 +3,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFi
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
-import { createCoreDoor, type Look } from '../accounts/coreDoor.js'
+import { createCoreDoor, type CoreDoor, type Look } from '../accounts/coreDoor.js'
 import { stopIn } from '../accounts/stops.js'
 import type { ExchangeDeps } from '../accounts/exchange.js'
 import type { Account, AccountEngine, Heard, Identity, SharedAccount, UsageWindow } from '../accounts/types.js'
@@ -375,6 +375,61 @@ describe('the list', () => {
     answer!(people.work)
     await settled()
     expect(rows(claude(await service.ask('accounts_update', { engine: 'claude', action: 'use', id: idOf('work') })), 'state')).toEqual([['out'], ['in']])
+  })
+})
+
+describe('an account whose usage was read and said nothing (#5819)', () => {
+  const unavailable = (engine: Json) => Object.fromEntries(engine.accounts.map((row: Json) => [row.id, row.usageUnavailable]))
+  const door = (usage: CoreDoor['usage']): Partial<AccountsDeps>['door'] =>
+    ({ ...CORE, link: async (_engine, path) => ({ path }), usage, endSignIn: async () => {}, signInStands: async () => 'none' })
+
+  it('says so, and nothing of one with a reading, signed out, or of a model\'s week alone', async () => {
+    link('work'); link('home')
+    people = { 'claude default': signedIn(W), work: signedIn(X), home: signedIn(Y) }
+    const said: Record<string, { key: string; windows: UsageWindow[] } | null> = {
+      [idOf('claude default')]: { key: W, windows: [read(10)] },
+      [idOf('home')]: { key: Y, windows: [read(5, NOW, { window: 'model', model: 'opus' })] },
+    }
+    const service = started({ door: door(async (_engine, id) => said[id] ?? null) })
+    expect(unavailable(await list(service))).toEqual({ [idOf('claude default')]: undefined, [idOf('work')]: true, [idOf('home')]: true })
+    expect(unavailable(((await service.ask('accounts_list', {})) as Json).engines[1])).toEqual({ [idOf('codex default')]: undefined })
+  })
+
+  it('says nothing while its read is still running, and so once it has ended with nothing', async () => {
+    link('work')
+    people = { 'claude default': signedIn(W), work: signedIn(X) }
+    let answer: ((usage: null) => void) | undefined
+    const usage = vi.fn(async (_engine: string, id: string) => id === idOf('work') && !answer
+      ? new Promise<null>((resolve) => { answer = resolve })
+      : null)
+    const service = started({ door: door(usage) })
+    await settled()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const late = list(service)
+    while (!answer) await new Promise((resolve) => setImmediate(resolve))
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(unavailable(await late)[idOf('work')]).toBeUndefined()
+    vi.useRealTimers()
+    answer!(null)
+    await settled()
+    expect(unavailable(await list(service))[idOf('work')]).toBe(true)
+  })
+
+  it('is forgotten once another account signs in to that folder, until it is read', async () => {
+    link('work')
+    people = { 'claude default': signedIn(W), work: signedIn(X) }
+    let hold = false, held: (() => void) | undefined
+    const service = started({ door: door(async (_engine, id) => { if (hold && id === idOf('work')) await new Promise<void>((resolve) => { held = resolve }); return null }) })
+    expect(unavailable(await list(service))[idOf('work')]).toBe(true)
+    people.work = signedIn(Y); hold = true
+    await settled()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const late = list(service)
+    while (!held) await new Promise((resolve) => setImmediate(resolve))
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(unavailable(await late)[idOf('work')]).toBeUndefined()
+    vi.useRealTimers()
+    held()
   })
 })
 
@@ -916,6 +971,17 @@ describe('an agent that stops at its limit', () => {
     await soon(() => expect(service.published).toEqual([['one', { accountState: offered() }]]))
     expect(asked.length).toBeGreaterThan(0)
     expect(new Set(asked)).toEqual(new Set(['known']))
+  })
+
+  it('a stop\'s read by what is known, with nothing known, says no usage is unavailable: Claude Code was not asked (#5819)', async () => {
+    usage = { work: usage.work! }
+    // Only a stop's reads answer: any other would run Claude Code, and holds here.
+    const service = up({ door: door({ usage: async (_engine, id, how) => how !== 'known' ? new Promise<never>(() => {}) : id === idOf('work') ? usage.work! : null }) })
+    await settled()
+    stop(service)
+    await soon(() => expect(service.published).toHaveLength(1))
+    const shown = claude(await service.ask('accounts_update', { engine: 'claude', action: 'rename', id: idOf('spare'), name: 'Spare' }) as Json)
+    expect(Object.fromEntries(shown.accounts.map((row: Json) => [row.id, row.usageUnavailable]))[idOf('spare')]).toBeUndefined()
   })
 
   describe('the dials are told', () => {
