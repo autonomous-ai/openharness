@@ -466,18 +466,18 @@ describe('a release renames the lock aside, then removes that folder', () => {
     expect(lockEntries()).toEqual(['registry.json.lock'])
   })
 
-  it("a dead owner's lock another writer took over just before the move is left to that writer", async () => {
-    mkdirSync(lock, { mode: 0o700 })
-    publish('dead-owner', 2_147_483_647)
-    let replaced = false
-    interleave.rename = from => { if (from === lock && !replaced) { replaced = true; replace() } }
-    const apply = vi.fn(async () => {})
-    expect(await registryFileLock(directory, deadline(300), apply).catch(error => error)).toBeInstanceOf(Error)
-    expect(replaced).toBe(true)
-    expect(apply).not.toHaveBeenCalled()
-    expect(JSON.parse(readFileSync(owner, 'utf8')).token).toBe('replacement-owner')
-    expect(lockEntries()).toEqual(['registry.json.lock'])
-  })
+  it.each([["a dead owner's lock", true], ["an older build's ownerless lock", false]] as const)(
+    '%s another writer took over just before the move is left to that writer', async (_label, dead) => {
+      if (dead) { mkdirSync(lock, { mode: 0o700 }); publish('dead-owner', 2_147_483_647) } else ownerless()
+      let replaced = false
+      interleave.rename = from => { if (from === lock && !replaced) { replaced = true; replace() } }
+      const apply = vi.fn(async () => {})
+      expect(await registryFileLock(directory, deadline(300), apply).catch(error => error)).toBeInstanceOf(Error)
+      expect(replaced).toBe(true)
+      expect(apply).not.toHaveBeenCalled()
+      expect(JSON.parse(readFileSync(owner, 'utf8')).token).toBe('replacement-owner')
+      expect(lockEntries()).toEqual(['registry.json.lock'])
+    })
 
   // Windows on FAT gives a file renamed to a longer name another file id, so the folder moved is told by its owner.
   it('a lock its move gives another file id, as FAT does, is released', async () => {
