@@ -56,7 +56,7 @@ enum StatusLineTone {
   orange,
 }
 
-enum StatusLineField { machine, project, branch }
+enum StatusLineField { account, machine, project, branch }
 
 class StatusLineSegment {
   const StatusLineSegment(
@@ -65,6 +65,8 @@ class StatusLineSegment {
     this.background,
     this.field,
     this.branchSymbol = false,
+    this.ink,
+    this.dropsFirst = false,
   });
   final String text;
   final StatusLineTone foreground;
@@ -73,7 +75,19 @@ class StatusLineSegment {
 
   /// Drawn as a vector so SF Mono and unpatched Linux fonts work identically.
   final bool branchSymbol;
+
+  /// A colour of its own, as a usage figure has, in every theme and with
+  /// Color off: it warns. Kept readable on the segment's fill.
+  final Color? ink;
+
+  /// Left out before anything is shortened, where the line is too wide: the
+  /// account's figure goes first and its name stays.
+  final bool dropsFirst;
 }
+
+/// The account a pane runs on, before its machine: its name and what is used
+/// of it ([figure] empty when nothing is read), [ink] for a figure that warns.
+typedef StatusLineAccount = ({String name, String figure, Color? ink});
 
 class StatusLineParts {
   const StatusLineParts(this.style, this.segments);
@@ -100,6 +114,14 @@ class StatusLineParts {
 
   String get text =>
       segments.map((part) => part.text).join(style.segmented ? '  ' : '');
+
+  /// The same without what goes first where it is too wide.
+  StatusLineParts get narrow => StatusLineParts(style, [
+    for (final segment in segments)
+      if (!segment.dropsFirst) segment,
+  ]);
+
+  bool get narrows => segments.any((segment) => segment.dropsFirst);
 }
 
 StatusLineParts statusLineParts({
@@ -109,6 +131,7 @@ StatusLineParts statusLineParts({
   String? branch,
   StatusLineStyle style = StatusLineStyle.standard,
   bool separateMachine = false,
+  StatusLineAccount? account,
 }) {
   final parts = <StatusLineSegment>[];
   void add(
@@ -196,6 +219,29 @@ StatusLineParts statusLineParts({
         StatusLineTone.green,
       ),
     };
+    // The account inverts its machine's colours: its own block before it.
+    if (account != null) {
+      parts.add(
+        StatusLineSegment(
+          account.name,
+          foreground: machineFill,
+          background: machineInk,
+          field: StatusLineField.account,
+        ),
+      );
+      if (account.figure.isNotEmpty) {
+        parts.add(
+          StatusLineSegment(
+            account.figure,
+            foreground: machineFill,
+            background: machineInk,
+            field: StatusLineField.account,
+            ink: account.ink,
+            dropsFirst: true,
+          ),
+        );
+      }
+    }
     add(
       [provider, machine].where((s) => s.isNotEmpty).join(' '),
       machineInk,
@@ -205,8 +251,34 @@ StatusLineParts statusLineParts({
     add(project, projectInk, projectFill, StatusLineField.project);
     add(git, branchInk, branchFill, StatusLineField.branch);
   } else {
+    if (account != null) {
+      // In the ink its machine has in this theme.
+      final ink = switch (style) {
+        StatusLineStyle.standard => StatusLineTone.cyan,
+        StatusLineStyle.pure ||
+        StatusLineStyle.starship => StatusLineTone.muted,
+        StatusLineStyle.powerlevel10k => StatusLineTone.yellow,
+        _ => StatusLineTone.foreground,
+      };
+      add(account.name, ink, null, StatusLineField.account);
+      if (account.figure.isNotEmpty) {
+        parts.add(
+          StatusLineSegment(
+            ' ${account.figure}',
+            foreground: ink,
+            field: StatusLineField.account,
+            ink: account.ink,
+            dropsFirst: true,
+          ),
+        );
+      }
+      if ([provider, machine, project, git].any((s) => s.isNotEmpty)) gap();
+    }
     add(provider, StatusLineTone.foreground);
-    if (machine.isNotEmpty || project.isNotEmpty || git.isNotEmpty) gap();
+    if (provider.isNotEmpty &&
+        (machine.isNotEmpty || project.isNotEmpty || git.isNotEmpty)) {
+      gap();
+    }
     switch (style) {
       case StatusLineStyle.standard:
         add(machine, StatusLineTone.cyan, null, StatusLineField.machine);
@@ -357,17 +429,30 @@ class StatusLinePaintSegment {
     this.foreground,
     this.background, {
     this.branchSymbol = false,
+    this.dropsFirst = false,
+    this.tooltip,
+    this.label,
   });
   final String text;
   final Color foreground;
   final Color? background;
   final bool branchSymbol;
 
+  /// [StatusLineSegment.dropsFirst]: AppKit leaves it out as Flutter does.
+  final bool dropsFirst;
+
+  /// Its own tooltip and what a screen reader hears of it, where it says something of its own: one account's figure
+  /// among several. The segments next to each other with the same are one.
+  final String? tooltip, label;
+
   Map<String, Object> toJson() => {
     'text': text,
     'foreground': foreground.toARGB32(),
     if (background != null) 'background': background!.toARGB32(),
     if (branchSymbol) 'branchSymbol': true,
+    if (dropsFirst) 'dropsFirst': true,
+    'tooltip': ?tooltip,
+    'label': ?label,
   };
 }
 
@@ -428,20 +513,31 @@ List<StatusLinePaintSegment> statusLinePaintSegments(
 
   return [
     for (var i = 0; i < parts.segments.length; i++)
-      StatusLinePaintSegment(
-        parts.segments[i].text,
-        ink(parts.segments[i]),
-        parts.segments[i].background == null
+      (() {
+        final part = parts.segments[i];
+        final fill = part.background == null
             ? null
             : color
-            ? resolve(parts.segments[i].background!)
+            ? resolve(part.background!)
             : Color.lerp(
                 theme.background,
                 theme.foreground,
                 (i + segmentOffset).isEven ? .12 : .22,
-              ),
-        branchSymbol: parts.segments[i].branchSymbol,
-      ),
+              );
+        final own = part.ink;
+        final ground = fill ?? surfaceBackground;
+        return StatusLinePaintSegment(
+          part.text,
+          own == null
+              ? ink(part)
+              : ground == null
+              ? own
+              : statusLineInkOnSurface(own, ground),
+          fill,
+          branchSymbol: part.branchSymbol,
+          dropsFirst: part.dropsFirst,
+        );
+      })(),
   ];
 }
 

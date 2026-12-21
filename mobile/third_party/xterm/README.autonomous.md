@@ -352,3 +352,35 @@ it if one is dropped.
   ignored, and one that is set homes the cursor to the screen's top-left.
   Regression: `mobile/test/terminal_cursor_position_test.dart`, a table of each
   sequence with the screen and cursor tmux gave.
+
+- **SGR colours, colon numbers, counts and the size of CSI and string
+  sequences read as tmux reads them** (`lib/src/core/escape/parser.dart`,
+  `lib/src/terminal.dart`, `lib/src/core/buffer/buffer.dart`). Upstream read a
+  cut colour (`ESC[38;5m`) past its numbers, which threw a RangeError (this
+  copy's `_sgrExtendedColor` guard, which drew it unlike tmux, is replaced),
+  read colon forms (`ESC[4:3m`, `ESC[38:5:196m`, `ESC[38:2::r:g:bm`) as other
+  numbers, and kept an unfinished CSI, OSC or DCS whole, reading it again
+  from its start on every write (#5817). A cut colour now resets or is
+  skipped as in tmux 3.7; a colon form is split into its parts, `4:1` to
+  `4:5` drawn as the one underline there is and `58` read but not drawn; any
+  other command with a number split by `:` does nothing only when its handler
+  reads that number, and the modes skip just that one. A CSI past tmux's
+  limits (63 bytes of digits, `:` and `;`, 23 parameters, a number above
+  2147483647) is read to its final byte and does nothing; an OSC past
+  1048575 bytes (tmux's input-buffer-size) is read to its end and does
+  nothing, and only that much of it is held; a DCS, APC, PM or SOS body is
+  not held at all. A write that ends inside a CSI or string goes on from where
+  it stopped, so each write costs only its own bytes. REP (`ESC[nb`) had no
+  cap, so `ESC[2147483647b` froze a pane for half a minute: it now repeats at
+  most to the end of the cursor's line, as tmux does (`Buffer.columnsToEnd`),
+  and every other count (ICH, DCH, ECH, IL, DL, SU, SD, CUU, CUD, CUF, CUB,
+  CNL, CPL) is capped at the screen's width or height before it runs. REP
+  also repeated a character printed long before; as in tmux, the parser now
+  forgets it at every control character and after every escape sequence and
+  CSI tmux knows (REP itself too), and keeps it across one tmux does not
+  know or drops. `ESC[8;rows;cols t` resized the terminal to any size it
+  named, up to two billion rows; it is now ignored, as tmux ignores it, and
+  `resize` left the escape handler.
+  Regression:
+  `mobile/test/terminal_sgr_and_limits_test.dart`, a table of each sequence
+  with the style or screen tmux gave, also written one character at a time.

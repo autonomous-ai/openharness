@@ -10,6 +10,7 @@ class WorkspaceBarControl extends StatefulWidget {
     required this.builder,
     this.selectedBackground,
     this.tooltip,
+    this.hint,
     this.foreground,
     this.selected,
     this.highlighted = false,
@@ -18,6 +19,9 @@ class WorkspaceBarControl extends StatefulWidget {
 
   final String label;
   final String? tooltip;
+
+  /// What a screen reader says after [label]: a tooltip that says more than it.
+  final String? hint;
   final Color? selectedBackground;
   final Color? foreground;
   final bool? selected;
@@ -57,6 +61,7 @@ class _WorkspaceBarControlState extends State<WorkspaceBarControl> {
       enabled: enabled,
       selected: widget.selected,
       label: widget.label,
+      hint: widget.hint,
       onTap: widget.onPressed,
       child: MouseRegion(
         onEnter: (_) => setState(() => _hovered = true),
