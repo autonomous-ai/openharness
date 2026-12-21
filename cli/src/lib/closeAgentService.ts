@@ -84,6 +84,9 @@ export function inspectCloseActivity(session: CloseSession, screen: ScreenReadin
   const hold = screen.teamHold
   if (hold === 'team_waiting_draft') return 'draft'
   if (hold === 'team_waiting_user') return 'needs_input'
+  // Claude Code's own wait for a limit's reset: its agent rests at its limit and no turn runs, whatever the core knows of
+  // its turn. A real run's switch, restart and Close at the limit read it `unknown`, not idle (#5661).
+  if (hold === 'team_waiting_limit') return 'idle'
   if (hold || (turnOpen === undefined && !unusedChat(session))) return 'unknown'
   return 'idle'
 }

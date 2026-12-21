@@ -1542,7 +1542,7 @@ class _Gallery extends StatelessWidget {
             'accounts',
             'Accounts: Switch accounts automatically, on, with agents left to '
                 'move; System default in use, one with its usage, one signed '
-                'out, one at its limit, one that is System default\'s too, and '
+                'out, one read with nothing said, one at its limit, one that is System default\'s too, and '
                 'one signed in on another computer only; an old figure; the sign-in panel\'s '
                 'steps; the status bar\'s subscriptions, each account\'s percent, and the menu a click '
                 'opens; the account of the focused pane in its context, at '
@@ -2064,6 +2064,13 @@ class _AccountsDaemon extends WsConn {
             _account('work', number: 1, name: 'Work', email: 'grace', used: 61),
             _account('lab', number: 2, name: 'Lab', state: 'out'),
             _account(
+              'spare',
+              number: 6,
+              name: 'Spare',
+              email: 'grace',
+              unavailable: true,
+            ),
+            _account(
               'full',
               number: 3,
               email: 'alan',
@@ -2107,6 +2114,7 @@ class _AccountsDaemon extends WsConn {
     bool limited = false,
     String? sameAs,
     Duration read = Duration.zero,
+    bool unavailable = false,
   }) {
     final now = DateTime.now();
     // Not a whole minute ahead, nor [read] a whole hour ago, so that a slow run reads the same.
@@ -2125,6 +2133,7 @@ class _AccountsDaemon extends WsConn {
       'inUse': id == 'default' || id == _ownAccount,
       'limitedUntil': limited ? resets : null,
       'sameAs': sameAs,
+      if (unavailable) 'usageUnavailable': true,
       'usage': [
         if (used != null)
           {

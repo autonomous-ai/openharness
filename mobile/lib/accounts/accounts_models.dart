@@ -299,6 +299,7 @@ class EngineAccount {
     this.state = AccountState.unknown,
     this.limitedUntil,
     this.usage,
+    this.usageUnavailable = false,
   });
 
   final String id;
@@ -324,6 +325,10 @@ class EngineAccount {
   /// That computer's newest reading, or null. `AccountsController.usageOf` is the newest of all computers'.
   final AccountUsage? usage;
 
+  /// That computer asked for its usage and was told nothing of its limits: not the same as not asked yet (#5819). An older
+  /// CLI never says it.
+  final bool usageUnavailable;
+
   /// Whether new agents can start on it there: not while nobody is signed in, or its folder is gone. System default can
   /// be also signed out: with no other, it is the only way back from an account whose folder is gone.
   bool get canUse =>
@@ -340,6 +345,7 @@ class EngineAccount {
     state: state,
     limitedUntil: limitedUntil,
     usage: usage,
+    usageUnavailable: usageUnavailable,
   );
 
   static EngineAccount? _from(
@@ -367,6 +373,7 @@ class EngineAccount {
       },
       limitedUntil: _time(value['limitedUntil']),
       usage: AccountUsage._listFrom(value['usage'], now),
+      usageUnavailable: value['usageUnavailable'] == true,
     );
   }
 }

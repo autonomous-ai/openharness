@@ -101,6 +101,9 @@ const WAITING: Readonly<Record<string, DeliveryCode>> = {
   team_waiting_user: 'PANE_DIALOG',
   team_waiting_unavailable: 'PANE_UNAVAILABLE',
   team_waiting_control: 'PANE_WRITE_WAITING',
+  // Claude Code's own wait for a limit's reset: no turn runs, so no tool call takes it, and it is typed once the agent has
+  // run again and its prompt is free (#5661).
+  team_waiting_limit: 'PANE_NOT_READY',
   [TERMINAL_LEASE_REFUSED]: 'PANE_LEASE',
 }
 /** The codes the core holds a delivery by as it refuses a typed attempt, and the next waits (#5747). */
