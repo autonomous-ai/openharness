@@ -178,21 +178,21 @@ def vitest_glob(pattern):
                               for part in re.split(r"(\*\*/|\*)", pattern)) + r"\Z")
 
 
-def windows_folder_spec_imports(root):
-    """Each tracked test file windows.yml's 'src/lib/windows/' filter takes, whatever its name, with the tracked files
-    outside cli/src/lib/windows/ it runs. Vitest takes a filter as a case-insensitive substring of a test file's path
-    from cli/, among the files cli/vitest.config.ts includes."""
+def windows_spec_imports(root):
+    """Each tracked test file windows.yml runs, whatever its name, with the tracked files it imports directly but other
+    test files. Vitest takes each of windows.yml's filters as a case-insensitive substring of a test file's path from
+    cli/, among the files cli/vitest.config.ts includes."""
     tracked = {path for path in git_fixture.git(root, "ls-files", "-z").split("\0") if path}
     include = [vitest_glob(glob) for glob in config_list((root / "cli/vitest.config.ts").read_text(), "include")]
-    filters = [entry for listed in windows_yml_paths(root) for entry in listed if entry == "src/lib/windows/"]
+    tests = {path for path in tracked if any(glob.match(posixpath.relpath(path, "cli")) for glob in include)}
+    filters = [entry for listed in windows_yml_paths(root) for entry in listed]
     imports = {}
-    for spec in sorted(path for path in tracked for relative in [posixpath.relpath(path, "cli")]
-                       if any(glob.match(relative) for glob in include)
-                       and any(entry.lower() in relative.lower() for entry in filters)):
+    for spec in sorted(path for path in tests
+                       if any(entry.lower() in posixpath.relpath(path, "cli").lower() for entry in filters)):
         found = set()
         for groups in SPEC_IMPORT.findall((root / spec).read_text()):
             path = imported(root, spec, next(group for group in groups if group))
-            if path in tracked and not path.startswith("cli/src/lib/windows/"):
+            if path in tracked and path not in tests:
                 found.add(path)
         imports[spec] = found
     return imports
@@ -1215,40 +1215,54 @@ class SelectionTests(unittest.TestCase):
                 self.assertIn("windows-e2e", planner.select([path])[0])
                 self.assertFalse(planner.e2e_plan([path], {"windows-e2e"})["windows_arm64"])
 
-    def test_what_the_windows_folder_specs_import_runs_windows_e2e(self):
-        # windows.yml runs every test file its 'src/lib/windows/' filter takes, and what they run from outside that
-        # folder has that run as its one Windows proof: a change to codexRateLimits.ts alone planned no windows-e2e. On
-        # x64 alone, but Windows-only code (ptyHostBackend.ts), which runs on arm64 too.
+    def test_what_the_windows_specs_import_is_listed_unless_another_rule_runs_windows_e2e(self):
+        # windows.yml runs each spec WINDOWS_SPECS names and each test file its folders take, and what a spec imports
+        # runs there: a change to config/env.ts or lib/daemonState.ts alone planned no windows-e2e (#5865). Direct
+        # imports only: the modules they import in turn have specs of their own, and walking them would run
+        # windows-e2e for most CLI pull requests. scripts/windows-spec-imports.txt lists the imports no other rule
+        # selects, so each is selected one way. On x64 alone, but Windows-only code (ptyHostBackend.ts), which runs on
+        # arm64 too.
         full_checkout(self, "cli/src/lib/windows")
-        imports = windows_folder_spec_imports(REPOSITORY)
-        # An empty walk would pass, and one by a spec's name would miss a spec named otherwise.
+        imports = windows_spec_imports(REPOSITORY)
+        # An empty walk would pass: a spec WINDOWS_SPECS names, and one only a folder takes, whatever its name.
+        self.assertIn("cli/src/lib/daemonState.ts", imports.get("cli/src/lib/pidFileSettle.spec.ts", set()))
         self.assertIn("cli/src/lib/codexRateLimits.ts",
                       imports.get("cli/src/lib/windows/codexRateLimits.windows.real.spec.ts", set()))
         self.assertIn("cli/src/lib/windows/daemonPipe.spec.ts", imports)
-        for spec, paths in imports.items():
-            for path in sorted(paths):
-                with self.subTest(spec=spec, path=path):
-                    self.assertTrue(planner.windows_e2e(path))
-                    self.assertIn("windows-e2e", planner.select([path])[0])
-                    self.assertEqual(planner.e2e_plan([path], {"windows-e2e"})["windows_arm64"],
-                                     planner.windows_only(path))
+        run = set().union(*imports.values())
+        missing = sorted(path for path in run if not planner.windows_e2e(path))
+        self.assertEqual(missing, [], "a Windows spec imports these, and no rule selects windows-e2e for them: add "
+                                      "them to scripts/windows-spec-imports.txt:\n" + "\n".join(missing))
+        with mock.patch.object(planner, "WINDOWS_SPEC_IMPORTS", frozenset()):
+            others = {path for path in run if planner.windows_e2e(path)}
+        extra = sorted(planner.WINDOWS_SPEC_IMPORTS - (run - others))
+        self.assertEqual(extra, [], "no Windows spec imports these, or another rule selects windows-e2e for them: "
+                                    "remove them from scripts/windows-spec-imports.txt:\n" + "\n".join(extra))
+        entries = planner.local_checks.path_entries((REPOSITORY / "scripts/windows-spec-imports.txt").read_text())
+        self.assertEqual(list(entries), sorted(set(entries)), "keep scripts/windows-spec-imports.txt sorted, once each")
+        for path in sorted(run):
+            with self.subTest(path=path):
+                self.assertIn("windows-e2e", planner.select([path])[0])
+                self.assertEqual(planner.e2e_plan([path], {"windows-e2e"})["windows_arm64"],
+                                 planner.windows_only(path))
 
     def test_every_windows_folder_spec_import_listed_is_one_only_the_list_selects(self):
         # A module the specs stop running would select windows-e2e for nothing, and one another rule selects would be
         # selected by two.
         full_checkout(self, "cli/src/lib/windows")
-        run = set().union(*windows_folder_spec_imports(REPOSITORY).values())
+        run = set().union(*windows_spec_imports(REPOSITORY).values())
         for path in planner.WINDOWS_SPEC_FOLDER_IMPORTS:
             with self.subTest(path=path):
                 self.assertIn(path, run)
                 with mock.patch.object(planner, "WINDOWS_SPEC_FOLDER_IMPORTS", ()):
                     self.assertFalse(planner.windows_e2e(path))
 
-    def test_what_a_windows_folder_spec_runs_is_its_imports_but_types_and_what_it_loads(self):
+    def test_what_a_windows_spec_runs_is_its_imports_but_types_and_what_it_loads(self):
         # vi.importActual runs the real module vitest.setup.ts stands in for (claudeLists.windows.real.spec.ts), and
         # `import { type A }` is erased with its names, as `import type` is. A file outside cli/ it loads is one too:
         # gitBashNode.spec.ts runs store/tools/runtimes.sh in Git Bash. A file vitest.config.ts's include leaves out is
-        # not walked, and one it takes is, whatever its name: the config says what vitest collects, not the walk.
+        # not walked, and one it takes is, whatever its name: the config says what vitest collects, not the walk. A
+        # spec WINDOWS_SPECS names is walked as one its folders take, and a test file a spec imports is no module.
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             spec = "cli/src/lib/windows/a.spec.ts"
@@ -1269,7 +1283,10 @@ class SelectionTests(unittest.TestCase):
             for path, text in [(spec, "\n".join(lines) + "\n"), *((module, "export {}\n") for module in modules),
                                ("cli/src/lib/windows/helper.ts", "import '../helped.js'\n"),
                                ("cli/src/lib/helped.ts", "export {}\n"), (".github/workflows/windows.yml", workflow),
-                               ("scripts/ci-plan.py", "WINDOWS_SPECS = ('cli/src/lib/ptyHost/', 'cli/src/lib/windows/')\n"),
+                               ("scripts/ci-plan.py", "WINDOWS_SPECS = ('cli/src/lib/named.spec.ts', 'cli/src/lib/windows/')\n"),
+                               ("cli/src/lib/named.spec.ts", "import { named } from './named.js'\n"
+                                                             "import { shared } from './other.spec.js'\n"),
+                               ("cli/src/lib/named.ts", "export {}\n"), ("cli/src/lib/other.spec.ts", "export {}\n"),
                                ("cli/vitest.config.ts", config),
                                ("cli/src/lib/windows/left.test.ts", "import '../left.js'\n"),
                                ("cli/src/lib/left.ts", "export {}\n"),
@@ -1279,10 +1296,11 @@ class SelectionTests(unittest.TestCase):
                 (root / path).write_text(text)
             git_fixture.init(root)
             git_fixture.git(root, "add", "-A")
-            self.assertEqual(windows_folder_spec_imports(root), {spec: {
-                "cli/src/lib/multi.ts", "cli/src/lib/mixed.ts", "cli/src/lib/effect.ts", "cli/src/loaded.ts",
-                "cli/src/lib/dynamic.ts", "cli/src/lib/actual.ts", "store/tools/script.sh"},
-                "cli/src/lib/windows/taken.check.ts": {"cli/src/lib/taken.ts"}})
+            self.assertEqual(windows_spec_imports(root), {spec: {
+                "cli/src/lib/multi.ts", "cli/src/lib/mixed.ts", "cli/src/lib/effect.ts", "cli/src/lib/windows/here.ts",
+                "cli/src/loaded.ts", "cli/src/lib/dynamic.ts", "cli/src/lib/actual.ts", "store/tools/script.sh"},
+                "cli/src/lib/windows/taken.check.ts": {"cli/src/lib/taken.ts"},
+                "cli/src/lib/named.spec.ts": {"cli/src/lib/named.ts"}})
             # A glob the walk cannot read whole fails, rather than take no file: braces, an extglob or a group, an
             # escape, and a `**` inside a name, which picomatch reads as `*`.
             for pattern in ("src/**/*.{spec,test}.ts", "src/**/*.@(spec|test).ts", "src/**/*.(spec|test).ts",
@@ -3857,7 +3875,7 @@ class FullCheckoutTests(unittest.TestCase):
              "SelectionTests.test_every_path_the_app_eval_covers_is_in_the_checkout",
              "SelectionTests.test_the_harness_the_app_eval_files_run_runs_them",
              "SelectionTests.test_what_the_windows_e2e_harness_imports_is_listed",
-             "SelectionTests.test_what_the_windows_folder_specs_import_runs_windows_e2e",
+             "SelectionTests.test_what_the_windows_specs_import_is_listed_unless_another_rule_runs_windows_e2e",
              "SelectionTests.test_every_windows_folder_spec_import_listed_is_one_only_the_list_selects",
              "SelectionTests.test_every_windows_spec_names_a_module_that_exists",
              "SelectionTests.test_what_the_store_pipe_test_imports_is_listed",
