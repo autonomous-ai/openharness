@@ -365,22 +365,28 @@ class _TmuxMenuState extends State<_TmuxMenu> {
         child: Row(
           children: [
             Expanded(
-              child: TtyText(
-                action.label,
-                color: color,
-                size: TtySize.row,
-                weight: FontWeight.w500,
-              ),
-            ),
-            if (action.value case final value?)
-              Padding(
-                padding: const EdgeInsets.only(left: 8),
-                child: TtyText(
-                  value,
-                  color: action.valueColor ?? tty.faint,
-                  size: TtySize.meta,
+              child: switch (action.value) {
+                null => TtyText(
+                  action.label,
+                  color: color,
+                  size: TtySize.row,
+                  weight: FontWeight.w500,
                 ),
-              ),
+                final value => _LabelAndValue(
+                  label: action.label,
+                  labelStyle: tty.style(
+                    color: color,
+                    size: TtySize.row,
+                    weight: FontWeight.w500,
+                  ),
+                  value: value,
+                  valueStyle: tty.style(
+                    color: action.valueColor ?? tty.faint,
+                    size: TtySize.meta,
+                  ),
+                ),
+              },
+            ),
             if (action.chevron)
               Padding(
                 padding: const EdgeInsets.only(left: 8),
@@ -391,6 +397,74 @@ class _TmuxMenuState extends State<_TmuxMenu> {
       ),
     );
   }
+}
+
+/// A row's label and its value. Where both fit, the label is at the start and the value at the end. Where they don't, the
+/// label keeps its width, down to half the row, and the value takes what is left and ends in an ellipsis: an account's
+/// long name at a large text size pushed `Account` off a narrow phone (#5852).
+class _LabelAndValue extends StatelessWidget {
+  const _LabelAndValue({
+    required this.label,
+    required this.labelStyle,
+    required this.value,
+    required this.valueStyle,
+  });
+
+  final String label, value;
+  final TextStyle labelStyle, valueStyle;
+
+  /// Between the label and the value.
+  static const _gap = 8.0;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, box) {
+      double width(String text, TextStyle style) {
+        final painter = TextPainter(
+          text: TextSpan(text: text, style: style),
+          maxLines: 1,
+          textDirection: Directionality.of(context),
+          textScaler: MediaQuery.textScalerOf(context),
+        )..layout();
+        final width = painter.width.ceilToDouble();
+        painter.dispose();
+        return width;
+      }
+
+      final room = box.maxWidth;
+      final labelWidth = width(label, labelStyle).clamp(
+        0.0,
+        (room - _gap - width(value, valueStyle)).clamp(room / 2, room),
+      );
+      return Row(
+        children: [
+          SizedBox(
+            width: labelWidth,
+            child: Text(
+              label,
+              maxLines: 1,
+              softWrap: false,
+              overflow: TextOverflow.clip,
+              style: labelStyle,
+            ),
+          ),
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.only(left: _gap),
+              child: Text(
+                value,
+                maxLines: 1,
+                softWrap: false,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.end,
+                style: valueStyle,
+              ),
+            ),
+          ),
+        ],
+      );
+    },
+  );
 }
 
 /// The route [showPhoneSheet] and [phoneSheetRoute] push: Material's own bottom sheet, standing on

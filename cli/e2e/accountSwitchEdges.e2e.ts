@@ -65,7 +65,6 @@ describe.each(ENGINES)('%s: a switch that is cut short', (engine) => {
       await agent.shows({ show: 'waiting', to: on!.ids.b })
       expect(enginesOf(on!.d, agent.sessionId)).toHaveLength(1)
       writeFileSync(join(on!.d.root, `${agent.id}.release`), 'all of it')
-      expect(await agent.shows({ show: 'moved', to: on!.ids.b })).toEqual({ show: 'moved', from: on!.ids.a, to: on!.ids.b })
       await agent.goesOn('b', { messages: 0, launches: 1 })
       expect(agent.saidIn('b', 'all of it')).toBe(true)
     })

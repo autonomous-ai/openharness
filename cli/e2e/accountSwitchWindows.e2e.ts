@@ -104,8 +104,7 @@ describe.runIf(process.platform === 'win32')('a switch between accounts on Windo
   const toldIn = (transcript: string): number => readFileSync(transcript, 'utf8').split('\n')
     .filter((line) => line.includes(MESSAGE) && /"type":"user"|"UserMessage"/.test(line)).length
 
-  /** [asked]: the switch, which ends well. The daemon's log says so: the row's line goes again with the agent's next turn, and
-   *  a fake's is over at once. */
+  /** [asked]: the switch, which ends well. The daemon's log says so, and a fake's is over at once. */
   async function ends(engine: Engine, { id, sessionId }: Json, asked: () => Promise<unknown>): Promise<void> {
     const said = (): string[] => d.log().match(/\[accounts\] \w+ switch · .*/g) ?? []
     const before = said().length
