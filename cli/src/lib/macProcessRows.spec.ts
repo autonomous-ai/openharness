@@ -157,11 +157,16 @@ describe('the process table the devices read on macOS', () => {
       expect(commandOf(titled!)).toBe(node)
       expect(commandOf(said)).toBe(`${node} 127.0.0.1:63834`)
       expect({ ...titled, commandPath: undefined }).toEqual({ ...said, commandPath: undefined })
-      const both = mine.filter((row) => theirs.get(row.pid)?.startMarker === row.startMarker)
-      for (const row of both) expect(row.parentPid, String(row.pid)).toBe(theirs.get(row.pid)!.parentPid)
-      const ttys = new Map(execFileSync('ps', ['-axo', 'pid=,tty='], { encoding: 'utf8' }).trim().split('\n')
+      // Parents and terminals of its own processes alone: another on this Mac may lose its parent, or leave its
+      // terminal, between one read and the next (#5859).
+      const ours = [process.pid, plain!.pid, titled!.pid]
+      const ttys = new Map(execFileSync('ps', ['-o', 'pid=,tty=', '-p', ours.join(',')], { encoding: 'utf8' }).trim().split('\n')
         .map((line): [number, string] => [Number(line.trim().split(/\s+/)[0]), line.trim().split(/\s+/)[1]]))
-      for (const row of both) if (ttys.has(row.pid)) expect(row.tty ?? '??', String(row.pid)).toBe(ttys.get(row.pid))
+      for (const pid of ours) {
+        const row = mine.find((one) => one.pid === pid)!
+        expect(row.parentPid, String(pid)).toBe(theirs.get(pid)!.parentPid)
+        expect(row.tty ?? '??', String(pid)).toBe(ttys.get(pid))
+      }
     } finally {
       for (const child of children) child.kill()
     }
