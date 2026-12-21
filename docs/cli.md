@@ -328,7 +328,7 @@ spent. The skill has the same.
 {"machine", "engine", "after", "next", "firstReset", "code"?: "NONE_HAS_ROOM"}                      with --next
 ```
 
-`harness switch [<name>] --account <label>` (`harness_switch`) moves a Claude Code agent to another account on its machine,
+`harness switch [<name>] --account <label> [--now]` (`harness_switch`) moves a Claude Code agent to another account on its machine,
 in the same pane and conversation, as the person's own [switch](#accounts) does. With no name it moves the agent that asks,
 when its turn ends, and then tells it to go on. Nothing asks the person first: Claude Code and Codex run both commands and
 both tools without a question. Anthropic or OpenAI may see moving at a limit as avoiding it, and lock an account. Codex
@@ -339,7 +339,15 @@ An agent that works is moved when its turn ends, within 30 minutes, and an answe
 it ended. It ends no background commands and touches no unsent text: either refuses it. An agent may move one agent once in 10 minutes,
 unless that one is at its limit. The person always may, and their switch goes first.
 
-`--json` answers `{"agent", "result", "from", "account", "code"?, "detail"?, "next"?}`, with `result` one of `switched`,
+`--now` (`now: true`) stops another agent's turn, as Esc does, with the background commands it runs as it is asked, and
+switches it at once, as the Now on its row does: `reviewer: stopped its turn, now on Work · same conversation · stopped 2
+commands`. The stopped turn and its partial answer stay in the conversation, and nothing is typed for it after: it waits for
+a message. A command that didn't stop is said by its count. A switch of it already waiting for its turn stops that turn, and
+a Now pressed meanwhile is the same one. One that started more commands since, or whose pane didn't take the Esc, goes on
+waiting. It is never for the agent that asks: its own switch happens when its turn ends.
+
+`--json` answers `{"agent", "result", "from", "account", "stoppedTurn"?, "commands"?, "survivors"?, "code"?, "detail"?, "next"?}`,
+the middle three after `--now` stopped a turn, with `result` one of `switched`,
 `already_there`, `waiting`, `switching`, `went_back` and `refused`. The last two have the `code`:
 
 | `code` | When | Exit |
@@ -354,6 +362,7 @@ unless that one is at its limit. The person always may, and their switch goes fi
 | `TWO_PANES` | Its conversation is open in another pane | 5 |
 | `NOT_YOURS`, `NOT_RUNNING` | It is a guest's or another account's, or it was closed | 5 |
 | `NOT_IN_PANE` | No name, and not in a Harness pane | 2 |
+| `NOW_ON_SELF` | `--now` for the agent that asks | 2 |
 | `WENT_BACK`, `LAB_REFUSED` | The account did not start, so it is where it was; or the engine's maker refused the conversation there | 1 |
 | `BUSY`, `DISK`, `OTHER_COPY`, `CANCELLED`, `UNSURE`, `STOPPED` | It did not go through: the line says why | 1 |
 | `UNSUPPORTED` | The machine's Harness is too old | 1 |
