@@ -7,6 +7,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../core/models.dart';
+import '../usage/usage_window.dart';
 import 'account_lines.dart';
 import 'accounts_controller.dart';
 import 'accounts_models.dart';
@@ -48,9 +49,11 @@ class AgentAccountLine extends ChangeNotifier {
     if (_id == null || accounts.length < 2) return null;
     final account = accounts.where((each) => each.id == _id).firstOrNull;
     if (account == null) return null;
+    // What is used now, never when it resets: the row is one line on a narrow phone (#5852).
+    final used = _accounts.usageOf(account)?.shown(now)?.usedPercent;
     return [
       accountName(account),
-      ?usageLine(account, _accounts.usageOf(account), now),
+      if (used != null) '${percentUsed(used)} used',
     ].join(' · ');
   }
 

@@ -3,6 +3,7 @@
 library;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/chat/chat_composer.dart';
 import 'package:harness_mobile/chat/chat_view_store.dart';
@@ -378,7 +379,10 @@ void main() {
   );
 
   /// Claude Code's accounts on its computer: each a name and what is used of it.
-  Json claudeAccounts(List<(String, String, double)> accounts) => {
+  Json claudeAccounts(
+    List<(String, String, double)> accounts, {
+    DateTime? resetsAt,
+  }) => {
     'engines': [
       {
         'engine': 'claude',
@@ -388,7 +392,7 @@ void main() {
               id,
               number: i + 1,
               name: name,
-              usage: [windowJson(used, at: DateTime.now())],
+              usage: [windowJson(used, at: DateTime.now(), resetsAt: resetsAt)],
             ),
         ],
         'newAgents': accounts.first.$1,
@@ -423,6 +427,37 @@ void main() {
       await frames(tester);
       await frames(tester);
       expect(find.byType(AccountsPage), findsOneWidget);
+      await page.close();
+    },
+  );
+
+  testWidgets(
+    "the agent's account row fits a narrow phone at twice the text: the name and what is used, cut short",
+    (tester) async {
+      const name = 'The research team’s shared account';
+      final page = _Page(tester)
+        ..accounts = claudeAccounts([
+          ('id-from', 'Personal', 12),
+          ('id-to', name, 37),
+        ], resetsAt: DateTime.now().add(const Duration(hours: 2, minutes: 10)))
+        ..on = 'id-to';
+      await page.open(
+        null,
+        phone: (size: const Size(320, 568), top: 20, bottom: 0, keyboard: 253),
+        scale: 2,
+      );
+      await page.menu();
+      expect(tester.takeException(), isNull);
+      expect(find.text('Account'), findsOneWidget);
+      // Never the reset: what is used now is all a glance needs.
+      final value = tester.widget<Text>(find.text('$name · 37% used'));
+      expect(value.overflow, TextOverflow.ellipsis);
+      expect(
+        tester
+            .renderObject<RenderParagraph>(find.text('$name · 37% used'))
+            .didExceedMaxLines,
+        isTrue,
+      );
       await page.close();
     },
   );
