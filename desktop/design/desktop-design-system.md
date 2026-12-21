@@ -1295,7 +1295,8 @@ that can't be read `Couldn't read your shell's setup. Try again.`, on another
 computer `Couldn't read your shell's setup on Mac Studio. Try again.` A page that
 is not the engine's own login never opens: `That sign-in page isn't Claude's. Try
 again.`, or, where a newer Harness may know it, `Update Harness on this computer,
-then try again.`
+then try again.` When Claude Code opens no page at all, it is `Claude Code did not
+open its sign-in page. Try again.`
 
 **Show Agent Messages rows** (`AgentMessagesView`) — one row per message,
 newest last: the time (`14:02` today, `Oct 9 14:02` before) in an 88-point
