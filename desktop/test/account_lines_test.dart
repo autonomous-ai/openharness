@@ -546,8 +546,8 @@ void main() {
       expect(goBackLabel('Personal'), 'Go back to Personal');
       expect(goBackLabel(null), 'Go back');
       expect(
-        (kWait, kNotNow, kUseCodex, kCancelSwitch, kSwitchedAccounts),
-        ('Wait', 'Not now', 'Use Codex', 'Cancel', 'Switched accounts'),
+        (kWait, kNotNow, kUseCodex, kCancelSwitch),
+        ('Wait', 'Not now', 'Use Codex', 'Cancel'),
       );
     });
 

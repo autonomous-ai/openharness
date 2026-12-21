@@ -1219,7 +1219,7 @@ where Codex refused it: the way out of that one, not an offer. `Switch to Work`
 comes once the account's name was read, not before. A tap dims the buttons until the
 agent's next frame, and one that was not taken says why in the line's place. An
 account is named as on the Accounts page, never by an email. On someone else's
-computer it says `Switched accounts` alone, of a switch that may not have gone on. The same limit is one row in Needs you
+computer there is no line: whose accounts those are is the owner's to know. The same limit is one row in Needs you
 and one alert, gone with the line or once a switch begins. The next turn that this
 limit refuses has both again and no second alert, until one has ended well
 and the next has begun.

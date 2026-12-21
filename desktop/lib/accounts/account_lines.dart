@@ -233,9 +233,6 @@ const kWait = 'Wait', kNotNow = 'Not now';
 const kUseCodex = 'Use Codex';
 const kCancelSwitch = 'Cancel';
 
-/// All that is said to someone the agent is shared with: of a switch that may not have gone on, the one a pane still tells.
-const kSwitchedAccounts = 'Switched accounts';
-
 /// [to]: the account's name, or null for one nobody can name.
 String switchToLabel(String? to) =>
     ['Switch', if (to != null) 'to $to'].join(' ');

@@ -228,22 +228,6 @@ void main() {
     );
   });
 
-  test('someone who is not the owner reads of a switch that may not have gone on, and nothing else', () {
-    for (final show in AgentAccountShow.values) {
-      for (final why in [null, ...SwitchWhy.values]) {
-        expect(
-          guestAccountLine(
-            AgentAccountState(show: show, why: why, stop: 'stop'),
-          ),
-          show == AgentAccountShow.moved && why == SwitchWhy.unsure
-              ? 'Switched accounts'
-              : null,
-        );
-      }
-    }
-    expect(guestAccountLine(null), isNull);
-  });
-
   test('a notice says the engine and the reset, and no account', () {
     String notice(AccountEngine engine, {DateTime? at, bool h24 = false}) =>
         limitNoticeLine(engine, at, now, h24: h24);

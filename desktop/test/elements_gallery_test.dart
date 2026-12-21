@@ -1564,13 +1564,11 @@ class _Gallery extends StatelessWidget {
           ),
           section(
             'account-note',
-            'An agent\'s account under its pane\'s header: every state, and on '
-                'someone else\'s computer; then 300 wide, and there at twice '
-                'the text size',
+            'An agent\'s account under its pane\'s header: every state; then '
+                '300 wide, and there at twice the text size',
             [
               for (final agent in _accountStates.keys)
                 _accountNote(accountsApp, agent),
-              _accountNote(accountsApp, 'moved-in-doubt', shared: true),
               for (final scale in const [1.0, 2.0])
                 for (final agent in const [
                   'commands',
@@ -1651,7 +1649,6 @@ final _accountStates = () {
 Widget _accountNote(
   AppNotifier app,
   String agentId, {
-  bool shared = false,
   double width = 720,
   double scale = 1,
 }) {
@@ -1665,15 +1662,7 @@ Widget _accountNote(
         width: width,
         child: AccountNote(
           notifier: app,
-          machine: shared
-              ? MachineState(
-                  const Machine(
-                    machineId: 'm',
-                    authMode: MachineAuthMode.remote,
-                    isShared: true,
-                  ),
-                )
-              : machine,
+          machine: machine,
           agent: machine.agents.firstWhere((each) => each.id == agentId),
           onResized: () {},
         ),

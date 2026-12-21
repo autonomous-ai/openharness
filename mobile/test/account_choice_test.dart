@@ -349,7 +349,7 @@ void main() {
   });
 
   testWidgets(
-    "someone else's computer: Switched accounts where it may not have gone on, and no button",
+    "someone else's computer: no line of its account, and no button",
     (tester) async {
       for (final machine in const [
         Machine(
@@ -371,7 +371,7 @@ void main() {
         await page.frame({...choiceState, 'show': 'moved'});
         expect(page.shown, '');
         await page.frame({...choiceState, 'show': 'moved', 'why': 'unsure'});
-        expect(page.shown, 'Switched accounts');
+        expect(page.shown, '');
         expect(page.conn.payloads['accounts_choices'], isNull);
         await page.close();
       }

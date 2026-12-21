@@ -846,7 +846,7 @@ void main() {
     },
   );
 
-  testWidgets('someone else\'s agent says that it was switched, and no more', (
+  testWidgets('someone else\'s agent says nothing of its account', (
     tester,
   ) async {
     final pane = _Pane(
@@ -877,7 +877,7 @@ void main() {
         {'show': 'moved', 'stop': 'stop-1', 'from': 'default', 'to': 'work'},
         null,
       ),
-      ({..._refused('unsure'), 'show': 'moved'}, 'Switched accounts'),
+      ({..._refused('unsure'), 'show': 'moved'}, null),
       (null, null),
     ]) {
       await pane.frame(state);
