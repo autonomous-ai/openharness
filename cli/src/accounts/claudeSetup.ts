@@ -25,17 +25,20 @@ type Path = readonly string[]
  * records. All else of System default's folder is the person's setup, and comes (#5844): their skills, agents, commands,
  * plugins, and any folder another tool keeps there.
  */
-const RUNTIME = new Set(['.claude.json', '.claude.json.backup', '.credentials.json', '.session_ingress_token', 'active-time.json',
+const RUNTIME = new Set(['active-time.json',
   'antproto.json', 'api-dumps', 'backups', 'bridge-spawn', 'cache', 'ccr', 'ccr-home-seed.json', 'chrome', 'computer-use.lock',
   'daemon', 'debug', 'downloads', 'dump-prompts', 'feedback', 'feedback-bundles', 'file-history', 'file-transfers',
-  'gh-pr-status-cache.json', 'hfi-auth.json', 'history.jsonl', 'ide', 'image-cache', 'jobs', 'local', 'local-settings', 'logs',
-  'loop.md', 'mcp-discovery-cache', 'mcp-needs-auth-cache.json', 'mcp-skill-archives', 'paste-cache', 'plans',
+  'gh-pr-status-cache.json', 'history.jsonl', 'ide', 'image-cache', 'jobs', 'local', 'local-settings', 'logs',
+  'loop.md', 'mcp-discovery-cache', 'mcp-skill-archives', 'paste-cache', 'plans',
   'policy-limits.json', 'project-settings', 'projects', 'remote', 'remote-control', 'remote-settings.json', 'scratch',
   'seed-admin', 'server-sessions.json', 'server.lock', 'session-env', 'sessions', 'shares', 'shell-snapshots', 'startup-perf',
   'state', 'stats-cache.json', 'statsig', 'storage-v2', 'systemd', 'tasks', 'teams', 'telemetry', 'todos', 'traces', 'transcripts', 'uploads',
   'usage-data'])
-/** Claude Code's own too: hidden, of its daemon, and each folder's agent memory. */
-const OWN_NAME = /^(?:\.|daemon|agent-memory)/
+/**
+ * Claude Code's own too: hidden (the sign-in and its config among them), of its daemon, each folder's agent memory, and
+ * anything named for a sign-in, so one a later Claude Code adds stays with its account without being listed here.
+ */
+const OWN_NAME = /^(?:\.|daemon|agent-memory)|auth|credential|token/i
 /** A saved or half-written copy of a file, which can hold keys gone from the file itself. */
 const SAVED_COPY = /\.(?:bak|backup|orig|old)\d*(?:[-_ ~][^.]*)?(?:\.[\d\-_:tz]+)*$|\.tmp$|~$|\.tmp\.(?:[0-9a-f]{8}|\d+\.[0-9a-f]{12})$|\.json\.(?:bak|backup|orig|old)\d*(?:\.[^.]+)*$|\.(?:bak|backup|orig|old)\d*\.(?:json[5cl]?|ya?ml|toml|txt|ini|env|conf|cfg|xml|plist|db|sqlite3?)$| (?:- )?copy(?: \d+| \(\d+\))?\.(?:json[5cl]?|ya?ml|toml|txt|ini|env|conf|cfg|xml|plist|db|sqlite3?)$/
 /** The person's own memory, read where it is, so it is theirs as it changes. */
