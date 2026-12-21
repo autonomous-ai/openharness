@@ -31,7 +31,7 @@ import 'new_agent_chooser.dart';
 import 'settings_page.dart' show PhoneSettingsButton;
 import 'tty.dart';
 import 'tty_controls.dart';
-import 'voice_captions.dart';
+import 'voice_bar_line.dart';
 import 'voice_input_controller.dart';
 
 /// Starting an agent from the phone: a folder on that machine, and an engine to
@@ -1535,14 +1535,11 @@ class _NewAgentPageState extends State<NewAgentPage> {
                                           ),
                                       ],
                                     ),
-                                    // The take's words as they are spoken, and its line, above the
-                                    // field and its mic, as above the terminal's (#5723).
+                                    // The take's line above the field and its mic, as above the
+                                    // terminal's (#5723).
                                     if (_voiceIfAny case final voice?) ...[
                                       const SizedBox(height: 8),
-                                      VoiceCaptions(
-                                        voice: voice,
-                                        sendTo: () => _addToTask,
-                                      ),
+                                      VoiceStatusText(voice: voice),
                                     ],
                                     const SizedBox(height: 6),
                                     TtyField(

@@ -140,10 +140,13 @@ class _VoiceMicFabState extends State<VoiceMicFab>
       onHoldFinish: action.onHoldFinish,
       working: widget.working,
       level: voice.level,
-      // Called off, not cleared: the take is kept for Undo while its line shows.
+      // Called off: the take is dropped, and nothing is kept. On a kept take's retry face, the
+      // same gesture deletes it.
       onSwipeDown:
           voice.status == VoiceInputStatus.listening || voice.tryingAgain
-          ? voice.cancel
+          ? voice.clear
+          : action.face == VoiceMicFace.retry && voice.transcript.isEmpty
+          ? voice.deleteKept
           : null,
     );
   }

@@ -12,7 +12,6 @@ import 'package:harness_mobile/phone/terminal_page.dart';
 import 'package:harness_mobile/phone/voice_input_controller.dart';
 import 'package:harness_mobile/phone/voice_mic_button.dart';
 import 'package:harness_mobile/phone/voice_mic_face.dart';
-import 'package:harness_mobile/phone/voice_mic_fab.dart';
 import 'package:harness_mobile/phone/welcome/onboarding_copy.dart';
 import 'package:harness_mobile/state/app_state.dart';
 import 'package:harness_mobile/terminal/terminal_binary.dart';
@@ -766,10 +765,6 @@ void main() {
         expect(transcriber.calls, isEmpty);
         expect(app.firstSessionLine, isNull);
         expect(sendButton, findsNothing);
-        // The words sent lift away in the captions card, beside the mic's tick (#5723).
-        await tester.pump(const Duration(milliseconds: 16));
-        await tester.pump(VoiceMicFab.sentHold);
-        await tester.pump(const Duration(milliseconds: 16));
         expect(find.text(ideas.first), findsNothing);
         await tester.pump(const Duration(seconds: 1));
         await leave(tester);

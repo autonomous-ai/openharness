@@ -731,18 +731,18 @@ void main() {
     await leave(tester);
   });
 
-  testWidgets("one's own chat: the mic's words show in the card over the "
-      'composer (#5723)', (tester) async {
+  testWidgets("one's own chat: no words while the mic records, and its line "
+      'over the composer (#5803)', (tester) async {
     await openShared(tester);
-    // This take's live words never start: the sign-in for them cannot be had.
-    final streaming = VoiceInputController(
-      transcriber: FakeTranscriber().call,
-      recorder: FakeVoiceRecorder(),
+    final recorder = FakeVoiceRecorder();
+    final backend = FakeVoiceStreamBackend();
+    final voice = VoiceInputController(
+      transcriber: (FakeTranscriber()..fails = true).call,
+      recorder: recorder,
       language: language,
-      stream: (FakeVoiceStreamBackend()..tokenFails = true).dial,
+      stream: backend.dial,
     );
-    addTearDown(streaming.dispose);
-    final voice = streaming;
+    addTearDown(voice.dispose);
     await chatViewStore.setShowsChat('m', 'a', true);
     addTearDown(() => chatViewStore.setShowsChat('m', 'a', false));
     unawaited(rig.app.selectAgent('m', 'a'));
@@ -758,8 +758,6 @@ void main() {
       ),
     );
     await tester.pump(const Duration(milliseconds: 500));
-    final card = find.byKey(const ValueKey('voice-captions'));
-    expect(card, findsNothing);
 
     // The terminal under the chat takes input.
     rig.app.paneOfAgent('m', 'a')!.session!
@@ -770,18 +768,30 @@ void main() {
     await tester.tap(find.byType(ChatMicButton));
     await tester.pump();
     await tester.pump();
-    expect(card, findsOneWidget);
-    expect(find.text('listening…'), findsOneWidget);
-    // Live words that never start: said at once, under the card.
-    expect(find.text('live words paused · still recording'), findsOneWidget);
+    recorder.speak(600);
+    backend.socket.partial('một hai', isFinal: true, end: 0.3);
+    await tester.pump();
+    expect(find.textContaining('một hai'), findsNothing);
+    expect(find.text('listening…'), findsNothing);
+
+    // The stream fails and so does the batch: the take is kept, and its line stands over the
+    // composer.
+    backend.socket.say({'type': 'error', 'code': 'UPSTREAM_FAILED'});
+    await tester.tap(find.byType(ChatMicButton));
+    for (var i = 0; i < 4; i++) {
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pump();
+    }
+    final line = find.text("couldn't transcribe · tap the mic");
+    expect(line, findsOneWidget);
     expect(
-      tester.getRect(card).bottom,
+      tester.getRect(line).bottom,
       lessThanOrEqualTo(tester.getRect(find.byType(ChatComposer)).top),
     );
 
     voice.clear();
     await tester.pump();
-    expect(card, findsNothing);
+    expect(line, findsNothing);
     await leave(tester);
   });
 

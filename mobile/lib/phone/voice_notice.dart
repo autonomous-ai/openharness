@@ -10,42 +10,24 @@ abstract final class VoiceNotice {
 
   static const couldNotStart = "Mic couldn't start · tap to try again";
 
-  static const nothingHeard = "Didn't catch that · tap the mic again";
+  /// A take that came back with no words, the second transcriber's try included: nothing is kept,
+  /// and the next tap is a new take.
+  static const nothingHeard = 'No words heard';
 
   /// The microphone opened but delivered silence — a muted input, or a
   /// simulator the Mac has not given its microphone to. Speaking again will not
   /// help, so the notice does not suggest it.
   static const noSound = 'No sound from the mic · check its input';
 
-  /// The take's words could not be had: its audio is kept, for Retry (#5723).
-  static const notTranscribed = "Couldn't transcribe · audio kept";
+  /// The take's words could not be had: its audio is kept, and a tap on the mic sends it (#5723).
+  static const notTranscribed = "Couldn't transcribe · tap the mic";
 
-  /// Nothing reached the backend: the take is kept whole, for Retry once back.
-  static const offline = 'Offline · the whole take is kept';
-
-  /// A take transcribed to no words: its audio is kept, for Retry.
-  static const noWordsHeard = 'No words heard · audio is kept';
+  /// Nothing reached the backend: the take is kept whole, and a tap on the mic sends it.
+  static const offline = 'Offline · tap the mic to send';
 
   /// Something outside the app ended the take — a call, the app left, the
-  /// screen locked, the mic taken away. Nothing was sent.
-  static const interrupted = 'Take interrupted · audio is kept';
-
-  /// The take was called off: Undo brings it back while this shows.
-  static const cancelled = 'Cancelled';
-
-  /// A take called off and brought back with Undo, waiting to be sent.
-  static const back = 'Back · not sent';
-
-  // While a take runs (#5723): said at once, cleared when they stop being true.
-
-  /// The live words stopped: the socket is gone, the take still records.
-  static const livePaused = 'Live words paused · still recording';
-
-  /// A voice for 3 s, from the last word, with no new word.
-  static const noWordsYet = 'Hearing you · no words yet';
-
-  /// The same at 6 s.
-  static const noWordsKept = 'No words yet · audio is kept';
+  /// screen locked, the mic taken away. Nothing was sent, and a tap on the mic sends it.
+  static const interrupted = 'Take interrupted · tap the mic to send';
 
   /// An empty take gone up again, to the backend's second transcriber: the
   /// backend's 110 s budget, inside the call's 3-minute receive timeout, so the

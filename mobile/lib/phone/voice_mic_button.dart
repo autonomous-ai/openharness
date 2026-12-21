@@ -45,7 +45,8 @@ class VoiceMicButton extends StatefulWidget {
   /// The microphone's level while it listens — see [VoiceMicCore.level].
   final ValueListenable<double>? level;
 
-  /// A swipe down on the mic: throws the take away. Null when there is no take to throw.
+  /// A swipe down on the mic: throws the take away, or deletes the one kept on the retry face.
+  /// Null when there is no take to throw.
   final VoidCallback? onSwipeDown;
 
   /// The agent is working — see [VoiceMicCore.working].
@@ -266,8 +267,11 @@ class _VoiceMicButtonState extends State<VoiceMicButton> {
     AppTheme.watch(context);
     // VoiceOver keeps one-finger swipes for itself, so the swipe down that throws a take away
     // never reached the mic: it is a Cancel action here, and the two-finger scrub (onDismiss).
-    // Busy too: an empty take heard again can be called off while it runs.
-    final cancel = _face == VoiceMicFace.listening || _face == VoiceMicFace.busy
+    // Busy too: an empty take heard again can be called off while it runs. On the retry face it
+    // deletes the take kept there.
+    final retry = _face == VoiceMicFace.retry;
+    final cancel =
+        _face == VoiceMicFace.listening || _face == VoiceMicFace.busy || retry
         ? widget.onSwipeDown
         : null;
     return Semantics(
@@ -278,7 +282,7 @@ class _VoiceMicButtonState extends State<VoiceMicButton> {
       onDismiss: cancel,
       customSemanticsActions: cancel == null
           ? null
-          : {const CustomSemanticsAction(label: 'Cancel'): cancel},
+          : {CustomSemanticsAction(label: retry ? 'Delete' : 'Cancel'): cancel},
       // ⚠️ **The slot is [VoiceMicButton.extent]; the hit area inside it is the
       // larger [VoiceMicButton.touchExtent], spilling out on every side.** The
       // [OverflowBox] is what allows a child bigger than its parent without the
