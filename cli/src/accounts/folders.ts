@@ -22,6 +22,7 @@ import { startEngine } from '../lib/engineProcess.js'
 import { errorKind } from '../lib/log.js'
 import { within } from '../lib/pathContainment.js'
 import { answered } from './answered.js'
+import { isShared } from './claudeHistory.js'
 import type { CoreDoor } from './coreDoor.js'
 import { prepareSetup } from './setup.js'
 import { isOne, see, type AccountStore } from './store.js'
@@ -137,7 +138,14 @@ export function createFolders({
         log(`[accounts] ${engine} folder of the person's · off the list`)
       } catch (error) { log(`[accounts] ${engine} folder of the person's · still on the list · ${errorKind(error)}`) }
     }
-    for (const account of added('claude')) await setUp(account)
+    // One whose history is linked already, as every account this release makes, has nothing to bring at a start.
+    for (const account of added('claude')) {
+      try { if (await isShared(account.home)) continue } catch (error) {
+        log(`[accounts] claude setup not brought · ${errorKind(error)}`)
+        continue
+      }
+      await setUp(account)
+    }
   }
 
   /** The person's setup, as far as it can come: without it the account is one all the same, and it is brought again before

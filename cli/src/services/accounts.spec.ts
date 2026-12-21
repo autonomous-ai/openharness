@@ -7,6 +7,7 @@ import { stopIn } from '../accounts/stops.js'
 import type { ExchangeDeps } from '../accounts/exchange.js'
 import type { Account, AccountEngine, Heard, Identity, SharedAccount, UsageWindow } from '../accounts/types.js'
 import type { AgentLife, AgentView, Asker, CoreApi, ServiceRequests } from '../core/api.js'
+import { HISTORY_FOLDERS } from '../accounts/claudeHistory.js'
 import { harnessPath } from '../config/harnessHome.js'
 import { isAdded, signInOver } from '../lib/addingAccount.js'
 import type { SignInStands } from '../lib/engineSignIn.js'
@@ -96,7 +97,18 @@ const there = (key: string, ...windows: UsageWindow[]): Heard['accounts'][number
 const places = (): string => harnessPath('claude-profiles', home)
 /** [name]: System default's own folders begin with a dot, and are in the home; the others are Harness's. */
 const folder = (name: string): string => { const path = join(name.startsWith('.') ? home : places(), name); mkdirSync(path, { recursive: true }); return path }
-const link = (name: string): void => { linkClaudeProfile(folder(name), '') }
+/** An account as this release makes one: in Harness's folder, its history linked to System default's (claudeHistory.ts). */
+/** A folder of the home, as the shell may name for System default. */
+const own = (name: string): string => { const path = join(home, name); mkdirSync(path, { recursive: true }); return path }
+const link = (name: string): void => {
+  const made = folder(name)
+  for (const part of HISTORY_FOLDERS) {
+    if (existsSync(join(made, part))) continue
+    mkdirSync(join(home, '.claude', part), { recursive: true })
+    symlinkSync(join(home, '.claude', part), join(made, part), 'junction')
+  }
+  linkClaudeProfile(made, '')
+}
 
 /** The daemon's part in a switch, where a case doesn't say otherwise: an idle agent, and everything asked of it is done. */
 const IDLE: Look = { state: 'idle', dialog: null, commands: 0 }
@@ -175,7 +187,7 @@ const settled = () => new Promise((resolve) => setTimeout(resolve, 20))
 
 describe('the list', () => {
   it('has System default and each added account with who is signed in there, its usage and whether it is in use', async () => {
-    link('work'); folder('.claude-old'); writeFileSync(join(home, '.claude-old', 'settings.json'), '{}')
+    link('work')
     people = { 'claude default': signedIn(W), work: signedIn(X, { email: 'grace@example.invalid', plan: 'pro' }) }
     usage = { 'claude default': { key: W, windows: [read(10)] }, work: { key: X, windows: [read(40)] } }
     const answer = await started().ask('accounts_list')
@@ -185,11 +197,11 @@ describe('the list', () => {
         { id: idOf('claude default'), key: W, number: null, name: null, email: 'ada@example.invalid', organization: 'Example Org', plan: 'max', state: 'in', inUse: true, limitedUntil: null, usage: [read(10)] },
         { id: idOf('work'), key: X, number: 1, name: null, email: 'grace@example.invalid', organization: 'Example Org', plan: 'pro', state: 'in', inUse: false, limitedUntil: null, usage: [read(40)] },
       ],
-      newAgents: idOf('claude default'), offered: [{ path: join(home, '.claude-old'), label: '.claude-old' }], notHere: [],
+      newAgents: idOf('claude default'), notHere: [],
     }, {
       engine: 'codex',
       accounts: [{ id: idOf('codex default'), key: null, number: null, name: null, email: null, organization: null, plan: null, state: 'out', inUse: true, limitedUntil: null, usage: [] }],
-      newAgents: idOf('codex default'), offered: [], notHere: [],
+      newAgents: idOf('codex default'), notHere: [],
     }] })
   })
 
@@ -393,7 +405,7 @@ describe('the account an agent is on', () => {
     logged = []
     expect(await on(service)).toEqual({ error: 'NOT_KNOWN_YET' })
     expect(logged).toEqual([])
-    row = agent({ engine, transcriptPath: join(home, its, engine === 'codex' ? 'sessions' : 'projects', 'one.jsonl') })
+    row = agent({ engine, transcriptPath: join(its.startsWith('.') ? home : places(), its, engine === 'codex' ? 'sessions' : 'projects', 'one.jsonl') })
     expect(await on(service)).toEqual({ agentId: 'a1', account: idOf(name) })
   })
 
@@ -552,8 +564,8 @@ describe('its own parts', () => {
   it("read an account's settings with the shell's environment, where there are any, and ask a linked computer over the daemon's line", async () => {
     link('key'); link('none')
     writeFileSync(join(places(), 'key', 'settings.json'), '\uFEFF{"apiKeyHelper":"/made/up"}')
-    writeFileSync(join(folder('shell'), 'settings.json'), '{"apiKeyHelper":"/made/up"}')
-    writeFileSync(join(folder('codex'), 'config.toml'), 'model_provider = "made-up"')
+    writeFileSync(join(own('shell'), 'settings.json'), '{"apiKeyHelper":"/made/up"}')
+    writeFileSync(join(own('codex'), 'config.toml'), 'model_provider = "made-up"')
     real.shell = { CLAUDE_CONFIG_DIR: join(home, 'shell'), CODEX_HOME: join(home, 'codex') }
     const requests = startAccounts(fakeCore({ dataDir: join(root, 'data'), daemon: { machineId: () => '' } }), {
       home, now: () => now,
@@ -573,7 +585,7 @@ describe('its own parts', () => {
 
   it('that has settings no one can read is unknown, and no engine is asked', async () => {
     link('broken')
-    for (const name of ['broken', 'shell']) writeFileSync(join(folder(name), 'settings.json'), Buffer.from([0xff, 0xfe, 0x7b]))
+    for (const at of [folder('broken'), own('shell')]) writeFileSync(join(at, 'settings.json'), Buffer.from([0xff, 0xfe, 0x7b]))
     real.shell = { CLAUDE_CONFIG_DIR: join(home, 'shell'), CODEX_HOME: join(home, 'codex') }
     real.status = 0
     mkdirSync(join(home, 'codex')); writeFileSync(join(home, 'codex', 'config.toml'), 'model_provider = "made-up"')
@@ -623,13 +635,24 @@ describe('an account', () => {
   const agent = (agentId: string, over: Partial<AgentView> = {}) => ({ agentId, engine: 'claude', ...over }) as AgentView
 
   it.each([['here', HERE], ['from another computer', AWAY]])('is added, listed and removed %s', async (_, asker) => {
-    const path = folder('work')
     const service = started()
-    const { account } = await service.ask('accounts_add', { engine: 'claude', path }, asker)
-    expect(account).toMatchObject({ id: idOf('work'), home: path, made: false })
+    const { account } = await service.ask('accounts_add', { engine: 'claude', creationId: 'c1' }, asker)
+    expect(account).toMatchObject({ home: join(places(), '1'), made: true })
+    people['1'] = signedIn(W)
+    await service.ask('accounts_list', { refresh: account.id }, asker)
     expect(rows(claude(await service.ask('accounts_list', {}, asker)), 'id')).toHaveLength(2)
+    // Its sign-out is folders.spec's: here its folder is gone, which wants none.
+    rmSync(account.home, { recursive: true })
     expect(await service.ask('accounts_remove', { id: account.id }, asker)).toEqual({ ok: true })
     expect(rows(claude(await service.ask('accounts_list', {}, asker)), 'id')).toHaveLength(1)
+  })
+
+  // An account is one Harness makes, by a sign-in (#5844). An older Desktop can still name a folder: it is told so.
+  it("in a folder of the person's is refused: nothing is added, and nothing is written there", async () => {
+    const path = own('mine'), service = started()
+    expect(await service.ask('accounts_add', { engine: 'claude', path })).toEqual({ error: 'FOLDER_REFUSED' })
+    expect(await service.ask('accounts_add', { engine: 'codex', creationId: 'c1', path })).toEqual({ error: 'FOLDER_REFUSED' })
+    expect([rows(claude(await service.ask('accounts_list')), 'id'), readdirSync(path)]).toEqual([[[idOf('claude default')]], []])
   })
 
   it('in a new folder is the same one when asked for twice', async () => {
@@ -647,7 +670,6 @@ describe('an account', () => {
       const service = started(), { id } = await adds(service)
       stands = 'running'
       expect(rows(await list(service), 'id')).toEqual([[idOf('claude default')]])
-      expect((await list(service)).offered).toEqual([])
       people['1'] = signedIn(W)
       expect(rows(await list(service, { refresh: id }), 'id', 'number', 'state')).toContainEqual([id, 1, 'in'])
       // Signed out later, it is an account to sign in to again.
@@ -664,8 +686,9 @@ describe('an account', () => {
 
     it('refused when there are 32 already: nothing is being added', async () => {
       for (let i = 0; i < 32; i++) link(`of-${i}`)
+      const before = made()
       expect(await started().ask('accounts_add', { engine: 'claude', creationId: 'c1' })).toEqual({ error: 'TOO_MANY' })
-      expect(made()).toEqual([])
+      expect(made()).toEqual(before)
     })
 
     it('and cancelled: its folder goes as the sign-in is over', async () => {
@@ -712,7 +735,7 @@ describe('an account', () => {
   })
 
   it.each([
-    ['accounts_add', { engine: 'claude' }], ['accounts_add', { engine: 'gemini', creationId: 'c' }], ['accounts_add', { engine: 'claude', creationId: 'c', path: '/x' }],
+    ['accounts_add', { engine: 'claude' }], ['accounts_add', { engine: 'gemini', creationId: 'c' }],
     ['accounts_add', { engine: 'claude', creationId: '' }], ['accounts_remove', {}],
   ])('%s of %j is no request', async (type, payload) => {
     expect(await started().ask(type, payload)).toEqual({ error: 'INVALID_REQUEST' })

@@ -67,6 +67,13 @@ export async function shareHistory({ home, source, number }: { home: string; sou
   return result
 }
 
+/** Whether each of [home]'s history folders is a link already, as one made by this release has them: a start leaves it be.
+ *  A look at a folder that does not answer rejects (answered.ts). */
+export async function isShared(home: string): Promise<boolean> {
+  for (const name of HISTORY_FOLDERS) if (!(await answered(home, () => present(join(home, name))))?.isSymbolicLink()) return false
+  return true
+}
+
 export type Outcome = 'linked' | 'unchanged' | string
 
 function counted(outcome: Outcome, result: HistoryShare, leave: (reason: string) => void): void {
