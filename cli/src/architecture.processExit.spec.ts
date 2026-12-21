@@ -33,6 +33,58 @@ function exitCounts(): Map<string, number> {
   return counts
 }
 
+const ENGINE_READER = { count: 1, why: 'an engine reader process, recycled' }
+
+/** Each file of cli/ that still calls `process.exit`, as a path from cli/, with how many times and why. */
+const EXITS: Readonly<Record<string, { count: number; why: string }>> = {
+  'src/cli.ts': { count: 126, why: "people's commands (#5784, scope A)" },
+  'src/config/env.ts': { count: 2, why: 'start-time refusals of an invalid environment' },
+  'src/core/main.ts': { count: 7, why: 'the core' },
+  'src/e2e/runGridSwitchTrace.ts': { count: 1, why: '`harness e2e`' },
+  'src/e2e/runMatrix.ts': { count: 1, why: '`harness e2e`' },
+  'src/engines/kit/launchStartup.ts': { count: 5, why: 'launch probes, scripts kept as text' },
+  'src/engines/kit/windowsInstall.ts': { count: 2, why: 'the Windows install wrapper, a script kept as text' },
+  'src/engines/others/readerRequests.ts': ENGINE_READER,
+  'src/engines/worker/backgroundJobRequests.ts': ENGINE_READER,
+  'src/engines/worker/liveRequests.ts': ENGINE_READER,
+  'src/engines/worker/modelControlRequests.ts': ENGINE_READER,
+  'src/engines/worker/nativeControlRequests.ts': ENGINE_READER,
+  'src/engines/worker/process.ts': ENGINE_READER,
+  'src/engines/worker/providerMoveRequests.ts': ENGINE_READER,
+  'src/engines/worker/questionControlRequests.ts': ENGINE_READER,
+  'src/engines/worker/resumeRepairRequests.ts': ENGINE_READER,
+  'src/engines/worker/runtimeRequests.ts': ENGINE_READER,
+  'src/engines/worker/screenRequests.ts': ENGINE_READER,
+  'src/engines/worker/submissionRequests.ts': ENGINE_READER,
+  'src/entry.ts': { count: 1, why: "an old Team account's boot job" },
+  'src/harnessd/master.ts': { count: 1, why: 'harnessd' },
+  'src/homeMove/start.ts': { count: 1, why: "the daemon's start" },
+  'src/lib/connectors/mcpShimSource.ts': { count: 2, why: 'the MCP shim, a script kept as text' },
+  'src/lib/daemonState.ts': { count: 1, why: "failForegroundStart, and people's commands through onErrorExit" },
+  'src/lib/daemonStop.ts': { count: 1, why: "the daemon's stop" },
+  'src/lib/engineProcess.ts': { count: 1, why: 'launch probes, a script kept as text' },
+  'src/lib/log.ts': { count: 1, why: "harnessd and the services' processes, on a fatal error" },
+  'src/masterProcess.ts': { count: 1, why: 'harnessd' },
+  'src/serviceProcess.ts': { count: 1, why: "the services' processes" },
+  'src/services/agentBrowser/fakePodman.ts': { count: 1, why: 'a stand-in podman' },
+  'src/services/process.ts': { count: 1, why: "the services' processes" },
+  'src/services/updaterProcess.ts': { count: 1, why: 'the updater' },
+}
+
+/** One line per problem of [counts] (each file's `process.exit`s) against [table]. */
+function exitsAgainst(table: Readonly<Record<string, { count: number; why: string }>>, counts: ReadonlyMap<string, number>): string[] {
+  const problems: string[] = []
+  for (const [file, count] of counts) {
+    const row = table[file]
+    const times = `${count} time${count === 1 ? '' : 's'}`
+    if (!row) problems.push(`${file} calls process.exit ${times} and has no row: end it by itself (set process.exitCode and return, or lib/processEnd.ts endHere) (#5784)`)
+    else if (count > row.count) problems.push(`${file} calls process.exit ${times}, its row allows ${row.count}: end the new one by itself (#5784)`)
+    else if (count < row.count) problems.push(`lower ${file}'s row to ${count}: the list only shrinks`)
+  }
+  for (const file of Object.keys(table)) if (!counts.has(file)) problems.push(`remove ${file}'s row: it no longer calls process.exit`)
+  return problems
+}
+
 const ROW = { count: 1, why: 'a fixture' }
 
 it('a file that calls process.exit with no row is a problem', () => {
