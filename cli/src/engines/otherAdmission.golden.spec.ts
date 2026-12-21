@@ -18,6 +18,7 @@ import { fileURLToPath } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it, vi, beforeEach } from 'vitest'
 import { hashOf } from '../lib/log.js'
 import { REGISTRY_WRITE_DEADLINE_MS } from '../lib/registryPersistence.js'
+import { removeRegistryAgent } from '../testing/registryFixtures.js'
 
 // A registry write the disk stalls past its deadline fails by design (the product's 5 s bound); no case here means it
 // to. A loaded runner expired one (#5240): the deadline, and the clock a write checks it on, are held off the host's.
@@ -127,12 +128,15 @@ describe('how the core admits a Hermes session and learns its home', () => {
 
     const registered: unknown[] = []
     const logs: string[] = []
+    // The agents whose delivery is held, as the core tells a client.
+    const holding = new Set<string>()
     const log = vi.spyOn(console, 'log').mockImplementation((...args: unknown[]) => { logs.push(args.map(String).join(' ')) })
     let server: Server | null = null
     try {
       const started = await m.hookServer.startHookServer(0, {
         onRegistered: (entry) => { registered.push({ sessionId: entry.sessionId, engine: entry.engine, hermesHome: entry.hermesHome ?? null }) },
         onSessionEnd: () => {},
+        onAdmissionHeld: (agentId, reason) => { if (reason === undefined) holding.delete(agentId); else holding.add(agentId) },
       // This spec fakes the platform, so the real lookup of who is calling cannot run (lib/peerAccount.spec.ts tests it).
       }, { peerAccount: async () => true })
       server = started.server
@@ -151,6 +155,9 @@ describe('how the core admits a Hermes session and learns its home', () => {
       ] as const
       let pane = 0
       for (const [label, sessionId] of cases) {
+        // A case's log is its own only if no earlier delivery is still held: a held one retries each second and logs
+        // again when its reason changes, under the same 8-character id (#5872).
+        expect([...holding.keys()], label).toEqual([])
         if (label === 'one whose candidate store cannot be read') {
           // Added only after the existing cases; preserve their former inputs and outcomes.
           // Invalid SQLite bytes are unreadable on every host, including privileged CI users.
@@ -161,7 +168,7 @@ describe('how the core admits a Hermes session and learns its home', () => {
           forgetStoreHomes(HERMES_HOMES)
         }
         const tmuxPane = `%${++pane}`
-        ;(await m.registry.registry.openProcessAgent({ engine: 'hermes', tmuxPane, cwd: '/work/h', processIdentity: { pid: 20_000 + pane, startMarker: START, executable: 'python3' } }))
+        const { agentId } = (await m.registry.registry.openProcessAgent({ engine: 'hermes', tmuxPane, cwd: '/work/h', processIdentity: { pid: 20_000 + pane, startMarker: START, executable: 'python3' } }))!.entry
         registered.length = 0
         logs.length = 0
         const response = await fetch(`http://127.0.0.1:${started.port}/api/hook/session-start`, {
@@ -175,6 +182,10 @@ describe('how the core admits a Hermes session and learns its home', () => {
         const homes = (registered as Array<{ hermesHome: string | null }>).flatMap(entry => entry.hermesHome ? [entry.hermesHome] : [])
         results.push([label, response.status, answer, [...registered], logs.filter((line) => line.startsWith('[hooks]'))
           .map(line => homes.reduce((named, known) => named.replace(`home=${hashOf(known)}`, `home=hashOf(${known})`), line))])
+        // Each case ends as its engine would: gone, its held delivery goes stale at its next retry, and logs that before
+        // the next case clears the log.
+        expect(await removeRegistryAgent(m.registry.registry, agentId)).toBe(true)
+        await vi.waitFor(() => expect(holding.has(agentId), label).toBe(false), { timeout: 10_000 })
       }
       check('admission', results)
     } finally {

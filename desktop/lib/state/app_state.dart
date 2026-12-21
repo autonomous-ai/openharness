@@ -1,5 +1,6 @@
 import '../accounts/accounts_controller.dart';
 import '../accounts/accounts_models.dart';
+import '../accounts/pane_accounts.dart';
 import '../browser/browser_availability.dart';
 import '../browser/browser_settings.dart';
 import '../browser/browser_stream.dart';
@@ -12322,6 +12323,11 @@ class AppNotifier extends ChangeNotifier {
 
   AccountsController? _accounts;
 
+  PaneAccounts? _paneAccounts;
+
+  /// Which account each agent runs on, for the footer and the Models picker.
+  PaneAccounts get paneAccounts => _paneAccounts ??= PaneAccounts(accounts);
+
   /// The Claude Code and Codex accounts of the person's computers, for the Settings screen and the status bar.
   AccountsController get accounts => _accounts ??= AccountsController(
     computers: () => _accountsComputers,
@@ -12487,6 +12493,7 @@ class AppNotifier extends ChangeNotifier {
   void _usageMachineConnected(String machineId) {
     _modelsMenu?.machineConnected(machineId);
     _accounts?.machineConnected(machineId);
+    _paneAccounts?.machineConnected(machineId);
   }
 
   void _usageMachineGone(String machineId, {bool removed = false}) {
@@ -23907,6 +23914,7 @@ class AppNotifier extends ChangeNotifier {
     }
     _modelsMenu?.dispose();
     _accounts?.dispose();
+    _paneAccounts?.dispose();
     agentMessagesRemote.dispose();
     agentMessages.dispose();
     sharedTabs.dispose();

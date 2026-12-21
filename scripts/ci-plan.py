@@ -10,9 +10,10 @@ A change under scripts/, .github/workflows/ or .github/actions/, or to the root'
 GNUmakefile) or Git files (.gitattributes, .gitignore, .gitmodules), or a .gitattributes at any depth, in any letter
 case, runs every suite (linux-e2e: its canary; windows-e2e: at least x64, arm64 too for Windows-only code such as
 windows.yml): 14 of the last 100 merges to main up to fa58fc81d7 (5 before). The planner's own scripts
-(PLANNER_FILES: ci-plan.py and local-checks.py) and scripts/tests/, exactly so named, keep their own selection: the
-planner's scripts also run the jobs that run them (windows-e2e; the CLI suite for ci-plan.py), and scripts/tests/ runs
-in process checks, a file of it another job runs selecting that job's suite (ALSO).
+(PLANNER_FILES: ci-plan.py, local-checks.py and the list windows-spec-imports.txt) and scripts/tests/, exactly so named,
+keep their own selection: the planner's scripts also run the jobs that run them (windows-e2e; the CLI suite for
+ci-plan.py), and scripts/tests/ runs in process checks, a file of it another job runs selecting that job's suite
+(ALSO).
 A change to a component, to a file an end-to-end suite runs as its own, to this planner, its test, the tables it reads,
 scripts/local-checks.py or the CLI lists they copy runs the repository-wide cross-read scan and the planner's other
 full-checkout tests on a full checkout. A file under scripts/tests/ that only process checks run runs neither.
@@ -119,18 +120,20 @@ ALSO.update({f"store/tools/{name}": "store" for name in (
 # test_ci_plan's repository-wide scan and its other full-checkout tests skip in process-checks' sparse checkout, where
 # two undeclared reads slipped in: their own job runs them on a full checkout. They run for a change to the planner, its
 # test, the files it loads beside it (DEPENDS takes the desktop's tables from record-ci-validation.py; CliNodeRangeTests
-# hold local-checks.py's Node guard to ci.yml's CLI_NODE_VERSION and cli/package.json) and the CLI's lists its tables
+# hold local-checks.py's Node guard to ci.yml's CLI_NODE_VERSION and cli/package.json; its walk of the Windows specs
+# holds windows-spec-imports.txt) and the CLI's lists its tables
 # copy (dialHosts.ts's DIAL_HOST_FILES, the CI config's exclude), and select() adds them for any change to a file a
 # component or an end-to-end suite runs as its own: an undeclared read an ordinary component pull request added was
 # found only by the next planner pull request or make merge-pr's reuse check, and the scan costs about 0.5
 # runner-minutes (measured in #4526).
 ALSO.update({path: "cross-read-scan" for path in ("scripts/ci-plan.py", "scripts/tests/test_ci_plan.py",
                                                   "scripts/record-ci-validation.py", "scripts/local-checks.py",
-                                                  "cli/e2e/harness/dialHosts.ts", "cli/vitest.e2e.ci.config.ts")})
-# The planner itself keeps its own selection (ALSO: the cross-read scan; PR_READS: windows-e2e, and the CLI suite for
-# ci-plan.py; plus select()) rather than every suite's: how main's planner judges every PR is handled apart, and a
-# change to these files already needs two reviews.
-PLANNER_FILES = frozenset({"scripts/ci-plan.py", "scripts/local-checks.py"})
+                                                  "scripts/windows-spec-imports.txt", "cli/e2e/harness/dialHosts.ts",
+                                                  "cli/vitest.e2e.ci.config.ts")})
+# The planner itself, with the list it loads (WINDOWS_SPEC_IMPORTS_FILE), keeps its own selection (ALSO: the cross-read
+# scan; PR_READS: windows-e2e, and the CLI suite for ci-plan.py; plus select()) rather than every suite's: how main's
+# planner judges every PR is handled apart, and a change to these files already needs two reviews.
+PLANNER_FILES = frozenset({"scripts/ci-plan.py", "scripts/local-checks.py", "scripts/windows-spec-imports.txt"})
 # Narrower directories that add a suite on top of their component's (the ESP32 builds and golden screens).
 SUBCOMPONENTS = {"devices/harness-pro/": "pro", "devices/harness-max/": "max", "devices/harness-eye/": "eye"}
 
@@ -139,7 +142,7 @@ SUBCOMPONENTS = {"devices/harness-pro/": "pro", "devices/harness-max/": "max", "
 # costs many times a unit suite (windows-e2e about 43 runner-minutes, the Device suites about 200 together), so only a
 # change to code its jobs exercise runs one, and a typical CLI pull request runs none. A file their tests merely read
 # runs its component's unit suite; reuse after Update branch still counts it (DEPENDS).
-# windows-e2e: windows.yml's specs (both of its `$paths` lists, cli/-relative there), each with the module it tests.
+# windows-e2e: windows.yml's specs (both of its `$paths` lists, cli/-relative there), each with what it imports.
 WINDOWS_SPECS = (
     "cli/src/lib/ptyHostBackend.contract.spec.ts", "cli/src/lib/ptyHostBackend.spec.ts",
     "cli/src/lib/ptyHostBackend.restart.spec.ts", "cli/src/lib/ptyHost/", "cli/src/lib/windows/",
@@ -194,37 +197,37 @@ WINDOWS_E2E_HARNESS_PATHS = (
 # windows-e2e: the inbox follower's entry and command, which no spec windows.yml runs tests: check-install.ps1 runs the
 # inbox.mjs they build through harness.exe, the follower's one real run (inbox.ts has its spec in WINDOWS_SPECS).
 WINDOWS_FOLLOWER_PATHS = ("cli/src/inboxEntry.ts", "cli/src/deviceClaude/inboxCommand.ts")
-# windows-e2e: what starts an engine's command, what is said of one and the fake one its specs run, which have no spec in
-# WINDOWS_SPECS: engineCommand.windows.real.spec.ts (cli/src/lib/windows/) is their one proof on Windows.
-WINDOWS_ENGINE_PATHS = ("cli/src/lib/engineProcess.ts", "cli/src/lib/engineLines.ts",
-                        "cli/src/testing/fakeEngineProgram.ts")
-# windows-e2e: what a test file windows.yml's 'src/lib/windows/' filter takes runs from outside that folder (its imports
-# but types, and what it loads by new URL) that no other rule selects: the spec, whatever its name and wherever else it
-# runs, proves it on Windows there. test_ci_plan walks the specs.
-WINDOWS_SPEC_FOLDER_IMPORTS = (
-    "cli/src/agentClient/ensure.ts", "cli/src/cloud/bridge.ts",
-    "cli/src/config/localPath.ts", "cli/src/core/agents/create.ts", "cli/src/core/agents/heldLaunches.ts",
-    "cli/src/dsh/preparation.ts", "cli/src/dsh/shell.ts", "cli/src/harnessd/platform.ts", "cli/src/localWsServer.ts",
-    "cli/src/testing/fakePid.ts", "cli/src/testing/sourceFiles.ts",
-    *(f"cli/src/engines/{name}.ts" for name in ("claude/lists", "codex/hookContract", "commandcode/contract",
-                                                 "copilot/contract", "hooks", "kit/nativeEvidence",
-                                                 "kit/nativeHookFiles", "kit/notifyHooks", "nativeHooks",
-                                                 "nativeLaunch", "providerMoves")),
-    *(f"cli/src/lib/{name}.ts" for name in ("accountHome", "agentCreationReceipt", "autonomous-device/resultJournal",
-                                             "binaryOnPath", "codexRateLimits", "connectors/agents", "connectors/bridge",
-                                             "connectors/mcpShimSource", "connectors/store", "daemonEndpoint",
-                                             "daemonRecord", "daemonSpawnLock", "engineAccount", "guestAccounts",
-                                             "guestRunner", "handoffAuthority", "hookAuth", "localSocket", "localTransport", "log", "nativePaneHold",
-                                             "oneshot", "patientExec", "peerAccount", "processLiveness", "processSignals",
-                                             "processTable", "publishedGridConfig", "registry", "runtimeInstall",
-                                             "selfUpdate", "sessionSearch/externals/support", "signOut",
-                                             "terminalBackend.contract", "terminalRuntime")),
-    # gitBashNode.spec.ts runs them in Git Bash.
-    "store/tools/runtimes.sh", "store/tools/local-ai/toolchain/node.sh",
-)
-# A spec tests the module beside it named up to its first dot: secureState.spec.ts tests secureState.ts.
-WINDOWS_SPEC_MODULES = {str(PurePosixPath(spec).with_name(PurePosixPath(spec).name.split(".")[0] + ".ts"))
-                        for spec in WINDOWS_SPECS if not spec.endswith("/")}
+# windows-e2e: what is said of an engine's command, which no spec in WINDOWS_SPECS imports or tests:
+# engineCommand.windows.real.spec.ts (cli/src/lib/windows/) runs it through engineCommand.ts, its one proof on Windows.
+WINDOWS_ENGINE_PATHS = ("cli/src/lib/engineLines.ts",)
+# windows-e2e: what windows.yml's specs import (each spec WINDOWS_SPECS names and each test file its folders take,
+# whatever its name: their imports but types, what they load by new URL and what they name in vi.mock() or
+# vi.doMock()), that no other rule selects: a spec proves what it imports on Windows. Direct imports only: what those
+# import in turn has specs of its own, and walking it would run windows-e2e for most CLI pull requests. A list beside
+# this script, one path a line, which test_ci_plan holds to its walk of the specs: the plan job's checkout has no
+# cli/src/ to walk.
+WINDOWS_SPEC_IMPORTS_FILE = "windows-spec-imports.txt"
+# About 6 KB with 185 entries.
+WINDOWS_SPEC_IMPORTS_BYTES_MAX = 64 * 1024
+
+
+def path_list(path, limit):
+    """The entries of a path list (local_checks.path_entries), refused above limit bytes."""
+    with open(path, "rb") as file:
+        data = file.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError(f"{path.name} is over {limit} bytes")
+    return frozenset(local_checks.path_entries(data.decode("utf-8")))
+
+
+WINDOWS_SPEC_IMPORTS = path_list(Path(__file__).with_name(WINDOWS_SPEC_IMPORTS_FILE), WINDOWS_SPEC_IMPORTS_BYTES_MAX)
+# windows-e2e: a module a spec tests that it does not import itself, which the walk cannot see.
+WINDOWS_SPEC_MODULE_NAMES = {
+    # The real move between two terminal hosts: core/agents/hostMove.ts on lib/hostMove/moveAgent.ts, with the seed of
+    # the old pane's lines. Only windows-e2e runs it.
+    "cli/src/lib/hostMove/hostMove.real.spec.ts": ("cli/src/lib/hostMove/moveAgent.ts", "cli/src/lib/hostMove/seed.ts"),
+}
+WINDOWS_SPEC_MODULES = {module for modules in WINDOWS_SPEC_MODULE_NAMES.values() for module in modules}
 # windows-e2e: the Store's pipe test, cross-platform JS that storePackagesPipe.windows.spec.ts runs and no other job
 # does, and what it and the pipe script (store/tools/windows-ci/, windows_only) import under store/: the pipe client, the
 # agents' transports they drive (audit W1) with the copy of the client each imports, and the test's temporary folders.
@@ -456,8 +459,10 @@ DEPENDS = {
     # devices/harness-pro/firmware/: the dial app eval's tier A builds the Pro sim in cli-tests, and proSim.ts hands the
     # whole folder to pro_sim.sh (docs/plans/2026-12-07-pro-app-eval-design.md).
     # terminalRelay.ts: remoteWindows.spec.ts holds its window bound to the backend relay's real buckets.
+    # voice.ts: voiceStream.spec.ts holds the daemon's longest second try of a voice to the backend fallback's (#5804).
     "cli": ("backend/src/lib/deviceAck.vectors.json", "backend/src/lib/deviceAckCore.ts",
-            "backend/src/lib/desk.ts", "backend/src/lib/terminalRelay.ts", "desktop/",
+            "backend/src/lib/desk.ts", "backend/src/lib/terminalRelay.ts",
+            "backend/src/routes/voice.ts", "desktop/",
             "cli/e2e/harness/", "devices/harness-device/firmware/main/ui/habitat/focus_faces.c",
             "devices/harness-device/firmware/test/vectors/", "devices/harness-device/firmware/version.txt",
             "devices/harness-pro/firmware/", "docs/contracts/", "mobile/", "pty/", "store/", "tui/"),
@@ -559,8 +564,9 @@ PR_READS = {
     # the Pro sim must run the dial app eval's tier A in cli-tests.
     # scripts/ci-plan.py: cli/src/testing/windowsRunnerSpecs.ts reads its WINDOWS_SPECS, which CLI specs check.
     # terminalRelay.ts: remoteWindows.spec.ts holds its window bound to the backend relay's real buckets.
+    # voice.ts: voiceStream.spec.ts holds the daemon's longest second try of a voice to the backend fallback's (#5804).
     "cli": ("backend/src/lib/deviceAck.vectors.json", "backend/src/lib/deviceAckCore.ts",
-            "backend/src/lib/desk.ts", "backend/src/lib/terminalRelay.ts",
+            "backend/src/lib/desk.ts", "backend/src/lib/terminalRelay.ts", "backend/src/routes/voice.ts",
             "cli/e2e/harness/", "desktop/assets/connector-icons/",
             "desktop/lib/connectors/connector_icons.dart", "desktop/lib/measurement/product_health_contract.dart",
             "desktop/lib/widgets/engine_identity.dart",
@@ -742,7 +748,8 @@ PR_READS = {
                 "cli/src/messages/command.ts", "desktop/lib/core/phone_app_links.dart",
                 "docs/branding/app-logo/harness-app-icon-512.png",
                 "tests/fixtures/app-list-entry-vectors.json", *LISTING_FILES),
-    # windows.yml loads ci-plan.py, and with it local-checks.py, for its spec list: x64 alone, neither is Windows-only.
+    # windows.yml loads ci-plan.py, and with it local-checks.py and the Windows spec imports' list, for its spec list:
+    # x64 alone, none is Windows-only.
     "windows-e2e": tuple(sorted(PLANNER_FILES)),
 }
 # Folders inside a suite's own component that its PR jobs never read: the CLI's typecheck and unit
@@ -885,8 +892,8 @@ def windows_only(path):
 def windows_e2e(path):
     """What windows-e2e tests: Windows-only code, cross-platform code with win32 branches that broke only on Windows
     (#4513: the devices, the cable, the engines' hook scripts, the dial plugins), the flasher windows.yml runs, its
-    specs with the modules they test, what its specs in cli/src/lib/windows/ run from outside it, the inbox follower
-    its install check runs, what starts an engine's command, the Store's pipe test with what it imports,
+    specs with what they import and the modules they test, the inbox follower its install check runs, what says what
+    an engine's command does, the Store's pipe test with what it imports,
     and the dial desk bundle dialWindowsTools.e2e.ts builds and runs, with the harness and the testing helpers it and
     windows.yml's e2e config run."""
     return windows_only(path) or not windows_docs(path) and (
@@ -894,7 +901,7 @@ def windows_e2e(path):
                          "website/src/app/flash-circle.ps1/", "cli/scripts/windows-dial-e2e/"))
         or re.match(r"plugins/harness-device[^/]*/", path) is not None
         or path in WINDOWS_SPEC_MODULES or path in WINDOWS_E2E_HARNESS_PATHS or path in WINDOWS_STORE_PIPE_PATHS
-        or path in WINDOWS_FOLLOWER_PATHS or path in WINDOWS_ENGINE_PATHS or path in WINDOWS_SPEC_FOLDER_IMPORTS
+        or path in WINDOWS_FOLLOWER_PATHS or path in WINDOWS_ENGINE_PATHS or path in WINDOWS_SPEC_IMPORTS
         or any(covers(spec, path) for spec in WINDOWS_SPECS))
 
 
@@ -1485,9 +1492,9 @@ def main_planner(root, base):
     try:
         with tempfile.TemporaryDirectory(prefix="main-ci-plan-") as folder:
             names = ["ci-plan.py", "record-ci-validation.py"]
-            # Older reviewed bases predate the local-receipt module.
-            if git(root, "ls-tree", sha(base), "--", "scripts/local-checks.py"):
-                names.append("local-checks.py")
+            # Older reviewed bases predate the local-receipt module and the Windows spec imports' list.
+            names += [name for name in ("local-checks.py", WINDOWS_SPEC_IMPORTS_FILE)
+                      if git(root, "ls-tree", sha(base), "--", f"scripts/{name}")]
             for name in names:
                 data = subprocess.check_output(["git", "show", f"{sha(base)}:scripts/{name}"], cwd=root,
                                                stderr=subprocess.PIPE, timeout=15)
