@@ -615,6 +615,18 @@ function decodeControlResponse(lines: readonly Buffer[]): Buffer {
 }
 
 export class TmuxControlStream implements TerminalStreamHandle<TmuxRuntimeRef> {
+  /** This process's control clients still open, so a respawn of a pane reaches those on it (`respawned`). */
+  private static readonly live = new Set<TmuxControlStream>()
+
+  /**
+   * [paneId]'s process was replaced in place (`TmuxBackend.respawn`). tmux cleared the pane, homed the cursor, left the
+   * alternate screen and reset its modes, and a control client is sent no byte of that, only the new process's output:
+   * each stream open on the pane is told, so its sink takes a keyframe rather than keep the old screen (#5842).
+   */
+  static respawned(paneId: string): void {
+    for (const stream of TmuxControlStream.live) if (stream.runtime.paneId === paneId) stream.sink.onRespawn?.()
+  }
+
   readonly runtime: TmuxRuntimeRef
   private readonly child: ChildProcessWithoutNullStreams
   private lineBuffer = Buffer.alloc(0)
@@ -660,6 +672,7 @@ export class TmuxControlStream implements TerminalStreamHandle<TmuxRuntimeRef> {
   ) {
     this.runtime = { backend: 'tmux', paneId }
     this.child = child
+    TmuxControlStream.live.add(this)
     this.commands = new ControlCommandQueue({
       write: (line) => {
         if (this.closed || !child.stdin.writable) return false
@@ -819,6 +832,7 @@ export class TmuxControlStream implements TerminalStreamHandle<TmuxRuntimeRef> {
   }
 
   private notifyClose(reason: string): void {
+    TmuxControlStream.live.delete(this)
     this.settleAttach()
     if (this.closeNotified) return
     this.closeNotified = true
@@ -1117,6 +1131,7 @@ export class TmuxControlStream implements TerminalStreamHandle<TmuxRuntimeRef> {
   async close(): Promise<void> {
     if (this.closed) return
     this.closed = true
+    TmuxControlStream.live.delete(this)
     // Keep the last applied grid. Restoring the headless tmux default here
     // makes agent switching shrink and immediately re-expand the pane; TUIs
     // such as Grok preserve those intermediate repaint fragments in the live

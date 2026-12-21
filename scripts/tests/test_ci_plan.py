@@ -509,7 +509,8 @@ class SelectionTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertTrue(planner.reads("backend", path))
         # remoteWindows.spec.ts imports terminalRelay.ts: its window bound fails when the relay's buckets change.
-        for path in ["backend/src/lib/deviceAckCore.ts", "backend/src/lib/desk.ts", "backend/src/lib/terminalRelay.ts"]:
+        for path in ["backend/src/lib/deviceAckCore.ts", "backend/src/lib/desk.ts", "backend/src/lib/terminalRelay.ts",
+                     "backend/src/routes/voice.ts"]:
             with self.subTest(path=path):
                 self.assertTrue(planner.reads("cli", path))
                 self.assertTrue(planner.reads("windows-e2e", path))

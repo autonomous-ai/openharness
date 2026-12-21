@@ -580,7 +580,10 @@ describe('the lane for the account\'s dials', () => {
   })
 
   it('waits a sealed-only request\'s own time', async () => {
-    const { link, lines } = await lane()
+    // A clock that moves a millisecond each time it is read, as real time does under load (#5848): with the socket
+    // already open, two reads around no wait at all cut the request's time to 24 999 ms.
+    let clock = 0
+    const { link, lines } = await lane({ now: () => ++clock })
     await link.online()
     await link.establish(LINKED)
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })

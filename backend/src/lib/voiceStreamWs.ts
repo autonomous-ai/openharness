@@ -61,8 +61,9 @@ export interface VoiceStreamOptions {
 
 const wss = createWss(WS_LIMITS.voiceStream, { echoFirstProtocol: true })
 
-/** An upgrade refused with an HTTP status. The daemon refreshes its token on a 401; it must read a 429 as RATE_LIMITED
- *  (no batch fallback, which /api/voice/stt would refuse the same way) and falls back to its batch path on any other. */
+/** An upgrade refused with an HTTP status. The daemon refreshes its token once on a 401, and falls back to its batch
+ *  path on a 429 as on any other: its first upload to /api/voice/stt comes later, when the minute's limit may have
+ *  passed, and a 429 there is the batch path's own to say. */
 function refuse(socket: Duplex, status: number): void {
   if (socket.destroyed) return
   try { socket.write(`HTTP/1.1 ${status} ${upgradeStatusText(status)}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`) } catch { /* ignore */ }
