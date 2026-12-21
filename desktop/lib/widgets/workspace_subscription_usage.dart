@@ -47,6 +47,46 @@ class WorkspaceSubscriptionAccount {
   /// Each limit with its age, once it is an old figure, and its reset.
   final List<String> limits;
 
+  /// What is used of [account] as of [now], its newest reading by [usageOf]: what the control names it, [name], and
+  /// whose it is, [about].
+  factory WorkspaceSubscriptionAccount.of(
+    EngineAccount account, {
+    required String id,
+    required String name,
+    required List<String> about,
+    required AccountUsage? Function(EngineAccount account) usageOf,
+    required DateTime now,
+  }) {
+    // What was read before it was signed out is no figure of it now.
+    final signedIn = account.state == AccountState.signedIn;
+    final usage = signedIn ? usageOf(account) : null;
+    final shown = usage?.shown(now), used = shown?.usedPercent;
+    final age = shown == null ? null : oldAge(shown.at, now);
+    final limited = signedIn && isLimited(account, now);
+    return WorkspaceSubscriptionAccount(
+      id: id,
+      engine: account.engine.name,
+      name: name,
+      figure: [WorkspaceSubscriptionUsage._figure(used), ?age].join(' · '),
+      tone: limited
+          ? WorkspaceUsageTone.exhausted
+          : WorkspaceSubscriptionUsage._tone(used),
+      about: about,
+      note: account.state == AccountState.missing
+          ? folderGoneLine(account.name, account.number)
+          : usageLine(account, usage, now) ?? kUsageUnavailable,
+      limits: [
+        // An old one's line says it itself.
+        if (shown != null && age == null) ?readAgeLine(shown.at, now),
+        for (final window in usage?.current(now) ?? const <AccountWindow>[])
+          windowUsedLine(window, now, at: window.at),
+      ],
+    );
+  }
+
+  /// The figure while nothing is read.
+  static const unknown = '—';
+
   String get said => [?used, ?note].join(' · ');
   String get detail =>
       [name, ...about, if (said.isNotEmpty) said, ...limits].join('\n');
@@ -150,29 +190,14 @@ class WorkspaceSubscriptionUsage {
       final gone = account.state == AccountState.missing;
       // Nobody is signed in to it here.
       if (!gone && !engine.accounts.any((each) => each.hasLogin)) continue;
-      // What was read before it was signed out is no figure of it now.
-      final signedIn = account.state == AccountState.signedIn;
-      final usage = signedIn ? usageOf(account) : null;
-      final shown = usage?.shown(now), used = shown?.usedPercent;
-      final age = shown == null ? null : oldAge(shown.at, now);
-      final limited = signedIn && isLimited(account, now);
       accounts.add(
-        WorkspaceSubscriptionAccount(
+        WorkspaceSubscriptionAccount.of(
+          account,
           id: engine.engine.name,
-          engine: engine.engine.name,
           name: engine.engine.label,
-          figure: [_figure(used), ?age].join(' · '),
-          tone: limited ? WorkspaceUsageTone.exhausted : _tone(used),
           about: [if (!gone) accountName(account)],
-          note: gone
-              ? folderGoneLine(account.name, account.number)
-              : usageLine(account, usage, now) ?? kUsageUnavailable,
-          limits: [
-            // An old one's line says it itself.
-            if (shown != null && age == null) ?readAgeLine(shown.at, now),
-            for (final window in usage?.current(now) ?? const <AccountWindow>[])
-              windowUsedLine(window, now, at: window.at),
-          ],
+          usageOf: usageOf,
+          now: now,
         ),
       );
     }
@@ -239,7 +264,8 @@ class WorkspaceSubscriptionUsage {
     return WorkspaceSubscriptionUsage._(List.unmodifiable(accounts));
   }
 
-  static String _figure(double? used) => used == null ? '—' : percentUsed(used);
+  static String _figure(double? used) =>
+      used == null ? WorkspaceSubscriptionAccount.unknown : percentUsed(used);
 
   /// By the percent as it is said, so that one figure has one colour.
   static WorkspaceUsageTone _tone(double? used) => switch (used?.round()) {

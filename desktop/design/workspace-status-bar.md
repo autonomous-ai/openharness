@@ -396,7 +396,13 @@ the window bottom. The former 9.5 pt pane gutter is part of the status row,
 rather than extra padding only above it. Native and Flutter reserve 37.5 pt and
 keep the same pane height, with equal space above and below the footer content.
 
-Show `machine  project`, then `(branch)` and PR when known at the right. Put the
+Show `account  machine  project`, then `(branch)` and PR when known at the right. The account is the one the
+focused pane runs on, `Work 65%`, only for a person's own Claude Code or Codex pane whose computer has 2 or
+more accounts of that engine ([the rules](desktop-design-system.md)). Its percent uses `usageLow` and
+`usageCritical` as the subscription icons do; its tooltip lists the windows and resets; a click opens the
+Models picker for that pane (not for Codex, which only shows). Its computer is asked
+(`accounts_list {agentId}`) as the pane gets the focus and again when the pane's folder or conversation
+changes; no timer, nothing in the core. Put the
 harness count, local resources and subscription usage at the left. The status row has one-cell outer gutters and no background fill or divider;
 its controls sit directly on the workspace surface. The right side follows the
 focused pane; usage at the left is of the accounts in use on this computer, independently of focus.
@@ -528,7 +534,8 @@ settings resolve to Plain; existing `powerlevel10k` settings resolve to Lean.
 Tabs take the available space after a compact context budget, instead of being
 limited to 45% of the bar. Context reserves its measured width up to 40% of the
 remaining space or 52 cells; unused tab space returns to context. With the
-companion enabled, keep room for its message line. Shorten long branch names
+companion enabled, keep room for its message line. Drop the account's percent
+first, keeping its name, then shorten long branch names
 in the middle before squeezing machine/project, retaining the full name in
 the tooltip and navigation action. Tab labels measure the name, status gap,
 and status cell separately so short names never acquire a false ellipsis.

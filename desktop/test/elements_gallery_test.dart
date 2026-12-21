@@ -6,7 +6,9 @@ import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness/accounts/account_lines.dart' show accountName;
 import 'package:harness/accounts/account_note.dart';
+import 'package:harness/accounts/accounts_models.dart' show AccountEngine;
 import 'package:harness/accounts/account_sign_in.dart';
 import 'package:harness/accounts/redirect_catcher.dart';
 import 'package:harness/agent_messages/agent_messages.dart';
@@ -36,6 +38,7 @@ import 'package:harness/devices/eye_page.dart';
 import 'package:harness/sharing/share_harness_dialog.dart';
 import 'package:harness/shared/theme/app_theme.dart' as grid;
 import 'package:harness/shared/theme/app_type.dart';
+import 'package:harness/shared/theme/status_line_style.dart';
 import 'package:harness/shared/theme/workspace_bar_style.dart';
 import 'package:harness/state/app_state.dart';
 import 'package:harness/state/clone_pane.dart';
@@ -47,6 +50,7 @@ import 'package:harness/state/pane_preset.dart';
 import 'package:harness/state/pending_question.dart';
 import 'package:harness/state/swarm_search.dart';
 import 'package:harness/state/terminal_pane.dart';
+import 'package:harness/state/workspace_pane_account.dart';
 import 'package:harness/terminal/terminal_theme.dart';
 import 'package:harness/terminal/terminal_theme_store.dart';
 import 'package:harness/terminal/terminal_typography.dart';
@@ -67,6 +71,7 @@ import 'package:harness/widgets/swarm_switcher.dart';
 import 'package:harness/widgets/web_pane_panel.dart';
 import 'package:harness/widgets/workspace_accounts_menu.dart';
 import 'package:harness/widgets/workspace_share_button.dart';
+import 'package:harness/widgets/workspace_status_line.dart';
 import 'package:harness/widgets/workspace_subscription_usage.dart';
 import 'package:harness/ws/ws_conn.dart';
 
@@ -498,7 +503,7 @@ Future<Future<void> Function()> _show(
   tester.view.devicePixelRatio = 1;
   await _decodePictures(tester, rootBundle);
   // Taller than the gallery needs: each section is its own image, so the page's height is in none of them.
-  tester.view.physicalSize = const Size(760, 16400);
+  tester.view.physicalSize = const Size(760, 16600);
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
     MaterialApp(
@@ -1537,7 +1542,8 @@ class _Gallery extends StatelessWidget {
                 'out, one at its limit, one that is System default\'s too, and '
                 'one signed in on another computer only; an old figure; the sign-in panel\'s '
                 'steps; the status bar\'s subscriptions and the menu a click '
-                'opens',
+                'opens; the account of the focused pane in its context, at '
+                'its limit, in Agnoster, and narrow',
             [
               ListenableBuilder(
                 listenable: accountsApp.accounts,
@@ -1796,6 +1802,23 @@ class _AccountsElements extends StatelessWidget {
         ),
       ),
       const SizedBox(height: 8),
+      for (final (id, style, width) in [
+        ('work', StatusLineStyle.standard, 480.0),
+        ('full', StatusLineStyle.standard, 480.0),
+        ('work', StatusLineStyle.agnoster, 480.0),
+        ('work', StatusLineStyle.standard, 260.0),
+      ])
+        ColoredBox(
+          color: grid.AppTheme.palette.value.workspace,
+          child: SizedBox(
+            width: width,
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: _paneContext(id, style),
+            ),
+          ),
+        ),
+      const SizedBox(height: 8),
       // The menu's surface without its shadow, which a test draws as a black frame.
       Material(
         color: grid.AppMenu.fill,
@@ -1817,6 +1840,45 @@ class _AccountsElements extends StatelessWidget {
       ),
     ],
   );
+}
+
+extension on _AccountsElements {
+  /// The footer's context of a pane on [id], Mac Studio's.
+  Widget _paneContext(String id, StatusLineStyle style) {
+    final account = app.accounts.here.first.accounts.firstWhere(
+      (each) => each.id == id,
+    );
+    final shown = PaneAccount(
+      engine: AccountEngine.claude,
+      usage: WorkspaceSubscriptionAccount.of(
+        account,
+        id: id,
+        name: accountName(account),
+        about: [AccountEngine.claude.label],
+        usageOf: app.accounts.usageOf,
+        now: DateTime.now(),
+      ),
+    );
+    return WorkspaceStatusLine(
+      parts: statusLineParts(
+        provider: '',
+        machine: 'Mac Studio',
+        project: 'openharness',
+        branch: 'main',
+        style: style,
+        separateMachine: true,
+        account: shown.line(foreground, grid.AppTheme.palette.value.workspace),
+      ),
+      links: {
+        StatusLineField.account: (
+          label: shown.label,
+          tooltip: shown.tooltip,
+          onPressed: () {},
+        ),
+      },
+      color: true,
+    );
+  }
 }
 
 /// This computer, Mac Studio, and a MacBook Pro. No account is read yet.

@@ -1475,6 +1475,8 @@ private struct SwarmStatusSegment {
   let foreground: NSColor
   let background: NSColor?
   let branchSymbol: Bool
+  /// Left out first where the context is too wide: the account's figure.
+  var dropsFirst = false
 }
 
 /// Same one-cell branch drawing as Flutter; no private-use font glyphs.
@@ -1521,7 +1523,10 @@ private final class SwarmContextButton: SwarmIconButton {
   private var iconSize: CGFloat { iconEngine == nil ? textFont.pointSize : textFont.pointSize * 14 / 13 }
   private var iconWidth: CGFloat { iconAsset == nil && iconEngine == nil ? 0 : iconSize + cellWidth }
   private var overflowButton: SwarmContextButton?
-  private var segments: [SwarmStatusSegment] = []
+  private var allSegments: [SwarmStatusSegment] = []
+  /// False while the context is too wide for what goes first (Flutter's `StatusLineParts.narrow`).
+  private var showsAll = true { didSet { if showsAll != oldValue { needsDisplay = true } } }
+  private var segments: [SwarmStatusSegment] { showsAll ? allSegments : allSegments.filter { !$0.dropsFirst } }
   private var segmented = false
   private var roundedSeparators = false
   private var roundedStart = false
@@ -1541,18 +1546,25 @@ private final class SwarmContextButton: SwarmIconButton {
       return (match.range, cellWidth * ((cells ?? length) - length))
     }
   }
-  private var naturalWidths: [CGFloat] {
-    segments.enumerated().map { index, segment in
+  private var naturalWidths: [CGFloat] { widths(of: segments) }
+  private func widths(of parts: [SwarmStatusSegment]) -> [CGFloat] {
+    parts.enumerated().map { index, segment in
       workspaceBarTextWidth(segment.text, font: textFont) + (segment.branchSymbol ? cellWidth * 2 : 0)
         + spacingAdjustments(segment.text).reduce(0) { $0 + $1.1 }
         + (index == 0 ? iconWidth : 0)
     }
   }
+  private func width(of parts: [SwarmStatusSegment]) -> CGFloat {
+    ceil(widths(of: parts).reduce(0, +) + contentPadding + (trailingContentPadding ?? contentPadding)
+      + (segmented ? CGFloat(parts.count) * cellWidth * 3 : 0))
+  }
+  /// With every segment, however it is drawn now.
   var preferredWidth: CGFloat {
     if !fieldButtons.isEmpty { return fieldButtons.reduce(0) { $0 + $1.preferredWidth } }
-    return ceil(naturalWidths.reduce(0, +) + contentPadding + (trailingContentPadding ?? contentPadding)
-      + (segmented ? CGFloat(segments.count) * cellWidth * 3 : 0))
+    return width(of: allSegments)
   }
+  /// Without what goes first.
+  private var narrowWidth: CGFloat { width(of: allSegments.filter { !$0.dropsFirst }) }
 
   func update(_ context: [String: Any]?, enabled: Bool) {
     text = context?["text"] as? String ?? ""
@@ -1566,12 +1578,13 @@ private final class SwarmContextButton: SwarmIconButton {
     roundedSeparators = context?["roundedSeparators"] as? Bool == true
     roundedStart = context?["roundedStart"] as? Bool == true
     roundedEnd = context?["roundedEnd"] as? Bool == true
-    segments = (context?["segments"] as? [[String: Any]] ?? []).compactMap { part in
+    allSegments = (context?["segments"] as? [[String: Any]] ?? []).compactMap { part in
       guard let text = part["text"] as? String else { return nil }
       return SwarmStatusSegment(text: text,
         foreground: statusColor(part["foreground"], fallback: foreground),
         background: part["background"] == nil ? nil : statusColor(part["background"], fallback: foreground),
-        branchSymbol: part["branchSymbol"] as? Bool == true)
+        branchSymbol: part["branchSymbol"] as? Bool == true,
+        dropsFirst: part["dropsFirst"] as? Bool == true)
     }
     let fields = context?["fields"] as? [[String: Any]] ?? []
     while fieldButtons.count > fields.count { fieldButtons.removeLast().removeFromSuperview() }
@@ -1589,7 +1602,8 @@ private final class SwarmContextButton: SwarmIconButton {
       button.foreground = foreground
       button.contentPadding = context?["paddedFields"] as? Bool == true ? contentPadding : 0
       button.update(values, enabled: enabled)
-      button.setAccessibilityLabel(values["detail"] as? String ?? values["text"] as? String)
+      // A field whose tooltip says more is named apart: `Work, 65% used`.
+      button.setAccessibilityLabel(values["label"] as? String ?? values["detail"] as? String ?? values["text"] as? String)
     }
     setAccessibilityChildren(fields.isEmpty ? nil : fieldButtons.filter { $0.field != nil })
     field = context?["field"] as? String
@@ -1676,6 +1690,12 @@ private final class SwarmContextButton: SwarmIconButton {
       return
     }
     var widths = natural
+    // The account's figure goes first and its name stays; then the branch is shortened, then all are capped.
+    let narrow = widths.reduce(0, +) > bounds.width
+    for (index, button) in fieldButtons.enumerated() where button.allSegments.contains(where: { $0.dropsFirst }) {
+      button.showsAll = !narrow
+      if narrow { widths[index] = button.narrowWidth }
+    }
     var excess = max(0, widths.reduce(0, +) - bounds.width)
     for (index, button) in fieldButtons.enumerated() where button.field == "branch" {
       let reduction = min(excess, max(0, widths[index] - cellWidth * 12))
@@ -1751,7 +1771,8 @@ private final class SwarmContextButton: SwarmIconButton {
     if !drawsSegments {
       let line = NSMutableAttributedString(string: "")
       if segmented {
-        line.append(attributed(text, foreground, alignment: textAlignment))
+        line.append(attributed(showsAll ? text : segments.map(\.text).joined(separator: "  "), foreground,
+          alignment: textAlignment))
       } else {
         for segment in segments {
           if segment.branchSymbol { line.append(branchAttachment(segment.foreground)) }

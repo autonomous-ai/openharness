@@ -1,5 +1,6 @@
 import '../accounts/accounts_controller.dart';
 import '../accounts/accounts_models.dart';
+import '../accounts/pane_accounts.dart';
 import '../browser/browser_availability.dart';
 import '../browser/browser_settings.dart';
 import '../browser/browser_stream.dart';
@@ -12321,6 +12322,9 @@ class AppNotifier extends ChangeNotifier {
   );
 
   AccountsController? _accounts;
+
+  /// Which account each agent runs on, for the footer and the Models picker.
+  late final paneAccounts = PaneAccounts(accounts);
 
   /// The Claude Code and Codex accounts of the person's computers, for the Settings screen and the status bar.
   AccountsController get accounts => _accounts ??= AccountsController(

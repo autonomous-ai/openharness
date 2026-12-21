@@ -95,6 +95,7 @@ import '../state/swarm_search.dart';
 import '../state/swarm.dart';
 import '../state/workspace_status.dart';
 import '../state/workspace_pull_request.dart';
+import '../state/workspace_pane_account.dart';
 import '../state/terminal_pane.dart';
 import '../widgets/transient_menus.dart';
 import '../widgets/add_phone_dialog.dart';
@@ -321,6 +322,9 @@ class _SwarmScreenState extends State<SwarmScreen> {
   OverlayEntry? _modelsOverlay;
   VoidCallback? _unregisterModels;
   late final WorkspacePullRequest _pullRequest;
+
+  /// The account the focused pane runs on, first in its context.
+  late final WorkspacePaneAccount _paneAccount;
   final _toolbarNotices = ToolbarNotices();
   late final _onboarding =
       widget.onboarding ??
@@ -693,6 +697,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
     app.deviceNavigationAllowed = _allowDeviceNavigation;
     app.deviceFormCommand = _deviceFormCommand;
     _pullRequest = WorkspacePullRequest(app)..addListener(_statusPrefsChanged);
+    _paneAccount = WorkspacePaneAccount(app)..addListener(_statusPrefsChanged);
     _harnessMonitor = HarnessMonitor(app, sampleResources: false)
       ..addListener(_monitorChanged);
     _accountPhones = AccountPhones(app)..addListener(_accountPhonesChanged);
@@ -1017,6 +1022,8 @@ class _SwarmScreenState extends State<SwarmScreen> {
     appearancePrefsStore.removeListener(_statusPrefsChanged);
     _pullRequest.removeListener(_statusPrefsChanged);
     _pullRequest.dispose();
+    _paneAccount.removeListener(_statusPrefsChanged);
+    _paneAccount.dispose();
     terminalFontStore.removeListener(_fontChanged);
     app.removeListener(_recordNavigation);
     app.removeListener(_observeLearning);
@@ -1696,7 +1703,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
 
   /// Its ages move, and a figure goes at its reset, with nothing read.
   void _usageAged() {
-    final said = _subscriptionUsage.text;
+    final said = '${_subscriptionUsage.text}\n${_focusedAccount?.label}';
     if (said == _usageSaid) return;
     _usageSaid = said;
     _subscriptionUsageChanged();
@@ -1867,11 +1874,26 @@ class _SwarmScreenState extends State<SwarmScreen> {
     ],
   };
 
+  /// What the footer shows of the focused pane's account, or null for nothing.
+  PaneAccount? get _focusedAccount => _paneAccount.value(paneListClock.now());
+
   Map<StatusLineField, StatusLineLink> _contextLinks(
-    WorkspacePaneContext focused,
-  ) => {
+    WorkspacePaneContext focused, [
+    PaneAccount? account,
+  ]) => {
+    if (account != null)
+      StatusLineField.account: (
+        label: account.label,
+        tooltip: account.tooltip,
+        // A Codex agent is not switched yet: it only shows.
+        onPressed: account.opens && _canSwitchFocusedModel(focused)
+            ? () =>
+                  _openContextResource(StatusLineField.account, focused.pane.id)
+            : null,
+      ),
     StatusLineField.machine: (
       label: 'Find harnesses on ${focused.machineName}',
+      tooltip: null,
       // Another account's machine is not this account's to browse (seam 5).
       onPressed:
           _shortcutsEnabled &&
@@ -1884,6 +1906,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
       StatusLineField.project: (
         label:
             'Find harnesses in ${focused.projectName}\n${focused.project!.cwd}',
+        tooltip: null,
         onPressed: _shortcutsEnabled
             ? () =>
                   _openContextResource(StatusLineField.project, focused.pane.id)
@@ -1894,6 +1917,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
         label: focused.agent?.gitContext == null
             ? 'Find harnesses on ${focused.branch} in ${focused.projectName}'
             : 'Branches and pull requests · ${focused.branch}\n${focused.detail}',
+        tooltip: null,
         onPressed: _shortcutsEnabled
             ? () =>
                   _openContextResource(StatusLineField.branch, focused.pane.id)
@@ -1905,6 +1929,13 @@ class _SwarmScreenState extends State<SwarmScreen> {
     if (!_shortcutsEnabled) return;
     final focused = WorkspacePaneContext.focused(app);
     if (focused == null || focused.pane.id != expectedPaneId) return;
+    if (field == StatusLineField.account) {
+      // The Models picker for that pane, as its model chip opens it.
+      if (_focusedAccount?.opens == true && _canSwitchFocusedModel(focused)) {
+        _toggleModels(pane: focused);
+      }
+      return;
+    }
     if (field == StatusLineField.branch && focused.branch == null) return;
     if (field == StatusLineField.machine && focused.shared) return;
     if (field == StatusLineField.branch && focused.agent?.gitContext != null) {
@@ -2023,20 +2054,27 @@ class _SwarmScreenState extends State<SwarmScreen> {
     final share = _showShareButton ? _focusedShare(focused) : null;
     final canShare = _canExecuteCommand('agent.share');
     final prefs = appearancePrefsStore.value.prompt;
-    final parts = focused?.format(prefs);
+    final terminalTheme = terminalThemeFor(
+      grid.AppTheme.palette.value,
+      terminalThemeStore.value,
+    );
+    final account = _focusedAccount;
+    final parts = focused?.format(
+      prefs,
+      account: account?.line(
+        terminalTheme.foreground,
+        grid.AppTheme.palette.value.workspace,
+      ),
+    );
     final links = focused == null
         ? const <StatusLineField, StatusLineLink>{}
-        : _contextLinks(focused);
+        : _contextLinks(focused, account);
     final names = workspaceTabNames(app);
     // Sharing each tab with other accounts (1c): its mark and menu rows.
     final shareMenus = {
       for (final swarm in app.profileSwarms)
         swarm.id: sharedTabMenu(app, swarm.id),
     };
-    final terminalTheme = terminalThemeFor(
-      grid.AppTheme.palette.value,
-      terminalThemeStore.value,
-    );
     final barStyle = workspaceBarTextStyle();
     final usage = _subscriptionUsage;
     int activityInk(HarnessActivity activity) =>
@@ -2134,7 +2172,12 @@ class _SwarmScreenState extends State<SwarmScreen> {
                     ),
                     'field': component.field?.name,
                     'paneId': focused.pane.id,
-                    'detail': links[component.field]?.label,
+                    // A field whose tooltip says more is named apart.
+                    if (links[component.field]?.tooltip != null)
+                      'label': links[component.field]!.label,
+                    'detail':
+                        links[component.field]?.tooltip ??
+                        links[component.field]?.label,
                     'interactive': links[component.field]?.onPressed != null,
                   },
               ],
@@ -8589,12 +8632,19 @@ class _SwarmScreenState extends State<SwarmScreen> {
       final cell = workspaceBarCellSizeOf(context);
       final focused = WorkspacePaneContext.focused(app);
       final prefs = appearancePrefsStore.value.prompt;
-      final parts = focused?.format(prefs);
-      final pr = _pullRequest.value;
       final theme = terminalThemeFor(
         grid.AppTheme.palette.value,
         terminalThemeStore.value,
       );
+      final account = _focusedAccount;
+      final parts = focused?.format(
+        prefs,
+        account: account?.line(
+          theme.foreground,
+          grid.AppTheme.palette.value.workspace,
+        ),
+      );
+      final pr = _pullRequest.value;
       final joined =
           prefs.statusStyle.segmented &&
           parts != null &&
@@ -8665,7 +8715,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
                 child: WorkspaceStatusLine(
                   key: const ValueKey('workspace-pane-context'),
                   parts: parts!,
-                  links: _contextLinks(focused),
+                  links: _contextLinks(focused, account),
                   color: prefs.color,
                   nextBackground: prBackground,
                 ),
