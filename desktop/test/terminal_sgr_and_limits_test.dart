@@ -1,0 +1,1270 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:xterm/xterm.dart';
+
+const none = 0;
+int named(int index) => CellColor.named | index;
+int palette(int index) => CellColor.palette | index;
+int rgb(int r, int g, int b) => CellColor.rgb | r << 16 | g << 8 | b;
+
+Terminal terminalOf(int width, int height) =>
+    Terminal(maxLines: 100)..resize(width, height);
+
+/// The colours and attributes of the cell at ([x], [y]).
+(int, int, int) styleAt(Terminal terminal, int x, [int y = 0]) {
+  final line = terminal.buffer.lines[y];
+  return (line.getForeground(x), line.getBackground(x), line.getAttributes(x));
+}
+
+/// Each SGR sequence, written after a style (or none) and followed by `X`,
+/// with the foreground, background and attributes tmux 3.7 draws `X` with.
+/// tmux's curly, dotted and other underline styles are drawn as an underline.
+final tmuxSgrCases = <(String, String, String, int, int, int)>[
+  ('ESC[38;5m: default on default', '', '\x1b[38;5m', none, none, 0),
+  (
+    'ESC[38;5m after ESC[31;44;4m: default on blue, underlined',
+    '\x1b[31;44;4m',
+    '\x1b[38;5m',
+    none,
+    named(4),
+    CellAttr.underline,
+  ),
+  ('ESC[38;2m: default on default', '', '\x1b[38;2m', none, none, 0),
+  (
+    'ESC[38;2m after ESC[31;44;4m: red on blue, underlined',
+    '\x1b[31;44;4m',
+    '\x1b[38;2m',
+    named(1),
+    named(4),
+    CellAttr.underline,
+  ),
+  (
+    'ESC[38;2;1m: default on default, bold',
+    '',
+    '\x1b[38;2;1m',
+    none,
+    none,
+    CellAttr.bold,
+  ),
+  (
+    'ESC[38;2;1m after ESC[31;44;4m: red on blue, bold and underlined',
+    '\x1b[31;44;4m',
+    '\x1b[38;2;1m',
+    named(1),
+    named(4),
+    CellAttr.bold | CellAttr.underline,
+  ),
+  (
+    'ESC[38;2;1;2m: default on default, bold and faint',
+    '',
+    '\x1b[38;2;1;2m',
+    none,
+    none,
+    CellAttr.bold | CellAttr.faint,
+  ),
+  (
+    'ESC[38;2;1;2m after ESC[31;44;4m: red on blue, bold and faint and underlined',
+    '\x1b[31;44;4m',
+    '\x1b[38;2;1;2m',
+    named(1),
+    named(4),
+    CellAttr.bold | CellAttr.faint | CellAttr.underline,
+  ),
+  ('ESC[48;5m: default on default', '', '\x1b[48;5m', none, none, 0),
+  (
+    'ESC[48;5m after ESC[31;44;4m: red on default, underlined',
+    '\x1b[31;44;4m',
+    '\x1b[48;5m',
+    named(1),
+    none,
+    CellAttr.underline,
+  ),
+  (
+    'ESC[48;2;1;2m: default on default, bold and faint',
+    '',
+    '\x1b[48;2;1;2m',
+    none,
+    none,
+    CellAttr.bold | CellAttr.faint,
+  ),
+  (
+    'ESC[48;2;1;2m after ESC[31;44;4m: red on blue, bold and faint and underlined',
+    '\x1b[31;44;4m',
+    '\x1b[48;2;1;2m',
+    named(1),
+    named(4),
+    CellAttr.bold | CellAttr.faint | CellAttr.underline,
+  ),
+  ('ESC[58;5m: default on default', '', '\x1b[58;5m', none, none, 0),
+  (
+    'ESC[58;5m after ESC[31;44;4m: red on blue, underlined',
+    '\x1b[31;44;4m',
+    '\x1b[58;5m',
+    named(1),
+    named(4),
+    CellAttr.underline,
+  ),
+  (
+    'ESC[58;2;1;2m: default on default, bold and faint',
+    '',
+    '\x1b[58;2;1;2m',
+    none,
+    none,
+    CellAttr.bold | CellAttr.faint,
+  ),
+  (
+    'ESC[58;2;1;2m after ESC[31;44;4m: red on blue, bold and faint and underlined',
+    '\x1b[31;44;4m',
+    '\x1b[58;2;1;2m',
+    named(1),
+    named(4),
+    CellAttr.bold | CellAttr.faint | CellAttr.underline,
+  ),
+  ('ESC[38m: default on default', '', '\x1b[38m', none, none, 0),
+  (
+    'ESC[38m after ESC[31;44;4m: red on blue, underlined',
+    '\x1b[31;44;4m',
+    '\x1b[38m',
+    named(1),
+    named(4),
+    CellAttr.underline,
+  ),
+  ('ESC[48m: default on default', '', '\x1b[48m', none, none, 0),
+  (
+    'ESC[48m after ESC[31;44;4m: red on blue, underlined',
+    '\x1b[31;44;4m',
+    '\x1b[48m',
+    named(1),
+    named(4),
+    CellAttr.underline,
+  ),
+  ('ESC[58m: default on default', '', '\x1b[58m', none, none, 0),
+  (
+    'ESC[58m after ESC[31;44;4m: red on blue, underlined',
+    '\x1b[31;44;4m',
+    '\x1b[58m',
+    named(1),
+    named(4),
+    CellAttr.underline,
+  ),
+  ('ESC[38;m: default on default', '', '\x1b[38;m', none, none, 0),
+  (
+    'ESC[38;m after ESC[31;44;4m: red on blue, underlined',
+    '\x1b[31;44;4m',
+    '\x1b[38;m',
+    named(1),
+    named(4),
+    CellAttr.underline,
+  ),
+  ('ESC[38;5;m: default on default', '', '\x1b[38;5;m', none, none, 0),
+  (
+    'ESC[38;5;m after ESC[31;44;4m: default on blue, underlined',
+    '\x1b[31;44;4m',
+    '\x1b[38;5;m',
+    none,
+    named(4),
+    CellAttr.underline,
+  ),
+  (
+    'ESC[38;2;1;;3m: default on default, italic',
+    '',
+    '\x1b[38;2;1;;3m',
+    none,
+    none,
+    CellAttr.italic,
+  ),
+  (
+    'ESC[38;2;1;;3m after ESC[31;44;4m: default on default, italic',
+    '\x1b[31;44;4m',
+    '\x1b[38;2;1;;3m',
+    none,
+    none,
+    CellAttr.italic,
+  ),
+  ('ESC[38;5;300m: default on default', '', '\x1b[38;5;300m', none, none, 0),
+  (
+    'ESC[38;5;300m after ESC[31;44;4m: default on blue, underlined',
+    '\x1b[31;44;4m',
+    '\x1b[38;5;300m',
+    none,
+    named(4),
+    CellAttr.underline,
+  ),
+  (
+    'ESC[38;2;300;0;0m: default on default',
+    '',
+    '\x1b[38;2;300;0;0m',
+    none,
+    none,
+    0,
+  ),
+  (
+    'ESC[38;2;300;0;0m after ESC[31;44;4m: default on default',
+    '\x1b[31;44;4m',
+    '\x1b[38;2;300;0;0m',
+    none,
+    none,
+    0,
+  ),
+  (
+    'ESC[38;3;1m: default on default, bold',
+    '',
+    '\x1b[38;3;1m',
+    none,
+    none,
+    CellAttr.bold,
+  ),
+  (
+    'ESC[38;3;1m after ESC[31;44;4m: red on blue, bold and underlined',
+    '\x1b[31;44;4m',
+    '\x1b[38;3;1m',
+    named(1),
+    named(4),
+    CellAttr.bold | CellAttr.underline,
+  ),
+  ('ESC[;38m: default on default', '', '\x1b[;38m', none, none, 0),
+  (
+    'ESC[;38m after ESC[31;44;4m: default on default',
+    '\x1b[31;44;4m',
+    '\x1b[;38m',
+    none,
+    none,
+    0,
+  ),
+  ('ESC[;38;5m: default on default', '', '\x1b[;38;5m', none, none, 0),
+  (
+    'ESC[;38;5m after ESC[31;44;4m: default on default',
+    '\x1b[31;44;4m',
+    '\x1b[;38;5m',
+    none,
+    none,
+    0,
+  ),
+  ('ESC[;48;5;m: default on default', '', '\x1b[;48;5;m', none, none, 0),
+  (
+    'ESC[;48;5;m after ESC[31;44;4m: default on default',
+    '\x1b[31;44;4m',
+    '\x1b[;48;5;m',
+    none,
+    none,
+    0,
+  ),
+  (
+    'ESC[1;38;5m: default on default, bold',
+    '',
+    '\x1b[1;38;5m',
+    none,
+    none,
+    CellAttr.bold,
+  ),
+  (
+    'ESC[1;38;5m after ESC[31;44;4m: default on blue, bold and underlined',
+    '\x1b[31;44;4m',
+    '\x1b[1;38;5m',
+    none,
+    named(4),
+    CellAttr.bold | CellAttr.underline,
+  ),
+  (
+    'ESC[38;5;196;1m: colour 196 on default, bold',
+    '',
+    '\x1b[38;5;196;1m',
+    palette(196),
+    none,
+    CellAttr.bold,
+  ),
+  (
+    'ESC[38;5;196;1m after ESC[31;44;4m: colour 196 on blue, bold and underlined',
+    '\x1b[31;44;4m',
+    '\x1b[38;5;196;1m',
+    palette(196),
+    named(4),
+    CellAttr.bold | CellAttr.underline,
+  ),
+  (
+    'ESC[58;5;9;1m: default on default, bold',
+    '',
+    '\x1b[58;5;9;1m',
+    none,
+    none,
+    CellAttr.bold,
+  ),
+  (
+    'ESC[58;5;9;1m after ESC[31;44;4m: red on blue, bold and underlined',
+    '\x1b[31;44;4m',
+    '\x1b[58;5;9;1m',
+    named(1),
+    named(4),
+    CellAttr.bold | CellAttr.underline,
+  ),
+  (
+    'ESC[58;2;1;2;3;1m: default on default, bold',
+    '',
+    '\x1b[58;2;1;2;3;1m',
+    none,
+    none,
+    CellAttr.bold,
+  ),
+  (
+    'ESC[58;2;1;2;3;1m after ESC[31;44;4m: red on blue, bold and underlined',
+    '\x1b[31;44;4m',
+    '\x1b[58;2;1;2;3;1m',
+    named(1),
+    named(4),
+    CellAttr.bold | CellAttr.underline,
+  ),
+  (
+    'ESC[38;2;10;20;30;1m: rgb 10,20,30 on default, bold',
+    '',
+    '\x1b[38;2;10;20;30;1m',
+    rgb(10, 20, 30),
+    none,
+    CellAttr.bold,
+  ),
+  (
+    'ESC[38;2;10;20;30;1m after ESC[31;44;4m: rgb 10,20,30 on blue, bold and underlined',
+    '\x1b[31;44;4m',
+    '\x1b[38;2;10;20;30;1m',
+    rgb(10, 20, 30),
+    named(4),
+    CellAttr.bold | CellAttr.underline,
+  ),
+  (
+    'ESC[48;2;10;20;30m: default on rgb 10,20,30',
+    '',
+    '\x1b[48;2;10;20;30m',
+    none,
+    rgb(10, 20, 30),
+    0,
+  ),
+  (
+    'ESC[48;2;10;20;30m after ESC[31;44;4m: red on rgb 10,20,30, underlined',
+    '\x1b[31;44;4m',
+    '\x1b[48;2;10;20;30m',
+    named(1),
+    rgb(10, 20, 30),
+    CellAttr.underline,
+  ),
+  (
+    'ESC[4:3m: default on default, underlined',
+    '',
+    '\x1b[4:3m',
+    none,
+    none,
+    CellAttr.underline,
+  ),
+  (
+    'ESC[4:3m after ESC[31;44;4m: red on blue, underlined',
+    '\x1b[31;44;4m',
+    '\x1b[4:3m',
+    named(1),
+    named(4),
+    CellAttr.underline,
+  ),
+  ('ESC[4:0m: default on default', '', '\x1b[4:0m', none, none, 0),
+  (
+    'ESC[4:0m after ESC[31;44;4m: red on blue',
+    '\x1b[31;44;4m',
+    '\x1b[4:0m',
+    named(1),
+    named(4),
+    0,
+  ),
+  (
+    'ESC[4:1m: default on default, underlined',
+    '',
+    '\x1b[4:1m',
+    none,
+    none,
+    CellAttr.underline,
+  ),
+  (
+    'ESC[4:1m after ESC[31;44;4m: red on blue, underlined',
+    '\x1b[31;44;4m',
+    '\x1b[4:1m',
+    named(1),
+    named(4),
+    CellAttr.underline,
+  ),
+  (
+    'ESC[4:2m: default on default, underlined',
+    '',
+    '\x1b[4:2m',
+    none,
+    none,
+    CellAttr.underline,
+  ),
+  (
+    'ESC[4:2m after ESC[31;44;4m: red on blue, underlined',
+    '\x1b[31;44;4m',
+    '\x1b[4:2m',
+    named(1),
+    named(4),
+    CellAttr.underline,
+  ),
+  (
+    'ESC[4:4m: default on default, underlined',
+    '',
+    '\x1b[4:4m',
+    none,
+    none,
+    CellAttr.underline,
+  ),
+  (
+    'ESC[4:4m after ESC[31;44;4m: red on blue, underlined',
+    '\x1b[31;44;4m',
+    '\x1b[4:4m',
+    named(1),
+    named(4),
+    CellAttr.underline,
+  ),
+  (
+    'ESC[4:5m: default on default, underlined',
+    '',
+    '\x1b[4:5m',
+    none,
+    none,
+    CellAttr.underline,
+  ),
+  (
+    'ESC[4:5m after ESC[31;44;4m: red on blue, underlined',
+    '\x1b[31;44;4m',
+    '\x1b[4:5m',
+    named(1),
+    named(4),
+    CellAttr.underline,
+  ),
+  ('ESC[4:6m: default on default', '', '\x1b[4:6m', none, none, 0),
+  (
+    'ESC[4:6m after ESC[31;44;4m: red on blue, underlined',
+    '\x1b[31;44;4m',
+    '\x1b[4:6m',
+    named(1),
+    named(4),
+    CellAttr.underline,
+  ),
+  ('ESC[4:m: default on default', '', '\x1b[4:m', none, none, 0),
+  (
+    'ESC[4:m after ESC[31;44;4m: red on blue, underlined',
+    '\x1b[31;44;4m',
+    '\x1b[4:m',
+    named(1),
+    named(4),
+    CellAttr.underline,
+  ),
+  ('ESC[4:3:1m: default on default', '', '\x1b[4:3:1m', none, none, 0),
+  (
+    'ESC[4:3:1m after ESC[31;44;4m: red on blue, underlined',
+    '\x1b[31;44;4m',
+    '\x1b[4:3:1m',
+    named(1),
+    named(4),
+    CellAttr.underline,
+  ),
+  (
+    'ESC[4:3;1m: default on default, bold and underlined',
+    '',
+    '\x1b[4:3;1m',
+    none,
+    none,
+    CellAttr.bold | CellAttr.underline,
+  ),
+  (
+    'ESC[4:3;1m after ESC[31;44;4m: red on blue, bold and underlined',
+    '\x1b[31;44;4m',
+    '\x1b[4:3;1m',
+    named(1),
+    named(4),
+    CellAttr.bold | CellAttr.underline,
+  ),
+  (
+    'ESC[38:5:196m: colour 196 on default',
+    '',
+    '\x1b[38:5:196m',
+    palette(196),
+    none,
+    0,
+  ),
+  (
+    'ESC[38:5:196m after ESC[31;44;4m: colour 196 on blue, underlined',
+    '\x1b[31;44;4m',
+    '\x1b[38:5:196m',
+    palette(196),
+    named(4),
+    CellAttr.underline,
+  ),
+  (
+    'ESC[48:5:21m: default on colour 21',
+    '',
+    '\x1b[48:5:21m',
+    none,
+    palette(21),
+    0,
+  ),
+  (
+    'ESC[48:5:21m after ESC[31;44;4m: red on colour 21, underlined',
+    '\x1b[31;44;4m',
+    '\x1b[48:5:21m',
+    named(1),
+    palette(21),
+    CellAttr.underline,
+  ),
+  (
+    'ESC[38:2::10:20:30m: rgb 10,20,30 on default',
+    '',
+    '\x1b[38:2::10:20:30m',
+    rgb(10, 20, 30),
+    none,
+    0,
+  ),
+  (
+    'ESC[38:2::10:20:30m after ESC[31;44;4m: rgb 10,20,30 on blue, underlined',
+    '\x1b[31;44;4m',
+    '\x1b[38:2::10:20:30m',
+    rgb(10, 20, 30),
+    named(4),
+    CellAttr.underline,
+  ),
+  (
+    'ESC[38:2:10:20:30m: rgb 10,20,30 on default',
+    '',
+    '\x1b[38:2:10:20:30m',
+    rgb(10, 20, 30),
+    none,
+    0,
+  ),
+  (
+    'ESC[38:2:10:20:30m after ESC[31;44;4m: rgb 10,20,30 on blue, underlined',
+    '\x1b[31;44;4m',
+    '\x1b[38:2:10:20:30m',
+    rgb(10, 20, 30),
+    named(4),
+    CellAttr.underline,
+  ),
+  (
+    'ESC[38:2:1:10:20:30m: rgb 10,20,30 on default',
+    '',
+    '\x1b[38:2:1:10:20:30m',
+    rgb(10, 20, 30),
+    none,
+    0,
+  ),
+  (
+    'ESC[38:2:1:10:20:30m after ESC[31;44;4m: rgb 10,20,30 on blue, underlined',
+    '\x1b[31;44;4m',
+    '\x1b[38:2:1:10:20:30m',
+    rgb(10, 20, 30),
+    named(4),
+    CellAttr.underline,
+  ),
+  (
+    'ESC[38:2:1:10:20:30:40m: rgb 10,20,30 on default',
+    '',
+    '\x1b[38:2:1:10:20:30:40m',
+    rgb(10, 20, 30),
+    none,
+    0,
+  ),
+  (
+    'ESC[38:2:1:10:20:30:40m after ESC[31;44;4m: rgb 10,20,30 on blue, underlined',
+    '\x1b[31;44;4m',
+    '\x1b[38:2:1:10:20:30:40m',
+    rgb(10, 20, 30),
+    named(4),
+    CellAttr.underline,
+  ),
+  (
+    'ESC[48:2::1:2:3m: default on rgb 1,2,3',
+    '',
+    '\x1b[48:2::1:2:3m',
+    none,
+    rgb(1, 2, 3),
+    0,
+  ),
+  (
+    'ESC[48:2::1:2:3m after ESC[31;44;4m: red on rgb 1,2,3, underlined',
+    '\x1b[31;44;4m',
+    '\x1b[48:2::1:2:3m',
+    named(1),
+    rgb(1, 2, 3),
+    CellAttr.underline,
+  ),
+  ('ESC[38:5m: default on default', '', '\x1b[38:5m', none, none, 0),
+  (
+    'ESC[38:5m after ESC[31;44;4m: red on blue, underlined',
+    '\x1b[31;44;4m',
+    '\x1b[38:5m',
+    named(1),
+    named(4),
+    CellAttr.underline,
+  ),
+  ('ESC[38:5:m: default on default', '', '\x1b[38:5:m', none, none, 0),
+  (
+    'ESC[38:5:m after ESC[31;44;4m: default on blue, underlined',
+    '\x1b[31;44;4m',
+    '\x1b[38:5:m',
+    none,
+    named(4),
+    CellAttr.underline,
+  ),
+  ('ESC[38:5:300m: default on default', '', '\x1b[38:5:300m', none, none, 0),
+  (
+    'ESC[38:5:300m after ESC[31;44;4m: default on blue, underlined',
+    '\x1b[31;44;4m',
+    '\x1b[38:5:300m',
+    none,
+    named(4),
+    CellAttr.underline,
+  ),
+  (
+    'ESC[38:2:10:20m: default on default',
+    '',
+    '\x1b[38:2:10:20m',
+    none,
+    none,
+    0,
+  ),
+  (
+    'ESC[38:2:10:20m after ESC[31;44;4m: red on blue, underlined',
+    '\x1b[31;44;4m',
+    '\x1b[38:2:10:20m',
+    named(1),
+    named(4),
+    CellAttr.underline,
+  ),
+  ('ESC[58:5:9m: default on default', '', '\x1b[58:5:9m', none, none, 0),
+  (
+    'ESC[58:5:9m after ESC[31;44;4m: red on blue, underlined',
+    '\x1b[31;44;4m',
+    '\x1b[58:5:9m',
+    named(1),
+    named(4),
+    CellAttr.underline,
+  ),
+  (
+    'ESC[58:2::1:2:3m: default on default',
+    '',
+    '\x1b[58:2::1:2:3m',
+    none,
+    none,
+    0,
+  ),
+  (
+    'ESC[58:2::1:2:3m after ESC[31;44;4m: red on blue, underlined',
+    '\x1b[31;44;4m',
+    '\x1b[58:2::1:2:3m',
+    named(1),
+    named(4),
+    CellAttr.underline,
+  ),
+  ('ESC[1:2m: default on default', '', '\x1b[1:2m', none, none, 0),
+  (
+    'ESC[1:2m after ESC[31;44;4m: red on blue, underlined',
+    '\x1b[31;44;4m',
+    '\x1b[1:2m',
+    named(1),
+    named(4),
+    CellAttr.underline,
+  ),
+  (
+    'ESC[38:5:1:2:3:4:5m: colour 1 on default',
+    '',
+    '\x1b[38:5:1:2:3:4:5m',
+    palette(1),
+    none,
+    0,
+  ),
+  (
+    'ESC[38:5:1:2:3:4:5m after ESC[31;44;4m: colour 1 on blue, underlined',
+    '\x1b[31;44;4m',
+    '\x1b[38:5:1:2:3:4:5m',
+    palette(1),
+    named(4),
+    CellAttr.underline,
+  ),
+  (
+    'ESC[38:5:1:2:3:4:5:6m: default on default',
+    '',
+    '\x1b[38:5:1:2:3:4:5:6m',
+    none,
+    none,
+    0,
+  ),
+  (
+    'ESC[38:5:1:2:3:4:5:6m after ESC[31;44;4m: red on blue, underlined',
+    '\x1b[31;44;4m',
+    '\x1b[38:5:1:2:3:4:5:6m',
+    named(1),
+    named(4),
+    CellAttr.underline,
+  ),
+  (
+    'ESC[38:5:196;1m: colour 196 on default, bold',
+    '',
+    '\x1b[38:5:196;1m',
+    palette(196),
+    none,
+    CellAttr.bold,
+  ),
+  (
+    'ESC[38:5:196;1m after ESC[31;44;4m: colour 196 on blue, bold and underlined',
+    '\x1b[31;44;4m',
+    '\x1b[38:5:196;1m',
+    palette(196),
+    named(4),
+    CellAttr.bold | CellAttr.underline,
+  ),
+  (
+    'ESC[4:3;38:5:2m: colour 2 on default, underlined',
+    '',
+    '\x1b[4:3;38:5:2m',
+    palette(2),
+    none,
+    CellAttr.underline,
+  ),
+  (
+    'ESC[4:3;38:5:2m after ESC[31;44;4m: colour 2 on blue, underlined',
+    '\x1b[31;44;4m',
+    '\x1b[4:3;38:5:2m',
+    palette(2),
+    named(4),
+    CellAttr.underline,
+  ),
+  (
+    'ESC[31;4:3;44m: red on blue, underlined',
+    '',
+    '\x1b[31;4:3;44m',
+    named(1),
+    named(4),
+    CellAttr.underline,
+  ),
+  (
+    'ESC[31;4:3;44m after ESC[31;44;4m: red on blue, underlined',
+    '\x1b[31;44;4m',
+    '\x1b[31;4:3;44m',
+    named(1),
+    named(4),
+    CellAttr.underline,
+  ),
+  ('ESC[38;5:1m: default on default', '', '\x1b[38;5:1m', none, none, 0),
+  (
+    'ESC[38;5:1m after ESC[31;44;4m: red on blue, underlined',
+    '\x1b[31;44;4m',
+    '\x1b[38;5:1m',
+    named(1),
+    named(4),
+    CellAttr.underline,
+  ),
+  (
+    'ESC[38;2:1;1m: default on default, bold',
+    '',
+    '\x1b[38;2:1;1m',
+    none,
+    none,
+    CellAttr.bold,
+  ),
+  (
+    'ESC[38;2:1;1m after ESC[31;44;4m: red on blue, bold and underlined',
+    '\x1b[31;44;4m',
+    '\x1b[38;2:1;1m',
+    named(1),
+    named(4),
+    CellAttr.bold | CellAttr.underline,
+  ),
+];
+
+/// Eight rows of letters, each one along from the row above, with the cursor
+/// on row 4, column 5.
+String get filled {
+  const letters = 'abcdefghijklmnopqrst';
+  final rows = [for (var i = 0; i < 8; i++) (letters * 2).substring(i, i + 20)];
+  return '\x1b[H${rows.join('\r\n')}\x1b[4;5H';
+}
+
+/// Each command with a number split by `:`, written after [filled] and
+/// followed by text, with the screen and cursor tmux 3.7 gave: a command skips
+/// its work only when a number it reads has a `:`.
+final tmuxColonCommandCases = <(String, String, List<String>, (int, int))>[
+  (
+    'ESC[5;8:2;0F',
+    '\x1b[5;8:2;0F',
+    [
+      'Xbcdefghijklmnopqrst',
+      'bcdefghijklmnopqrsta',
+      'cdefghijklmnopqrstab',
+      'defghijklmnopqrstabc',
+      'efghijklmnopqrstabcd',
+      'fghijklmnopqrstabcde',
+      'ghijklmnopqrstabcdef',
+      'hijklmnopqrstabcdefg',
+    ],
+    (1, 0),
+  ),
+  (
+    'ESC[0;0:2K',
+    '\x1b[0;0:2K',
+    [
+      'abcdefghijklmnopqrst',
+      'bcdefghijklmnopqrsta',
+      'cdefghijklmnopqrstab',
+      'defgX',
+      'efghijklmnopqrstabcd',
+      'fghijklmnopqrstabcde',
+      'ghijklmnopqrstabcdef',
+      'hijklmnopqrstabcdefg',
+    ],
+    (5, 3),
+  ),
+  (
+    'ESC[0;8:9;J',
+    '\x1b[0;8:9;J',
+    [
+      'abcdefghijklmnopqrst',
+      'bcdefghijklmnopqrsta',
+      'cdefghijklmnopqrstab',
+      'defgX',
+      '',
+      '',
+      '',
+      '',
+    ],
+    (5, 3),
+  ),
+  (
+    'ESC[7;4:7;B',
+    '\x1b[7;4:7;B',
+    [
+      'abcdefghijklmnopqrst',
+      'bcdefghijklmnopqrsta',
+      'cdefghijklmnopqrstab',
+      'defghijklmnopqrstabc',
+      'efghijklmnopqrstabcd',
+      'fghijklmnopqrstabcde',
+      'ghijklmnopqrstabcdef',
+      'hijkXmnopqrstabcdefg',
+    ],
+    (5, 7),
+  ),
+  (
+    'ESC[2;4;2:3`',
+    '\x1b[2;4;2:3`',
+    [
+      'abcdefghijklmnopqrst',
+      'bcdefghijklmnopqrsta',
+      'cdefghijklmnopqrstab',
+      'dXfghijklmnopqrstabc',
+      'efghijklmnopqrstabcd',
+      'fghijklmnopqrstabcde',
+      'ghijklmnopqrstabcdef',
+      'hijklmnopqrstabcdefg',
+    ],
+    (2, 3),
+  ),
+  (
+    'ESC[;2;9:7E',
+    '\x1b[;2;9:7E',
+    [
+      'abcdefghijklmnopqrst',
+      'bcdefghijklmnopqrsta',
+      'cdefghijklmnopqrstab',
+      'defghijklmnopqrstabc',
+      'Xfghijklmnopqrstabcd',
+      'fghijklmnopqrstabcde',
+      'ghijklmnopqrstabcdef',
+      'hijklmnopqrstabcdefg',
+    ],
+    (1, 4),
+  ),
+  (
+    'ESC[2:3H',
+    '\x1b[2:3H',
+    [
+      'abcdefghijklmnopqrst',
+      'bcdefghijklmnopqrsta',
+      'cdefghijklmnopqrstab',
+      'defgXijklmnopqrstabc',
+      'efghijklmnopqrstabcd',
+      'fghijklmnopqrstabcde',
+      'ghijklmnopqrstabcdef',
+      'hijklmnopqrstabcdefg',
+    ],
+    (5, 3),
+  ),
+  (
+    'ESC[3;2:3H',
+    '\x1b[3;2:3H',
+    [
+      'abcdefghijklmnopqrst',
+      'bcdefghijklmnopqrsta',
+      'cdefghijklmnopqrstab',
+      'defgXijklmnopqrstabc',
+      'efghijklmnopqrstabcd',
+      'fghijklmnopqrstabcde',
+      'ghijklmnopqrstabcdef',
+      'hijklmnopqrstabcdefg',
+    ],
+    (5, 3),
+  ),
+  (
+    'ESC[2:3;3H',
+    '\x1b[2:3;3H',
+    [
+      'abcdefghijklmnopqrst',
+      'bcdefghijklmnopqrsta',
+      'cdefghijklmnopqrstab',
+      'defgXijklmnopqrstabc',
+      'efghijklmnopqrstabcd',
+      'fghijklmnopqrstabcde',
+      'ghijklmnopqrstabcdef',
+      'hijklmnopqrstabcdefg',
+    ],
+    (5, 3),
+  ),
+  (
+    'ESC[2;3:1H',
+    '\x1b[2;3:1H',
+    [
+      'abcdefghijklmnopqrst',
+      'bcdefghijklmnopqrsta',
+      'cdefghijklmnopqrstab',
+      'defgXijklmnopqrstabc',
+      'efghijklmnopqrstabcd',
+      'fghijklmnopqrstabcde',
+      'ghijklmnopqrstabcdef',
+      'hijklmnopqrstabcdefg',
+    ],
+    (5, 3),
+  ),
+  (
+    'ESC[2:1A',
+    '\x1b[2:1A',
+    [
+      'abcdefghijklmnopqrst',
+      'bcdefghijklmnopqrsta',
+      'cdefghijklmnopqrstab',
+      'defgXijklmnopqrstabc',
+      'efghijklmnopqrstabcd',
+      'fghijklmnopqrstabcde',
+      'ghijklmnopqrstabcdef',
+      'hijklmnopqrstabcdefg',
+    ],
+    (5, 3),
+  ),
+  (
+    'ESC[1;2:1A',
+    '\x1b[1;2:1A',
+    [
+      'abcdefghijklmnopqrst',
+      'bcdefghijklmnopqrsta',
+      'cdefXhijklmnopqrstab',
+      'defghijklmnopqrstabc',
+      'efghijklmnopqrstabcd',
+      'fghijklmnopqrstabcde',
+      'ghijklmnopqrstabcdef',
+      'hijklmnopqrstabcdefg',
+    ],
+    (5, 2),
+  ),
+  (
+    'ESC[2:1;5r',
+    '\x1b[2:1;5r',
+    [
+      'abcdefghijklmnopqrst',
+      'bcdefghijklmnopqrsta',
+      'cdefghijklmnopqrstab',
+      'defgXijklmnopqrstabc',
+      'efghijklmnopqrstabcd',
+      'fghijklmnopqrstabcde',
+      'ghijklmnopqrstabcdef',
+      'hijklmnopqrstabcdefg',
+    ],
+    (5, 3),
+  ),
+  (
+    'ESC[2;5:1r',
+    '\x1b[2;5:1r',
+    [
+      'abcdefghijklmnopqrst',
+      'bcdefghijklmnopqrsta',
+      'cdefghijklmnopqrstab',
+      'defgXijklmnopqrstabc',
+      'efghijklmnopqrstabcd',
+      'fghijklmnopqrstabcde',
+      'ghijklmnopqrstabcdef',
+      'hijklmnopqrstabcdefg',
+    ],
+    (5, 3),
+  ),
+  (
+    'ESC[2;5;1:1r',
+    '\x1b[2;5;1:1r',
+    [
+      'Xbcdefghijklmnopqrst',
+      'bcdefghijklmnopqrsta',
+      'cdefghijklmnopqrstab',
+      'defghijklmnopqrstabc',
+      'efghijklmnopqrstabcd',
+      'fghijklmnopqrstabcde',
+      'ghijklmnopqrstabcdef',
+      'hijklmnopqrstabcdefg',
+    ],
+    (1, 0),
+  ),
+  (
+    'ESC[0:1K',
+    '\x1b[0:1K',
+    [
+      'abcdefghijklmnopqrst',
+      'bcdefghijklmnopqrsta',
+      'cdefghijklmnopqrstab',
+      'defgXijklmnopqrstabc',
+      'efghijklmnopqrstabcd',
+      'fghijklmnopqrstabcde',
+      'ghijklmnopqrstabcdef',
+      'hijklmnopqrstabcdefg',
+    ],
+    (5, 3),
+  ),
+  (
+    'ESC[1;2:1J',
+    '\x1b[1;2:1J',
+    [
+      '',
+      '',
+      '',
+      '    Xijklmnopqrstabc',
+      'efghijklmnopqrstabcd',
+      'fghijklmnopqrstabcde',
+      'ghijklmnopqrstabcdef',
+      'hijklmnopqrstabcdefg',
+    ],
+    (5, 3),
+  ),
+];
+
+/// Modes with a number split by `:`, with whether tmux 3.7 then wrapped text
+/// at the edge and showed the cursor: it skips that mode and sets the others.
+final tmuxColonModeCases = <(String, String, bool, bool)>[
+  ('ESC[?7:1;7l', '\x1b[?7:1;7l', false, true),
+  ('ESC[?7;7:1l', '\x1b[?7;7:1l', false, true),
+  ('ESC[?7:1l', '\x1b[?7:1l', true, true),
+  ('ESC[?25:1;7l', '\x1b[?25:1;7l', false, true),
+  ('ESC[?25;7:1l', '\x1b[?25;7:1l', true, false),
+];
+
+/// Writes [data] one character at a time, as a program's output may arrive.
+void writeByByte(Terminal terminal, String data) {
+  for (final rune in data.runes) {
+    terminal.write(String.fromCharCode(rune));
+  }
+}
+
+List<String> screenOf(Terminal terminal) => [
+  for (var y = 0; y < terminal.viewHeight; y++)
+    terminal.buffer.lines[y].getText().trimRight(),
+];
+
+void main() {
+  group('each colour and style is drawn as tmux draws it', () {
+    for (final (name, before, input, foreground, background, attributes)
+        in tmuxSgrCases) {
+      test(name, () {
+        final terminal = terminalOf(20, 8)..write('$before${input}X');
+
+        expect(styleAt(terminal, 0), (foreground, background, attributes));
+      });
+    }
+  });
+
+  group('a command is read as far as tmux reads it', () {
+    test('23 numbers are all read', () {
+      final terminal = terminalOf(20, 8)..write('\x1b[4m\x1b[${';' * 22}31mX');
+
+      expect(styleAt(terminal, 0), (named(1), none, 0));
+    });
+
+    test('a 24th number drops the command, as in tmux', () {
+      final terminal = terminalOf(20, 8)..write('\x1b[4m\x1b[${';' * 23}31mX');
+
+      expect(styleAt(terminal, 0), (none, none, CellAttr.underline));
+    });
+
+    test('63 bytes of numbers are all read', () {
+      final terminal = terminalOf(20, 8)..write('\x1b[${'0' * 61}31mX');
+
+      expect(styleAt(terminal, 0), (named(1), none, 0));
+    });
+
+    test('a 64th byte of numbers drops the command, as in tmux', () {
+      final terminal = terminalOf(20, 8)..write('\x1b[${'0' * 62}31mX');
+
+      expect(styleAt(terminal, 0), (none, none, 0));
+    });
+
+    test('a number past 2147483647 drops the command, as in tmux', () {
+      final terminal = terminalOf(20, 8)
+        ..write('\x1b[2147483647;31mX\x1b[0m\x1b[2147483648;31mY');
+
+      expect(styleAt(terminal, 0), (named(1), none, 0));
+      expect(styleAt(terminal, 1), (none, none, 0));
+    });
+
+    test('a cursor move with a colon number leaves the cursor, as in tmux', () {
+      final terminal = terminalOf(20, 8)..write('ab\r\ncd\x1b[1;2H\x1b[2:3HX');
+
+      expect(terminal.buffer.lines[0].getText().trimRight(), 'aX');
+      expect((terminal.buffer.cursorX, terminal.buffer.cursorY), (2, 0));
+    });
+
+    test('a command thousands of bytes long, written in small pieces, is read '
+        'once and dropped, and the text after it draws', () {
+      final terminal = terminalOf(20, 8);
+      final parser = EscapeParser(terminal);
+      var written = 0;
+      var mostKept = 0;
+      void write(String chunk) {
+        parser.write(chunk);
+        written += chunk.length;
+        // What the parser has not read past is read again on the next
+        // write: it must stay within one bounded command.
+        final kept = written - parser.tokenEnd;
+        if (kept > mostKept) mostKept = kept;
+      }
+
+      write('\x1b[4m\x1b[');
+      for (var i = 0; i < 2000; i++) {
+        write(';;;;;');
+      }
+      write('31mX');
+
+      expect(mostKept, lessThanOrEqualTo(64));
+      expect(styleAt(terminal, 0), (none, none, CellAttr.underline));
+      expect(terminal.buffer.lines[0].getText().trimRight(), 'X');
+    });
+  });
+
+  group('a command with a colon number does what tmux does', () {
+    for (final (name, input, screen, cursor) in tmuxColonCommandCases) {
+      test(name, () {
+        final terminal = terminalOf(20, 8)..write('$filled${input}X');
+
+        expect(screenOf(terminal), screen);
+        expect((terminal.buffer.cursorX, terminal.buffer.cursorY), cursor);
+      });
+    }
+    for (final (name, input, autoWrap, cursorVisible) in tmuxColonModeCases) {
+      test(name, () {
+        final terminal = terminalOf(20, 8)..write(input);
+
+        expect(
+          (terminal.autoWrapMode, terminal.cursorVisibleMode),
+          (autoWrap, cursorVisible),
+        );
+      });
+    }
+  });
+
+  group('written one character at a time, each sequence draws the same', () {
+    for (final (name, before, input, foreground, background, attributes)
+        in tmuxSgrCases) {
+      test(name, () {
+        final terminal = terminalOf(20, 8);
+        writeByByte(terminal, '$before${input}X');
+
+        expect(styleAt(terminal, 0), (foreground, background, attributes));
+      });
+    }
+    for (final (name, input, screen, cursor) in tmuxColonCommandCases) {
+      test(name, () {
+        final terminal = terminalOf(20, 8);
+        writeByByte(terminal, '$filled${input}X');
+
+        expect(screenOf(terminal), screen);
+        expect((terminal.buffer.cursorX, terminal.buffer.cursorY), cursor);
+      });
+    }
+    for (final (name, input, autoWrap, cursorVisible) in tmuxColonModeCases) {
+      test(name, () {
+        final terminal = terminalOf(20, 8);
+        writeByByte(terminal, input);
+
+        expect(
+          (terminal.autoWrapMode, terminal.cursorVisibleMode),
+          (autoWrap, cursorVisible),
+        );
+      });
+    }
+  });
+
+  group('an OSC or DCS string is read once and bounded as in tmux', () {
+    /// Writes [open], 2000 pieces of 10 bytes, then [close], and returns the
+    /// most the parser left unread after a write: what it would read again.
+    int mostUnread(Terminal terminal, String open, String close) {
+      final parser = EscapeParser(terminal);
+      var written = 0;
+      var mostKept = 0;
+      void write(String chunk) {
+        parser.write(chunk);
+        written += chunk.length;
+        final kept = written - parser.tokenEnd;
+        if (kept > mostKept) mostKept = kept;
+      }
+
+      write(open);
+      for (var i = 0; i < 2000; i++) {
+        write('abcdefghij');
+      }
+      write(close);
+      return mostKept;
+    }
+
+    test('an OSC thousands of bytes long, written in small pieces, is read '
+        'once and sets the title', () {
+      String? title;
+      final terminal = Terminal(
+        maxLines: 100,
+        onTitleChange: (value) => title = value,
+      )..resize(20, 8);
+
+      expect(mostUnread(terminal, '\x1b]2;', '\x07X'), lessThanOrEqualTo(1));
+      expect(title, 'abcdefghij' * 2000);
+      expect(screenOf(terminal)[0], 'X');
+    });
+
+    test('a DCS thousands of bytes long, written in small pieces, is read '
+        'once, and the text after it draws', () {
+      final terminal = terminalOf(20, 8);
+
+      expect(mostUnread(terminal, '\x1bP', '\x1b\\X'), lessThanOrEqualTo(1));
+      expect(screenOf(terminal)[0], 'X');
+    });
+
+    test('an OSC of 1048575 bytes is read, and a 1048576th byte drops it, '
+        'as in tmux', () {
+      final titles = <String>[];
+      final terminal = Terminal(maxLines: 100, onTitleChange: titles.add)
+        ..resize(20, 8);
+      // The bytes after `ESC ]`, `2;` included, counted as UTF-8.
+      terminal.write('\x1b]2;${'a' * 1048573}\x07X');
+      terminal.write('\x1b]2;${'a' * 1048574}\x1b\\Y');
+      terminal.write('\x1b]2;${'\u00e9' * 524286}a\x07');
+      terminal.write('\x1b]2;${'\u00e9' * 524287}\x07Z');
+
+      expect(titles.map((title) => title.length), [1048573, 524287]);
+      expect(screenOf(terminal)[0], 'XYZ');
+    });
+
+    test('an OSC or DCS whose ST is cut between writes ends there', () {
+      String? title;
+      final terminal = Terminal(
+        maxLines: 100,
+        onTitleChange: (value) => title = value,
+      )..resize(20, 8);
+      terminal.write('\x1b]2;title\x1b');
+      terminal.write('\\X\x1bPtmux;\x1b\x1b]11;?\x07\x1b');
+      terminal.write('\\Y');
+
+      expect(title, 'title');
+      expect(screenOf(terminal)[0], 'XY');
+    });
+  });
+}
