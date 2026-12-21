@@ -9,7 +9,7 @@
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { afterAll, afterEach, beforeEach, describe, expect, it, onTestFailed } from 'vitest'
-import { Accounts, copyOf, ENGINES, halves, residentMiB, StepGate, Switching, type Process, type Step } from './harness/accountSwitchEdges.js'
+import { Accounts, copyOf, ENGINES, halves, residentMiB, sameFile, StepGate, Switching, type Process, type Step } from './harness/accountSwitchEdges.js'
 import { LocalClient } from './harness/client.js'
 import { IsolatedDaemon, until } from './harness/daemon.js'
 import { startFleet } from './harness/fleet.js'
@@ -33,6 +33,12 @@ describe.each(ENGINES)('%s: a switch that is cut short', (engine) => {
   })
   afterAll(async () => { await on?.close() })
 
+  /** Codex's conversation is not in `b`'s folder; Claude Code's is the one file both accounts have (#5844). */
+  const notCopied = (): void => {
+    if (engine === 'codex') expect(transcriptOf(engine, on!.b, agent.sessionId)).toBeUndefined()
+    else expect(sameFile(transcriptOf(engine, on!.b, agent.sessionId)!, transcriptOf(engine, on!.a, agent.sessionId)!)).toBe(true)
+  }
+
   describe.each<Process>(['the edge host', 'the whole daemon'])('%s killed', (what) => {
     /** Ended with the switch held [when] its step is written, and [record] is what it left on the disk. */
     const killed = async (when: 'before' | 'after', step: Step, record: object): Promise<void> => {
@@ -49,7 +55,7 @@ describe.each(ENGINES)('%s: a switch that is cut short', (engine) => {
       await on!.back(what)
       await agent.offered()
       expect(agent.record()).toBeUndefined()
-      expect(transcriptOf(engine, on!.b, agent.sessionId)).toBeUndefined()
+      notCopied()
       await agent.tap()
       await agent.goesOn('b', { messages: 1, launches: 1 })
     })
@@ -69,7 +75,8 @@ describe.each(ENGINES)('%s: a switch that is cut short', (engine) => {
       expect(agent.saidIn('b', 'all of it')).toBe(true)
     })
 
-    it('in the middle of the conversation\'s file (copying): the half file is gone, and the choice is there again, which then goes through', async () => {
+    // Claude Code's conversation is not copied: it is one file under both accounts (#5844).
+    it.runIf(engine === 'codex')('in the middle of the conversation\'s file (copying): the half file is gone, and the choice is there again, which then goes through', async () => {
       agent.grow(64)
       await agent.limited()
       const part = `${copyOf(engine, on!.a, on!.b, agent.sessionId)}.harness-part`
@@ -86,7 +93,7 @@ describe.each(ENGINES)('%s: a switch that is cut short', (engine) => {
       await on!.back(what)
       await agent.offered()
       expect(halves(on!.b)).toEqual([])
-      expect(transcriptOf(engine, on!.b, agent.sessionId)).toBeUndefined()
+      notCopied()
       await agent.tap()
       await agent.goesOn('b', { messages: 1, launches: 1 })
     })
@@ -204,7 +211,7 @@ describe.each(ENGINES)('%s: a switch that is cut short', (engine) => {
 
 describe('in an edge host with 128 MiB of heap', () => {
   it.each(ENGINES)('%s: a 100 MB conversation and a 200 MB setup go along: the host goes on answering, is started once, and holds 64 MiB more at most', async (engine) => {
-    const on = await Accounts.on(engine, { env: { HARNESSD_SERVICE_HEAP_LIMIT_MIB: '128' }, made: true })
+    const on = await Accounts.on(engine, { env: { HARNESSD_SERVICE_HEAP_LIMIT_MIB: '128' } })
     onTestFailed(() => { console.log(`---- daemon log\n${on.d.log().split('\n').slice(-200).join('\n')}`) })
     try {
       const agent = await Switching.begin(on)
