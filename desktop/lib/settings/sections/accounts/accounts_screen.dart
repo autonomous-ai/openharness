@@ -1,12 +1,10 @@
 import 'dart:async';
 
-import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 
 import '../../../accounts/account_lines.dart';
 import '../../../accounts/accounts_controller.dart';
 import '../../../accounts/accounts_models.dart';
-import '../../../core/desktop_window.dart';
 import '../../../state/app_state.dart';
 import 'account_menu.dart';
 import 'accounts_section.dart';
@@ -105,11 +103,10 @@ class _AccountsScreenState extends State<AccountsScreen> {
 
   Future<({String? id, String? error})> _add(
     AccountsComputer computer,
-    AccountEngine engine, {
-    String? path,
-  }) async {
+    AccountEngine engine,
+  ) async {
     setState(() => _adding = (computer.id, engine));
-    final added = await _accounts.add(computer.id, engine, path: path);
+    final added = await _accounts.add(computer.id, engine);
     if (mounted) setState(() => _adding = null);
     return added;
   }
@@ -148,17 +145,6 @@ class _AccountsScreenState extends State<AccountsScreen> {
     return null;
   }
 
-  Future<String?> _pickFolder(
-    AccountsComputer computer,
-    AccountEngine engine,
-  ) async {
-    final path = await whileNativePicker(
-      () => getDirectoryPath(confirmButtonText: 'Add'),
-    );
-    if (path == null || !mounted) return null;
-    return (await _add(computer, engine, path: path)).error;
-  }
-
   /// An error of `Add account`, or of the sign-in the page began, is said beside that button.
   Future<void> _fromButton(
     AccountsComputer computer,
@@ -176,17 +162,10 @@ class _AccountsScreenState extends State<AccountsScreen> {
     void start(Future<String?> Function() start) =>
         unawaited(_fromButton(computer, engine, start));
     return AddAccount(
-      offered: accounts.offered,
       enabled: _adding == null,
       adding: _adding == place,
       error: _error?.$1 == place ? _error!.$2 : null,
       onSignIn: () => start(() => _signIn(computer, engine)),
-      onFolder: (folder) => start(
-        () async => (await _add(computer, engine, path: folder.path)).error,
-      ),
-      onPickFolder: computer.here
-          ? () => start(() => _pickFolder(computer, engine))
-          : null,
     );
   }
 

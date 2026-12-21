@@ -63,6 +63,8 @@ void main() {
       ('unsure', SwitchWhy.unsure),
       ('stopped', SwitchWhy.stopped),
       ('no_room', SwitchWhy.noRoom),
+      ('history_apart', SwitchWhy.historyApart),
+      ('not_ready', SwitchWhy.notReady),
     ]) {
       expect(_agent({'show': 'refused', 'why': said}).accountState!.why, why);
     }

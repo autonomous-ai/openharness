@@ -66,7 +66,6 @@ Map<String, dynamic> _list(
       'engine': 'claude',
       'accounts': accounts,
       'newAgents': 'default',
-      'offered': <Object?>[],
       'notHere': notHere,
     },
   ],
@@ -266,9 +265,6 @@ void main() {
               },
             ],
             'newAgents': 'work',
-            'offered': [
-              {'path': '/made/up', 'label': '.claude-old'},
-            ],
             'sameAsDefault': 'work',
             'notHere': [
               {
@@ -313,10 +309,6 @@ void main() {
         ],
       );
       expect((claude.newAgents, claude.sameAsDefault), ('work', 'work'));
-      expect(
-        (claude.offered.single.path, claude.offered.single.label),
-        ('/made/up', '.claude-old'),
-      );
       final there = claude.notHere.single;
       expect(
         (there.key, there.number, there.name, there.computers.single),
@@ -421,9 +413,6 @@ void main() {
                   ],
                 ),
             ],
-            'offered': [
-              for (final i in many) {'path': '/made/up/$i'},
-            ],
             'notHere': [
               for (final i in many)
                 {'key': 'k$i', 'computers': List.filled(1000, 'book')},
@@ -434,7 +423,6 @@ void main() {
       for (final length in [
         claude.accounts.length,
         claude.accounts.first.usage!.windows.length,
-        claude.offered.length,
         claude.notHere.length,
         claude.notHere.first.computers.length,
       ]) {
@@ -1300,22 +1288,6 @@ void main() {
         });
       });
     });
-
-    test(
-      'by its folder is asked with the path alone, and a refusal says so',
-      () async {
-        final f = _Fixture();
-        final added = f.controller.add(
-          'studio',
-          AccountEngine.codex,
-          path: '/made/up',
-        );
-        expect(f.asked.single.payload, {'engine': 'codex', 'path': '/made/up'});
-        await f.answer(0, {'error': 'TOO_MANY'});
-        expect((await added).error, isNotNull);
-        expect(f.asked, hasLength(1));
-      },
-    );
   });
 
   group('an account removed', () {

@@ -1211,8 +1211,9 @@ menu, and a press does what it said as it was pressed. With the arrows mark: `Sw
 that went through asks nothing, so the line goes. A switch that was not made says why, such as `Send or clear your
 text first`, with `Switch to Work` and `Not now`. Where more background commands run
 than the line had said, it asks again in the first one's words, limit and all. `Work
-already has another copy of this conversation` has `Not now` alone, as a switch would
-be refused again; `Claude Code can't continue this conversation on Work` has `Go back to
+already has another copy of this conversation` and `Work keeps its history on another
+disk. Still on Personal.` have `Not now` alone, as a switch would be refused again; `Work isn't ready yet. Try again.`
+(its history is linked at the next try) keeps `Switch to Work`; `Claude Code can't continue this conversation on Work` has `Go back to
 Personal`. A Codex agent is offered no switch yet
 (`AccountEngine.switchesAgents`): its limit's line has `Not now` alone, and what its
 computer says of a switch asked elsewhere still shows, with `Go back to Personal`
@@ -1276,7 +1277,8 @@ secondary tabular figures; with none, nothing. While the page is open, each chan
 an agent's account on a computer asks that computer for the count alone.
 
 Under `This machine`, each engine has its heading with `Add account` at the right,
-then System default, the count and Search, and the added accounts, which a grip on
+which starts a sign-in at once (an account comes by a sign-in alone, never from a
+folder), then System default, the count and Search, and the added accounts, which a grip on
 the left drags into order. One alone has no grip, nor do rows a search found. ⋯ is
 `Use`, for new agents on that computer, where the account isn't in use and could
 be, `Rename`, `Sign in again`, `Move up` and `Move down`, which order as the drag
