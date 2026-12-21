@@ -362,7 +362,8 @@ describe('Claude Code signed in from Chat UI', () => {
     expect(logged).toEqual([])
   })
 
-  it('refuses the opaque page when BROWSER was handed nothing, naming neither page', async () => {
+  // Nothing was refused there: no page came, so the person is not sent looking for a wrong one (#5844).
+  it('says Claude Code opened no page when BROWSER was handed nothing beside the opaque one, naming neither page', async () => {
     logged.length = 0
     const f = fakeLogin(null)
     let now = 0
@@ -374,20 +375,21 @@ describe('Claude Code signed in from Chat UI', () => {
     expect(await signIns.read({ operationId: 'op1', engine: 'claude' })).toMatchObject({ state: 'starting' })
     now = OPAQUE_PAGE_WAIT_MS
     const answer = await signIns.read({ operationId: 'op1', engine: 'claude' })
-    expect(answer).toEqual({ error: 'SIGN_IN_FAILED', detail: 'That sign-in page isn\'t Claude\'s. Try again.' })
+    expect(answer).toEqual({ error: 'SIGN_IN_FAILED', detail: 'Claude Code did not open its sign-in page. Try again.' })
     expect(f.end).toHaveBeenCalledTimes(1)
-    expect(logged).toEqual(['[engine-sign-in] claude · page refused · unconfirmed'])
+    expect(logged).toEqual(['[engine-sign-in] claude · no page from BROWSER'])
   })
 
-  it('refuses the opaque page at once from a login whose BROWSER is not read', async () => {
+  it('says at once that Claude Code opened no page from a login whose BROWSER is not read', async () => {
     logged.length = 0
     const f = fakeLogin(false)
     const signIns = signInsOf(() => f.login, vi.fn(), () => 0)
     await signIns.read({ operationId: 'op1', engine: 'claude' })
     f.child.stdout.write(OPAQUE_OUTPUT)
     await tick()
-    expect(await signIns.read({ operationId: 'op1', engine: 'claude' })).toMatchObject({ error: 'SIGN_IN_FAILED' })
-    expect(logged).toEqual(['[engine-sign-in] claude · page refused · unconfirmed'])
+    expect(await signIns.read({ operationId: 'op1', engine: 'claude' }))
+      .toEqual({ error: 'SIGN_IN_FAILED', detail: 'Claude Code did not open its sign-in page. Try again.' })
+    expect(logged).toEqual(['[engine-sign-in] claude · no page from BROWSER'])
   })
 
   it.each([
