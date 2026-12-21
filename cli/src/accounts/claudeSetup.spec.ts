@@ -146,9 +146,11 @@ describe('Claude Code\'s folders', () => {
     mkdirSync(dirname(recordFile()), { recursive: true })
     writeFileSync(recordFile(), JSON.stringify({ files: { 'plugins/cache/market/tool/1.0.0/a.md': { hash, size, time } },
       merged: { 'plugins/installed_plugins.json': { size: 1, time: 1, withKey: 0, hashes: {} } } }))
+    const before = readdirSync(source, { recursive: true }).sort()
     expect(await prepare()).toEqual({ changed: 1, left: 0 })
     expect(realpathSync(join(home, 'plugins'))).toBe(realpathSync(join(source, 'plugins')))
     expect(readdirSync(home)).toEqual(['plugins'])
+    expect(readdirSync(source, { recursive: true }).sort()).toEqual(before)
   })
 })
 
