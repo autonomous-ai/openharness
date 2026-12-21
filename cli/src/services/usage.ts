@@ -130,7 +130,7 @@ export function startUsage(core: CoreApi, deps: UsageDeps = DEPS): ServiceReques
     // With a profile it answers for that one account only, and only to the machine's owner. A guest never asks: its
     // policy refuses usage_read (core/guestPolicy.ts).
     usage_read: internalOnThrow('usage_read', async (payload, asker) => {
-      const { profile: wanted, fresh } = payload as { profile?: { engine?: unknown; id?: unknown }; fresh?: unknown }
+      const { profile: wanted, fresh, known } = payload as { profile?: { engine?: unknown; id?: unknown }; fresh?: unknown; known?: unknown }
       let only: Wanted = {}
       if (wanted) {
         if (!asker.owner) return { error: 'OWNER_REQUIRED' }
@@ -145,11 +145,12 @@ export function startUsage(core: CoreApi, deps: UsageDeps = DEPS): ServiceReques
       const signedIn = (engine: UsageProviderId) =>
         keys[home(engine) === undefined ? profileId(core.daemon.machineId(), engine, 'default') : String(wanted!.id)]
       // Asked by account (the accounts' list, its Refresh, a switch's pick), with no recent report, Claude Code itself is
-      // asked: never on the plain read, which the models menu and the phone ask often.
+      // asked: never on the plain read, which the models menu and the phone ask often, nor by what is `known` (a stop at a
+      // limit, whose offer must not wait for it).
       const claude = async (launch: NodeJS.ProcessEnv): Promise<UsageReading> => {
         const configDir = home('claude') ?? launch.CLAUDE_CONFIG_DIR
         const reading = claudeReading(readClaudeReport(core.dataDir, configDir), signedIn('claude'), deps.now())
-        if (!wanted || reading.outcome === 'answered') return reading
+        if (!wanted || known === true || reading.outcome === 'answered') return reading
         const read = await deps.claude({ configDir, env: launch, fresh: fresh === true })
         return read.ok ? claudeReading(read.report, signedIn('claude'), deps.now()) : reading
       }

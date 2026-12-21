@@ -22,6 +22,8 @@ export type Restarted =
   | { refused: 'working' | 'asks' | 'draft' | 'commands' | 'changed' | 'unsupported' | 'other' }
 
 /** Each rejects when the daemon can't be asked. */
+export type UsageAsked = 'fresh' | 'known'
+
 export interface CoreDoor {
   look(row: AgentView): Promise<Look>
   /** The first look that is neither `working` nor `unreadable`. It ends with [signal]. WATCHES at once: one more waits its turn. */
@@ -48,8 +50,9 @@ export interface CoreDoor {
   /** `path`: as it is linked now. */
   link(engine: AccountEngine, path: string): Promise<{ path: string } | { error: 'INVALID_PATH' | 'NOT_FOUND' }>
   /** The last report's windows, and whose they are: null when there is none, or nobody is known. It starts no Claude Code. */
-  /** [fresh]: not what was read of it minutes ago (a Refresh of that account). */
-  usage(engine: AccountEngine, id: string, fresh?: boolean): Promise<{ key: string; windows: UsageWindow[] } | null>
+  /** [asked]: `fresh`, not what was read of it minutes ago (a Refresh of that account); `known`, what is known now, with no
+   *  Claude Code asked (a stop at a limit, which must not wait for its /usage). */
+  usage(engine: AccountEngine, id: string, asked?: UsageAsked): Promise<{ key: string; windows: UsageWindow[] } | null>
   /** Ends every sign-in into an added account's folder, whoever began it. Once it resolves their processes are gone. */
   endSignIn(id: string): Promise<void>
   /** How the last sign-in into the account [id]'s folder stands. Rejects when that can't be told. */
@@ -329,8 +332,8 @@ export function createCoreDoor(connect: (asked?: Asked) => Promise<Daemon> = (as
       if (typeof linked !== 'string') throw refusal(error, `Harness did not link the ${engine} folder.`)
       return { path: linked }
     },
-    async usage(engine, id, fresh) {
-      const askUsage = () => ask('usage_read', { profile: { engine, id }, ...fresh ? { fresh } : {} })
+    async usage(engine, id, asked) {
+      const askUsage = () => ask('usage_read', { profile: { engine, id }, ...asked ? { [asked]: true } : {} })
       let answer = await askUsage()
       if (answer.error === 'SERVICE_UNAVAILABLE') {
         await wait(AGAIN_MS)
