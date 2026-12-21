@@ -162,7 +162,8 @@ class _Fixture {
   _Daemon get daemon => _daemon!;
 
   /// An agent of this computer's whose account is [show], from System default to Work.
-  Future<void> agent(String id, String show) async {
+  /// [id]'s frame, with its account's row [show]n, or none: a switch that went through is sent as no row (#5852).
+  Future<void> agent(String id, String? show) async {
     await app.handleEventForTest('m', {
       'type': 'agent_synced',
       'payload': {
@@ -171,7 +172,8 @@ class _Fixture {
           'name': id,
           'engine': 'claude',
           'terminal': {'available': true},
-          'accountState': {'show': show, 'from': 'default', 'to': 'work'},
+          if (show != null)
+            'accountState': {'show': show, 'from': 'default', 'to': 'work'},
         },
       },
     });
@@ -316,18 +318,23 @@ void main() {
       await f.show();
       expect(find.text('Moving 2 agents'), findsOneWidget);
       expect(f.daemon.leftAsked, 0, reason: 'the list said it');
-      f.daemon.left = 1;
-      await f.agent('a1', 'moved');
+      await f.agent('a1', 'moving');
       expect(f.daemon.leftAsked, 1);
+      expect(find.text('Moving 2 agents'), findsOneWidget);
+      // Its switch went through: its row goes.
+      f.daemon.left = 1;
+      await f.agent('a1', null);
+      expect(f.daemon.leftAsked, 2);
       expect(find.text('Moving 1 agent'), findsOneWidget);
       expect(find.text('Moving 2 agents'), findsNothing);
+      await f.agent('a2', 'moving');
       f.daemon.left = 0;
-      await f.agent('a2', 'moved');
-      expect(f.daemon.leftAsked, 2);
+      await f.agent('a2', null);
+      expect(f.daemon.leftAsked, 4);
       expect(find.textContaining('Moving'), findsNothing);
       // The same state again is no change.
-      await f.agent('a2', 'moved');
-      expect(f.daemon.leftAsked, 2);
+      await f.agent('a2', null);
+      expect(f.daemon.leftAsked, 4);
     },
   );
 
@@ -340,9 +347,9 @@ void main() {
       await f.agent('a1', 'moving');
       expect(f.daemon.leftAsked, 1);
       for (final (agent, show) in [
-        ('a1', 'moved'),
+        ('a1', null),
         ('a2', 'moving'),
-        ('a2', 'moved'),
+        ('a2', null),
       ]) {
         await f.agent(agent, show);
       }
@@ -361,7 +368,8 @@ void main() {
     expect(find.text('Moving 2 agents'), findsOneWidget);
     await f.show(const SizedBox());
     expect(find.text('Moving 2 agents'), findsNothing);
-    await f.agent('a1', 'moved');
+    await f.agent('a1', 'moving');
+    await f.agent('a1', null);
     expect(f.daemon.leftAsked, 0);
   });
 

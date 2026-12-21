@@ -517,7 +517,6 @@ class EngineAccounts {
           engine: engine,
           accounts: accounts,
           newAgents: newAgents,
-          offered: offered,
           sameAsDefault: sameAsDefault,
           notHere: notHere,
           left: left,
