@@ -451,11 +451,11 @@ describe('where new agents start', () => {
     it('on: skips the account in use while it is at its limit, which stays in use, and is back at its reset', async () => {
       const service = await two(true)
       await service.ask('accounts_sync', { at: now, cooldowns: [limit(X)] }, AWAY)
-      expect(claude(await start(service))).toEqual({ engine: 'claude', newAgents: idOf('spare'), newAgentsHome: join(home, 'spare') })
+      expect(claude(await start(service))).toEqual({ engine: 'claude', newAgents: idOf('spare'), newAgentsHome: join(places(), 'spare') })
       const shown = await list(service)
       expect([shown.newAgents, rows(shown, 'inUse').flat()]).toEqual([idOf('spare'), [false, true, false]])
       now += HOUR + MINUTE
-      expect(claude(await start(service))).toEqual({ engine: 'claude', newAgents: idOf('work'), newAgentsHome: join(home, 'work') })
+      expect(claude(await start(service))).toEqual({ engine: 'claude', newAgents: idOf('work'), newAgentsHome: join(places(), 'work') })
       expect((await list(service)).newAgents).toBe(idOf('work'))
     })
 
@@ -2537,9 +2537,9 @@ describe('an agent that stops at its limit', () => {
       })
 
       it('on: the agent at its limit goes on under the next account with no tap, and is told to go on once', async () => {
-        const id = await stopsThere()
-        await soon(() => expect(last()).toEqual({ show: 'moved', stop: id, from: idOf('work'), to: idOf('spare') }))
-        expect([restarts.map(({ home: to, commandsMayEnd }) => [to, commandsMayEnd]), said, await choices(service)]).toEqual([[[join(home, 'spare'), 0]], [said1], []])
+        await stopsThere()
+        await isMoved()
+        expect([restarts.map(({ home: to, commandsMayEnd }) => [to, commandsMayEnd]), said, await choices(service)]).toEqual([[[join(places(), 'spare'), 0]], [said1], []])
         expect(service.published.map(([, fields]) => fields.accountState?.show)).not.toContain('choice')
         await soon(() => expect(autoEnds()).toEqual(['account_switch_claude_auto_done']))
       })
@@ -2559,8 +2559,8 @@ describe('an agent that stops at its limit', () => {
       })
 
       it('its next account at its limit too is a new stop, and the chain ends there: none is picked again', async () => {
-        const id = await stopsThere()
-        await soon(() => expect(last()).toMatchObject({ show: 'moved', stop: id }))
+        await stopsThere()
+        await isMoved()
         usage.spare = { key: Y, windows: [room(100)] }
         const later = Date.now() + 1_000
         appendFileSync(agent.transcriptPath!, refused(later).split('\n').filter((line) => !line.includes('"type":"user"')).join('\n'))
@@ -2608,7 +2608,13 @@ describe('an agent that stops at its limit', () => {
           return service
         }
         const limitOf = (key: string, at = Date.now()) => ({ engine: 'claude', key, window: 'five_hour', until: at + HOUR, hitAt: at - MINUTE })
-        const moved = (n: number) => ['member-' + n, { accountState: { show: 'moved', from: idOf('work'), to: idOf('spare') } }]
+        /** It moved, and its row says nothing of that once it went through (#5852): it showed it moving, and shows no row since. */
+        const moved = (...ns: number[]) => soon(() => {
+          for (const n of ns) {
+            const shown = service.published.filter(([agentId]) => agentId === `member-${n}`).map(([, fields]) => fields.accountState?.show)
+            expect([shown.includes('moving'), shown.at(-1)]).toEqual([true, undefined])
+          }
+        })
         const left = async (): Promise<number> => (await list(service)).left
 
         it('a limit another computer tells of moves them one after another, silently, and the list says how many are left', async () => {
@@ -2622,9 +2628,9 @@ describe('an agent that stops at its limit', () => {
           // The count alone, for a window that shows it as agents move: no engine is asked anything for it.
           expect(await service.ask('accounts_list', { left: true })).toEqual({ engines: [{ engine: 'claude', left: 2 }, { engine: 'codex', left: 0 }] })
           go()
-          await soon(() => expect(service.published).toEqual(expect.arrayContaining([moved(1), moved(2)])))
+          await moved(1, 2)
           expect([restarts.map(({ row: { agentId }, home: to }) => [agentId, to]), said, await left()])
-            .toEqual([[['member-1', join(home, 'spare')], ['member-2', join(home, 'spare')]], [], 0])
+            .toEqual([[['member-1', join(places(), 'spare')], ['member-2', join(places(), 'spare')]], [], 0])
           await soon(() => expect(autoEnds()).toEqual(['account_switch_claude_auto_done', 'account_switch_claude_auto_done']))
         })
 
@@ -2632,12 +2638,12 @@ describe('an agent that stops at its limit', () => {
           looks = { 'member-1': { ...IDLE, state: 'working' } }
           await crew()
           await service.ask('accounts_sync', { at: Date.now(), cooldowns: [limitOf(X)] }, AWAY)
-          await soon(() => expect(service.published).toContainEqual(moved(2)))
+          await moved(2)
           await settled()
           expect([restarts.map(({ row: { agentId } }) => agentId), await left()]).toEqual([['member-2'], 1])
           looks = {}
           lines.findLast(({ agentIds }) => agentIds.includes('member-1'))!.tell('member-1', 'turn_ended')
-          await soon(() => expect(service.published).toContainEqual(moved(1)))
+          await moved(1)
           expect(said).toEqual([])
         })
 
@@ -2650,7 +2656,7 @@ describe('an agent that stops at its limit', () => {
           expect(restarts).toEqual([])
           clock += 11 * MINUTE
           service.tell({ kind: 'running', session: team[0] })
-          await soon(() => expect(service.published).toEqual(expect.arrayContaining([moved(1), moved(2)])))
+          await moved(1, 2)
           expect(said).toEqual([])
         })
 
@@ -2672,7 +2678,7 @@ describe('an agent that stops at its limit', () => {
           // Nothing tells this computer: the account is asked before the next move.
           switchOn = false
           go()
-          await soon(() => expect(service.published).toContainEqual(moved(1)))
+          await moved(1)
           await settled()
           expect([restarts.length, await left()]).toEqual([1, 0])
         })
