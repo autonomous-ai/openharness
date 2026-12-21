@@ -85,21 +85,6 @@ def imports_from(root, sources, within):
 
 # A named import's names when each is a type, `{ type A, type B as C }`: the import is erased with them.
 TYPE_NAMES = r"\{\s*type\s+[\w$]+(?:\s+as\s+[\w$]+)?(?:\s*,\s*type\s+[\w$]+(?:\s+as\s+[\w$]+)?)*\s*,?\s*\}"
-# What a test file runs by a relative path: a static import but `import type` and one whose names are all types, an
-# `import('...')` but inside `typeof`, a `vi.importActual('...')`, which runs the real module vitest.setup.ts stands in
-# for, and a `new URL('...', import.meta.url)` its child process loads. A type is erased and runs nothing.
-SPEC_IMPORT = re.compile(r"""(?m)^\s*import(?!\s+type\s)(?!\s*""" + TYPE_NAMES + r"""\s*from\b)"""
-                         r"""\s+[^'"]*?\bfrom\s+['"](\.{1,2}/[^'"]+)['"]"""
-                         r"""|^\s*import\s+['"](\.{1,2}/[^'"]+)['"]"""
-                         r"""|(?<!typeof )\b(?:import|vi\.importActual(?:<[^>]*>)?)\s*\("""
-                         r"""\s*['"](\.{1,2}/[^'"]+)['"]"""
-                         r"""|\bnew URL\(\s*['"](\.{1,2}/[^'"]+)['"]\s*,\s*import\.meta\.url""")
-# A re-export by a relative path, `export { a } from './x.js'` or `export * from './x.js'`: it loads the module as an
-# import does. `export type` and one whose names are all types are erased.
-RUNTIME_REEXPORT = re.compile(r"""(?m)^\s*export(?!\s+type\s)(?!\s*""" + TYPE_NAMES + r"""\s*from\b)"""
-                              r"""\s+[^'"]*?\bfrom\s+['"](\.{1,2}/[^'"]+)['"]""")
-
-
 # A relative path as a literal: quoted, or in backticks with no `${`, which a dynamic import may take.
 RELATIVE_LITERAL = r"""(?:'(\.{1,2}/[^']+)'|"(\.{1,2}/[^"]+)"|`(\.{1,2}/(?:[^`$]|\$(?!\{))+)`)"""
 # Where a statement may start: a line, or after `;`, `}` or `*/` on one.
@@ -107,8 +92,11 @@ STATEMENT = r"""(?:^|[;}]|\*/)\s*"""
 # An import or export clause, `a, { b, c as d }` or `* as e`: at most one brace group, so a match does not run on
 # from an earlier statement into a type-only import.
 CLAUSE = r"""[^'"`;(){}=]*?(?:\{[^'"`;(){}=]*\}[^'"`;(){}=]*?)?"""
-# What a file loads by a relative path when run, for runtime_imports: SPEC_IMPORT's and RUNTIME_REEXPORT's forms, with
-# a statement that does not start its line, no space before a brace or quote, and a dynamic import in backticks.
+# What a file loads by a relative path when run: a static import or re-export (`export { a } from`, `export * from`)
+# but a type-only one (`import type`, `export type`, or one whose names are all types), which is erased and runs
+# nothing; an import() of a literal but inside `typeof`; a vi.importActual(), which runs the real module vitest.setup.ts
+# stands in for; and a `new URL('...', import.meta.url)` a child process loads. A statement may follow another on its
+# line, with no space before a brace or quote.
 LOADED = re.compile(r"""(?m)""" + STATEMENT + r"""(?:import|export)(?!\s+type\s)(?!\s*""" + TYPE_NAMES
                     + r"""\s*from\b)\b\s*""" + CLAUSE + r"""\bfrom\s*""" + RELATIVE_LITERAL
                     + r"""|""" + STATEMENT + r"""import\s*""" + RELATIVE_LITERAL
@@ -190,7 +178,7 @@ def windows_spec_imports(root):
     for spec in sorted(path for path in tests
                        if any(entry.lower() in posixpath.relpath(path, "cli").lower() for entry in filters)):
         found = set()
-        for groups in SPEC_IMPORT.findall((root / spec).read_text()):
+        for groups in LOADED.findall((root / spec).read_text()):
             path = imported(root, spec, next(group for group in groups if group))
             if path in tracked and path not in tests:
                 found.add(path)
