@@ -2386,6 +2386,8 @@ describe('an agent that stops at its limit', () => {
           await soon(() => expect(restarts).toHaveLength(1))
           await settled()
           expect([restarts.length, await left()]).toEqual([1, 2])
+          // The count alone, for a window that shows it as agents move: no engine is asked anything for it.
+          expect(await service.ask('accounts_list', { left: true })).toEqual({ engines: [{ engine: 'claude', left: 2 }, { engine: 'codex', left: 0 }] })
           go()
           await soon(() => expect(service.published).toEqual(expect.arrayContaining([moved(1), moved(2)])))
           expect([restarts.map(({ row: { agentId }, home: to }) => [agentId, to]), said, await left()])

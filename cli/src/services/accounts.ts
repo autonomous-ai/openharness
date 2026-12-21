@@ -744,7 +744,9 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     ...own('accounts_list', (payload, _, closed) => payload.labels === true
       ? payload.start !== undefined ? asks.start(payload, closed)
         : payload.agents === undefined ? labels.answer(payload) : events.answer(payload, closed)
-      : payload.agentId !== undefined ? accountOn(payload.agentId) : payload.newAgents === true ? newAgents() : list(payload.refresh)),
+      : payload.agentId !== undefined ? accountOn(payload.agentId) : payload.newAgents === true ? newAgents()
+        // How many the automatic setting still moves, for a window that shows it as they go: from memory, no engine asked.
+        : payload.left === true ? { engines: ENGINES.map((engine) => ({ engine, left: automatic.left(engine) })) } : list(payload.refresh)),
     ...own('accounts_update', update),
     ...own('accounts_add', add),
     ...own('accounts_remove', remove),
