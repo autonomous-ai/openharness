@@ -1,6 +1,6 @@
 # What windows.yml's specs import that no other rule of scripts/ci-plan.py selects windows-e2e for (its
 # WINDOWS_SPEC_IMPORTS), one path a line, sorted. A spec's direct imports only, but types, and what it loads by new URL.
-# scripts/tests/test_ci_plan.py walks the specs and names each path to add or remove.
+# test_ci_plan walks the specs and names each path to add or remove.
 cli/e2e/harness/fakeEngineAccounts.mjs
 cli/scripts/lib/claudePluginBundle.mjs
 cli/src/agentClient/ensure.ts
