@@ -312,7 +312,7 @@ and dark, each section against its own images,
 `test/goldens/elements/<section>-{light,dark}.png`, so a pull request that
 changes one element changes only its section's images: `about`, `browser-setup`,
 `browser-settings`, `browser-pane`, `desk-sync`, `device-app`, `device-max`, `harness-eye`, `pane-area`, `pane-list`, `pane-marks`, `share`,
-`agent-messages`, `copied-chip`, `share-button`, `notification-inbox`, `connections-card`, `clone-pane`, `close-children`, `accounts`, `account-note` and
+`agent-messages`, `copied-chip`, `share-button`, `notification-inbox`, `connections-card`, `clone-pane`, `close-children`, `accounts`, `footer`, `account-note` and
 `models-accounts`.
 Words are left out of the comparison, since macOS and Linux smooth their edges differently; outside them
 at most 38 pixels of a section's image may differ, so a lost element fails. A
@@ -1337,7 +1337,7 @@ is gone the figure is `—`, and the tooltip says `Work's folder is gone.` Color
 provider artwork. Omit an engine nobody is signed in to. Compact widths preserve whole account controls
 and expose overflow through `+N`.
 
-Where this computer has 2 or more accounts of an engine, its control shows each one's percent:
+Where this computer has 2 or more accounts of an engine, its control shows each one's percent (gallery `footer`):
 `[Claude] 94% · 65% · 100% · 1%`. The one new agents use comes first in the bar's ink; the others follow
 in the order of Settings ▸ Accounts, quieter, with the same amber and red; `—` for one with no reading. The
 same account in a second folder counts once. At most 4 figures, then `+2`. The bar shows no age there (it
@@ -1346,16 +1346,19 @@ named as the Models picker names it. A click opens the accounts menu, as for one
 has no room for every figure, each engine keeps its first alone; only then do engines go under `+N`. One
 account, the one in use with its folder gone, and a computer that has not told its accounts read as above.
 
-**The focused pane's account** (gallery `accounts`) — first in the context at the right, before the machine:
+**The focused pane's account** (gallery `accounts` and `footer`) — first in the context at the right, before the machine:
 `Work 65%`, the account as its pane and buttons name it (`System default`, never an email) and what is used of
 its tightest window, in the context's face, ink and joins; Powerline themes give it its own segment, the
 machine's colours turned round. The percent has the footer's colours; with no reading, the name alone. The
-tooltip has the windows and resets, as a subscription icon's has, and a screen reader hears `Work, 65% used`.
+tooltip has the windows and resets, as a subscription icon's has; a screen reader hears `Work, 65% used`, then
+the tooltip.
 A click opens the Models picker for that pane. Only for the person's own Claude Code or Codex pane whose
 computer has 2 or more accounts of that engine; a Codex one only shows, as no switch is offered yet. Nothing
 for other engines, a terminal, someone else's agent, an older Harness, or before its computer has said which
 account it is: never the previous pane's. It is asked once as a pane gets the focus and again only when the
-pane's folder or conversation changes, as after a switch; the Models picker uses the same answer. A narrow
+pane's folder or conversation changes, as after a switch; the Models picker uses the same answer. A computer
+that didn't answer is asked again at the pane's next focus or the picker's next open, and once when it connects
+again while its pane has the focus; never on a timer, one question on its way per agent. A narrow
 window drops the percent first and keeps the name, then shortens as below.
 
 **Accounts menu** (`WorkspaceAccountsMenu`; gallery `accounts`) — a click on a subscription opens its

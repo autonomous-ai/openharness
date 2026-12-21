@@ -5,6 +5,7 @@ library;
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show SemanticsAction;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/auth/auth_session.dart';
@@ -82,6 +83,9 @@ class _Computer extends WsConn {
   /// The account each agent was last opened on.
   final openedOn = <String, String?>{};
 
+  /// Each agent as its last frame told it, which its list says after a reconnect too.
+  final agents = <String, _Json>{};
+
   /// Not for a Harness from before, which answers that with its list.
   bool says = true;
 
@@ -90,6 +94,9 @@ class _Computer extends WsConn {
 
   /// Holds its word on that, when set.
   Completer<void>? locating;
+
+  /// Why it can't say that now, as a computer that doesn't answer: none when set to null.
+  String? fails;
 
   @override
   bool get isReady => true;
@@ -103,11 +110,26 @@ class _Computer extends WsConn {
     _Json payload = const {},
     Duration timeout = const Duration(seconds: 20),
   }) async {
+    if (type == 'agents_list') return {'agents': agents.values.toList()};
+    if (type == 'terminal_capabilities') {
+      return {
+        'protocolVersion': TerminalSession.protocolVersion,
+        'backend': 'tmux',
+        'available': true,
+      };
+    }
     if (!type.startsWith('accounts_')) return const {};
     if (type == 'accounts_choices') return const {'choices': <Object?>[]};
     if (type == 'accounts_list' && payload.containsKey('agentId')) {
       located.add(payload['agentId']);
       await locating?.future;
+      if (fails case final code?) {
+        throw WsRequestFailure(
+          responseType: 'accounts_list_result',
+          code: code,
+          payload: {'error': code},
+        );
+      }
       if (says) {
         final agent = '${payload['agentId']}';
         if (!openedOn.containsKey(agent)) {
@@ -270,21 +292,20 @@ class _Window {
         [...on.claude, ...on.codex].any((each) => each['id'] == its)
         ? its
         : null;
+    final agent = on.agents[id] = {
+      'id': id,
+      'name': 'Builder $id',
+      'engine': engine,
+      'terminal': {'available': true},
+      if (account != 'default')
+        '${engine}Home': _folder(account)
+      else if (engine == 'codex')
+        'codexHome': '/made/up/.codex',
+      'accountState': ?says,
+    };
     await app.handleEventForTest(on.machineId, {
       'type': 'agent_synced',
-      'payload': {
-        'agent': {
-          'id': id,
-          'name': 'Builder $id',
-          'engine': engine,
-          'terminal': {'available': true},
-          if (account != 'default')
-            '${engine}Home': _folder(account)
-          else if (engine == 'codex')
-            'codexHome': '/made/up/.codex',
-          'accountState': ?says,
-        },
-      },
+      'payload': {'agent': agent},
     });
     await settle();
   }
@@ -421,14 +442,17 @@ void main() {
             'Work 4%  Mac Studio',
           );
         } else {
-          // A button named by what it says; its tooltip has the windows.
+          // A button named by what it says; its tooltip has the windows, and a screen reader hears them as its hint.
           expect(find.bySemanticsLabel('Work, 4% used'), findsOneWidget);
-          expect(
-            find.byTooltip(
-              RegExp(r'^Work\nClaude Code\n4% used · resets in 3h 0m'),
-            ),
-            findsOneWidget,
+          final tooltip = RegExp(
+            r'^Work\nClaude Code\n4% used · resets in 3h 0m',
           );
+          expect(find.byTooltip(tooltip), findsOneWidget);
+          final node = tester
+              .getSemantics(find.bySemanticsLabel('Work, 4% used'))
+              .getSemanticsData();
+          expect(node.hint, matches(tooltip));
+          expect(node.hasAction(SemanticsAction.tap), isTrue);
         }
         // A neutral figure has the line's ink.
         expect(window.figureInk, isNot(grid.AppPalette.usageLow));
@@ -573,6 +597,146 @@ void main() {
       expect(window.shown, isNull);
     });
   }
+
+  group('an answer that did not come is asked for again', () {
+    testWidgets('as the pane gets the focus back', (tester) async {
+      final studio = _studio()..fails = 'TIMEOUT';
+      final window = _Window(tester, [studio]);
+      final work = await window.openAgent(studio, account: 'work');
+      final personal = await window.openAgent(studio, id: 'a2');
+      await window.show();
+      expect(window.shown, isNull);
+      expect(studio.located, ['a2']);
+
+      studio.fails = null;
+      await window.focus(work);
+      expect(window.shown, 'Work 4%');
+      await window.focus(personal);
+      expect(window.shown, 'System default 73%');
+      expect(studio.located, ['a2', 'a1', 'a2']);
+      // An answer is kept: a focus back asks nothing.
+      await window.focus(work);
+      await window.focus(personal);
+      expect(studio.located, ['a2', 'a1', 'a2']);
+    });
+
+    testWidgets('as its computer connects again, while it has the focus', (
+      tester,
+    ) async {
+      final studio = _studio()..fails = 'UNREACHABLE';
+      final window = _Window(tester, [studio]);
+      await window.openAgent(studio, account: 'work');
+      await window.show();
+      expect(window.shown, isNull);
+      expect(studio.located, ['a1']);
+
+      // Nothing else asks: no timer.
+      await window.settle();
+      expect(studio.located, ['a1']);
+      // It goes off, and comes back.
+      studio.fails = null;
+      await window.app.handleEventForTest('studio', {
+        'type': 'node_status',
+        'payload': {'online': false},
+      });
+      await window.app.handleEventForTest('studio', {
+        'type': 'node_status',
+        'payload': {'online': true},
+      });
+      await window.settle();
+      expect(window.shown, 'Work 4%');
+      expect(studio.located, ['a1', 'a1']);
+    });
+
+    testWidgets('after one on its way as its computer connects again', (
+      tester,
+    ) async {
+      final studio = _studio()..locating = Completer<void>();
+      final window = _Window(tester, [studio]);
+      await window.openAgent(studio, account: 'work');
+      await window.show();
+      expect(studio.located, ['a1']);
+
+      for (final online in [false, true]) {
+        await window.app.handleEventForTest('studio', {
+          'type': 'node_status',
+          'payload': {'online': online},
+        });
+      }
+      await window.settle();
+      // Still one on its way: the next waits for it.
+      expect(studio.located, ['a1']);
+      studio.locating!.complete();
+      await window.settle();
+      expect(studio.located, ['a1', 'a1']);
+      expect(window.shown, 'Work 4%');
+    });
+
+    testWidgets('by the Models picker after the footer\'s', (tester) async {
+      final studio = _studio()..fails = 'TIMEOUT';
+      final window = _Window(tester, [studio]);
+      // In a folder that links to Work's: only its computer tells.
+      await window.openAgent(studio, account: 'linked');
+      studio.openedOn['a1'] = _id('work');
+      await window.show();
+      expect(studio.located, ['a1']);
+
+      studio.fails = null;
+      await tester.tap(
+        find.byKey(const ValueKey(('pane-model', 'studio', 'a1'))),
+      );
+      await window.settle();
+      expect(window.modelsOpen, isTrue);
+      expect(studio.located, ['a1', 'a1']);
+      expect(window.row('work').first, '●');
+    });
+
+    testWidgets('by the open Models picker as its computer connects again', (
+      tester,
+    ) async {
+      final studio = _studio()..fails = 'TIMEOUT';
+      final window = _Window(tester, [studio]);
+      await window.openAgent(studio, account: 'linked');
+      studio.openedOn['a1'] = _id('work');
+      await window.show();
+      await tester.tap(
+        find.byKey(const ValueKey(('pane-model', 'studio', 'a1'))),
+      );
+      await window.settle();
+      expect(window.modelsOpen, isTrue);
+      expect(studio.located, ['a1', 'a1']);
+      expect(window.row('work').first, isNot('●'));
+
+      studio.fails = null;
+      for (final online in [false, true]) {
+        await window.app.handleEventForTest('studio', {
+          'type': 'node_status',
+          'payload': {'online': online},
+        });
+      }
+      await window.settle();
+      // The footer and the picker ask it together: one question.
+      expect(studio.located, ['a1', 'a1', 'a1']);
+      expect(window.modelsOpen, isTrue);
+      expect(window.row('work').first, '●');
+    });
+
+    testWidgets('but an agent on no listed account is an answer', (
+      tester,
+    ) async {
+      final studio = _studio();
+      final window = _Window(tester, [studio]);
+      final pane = await window.openAgent(studio, account: 'elsewhere');
+      final other = await window.openAgent(studio, id: 'a2');
+      await window.show();
+      await window.focus(pane);
+      expect(window.shown, isNull);
+      expect(studio.located, ['a2', 'a1']);
+      await window.focus(other);
+      await window.focus(pane);
+      expect(studio.located, ['a2', 'a1']);
+    });
+  });
 
   testWidgets('a narrow window drops the figure first and keeps the name', (
     tester,

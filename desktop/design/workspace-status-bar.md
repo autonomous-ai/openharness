@@ -410,7 +410,8 @@ more accounts of that engine ([the rules](desktop-design-system.md)). Its percen
 `usageCritical` as the subscription icons do; its tooltip lists the windows and resets; a click opens the
 Models picker for that pane (not for Codex, which only shows). Its computer is asked
 (`accounts_list {agentId}`) as the pane gets the focus and again when the pane's folder or conversation
-changes; no timer, nothing in the core. Put the
+changes; one that didn't answer, at the next focus and once when it connects again; no timer, nothing in the
+core. Put the
 harness count, local resources and subscription usage at the left. The status row has one-cell outer gutters and no background fill or divider;
 its controls sit directly on the workspace surface. The right side follows the
 focused pane; usage at the left is of the accounts in use on this computer, independently of focus.

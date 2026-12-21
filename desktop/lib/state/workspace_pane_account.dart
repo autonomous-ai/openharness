@@ -24,6 +24,7 @@ class WorkspacePaneAccount extends ChangeNotifier {
   WorkspacePaneAccount(this.app) {
     app.addListener(_changed);
     app.accounts.addListener(_changed);
+    app.paneAccounts.addListener(_connected);
     _changed();
   }
 
@@ -33,7 +34,13 @@ class WorkspacePaneAccount extends ChangeNotifier {
   static const kept = 32;
 
   _Asked? _focused;
+
+  /// What each agent's computer said: only answers. What it didn't say is asked again at the next focus.
   final _said = <_Agent, ({_Asked asked, String? id})>{};
+
+  /// The focused one, while its question has no answer, and how many times its computer had connected when it was
+  /// asked.
+  ({_Asked asked, int connects})? _asking;
   bool _disposed = false;
 
   /// What the footer shows of the focused pane's account, or null for nothing: also before its computer has said it,
@@ -105,16 +112,36 @@ class WorkspacePaneAccount extends ChangeNotifier {
     }
   }
 
+  /// A computer connected again: the focused pane's, while its question has no answer, is asked once more.
+  void _connected() {
+    final asking = _asking;
+    if (asking == null ||
+        asking.asked != _focused ||
+        app.paneAccounts.connectsOf(asking.asked.agent.machine) ==
+            asking.connects) {
+      return;
+    }
+    unawaited(_read(asking.asked));
+  }
+
   Future<void> _read(_Asked asked) async {
+    final machine = asked.agent.machine;
+    final asking = _asking = (
+      asked: asked,
+      connects: app.paneAccounts.connectsOf(machine),
+    );
     final said = await app.paneAccounts.of(
-      asked.agent.machine,
+      machine,
       asked.agent.agent,
       asked.place,
     );
     if (_disposed) return;
+    // Not said: the next focus, or its computer connecting again, asks again.
+    if (said == null) return;
+    if (identical(_asking, asking)) _asking = null;
     _said.remove(asked.agent);
     if (_said.length >= kept) _said.remove(_said.keys.first);
-    _said[asked.agent] = (asked: asked, id: said?.id);
+    _said[asked.agent] = (asked: asked, id: said.id);
     if (_focused == asked) notifyListeners();
   }
 
@@ -123,6 +150,7 @@ class WorkspacePaneAccount extends ChangeNotifier {
     _disposed = true;
     app.removeListener(_changed);
     app.accounts.removeListener(_changed);
+    app.paneAccounts.removeListener(_connected);
     super.dispose();
   }
 }

@@ -117,6 +117,7 @@ class SwarmSearchController extends ChangeNotifier {
     _refresh();
     app.addListener(_refresh);
     app.addListener(_readPaneAccount);
+    app.paneAccounts.addListener(_paneAccountAgain);
     app.experimentalFeatures.addListener(_refresh);
     projects?.addListener(_refresh);
     models?.addListener(_modelsChanged);
@@ -324,6 +325,9 @@ class SwarmSearchController extends ChangeNotifier {
   /// What [modelsPane]'s agent was on when its computer was asked which account it runs on, and what that said.
   ({PanePlace place, ({String? id})? said})? _paneAccount;
 
+  /// How many times the pane's computer had connected when [_paneAccount] was asked.
+  int _paneConnects = 0;
+
   /// Asked as the picker opens, and again when the agent has another home or conversation meanwhile.
   void _readPaneAccount() {
     final agent = _paneAgent;
@@ -331,11 +335,25 @@ class SwarmSearchController extends ChangeNotifier {
     final place = _placeOf(agent);
     if (_paneAccount?.place == place) return;
     _paneAccount = (place: place, said: null);
+    _paneConnects = app.paneAccounts.connectsOf(modelsPane!.machineId);
     app.paneAccounts.of(modelsPane!.machineId, agent.id, place).then((said) {
       if (_disposed || _paneAccount?.place != place) return;
       _paneAccount = (place: place, said: said);
       _modelsChanged();
     });
+  }
+
+  /// A computer connected again: what the pane's didn't say, it is asked again. One still on its way is the same
+  /// question ([PaneAccounts.of]).
+  void _paneAccountAgain() {
+    final machineId = modelsPane?.machineId;
+    if (_paneAccount?.said != null ||
+        machineId == null ||
+        app.paneAccounts.connectsOf(machineId) == _paneConnects) {
+      return;
+    }
+    _paneAccount = null;
+    _readPaneAccount();
   }
 
   static PanePlace _placeOf(Agent agent) =>
@@ -2924,6 +2942,7 @@ class SwarmSearchController extends ChangeNotifier {
     if (_modelUseWait?.isCompleted == false) _modelUseWait!.complete();
     app.removeListener(_refresh);
     app.removeListener(_readPaneAccount);
+    app.paneAccounts.removeListener(_paneAccountAgain);
     app.experimentalFeatures.removeListener(_refresh);
     projects?.removeListener(_refresh);
     models?.removeListener(_modelsChanged);

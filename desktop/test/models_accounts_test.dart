@@ -1320,13 +1320,14 @@ void main() {
           final (_, window) = await opened(tester, computer: studio);
           expect(find.text('●'), findsNothing);
           await window.frame(studio);
-          expect(studio.located, ['a1']);
+          // The footer asks, then the picker as it opens: what wasn't said isn't kept.
+          expect(studio.located, ['a1', 'a1']);
 
           studio.runsOn = {'a1': _id(account)};
           for (var i = 0; i < 2; i++) {
             await window.frame(studio, session: 'conversation-1');
           }
-          expect(studio.located, ['a1', 'a1']);
+          expect(studio.located, ['a1', 'a1', 'a1']);
           expect(window.said(account).first, '●');
           expect(find.text('●'), findsOneWidget);
           expect(window.search.selected?.id, window.idOf(account));

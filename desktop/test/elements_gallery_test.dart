@@ -503,7 +503,7 @@ Future<Future<void> Function()> _show(
   tester.view.devicePixelRatio = 1;
   await _decodePictures(tester, rootBundle);
   // Taller than the gallery needs: each section is its own image, so the page's height is in none of them.
-  tester.view.physicalSize = const Size(760, 16600);
+  tester.view.physicalSize = const Size(760, 16800);
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
     MaterialApp(
@@ -1558,6 +1558,30 @@ class _Gallery extends StatelessWidget {
             ],
           ),
           section(
+            'footer',
+            'The footer: every Claude account\'s percent and Codex\'s on the '
+                'left, the focused pane\'s account before its computer on the '
+                'right; then narrow',
+            [
+              ListenableBuilder(
+                listenable: accountsApp.accounts,
+                builder: (context, _) => Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: 8,
+                  children: [
+                    if (accountsApp.accounts.here.isNotEmpty)
+                      for (final width in const [720.0, 490.0])
+                        _Footer(
+                          app: accountsApp,
+                          foreground: headerTitle.color!,
+                          width: width,
+                        ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          section(
             'models-accounts',
             'Models\' accounts: from a pane\'s chip, and alone, for new agents',
             [
@@ -1814,7 +1838,7 @@ class _AccountsElements extends StatelessWidget {
             width: width,
             child: Align(
               alignment: Alignment.centerRight,
-              child: _paneContext(id, style),
+              child: _paneContext(app, foreground, id, style),
             ),
           ),
         ),
@@ -1842,43 +1866,120 @@ class _AccountsElements extends StatelessWidget {
   );
 }
 
-extension on _AccountsElements {
-  /// The footer's context of a pane on [id], Mac Studio's.
-  Widget _paneContext(String id, StatusLineStyle style) {
-    final account = app.accounts.here.first.accounts.firstWhere(
-      (each) => each.id == id,
+/// The footer as a person sees it, [width] wide: the subscriptions on the left, the focused pane's context on the right.
+class _Footer extends StatelessWidget {
+  const _Footer({
+    required this.app,
+    required this.foreground,
+    required this.width,
+  });
+
+  final AppNotifier app;
+
+  /// The status bar's ink.
+  final Color foreground;
+
+  final double width;
+
+  @override
+  Widget build(BuildContext context) {
+    final cell = workspaceBarCellSizeOf(context);
+    final surface = grid.AppTheme.palette.value.workspace;
+    final usage = WorkspaceSubscriptionUsage.of(
+      app.accounts,
+      const [],
+      DateTime.now(),
     );
-    final shown = PaneAccount(
-      engine: AccountEngine.claude,
-      usage: WorkspaceSubscriptionAccount.of(
-        account,
-        id: id,
-        name: accountName(account),
-        about: [AccountEngine.claude.label],
-        usageOf: app.accounts.usageOf,
-        now: DateTime.now(),
-      ),
-    );
-    return WorkspaceStatusLine(
-      parts: statusLineParts(
-        provider: '',
-        machine: 'Mac Studio',
-        project: 'openharness',
-        branch: 'main',
-        style: style,
-        separateMachine: true,
-        account: shown.line(foreground, grid.AppTheme.palette.value.workspace),
-      ),
-      links: {
-        StatusLineField.account: (
-          label: shown.label,
-          tooltip: shown.tooltip,
-          onPressed: () {},
+    // As the bar gives it: room for every figure, or, narrow, for each engine's first.
+    double room(String Function(WorkspaceSubscriptionAccount) text) =>
+        usage.accounts.fold(
+          0.0,
+          (width, account) =>
+              width +
+              cell.width * 3 +
+              MediaQuery.textScalerOf(context).scale(14) +
+              workspaceBarTextSizeOf(context, text(account)).width,
+        );
+    final usageWidth = room((account) => account.figures);
+    final narrowWidth = room((account) => account.figure);
+    return ColoredBox(
+      color: surface,
+      child: SizedBox(
+        width: width,
+        height: workspaceBarControlHeight(context),
+        child: Padding(
+          padding: EdgeInsets.symmetric(horizontal: cell.width),
+          child: Row(
+            children: [
+              SizedBox(
+                width: width < usageWidth * 2 ? narrowWidth : usageWidth,
+                child: WorkspaceSubscriptionStrip(
+                  usage: usage,
+                  foreground: foreground,
+                  surface: surface,
+                  onOpen: (_, _) {},
+                ),
+              ),
+              SizedBox(width: cell.width * 2),
+              Expanded(
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: _paneContext(
+                    app,
+                    foreground,
+                    'work',
+                    StatusLineStyle.standard,
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
-      },
-      color: true,
+      ),
     );
   }
+}
+
+/// The footer's context of a pane on [id], Mac Studio's.
+Widget _paneContext(
+  AppNotifier app,
+  Color foreground,
+  String id,
+  StatusLineStyle style,
+) {
+  final account = app.accounts.here.first.accounts.firstWhere(
+    (each) => each.id == id,
+  );
+  final shown = PaneAccount(
+    engine: AccountEngine.claude,
+    usage: WorkspaceSubscriptionAccount.of(
+      account,
+      id: id,
+      name: accountName(account),
+      about: [AccountEngine.claude.label],
+      usageOf: app.accounts.usageOf,
+      now: DateTime.now(),
+    ),
+  );
+  return WorkspaceStatusLine(
+    parts: statusLineParts(
+      provider: '',
+      machine: 'Mac Studio',
+      project: 'openharness',
+      branch: 'main',
+      style: style,
+      separateMachine: true,
+      account: shown.line(foreground, grid.AppTheme.palette.value.workspace),
+    ),
+    links: {
+      StatusLineField.account: (
+        label: shown.label,
+        tooltip: shown.tooltip,
+        onPressed: () {},
+      ),
+    },
+    color: true,
+  );
 }
 
 /// This computer, Mac Studio, and a MacBook Pro. No account is read yet.

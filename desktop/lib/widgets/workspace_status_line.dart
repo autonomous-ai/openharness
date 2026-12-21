@@ -135,6 +135,7 @@ class WorkspaceStatusLine extends StatelessWidget {
                         ),
                         label: link.label,
                         tooltip: link.tooltip ?? link.label,
+                        hint: link.tooltip,
                         onPressed: link.onPressed,
                         builder: body,
                       );
