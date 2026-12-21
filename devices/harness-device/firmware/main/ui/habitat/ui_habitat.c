@@ -2300,7 +2300,7 @@ static void render_needs(ht_scene_t *f)
         else if (row->where[0]) snprintf(label, sizeof label, "Answer in %s", row->where);
         focus_put(f, FACE_CX(340), 372, 340, mid, color(0x8a8a99), BG, label, true);
         // Told to tap it, a person taps the words (#5823).
-        if (label[0]) s.hits[s.hit_count++] = (hit_t){{60, NEEDS_BOTTOM, 346, 78}, A_NEED_WHERE, 0, s.connected};
+        if (label[0]) s.hits[s.hit_count++] = (hit_t){{60, NEEDS_BOTTOM, 346, 78}, A_NEED_WHERE, current, s.connected};
     }
     while (f->count < pills + 4) ht_text(f, 0, 0, 1, mid, BG, BG, "");
     char count[16] = "";
@@ -2696,9 +2696,9 @@ static action_t make_action(hit_t h)
         copy(a.text,sizeof carry.id,carry.id); a.revision=carry.serial;
     } else if (h.action == A_AGENT && h.value < s.count)
         COPY(a.id, s.agents[h.value].id);
-    else if (h.action == A_NEED && h.value < needs.count)
+    else if ((h.action == A_NEED || h.action == A_NEED_WHERE) && h.value < needs.count)
         COPY(a.text, needs.row[h.value].id);
-    else if ((h.action == A_NEED_SEND || h.action == A_NEED_WHERE) && ht_needs_page(&needs))
+    else if (h.action == A_NEED_SEND && ht_needs_page(&needs))
         COPY(a.text, ht_needs_page(&needs)->id);
     else if (h.action == A_TAB && h.value < s.tab_count)
         COPY(a.id, tab_id_at(h.value));
@@ -3506,7 +3506,7 @@ void habitat_touch(bool down, int x, int y, uint32_t now)
         if (pressed_action.kind != A_PET && pressed_action.kind != A_FORM_MAIN && pressed_action.kind != A_FORM_SAY &&
             pressed_action.kind != A_ANSWER && pressed_action.kind != A_DRAFT_SEND && pressed_action.kind != A_DRAFT_EDIT &&
             pressed_action.kind != A_DRAFT_APPEND && pressed_action.kind != A_DRAFT_UNDO &&
-            pressed_action.kind != A_NEED_SEND) gesture.guarded = false; // Discard is always immediate.
+            pressed_action.kind != A_NEED_SEND && pressed_action.kind != A_NEED_WHERE) gesture.guarded = false; // Discard is always immediate.
         if (s.pressed >= 0 && ((!surface && s.view != VOICE) || home_footer(pressed_action.kind))) change();
         if (ui_scroll_reportable()) {
             if (surface && home_footer(pressed_action.kind)) {

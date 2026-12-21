@@ -2781,18 +2781,22 @@ static void needs_dead_checks(void) {
     // A finger already on its way: felt before the screen opened, and read by the screen after.
     needs_up("A",true); fake_ms=10003; habitat_touch(true,160,386,9996); assert(s.pressed<0);
     fake_ms=10075; habitat_touch(false,160,386,10071); assert(!presses && needs_page_is("a"));
-    // From the bell the person asked for it: it takes a finger at once. But not on a button the second tap of two on the bell,
-    // which is there under it by then (a page with Voice alone has it in the middle).
+    // From the bell the person asked for it: it takes a finger at once. But not on a button, or on
+    // where a page with none is answered, the second tap of two on the bell, which is there under it by then (a page with
+    // Voice alone has it in the middle).
     needs_up("a",false); needs_touch(10001,233,230); assert(desktop_opens==1);
     needs_up("a",false); needs_touch(10001,233,32); assert(s.view==HOME);
-    for(int door=0;door<2;door++) for(int act=1;act<3;act++) {
-        ht_need_t row=needs_card(); row.act=act==1 ? HT_NEED_VOICE : HT_NEED_VOICE|HT_NEED_CLARIFY;
+    for(int door=0;door<2;door++) for(int act=0;act<3;act++) {
+        ht_need_t row=needs_card(); row.act=act==0 ? 0 : act==1 ? HT_NEED_VOICE : HT_NEED_VOICE|HT_NEED_CLARIFY;
         needs_at(door ? SETTINGS : HOME); ui_needs_replace(&row,1,1); scene_take();
         if(door) { fake_ms=10075; dispatch((action_t){.kind=A_INBOX}); scene_take(); } else needs_touch(10000,233,420);
-        assert(needs_page_is("3fa91c2e")); int x=act==1 ? 233 : 300;
-        needs_touch(10275,x,420); assert(!presses && needs_page_is("3fa91c2e"));
-        needs_touch(10524,x,420); assert(!presses); needs_finger(true,x,420,10524); needs_finger(false,x,420,11600); assert(!presses);
-        needs_touch(10525+450,x,420); assert(presses==1 && press.value==(act==1 ? HT_NEED_VOICE : HT_NEED_CLARIFY));
+        assert(needs_page_is("3fa91c2e")); int x=act<2 ? 233 : 300;
+        needs_touch(10275,x,420); assert(!presses && !desktop_opens && needs_page_is("3fa91c2e"));
+        needs_touch(10524,x,420); assert(!presses && !desktop_opens);
+        needs_finger(true,x,420,10524); needs_finger(false,x,420,11600); assert(!presses && !desktop_opens);
+        needs_touch(10525+450,x,420);
+        if(!act) { assert(desktop_opens==1 && !presses && !strcmp(last_queued.text,"3fa91c2e")); continue; }
+        assert(presses==1 && press.value==(act==1 ? HT_NEED_VOICE : HT_NEED_CLARIFY));
     }
     // The bell that opens nothing, over a recording, holds no tap back.
     needs_at(HOME); needs_rows("a",10000); needs_touch(10000,233,220); assert(s.view==VOICE); fake_ms=10500; notice_open();
@@ -2938,6 +2942,7 @@ static void needs_under_finger_checks(void) {
     needs_show(told,2,2); scene_take(); assert(drawn("Answer in Ghostty"));
     needs_touch(60000,233,386);
     assert(desktop_opens==1 && !strcmp(last_queued.text,told[0].id) && !presses && !starts);
+    needs_show(told,2,2); scene_take(); needs_turn_to("next"); needs_touch(60000,233,386); assert(!desktop_opens);   // not drawn yet
     needs_show(told,2,2); scene_take(); needs_drag(60000,300,386,150,386); assert(needs_page_is("next") && !queued);
     needs_show(told,2,2); scene_take(); needs_drag(60000,233,425,233,300); assert(s.view!=NEEDS && !queued);
     needs_up("ab",false); dispatch((action_t){.kind=A_NEED,.text="b"}); dispatch((action_t){.kind=A_NEED}); assert(!desktop_opens);
