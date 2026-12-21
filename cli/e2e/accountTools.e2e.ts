@@ -7,7 +7,7 @@ import { spawn } from 'node:child_process'
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, onTestFailed } from 'vitest'
-import { AccountAgent, AccountsDaemon, GO_ON, type Json, type TestAccount } from './harness/accounts.js'
+import { AccountAgent, AccountsDaemon, fileOf, GO_ON, type Json, type TestAccount } from './harness/accounts.js'
 import { CLI_ROOT, sourcesCli, until } from './harness/daemon.js'
 import { startFleet, type Fleet } from './harness/fleet.js'
 import { mcp } from './harness/mcp.js'
@@ -212,7 +212,8 @@ it('an agent that switches itself: its turn ends whole, then it goes on there af
   const a = await named(await on.account('claude'), 'Personal'), b = await named(await on.account('claude'), 'Work')
   const agent = await AccountAgent.begin(on, a, 'reviewer'), before = await agent.row(), release = await atWork(agent), { mark } = agent
   expect(await inTurn(agent, 'switch', '--account', 'Work')).toEqual({ code: 0, err: '', out: 'Switches to Work when this turn ends, in the same conversation. Then you are told to go on.' })
-  expect([await agent.row(), agent.transcript(b)]).toMatchObject([{ claudeHome: a.home, status: 'active' }, undefined])
+  // The conversation is the one file under both accounts (#5844), so nothing of it was copied.
+  expect([await agent.row(), fileOf(agent.transcript(b))]).toMatchObject([{ claudeHome: a.home, status: 'active' }, fileOf(agent.transcript(a))])
   release()
   expect(await agent.ended(mark)).toBeUndefined()
   await until('its message', () => agent.said(b, GO_ON) === 1, 30_000, 20)
@@ -234,7 +235,7 @@ it("the person taps another account while an agent's ask waits: it goes where th
   release()
   expect(await agent.ended(mark)).toBeUndefined()
   expect(await waiting.end()).toMatchObject({ code: 0, out: expect.stringMatching(/^reviewer: idle · .*\n  \S+ switched: Personal to Spare, by a tap/) })
-  expect([(await agent.row()).claudeHome, agent.transcript(b), agent.said(c, GO_ON)]).toEqual([c.home, undefined, 0])
+  expect([(await agent.row()).claudeHome, fileOf(agent.transcript(b)), agent.said(c, GO_ON)]).toEqual([c.home, fileOf(agent.transcript(c)), 0])
 })
 
 it("text typed between an agent's ask and the turn's end: nothing is closed, and the text stays", async () => {
@@ -246,7 +247,7 @@ it("text typed between an agent's ask and the turn's end: nothing is closed, and
   release()
   expect(await agent.shows(/moved|refused|none/, mark, 120_000)).toMatchObject({ show: 'refused', why: 'draft' })
   expect(await harness(lead, 'switch', 'reviewer', '--account', 'Work')).toMatchObject({ code: 5, out: '', err: 'reviewer has unsent text. Ask the person to send or clear it.' })
-  expect([agent.engines(), agent.transcript(b), (await agent.screen()).includes('not sent yet')]).toEqual([running, undefined, true])
+  expect([agent.engines(), fileOf(agent.transcript(b)), (await agent.screen()).includes('not sent yet')]).toEqual([running, fileOf(agent.transcript(a)), true])
 })
 
 it('the account it named is at its limit by the time its turn ends: it stays where it was, and is told why', async () => {
@@ -262,7 +263,8 @@ it('the account it named is at its limit by the time its turn ends: it stays whe
   await until('it to be told', () => agent.said(a, 'Still on Personal: Work is at its limit. Go on.') === 1, 60_000, 20)
   await until('watch to say so', () => watching.out().includes('not switched'), 30_000, 50)
   expect(watching.out()).toContain('reviewer: not switched: Work is at its limit, still on Personal')
-  expect([agent.engines(), agent.transcript(b), agent.transcript(c), (await agent.row()).claudeHome]).toEqual([running, undefined, undefined, a.home])
+  const one = fileOf(agent.transcript(a))
+  expect([agent.engines(), fileOf(agent.transcript(b)), fileOf(agent.transcript(c)), (await agent.row()).claudeHome]).toEqual([running, one, one, a.home])
 })
 
 /** An agent at [prompt] whose switch to another account, asked for by name, waits for its turn's end, and a `harness wait` for it. */

@@ -118,6 +118,8 @@ const REFUSALS: Record<Uppercase<SwitchWhy> | keyof typeof LABEL_REFUSALS | 'TOO
   WAITED: ({ name }) => notSwitched(name, "its turn didn't end in 30 minutes. Try again."),
   DISK: ({ name }) => notSwitched(name, 'not enough disk space to switch.'),
   OTHER_COPY: ({ name, to }) => to && notSwitched(name, `${to} already has another copy of this conversation.`),
+  HISTORY_APART: ({ name, to }) => to && notSwitched(name, `${to} keeps its history on another disk.`),
+  NOT_READY: ({ name, to }) => to && notSwitched(name, `${to} isn't ready yet. Try again.`),
   CODEX_STAYS: ({ anew }) => anew && `${CODEX_STAYS}. Start a new one there: ${anew}`,
   CANCELLED: ({ name }) => notSwitched(name, 'it was cancelled.'),
   // It may be on either.

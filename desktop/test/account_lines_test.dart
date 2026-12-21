@@ -282,15 +282,9 @@ void main() {
         AccountEngine engine = AccountEngine.claude,
       }) async {
         answer = {'error': error};
-        return (await accounts.add('studio', engine, path: '/made/up')).error;
+        return (await accounts.add('studio', engine)).error;
       }
 
-      expect(await line('NOT_FOUND'), "That isn't a folder.");
-      expect(await line('INVALID_PATH'), "Harness can't use that folder.");
-      expect(
-        await line('NOT_ANSWERING'),
-        "Couldn't reach that folder. Try again.",
-      );
       expect(await line('TOO_MANY'), 'Claude Code has 32 accounts already.');
       expect(
         await line('TOO_MANY', engine: AccountEngine.codex),
@@ -527,6 +521,9 @@ void main() {
           SwitchWhy.stopped: null,
           SwitchWhy.noRoom:
               'Work hit its limit (resets 3:45 pm) · Still on Personal',
+          SwitchWhy.historyApart:
+              'Work keeps its history on another disk. Still on Personal.',
+          SwitchWhy.notReady: "Work isn't ready yet. Try again.",
         },
       );
       expect(

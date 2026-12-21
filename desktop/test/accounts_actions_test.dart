@@ -7,7 +7,6 @@ library;
 import 'dart:async';
 import 'dart:io';
 
-import 'package:file_selector_platform_interface/file_selector_platform_interface.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -228,23 +227,6 @@ class _Daemon extends WsConn {
   }) => service.answer(type, payload, timeout);
 }
 
-/// The system's folder panel.
-class _Folders extends FileSelectorPlatform {
-  String? picked = '/made/up/folder';
-  Completer<void>? hold;
-  int opened = 0;
-
-  @override
-  Future<String?> getDirectoryPath({
-    String? initialDirectory,
-    String? confirmButtonText,
-  }) async {
-    opened++;
-    await hold?.future;
-    return picked;
-  }
-}
-
 /// Settings on its Accounts page, over the workspace, with one computer.
 class _Desk {
   _Desk(this.tester, this.service, {required this.here, MachineShare? share}) {
@@ -271,7 +253,6 @@ class _Desk {
         Agent(id: 'a1', name: 'Fix the login', engine: 'claude'),
       ];
     app.machineStates['computer-b'] = state;
-    FileSelectorPlatform.instance = folders;
     final browser = browserOpener;
     browserOpener = (page) async {
       opened.add(page);
@@ -283,7 +264,6 @@ class _Desk {
   final WidgetTester tester;
   final _Service service;
   final bool here;
-  final folders = _Folders();
   final opened = <Uri>[];
   late final AppNotifier app;
   late final MachineState state;
@@ -380,10 +360,7 @@ class _Desk {
     await tap(find.text(item));
   }
 
-  Future<void> add([String? item]) async {
-    await tap(find.text('Add account').first);
-    if (item != null) await tap(inMenu(item));
-  }
+  Future<void> add() => tap(find.text('Add account').first);
 
   Finder inMenu(String item) => find
       .descendant(
@@ -432,61 +409,27 @@ void main() {
   }
 
   group('Add account', () {
-    both('offers a sign-in and the folders found there', (tester, here) async {
+    both('is a sign-in alone: no menu, and no folder to choose', (
+      tester,
+      here,
+    ) async {
+      // An older Harness still names the folders it found.
       final service = _Service()
         ..offered = [
           {'path': '/made/up/.claude-lab', 'label': 'lab'},
-        ];
+        ]
+        ..signIn = ((_) => _claudePage);
       final desk = _Desk(tester, service, here: here);
       await desk.show();
       await desk.add();
-      expect(desk.inMenu('Sign in'), findsOneWidget);
-      expect(desk.inMenu('lab'), findsOneWidget);
-      expect(find.text('Use a folder…'), here ? findsOneWidget : findsNothing);
-      expect(find.text('Use a folder'), here ? findsNothing : findsOneWidget);
-      await desk.tap(desk.inMenu('lab'));
+      expect(desk.panel, findsOneWidget);
+      expect(find.textContaining('folder'), findsNothing);
+      expect(find.text('lab'), findsNothing);
       expect(service.of('accounts_add').single, {
         'type': 'accounts_add',
         'engine': 'claude',
-        'path': '/made/up/.claude-lab',
+        'creationId': isNotEmpty,
       });
-      desk.has('new1', 'Account 7');
-      expect(desk.panel, findsNothing);
-    });
-
-    both('with no folder found, offers none', (tester, here) async {
-      final desk = _Desk(tester, _Service(), here: here);
-      await desk.show();
-      await desk.add();
-      expect(desk.inMenu('Sign in'), findsOneWidget);
-      expect(
-        find.textContaining('Use a folder'),
-        here ? findsOneWidget : findsNothing,
-      );
-    });
-
-    testWidgets('a folder is picked in the system\'s own panel', (
-      tester,
-    ) async {
-      final service = _Service();
-      final desk = _Desk(tester, service, here: true);
-      desk.folders.picked = null;
-      await desk.show();
-      await desk.add('Use a folder…');
-      expect(desk.folders.opened, 1);
-      expect(service.of('accounts_add'), isEmpty);
-
-      desk.folders
-        ..picked = '/made/up/folder'
-        ..hold = Completer();
-      await desk.add('Use a folder…');
-      // A press while the panel is open opens no second one.
-      await desk.add('Use a folder…');
-      desk.folders.hold!.complete();
-      await desk.settle();
-      expect(desk.folders.opened, 2);
-      expect(service.of('accounts_add').single['path'], '/made/up/folder');
-      expect(desk.row('new1'), findsOneWidget);
     });
 
     both('signs in to one new account, however often it is pressed', (
@@ -496,10 +439,9 @@ void main() {
       final service = _Service()..hold['accounts_add'] = Completer();
       final desk = _Desk(tester, service, here: here);
       await desk.show();
-      await desk.add();
-      final item = desk.inMenu('Sign in');
-      await tester.tap(item);
-      await tester.tap(item, warnIfMissed: false);
+      final button = find.text('Add account').first;
+      await tester.tap(button);
+      await tester.tap(button, warnIfMissed: false);
       await desk.settle();
       expect(service.of('accounts_add'), hasLength(1));
       expect(desk.enabled('Adding…'), isFalse);
@@ -552,7 +494,7 @@ void main() {
       final desk = _Desk(tester, service, here: here);
       service.hold['engine_sign_in'] = Completer();
       await desk.show();
-      await desk.add('Sign in');
+      await desk.add();
       service
         ..claude = [
           _default(),
@@ -569,7 +511,7 @@ void main() {
       final desk = _Desk(tester, service, here: here);
       await desk.show();
       final rows = desk.rows;
-      await desk.add('Sign in');
+      await desk.add();
       await desk.tap(find.text('Cancel'));
       expect(desk.panel, findsNothing);
       expect(desk.rows, rows);
@@ -582,7 +524,7 @@ void main() {
       expect(desk.rows, rows);
 
       // The next is another one, and has a row once somebody is signed in.
-      await desk.add('Sign in');
+      await desk.add();
       expect(service.signIns.last['account'], 'new2');
       service
         ..claude = [...service.claude, _account('new2', key: 'n', number: 2)]
@@ -601,7 +543,7 @@ void main() {
       final desk = _Desk(tester, service, here: here);
       await desk.show();
       final rows = desk.rows;
-      await desk.add('Sign in');
+      await desk.add();
       expect(service.cancels, 0);
       await desk.tap(find.text('Close'));
       expect(desk.rows, rows);
@@ -610,22 +552,17 @@ void main() {
     });
 
     for (final (code, line) in const [
-      ('NOT_FOUND', "That isn't a folder."),
-      ('INVALID_PATH', "Harness can't use that folder."),
-      ('NOT_ANSWERING', "Couldn't reach that folder. Try again."),
       ('TOO_MANY', 'Claude Code has 32 accounts already.'),
       ('FAILED', "Couldn't add the account. Try again."),
     ]) {
       both('$code says its line, until the next try', (tester, here) async {
         final service = _Service()
-          ..offered = [
-            {'path': '/made/up/.claude-lab', 'label': 'lab'},
-          ]
+          ..signIn = ((_) => _claudePage)
           ..refuse['accounts_add'] = {'error': code};
         final desk = _Desk(tester, service, here: here);
         await desk.show();
         final button = tester.getRect(find.text('Add account')).right;
-        await desk.add('lab');
+        await desk.add();
         expect(find.text(line), findsOneWidget);
         // Beside the button that was pressed, which has not moved.
         expect(tester.getRect(find.text('Add account')).right, button);
@@ -633,13 +570,13 @@ void main() {
           tester.getTopLeft(find.text(line)).dy,
           lessThan(tester.getTopLeft(desk.row('default')).dy),
         );
-        await desk.add('Sign in');
+        await desk.add();
         expect(find.text(line), findsOneWidget);
         expect(desk.panel, findsNothing);
         service.refuse.clear();
-        await desk.add('lab');
+        await desk.add();
         expect(find.text(line), findsNothing);
-        expect(desk.row('new1'), findsOneWidget);
+        expect(desk.panel, findsOneWidget);
       });
     }
   });
@@ -824,7 +761,7 @@ void main() {
       }
       // One just added has no name yet.
       service.signIn = (_) => const {'error': 'NOT_ANSWERING'};
-      await desk.add('Sign in');
+      await desk.add();
       expect(
         find.text("Couldn't reach that folder. Try again."),
         findsOneWidget,
@@ -1236,7 +1173,7 @@ void main() {
       final service = _Service()..hold['accounts_add'] = Completer();
       final desk = _Desk(tester, service, here: here);
       await desk.show();
-      await desk.add('Sign in');
+      await desk.add();
       desk.leave();
       await desk.settle();
       service.hold.remove('accounts_add')!.complete();
@@ -1254,7 +1191,7 @@ void main() {
       final service = _Service()..signIn = (_) => _claudePage;
       final desk = _Desk(tester, service, here: here);
       await desk.show();
-      await desk.add('Sign in');
+      await desk.add();
       desk.leave();
       await desk.settle();
       expect(desk.panel, findsNothing);
@@ -1498,15 +1435,12 @@ void main() {
                 _work(name: name),
               ],
             )
-            ..offered = [
-              {'path': '/made/up/${'deep/' * 20}', 'label': 'l' * 40},
-            ]
             ..refuse['accounts_add'] = {'error': 'TOO_MANY'}
             ..refuse['accounts_remove'] = {'error': 'SIGN_OUT_FAILED'};
       for (final here in [true, false]) {
         final desk = _Desk(tester, service, here: here);
         await desk.show(size: size, text: text);
-        await desk.add('l' * 40);
+        await desk.add();
         expect(
           find.text('Claude Code has 32 accounts already.'),
           findsOneWidget,
@@ -1524,11 +1458,7 @@ void main() {
 
   for (final brightness in Brightness.values) {
     testWidgets('as it looks, ${brightness.name}', (tester) async {
-      final service = _Service()
-        ..offered = [
-          {'path': '/Users/ada/.claude-lab', 'label': 'lab'},
-          {'path': '/Users/ada/.claude-team', 'label': 'team'},
-        ];
+      final service = _Service();
       Future<void> capture(String name) => captureWindow(
         tester,
         _captureDir,
@@ -1536,9 +1466,6 @@ void main() {
       );
       final desk = _Desk(tester, service, here: true);
       await desk.show(brightness: brightness, size: const Size(900, 560));
-      await desk.add();
-      await capture('add-menu');
-      await desk.key(LogicalKeyboardKey.escape);
       await desk.menu('work', 'Work');
       await capture('menu');
       await desk.tap(find.text('Rename'));
@@ -1554,14 +1481,14 @@ void main() {
       await capture('remove-in-use');
       await desk.tap(find.text('Cancel'));
       service.refuse['accounts_add'] = {'error': 'TOO_MANY'};
-      await desk.add('lab');
+      await desk.add();
       await capture('add-refused');
       await tester.pumpWidget(const SizedBox());
 
       final other = _Desk(tester, service, here: false);
       await other.show(brightness: brightness, size: const Size(900, 560));
       await other.add();
-      await capture('add-menu-other-computer');
+      await capture('add-other-computer');
     });
   }
 }

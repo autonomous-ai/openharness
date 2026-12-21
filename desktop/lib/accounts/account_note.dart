@@ -182,7 +182,10 @@ class _AccountNoteState extends State<AccountNote> {
       AgentAccountShow.refused => switch (state.why) {
         SwitchWhy.labRefused => [tap(goBackLabel(choice.from), SwitchTap.back)],
         // Each would only be refused again, or isn't known to be one.
-        SwitchWhy.noRoom || SwitchWhy.otherCopy || SwitchWhy.unsure => [leave],
+        SwitchWhy.noRoom ||
+        SwitchWhy.otherCopy ||
+        SwitchWhy.historyApart ||
+        SwitchWhy.unsure => [leave],
         _ => [?go, leave],
       },
     };

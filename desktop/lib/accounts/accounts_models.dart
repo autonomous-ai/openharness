@@ -48,7 +48,9 @@ enum SwitchWhy {
   labRefused('lab_refused'),
   unsure('unsure'),
   stopped('stopped'),
-  noRoom('no_room');
+  noRoom('no_room'),
+  historyApart('history_apart'),
+  notReady('not_ready');
 
   const SwitchWhy(this.code);
 
@@ -509,27 +511,12 @@ class AccountNotHere extends AccountToSignIn {
   final AccountElsewhere account;
 }
 
-/// A folder on that computer that could be added as an account.
-class OfferedFolder {
-  const OfferedFolder({required this.path, required this.label});
-
-  final String path, label;
-
-  static OfferedFolder? _from(Object? value) {
-    if (value is! Map) return null;
-    final path = _text(value['path']);
-    if (path == null) return null;
-    return OfferedFolder(path: path, label: _text(value['label']) ?? path);
-  }
-}
-
 /// One engine's accounts on one computer: System default first, then the added ones in the person's order.
 class EngineAccounts {
   const EngineAccounts({
     required this.engine,
     this.accounts = const [],
     this.newAgents,
-    this.offered = const [],
     this.sameAsDefault,
     this.notHere = const [],
   });
@@ -539,7 +526,6 @@ class EngineAccounts {
 
   /// The account new agents start on.
   final String? newAgents;
-  final List<OfferedFolder> offered;
 
   /// The added account that is System default's too, until the person dismisses the line that says so.
   final String? sameAsDefault;
@@ -553,7 +539,6 @@ class EngineAccounts {
     engine: engine,
     accounts: accounts ?? this.accounts,
     newAgents: newAgents ?? this.newAgents,
-    offered: offered,
     sameAsDefault: sameAsDefault,
     notHere: notHere ?? this.notHere,
   );
@@ -614,10 +599,6 @@ class EngineAccounts {
           ?EngineAccount._from(account, engine, isDefault: i == 0),
       ], (account) => account.id),
       newAgents: _text(value['newAgents']),
-      offered: [
-        for (final folder in _list(value['offered']))
-          ?OfferedFolder._from(folder),
-      ],
       sameAsDefault: _text(value['sameAsDefault']),
       notHere: _once([
         for (final account in _list(value['notHere']))

@@ -1,0 +1,11 @@
+  ⎿  You've hit your weekly limit · resets 6pm (UTC)
+❯ Say hi in three words.
+∷ Usage limit reached again · set to continue automatically at 6pm
+  ⎿  You've hit your weekly limit · resets 6pm (UTC)
+────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────
+  ⚠ Usage limit reached · limit resets 6pm
+    Continuing automatically at 6pm · esc to cancel · /usage-credits to
+    continue now
+  ⏵⏵ auto mode on (shift+tab to cycle)

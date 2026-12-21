@@ -1672,6 +1672,8 @@ final _accountStates = () {
       'lab_refused',
       'no_room',
       'unsure',
+      'history_apart',
+      'not_ready',
     ])
       why: state('refused', why: why),
     'refused-commands': state('refused', why: 'commands', commands: 1),
