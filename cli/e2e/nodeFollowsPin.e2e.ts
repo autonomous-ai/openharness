@@ -282,7 +282,8 @@ describe.skipIf(!copies || !onMinimum)('an installed Node follows the published 
     await until(`the core to run ${FIRST} again`, async () => (await running(d)) === FIRST || null, 120_000, 250)
     const back = Date.now()
 
-    expect(readFileSync(join(cli, 'cli.js'))).toEqual(builds.get(FIRST))
+    // By its hash: toEqual walks the 15 MB a byte at a time, which held this process past the turn's minute on CI.
+    expect(sha(readFileSync(join(cli, 'cli.js')))).toBe(sha(builds.get(FIRST)!))
     expect(currentNode(runtime)).toBe(nodeIn(runtime, OLD_NODE))
     expect(d.pid).toBe(master)
     expect(command(d.corePid()!)).toContain(`node-${OLD_NODE}-${KEY}`)

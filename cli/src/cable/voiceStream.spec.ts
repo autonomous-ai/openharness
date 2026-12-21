@@ -5,7 +5,7 @@ import { WebSocketServer, type RawData, type WebSocket as ServerSocket } from 'w
 
 import { DeviceLine } from './deviceLine.js'
 import { realTimer, VoiceSegments, type SegmentTimer, type SegmentTranscriber, type Transcription } from './voiceSegments.js'
-import { partialView, VoiceStream, type PartialView } from './voiceStream.js'
+import { VoiceStream } from './voiceStream.js'
 
 /** Bytes in one second of 16 kHz mono 16-bit audio. */
 const SECOND = 32_000
@@ -90,12 +90,11 @@ async function setup(options: { lang?: string; refusals?: number[]; dialUrl?: st
   const transcribe = vi.fn<SegmentTranscriber>((pcm, signal, opts) => new Promise<Transcription>((resolve, reject) => {
     calls.push({ pcm, signal, fallback: opts?.fallback === true, resolve: (text, fallback = false) => resolve({ transcript: text, fallback }), reject })
   }))
-  const views: PartialView[] = []
   const lines: string[] = []
   const stream = new VoiceStream({
     rate: 16_000, lang: options.lang ?? 'en', timer, now: () => clock, transcribe,
     dial: { url: options.dialUrl ?? `${backend.url}?lang=${options.lang ?? 'en'}&sr=16000&autonomousEnv=prod`, token: tokens },
-    onPartial: (view) => views.push(view), log: (line) => lines.push(line),
+    log: (line) => lines.push(line),
   })
   onTestFinished(() => stream.abort())
   const peer = async (i = 0): Promise<Peer> => {
@@ -110,7 +109,9 @@ async function setup(options: { lang?: string; refusals?: number[]; dialUrl?: st
     due[0]!.fire()
   }
   const pending = (ms: number) => [...timeouts].some((t) => t.ms === ms)
-  return { backend, stream, tokens, calls, transcribe, views, lines, peer, fire, pending,
+  /** Waits until the stream has read `n` partials: it shows the Pro none (#5804), so its count is the one sign. */
+  const heard = (n: number) => vi.waitFor(() => expect(stream['partials']).toBe(n))
+  return { backend, stream, tokens, calls, transcribe, lines, peer, fire, pending, heard,
     tick: (ms: number) => { clock += ms }, push: (pcm: Buffer) => { for (const f of frames(pcm)) stream.push(f) } }
 }
 
@@ -206,139 +207,10 @@ describe('VoiceStream: the socket', () => {
   })
 })
 
-describe('VoiceStream: what the Pro is shown', () => {
-  it('confirmed words, then the interim ones; one view per change, at most one per 200 ms', async () => {
-    const { stream, peer, views, tick, fire, pending } = await setup()
-    const p = await peer()
-    p.ready()
-    stream.push(Buffer.alloc(1024))
-    p.partial('open a', false, 0, 0.6)
-    await vi.waitFor(() => expect(views).toHaveLength(1))
-    expect(views[0]).toEqual({ text: 'open a', stable: 0, cut: false, state: 'live' })
-    tick(50)
-    p.partial('open a new', false, 0, 0.9)
-    p.partial('open a new pull request', true, 0, 1.4)
-    await vi.waitFor(() => expect(pending(150)).toBe(true))
-    expect(views).toHaveLength(1)
-    tick(150)
-    fire(150)
-    expect(views).toEqual([views[0], { text: 'open a new pull request', stable: 23, cut: false, state: 'live' }])
-    tick(500)
-    p.partial('for the', false, 1.5, 2)
-    await vi.waitFor(() => expect(views).toHaveLength(3))
-    expect(views[2]).toEqual({ text: 'open a new pull request for the', stable: 23, cut: false, state: 'live' })
-    // The same words again are no change.
-    tick(500)
-    p.partial('for the', false, 1.5, 2)
-    p.partial('for', false, 1.5, 1.8)
-    await vi.waitFor(() => expect(views).toHaveLength(4))
-    tick(500)
-    p.partial('for', false, 1.5, 1.8)
-    await new Promise((resolve) => setImmediate(resolve))
-    expect(views).toHaveLength(4)
-  })
-
-  it('confirmed words join with a space, and with none in Japanese', async () => {
-    for (const [lang, want] of [['en', 'hello world'], ['ja', 'こんにちは世界']] as const) {
-      const { peer, views, tick } = await setup({ lang })
-      const p = await peer()
-      p.ready()
-      const [first, second] = lang === 'ja' ? ['こんにちは', '世界'] : ['hello', 'world']
-      p.partial(first, true, 0, 1)
-      await vi.waitFor(() => expect(views).toHaveLength(1))
-      tick(1_000)
-      p.partial(second, true, 1, 2)
-      await vi.waitFor(() => expect(views).toHaveLength(2))
-      expect(views[1]).toEqual({ text: want, stable: Buffer.byteLength(want), cut: false, state: 'live' })
-    }
-  })
-
-  it('keeps showing words between voice.end and the final, and none after it', async () => {
-    const { stream, peer, views, tick } = await setup()
-    const p = await peer()
-    p.ready()
-    push1(stream)
-    const finished = stream.finish()
-    p.partial('almost there', false, 0, 0.5)
-    await vi.waitFor(() => expect(views).toHaveLength(1))
-    tick(100)
-    p.partial('almost there now', true, 0, 0.8)
-    p.say({ type: 'done', text: 'almost there now', ms: 120 })
-    await expect(finished).resolves.toBe('almost there now')
-    tick(1_000)
-    expect(views).toHaveLength(1)
-  })
-})
-
-/** One second of audio. */
-function push1(stream: VoiceStream): void { for (const f of frames(hum(1, 3000))) stream.push(f) }
-
-describe('partialView', () => {
-  it('is NFC: decomposed Vietnamese comes out precomposed, and stable counts its bytes', () => {
-    const view = partialView('Việt', 'Nam', ' ', 'live')
-    expect(view.text).toBe('Việt Nam')
-    expect(view.stable).toBe(Buffer.byteLength('Việt'))
-  })
-
-  it('cuts from the front at a word, to 400 UTF-8 bytes at most', () => {
-    const words = Array.from({ length: 120 }, (_, i) => `word${i}`)
-    const view = partialView(words.slice(0, 100).join(' '), words.slice(100).join(' '), ' ', 'live')
-    expect(view.cut).toBe(true)
-    expect(Buffer.byteLength(view.text)).toBeLessThanOrEqual(400)
-    expect(Buffer.byteLength(view.text)).toBeGreaterThan(390)
-    expect(view.text.endsWith('word119')).toBe(true)
-    expect(words).toContain(view.text.split(' ')[0])
-    const confirmed = view.text.slice(0, view.text.indexOf(' word100'))
-    expect(view.stable).toBe(Buffer.byteLength(confirmed))
-  })
-
-  it('Vietnamese: the cut and the split fall between whole letters', () => {
-    const said = Array.from({ length: 60 }, () => 'người Việt').join(' ')
-    const view = partialView(said, 'đang nói', ' ', 'live')
-    expect(view.cut).toBe(true)
-    const bytes = Buffer.from(view.text)
-    expect(bytes.length).toBeLessThanOrEqual(400)
-    expect(bytes.toString('utf8')).toBe(view.text)
-    expect(view.text.startsWith('người ') || view.text.startsWith('Việt ')).toBe(true)
-    expect(bytes.subarray(0, view.stable).toString('utf8').endsWith('Việt')).toBe(true)
-    expect(bytes.subarray(view.stable).toString('utf8')).toBe(' đang nói')
-  })
-
-  it('emoji: never half of one, and a run with no space is cut at a character', () => {
-    const view = partialView('🎉'.repeat(150), '', '', 'live')
-    expect(view.cut).toBe(true)
-    expect(view.text).toBe('🎉'.repeat(100))
-    expect(view.stable).toBe(400)
-    // The next space is far past the cut: a character's start, not a jump to it.
-    const mixed = partialView(`a ${'🎉'.repeat(99)}x`, 'yes', ' ', 'live')
-    expect(mixed.text).toBe(`${'🎉'.repeat(98)}x yes`)
-    expect(mixed.stable).toBe(Buffer.byteLength(`${'🎉'.repeat(98)}x`))
-  })
-
-  it('Japanese with a late space: cut at a character, never down to the word after it', () => {
-    const view = partialView('日本語'.repeat(45), 'ok', ' ', 'live')
-    expect(view.cut).toBe(true)
-    expect(view.text).toBe(`${'日本語'.repeat(45).slice(3)} ok`)
-    expect(Buffer.byteLength(view.text)).toBe(399)
-    expect(view.stable).toBe(Buffer.byteLength('日本語'.repeat(45).slice(3)))
-  })
-
-  it('NFC across the join: a combining mark that opens the interim words joins the confirmed letter, which turns grey', () => {
-    const view = partialView('cafe', '\u0301 ok', '', 'live')
-    expect(view.text).toBe('café ok')
-    expect(view.stable).toBe(3)
-  })
-
-  it('a short text is whole, and says so', () => {
-    expect(partialView('', '', ' ', 'batch')).toEqual({ text: '', stable: 0, cut: false, state: 'batch' })
-    expect(partialView('', 'hi', ' ', 'live')).toEqual({ text: 'hi', stable: 0, cut: false, state: 'live' })
-  })
-})
-
 // Design §5.4, one test a row: every turn still gets its text, each second is paid once.
 describe('VoiceStream: when the stream fails', () => {
   it('an upgrade refused (503): the batch path at once, on the whole clip so far and the chunks after it', async () => {
-    const { stream, backend, push, calls, views, lines } = await setup({ refusals: [503] })
+    const { stream, backend, push, calls, lines } = await setup({ refusals: [503] })
     push(hum(1, 3000))
     await vi.waitFor(() => expect(backend.upgrades).toHaveLength(1))
     // The give-up is the socket's close, a moment after the refusal.
@@ -349,9 +221,8 @@ describe('VoiceStream: when the stream fails', () => {
     expect(calls[0]!.pcm).toEqual(Buffer.concat([hum(1, 3000), hum(1, 2000)]))
     calls[0]!.resolve('the batch words')
     await expect(finished).resolves.toBe('the batch words')
-    expect(views).toEqual([])
     stream.abort()
-    expect(streamLine(lines)).toEqual([expect.stringMatching(/^cable: voice stream open=- first=- lag=- partials=0 shown=0 final=\d+ end=batch kind=http503$/)])
+    expect(streamLine(lines)).toEqual([expect.stringMatching(/^cable: voice stream open=- first=- lag=- partials=0 final=\d+ end=batch kind=http503$/)])
   })
 
   it('an upgrade that does not open in 3 s: the batch path on the whole clip', async () => {
@@ -372,19 +243,15 @@ describe('VoiceStream: when the stream fails', () => {
   })
 
   it('a drop mid-turn: confirmed words stay, the audio after them and the later chunks go to the batch path', async () => {
-    const { stream, peer, push, calls, views, tick, lines } = await setup()
+    const { stream, peer, push, calls, heard, lines } = await setup()
     const p = await peer()
     p.ready()
     push(hum(2, 3000))
     p.partial('open the door', true, 0, 1.25)
-    await vi.waitFor(() => expect(views).toHaveLength(1))
-    tick(1_000)
     p.partial('and', false, 1.3, 1.5)
-    await vi.waitFor(() => expect(views).toHaveLength(2))
-    tick(1_000)
+    await heard(2)
     p.ws.terminate()
-    await vi.waitFor(() => expect(views).toHaveLength(3))
-    expect(views[2]).toEqual({ text: 'open the door and', stable: 13, cut: false, state: 'batch' })
+    await vi.waitFor(() => expect(stream.counts().segments).toBe(0))
     push(hum(1, 2000))
     const finished = stream.finish()
     expect(calls).toHaveLength(1)
@@ -393,18 +260,17 @@ describe('VoiceStream: when the stream fails', () => {
     calls[0]!.resolve('and close it')
     await expect(finished).resolves.toBe('open the door and close it')
     stream.abort()
-    expect(streamLine(lines)).toEqual([expect.stringMatching(/ partials=2 shown=3 final=\d+ end=batch kind=dropped$/)])
+    expect(streamLine(lines)).toEqual([expect.stringMatching(/ partials=2 final=\d+ end=batch kind=dropped$/)])
   })
 
   // VOICE_QUOTA_UNAVAILABLE too: the batch route reads the quota on its own, and only a spent day skips it (design §5.4).
   it.each(['UPSTREAM_FAILED', 'UPSTREAM_SLOW', 'TOO_LONG', 'BAD_AUDIO', 'VOICE_QUOTA_UNAVAILABLE', 'SOMETHING_NEW'])('an error frame %s: close first, later frames ignored, the batch path from the last confirmed word', async (code) => {
-    const { stream, peer, push, calls, views, tick, lines } = await setup()
+    const { stream, peer, push, calls, heard, lines } = await setup()
     const p = await peer()
     p.ready()
     push(hum(3, 3000))
     p.partial('one two', true, 0, 2)
-    await vi.waitFor(() => expect(views).toHaveLength(1))
-    tick(1_000)
+    await heard(1)
     // Sent at once, before the server hears the close: they reach the stream after it gave up.
     p.say({ type: 'error', code })
     p.partial('one two three', true, 0, 3)
@@ -416,18 +282,17 @@ describe('VoiceStream: when the stream fails', () => {
     expect(calls[0]!.pcm).toEqual(hum(3, 3000).subarray(2 * SECOND))
     calls[0]!.resolve('three')
     await expect(finished).resolves.toBe('one two three')
-    expect(views.map((v) => v.state)).toEqual(['live', 'batch'])
     stream.abort()
     expect(streamLine(lines)).toEqual([expect.stringMatching(new RegExp(` end=batch kind=${code === 'SOMETHING_NEW' ? 'unknown' : code}$`))])
   })
 
   it('no done 2.5 s after the end: close, the batch path from the last confirmed word, a late done ignored', async () => {
-    const { stream, peer, push, calls, fire, tick, views, lines } = await setup()
+    const { stream, peer, push, calls, fire, tick, heard, lines } = await setup()
     const p = await peer()
     p.ready()
     push(hum(2, 3000))
     p.partial('hello', true, 0, 0.5)
-    await vi.waitFor(() => expect(views).toHaveLength(1))
+    await heard(1)
     const finished = stream.finish()
     await vi.waitFor(() => expect(p.types()).toEqual(['finalize']))
     tick(2_500)
@@ -439,6 +304,22 @@ describe('VoiceStream: when the stream fails', () => {
     await expect(finished).resolves.toBe('hello there')
     stream.abort()
     expect(streamLine(lines)).toEqual([expect.stringMatching(/ final=\d+ end=batch kind=final_timeout$/)])
+  })
+
+  it('confirmed words join with a space, and with none in Japanese', async () => {
+    for (const [lang, want] of [['en', 'hello world'], ['ja', 'こんにちは世界']] as const) {
+      const { stream, peer, push, calls } = await setup({ lang })
+      const p = await peer()
+      p.ready()
+      push(hum(2, 3000))
+      const [first, second] = lang === 'ja' ? ['こんにちは', '世界'] : ['hello', 'world']
+      p.partial(first, true, 0, 1)
+      p.partial(second, true, 1, 2)
+      p.say({ type: 'error', code: 'UPSTREAM_FAILED' })
+      await vi.waitFor(() => expect(p.types()).toEqual(['close']))
+      await expect(stream.finish()).resolves.toBe(want)
+      expect(calls).toEqual([])
+    }
   })
 
   it('a takeover sends a short quiet tail after confirmed words: the last word may be in it', async () => {
@@ -633,7 +514,7 @@ describe('VoiceStream: when the stream fails', () => {
     const lines: string[] = []
     const stream = new VoiceStream({
       rate: 16_000, lang: 'en', timer: realTimer, transcribe: async (pcm) => { calls.push(pcm); return { transcript: 'words', fallback: false } },
-      dial: { url: backend.url, token: async () => 'not a token\n' }, onPartial: () => undefined, log: (line) => lines.push(line),
+      dial: { url: backend.url, token: async () => 'not a token\n' }, log: (line) => lines.push(line),
     })
     onTestFinished(() => stream.abort())
     await vi.waitFor(() => expect(stream.counts().segments).toBe(0))
@@ -691,26 +572,26 @@ describe('VoiceStream: when the stream fails', () => {
 })
 
 describe('VoiceStream: its line', () => {
-  it('numbers only: open, first words, word lag, partials, shown, final, end and kind; never the words', async () => {
-    const { stream, peer, push, tick, views, lines } = await setup()
+  it('numbers only: open, first words, word lag, partials, final, end and kind; never the words', async () => {
+    const { stream, peer, push, tick, heard, lines } = await setup()
     const p = await peer()
     tick(140)
     p.ready()
     push(hum(2, 3000))
     await vi.waitFor(() => expect(p.audio.length).toBeGreaterThan(0))
     tick(1_000)
-    // Audio began at 1_140 on the stream's clock; a word that ends 0.8 s in, shown at 2_140: 200 ms late.
+    // Audio began at 1_140 on the stream's clock; a word that ends 0.8 s in, heard at 2_140: 200 ms late.
     p.partial('secret words', false, 0, 0.8)
-    await vi.waitFor(() => expect(views).toHaveLength(1))
+    await heard(1)
     tick(1_000)
     p.partial('secret words here', true, 0, 1.5)
-    await vi.waitFor(() => expect(views).toHaveLength(2))
+    await heard(2)
     const finished = stream.finish()
     tick(300)
     p.say({ type: 'done', text: 'secret words here', ms: 250 })
     await finished
     stream.abort()
-    expect(streamLine(lines)).toEqual(['cable: voice stream open=140 first=1000 lag=500 partials=2 shown=2 final=300 end=done kind=none'])
+    expect(streamLine(lines)).toEqual(['cable: voice stream open=140 first=1000 lag=500 partials=2 final=300 end=done kind=none'])
     expect(lines.join('\n')).not.toContain('secret')
   })
 })
