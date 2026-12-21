@@ -73,7 +73,11 @@ beforeEach(() => {
     logins.push(login)
     return login
   }, undefined, undefined, () => {}, () => {}, () => {})
-  for (const level of ['log', 'info', 'warn', 'error'] as const) vi.spyOn(console, level).mockImplementation((...line) => { logged.push(line.map(String).join(' ')) })
+  // The history step's own line is claudeHistory.spec's.
+  for (const level of ['log', 'info', 'warn', 'error'] as const) vi.spyOn(console, level).mockImplementation((...line) => {
+    const said = line.map(String).join(' ')
+    if (!said.startsWith('[accounts] claude history ·')) logged.push(said)
+  })
 })
 
 afterEach(async () => {
@@ -292,19 +296,22 @@ it('the 33rd account of an engine is too many: nothing is made and nothing is li
 }, SLOW)
 
 describe('at a start', () => {
-  // Agents moved on 0.7.77 had an empty memory in the account's folder, and what they wrote since is theirs alone (#5832).
-  it('a Claude account\'s memory joins System default\'s, and is one with it from then on', async () => {
-    const memory = (folder: string): string => join(folder, 'projects', '-Users-person-app', 'memory')
+  // One made by 0.7.78 or before keeps its history in its own folder: an agent moved there had none of the person's (#5832).
+  it("a Claude account's history joins System default's, and is one with it from then on", async () => {
+    const project = (folder: string): string => join(folder, 'projects', '-Users-person-app')
     const source = join(home, '.claude')
-    mkdirSync(memory(source), { recursive: true })
-    writeFileSync(join(memory(source), 'user.md'), 'the person')
+    mkdirSync(join(project(source), 'memory'), { recursive: true })
+    writeFileSync(join(project(source), 'memory', 'user.md'), 'the person')
     const account = await made()
-    rmSync(memory(account.home), { recursive: true, force: true })
-    mkdirSync(memory(account.home), { recursive: true })
-    writeFileSync(join(memory(account.home), 'since.md'), 'learned since the switch')
+    // As an earlier release left it: its own folder, not a link.
+    rmSync(join(account.home, 'projects'))
+    mkdirSync(join(project(account.home), 'memory'), { recursive: true })
+    writeFileSync(join(project(account.home), 'memory', 'since.md'), 'learned since the switch')
+    writeFileSync(join(project(account.home), 'a-conversation.jsonl'), '{"uuid":"1"}\n')
     await folders().setUpAll()
-    expect(readdirSync(memory(source)).sort()).toEqual(['since.md', 'user.md'])
-    expect(realpathSync(memory(account.home))).toBe(realpathSync(memory(source)))
+    expect(readdirSync(join(project(source), 'memory')).sort()).toEqual(['since.md', 'user.md'])
+    expect(readFileSync(join(project(source), 'a-conversation.jsonl'), 'utf8')).toBe('{"uuid":"1"}\n')
+    expect(realpathSync(join(account.home, 'projects'))).toBe(realpathSync(join(source, 'projects')))
   }, SLOW)
 })
 
