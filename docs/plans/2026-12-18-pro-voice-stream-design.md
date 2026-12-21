@@ -313,6 +313,7 @@ Pro ◀──voice.transcript (as today)── daemon ◀──{done, text}─�
 **`done` with empty text, gate heard nothing**
 - When it shows: after `voice.end`.
 - What happens: "Didn't catch that", no retry, as today.
+- A quiet voice is the exception (#5804): a clip of 1 s or more that today's path would raise goes to it once, whole, as `end=batch kind=quiet`.
 
 **No partial at all for 4 s of audio, socket open**
 - When it shows: while he speaks.

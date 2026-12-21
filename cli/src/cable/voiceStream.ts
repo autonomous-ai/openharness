@@ -1,7 +1,7 @@
 import { WebSocket, type RawData } from 'ws'
 
 import { DeviceLine } from './deviceLine.js'
-import { FrameLevels, voiceOf } from './voiceGain.js'
+import { FrameLevels, gainFor, voiceOf } from './voiceGain.js'
 import { VoiceLevel } from './voiceLevel.js'
 import { recordingRate, VoiceSegments, type AgainEnd, type RecordingLevel, type SegmentCounts, type SegmentTimer,
   type SegmentTranscriber, type VoiceRecording } from './voiceSegments.js'
@@ -38,7 +38,8 @@ type StreamEnd = 'done' | 'batch' | 'again' | 'error'
  *
  * The audio is kept as it came, so when the stream cannot give a final it trusts (it would not open, dropped, said an
  * error, or no whole `done` came within 2.5 s of the end), the words it confirmed stay, and only the audio after the
- * last of them goes to a fresh VoiceSegments, today's path, with the chunks still to come. A day's quota spent or the
+ * last of them goes to a fresh VoiceSegments, today's path, with the chunks still to come. So does a quiet recording a
+ * whole `done` had no words for, all of it: today's path raises it, and the stream sent it as it came. A day's quota spent or the
  * rate limit ends the turn in today's words instead: today's path would be refused the same way.
  */
 export class VoiceStream implements VoiceRecording {
@@ -80,6 +81,8 @@ export class VoiceStream implements VoiceRecording {
   private againController?: AbortController
   private retries = 0
   private meter?: RecordingLevel
+  /** The gate heard nothing in the recording, and today's path would raise it. */
+  private quiet = false
   // The turn's line (design §7): numbers only.
   private readonly startedAt: number
   private firstChunkAt?: number
@@ -255,11 +258,14 @@ export class VoiceStream implements VoiceRecording {
     if (frame.type === 'done' && this.phase === 'live') {
       if (!this.finishing) return this.takeOver('unknown')
       if (frame.partial === true) return this.takeOver('partial')
+      const text = typeof frame.text === 'string' ? frame.text.trim() : ''
+      // Once: the takeover hears no later frame, and again() is for speech the gate heard.
+      if (!text && this.quiet) return this.takeOver('quiet')
       this.phase = 'done'
-      this.emptyDone = typeof frame.text !== 'string' || !frame.text.trim()
+      this.emptyDone = !text
       this.end = 'done'
       this.leave()
-      return this.settle(typeof frame.text === 'string' ? frame.text.trim() : '')
+      return this.settle(text)
     }
     if (frame.type === 'error') {
       const code = typeof frame.code === 'string' && STREAM_CODES.has(frame.code) ? frame.code : 'unknown'
@@ -388,7 +394,10 @@ export class VoiceStream implements VoiceRecording {
     level.add(pcm)
     const frames = new FrameLevels(Math.floor(this.rate / 50))
     frames.add(pcm)
-    return { ...level.read(), ...voiceOf(frames), gain: 0 }
+    const read = level.read()
+    // gainFor raises nothing under a second, and VoiceSegments sends no such recording the gate heard nothing in.
+    this.quiet = !read.heard && gainFor(frames) > 1
+    return { ...read, ...voiceOf(frames), gain: 0 }
   }
 
   /** The turn's one line, numbers only (design §7). */
