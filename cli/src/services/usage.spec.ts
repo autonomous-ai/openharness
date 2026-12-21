@@ -249,6 +249,14 @@ describe('the usage service', () => {
         expect(deps.claude).toHaveBeenCalledWith(expect.objectContaining({ fresh: true }))
       })
 
+      it('by what is known alone, as a stop at a limit asks, its Claude Code is not asked', async () => {
+        report({ seven_day: { used_percentage: 30, resets_at: s('2026-11-10T00:00:00Z') } }, undefined, NOW - 2 * HOUR)
+        const { requests, deps } = usage({ claude: said() })
+        expect(await requests.usage_read!({ profile: { engine: 'claude', id: 'default' }, known: true }, ASKER))
+          .toEqual({ providers: [expect.objectContaining({ outcome: 'unreachable', message: STALE_REPORT, windows: [expect.objectContaining({ usedPercent: 30 })] })] })
+        expect(deps.claude).not.toHaveBeenCalled()
+      })
+
       it('a report under the hour is read as before, and its Claude Code is not asked', async () => {
         report({ five_hour: { used_percentage: 5, resets_at: null } })
         const { requests, deps } = usage({ claude: said() })
