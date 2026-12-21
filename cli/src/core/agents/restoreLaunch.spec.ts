@@ -426,11 +426,12 @@ describe('a Claude Code started by hand on an account of its own, at boot (#5751
     expect(deps.launch).not.toHaveBeenCalled()
   })
 
-  it('whose conversation is on a computer that does not answer: held for that folder, and nothing is launched', async () => {
+  it('whose conversation is on a computer that does not answer: held for its account folder, in words that name it, and nothing is launched', async () => {
     const { deps, build } = setup(), row = byHand(join(root, 'a'))
     vi.mocked(folderNotAnswering).mockImplementation(async (path) => path === dirname(row.transcriptPath!)
       ? { ok: false, error: 'CWD_NOT_FOUND', detail: FOLDER_NOT_ANSWERING } : null)
-    expect(await build(row, { resumeSessionId: 'conversation', current: () => true })).toEqual({ held: 'folder', detail: FOLDER_HELD, holdScope: 'workspace' })
+    expect(await build(row, { resumeSessionId: 'conversation', current: () => true })).toEqual({ held: 'folder', holdScope: 'workspace',
+      detail: 'The computer this agent\'s account folder is on does not answer. It starts by itself once it does.' })
     expect(deps.relaunchOverrides).not.toHaveBeenCalled()
   })
 })

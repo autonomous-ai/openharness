@@ -142,8 +142,12 @@ export async function inItsHome(session: RegisteredSession, what: 'restart' | 'r
   // The environment the launch reads its homes from, as it reads it. Unread, the launch waits for it too.
   const environment = await launchEnvironment()
   if (!environment) return session
-  const { CLAUDE_PROJECTS_DIR: projects } = nativeHookLocations(Object.fromEntries(Object.entries(environment).filter(
-    (entry): entry is [string, string] => entry[1] !== undefined)))
+  let projects: string
+  // One with no absolute HOME has no homes to read: the launch waits for one too, and says why (engines/nativeLaunch.ts).
+  try {
+    projects = nativeHookLocations(Object.fromEntries(Object.entries(environment).filter(
+      (entry): entry is [string, string] => entry[1] !== undefined))).CLAUDE_PROJECTS_DIR
+  } catch { return session }
   if (within(projects, transcriptPath)) return session
   if ((await Promise.all([projects, dirname(transcriptPath)].map(answers))).includes(false)) return 'not-answering'
   // Named through a link, in other letters, or by a Windows short name, the folder is the same one.
@@ -153,6 +157,10 @@ export async function inItsHome(session: RegisteredSession, what: 'restart' | 'r
   console.log(`[${what}] ${sid(session.agentId)} · home · ${home === null ? 'unknown' : 'added'}`)
   return home === null ? 'unknown' : rowWith(session, { home, transcriptPath })
 }
+
+/** Why a restore holds a harness whose home [inItsHome] found 'not-answering': its account folder is away, not the folder
+ *  it works in, which answered. */
+export const HOME_HELD = 'The computer this agent\'s account folder is on does not answer. It starts by itself once it does.'
 
 /** What the person is told of a conversation in no home [inItsHome] can tell, with the [verb] that tries again. */
 export const unknownHome = (verb: 'restart' | 'resume'): string =>

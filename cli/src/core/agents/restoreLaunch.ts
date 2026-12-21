@@ -10,7 +10,7 @@ import { DID_NOT_START, firstLaunchRebuildable, type RestoreAgentsDeps, type Res
 import { windowsLaunchRefusal } from '../../lib/windows/launch.js'
 import { FOLDER_HELD, WORKSPACE_GONE } from '../../lib/workspaceCheck.js'
 import { GUEST_HARNESS_REFUSAL } from '../guestPolicy.js'
-import { inItsHome, unknownHome } from './restartHome.js'
+import { HOME_HELD, inItsHome, unknownHome } from './restartHome.js'
 
 interface RestoreLaunchDeps {
   checkFolder(path: string): Promise<FolderAnswer>
@@ -64,7 +64,8 @@ export function createRestoreLaunch(deps: RestoreLaunchDeps): RestoreAgentsDeps[
     // Launched in the home its conversation is in, which a Claude Code started by hand has no word of in its row (#5751).
     // Nothing is done on it before the overrides below, which ask whether this restore is still current.
     const source = await inItsHome(entry, 'restore')
-    if (source === 'not-answering') return { held: 'folder', detail: FOLDER_HELD, holdScope: 'workspace' }
+    // Held on its own ('workspace'), as for its work folder: one account folder away holds no other row's launch.
+    if (source === 'not-answering') return { held: 'folder', detail: HOME_HELD, holdScope: 'workspace' }
     if (source === 'unknown') return { error: 'HOME_UNSUPPORTED', detail: unknownHome('resume') }
     const built = await deps.relaunchOverrides(entry, source, current)
     if (!current()) return { cancelled: true }

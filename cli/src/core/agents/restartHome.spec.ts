@@ -654,6 +654,13 @@ describe('a Claude Code started by hand, resumed, restarted or restored (#5751)'
     expect(await inItsHome(session, 'resume')).toBe(session)
   })
 
+  it.for([{ HOME: undefined }, { HOME: 'home' }])('with no home, or a relative one, in its login shell (HOME $HOME): as it is, for its launch waits for that too', async ({ HOME }) => {
+    const session = byHand(listed(home('claude', 'a')))
+    const { HOME: _, ...rest } = fixture.environment
+    fixture.environment = HOME === undefined ? rest : { ...rest, HOME }
+    expect(await inItsHome(session, 'resume')).toBe(session)
+  })
+
   it('names a home already, is Codex, or has no conversation: as it is', async () => {
     const a = listed(home('claude', 'a'))
     for (const session of [row('claude', a), row('codex', null, { transcriptPath: join(a, PLACE.codex) }), { ...byHand(a), transcriptPath: null }]) {
