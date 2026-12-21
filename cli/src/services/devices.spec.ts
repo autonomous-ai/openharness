@@ -14211,8 +14211,9 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       it('past the rows kept the oldest closes, said in fixed words', () => {
         const { port } = devices({ core: exited('claude') })
         for (let n = 0; n <= STOPPED_KEPT; n += 1) port.card(stoppedIn(`t${n}`))
-        expect(rows()).toHaveLength(STOPPED_KEPT)
-        expect(rows().some(({ agentId }) => agentId === 't0')).toBe(false)
+        // The dials are shown the twenty newest of those kept (#5826).
+        expect(rows().map(({ agentId }) => agentId).sort()).toEqual(
+          Array.from({ length: 20 }, (_, n) => `t${STOPPED_KEPT - n}`).sort())
         expect(stoppedLines().filter((line) => line.includes('closed'))).toEqual(['[device] stopped · closed · kept'])
       })
 

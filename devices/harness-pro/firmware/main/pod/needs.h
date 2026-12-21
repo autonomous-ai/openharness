@@ -5,7 +5,7 @@
 // The Needs you rows, in the frame's order (the daemon sends the newest first), and the screen that shows them (Diego,
 // 2026-11-30). Pure: every time is the caller's `now`, and what is drawn or sent is the caller's too. A row's state is of
 // its id, in RAM, for as long as the row is in the list: after a reboot or a replug every row waits in Notices.
-#define HT_NEEDS_MAX 8
+#define HT_NEEDS_MAX 20
 #define HT_NEEDS_DEAD_MS 700u       // nothing takes a touch this long after the screen or its page came by itself
 #define HT_NEEDS_QUIET_MS 2000u     // the last touch must be this old before a row takes the screen
 #define HT_NEEDS_CLARIFY_MS 80000u  // a Clarify's wait for its answer: past the longest route's 75 s
@@ -54,7 +54,7 @@ typedef struct {
 } ht_need_t;
 typedef struct {
     ht_need_t row[HT_NEEDS_MAX];
-    int count, total, index;
+    int count, index;
     uint32_t opened_ms, sending_until;   // opened_ms: the screen opened, or the page shown changed by itself
     char sending[16], request[24];   // the row whose Voice or Clarify is on its way, "" = none
     char again[16];                  // the row whose Voice heard nothing, the caller's to set; until its page is left
@@ -67,7 +67,7 @@ typedef struct {
 // clock) is up, which any row that waits on the person replaces (ht_needs_due).
 typedef struct { bool connected, updating, voice, finger, rest; uint32_t last_touch; } ht_needs_guard_t;
 // A card's whole text, asked of the daemon for the page on the glass and the next. Its own struct, not in ht_needs_t,
-// which must stay under 4,608 B.
+// which must stay under 11 KB.
 typedef struct {
     char id[16], text[HT_NEEDS_TEXT_BYTES];   // id "": the slot is free
     ht_need_line_t line[HT_NEEDS_TEXT_LINES];
@@ -85,7 +85,7 @@ bool ht_need_proceeds(const ht_need_t *);
 // it once the words have reached. With none no page is open: the caller closes the screen. A row that is given `take` again
 // (the person left again, a quiet row's turn ended) is ahead again, but for one whose page was on the glass. True: some
 // row rings.
-bool ht_needs_replace(ht_needs_t *, const ht_need_t *rows, int count, int total, uint32_t now);
+bool ht_needs_replace(ht_needs_t *, const ht_need_t *rows, int count, uint32_t now);
 // The row's age at `now`, in ms: its age_s and the time since got_ms on this Pro's clock, across the clock's wrap (a frame
 // and ht_needs_roll walk the pair forward, so that is under a day and a second; a time up to a minute ahead of got_ms
 // reads 0). 64 bits: 99 days of ms do not fit 32.
@@ -124,8 +124,7 @@ bool ht_needs_dead(const ht_needs_t *, uint32_t touch_began, uint32_t now);
 // 2026-12-08).
 const ht_need_t *ht_needs_of(const ht_needs_t *, const char *agent);
 // The rows held that wait on the person and are not on the glass (any state but OPENED), and in `first` (may be NULL)
-// the index of the first, -1: none. Not the daemon's `total`, which also counts progress-only rows and rows the device
-// does not hold: the band's N must match what a tap on it can open (Diego, 2026-12-08).
+// the index of the first, -1: none: the band's N must match what a tap on it can open (Diego, 2026-12-08).
 int ht_needs_waiting(const ht_needs_t *, int *first);
 // One at a time, over every page. A Clarify has a request and ends at its result, with its row or after 80 s. A Voice
 // has none and ends at its result or with its row: a recording and its upload have limits of their own. A pick (PICK)

@@ -39,7 +39,7 @@ import { PassageCarry, withCarriedPassage, type CarryRead } from './passageCarry
 import { VoiceDraft, type DraftPin } from './voiceDraft.js'
 import { dialText, noticeSummary } from './dialText.js'
 import { isMenuKey, type MenuKey, type MenuOpt } from './limitMenu.js'
-import { NeedsDial, questionRowId, QUOTA_ROW_ID, type NeedRow, type QuotaNew } from './needs.js'
+import { NeedsDial, needsFrames, questionRowId, QUOTA_ROW_ID, type NeedRow, type QuotaNew } from './needs.js'
 import { CLOCK_EVERY_MS, clockFrame } from './dialClock.js'
 import type { ReplyPin } from './notices.js'
 import { QuestionInbox, SHOWN_ONLY_PREFIX, type ReviewedAnswer, type AnswerReceipt, type QuestionSpeech } from './questionInbox.js'
@@ -1034,6 +1034,11 @@ export class CableSession {
   /** `needsAge: 'v1'` beside `needs` (#5735): the dial draws a row's age past a day, so it is told each row's own, up to 99
    *  days. A dial that does not say it, the round dial and an older Pro among them, is told a day at most, as before. */
   private ages = false
+  /** `needsRows: 'v1'` beside `needs` (#5826): the dial keeps twenty rows and takes a list in several frames. A dial that
+   *  does not say it is told eight, in one. */
+  private rows20 = false
+  /** The last list sent in several frames, by which the dial tells its frames from another's. */
+  private needsList = 0
   private readonly needsDial = new NeedsDial()
   /** Each agent whose last turn's end this dial was told as news (turn.error, or a summary not silent), and whether it
    *  rang it, until its next turn starts: a quota stop's row told after it takes its place (quotaReplaced, #5343). The Max
@@ -1130,7 +1135,7 @@ export class CableSession {
 
   private resetCapabilities(): void {
     this.swarmMembers = this.longRecap = this.stepsActivity = this.statsTurn = this.playerCapable = this.appFilter = false
-    this.questionTier = this.appCards = this.needs = this.picks = this.ages = this.clockOn = this.wakeOn = this.glassOn = false
+    this.questionTier = this.appCards = this.needs = this.picks = this.ages = this.rows20 = this.clockOn = this.wakeOn = this.glassOn = false
     this.voiceStreamOn = false
     this.asksOn = false
     this.clockAt = -Infinity
@@ -1922,6 +1927,7 @@ export class CableSession {
         this.needs = str('needs') === NEEDS_V1 && this.host.needRows !== undefined
         this.picks = this.needs && str('needsPick') === 'v1' && this.host.needsPick !== undefined
         this.ages = this.needs && str('needsAge') === 'v1'
+        this.rows20 = this.needs && str('needsRows') === 'v1'
         this.clockOn = str('clock') === 'v1' && this.host.localClock !== undefined
         this.wakeOn = str('wake') === 'v1'
         // Only with `wake`: a glass put to sleep on a lock must be woken on the unlock, or it stays dark.
@@ -4191,8 +4197,10 @@ export class CableSession {
     await this.listQueued(greets ? 'greeting needs' : 'needs', always, async (forced) => {
       if (!this.wantsNeeds || (this.greeting && !greets)) return
       const frame = this.needsDial.frame(this.host.needRows!(), (id) => this.whoIs(id), performance.now(), Date.now(), forced,
-        this.picks, this.ages)
-      if (frame) await this.send(frame)
+        this.picks, this.ages, this.rows20)
+      if (!frame) return
+      this.needsList = this.needsList % 999 + 1
+      for (const part of needsFrames(frame, this.needsList)) await this.send(part)
     })
   }
 

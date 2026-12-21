@@ -218,6 +218,9 @@ export class Needs {
    *  here keeps its quota row's after that row goes (pane), so a dial that rang that row never rings the menu for it. */
   private readonly took = new Map<string, number | undefined>()
 
+  /** The rows dropped from the dials ([shownRows]), by id, each with its newAt then. */
+  private readonly dropped = new Map<string, number | undefined>()
+
   constructor(private readonly deps: NeedsDeps) {}
 
   /** Every agent whose hook says it waits, with what its prompt asks, and whether they have a row now: one keeps its id
@@ -515,6 +518,27 @@ export class Needs {
     return [...cards, ...remote, ...this.remoteRows(), ...this.waitRows(elsewhere), ...this.paneRows()].sort((a, b) => a.at - b.at)
   }
 
+  /** The rows this computer's dials are shown, oldest first: the NEEDS_SHOWN newest (Diego, 2026-12-21, #5826). One past
+   *  them is dropped from the dials alone, and stays dropped as others go, until it is new again: its agent still waits,
+   *  its card is still open, and the account's other computers are still told it ([rows]). A need that is one row to a dial
+   *  that picks and another to one that does not (NeedRow.pick) counts once, as each dial is shown one of the two. */
+  shownRows(): NeedRow[] {
+    const now = this.deps.now(), clock = this.deps.clock()
+    const rows = this.rows().filter(({ id, newAt }) => !this.dropped.has(id) || this.dropped.get(id) !== newAt)
+    const byNewest = [...rows].reverse().sort((a, b) => newest(b, now, clock) - newest(a, now, clock))
+    const shown = new Set([true, false].flatMap((picks) =>
+      byNewest.filter(({ pick }) => pick === undefined || pick === picks).slice(0, NEEDS_SHOWN)))
+    for (const row of rows) {
+      this.dropped.delete(row.id)
+      if (!shown.has(row)) this.dropped.set(row.id, row.newAt)
+    }
+    for (const id of this.dropped.keys()) {
+      if (this.dropped.size <= DROPPED_MAX) break
+      this.dropped.delete(id)
+    }
+    return rows.filter((row) => shown.has(row))
+  }
+
   /** Another computer's own rows (#5683), each the row it is there, with the buttons it has there: only where it is
    *  names that computer. Its line is drawn as that computer holds it, already as a dial keeps it. A window's tab here
    *  covers a wait of its as one of this computer's. */
@@ -625,8 +649,12 @@ const ID_MAX = 15
 const AGENT_MAX = 47
 const ENGINE_MAX = 11
 export const WHERE_MAX = 23
+/** The rows a frame holds within its bytes, and all that a dial that does not say `needsRows` keeps. */
 const NEEDS_ROWS = 8
-const TOTAL_MAX = 999
+/** The rows the dials are shown at most, and those a dial that says `needsRows` keeps (#5826). */
+const NEEDS_SHOWN = 20
+/** The dropped rows remembered: more than the cards and rows this computer and one other hold. */
+const DROPPED_MAX = 256
 const DAY_S = 86_400
 /** The oldest age told to a dial that says `needsAge` (#5735): 99 days, seven digits, which keep eight rows within the
  *  frame's bytes as a day's five did. */
@@ -638,6 +666,22 @@ const TOLD_MAX = 64
  *  emoji as '?', an id nothing has. */
 const keeps = (id: string, max: number): boolean =>
   id !== '' && Buffer.byteLength(id) <= max && !/[\u0000-\u001f\ud800-\udfff]/u.test(id)
+
+/** When a row last became new, by the wall clock: one made new just now is as of now, however old. */
+const newest = ({ at, newAt }: NeedRow, now: number, clock: number): number =>
+  newAt === undefined ? at : Math.max(at, clock - (now - newAt))
+
+export type NeedsList = { t: 'needs'; total: number; items: object[] }
+/** A list as its frames: whole in one while NEEDS_ROWS hold it, as every dial reads it; else NEEDS_ROWS at a time, each
+ *  with the list's number and its first row's place, and `more` on all but the last (#5826). The dial takes the list as
+ *  the last lands. */
+export function needsFrames(frame: NeedsList, list: number): Array<NeedsList & { list?: number; offset?: number; more?: true }> {
+  const { items } = frame
+  if (items.length <= NEEDS_ROWS) return [frame]
+  return Array.from({ length: Math.ceil(items.length / NEEDS_ROWS) }, (_, n) => n * NEEDS_ROWS).map((offset) => ({
+    ...frame, list, offset, ...(offset + NEEDS_ROWS < items.length && { more: true as const }), items: items.slice(offset, offset + NEEDS_ROWS),
+  }))
+}
 
 /** An agent's name and where it runs, as the Pro's header holds them beside Dismiss and the count of its rows, about
  *  HEADER_CHARS letters: the agent's is cut first, down to a few, as the name is what says which computer it is on. */
@@ -691,15 +735,16 @@ export class NeedsDial {
     return this.kinds.get(id)
   }
 
-  /** The whole list as this dial shows it, the eight it holds (`hold`), newest first: the bell opens the first
+  /** The whole list as this dial shows it, those it holds (`hold`), newest first: the bell opens the first
    *  (Diego, 2026-12-03); nothing when only ages changed, unless [always]. [rows] come oldest first, as `rows()` gives
    *  them. A row just made new counts as of now, or it would leave again with the frame after its ring. The fields'
-   *  bounds keep eight rows within the 7,936 bytes a frame has for them, so none is left out for its bytes. [who] answers
+   *  bounds keep NEEDS_ROWS rows within the 7,936 bytes a frame has for them, so none is left out for its bytes. [who] answers
    *  names as the dial keeps them. [picks]: the dial picks a usage-limit menu's row (#5326): it is shown the rows for such
    *  a dial, and one that does not those for it (NeedRow.pick). [ages]: the dial draws an age past a day (`needsAge`,
-   *  #5735): it is told each row's own, up to AGE_MAX_S, and one that does not a day at most, as before. */
+   *  #5735): it is told each row's own, up to AGE_MAX_S, and one that does not a day at most, as before. [rows20]: the dial
+   *  keeps NEEDS_SHOWN rows (`needsRows`, #5826); `total` is the rows it is sent, which is all a swipe there reaches. */
   frame(rows: readonly NeedRow[], who: (id: string) => { name: string; machine: string }, now: number, clock: number,
-    always = false, picks = false, ages = false): { t: 'needs'; total: number; items: object[] } | undefined {
+    always = false, picks = false, ages = false, rows20 = false): NeedsList | undefined {
     const kept = rows.filter(({ id, agentId, text, pick }) =>
       (pick === undefined || pick === picks) && keeps(id, ID_MAX) && keeps(agentId, AGENT_MAX) && text)
     // A row that took another's place as the same need (a usage-limit menu, a quota row's, #5326) was told as that one
@@ -708,8 +753,7 @@ export class NeedsDial {
       const was = replaces === undefined || this.told.has(id) ? undefined : this.told.get(replaces)
       if (was) this.told.set(id, { rang: was.rang })
     }
-    const newest =({ at, newAt }: NeedRow): number => newAt === undefined ? at : Math.max(at, clock - (now - newAt))
-    const held = this.hold(kept, newest)
+    const held = this.hold(kept, (row) => newest(row, now, clock), rows20 ? NEEDS_SHOWN : NEEDS_ROWS)
     const shown = kept.filter((row) => held.has(row)).reverse()
     const items = shown.map((row) => {
       const { name, machine } = who(row.agentId)
@@ -721,7 +765,7 @@ export class NeedsDial {
         where: row.where, ...(this.rings(row) && { ring: true }), ...(this.takes(row) && { take: true }),
       }
     })
-    const total = Math.min(TOTAL_MAX, kept.length)
+    const total = items.length
     const list = JSON.stringify([total, items.map(({ ageS: _age, ring: _ring, ...rest }) => rest)])
     if (!always && list === this.last && !shown.some((row) => this.rings(row))) return undefined
     this.last = list
@@ -733,21 +777,21 @@ export class NeedsDial {
     return { t: 'needs', total, items }
   }
 
-  /** The NEEDS_ROWS rows a frame holds: those that ring, then each agent's newest, then the newest left. One agent's ten
+  /** The [most] rows a dial holds: those that ring, then each agent's newest, then the newest left. One agent's ten
    *  cards would otherwise hide another agent's only one (#4830). */
-  private hold(rows: readonly NeedRow[], newest: (row: NeedRow) => number): Set<NeedRow> {
+  private hold(rows: readonly NeedRow[], newest: (row: NeedRow) => number, most: number): Set<NeedRow> {
     // Rows come oldest first: reversed before a stable sort, of two as new the later one is held first, as before.
     const byNewest = [...rows].reverse().sort((a, b) => newest(b) - newest(a))
-    const held = new Set(byNewest.filter((row) => this.rings(row)).slice(0, NEEDS_ROWS))
+    const held = new Set(byNewest.filter((row) => this.rings(row)).slice(0, most))
     const agents = new Set([...held].map(({ agentId }) => agentId))
     for (const row of byNewest) {
-      if (held.size >= NEEDS_ROWS) break
+      if (held.size >= most) break
       if (agents.has(row.agentId)) continue
       agents.add(row.agentId)
       held.add(row)
     }
     for (const row of byNewest) {
-      if (held.size >= NEEDS_ROWS) break
+      if (held.size >= most) break
       held.add(row)
     }
     return held

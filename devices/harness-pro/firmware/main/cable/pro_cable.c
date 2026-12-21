@@ -284,6 +284,7 @@ static void send_hello(void)
     msg_settings(&root);
     msg_string(&root, "needs", "v1");
     msg_string(&root, "needsPick", "v1");   // the card draws a menu row's choices and sends needs.pick (#5326)
+    msg_string(&root, "needsRows", "v1");   // holds HT_NEEDS_MAX rows, a list in several frames (#5826)
     msg_string(&root, "needsAge", "v1");    // a row's ageS may pass a day, to 99: the card and Notices show it (#5735)
     msg_string(&root, "clock", "v1");
     msg_string(&root, "wake", "v1");
@@ -954,14 +955,25 @@ static bool need_opts(const cJSON *it, ht_need_t *row)
     return true;
 }
 
-// `needs` {total, items}: the whole list, replaced on arrival. A list that is not an array keeps the Pro's rows, as every
+// The `needs` list its frames are building, by its number; -1: none.
+static int s_needs_list = -1;
+
+// `needs` {items}: the whole list, replaced on arrival. A list that is not an array keeps the Pro's rows, as every
 // other malformed list does.
 static void handle_needs(const cJSON *p)
 {
     const cJSON *items = cJSON_GetObjectItemCaseSensitive(p, "items"), *it = NULL;
     if (!supports(CABLE_FEATURE_NEEDS) || !cJSON_IsArray(items)) return;
-    static ht_need_t rows[HT_NEEDS_MAX];   // static: too much for the cable_link task's 1 KB frame
-    int n = 0;
+    static EXT_RAM_BSS_ATTR ht_need_t rows[HT_NEEDS_MAX];   // 10.6 KB: too much for a stack, or for internal RAM
+    // A list of more rows than a frame holds comes in several (#5826): each names its list and its first row's place, and
+    // all but the last say `more`. The rows shown stay until the last lands. One of another list, or after a lost one, is
+    // left out, and so is all that follows it.
+    static int seen, n;   // the items read of this list, and the rows kept of them
+    const cJSON *at = cJSON_GetObjectItemCaseSensitive(p, "offset"), *of = cJSON_GetObjectItemCaseSensitive(p, "list");
+    const int offset = cJSON_IsNumber(at) ? at->valueint : 0, list = cJSON_IsNumber(of) ? of->valueint : 0;
+    if (!offset) { seen = n = 0; s_needs_list = list; }
+    else if (list != s_needs_list || offset != seen) { s_needs_list = -1; return; }
+    seen += cJSON_GetArraySize(items);
     cJSON_ArrayForEach(it, items) {
         if (n >= HT_NEEDS_MAX) break;
         ht_need_t *row = &rows[n];
@@ -996,10 +1008,9 @@ static void handle_needs(const cJSON *p)
         row->take = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(it, "take"));
         n++;
     }
-    // As the round's: a whole number 0..999; absent, negative, NaN or not a number is 0.
-    const cJSON *total = cJSON_GetObjectItemCaseSensitive(p, "total");
-    const double t = cJSON_IsNumber(total) ? total->valuedouble : 0;
-    pro_app_needs(rows, n, !(t > 0) ? 0 : t > 999 ? 999 : (int)t);
+    if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(p, "more"))) return;
+    s_needs_list = -1;
+    pro_app_needs(rows, n);
 }
 
 // `needs.text` {id, text}: a card's whole text. One that was cut would ask something else, so it is dropped whole.
@@ -1223,6 +1234,7 @@ static void link_down(const char *why)
     atomic_store(&s_lib_requested, false);
     s_agents_building = false;
     s_agents_torn = false;
+    s_needs_list = -1;
     s_seq_last = -1;
     s_seq_on = false;
     s_forgotten = false;

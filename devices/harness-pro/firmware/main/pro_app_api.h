@@ -124,7 +124,7 @@ void pro_app_needs_on(bool needs, bool text);
 // The whole list of a `needs` frame, newest first, replacing the last one: 0..HT_NEEDS_MAX rows, each whole (a row with a
 // field missing or too long is not delivered), state and scroll 0. total is 0..999. A frame whose list is not an array is
 // not delivered.
-void pro_app_needs(const ht_need_t *rows, int count, int total);
+void pro_app_needs(const ht_need_t *rows, int count);
 // A card's whole text (`needs.text`): id 1..15 B, text 1..959 B, never cut. Only with both features.
 void pro_app_needs_text(const char *id, const char *text);
 // `clarify.result`: id 1..15 B, request 1..23 B. message NULL: none, or one too long for the page's line (120 B).

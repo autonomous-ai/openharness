@@ -2859,7 +2859,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   })
   const needRows = (elsewhere = false): NeedRow[] => {
     rowEntries = new Map(outsideEntries().map((entry) => [entry.agent.id, entry]))
-    return needs.rows(elsewhere)
+    return elsewhere ? needs.rows(true) : needs.shownRows()
   }
   /** This computer's rows to the account's dials elsewhere, none before the core's first view: until then this process knows
    *  neither its computer's id nor what is open, and a host asked under no id would not be asked again (#5683). */

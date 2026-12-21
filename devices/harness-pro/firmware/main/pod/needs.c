@@ -74,7 +74,7 @@ void ht_needs_roll(ht_needs_t *n, uint32_t now)
     for (int i = 0; i < n->count; i++)
         if (ht_since_ms(now, n->row[i].got_ms) >= 86400000u) walk(&n->row[i], n->row[i].age_s, n->row[i].got_ms, now);
 }
-bool ht_needs_replace(ht_needs_t *n, const ht_need_t *rows, int count, int total, uint32_t now)
+bool ht_needs_replace(ht_needs_t *n, const ht_need_t *rows, int count, uint32_t now)
 {
     char old_id[HT_NEEDS_MAX][sizeof n->row[0].id] = {{0}};
     uint8_t old_state[HT_NEEDS_MAX] = {0};
@@ -115,7 +115,6 @@ bool ht_needs_replace(ht_needs_t *n, const ht_need_t *rows, int count, int total
         }
         rings |= row->ring;
     }
-    n->total = total > n->count ? total : n->count;
 
     int at = find(n, old_id[page]);
     n->index = at < 0 ? 0 : at;
@@ -146,7 +145,6 @@ bool ht_needs_drop(ht_needs_t *n, const char *id, uint32_t now)
     // In place: a copy of the rows would not fit this code's 1 KB frame.
     memmove(&n->row[at], &n->row[at + 1], (size_t)(n->count - at - 1) * sizeof n->row[0]);
     n->count--;
-    n->total--;
     if (at < n->index) n->index--;
     // Always on the glass: the Voice that leaves its follower closed is a send's alone.
     if (page && n->count) page_went(n, was_open, true, true, now);

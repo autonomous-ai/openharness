@@ -25,7 +25,7 @@ void pod_card_glass_moved(pod_card_t *);                                    // c
 void pod_card_close(pod_model_t *, pod_card_t *, uint32_t now_ms, pod_card_res_t *);
 // A Notices row's tap: its page, opened by the person, so with no dead time.
 bool pod_card_open(pod_model_t *, pod_card_t *, const char *id, uint32_t now_ms, pod_card_res_t *); // false: row gone
-bool pod_card_needs(pod_model_t *, pod_card_t *, const ht_need_t *rows, int count, int total, uint32_t now_ms,
+bool pod_card_needs(pod_model_t *, pod_card_t *, const ht_need_t *rows, int count, uint32_t now_ms,
                     pod_card_res_t *);                                       // true: a row rings
 // Off: the screen closes, rows and texts go; text off: slots go.
 void pod_card_needs_on(pod_model_t *, pod_card_t *, bool needs, bool text, uint32_t now_ms, pod_card_res_t *);

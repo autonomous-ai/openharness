@@ -1195,11 +1195,11 @@ void pod_model_needs_on(pod_model_t *m, bool on, bool text) {
     if (changed) m->revision++;
 }
 
-bool pod_model_needs(pod_model_t *m, const ht_need_t *rows, int count, int total, uint32_t now_ms) {
+bool pod_model_needs(pod_model_t *m, const ht_need_t *rows, int count, uint32_t now_ms) {
     if (!m->needs_on) return false;   // a frame the welcome did not ask for: the rows it would bring are forgotten
     pod_model_clock(m, now_ms);
     m->revision++;   // the daemon sends the rows when they change (and at resync): each frame is worth a redraw
-    return ht_needs_replace(&m->needs, rows, count, total, now_ms);
+    return ht_needs_replace(&m->needs, rows, count, now_ms);
 }
 
 int pod_model_take_reads(pod_model_t *m, pod_read_out_t out[], int max) {

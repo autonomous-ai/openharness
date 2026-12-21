@@ -1362,9 +1362,9 @@ static uint32_t card(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms,
         }
         centred(s, BUTTON_DRAWN_X, BUTTON_DRAWN_W, TAP_Y, &mx_rg_30, REST, TAP_TO_OPEN);
     }
-    if (n->total >= 2) {
+    if (n->count >= 2) {   // over the rows held, which are all a swipe reaches (#5826)
         char kn[24];
-        snprintf(kn, sizeof kn, "%d/%d", n->index + 1, n->total);
+        snprintf(kn, sizeof kn, "%d/%d", n->index + 1, n->count);
         centred(s, BUTTON_DRAWN_X, BUTTON_DRAWN_W, KN_Y, &mx_sb_30, DIM, kn);
     }
 

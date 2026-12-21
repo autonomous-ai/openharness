@@ -2,7 +2,7 @@
 
 send_hello is lifted out of main/cable/pro_cable.c and compiled against stubs that record each key and value, so this
 checks the real builder. The capability keys (swarms, recap, activity, stats, player, ota, appFilter, questionTier,
-appCards, needs, needsPick, needsAge, clock) are what make the daemon send the Pro extra fields; the round dial's carry, draft, form, visit, workspace, selection and metrics, and speech, must not appear.
+appCards, needs, needsPick, needsRows, needsAge, clock) are what make the daemon send the Pro extra fields; the round dial's carry, draft, form, visit, workspace, selection and metrics, and speech, must not appear.
 
 A Harness Max compiles the same file with CABLE_BOARD="max", CABLE_HELLO_OTA=1 and CABLE_HELLO_VOICE_STREAM=0: its hello
 names its board, offers the update path, never offers the voice stream (#5666), and is otherwise the Pro's, the clock
@@ -104,6 +104,7 @@ assert pairs == [
     ("settings", "{"),
     ("needs", "v1"),
     ("needsPick", "v1"),   # beside needs: the dial picks a row of Claude Code's usage-limit menu (#5326)
+    ("needsRows", "v1"),   # beside needs: it holds twenty rows, a list in several frames (#5826)
     ("needsAge", "v1"),   # beside needs: a row's ageS may pass a day, to 99 days (#5735)
     ("clock", "v1"),
     ("wake", "v1"),

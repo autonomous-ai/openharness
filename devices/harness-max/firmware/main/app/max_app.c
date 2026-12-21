@@ -207,11 +207,11 @@ void pro_app_needs_on(bool needs, bool text)
 // never while an update holds voice off (its gate's hold, from the offer to the end of its screen, as the Pro's
 // s_updating) or while this boot runs a new image not confirmed yet (the Pro's leave(), #4851). Sound off is read from
 // NVS only for a ring that is due, after the lock, as the Pro's leave() (pro_app.c): not on every needs frame.
-void pro_app_needs(const ht_need_t *rows, int count, int total)
+void pro_app_needs(const ht_need_t *rows, int count)
 {
     const uint32_t revision = lock_feed();
     const uint32_t now = now_ms();
-    const bool rang = max_feed_needs(&s_feed, rows, count, total, now);
+    const bool rang = max_feed_needs(&s_feed, rows, count, now);
     const bool due = max_feed_chime(&s_feed, rang, s_feed.update.held, fw_update_unconfirmed(), now);
     unlock_redraw(revision);
     if (due && !pro_settings_muted()) audio_beep();

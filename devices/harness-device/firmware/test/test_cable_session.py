@@ -90,6 +90,7 @@ static void ui_set_connected(bool value) { connected = value; disconnects += !va
 static atomic_uint s_features;
 static int s_agent_count, s_agents_total;
 static bool s_has_window, s_agents_machine_view, s_agents_building;
+static int s_needs_list = -1;
 static char s_agents_tab[48], s_machine_name[40], s_machine_id[48];
 static uint32_t s_agents_generation;
 static unsigned needs_forgotten;

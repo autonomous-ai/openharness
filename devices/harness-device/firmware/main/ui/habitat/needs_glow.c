@@ -77,7 +77,7 @@ bool ht_needs_known_update(ht_needs_known_t *k, const ht_needs_t *n)
     int count = n->count < 0 ? 0 : n->count > HT_NEEDS_MAX ? HT_NEEDS_MAX : n->count;
     int was = k->unseen, now = n->total - count, unknown = 0;
     for (int i = 0; i < count; i++) unknown += !known_has(k->id, k->count, n->row[i].id);
-    // A row that moves into the 8 from past them carries an id never sent: the remainder's fall pays for it.
+    // A row that moves into those held from past them carries an id never sent: the remainder's fall pays for it.
     int fall = was > now ? was - now : 0;
     bool fresh = now > was || unknown > fall;
     char ids[HT_NEEDS_KNOWN][sizeof ((ht_need_t *)0)->id];

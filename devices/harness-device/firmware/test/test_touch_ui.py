@@ -951,14 +951,14 @@ static void pane_notification_soak(void) {
             else ui_project_clear_all();
             break;
         case 10: {
-            // The Needs you rows (#4940): a frame of up to 8 from 64 ids (more than the dial remembers), some past the
+            // The Needs you rows (#4940): a frame of up to HT_NEEDS_MAX from 64 ids (more than the dial remembers), some past the
             // ones sent; the cable gone; the pill's door; back from the screen.
             unsigned what=(r>>16)&3; needs_ops[what]++;
             if(what==0) {
                 ht_need_t rows[HT_NEEDS_MAX]={0};
                 int count=(int)((r>>18)%(HT_NEEDS_MAX+1)), total=count+(int)((r>>22)%4);
                 for(int i=0;i<count;i++) {
-                    rows[i].kind=HT_NEED_CARD; rows[i].act=HT_NEED_VOICE; rows[i].ring=(r>>(24+i))&1;
+                    rows[i].kind=HT_NEED_CARD; rows[i].act=HT_NEED_VOICE; rows[i].ring=(r>>((24+i)&31))&1;
                     snprintf(rows[i].id,sizeof rows[i].id,"0000n%03u",((r>>8)+(unsigned)i*7)%64);
                     snprintf(rows[i].agent,sizeof rows[i].agent,"soak-%03u",((r>>8)+(unsigned)i)%256);
                     COPY(rows[i].text,"Which database should the retry queue use?");
@@ -1783,7 +1783,7 @@ static void needs_page_checks(const char *dir) {
     while(strlen(card.text)+3<sizeof card.text) strcat(card.text,"\xe1\xbb\x8b");   // ị: 7 px in Inter 30
     needs_show(&card,1,1); needs_page_holds(); runs_whole();
 
-    // Several: the page's own place among all there are, and an arrow on a side that has another.
+    // Several: the page's own place among those held, and an arrow on a side that has another.
     for(int i=0;i<HT_NEEDS_MAX;i++) {
         rows[i]=needs_card(); snprintf(rows[i].id,sizeof rows[i].id,"0000000%d",i);
         snprintf(rows[i].name,sizeof rows[i].name,"agent %d",i+1);
@@ -1802,8 +1802,9 @@ static void needs_page_checks(const char *dir) {
     assert(drawn("3/5") && voice_pill(97,"Reply",false) && clarify_pill("Clarify",false));
     ui_clarify_result(rows[1].id,"c-2",false,"Still sending."); needs_page_holds(); assert(drawn("3/5") && !drawn("Still sending."));
     ht_needs_turn(&needs,-1); needs_page_holds(); assert(drawn("Still sending.") && drawn("2/5"));
-    // More than the dial holds count too. The last page has no arrow on: there is no news.
-    needs_show(rows,8,999); ht_needs_turn(&needs,1); needs_page_holds(); assert(drawn("2/999"));
+    // What a swipe reaches, whatever an older daemon counts past it (#5826). The last page has no arrow on: there is no news.
+    needs_show(rows,8,50); ht_needs_turn(&needs,7); needs_page_holds(); assert(drawn("8/8") && !drawn("\xe2\x80\xba"));
+    needs_show(rows,HT_NEEDS_MAX,HT_NEEDS_MAX); ht_needs_turn(&needs,HT_NEEDS_MAX-1); needs_page_holds(); assert(drawn("20/20"));
     needs_show(rows,2,2); ht_needs_turn(&needs,1); needs_page_holds(); assert(drawn("2/2") && !drawn("\xe2\x80\xba"));
     ui_needs_replace(rows,1,1); needs_page_holds(); assert(drawn("agent 1") && !drawn_anywhere("1/1"));
     // Its runs stay in number while the pages slide, whatever buttons they have, and none leaves the glass.
