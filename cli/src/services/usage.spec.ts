@@ -13,6 +13,7 @@ import { resetDiscoveryForTests } from '../lib/codexProfileDiscovery.js'
 import { usageTarget } from '../lib/agentUsageWire.js'
 import { accountKey, claudeReportPath } from '../lib/quotaReports.js'
 import type { CodexRateLimits } from '../lib/codexRateLimits.js'
+import type { ClaudeUsageRead } from '../lib/claudeUsage.js'
 import { env } from '../config/env.js'
 
 // The person's login shell, as the daemon reads it (lib/loginShellEnv.ts): never a real shell here.
@@ -92,7 +93,7 @@ function report(windows: Record<string, unknown>, configDir?: string, at = NOW -
 }
 
 function usage(over: Partial<UsageDeps> = {}) {
-  const deps: UsageDeps = { codex: vi.fn(async () => CODEX), now: () => NOW, env: async () => ({}),
+  const deps: UsageDeps = { codex: vi.fn(async () => CODEX), claude: vi.fn(async (): Promise<ClaudeUsageRead> => ({ ok: false, reason: 'unreadable' })), now: () => NOW, env: async () => ({}),
     profiles: { home: emptyHome, environment: { PATH: '' } }, ...over }
   return { deps, requests: startUsage(fakeCore({ dataDir }), deps) }
 }
@@ -215,6 +216,59 @@ describe('the usage service', () => {
       report({ seven_day: { used_percentage: 100, resets_at: s('2026-11-10T00:00:00Z') } }, undefined, NOW - 2 * HOUR)
       expect(await first(usage().requests, 'claude')).toEqual({ provider: 'claude', account: null, outcome: 'unreachable', source: 'cli', message: STALE_REPORT,
         windows: [{ window: 'seven_day', usedPercent: 100, resetsAt: Date.parse('2026-11-10T00:00:00Z'), at: NOW - 2 * HOUR }] })
+    })
+
+    describe('a Claude account with no recent report, asked by account (#5807)', () => {
+      /** What `claude -p /usage` said: a week, and no 5-hour window open. */
+      const WEEK = { at: NOW, seven_day: { used_percentage: 57, resets_at: s('2026-11-12T00:00:00Z') } }
+      const said = (): UsageDeps['claude'] => vi.fn(async () => ({ ok: true, report: WEEK }) as ClaudeUsageRead)
+
+      it('is read from its own Claude Code, and named by its key', async () => {
+        keys([{ id: defaultOf('claude'), key: W }])
+        const { requests, deps } = usage({ claude: said(), env: async () => ({ PATH: '/fixture/bin' }) })
+        expect(await first(requests, 'claude')).toEqual({ provider: 'claude', account: W, outcome: 'answered', httpStatus: 200, source: 'cli',
+          body: { seven_day: { utilization: 57, resets_at: '2026-11-12T00:00:00.000Z' } },
+          windows: [{ window: 'seven_day', usedPercent: 57, resetsAt: Date.parse('2026-11-12T00:00:00Z'), at: NOW }] })
+        expect(deps.claude).toHaveBeenCalledWith({ configDir: undefined, env: { PATH: '/fixture/bin' }, fresh: false })
+      })
+
+      it('an added account in its own folder', async () => {
+        const work = join(realpathSync(dataDir), 'work')
+        mkdirSync(work)
+        linkClaudeProfile(work, 'machine-1')
+        const store = createAccountStore(dataDir, { machineId: 'machine-1', now: () => NOW, home: emptyHome, env: async () => ({}) })
+        const { id } = await store.add('claude', work)
+        const { requests, deps } = usage({ claude: said() })
+        expect(await requests.usage_read!({ profile: { engine: 'claude', id } }, ASKER)).toEqual({ providers: [expect.objectContaining({ outcome: 'answered' })] })
+        expect(deps.claude).toHaveBeenCalledWith({ configDir: work, env: {}, fresh: false })
+      })
+
+      it('Refresh of that account asks it afresh', async () => {
+        const { requests, deps } = usage({ claude: said() })
+        await requests.usage_read!({ profile: { engine: 'claude', id: 'default' }, fresh: true }, ASKER)
+        expect(deps.claude).toHaveBeenCalledWith(expect.objectContaining({ fresh: true }))
+      })
+
+      it('a report under the hour is read as before, and its Claude Code is not asked', async () => {
+        report({ five_hour: { used_percentage: 5, resets_at: null } })
+        const { requests, deps } = usage({ claude: said() })
+        expect(await first(requests, 'claude')).toMatchObject({ outcome: 'answered', body: { five_hour: { utilization: 5, resets_at: null } } })
+        expect(deps.claude).not.toHaveBeenCalled()
+      })
+
+      it('the plain read, which the models menu and the phone ask often, never asks it', async () => {
+        const { requests, deps } = usage({ claude: said() })
+        expect(await requests.usage_read!({}, ASKER)).toEqual({ providers: [expect.objectContaining({ provider: 'claude', outcome: 'unreachable', message: NO_REPORT }), answered] })
+        expect(deps.claude).not.toHaveBeenCalled()
+      })
+
+      it('what it can\'t say leaves the reading as it was', async () => {
+        report({ seven_day: { used_percentage: 30, resets_at: s('2026-11-10T00:00:00Z') } }, undefined, NOW - 2 * HOUR)
+        for (const reason of ['missing', 'unreadable', 'late', 'busy'] as const) {
+          const { requests } = usage({ claude: async () => ({ ok: false, reason }) })
+          expect(await first(requests, 'claude')).toMatchObject({ outcome: 'unreachable', message: STALE_REPORT, windows: [{ usedPercent: 30, at: NOW - 2 * HOUR }] })
+        }
+      })
     })
 
     it('one of Codex\'s that names no reset', async () => {
@@ -505,7 +559,7 @@ describe('the usage service', () => {
   it('usage_read for a default profile reads that provider only, by either of its ids', async () => {
     const core = fakeCore({ dataDir })
     const codex = vi.fn(async () => CODEX)
-    const requests = startUsage(core, { codex, now: () => NOW, env: async () => ({}), profiles: { home: emptyHome, environment: { PATH: '' } } })
+    const requests = startUsage(core, { codex, claude: async () => ({ ok: false, reason: 'unreadable' }), now: () => NOW, env: async () => ({}), profiles: { home: emptyHome, environment: { PATH: '' } } })
     const providers = async (engine: 'claude' | 'codex', id: string) =>
       ((await requests.usage_read!({ profile: { engine, id } }, ASKER)) as { providers: Array<{ provider: string }> }).providers.map(p => p.provider)
     expect(await providers('claude', 'default')).toEqual(['claude'])
