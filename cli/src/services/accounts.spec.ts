@@ -1177,9 +1177,9 @@ describe('an agent that stops at its limit', () => {
       service.ask('accounts_switch', { agentId: 'one', stop, action: 'switch', to: idOf('spare'), ...over }, asker)
     const said1 = 'Continue where you left off. Use the same models as before, subagents too.'
     const last = () => service.published.at(-1)?.[1].accountState
-    /** Its switch went through, [times] in all: the log says so, and its row says nothing of it (#5852). */
-    const isMoved = (times = 1) => soon(() => {
-      expect(logged.filter((line) => /^\[accounts\] \w+ switch · \w+ · done$/.test(line))).toHaveLength(times)
+    /** Its switch went through: the log says so, once, and its row says nothing of it (#5852). */
+    const isMoved = () => soon(() => {
+      expect(logged.filter((line) => /^\[accounts\] \w+ switch · \w+ · done$/.test(line))).toHaveLength(1)
       expect(last()).toBeUndefined()
     })
 
@@ -1254,7 +1254,7 @@ describe('an agent that stops at its limit', () => {
       })
     })
 
-    const says =(...accounts: Heard['accounts']) => async () => ({ at: Date.now(), cooldowns: [], shared: [], accounts })
+    const says = (...accounts: Heard['accounts']) => async () => ({ at: Date.now(), cooldowns: [], shared: [], accounts })
     it.each<[string, () => void, string]>([
       ['the first has room', () => {}, 'claude default'],
       ['the first is spent', () => { other.answer = says(there(W, room(100))) }, 'spare'],

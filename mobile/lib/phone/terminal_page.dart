@@ -75,6 +75,7 @@ import 'machines_tab.dart';
 import 'new_agent_chooser.dart';
 import 'phone_sheet.dart';
 import 'phone_status.dart';
+import 'accounts_page.dart';
 import 'settings_page.dart';
 import 'session_work_page.dart';
 import 'terminal_action_column.dart';
@@ -4148,7 +4149,7 @@ class _TerminalPageState extends State<TerminalPage>
       unawaited(widget.notifier.probeEngines(widget.machineId));
     }
     // The account it runs on: the phone has no footer to say it, and a switch that went through leaves the page no line
-    // (#5852). Read-only, filled in once its computer has said it.
+    // (#5852). Filled in once its computer has said it; a door to Settings ▸ Accounts, as the menu's other doors.
     final account = shared
         ? null
         : AgentAccountLine.of(
@@ -4166,9 +4167,11 @@ class _TerminalPageState extends State<TerminalPage>
       if (account?.line(DateTime.now()) case final line?)
         PhoneSheetAction(
           icon: LucideIcons.userRound300,
-          label: line,
-          enabled: false,
-          onTap: () {},
+          label: 'Account',
+          value: line,
+          chevron: true,
+          onTap: () => Navigator.of(context)
+              .push(phoneRoute((_) => AccountsPage(notifier: widget.notifier))),
         ),
       // This agent as chat or as its terminal, whatever Settings ▸ Chat UI says for the rest.
       if (_showsChat)

@@ -639,6 +639,15 @@ arrow then. `no words heard`, `no sound from the mic · check its input`,
 `take lost · nothing was sent` and the limits' lines keep nothing. A swipe down
 while it records drops the take with no line.
 
+**Phone agent's account** (`mobile/lib/phone/terminal_page.dart`,
+`mobile/lib/accounts/agent_account_line.dart`, #5852): the phone has no
+footer, so the agent page's menu has an `Account` row in its first card, its
+value the account's name and what is used of it (`Work · 37% used`), with a
+chevron: it opens Settings ▸ Accounts. Only for the person's own Claude Code
+and Codex agents, on a computer with two or more accounts of that engine. It
+is asked once as the menu opens (`accounts_list {agentId}`), never on a timer;
+with no answer, or one that names no account, there is no row.
+
 **Another account's harness** (`mobile/lib/phone/terminal_page.dart`, #5592)
 offers what the Desktop's shared pane offers its grant, with its words, and
 nothing else. Under the title, the shared bar's line: `<engine> · <owner>`;

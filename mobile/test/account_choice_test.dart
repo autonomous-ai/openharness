@@ -10,6 +10,7 @@ import 'package:harness_mobile/phone/terminal_input_dock.dart';
 import 'package:harness_mobile/phone/voice_mic_button.dart';
 
 import 'package:harness_mobile/core/models.dart';
+import 'package:harness_mobile/phone/accounts_page.dart';
 import 'package:harness_mobile/phone/agents_page.dart';
 import 'package:harness_mobile/phone/phone_search_controller.dart';
 import 'package:harness_mobile/phone/phone_search_results.dart';
@@ -34,8 +35,8 @@ int _resetsAt() {
 
 /// What its computer refuses a switch with: an answer, with more than its code.
 class _Refusal extends WsRequestFailure {
-  _Refusal(this.answer)
-    : super(responseType: 'accounts_switch_result', code: '${answer['error']}');
+  _Refusal(this.answer, [String type = 'accounts_switch'])
+    : super(responseType: '${type}_result', code: '${answer['error']}');
   final Json answer;
 
   @override
@@ -64,10 +65,15 @@ class _Page {
           answer,
         ),
         'accounts_switch' => answer,
-        'accounts_list' when payload.containsKey('agentId') => {
-          'agentId': 'b',
-          'account': on,
-        },
+        'accounts_list' when payload.containsKey('agentId') =>
+          switch (onAnswer) {
+            {'error': _} && final refused => throw _Refusal(
+              refused,
+              'accounts_list',
+            ),
+            final said? => said,
+            null => {'agentId': 'b', 'account': on},
+          },
         'accounts_list' => accounts,
         _ => null,
       },
@@ -92,6 +98,15 @@ class _Page {
   /// Its computer's accounts, and the one the agent runs on.
   Json accounts = const {'engines': <Object>[]};
   String? on;
+
+  /// What its computer answers in place of [on], a refusal too.
+  Json? onAnswer;
+
+  /// How many times it was asked which account the agent runs on.
+  int get askedOn => [
+    for (final each in conn.payloads['accounts_list'] ?? const <Json>[])
+      if (each.containsKey('agentId')) each,
+  ].length;
 
   /// What its computer last said of its account.
   Json? said;
@@ -393,12 +408,47 @@ void main() {
         ..on = 'id-to';
       await page.open(null);
       await page.menu();
+      // A row of its own, as the menu's other doors with a value: it opens Settings ▸ Accounts.
+      expect(find.text('Account'), findsOneWidget);
       expect(find.text('Work · 37% used'), findsOneWidget);
-      expect(
-        page.conn.payloads['accounts_list']!.map((each) => each['agentId']),
-        contains('b'),
-      );
+      // Asked once as the menu opens: what the accounts say later draws the row again and asks nothing more.
+      expect(page.askedOn, 1);
+      page.app.accounts.open();
+      await page.app.accountFrame(null);
+      await frames(tester);
+      expect(page.askedOn, 1);
+      expect(find.text('Work · 37% used'), findsOneWidget);
+      page.app.accounts.close();
+      await tester.tap(find.text('Account'));
+      await frames(tester);
+      await frames(tester);
+      expect(find.byType(AccountsPage), findsOneWidget);
       await page.close();
+    },
+  );
+
+  testWidgets(
+    "the agent's menu has no account row where its computer doesn't say which",
+    (tester) async {
+      for (final answer in const <Json>[
+        {'error': 'NOT_KNOWN_YET'},
+        {'error': 'UNREACHABLE'},
+        // An older Harness answers with its list.
+        {'engines': <Object>[]},
+      ]) {
+        final page = _Page(tester)
+          ..accounts = claudeAccounts([
+            ('id-from', 'Personal', 12),
+            ('id-to', 'Work', 37),
+          ])
+          ..onAnswer = answer;
+        await page.open(null);
+        await page.menu();
+        expect(page.askedOn, 1, reason: '$answer');
+        expect(find.text('Account'), findsNothing, reason: '$answer');
+        expect(find.textContaining('Work'), findsNothing, reason: '$answer');
+        await page.close();
+      }
     },
   );
 
