@@ -1199,9 +1199,16 @@ describe('Claude Code\'s own wait for a limit\'s reset', () => {
   const WAIT = own('limit-wait-2.1.353-transcribed.txt')
   const work = (capture: string) => screen.inspect(capture).busy
 
-  it('is rest, not work', () => {
+  it('is rest, not work, also wrapped at a narrow width', () => {
     expect(work(WAIT)).toBe(false)
-    expect(screen.inspect(WAIT).teamHold).toBeNull()
+    // 60 columns keep the line whole; narrower, it can wrap before its `esc to cancel`.
+    const wrapped = (at: string) => WAIT.replace(`6pm · ${at}`, `6pm ·\n    ${at}`)
+    expect(work(wrapped('esc to cancel'))).toBe(false)
+  })
+
+  // A teammate's message typed there would end Claude Code's wait and run on the limited account: it waits, as at work.
+  it('holds a teammate\'s message', () => {
+    expect(screen.inspect(WAIT).teamHold).toBe('team_waiting_idle')
   })
 
   it('leaves a turn\'s `esc to interrupt` and a real `esc to cancel` work, beside it too', () => {

@@ -40,8 +40,9 @@ export function personDialogOf(modal: PaneModal): PersonDialog | null {
 const ESC_TO_INTERRUPT = /esc(?:ape)? to (?:interrupt|cancel|stop)/i
 /** Claude Code's own wait for a usage limit's reset (2.1.353): `Continuing automatically at 6pm · esc to cancel`. No turn runs,
  *  its agent rests at its limit, so that `esc to cancel` is no work (#5661). */
-const LIMIT_WAIT = /continuing automatically at\b[^·]*·\s*esc to cancel/gi
-const atWork = (text: string): boolean => ESC_TO_INTERRUPT.test(text.replace(LIMIT_WAIT, ''))
+const LIMIT_WAIT = /continuing automatically at\b[^·]{0,40}·\s*esc to cancel/i
+const LIMIT_WAITS = new RegExp(LIMIT_WAIT.source, 'gi')
+const atWork = (text: string): boolean => ESC_TO_INTERRUPT.test(text.replace(LIMIT_WAITS, ''))
 export function assembleScreen(engine: AgentEngine, capture: string, pane: PaneInspection, question: PaneView,
   modal: PaneModal = null, composer?: ComposerState, activity: ScreenReading['activity'] = null, stoppedGoal = false,
   typesWhileBusy = false): ScreenReading {
@@ -67,7 +68,11 @@ export function teamHold(engine: AgentEngine, capture: string, pane: PaneInspect
   // Past a dialog and a draft, a pane not idle shows no prompt to type into.
   if (!pane.idle) return 'team_waiting_idle'
   const lines = capture.split('\n').map(stripVTControlCharacters)
-  if (!allowBusy && atWork(lines.slice(-15).join('\n'))) return 'team_waiting_idle'
+  const tail = lines.slice(-15).join('\n')
+  if (!allowBusy && ESC_TO_INTERRUPT.test(tail)) return 'team_waiting_idle'
+  // Claude Code's wait for a limit's reset holds a teammate's message, though its engine takes typing at work: typed there,
+  // the message would end that wait and run on the limited account.
+  if (LIMIT_WAIT.test(tail)) return 'team_waiting_idle'
   // These composers permit an empty first line followed by a multiline human draft.
   // The general profile inspector only needs the first line; team delivery needs every line.
   if (['claude', 'codex', 'cursor', 'hermes'].includes(engine)) {
