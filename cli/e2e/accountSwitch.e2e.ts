@@ -410,7 +410,7 @@ describe('claude: its memory (#5832)', () => {
     expect(readFileSync(join(memory(b), 'user.md'), 'utf8')).toBe('the person\n')
     const agent = await AccountAgent.begin(on!, a)
     const { stop } = await agent.limit()
-    expect(await agent.switched(stop)).toMatchObject({ show: 'moved', to: b.id })
+    expect(await agent.switched(stop)).toBeUndefined()
     expect(readFileSync(join(memory(b), 'user.md'), 'utf8')).toBe('the person\n')
     writeFileSync(join(memory(b), 'learned.md'), 'on the other account\n')
     expect(readFileSync(join(memory(a), 'learned.md'), 'utf8')).toBe('on the other account\n')
@@ -424,7 +424,7 @@ describe('claude: one conversation under every account (#5844)', () => {
     // System default's, where every account's `projects` leads.
     expect(realpathSync(file).startsWith(realpathSync(d.engineConfig.claudeProjectsDir))).toBe(true)
     const { stop } = await agent.limit()
-    expect(await agent.switched(stop)).toEqual({ show: 'moved', stop, from: a.id, to: b.id })
+    expect(await agent.switched(stop)).toBeUndefined()
     await runsOn(agent, b, before)
     expect([fileOf(agent.transcript(a)), fileOf(agent.transcript(b))]).toEqual([was.file, was.file])
     expect(readFileSync(file, 'utf8').startsWith(was.text)).toBe(true)
