@@ -16,6 +16,8 @@ import 'package:harness/core/models.dart';
 import 'package:harness/screens/swarm_screen.dart';
 import 'package:harness/settings/sections/accounts/accounts_section.dart';
 import 'package:harness/shared/theme/app_theme.dart' as grid;
+import 'package:harness/shared/theme/status_line_style.dart'
+    show statusLineInkOnSurface;
 import 'package:harness/state/app_state.dart';
 import 'package:harness/usage/models_menu_controller.dart';
 import 'package:harness/widgets/desktop_search_panel.dart';
@@ -475,7 +477,10 @@ void main() {
       await f.show();
       // The account's newest reading, on any computer.
       expect(
-        find.descendant(of: f.control('claude'), matching: find.text('80%')),
+        find.descendant(
+          of: f.control('claude'),
+          matching: find.text('80% · 4% · — · — +2'),
+        ),
         findsOneWidget,
       );
       expect(
@@ -530,7 +535,10 @@ void main() {
       expect(f.says('Work'), findsOneWidget);
       expect(f.says('Use System default on this machine'), findsOneWidget);
       expect(
-        find.descendant(of: f.control('claude'), matching: find.text('4%')),
+        find.descendant(
+          of: f.control('claude'),
+          matching: find.text('4% · 80% · — · — +2'),
+        ),
         findsOneWidget,
       );
       studio.hold!.complete();
@@ -606,7 +614,10 @@ void main() {
       await f.tap(f.says('Use System default on this machine'));
       expect(f.picks(studio).single['id'], 'default');
       expect(
-        find.descendant(of: f.control('claude'), matching: find.text('73%')),
+        find.descendant(
+          of: f.control('claude'),
+          matching: find.text('73% · —'),
+        ),
         findsOneWidget,
       );
     },
@@ -625,7 +636,10 @@ void main() {
     expect(f.says('Use Work on this machine'), findsOneWidget);
     expect(f.says("Couldn't save that. Try again."), findsOneWidget);
     expect(
-      find.descendant(of: f.control('claude'), matching: find.text('73%')),
+      find.descendant(
+        of: f.control('claude'),
+        matching: find.text('73% · 4% · — · — +2'),
+      ),
       findsOneWidget,
     );
     // Closed before the answer, the window says it.
@@ -698,7 +712,11 @@ void main() {
     ]);
     await f.show();
     expect(
-      find.descendant(of: f.control('claude'), matching: find.text('61% · 2h')),
+      // With another account beside it, the age is in the tooltip alone: in the bar it would read as a figure.
+      find.descendant(
+        of: f.control('claude'),
+        matching: find.text('61% · 61%'),
+      ),
       findsOneWidget,
     );
     await f.tap(f.control('claude'));
@@ -888,7 +906,7 @@ void main() {
         for (final field in usage['fields'] as List)
           (field['field'], field['text']),
       ],
-      [('claude', '73%'), ('codex', '12%')],
+      [('claude', '73% · 4% · — · — +2'), ('codex', '12%')],
     );
     expect('$usage', isNot(contains('example.invalid')));
     expect('$usage', isNot(contains(RegExp('left|remaining|allowance'))));
@@ -905,7 +923,7 @@ void main() {
     expect(
       ((f.updates.last['subscriptionUsage']! as Map)['fields'] as List)
           .first['text'],
-      '4%',
+      '4% · 73% · — · — +2',
     );
   });
 
@@ -986,5 +1004,148 @@ void main() {
     );
     await f.tap(f.says('Manage accounts…'));
     expect(f.menu, findsNothing);
+  });
+
+  group('every account of an engine here, in the bar', () {
+    List<_Json> accounts(int count, {String inUse = 'default'}) => [
+      for (final (id, number, name, used) in [
+        ('default', null, 'Personal', 73.0),
+        ('work', 1, 'Work', 4.0),
+        ('lab', 2, 'Lab', null),
+        ('big', 3, null, 85.0),
+        ('team', 4, 'Team', 1.0),
+      ].take(count))
+        _account(
+          id,
+          number: number,
+          name: name,
+          inUse: id == inUse,
+          usage: [?(used == null ? null : _read(used))],
+        ),
+    ];
+
+    for (final native in [false, true]) {
+      final on = native ? 'in the Mac\'s payload' : 'on the Flutter footer';
+
+      /// What the bar draws for Claude Code, and each part's colour.
+      List<(String, Color)> drawn(_Fixture f) {
+        if (native) {
+          final usage = f.updates.last['subscriptionUsage']! as Map;
+          final field = (usage['fields'] as List).cast<Map>().firstWhere(
+            (each) => each['field'] == 'claude',
+          );
+          return [
+            for (final each in (field['segments'] as List).cast<Map>())
+              (each['text'] as String, Color(each['foreground'] as int)),
+          ];
+        }
+        final text = f.tester.widget<Text>(
+          find.descendant(of: f.control('claude'), matching: find.byType(Text)),
+        );
+        // One span for each part, each in its own colour.
+        return [
+          for (final span
+              in (text.textSpan as TextSpan?)?.children?.cast<TextSpan>() ??
+                  [TextSpan(text: text.data, style: text.style)])
+            (span.text!, span.style!.color!),
+        ];
+      }
+
+      String said(_Fixture f) => drawn(f).map((each) => each.$1).join();
+
+      testWidgets('1, 2, 4 and 5 accounts ($on)', (tester) async {
+        for (final (count, figures) in [
+          (1, '73%'),
+          (2, '73% · 4%'),
+          (4, '73% · 4% · — · 85%'),
+          (5, '73% · 4% · — · 85% +1'),
+        ]) {
+          // A new window for each.
+          await tester.pumpWidget(const SizedBox());
+          final f = _Fixture(tester, [
+            _Daemon('studio', claude: accounts(count)),
+          ], native: native);
+          await f.show();
+          expect(said(f), figures, reason: '$count accounts');
+          if (count == 1) continue;
+          final parts = drawn(f);
+          final surface = grid.AppTheme.palette.value.workspace;
+          // The one in use in the bar's ink, the others quieter.
+          final quiet = parts[1].$2;
+          expect(parts.first.$2, isNot(quiet));
+          expect(parts[2].$2, quiet);
+          if (count >= 4) {
+            expect(
+              parts[6].$2,
+              statusLineInkOnSurface(grid.AppPalette.usageLow, surface),
+            );
+          }
+          final tooltip = [
+            'Claude Code',
+            'System default — 73% used · resets in 3h 11m',
+            'Work — 4% used · resets in 3h 11m',
+            if (count >= 4) ...[
+              'Lab — Usage unavailable',
+              'Account 3 — 85% used · resets in 3h 11m',
+            ],
+            if (count == 5) 'Team — 1% used · resets in 3h 11m',
+          ].join('\n');
+          if (native) {
+            final usage = f.updates.last['subscriptionUsage']! as Map;
+            expect((usage['fields'] as List).first['detail'], tooltip);
+          } else {
+            expect(find.byTooltip(tooltip), findsOneWidget);
+          }
+        }
+      });
+
+      testWidgets('another in use comes first; a click opens the menu ($on)', (
+        tester,
+      ) async {
+        final studio = _Daemon('studio', claude: accounts(4));
+        final f = _Fixture(tester, [studio], native: native);
+        await f.show();
+        await (native ? f.nativeClick('claude') : f.tap(f.control('claude')));
+        expect(f.menu, findsOneWidget);
+        await f.tap(f.says('Use Work on this machine'));
+        await tester.pumpAndSettle();
+        expect(said(f), '4% · 73% · — · 85%');
+      });
+    }
+
+    testWidgets('a narrow window keeps the first figure alone', (tester) async {
+      final f = _Fixture(tester, [
+        _Daemon(
+          'studio',
+          claude: accounts(5),
+          codex: [
+            _account('c', inUse: true, usage: [_read(12)]),
+          ],
+        ),
+      ]);
+      await f.show();
+      String? figures(String engine) {
+        final text = tester.widget<Text>(
+          find.descendant(of: f.control(engine), matching: find.byType(Text)),
+        );
+        return text.data ?? text.textSpan?.toPlainText();
+      }
+
+      expect(figures('claude'), '73% · 4% · — · 85% +1');
+      tester.view.physicalSize = const Size(800, 800);
+      await tester.pumpAndSettle();
+      expect(figures('claude'), '73%');
+      expect(f.control('codex'), findsOneWidget);
+      // Engines go under +N only after that.
+      tester.view.physicalSize = const Size(720, 800);
+      await tester.pumpAndSettle();
+      expect(figures('claude'), '73%');
+      expect(f.control('codex'), findsNothing);
+      expect(
+        find.byKey(const ValueKey('workspace-subscriptions-overflow')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    });
   });
 }

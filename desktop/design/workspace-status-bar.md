@@ -277,6 +277,14 @@ on Mac Studio`, for an account that only another computer has, opens that page w
 At narrow widths, keep whole icon/value pairs; `+N` opens every engine's accounts. Do not invent account
 or usage readings.
 
+With 2 or more accounts of an engine on this computer, its control lists every account's percent after
+the icon, `94% · 65% · 100% · 1%`: the one in use first in the bar's ink, the others quieter in the order
+of Settings ▸ Accounts, amber and red as above, `—` with no reading, at most 4 figures then `+N`. Its
+tooltip has a line for each account (`Work — 65% used · resets in 3h 11m`); the bar has no age there.
+Too narrow for every figure, each engine keeps its first figure alone; then engines go under `+N` as
+before. AppKit gets the figures as segments, the ones after the first marked `dropsFirst`, and lays them
+out the same way.
+
 For the model label, prefer
 its local model ID or the daemon's observed subscription model (`selectedModel`),
 such as `GPT-6 Astra`, `Fable`, or `Opus`. Keep versions when reported; never infer

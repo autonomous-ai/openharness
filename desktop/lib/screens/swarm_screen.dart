@@ -8555,7 +8555,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
         if (subscriptions) ...[
           for (final account in _subscriptionUsage.accounts)
             WorkspaceFooterItem(
-              title: '${account.name} ${account.figure}',
+              title: '${account.name} ${account.figures}',
               detail: account.detail,
               onPressed: _shortcutsEnabled
                   ? () => unawaited(_openSubscriptions(account.id))
@@ -8701,7 +8701,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
               width +
               cell.width * 3 +
               MediaQuery.textScalerOf(context).scale(14) +
-              workspaceBarTextSizeOf(context, account.figure).width,
+              workspaceBarTextSizeOf(context, account.figures).width,
         ),
         math.max(0.0, resourceBudget - countTotal * countScale),
       );

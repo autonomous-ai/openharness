@@ -1541,7 +1541,7 @@ class _Gallery extends StatelessWidget {
             'Accounts: System default in use, one with its usage, one signed '
                 'out, one at its limit, one that is System default\'s too, and '
                 'one signed in on another computer only; an old figure; the sign-in panel\'s '
-                'steps; the status bar\'s subscriptions and the menu a click '
+                'steps; the status bar\'s subscriptions, each account\'s percent, and the menu a click '
                 'opens; the account of the focused pane in its context, at '
                 'its limit, in Agnoster, and narrow',
             [

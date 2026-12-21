@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../accounts/account_lines.dart';
@@ -12,6 +14,9 @@ import 'workspace_bar_control.dart';
 
 enum WorkspaceUsageTone { normal, low, exhausted }
 
+/// What is used of another account of the engine: its percent, and its colour.
+typedef WorkspaceUsageFigure = ({String figure, WorkspaceUsageTone tone});
+
 /// One control of the strip: an engine's account in use here, or one account of the computers' reports.
 class WorkspaceSubscriptionAccount {
   const WorkspaceSubscriptionAccount({
@@ -25,6 +30,8 @@ class WorkspaceSubscriptionAccount {
     this.used,
     this.note,
     this.limits = const [],
+    this.others = const [],
+    this.more = 0,
   });
 
   /// Names nobody: it is a key and goes to the native bar.
@@ -44,8 +51,17 @@ class WorkspaceSubscriptionAccount {
   /// What else there is to say of it, or why its usage is not known.
   final String? note;
 
-  /// Each limit with its age, once it is an old figure, and its reset.
+  /// Each limit with its age, once it is an old figure, and its reset. With [others], one line for each account.
   final List<String> limits;
+
+  /// This computer's other accounts of the engine, after the one in use, in the order of Settings ▸ Accounts.
+  final List<WorkspaceUsageFigure> others;
+
+  /// How many more accounts it has than [maxFigures]: `+N`.
+  final int more;
+
+  /// The most figures a control shows.
+  static const maxFigures = 4;
 
   /// What is used of [account] as of [now], its newest reading by [usageOf]: what the control names it, [name], and
   /// whose it is, [about].
@@ -91,16 +107,46 @@ class WorkspaceSubscriptionAccount {
   String get detail =>
       [name, ...about, if (said.isNotEmpty) said, ...limits].join('\n');
 
-  Color ink(Color foreground, Color surface) =>
+  Color ink(Color foreground, Color surface) => _ink(tone, foreground, surface);
+
+  static Color _ink(WorkspaceUsageTone tone, Color foreground, Color surface) =>
       statusLineInkOnSurface(switch (tone) {
         WorkspaceUsageTone.normal => foreground,
         WorkspaceUsageTone.low => grid.AppPalette.usageLow,
         WorkspaceUsageTone.exhausted => grid.AppPalette.usageCritical,
       }, surface);
 
+  /// The figures as the bar draws them: the account in use in the bar's ink, the others quieter after ` · `, then
+  /// `+N`. All but the first are left out where there is no room for them.
+  List<StatusLinePaintSegment> paint(Color foreground, Color surface) {
+    final quiet = statusLineInkOnSurface(
+      Color.lerp(surface, foreground, .55)!,
+      surface,
+    );
+    return [
+      StatusLinePaintSegment(figure, ink(foreground, surface), null),
+      for (final other in others) ...[
+        StatusLinePaintSegment(' · ', quiet, null, dropsFirst: true),
+        StatusLinePaintSegment(
+          other.figure,
+          _ink(other.tone, quiet, surface),
+          null,
+          dropsFirst: true,
+        ),
+      ],
+      if (more > 0)
+        StatusLinePaintSegment(' +$more', quiet, null, dropsFirst: true),
+    ];
+  }
+
+  /// Every figure, as [paint] draws them with room.
+  String get figures =>
+      [figure, for (final other in others) other.figure].join(' · ') +
+      (more > 0 ? ' +$more' : '');
+
   Map<String, Object?> native(Color foreground, Color surface, bool enabled) =>
       {
-        'text': figure,
+        'text': figures,
         'label': detail,
         'detail': detail,
         'field': id,
@@ -115,7 +161,7 @@ class WorkspaceSubscriptionAccount {
                   .toARGB32(),
         'interactive': enabled,
         'segments': [
-          {'text': figure, 'foreground': ink(foreground, surface).toARGB32()},
+          for (final segment in paint(foreground, surface)) segment.toJson(),
         ],
       };
 }
@@ -145,7 +191,7 @@ class WorkspaceSubscriptionUsage {
   String get text => accounts.isEmpty
       ? 'Subscriptions'
       : accounts
-            .map((a) => '${a.name} ${a.figure}')
+            .map((a) => '${a.name} ${a.figures}')
             .join(workspaceBarGroupSeparator);
   String get detail => accounts.map((a) => a.detail).join('\n\n');
 
@@ -190,14 +236,58 @@ class WorkspaceSubscriptionUsage {
       final gone = account.state == AccountState.missing;
       // Nobody is signed in to it here.
       if (!gone && !engine.accounts.any((each) => each.hasLogin)) continue;
+      final inUse = WorkspaceSubscriptionAccount.of(
+        account,
+        id: engine.engine.name,
+        name: engine.engine.label,
+        about: [if (!gone) accountName(account)],
+        usageOf: usageOf,
+        now: now,
+      );
+      // The same account in a second folder is one account.
+      final all = [
+        account,
+        for (final each in engine.accounts)
+          if (each.sameAs == null && each.id != account.id) each,
+      ];
+      // No agent starts on it: its folder being gone is all there is to say.
+      if (all.length < 2 || gone) {
+        accounts.add(inUse);
+        continue;
+      }
+      final shown = [
+        for (final each in all)
+          WorkspaceSubscriptionAccount.of(
+            each,
+            id: each.id,
+            name: accountName(each),
+            about: const [],
+            usageOf: usageOf,
+            now: now,
+          ),
+      ];
+      // Its age is in the tooltip: in the bar it would read as another figure.
+      String percent(WorkspaceSubscriptionAccount each) =>
+          each.figure.split(' · ').first;
       accounts.add(
-        WorkspaceSubscriptionAccount.of(
-          account,
-          id: engine.engine.name,
-          name: engine.engine.label,
-          about: [if (!gone) accountName(account)],
-          usageOf: usageOf,
-          now: now,
+        WorkspaceSubscriptionAccount(
+          id: inUse.id,
+          engine: inUse.engine,
+          name: inUse.name,
+          figure: percent(inUse),
+          tone: inUse.tone,
+          limits: [for (final each in shown) '${each.name} — ${each.note}'],
+          others: [
+            for (final each
+                in shown
+                    .skip(1)
+                    .take(WorkspaceSubscriptionAccount.maxFigures - 1))
+              (figure: percent(each), tone: each.tone),
+          ],
+          more: math.max(
+            0,
+            shown.length - WorkspaceSubscriptionAccount.maxFigures,
+          ),
         ),
       );
     }
@@ -298,10 +388,18 @@ class WorkspaceSubscriptionStrip extends StatelessWidget {
       final iconSize = MediaQuery.textScalerOf(context).scale(14);
       double textWidth(String text) =>
           workspaceBarTextSizeOf(context, text).width;
-      final widths = [
-        for (final account in usage.accounts)
-          cell.width * 3 + iconSize + textWidth(account.figure),
+      double widthOf(String figures) =>
+          cell.width * 3 + iconSize + textWidth(figures);
+      final full = [
+        for (final account in usage.accounts) widthOf(account.figures),
       ];
+      // Where every figure has no room, each engine keeps its first alone; then engines go under +N.
+      final narrow =
+          full.fold(0.0, (a, b) => a + b) > constraints.maxWidth &&
+          usage.accounts.any((account) => account.figures != account.figure);
+      final widths = narrow
+          ? [for (final account in usage.accounts) widthOf(account.figure)]
+          : full;
       var count = widths.length;
       var width = widths.fold(0.0, (a, b) => a + b);
       while (count > 0 &&
@@ -338,12 +436,23 @@ class WorkspaceSubscriptionStrip extends StatelessWidget {
                           size: iconSize,
                         ),
                         SizedBox(width: cell.width),
-                        Text(
-                          usage.accounts[i].figure,
-                          style: workspaceBarTextStyle(
-                            color: usage.accounts[i].ink(foreground, surface),
-                            emphasized: emphasized,
+                        Text.rich(
+                          TextSpan(
+                            children: [
+                              for (final segment in usage.accounts[i].paint(
+                                foreground,
+                                surface,
+                              ))
+                                if (!narrow || !segment.dropsFirst)
+                                  TextSpan(
+                                    text: segment.text,
+                                    style: TextStyle(color: segment.foreground),
+                                  ),
+                            ],
                           ),
+                          maxLines: 1,
+                          softWrap: false,
+                          style: workspaceBarTextStyle(emphasized: emphasized),
                         ),
                       ],
                     ),

@@ -1337,6 +1337,15 @@ is gone the figure is `—`, and the tooltip says `Work's folder is gone.` Color
 provider artwork. Omit an engine nobody is signed in to. Compact widths preserve whole account controls
 and expose overflow through `+N`.
 
+Where this computer has 2 or more accounts of an engine, its control shows each one's percent:
+`[Claude] 94% · 65% · 100% · 1%`. The one new agents use comes first in the bar's ink; the others follow
+in the order of Settings ▸ Accounts, quieter, with the same amber and red; `—` for one with no reading. The
+same account in a second folder counts once. At most 4 figures, then `+2`. The bar shows no age there (it
+would read as a figure); the tooltip has one line for each account, `Work — 65% used · resets in 3h 11m`,
+named as the Models picker names it. A click opens the accounts menu, as for one account. Where the bar
+has no room for every figure, each engine keeps its first alone; only then do engines go under `+N`. One
+account, the one in use with its folder gone, and a computer that has not told its accounts read as above.
+
 **The focused pane's account** (gallery `accounts`) — first in the context at the right, before the machine:
 `Work 65%`, the account as its pane and buttons name it (`System default`, never an email) and what is used of
 its tightest window, in the context's face, ink and joins; Powerline themes give it its own segment, the

@@ -1660,8 +1660,14 @@ private final class SwarmContextButton: SwarmIconButton {
     super.layout()
     updateTooltip()
     guard !fieldButtons.isEmpty else { return }
-    let natural = fieldButtons.map { $0.preferredWidth }
+    var natural = fieldButtons.map { $0.preferredWidth }
     if let overflowButton {
+      // Where every figure has no room, each engine keeps its first alone; then engines go under +N.
+      let narrow = natural.reduce(0, +) > bounds.width
+      for (index, button) in fieldButtons.enumerated() where button.allSegments.contains(where: { $0.dropsFirst }) {
+        button.showsAll = !narrow
+        if narrow { natural[index] = button.narrowWidth }
+      }
       var count = fieldButtons.count
       var occupied = natural.reduce(0, +)
       func overflowWidth(_ hidden: Int) -> CGFloat {
