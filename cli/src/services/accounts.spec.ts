@@ -81,12 +81,7 @@ beforeEach(() => {
   turns = NONE_FOLLOWED
   now = NOW; logged = []; counted = []; real.elsewhere = async () => false; people = {}; usage = {}; asked = []; usageAsked = []; stands = 'none'
   other = { sent: [], answer: null }
-  for (const level of ['log', 'info', 'warn', 'error'] as const) vi.spyOn(console, level).mockImplementation((...line) => {
-    // A service whose case is over can still log as its timers fire and its files answer: none of this case's.
-    const of = serving.getStore()
-    if (of?.over) of.late++
-    else logged.push(line.map(String).join(' '))
-  })
+  for (const level of LEVELS) vi.spyOn(console, level).mockImplementation((...line) => { if (!isLate()) logged.push(line.map(String).join(' ')) })
 })
 afterEach(() => {
   own.over = true
@@ -129,6 +124,19 @@ for (const event of ['uncaughtException', 'unhandledRejection'] as const) {
     try { Reflect.apply(process.emit, process, [event, error, ...rest]) } finally { process.on(event, drop) }
   }
   process.on(event, drop)
+}
+const LEVELS = ['log', 'info', 'warn', 'error'] as const
+/** Whether this runs for a service whose case is over, as its timers fire and its files answer: what it logs then is none
+ *  of any case's, and is only counted. */
+function isLate(): boolean {
+  const of = serving.getStore()
+  if (of?.over) of.late++
+  return of?.over === true
+}
+// Under each case's spy, for the time between cases, when a line goes to the console itself. Never taken off either.
+for (const level of LEVELS) {
+  const shown = console[level]
+  console[level] = (...line: unknown[]) => { if (!isLate()) shown(...line) }
 }
 /** [value] as a service is given it, every part of it answering only while case [of] runs: the service is never stopped,
  *  and a part it calls after that case, or an answer that comes after it, would reach the next case's root, `turns` and
