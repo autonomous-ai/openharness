@@ -307,6 +307,7 @@ A second failure is a real failure. A recorded flaky test is still a bug: its ow
 | `Add opening and cancel keep the canvas built (native false)` (`desktop/test/swarm_search_render_test.dart:218`): the canvas was built again once (`Expected: <0>, Actual: <1>`), on a PR that changes no Desktop code (#5846) | `desktop-tests` (6) | 2026-12-21 | [50745901046](https://github.com/autonomous-ai/openharness/actions/runs/50745901046) |
 | `preserves native arguments, first messages and healthy installer effects` (`cli/src/engines/nativeLaunchCompatibility.golden.spec.ts`): timed out at 17 s with the Mac Studio's load near 20, on a PR that changes no engine launch (#5821); 2 of 2 alone | `cli-core`, run locally on a Mac | 2026-12-21 | #5821 at `8e25e4496e` |
 | `reads a message with its parts as one unit: its data once, its parts in order, never split` (`cli/src/lib/sqlitePage.spec.ts`): timed out at 32 s with the Mac Studio's load near 16, on a PR that changes no store (#5821); 9 of 9 alone | `cli-core`, run locally on a Mac | 2026-12-21 | #5821 at `8e25e4496e` |
+| `requires exactly one watch from the selected payload version, keeping one result an array` (`cli/src/scripts/windowsCiChecks.spec.ts`, `check-install.ps1`): `spawnSync powershell.exe ETIMEDOUT`, on a PR that changes no Windows code (#5846) | `windows-pty` (x64) | 2026-12-21 | [50745901046](https://github.com/autonomous-ai/openharness/actions/runs/50745901046) (attempt 2) |
 
 ### Suite details
 
