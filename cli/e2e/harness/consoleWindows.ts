@@ -5,7 +5,9 @@
  * What Harness starts through a service of Windows (its scheduled task, the uninstaller's last step through WMI) has no
  * program of this run above it and reads as the computer's: a check of those cannot use this.
  */
-import { existsSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { modulesByPath, runPowershellAsync } from '../../src/lib/windows/powershell.js'
 import { until } from './daemon.js'
@@ -18,11 +20,21 @@ const ROOTS = ['wininit.exe', 'services.exe', 'winlogon.exe']
  * when the watch sees it, the program not named yet (#5774, CI's windows-latest).
  */
 const HOSTS = ['windowsterminal.exe', 'openconsole.exe', 'conhost.exe']
+/**
+ * Programs the computer itself opens a console window for, whose starter may have gone before the watch looks: their window
+ * is the computer's, whatever led to it. Each with the runs that showed it. Nothing of Harness starts one (#5779).
+ */
+const COMPUTER: Record<string, string> = {
+  // CI's Windows ARM machine: `wsl.exe < wsl.exe < provjobd.exe… < hosted-compute-agent < svchost.exe < services.exe` in run
+  // 50543630183, and its starter gone in 50527753785 and 50615329478.
+  'wsl.exe': 'CI Windows ARM',
+}
 
 /**
  * A line of the watch: the window's class, then pid, start (a FILETIME, 0 when Windows does not tell) and name of each program
  * that led to it, the last one first. [ours]: the process [self] is one of them; or they end before Windows itself, so nobody
- * can say whose it is; or it is a console's host that a service started, which does not say for whom. Windows gives a program's pid to another once it has gone, so a parent that started after its child is
+ * can say whose it is, unless it is a program the computer opens by itself (COMPUTER); or it is a console's host that a
+ * service started, which does not say for whom. Windows gives a program's pid to another once it has gone, so a parent that started after its child is
  * not its parent: that one has gone.
  */
 export function readWindow(line: string, self: number): { ours: boolean; says: string } {
@@ -40,7 +52,8 @@ export function readWindow(line: string, self: number): { ours: boolean; says: s
     if (pid === self) { ends = ''; break }
     if (ROOTS.includes(name.toLowerCase())) { ours = false; ends = ''; break }
   }
-  return { ours, says: `${kind} of ${[...names, ...(ends ? [ends] : [])].join(' < ')}` }
+  const says = `${kind} of ${[...names, ...(ends ? [ends] : [])].join(' < ')}`
+  return ours && ends && Object.hasOwn(COMPUTER, names[0]?.toLowerCase() ?? '') ? { ours: false, says: `${says}, a program of the computer's` } : { ours, says }
 }
 
 /**
@@ -151,17 +164,61 @@ public static class ConsoleWindows {
 '@
 [ConsoleWindows]::Watch($env:READY, $env:STOP)`
 
-/** The console windows of ours a person would have seen during [work], each with the programs that led to it, one a line.
- *  The computer's own are logged. [dir]: for the watch's two files. */
+/** This account's choice of what shows a new console: Windows Terminal, which names no program of it, or the classic host. */
+const STARTUP = 'HKCU\\Console\\%%Startup'
+const DELEGATION = ['DelegationConsole', 'DelegationTerminal']
+const CLASSIC = '{B23D10C0-E52E-411E-9D5B-C09FDF709C7D}'
+
+/** This account's choice: each value of DELEGATION, null for none. */
+export interface ConsoleChoice { read(): Array<string | null>; write(values: Array<string | null>): void }
+
+const REGISTRY: ConsoleChoice = {
+  read: () => DELEGATION.map((name) => {
+    try {
+      return /REG_SZ\s+(\S+)/.exec(execFileSync('reg.exe', ['query', STARTUP, '/v', name], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true }))?.[1] ?? null
+    } catch { return null } // there is none
+  }),
+  write: (values) => DELEGATION.forEach((name, at) => {
+    const value = values[at] ?? null
+    const args = value === null ? ['delete', STARTUP, '/v', name, '/f'] : ['add', STARTUP, '/v', name, '/t', 'REG_SZ', '/d', value, '/f']
+    try { execFileSync('reg.exe', args, { stdio: 'ignore', windowsHide: true }) } catch (error) { if (value !== null) throw error }
+  }),
+}
+
+/** Where what a watch found is kept while it runs: this account's temporary folder. */
+const SAVED = join(tmpdir(), 'harness-e2e-console-choice.json')
+
+/** Makes new consoles the classic host's until the answer is called, which puts back what [choice] was. That is kept in
+ *  [saved] first: a run killed midway never puts it back, and the next one does, before it reads. */
+export function classicHost(saved = SAVED, choice: ConsoleChoice = REGISTRY): () => void {
+  if (existsSync(saved)) {
+    const left: unknown = JSON.parse(readFileSync(saved, 'utf8'))
+    if (Array.isArray(left) && left.every((value) => value === null || typeof value === 'string')) choice.write(left)
+  }
+  const chosen = choice.read()
+  writeFileSync(saved, JSON.stringify(chosen))
+  choice.write(DELEGATION.map(() => CLASSIC))
+  return () => {
+    choice.write(chosen)
+    rmSync(saved, { force: true })
+  }
+}
+
+/** The console windows of ours a person would have seen during [work], each with the programs that led to it, one a line;
+ *  one nobody can say whose it is counts. The computer's own are logged. Each console made meanwhile is the classic host's,
+ *  which names its programs, as Windows Terminal does not (#5779); this account's choice is put back after. [dir]: for the
+ *  watch's two files. */
 export async function consoleWindowsDuring(dir: string, work: () => Promise<void>): Promise<string> {
   const ready = join(dir, 'ready'), stop = join(dir, 'stop')
   for (const file of [ready, stop]) rmSync(file, { force: true })
+  const putBack = classicHost()
   const watch = runPowershellAsync(WATCH, { READY: ready, STOP: stop }, 170_000)
   try {
     await Promise.race([until('the watch for windows', () => existsSync(ready), 60_000), watch.then((ended) => { throw new Error(`The watch ended: ${ended.stderr}`) })])
     await work()
   } finally {
     writeFileSync(stop, '')
+    putBack()
   }
   const { status, stdout, stderr } = await watch
   if (status !== 0 || stderr) throw new Error(`The watch failed (${status}): ${stderr}`)
