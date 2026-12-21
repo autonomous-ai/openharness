@@ -137,7 +137,7 @@ async function mergeInto(own: string, shared: string, merge: Merge): Promise<Out
  *  a switch copied and that went on in [from]. What else [to] has is the drain's to settle. False: past what one call looks
  *  at, so nothing is linked this time. */
 async function gather(from: string, to: string, merge: Merge, under = ''): Promise<boolean> {
-  for (const name of (await readdir(from)).sort()) {
+  return (await eachIn(from, under, async (name) => {
     if (merge.budget-- <= 0) return false
     const [at, into, path] = [join(from, name), join(to, name), under ? `${under}/${name}` : name]
     // One that can't be given its name here, as one another process holds, is left for the drain, which moves it or counts it.
@@ -157,9 +157,21 @@ async function gather(from: string, to: string, merge: Merge, under = ''): Promi
         await rename(beside, into)
         merge.result.moved++
       }
-    } catch { continue }
-  }
-  return true
+    } catch { /* see above */ }
+    return true
+  })).every(Boolean)
+}
+
+/** At once in one folder: a first move of thousands of files, each by its own calls, would take seconds more one by one. */
+const AT_ONCE = 16
+
+/** [work] for each entry of [folder], in name order, [AT_ONCE] at a time; one by one in a memory folder, whose index each
+ *  of them may add to. */
+async function eachIn<T>(folder: string, under: string, work: (name: string) => Promise<T>): Promise<T[]> {
+  const names = (await readdir(folder)).sort(), results: T[] = []
+  const atOnce = isMemory(`${under}/x`) ? 1 : AT_ONCE
+  for (let index = 0; index < names.length; index += atOnce) results.push(...await Promise.all(names.slice(index, index + atOnce).map(work)))
+  return results
 }
 
 const sameFile = (a: BigIntStats, b: BigIntStats): boolean => a.dev === b.dev && a.ino === b.ino
@@ -170,7 +182,7 @@ const isMemory = (path: string): boolean => {
 
 /** [from]'s entries into [to], and [from] gone once nothing is left in it. */
 async function drain(from: string, to: string, merge: Merge, under = ''): Promise<void> {
-  for (const name of (await readdir(from)).sort()) {
+  await eachIn(from, under, async (name) => {
     if (merge.budget-- <= 0) return
     const [at, into, path] = [join(from, name), join(to, name), under ? `${under}/${name}` : name]
     // One entry held, as a file another process locks, stops none of the rest.
@@ -184,7 +196,7 @@ async function drain(from: string, to: string, merge: Merge, under = ''): Promis
       else if (item.isFile() && existing.isFile()) await settle(at, into, item, existing, merge, path)
       else merge.result.kept++
     } catch (error) { merge.held(errorKind(error)) }
-  }
+  })
   if (!(await readdir(from)).length) await rmdir(from)
 }
 
