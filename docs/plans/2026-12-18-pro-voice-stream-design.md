@@ -213,7 +213,7 @@ Pro ◀──voice.transcript (as today)── daemon ◀──{done, text}─�
 - A 10 s pre-auth handshake (the router's).
 - No audio for 15 s closes the stream: `TOO_LONG` / idle.
 - The per-account rate limit is shared with `/api/voice/stt`: the same Redis limiter name, so 10 turns a minute counts both.
-  - It is refused as HTTP 429 before the upgrade, not as a frame. The daemon treats a 429 handshake as rate-limited: no batch fallback, since that post would be refused too.
+  - It is refused as HTTP 429 before the upgrade, not as a frame. The daemon takes a 429 handshake to the batch path, as any other refusal (#5804): its first post may be a minute later, and one refused too ends the turn in today's words.
   - There is no separate open-stream cap per account. The rate limit and the quota already bound it, and an in-process count would not hold across pods.
 
 **Backpressure:**
@@ -290,7 +290,7 @@ Pro ◀──voice.transcript (as today)── daemon ◀──{done, text}─�
 - That keeps it inside the 10-a-minute rate limit and the Pro's 65 s reply wait.
 
 **Socket fails to open**
-- Causes: handshake 3 s, an HTTP refusal after the one token refresh, `UPSTREAM_FAILED`.
+- Causes: handshake 3 s, an HTTP refusal after the one token refresh (a 429 included, #5804), `UPSTREAM_FAILED`.
 - When it shows: before `voice.end`.
 - What happens: batch path at once, on the whole clip so far. Later chunks go straight to it, so long clips upload in segments while he talks, as today. No partials are shown.
 
@@ -298,7 +298,7 @@ Pro ◀──voice.transcript (as today)── daemon ◀──{done, text}─�
 - When it shows: while he speaks.
 - What happens: batch path at once, from the last confirmed offset, with later chunks fed to it as they come. The confirmed words stay white; the rest turn grey.
 
-**`DAILY_VOICE_LIMIT_REACHED`, or a 429 handshake (rate limit)**
+**`DAILY_VOICE_LIMIT_REACHED`**
 - When it shows: at open or mid-turn.
 - What happens: no batch path, because it would be refused the same way. `voice.error` with today's quota words at `voice.end`. The recording itself is not cut short, as today.
 

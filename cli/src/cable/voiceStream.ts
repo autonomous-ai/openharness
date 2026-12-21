@@ -39,8 +39,8 @@ type StreamEnd = 'done' | 'batch' | 'again' | 'error'
  * The audio is kept as it came, so when the stream cannot give a final it trusts (it would not open, dropped, said an
  * error, or no whole `done` came within 2.5 s of the end), the words it confirmed stay, and only the audio after the
  * last of them goes to a fresh VoiceSegments, today's path, with the chunks still to come. So does a quiet recording a
- * whole `done` had no words for, all of it: today's path raises it, and the stream sent it as it came. A day's quota spent or the
- * rate limit ends the turn in today's words instead: today's path would be refused the same way.
+ * whole `done` had no words for, all of it: today's path raises it, and the stream sent it as it came. A day's quota
+ * spent ends the turn in today's words instead: today's path would be refused the same way.
  */
 export class VoiceStream implements VoiceRecording {
   private readonly rate: number
@@ -69,7 +69,7 @@ export class VoiceStream implements VoiceRecording {
   private confirmed = ''
   private confirmedMs = 0
   private batch?: VoiceSegments
-  /** The quota's or the rate limit's words, said at the end. */
+  /** The spent day's words, said at the end. */
   private refusal?: DeviceLine
   private finishing = false
   private waiting?: { resolve(text: string): void; reject(error: unknown): void }
@@ -238,8 +238,6 @@ export class VoiceStream implements VoiceRecording {
       this.refreshed = true
       this.clearOpening()
       this.open()
-    } else if (status === 429) {
-      this.refuse(new DeviceLine('quota'), 'http429')
     } else if (this.phase === 'opening' || this.phase === 'live') {
       this.takeOver(status ? `http${status}` : this.phase === 'opening' ? 'unopened' : 'dropped')
     }
