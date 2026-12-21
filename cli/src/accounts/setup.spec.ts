@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -87,6 +88,70 @@ const there = (path: string): string | null => existsSync(join(home, path)) ? re
 /** What the link at [path] says, or null for none. */
 const links = (path: string): string | null => lstatSync(join(home, path)).isSymbolicLink() ? readlinkSync(join(home, path)) : null
 const recordFile = () => join(dataDir, 'accounts-setup', '0123456789abcdef.json')
+
+// Only the sign-in and Claude Code's runtime state are the account's own: every other folder of System default is that
+// folder, linked, so an install or an update there is one here at once, and nothing is copied (#5844).
+describe('Claude Code\'s folders', () => {
+  it('each comes as a link to System default\'s, with no file copied, and what is new there is here at once', async () => {
+    put('skills/review/SKILL.md', 'Review it.')
+    put('plugins/cache/market/tool/1.0.0/a.md', 'A')
+    put('agents/tester.md', 'Test it.')
+    put('a-tool-of-theirs/notes.md', 'Mine.')
+    expect(await prepare()).toEqual({ changed: 4, left: 0 })
+    for (const folder of ['skills', 'plugins', 'agents', 'a-tool-of-theirs']) expect(realpathSync(join(home, folder))).toBe(realpathSync(join(source, folder)))
+    expect(seen.copied).toEqual([])
+    put('skills/new/SKILL.md', 'New.')
+    expect(there('skills/new/SKILL.md')).toBe('New.')
+    // Nothing more to do at the next call.
+    expect(await prepare()).toEqual({ changed: 0, left: 0 })
+  })
+
+  it('its runtime state, the sign-in and hidden folders stay the account\'s own: none of them comes', async () => {
+    for (const path of ['projects/-made-up/a.jsonl', 'sessions/a.json', 'statsig/a', 'todos/a.json', 'file-history/a/b', 'shell-snapshots/a.sh',
+      'ide/a.lock', 'cache/a', 'plans/a.md', '.credentials.json', 'history.jsonl', '.hidden/a', 'daemon-state/a', 'agent-memory-x/a',
+      'settings.json.bak', 'settings.local.json.old', 'keybindings copy.json', 'stats-cache.json']) put(path, 'made-up')
+    expect(await prepare()).toEqual({ changed: 0, left: 0 })
+    expect(readdirSync(home)).toEqual([])
+  })
+
+  it('a file at the top comes as a copy, and CLAUDE.md as an import of the person\'s own, so it is theirs as it changes', async () => {
+    put('CLAUDE.md', 'Be short.')
+    put('keybindings.json', '{}')
+    expect(await prepare()).toEqual({ changed: 2, left: 0 })
+    expect([there('CLAUDE.md'), there('keybindings.json')]).toEqual(['@~/.claude/CLAUDE.md\n', '{}'])
+    expect(seen.copied.map((to) => to.replaceAll('\\', '/').split('/').pop())).toEqual(['keybindings.json'])
+  })
+
+  it('CLAUDE.md of a System default the person moved comes as it is: ~/.claude is not theirs', async () => {
+    const moved = join(root, 'elsewhere')
+    put('CLAUDE.md', 'Be short.', moved)
+    expect(await prepareSetup(account(), moved, { dataDir, env: { HOME: person } })).toEqual({ changed: 1, left: 0 })
+    expect(there('CLAUDE.md')).toBe('Be short.')
+  })
+
+  it('a folder the account has of its own stays, and is counted as left out', async () => {
+    put('skills/review/SKILL.md', 'Review it.')
+    put('skills/mine/SKILL.md', 'Mine.', home)
+    expect(await prepare()).toEqual({ changed: 0, left: 1 })
+    expect(lstatSync(join(home, 'skills')).isSymbolicLink()).toBe(false)
+    expect(there('skills/mine/SKILL.md')).toBe('Mine.')
+  })
+
+  it('a folder an earlier release copied makes way for the link, with the plugin records it merged there', async () => {
+    put('plugins/cache/market/tool/1.0.0/a.md', 'A')
+    put('plugins/installed_plugins.json', '{"version":2,"plugins":{}}')
+    put('plugins/cache/market/tool/1.0.0/a.md', 'A', home)
+    put('plugins/installed_plugins.json', '{"version":2,"plugins":{"x":[]}}', home)
+    const { size, mtimeMs: time } = statSync(join(source, 'plugins/cache/market/tool/1.0.0/a.md'))
+    const hash = createHash('sha256').update('A').digest('hex')
+    mkdirSync(dirname(recordFile()), { recursive: true })
+    writeFileSync(recordFile(), JSON.stringify({ files: { 'plugins/cache/market/tool/1.0.0/a.md': { hash, size, time } },
+      merged: { 'plugins/installed_plugins.json': { size: 1, time: 1, withKey: 0, hashes: {} } } }))
+    expect(await prepare()).toEqual({ changed: 1, left: 0 })
+    expect(realpathSync(join(home, 'plugins'))).toBe(realpathSync(join(source, 'plugins')))
+    expect(readdirSync(home)).toEqual(['plugins'])
+  })
+})
 
 describe('what the person has in System default', () => {
   it('arrives: their skills, agents, commands and CLAUDE.md, and nothing else of that folder', async () => {
