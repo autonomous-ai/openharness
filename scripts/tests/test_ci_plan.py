@@ -1192,10 +1192,12 @@ class SelectionTests(unittest.TestCase):
             with self.subTest(spec=spec):
                 self.assertIn(spec, planner.WINDOWS_SPECS)
         # A spec can test more than one: windowsHooks.spec.ts installs Copilot's and Command Code's hooks through
-        # nativeHookSettings.ts on Windows, hostMove.real.spec.ts moves an agent with lib/hostMove/moveAgent.ts, and
+        # nativeHookSettings.ts on Windows, hostMove.real.spec.ts moves an agent with lib/hostMove/moveAgent.ts, its
+        # gate holding the input typed meanwhile and its seed the old pane's lines (that spec runs only on Windows), and
         # nativeHistoryDeletion.spec.ts checks nativeHistoryEvidence.ts's proof itself.
         for path in ("cli/src/lib/registryPersistence.ts", "cli/src/core/agents/hostMove.ts",
-                     "cli/src/lib/hostMove/moveAgent.ts", "cli/src/engines/kit/hookSettings.ts",
+                     "cli/src/lib/hostMove/moveAgent.ts", "cli/src/lib/hostMove/gate.ts",
+                     "cli/src/lib/hostMove/seed.ts", "cli/src/engines/kit/hookSettings.ts",
                      "cli/src/engines/kit/nativeHookSettings.ts", "cli/src/lib/nativeHistoryEvidence.ts"):
             with self.subTest(path=path):
                 self.assertTrue(planner.windows_e2e(path))
