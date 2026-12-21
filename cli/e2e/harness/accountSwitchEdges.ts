@@ -281,9 +281,11 @@ export class Switching {
       if (record || (row[field] ?? null) !== home) throw new Error(`its folder is ${row[field]}, its switch ${JSON.stringify(record)}`)
       return true
     }, 90_000, 50)
-    if (at === 'b') await until('the row to say it moved', async () => {
-      await this.row()
-      return this.on.window.frames.some((frame) => statesIn(frame, this.id).some((state) => state.show === 'moved'))
+    // Its row has no line for a switch that went through, and one for a switch that may not have gone on (#5852).
+    if (at === 'b') await until('the row to say nothing of the switch, or that it may not have gone on', async () => {
+      const { accountState: state } = await this.row()
+      if (state && state.why !== 'unsure') throw new Error(`it says ${JSON.stringify(state)}`)
+      return true
     }, 30_000, 50)
     expect(enginesOf(d, this.sessionId)).toHaveLength(1)
     const before = readOf(engine, other, this.sessionId)
@@ -351,10 +353,6 @@ const signIn = ({ settings }: Pick<Home, 'settings'>, name: string): void => {
   mkdirSync(settings, { recursive: true })
   writeFileSync(join(settings, 'fake-account.json'), JSON.stringify({ email: `${name}@example.invalid`, orgId: `org-${name}`, accountId: `account-${name}` }))
 }
-
-/** What the rows of that agent in [frame] say of its account. */
-const statesIn = ({ payload }: { payload?: Json }, agentId: string): AccountState[] =>
-  [payload?.agent, ...payload?.agents ?? []].flatMap((row) => row?.id === agentId && row.accountState ? [row.accountState] : [])
 
 const rowOf = async (window: LocalClient, agentId: string): Promise<Json | undefined> =>
   (await window.request('agents_list', { includeStopped: true })).agents.find((agent: Json) => agent.id === agentId)

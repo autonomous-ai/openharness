@@ -9,7 +9,7 @@
  * transcript (accounts/watch.ts).
  *
  * An agent that stops at its account's limit is offered the next account on its own row (`accountState`), by ids alone, as
- * a guest may see that row, and the same row says how its switch goes (accounts/switcher.ts).
+ * a guest may see that row, and the same row says how its switch goes, but for one that went through (accounts/switcher.ts).
  */
 import { createAdding } from '../accounts/adding.js'
 import { createAskByLabel, stillOn } from '../accounts/askByLabel.js'
@@ -358,7 +358,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
    *  than this process lives, so it is never taken for empty: what it has already is not sent again (framePublisher.ts). */
   function mark(agentId: string): void {
     const row = running.get(agentId), state = stateOf(agentId)
-    if (row) core.agents.publishFrame?.(row, state ? { accountState: state } : {})
+    if (row) core.agents.publishFrame?.(row, state && !isDone(state) ? { accountState: state } : {})
     toldDials()
   }
 
@@ -704,6 +704,10 @@ const log = (line: string): void => console.log(`[accounts] ${line}`)
 const offers = (choice: Choice | null, to: string): boolean =>
   choice?.state.show === 'choice' && choice.state.why === undefined && choice.state.to === to
 const isUnderWay = ({ show }: AccountState): boolean => show === 'moving' || show === 'waiting'
+/** A switch that went through asks nothing of the person, so its agent's row says nothing of it: a line that stayed until the
+ *  agent's next turn ended was found unclear, and never seemed to go (#5852). The switcher keeps it for the tools and the dials.
+ *  Sent as no row from here, every app shows none for it, older ones too. */
+const isDone = ({ show, why }: AccountState): boolean => show === 'moved' && why === undefined
 const isEngine = (value: unknown): value is AccountEngine => ENGINES.includes(value as AccountEngine)
 const isText = (value: unknown): value is string => typeof value === 'string' && value !== ''
 

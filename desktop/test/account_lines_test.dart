@@ -445,20 +445,15 @@ void main() {
       );
     });
 
-    test('a switch that waits, goes on, and is done', () {
+    test('a switch that waits, goes on, and may not have gone on', () {
       expect(
         line(AgentAccountShow.waiting),
         'Switches to Work when this turn ends',
       );
       expect(line(AgentAccountShow.moving), 'Switching to Work…');
-      expect(
-        line(AgentAccountShow.moved, stop: 'stop'),
-        'Switched from Personal to Work · same conversation',
-      );
-      expect(
-        line(AgentAccountShow.moved),
-        'Switched from Personal to Work · same conversation',
-      );
+      // One that went through asks nothing, and says nothing (#5852).
+      expect(line(AgentAccountShow.moved, stop: 'stop'), isNull);
+      expect(line(AgentAccountShow.moved), isNull);
       expect(
         line(AgentAccountShow.moved, why: SwitchWhy.unsure),
         'Switched to Work. Check that it went on.',
@@ -540,10 +535,7 @@ void main() {
         'Switches when this turn ends',
       );
       expect(nameless(AgentAccountShow.moving), 'Switching…');
-      expect(
-        nameless(AgentAccountShow.moved),
-        'Switched accounts · same conversation',
-      );
+      expect(nameless(AgentAccountShow.moved), isNull);
       expect(
         nameless(AgentAccountShow.refused, SwitchWhy.wentBack),
         'The next account did not start. Still on this account.',
@@ -560,8 +552,8 @@ void main() {
       expect(goBackLabel('Personal'), 'Go back to Personal');
       expect(goBackLabel(null), 'Go back');
       expect(
-        (kWait, kNotNow, kUseCodex, kCancelSwitch, kSwitchedAccounts),
-        ('Wait', 'Not now', 'Use Codex', 'Cancel', 'Switched accounts'),
+        (kWait, kNotNow, kUseCodex, kCancelSwitch),
+        ('Wait', 'Not now', 'Use Codex', 'Cancel'),
       );
     });
 
