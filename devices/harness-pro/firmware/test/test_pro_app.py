@@ -1936,6 +1936,49 @@ static void late_result_of_the_last_turn(void) {
     }
 }
 
+// The last turn's late reply as the next Talk opens (#5804 review): turn A is answered (its turn began), abandoned (the side
+// button) or ends on its own error. Talk B opens; A's voice.transcript with words and its voice.error, naming A's upload, land
+// in the gap before B's voice.begin goes out, then again once B records. Each is dropped: B stays open and listening, and
+// nothing of A shows (no sent scene, no notice). B's own reply ends it.
+static char LATE_A[24];
+static int LATE_BEGINS = -1;
+static void late_replies_land(void) {
+    if (!pod_ui_talking(&U)) { AFTER_GIVE = late_replies_land; return; }   // the first release once Talk B is up
+    LATE_BEGINS = R.begins;
+    pro_app_voice_result(PRO_VOICE_OK, "a1", LATE_A);
+    pro_app_voice_result(PRO_VOICE_ERROR, "Didn't catch that", LATE_A);
+}
+static void late_reply_leaves_the_next_talk_open(void) {
+    for (int ends = 0; ends < 3; ends++) {
+        to_talk();
+        snprintf(LATE_A, sizeof LATE_A, "%s", V.upload);
+        if (ends == 0) {
+            expect(tap(POD_A_TALK, 0), POD_FX_VOICE_END, "a1");
+            pro_app_turn("a1", "started", "Reading", 0);   // answered: the voice ends quietly
+        } else if (ends == 1) {
+            pro_app_button_press();                          // abandoned: the recording is discarded
+            CHECK(R.end_abort == 1);
+        } else {
+            pro_app_voice_result(PRO_VOICE_ERROR, "Didn't catch that", NULL);
+        }
+        CHECK(!V.open && top() == POD_V_AGENT && !pod_ui_talking(&U));
+        U.notice_on = false;
+        memset(&R, 0, sizeof R);
+        LATE_BEGINS = -1;
+        AFTER_GIVE = late_replies_land;
+        expect(tap(POD_A_TALK, 0), POD_FX_VOICE_BEGIN, "a1");   // Talk B
+        CHECK(LATE_BEGINS == 0 && AFTER_GIVE == NULL);          // they landed before B's begin
+        CHECK(V.open && strcmp(V.upload, LATE_A) && R.end_abort == 0 && R.end_send == 0);
+        CHECK(top() == POD_V_TALK && pod_ui_talking(&U) && !U.nav.sending && !U.notice_on);
+        pro_app_voice_result(PRO_VOICE_OK, "a1", LATE_A);
+        pro_app_voice_result(PRO_VOICE_ERROR, "Didn't catch that", LATE_A);
+        CHECK(V.open && R.end_abort == 0 && R.end_send == 0);
+        CHECK(top() == POD_V_TALK && pod_ui_talking(&U) && !U.nav.sending && !U.notice_on);
+        pro_app_voice_result(PRO_VOICE_ERROR, "Didn't catch that", V.upload);
+        CHECK(!V.open && top() == POD_V_AGENT && U.notice_on);
+    }
+}
+
 // The finger rules: a second finger, a lost sample or the touch that wakes the screen is never a tap.
 static void pro_app_test_touch_rules(void) {
     setup();
@@ -4888,7 +4931,7 @@ int main(int argc, char **argv) {
         {"pro_app_test_new_turn_only", pro_app_test_new_turn_only}, {"pro_app_test_verb_activity_cadence", pro_app_test_verb_activity_cadence},
         {"pro_app_test_turn_gates", pro_app_test_turn_gates}, {"pro_app_test_summary_and_question", pro_app_test_summary_and_question},
         {"pro_app_test_sweep_retries", pro_app_test_sweep_retries}, {"pro_app_test_voice_gate", pro_app_test_voice_gate},
-        {"pro_app_test_voice_paths", pro_app_test_voice_paths}, {"late_result_of_the_last_turn", late_result_of_the_last_turn}, {"pro_app_test_touch_rules", pro_app_test_touch_rules},
+        {"pro_app_test_voice_paths", pro_app_test_voice_paths}, {"late_result_of_the_last_turn", late_result_of_the_last_turn}, {"late_reply_leaves_the_next_talk_open", late_reply_leaves_the_next_talk_open}, {"pro_app_test_touch_rules", pro_app_test_touch_rules},
         {"pro_app_test_roster_and_swarms", pro_app_test_roster_and_swarms}, {"side_button", side_button}, {"side_button_console", side_button_console}, {"question_needs_the_link", question_needs_the_link},
         {"notify_banner_beep_and_expiry", notify_banner_beep_and_expiry}, {"notify_tap_opens_and_swipe_dismisses", notify_tap_opens_and_swipe_dismisses},
         {"notify_never_over_talk", notify_never_over_talk}, {"notify_tiers", notify_tiers}, {"notify_question_and_error", notify_question_and_error}, {"notify_entries_expire", notify_entries_expire}, {"notify_question_entry_ends_with_question", notify_question_entry_ends_with_question}, {"notify_question_kept_under_held_row", notify_question_kept_under_held_row}, {"notify_question_resent_after_relink_is_quiet", notify_question_resent_after_relink_is_quiet}, {"notify_question_same_prompt_new_request_beeps", notify_question_same_prompt_new_request_beeps}, {"question_list_tier_is_quiet", question_list_tier_is_quiet}, {"agents_carry_app_and_view", agents_carry_app_and_view}, {"voice_needs_the_v_cap", voice_needs_the_v_cap}, {"see_it_notice_lasts_two_seconds", see_it_notice_lasts_two_seconds}, {"apps_reach_the_model", apps_reach_the_model}, {"link_hint_reaches_the_model", link_hint_reaches_the_model}, {"apps_forgotten_on_another_computer", apps_forgotten_on_another_computer},
