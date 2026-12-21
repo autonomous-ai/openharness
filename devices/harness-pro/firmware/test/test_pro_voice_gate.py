@@ -715,7 +715,7 @@ static void card_for(const char *agent) {
     r.kind = HT_NEED_CARD;
     r.act = HT_NEED_VOICE;
     r.take = true;
-    pro_app_needs(&r, 1, 1);
+    pro_app_needs(&r, 1);
     CHECK(pod_ui_card_up(&U));
     now += HT_NEEDS_DEAD_MS;
     render();
@@ -770,7 +770,7 @@ static void reply_survives_tick(void) {
     card_for("zz");
     reply();
     mic_opens();
-    pro_app_needs(NULL, 0, 0);
+    pro_app_needs(NULL, 0);
     now += 1000;
     pro_app_tick();
     CHECK(recording_for("zz") && REC.aborts == 0 && pod_ui_replying(&U) && pod_ui_card_up(&U));

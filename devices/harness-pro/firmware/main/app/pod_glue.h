@@ -253,7 +253,7 @@ int pod_ui_take_reads(pod_ui_t *, pod_read_out_t out[], int max);
 // ---- Needs you cards. The card screen (nav.card) is drawn over the stack: while it is up, a host focus, the window's
 // tab, an app's ring and the start change only what is under it, and no toast draws. The card's rules are in
 // pod/pod_card.h; these apply them to the Pro's glass, contact and nav. ----
-bool pod_ui_needs(pod_ui_t *, const ht_need_t *rows, int count, int total, uint32_t now_ms);   // true: a row rings
+bool pod_ui_needs(pod_ui_t *, const ht_need_t *rows, int count, uint32_t now_ms);   // true: a row rings
 // Off: the screen closes, rows and texts go; text off: slots go. ignore: the daemon takes needs.ignore, so the card's ✕
 // clears its row (with needs only); else the ✕ sets aside.
 void pod_ui_needs_on(pod_ui_t *, bool needs, bool text, bool ignore, uint32_t now_ms);

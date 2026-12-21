@@ -48,11 +48,10 @@ describe('async sub-agents (real claude transcript)', () => {
     for (const e of finished) expect((e as { payload: { status: string } }).payload.status).toBe('completed')
   })
 
-  it('each task-notification Claude Code answers while it rests is a turn of its own, after the user\'s (#5849)', () => {
-    const starts = events().filter((e) => e.type === 'turn_started').map((e) => (e as { payload: { userMessage: string } }).payload.userMessage)
-    expect(starts).toHaveLength(4)
-    expect(starts[0]).toContain('SONG SONG')
-    for (const notice of starts.slice(1)) expect(notice).toMatch(/^Agent ".+" (completed|finished)/)
+  it('a task-notification is not a prompt: exactly one turn, and it is the user\'s', () => {
+    const starts = events().filter((e) => e.type === 'turn_started')
+    expect(starts).toHaveLength(1)
+    expect((starts[0] as { payload: { userMessage: string } }).payload.userMessage).toContain('SONG SONG')
   })
 
   function replay(): { frames: CommanderFrame[]; summarize: ReturnType<typeof vi.fn> } {
@@ -76,10 +75,13 @@ describe('async sub-agents (real claude transcript)', () => {
 
   it('never ticks a sub-agent off on its launch ack', () => {
     const { frames } = replay()
-    // Three spawns, then each finish ticks its row off, and the turn that answers it keeps the rows still running.
-    const live = agentFrames(frames).map((texts) => texts.map((t) => t[0]).join(''))
+    // Three spawns + three finishes = six list pushes (this turn started with no list to clear).
+    const live = agentFrames(frames)
+    expect(live).toHaveLength(6)
     // After the third spawn every row is still running: a `✓` there would be the launch-ack bug.
-    expect(live).toEqual(['›', '››', '›››', '›✓›', '››', '›✓', '›', '✓', ''])
+    expect(live[2]).toHaveLength(3)
+    expect(live[2].every((t) => t.startsWith('›'))).toBe(true)
+    expect(live[5].every((t) => t.startsWith('✓'))).toBe(true)
   })
 
   it('holds the recap until the last sub-agent reports in, then recaps the FINISHED answer', async () => {

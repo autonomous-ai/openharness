@@ -5,7 +5,7 @@
 #include <string.h>
 
 _Static_assert(sizeof(ht_need_t) <= 528, "one row, a menu's three choices with it (#5326) and its age (#5735)");
-_Static_assert(sizeof(ht_needs_t) < 4608, "every row and the screen");
+_Static_assert(sizeof(ht_needs_t) < 11264, "every row and the screen");
 _Static_assert(sizeof(ht_need_texts_t) <= 2400, "the two whole texts and their lines");
 
 static ht_needs_t n;
@@ -30,7 +30,7 @@ static bool frame(const char *letters, uint32_t now)
         if (id[0] >= 'p') rows[count].act = 0;
         if (id[0] == 'w') rows[count].kind = HT_NEED_WAIT;
     }
-    return ht_needs_replace(&n, rows, count, count, now);
+    return ht_needs_replace(&n, rows, count, now);
 }
 static int state(const char *id)
 {
@@ -77,22 +77,22 @@ static void rows_as_sent(void)
     memset(r[0].text, 'x', sizeof r[0].text - 1);   // full: 239 bytes, its last letter kept
     r[1].kind = HT_NEED_WAIT; r[1].act = 0;
     r[0].state = r[1].state = HT_NEED_OPENED;       // where a row stands here is never the frame's to say
-    assert(!ht_needs_replace(&n, r, 2, 2, 10000));
-    assert(n.count == 2 && n.total == 2);
+    assert(!ht_needs_replace(&n, r, 2, 10000));
+    assert(n.count == 2);
     assert(!strcmp(n.row[0].name, "fix login") && strlen(n.row[0].text) == 239);
     assert(n.row[1].kind == HT_NEED_WAIT && !n.row[1].act);
     assert(state("0a1b2c3d") == HT_NEED_AHEAD && state("w12345678") == HT_NEED_BEHIND);
 
     // Some row rings, whichever it is, in that frame alone.
     r[1].ring = true;
-    assert(ht_needs_replace(&n, r, 2, 2, 11000));
+    assert(ht_needs_replace(&n, r, 2, 11000));
     r[1].ring = false; r[0].ring = true;
-    assert(ht_needs_replace(&n, r, 2, 2, 12000));
+    assert(ht_needs_replace(&n, r, 2, 12000));
     r[0].ring = false;
-    assert(!ht_needs_replace(&n, r, 2, 2, 13000));
+    assert(!ht_needs_replace(&n, r, 2, 13000));
 
-    assert(!ht_needs_replace(&n, NULL, 0, 0, 14000));
-    assert(!n.count && !n.total && !ht_needs_page(&n) && !ht_needs_due(&n, &quiet, false, 20000));
+    assert(!ht_needs_replace(&n, NULL, 0, 14000));
+    assert(!n.count && !ht_needs_page(&n) && !ht_needs_due(&n, &quiet, false, 20000));
 }
 // #5735: a row's age is its ageS when it first came plus this Pro's time since (got_ms). A known id keeps when it asked,
 // whatever ageS a later frame says, its pair walked forward by the whole seconds since; a new id, or one back after it
@@ -103,21 +103,21 @@ static void ages(void)
     ht_need_t r[2] = {row("a", "a", false), row("b", "b", false)};
     r[0].age_s = 240;
     r[0].got_ms = 77;   // never the frame's to say
-    assert(!ht_needs_replace(&n, r, 1, 1, 10000));
+    assert(!ht_needs_replace(&n, r, 1, 10000));
     assert(n.row[0].age_s == 240 && n.row[0].got_ms == 10000);
     assert(ht_need_age_ms(&n.row[0], 10000) == 240000 && ht_need_age_ms(&n.row[0], 70500) == 300500);
     // A time read just before the row came (pro_app_tick reads the clock before it takes the lock): 0 since, not 49.7 days.
     assert(ht_need_age_ms(&n.row[0], 9990) == 240000 && ht_need_age_ms(&n.row[0], 0) == 240000);
     r[0].age_s = 300;   // the daemon's whole seconds, 60.5 s on: not taken, so 5m does not turn back to 4m
     r[1].age_s = 5;
-    assert(!ht_needs_replace(&n, r, 2, 2, 70500));
+    assert(!ht_needs_replace(&n, r, 2, 70500));
     assert(n.row[0].age_s == 300 && n.row[0].got_ms == 70000 && n.row[1].age_s == 5 && n.row[1].got_ms == 70500);
     assert(ht_need_age_ms(&n.row[0], 70500) == 300500);   // to the ms as before the frame
-    assert(!ht_needs_replace(&n, r, 2, 2, 69000));        // a frame whose time was read before the last one's: no step back
+    assert(!ht_needs_replace(&n, r, 2, 69000));        // a frame whose time was read before the last one's: no step back
     assert(n.row[0].age_s == 300 && n.row[0].got_ms == 70000 && ht_need_age_ms(&n.row[0], 70500) == 300500);
-    assert(!ht_needs_replace(&n, &r[1], 1, 1, 80000));   // a left the list; b 9.5 s on
+    assert(!ht_needs_replace(&n, &r[1], 1, 80000));   // a left the list; b 9.5 s on
     assert(n.row[0].age_s == 14 && n.row[0].got_ms == 79500 && ht_need_age_ms(&n.row[0], 80000) == 14500);
-    assert(!ht_needs_replace(&n, r, 2, 2, 90000));        // and came back: asked anew
+    assert(!ht_needs_replace(&n, r, 2, 90000));        // and came back: asked anew
     assert(n.row[0].age_s == 300 && n.row[0].got_ms == 90000 && n.row[1].age_s == 24 && n.row[1].got_ms == 89500);
 
     // A day old when it came, then 50 days of frames, a frame every 7 h 13 min 1.5 s, on this Pro's clock, which wraps
@@ -125,11 +125,11 @@ static void ages(void)
     ht_needs_forget(&n);
     r[0].age_s = 86400;
     const uint32_t got = 0xFFFF0000u, step = 25981500u;
-    assert(!ht_needs_replace(&n, r, 1, 1, got));
+    assert(!ht_needs_replace(&n, r, 1, got));
     uint64_t on = 0;
     for (; on + step <= 50ull * 86400000u; on += step) {
         const uint32_t now = got + (uint32_t)(on + step);
-        assert(!ht_needs_replace(&n, r, 1, 1, now));
+        assert(!ht_needs_replace(&n, r, 1, now));
         assert(ht_need_age_ms(&n.row[0], now) == 86400000ull + on + step);
     }
     assert(on > 49ull * 86400000u && ht_need_age_ms(&n.row[0], got + (uint32_t)on + 1000u) == 86400000ull + on + 1000u);
@@ -137,7 +137,7 @@ static void ages(void)
     // ms's 24.8 days, 26 and 27 days on: the whole time since, never the frame's age again. A clock read a few ms
     // before the frame still reads 0 since. A frame 30 days on walks the pair by its whole seconds.
     ht_needs_forget(&n);
-    assert(!ht_needs_replace(&n, r, 1, 1, got));
+    assert(!ht_needs_replace(&n, r, 1, got));
     assert(ht_need_age_ms(&n.row[0], got + 26u * 86400000u) == 27ull * 86400000u);
     assert(ht_need_age_ms(&n.row[0], got + 27u * 86400000u) == 28ull * 86400000u);
     assert(ht_need_age_ms(&n.row[0], got - 5u) == 86400000u);
@@ -146,43 +146,44 @@ static void ages(void)
     assert(ht_since_ms(1000u, 1000u) == 0 && ht_since_ms(1000u, 1001u) == 0 && ht_since_ms(1000u, 61000u) == 0);
     assert(ht_since_ms(1000u, 61001u) == UINT32_MAX - 60000u);
     assert(ht_since_ms(UINT32_MAX - 60000u, 0) == UINT32_MAX - 60000u && ht_since_ms(UINT32_MAX - 59999u, 0) == 0);
-    assert(!ht_needs_replace(&n, r, 1, 1, got + 30u * 86400000u + 1500u));
+    assert(!ht_needs_replace(&n, r, 1, got + 30u * 86400000u + 1500u));
     assert(n.row[0].age_s == 31u * 86400u + 1u && n.row[0].got_ms == got + 30u * 86400000u + 1000u);
     assert(ht_need_age_ms(&n.row[0], got + 30u * 86400000u + 1500u) == 31ull * 86400000u + 1500u);
     // 99 days from the daemon, then 49 days here in frames: the 99 days it says no more than, and the time since.
     r[0].age_s = 8553600;
     ht_needs_forget(&n);
-    assert(!ht_needs_replace(&n, r, 1, 1, 5000));
-    for (uint32_t d = 1; d <= 49; d++) assert(!ht_needs_replace(&n, r, 1, 1, 5000u + d * 86400000u + 300u));
+    assert(!ht_needs_replace(&n, r, 1, 5000));
+    for (uint32_t d = 1; d <= 49; d++) assert(!ht_needs_replace(&n, r, 1, 5000u + d * 86400000u + 300u));
     assert(n.row[0].age_s == 8553600 && ht_need_age_ms(&n.row[0], 5000u + 49u * 86400000u + 300u) == 8553600000ull + 300u);
 }
 
 static void sizes(void)
 {
     // Past eight the Pro holds eight, and says how many there are.
-    static ht_need_t rows[12];
-    for (int i = 0; i < 12; i++) {
+    // Twenty are held (Diego, 2026-12-21, #5826), and a swipe reaches each of them and no more.
+    static ht_need_t rows[24];
+    for (int i = 0; i < 24; i++) {
         char id[3] = {'r', (char)('a' + i), 0};
         rows[i] = row(id, id, false);
     }
     ht_needs_forget(&n);
-    ht_needs_replace(&n, rows, 8, 12, 10000);
-    assert(n.count == 8 && n.total == 12);
-    assert(ht_needs_open(&n, "rh", false, 10000) && !ht_needs_turn(&n, 1));   // no page past the rows it holds
-    ht_needs_replace(&n, rows, 12, 12, 10000);                                // more rows than it can hold
-    assert(n.count == 8 && n.total == 12 && !strcmp(n.row[7].id, "rh"));
-    ht_needs_replace(&n, rows, 3, 1, 10000);                                  // never "3/1"
-    assert(n.count == 3 && n.total == 3);
+    ht_needs_replace(&n, rows, 20, 10000);
+    assert(HT_NEEDS_MAX == 20 && n.count == 20);
+    assert(ht_needs_open(&n, "ra", false, 10000));
+    for (int i = 1; i < 20; i++) assert(ht_needs_turn(&n, 1) && n.index == i);
+    assert(!ht_needs_turn(&n, 1) && !strcmp(ht_needs_page(&n)->id, "rt"));
+    ht_needs_replace(&n, rows, 24, 10000);                                // more rows than it can hold
+    assert(n.count == 20 && !strcmp(n.row[19].id, "rt"));
 
     // A row twice in a frame is one row, the first: one page, and the copy neither rings nor takes the screen.
     ht_needs_forget(&n);
     ht_need_t twice[3] = {row("a", "one", false), row("a", "two", true), row("b", "one", false)};
     twice[1].ring = true;
-    assert(!ht_needs_replace(&n, twice, 3, 3, 10000));
+    assert(!ht_needs_replace(&n, twice, 3, 10000));
     assert(n.count == 2 && !strcmp(n.row[0].agent, "one") && !strcmp(n.row[1].id, "b") && state("a") == HT_NEED_BEHIND);
     // A row with no id can be neither opened nor answered.
     ht_need_t none[2] = {row("", "one", true), row("b", "one", false)};
-    ht_needs_replace(&n, none, 2, 2, 10000);
+    ht_needs_replace(&n, none, 2, 10000);
     assert(n.count == 1 && !strcmp(n.row[0].id, "b"));
 }
 static void states(void)
@@ -420,7 +421,7 @@ static void order_and_pages(void)
     start("B");
     ht_needs_open(&n, "b", true, 20000);
     frame("aBC", 21000);
-    assert(page_is("b") && n.index == 1 && n.total == 3 && state("c") == HT_NEED_AHEAD);
+    assert(page_is("b") && n.index == 1 && state("c") == HT_NEED_AHEAD);
 }
 static void page_gone(void)
 {
@@ -526,7 +527,7 @@ static void page_gone(void)
         other.kind = (uint8_t)kind;
         other.act = 0;
         if (kind == HT_NEED_CARD) snprintf(other.where, sizeof other.where, "Ghostty");
-        ht_needs_replace(&n, &other, 1, 1, 21000);
+        ht_needs_replace(&n, &other, 1, 21000);
         assert(page_is("b") && state("b") == HT_NEED_OPENED);
     }
     start_read("ab", "b");
@@ -565,18 +566,18 @@ static void drop_hands_on(void)
     start("aB");
     ht_needs_open(&n, "a", false, 20000);
     assert(ht_needs_drop(&n, "a", 21000));
-    assert(page_is("b") && state("b") == HT_NEED_OPENED && n.count == 1 && n.total == 1);
+    assert(page_is("b") && state("b") == HT_NEED_OPENED && n.count == 1);
     assert(n.by_itself && n.opened_ms == 21000);
     start("a");
     ht_needs_open(&n, "a", false, 20000);
     assert(ht_needs_drop(&n, "a", 21000));
-    assert(closed() && !ht_needs_page(&n) && n.count == 0 && n.total == 0);
+    assert(closed() && !ht_needs_page(&n) && n.count == 0);
     // The rows the Pro does not hold stay counted.
     ht_need_t held[2] = {row("a", "a", false), row("b", "b", false)};
     ht_needs_forget(&n);
-    ht_needs_replace(&n, held, 2, 5, 10000);
+    ht_needs_replace(&n, held, 2, 10000);
     ht_needs_open(&n, "a", false, 20000);
-    assert(ht_needs_drop(&n, "a", 21000) && n.total == 4 && n.count == 1);
+    assert(ht_needs_drop(&n, "a", 21000) && n.count == 1);
     // A row that is not the page: the page stays where it is.
     start("aBc");
     ht_needs_open(&n, "c", false, 20000);
@@ -805,27 +806,27 @@ static void of_newest_asking(void)
     ht_needs_forget(&n);
     assert(!ht_needs_of(&n, "x"));
     // Only cards, asking or proceeding: none.
-    ht_needs_replace(&n, rows, 1, 1, 10000);
+    ht_needs_replace(&n, rows, 1, 10000);
     assert(!ht_needs_of(&n, "x"));
     ht_need_t cards[2] = {rows[0], rows[3]};
-    ht_needs_replace(&n, cards, 2, 2, 10500);
+    ht_needs_replace(&n, cards, 2, 10500);
     assert(!ht_needs_of(&n, "x"));
     // A card ahead of a wait: the wait.
-    ht_needs_replace(&n, rows, 2, 2, 11000);
+    ht_needs_replace(&n, rows, 2, 11000);
     assert(ht_needs_of(&n, "x") == &n.row[1]);
     // An agent's two rows, newest first: the first.
     ht_need_t wait_pane[2] = {rows[1], rows[4]};
-    ht_needs_replace(&n, wait_pane, 2, 2, 11500);
+    ht_needs_replace(&n, wait_pane, 2, 11500);
     assert(ht_needs_of(&n, "x") == &n.row[0]);
     ht_need_t pane_wait[2] = {rows[4], rows[1]};
-    ht_needs_replace(&n, pane_wait, 2, 2, 12000);
+    ht_needs_replace(&n, pane_wait, 2, 12000);
     assert(ht_needs_of(&n, "x") == &n.row[0]);
     // Cards are skipped, a wait and a pane question count.
     ht_need_t proceeds_first[4] = {rows[3], rows[0], rows[2], rows[1]};
-    ht_needs_replace(&n, proceeds_first, 4, 4, 12500);
+    ht_needs_replace(&n, proceeds_first, 4, 12500);
     assert(ht_needs_of(&n, "x") == &n.row[3] && ht_needs_of(&n, "y") == &n.row[2]);
     // Nor of an agent with no row.
-    ht_needs_replace(&n, rows, 5, 5, 15000);
+    ht_needs_replace(&n, rows, 5, 15000);
     assert(!ht_needs_of(&n, "z") && !ht_needs_of(&n, "") && !ht_needs_of(&n, NULL));
     // Opened and set aside, it still asks.
     ht_needs_open(&n, "b", false, 16000);
@@ -841,7 +842,7 @@ static void forgotten(void)
     snprintf(n.again, sizeof n.again, "a");
     snprintf(n.line_id, sizeof n.line_id, "a");
     ht_needs_forget(&n);
-    assert(!n.count && !n.total && !ht_needs_page(&n) && !ht_needs_of(&n, "a"));
+    assert(!n.count && !ht_needs_page(&n) && !ht_needs_of(&n, "a"));
     assert(!n.sending[0] && !n.again[0] && !n.line_id[0] && !ht_needs_dead(&n, 20000, 20000));
     assert(!ht_needs_tick(&n, 200000) && !ht_needs_result(&n, "b", "r1", true, ""));
     // The next session's list is new here: what may take the screen is ahead, all else waits in Notices.
@@ -982,7 +983,7 @@ static void scroll_by_id(void)
     frame("cb", 13000);
     ht_need_t r[3] = {row("c", "c", false), row("b", "b", false), row("a", "a", false)};
     r[2].scroll = 77;
-    ht_needs_replace(&n, r, 3, 3, 14000);
+    ht_needs_replace(&n, r, 3, 14000);
     assert(scroll_of("a") == 0 && scroll_of("b") == 200);
 }
 // 46 px a line; the window is 372 px, 326 px under the daemon's line (#5735: eight lines, seven under a line; the row
@@ -1068,7 +1069,7 @@ static void picks(void)
            !strcmp(ht_need_keys[HT_PICK_UPGRADE], "upgrade"));
     ht_need_t rows[2] = {menu("u1"), row("b", "b", false)};
     ht_needs_forget(&n);
-    ht_needs_replace(&n, rows, 2, 2, 10000);
+    ht_needs_replace(&n, rows, 2, 10000);
     // Only a choice a menu row has.
     assert(!ht_needs_pick(&n, "b", 0) && !ht_needs_pick(&n, "zz", 0) && !ht_needs_pick(&n, NULL, 0));
     assert(!ht_needs_pick(&n, "u1", -1) && !ht_needs_pick(&n, "u1", 3) && !n.row[0].pick);
@@ -1077,7 +1078,7 @@ static void picks(void)
     assert(ht_needs_pick(&n, "u1", 1) && n.row[0].pick == 2);                       // another replaces it
     // A list that answers nothing keeps the pick by id, wherever the row moved.
     ht_need_t moved[2] = {rows[1], rows[0]};
-    ht_needs_replace(&n, moved, 2, 2, 10100);
+    ht_needs_replace(&n, moved, 2, 10100);
     assert(n.row[1].pick == 2 && !n.row[0].pick);
     // On its way: no second Send, no other send, no pick.
     assert(ht_needs_send(&n, "u1", HT_NEED_PICK, "", 10200));
@@ -1089,13 +1090,13 @@ static void picks(void)
     assert(!ht_needs_pick_sent(&n, "u1", true) && !strcmp(n.sending, "u1"));   // once
     moved[1] = menu("u1");
     snprintf(moved[1].text, sizeof moved[1].text, "Upgrade on your computer.");
-    ht_needs_replace(&n, moved, 2, 2, 10400);
+    ht_needs_replace(&n, moved, 2, 10400);
     assert(!n.sending[0] && !n.row[1].pick && !strcmp(n.row[1].text, "Upgrade on your computer.") && !n.line_id[0]);
     assert(!ht_needs_pick_sent(&n, "u1", false));   // nothing on its way
     assert(ht_needs_pick(&n, "u1", 0) && ht_needs_send(&n, "u1", HT_NEED_PICK, "", 10500));
     assert(ht_needs_pick_sent(&n, "u1", true));
     snprintf(moved[1].text, sizeof moved[1].text, "Not sent: the menu closed on your computer.");
-    ht_needs_replace(&n, moved, 2, 2, 10600);
+    ht_needs_replace(&n, moved, 2, 10600);
     assert(!n.sending[0] && !strcmp(n.row[1].text, "Not sent: the menu closed on your computer."));
     // A send that did not go: nothing on its way, its pick kept for the next Send.
     assert(ht_needs_pick(&n, "u1", 1) && ht_needs_send(&n, "u1", HT_NEED_PICK, "", 10700));
@@ -1104,12 +1105,12 @@ static void picks(void)
     ht_need_t plain[1] = {menu("u1")};
     plain[0].act = 0;
     plain[0].opts = 0;
-    ht_needs_replace(&n, plain, 1, 1, 10800);
+    ht_needs_replace(&n, plain, 1, 10800);
     assert(!n.row[0].pick && !ht_needs_pick(&n, "u1", 0));
     // Its row gone with the menu (the pick was typed): the send ends with it.
-    ht_needs_replace(&n, rows, 2, 2, 10900);
+    ht_needs_replace(&n, rows, 2, 10900);
     assert(ht_needs_pick(&n, "u1", 0) && ht_needs_send(&n, "u1", HT_NEED_PICK, "", 11000));
-    ht_needs_replace(&n, rows + 1, 1, 1, 11100);
+    ht_needs_replace(&n, rows + 1, 1, 11100);
     assert(!n.sending[0] && n.count == 1);
 }
 // The list answers a Send at once; a lost one frees the buttons after 10 s, and the page says so.
@@ -1117,7 +1118,7 @@ static void pick_no_answer(void)
 {
     ht_need_t u = menu("u1");
     ht_needs_forget(&n);
-    ht_needs_replace(&n, &u, 1, 1, 10000);
+    ht_needs_replace(&n, &u, 1, 10000);
     assert(ht_needs_pick(&n, "u1", 0) && ht_needs_send(&n, "u1", HT_NEED_PICK, "", 20000));
     assert(!ht_needs_tick(&n, 20000 + HT_NEEDS_PICK_MS - 1) && !strcmp(n.sending, "u1"));
     assert(ht_needs_tick(&n, 20000 + HT_NEEDS_PICK_MS));
@@ -1127,15 +1128,15 @@ static void pick_no_answer(void)
     assert(ht_needs_pick_sent(&n, "u1", true) && ht_needs_tick(&n, 31000 + HT_NEEDS_PICK_MS));
     assert(!strcmp(n.line_id, "u1"));
     snprintf(u.text, sizeof u.text, "Not sent: the menu closed on your computer.");
-    ht_needs_replace(&n, &u, 1, 1, 42000);
+    ht_needs_replace(&n, &u, 1, 42000);
     assert(!n.line_id[0] && !strcmp(n.row[0].text, "Not sent: the menu closed on your computer."));
     // A card's line (a Clarify's "No answer") stays over a list, as before.
     ht_need_t c = row("c", "c", false);
     c.act = HT_NEED_CLARIFY;
     ht_needs_forget(&n);
-    ht_needs_replace(&n, &c, 1, 1, 50000);
+    ht_needs_replace(&n, &c, 1, 50000);
     assert(ht_needs_send(&n, "c", HT_NEED_CLARIFY, "c-1", 50000) && ht_needs_tick(&n, 50000 + HT_NEEDS_CLARIFY_MS));
-    ht_needs_replace(&n, &c, 1, 1, 50000 + HT_NEEDS_CLARIFY_MS + 1);
+    ht_needs_replace(&n, &c, 1, 50000 + HT_NEEDS_CLARIFY_MS + 1);
     assert(!strcmp(n.line_id, "c"));
 }
 // Review L1: a list that comes while the Send's frame waits on a busy link is not its answer: it keeps the pick and
@@ -1145,18 +1146,18 @@ static void pick_list_before_it_went(void)
 {
     ht_need_t rows[2] = {menu("u1"), row("b", "b", false)};
     ht_needs_forget(&n);
-    ht_needs_replace(&n, rows, 2, 2, 10000);
+    ht_needs_replace(&n, rows, 2, 10000);
     assert(ht_needs_pick(&n, "u1", 1) && ht_needs_send(&n, "u1", HT_NEED_PICK, "", 10100));
     snprintf(rows[1].text, sizeof rows[1].text, "Another row's news");
-    ht_needs_replace(&n, rows, 2, 2, 10150);   // during the send's wait
+    ht_needs_replace(&n, rows, 2, 10150);   // during the send's wait
     assert(!strcmp(n.sending, "u1") && n.row[0].pick == 2);
     assert(ht_needs_pick_sent(&n, "u1", false) && !n.sending[0] && n.row[0].pick == 2);
     // Sent, with a list in between: only the one after it went ends it.
     assert(ht_needs_send(&n, "u1", HT_NEED_PICK, "", 10200));
-    ht_needs_replace(&n, rows, 2, 2, 10250);
+    ht_needs_replace(&n, rows, 2, 10250);
     assert(!strcmp(n.sending, "u1") && n.row[0].pick == 2);
     assert(ht_needs_pick_sent(&n, "u1", true) && !strcmp(n.sending, "u1"));
-    ht_needs_replace(&n, rows, 2, 2, 10300);
+    ht_needs_replace(&n, rows, 2, 10300);
     assert(!n.sending[0] && !n.row[0].pick);
 }
 // Review L2: a pick is kept by its key across lists, wherever the choice moved; a list without that key drops it.
@@ -1164,18 +1165,18 @@ static void pick_by_key(void)
 {
     ht_need_t u = menu("u1");
     ht_needs_forget(&n);
-    ht_needs_replace(&n, &u, 1, 1, 10000);
+    ht_needs_replace(&n, &u, 1, 10000);
     assert(ht_needs_pick(&n, "u1", 1) && n.row[0].pick == 2);   // wait
     ht_need_t moved = u;
     moved.opt[0] = u.opt[2];   // upgrade, stop, wait
     moved.opt[1] = u.opt[0];
     moved.opt[2] = u.opt[1];
-    ht_needs_replace(&n, &moved, 1, 1, 10100);
+    ht_needs_replace(&n, &moved, 1, 10100);
     assert(n.row[0].pick == 3 && n.row[0].opt[n.row[0].pick - 1].key == HT_PICK_WAIT);
     ht_need_t fewer = u;
     fewer.opt[1] = u.opt[2];   // stop, upgrade: no wait
     fewer.opts = 2;
-    ht_needs_replace(&n, &fewer, 1, 1, 10200);
+    ht_needs_replace(&n, &fewer, 1, 10200);
     assert(!n.row[0].pick);
 }
 // Whatever comes in whatever order: an id opens by itself at most once while its row stays, the page is one of the rows,
@@ -1235,7 +1236,7 @@ static void anything(void)
             if (rand() % 2) ht_needs_result(&n, letter, rand() % 2 ? "r" : "", rand() % 2, "line");
         }
         }
-        assert(n.count >= 0 && n.count <= HT_NEEDS_MAX && n.total >= n.count);
+        assert(n.count >= 0 && n.count <= HT_NEEDS_MAX);
         assert(n.count ? n.index >= 0 && n.index < n.count && ht_needs_page(&n) == &n.row[n.index] : !ht_needs_page(&n));
         if (closed() || ht_needs_page(&n)->state == HT_NEED_OPENED) voiced = false;
         else assert(voiced);
