@@ -258,8 +258,8 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     if (identity.state !== 'in') return changed
     const usage = await failures.of('usage not read', door.usage(engine, id, asked))
     // The last report under that folder can be from before somebody else signed in there.
-    const kept = seen.get(id)?.windows ?? []
-    seen.set(id, { identity, windows: usage?.key === identity.key ? usage.windows : kept, read: true })
+    // whoIs has just set what it keeps.
+    seen.set(id, { identity, windows: usage?.key === identity.key ? usage.windows : seen.get(id)!.windows, read: true })
     return changed
   }
 
