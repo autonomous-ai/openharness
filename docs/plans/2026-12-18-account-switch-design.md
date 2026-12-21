@@ -128,9 +128,8 @@ message after it. It needs no entry in the core's list of turn deliverers.
 - **System default** is the engine's normal login on this machine: the login shell's `CLAUDE_CONFIG_DIR` or
   `CODEX_HOME`, else `~/.claude` or `~/.codex`. It is used as is and never moved or changed. It is always first in the
   order.
-- **Added accounts** are the folders the person linked or signed in through Harness, in the order they drag. Folders
-  today's list finds by itself (`~/.claude-*` and others) are offered under `Add account`. They are never a destination
-  until added.
+- **Added accounts** come by a sign-in through Harness, which makes each one's folder, in the order the person drags.
+  A folder the person made themselves is no account (Ken, 2026-12-21).
 - **Identity** comes from the engine's CLI, asked under that folder:
   - Claude Code: `claude auth status --json` gives the email, organization and plan. The account key is a hash of the
     email and the stored login's organization, made as `accountKey` makes Codex's. When the two organizations it prints
@@ -441,25 +440,26 @@ stops a smooth switch, so:
 Each Claude Code folder has its own settings, instructions, skills, custom agents, plugins and MCP servers. A bare
 account folder would bring the agent back without them, and its subagents on other models.
 
-- **A folder Harness made** (by `Add account`) takes them from System default: when it is made, and again before a
-  switch into it, if they changed.
-  - `skills`, `agents`, `commands`, `rules`, `output-styles`, `CLAUDE.md` and `keybindings.json` are copied file by
-    file. A file that account changed or deleted itself is left as it is. `plugins` is copied too, with the paths inside
-    its records pointed at the new folder.
-  - A link among them comes as a link to the same place, never as the files behind it: it stays up to date, and another
-    tool's folder, its login too, is not copied. One that leads to a login of these accounts doesn't come. Where a link
-    can't be made (a file's, on Windows without the right), it is left out and counted.
-  - Settings are merged by key, and what that account changed itself is kept. Keys, tokens, sign-in helpers, and
-    Harness's own hooks and permission rules, which it installs per folder, are left out.
-  - MCP servers: those of Harness's connections, as a create adds them today. The person's own, from `.claude.json`, are
-    merged by name, whole, also one that holds a key: it is the same person on the same computer, and without its servers
-    an agent would lose its tools at a switch. They go only into a folder Harness made, whose `.claude.json` is the
-    person's alone to read (0600). No value of a server's `env` or headers is in a log line, an error or an answer to
-    an app. Nothing else of that file is kept, logged or used.
-- **A folder the person made** is used as it is. If Claude Code asks a question of its own there as it starts, such as
-  about a project's MCP server approved only in the old account, the start runs out of time and the harness goes back.
-  Harness answers no such question for the person, and never writes to the project.
-- Codex: the same for `config.toml`, `AGENTS.md`, `AGENTS.override.md`, `rules`, `skills` and `prompts`. Another model
+Only the sign-in differs between Claude Code accounts (#5844). What the person has in System default is every account's,
+so an install, an update or a change applies whichever account an agent runs on. It is done when the account is made, and
+again before a switch into it:
+
+- **Folders are linked** to System default's own, a junction on Windows: skills, agents, commands, plugins, rules, output
+  styles, and any folder another tool keeps there. One the account has files of its own in stays, and is counted. A copy
+  an earlier release made gives way to its link when it is still as Harness wrote it.
+- **Files at the top are copied**, and follow System default's until the account changes its own. `CLAUDE.md` comes as an
+  import of `~/.claude/CLAUDE.md`. Saved copies (`.bak`, `.old`, `.tmp`) don't come: one can hold a key.
+- **`settings.json` is merged by key**, as Claude Code replaces that file itself, which would break a link. What the
+  account changed is kept. Keys, tokens, sign-in helpers, and Harness's own hooks and permission rules, which it installs
+  per folder, are left out.
+- **`.claude.json` brings what the person chose**: a fixed list of preferences, and each project's allowed tools, MCP
+  choices and trust. Their MCP servers come by name, whole, also one that holds a key: it is the same person on the same
+  computer. The file is the person's alone to read (0600). No name or value of it is in a log line, an error or an answer
+  to an app. The login, Claude Code's counters, a variable that names a key, and the consent to bypass permissions stay
+  each account's own.
+- **Claude Code's runtime state stays apart**: the sign-in, `sessions`, caches, logs, and anything hidden.
+- Codex: `AGENTS.md`, `AGENTS.override.md`, `rules`, `skills` and `prompts` are copied file by file, and `config.toml`
+  merged by key; a file or key the account changed is left. #5845 decides whether it follows the links. Another model
   provider never comes: it would take the account off its subscription.
 
 ### The accounts screen
@@ -469,7 +469,7 @@ Settings ▸ Agents ▸ Accounts, in our words and design system:
 - **Top:** `Switch accounts automatically`, marked Beta, with `At a usage limit, agents move to the next account in this
   order and carry on.` and the warning `The labs may treat this as avoiding their limits and lock the account.`
 - **Per engine:** the System default row, then search with a count, then the added accounts in order, dragged to change
-  it, and `Add account` with its menu (`Sign in`, `Use a folder…`).
+  it, and `Add account`, which starts a sign-in.
 - **An added account's row:** name, `This machine`, `Active`, organization and plan, the usage bar with percent used and
   `resets in 3h 11m`, refresh, and ⋯. Signed out: `Sign in to see usage`. At its limit: `Limited`.
 - An account with no name of the person's also says `Account 2`, which is what agents call it.
@@ -477,8 +477,7 @@ Settings ▸ Agents ▸ Accounts, in our words and design system:
   default's is `Use` alone, also while it is signed out.
 - **Remove** takes the account out of Harness. For a folder Harness made, it first signs out with the engine's own
   logout. Conversations stay on disk. It is refused while an agent runs on the account.
-- **Other machines ›** shows another machine's accounts, with the same rows and menus. Only `Use a folder…` differs: it
-  offers the folders found there, as a folder picker shows this computer's own.
+- **Other machines ›** shows another machine's accounts, with the same rows and menus.
 - **Signing in** is the same for this computer and any other ([below](#signing-in-here-or-on-another-computer)).
 
 **Status bar:** each engine's accounts with percent used. A click lists them, with `Use <B> on this machine` and `Manage
