@@ -353,10 +353,22 @@ export class AccountAgent {
     const { mark } = this, { requestId: _, ...answer } = await this.on.client.request('accounts_switch', { agentId: this.id, ...payload }, 60_000)
     return { answer, mark }
   }
+  /** What the window is told of the end of a switch since [mark]: why it did not go, that it may not have gone on, or, for one
+   *  that went through, nothing: its row's line goes once it is under way no more (#5852). */
+  async ended(mark: number, ms = 120_000): Promise<Json | undefined> {
+    let under = false
+    const frame = await this.on.client.waitFor((each) => {
+      if (!this.isIn(each)) return false
+      const show = each.payload!.agent.accountState?.show
+      if (show === 'moving' || show === 'waiting') under = true
+      return show === 'moved' || show === 'refused' || show === 'none' || under && show === undefined
+    }, ms, 'the end of a switch', mark)
+    return frame.payload!.agent.accountState
+  }
   /** `Switch`, to the account its line names unless [more] does, and what the window is told of its end. */
-  async switched(stop: string, more: Json = {}): Promise<Json> {
+  async switched(stop: string, more: Json = {}): Promise<Json | undefined> {
     const { answer, mark } = await this.tap({ stop, action: 'switch', to: (await this.choice())?.state.to, ...more })
     if (!answer.ok) throw new Error(`accounts_switch: ${JSON.stringify(answer)}`)
-    return this.shows(/moved|refused|none/, mark, 120_000)
+    return this.ended(mark)
   }
 }

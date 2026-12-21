@@ -131,20 +131,15 @@ void main() {
     );
   });
 
-  test('a switch that waits, goes on, and is done', () {
+  test('a switch that waits, goes on, and may not have gone on', () {
     expect(
       line(AgentAccountShow.waiting),
       'Switches to Work when this turn ends',
     );
     expect(line(AgentAccountShow.moving), 'Switching to Work…');
-    expect(
-      line(AgentAccountShow.moved, stop: 'stop'),
-      'Switched from Personal to Work · same conversation',
-    );
-    expect(
-      line(AgentAccountShow.moved),
-      'Switched from Personal to Work · same conversation',
-    );
+    // One that went through asks nothing, and says nothing (#5852).
+    expect(line(AgentAccountShow.moved, stop: 'stop'), isNull);
+    expect(line(AgentAccountShow.moved), isNull);
     expect(
       line(AgentAccountShow.moved, why: SwitchWhy.unsure),
       'Switched to Work. Check that it went on.',
@@ -223,10 +218,7 @@ void main() {
     );
     expect(nameless(AgentAccountShow.waiting), 'Switches when this turn ends');
     expect(nameless(AgentAccountShow.moving), 'Switching…');
-    expect(
-      nameless(AgentAccountShow.moved),
-      'Switched accounts · same conversation',
-    );
+    expect(nameless(AgentAccountShow.moved), isNull);
     expect(
       nameless(AgentAccountShow.refused, SwitchWhy.wentBack),
       'The next account did not start. Still on this account.',
@@ -235,20 +227,6 @@ void main() {
       nameless(AgentAccountShow.refused, SwitchWhy.signedOut),
       'Sign in to the next account on Mac Studio',
     );
-  });
-
-  test('someone who is not the owner reads of a switch, and nothing else', () {
-    for (final show in AgentAccountShow.values) {
-      for (final why in [null, ...SwitchWhy.values]) {
-        expect(
-          guestAccountLine(
-            AgentAccountState(show: show, why: why, stop: 'stop'),
-          ),
-          show == AgentAccountShow.moved ? 'Switched accounts' : null,
-        );
-      }
-    }
-    expect(guestAccountLine(null), isNull);
   });
 
   test('a notice says the engine and the reset, and no account', () {

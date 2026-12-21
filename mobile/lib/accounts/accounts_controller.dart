@@ -79,7 +79,7 @@ class AccountsController extends ChangeNotifier {
   /// The accounts' page is open, with the app in front.
   bool _isOpen = false;
 
-  /// The open forms for a new agent, each with the computer it is for.
+  /// The open forms for a new agent and agents' menus, each with the computer whose accounts it shows.
   final _forms = <Object, String>{};
   bool _disposed = false;
 
@@ -123,8 +123,8 @@ class AccountsController extends ChangeNotifier {
   /// The page is gone, or the app is in a pocket: nothing more is asked for it.
   void close() => _isOpen = false;
 
-  /// [form] is for a new agent at [machineId], and says what it starts on ([startsOn]). Done once that was read, or no
-  /// answer came.
+  /// [form] is for a new agent at [machineId], and says what it starts on ([startsOn]), or is an agent's menu there, which
+  /// names its account. Done once that was read, or no answer came.
   Future<void> openFor(Object form, String machineId) {
     _forms[form] = machineId;
     return _readList(machineId);
@@ -153,6 +153,16 @@ class AccountsController extends ChangeNotifier {
           .where((each) => each.id == its.newAgents)
           .firstOrNull,
     );
+  }
+
+  /// The id of the account [agentId] runs on there, null for one on none. Null itself where its computer doesn't say: it
+  /// can't tell yet, or a Harness from before this answers with its list. As the Desktop asks it for its footer.
+  Future<({String? id})?> accountOf(String machineId, String agentId) async {
+    final answer = await _askList(machineId, {'agentId': agentId});
+    return switch (answer) {
+      {'account': final String? id} => (id: id),
+      _ => null,
+    };
   }
 
   /// The person pulled the page down.
