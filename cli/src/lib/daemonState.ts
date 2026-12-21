@@ -137,9 +137,9 @@ export const failForegroundStart = (err: unknown, code = 1): never =>
     console.error(`Failed to start adapter: ${errorKind(err)}${why}`)
   })
 
-/** How a start or a command fails: say why ([sayFault], or which trust file cannot be read and why), let go of the pid
- *  file if it is this process's, and exit. A command's own way is lib/commandFailure.ts `onError`. */
-export function exitSaying(err: unknown, code: number, sayFault: () => void): never {
+/** How a start or a command fails: say why ([sayFault], or which trust file cannot be read and why), and let go of the
+ *  pid file if it is this process's. A command's own way is lib/commandFailure.ts. */
+export function sayFailure(err: unknown, sayFault: () => void): void {
   // A trust file that cannot be read is the person's to move aside, not a fault in Harness: no stack, and the
   // file's full path is in `harness status`, kept out of the error itself. Said from its fields, its own file's name,
   // why and what to do, not its message: a daemon's start says it in the daemon's log too.
@@ -151,6 +151,12 @@ export function exitSaying(err: unknown, code: number, sayFault: () => void): ne
   }
   // A pid file left naming a process that is gone, the next `harness start` would refuse on. Only ours, though.
   removePidFileIf(process.pid)
+}
+
+/** [sayFailure], then exit: a daemon's start ([failForegroundStart]) and people's commands (lib/commandFailure.ts
+ *  `onErrorExit`), which keep process.exit (#5784, scope A). The commands agents run end by themselves (`onError`). */
+export function exitSaying(err: unknown, code: number, sayFault: () => void): never {
+  sayFailure(err, sayFault)
   process.exit(code)
 }
 

@@ -18,6 +18,7 @@ import { agentInstructionArgs } from '../launches.js'
 import { statusLineSetting } from '../kit/statusLine.js'
 import { managedNodePath } from '../../lib/nodeRuntime.js'
 import { launch as claudeLaunch } from './launch.js'
+import { STUCK_EXIT } from '../../lib/windows/__fixtures__/stuckExit.js'
 
 const SCRIPT = fileURLToPath(new URL('../../../hook/statusline.mjs', import.meta.url))
 const posix = process.platform !== 'win32'
@@ -51,8 +52,8 @@ afterEach(() => rmSync(root, { recursive: true, force: true }))
 const reportPath = (dir: string, config: string) =>
   join(dir, 'quota', `claude-${createHash('sha256').update(config).digest('hex').slice(0, 16)}.json`)
 
-function run(args: string[], input: unknown, extraEnv: NodeJS.ProcessEnv = {}) {
-  const result = spawnSync(process.execPath, [SCRIPT, ...args], {
+function run(args: string[], input: unknown, extraEnv: NodeJS.ProcessEnv = {}, nodeArgs: string[] = []) {
+  const result = spawnSync(process.execPath, [...nodeArgs, SCRIPT, ...args], {
     input: typeof input === 'string' ? input : JSON.stringify(input),
     env: { ...process.env, CLAUDE_CONFIG_DIR: configDir, ...extraEnv }, encoding: 'utf8', timeout: 15_000,
   })
@@ -158,6 +159,27 @@ describe('hook/statusline.mjs', () => {
 
   it('prints nothing and exits 0 without an owner\'s command', () => {
     expect(run(['--data', data], STATUS)).toMatchObject({ stdout: '', status: 0 })
+  })
+})
+
+// Node's process.exit can hang for good (STUCK_EXIT, #5784): the script ends by itself, with the exit code it means.
+describe('hook/statusline.mjs ends by itself', () => {
+  const stuck = (args: string[]) => run(args, STATUS, {}, ['--import', STUCK_EXIT])
+
+  it('without an owner\'s command, with 0', () => {
+    expect(stuck(['--data', data])).toEqual({ status: 0, stdout: '', stderr: '' })
+  })
+
+  it.skipIf(!posix)('with the owner\'s command\'s exit code, its output whole', () => {
+    expect(stuck(['--data', data, '--then', b64('echo own-line; exit 3')])).toEqual({ status: 3, stdout: 'own-line\n', stderr: '' })
+  })
+
+  it.skipIf(!posix)('with 1 when the owner\'s command ends by a signal', () => {
+    expect(stuck(['--data', data, '--then', b64('kill -TERM $$')]).status).toBe(1)
+  })
+
+  it('with 1 when the shell cannot start', () => {
+    expect(stuck(['--data', data, '--bash', '/nonexistent/bash', '--then', b64('echo x')])).toMatchObject({ status: 1, stdout: '' })
   })
 })
 

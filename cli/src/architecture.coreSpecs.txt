@@ -723,6 +723,7 @@ lib/piSessionHome.spec.ts
 lib/pidFileSettle.spec.ts
 lib/platformDaemon.spec.ts
 lib/processArgv.spec.ts
+lib/processEnd.spec.ts
 lib/processEvidence.spec.ts
 lib/processHeldFiles.spec.ts
 lib/processImages.real.spec.ts
@@ -951,6 +952,7 @@ lib/windows/guestEngine.spec.ts
 lib/windows/guestHostBackend.spec.ts
 lib/windows/guestRequests.spec.ts
 lib/windows/hermesLaunch.spec.ts
+lib/windows/hookEnd.windows.real.spec.ts
 lib/windows/hookFiles.real.spec.ts
 lib/windows/installLayout.spec.ts
 lib/windows/knownFolders.windows.real.spec.ts

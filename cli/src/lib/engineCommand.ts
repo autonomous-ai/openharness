@@ -46,6 +46,9 @@ interface Output { stdout: number; stderr: number; close(): void }
 
 const codeOf = (error: unknown): string | undefined => (error as NodeJS.ErrnoException).code
 
+/** What a folder made in one that is taken away is refused with: macOS says EINVAL while the removal is under way (#5785). */
+const TAKEN = new Set(['ENOENT', 'EINVAL'])
+
 /** Makes [folder] in the one of them all, and that one when it is not there: never the data folder, which an uninstall may
  *  have taken. The end of another command can take the one of them all, empty, between the two. */
 function makeFolder(folder: string): void {
@@ -54,7 +57,7 @@ function makeFolder(folder: string): void {
     try {
       mkdirSync(folder, { mode: 0o700 })
       return
-    } catch (error) { if (codeOf(error) !== 'ENOENT' || tries === 1) throw error }
+    } catch (error) { if (!TAKEN.has(codeOf(error) ?? '') || tries === 1) throw error }
   }
 }
 

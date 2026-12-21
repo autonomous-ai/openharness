@@ -20,6 +20,7 @@ import 'package:flutter/semantics.dart'
 import 'package:xterm/xterm.dart' show Terminal, TerminalKey, TerminalStyle;
 
 import 'package:harness_mobile/accounts/account_choice_card.dart';
+import 'package:harness_mobile/accounts/agent_account_line.dart';
 import 'package:harness_mobile/chat/agent_settings_sheet.dart';
 import 'package:harness_mobile/chat/chat_attach_sheet.dart';
 import 'package:harness_mobile/chat/chat_composer.dart';
@@ -74,6 +75,7 @@ import 'machines_tab.dart';
 import 'new_agent_chooser.dart';
 import 'phone_sheet.dart';
 import 'phone_status.dart';
+import 'accounts_page.dart';
 import 'settings_page.dart';
 import 'session_work_page.dart';
 import 'terminal_action_column.dart';
@@ -4146,10 +4148,31 @@ class _TerminalPageState extends State<TerminalPage>
     if (!shared && AppNotifier.changeAgentTarget(agent) != null) {
       unawaited(widget.notifier.probeEngines(widget.machineId));
     }
+    // The account it runs on: the phone has no footer to say it, and a switch that went through leaves the page no line
+    // (#5852). Filled in once its computer has said it; a door to Settings ▸ Accounts, as the menu's other doors.
+    final account = shared
+        ? null
+        : AgentAccountLine.of(
+            widget.notifier.accounts,
+            widget.machineId,
+            agent,
+            own:
+                widget.notifier.stateOf(widget.machineId)?.machine.isOwn ??
+                false,
+          );
     // Another account's agent: chat or terminal, and Paste while this phone controls it. Nothing
     // else that reads or changes the owner's harness, as the Desktop's shared pane offers none
     // (#5592).
-    final agentRows = [
+    List<PhoneSheetAction> agentRows() => [
+      if (account?.line(DateTime.now()) case final line?)
+        PhoneSheetAction(
+          icon: LucideIcons.userRound300,
+          label: 'Account',
+          value: line,
+          chevron: true,
+          onTap: () => Navigator.of(context)
+              .push(phoneRoute((_) => AccountsPage(notifier: widget.notifier))),
+        ),
       // This agent as chat or as its terminal, whatever Settings ▸ Chat UI says for the rest.
       if (_showsChat)
         PhoneSheetAction(
@@ -4186,6 +4209,7 @@ class _TerminalPageState extends State<TerminalPage>
     final closed = showPhoneSheet(
       context,
       onShown: (route) => _menu = shown = route,
+      rebuildOn: account,
       // Where it runs, written as everywhere else: `hn` over `M2:autonomous-harness ⑂ main`.
       title: [
         '$agentName · $machineName',
@@ -4201,59 +4225,65 @@ class _TerminalPageState extends State<TerminalPage>
       // Each screen is a door rather than a list of its own — the lists belong on the pages behind
       // them, where they have room for every row and do not push the rest of this sheet down. The
       // chevron is what tells a door from an action.
-      sections: [
-        if (agentRows.isNotEmpty) PhoneSheetSection(actions: agentRows),
-        // Harnesses and Machines went: Find (a swipe right) is every agent on every computer, and
-        // the computers are a row in Settings.
-        PhoneSheetSection(
-          actions: [
-            // In the sample: the way back out, where a person looks for "what else can I do".
-            if (SampleMode.maybeOf(context) case final sample?)
-              PhoneSheetAction(
-                icon: LucideIcons.logOut300,
-                label: 'Leave the sample',
-                onTap: () => sample.leave(),
-              ),
-            if (SampleMode.maybeOf(context) == null)
-              PhoneSheetAction(
-                icon: LucideIcons.messageSquareText300,
-                label: 'Rate task outcome',
-                onTap: () => showTaskFeedback(
-                  context,
-                  choice: () => widget.notifier.api.productUsageSettings(),
-                  send: widget.notifier.api.productUsageFeedback,
-                ),
-              ),
-            PhoneSheetAction(
-              icon: LucideIcons.settings300,
-              label: 'Settings',
-              chevron: true,
-              onTap: () => Navigator.of(context).push(
-                phoneRoute(
-                  (_) => SettingsPage(notifier: widget.notifier, large: false),
-                ),
-              ),
-            ),
-          ],
-        ),
-        if (!shared)
+      rows: () => (
+        actions: const [],
+        sections: [
+          if (agentRows() case final rows when rows.isNotEmpty)
+            PhoneSheetSection(actions: rows),
+          // Harnesses and Machines went: Find (a swipe right) is every agent on every computer, and
+          // the computers are a row in Settings.
           PhoneSheetSection(
             actions: [
-              // Above Stop while it works: stopping once it is done, rather than mid-task — and,
-              // once queued, the way to call it off.
-              if (AppNotifier.canStopAfterTask(agent) &&
-                  (agent.closePlanState == 'waiting' || _agentWorking))
-                _stopAfterAction(agent),
-              _stopAction(agent),
-              // Stop's harder sibling, under it: the conversation goes too, and a stopped terminal
-              // leaves the list ([confirmPurgeAgent]).
-              _purgeAction(agent),
+              // In the sample: the way back out, where a person looks for "what else can I do".
+              if (SampleMode.maybeOf(context) case final sample?)
+                PhoneSheetAction(
+                  icon: LucideIcons.logOut300,
+                  label: 'Leave the sample',
+                  onTap: () => sample.leave(),
+                ),
+              if (SampleMode.maybeOf(context) == null)
+                PhoneSheetAction(
+                  icon: LucideIcons.messageSquareText300,
+                  label: 'Rate task outcome',
+                  onTap: () => showTaskFeedback(
+                    context,
+                    choice: () => widget.notifier.api.productUsageSettings(),
+                    send: widget.notifier.api.productUsageFeedback,
+                  ),
+                ),
+              PhoneSheetAction(
+                icon: LucideIcons.settings300,
+                label: 'Settings',
+                chevron: true,
+                onTap: () => Navigator.of(context).push(
+                  phoneRoute(
+                    (_) =>
+                        SettingsPage(notifier: widget.notifier, large: false),
+                  ),
+                ),
+              ),
             ],
           ),
-      ],
+          if (!shared)
+            PhoneSheetSection(
+              actions: [
+                // Above Stop while it works: stopping once it is done, rather than mid-task — and,
+                // once queued, the way to call it off.
+                if (AppNotifier.canStopAfterTask(agent) &&
+                    (agent.closePlanState == 'waiting' || _agentWorking))
+                  _stopAfterAction(agent),
+                _stopAction(agent),
+                // Stop's harder sibling, under it: the conversation goes too, and a stopped terminal
+                // leaves the list ([confirmPurgeAgent]).
+                _purgeAction(agent),
+              ],
+            ),
+        ],
+      ),
     );
     unawaited(
       closed.whenComplete(() {
+        account?.close();
         if (identical(_menu, shown)) _menu = null;
       }),
     );

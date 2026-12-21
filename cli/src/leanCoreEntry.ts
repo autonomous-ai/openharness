@@ -21,7 +21,7 @@ import './lib/connectWait.js'
 import { LEAN_CORE_SCRIPT_ENV } from './harnessd/protocol.js'
 import { refusedPath } from './config/localPath.js'
 
-// A refusal ends by itself, not with process.exit, which can hang in Node (config/loadEnv.ts).
+// A refusal ends by itself, not with process.exit, which can hang in Node (lib/processEnd.ts).
 const [, , command] = process.argv
 const cli = process.env[LEAN_CORE_SCRIPT_ENV]
 if (command !== '__run') {

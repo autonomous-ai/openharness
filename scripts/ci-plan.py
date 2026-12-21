@@ -595,6 +595,7 @@ PR_READS = {
                 "cli/src/lib/localCredential.ts",
                 "cli/src/lib/localSocket.ts", "cli/src/lib/localTransport.ts", "cli/src/lib/log.ts",
                 "cli/src/lib/offThreadExec.ts", "cli/src/lib/ownProcess.ts", "cli/src/lib/patientExec.ts",
+                "cli/src/lib/processEnd.ts",
                 "cli/src/lib/processProof.ts", "cli/src/lib/ptyHost/client.ts", "cli/src/lib/ptyHost/instance.ts",
                 "cli/src/lib/ptyHost/launch.ts", "cli/src/lib/ptyHost/protocol.ts", "cli/src/lib/removePath.ts",
                 "cli/src/lib/secureState.ts", "cli/src/lib/terminalEnvironment.ts", "cli/src/lib/unreachable.ts",

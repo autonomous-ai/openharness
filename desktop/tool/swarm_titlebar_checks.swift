@@ -1913,6 +1913,10 @@ private extension SwarmTabStrip {
     }
     update(linked)
     try checkTitlebar(contextButton.fieldButtons.count == 3, "Context fields have separate native controls")
+    // Accessibility read the group as a disabled button while its fields worked (#5852): it is a group that is not
+    // disabled, and still never pressed itself.
+    try checkTitlebar(contextButton.accessibilityRole() == .group && contextButton.isAccessibilityEnabled() &&
+      !contextButton.isEnabled, "The context fields' group reads as a group that is not disabled, and is not pressed")
     for control in contextButton.fieldButtons {
       let before = control.renderedPixels()
       control.mouseEntered(with: pointer)

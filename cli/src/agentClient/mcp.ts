@@ -10,9 +10,10 @@
  *
  * Newline-delimited JSON-RPC 2.0, as MCP's stdio transport is. Nothing but protocol goes to stdout.
  */
-import { spawn } from 'node:child_process'
+import { spawn, type ChildProcessByStdio } from 'node:child_process'
 import { isAbsolute, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
+import type { Readable } from 'node:stream'
 import { VERSION } from '../version.js'
 import { AGENT_SESSION_ENV, clip } from './model.js'
 import { EXIT, VIA_MCP_ENV } from './commands.js'
@@ -266,15 +267,24 @@ export const TOOLS: Tool[] = [
 export interface Ran { code: number; out: string; err: string }
 export type Runner = (argv: string[], env: NodeJS.ProcessEnv) => Promise<Ran>
 
-/** `harness <argv>` as this process was started: the same script and Node options, so sources and bundle alike. */
-export function harnessRunner(scriptPath: string): Runner {
-  return (argv, env) => new Promise((done) => {
+/**
+ * `harness <argv>` as this process was started: the same script and Node options, so sources and bundle alike.
+ * [letGo] leaves the verbs still running to end on their own, holding this process no more: a failing mcp ends by itself
+ * (process.exit can hang for good, nodejs/node#54918, #5784), and a running wait would otherwise hold it to its end.
+ */
+export function harnessRunner(scriptPath: string): Runner & { letGo(): void } {
+  const running = new Set<ChildProcessByStdio<null, Readable, Readable>>()
+  const run: Runner = (argv, env) => new Promise((done) => {
     const child = spawn(process.execPath, [...process.execArgv, scriptPath, ...argv], { env, stdio: ['ignore', 'pipe', 'pipe'] })
+    running.add(child)
     let out = '', err = ''
     child.stdout.on('data', (chunk) => { out += chunk })
     child.stderr.on('data', (chunk) => { err += chunk })
     child.on('error', (error) => done({ code: 1, out, err: err || error.message }))
-    child.on('close', (code) => done({ code: code ?? 1, out, err }))
+    child.on('close', (code) => { running.delete(child); done({ code: code ?? 1, out, err }) })
+  })
+  return Object.assign(run, {
+    letGo: () => { for (const child of running) { child.unref(); child.stdout.destroy(); child.stderr.destroy() } },
   })
 }
 
@@ -288,6 +298,8 @@ export interface McpDeps {
   inPane?: boolean
   /** How long `initialize` waits for `harness whoami` before it answers without it (5 s). */
   whoamiMs?: number
+  /** Lets go of the calls still running, when the input fails ([harnessRunner]'s). */
+  letGo?: () => void
 }
 
 type Message = { jsonrpc?: string; id?: string | number | null; method?: string; params?: Record<string, unknown> }
@@ -382,19 +394,25 @@ export async function mcpCommand(deps: McpDeps, input: NodeJS.ReadableStream = p
   const state: { client?: string } = {}
   const lines = createInterface({ input, crlfDelay: Infinity })
   const pending = new Set<Promise<void>>()
-  for await (const line of lines) {
-    if (!line.trim()) continue
-    let message: Message
-    try { message = JSON.parse(line) } catch {
-      output.write(`${JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } })}\n`)
-      continue
+  try {
+    for await (const line of lines) {
+      if (!line.trim()) continue
+      let message: Message
+      try { message = JSON.parse(line) } catch {
+        output.write(`${JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } })}\n`)
+        continue
+      }
+      // Calls run side by side: a wait must not hold up a list.
+      const job = answer(message, deps, state)
+        .then((reply) => { if (reply) output.write(`${JSON.stringify(reply)}\n`) })
+        .catch((error) => { output.write(`${JSON.stringify({ jsonrpc: '2.0', id: message.id ?? null, error: { code: -32603, message: String((error as Error)?.message ?? error) } })}\n`) })
+        .finally(() => pending.delete(job))
+      pending.add(job)
     }
-    // Calls run side by side: a wait must not hold up a list.
-    const job = answer(message, deps, state)
-      .then((reply) => { if (reply) output.write(`${JSON.stringify(reply)}\n`) })
-      .catch((error) => { output.write(`${JSON.stringify({ jsonrpc: '2.0', id: message.id ?? null, error: { code: -32603, message: String((error as Error)?.message ?? error) } })}\n`) })
-      .finally(() => pending.delete(job))
-    pending.add(job)
+  } catch (error) {
+    // Nobody reads their answers now; they end on their own, as process.exit left them.
+    deps.letGo?.()
+    throw error
   }
   await Promise.all(pending)
   return 0

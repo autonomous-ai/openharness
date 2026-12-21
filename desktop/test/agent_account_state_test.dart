@@ -41,11 +41,14 @@ void main() {
       ('none', AgentAccountShow.none),
       ('waiting', AgentAccountShow.waiting),
       ('moving', AgentAccountShow.moving),
-      ('moved', AgentAccountShow.moved),
       ('refused', AgentAccountShow.refused),
     ]) {
       expect(_agent({'show': said}).accountState!.show, show);
     }
+    expect(
+      _agent({'show': 'moved', 'why': 'unsure'}).accountState!.show,
+      AgentAccountShow.moved,
+    );
     for (final (said, why) in const [
       ('draft', SwitchWhy.draft),
       ('commands', SwitchWhy.commands),
@@ -65,6 +68,22 @@ void main() {
     ]) {
       expect(_agent({'show': 'refused', 'why': said}).accountState!.why, why);
     }
+  });
+
+  // It asked nothing of the person, and stayed until the agent's next turn ended (#5852). This release's daemon sends none.
+  test('a switch that went through is none, as an older Harness sends it', () {
+    for (final said in const [
+      {'show': 'moved', 'stop': 'stop-1', 'from': 'work', 'to': 'lab'},
+      {'show': 'moved', 'from': 'work', 'to': 'lab'},
+      {'show': 'moved'},
+    ]) {
+      expect(_agent(said).accountState, isNull, reason: '$said');
+    }
+    // One that may not have gone on is still said.
+    expect(
+      _agent({'show': 'moved', 'why': 'unsure', 'to': 'lab'}).accountState?.why,
+      SwitchWhy.unsure,
+    );
   });
 
   test('an older Harness sends none, and what a newer one adds is none', () {

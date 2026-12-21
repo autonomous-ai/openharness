@@ -320,19 +320,15 @@ void main() {
     expect(pane.computer.switches, hasLength(1));
     await pane.frame({'show': 'moving', 'stop': 'stop-1', 'from': 'default'});
     expect(pane.shown, 'Switching to Work…');
+    // Once it went through its computer says no more of it, and an older one's word for that is none either (#5852).
+    await pane.frame(null);
+    expect(pane.line, isNull);
     await pane.frame({
       'show': 'moved',
       'stop': 'stop-1',
       'from': 'default',
       'to': 'work',
     });
-    expect(
-      pane.line,
-      'Switched from System default to Work · same conversation',
-    );
-    expect(pane.buttons, isEmpty);
-    // The next turn: its computer says no more of it.
-    await pane.frame(null);
     expect(pane.line, isNull);
   });
 
@@ -838,10 +834,6 @@ void main() {
               'Switching to Work…',
             ),
             (
-              {'show': 'moved', 'from': 'default', 'to': 'work'},
-              'Switched from System default to Work · same conversation',
-            ),
-            (
               _refused('draft', stop: 'stop-1'),
               'Send or clear your text first | Not now',
             ),
@@ -865,7 +857,7 @@ void main() {
     },
   );
 
-  testWidgets('someone else\'s agent says that it was switched, and no more', (
+  testWidgets('someone else\'s agent says nothing of its account', (
     tester,
   ) async {
     final pane = _Pane(
@@ -894,8 +886,9 @@ void main() {
       (_refused('draft'), null),
       (
         {'show': 'moved', 'stop': 'stop-1', 'from': 'default', 'to': 'work'},
-        'Switched accounts',
+        null,
       ),
+      ({..._refused('unsure'), 'show': 'moved'}, null),
       (null, null),
     ]) {
       await pane.frame(state);

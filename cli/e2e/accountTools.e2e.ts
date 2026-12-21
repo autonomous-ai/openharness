@@ -215,7 +215,7 @@ it('an agent that switches itself: its turn ends whole, then it goes on there af
   // The conversation is the one file under both accounts (#5844), so nothing of it was copied.
   expect([await agent.row(), fileOf(agent.transcript(b))]).toMatchObject([{ claudeHome: a.home, status: 'active' }, fileOf(agent.transcript(a))])
   release()
-  await agent.shows('moved', mark, 120_000)
+  expect(await agent.ended(mark)).toBeUndefined()
   await until('its message', () => agent.said(b, GO_ON) === 1, 30_000, 20)
   expect(await agent.row()).toMatchObject({ id: before.id, sessionId: before.sessionId, tmuxPane: before.tmuxPane, status: 'active', claudeHome: b.home })
   expect(readFileSync(agent.transcript(b)!, 'utf8')).toContain('the whole answer')
@@ -233,7 +233,7 @@ it("the person taps another account while an agent's ask waits: it goes where th
   expect(answer.error).toBeUndefined()
   const waiting = await begun(lead, 'wait', 'reviewer')
   release()
-  await agent.shows('moved', mark, 120_000)
+  expect(await agent.ended(mark)).toBeUndefined()
   expect(await waiting.end()).toMatchObject({ code: 0, out: expect.stringMatching(/^reviewer: idle · .*\n  \S+ switched: Personal to Spare, by a tap/) })
   expect([(await agent.row()).claudeHome, fileOf(agent.transcript(b)), agent.said(c, GO_ON)]).toEqual([c.home, fileOf(agent.transcript(c)), 0])
 })
