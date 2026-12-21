@@ -430,6 +430,18 @@ describe('a release renames the lock aside, then removes that folder', () => {
     expect(lockEntries()).toEqual([])
   })
 
+  // The in-place release deletes the owner file before it looks at the folder again: a yield after the last refused
+  // move let a lock published meanwhile lose its owner file, and be left there without it.
+  it('a release refused its last move removes the lock in place with no yield since its look', async () => {
+    const limit = deadline()
+    interleave.rename = from => { if (from === lock) { queueMicrotask(replace); throw refusal('EPERM') } }
+    expect(await registryFileLock(directory, limit, async () => {
+      vi.spyOn(performance, 'now').mockReturnValue(limit.expires)
+      return 'held'
+    })).toBe('held')
+    expect(JSON.parse(readFileSync(owner, 'utf8')).token).toBe('replacement-owner')
+  })
+
   // Two writers take over the same dead lock: the one that renames it second finds it gone. This takeover runs outside
   // any catch, so an error there would fail the write.
   it("an older build's lock that is gone before the release renames it is no error, and the writer takes the lock", async () => {
