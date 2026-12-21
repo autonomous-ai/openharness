@@ -2034,7 +2034,6 @@ describe('an agent that stops at its limit', () => {
             look: async () => IDLE, settled: async () => IDLE,
             restart: async ({ home: to, sessionId }) => { moves(to); return { ran: 'new', sessionId } },
           })).map(([name, call]) => [name, (...args: never[]) => { did.push(name); return (call as (...args: never[]) => unknown)(...args) }])
-          rmSync(join(places(), 'spare', 'projects'), { recursive: true, force: true })
           await named({ door: Object.fromEntries(its) as AccountsDeps['door'] })
           did.length = 0
           if (how === 'tap') {
