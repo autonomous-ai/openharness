@@ -79,7 +79,9 @@ export interface AccountsDeps extends Pick<ExchangeDeps, 'machines' | 'linked' |
 }
 
 /** What is known of one account since the service started: who is signed in, and the last reading taken here of it. */
-interface Seen { identity: Identity; windows: UsageWindow[] }
+/** `read`: its usage was asked for since the service started, of the account signed in there now, not by what is known alone,
+ *  and the ask has ended. */
+interface Seen { identity: Identity; windows: UsageWindow[]; read?: boolean }
 
 /** [deps]: the real ones unless given. */
 export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): ServiceRequests {
@@ -233,7 +235,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     }
     const { key } = identity
     if (account.adding) await failures.of('not kept as added', store.added(id))
-    seen.set(id, { identity, windows: before === key ? kept : [] })
+    seen.set(id, before === key ? { identity, windows: kept, read: seen.get(id)?.read } : { identity, windows: [] })
     return { identity, changed: await failures.of('key not kept', store.setKey(id, key)) ?? [] }
   }
 
@@ -260,7 +262,9 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     if (identity.state !== 'in') return changed
     const usage = await failures.of('usage not read', door.usage(engine, id, asked))
     // The last report under that folder can be from before somebody else signed in there.
-    if (usage?.key === identity.key) seen.set(id, { identity, windows: usage.windows })
+    // whoIs has just set what it keeps. A read by what is known asked no engine, so it says nothing of whether one answers.
+    const kept = seen.get(id)!
+    seen.set(id, { identity, windows: usage?.key === identity.key ? usage.windows : kept.windows, read: asked === 'known' ? kept.read : true })
     return changed
   }
 
@@ -494,12 +498,14 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
       engine,
       accounts: accounts.map(({ id, key: kept, number, name }, i) => {
         const key = keys[i], first = keys.indexOf(key)
-        const identity = identityOf(id)
+        const identity = identityOf(id), usage = newest(read.filter((each) => each.key === key).map((each) => each.windows))
         const { email, organization, plan } = identity.state === 'in' ? identity : { email: null, organization: null, plan: null }
         return {
           id, key: key ?? kept, number, name, email, organization, plan, state: identity.state, inUse: id === inUse,
           limitedUntil: limits.filter((limit) => limit.key === key).reduce<number | null>((last, { until }) => Math.max(last ?? 0, until), null),
-          usage: newest(read.filter((each) => each.key === key).map((each) => each.windows)),
+          usage,
+          // Asked, and nothing said of either of its limits: the Desktop says so, where a row not read yet is blank (#5819).
+          ...(identity.state === 'in' && seen.get(id)?.read && !usage.some(({ window }) => window !== 'model') ? { usageUnavailable: true } : {}),
           ...(key !== null && first < i ? { sameAs: accounts[first].id } : {}),
         }
       }),

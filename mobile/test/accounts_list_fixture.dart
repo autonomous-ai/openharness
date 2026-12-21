@@ -26,6 +26,7 @@ Json accountJson(
   String state = 'in',
   DateTime? limitedUntil,
   List<Json> usage = const [],
+  bool usageUnavailable = false,
 }) => {
   'id': id,
   'key': key ?? 'key-$id',
@@ -37,6 +38,7 @@ Json accountJson(
   'plan': 'max',
   'limitedUntil': ?limitedUntil?.millisecondsSinceEpoch,
   'usage': usage,
+  if (usageUnavailable) 'usageUnavailable': true,
 };
 
 /// A computer's accounts service: it keeps the changes it is asked for, and lists them.
