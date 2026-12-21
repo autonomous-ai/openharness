@@ -508,6 +508,171 @@ const tmuxCases = <(String, String, (int, int)?, List<String>?)>[
     (19, 3),
     null,
   ),
+  (
+    'ESC[8r: a region only the last row tall is ignored, as in tmux',
+    '\x1b[8r\x1b[1S',
+    (5, 3),
+    [
+      'bbbbbbbbbbbbbbbbbbb',
+      'ccccccccccccccccccc',
+      'ddddddddddddddddddd',
+      'eeeeeeeeeeeeeeeeeee',
+      'fffffffffffffffffff',
+      'ggggggggggggggggggg',
+      'hhhhhhhhhhhhhhhhhhh',
+      '',
+    ],
+  ),
+  (
+    'ESC[?1049r: a private marker leaves the scroll region and cursor alone, as in tmux',
+    '\x1b[3;6r\x1b[4;6H\x1b[?1049r\x1b[1S',
+    (5, 3),
+    [
+      'aaaaaaaaaaaaaaaaaaa',
+      'bbbbbbbbbbbbbbbbbbb',
+      'ddddddddddddddddddd',
+      'eeeeeeeeeeeeeeeeeee',
+      'fffffffffffffffffff',
+      '',
+      'ggggggggggggggggggg',
+      'hhhhhhhhhhhhhhhhhhh',
+    ],
+  ),
+  (
+    'ESC[?2004r: a private marker leaves the scroll region and cursor alone, as in tmux',
+    '\x1b[3;6r\x1b[4;6H\x1b[?2004r\x1b[1S',
+    (5, 3),
+    [
+      'aaaaaaaaaaaaaaaaaaa',
+      'bbbbbbbbbbbbbbbbbbb',
+      'ddddddddddddddddddd',
+      'eeeeeeeeeeeeeeeeeee',
+      'fffffffffffffffffff',
+      '',
+      'ggggggggggggggggggg',
+      'hhhhhhhhhhhhhhhhhhh',
+    ],
+  ),
+  (
+    'ESC[2;7\$r: an intermediate byte leaves the scroll region and cursor alone, as in tmux',
+    '\x1b[3;6r\x1b[4;6H\x1b[2;7\$r\x1b[1S',
+    (5, 3),
+    [
+      'aaaaaaaaaaaaaaaaaaa',
+      'bbbbbbbbbbbbbbbbbbb',
+      'ddddddddddddddddddd',
+      'eeeeeeeeeeeeeeeeeee',
+      'fffffffffffffffffff',
+      '',
+      'ggggggggggggggggggg',
+      'hhhhhhhhhhhhhhhhhhh',
+    ],
+  ),
+  (
+    'ESC[2;7 r: an intermediate byte leaves the scroll region and cursor alone, as in tmux',
+    '\x1b[3;6r\x1b[4;6H\x1b[2;7 r\x1b[1S',
+    (5, 3),
+    [
+      'aaaaaaaaaaaaaaaaaaa',
+      'bbbbbbbbbbbbbbbbbbb',
+      'ddddddddddddddddddd',
+      'eeeeeeeeeeeeeeeeeee',
+      'fffffffffffffffffff',
+      '',
+      'ggggggggggggggggggg',
+      'hhhhhhhhhhhhhhhhhhh',
+    ],
+  ),
+  (
+    'ESC[1;8\$r: an intermediate byte leaves the scroll region and cursor alone, as in tmux',
+    '\x1b[3;6r\x1b[4;6H\x1b[1;8\$r\x1b[1S',
+    (5, 3),
+    [
+      'aaaaaaaaaaaaaaaaaaa',
+      'bbbbbbbbbbbbbbbbbbb',
+      'ddddddddddddddddddd',
+      'eeeeeeeeeeeeeeeeeee',
+      'fffffffffffffffffff',
+      '',
+      'ggggggggggggggggggg',
+      'hhhhhhhhhhhhhhhhhhh',
+    ],
+  ),
+  (
+    'ESC[1;8 r: an intermediate byte leaves the scroll region and cursor alone, as in tmux',
+    '\x1b[3;6r\x1b[4;6H\x1b[1;8 r\x1b[1S',
+    (5, 3),
+    [
+      'aaaaaaaaaaaaaaaaaaa',
+      'bbbbbbbbbbbbbbbbbbb',
+      'ddddddddddddddddddd',
+      'eeeeeeeeeeeeeeeeeee',
+      'fffffffffffffffffff',
+      '',
+      'ggggggggggggggggggg',
+      'hhhhhhhhhhhhhhhhhhh',
+    ],
+  ),
+  (
+    'ESC[9;12r: a region below the screen is ignored, as in tmux',
+    '\x1b[9;12r\x1b[1S',
+    (5, 3),
+    [
+      'bbbbbbbbbbbbbbbbbbb',
+      'ccccccccccccccccccc',
+      'ddddddddddddddddddd',
+      'eeeeeeeeeeeeeeeeeee',
+      'fffffffffffffffffff',
+      'ggggggggggggggggggg',
+      'hhhhhhhhhhhhhhhhhhh',
+      '',
+    ],
+  ),
+  (
+    'ESC[8;12r: a region only the last row tall is ignored, as in tmux',
+    '\x1b[8;12r\x1b[1S',
+    (5, 3),
+    [
+      'bbbbbbbbbbbbbbbbbbb',
+      'ccccccccccccccccccc',
+      'ddddddddddddddddddd',
+      'eeeeeeeeeeeeeeeeeee',
+      'fffffffffffffffffff',
+      'ggggggggggggggggggg',
+      'hhhhhhhhhhhhhhhhhhh',
+      '',
+    ],
+  ),
+  (
+    'ESC[9r: a region below the screen is ignored, as in tmux',
+    '\x1b[9r\x1b[1S',
+    (5, 3),
+    [
+      'bbbbbbbbbbbbbbbbbbb',
+      'ccccccccccccccccccc',
+      'ddddddddddddddddddd',
+      'eeeeeeeeeeeeeeeeeee',
+      'fffffffffffffffffff',
+      'ggggggggggggggggggg',
+      'hhhhhhhhhhhhhhhhhhh',
+      '',
+    ],
+  ),
+  (
+    'ESC[2;5r in origin mode: the cursor goes to the top-left of the screen, as in tmux',
+    '\x1b[3;6r\x1b[?6h\x1b[2;5rXY',
+    (2, 0),
+    [
+      'XYaaaaaaaaaaaaaaaaa',
+      'bbbbbbbbbbbbbbbbbbb',
+      'ccccccccccccccccccc',
+      'ddddddddddddddddddd',
+      'eeeeeeeeeeeeeeeeeee',
+      'fffffffffffffffffff',
+      'ggggggggggggggggggg',
+      'hhhhhhhhhhhhhhhhhhh',
+    ],
+  ),
 ];
 
 void main() {
@@ -537,7 +702,24 @@ void main() {
     expect(screen(terminal), ['==========', '> prompt', '', 'status']);
   });
 
-  group('numbers left out or sent as 0 are read as tmux reads them', () {
+  group('a leading ; in a colour or style resets it first, as in tmux', () {
+    // Each starts underlined; tmux draws the X without the underline.
+    for (final (input, attributes, foreground) in [
+      ('\x1b[;1m', CellAttr.bold, 0),
+      ('\x1b[;31m', 0, CellColor.named | 1),
+      ('\x1b[;38;5;100m', 0, CellColor.palette | 100),
+    ]) {
+      test(input.replaceAll('\x1b', 'ESC'), () {
+        final terminal = terminalOf(20, 8)..write('\x1b[4mU${input}X');
+        final line = terminal.buffer.lines[0];
+
+        expect(line.getAttributes(1), attributes);
+        expect(line.getForeground(1), foreground);
+      });
+    }
+  });
+
+  group('each sequence leaves the screen and cursor as tmux does', () {
     for (final (name, input, cursor, rows) in tmuxCases) {
       test(name, () {
         final terminal = terminalOf(20, 8)..write(fullScreen + input);
