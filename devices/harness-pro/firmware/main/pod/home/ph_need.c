@@ -116,9 +116,10 @@ void ph_need_body(pod_out_frame_t *f, pod_model_t *m)
         const int aw = ht_pro_width(&ph_sb_26, age);
         ph_text(s, LETTER_X + LETTER_W - AGE_IN - aw, top + h + HT_NEEDS_PITCH / 2, aw + 2, &ph_sb_26, PH_ROOM_MUTED, age);
     }
-    // With no button, down to the end of where it is answered: told `Tap to open`, a person taps those words, or the room
-    // a short letter leaves over them (#5823).
-    pod_hit_add_id(f, LETTER_X, top, LETTER_W, row->act ? h : BTN_Y + BTN_H - top, POD_A_NEED_OPEN, n->index, row->id);
+    pod_hit_add_id(f, LETTER_X, top, LETTER_W, h, POD_A_NEED_OPEN, n->index, row->id);
+    // With no button, the rest too, to the end of where it is answered: told `Tap to open`, a person taps those words, or
+    // the room a short letter leaves over them (#5823).
+    if (!row->act) pod_hit_add_id(f, LETTER_X, top + h, LETTER_W, BTN_Y + BTN_H - top - h, POD_A_NEED_OPEN_ROOM, n->index, row->id);
     if (said) {
         char line[sizeof n->line + 4];
         ph_fit(line, sizeof line, n->line, &ph_sb_26, LINE_W);
