@@ -83,8 +83,9 @@ The writer proceeds as follows:
    fsync. Revalidate the token after asynchronous lock setup so a reclaimed
    ownerless directory never grants permission to publish. Final owner reads are private
    and capped at 4 KiB, including concurrent growth. Lock cleanup performs a no-yield
-   inode/token/ownerless-state fence, reads at most two directory entries, and removes
-   only owner.json plus the empty lock directory. Unexpected contents hold the lock
+   inode/token/ownerless-state fence, reads at most two directory entries, moves the
+   lock aside under a unique name (a kill then leaves a whole lock or none, #5835), and
+   removes only owner.json plus the empty directory there. Unexpected contents hold the lock
    and produce a named warning; cleanup never recursively walks it. Check time again after
    every asynchronous setup result. A mkdir or owner publication completing late
    cannot revive an expired request. Remove only a demonstrably owned token and
