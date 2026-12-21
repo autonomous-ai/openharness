@@ -1543,7 +1543,7 @@ class _Gallery extends StatelessWidget {
                 'one signed in on another computer only; an old figure; the sign-in panel\'s '
                 'steps; the status bar\'s subscriptions, each account\'s percent, and the menu a click '
                 'opens; the account of the focused pane in its context, at '
-                'its limit, in Agnoster, and narrow',
+                'its limit, and narrow',
             [
               ListenableBuilder(
                 listenable: accountsApp.accounts,
@@ -1826,11 +1826,11 @@ class _AccountsElements extends StatelessWidget {
         ),
       ),
       const SizedBox(height: 8),
-      for (final (id, style, width) in [
-        ('work', StatusLineStyle.standard, 480.0),
-        ('full', StatusLineStyle.standard, 480.0),
-        ('work', StatusLineStyle.agnoster, 480.0),
-        ('work', StatusLineStyle.standard, 260.0),
+      // A ribbon theme paints its words itself, not as text the gallery leaves out, so only the plain one is drawn.
+      for (final (id, width) in [
+        ('work', 480.0),
+        ('full', 480.0),
+        ('work', 260.0),
       ])
         ColoredBox(
           color: grid.AppTheme.palette.value.workspace,
@@ -1838,7 +1838,7 @@ class _AccountsElements extends StatelessWidget {
             width: width,
             child: Align(
               alignment: Alignment.centerRight,
-              child: _paneContext(app, foreground, id, style),
+              child: _paneContext(app, foreground, id),
             ),
           ),
         ),
@@ -1924,12 +1924,7 @@ class _Footer extends StatelessWidget {
               Expanded(
                 child: Align(
                   alignment: Alignment.centerRight,
-                  child: _paneContext(
-                    app,
-                    foreground,
-                    'work',
-                    StatusLineStyle.standard,
-                  ),
+                  child: _paneContext(app, foreground, 'work'),
                 ),
               ),
             ],
@@ -1941,12 +1936,7 @@ class _Footer extends StatelessWidget {
 }
 
 /// The footer's context of a pane on [id], Mac Studio's.
-Widget _paneContext(
-  AppNotifier app,
-  Color foreground,
-  String id,
-  StatusLineStyle style,
-) {
+Widget _paneContext(AppNotifier app, Color foreground, String id) {
   final account = app.accounts.here.first.accounts.firstWhere(
     (each) => each.id == id,
   );
@@ -1967,7 +1957,6 @@ Widget _paneContext(
       machine: 'Mac Studio',
       project: 'openharness',
       branch: 'main',
-      style: style,
       separateMachine: true,
       account: shown.line(foreground, grid.AppTheme.palette.value.workspace),
     ),
