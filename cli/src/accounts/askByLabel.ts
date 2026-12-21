@@ -206,6 +206,8 @@ const REASONS: Partial<Record<SwitchWhy, (to: string) => string>> = {
   disk: () => 'not enough disk space to switch',
   two_panes: () => 'this conversation is open in another pane',
   busy: (to) => `the switch to ${to} did not go through`,
+  history_apart: (to) => `${to} keeps its history on another disk`,
+  not_ready: (to) => `${to} isn't ready yet`,
 }
 
 /** What an agent that ended its turn to be switched is told when it stays on [from]. Null: nothing. */

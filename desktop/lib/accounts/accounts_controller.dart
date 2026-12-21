@@ -365,20 +365,16 @@ class AccountsController extends ChangeNotifier {
   Future<String?> dismiss(String machineId, AccountEngine engine) =>
       _update(machineId, engine, {'action': 'dismiss'});
 
-  /// Adds the account in [path], or with none a new one in a folder Harness makes, not signed in yet. Asked twice before
-  /// it has answered, or again after an error, a new one is still one account. Its computer lists that once somebody has
-  /// signed in there, and takes its folder away when nobody does.
+  /// Adds a new account in a folder Harness makes, not signed in yet. Asked twice before it has answered, or again after
+  /// an error, it is still one account. Its computer lists it once somebody has signed in there, and takes its folder
+  /// away when nobody does.
   Future<({String? id, String? error})> add(
     String machineId,
-    AccountEngine engine, {
-    String? path,
-  }) async {
+    AccountEngine engine,
+  ) async {
     final payload = {
       'engine': engine.name,
-      if (path != null)
-        'path': path
-      else
-        'creationId': _adding[(machineId, engine)] ??= _newId(),
+      'creationId': _adding[(machineId, engine)] ??= _newId(),
     };
     for (var tries = 0; ; tries++) {
       final answer = await _ask(machineId, 'accounts_add', payload);
@@ -392,7 +388,7 @@ class AccountsController extends ChangeNotifier {
         _readIfUnsure(machineId, answer);
         return (id: null, error: addError(answer, engine, _nameOf(machineId)));
       }
-      if (path == null) _adding.remove((machineId, engine));
+      _adding.remove((machineId, engine));
       unawaited(_readAfresh(machineId));
       return (id: id, error: null);
     }

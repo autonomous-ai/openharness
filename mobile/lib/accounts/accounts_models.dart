@@ -42,7 +42,9 @@ enum SwitchWhy {
   labRefused('lab_refused'),
   unsure('unsure'),
   stopped('stopped'),
-  noRoom('no_room');
+  noRoom('no_room'),
+  historyApart('history_apart'),
+  notReady('not_ready');
 
   const SwitchWhy(this.code);
 

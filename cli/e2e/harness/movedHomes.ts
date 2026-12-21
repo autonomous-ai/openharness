@@ -121,6 +121,14 @@ export function resumesOf(d: IsolatedDaemon, sessionId: string): number {
   return (existsSync(file) ? readFileSync(file, 'utf8') : '').split('\n').filter((line) => line.includes(sessionId)).length
 }
 
+/** Ends the fake engine's `!until <name>` turn with [answer]. Written beside it and renamed: the engine reads the file the moment
+ *  it is there, and one written in place can be read empty, which ends the turn without the answer. */
+export function releaseTurn(d: IsolatedDaemon, name: string, answer: string): void {
+  const file = join(d.root, `${name}.release`)
+  writeFileSync(`${file}.writing`, answer)
+  renameSync(`${file}.writing`, file)
+}
+
 /** Written once, before the daemon starts: the profile that `holdStart` holds a pane's shell in. */
 export function writeStartGate(d: IsolatedDaemon): void {
   const held = join(d.root, 'held-starts')

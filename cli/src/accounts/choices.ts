@@ -67,6 +67,8 @@ export interface Choices {
   again(): void
   /** The same for [engine] alone. Resolves once they are made. */
   renewed(engine: AccountEngine): Promise<void>
+  /** Resolves once the choices of [engine] that are being made again now are made. Makes none. */
+  made(engine: AccountEngine): Promise<void>
   at(agentId: string): Choice | null
   all(): Choice[]
   close(): void
@@ -298,6 +300,7 @@ export function createChoices(deps: ChoiceDeps): Choices {
       refresh(engine)
       return last[engine]
     },
+    made: (engine) => last[engine],
     at(agentId) {
       sweep()
       return open.get(agentId)?.shown ?? null

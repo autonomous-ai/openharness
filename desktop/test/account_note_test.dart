@@ -402,6 +402,7 @@ void main() {
         (_refused('draft', stop: 'stop-1'), ['Switch to Work']),
         (_refused('no_room', stop: 'stop-1'), <String>[]),
         (_refused('other_copy', stop: 'stop-1'), <String>[]),
+        (_refused('history_apart', stop: 'stop-1'), <String>[]),
       ]) {
         final pane = _Pane(tester);
         pane.app.openAccounts = (_, {signInTo}) {};
@@ -633,6 +634,11 @@ void main() {
         ['Not now'],
       ),
       (
+        _refused('history_apart'),
+        'Work keeps its history on another disk. Still on System default.',
+        ['Not now'],
+      ),
+      (
         _refused('two_panes'),
         'This conversation is open somewhere else. Close it first.',
         ['Switch to Work', 'Not now'],
@@ -640,6 +646,11 @@ void main() {
       (
         _refused('busy'),
         'The agent is still working. Try again.',
+        ['Switch to Work', 'Not now'],
+      ),
+      (
+        _refused('not_ready'),
+        "Work isn't ready yet. Try again.",
         ['Switch to Work', 'Not now'],
       ),
       (
