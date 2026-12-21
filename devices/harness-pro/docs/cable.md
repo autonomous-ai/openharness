@@ -97,8 +97,8 @@ that agent opens the shell a pane's stop left) is a row of its own in one frame,
 daemon to dial. It is the whole list, replaced on arrival: sent at attach after the drawer, as the answer to an
 `agents.list` ends, and when a row changes or rings (what no event tells is read each second); a change of `ageS` alone
 sends none. The dials are shown the 20 newest rows (Diego, 2026-12-21, #5826): an older one is dropped from the dials alone
-and stays dropped as others go, until it is new again. Its agent still waits, and the account's other computers are still
-told it. The rows that words took (the one a Voice answered, all of that agent's for plain words) are gone before that
+and stays dropped as others go, until it is new again or its agent asks again in it; after a restart of the daemon an old
+one may come back, quiet, where there is room. Its agent still waits, and the account's other computers are still told it. The rows that words took (the one a Voice answered, all of that agent's for plain words) are gone before that
 voice's `voice.transcript`, or that draft's `draft.state`. A press of a card that is refused (no card to pin, a `clarify`
 the daemon looked at) is answered after the list, in case the frame that took the card was lost. The dial takes the frame
 only once its welcome lists `needs`. A Pro that says it gets at most 15 names in all (`needsText`, `needsIgnore` and

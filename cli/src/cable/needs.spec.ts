@@ -373,7 +373,7 @@ describe("a wait's row", () => {
     const first = row()
     advance(5_000)
     wait('Run it?', true, 2)
-    expect(row()).toEqual(first)
+    expect(row()).toEqual({ ...first, again: CLOCK + 5_000 })
   })
 
   it("has no row while a window's tab covers it, and comes back as it was", () => {
@@ -669,7 +669,7 @@ describe('an ignored row', () => {
     wait('Run it?', true, 1)
     expect(needs.rows()).toEqual([])
     wait('Run it?', true, 2)
-    expect(row()).toEqual(first)
+    expect(row()).toEqual({ ...first, again: CLOCK + 5_000 })
     expect(needs.ignore(first.id, 'wait')).toBe(true)
   })
 
@@ -2358,6 +2358,42 @@ describe('the twenty newest the dials are shown (#5826)', () => {
     expect(shown).toContain(id(1))
     expect(shown).not.toContain(id(2))
     expect(shown).toHaveLength(20)
+  })
+
+  // The next prompt of a wait, and the next queued question, take the row in place: its id, its time and its ring stay.
+  it.each(['wait', 'question'] as const)('show a dropped %s again once its agent asks the next one in its place, quiet', (kind) => {
+    const { needs, state, advance, wait } = desk()
+    if (kind === 'wait') wait('Run it?')
+    else needs.pane('a1', 'req-1', 'Which scope?')
+    const [first] = needs.shownRows()
+    advance(60_000)
+    state.cards = cards(1, 20)
+    expect(needs.shownRows().map((row) => row.id)).not.toContain(first!.id)
+    // The same one told again is still the dropped one.
+    if (kind === 'wait') wait('Run it?')
+    expect(needs.shownRows()).toHaveLength(20)
+    advance(60_000)
+    if (kind === 'wait') wait('Run it?', true, 2)
+    else needs.pane('a1', 'req-2', 'And which name?', 'question', { follows: true })
+    // The oldest card makes room for it.
+    const shown = needs.shownRows()
+    expect(shown.map((row) => row.id)).not.toContain(id(1))
+    expect(shown.find((row) => row.id === first!.id)).toMatchObject({ at: first!.at, newAt: first!.newAt })
+    expect(shown).toHaveLength(20)
+  })
+
+  // Another computer's row says only its new words (#5683).
+  it('show a dropped row of another computer again once it says something else', () => {
+    const { needs, state } = desk(cards(1, 20))
+    const theirs = (line: string): RemoteRowNeed => ({ machine: 'Mini', row: {
+      row: 'r00000001', id: 'q0000001', kind: 'question', agentId: 'b1', agent: { name: 'B' }, line, at: CLOCK - 60_000, act: '',
+    } as unknown as RemoteRowNeed['row'] })
+    state.remoteRows = [theirs('Which scope?')]
+    expect(needs.shownRows().map((row) => row.id)).not.toContain('r00000001')
+    state.cards = cards(1, 5)
+    expect(needs.shownRows().map((row) => row.id)).not.toContain('r00000001')
+    state.remoteRows = [theirs('And which name?')]
+    expect(needs.shownRows().map((row) => row.id)).toContain('r00000001')
   })
 
   // A menu's row and the quota row it stands for are one need: no dial is shown both (NeedRow.pick).

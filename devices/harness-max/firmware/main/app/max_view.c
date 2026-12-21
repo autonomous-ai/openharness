@@ -993,7 +993,7 @@ static uint32_t talk(ht_scene_t *s, const max_talk_t *t, uint32_t now_ms, max_hi
 }
 
 // The bell while a card waits, on the Overview and No agents yet: its disc at the app column's foot, v5's bell on it,
-// the badge with the count over the disc's top right, and the bell's hit. The count is at most 24 (8 rows and 16
+// the badge with the count over the disc's top right, and the bell's hit. The count is at most 36 (20 rows and 16
 // entries): one or two digits.
 static void bell_at_foot(ht_scene_t *s, const max_screen_t *screen, max_hits_t *hits)
 {

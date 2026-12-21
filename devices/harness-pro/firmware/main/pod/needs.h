@@ -99,7 +99,7 @@ void ht_needs_roll(ht_needs_t *, uint32_t now);
 // lands under. Every age read from a stamp (a Needs you row's, a Notices entry's) reads it so; each keeps its gap well
 // under that (a row's rolls daily, an entry lives 6 h).
 uint32_t ht_since_ms(uint32_t now, uint32_t then);
-// The ✕ cleared the row of `id` (#5179): it leaves the list at once, `count` and `total` one less, and its send, `Again`
+// The ✕ cleared the row of `id` (#5179): it leaves the list at once, `count` one less, and its send, `Again`
 // and line with it. An open page goes to the next row that does not proceed, after it first, then before it, whatever its
 // state; that one is open now and came by itself. With none no page is open: the caller closes the screen to what is under
 // it, never the agent's screen. False: no row has that id, and nothing changes.

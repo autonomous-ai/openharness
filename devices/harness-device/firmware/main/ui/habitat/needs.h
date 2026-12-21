@@ -48,7 +48,7 @@ typedef struct {
     uint32_t last_touch;
 } ht_needs_guard_t;
 // A card's whole text, asked of the daemon for the page on the glass and the next. Its own struct, not in ht_needs_t,
-// which must stay under 4,096 B.
+// which must stay under 9 KB.
 typedef struct {
     char id[16], text[HT_NEEDS_TEXT_BYTES];   // id "": the slot is free
     ht_lv_line_t line[HT_NEEDS_TEXT_LINES];

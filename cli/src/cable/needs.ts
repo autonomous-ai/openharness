@@ -45,6 +45,9 @@ export interface NeedRow {
   times?: readonly SaidTime[]
   /** The monotonic time it last became new. None: it neither rings nor takes the screen. */
   newAt?: number
+  /** The wall clock its agent last asked again in this row, its next prompt or queued question: it neither rings nor changes
+   *  its age, and is as new as that among the rows the dials are shown (#5826). No frame carries it. */
+  again?: number
   /** Whether it may take the screen: false only for a card whose agent proceeds. A card, a wait, a pane question, a
    *  quota stop and a stopped turn take it whoever is with their agent (D1; Ken, 2026-12-15, #5489). */
   takes: boolean
@@ -173,7 +176,7 @@ export function cardAct(card: NeedCard, deps: Pick<NeedsDeps, 'voice' | 'clarify
 type Routes = Map<string, { at: number; takes: boolean }>
 
 /** [hidden]: the person cleared its row from a dial (needs.ignore), until its prompt is over. */
-interface Asked { id: string; text: string; times?: readonly SaidTime[]; at: number; newAt?: number; hidden?: true }
+interface Asked { id: string; text: string; times?: readonly SaidTime[]; at: number; newAt?: number; again?: number; hidden?: true }
 /** [prompt]: how many prompts its hook asked. The entry lives while its agent waits, through prompts with the same words
  *  too, so this tells the next prompt, which ends the mark. [came]: its [newAt] on the account's dials elsewhere, which no
  *  window here covers. */
@@ -218,8 +221,8 @@ export class Needs {
    *  here keeps its quota row's after that row goes (pane), so a dial that rang that row never rings the menu for it. */
   private readonly took = new Map<string, number | undefined>()
 
-  /** The rows dropped from the dials ([shownRows]), by id, each with its newAt then. */
-  private readonly dropped = new Map<string, number | undefined>()
+  /** The rows dropped from the dials ([shownRows]), by id, each as it was asked then. */
+  private readonly dropped = new Map<string, string>()
 
   constructor(private readonly deps: NeedsDeps) {}
 
@@ -233,7 +236,10 @@ export class Needs {
     for (const agentId of this.open.keys()) if (!open.has(agentId)) this.open.delete(agentId)
     for (const [agentId, { text, prompt }] of open) {
       const wait = this.open.get(agentId) ?? { id: `w${this.deps.uuid().slice(0, 8)}`, text, prompt, at: this.deps.clock() }
-      if (wait.prompt !== prompt) delete wait.hidden
+      if (wait.prompt !== prompt) {
+        delete wait.hidden
+        wait.again = this.deps.clock()
+      }
       wait.text = text
       wait.prompt = prompt
       if (!quiet.has(agentId)) {
@@ -267,7 +273,7 @@ export class Needs {
     const held = this.panes.get(agentId)
     if (held?.request === requestId) return 'same'
     if (follows && held) {
-      Object.assign(held, { request: requestId, text })
+      Object.assign(held, { request: requestId, text, again: this.deps.clock() })
       delete held.hidden
       this.deps.times.moved(`q:${agentId}`, requestId)
       return 'kept'
@@ -519,18 +525,20 @@ export class Needs {
   }
 
   /** The rows this computer's dials are shown, oldest first: the NEEDS_SHOWN newest (Diego, 2026-12-21, #5826). One past
-   *  them is dropped from the dials alone, and stays dropped as others go, until it is new again: its agent still waits,
-   *  its card is still open, and the account's other computers are still told it ([rows]). A need that is one row to a dial
+   *  them is dropped from the dials alone, and stays dropped as others go, until it is new again or asks again in its place:
+   *  its agent still waits, its card is still open, and the account's other computers are still told it ([rows]). What was
+   *  dropped is not kept across a restart: an old row may come back then, quiet, where there is room. A need that is one row to a dial
    *  that picks and another to one that does not (NeedRow.pick) counts once, as each dial is shown one of the two. */
   shownRows(): NeedRow[] {
     const now = this.deps.now(), clock = this.deps.clock()
-    const rows = this.rows().filter(({ id, newAt }) => !this.dropped.has(id) || this.dropped.get(id) !== newAt)
+    const said = ({ newAt, again, text }: NeedRow): string => `${newAt} ${again} ${text}`
+    const rows = this.rows().filter((row) => this.dropped.get(row.id) !== said(row))
     const byNewest = [...rows].reverse().sort((a, b) => newest(b, now, clock) - newest(a, now, clock))
     const shown = new Set([true, false].flatMap((picks) =>
       byNewest.filter(({ pick }) => pick === undefined || pick === picks).slice(0, NEEDS_SHOWN)))
     for (const row of rows) {
       this.dropped.delete(row.id)
-      if (!shown.has(row)) this.dropped.set(row.id, row.newAt)
+      if (!shown.has(row)) this.dropped.set(row.id, said(row))
     }
     for (const id of this.dropped.keys()) {
       if (this.dropped.size <= DROPPED_MAX) break
@@ -613,10 +621,10 @@ export class Needs {
   }
 
   /** A row with no button but a quota row's and the usage-limit menu's: it is answered where it is asked (P19). */
-  private prompt(kind: 'wait' | 'pane', agentId: string, host: string, { id, text, times, at, newAt }: Asked, act: NeedRow['act'] = ''): NeedRow {
+  private prompt(kind: 'wait' | 'pane', agentId: string, host: string, { id, text, times, at, newAt, again }: Asked, act: NeedRow['act'] = ''): NeedRow {
     return {
       id, agentId, engine: this.deps.engineOf(agentId), text: noticeSummary(text), at, kind, act,
-      where: this.where(agentId, host), newAt, takes: true, ...(times?.length && { times }),
+      where: this.where(agentId, host), newAt, takes: true, ...(times?.length && { times }), ...(again !== undefined && { again }),
     }
   }
 
@@ -667,9 +675,9 @@ const TOLD_MAX = 64
 const keeps = (id: string, max: number): boolean =>
   id !== '' && Buffer.byteLength(id) <= max && !/[\u0000-\u001f\ud800-\udfff]/u.test(id)
 
-/** When a row last became new, by the wall clock: one made new just now is as of now, however old. */
-const newest = ({ at, newAt }: NeedRow, now: number, clock: number): number =>
-  newAt === undefined ? at : Math.max(at, clock - (now - newAt))
+/** When a row last became new or asked again, by the wall clock: one made new just now is as of now, however old. */
+const newest = ({ at, newAt, again = at }: NeedRow, now: number, clock: number): number =>
+  Math.max(at, again, newAt === undefined ? at : clock - (now - newAt))
 
 export type NeedsList = { t: 'needs'; total: number; items: object[] }
 /** A list as its frames: whole in one while NEEDS_ROWS hold it, as every dial reads it; else NEEDS_ROWS at a time, each
