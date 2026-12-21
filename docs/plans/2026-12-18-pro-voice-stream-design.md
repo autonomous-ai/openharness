@@ -372,6 +372,8 @@ The quota API reserves a known duration up front. A stream does not know its len
 
 ### 5.6 Which turns stream
 
+> #5804: a card's Reply streams too; the Pro keeps the card's own screens, and its words are handled as before.
+
 The Pro sends three kinds of turn (`pro_cable.c` `voice.begin`): to the agent on screen (`agentId`), routed (no `agentId`, Talk from Recap), and a card's Reply (`replyId`).
 
 **Stream:** the first two. Both are drawn by the Talk screen, which the mockup shows.
