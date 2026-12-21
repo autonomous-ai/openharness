@@ -1051,6 +1051,250 @@ final tmuxColonModeCases = <(String, String, bool, bool)>[
   ('ESC[?25;7:1l', '\x1b[?25;7:1l', true, false),
 ];
 
+/// The largest count tmux 3.7 reads.
+const maxCount = 2147483647;
+
+/// Each sequence with a count, most of them as large as tmux reads, followed
+/// by text, with the screen and cursor tmux 3.7 gave (a cursor past the last
+/// column, waiting to wrap, is read on it). REP repeats at most to the end of
+/// the cursor's line, as in tmux.
+final tmuxCountCases = <(String, String, List<String>, (int, int))>[
+  (
+    'a ESC[2147483647b Q',
+    'a\x1b[${maxCount}bQ',
+    ['aaaaaaaaaaaaaaaaaaaa', 'Q', '', '', '', '', '', ''],
+    (1, 1),
+  ),
+  (
+    'ESC[3;5Hz ESC[2147483647b Q',
+    '\x1b[3;5Hz\x1b[${maxCount}bQ',
+    ['', '', '    zzzzzzzzzzzzzzzz', 'Q', '', '', '', ''],
+    (1, 3),
+  ),
+  (
+    '中 ESC[2147483647b Q',
+    '中\x1b[${maxCount}bQ',
+    ['中中中中中中中中中中', '中中中中中中中中中Q', '', '', '', '', '', ''],
+    (19, 1),
+  ),
+  (
+    '20 a ESC[5b Q',
+    'aaaaaaaaaaaaaaaaaaaa\x1b[5bQ',
+    ['aaaaaaaaaaaaaaaaaaaa', 'Q', '', '', '', '', '', ''],
+    (1, 1),
+  ),
+  (
+    'ESC[1;18Ha ESC[5b Q',
+    '\x1b[1;18Ha\x1b[5bQ',
+    ['                 aaa', 'Q', '', '', '', '', '', ''],
+    (1, 1),
+  ),
+  (
+    'y ESC[2147483647b X on a filled screen',
+    '${filled}y\x1b[${maxCount}bX',
+    [
+      'abcdefghijklmnopqrst',
+      'bcdefghijklmnopqrsta',
+      'cdefghijklmnopqrstab',
+      'defgyyyyyyyyyyyyyyyy',
+      'Xfghijklmnopqrstabcd',
+      'fghijklmnopqrstabcde',
+      'ghijklmnopqrstabcdef',
+      'hijklmnopqrstabcdefg',
+    ],
+    (1, 4),
+  ),
+  (
+    'ESC[2147483647b Q with nothing before',
+    '\x1b[${maxCount}bQ',
+    ['Q', '', '', '', '', '', '', ''],
+    (1, 0),
+  ),
+  (
+    '25 a ESC[2147483647b Q',
+    'aaaaaaaaaaaaaaaaaaaaaaaaa\x1b[${maxCount}bQ',
+    ['aaaaaaaaaaaaaaaaaaaa', 'aaaaaaaaaaaaaaaaaaaa', 'Q', '', '', '', '', ''],
+    (1, 2),
+  ),
+  (
+    'ESC[2147483647P on a filled screen',
+    '$filled\x1b[${maxCount}PX',
+    [
+      'abcdefghijklmnopqrst',
+      'bcdefghijklmnopqrsta',
+      'cdefghijklmnopqrstab',
+      'defgX',
+      'efghijklmnopqrstabcd',
+      'fghijklmnopqrstabcde',
+      'ghijklmnopqrstabcdef',
+      'hijklmnopqrstabcdefg',
+    ],
+    (5, 3),
+  ),
+  (
+    'ESC[2147483647X on a filled screen',
+    '$filled\x1b[${maxCount}XX',
+    [
+      'abcdefghijklmnopqrst',
+      'bcdefghijklmnopqrsta',
+      'cdefghijklmnopqrstab',
+      'defgX',
+      'efghijklmnopqrstabcd',
+      'fghijklmnopqrstabcde',
+      'ghijklmnopqrstabcdef',
+      'hijklmnopqrstabcdefg',
+    ],
+    (5, 3),
+  ),
+  (
+    'ESC[2147483647S on a filled screen',
+    '$filled\x1b[${maxCount}SX',
+    ['', '', '', '    X', '', '', '', ''],
+    (5, 3),
+  ),
+  (
+    'ESC[2147483647T on a filled screen',
+    '$filled\x1b[${maxCount}TX',
+    ['', '', '', '    X', '', '', '', ''],
+    (5, 3),
+  ),
+  (
+    'ESC[2147483647A on a filled screen',
+    '$filled\x1b[${maxCount}AX',
+    [
+      'abcdXfghijklmnopqrst',
+      'bcdefghijklmnopqrsta',
+      'cdefghijklmnopqrstab',
+      'defghijklmnopqrstabc',
+      'efghijklmnopqrstabcd',
+      'fghijklmnopqrstabcde',
+      'ghijklmnopqrstabcdef',
+      'hijklmnopqrstabcdefg',
+    ],
+    (5, 0),
+  ),
+  (
+    'ESC[2147483647B on a filled screen',
+    '$filled\x1b[${maxCount}BX',
+    [
+      'abcdefghijklmnopqrst',
+      'bcdefghijklmnopqrsta',
+      'cdefghijklmnopqrstab',
+      'defghijklmnopqrstabc',
+      'efghijklmnopqrstabcd',
+      'fghijklmnopqrstabcde',
+      'ghijklmnopqrstabcdef',
+      'hijkXmnopqrstabcdefg',
+    ],
+    (5, 7),
+  ),
+  (
+    'ESC[2147483647C on a filled screen',
+    '$filled\x1b[${maxCount}CX',
+    [
+      'abcdefghijklmnopqrst',
+      'bcdefghijklmnopqrsta',
+      'cdefghijklmnopqrstab',
+      'defghijklmnopqrstabX',
+      'efghijklmnopqrstabcd',
+      'fghijklmnopqrstabcde',
+      'ghijklmnopqrstabcdef',
+      'hijklmnopqrstabcdefg',
+    ],
+    (19, 3),
+  ),
+  (
+    'ESC[2147483647D on a filled screen',
+    '$filled\x1b[${maxCount}DX',
+    [
+      'abcdefghijklmnopqrst',
+      'bcdefghijklmnopqrsta',
+      'cdefghijklmnopqrstab',
+      'Xefghijklmnopqrstabc',
+      'efghijklmnopqrstabcd',
+      'fghijklmnopqrstabcde',
+      'ghijklmnopqrstabcdef',
+      'hijklmnopqrstabcdefg',
+    ],
+    (1, 3),
+  ),
+  (
+    'ESC[2147483647E on a filled screen',
+    '$filled\x1b[${maxCount}EX',
+    [
+      'abcdefghijklmnopqrst',
+      'bcdefghijklmnopqrsta',
+      'cdefghijklmnopqrstab',
+      'defghijklmnopqrstabc',
+      'efghijklmnopqrstabcd',
+      'fghijklmnopqrstabcde',
+      'ghijklmnopqrstabcdef',
+      'Xijklmnopqrstabcdefg',
+    ],
+    (1, 7),
+  ),
+  (
+    'ESC[2147483647F on a filled screen',
+    '$filled\x1b[${maxCount}FX',
+    [
+      'Xbcdefghijklmnopqrst',
+      'bcdefghijklmnopqrsta',
+      'cdefghijklmnopqrstab',
+      'defghijklmnopqrstabc',
+      'efghijklmnopqrstabcd',
+      'fghijklmnopqrstabcde',
+      'ghijklmnopqrstabcdef',
+      'hijklmnopqrstabcdefg',
+    ],
+    (1, 0),
+  ),
+  (
+    'ESC[2147483647G on a filled screen',
+    '$filled\x1b[${maxCount}GX',
+    [
+      'abcdefghijklmnopqrst',
+      'bcdefghijklmnopqrsta',
+      'cdefghijklmnopqrstab',
+      'defghijklmnopqrstabX',
+      'efghijklmnopqrstabcd',
+      'fghijklmnopqrstabcde',
+      'ghijklmnopqrstabcdef',
+      'hijklmnopqrstabcdefg',
+    ],
+    (19, 3),
+  ),
+  (
+    'ESC[2147483647` on a filled screen',
+    '$filled\x1b[$maxCount`X',
+    [
+      'abcdefghijklmnopqrst',
+      'bcdefghijklmnopqrsta',
+      'cdefghijklmnopqrstab',
+      'defghijklmnopqrstabX',
+      'efghijklmnopqrstabcd',
+      'fghijklmnopqrstabcde',
+      'ghijklmnopqrstabcdef',
+      'hijklmnopqrstabcdefg',
+    ],
+    (19, 3),
+  ),
+  (
+    'ESC[2147483647d on a filled screen',
+    '$filled\x1b[${maxCount}dX',
+    [
+      'abcdefghijklmnopqrst',
+      'bcdefghijklmnopqrsta',
+      'cdefghijklmnopqrstab',
+      'defghijklmnopqrstabc',
+      'efghijklmnopqrstabcd',
+      'fghijklmnopqrstabcde',
+      'ghijklmnopqrstabcdef',
+      'hijkXmnopqrstabcdefg',
+    ],
+    (5, 7),
+  ),
+];
+
 /// Writes [data] one character at a time, as a program's output may arrive.
 void writeByByte(Terminal terminal, String data) {
   for (final rune in data.runes) {
@@ -1265,6 +1509,30 @@ void main() {
 
       expect(title, 'title');
       expect(screenOf(terminal)[0], 'XY');
+    });
+  });
+
+  group('a count is capped at the screen, and does what tmux does', () {
+    // The screen shows the count was capped: REP run in full would fill and
+    // scroll the whole screen, and take half a minute.
+    for (final (name, input, screen, cursor) in tmuxCountCases) {
+      test(name, () {
+        final terminal = terminalOf(20, 8)..write(input);
+
+        expect(screenOf(terminal), screen);
+        expect((terminal.buffer.cursorX, terminal.buffer.cursorY), cursor);
+      });
+    }
+
+    test('ICH, IL and DL with the largest count do what a count of the '
+        "screen's size does", () {
+      for (final (command, size) in [('@', 20), ('L', 8), ('M', 8)]) {
+        final capped = terminalOf(20, 8)..write('$filled\x1b[$size${command}X');
+        final largest = terminalOf(20, 8)
+          ..write('$filled\x1b[$maxCount${command}X');
+
+        expect(screenOf(largest), screenOf(capped), reason: command);
+      }
     });
   });
 }
