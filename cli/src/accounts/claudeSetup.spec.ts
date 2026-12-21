@@ -14,6 +14,7 @@ import { CLAUDE_ENV } from '../lib/engineAccount.js'
 import { canLinkFiles } from '../testing/canLinkFiles.js'
 import { holdsKey } from './claudeSetup.js'
 import { prepareSetup, type SetupDeps } from './setup.js'
+import { HISTORY_FOLDERS } from './claudeHistory.js'
 
 /** What another process writes to a settings file just after it was read here, once. */
 const meanwhile = vi.hoisted(() => ({ path: '', write: (): void => {} }))
@@ -80,6 +81,11 @@ const line = (command: string): HookBlock => ({ hooks: [{ type: 'command', comma
 
 // Only the sign-in and Claude Code's runtime state are the account's own: every other folder of System default is that
 // folder, linked, so an install or an update there is one here at once, and nothing is copied (#5844).
+/** History folders, the prompts and the Windows record of their link, which every account shares (claudeHistory.ts). */
+const isHistory = (path: string): boolean => [...HISTORY_FOLDERS, 'history.jsonl', 'history.jsonl.harness-link'].includes(path.split(/[\\/]/)[0]!)
+/** What [folder] holds besides the history. */
+const setupIn = (folder: string): string[] => readdirSync(folder).filter((name) => !isHistory(name)).sort()
+
 describe('Claude Code\'s folders', () => {
   const put = (path: string, text: string, folder = source): void => write(join(folder, path), text)
   const there = (path: string): string | null => existsSync(join(home, path)) ? readFileSync(join(home, path), 'utf8') : null
@@ -105,7 +111,9 @@ describe('Claude Code\'s folders', () => {
       'settings.json.bak', 'settings.local.json.old', 'keybindings copy.json', 'stats-cache.json',
       'hfi-auth.json', 'other-Credentials.json', 'Session-Token', 'oauth-cache/a']) put(path, 'made-up')
     expect(await prepare()).toEqual({ changed: 0, left: 0 })
-    expect(readdirSync(home)).toEqual([])
+    // The history is every account's, by its links (claudeHistory.ts): what is left is the account's own.
+    expect(setupIn(home)).toEqual([])
+    for (const name of [...HISTORY_FOLDERS, 'history.jsonl']) expect(realpathSync(join(home, name))).toBe(realpathSync(join(source, name)))
   })
 
   it('a file at the top comes as a copy, and CLAUDE.md as an import of the person\'s own, so it is theirs as it changes', async () => {
@@ -150,8 +158,8 @@ describe('Claude Code\'s folders', () => {
     const before = readdirSync(source, { recursive: true }).sort()
     expect(await prepare()).toEqual({ changed: 1, left: 0 })
     expect(realpathSync(join(home, 'plugins'))).toBe(realpathSync(join(source, 'plugins')))
-    expect(readdirSync(home)).toEqual(['plugins'])
-    expect(readdirSync(source, { recursive: true }).sort()).toEqual(before)
+    expect(setupIn(home)).toEqual(['plugins'])
+    expect(readdirSync(source, { recursive: true, encoding: 'utf8' }).filter((path) => !isHistory(path)).sort()).toEqual(before)
   })
 })
 

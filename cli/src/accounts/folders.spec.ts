@@ -397,7 +397,9 @@ describe('a folder made that nobody signed in to, taken away', () => {
     await take(account)
     expect([there(engine), added(engine), existsSync(setupRecord(account))]).toEqual([[], [], false])
     expect(readFileSync(join(mine, 'mine.md'), 'utf8')).toBe('Mine.')
-    expect(readdirSync(theirs, { recursive: true }).sort()).toEqual(before)
+    // What linking the history makes there (claudeHistory.ts) is empty, and nothing else changed.
+    const history = new Set([...HISTORY_FOLDERS, 'history.jsonl'])
+    expect(readdirSync(theirs, { recursive: true, encoding: 'utf8' }).filter((path) => !history.has(path)).sort()).toEqual(before)
     await store.look()
     expect([added(engine), newStore().list(engine).length]).toEqual([[], 1])
     // Nothing is known of it, so the next one starts as if it had never been.
