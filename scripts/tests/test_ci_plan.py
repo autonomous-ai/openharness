@@ -1254,7 +1254,8 @@ class SelectionTests(unittest.TestCase):
         # `import { type A }` is erased with its names, as `import type` is. A file outside cli/ it loads is one too:
         # gitBashNode.spec.ts runs store/tools/runtimes.sh in Git Bash. A file vitest.config.ts's include leaves out is
         # not walked, and one it takes is, whatever its name: the config says what vitest collects, not the walk. A
-        # spec WINDOWS_SPECS names is walked as one its folders take, and a test file a spec imports is no module.
+        # spec WINDOWS_SPECS names is walked as one its folders take, and a test file a spec imports is no module. A
+        # re-export loads its module as an import does, and so does an import() of a literal in backticks.
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             spec = "cli/src/lib/windows/a.spec.ts"
@@ -1266,9 +1267,12 @@ class SelectionTests(unittest.TestCase):
                      "const script = new URL('../../../../store/tools/script.sh', import.meta.url)",
                      "const cli = new URL('../../..', import.meta.url)",
                      "const dynamic = await import('../dynamic.js')",
-                     "const actual = await vi.importActual<typeof import('../actual.js')>('../actual.js')"]
+                     "const actual = await vi.importActual<typeof import('../actual.js')>('../actual.js')",
+                     "export { reexported } from '../reexported.js'", "export type { Exported } from '../exportedType.js'",
+                     "const ticked = await import(`../ticked.js`)"]
             modules = [*(f"cli/src/lib/{name}.ts" for name in ("multi", "mixed", "effect", "typeOnly", "inlineTypes",
-                                                                "typed", "dynamic", "actual", "windows/here")),
+                                                                "typed", "dynamic", "actual", "windows/here",
+                                                                "reexported", "exportedType", "ticked")),
                        "cli/src/loaded.ts", "store/tools/script.sh"]
             workflow = (REPOSITORY / ".github/workflows/windows.yml").read_text()
             config = "export default defineConfig({ test: { include: ['src/**/*.spec.ts', 'src/**/*.check.ts'] } })\n"
@@ -1290,7 +1294,8 @@ class SelectionTests(unittest.TestCase):
             git_fixture.git(root, "add", "-A")
             self.assertEqual(windows_spec_imports(root), {spec: {
                 "cli/src/lib/multi.ts", "cli/src/lib/mixed.ts", "cli/src/lib/effect.ts", "cli/src/lib/windows/here.ts",
-                "cli/src/loaded.ts", "cli/src/lib/dynamic.ts", "cli/src/lib/actual.ts", "store/tools/script.sh"},
+                "cli/src/loaded.ts", "cli/src/lib/dynamic.ts", "cli/src/lib/actual.ts", "store/tools/script.sh",
+                "cli/src/lib/reexported.ts", "cli/src/lib/ticked.ts"},
                 "cli/src/lib/windows/taken.check.ts": {"cli/src/lib/taken.ts"},
                 "cli/src/lib/named.spec.ts": {"cli/src/lib/named.ts"}})
             # A glob the walk cannot read whole fails, rather than take no file: braces, an extglob or a group, an
