@@ -58,7 +58,8 @@ export async function startWindowsAccounts(signedIn: (engine: Engine) => unknown
             port: 0, dataDir: root, claudeProjectsDir: join(profile, '.claude', 'projects'), codexHome: join(profile, '.codex'), root, hookLog: join(root, 'hooks.log'), accounts: {},
           }) + (agents ? `import(${JSON.stringify(SESSION)}).then((m) => m.tellSession(${JSON.stringify(engine)}, ${JSON.stringify(join(profile, `.${engine}`))}))\n` : ''))
           mkdirSync(join(profile, `.${engine}`), { recursive: true })
-          writeFileSync(join(profile, `.${engine}`, 'fake-account.json'), JSON.stringify(signedIn(engine)))
+          // Hidden, as Claude Code's own sign-in is: an added account's setup brings the folder's other files (#5844).
+          writeFileSync(join(profile, `.${engine}`, '.fake-account.json'), JSON.stringify(signedIn(engine)))
         }
       },
     })

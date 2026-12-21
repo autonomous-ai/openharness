@@ -14,13 +14,15 @@
 import { constants, type BigIntStats, type Dirent } from 'node:fs'
 import { appendFile, copyFile, link, lstat, mkdir, open, readdir, readlink, realpath, rename, rmdir, stat, symlink, unlink } from 'node:fs/promises'
 import { basename, dirname, join, parse } from 'node:path'
+import { CLAUDE_HISTORY_FOLDERS } from '../engines/kit/claudeHistoryLink.js'
 import { atomicWriteFileAsync } from '../lib/secureState.js'
 import { errorKind } from '../lib/log.js'
 import { answered } from './answered.js'
 import { hashOf, linesFrom, onceFree, sameFor } from './files.js'
 
-/** Claude Code's history, at the top of its folder. Not `sessions`. */
-export const HISTORY_FOLDERS = ['projects', 'session-env', 'file-history', 'shell-snapshots', 'todos', 'paste-cache', 'tasks', 'plans', 'transcripts'] as const
+/** Claude Code's history, at the top of its folder. Not `sessions`. The links on Windows are the one kind the core's walk
+ *  follows, so the list is the core's (engines/kit/claudeHistoryLink.ts). */
+export const HISTORY_FOLDERS = CLAUDE_HISTORY_FOLDERS
 const PROMPTS = 'history.jsonl'
 /** Where an account's own entries wait as they move, and where a clash stays. */
 export const MERGING = '.harness-merge'

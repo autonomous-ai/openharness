@@ -155,7 +155,8 @@ describe('the accounts beside the other services of the edge host', () => {
     expect([starts(d), d.coresStarted()]).toEqual([1, 1])
   })
 
-  it.each(['claude', 'codex'] as const)('%s: the host killed in a copy: the same request again finishes the same account in its one folder, with no half file', async (engine) => {
+  // Claude Code's folders come to an account as links: nothing of them is copied to cut short (#5844).
+  it.each(['codex'] as const)('%s: the host killed in a copy: the same request again finishes the same account in its one folder, with no half file', async (engine) => {
     const d = await fresh({ HARNESSD_SERVICE_INITIAL_BACKOFF_MS: '200' })
     const skills = join(systemDefault(d, engine), 'skills')
     const large = 100 * MIB

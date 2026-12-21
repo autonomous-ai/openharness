@@ -4,18 +4,18 @@
  * where an account is added, signed in and removed. The accounts service runs in the core's process there, so a copy that
  * holds the thread holds every agent's terminal.
  * - at a limit, one tap: the same agent and conversation on the next account, told to go on once, with no console window; the
- *   old account's files are as they were;
+ *   old account's files are as they were, but Claude Code's conversation, which is one file under every account (#5844);
  * - the same while the old engine's transcript is held open by a program that lets nobody rename or remove it;
- * - to a folder with spaces and Vietnamese letters, where the conversation's path is longer than Windows' old 260;
- * - to a Codex folder linked in other letters than the disk's;
+ * - Claude Code's agent in a folder with spaces and Vietnamese letters, where the conversation's path is longer than Windows'
+ *   old 260;
  * - the core, with the service in it, is killed while a switch waits: the next one goes on with it;
- * - while 100 MB are copied, another agent's typing is answered at once;
+ * - while Codex's 100 MB are copied, another agent's typing is answered at once;
  * - an agent's own commands, in its pane and in a plain console: the accounts, a switch of another agent and of itself to an
  *   account whose label has a space, and a wait that ends at a limit, with no console window.
  * Windows only: the Linux and macOS e2e runs find this file and skip it.
  */
 import { createHash, randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { open } from 'node:fs/promises'
 import { dirname, join, relative, sep } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, onTestFailed, onTestFinished } from 'vitest'
@@ -50,12 +50,18 @@ const filesIn = (folder: string): Record<string, string> => Object.fromEntries(r
   .filter((path) => !/^sessions\\\d+\.json$/.test(relative(folder, path))).sort()
   .map((path) => [relative(folder, path), createHash('sha256').update(readFileSync(path)).digest('hex')]))
 
+/** [x] and [y] are one file, by whichever links. */
+const sameFile = (x: string, y: string): boolean => {
+  const [one, other] = [x, y].map((path) => statSync(path, { bigint: true }))
+  return one.dev === other.dev && one.ino === other.ino
+}
+
 describe.runIf(process.platform === 'win32')('a switch between accounts on Windows', () => {
   let a: WindowsAccounts
   let d: WindowsDaemon
   let client: LocalClient
-  /** The account with the long folder, and the one whose folder Harness made. */
-  const accounts = {} as Record<Engine, Record<'made' | 'long', Account>>
+  /** The account each engine's agents switch to, added by a sign-in as a person adds one. */
+  const accounts = {} as Record<Engine, Record<'made', Account>>
 
   const answered = async (type: string, payload: Json): Promise<Json> => {
     const answer = await client.request(type, payload, 90_000)
@@ -77,17 +83,14 @@ describe.runIf(process.platform === 'win32')('a switch between accounts on Windo
         await answered('accounts_list', { refresh: account.id })
         return account
       }
-      const long = join(a.profile, `Tài khoản thứ hai của Ada (${engine})`, 'một thư mục có tên rất dài '.repeat(4).trim())
-      mkdirSync(long, { recursive: true })
-      accounts[engine] = { made: await signedIn({ creationId: randomUUID() }, 'grace'), long: await signedIn({ path: long }, 'linus') }
+      accounts[engine] = { made: await signedIn({ creationId: randomUUID() }, 'grace') }
     }
   })
   afterAll(() => a?.close())
   const showLog = (): void => onTestFailed(() => { console.log(`---- daemon log\n${d.log().split('\n').slice(-250).join('\n')}`) })
 
   /** An agent on System default, in a folder of its own, with a turn behind it. */
-  async function agentOf(engine: Engine, name: string): Promise<Json> {
-    const cwd = join(d.root, 'work', name)
+  async function agentOf(engine: Engine, name: string, cwd = join(d.root, 'work', name)): Promise<Json> {
     mkdirSync(cwd, { recursive: true })
     const { agent } = await answered('agent_create', { engine, cwd, bypassPermission: true })
     const created = await until(`${name} to be active`, async () => {
@@ -119,13 +122,13 @@ describe.runIf(process.platform === 'win32')('a switch between accounts on Windo
 
   /** The agent of [name] meets its limit and is offered [account]; a tap moves it there. [during]: makes the
    *  tap, with what goes on from before it until the agent has moved. */
-  async function switched(engine: Engine, name: string, account: Account, { before, during = (tap) => tap() }:
-    { before?: (agent: Json, transcript: string) => void | Promise<void>; during?: (tap: () => Promise<void>, transcript: string) => Promise<void> } = {}) {
+  async function switched(engine: Engine, name: string, account: Account, { cwd, before, during = (tap) => tap() }:
+    { cwd?: string; before?: (agent: Json, transcript: string) => void | Promise<void>; during?: (tap: () => Promise<void>, transcript: string) => Promise<void> } = {}) {
     const home = defaultHome(engine)
     // System default, the first, has no place in it.
     await answered('accounts_update', { engine, action: 'order', ids: [account.id, ...(await listed(engine)).slice(1).filter((id) => id !== account.id)] })
 
-    const agent = await agentOf(engine, name), from = transcriptOf(engine, home, agent), there = transcriptOf(engine, account.home, agent)
+    const agent = await agentOf(engine, name, cwd), from = transcriptOf(engine, home, agent), there = transcriptOf(engine, account.home, agent)
     expect(existsSync(from)).toBe(true)
     await before?.(agent, from)
     client.send('message', { agentId: agent.id, content: '!limit weekly' })
@@ -141,12 +144,15 @@ describe.runIf(process.platform === 'win32')('a switch between accounts on Windo
     console.log(`[accounts] ${engine} · told to go on ${told - back} ms after its restart`)
     if (engine === 'claude') expect(log).toMatch(/SessionStart · engine=claude[^]* recv · engine=claude/)
     await until('the message in the conversation', () => toldIn(there) > 0, 30_000, 100)
-    // It goes on there, and the message came once.
+    // It goes on there, and the message came once. Claude Code's conversation is one file under every account (#5844).
     await client.turn(agent.id, 'and now?')
-    expect([toldIn(there), toldIn(from)]).toEqual([1, 0])
+    const shared = engine === 'claude', ours = relative(home, from)
+    expect([toldIn(there), toldIn(from)]).toEqual([1, shared ? 1 : 0])
+    if (shared) expect(sameFile(there, from)).toBe(true)
     expect(readFileSync(there, 'utf8')).toContain('and now?')
     expect(readFileSync(there).subarray(0, readFileSync(from).length).equals(readFileSync(from))).toBe(true)
-    expect(filesIn(home)).toEqual(old)
+    const others = (files: Record<string, string>): Record<string, string> => shared ? Object.fromEntries(Object.entries(files).filter(([path]) => path !== ours)) : files
+    expect(others(filesIn(home))).toEqual(others(old))
     return { agent, there }
   }
 
@@ -191,26 +197,31 @@ $file.Close()`, { HELD: transcript, READY: held, LET_GO: letGo }, 170_000)
     } })
   })
 
-  it.each(ENGINES)('%s to a folder with spaces and Vietnamese letters, where the path of the conversation is over 260 characters: the same', async (engine) => {
+  it('claude, its agent in a folder with spaces and Vietnamese letters, where the path of the conversation is over 260 characters: the same', async () => {
     showLog()
-    const { there } = await switched(engine, `long-${engine}`, accounts[engine].long)
-    expect(there).toMatch(/Tài khoản thứ hai của Ada/)
+    // Under Windows' old 260 itself, as a program's folder must be.
+    const cwd = join(d.root, 'work', 'Tài khoản thứ hai của Ada', 'một thư mục có tên rất dài '.repeat(3).trim())
+    expect(cwd.length).toBeLessThan(OLD_MAX_PATH)
+    const { there } = await switched('claude', 'long-claude', accounts.claude.made, { cwd })
     expect(there.length).toBeGreaterThan(OLD_MAX_PATH)
   })
 
-  it("codex to a folder linked in other letters than the disk's: the same", async () => {
+  it('claude, an agent started on an added account: it is on its conversation there, which is System default\'s one file, and its turns are read', async () => {
     showLog()
-    const folder = join(a.profile, 'Thư mục Codex của Ada'), typed = join(a.profile, 'THƯ MỤC CODEX của ada')
-    mkdirSync(folder)
-    writeFileSync(join(folder, 'fake-account.json'), JSON.stringify(SIGNED_IN.codex('katherine')))
-    expect(existsSync(typed)).toBe(true)
-    const before = await listed('codex')
-    const { profile } = await answered('codex_profile_link', { path: typed })
-    expect(profile.path).toContain('THƯ MỤC CODEX')
-    const linked = (await listed('codex')).filter((id) => !before.includes(id))
-    expect(linked).toHaveLength(1)
-    const { there } = await switched('codex', 'letters-codex', { id: linked[0], home: profile.path })
-    expect(existsSync(join(folder, relative(typed, there)))).toBe(true)
+    const { home } = accounts.claude.made, cwd = join(d.root, 'work', 'started-there')
+    mkdirSync(cwd, { recursive: true })
+    const { agent } = await answered('agent_create', { engine: 'claude', cwd, bypassPermission: true, claudeHome: home })
+    const created = await until('it to be active there', async () => {
+      const there = await row(agent.id)
+      return there?.sessionId && there.status === 'active' && there
+    }, 60_000, 200)
+    expect(created.claudeHome).toBe(home)
+    await client.turn(agent.id, 'hello there')
+    const there = transcriptOf('claude', home, { sessionId: created.sessionId, cwd })
+    expect(readFileSync(there, 'utf8')).toContain('hello there')
+    // The history link is the only one followed: the core read it through the account's folder (#5844).
+    expect(sameFile(there, transcriptOf('claude', defaultHome('claude'), { sessionId: created.sessionId, cwd }))).toBe(true)
+    expect(d.log()).not.toMatch(/reparse point/)
   })
 
   it.each(ENGINES)("%s at work, its next account picked by name: the core is killed while that waits, and once it is back the switch goes on at the turn's end", async (engine) => {
@@ -230,17 +241,18 @@ $file.Close()`, { HELD: transcript, READY: held, LET_GO: letGo }, 170_000)
     await until('the next core', () => cores().length > before.length, 60_000)
     client = await a.reconnect()
     await until('the switch to wait again', isWaiting, 30_000, 100)
-    // Its agent is at work yet.
-    expect(existsSync(there)).toBe(false)
+    // Its agent is at work yet: nothing told it to go on there.
+    expect(existsSync(there) && toldIn(there)).toBeFalsy()
     await ends(engine, agent, async () => { writeFileSync(release, '') })
     await client.turn(agent.id, 'and now?')
     // It stood at no limit: nothing was cut off, and it is told nothing.
     expect([readFileSync(there, 'utf8').includes('and now?'), toldIn(there)]).toEqual([true, 0])
   })
 
-  it.each(ENGINES)("%s, a conversation of 100 MB: another agent's typing is answered at once while it is copied", async (engine) => {
+  // Claude Code's conversation is not copied: it is one file under every account (#5844).
+  it("codex, a conversation of 100 MB: another agent's typing is answered at once while it is copied", async () => {
     showLog()
-    const other = await agentOf('claude', `typing-${engine}`)
+    const engine = 'codex', other = await agentOf('claude', `typing-${engine}`)
     const requestId = randomUUID()
     const ready = client.next((frame) => frame.type === 'terminal_ready' && frame.payload?.requestId === requestId, 30_000, 'terminal_ready')
     client.send('terminal_open', { requestId, protocolVersion: 3, agentId: other.id, cols: 100, rows: 30 })
@@ -270,9 +282,7 @@ $file.Close()`, { HELD: transcript, READY: held, LET_GO: letGo }, 170_000)
     await switched(engine, `large-${engine}`, accounts[engine].made, {
       before: async (_, transcript) => {
         // In lines of a tool's usual result, as a long conversation is.
-        const line = `${JSON.stringify(engine === 'claude'
-          ? { type: 'user', isSidechain: false, uuid: randomUUID(), message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'call_0', content: 'x'.repeat(16_000) }] } }
-          : { type: 'response_item', payload: { type: 'function_call_output', call_id: 'call_0', output: 'x'.repeat(16_000) } })}\n`
+        const line = `${JSON.stringify({ type: 'response_item', payload: { type: 'function_call_output', call_id: 'call_0', output: 'x'.repeat(16_000) } })}\n`
         const file = await open(transcript, 'a')
         const lines = line.repeat(64)
         for (let written = 0; written < 100 * MB; written += lines.length) await file.write(lines)
@@ -347,7 +357,7 @@ $file.Close()`, { HELD: transcript, READY: held, LET_GO: letGo }, 170_000)
     expect(await consoleWindowsDuring(a.dir, async () => {
       expect(await harness(agent.pane, 'switch', '--account', 'Công ty 2')).toEqual({
         code: 0, out: 'Switches to Công ty 2 when this turn ends, in the same conversation. Then you are told to go on.', err: '' })
-      expect(existsSync(there)).toBe(false)
+      expect(existsSync(there) && toldIn(there)).toBeFalsy()
       release()
       await until('the message in the conversation', () => existsSync(there) && toldIn(there) === 1, 120_000, 100)
     })).toBe('')

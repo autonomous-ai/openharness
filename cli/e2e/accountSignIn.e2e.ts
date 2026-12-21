@@ -48,8 +48,11 @@ function signedInAs(home: string, account: Json, file = 'fake-account.json'): vo
   mkdirSync(home, { recursive: true })
   writeFileSync(join(home, file), JSON.stringify(account))
 }
-/** What the account's own file in [home] says; null signed out. */
-const signedIn = (home: string): Json | null => existsSync(join(home, 'fake-account.json')) ? JSON.parse(readFileSync(join(home, 'fake-account.json'), 'utf8')) : null
+/** What the account's own file in [home] says, as the fake reads it (fakeEngineAccounts.mjs); null signed out. */
+function signedIn(home: string): Json | null {
+  const file = ['fake-account.json', '.fake-account.json'].map((name) => join(home, name)).find((each) => existsSync(each))
+  return file ? JSON.parse(readFileSync(file, 'utf8')) : null
+}
 
 describe('an account signed in on another computer', () => {
   let fleet: Fleet
@@ -118,7 +121,8 @@ describe('an account signed in on another computer', () => {
     a = fleet.a.daemon; b = fleet.b.daemon
     for (const [d, name] of [[a, 'ada'], [b, 'grace']] as const) {
       keepAccounts(d)
-      signedInAs(join(d.env.HOME!, '.claude'), claudeAccount(name))
+      // Hidden, as Claude Code's own sign-in is: an added account's setup brings the folder's other files (#5844).
+      signedInAs(join(d.env.HOME!, '.claude'), claudeAccount(name), '.fake-account.json')
       signedInAs(d.engineConfig.codexHome, codexAccount(name))
     }
     await until('both computers connected to the backend', () => fleet.backend.nodeUp(fleet.a.machineId) && fleet.backend.nodeUp(fleet.b.machineId), 30_000)

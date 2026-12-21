@@ -37,6 +37,7 @@ cli/src/engines/grok/contract.ts
 cli/src/engines/hermes/contract.ts
 cli/src/engines/hooks.ts
 cli/src/engines/kilo/contract.ts
+cli/src/engines/kit/claudeHistoryLink.ts
 cli/src/engines/kit/folderTrust.ts
 cli/src/engines/kit/homeAdoption.ts
 cli/src/engines/kit/homeCatalog.ts

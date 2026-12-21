@@ -5,6 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { IdentityReadUnavailable } from './identityScan.js'
 import { NativeEvidenceBudget } from './nativeEvidence.js'
 import { NativePaths } from './nativePaths.js'
+import { historyRoots } from './claudeHistoryLink.js'
+import { harnessPath } from '../../config/harnessHome.js'
+import { accountHome } from '../../lib/accountHome.js'
+import { join } from 'node:path'
 
 vi.mock('node:fs', async (original) => ({ ...await original<typeof fs>(), lstatSync: vi.fn(), readlinkSync: vi.fn() }))
 
@@ -16,6 +20,27 @@ const tree = new Map<string, { kind: Kind; ino: number; target?: string }>([
   ['C:\\Users\\u\\.claude', { kind: 'dir', ino: 4 }],
   ['C:\\Users\\u\\.claude\\settings.json', { kind: 'file', ino: 5 }],
   ['C:\\Users\\u\\dotfiles', { kind: 'link', ino: 6, target: 'D:\\dotfiles\\' }],
+  // An added account's folder, whose history folders are System default's, linked (accounts/claudeHistory.ts).
+  ['C:\\Users\\u\\.harness', { kind: 'dir', ino: 10 }],
+  ['C:\\Users\\u\\.harness\\claude-profiles', { kind: 'dir', ino: 11 }],
+  ['C:\\Users\\u\\.harness\\claude-profiles\\1', { kind: 'dir', ino: 12 }],
+  ['C:\\Users\\u\\.harness\\claude-profiles\\1\\projects', { kind: 'link', ino: 13, target: 'C:\\Users\\u\\.claude\\projects\\' }],
+  ['C:\\Users\\u\\.harness\\claude-profiles\\1\\transcripts', { kind: 'link', ino: 14, target: '\\\\?\\C:\\Users\\u\\.claude\\transcripts' }],
+  ['C:\\Users\\u\\.harness\\claude-profiles\\1\\skills', { kind: 'link', ino: 15, target: 'C:\\Users\\u\\.claude\\skills' }],
+  ['C:\\Users\\u\\.harness\\claude-profiles\\1\\todos', { kind: 'link', ino: 16, target: 'C:\\Users\\u\\.claude\\projects' }],
+  ['C:\\Users\\u\\.harness\\claude-profiles\\1\\plans', { kind: 'link', ino: 17, target: 'D:\\elsewhere\\plans' }],
+  ['C:\\Users\\u\\.harness\\claude-profiles\\1\\tasks', { kind: 'link', ino: 18, target: 'C:\\Users\\u\\.claude\\tasks' }],
+  ['C:\\Users\\u\\.harness\\claude-profiles\\1\\paste-cache', { kind: 'link', ino: 19, target: 'C:\\Users\\u\\.claude\\paste-cache' }],
+  ['C:\\Users\\u\\.claude\\projects', { kind: 'dir', ino: 20 }],
+  ['C:\\Users\\u\\.claude\\projects\\p', { kind: 'dir', ino: 21 }],
+  ['C:\\Users\\u\\.claude\\projects\\p\\s.jsonl', { kind: 'file', ino: 22 }],
+  ['C:\\Users\\u\\.claude\\projects\\p\\deeper', { kind: 'link', ino: 23, target: 'C:\\Users\\u\\dotfiles' }],
+  ['C:\\Users\\u\\.claude\\transcripts', { kind: 'dir', ino: 24 }],
+  ['C:\\Users\\u\\.claude\\skills', { kind: 'dir', ino: 25 }],
+  ['C:\\Users\\u\\.claude\\tasks', { kind: 'link', ino: 26, target: 'D:\\tasks' }],
+  ['C:\\Users\\u\\.claude\\paste-cache', { kind: 'file', ino: 27 }],
+  ['C:\\Users\\u\\elsewhere', { kind: 'dir', ino: 28 }],
+  ['C:\\Users\\u\\elsewhere\\projects', { kind: 'link', ino: 29, target: 'C:\\Users\\u\\.claude\\projects' }],
 ])
 const stat = (kind: Kind, ino: number) => ({
   dev: 7n, ino: BigInt(ino), mode: kind === 'dir' ? 0o40666n : 0o100666n, uid: 0n, size: 0n, mtimeNs: 1n, ctimeNs: 1n,
@@ -30,7 +55,9 @@ beforeEach(() => {
   vi.mocked(fs.readlinkSync).mockImplementation(((path: string) => tree.get(String(path))!.target!) as never)
 })
 afterEach(() => { vi.mocked(fs.lstatSync).mockReset(); vi.mocked(fs.readlinkSync).mockReset() })
-const paths = () => new NativePaths(new NativeEvidenceBudget(), 'win32')
+const HISTORY = { profiles: 'C:\\Users\\u\\.harness\\claude-profiles', systemDefault: 'C:\\Users\\u\\.claude' }
+const paths = () => new NativePaths(new NativeEvidenceBudget(), 'win32', HISTORY)
+const ACCOUNT = 'C:\\Users\\u\\.harness\\claude-profiles\\1'
 
 describe('NativePaths on Windows', () => {
   it('walks a drive path component by component from its root', () => {
@@ -84,6 +111,36 @@ describe('NativePaths on Windows', () => {
     const ancestor = tree.get('C:\\Users\\u')!
     tree.set('C:\\Users\\u', { kind: 'dir', ino: 42 })
     try { expect(() => verify()).toThrow(/changed/) } finally { tree.set('C:\\Users\\u', ancestor) }
+  })
+
+  it("follows an added account's history folder, linked, to System default's same folder, and proves membership there", () => {
+    const walker = paths()
+    expect(walker.resolveSync(`${ACCOUNT}\\projects\\p\\s.jsonl`)?.path).toBe('C:\\Users\\u\\.claude\\projects\\p\\s.jsonl')
+    expect(walker.resolveSync(`${ACCOUNT}\\projects`)).toMatchObject({ path: 'C:\\Users\\u\\.claude\\projects', info: { ino: 20n } })
+    expect(walker.within(`${ACCOUNT}\\projects\\p\\s.jsonl`, [stat('dir', 20) as never])).toBe(true)
+    // The link is part of the route: a later look sees it changed.
+    expect(walker.snapshot().find((fact) => fact.path === `${ACCOUNT}\\projects`)?.alias?.target).toBe('C:\\Users\\u\\.claude\\projects\\')
+    // As Windows can say a junction's target: from its device path.
+    expect(paths().resolveSync(`${ACCOUNT}\\transcripts`)?.path).toBe('C:\\Users\\u\\.claude\\transcripts')
+  })
+
+  it("takes the accounts Harness made and System default's folder as the daemon has them", () => {
+    vi.stubEnv('CLAUDE_CONFIG_DIR', '')
+    expect(historyRoots()).toEqual({ profiles: harnessPath('claude-profiles'), systemDefault: join(accountHome(), '.claude') })
+    vi.stubEnv('CLAUDE_CONFIG_DIR', '/made/up/claude')
+    try { expect(historyRoots().systemDefault).toBe('/made/up/claude') } finally { vi.unstubAllEnvs() }
+  })
+
+  it.each([
+    ['a folder of the account that is not its history', `${ACCOUNT}\\skills`, /reparse point/],
+    ["another of System default's folders", `${ACCOUNT}\\todos`, /reparse point/],
+    ['a folder elsewhere', `${ACCOUNT}\\plans`, /reparse point/],
+    ["System default's folder that is itself a link", `${ACCOUNT}\\tasks\\a.json`, /reparse point/],
+    ["System default's that is no folder", `${ACCOUNT}\\paste-cache`, /not a directory/],
+    ['a second link on the way', `${ACCOUNT}\\projects\\p\\deeper\\settings.json`, /reparse point/],
+    ["a history folder's link outside Harness's accounts", 'C:\\Users\\u\\elsewhere\\projects\\p\\s.jsonl', /reparse point/],
+  ])('refuses any other link: %s', (_, path, why) => {
+    expect(() => paths().resolveSync(path, true)).toThrow(why)
   })
 
   it('does not take a step across a link as proof of membership', () => {

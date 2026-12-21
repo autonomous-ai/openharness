@@ -4,7 +4,8 @@
  * and fake engines whose accounts are made up. The limit is one row and one ring on each dial, wherever the agent is; what
  * the Pro sends, or the round dial answers, switches it on its own computer, once; and no name, account or line is logged.
  */
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
@@ -57,12 +58,10 @@ class Computer {
     if (answer.error) throw new Error(`${type}: ${JSON.stringify(answer)}`)
     return answer
   }
-  /** An account called [name], signed in here in a folder of its own. */
+  /** An account called [name], added here by a sign-in, as a person adds one. */
   async account(name: string, key: string): Promise<{ id: string; at: Home }> {
-    const home = join(this.daemon.env.HOME!, `folder-${key}`)
-    mkdirSync(home, { recursive: true })
+    const { account } = await this.ask('accounts_add', { engine: 'claude', creationId: randomUUID() }), home: string = account.home
     writeFileSync(join(home, 'fake-account.json'), JSON.stringify({ email: `${key}@example.invalid`, orgId: `org-${key}`, orgName: 'made up', subscriptionType: 'max' }))
-    const { account } = await this.ask('accounts_add', { engine: 'claude', path: home })
     await until(`${key} signed in`, async () => (await this.ask('accounts_list', {})).engines[0].accounts.find((row: Json) => row.id === account.id && row.state === 'in'), SEEN_MS)
     await this.ask('accounts_update', { engine: 'claude', action: 'rename', id: account.id, name })
     return { id: account.id, at: { home, files: home, settings: home, trust: join(home, '.claude.json') } }

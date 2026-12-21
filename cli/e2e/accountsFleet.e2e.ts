@@ -9,7 +9,8 @@
  * change there (`asks`), starts it again, or waits out that minute.
  */
 import { spawn } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
 import { sid } from '../src/lib/log.js'
@@ -31,11 +32,13 @@ const claudeAccount = (name: string): Json => ({ email: `${name}@example.invalid
 const codexAccount = (name: string, workspace = name, usedPercent = 12, resetsAt = RESETS): Json => ({
   email: `${name}@example.invalid`, accountId: `account-${workspace}`, rateLimits: { primary: { usedPercent, windowDurationMins: 300, resetsAt: resetsAt / 1000 } },
 })
-const PRIVATE = /example\.invalid|Organization of|\b(?:org|account)-(?:work|home|third|fourth|fifth|codex|team|one|two|a-own|b-own)\b|folder-of-/
+const PRIVATE = /example\.invalid|Organization of|\b(?:org|account)-(?:work|home|third|fourth|fifth|codex|team|one|two|a-own|b-own)\b/
 
 /** One computer, as its own window sees it. */
 class Computer {
   private window: LocalClient | undefined
+  /** The folder Harness made for each account added here, by whose it is. */
+  private readonly homes: Record<string, string> = {}
   constructor(readonly machine: FleetMachine, private readonly fleet: Fleet) {}
   get daemon() { return this.machine.daemon }
 
@@ -55,11 +58,11 @@ class Computer {
   /** Name, number and key of each account added here, in their order. */
   async order(): Promise<Json[]> { return (await this.added()).map(({ name, number, key }) => ({ name, number, key })) }
 
-  folder(name: string): string { return join(this.daemon.env.HOME!, `folder-of-${name}`) }
-  /** [name]'s account added here, in a folder it is signed in to already; its row. */
+  folder(name: string): string { return this.homes[name] }
+  /** [name]'s account added here by a sign-in, as a person adds one; its row. */
   async add(name: string, engine: Engine = 'claude', as = engine === 'claude' ? claudeAccount(name) : codexAccount(name)): Promise<Json> {
-    signIn(this.folder(name), as)
-    const { account } = await this.ask('accounts_add', { engine, path: this.folder(name) })
+    const { account } = await this.ask('accounts_add', { engine, creationId: randomUUID() })
+    signIn(this.homes[name] = account.home, as)
     return until(`${name} signed in`, async () => (await this.list(engine)).accounts.find((row: Json) => row.id === account.id && row.state === 'in'))
   }
   async update(action: string, rest: Json): Promise<void> { await this.ask('accounts_update', { engine: 'claude', action, ...rest }) }
@@ -368,11 +371,9 @@ describe('a person\'s accounts on two computers', () => {
     try {
       expect([{ ok: true }, { error: 'STALE_OFFER' }]).toContainEqual(await tap(to))
       await until('the new one in its line', async () => (await a.choice(agentId))?.state.to === third!.id, 60_000, 50)
-      expect(['home', 'third'].map((name) => existsSync(join(a.folder(name), 'projects')))).toEqual([false, false])
       expect((await a.agent(agentId)).claudeHome).toBe(a.folder('work'))
       expect(await tap(third!.id)).toEqual({ ok: true })
       await until('it on the new one', async () => (await a.agent(agentId)).claudeHome === a.folder('third'), 60_000, 50)
-      expect(existsSync(join(a.folder('home'), 'projects'))).toBe(false)
     } finally { onA.close() }
     for (const { daemon } of [a, b]) expect(daemon.log()).not.toMatch(PRIVATE)
   }, 300_000)
