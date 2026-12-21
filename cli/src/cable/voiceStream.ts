@@ -22,6 +22,9 @@ const AGAIN_MAX_SECONDS = 305
 const AGAIN_MAX_BYTES = AGAIN_MAX_SECONDS * 16_000 * 2
 /** The word lags a turn keeps for its p50: about 25 minutes of partials, past the 615 s a turn may run. */
 const LAGS_MAX = 2_048
+/** The confirmed words a turn may hold, in characters: over 100 a second for all of its 615 s, where fast speech is about
+ *  30, so only a broken backend passes it. */
+const CONFIRMED_MAX = 64 * 1024
 /** The backend's frames: a result's text is at most 4 KB. */
 const MAX_PAYLOAD = 64 * 1024
 
@@ -299,6 +302,12 @@ export class VoiceStream implements VoiceRecording {
     }
     if (frame.final !== true) return
     if (text) this.confirmed = this.confirmed ? this.confirmed + this.joiner + text : text
+    if (this.confirmed.length > CONFIRMED_MAX) {
+      // No word of such a stream is trusted, nor where one ends: today's path hears the whole recording.
+      this.confirmed = ''
+      this.confirmedMs = 0
+      return this.takeOver('unknown')
+    }
     if (endMs !== undefined) this.confirmedMs = Math.max(this.confirmedMs, endMs)
   }
 
