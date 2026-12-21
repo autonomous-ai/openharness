@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  AGENT_CONFIG, claudeArgs, deniedReads, killAgents, killWorkingIn, profileFault, runAgent, runFollowUp, runTurn, settingsFor, signIns, spawnGroup, type AgentConfig,
+  AGENT_CONFIG, claudeArgs, deniedReads, judgeEnv, killAgents, killWorkingIn, profileFault, runAgent, runFollowUp, runTurn, sessionEnv, settingsFor, signIns, spawnGroup, type AgentConfig,
 } from './lib/agents.js'
 import { gradeRun, rungOf } from './lib/grade.js'
 import type { Judge } from './lib/judge.js'
@@ -243,6 +243,55 @@ describe('the profile', () => {
     for (const name of ['settings.json', '.credentials.json']) symlinkSync(join(home, '.claude', name), join(profile, name))
     for (const at of [profile, join(home, '.claude', 'profiles', 'one'), join(home, '.claude', 'projects'), join(home, '.codexx', 'one'), join(home, '.claude.jsonx'), join(home, '.config'), home, '/profiles/session']) {
       expect(profileFault(at), at).toBeNull()
+    }
+  })
+})
+
+// #5468: Ken's further Claude accounts are signed in on the Desktop, each in its own Harness account folder. The judge
+// alone may run under one, as it reads nothing there; every other run keeps the guard.
+describe("the judge's profile", () => {
+  const DENIED = 'CLAUDE_CONFIG_DIR is in a folder no run may read'
+  const NOT_ACCOUNT = 'JUDGE_CLAUDE_CONFIG_DIR must name a Harness account folder, ~/.harness/claude-profiles/<n>'
+  const accounts = () => join(root, 'home', '.harness', 'claude-profiles')
+  beforeEach(() => {
+    mkdirSync(join(accounts(), '1'), { recursive: true })
+    vi.stubEnv('CLAUDE_CONFIG_DIR', join(root, 'profile'))
+  })
+
+  it('is the session profile when none is given', () => {
+    expect(judgeEnv()).toEqual(sessionEnv())
+  })
+
+  it('is a Harness account folder when one is given, and the rest of the env is the session one', () => {
+    vi.stubEnv('JUDGE_CLAUDE_CONFIG_DIR', join(accounts(), '1'))
+    expect(judgeEnv()).toEqual({ ...sessionEnv(), CLAUDE_CONFIG_DIR: join(accounts(), '1') })
+  })
+
+  it('is refused anywhere but a Harness account folder that is there', () => {
+    mkdirSync(join(root, 'elsewhere'))
+    symlinkSync(join(root, 'elsewhere'), join(accounts(), '2'))
+    mkdirSync(join(root, 'home', '.harness', 'cli'))
+    mkdirSync(join(accounts(), '1', 'inner'))
+    mkdirSync(join(root, 'home', '.codex', 'p'), { recursive: true })
+    for (const at of [join(root, 'home', '.harness'), accounts(), join(accounts(), '1', 'inner'), join(accounts(), '2'), join(accounts(), '3'),
+      join(root, 'home', '.harness', 'cli'), join(root, 'home', '.codex', 'p'), join(root, 'home', '.claude'), join(root, 'elsewhere'), join(root, 'profile')]) {
+      vi.stubEnv('JUDGE_CLAUDE_CONFIG_DIR', at)
+      expect(() => judgeEnv(), at).toThrow(NOT_ACCOUNT)
+    }
+  })
+
+  it('still needs a session profile the guard allows', () => {
+    vi.stubEnv('JUDGE_CLAUDE_CONFIG_DIR', join(accounts(), '1'))
+    vi.stubEnv('CLAUDE_CONFIG_DIR', join(root, 'home', '.codex', 'p'))
+    expect(() => judgeEnv()).toThrow(DENIED)
+  })
+
+  it('opens no door for an agent: a run under a Harness account folder is still refused, named for the judge or not', () => {
+    for (const judge of [undefined, join(accounts(), '1')]) {
+      if (judge) vi.stubEnv('JUDGE_CLAUDE_CONFIG_DIR', judge)
+      vi.stubEnv('CLAUDE_CONFIG_DIR', join(accounts(), '1'))
+      expect(() => sessionEnv()).toThrow(DENIED)
+      expect(profileFault(join(accounts(), '1'))).toBe(DENIED)
     }
   })
 })

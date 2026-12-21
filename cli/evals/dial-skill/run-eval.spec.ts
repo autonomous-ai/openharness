@@ -178,6 +178,7 @@ const judge = argv.includes('--json-schema')
 const resumed = argv.includes('--resume')
 const probe = !judge && !resumed && !argv.includes('--no-session-persistence') && !argv.includes('--session-id')
 fs.appendFileSync(${JSON.stringify(calls)}, (judge ? 'judge' : probe ? 'probe' : resumed ? 'resume' : 'agent') + '\\n')
+fs.appendFileSync(${JSON.stringify(calls)} + '.dirs', (judge ? 'judge' : probe ? 'probe' : resumed ? 'resume' : 'agent') + ' ' + process.env.CLAUDE_CONFIG_DIR + '\\n')
 const emit = (e) => console.log(JSON.stringify(e))
 if (judge) {
 ${judgeBody}
@@ -333,7 +334,9 @@ describe('run-eval.mjs arguments', () => {
     ['unset', undefined],
     ['the default ~/.claude', 'HOME/.claude'],
     ['in a folder no run may read', 'HOME/.codex/profile'],
+    ['a Harness account folder, which only the judge may use', 'HOME/.harness/claude-profiles/1'],
   ])('refuses to run with CLAUDE_CONFIG_DIR %s', (_, profile) => {
+    mkdirSync(join(home, '.harness', 'claude-profiles', '1'), { recursive: true })
     const out = runEval(['--variant', 'baseline', '--agents', 'oracle', '--cases', 'board-unplugged', '--approve-harness'],
       { CLAUDE_CONFIG_DIR: profile?.replace('HOME', home) })
 
@@ -341,6 +344,27 @@ describe('run-eval.mjs arguments', () => {
     expect(out.stderr).toMatch(/CLAUDE_CONFIG_DIR/)
     expect(callsMade()).toEqual([])
     expect(jsonl('baseline', 'results.jsonl')).toEqual([])
+  })
+
+  // #5468: the judge alone runs under a Harness account folder; the agent, its probe and its resume keep the session profile.
+  it('runs the judge, and only the judge, under the Harness account folder JUDGE_CLAUDE_CONFIG_DIR names', () => {
+    const account = join(home, '.harness', 'claude-profiles', '1')
+    mkdirSync(account, { recursive: true })
+    fakeClaude(agent('claude-opus-5-5'))
+    const out = runEval(['--variant', 'baseline', '--agents', 'claude', '--cases', 'rate-limit-unknown', '--approve-harness'], { JUDGE_CLAUDE_CONFIG_DIR: account })
+    expect(out.status, out.stderr).toBe(0)
+    const dirs = readFileSync(calls + '.dirs', 'utf8').trim().split('\n').map((line) => line.split(' '))
+    expect(dirs.map(([kind]) => kind)).toEqual(callsMade())
+    for (const [kind, dir] of dirs) expect(dir, kind).toBe(kind === 'judge' ? account : join(tmp, 'profile'))
+    expect(dirs.some(([kind]) => kind === 'judge')).toBe(true)
+  })
+
+  it('refuses to run with JUDGE_CLAUDE_CONFIG_DIR anything but a Harness account folder', () => {
+    const out = runEval(['--variant', 'baseline', '--agents', 'oracle', '--cases', 'board-unplugged', '--approve-harness'],
+      { JUDGE_CLAUDE_CONFIG_DIR: join(home, '.codex') })
+    expect(out.status).toBe(2)
+    expect(out.stderr).toContain('JUDGE_CLAUDE_CONFIG_DIR must name a Harness account folder')
+    expect(callsMade()).toEqual([])
   })
 
   it('refuses to run with CLAUDE_CONFIG_DIR a link to the default ~/.claude', () => {
