@@ -14,7 +14,7 @@ import './lib/connectWait.js'
 import { fileURLToPath } from 'node:url'
 import { refusedPath } from './config/localPath.js'
 
-// A refusal ends by itself, not with process.exit, which can hang in Node (config/loadEnv.ts).
+// A refusal ends by itself, not with process.exit, which can hang in Node (lib/processEnd.ts).
 const [, , command, name] = process.argv
 if (command === '__harnessd') {
   const master = await import('./masterProcess.js')
