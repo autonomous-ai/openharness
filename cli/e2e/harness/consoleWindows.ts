@@ -6,7 +6,8 @@
  * program of this run above it and reads as the computer's: a check of those cannot use this.
  */
 import { execFileSync } from 'node:child_process'
-import { existsSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { modulesByPath, runPowershellAsync } from '../../src/lib/windows/powershell.js'
 import { until } from './daemon.js'
@@ -168,21 +169,39 @@ const STARTUP = 'HKCU\\Console\\%%Startup'
 const DELEGATION = ['DelegationConsole', 'DelegationTerminal']
 const CLASSIC = '{B23D10C0-E52E-411E-9D5B-C09FDF709C7D}'
 
-/** Each value of DELEGATION as it is, null for none. */
-function delegation(): Array<string | null> {
-  return DELEGATION.map((name) => {
+/** This account's choice: each value of DELEGATION, null for none. */
+export interface ConsoleChoice { read(): Array<string | null>; write(values: Array<string | null>): void }
+
+const REGISTRY: ConsoleChoice = {
+  read: () => DELEGATION.map((name) => {
     try {
       return /REG_SZ\s+(\S+)/.exec(execFileSync('reg.exe', ['query', STARTUP, '/v', name], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true }))?.[1] ?? null
     } catch { return null } // there is none
-  })
-}
-
-function delegate(values: Array<string | null>): void {
-  DELEGATION.forEach((name, at) => {
-    const value = values[at]
+  }),
+  write: (values) => DELEGATION.forEach((name, at) => {
+    const value = values[at] ?? null
     const args = value === null ? ['delete', STARTUP, '/v', name, '/f'] : ['add', STARTUP, '/v', name, '/t', 'REG_SZ', '/d', value, '/f']
     try { execFileSync('reg.exe', args, { stdio: 'ignore', windowsHide: true }) } catch (error) { if (value !== null) throw error }
-  })
+  }),
+}
+
+/** Where what a watch found is kept while it runs: this account's temporary folder. */
+const SAVED = join(tmpdir(), 'harness-e2e-console-choice.json')
+
+/** Makes new consoles the classic host's until the answer is called, which puts back what [choice] was. That is kept in
+ *  [saved] first: a run killed midway never puts it back, and the next one does, before it reads. */
+export function classicHost(saved = SAVED, choice: ConsoleChoice = REGISTRY): () => void {
+  if (existsSync(saved)) {
+    const left: unknown = JSON.parse(readFileSync(saved, 'utf8'))
+    if (Array.isArray(left) && left.every((value) => value === null || typeof value === 'string')) choice.write(left)
+  }
+  const chosen = choice.read()
+  writeFileSync(saved, JSON.stringify(chosen))
+  choice.write(DELEGATION.map(() => CLASSIC))
+  return () => {
+    choice.write(chosen)
+    rmSync(saved, { force: true })
+  }
 }
 
 /** The console windows of ours a person would have seen during [work], each with the programs that led to it, one a line;
@@ -192,15 +211,14 @@ function delegate(values: Array<string | null>): void {
 export async function consoleWindowsDuring(dir: string, work: () => Promise<void>): Promise<string> {
   const ready = join(dir, 'ready'), stop = join(dir, 'stop')
   for (const file of [ready, stop]) rmSync(file, { force: true })
-  const chosen = delegation()
-  delegate(DELEGATION.map(() => CLASSIC))
+  const putBack = classicHost()
   const watch = runPowershellAsync(WATCH, { READY: ready, STOP: stop }, 170_000)
   try {
     await Promise.race([until('the watch for windows', () => existsSync(ready), 60_000), watch.then((ended) => { throw new Error(`The watch ended: ${ended.stderr}`) })])
     await work()
   } finally {
     writeFileSync(stop, '')
-    delegate(chosen)
+    putBack()
   }
   const { status, stdout, stderr } = await watch
   if (status !== 0 || stderr) throw new Error(`The watch failed (${status}): ${stderr}`)
