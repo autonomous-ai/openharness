@@ -490,10 +490,14 @@ class EngineAccounts {
     this.offered = const [],
     this.sameAsDefault,
     this.notHere = const [],
+    this.left = 0,
   });
 
   final AccountEngine engine;
   final List<EngineAccount> accounts;
+
+  /// Agents still to move to another account by themselves, at a usage limit; 0 when none are.
+  final int left;
 
   /// The account new agents start on.
   final String? newAgents;
@@ -514,6 +518,7 @@ class EngineAccounts {
     offered: offered,
     sameAsDefault: sameAsDefault,
     notHere: notHere ?? this.notHere,
+    left: left,
   );
 
   /// With new agents starting on the account [id], when it is here.
@@ -581,6 +586,11 @@ class EngineAccounts {
         for (final account in _list(value['notHere']))
           ?AccountElsewhere._from(account),
       ], (account) => account.key),
+      // A computer whose Harness predates the count names none.
+      left: switch (_number(value['left'])) {
+        final left? when left > 0 => left,
+        _ => 0,
+      },
     );
   }
 }

@@ -15,6 +15,7 @@ import '../../../state/app_state.dart';
 import '../../../widgets/pane_list.dart';
 import 'computer_accounts.dart';
 import 'other_machines.dart';
+import 'switch_toggle.dart';
 
 export 'computer_accounts.dart'
     show AccountMenuSlot, AccountMoves, AccountSignInSlot, AddAccountSlot;
@@ -110,6 +111,9 @@ class _AccountsSectionState extends State<AccountsSection> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              SwitchAccountsToggle(
+                store: widget.notifier.experimentalFeatures,
+              ),
               for (final computer in here) ...[
                 if (_accounts.statusOf(computer.id) !=
                     AccountsStatus.unsupported)

@@ -1269,6 +1269,18 @@ only is a row with `Sign in to Work on Mac Studio` and `Sign in`. In the status
 bar's menu that line is a row of its own, which opens this page with the same
 sign-in begun; one that could not begin says why beside `Add account`.
 
+**Switch accounts automatically** (`SwitchAccountsToggle`; gallery `accounts`) — the
+first thing on Settings ▸ Accounts: a raised `SettingRow` with an amber `Beta` tag,
+`At a usage limit, agents move to the next account in this order and carry on.`,
+its switch, and under them the warning `The labs may treat this as avoiding their
+limits and lock the account.` in warning ink after a 14-point triangle mark. It is
+the account's `switch_accounts` experiment, one choice for all its computers, and is
+not listed in Settings ▸ Experimental. A click shows the new state at once; a
+refused write turns it back, with the reason in error ink and `Refresh`. Until the
+account's experiments are read, and from a backend without it, nothing is drawn.
+While agents move, an engine's heading says how many are left, `3 left to move`, in
+secondary tabular figures; with none, nothing.
+
 Under `This machine`, each engine has its heading with `Add account` at the right,
 then System default, the count and Search, and the added accounts, which a grip on
 the left drags into order. One alone has no grip, nor do rows a search found. ⋯ is

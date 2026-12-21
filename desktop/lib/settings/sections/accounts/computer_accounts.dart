@@ -222,9 +222,26 @@ class _EngineState extends State<_Engine> {
             spacing: AppDesktop.controlGap,
             runSpacing: AppDesktop.controlGap,
             children: [
-              SectionHeading(
-                _engine.label,
-                subtitle: computer.here ? null : computer.name,
+              Wrap(
+                spacing: AppDesktop.groupGap,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  SectionHeading(
+                    _engine.label,
+                    subtitle: computer.here ? null : computer.name,
+                  ),
+                  if (engine.left > 0)
+                    Semantics(
+                      liveRegion: true,
+                      child: Text(
+                        leftToMove(engine.left),
+                        style: AppType.body(
+                          color: AppPalette.textSecondary,
+                          fontFeatures: AppFont.tabularFigures,
+                        ),
+                      ),
+                    ),
+                ],
               ),
               ?slots.addAccount?.call(computer, engine),
             ],
