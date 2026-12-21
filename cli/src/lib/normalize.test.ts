@@ -277,6 +277,20 @@ describe('a turn Claude Code starts itself, at a task\'s end', () => {
     expect(lineToEvents(notice('n1'), state)).toEqual([finished])
     expect(state.turnOpen).toBe(true)
   })
+
+  // A lead's turn stays open while its subagents run, to its wrap-up after the last (engines/kit/stopHook.ts): that
+  // wrap-up is the lead's turn, and read as a turn of its own the lead ended twice (e2e/hookWait.e2e.ts, main at 3da994a780).
+  it('of a subagent is none: its answer is its lead\'s wrap-up', () => {
+    const state = newTurnState()
+    lineToEvents(userPrompt('u1', 'count in the background'), state)
+    lineToEvents(asstToolUse('a1', 'toolu_1', 'Agent'), state)
+    lineToEvents(userToolResult('r1', 'toolu_1'), state)
+    lineToEvents(answer('a2'), state)
+    expect(state.turnOpen).toBe(false)
+    expect(lineToEvents(notice('n1'), state)).toEqual([finished])
+    expect(lineToEvents(answer('a3'), state)).toEqual([{ type: 'text_delta', payload: { content: 'it passed' } }])
+    expect(state.turnOpen).toBe(false)
+  })
 })
 
 describe('bash-mode lines are not turns', () => {
