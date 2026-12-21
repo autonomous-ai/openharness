@@ -41,7 +41,8 @@ vi.mock('./files.js', async (real) => {
 const posix = process.platform !== 'win32'
 const failsAt = (to: string): string | undefined => Object.entries(seen.fails).find(([end]) => to.replaceAll('\\', '/').endsWith(end))?.[1]
 /** What of [home] is the setup's: its history is claudeHistory.spec's. */
-const HISTORY = new Set<string>([...HISTORY_FOLDERS, 'history.jsonl'])
+// On Windows the prompts are a hard link, with its record beside it (claudeHistory.ts).
+const HISTORY = new Set<string>([...HISTORY_FOLDERS, 'history.jsonl', 'history.jsonl.harness-link'])
 const setupIn = (home: string): string[] => readdirSync(home).filter((name) => !HISTORY.has(name)).sort()
 
 let root = '', person = '', source = '', home = '', dataDir = ''

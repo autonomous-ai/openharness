@@ -40,7 +40,11 @@ function files(folder = source, under = ''): Record<string, string> {
   }
   return found
 }
-const leadsToSource = (name: string, at = home): boolean => realpathSync(join(at, name)) === realpathSync(join(source, name))
+/** The same file or folder: by a link, or on Windows the prompts by a hard link. */
+const leadsToSource = (name: string, at = home): boolean => {
+  const [a, b] = [statSync(join(at, name), { bigint: true }), statSync(join(source, name), { bigint: true })]
+  return a.ino === b.ino && a.dev === b.dev
+}
 
 describe("an added account's history", () => {
   it("is System default's, each of its folders by a link, and what is written there is every account's", async () => {
@@ -91,11 +95,15 @@ describe('what the account held already (an earlier release, or an agent that ra
   it('a file an engine has open is written on where it moved to', async () => {
     put(home, `projects/${PROJECT}/session-2.jsonl`, 'one\n')
     const open = openSync(join(home, `projects/${PROJECT}/session-2.jsonl`), 'a')
+    let first
     try {
-      await share()
+      first = await share()
       writeSync(open, 'two\n')
     } finally { closeSync(open) }
-    expect(read(source, `projects/${PROJECT}/session-2.jsonl`)).toBe('one\ntwo\n')
+    // Windows renames no folder with a file open in it: it stays the account's, whole, for the next call.
+    expect(first.left).toBe(process.platform === 'win32' ? 1 : 0)
+    await share()
+    expect([read(source, `projects/${PROJECT}/session-2.jsonl`), leadsToSource('projects')]).toEqual(['one\ntwo\n', true])
   })
 
   it('a conversation a switch copied and that went on there takes the place of the shorter, and the shorter of it goes', async () => {
@@ -186,7 +194,7 @@ describe('the prompts typed, set aside', () => {
     await share()
     expect(read(source, 'history.jsonl')).toBe('{"p":"a"}\n{"p":"late"}\n')
     await share()
-    expect(readdirSync(home).filter((name) => name.startsWith('history.jsonl.'))).toEqual([])
+    expect(readdirSync(home).filter((name) => name.startsWith('history.jsonl.') && name !== 'history.jsonl.harness-link')).toEqual([])
     expect(read(source, 'history.jsonl')).toBe('{"p":"a"}\n{"p":"late"}\n')
   })
 
