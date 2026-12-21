@@ -350,12 +350,10 @@ function removeLockInPlace(lock: string, identity: Pick<BigIntStats, 'dev' | 'in
   return true
 }
 
-/** Waits for the next try, if one is left and its wait ends before [until]: Windows holds a file only for a moment. */
-async function anotherTry(tries: number, until: number): Promise<boolean> {
-  if (tries >= RENAME_TRIES || performance.now() + RENAME_WAIT_MS >= until) return false
-  await new Promise(resolve => setTimeout(resolve, RENAME_WAIT_MS))
-  return true
-}
+/** Whether a try is left whose wait ends before [until]: Windows holds a file only for a moment. Asked with no await, so
+ *  a release with none left goes on in the same synchronous section as its last look. */
+const tryLeft = (tries: number, until: number) => tries < RENAME_TRIES && performance.now() + RENAME_WAIT_MS < until
+const pause = () => new Promise(resolve => setTimeout(resolve, RENAME_WAIT_MS))
 
 /**
  * Releases the lock looked at by moving it aside whole, the one step that frees its name, then removes it there; true
@@ -372,7 +370,7 @@ async function removeLock(lock: string, identity: Pick<BigIntStats, 'dev' | 'ino
       // Another writer released it first.
       if (missing(error)) return false
       if (!refused(error)) throw error
-      if (await anotherTry(tries, until)) continue
+      if (tryLeft(tries, until)) { await pause(); continue }
       // Released in place, the old order, rather than left held by a writer done with it.
       console.warn(`[registry] lock move refused; released in place · ${errorKind(error)}`)
       return removeLockInPlace(lock, identity)
@@ -401,7 +399,7 @@ async function removeLockFolder(folder: string, until: number): Promise<void> {
       remove(() => rmdirSync(folder))
       return
     } catch (error) {
-      if (await anotherTry(tries, until)) continue
+      if (tryLeft(tries, until)) { await pause(); continue }
       // Fixed words and the error's kind, never the folder's path.
       console.warn(`[registry] lock folder left behind · ${errorKind(error)}`)
       return
