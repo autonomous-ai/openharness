@@ -744,20 +744,27 @@ async function hookServer(engine: Engine, { agentId }: { agentId: string }, pass
       const heard = new Promise<void>((resolve) => { replied = resolve })
       disk.wait = async () => { disk.wait = undefined; await heard }
     },
-    hook: async (transcriptPath: string) => {
+    /** The engine's hook, as its client sends it, ended once the core has it. A write still under way is answered pending
+     *  and lands later, so that answer is waited out until the core takes the hook. A hook whose engine has no process on
+     *  record is answered 202 and waits in the core for one: that wait is the core's, and goes past this. */
+    hook: async (transcriptPath: string): Promise<void> => {
+      const taken = bound.mock.calls.length
       const answer = await fetch(`http://127.0.0.1:${started.port}/api/hook/session-start`, { method: 'POST',
         headers: { 'content-type': 'application/json', 'x-harness-hook-token': readHookCredential(process.env.ADAPTER_DATA_DIR!)!, 'x-harness-hook-fired-at': String(Date.now()) },
         body: JSON.stringify({ engine, sessionId: ID, transcriptPath, tmuxPane: PANE.paneId, callerPid: computer.engine!.pid, cwd: join(root, 'work'), hookEvent: 'SessionStart' }) })
       replied()
-      return answer.json()
+      if ((await answer.json() as { pending?: boolean }).pending) {
+        await vi.waitFor(() => expect(bound.mock.calls.length).toBeGreaterThan(taken), { timeout: 10_000 })
+      }
     },
   }
 }
 
 /** The engine in the new home ends before it is published: discovery has recorded it, and its hook is on its way, [lands]
- *  when the core takes it. */
+ *  when the core takes it (`hook`): its write has landed, or, with no process on record by then, it waits in the core for
+ *  one. */
 async function endsWithAHookLate(agent: Awaited<ReturnType<typeof running>>, engine: Engine, lands: Moment) {
-  let go!: () => void, arrive!: () => void, hooked: Promise<unknown>
+  let go!: () => void, arrive!: () => void, hooked: Promise<void>
   const looked = new Promise<void>((resolve) => { go = resolve }), arrived = new Promise<void>((resolve) => { arrive = resolve })
   const { discovered, hook } = await hookServer(engine, agent, () => { arrive(); return looked })
   const land = async () => {
@@ -1538,8 +1545,6 @@ describe('the hold', () => {
         let between: RegisteredSession | undefined
         agent.during.refused = async () => {
           await refused!()
-          // The hook's answer doesn't wait for a slow write: the disk fails only once the row is in the new home.
-          await until(() => agent.row()?.transcriptPath === join(agent.b, PLACE[engine]))
           disk.wait = async () => { throw Error('ENOSPC') }
         }
         agent.during.back = () => { between = { ...agent.row()! }; disk.wait = undefined }
