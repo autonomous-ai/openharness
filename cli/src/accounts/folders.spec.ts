@@ -20,7 +20,8 @@ import { answers, silentDisk, VOLUME } from '../testing/silentDisk.js'
 import { readSettings } from './files.js'
 import { createFolders, type FoldersDeps } from './folders.js'
 import { createIdentities } from './identity.js'
-import { createAccountStore, readAccountFolder, type AccountStore } from './store.js'
+import { createAccountStore, linkedFolders, readAccountFolder, type AccountStore } from './store.js'
+import { claudeHomeListed } from '../lib/claudeHomes.js'
 import type { Account, AccountEngine } from './types.js'
 
 // A person's own engine is named by neither, and no file of Harness's environment fills them as a module loads it.
@@ -172,14 +173,21 @@ async function made(engine: AccountEngine = 'claude', creationId = 'made-1'): Pr
   signIn(answer.account.home!)
   return answer.account as Account & { home: string }
 }
-/** One of the person's own folders, linked, and signed in. */
+/** A folder of the person's on the list, as an earlier release took one (#5844): the core knows it. */
+async function theirs(engine: AccountEngine, folder: string): Promise<Account & { home: string }> {
+  const linked = await link(engine, folder)
+  if ('error' in linked) throw new Error(String(linked.error))
+  await store.look()
+  const account = added(engine).find((each) => each.home !== null && realpathSync(each.home) === realpathSync(folder))
+  if (!account) throw new Error('not on the list')
+  return account as Account & { home: string }
+}
+/** One of the person's own folders, signed in, on the list. */
 async function mine(engine: AccountEngine = 'claude', name = 'mine'): Promise<Account & { home: string }> {
   const folder = join(root, name)
   mkdirSync(folder)
   signIn(folder)
-  const answer = await folders().link(engine, folder)
-  if ('error' in answer) throw new Error(answer.error)
-  return answer.account as Account & { home: string }
+  return theirs(engine, folder)
 }
 const row = (over: Partial<AgentView>): AgentView => ({ agentId: 'agent-1', engine: 'claude', transcriptPath: null, ...over } as AgentView)
 /** A promise to be settled by hand. */
@@ -282,16 +290,13 @@ it('the 33rd account of an engine is too many: nothing is made and nothing is li
     mkdirSync(join(root, `linked-${i}`))
     linkClaudeProfile(join(root, `linked-${i}`), MACHINE)
   }
-  mkdirSync(join(root, 'another'))
   const service = folders()
-  const answers = await Promise.all([service.make('claude', 'one'), service.make('claude', 'two'), service.link('claude', join(root, 'another'))])
-  expect(answers).toEqual([{ account: expect.anything() }, { error: 'TOO_MANY' }, { error: 'TOO_MANY' }])
+  const answers = await Promise.all([service.make('claude', 'one'), service.make('claude', 'two')])
+  expect(answers).toEqual([{ account: expect.anything() }, { error: 'TOO_MANY' }])
   await store.look()
   expect([added('claude').length, there('claude')]).toEqual([32, ['1']])
   // One that is there already is no 33rd, however it is asked for.
   expect(await service.make('claude', 'one')).toEqual(answers[0])
-  symlinkSync(join(root, 'linked-1'), join(root, 'a way to it'), 'junction')
-  expect(await service.link('claude', join(root, 'a way to it'))).toMatchObject({ account: { number: 1 } })
   expect(await service.make('codex', 'one')).toMatchObject({ account: { engine: 'codex' } })
 }, SLOW)
 
@@ -315,36 +320,20 @@ describe('at a start', () => {
   }, SLOW)
 })
 
-describe('a folder linked', () => {
-  it.each(ENGINES)('%s: the person\'s own is an account, and nothing is written there', async (engine) => {
-    const folder = join(root, 'mine')
-    mkdirSync(folder)
-    hasSetup()
-    expect(await folders().link(engine, folder)).toEqual({ account: expect.objectContaining({ engine, home: folder, made: false, number: 1 }) })
-    expect(readdirSync(folder)).toEqual([])
-    expect([added(engine).length, started]).toEqual([1, []])
-  })
-
-  // On Windows a look at one can start WSL, or wait for a computer that does not answer.
-  it.each(['\\\\wsl$\\Ubuntu\\home\\someone', '\\\\wsl.localhost\\Ubuntu\\home\\someone', 'relative', ''])('%s is no path here, and the core is not asked', async (path) => {
-    const asked = vi.fn(link)
-    for (const engine of ENGINES) expect(await folders({ door: { link: asked, endSignIn, signInStands } }).link(engine, path)).toEqual({ error: 'INVALID_PATH' })
-    expect(asked).not.toHaveBeenCalled()
-  })
-
-  // The core waits for the disk as it links, and every service in its process with it.
-  it('one on a disk that does not answer is said to be, and the core is not asked', async () => {
-    const folder = silentDisk.path = join(root, 'mine'), asked = vi.fn(link)
-    mkdirSync(folder)
-    expect(await folders({ door: { link: asked, endSignIn, signInStands } }).link('claude', folder)).toEqual({ error: 'NOT_ANSWERING' })
-    expect(asked).not.toHaveBeenCalled()
-  })
-
-  it('a file, and one that is not there, are not found', async () => {
-    writeFileSync(join(root, 'file'), '')
-    for (const name of ['file', 'gone']) expect(await folders().link('claude', join(root, name))).toEqual({ error: 'NOT_FOUND' })
-    expect(added('claude')).toEqual([])
-  })
+describe("a folder of the person's, which an earlier release took as an account", () => {
+  it.each(ENGINES)('%s: leaves the list at a start, once, with nothing in it touched, and its agents still resume there', async (engine) => {
+    const account = await mine(engine), before = readdirSync(account.home).sort()
+    logged = []
+    await folders().setUpAll()
+    await store.look()
+    expect(added(engine)).toEqual([])
+    expect([readdirSync(account.home).sort(), signedIn(account.home), started]).toEqual([before, true, []])
+    // The core still knows it: a conversation there resumes there (#5751).
+    expect(linkedFolders(engine).has(account.home)).toBe(true)
+    if (engine === 'claude') expect(claudeHomeListed(account.home, { home })).toBe(true)
+    await folders().setUpAll()
+    expect(logged.filter((line) => line.includes("folder of the person's"))).toEqual([`[accounts] ${engine} folder of the person's · off the list`])
+  }, SLOW)
 })
 
 describe('a folder made that nobody signed in to, taken away', () => {
@@ -523,11 +512,9 @@ describe('a folder made that nobody signed in to, taken away', () => {
       const folder = join(root, 'moved')
       mkdirSync(folder)
       writeFileSync(join(folder, ADDING), '')
-      const linked = await folders().link('claude', folder)
-      if ('error' in linked) throw new Error(linked.error)
-      await store.look()
+      const account = await theirs('claude', folder)
       expect(added('claude')[0]).not.toHaveProperty('adding')
-      await take(linked.account)
+      await take(account)
       expect(readdirSync(folder)).toEqual([ADDING])
     })
 
@@ -601,9 +588,8 @@ describe('an account removed', () => {
     expect(added(engine).map(({ id }) => id)).toEqual([other.id])
     expect(readdirSync(account.home)).toEqual(before)
     expect([existsSync(conversation), existsSync(setupRecord(account)), existsSync(setupRecord(other))]).toEqual([true, false, true])
-    // Offered again: linked, it is the same account, and no new one is ever put there.
+    // No new one is ever put there.
     expect(await folders().make(engine, 'made-3')).toMatchObject({ account: { home: join(places(engine), '3') } })
-    expect(await folders().link(engine, account.home)).toMatchObject({ account: { id: account.id, number: account.number, made: true } })
   }, SLOW)
 
   it.each(ENGINES)('%s, in the person\'s own folder: signed out nowhere, and its sign-in is left alone', async (engine) => {
@@ -752,7 +738,7 @@ describe('an account removed', () => {
       const own = join(root, 'mine'), way = join(places('claude'), '1')
       mkdirSync(own); signIn(own); mkdirSync(places('claude'), { recursive: true })
       symlinkSync(own, way, 'junction')
-      const { account } = await folders().link('claude', way) as { account: Account }
+      const account = await theirs('claude', way)
       expect(await folders().remove(account.id, [])).toEqual({ ok: true })
       expect([started, signedIn(own)]).toEqual([[], true])
     })

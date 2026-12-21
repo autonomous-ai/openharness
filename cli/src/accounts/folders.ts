@@ -12,7 +12,6 @@ import { dirname, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { harnessPath } from '../config/harnessHome.js'
 import type { AgentView } from '../core/api.js'
-import { homeIsAbsolute } from '../engines/kit/homeAdoption.js'
 import { accountHome } from '../lib/accountHome.js'
 import { ADDING } from '../lib/addingAccount.js'
 import { CLAUDE_ENV, claudeStatus, codexSignedIn } from '../lib/engineAccount.js'
@@ -22,7 +21,7 @@ import { launchCodexHome, launchHomeOf } from '../lib/engineHomes.js'
 import { startEngine } from '../lib/engineProcess.js'
 import { errorKind } from '../lib/log.js'
 import { within } from '../lib/pathContainment.js'
-import { answered, isNoAnswer } from './answered.js'
+import { answered } from './answered.js'
 import type { CoreDoor } from './coreDoor.js'
 import { prepareSetup } from './setup.js'
 import { isOne, see, type AccountStore } from './store.js'
@@ -48,8 +47,6 @@ export interface Folders {
   /** A new folder of Harness's, linked, with the person's setup in it. Not signed in. Asked again with the [creationId] it
    *  was asked with before, it answers the same account, and finishes what was not. */
   make(engine: AccountEngine, creationId: string): Promise<{ account: Account } | { error: 'TOO_MANY' | 'FAILED' }>
-  /** Rejects when the core can't be asked, or the store can't be written. */
-  link(engine: AccountEngine, path: string): Promise<{ account: Account } | { error: 'INVALID_PATH' | 'NOT_FOUND' | 'NOT_ANSWERING' | 'TOO_MANY' }>
   /** [rows]: every agent of this computer, the stopped ones too. `agents`: the ids of those that use it. Rejects when the
    *  store can't be written. */
   remove(id: string, rows: readonly AgentView[]):
@@ -59,8 +56,8 @@ export interface Folders {
   takeUnused(id: string, rows: readonly AgentView[]): Promise<void>
   /** Whether that account is being taken off now, from the moment [remove] was asked. */
   isLeaving(id: string): boolean
-  /** The person's setup in each Claude Code folder Harness made, as before a switch, once a start: with it their memory, so
-   *  an agent moved before that remembers again (#5832). Never rejects. */
+  /** Once a start: a folder of the person's that is on the list leaves it, and each Claude Code account gets the person's
+   *  setup and history, as before a switch, so an agent moved before that has its history again (#5832). Never rejects. */
   setUpAll(): Promise<void>
 }
 
@@ -130,7 +127,17 @@ export function createFolders({
 
   async function setUpAll(): Promise<void> {
     try { await store.look() } catch (error) { return log(`[accounts] setups not brought · ${errorKind(error)}`) }
-    for (const account of added('claude')) if (account.made) await setUp(account)
+    // An account is one Harness made, by a sign-in (#5844). A folder of the person's that an earlier release took as one
+    // leaves the list, with nothing in it touched; the core still knows the folder, so an agent there resumes there.
+    for (const engine of ENGINES) for (const account of added(engine)) {
+      if (account.made) continue
+      try {
+        await store.remove(account.id)
+        await forgetSetup(account)
+        log(`[accounts] ${engine} folder of the person's · off the list`)
+      } catch (error) { log(`[accounts] ${engine} folder of the person's · still on the list · ${errorKind(error)}`) }
+    }
+    for (const account of added('claude')) await setUp(account)
   }
 
   /** The person's setup, as far as it can come: without it the account is one all the same, and it is brought again before
@@ -250,20 +257,6 @@ export function createFolders({
 
   return {
     make: (engine, creationId) => once(making, `${engine} ${creationId}`, () => makeOne(engine, creationId)),
-    link: (engine, path) => inTurn(async () => {
-      // The core says so too, but a path of another computer's, or of WSL's, is not to be looked at before.
-      if (!homeIsAbsolute(path)) return { error: 'INVALID_PATH' }
-      try {
-        // Nor one on a volume that doesn't answer: the core waits for the disk, and all in its process with it.
-        if (!await see(path)) return { error: 'NOT_FOUND' }
-        if (await isFull(engine) && !(await Promise.all(added(engine).map((account) => isSame(account.home, path)))).includes(true)) return { error: 'TOO_MANY' }
-        const linked = await door.link(engine, path)
-        return 'error' in linked ? linked : { account: await store.add(engine, linked.path) }
-      } catch (error) {
-        if (isNoAnswer(error)) return { error: 'NOT_ANSWERING' }
-        throw error
-      }
-    }),
     remove: (id, rows) => once(removing, id, () => removeOne(id, rows)),
     // In turn with those that are made: one may be given the same folder again.
     takeUnused: (id, rows) => inTurn(() => takeUnusedOne(id, rows)),
@@ -348,7 +341,6 @@ async function uses(row: AgentView, engine: AccountEngine, real: string): Promis
 const realOf = (path: string): Promise<string> =>
   answered(path, () => realpath(path)).catch(() => path)
 
-const isSame = async (a: string, b: string): Promise<boolean> => await realOf(a) === await realOf(b)
 
 async function isThere(path: string): Promise<boolean> {
   try {
