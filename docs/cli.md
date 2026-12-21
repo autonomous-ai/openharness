@@ -638,11 +638,6 @@ The agent stays the same one, in its pane, with its conversation:
 
 A switch that a restart of Harness cut off goes on from its last step, and nothing is said twice.
 
-**Switching by itself.** `harness settings switch-accounts on` turns on an experiment of the person's Harness account,
-off by default and the same on each of its computers: at a usage limit, agents move to the next account and carry on. An
-agent turns it on only after the person's yes, and its question to them holds the warning: `The labs may treat this as
-avoiding their limits and lock the account.` A copy this computer kept from before it, or for another account, reads off.
-
 **A sign-in from another computer.** It stays on the computer it is for: no login file crosses. That computer runs the
 engine's own login in the account's folder (`engine_sign_in` with `account` and `start: true`) and answers with its page,
 which the person opens where they are. The redirect caught there, or Claude's code, goes back sealed, to that login

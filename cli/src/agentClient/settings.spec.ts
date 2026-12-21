@@ -24,7 +24,7 @@ function daemon(answer: (method: string, body: unknown) => { status: number; bod
   return { run, asked, out, err }
 }
 
-const OFF = { agentsStartAgents: false, pullRequestLine: false, agentMessages: false, agentMessagesHideSummary: false, agentsTellAgents: false, programsReply: false, switchAccounts: false }
+const OFF = { agentsStartAgents: false, pullRequestLine: false, agentMessages: false, agentMessagesHideSummary: false, agentsTellAgents: false }
 
 describe('harness settings', () => {
   it('lists the account\'s settings as this computer keeps them, every one off until turned on', async () => {
@@ -37,7 +37,6 @@ describe('harness settings', () => {
       'agent-messages              off  agents in your account message each other',
       'agent-messages-hide-summary off  the one-line summary of what a harness does is kept from a shared tab\'s other accounts',
       'programs-reply              off  a program acting for you may give more work to an idle harness of yours',
-      'switch-accounts             off  at a usage limit, agents move to the next account and carry on',
     ].join('\n')])
     expect(d.asked).toEqual([{ url: 'http://127.0.0.1:4321/api/agent-settings', method: 'GET', headers: { 'x-adapter-local': '1' }, body: undefined }])
     expect(SETTINGS_USAGE).toContain('experiments of your account, the same on each of its\ncomputers, and each off until you turn it on')
@@ -91,17 +90,6 @@ describe('harness settings', () => {
       expect(await d.run('agent-messages', 'off')).toBe(0)
       expect(await d.run()).toBe(0)
     }
-  })
-
-  it('has an agent ask before it turns switching accounts on, with the warning in the question (#5661)', async () => {
-    const d = daemon((method, body) => ({ status: 200, body: { ...OFF, ...(body as object), signedIn: true } }), { CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: 's' })
-    expect(await d.run('switch-accounts', 'on')).toBe(5)
-    expect(d.err.join('\n')).toContain('"May agents move to your next Claude Code or Codex account at a usage limit, and carry on? '
-      + 'The labs may treat this as avoiding their limits and lock the account."')
-    expect(d.asked).toEqual([])
-    expect(await d.run('switch-accounts', 'on', '--person-said-yes')).toBe(0)
-    expect(d.asked.at(-1)!.body).toEqual({ switchAccounts: true, byAgent: 'Claude Code' })
-    expect(await d.run('switch-accounts', 'off')).toBe(0)
   })
 
   it('turns one on for an agent once the person said yes, and says who did in what it sends', async () => {

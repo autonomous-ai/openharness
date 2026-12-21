@@ -41,8 +41,6 @@ computers, and each off until you turn it on:
                         (on hides it; it is shared while this is off)
   programs-reply        a program acting for you (not an agent) may give more work to an idle harness of yours in a
                         pane (harness reply), as you could by typing to it
-  switch-accounts       at a usage limit, agents move to the next Claude Code or Codex account and carry on. The
-                        labs may treat this as avoiding their limits and lock the account
 
 An agent turns one on only for the person: it asks them first, with its tool for asking them (Claude Code:
 AskUserQuestion; Codex: request_user_input) or in its reply, and adds ${PERSON_SAID_YES} once they said yes.
@@ -55,7 +53,6 @@ const ABOUT: Record<keyof AgentSettings, string> = {
   agentMessages: 'agents in your account message each other',
   agentMessagesHideSummary: 'the one-line summary of what a harness does is kept from a shared tab\'s other accounts',
   programsReply: 'a program acting for you may give more work to an idle harness of yours',
-  switchAccounts: 'at a usage limit, agents move to the next account and carry on',
 }
 
 export const SETTINGS_SIGNED_OUT = 'Signed out: these are experiments of your account. Sign in (harness login) to turn them on.'

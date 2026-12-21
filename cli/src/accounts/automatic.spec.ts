@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { AgentView } from '../core/api.js'
-import { TOOL_WATCH_MAX_AGENTS } from '../core/toolWatches.js'
-import { createAutomatic, QUEUE_MAX, type AutomaticDeps } from './automatic.js'
+import { createAutomatic, FOLLOWED_MAX, QUEUE_MAX, type AutomaticDeps } from './automatic.js'
 import type { Look } from './coreDoor.js'
 import type { Cooldown, Stop, SwitchEnd } from './types.js'
 
@@ -21,6 +20,8 @@ let agents: { row: AgentView; key: string | null }[]
 let looks: Record<string, Look | Error>, picked: Record<string, number>, limits: Cooldown[]
 let heard: Parameters<AutomaticDeps['turns']>[0], followed: string[], agentsFail: Error | null
 let automatic: ReturnType<typeof createAutomatic>
+/** What the account says of the setting when it is asked, before each move. */
+let stillOn: boolean
 
 const row = (agentId: string, over: Partial<AgentView> = {}): AgentView =>
   ({ agentId, engine: 'claude', active: true, model: 'claude-opus-5-5', sessionId: `s-${agentId}`, ...over }) as AgentView
@@ -78,6 +79,7 @@ function parts(over: Partial<AutomaticDeps> = {}): AutomaticDeps {
       heard = hear
       return { follow: (agentIds) => { followed = [...agentIds] } }
     },
+    stillOn: async () => stillOn,
     now: () => now,
     log: (line) => { logged.push(line) },
     ...over,
@@ -85,7 +87,7 @@ function parts(over: Partial<AutomaticDeps> = {}): AutomaticDeps {
 }
 
 beforeEach(() => {
-  now = NOW
+  now = NOW; stillOn = true
   asked = []; dropped = 0; taken = new Set(); logged = []; agents = []; looks = {}; picked = {}; limits = []; followed = []; agentsFail = null
   automatic = createAutomatic(parts())
 })
@@ -308,6 +310,17 @@ describe('the automatic setting', () => {
       expect([ids(), automatic.left('claude'), followed]).toEqual([['a'], 0, []])
     })
 
+    it('turned off on another computer: the account is asked before each move, and the rest stay', async () => {
+      agents = [on('a'), on('b'), on('c')]
+      cools()
+      await settle()
+      expect(ids()).toEqual(['a'])
+      stillOn = false
+      await done()
+      await settle()
+      expect([ids(), automatic.left('claude'), followed]).toEqual([['a'], 0, []])
+    })
+
     it('200 idle agents move one at a time, and how many are left counts down', async () => {
       agents = Array.from({ length: 200 }, (_, i) => on(`agent-${i}`))
       cools()
@@ -322,22 +335,22 @@ describe('the automatic setting', () => {
       expect([asked.length, automatic.left('claude')]).toEqual([200, 0])
     })
 
-    it(`keeps ${QUEUE_MAX} at most, follows the turns of ${TOOL_WATCH_MAX_AGENTS} of them, and says how many it left out`, async () => {
+    it(`keeps ${QUEUE_MAX} at most, follows the turns of ${FOLLOWED_MAX} of them, and says how many it left out`, async () => {
       agents = Array.from({ length: QUEUE_MAX + 5 }, (_, i) => on(`agent-${i}`))
       looks = Object.fromEntries(agents.map(({ row: { agentId } }) => [agentId, WORKING]))
       cools()
       await settle()
-      expect([automatic.left('claude'), followed.length, logged]).toEqual([QUEUE_MAX, TOOL_WATCH_MAX_AGENTS, ['[accounts] automatic · 5 agents left out']])
+      expect([automatic.left('claude'), followed.length, logged]).toEqual([QUEUE_MAX, FOLLOWED_MAX, ['[accounts] automatic · 5 agents left out']])
       // The turns of one that comes into the window may have ended before it: it is looked at again.
       looks['agent-0'] = IDLE
       heard.ended('agent-0')
       await settle()
       await done()
-      expect(followed).toContain(`agent-${TOOL_WATCH_MAX_AGENTS}`)
-      looks[`agent-${TOOL_WATCH_MAX_AGENTS}`] = IDLE
+      expect(followed).toContain(`agent-${FOLLOWED_MAX}`)
+      looks[`agent-${FOLLOWED_MAX}`] = IDLE
       heard.caughtUp()
       await settle()
-      expect(ids()).toEqual(['agent-0', `agent-${TOOL_WATCH_MAX_AGENTS}`])
+      expect(ids()).toEqual(['agent-0', `agent-${FOLLOWED_MAX}`])
     })
 
     it('a line to the daemon that is back looks at every busy one again', async () => {

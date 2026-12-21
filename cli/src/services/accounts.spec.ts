@@ -10,11 +10,9 @@ import type { AgentLife, AgentView, Asker, CoreApi, ServiceRequests } from '../c
 import { harnessPath } from '../config/harnessHome.js'
 import { isAdded, signInOver } from '../lib/addingAccount.js'
 import type { SignInStands } from '../lib/engineSignIn.js'
-import { agentSettingsPath } from '../lib/agentSettings.js'
 import { LINKED_FILE, profileId } from '../lib/claudeHomes.js'
 import { linkClaudeProfile } from '../lib/claudeProfiles.js'
 import { createFrameParts } from '../core/frameParts.js'
-import { setAgentSettingsForTest, signedOutForTest } from '../testing/agentSettings.js'
 import { fakeCore } from '../testing/fakeCore.js'
 import { PRODUCT_USAGE_ACCOUNT_METRICS } from '../lib/productUsageContract.js'
 import { answers, silentDisk } from '../testing/silentDisk.js'
@@ -55,6 +53,8 @@ const HERE: Asker = { local: true, owner: true }
 const AWAY: Asker = { local: false, owner: true, accountOwner: true }
 
 let root = '', home = '', now = NOW
+/** What the account says of the automatic setting, as the daemon serves it. */
+let switchOn = false
 let logged: string[] = []
 /** The product counts asked for, in order. */
 let counted: string[] = []
@@ -71,7 +71,7 @@ beforeEach(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), 'accounts-service-')))
   home = join(root, 'home')
   mkdirSync(home); mkdirSync(join(root, 'data'), { mode: 0o700 })
-  now = NOW; logged = []; counted = []; real.elsewhere = async () => false; people = {}; usage = {}; asked = []; stands = 'none'
+  now = NOW; switchOn = false; logged = []; counted = []; real.elsewhere = async () => false; people = {}; usage = {}; asked = []; stands = 'none'
   other = { sent: [], answer: null }
   for (const level of ['log', 'info', 'warn', 'error'] as const) vi.spyOn(console, level).mockImplementation((...line) => { logged.push(line.map(String).join(' ')) })
 })
@@ -135,7 +135,7 @@ function started(over: Partial<AccountsDeps> = {}, machineId = '', put?: CoreApi
       },
     } }),
     {
-      home, now: () => now, env: async () => ({ PATH: '' }), shellAnswers: async () => true,
+      home, now: () => now, env: async () => ({ PATH: '' }), shellAnswers: async () => true, switchAccounts: async () => switchOn,
       identities: { read: async (account, fresh = false) => {
         asked.push([nameOf(account), fresh])
         return people[nameOf(account)] ?? { state: 'out' }
@@ -331,14 +331,12 @@ describe('where new agents start', () => {
   })
 
   describe('with the automatic setting (#5661)', () => {
-    const dataDir = () => join(root, 'data')
     const limit = (key: string) => ({ engine: 'claude', key, window: 'five_hour', until: now + HOUR, hitAt: now })
-    afterEach(() => { signedOutForTest() })
     /** `work` in use, `spare` after it, both signed in and read. */
     const two = async (on: boolean): Promise<Service> => {
       link('work'); link('spare')
       people = { work: signedIn(X), spare: signedIn(Y) }
-      setAgentSettingsForTest(dataDir(), { switchAccounts: on })
+      switchOn = on
       const service = started()
       await service.ask('accounts_update', { engine: 'claude', action: 'use', id: idOf('work') })
       await list(service)
@@ -2320,9 +2318,7 @@ describe('an agent that stops at its limit', () => {
     })
 
     describe('by the automatic setting', () => {
-      const dataDir = () => join(root, 'data')
-      beforeEach(() => { setAgentSettingsForTest(dataDir(), { switchAccounts: true }) })
-      afterEach(() => { signedOutForTest() })
+      beforeEach(() => { switchOn = true })
       const autoEnds = () => counted.filter((metric) => metric.startsWith('account_switch_'))
       /** It stops at its limit, and its row has said something since. */
       const stopsThere = async (): Promise<string> => {
@@ -2332,13 +2328,9 @@ describe('an agent that stops at its limit', () => {
         return service.published[0][1].accountState.stop
       }
 
-      it.each<[string, () => void]>([
-        ['off', () => { setAgentSettingsForTest(dataDir(), { switchAccounts: false }) }],
-        ['not there', () => { rmSync(agentSettingsPath(dataDir())) }],
-        ['unreadable', () => { writeFileSync(agentSettingsPath(dataDir()), '{ not json') }],
-        ["another account's", () => { setAgentSettingsForTest(dataDir(), { switchAccounts: true }); signedOutForTest() }],
-      ])('%s: the agent at its limit has its choice, and nothing moves', async (_, given) => {
-        given()
+      // Off also where the account can't be asked, or is another's (accounts/setting.spec.ts).
+      it('off: the agent at its limit has its choice, and nothing moves', async () => {
+        switchOn = false
         await offeredOne()
         await settled()
         expect([last(), restarts, autoEnds()]).toEqual([offered(), [], []])
@@ -2465,42 +2457,20 @@ describe('an agent that stops at its limit', () => {
         it('none moves for a limit of another account, nor with the setting off', async () => {
           await crew()
           await service.ask('accounts_sync', { at: Date.now(), cooldowns: [limitOf(Y)] }, AWAY)
-          setAgentSettingsForTest(dataDir(), { switchAccounts: false })
+          switchOn = false
           await service.ask('accounts_sync', { at: Date.now(), cooldowns: [limitOf(X)] }, AWAY)
           await settled()
           expect([restarts, await left()]).toEqual([[], 0])
         })
 
-        it('turned off midway: the one that restarts ends there, and the rest stay', async () => {
-          let go!: () => void, changed!: () => void
-          hold = new Promise((resolve) => { go = resolve })
-          await crew({ watchSetting: (_path, heard) => { changed = heard; return () => {} } })
-          await service.ask('accounts_sync', { at: Date.now(), cooldowns: [limitOf(X)] }, AWAY)
-          await soon(() => expect(restarts).toHaveLength(1))
-          setAgentSettingsForTest(dataDir(), { switchAccounts: false })
-          changed()
-          go()
-          await soon(() => expect(service.published).toContainEqual(moved(1)))
-          await settled()
-          expect([restarts.length, await left()]).toEqual([1, 0])
-        })
-
-        it('a setting file that wasn\'t there as it starts is watched once it is found on, so that turning it off then is heard', async () => {
-          rmSync(agentSettingsPath(dataDir()))
+        it('turned off midway, here or on another computer: the one that restarts ends there, and the rest stay', async () => {
           let go!: () => void
           hold = new Promise((resolve) => { go = resolve })
-          const watches: { heard: () => void; closed: boolean }[] = []
-          await crew({ watchSetting: (_path, heard) => {
-            const its = { heard, closed: false }
-            watches.push(its)
-            return () => { its.closed = true }
-          } })
-          setAgentSettingsForTest(dataDir(), { switchAccounts: true })
+          await crew()
           await service.ask('accounts_sync', { at: Date.now(), cooldowns: [limitOf(X)] }, AWAY)
           await soon(() => expect(restarts).toHaveLength(1))
-          expect(watches.map(({ closed }) => closed)).toEqual([true, false])
-          setAgentSettingsForTest(dataDir(), { switchAccounts: false })
-          watches[1].heard()
+          // Nothing tells this computer: the account is asked before the next move.
+          switchOn = false
           go()
           await soon(() => expect(service.published).toContainEqual(moved(1)))
           await settled()

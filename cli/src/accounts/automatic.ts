@@ -27,6 +27,8 @@ import type { AccountEngine, Cooldown, Stop } from './types.js'
 
 /** How many agents wait to be moved at most: as many as the store keeps anything of (store.ts). */
 export const QUEUE_MAX = 256
+/** How many of those that wait are followed for their turn ends at most: as many as one line of the daemon's follows. */
+export const FOLLOWED_MAX = TOOL_WATCH_MAX_AGENTS
 /** How many limits and stops are remembered as acted on: as many as the store keeps. */
 const LIMITS_MAX = 64
 const STOPS_MAX = 256
@@ -43,6 +45,9 @@ export interface AutomaticDeps {
   pickedAt(agentId: string): number
   /** Follows the ends of those agents' turns, by one line for all (turns.ts). */
   turns(hear: { ended(agentId: string): void; rests(agentId: string): void; caughtUp(): void }): { follow(agentIds: readonly string[]): void }
+  /** Whether the setting is on still, as the account says now: it can be turned off on another computer, and nothing tells this
+   *  one, so it is asked before each silent move. Never rejects. */
+  stillOn(): Promise<boolean>
   now(): number
   log(line: string): void
 }
@@ -102,7 +107,7 @@ export function createAutomatic(deps: AutomaticDeps): {
 
   /** Each that waits is followed from when it is put in line, so that no turn of it ends unheard between a look and the follow. */
   function follow(): void {
-    const next = [...waiting.keys()].slice(0, TOOL_WATCH_MAX_AGENTS)
+    const next = [...waiting.keys()].slice(0, FOLLOWED_MAX)
     for (const agentId of next) if (!followed.has(agentId)) unconfirmed.add(agentId)
     for (const agentId of unconfirmed) if (!next.includes(agentId)) unconfirmed.delete(agentId)
     followed = new Set(next)
@@ -158,6 +163,8 @@ export function createAutomatic(deps: AutomaticDeps): {
     leave(agentId)
     // It is no longer the agent of that row.
     if (look.state === 'unknown') return
+    if (!await deps.stillOn()) return off()
+    if (!isOn) return
     const taken = switcher.ask({ row: found.row, stop: null, to: null, by: 'auto', mayEnd: 0 })
     if (!('error' in taken)) await asked(agentId, engine, taken.ended)
   }
@@ -204,14 +211,18 @@ export function createAutomatic(deps: AutomaticDeps): {
     for (const [agentId, { limit }] of waiting) if (limit.until <= at) leave(agentId)
   }
 
+  function off(): void {
+    if (!isOn) return
+    isOn = false
+    waiting.clear()
+    follow()
+    switcher.dropAutomatic()
+  }
+
   return {
     on(value) {
-      if (value === isOn) return
-      isOn = value
-      if (value) return
-      waiting.clear()
-      follow()
-      switcher.dropAutomatic()
+      if (!value) return off()
+      isOn = true
     },
     stop(row, stop) {
       const { agentId } = row
