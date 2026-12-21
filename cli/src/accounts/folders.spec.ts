@@ -1,6 +1,6 @@
 import {
   chmodSync,
-  existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync,
+  existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, delimiter, dirname, join } from 'node:path'
@@ -345,12 +345,17 @@ describe('a folder made that nobody signed in to, taken away', () => {
     writeFileSync(join(mine, 'mine.md'), 'Mine.')
     mkdirSync(join(home, `.${engine}`, 'skills'), { recursive: true })
     symlinkSync(mine, join(home, `.${engine}`, 'skills', 'linked'), 'junction')
+    const theirs = join(home, `.${engine}`)
+    const before = readdirSync(theirs, { recursive: true }).sort()
     const account = await adding(engine)
     expect(readFileSync(join(account.home, 'skills', 'linked', 'mine.md'), 'utf8')).toBe('Mine.')
+    // Claude Code's is System default's own skills folder, linked whole (#5844).
+    expect(lstatSync(join(account.home, 'skills')).isSymbolicLink()).toBe(engine === 'claude')
     expect(existsSync(setupRecord(account))).toBe(true)
     await take(account)
     expect([there(engine), added(engine), existsSync(setupRecord(account))]).toEqual([[], [], false])
     expect(readFileSync(join(mine, 'mine.md'), 'utf8')).toBe('Mine.')
+    expect(readdirSync(theirs, { recursive: true }).sort()).toEqual(before)
     await store.look()
     expect([added(engine), newStore().list(engine).length]).toEqual([[], 1])
     // Nothing is known of it, so the next one starts as if it had never been.
