@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -5,7 +6,7 @@ import { WebSocketServer, type RawData, type WebSocket as ServerSocket } from 'w
 
 import { DeviceLine } from './deviceLine.js'
 import { realTimer, VoiceSegments, type SegmentTimer, type SegmentTranscriber, type Transcription } from './voiceSegments.js'
-import { VoiceStream } from './voiceStream.js'
+import { AGAIN_MAX_BYTES, AGAIN_MAX_SECONDS, VoiceStream } from './voiceStream.js'
 
 /** Bytes in one second of 16 kHz mono 16-bit audio. */
 const SECOND = 32_000
@@ -77,7 +78,7 @@ interface Call { pcm: Buffer; signal: AbortSignal; fallback: boolean; resolve(te
 
 /** A stream at 16 kHz in English unless told otherwise, against a fake backend; its timers fire when the test says, its
  *  clock moves when the test moves it, and its batch transcriber answers when the test settles `calls[i]`. */
-async function setup(options: { lang?: string; refusals?: number[]; dialUrl?: string } = {}) {
+async function setup(options: { lang?: string; rate?: number; refusals?: number[]; dialUrl?: string } = {}) {
   const backend = await fakeBackend(options.refusals)
   const tokens = vi.fn(async (opts?: { force?: boolean; failedToken?: string }) => opts?.force ? 'token-2' : 'token-1')
   const timeouts = new Set<Timeout>()
@@ -92,7 +93,7 @@ async function setup(options: { lang?: string; refusals?: number[]; dialUrl?: st
   }))
   const lines: string[] = []
   const stream = new VoiceStream({
-    rate: 16_000, lang: options.lang ?? 'en', timer, now: () => clock, transcribe,
+    rate: options.rate ?? 16_000, lang: options.lang ?? 'en', timer, now: () => clock, transcribe,
     dial: { url: options.dialUrl ?? `${backend.url}?lang=${options.lang ?? 'en'}&sr=16000&autonomousEnv=prod`, token: tokens },
     log: (line) => lines.push(line),
   })
@@ -476,18 +477,45 @@ describe('VoiceStream: when the stream fails', () => {
     expect(calls[0]!.signal.aborted).toBe(true)
   })
 
-  it('a clip over 60 s with a whole empty done is not sent again', async () => {
-    const { stream, peer, calls } = await setup()
-    const p = await peer()
+  /** A stream that heard no words in `seconds` of a voice at `rate`. */
+  const unheard = async (seconds: number, rate = 16_000) => {
+    const t = await setup({ rate })
+    const p = await t.peer()
     p.ready()
-    const second = hum(1, 3000)
-    for (let i = 0; i < 61; i++) for (const f of frames(second, 8_000)) stream.push(f)
-    const finished = stream.finish()
-    await vi.waitFor(() => expect(p.types()).toEqual(['finalize']))
+    const second = Buffer.alloc(rate * 2, 7)
+    for (let i = 0; i < seconds; i++) for (const f of frames(second, 8_000)) t.stream.push(f)
+    const finished = t.stream.finish()
+    await vi.waitFor(() => expect(p.types()).toEqual(['finalize']), 10_000)
     p.say({ type: 'done', text: '', ms: 100 })
     await expect(finished).resolves.toBe('')
+    return t
+  }
+
+  it.each([61, 305])('a talk of %i s the stream heard no words in goes whole to the fallback', async (seconds) => {
+    const { stream, calls } = await unheard(seconds)
+    const again = stream.again(10_000)
+    expect(calls.map((call) => [call.pcm.length, call.fallback])).toEqual([[seconds * SECOND, true]])
+    calls[0]!.resolve('a long talk')
+    await expect(again).resolves.toEqual({ text: 'a long talk', end: 'answered' })
+  }, 30_000)
+
+  it.each([
+    ['longer than its 305 s', 306, 16_000],
+    ['longer than its 305 s at a low rate', 306, 8_000],
+    ['larger than its bytes at a high rate', 102, 48_000],
+  ])('a talk %s, which the backend\'s fallback would not take, is not sent again', async (_, seconds, rate) => {
+    const { stream, calls } = await unheard(seconds, rate)
     expect(stream.again(10_000)).toBeUndefined()
     expect(calls).toEqual([])
+  }, 30_000)
+
+  it('the clips it sends again are the ones the backend\'s fallback takes', () => {
+    const route = readFileSync(new URL('../../../backend/src/routes/voice.ts', import.meta.url), 'utf8')
+    const number = (text: string | undefined) => Number(text?.replaceAll('_', ''))
+    expect(number(/^const FALLBACK_MAX_MS = ([\d_]+)$/m.exec(route)?.[1])).toBe(AGAIN_MAX_SECONDS * 1000)
+    // Its bytes past the header's room, which the WAV's header fits in.
+    const bytes = /^const FALLBACK_MAX_BYTES = (\d+) \* ([\d_]+) \* (\d+) \+ 64 \* 1024$/m.exec(route)
+    expect(number(bytes?.[1]) * number(bytes?.[2]) * number(bytes?.[3])).toBe(AGAIN_MAX_BYTES)
   })
 
   it.each([
