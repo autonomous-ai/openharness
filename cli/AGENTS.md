@@ -173,6 +173,10 @@ sessions to the owner's other machines, the Share relay for a harness shared wit
     (`src/engines/kit/transcriptOpen.ts`): one that is not a regular file is not read, and not watched
     (`guardTranscripts`, `src/lib/pathToWatch.ts`, on a private member of chokidar: its spec fails when an upgrade loses it).
     `transcriptOpen.guard.spec.ts` lists the files and functions that read one, and the few whose opens keep flags of their own.
+11. **A hook and a command agents run end by themselves:** they set `process.exitCode` and return, or call
+    `endHere` (`src/lib/processEnd.ts`), never `process.exit`, which can hang Node for good (nodejs/node#54918, #5784).
+    `src/architecture.processExit.spec.ts` lists each file that still calls it, with its count and why; the list only
+    shrinks, and `endHere` is called only from `cli.ts`, `config/loadEnv.ts` and `lib/commandFailure.ts`.
 
 ## Commands
 
