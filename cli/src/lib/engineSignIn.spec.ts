@@ -10,7 +10,7 @@ import { writeExecutable } from '../testing/executableFixture.js'
 import { alive } from '../testing/spawnedRuns.js'
 import { ADDING, onSignInOver } from './addingAccount.js'
 import { browserPageOf, deviceSignInOf, engineExecutable, EngineSignIns, finishFirstRun, loopbackRedirectOf, printedSignInPageOf, SIGN_IN_PINS,
-  signInPage, startEngineLogin, trustHarnessFolder, type EngineLogin, type LoginAt, type SignInEngine } from './engineSignIn.js'
+  OPAQUE_PAGE_WAIT_MS, signInPage, startEngineLogin, trustHarnessFolder, type EngineLogin, type LoginAt, type SignInEngine } from './engineSignIn.js'
 
 // A person's own engine is named by neither, and no file of Harness's environment fills them as a module loads it.
 vi.hoisted(() => { process.env.HARNESS_ENV_FILE = process.env.DOTENV_CONFIG_PATH = process.env.CLAUDE_PATH = process.env.CODEX_PATH = '' })
@@ -342,6 +342,26 @@ describe('Claude Code signed in from Chat UI', () => {
     expect(f.end).not.toHaveBeenCalled()
   })
 
+  // #5844: Claude Code 2.1.353 on a MacBook Pro printed its opaque page at 0.1 s and handed BROWSER its page at 3.6 s
+  // (a throwaway home, signed in to nothing). The opaque page is never sent alone, so it waits for that one.
+  it('waits for the page BROWSER is handed seconds after the opaque one, as on a MacBook Pro', async () => {
+    logged.length = 0
+    let local: string | null = null
+    const f = fakeLogin(null)
+    const login = { ...f.login, page: () => local }
+    let now = 0
+    const signIns = signInsOf(() => login, vi.fn(), () => now)
+    await signIns.read({ operationId: 'op1', engine: 'claude' })
+    f.child.stdout.write(OPAQUE_OUTPUT)
+    await tick()
+    now = 3_500
+    expect(await signIns.read({ operationId: 'op1', engine: 'claude' })).toMatchObject({ state: 'starting' })
+    local = LOCAL_PAGE
+    now = 3_600
+    expect(await signIns.read({ operationId: 'op1', engine: 'claude' })).toEqual({ ok: true, state: 'page', url: LOCAL_PAGE, codeUrl: OPAQUE_PAGE })
+    expect(logged).toEqual([])
+  })
+
   it('refuses the opaque page when BROWSER was handed nothing, naming neither page', async () => {
     logged.length = 0
     const f = fakeLogin(null)
@@ -350,8 +370,9 @@ describe('Claude Code signed in from Chat UI', () => {
     await signIns.read({ operationId: 'op1', engine: 'claude' })
     f.child.stdout.write(OPAQUE_OUTPUT)
     await tick()
+    now = OPAQUE_PAGE_WAIT_MS - 1
     expect(await signIns.read({ operationId: 'op1', engine: 'claude' })).toMatchObject({ state: 'starting' })
-    now = 5_000
+    now = OPAQUE_PAGE_WAIT_MS
     const answer = await signIns.read({ operationId: 'op1', engine: 'claude' })
     expect(answer).toEqual({ error: 'SIGN_IN_FAILED', detail: 'That sign-in page isn\'t Claude\'s. Try again.' })
     expect(f.end).toHaveBeenCalledTimes(1)
