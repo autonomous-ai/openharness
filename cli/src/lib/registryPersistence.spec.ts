@@ -479,6 +479,22 @@ describe('a release renames the lock aside, then removes that folder', () => {
       expect(lockEntries()).toEqual(['registry.json.lock'])
     })
 
+  // An older build publishes its lock as an empty folder, then writes its owner: one made in that gap has no owner yet,
+  // and is new, so it goes back to its writer too.
+  it("an older build's lock made just before the move, its owner not yet written, is left to that writer", async () => {
+    ownerless()
+    let replaced = false
+    interleave.rename = from => {
+      if (from === lock && !replaced) { replaced = true; rmSync(lock, { recursive: true }); mkdirSync(lock, { mode: 0o700 }) }
+    }
+    const apply = vi.fn(async () => {})
+    expect(await registryFileLock(directory, deadline(300), apply).catch(error => error)).toBeInstanceOf(Error)
+    expect(replaced).toBe(true)
+    expect(apply).not.toHaveBeenCalled()
+    expect(lockEntries()).toEqual(['registry.json.lock'])
+    expect(readdirSync(lock)).toEqual([])
+  })
+
   // Windows on FAT can give a file renamed to a longer name another file id, so the folder moved is told by its owner.
   it('a lock its move gives another file id, as FAT does, is released', async () => {
     interleave.statSync = (path, value) => movedAt(path) ? withIno(value, LARGE_INO) : value
