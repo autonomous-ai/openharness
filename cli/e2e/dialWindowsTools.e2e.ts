@@ -233,32 +233,21 @@ describe('the Windows dial tools', () => {
           run('cmd.exe', ['/d', '/s', '/c', ${JSON.stringify(`"${shows('left')}"`)}])
         }, 50)
       }`)
-    /** What [work] showed: the windows of ours, and the lines logged of the others. */
-    const watched = async (work: () => Promise<void>): Promise<{ ours: string; logged: string[] }> => {
-      log.mockClear()
-      const ours = await consoleWindowsDuring(dir, work)
-      return { ours, logged: log.mock.calls.flat().map(String) }
-    }
-    /** Ours, by [programs]; where Windows Terminal shows it, unknown and logged. */
-    const oursOr = (programs: string) => new RegExp(`^(\\w+ of ${programs}|\\[windows\\] unknown: ${TERMINAL})$`, 'im')
     try {
-      const seen = await watched(async () => { cmd(shows('seen')); await ended('seen') })
-      expect(seen.ours || seen.logged.join('\n')).toMatch(oursOr(String.raw`ping\.exe < cmd\.exe < node\.exe`))
-      const left = await watched(async () => {
+      expect(await consoleWindowsDuring(dir, async () => { cmd(shows('seen')); await ended('seen') }))
+        .toMatch(new RegExp(`^(\\w+ of ping\\.exe < cmd\\.exe < node\\.exe|${TERMINAL})$`, 'im'))
+      expect(await consoleWindowsDuring(dir, async () => {
         spawn(process.execPath, ['left.cjs', 'first'], { cwd: dir, detached: true, stdio: 'ignore' }).unref()
         await ended('left')
-      })
-      expect(left.ours || left.logged.join('\n')).toMatch(oursOr(String.raw`ping\.exe < cmd\.exe < node\.exe < node\.exe < node\.exe`))
-      expect((await watched(async () => { cmd(shows('hidden'), { windowsHide: true }); await ended('hidden') })).ours).toBe('')
-      const theirs = await watched(async () => {
+      })).toMatch(new RegExp(`^(\\w+ of ping\\.exe < cmd\\.exe < node\\.exe < node\\.exe < node\\.exe|${TERMINAL})$`, 'im'))
+      expect(await consoleWindowsDuring(dir, async () => { cmd(shows('hidden'), { windowsHide: true }); await ended('hidden') })).toBe('')
+      log.mockClear()
+      const theirs = await consoleWindowsDuring(dir, async () => {
         expect(await runPowershellAsync(create, { LINE: `cmd.exe /d /c "${shows('theirs')}"`, DIR: dir }, 60_000)).toMatchObject({ status: 0, stderr: '' })
         await ended('theirs')
       })
-      expect(theirs.ours).toBe('')
-      // It names its starters; or Windows Terminal shows it, which names none: unknown. Not logged at all, it was taken for
-      // ours as Windows Terminal showed it (#5779, x64).
-      expect(theirs.logged).toContainEqual(expect.stringMatching(
-        new RegExp(String.raw`^\[windows\] (not ours: \w+ of cmd\.exe < WmiPrvSE\.exe < svchost\.exe < services\.exe|unknown: ${TERMINAL})$`, 'i')))
+      for (const each of theirs.split('\n').filter(Boolean)) expect(each).toMatch(new RegExp(`^${TERMINAL}$`, 'i'))
+      expect(log.mock.calls.flat()).toEqual([expect.stringMatching(/^\[windows\] not ours: \w+ of cmd\.exe < WmiPrvSE\.exe < svchost\.exe < services\.exe$/i)])
     } finally {
       log.mockRestore()
       rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
