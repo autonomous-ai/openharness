@@ -549,7 +549,7 @@ class _Window {
   Finder inRow(String id, String text) =>
       find.descendant(of: row(id), matching: find.textContaining(text));
 
-  /// [engine]'s own `Add account` on [computer], then `Sign in`.
+  /// [engine]'s own `Add account` on [computer], which begins its sign-in.
   Future<void> add(String engine, {required String on}) async {
     await tap(
       find
@@ -558,16 +558,6 @@ class _Window {
             matching: find.text('Add account'),
           )
           .at(engine == 'claude' ? 0 : 1),
-    );
-    await tap(
-      find
-          .descendant(
-            of: find.byWidgetPredicate(
-              (each) => '${each.runtimeType}' == 'AppMenuItem',
-            ),
-            matching: find.text('Sign in'),
-          )
-          .first,
     );
   }
 
@@ -1470,9 +1460,7 @@ void main() {
         (
           'pressed something else',
           (window) async {
-            await window.tap(find.text('Add account').first);
-            await window.tester.sendKeyEvent(LogicalKeyboardKey.escape);
-            await window.settle();
+            await window.tap(find.byTooltip('Refresh System default').first);
           },
         ),
         (
