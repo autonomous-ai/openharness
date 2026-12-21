@@ -75,8 +75,12 @@ let signedIn: Map<string, Identity | Error>
 let usage: Map<string, (() => Promise<UsageWindow[] | null>) | undefined>
 /** The last readings, by key, and the limits other computers were told of. */
 let readings: Map<string, UsageWindow[]>
+/** The accounts that are being added, by id. */
+let adding: Set<string>
 let told: string[]
 let changed: string[]
+/** How each agent's switch was told to stand as it changed, each once in a row. */
+let stands: string[]
 let ends: [AccountEngine, SwitchBy, string][]
 /** Each record as it was saved. One whose step is in [unsaved] isn't: that disk is full, or fails as it says. */
 let saved: SwitchRecord[]
@@ -278,7 +282,7 @@ async function open(): Promise<void> {
   await store.look().catch(() => {})
   const real = store
   const deps: SwitchDeps = {
-    store: { ...real, saveSwitch: async (record) => {
+    store: { ...real, list: (engine) => real.list(engine).map((each) => adding.has(each.id) ? { ...each, adding: true } : each), saveSwitch: async (record) => {
       did.calls.push(`saved ${record.step}${record.said ? ' said' : ''}`)
       const fails = unsaved.get(record.said ? 'said' : record.step)
       if (fails) throw fails
@@ -317,8 +321,13 @@ async function open(): Promise<void> {
     cooled: (entries) => { told.push(...entries.map(({ key, window }) => `${key} ${window}`)) },
     dataDir: data, home, env, now: () => now,
     log: (text) => { logged.push(text) },
-    changed: (agentId) => { changed.push(agentId) },
+    changed: (agentId) => {
+      changed.push(agentId)
+      const its = `${agentId} ${switcher.state(agentId)?.show} ${switcher.waits(agentId)}`
+      if (its !== stands.at(-1)) stands.push(its)
+    },
     ended: (...end) => { ends.push(end) },
+    stays: (from, to, why) => ['draft', 'unsure', 'lab_refused'].includes(why) ? null : `Still on ${nameOf(from)}: ${to ? nameOf(to) : 'gone'} ${why}`,
   }
   switcher = createSwitcher(deps)
 }
@@ -370,7 +379,7 @@ beforeEach(() => {
   mkdirSync(data, { mode: 0o700 })
   now = NOW
   Object.assign(did, { calls: [], copying: () => undefined, preparing: () => undefined, dropping: () => undefined, listing: () => undefined })
-  signedIn = new Map(); usage = new Map(); readings = new Map(); told = []; changed = []; ends = []; saved = []; unsaved = new Map()
+  signedIn = new Map(); usage = new Map(); readings = new Map(); adding = new Set(); told = []; changed = []; stands = []; ends = []; saved = []; unsaved = new Map()
   agents = new Map(); heard = new Set(); watching = 0; restarts = []; said = []; instead = []; saying = []; logged = []; held = false; broken = null; dying = async () => {}
   for (const level of ['log', 'info', 'warn', 'error'] as const) vi.spyOn(console, level).mockImplementation(() => {})
   // The disk keeps its own time: no test waits for the clock.
@@ -394,6 +403,7 @@ describe('an agent at its limit', () => {
     const taken = ask()
     expect(taken).toEqual({ state: 'moving', ended: expect.any(Promise) })
     expect(switcher.state('agent-1')).toMatchObject({ show: 'moving', stop: STOP })
+    expect([switcher.by('agent-1'), switcher.by('agent-2')]).toEqual(['tap', null])
     expect(await (taken as { ended: Promise<string> }).ended).toBe('done')
     expect(did.calls).toEqual([
       'saved waiting', 'closeLimitMenu', 'settled', 'identity b', 'usage b', 'setup', 'saved copying', 'files', 'copy', 'identity b', 'saved restarting', 'restart',
@@ -548,6 +558,13 @@ describe('the account an automatic switch goes to', () => {
     signedIn.set('b', who)
     expect(await taken()).toBe('c')
     expect(existsSync(join(folder('b'), 'projects'))).toBe(false)
+  })
+
+  it('is never one that is being added, though its sign-in is there by now', async () => {
+    await start('b', 'c')
+    agent()
+    adding.add(id('b'))
+    expect(await taken()).toBe('c')
   })
 
   it('is none when each other is signed out, and the row says when the first limit ends', async () => {
@@ -1524,6 +1541,88 @@ describe('two at once', () => {
     expect(said).toHaveLength(6)
   })
 
+  it.each<[SwitchBy, object, 'moving' | 'waiting']>([
+    ['tap', {}, 'moving'], ['auto', {}, 'moving'], ['agent', { named: true }, 'moving'], ['agent', { named: true, self: true }, 'waiting'],
+  ])('one by %s %o that waits behind another is shown as ever, and has touched nothing until it goes to its account', async (by, over, show) => {
+    await start('b')
+    const { first, held } = busyWith()
+    agent()
+    await until(held.begun)
+    expect(switcher.waits('agent-9')).toBe(null)
+    const copying = gate()
+    const { state, ended } = take({ by, ...(by === 'auto' ? {} : { to: account('b') }), ...over })
+    expect([state, switcher.state('agent-1')?.show, switcher.waits('agent-1')]).toEqual([show, show, 'queue'])
+    did.copying = copying.wait
+    changed.length = 0
+    held.go()
+    await first
+    await until(copying.begun)
+    expect([switcher.state('agent-1')?.show, switcher.waits('agent-1')]).toEqual(['moving', null])
+    // Whoever tells of it is told.
+    expect(changed).toContain('agent-1')
+    copying.go()
+    expect(await ended).toBe('done')
+    expect(switcher.waits('agent-1')).toBe(null)
+  })
+
+  it('one that waited for its turn\'s end stands in the queue from that very moment, and whoever tells of it is told', async () => {
+    await start('b')
+    agent('agent-1', { lines: '' })
+    does(WORKING)
+    const { ended } = take({ to: account('b'), named: true, stop: null })
+    await until(() => switcher.state('agent-1')?.show === 'waiting')
+    expect(stands).toEqual(['agent-1 moving queue', 'agent-1 waiting turn'])
+    const { first, held } = busyWith()
+    await until(held.begun)
+    write(line('assistant', 'done', now))
+    does(IDLE)
+    stands = []
+    switcher.turnEnded(rowOf(), false)
+    expect(stands).toEqual(['agent-1 waiting queue'])
+    held.go()
+    await first
+    expect(await ended).toBe('done')
+    expect(stands.filter((each) => each.startsWith('agent-1'))).toEqual(['agent-1 waiting queue', 'agent-1 moving null', 'agent-1 moved null'])
+  })
+
+  it('one that comes to its turn in the queue as its agent works again waits for that turn\'s end', async () => {
+    await start('b')
+    agent('agent-1', { lines: '' })
+    does(WORKING)
+    const { ended } = take({ to: account('b'), named: true, stop: null })
+    await until(() => switcher.state('agent-1')?.show === 'waiting')
+    stands = []
+    switcher.rests('agent-1')
+    await until(() => stands.length === 2)
+    expect(stands).toEqual(['agent-1 waiting queue', 'agent-1 waiting turn'])
+    switcher.cancel('agent-1')
+    expect(await ended).toBe('refused')
+  })
+
+  /** One picked by name whose agent works again just as the core is to restart it; [then], as that is on the disk. */
+  async function worksAgain(then: () => void): Promise<{ ended: Promise<string> }> {
+    await start('b')
+    agent()
+    let records = 0
+    dying = async (step) => { if (step === 'waiting' && ++records === 2) then() }
+    instead = [async () => { does(WORKING); return { refused: 'working' } }]
+    return take({ to: account('b'), named: true, stop: null })
+  }
+
+  it('one whose agent works again before it was closed waits for that turn\'s end, as one that moves no more', async () => {
+    const { ended } = await worksAgain(() => {})
+    await until(() => switcher.state('agent-1')?.show === 'waiting')
+    expect(stands).toEqual(['agent-1 moving queue', 'agent-1 moving null', 'agent-1 waiting turn'])
+    switcher.cancel('agent-1')
+    expect(await ended).toBe('refused')
+  })
+
+  it('and stands in the queue again when that turn is over by then, which is told', async () => {
+    const { ended } = await worksAgain(() => { does(IDLE); switcher.rests('agent-1') })
+    expect(await ended).toBe('done')
+    expect(stands).toEqual(['agent-1 moving queue', 'agent-1 moving null', 'agent-1 moving queue', 'agent-1 moving null', 'agent-1 moved null'])
+  })
+
   it('a tap takes the place of an automatic one that waits for its turn', async () => {
     await start('b')
     const { first, held } = busyWith()
@@ -1755,6 +1854,7 @@ describe('an agent at work that was picked an account for', () => {
     const { ended } = take(pick())
     await waits()
     expect(switcher.state('agent-1')).toEqual({ show: 'waiting', from: id('default'), to: id('b') })
+    expect(switcher.waits('agent-1')).toBe('turn')
     expect(store.switches(now)).toMatchObject([{ agentId: 'agent-1', step: 'waiting', named: true, to: id('b') }])
     expect(await take({ row: agent('agent-2', { n: 2 }) }).ended).toBe('done')
     untouched()
@@ -2256,6 +2356,23 @@ describe('a service that starts again', () => {
     expect([switcher.state('agent-1')?.show, said.length, restarts.length]).toEqual(['moved', 1, step === 'waiting' ? 1 : 0])
   })
 
+  it.each(['restarting', 'saying'] as const)('in the middle of two restarts (%s): neither agent is told as one whose switch waits, the one behind the other no more', async (step) => {
+    await start('b')
+    agent()
+    agent('agent-2', { n: 2 })
+    if (step === 'saying') await moves('agent-2')
+    await was('restarting', {})
+    await was(step, { agentId: 'agent-2' })
+    const restarting = gate()
+    instead = [async (_, as) => { await restarting.wait(); return as() }]
+    await again()
+    await until(restarting.begun)
+    expect(stands).toEqual(['agent-1 moving null', 'agent-2 moving null'])
+    restarting.go()
+    await over()
+    expect(stands.filter((each) => !each.endsWith(' null'))).toEqual([])
+  })
+
   it.each(['waiting', 'copying'] as const)('before the restart (%s) drops the switch, with its half files', async (step) => {
     await start('b')
     const row = agent()
@@ -2547,5 +2664,300 @@ describe('a service that starts again', () => {
     const there = messages || where === 'said'
     expect(rowOf().transcriptPath).toContain(folder(there ? 'b' : 'default'))
     expect(new Set(restarts.map(({ creationId }) => creationId)).size).toBe(Math.min(1, asks))
+  })
+
+  const OWN = { by: 'agent', named: true, self: true, stop: null } as const
+  const told_ = (): string[] => said.map(({ text }) => text)
+
+  it('switches one that asked for itself, whose turn ended meanwhile, and tells it once to go on', async () => {
+    await start('b')
+    agent('agent-1', { lines: '' })
+    await left('waiting', OWN)
+    await over()
+    expect([restarted(), told_()]).toEqual([['agent-1 b'], [MESSAGE]])
+  })
+
+  it('tells one that asked for itself that it stays, when the core has it back where it was', async () => {
+    await start('b')
+    agent('agent-1', { lines: '' })
+    instead = [async () => ({ ran: 'old', sessionId: idOf(1) })]
+    mkdirSync(join(folder('b'), 'projects', '-work-app'), { recursive: true })
+    await left('restarting', OWN)
+    await over()
+    expect(told_()).toEqual(['Still on default: b went_back'])
+  })
+
+  it.each(['waiting', 'copying', 'restarting'] as const)('leaves one that was told that it stays (%s): it is not told again, nor switched', async (step) => {
+    await start('b')
+    agent('agent-1', { lines: '' })
+    await left(step, { ...OWN, said: true })
+    await over()
+    untouched()
+  })
+
+  it('as one is told that it stays: that is left once, and the account that has room by then is none to go to any more', async () => {
+    await start('b')
+    agent('agent-1', { lines: '' })
+    const signed = signedIn.get('b')!, dies = gate()
+    signedIn.set('b', { state: 'out' })
+    saying = [async () => { void dies.wait(); return new Promise<never>(() => {}) }]
+    take({ ...OWN, to: account('b') })
+    await until(dies.begun)
+    signedIn.set('b', signed)
+    await again()
+    await over()
+    expect([told_(), restarts, rowOf().claudeHome]).toEqual([['Still on default: b signed_out'], [], null])
+  })
+})
+
+describe('an agent that asked for itself', () => {
+  const own = (name = 'b', over: Partial<Want> = {}): Partial<Want> => ({ to: account(name), named: true, stop: null, by: 'agent', self: true, ...over })
+  const texts = (): string[] => said.map(({ text }) => text)
+  /** It asked, and its turn goes on for a minute. */
+  async function asks(over: Partial<Want> = {}): Promise<{ ended: Promise<string> }> {
+    const { ended } = take(own('b', over))
+    await until(() => store.switches(now).length === 1 && vi.getTimerCount() === 1)
+    now += MINUTE
+    return { ended }
+  }
+  /** At work, with [names] to go to. */
+  async function works(...names: string[]): Promise<void> {
+    await start(...names)
+    agent('agent-1', { lines: '' })
+    does(WORKING)
+  }
+  /** Its turn ends. The person wrote a word during it, which is none to go on with. */
+  function rests(doing: Look = IDLE): void {
+    write(asked('a word of the person\'s', now - 1) + line('assistant', 'switching', now))
+    does(doing)
+    switcher.turnEnded(rowOf(), false)
+  }
+
+  it.each<[string, () => unknown, string, string]>([
+    ['the account is at its limit by then', () => { usage.set('b', async () => [window(100)]) }, 'no_room', 'refused'],
+    ['the account was signed out', () => { signedIn.set('b', { state: 'out' }) }, 'signed_out', 'refused'],
+    ['it has background commands', () => { agents.get('agent-1')!.doing = { ...IDLE, commands: 2 } }, 'commands', 'refused'],
+    ['the disk is full', () => { did.preparing = () => { throw failure('ENOSPC') } }, 'disk', 'refused'],
+    ['another copy is there', () => { did.copying = () => ({ ok: false, why: 'other_copy' }) }, 'other_copy', 'refused'],
+    ['the core can\'t restart it', () => { instead = [async () => ({ refused: 'other' })] }, 'went_back', 'went_back'],
+    ['it did not start there', () => { instead = [async () => ({ ran: 'old', sessionId: idOf(1) })] }, 'went_back', 'went_back'],
+    ['it came back in another conversation, and was sent back', () => {
+      instead = [async (_, as) => { const ran = await as(), it = agents.get('agent-1')!; it.row = { ...it.row, sessionId: idOf(7) }; return ran }, async (_, as) => {
+        agents.get('agent-1')!.row = { ...rowOf(), sessionId: idOf(1) }
+        return as()
+      }]
+    }, 'went_back', 'went_back'],
+  ])('is told once that it stays when %s, and not to go on', async (_, happens, why, end) => {
+    await works('b')
+    const { ended } = await asks()
+    rests()
+    happens()
+    expect(await ended).toBe(end)
+    expect(said).toEqual([{ agentId: 'agent-1', text: `Still on default: b ${why}`, inputId: saved.at(-1)!.inputId }])
+    expect(saved.at(-1)!.said).toBe(true)
+    expect(switcher.state('agent-1')).toMatchObject({ show: 'refused', why, from: id('default'), to: id('b') })
+    expect([rowOf().claudeHome, store.switches(now), ends]).toEqual([null, [], [['claude', 'agent', end]]])
+  })
+
+  it('is told so of an account that is gone by then', async () => {
+    await works('b')
+    const { ended } = await asks()
+    await store.remove(id('b'))
+    rests()
+    expect(await ended).toBe('refused')
+    expect(texts()).toEqual(['Still on default: gone signed_out'])
+  })
+
+  // Each comes as the account is found to be at its limit.
+  it.each<[string, () => unknown]>([
+    ['has unsent text', () => { does({ ...IDLE, state: 'draft' }) }],
+    ['is at work again', () => { does(WORKING) }],
+    ['asks the person something', () => { does({ ...IDLE, state: 'asks' }) }],
+    ['has a message on its way to it', () => { does({ ...IDLE, coming: true }) }],
+    ['went on by the person\'s message', () => { now += SECOND; write(asked('go on then', now) + line('assistant', 'done', now)) }],
+    ['met its own limit', () => { now += SECOND; write(limited(now)) }],
+    ['is in another conversation', () => { agents.get('agent-1')!.row = { ...rowOf(), sessionId: idOf(8) } }],
+    ['was closed', () => { agents.get('agent-1')!.row = { ...rowOf(), active: false } }],
+    ['was deleted', () => { agents.clear() }],
+  ])('is told nothing when it %s', async (_, happens) => {
+    await works('b')
+    const { ended } = await asks()
+    usage.set('b', async () => { happens(); return [window(100)] })
+    rests()
+    expect(await ended).toBe('refused')
+    expect([said, saved.some((record) => record.said), switcher.state('agent-1')?.why]).toEqual([[], false, 'no_room'])
+  })
+
+  it('is told nothing for its unsent text, which the row alone says', async () => {
+    await works('b')
+    const { ended } = await asks()
+    rests({ ...IDLE, state: 'draft' })
+    expect(await passing(ended)).toBe('refused')
+    expect([said, switcher.state('agent-1')?.why]).toEqual([[], 'draft'])
+  })
+
+  it('is told nothing while the turn it asked in goes on: not after 30 minutes, nor as it is cancelled', async () => {
+    await works('b')
+    const { ended } = await asks()
+    now = NOW + 30 * MINUTE
+    await vi.advanceTimersByTimeAsync(30 * MINUTE)
+    expect([await ended, switcher.state('agent-1')?.why]).toEqual(['refused', 'busy'])
+    const again = await asks()
+    switcher.cancel('agent-1')
+    expect(await again.ended).toBe('refused')
+    rests()
+    expect(said).toEqual([])
+  })
+
+  it('and that another asked for is told nothing', async () => {
+    await works('b')
+    const { ended } = await asks({ self: false })
+    signedIn.set('b', { state: 'out' })
+    rests()
+    expect([await ended, said]).toEqual(['refused', []])
+  })
+
+  it('is told once the core can read it again, as just after a restart', async () => {
+    await works('b')
+    const { ended } = await asks()
+    instead = [async () => { does(UNREADABLE); return { ran: 'old', sessionId: idOf(1) } }]
+    rests()
+    await until(() => restarts.length === 1 && watching === 1)
+    expect(said).toEqual([])
+    does(IDLE)
+    expect(await ended).toBe('went_back')
+    expect(texts()).toEqual(['Still on default: b went_back'])
+  })
+
+  it('that was told to go on is not told that it stays, also when Codex then shows another conversation', async () => {
+    await codex()
+    does(WORKING)
+    writeFileSync(rowOf().transcriptPath!, codexTurn(NOW - MINUTE))
+    const { ended } = take({ ...own(), to: account('b', 'codex') })
+    await until(() => store.switches(now).length === 1 && vi.getTimerCount() === 1)
+    const id = rowOf().sessionId
+    saying = [async () => { const it = agents.get('agent-1')!; it.row = { ...it.row, sessionId: 'another' }; return 'unsure' }]
+    instead = [(_, as) => as(), async (_, as) => { const it = agents.get('agent-1')!; it.row = { ...it.row, sessionId: id }; return as() }]
+    does(IDLE)
+    switcher.turnEnded(rowOf(), false)
+    expect(await ended).toBe('went_back')
+    expect([restarts.length, texts()]).toEqual([2, [MESSAGE]])
+  })
+
+  it('and can\'t be told: one line by its kind, and the switch is over', async () => {
+    await works('b')
+    const { ended } = await asks()
+    signedIn.set('b', { state: 'out' })
+    unsaved.set('said', failure('EIO'))
+    rests()
+    expect(await ended).toBe('refused')
+    expect([said, logged.filter((text) => /not told/.test(text))]).toEqual([[], ['[accounts] claude agent not told · EIO']])
+    expect(store.switches(now)).toEqual([])
+  })
+
+  it('and is picked another account for just then goes there, and is told to go on alone', async () => {
+    await works('b', 'c')
+    const { ended } = await asks(), telling = gate()
+    signedIn.set('b', { state: 'out' })
+    dying = async (step) => { if (step === 'said' && !telling.begun()) await telling.wait() }
+    rests()
+    await until(telling.begun)
+    const tap = take({ to: account('c'), named: true, stop: null })
+    expect(await ended).toBe('refused')
+    telling.go()
+    expect(await tap.ended).toBe('done')
+    expect([restarted(), texts(), ends]).toEqual([['agent-1 c'], [MESSAGE], [['claude', 'tap', 'done']]])
+  })
+
+  it('goes where the person taps meanwhile, and is told to go on there, as its turn ended for a switch', async () => {
+    await works('b', 'c')
+    const { ended } = await asks()
+    const tap = take({ to: account('c'), named: true, stop: null })
+    expect(await ended).toBe('refused')
+    rests()
+    expect(await tap.ended).toBe('done')
+    expect([restarted(), texts()]).toEqual([['agent-1 c'], [MESSAGE]])
+    expect(store.pickedAt('agent-1')).toBeGreaterThan(0)
+  })
+
+  it('takes the place of another agent\'s ask for it, as it is to be told; and nobody\'s that is as good', async () => {
+    await works('b', 'c')
+    const { ended } = await asks({ self: false })
+    const meets = (over: Partial<Want>) => switcher.meets('agent-1', { to: account('b'), by: 'agent', mayEnd: 0, named: true, self: false, ...over })
+    expect([meets({}), meets({ to: account('c') }), meets({ self: true }), meets({ by: 'tap' }), meets({ by: 'auto' })]).toEqual(['same', 'ALREADY', null, null, 'ALREADY'])
+    expect([ask(own('b', { self: false })), ask(own('c', { self: false }))]).toEqual([{ error: 'ALREADY' }, { error: 'ALREADY' }])
+    const its = take(own())
+    expect(await ended).toBe('refused')
+    expect([meets({}), meets({ self: true }), meets({ to: account('c'), self: true })]).toEqual(['same', 'same', 'ALREADY'])
+    rests()
+    expect(await its.ended).toBe('done')
+    expect([texts(), meets({})]).toEqual([[MESSAGE], null])
+  })
+})
+
+describe('an agent that an agent had switched', () => {
+  const move = (name: string, over: Partial<Want> = {}): Promise<string> => switched({ to: name === 'default' ? account('default') : account(name), named: true, stop: null, by: 'agent', ...over })
+  const held = (agentId = 'agent-1') => switcher.heldUntil(rowOf(agentId))
+
+  it('is held for 10 minutes from its restart on, and no other is', async () => {
+    await start('b')
+    for (const n of [1, 2]) agent(`agent-${n}`, { n, lines: '' })
+    expect(await held()).toBeNull()
+    expect(await move('b')).toBe('done')
+    now += 4 * MINUTE
+    expect([await held(), await held('agent-2')]).toEqual([NOW + 10 * MINUTE, null])
+    now = NOW + 10 * MINUTE
+    expect(await held()).toBeNull()
+    expect(await move('b', { row: rowOf('agent-2') })).toBe('done')
+    expect([await held(), await held('agent-2')]).toEqual([null, NOW + 20 * MINUTE])
+  })
+
+  it('is held when it went back too, but not when nothing was closed', async () => {
+    await start('b')
+    for (const n of [1, 2, 3]) agent(`agent-${n}`, { n, lines: '' })
+    instead = [async () => ({ ran: 'old', sessionId: idOf(1) }), async () => ({ refused: 'other' })]
+    expect(await move('b', { row: rowOf('agent-1') })).toBe('went_back')
+    expect(await move('b', { row: rowOf('agent-2') })).toBe('went_back')
+    signedIn.set('b', { state: 'out' })
+    expect(await move('b', { row: rowOf('agent-3') })).toBe('refused')
+    expect(await Promise.all([1, 2, 3].map((n) => held(`agent-${n}`)))).toEqual([NOW + 10 * MINUTE, null, null])
+  })
+
+  it.each(['tap', 'auto'] as const)('is not for a switch by %s', async (by) => {
+    await start('b')
+    agent('agent-1', { lines: '' })
+    expect(await move('b', { by })).toBe('done')
+    expect(await held()).toBeNull()
+  })
+
+  it.each<[string, () => unknown]>([
+    ['cools down', () => store.cool([{ engine: 'claude', key: keyOf('b'), window: 'seven_day', until: NOW + HOUR, hitAt: NOW }], now)],
+    ['cools down for its model', () => store.cool([{ engine: 'claude', key: keyOf('b'), window: 'model', model: 'Opus', until: NOW + HOUR, hitAt: NOW }], now)],
+    ['is spent by its last reading', () => { readings.set(keyOf('b'), [window(100)]) }],
+    ['just ended its turn, which nobody has worked yet', () => { write(limited(NOW + 1)) }],
+  ])('is not held on an account that %s', async (_, happens) => {
+    await start('b')
+    agent('agent-1', { lines: '' })
+    await move('b')
+    await store.cool([{ engine: 'claude', key: keyOf('b'), window: 'model', model: 'Sonnet', until: NOW + HOUR, hitAt: NOW }, { engine: 'claude', key: keyOf('default'), window: 'five_hour', until: NOW + HOUR, hitAt: NOW }], now)
+    expect(await held()).toBe(NOW + 10 * MINUTE)
+    await happens()
+    expect(await held()).toBeNull()
+  })
+
+  it('is held on an account that can\'t be told', async () => {
+    await start('b')
+    agent('agent-1', { lines: '' })
+    await move('b')
+    agents.get('agent-1')!.row = { ...rowOf(), claudeHome: join(home, 'gone') }
+    expect(await held()).toBe(NOW + 10 * MINUTE)
+  })
+
+  it('is held in memory alone: by a service that starts again it is not', async () => {
+    await start('b')
+    agent('agent-1', { lines: '' })
+    await move('b')
+    await open()
+    expect(await held()).toBeNull()
   })
 })

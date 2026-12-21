@@ -11,6 +11,7 @@ import {
   EXIT, exactly, inspect, list, named, opened, programOf, refuseAgentWithToken, resumedAgent, run, STARTING_MS, UsageError, wantsJson, words,
   type ClientDeps, type Opened, type Screen, type Setup,
 } from './commands.js'
+import { unreadLine } from './accountInUse.js'
 import { AgentClientError, type Daemon } from './daemon.js'
 import { outsideCaller, stateOf, type Frame } from './model.js'
 import type { AgentEngine } from '../engines/types.js'
@@ -108,12 +109,13 @@ export function ensureCommand(argv: readonly string[], deps: EnsureDeps): Promis
         const held = frames.find((f) => f.status !== 'stopped' && exactly(name)(f) && !same.some((x) => x.frame.id === f.id))
         if (!same.length && held) throw new AgentClientError('NAME_TAKEN', `"${name}" is held by a harness this token does not own. Choose another name.`)
         const live = same.find((x) => x.frame.status !== 'stopped')
-        const say = async (result: EnsureResult, frame: Frame, why?: { text: string; code: WhyCode }, settled?: Settled): Promise<number> => {
+        const say = async (result: EnsureResult, frame: Frame, why?: { text: string; code: WhyCode }, settled?: Settled, accountUnread = false): Promise<number> => {
           // The state read last, never one assumed: a resumed harness whose engine exited is said stopped (#4484).
           const state: EnsureState = settled?.state ?? await stateNow({ daemon: o.daemon, frame }, p.records.get(frame.id))
           const answer = { result, id: frame.id, name, engine, engineSession: engineSession(frame), state,
             ...(result === 'resumed' ? { confirmed: settled?.confirmed ?? false } : {}),
             ...(why ? { why: why.text, whyCode: why.code } : {}),
+            ...(accountUnread ? { accountUnread } : {}),
             ...(up.started ? { daemonStarted: true, daemonStartMs: up.ms } : {}) }
           s.out(json ? JSON.stringify(answer) : `${name}: ${result}${why ? ` (${why.text})` : ''} · ${engineName(engine)} · ${state} · ${s.now() - began} ms`)
           return EXIT.ok
@@ -221,7 +223,9 @@ export function ensureCommand(argv: readonly string[], deps: EnsureDeps): Promis
             try { p.records.put({ agentId: agent.id, tokenHash: p.hash, name, engine: agent.engine ?? engine, createdAt: s.now(), startedAt: s.now(), inputs: [] }) }
             catch { /* said by harness new already */ }
           }
-          return say('new', { ...agent, engine: agent.engine ?? engine }, why)
+          // What harness new said of it is in its lines, which are not printed.
+          if (line.accountUnread === true) s.err(unreadLine(o.machine, name))
+          return say('new', { ...agent, engine: agent.engine ?? engine }, why, undefined, line.accountUnread === true)
         }
       }, LOCK_WAIT_MS)
     } finally { o.daemon.close() }

@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 
 import 'tty.dart';
+import 'tty_controls.dart' show TtySize;
 import 'voice_mic_face.dart' show VoiceMicCore;
 import 'voice_input_controller.dart';
-import 'voice_notice.dart';
 
 /// What the mic is doing — shown by the mic itself, not said beside it.
 ///
@@ -25,25 +25,12 @@ abstract final class VoiceLine {
 /// start or heard nothing, or a take is kept unsent. Null the rest of the time, the mic's own
 /// face saying the rest.
 ({String text, Color color})? voiceStatus(VoiceInputController voice, Tty tty) {
-  // While the take records: said at once, gone when it stops being true (#5723).
-  if (voice.liveLine case final line?) {
-    return (
-      text: line.toLowerCase(),
-      color: line == VoiceNotice.livePaused ? tty.red : tty.yellow,
-    );
-  }
   if (voice.notice case final notice?) {
-    // The second transcriber's wait is said on the captions card, with how long it has run.
-    if (notice == VoiceNotice.tryingAgain) return null;
-    final kept = voice.kept;
-    final color = kept == null || kept.line != notice
-        ? tty.yellow
-        : switch (kept.why) {
-            VoiceKeptWhy.failed => tty.red,
-            VoiceKeptWhy.cancelled || VoiceKeptWhy.back => tty.faint,
-            _ => tty.yellow,
-          };
-    return (text: notice.toLowerCase(), color: color);
+    // A kept take whose words could not be had is the one failure said in red.
+    return (
+      text: notice.toLowerCase(),
+      color: voice.kept?.why == VoiceKeptWhy.failed ? tty.red : tty.yellow,
+    );
   }
   final idle =
       !voice.isSending &&
@@ -54,6 +41,38 @@ abstract final class VoiceLine {
     return (text: 'not sent · tap the mic again', color: tty.red);
   }
   return null;
+}
+
+/// The voice's one status line on a page that has no line of its own above its mic — the new-agent
+/// page's field, Chat's composer: what [voiceStatus] says on the terminal page, said the same way,
+/// and announced when it changes.
+class VoiceStatusText extends StatelessWidget {
+  const VoiceStatusText({super.key, required this.voice});
+
+  final VoiceInputController voice;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: voice,
+    builder: (context, _) {
+      final tty = Tty.of(context);
+      final said = voiceStatus(voice, tty);
+      if (said == null) return const SizedBox.shrink();
+      return Semantics(
+        liveRegion: true,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          child: Text(
+            said.text,
+            key: const ValueKey('voice-status'),
+            textAlign: TextAlign.center,
+            maxLines: 2,
+            style: tty.style(size: TtySize.meta, color: said.color),
+          ),
+        ),
+      );
+    },
+  );
 }
 
 /// How loud the take is, as Siri shows it: a soft green glow behind the mic that swells with the

@@ -1,9 +1,10 @@
-/// What the agents on the person's own computers say of their accounts, with the names those computers give the accounts'
-/// owner (cli/src/services/accounts.ts `accounts_choices`). The phone's part of the Desktop's `accounts_controller.dart`.
+/// The accounts on the person's own computers (cli/src/services/accounts.ts): their lists while a screen shows them, where a
+/// new agent starts, and what the agents say of theirs. The phone's part of the Desktop's `accounts_controller.dart`.
 library;
 
 import 'dart:async';
 
+import 'package:collection/collection.dart';
 import 'package:flutter/foundation.dart';
 
 import 'account_lines.dart';
@@ -18,11 +19,16 @@ typedef AccountsAsk = Future<Map<String, dynamic>> Function(
 
 typedef _AgentId = ({String machine, String agent});
 
+/// Of a computer's list. [unsupported]: its Harness is from before accounts. [failed]: the last read got no list.
+enum AccountsStatus { reading, read, unsupported, failed }
+
 class AccountsController extends ChangeNotifier {
   AccountsController({
     required this._ask,
     required this._canAsk,
     required this._nameOf,
+    required this._computers,
+    this._now = DateTime.now,
   });
 
   final AccountsAsk _ask;
@@ -31,12 +37,19 @@ class AccountsController extends ChangeNotifier {
   final bool Function(String machineId) _canAsk;
   final String Function(String machineId) _nameOf;
 
+  /// The person's own computers. Never one that is shared with them.
+  final Iterable<String> Function() _computers;
+  final DateTime Function() _now;
+
   /// Before each further try of a read whose service did not answer: it may have started a moment after the daemon.
   static const _waits = [
     Duration(seconds: 1),
     Duration(seconds: 3),
     Duration(seconds: 5),
   ];
+
+  /// How long a new agent waits to be told its account's folder.
+  static const _startWait = Duration(seconds: 10);
 
   /// The agents whose frames say something of their account.
   final _agents = <_AgentId, _AgentAccount>{};
@@ -49,7 +62,309 @@ class AccountsController extends ChangeNotifier {
 
   /// The computers that have no accounts service, until they reconnect: they may run another Harness then.
   final _unsupported = <String>{};
+
+  /// How long a computer may say what it did before a change made on another: they tell each other, and a list asks the
+  /// others again once this has passed (cli/src/services/accounts.ts `ASKED_MS`).
+  static const _heardWithin = Duration(minutes: 1);
+
+  /// What each computer said of its accounts.
+  final _lists = <String, _Computer>{};
+
+  /// Renames, moves and picks, until every computer has said them itself.
+  final _changes = <_Change>[];
+
+  /// Counts the questions about a list, so that of two answers the one asked for later is shown.
+  int _asked = 0;
+
+  /// The accounts' page is open, with the app in front.
+  bool _isOpen = false;
+
+  /// The open forms for a new agent, each with the computer it is for.
+  final _forms = <Object, String>{};
   bool _disposed = false;
+
+  AccountsStatus statusOf(String machineId) =>
+      _lists[machineId]?.status ?? AccountsStatus.reading;
+
+  /// Whether the last change on [machineId] was not kept.
+  bool changeFailed(String machineId) =>
+      _lists[machineId]?.changeFailed ?? false;
+
+  /// [machineId]'s engines with their accounts; empty until it has answered.
+  List<EngineAccounts> of(String machineId) => [
+    for (final engine in _lists[machineId]?.engines ?? const <EngineAccounts>[])
+      _changes
+          .where((change) => change.waitsFor.contains(machineId))
+          .fold(engine, (shown, change) => change.on(shown, machineId)),
+  ];
+
+  /// The account's newest reading, whichever computer took it. With no key it is only known to be itself.
+  AccountUsage? usageOf(EngineAccount account) => account.key == null
+      ? account.usage
+      : AccountUsage.newest([
+          for (final computer in _lists.values)
+            for (final engine in computer.engines)
+              if (engine.engine == account.engine)
+                for (final each in engine.accounts)
+                  if (each.key == account.key) ?each.usage,
+        ]);
+
+  /// The accounts' page came in front: every computer is read.
+  void open() {
+    _isOpen = true;
+    for (final computer in _lists.values) {
+      computer.changeFailed = false;
+    }
+    for (final id in _computers()) {
+      unawaited(_readList(id));
+    }
+  }
+
+  /// The page is gone, or the app is in a pocket: nothing more is asked for it.
+  void close() => _isOpen = false;
+
+  /// [form] is for a new agent at [machineId], and says what it starts on ([startsOn]). Done once that was read, or no
+  /// answer came.
+  Future<void> openFor(Object form, String machineId) {
+    _forms[form] = machineId;
+    return _readList(machineId);
+  }
+
+  void closeFor(Object form) => _forms.remove(form);
+
+  /// The account that a new agent of [engine] at [machineId] starts on, or none where that isn't known. Null where there is
+  /// none to speak of: another engine, somebody else's computer, or a Harness from before accounts.
+  ({EngineAccount? account})? startsOn(String machineId, String engine) {
+    if (AccountEngine.of(engine) == null ||
+        !_computers().contains(machineId) ||
+        statusOf(machineId) == AccountsStatus.unsupported) {
+      return null;
+    }
+    final computer = _lists[machineId];
+    // While it is read again another may be in use, and after a failed read nobody knows.
+    if (computer?.status != AccountsStatus.read || computer?.reading != null) {
+      return (account: null);
+    }
+    final its = of(machineId)
+        .where((each) => each.engine.name == engine)
+        .firstOrNull;
+    return (
+      account: its?.accounts
+          .where((each) => each.id == its.newAgents)
+          .firstOrNull,
+    );
+  }
+
+  /// The person pulled the page down.
+  Future<void> refresh() =>
+      Future.wait([for (final id in _computers()) _readList(id)]);
+
+  /// New agents on [machineId] start on [account].
+  Future<void> use(String machineId, EngineAccount account) => _change(
+    machineId,
+    account.engine,
+    {'action': 'use', 'id': account.id},
+    target: (machineId, 'use'),
+    isItsAlone: true,
+    (engine, _) => engine.startingOn(account.id),
+  );
+
+  /// [name] null takes the person's name off.
+  Future<void> rename(String machineId, EngineAccount account, String? name) {
+    bool isIt(EngineAccount each, String machine) =>
+        each.key != null && each.key == account.key ||
+        machine == machineId && each.id == account.id;
+    return _change(
+      machineId,
+      account.engine,
+      {'action': 'rename', 'id': account.id, 'name': name},
+      target: account.key ?? (machineId, account.id),
+      (engine, machine) => engine.having([
+        for (final each in engine.accounts)
+          isIt(each, machine) ? each.named(name) : each,
+      ]),
+    );
+  }
+
+  /// Moves [account] [by] places among the added ones of its engine, as they are shown now.
+  Future<void> move(String machineId, EngineAccount account, int by) async {
+    final added = [
+      for (final engine in of(machineId))
+        if (engine.engine == account.engine)
+          for (final each in engine.accounts)
+            if (!each.isDefault) each,
+    ];
+    final from = added.indexWhere((each) => each.id == account.id);
+    final to = from + by;
+    if (from < 0 || to < 0 || to >= added.length) return;
+    added.insert(to, added.removeAt(from));
+    // On another computer an account is known by whose it is.
+    int placeOf(EngineAccount each, String machine) => each.isDefault
+        ? -1
+        : added.indexWhere(
+            (other) => machine == machineId
+                ? other.id == each.id
+                : each.key != null && other.key == each.key,
+          );
+    await _change(
+      machineId,
+      account.engine,
+      {
+        'action': 'order',
+        'ids': [for (final each in added) each.id],
+      },
+      target: 'order',
+      // Those it names change places among themselves; any other keeps its own.
+      (engine, machine) {
+        final moved = engine.accounts
+            .where((each) => placeOf(each, machine) >= 0)
+            .sortedBy<num>((each) => placeOf(each, machine))
+            .iterator;
+        return engine.having([
+          for (final each in engine.accounts)
+            placeOf(each, machine) < 0 ? each : (moved..moveNext()).current,
+        ]);
+      },
+    );
+  }
+
+  /// Asks [machineId] for a change that is shown at once. [on]: an engine's accounts with it, on any computer that has
+  /// them. [target]: what it changes; of two with the same one, the later is so.
+  Future<void> _change(
+    String machineId,
+    AccountEngine engine,
+    Map<String, dynamic> payload,
+    EngineAccounts Function(EngineAccounts engine, String machineId) on, {
+    required Object target,
+    bool isItsAlone = false,
+  }) async {
+    final computer = _lists[machineId];
+    if (computer == null) return;
+    final change = _Change(
+      machineId: machineId,
+      engine: engine,
+      target: target,
+      show: on,
+      asked: ++_asked,
+      madeAt: _now(),
+      waitsFor: {machineId, if (!isItsAlone) ..._computers()},
+    );
+    final asked = change.asked;
+    _changes.add(change);
+    computer.changeFailed = false;
+    notifyListeners();
+    final answer = _canAsk(machineId)
+        ? await _ask(machineId, 'accounts_update', {
+            'engine': engine.name,
+            ...payload,
+          })
+        : const <String, dynamic>{};
+    // Signed out meanwhile, or its computer is gone.
+    if (_disposed || !identical(_lists[machineId], computer)) {
+      _changes.remove(change);
+      return;
+    }
+    if (EngineAccounts.listFrom(answer, _now()) == null) {
+      _changes.remove(change);
+      computer.changeFailed = true;
+      notifyListeners();
+      // It may have been made all the same.
+      return _readAfresh(machineId, computer);
+    }
+    change
+      ..isDone = true
+      // A list asked for until now may be from before it.
+      ..asked = _asked;
+    // Of those that change one thing the one made last is so, whichever was answered last.
+    final done = [
+      for (final each in _changes)
+        if (each.isDone && each.isOf(change)) each,
+    ];
+    done.take(done.length - 1).forEach(_changes.remove);
+    if (asked < computer.asked) return _readAfresh(machineId, computer);
+    change.waitsFor.remove(machineId);
+    _take(machineId, computer, asked, answer);
+  }
+
+  /// Whether a screen shows [machineId]'s accounts, and it can be asked for them.
+  bool _isWanted(String machineId) =>
+      (_isOpen || _forms.containsValue(machineId)) &&
+      _computers().contains(machineId) &&
+      _canAsk(machineId);
+
+  Future<void> _readList(String machineId) async {
+    if (!_isWanted(machineId)) return;
+    final computer = _lists.putIfAbsent(machineId, _Computer.new);
+    await (computer.reading ??= _read(machineId, computer));
+  }
+
+  /// [machineId]'s list, not the one that may be on its way from before.
+  Future<void> _readAfresh(String machineId, _Computer computer) {
+    computer.reading = null;
+    return _readList(machineId);
+  }
+
+  Future<void> _read(String machineId, _Computer computer) async {
+    final turn = ++computer.turn;
+    bool isOver() =>
+        _disposed ||
+        !identical(_lists[machineId], computer) ||
+        computer.turn != turn;
+    for (var tries = 0; ;) {
+      final asked = ++_asked;
+      final answer = await _askList(machineId, const {});
+      if (isOver()) return;
+      if (asked < computer.asked) {
+        // A change was answered over this one from memory, which has not all that this one read: the next has.
+        if (_isWanted(machineId)) continue;
+      } else if (answer['error'] == 'SERVICE_UNAVAILABLE' &&
+          tries < _waits.length) {
+        await Future<void>.delayed(_waits[tries++]);
+        if (isOver()) return;
+        if (_isWanted(machineId)) continue;
+      } else {
+        computer.reading = null;
+        return _take(machineId, computer, asked, answer);
+      }
+      computer.reading = null;
+      return;
+    }
+  }
+
+  /// Shows [answer] of [machineId].
+  void _take(
+    String machineId,
+    _Computer computer,
+    int asked,
+    Map<String, dynamic> answer,
+  ) {
+    final engines = EngineAccounts.listFrom(answer, _now());
+    if (engines != null) {
+      computer
+        ..status = AccountsStatus.read
+        ..engines = engines
+        ..asked = asked;
+      final now = _now();
+      for (final change in _changes) {
+        // A computer answers for its own change at once, and for another's only once it has heard of it.
+        if (asked > change.asked &&
+            (machineId == change.machineId
+                ? change.isDone
+                : now.difference(change.madeAt) >= _heardWithin ||
+                      engines.every((each) => change.isIn(each, machineId)))) {
+          change.waitsFor.remove(machineId);
+        }
+      }
+    } else if (_isFromBefore(answer)) {
+      computer
+        ..status = AccountsStatus.unsupported
+        ..engines = const [];
+    } else if (_canAsk(machineId)) {
+      computer.status = AccountsStatus.failed;
+    }
+    _changes.removeWhere((change) => change.waitsFor.isEmpty);
+    notifyListeners();
+  }
 
   /// [agentId]'s frame came, with [state] of its account. Each one counts, also one that says the same again: it is later
   /// than an answer that never came.
@@ -184,11 +499,87 @@ class AccountsController extends ChangeNotifier {
     _ => false,
   };
 
+  /// Where a new agent of [engine] starts at [machineId]: in the folder of the account in use there, or in none for
+  /// System default. [held]: it doesn't, and why. Asked at each start, as another may have been picked since, and never
+  /// System default in place of an account that can't be told.
+  Future<({String? folder, String? held})> startOfNewAgent(
+    String machineId,
+    String engine,
+  ) {
+    final unread = (folder: null, held: startUnreadLine(_nameOf(machineId)));
+    var isOver = false;
+    Future<({String? folder, String? held})> ask() async {
+      for (final wait in [..._waits, null]) {
+        final start = _startIn(
+          await _askList(machineId, const {'newAgents': true}),
+          engine,
+        );
+        if (start != null) return start;
+        if (wait == null || isOver || _disposed) break;
+        await Future<void>.delayed(wait);
+        if (isOver || _disposed) break;
+      }
+      return unread;
+    }
+
+    // Also while the line comes back, as the start itself is: a question waits for it.
+    return ask().timeout(
+      _startWait,
+      onTimeout: () {
+        isOver = true;
+        return unread;
+      },
+    );
+  }
+
+  /// Whether [answer] is of a Harness from before accounts, where nobody can have picked one.
+  static bool _isFromBefore(Map<String, dynamic> answer) =>
+      answer['error'] == 'UNSUPPORTED' || answer['error'] == 'E2EE_REQUIRED';
+
+  Future<Map<String, dynamic>> _askList(
+    String machineId,
+    Map<String, dynamic> payload,
+  ) async {
+    Future<Map<String, dynamic>> ask() =>
+        _ask(machineId, 'accounts_list', payload);
+    final answer = await ask();
+    // Also what a current Harness says when its line changed under the question.
+    return answer['error'] == 'E2EE_REQUIRED' ? await ask() : answer;
+  }
+
+  /// What [answer] says of a new agent of [engine], or null when it doesn't say.
+  static ({String? folder, String? held})? _startIn(
+    Map<String, dynamic> answer,
+    String engine,
+  ) {
+    if (_isFromBefore(answer)) return (folder: null, held: null);
+    final engines = answer['engines'];
+    if (engines is! List) return null;
+    final said = engines
+        .whereType<Map<Object?, Object?>>()
+        .where((each) => each['engine'] == engine)
+        .firstOrNull;
+    if (said == null) return null;
+    if (said['missing'] == true) {
+      final name = said['name'], number = said['number'];
+      return (
+        folder: null,
+        held: startGoneLine(
+          name is String ? name : null,
+          number is int ? number : null,
+        ),
+      );
+    }
+    if (!said.containsKey('newAgentsHome')) return null;
+    final home = said['newAgentsHome'];
+    return home is String? ? (folder: home, held: null) : null;
+  }
+
   /// [said], unless it is an email: that is shown on the accounts' own page alone.
   static String? _name(String? said) =>
       said == null || said.contains('@') ? null : said;
 
-  /// [machineId] connected: it may run another Harness now, and an account may have another name.
+  /// [machineId] connected, or is on again: it may run another Harness now, and an account may have another name.
   void machineConnected(String machineId) {
     _unsupported.remove(machineId);
     _reading.remove(machineId);
@@ -196,10 +587,21 @@ class AccountsController extends ChangeNotifier {
       if (id.machine == machineId) agent.isOwed = agent.isNamed;
     }
     unawaited(_readChoices(machineId));
+    final computer = _lists[machineId];
+    if (computer?.status == AccountsStatus.unsupported) {
+      computer!.status = AccountsStatus.reading;
+    }
+    // What was asked over the last line is not answered any more.
+    computer?.reading = null;
+    unawaited(_readList(machineId));
   }
 
   /// [machineId] is no longer on the account.
   void machineGone(String machineId) {
+    _lists.remove(machineId);
+    for (final change in _changes) {
+      change.waitsFor.remove(machineId);
+    }
     _reading.remove(machineId);
     _unsupported.remove(machineId);
     _agents.removeWhere((id, _) => id.machine == machineId);
@@ -208,6 +610,8 @@ class AccountsController extends ChangeNotifier {
 
   /// The person signed out: nothing of their accounts stays.
   void reset() {
+    _lists.clear();
+    _changes.clear();
     _agents.clear();
     _switching.clear();
     _reading.clear();
@@ -258,6 +662,59 @@ class AccountsController extends ChangeNotifier {
     _disposed = true;
     super.dispose();
   }
+}
+
+/// What a computer said of its accounts.
+class _Computer {
+  List<EngineAccounts> engines = const [];
+  AccountsStatus status = AccountsStatus.reading;
+
+  /// When the list that is shown was asked for.
+  int asked = 0;
+
+  /// The reading on its way, and how many there were.
+  Future<void>? reading;
+  int turn = 0;
+  bool changeFailed = false;
+}
+
+/// A rename, a move or a pick, shown on every computer that has the account until that computer has said it itself.
+class _Change {
+  _Change({
+    required this.machineId,
+    required this.engine,
+    required this.target,
+    required this._show,
+    required this.asked,
+    required this.madeAt,
+    required this.waitsFor,
+  });
+
+  final String machineId;
+  final AccountEngine engine;
+  final Object target;
+  final EngineAccounts Function(EngineAccounts engine, String machineId) _show;
+
+  /// A list asked for later than this is its computer's word on it, once that took it.
+  int asked;
+  bool isDone = false;
+  final DateTime madeAt;
+
+  /// The computers that have still to say it.
+  final Set<String> waitsFor;
+
+  bool isOf(_Change other) => engine == other.engine && target == other.target;
+
+  EngineAccounts on(EngineAccounts engine, String machineId) =>
+      engine.engine == this.engine ? _show(engine, machineId) : engine;
+
+  /// Whether [engine], as [machineId] says it, has it already.
+  bool isIn(EngineAccounts engine, String machineId) =>
+      listEquals(_said(engine), _said(on(engine, machineId)));
+
+  static List<Object?> _said(EngineAccounts engine) => [
+    for (final each in engine.accounts) (each.id, each.name),
+  ];
 }
 
 /// What an agent's frames say of its account, from one limit to the next.

@@ -330,12 +330,6 @@ void pro_app_voice_result(int kind, const char *text, const char *upload_id)
     xTaskNotifyGive(s_render);
 }
 
-// The Max's hello offers no voice stream (CABLE_HELLO_VOICE_STREAM 0), so no words come; Talk draws none (#5666).
-void pro_app_voice_words(const char *upload_id, uint32_t n, const char *text, int stable, int state)
-{
-    (void)upload_id; (void)n; (void)text; (void)stable; (void)state;
-}
-
 // pro_voice_tick's notice (app/pro_app.h), on the render task before it takes the lock.
 void pro_app_notice(const char *text)
 {

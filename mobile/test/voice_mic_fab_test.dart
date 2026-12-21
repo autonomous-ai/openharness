@@ -136,11 +136,7 @@ void main() {
 
     expect(sentTurns(), isEmpty);
     expect(voice.isIdle, isTrue);
-    // Called off, the take is kept for Undo while its line shows (#5723).
-    expect(voice.notice, VoiceNotice.cancelled);
-    expect(voice.undoable, isTrue);
-    // Undo's window ends, and the take goes with it.
-    await tester.pump(VoiceInputController.noticeLinger);
+    // Called off, the take is dropped: nothing kept, no line (#5803).
     expect(voice.kept, isNull);
     expect(voice.notice, isNull);
   });
@@ -183,7 +179,6 @@ void main() {
     expect(backend.calls.last.cancel.isCancelled, isTrue);
     expect(sentTurns(), isEmpty);
     expect(voice.isIdle, isTrue);
-    await tester.pump(VoiceInputController.noticeLinger);
     expect(voice.kept, isNull);
     handle.dispose();
   });

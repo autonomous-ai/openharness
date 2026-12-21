@@ -10,7 +10,6 @@
  * backend, which answers the account's experiments and its tabs (there are none), and turned on where a test needs it.
  */
 import { execFileSync, spawn } from 'node:child_process'
-import { createInterface } from 'node:readline'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -18,6 +17,7 @@ import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
 import { LocalClient } from './harness/client.js'
 import { CLI_ROOT, IsolatedDaemon, until } from './harness/daemon.js'
 import { FakeBackend, type FakeMachine } from './harness/fakeBackend.js'
+import { mcp } from './harness/mcp.js'
 import { AGENTS_START_AGENTS_OFF } from '../src/agentClient/commands.js'
 import { HARNESS_SHELL_VERBS } from '../src/engines/facets/hooks.js'
 
@@ -39,32 +39,6 @@ function harness(d: IsolatedDaemon, pane: string, args: string[], extra: Record<
     child.stderr.on('data', (chunk) => { err += chunk })
     child.on('close', (code) => done({ code: code ?? -1, out, err }))
   })
-}
-
-/** `harness mcp` as an MCP client starts it: requests in on stdin, answers by id from stdout. */
-function mcp(d: IsolatedDaemon, extra: Record<string, string> = {}) {
-  const child = spawn(process.execPath, ['--import', 'tsx', 'src/cli.ts', 'mcp'], {
-    cwd: CLI_ROOT, env: { ...d.env, TMUX_PANE: '', ...extra }, stdio: ['pipe', 'pipe', 'pipe'],
-  })
-  const waiting = new Map<number, (reply: Record<string, any>) => void>()
-  createInterface({ input: child.stdout }).on('line', (line) => {
-    const reply = JSON.parse(line)
-    waiting.get(reply.id)?.(reply)
-  })
-  let next = 1
-  return {
-    request(method: string, params: Record<string, unknown> = {}): Promise<Record<string, any>> {
-      const id = next++
-      child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`)
-      return new Promise((done) => waiting.set(id, done))
-    },
-    notify(method: string): void { child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method })}\n`) },
-    async call(name: string, args: Record<string, unknown>): Promise<{ text: string; isError: boolean }> {
-      const reply = await this.request('tools/call', { name, arguments: args })
-      return { text: reply.result.content.map((c: { text: string }) => c.text).join('\n'), isError: reply.result.isError === true }
-    },
-    close(): void { child.stdin.end() },
-  }
 }
 
 /** The account's agent experiments as [d] keeps them (lib/agentSettings.ts), once it has read them. */
@@ -449,7 +423,7 @@ describe('Harness for agents, end to end', () => {
     expect(hello.result.instructions).toContain('Never give work to, or close, a harness you did not start')
     server.notify('notifications/initialized')
     const tools = (await server.request('tools/list')).result.tools.map((t: { name: string }) => t.name)
-    expect(tools).toEqual(['harness_whoami', 'harness_list', 'harness_search', 'harness_machines', 'harness_start', 'harness_wait', 'harness_read', 'harness_settings', 'harness_close'])
+    expect(tools).toEqual(['harness_whoami', 'harness_list', 'harness_search', 'harness_machines', 'harness_accounts', 'harness_start', 'harness_wait', 'harness_read', 'harness_switch', 'harness_settings', 'harness_close'])
 
     // An empty folder of its own: refused, with the project it can ask for instead.
     const scratch = join(d.root, 'tmp', 'mcp-scratch')
@@ -502,7 +476,7 @@ describe('Harness for agents, end to end', () => {
     await d.start()
     await until('Harness to allow its commands in Claude Code and Codex', () => existsSync(rules)
       && readFileSync(settings, 'utf8').includes('mcp__plugin_harness_harness__harness_send'), 30_000)
-    const tools: Record<string, string> = { whoami: 'harness_whoami', ps: 'harness_list', search: 'harness_search', machines: 'harness_machines', show: 'harness_read', wait: 'harness_wait', new: 'harness_start', close: 'harness_close', send: 'harness_send', tell: 'harness_tell' }
+    const tools: Record<string, string> = { whoami: 'harness_whoami', ps: 'harness_list', search: 'harness_search', machines: 'harness_machines', show: 'harness_read', wait: 'harness_wait', new: 'harness_start', close: 'harness_close', send: 'harness_send', tell: 'harness_tell', accounts: 'harness_accounts', switch: 'harness_switch' }
     // The shell-only verbs (`browser`, `keys`): their two `Bash` rules and no MCP tool. Read from the source, so a new
     // one does not leave this test behind (#4886 added `keys` and this list, hard-coded, failed).
     const verbs = [...Object.keys(tools), ...HARNESS_SHELL_VERBS]

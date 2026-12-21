@@ -133,15 +133,15 @@ final class VoiceStreamRefused extends VoiceStreamEnd {
   final DateTime? resetAt;
 }
 
-/// One take streamed to the backend as it is spoken (#5723, design §2): the words show while the
-/// person talks, and the final text is one `finalize` round trip after the stop.
+/// One take streamed to the backend as it is spoken (#5723, design §2): the final text is one
+/// `finalize` round trip after the stop.
 ///
 /// The phone's twin of the daemon's `cli/src/cable/voiceStream.ts`. Opened at the take's start;
 /// audio waits for `ready`. A 401 before the upgrade earns one forced token refresh and one
 /// reconnect, the only one: a socket lost mid-take is not reopened, and the take's rest goes to the
 /// batch path at the stop ([VoiceStreamFailed]). No words and no audio reach a log.
 class VoiceStream {
-  VoiceStream(this._dial, {required this.lang, this.onChange})
+  VoiceStream(this._dial, {required this.lang})
     : _joiner = lang == 'ja' ? '' : ' ' {
     _clock.start();
     unawaited(_connect());
@@ -165,9 +165,6 @@ class VoiceStream {
   final VoiceStreamDial _dial;
   final String lang;
 
-  /// The words heard changed, or the socket was lost mid-take.
-  final VoidCallback? onChange;
-
   /// How words are joined: Japanese is written without spaces.
   final String _joiner;
 
@@ -189,7 +186,6 @@ class VoiceStream {
 
   String _confirmed = '';
   int _confirmedMs = 0;
-  String _interim = '';
 
   // The take's measures (design §5): numbers only.
   final Stopwatch _clock = Stopwatch();
@@ -203,20 +199,8 @@ class VoiceStream {
   int _partials = 0;
   bool _lost = false;
 
-  /// The words the backend confirmed: they no longer change.
-  String get settled => _confirmed;
-
-  /// The newest words, which may still change.
-  String get unsettled => _interim;
-
-  /// The socket went while the take was still being recorded: its live words stopped there.
+  /// The socket went while the take was still being recorded.
   bool get lost => _lost;
-
-  /// No live words are coming: the socket failed to open, was lost, or was refused.
-  bool get down => _phase == _Phase.gone && !_closed;
-
-  /// The backend's limits said no: a final answer, said as such.
-  VoiceStreamRefused? get refusal => _refusal;
 
   /// Two parts of one take's words, in the take's language.
   String join(String first, String second) => [
@@ -406,11 +390,7 @@ class VoiceStream {
         final ms = (end * 1000).round();
         if (ms > _confirmedMs) _confirmedMs = ms;
       }
-      _interim = '';
-    } else {
-      _interim = text;
     }
-    onChange?.call();
   }
 
   /// The stream gave no final it can trust: close it, hear nothing more from it, and leave the
@@ -425,11 +405,9 @@ class VoiceStream {
     _queue.clear();
     if (_finishing) {
       _settle(VoiceStreamFailed(_confirmed, _confirmedMs));
-    } else {
-      // Mid-take, or before the live words ever started: the line says so at once. Lost when it
-      // was live, for the measures.
-      if (wasLive) _lost = true;
-      onChange?.call();
+    } else if (wasLive) {
+      // Lost mid-take, for the measures.
+      _lost = true;
     }
   }
 
@@ -441,11 +419,7 @@ class VoiceStream {
     _final?.cancel();
     _final = null;
     _queue.clear();
-    if (_finishing) {
-      _settle(refusal);
-    } else {
-      onChange?.call();
-    }
+    if (_finishing) _settle(refusal);
   }
 
   void _settle(VoiceStreamEnd end) {

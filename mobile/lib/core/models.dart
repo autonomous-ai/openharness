@@ -246,6 +246,9 @@ class Agent {
   final String? engineIconHint;
   final String? codexHome;
 
+  /// The same for a Claude Code agent: the folder of its account. Null on System default.
+  final String? claudeHome;
+
   /// The model a grid launch pinned (`qwen3-coder`, a llama.cpp GGUF), null when
   /// the agent is on its engine's own login or the engine chose.
   final String? gridModel;
@@ -352,6 +355,7 @@ class Agent {
     this.engineDisplayName,
     this.engineIconHint,
     this.codexHome,
+    this.claudeHome,
     this.gridModel,
     this.gridWebSearch,
     this.selectedModel,
@@ -422,6 +426,9 @@ class Agent {
       engineDisplayName: _safeLabel(j['engineDisplayName']),
       engineIconHint: _safeLabel(j['engineIconHint']),
       codexHome: j['engine'] == 'codex' ? _safeCodexHome(j['codexHome']) : null,
+      claudeHome: j['engine'] == 'claude'
+          ? _safeCodexHome(j['claudeHome'])
+          : null,
       gridModel: grid is Map ? _safeLabel(grid['model']) : null,
       gridWebSearch: grid is Map
           ? GridWebSearch.fromWire(grid['webSearch'])
@@ -486,6 +493,7 @@ class Agent {
     engineDisplayName: engineDisplayName,
     engineIconHint: engineIconHint,
     codexHome: codexHome,
+    claudeHome: claudeHome,
     gridModel: gridModel,
     gridWebSearch: gridWebSearch,
     selectedModel: selectedModel,
@@ -625,7 +633,7 @@ class Agent {
 
   static String? _safeCodexHome(Object? raw) {
     if (raw is! String ||
-        !raw.startsWith('/') ||
+        !(raw.startsWith('/') || RegExp(r'^[A-Za-z]:\\').hasMatch(raw)) ||
         raw.length > 4096 ||
         RegExp(r'[\x00-\x1f\x7f]').hasMatch(raw)) {
       return null;

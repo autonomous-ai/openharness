@@ -354,7 +354,7 @@ function createRound({ store, identity: read, reading }: ChoiceDeps): Round {
 }
 
 /** The home a conversation is in. Claude Code names it as it was typed, so it is looked at where its text is no account's. */
-const homeOf = ({ engine, transcriptPath }: AgentView): string | undefined =>
+export const homeOf = ({ engine, transcriptPath }: AgentView): string | undefined =>
   (engine === 'codex' ? /^(.+)[\\/]sessions[\\/]/ : /^(.+)[\\/]projects[\\/]/).exec(transcriptPath ?? '')?.[1]
 
 /** The account [row]'s agent runs on, of [accounts], the list of its engine: by its home, and where the row has none, as of

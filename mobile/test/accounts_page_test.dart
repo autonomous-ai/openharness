@@ -1,0 +1,579 @@
+/// Settings ▸ Accounts as a person uses it (#5661): whose computers it has, what each account says, and what a tap does.
+library;
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:harness_mobile/core/models.dart';
+import 'package:harness_mobile/demo/sample_mode.dart';
+import 'package:harness_mobile/phone/settings_page.dart';
+import 'package:harness_mobile/phone/settings_row.dart';
+import 'package:harness_mobile/state/app_state.dart';
+import 'package:package_info_plus/package_info_plus.dart';
+
+import 'accounts_list_fixture.dart';
+import 'phone_edge/edge_fixture.dart' hide settle;
+import 'viewer_app_fixture.dart';
+
+void main() {
+  setUpAll(
+    () => PackageInfo.setMockInitialValues(
+      appName: 'Harness',
+      packageName: 'ai.autonomous.harness',
+      version: '1.2.3',
+      buildNumber: '456',
+      buildSignature: '',
+    ),
+  );
+
+  final now = DateTime.now();
+  final justNow = now.subtract(const Duration(minutes: 1));
+  final inThreeHours = now.add(
+    const Duration(hours: 3, minutes: 11, seconds: 50),
+  );
+
+  /// Two computers of one person: both have Work, and only the first the other two.
+  FakeAccounts studio() => FakeAccounts(
+    {
+      'claude': [
+        accountJson('system', name: 'Own'),
+        accountJson(
+          'work',
+          number: 1,
+          name: 'Work',
+          usage: [windowJson(61, at: justNow, resetsAt: inThreeHours)],
+        ),
+        accountJson(
+          'side',
+          number: 2,
+          name: 'Side',
+          limitedUntil: inThreeHours,
+          usage: [windowJson(100, at: justNow, resetsAt: inThreeHours)],
+        ),
+        accountJson('third', number: 3, state: 'out'),
+      ],
+      'codex': [accountJson('codex-system', state: 'apiKey')],
+    },
+    newAgents: {'claude': 'work', 'codex': 'codex-system'},
+  );
+
+  FakeAccounts laptop() => FakeAccounts(
+    {
+      'claude': [
+        accountJson('l-system', key: 'key-other', state: 'out'),
+        accountJson(
+          'l-work',
+          key: 'key-work',
+          number: 1,
+          name: 'Work',
+          usage: [
+            windowJson(
+              84,
+              at: now.subtract(const Duration(hours: 2, minutes: 1)),
+            ),
+          ],
+        ),
+        accountJson('l-gone', number: 2, name: 'Gone', state: 'missing'),
+      ],
+    },
+    newAgents: {'claude': 'l-system'},
+  );
+
+  /// A phone with `Mac Studio` and `Laptop` connected, and whatever [more] there is on the account.
+  Future<ViewerRig> phone(
+    WidgetTester tester, {
+    FakeAccounts? first,
+    FakeAccounts? second,
+    List<Machine> more = const [],
+  }) async {
+    setPhone(tester, largePhone);
+    return (await tester.runAsync(() async {
+      final rig = viewerApp();
+      rig.api.onMachines = () async => [
+        remoteMachine('m', name: 'Mac Studio'),
+        remoteMachine('n', name: 'Laptop'),
+        ...more,
+      ];
+      (first ?? studio()).serve(rig.conn('m'));
+      (second ?? laptop()).serve(rig.conn('n'));
+      await rig.app.bootstrap();
+      await settle();
+      for (final id in ['m', 'n']) {
+        rig.app.connectionStatusForTest(id, ConnectionStatus.connected);
+      }
+      await settle();
+      return rig;
+    }))!;
+  }
+
+  Future<void> openSettings(WidgetTester tester, AppNotifier app) async {
+    await tester.pumpWidget(
+      phoneApp(Scaffold(body: SettingsPage(notifier: app))),
+    );
+    await frames(tester);
+  }
+
+  Future<void> openAccounts(WidgetTester tester, AppNotifier app) async {
+    await openSettings(tester, app);
+    await tapInView(tester, find.text('Accounts'));
+    await frames(tester);
+  }
+
+  Future<void> close(WidgetTester tester, ViewerRig rig) async {
+    await tester.pumpWidget(const SizedBox());
+    rig.app.dispose();
+    await tester.pump(const Duration(minutes: 1));
+  }
+
+  Finder on(String machineId, Finder finder) => find.descendant(
+    of: find.byKey(ValueKey('accounts-$machineId')),
+    matching: finder,
+  );
+
+  /// The rows of [machineId], each as `title | detail | value`.
+  List<String> rows(WidgetTester tester, String machineId) => [
+    for (final row in tester.widgetList<SettingsRow>(
+      on(machineId, find.byType(SettingsRow)),
+    ))
+      [row.title, ?row.detail, ?row.value].join(' | '),
+  ];
+
+  Finder row(String machineId, String title) => on(machineId, find.text(title));
+
+  List<Json> lists(ViewerRig rig, String machineId) =>
+      rig.conn(machineId).payloadsOf('accounts_list');
+
+  /// Whatever a request set off has come, its answer among them.
+  Future<void> tapAndWait(WidgetTester tester, Finder finder) async {
+    await tester.tap(finder);
+    await frames(tester);
+  }
+
+  testWidgets('Settings ▸ Accounts has each computer’s accounts, with what is '
+      'used of them', (tester) async {
+    final rig = await phone(
+      tester,
+      more: [
+        remoteMachine('old', name: 'Old Mac'),
+        remoteMachine('off', name: 'Office Mac', status: 'offline'),
+        remoteMachine('bad', name: 'Mini'),
+        const Machine(
+          machineId: 'theirs',
+          authMode: MachineAuthMode.remote,
+          name: 'Grace’s Mac',
+          status: 'online',
+          shared: true,
+        ),
+        const Machine(
+          machineId: 'team',
+          authMode: MachineAuthMode.remote,
+          name: 'Team box',
+          status: 'online',
+          sessionKind: 'team',
+        ),
+      ],
+    );
+    rig.conn('bad').answers['accounts_list'] = (_) => throw refusal('INTERNAL');
+    await tester.runAsync(() async {
+      for (final id in ['old', 'bad', 'team']) {
+        rig.app.connectionStatusForTest(id, ConnectionStatus.connected);
+      }
+      await settle();
+    });
+    await openSettings(tester, rig.app);
+    // Right under Usage.
+    final titles = [
+      for (final each in tester.widgetList<SettingsRow>(
+        find.byType(SettingsRow),
+      ))
+        each.title,
+    ];
+    expect(titles[titles.indexOf('Usage') + 1], 'Accounts');
+    expect(lists(rig, 'm'), isEmpty, reason: 'nothing before the page is open');
+
+    await tapInView(tester, find.text('Accounts'));
+    await frames(tester);
+    expect(find.text('Mac Studio'), findsOneWidget);
+    expect(on('m', find.text('Claude Code')), findsOneWidget);
+    expect(on('m', find.text('Codex')), findsOneWidget);
+    expect(rows(tester, 'm'), [
+      'System default · Own',
+      'Work | 61% used · resets in 3h 11m | Active',
+      'Side | Limited · resets in 3h 11m',
+      'Account 3 | Signed out',
+      'System default | Uses an API key | Active',
+    ]);
+    await tester.drag(
+      find.text('Mac Studio'),
+      const Offset(0, -1200),
+      warnIfMissed: false,
+    );
+    await frames(tester);
+    expect(on('n', find.text('Codex')), findsNothing);
+    expect(rows(tester, 'n'), [
+      'System default | Signed out | Active',
+      // Read two hours ago there, and a minute ago on Mac Studio.
+      'Work | 61% used · resets in 3h 11m',
+      'Gone | Folder not found',
+    ]);
+    expect(on('old', find.text('Update Harness on Old Mac.')), findsOneWidget);
+    expect(on('off', find.text('Offline')), findsOneWidget);
+    expect(
+      on('bad', find.text("Couldn't read the accounts on Mini.")),
+      findsOneWidget,
+    );
+    // Nobody else's, and no email of anybody's.
+    expect(find.text('Grace’s Mac'), findsNothing);
+    expect(find.text('Team box'), findsNothing);
+    expect(find.textContaining('@', findRichText: true), findsNothing);
+    expect(rig.conn('team').payloadsOf('accounts_list'), isEmpty);
+    await close(tester, rig);
+  });
+
+  testWidgets('the row is not there with nobody’s own computer, nor in the '
+      'sample', (tester) async {
+    setPhone(tester, largePhone);
+    final rig = viewerApp();
+    rig.api.onMachines = () async => [
+      const Machine(
+        machineId: 'theirs',
+        authMode: MachineAuthMode.remote,
+        name: 'Grace’s Mac',
+        status: 'online',
+        shared: true,
+      ),
+    ];
+    await tester.runAsync(() async {
+      await rig.app.bootstrap();
+      await settle();
+    });
+    await openSettings(tester, rig.app);
+    expect(find.text('Usage'), findsOneWidget);
+    expect(find.text('Accounts'), findsNothing);
+    await close(tester, rig);
+
+    final own = await phone(tester);
+    await tester.pumpWidget(
+      phoneApp(
+        SampleMode(
+          session: FakeSample(own.app),
+          child: Scaffold(body: SettingsPage(notifier: own.app)),
+        ),
+      ),
+    );
+    await frames(tester);
+    expect(find.text('Usage'), findsOneWidget);
+    expect(find.text('Accounts'), findsNothing);
+    await close(tester, own);
+  });
+
+  testWidgets('a tap on an account: Use is for its own computer', (
+    tester,
+  ) async {
+    final rig = await phone(tester);
+    await openAccounts(tester, rig.app);
+    await tapAndWait(tester, row('m', 'Side'));
+    expect(find.text('Claude Code · Mac Studio'), findsOneWidget);
+    expect(find.text('Move up'), findsOneWidget);
+    expect(find.text('Move down'), findsOneWidget);
+    await tapAndWait(tester, find.text('Use on Mac Studio'));
+
+    expect(rig.conn('m').payloadsOf('accounts_update').single, {
+      'engine': 'claude',
+      'action': 'use',
+      'id': 'side',
+    });
+    expect(rows(tester, 'm')[1], 'Work | 61% used · resets in 3h 11m');
+    expect(rows(tester, 'm')[2], 'Side | Limited · resets in 3h 11m | Active');
+    expect(rows(tester, 'n')[0], 'System default | Signed out | Active');
+    expect(rig.conn('n').payloadsOf('accounts_update'), isEmpty);
+    await close(tester, rig);
+  });
+
+  testWidgets('only what can be done is offered', (tester) async {
+    final rig = await phone(tester);
+    await openAccounts(tester, rig.app);
+
+    Future<List<String>> offered(String machineId, String title) async {
+      await tapAndWait(tester, row(machineId, title));
+      final labels = [
+        for (final label in [
+          'Use on Mac Studio',
+          'Use on Laptop',
+          'Rename',
+          'Move up',
+          'Move down',
+        ])
+          if (find.text(label).evaluate().isNotEmpty) label,
+      ];
+      if (labels.isNotEmpty) {
+        await tester.tapAt(const Offset(20, 80));
+        await frames(tester);
+      }
+      return labels;
+    }
+
+    expect(await offered('m', 'System default · Own'), ['Use on Mac Studio']);
+    // The active one, and the first.
+    expect(await offered('m', 'Work'), ['Rename', 'Move down']);
+    // Signed out, and the last.
+    expect(await offered('m', 'Account 3'), ['Rename', 'Move up']);
+    // Nothing can be done with it.
+    expect(await offered('m', 'System default'), isEmpty);
+    expect(find.byType(BottomSheet), findsNothing);
+    expect(await offered('n', 'System default'), isEmpty);
+    expect(await offered('n', 'Gone'), ['Rename', 'Move up']);
+    await close(tester, rig);
+  });
+
+  testWidgets('a name is one for an account, on every computer that has it', (
+    tester,
+  ) async {
+    final rig = await phone(tester);
+    await openAccounts(tester, rig.app);
+
+    Future<void> rename(String title, String name) async {
+      await tapAndWait(tester, row('m', title));
+      await tapAndWait(tester, find.text('Rename'));
+      await tester.enterText(find.byType(TextField), name);
+      await tapAndWait(tester, find.text('Save'));
+    }
+
+    await rename('Work', ' Team\tone ');
+    expect(rig.conn('m').payloadsOf('accounts_update').single, {
+      'engine': 'claude',
+      'action': 'rename',
+      'id': 'work',
+      'name': 'Team one',
+    });
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(row('m', 'Team one'), findsOneWidget);
+    expect(row('n', 'Team one'), findsOneWidget);
+
+    // The same again asks for nothing.
+    await rename('Team one', 'Team one');
+    expect(rig.conn('m').payloadsOf('accounts_update'), hasLength(1));
+
+    // One too long stays in the dialog; none goes back to its number.
+    await rename('Team one', 'x' * 65);
+    expect(find.text('Use at most 64 characters.'), findsOneWidget);
+    expect(rig.conn('m').payloadsOf('accounts_update'), hasLength(1));
+    await tester.enterText(find.byType(TextField), '  ');
+    await frames(tester);
+    expect(find.text('Use at most 64 characters.'), findsNothing);
+    expect(find.text('Account 1'), findsOneWidget);
+    await tapAndWait(tester, find.text('Save'));
+    expect(
+      rig.conn('m').payloadsOf('accounts_update').last,
+      containsPair('name', null),
+    );
+    expect(row('m', 'Account 1'), findsOneWidget);
+    expect(row('n', 'Account 1'), findsOneWidget);
+    await close(tester, rig);
+  });
+
+  testWidgets('Move up and Move down change the order', (tester) async {
+    final rig = await phone(tester);
+    await openAccounts(tester, rig.app);
+    List<String> order() => [
+      for (final each in rows(tester, 'm').take(4)) each.split(' | ').first,
+    ];
+    await tapAndWait(tester, row('m', 'Side'));
+    await tapAndWait(tester, find.text('Move up'));
+    expect(order(), ['System default · Own', 'Side', 'Work', 'Account 3']);
+    expect(rig.conn('m').payloadsOf('accounts_update').single, {
+      'engine': 'claude',
+      'action': 'order',
+      'ids': ['side', 'work', 'third'],
+    });
+    await tapAndWait(tester, row('m', 'Work'));
+    await tapAndWait(tester, find.text('Move down'));
+    expect(order(), ['System default · Own', 'Side', 'Account 3', 'Work']);
+    await close(tester, rig);
+  });
+
+  testWidgets('a change that failed says so, and the list is the computer’s '
+      'again', (tester) async {
+    final service = studio()..onUpdate = refusal('INTERNAL');
+    final rig = await phone(tester, first: service);
+    await openAccounts(tester, rig.app);
+    await tapAndWait(tester, row('m', 'Side'));
+    await tapAndWait(tester, find.text('Use on Mac Studio'));
+    const line = "Couldn't change it on Mac Studio. Try again.";
+    expect(on('m', find.text(line)), findsOneWidget);
+    expect(rows(tester, 'm')[1], endsWith('| Active'));
+
+    service.onUpdate = null;
+    await tapAndWait(tester, row('m', 'Side'));
+    await tapAndWait(tester, find.text('Use on Mac Studio'));
+    expect(find.text(line), findsNothing);
+    expect(rows(tester, 'm')[2], endsWith('| Active'));
+    await close(tester, rig);
+  });
+
+  testWidgets('it is read as it opens, by a pull and as a computer comes back: '
+      'not in a pocket, on a timer or once closed', (tester) async {
+    final service = studio();
+    final rig = await phone(tester, first: service);
+    await openAccounts(tester, rig.app);
+    expect(lists(rig, 'm'), [isEmpty]);
+
+    await tester.fling(find.text('Mac Studio'), const Offset(0, 400), 1000);
+    await frames(tester, count: 12);
+    expect((lists(rig, 'm').length, lists(rig, 'n').length), (2, 2));
+    expect(lists(rig, 'm').last, isEmpty);
+
+    await tester.pump(const Duration(hours: 1));
+    expect(lists(rig, 'm'), hasLength(2));
+
+    Future<void> lineComesBack() async {
+      rig.app.connectionStatusForTest('m', ConnectionStatus.reconnecting);
+      await frames(tester);
+      expect(row('m', 'Work'), findsOneWidget, reason: 'it stays meanwhile');
+      rig.app.connectionStatusForTest('m', ConnectionStatus.connected);
+      await frames(tester);
+    }
+
+    service.newAgents = {...service.newAgents, 'claude': 'side'};
+    await lineComesBack();
+    expect((lists(rig, 'm').length, lists(rig, 'n').length), (3, 2));
+    expect(rows(tester, 'm')[2], endsWith('| Active'));
+
+    for (final state in [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+    ]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+    rig.app.connectionStatusForTest('m', ConnectionStatus.reconnecting);
+    rig.app.connectionStatusForTest('m', ConnectionStatus.connected);
+    await tester.pump(const Duration(minutes: 5));
+    expect(lists(rig, 'm'), hasLength(3));
+    for (final state in [
+      AppLifecycleState.hidden,
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+    await frames(tester);
+    expect((lists(rig, 'm').length, lists(rig, 'n').length), (4, 3));
+
+    await tester.tap(find.byTooltip('Back'));
+    await frames(tester, count: 8);
+    expect(find.text('Mac Studio'), findsNothing);
+    rig.app.connectionStatusForTest('m', ConnectionStatus.reconnecting);
+    rig.app.connectionStatusForTest('m', ConnectionStatus.connected);
+    await tester.pump(const Duration(minutes: 5));
+    expect(lists(rig, 'm'), hasLength(4));
+    await close(tester, rig);
+  });
+
+  testWidgets('a computer that went off and came back on the same line is read '
+      'again, once', (tester) async {
+    final rig = await phone(tester);
+    // `m` ran a Harness from before accounts, and is updated while it is off.
+    rig.conn('m').answers['accounts_list'] = (_) =>
+        throw refusal('UNSUPPORTED');
+    await openAccounts(tester, rig.app);
+    expect(on('m', find.text('Update Harness on Mac Studio.')), findsOneWidget);
+    Future<void> goes({required bool online}) async {
+      await push(rig, 'm', 'node_status', {'online': online});
+      await frames(tester);
+    }
+
+    await goes(online: false);
+    // As the account has it too.
+    rig.api.onMachines = () async => [
+      remoteMachine('m', name: 'Mac Studio', status: 'offline'),
+      remoteMachine('n', name: 'Laptop'),
+    ];
+    await tester.runAsync(rig.app.refreshMachines);
+    await frames(tester);
+    expect(on('m', find.text('Offline')), findsOneWidget);
+    studio().serve(rig.conn('m'));
+    await goes(online: true);
+    expect(row('m', 'Work'), findsOneWidget);
+    expect((lists(rig, 'm').length, lists(rig, 'n').length), (2, 1));
+    // It says so again: nothing new.
+    await goes(online: true);
+    expect(lists(rig, 'm'), hasLength(2));
+
+    // Off, and then the line went as well: the new line is one reading.
+    await goes(online: false);
+    rig.app.connectionStatusForTest('m', ConnectionStatus.reconnecting);
+    rig.app.connectionStatusForTest('m', ConnectionStatus.connected);
+    await frames(tester);
+    expect(lists(rig, 'm'), hasLength(3));
+    await close(tester, rig);
+  });
+
+  testWidgets('a screen reader hears each computer, engine and account on its '
+      'own', (tester) async {
+    final semantics = tester.ensureSemantics();
+    final rig = await phone(tester);
+    await openAccounts(tester, rig.app);
+    ({String label, bool isHeader}) heard(Finder finder) {
+      final data = tester.getSemantics(finder).getSemanticsData();
+      return (label: data.label, isHeader: data.flagsCollection.isHeader);
+    }
+
+    expect(heard(find.text('Mac Studio')), (
+      label: 'Mac Studio',
+      isHeader: true,
+    ));
+    for (final engine in ['Claude Code', 'Codex']) {
+      expect(heard(on('m', find.text(engine))), (
+        label: engine,
+        isHeader: false,
+      ));
+    }
+    expect(heard(row('m', 'Work')), (
+      label: 'Work\n61% used · resets in 3h 11m\nActive',
+      isHeader: false,
+    ));
+    // Nothing can be done with this one.
+    expect(heard(row('m', 'System default')), (
+      label: 'System default\nUses an API key\nActive',
+      isHeader: false,
+    ));
+    semantics.dispose();
+    await close(tester, rig);
+  });
+
+  testWidgets('the page holds at the largest text and with names nobody '
+      'designs for', (tester) async {
+    final rig = await phone(
+      tester,
+      first: FakeAccounts({
+        'claude': [
+          accountJson('system', name: longName),
+          accountJson('a', number: 1, name: longName),
+          accountJson('b', number: 2, name: rtlName),
+        ],
+      }),
+    );
+    for (final screen in phones.values) {
+      setPhone(tester, screen);
+      for (final scale in textScales) {
+        final errors = await collectErrors(() async {
+          await tester.pumpWidget(
+            phoneApp(
+              textScale: scale,
+              Scaffold(body: SettingsPage(notifier: rig.app)),
+            ),
+          );
+          await frames(tester);
+          await tapInView(tester, find.text('Accounts'));
+          await frames(tester);
+          await tapInView(tester, row('m', rtlName));
+          await frames(tester);
+        });
+        expect(errors, isEmpty, reason: '$screen at $scale');
+        await tester.pumpWidget(const SizedBox());
+        await frames(tester);
+      }
+    }
+    await close(tester, rig);
+  });
+}

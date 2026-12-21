@@ -9,6 +9,8 @@ import 'package:harness_mobile/phone/tty_controls.dart' show TtyFormRow;
 import 'package:harness_mobile/state/app_state.dart';
 import 'package:harness_mobile/ws/ws_conn.dart';
 
+import 'agent_pager_fixture.dart' show noAccounts;
+
 /// A machine that starts the agent it is asked for, and answers everything else with nothing.
 ///
 /// The reply shape is the one the notifier's receipt path requires: the creation id it was handed
@@ -34,6 +36,7 @@ class _Conn extends WsConn {
     Map<String, dynamic> payload = const {},
     Duration timeout = const Duration(seconds: 20),
   }) async {
+    if (type == 'accounts_list') throw noAccounts;
     if (type != 'agent_create') return {};
     created.add(payload);
     return {

@@ -234,11 +234,16 @@ Machine:
   harness close <name> [--now] save a harness's screen and stop it; an agent closes only what it started
   harness delete <name>        stop a harness and erase its conversation and what Harness kept of it
   harness tell <name> -- <w>   from an agent's pane: more work for a harness it started (agents-tell-agents)
+  harness accounts             your Claude Code and Codex accounts on each machine: how much of their limits is used,
+                               and which harnesses run on each (--next <claude|codex>: the one with room)
+  harness switch [<name>] --account <label>
+                               move a Claude Code agent to another of your accounts, same conversation;
+                               see \`harness switch --help\`
   harness reply <name> -- <w>  say words to a cloud harness (Devin Cloud, Cursor Cloud, Fo): its answer or what next
   harness route [--send] -- <w>  which harness words belong to, or new work; --send types them into an idle one (programs-reply)
   harness resume <name>        open a closed harness again, with its conversation, for a program to reply to (programs-reply)
-                               new, ps, show, wait, watch, tell, reply, route, resume and close take --machine <name> for another of your
-                               machines: \`harness show --machine office x\`
+                               new, ps, show, wait, watch, tell, reply, route, resume, accounts, switch and close take --machine <name>
+                               for another of your machines: \`harness show --machine office x\`
   harness mcp                  the agent verbs as an MCP server on stdin/stdout, for agents that use MCP
   harness help agents          the agent commands, states, exit codes and rules on one screen
   harness settings [<name> on|off]  what agents may do (agents-start-agents, agents-tell-agents, pull-request-line, agent-messages): your account's experiments in Settings ▸ Experimental, each off by default
@@ -2875,6 +2880,8 @@ import { ensureCommand } from './agentClient/ensure.js'
 import { ensureDaemonForProgram } from './lib/programDaemon.js'
 import { agentOrigin, closeCommand, deleteCommand, psCommand, replyCommand, resumeCommand, routeCommand, showCommand, tellCommand, waitCommand, watchCommand, whoamiCommand } from './agentClient/commands.js'
 import { agentsHelp, helpFor } from './agentClient/help.js'
+import { accountsCommand } from './agentClient/accounts.js'
+import { switchCommand } from './agentClient/switch.js'
 import { openUrlCommand } from './agentClient/openUrl.js'
 import { deskDoor } from './agentClient/deskTab.js'
 import { whereFor } from './agentClient/daemon.js'
@@ -2988,6 +2995,13 @@ switch (cmd) {
     break
   case 'watch':
     watchCommand(rest, { machines: usableMachines }).then(code => { process.exitCode = code }).catch(onError)
+    break
+  case 'accounts':
+    // The account's own machines: one that someone else shares has their accounts.
+    accountsCommand(rest, { machines: ownedMachines }).then(code => { process.exitCode = code }).catch(onError)
+    break
+  case 'switch':
+    switchCommand(rest, { machines: usableMachines }).then(code => { process.exitCode = code }).catch(onError)
     break
   case 'close':
     closeCommand(rest, { machines: usableMachines, ask: askLine, terminal: process.stdin.isTTY === true && process.stdout.isTTY === true }).then(code => { process.exitCode = code }).catch(onError)

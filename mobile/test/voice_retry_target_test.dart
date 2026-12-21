@@ -128,11 +128,10 @@ void main() {
     batch
       ..error = null
       ..pending = Completer<String>();
-    await tester.tap(
-      find.byKey(const ValueKey('voice-captions-Retry')).hitTestable(),
-    );
+    // The mic's retry face sends the kept take.
+    await tester.tap(mic);
     await tester.pump();
-    expect(voice.retrying, isTrue);
+    expect(voice.status, VoiceInputStatus.transcribing);
   }
 
   /// The agent whose page covers the middle of the screen.
@@ -294,7 +293,7 @@ void main() {
     batch
       ..error = null
       ..pending = Completer<String>();
-    await tester.tap(find.byKey(const ValueKey('voice-captions-Retry')));
+    await tester.tap(mic);
     await tester.pump();
 
     // The agent is closed: gone from its computer's agents, and its page with it.

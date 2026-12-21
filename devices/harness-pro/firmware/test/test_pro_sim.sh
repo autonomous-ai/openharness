@@ -2,8 +2,8 @@
 # The Pro sim (pro_sim.c): the Pro's own firmware built for the host and driven over JSON lines, as the dial eval's
 # tier A drives it. Builds it with pro_sim.sh, then checks the hello, the link's idle tick, a pick by touch from the
 # Harness card, the screen answer (with text JSON cannot carry as it is) and the screen in each answer that drew, the
-# png, a refused clip, a sanitizer fault and the tasks the sim cannot schedule. Needs cJSON at $IDF_PATH, as run.sh,
-# and Pillow, as pro_sim.sh.
+# png, a refused clip, Talk's own screens through an old daemon's live words (#5804), a sanitizer fault and the tasks the
+# sim cannot schedule. Needs cJSON at $IDF_PATH, as run.sh, and Pillow, as pro_sim.sh.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 fw="$(cd "$here/.." && pwd)"
@@ -201,10 +201,50 @@ check(sim.screen()["stack"][-1]["view"] == "talk", "a tap in the room opens Talk
 a = sim.cmd({"at": t, "pcm": base64.b64encode(bytes(8194)).decode()})
 check(sim.sent[-1].get("t") == "voice.abort", f"a refused clip aborts the utterance: {sim.sent[-1]}")
 check(a["drawn"] and sim.screen()["stack"][-1]["view"] != "talk", f"a refused clip leaves Talk at once: {a}")
+
+# 7. An old daemon's live words (#5804): a daemon from before #5804 still streams a Pro's Talk turn and sends
+# voice.partial while it is spoken. The Pro draws Talk's own screens through it: listening, then sending, and the turn
+# that begins releases Talk at once, with no words held on the glass first.
+t += 3000
+sim.cmd({"at": t + 80, "touch": [[1, 360, 360, t], [0, 360, 360, t + 80]]})   # a tap in the room talks
+t += 900
+sim.cmd({"at": t})
+begin = next((m for m in reversed(sim.sent) if m.get("t") == "voice.begin"), {})
+up, agent = begin.get("uploadId", ""), begin.get("agentId", "")
+listening = sim.screen()
+check(listening["stack"][-1]["view"] == "talk" and len(up) == 16 and agent, f"a tap in the room opens Talk: {begin}")
+
+
+def texts(s):   # the text runs, in order: the pet's cells move with the clock, the words would be text
+    return [r["text"] for r in s["runs"] if "text" in r]
+
+
+words = "Open a new pull request"
+sim.rx(t, [{"t": "voice.partial", "uploadId": up, "n": 1, "text": words, "stable": 4, "cut": False, "state": "live"}])
+s = sim.screen()
+check(s["stack"][-1]["view"] == "talk" and texts(s) == texts(listening),
+      f"a voice.partial leaves Talk's listening screen as it was: {texts(s)} != {texts(listening)}")
+t += 500
+sim.cmd({"at": t + 80, "touch": [[1, 360, 360, t], [0, 360, 360, t + 80]]})   # the stop tap: Talk sends
+t += 80
+check(any(m.get("t") == "voice.end" and m.get("uploadId") == up for m in sim.sent), "the stop tap ends the upload")
+sending = sim.screen()
+check(sending["stack"][-1]["view"] == "talk", "Talk stays up, sending, until the turn begins")
+sim.rx(t, [{"t": "voice.partial", "uploadId": up, "n": 2, "text": words + " for the login", "stable": 23, "cut": False,
+            "state": "live"}])
+s = sim.screen()
+check(s["stack"][-1]["view"] == "talk" and texts(s) == texts(sending),
+      f"a voice.partial leaves Talk's sending screen as it was: {texts(s)} != {texts(sending)}")
+sim.rx(t, [{"t": "voice.transcript", "uploadId": up, "agentId": agent, "text": words + " for the login."},
+           {"t": "turn.started", "agentId": agent, "text": "Reading"}])
+sim.cmd({"at": t + 1})
+s = sim.screen()
+check(s["stack"][-1]["view"] == "agent" and not any(words in x for x in texts(s)),
+      f"the turn that begins ends Talk at once, no words held first: {s['stack'][-1]}")
 sim.p.stdin.close()
 check(sim.p.wait(timeout=5) == 0, "the sim exits 0 at the end of its input")
 
-# 7. A fault: a heap read past its block, in the middle of an answer, ends the sim with one line that says so and
+# 8. A fault: a heap read past its block, in the middle of an answer, ends the sim with one line that says so and
 # nothing of the answer it cut, so the driver's first read is the fault.
 sim = Sim("asan")
 sim.p.stdin.write(b'{"probe": "asan"}\n')
@@ -218,7 +258,7 @@ check(lines == [b'{"tx":[],"next":null,"drawn":false,"fault":"sanitizer"}', b""]
 check(code != 0, f"a fault exits non-zero: {code}")
 check("AddressSanitizer" in err, "stderr names AddressSanitizer")
 
-# 8. Tasks the sim cannot schedule: a sleep outside the hello task, a second task. Each ends the sim at once with
+# 9. Tasks the sim cannot schedule: a sleep outside the hello task, a second task. Each ends the sim at once with
 # its name, never a silent hang or a run that differs from the last.
 for probe, why in (("delay", "vTaskDelay outside the hello task"), ("task", "a second xTaskCreate")):
     sim = Sim(probe)
@@ -235,5 +275,5 @@ for probe, why in (("delay", "vTaskDelay outside the hello task"), ("task", "a s
 
 if failures:
     sys.exit(f"test_pro_sim: {len(failures)} failed")
-print("test_pro_sim: hello, idle tick, pick, screen, png and faults ok")
+print("test_pro_sim: hello, idle tick, pick, screen, png, talk and faults ok")
 PY

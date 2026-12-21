@@ -108,6 +108,9 @@ typedef PhoneSheetRows = ({
 /// [actions] is the first card, with no caption. Each of [sections] is a card after it — under its
 /// caption, or a gap below the card before when it has none. An empty section is left out.
 ///
+/// [place]: what stands under [title], for one that is somebody's own words and may have a ` · ` of its own; else the part
+/// of [title] after its first.
+///
 /// The page behind stands on the app's sheet veil, dimmed and blurred — see [_PhoneSheetRoute].
 ///
 /// [onShown] is handed the sheet's route as it is pushed, for a page that may have to take the
@@ -121,6 +124,7 @@ typedef PhoneSheetRows = ({
 Future<void> showPhoneSheet(
   BuildContext context, {
   required String title,
+  String? place,
   List<PhoneSheetAction> actions = const [],
   List<PhoneSheetSection> sections = const [],
   String? titleBranch,
@@ -132,6 +136,7 @@ Future<void> showPhoneSheet(
     final now = rows?.call() ?? (actions: actions, sections: sections);
     return _TmuxMenu(
       title: title,
+      place: place,
       branch: titleBranch,
       actions: now.actions,
       sections: now.sections,
@@ -200,6 +205,7 @@ ModalBottomSheetRoute<T> phoneSheetRoute<T>(
 class _TmuxMenu extends StatefulWidget {
   const _TmuxMenu({
     required this.title,
+    this.place,
     this.branch,
     required this.actions,
     required this.sections,
@@ -207,6 +213,7 @@ class _TmuxMenu extends StatefulWidget {
   });
 
   final String title;
+  final String? place;
 
   /// Under the name, after where it runs, behind the branch icon — see [ttyBranchMark].
   final String? branch;
@@ -256,9 +263,9 @@ class _TmuxMenuState extends State<_TmuxMenu> {
           ],
     ];
     // `hn · M2:autonomous-harness (main)`: the name on its own line, where it runs under it.
-    final split = widget.title.indexOf(' · ');
+    final split = widget.place == null ? widget.title.indexOf(' · ') : -1;
     final name = split < 0 ? widget.title : widget.title.substring(0, split);
-    final place = split < 0 ? null : widget.title.substring(split + 3);
+    final place = split < 0 ? widget.place : widget.title.substring(split + 3);
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
