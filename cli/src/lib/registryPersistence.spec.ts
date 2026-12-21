@@ -479,6 +479,14 @@ describe('a release renames the lock aside, then removes that folder', () => {
     expect(lockEntries()).toEqual(['registry.json.lock'])
   })
 
+  // Windows on FAT gives a file renamed to a longer name another file id, so the folder moved is told by its owner.
+  it('a lock its move gives another file id, as FAT does, is released', async () => {
+    interleave.statSync = (path, value) => movedAt(path) ? withIno(value, LARGE_INO) : value
+    expect(await registryFileLock(directory, deadline(), async () => 'held')).toBe('held')
+    expect(lines()).toEqual([])
+    expect(lockEntries()).toEqual([])
+  })
+
   it('a lock moved aside by that race that cannot go back, a third lock being there, is named once', async () => {
     let replaced = false
     interleave.rename = (from, to) => {
