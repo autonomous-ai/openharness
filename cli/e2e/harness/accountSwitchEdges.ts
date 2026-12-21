@@ -5,7 +5,7 @@
  */
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { expect } from 'vitest'
@@ -13,7 +13,7 @@ import type { AccountState, SwitchRecord } from '../../src/accounts/types.js'
 import { harnessPath } from '../../src/config/harnessHome.js'
 import { LocalClient } from './client.js'
 import { fakeEngineShim, IsolatedDaemon, until } from './daemon.js'
-import { defaultHome, enginesOf, makeHome, resumesOf, timesSaid, transcriptOf, type Home, type HomeEngine } from './movedHomes.js'
+import { defaultHome, enginesOf, resumesOf, timesSaid, transcriptOf, type Home, type HomeEngine } from './movedHomes.js'
 
 export type Json = Record<string, any>
 export const ENGINES: readonly HomeEngine[] = ['claude', 'codex']
@@ -85,9 +85,8 @@ export class Accounts {
   private constructor(readonly d: IsolatedDaemon, readonly engine: HomeEngine, readonly a: Home, readonly b: Home, private readonly machineId?: string) {}
 
   /** On a daemon of its own. [env]: more for it. [before]: what is put in before it starts. A service or a core that is ended
-   *  is started again at once, however often it was. [made]: `b` is in a folder that Harness makes, not in one of the
-   *  person's. */
-  static async on(engine: HomeEngine, { env = {}, made = false, before }: { env?: Record<string, string>; made?: boolean; before?(d: IsolatedDaemon): void } = {}): Promise<Accounts> {
+   *  is started again at once, however often it was. */
+  static async on(engine: HomeEngine, { env = {}, before }: { env?: Record<string, string>; before?(d: IsolatedDaemon): void } = {}): Promise<Accounts> {
     const d = await IsolatedDaemon.create({ env: {
       HARNESSD_SERVICE_INITIAL_BACKOFF_MS: '100', HARNESSD_SERVICE_MAX_BACKOFF_MS: '100', HARNESSD_SERVICE_PARK_CRASHES: '100', ...env,
     } })
@@ -96,7 +95,7 @@ export class Accounts {
       d.env.CLAUDE_PROJECTS_DIR = d.engineConfig.claudeProjectsDir = join(d.env.HOME!, '.claude', 'projects')
       before?.(d)
       await d.start()
-      return await Accounts.of(d, engine, { made })
+      return await Accounts.of(d, engine)
     } catch (error) {
       console.log(`---- daemon log\n${d.log().split('\n').slice(-100).join('\n')}`)
       await d.close()
@@ -104,21 +103,20 @@ export class Accounts {
     }
   }
 
-  /** On one that runs already. [a], [b]: whose the two are. */
-  static async of(d: IsolatedDaemon, engine: HomeEngine, { a = 'ada', b = 'grace', made = false, machineId }:
-    { a?: string; b?: string; made?: boolean; machineId?: string } = {}): Promise<Accounts> {
+  /** On one that runs already. [a], [b]: whose the two are. `b` is added by a sign-in, in the folder Harness makes. */
+  static async of(d: IsolatedDaemon, engine: HomeEngine, { a = 'ada', b = 'grace', machineId }:
+    { a?: string; b?: string; machineId?: string } = {}): Promise<Accounts> {
     for (const each of ENGINES) {
       writeShim(d, each)
       signIn(defaultHome(d, each), a)
     }
-    const added = made ? homeAt(join(harnessPath(`${engine}-profiles`, d.env.HOME!), '1')) : makeHome(d, engine, 'added')
-    if (!made) signIn(added, b)
+    const added = homeAt(join(harnessPath(`${engine}-profiles`, d.env.HOME!), '1'))
     const its = new Accounts(d, engine, defaultHome(d, engine), added, machineId)
     await its.connect()
     await its.list()
-    const { account } = await its.window.request('accounts_add', { engine, ...(made ? { creationId: randomUUID() } : { path: added.home }) }, 60_000)
+    const { account } = await its.window.request('accounts_add', { engine, creationId: randomUUID() }, 60_000)
     expect(account.home).toBe(added.home)
-    if (made) signIn(added, b)
+    signIn(added, b)
     const [first, second] = await until('both to be signed in', async () => {
       const { accounts } = await its.list()
       return accounts.length === 2 && accounts.every((each: Json) => each.state === 'in') && accounts
@@ -293,9 +291,12 @@ export class Switching {
     await until('its last turn to have ended', async () => (await this.row()).activity?.state === 'idle', 30_000, 50)
     const text = `after it, on ${at}`
     await this.turn(text)
-    expect([a, b].map((each) => this.told(each))).toEqual(at === 'a' ? [messages, 0] : [0, messages])
+    // Claude Code's conversation is one file under both accounts (#5844): what is told there is in it once, under each name.
+    const shared = engine === 'claude'
+    expect([a, b].map((each) => this.told(each))).toEqual(shared ? [messages, messages] : at === 'a' ? [messages, 0] : [0, messages])
     expect(timesSaid(engine, its, this.sessionId, text)).toBe(1)
-    expect(readOf(engine, other, this.sessionId)).toBe(before)
+    if (shared) expect(sameFile(transcriptOf(engine, other, this.sessionId)!, transcriptOf(engine, its, this.sessionId)!)).toBe(true)
+    else expect(readOf(engine, other, this.sessionId)).toBe(before)
 
     const row = await this.row()
     expect(row).toMatchObject({ status: 'active', sessionId: this.sessionId, tmuxPane: this.pane })
@@ -335,6 +336,11 @@ export const copyOf = (engine: HomeEngine, from: Home, to: Home, sessionId: stri
 export const halves = ({ files }: Home): string[] =>
   (readdirSync(files, { recursive: true }) as string[]).filter((name) => /\.harness-(?:part|aside)$/.test(name))
 
+/** [x] and [y] are one file, by whichever links. */
+export const sameFile = (x: string, y: string): boolean => {
+  const [one, other] = [x, y].map((path) => statSync(path, { bigint: true }))
+  return one.dev === other.dev && one.ino === other.ino
+}
 const readOf = (engine: HomeEngine, at: Home, sessionId: string): string | null => {
   const file = transcriptOf(engine, at, sessionId)
   return file === undefined ? null : readFileSync(file, 'utf8')

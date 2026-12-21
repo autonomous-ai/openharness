@@ -202,7 +202,10 @@ function deliveryHold(submission: SubmissionReader) {
     if (openclawHold(session, screen)) return OPENCLAW_NOT_READY
     if (capture === null || !screen) return BOX_NOT_EMPTY
     const draft = screen.pane.draft || (submission.policy(session.engine)?.typesWhileBusy === true
-      && (screen.teamHold === 'team_waiting_draft' || screen.teamHold === 'team_waiting_idle'))
+      && (screen.teamHold === 'team_waiting_draft' || screen.teamHold === 'team_waiting_idle'
+        // Claude Code's own wait for a limit's reset: typed there, a delivery would end that wait and run on the limited
+        // account, as a teammate's message would (#5661).
+        || screen.teamHold === 'team_waiting_limit'))
     return !screen.messageHold && draft ? BOX_NOT_EMPTY : null
   }
 }

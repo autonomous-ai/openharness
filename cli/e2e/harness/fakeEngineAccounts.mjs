@@ -3,7 +3,8 @@
 // nothing here reaches beyond this computer or opens a browser.
 //
 // A home (CLAUDE_CONFIG_DIR, else ~/.claude; CODEX_HOME) is scripted by files a test writes there:
-//   - `fake-account.json`: who is signed in, read at each question. Claude Code's status says its fields as they are, over
+//   - `fake-account.json`, else `.fake-account.json`: who is signed in, read at each question. The hidden one is where
+//     Claude Code's own sign-in is, in a file an added account's setup doesn't bring (accounts/claudeSetup.ts). Claude Code's status says its fields as they are, over
 //     those of a subscription: `email`, `orgId`, `orgName`, `subscriptionType`, or another `authMethod`. Codex's app-server
 //     gives its `accountId` and `rateLimits` (`primary`, `secondary`: `usedPercent`, `windowDurationMins`, `resetsAt`).
 //   - `fake-next-account.json`: whom a login there signs in, put in place of `fake-account.json` once it is taken.
@@ -33,11 +34,12 @@ const ENDS_AFTER_MS = 60_000
 const LOOK_MS = 50
 
 const accountFile = (home) => join(home, 'fake-account.json')
+const hiddenFile = (home) => join(home, '.fake-account.json')
 
-/** Who is signed in to [home]; null when its file is not there. */
+/** Who is signed in to [home]; null when neither of its files is there. */
 export function accountIn(home) {
-  const file = accountFile(home)
-  return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : null
+  const file = [accountFile(home), hiddenFile(home)].find((each) => existsSync(each))
+  return file ? JSON.parse(readFileSync(file, 'utf8')) : null
 }
 
 /**
@@ -128,7 +130,7 @@ async function logout(engine, home, accounts) {
   else process.stderr.write(was ? 'Successfully logged out\n' : 'Not logged in\n')
 }
 
-const signOut = (home) => rmSync(accountFile(home), { force: true })
+const signOut = (home) => { for (const file of [accountFile(home), hiddenFile(home)]) rmSync(file, { force: true }) }
 
 /** Written whole, as a status may read it meanwhile. */
 function signIn(home) {

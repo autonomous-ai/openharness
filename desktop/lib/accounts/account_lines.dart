@@ -68,7 +68,7 @@ String? identityLine(EngineAccount account) {
 }
 
 /// What is used of [account], by [usage], with its reset, or with its age once it is an old figure; or why it isn't
-/// known. Null: nothing has read it yet.
+/// known. Null: nothing has read it yet, or a CLI too old to say that it did.
 String? usageLine(EngineAccount account, AccountUsage? usage, DateTime now) {
   switch (account.state) {
     case AccountState.signedOut:
@@ -86,7 +86,9 @@ String? usageLine(EngineAccount account, AccountUsage? usage, DateTime now) {
   }
   final shown = usage?.shown(now);
   if (shown == null) {
-    return usage?.isOfAccount ?? false ? kUsageUnavailable : null;
+    return (usage?.isOfAccount ?? false) || account.usageUnavailable
+        ? kUsageUnavailable
+        : null;
   }
   final used = '${percentUsed(shown.usedPercent)} used';
   return switch (oldAge(shown.at, now)) {
@@ -229,6 +231,19 @@ const kWait = 'Wait', kNotNow = 'Not now';
 const kUseCodex = 'Use Codex';
 const kCancelSwitch = 'Cancel';
 
+/// Stops the turn a switch waits for and switches at once, ending [commands] background commands with it: the press is the
+/// consent. Null where they can't be counted (Windows): the restart ends them all the same, so the button says so.
+String nowLabel(int? commands) => [
+  'Now',
+  if (commands == null)
+    'stops its commands'
+  else if (commands > 0)
+    'stops ${_commands(commands)}',
+].join(' · ');
+
+/// What a Now's line says of the account it switched to where that one has no name here.
+const kSwitchedAccounts = 'Switched accounts';
+
 /// [to]: the account's name, or null for one nobody can name.
 String switchToLabel(String? to) =>
     ['Switch', if (to != null) 'to $to'].join(' ');
@@ -289,6 +304,12 @@ String? agentAccountLine(
     ].join(' '),
     AgentAccountShow.moving =>
       '${['Switching', if (to != null) 'to $to'].join(' ')}…',
+    // Made by a Now, it stays: the agent rests at its prompt, and nothing was typed for the person.
+    AgentAccountShow.moved when state.stoppedTurn => [
+      to == null ? kSwitchedAccounts : 'On $to',
+      'stopped its turn to switch',
+      if (state.survivors > 0) "${_commands(state.survivors)} didn't stop",
+    ].join(' · '),
     // One that went through asks nothing (#5852).
     AgentAccountShow.moved || AgentAccountShow.refused => null,
   };
@@ -357,7 +378,11 @@ String _atLimit(String line, String? reset) =>
     reset == null ? line : '$line (resets $reset)';
 
 String _commandsLine(int count) =>
-    '$count background ${count == 1 ? 'command' : 'commands'} will stop';
+    '$count background ${_noun(count)} will stop';
+
+String _commands(int count) => '$count ${_noun(count)}';
+
+String _noun(int count) => count == 1 ? 'command' : 'commands';
 
 const _weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const _months = [

@@ -3,10 +3,10 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFi
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
-import { createCoreDoor, type Look } from '../accounts/coreDoor.js'
+import { createCoreDoor, type CoreDoor, type Look } from '../accounts/coreDoor.js'
 import { stopIn } from '../accounts/stops.js'
 import type { ExchangeDeps } from '../accounts/exchange.js'
-import type { Account, AccountEngine, Heard, Identity, SharedAccount, UsageWindow } from '../accounts/types.js'
+import type { Account, AccountEngine, AccountState, Heard, Identity, SharedAccount, UsageWindow } from '../accounts/types.js'
 import type { AgentLife, AgentView, Asker, CoreApi, ServiceRequests } from '../core/api.js'
 import { HISTORY_FOLDERS } from '../accounts/claudeHistory.js'
 import { harnessPath } from '../config/harnessHome.js'
@@ -124,11 +124,11 @@ const link = (name: string): void => {
 
 /** The daemon's part in a switch, where a case doesn't say otherwise: an idle agent, and everything asked of it is done. */
 const IDLE: Look = { state: 'idle', dialog: null, commands: 0 }
-const CORE: Pick<AccountsDeps['door'], 'moves' | 'look' | 'settled' | 'rested' | 'closeLimitMenu' | 'waitAtLimitMenu' | 'restart' | 'say'> = {
+const CORE: Pick<AccountsDeps['door'], 'moves' | 'look' | 'settled' | 'rested' | 'closeLimitMenu' | 'waitAtLimitMenu' | 'restart' | 'say' | 'interrupt'> = {
   moves: async () => true, look: async () => IDLE, settled: async () => IDLE, closeLimitMenu: async () => false, waitAtLimitMenu: async () => false,
   // A switch that waits goes on at its agent's turn's end here, as its looks are followed in the switcher's own spec.
   rested: (_row, signal) => new Promise((_, reject) => { signal.addEventListener('abort', () => { reject(signal.reason) }, { once: true }) }),
-  restart: async ({ sessionId }) => ({ ran: 'new', sessionId }), say: async () => 'taken',
+  restart: async ({ sessionId }) => ({ ran: 'new', sessionId }), say: async () => 'taken', interrupt: async () => 'rejected',
 }
 /** What a late part that returns no promise throws: it can't stall its old service's step, so it ends it. */
 class CaseOver extends Error {}
@@ -375,6 +375,61 @@ describe('the list', () => {
     answer!(people.work)
     await settled()
     expect(rows(claude(await service.ask('accounts_update', { engine: 'claude', action: 'use', id: idOf('work') })), 'state')).toEqual([['out'], ['in']])
+  })
+})
+
+describe('an account whose usage was read and said nothing (#5819)', () => {
+  const unavailable = (engine: Json) => Object.fromEntries(engine.accounts.map((row: Json) => [row.id, row.usageUnavailable]))
+  const door = (usage: CoreDoor['usage']): Partial<AccountsDeps>['door'] =>
+    ({ ...CORE, link: async (_engine, path) => ({ path }), usage, endSignIn: async () => {}, signInStands: async () => 'none' })
+
+  it('says so, and nothing of one with a reading, signed out, or of a model\'s week alone', async () => {
+    link('work'); link('home')
+    people = { 'claude default': signedIn(W), work: signedIn(X), home: signedIn(Y) }
+    const said: Record<string, { key: string; windows: UsageWindow[] } | null> = {
+      [idOf('claude default')]: { key: W, windows: [read(10)] },
+      [idOf('home')]: { key: Y, windows: [read(5, NOW, { window: 'model', model: 'opus' })] },
+    }
+    const service = started({ door: door(async (_engine, id) => said[id] ?? null) })
+    expect(unavailable(await list(service))).toEqual({ [idOf('claude default')]: undefined, [idOf('work')]: true, [idOf('home')]: true })
+    expect(unavailable(((await service.ask('accounts_list', {})) as Json).engines[1])).toEqual({ [idOf('codex default')]: undefined })
+  })
+
+  it('says nothing while its read is still running, and so once it has ended with nothing', async () => {
+    link('work')
+    people = { 'claude default': signedIn(W), work: signedIn(X) }
+    let answer: ((usage: null) => void) | undefined
+    const usage = vi.fn(async (_engine: string, id: string) => id === idOf('work') && !answer
+      ? new Promise<null>((resolve) => { answer = resolve })
+      : null)
+    const service = started({ door: door(usage) })
+    await settled()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const late = list(service)
+    while (!answer) await new Promise((resolve) => setImmediate(resolve))
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(unavailable(await late)[idOf('work')]).toBeUndefined()
+    vi.useRealTimers()
+    answer!(null)
+    await settled()
+    expect(unavailable(await list(service))[idOf('work')]).toBe(true)
+  })
+
+  it('is forgotten once another account signs in to that folder, until it is read', async () => {
+    link('work')
+    people = { 'claude default': signedIn(W), work: signedIn(X) }
+    let hold = false, held: (() => void) | undefined
+    const service = started({ door: door(async (_engine, id) => { if (hold && id === idOf('work')) await new Promise<void>((resolve) => { held = resolve }); return null }) })
+    expect(unavailable(await list(service))[idOf('work')]).toBe(true)
+    people.work = signedIn(Y); hold = true
+    await settled()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const late = list(service)
+    while (!held) await new Promise((resolve) => setImmediate(resolve))
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(unavailable(await late)[idOf('work')]).toBeUndefined()
+    vi.useRealTimers()
+    held()
   })
 })
 
@@ -918,6 +973,17 @@ describe('an agent that stops at its limit', () => {
     expect(new Set(asked)).toEqual(new Set(['known']))
   })
 
+  it('a stop\'s read by what is known, with nothing known, says no usage is unavailable: Claude Code was not asked (#5819)', async () => {
+    usage = { work: usage.work! }
+    // Only a stop's reads answer: any other would run Claude Code, and holds here.
+    const service = up({ door: door({ usage: async (_engine, id, how) => how !== 'known' ? new Promise<never>(() => {}) : id === idOf('work') ? usage.work! : null }) })
+    await settled()
+    stop(service)
+    await soon(() => expect(service.published).toHaveLength(1))
+    const shown = claude(await service.ask('accounts_update', { engine: 'claude', action: 'rename', id: idOf('spare'), name: 'Spare' }) as Json)
+    expect(Object.fromEntries(shown.accounts.map((row: Json) => [row.id, row.usageUnavailable]))[idOf('spare')]).toBeUndefined()
+  })
+
   describe('the dials are told', () => {
     const TICK = () => new Promise((resolve) => setImmediate(resolve))
 
@@ -1328,7 +1394,7 @@ describe('an agent that stops at its limit', () => {
       it('waiting, while its agent is at work', async () => {
         writeFileSync(path, '')
         doing = { ...IDLE, state: 'working' }
-        begin().tell({ kind: 'running', session: agent })
+        begin({ background: async () => ({ count: 0, left: async () => 0 }) }).tell({ kind: 'running', session: agent })
         await pick({ to: idOf('spare') })
         await soon(() => expect(last()).toEqual({ show: 'waiting', from: idOf('work'), to: idOf('spare') }))
         expect(await pick({ action: 'cancel' })).toEqual({ ok: true })
@@ -1830,6 +1896,74 @@ describe('an agent that stops at its limit', () => {
       expect(restarts).toHaveLength(1)
     })
 
+    describe('and the person says Now', () => {
+      /** Esc pressed in its pane: the turn stops, and it rests. */
+      let pressed: number
+      beforeEach(() => { pressed = 0 })
+      /** At work, with two background commands, and switched to `spare` once its turn ends. */
+      const waits = async (over: Partial<AccountsDeps> = {}, counted: Partial<AccountState> = { commands: 2 }): Promise<void> => {
+        writeFileSync(path, '')
+        doing = { ...IDLE, state: 'working' }
+        begin({
+          background: async () => ({ count: 2, left: async () => 0 }),
+          door: door({
+            look: async () => doing, settled: async () => doing, say: async (_id, text) => { said.push(text); return 'taken' },
+            rested: (_row, signal) => doing.state === 'idle' ? Promise.resolve(doing)
+              : new Promise((_, reject) => { signal.addEventListener('abort', () => { reject(signal.reason) }, { once: true }) }),
+            interrupt: async () => {
+              pressed++
+              doing = { ...IDLE, commands: 2 }
+              return 'taken'
+            },
+            restart: async (ask) => {
+              restarts.push(ask)
+              moves(ask.home)
+              return { ran: 'new', sessionId: ask.sessionId }
+            },
+          }), ...over,
+        }).tell({ kind: 'running', session: agent })
+        await pick({ to: idOf('spare') })
+        await soon(() => expect(last()).toEqual({ show: 'waiting', from: idOf('work'), to: idOf('spare'), ...counted }))
+      }
+
+      it("where its commands can't be counted (Windows), its row says so, and Now stops its turn", async () => {
+        await waits({ background: async () => null }, { uncounted: true })
+        expect(await pick({ action: 'now', mayEnd: 0 })).toEqual({ ok: true })
+        await soon(() => expect(pressed).toBe(1))
+      })
+
+      it('its turn is stopped, and it moves with nothing typed: the row says so', async () => {
+        await waits()
+        expect(await pick({ action: 'now', mayEnd: 2 })).toEqual({ ok: true })
+        await soon(() => expect(last()).toEqual({ show: 'moved', from: idOf('work'), to: idOf('spare'), stoppedTurn: true, commands: 2 }))
+        expect([pressed, restarts.map(({ commandsMayEnd }) => commandsMayEnd), said]).toEqual([1, [2], []])
+        expect(await pick({ action: 'now', mayEnd: 0 })).toEqual({ error: 'NOT_FOUND' })
+      })
+
+      it("and an agent's --now as well switch it once", async () => {
+        await waits()
+        for (const [name, label] of [['work', 'Personal'], ['spare', 'Work']]) {
+          await service.ask('accounts_update', { engine: 'claude', action: 'rename', id: idOf(name), name: label })
+        }
+        const [tapped, asked] = await Promise.all([
+          pick({ action: 'now', mayEnd: 2 }), service.ask('accounts_switch', { agentId: 'one', label: 'Work', by: 'agent', now: true }),
+        ])
+        expect([tapped, asked]).toEqual([{ ok: true }, { state: 'done', account: 'Work', from: 'Personal', stoppedTurn: true, commands: 2 }])
+        expect([pressed, restarts.length]).toEqual([1, 1])
+      })
+
+      it("is no guest's, nor for a guest's agent, and with no switch is none", async () => {
+        await waits()
+        expect(await pick({ action: 'now', mayEnd: -1 })).toEqual({ error: 'INVALID_REQUEST' })
+        const guest = { local: false, owner: false, guest: 'kim@example.invalid' }
+        expect(await service.ask('accounts_switch', { agentId: 'one', action: 'now', mayEnd: 2 }, guest)).toEqual({ error: 'OWNER_REQUIRED' })
+        service.tell({ kind: 'running', session: { ...agent, guest: 'kim@example.invalid' } })
+        expect(await pick({ action: 'now', mayEnd: 2 })).toEqual({ error: 'NOT_YOURS' })
+        expect(await pick({ agentId: 'two', action: 'now', mayEnd: 2 })).toEqual({ error: 'NOT_FOUND' })
+        expect(pressed).toBe(0)
+      })
+    })
+
     it('one that waits goes on once the agent is there again, as after a start of the core', async () => {
       writeFileSync(path, '')
       doing = { ...IDLE, state: 'working' }
@@ -2323,11 +2457,42 @@ describe('an agent that stops at its limit', () => {
 
       it.each<Json>([
         { agentId: undefined }, { agentId: '' }, { agentId: 7 }, { label: null }, { label: 7 }, { by: undefined }, { by: 'auto' }, { by: 'tap', self: true },
-        { self: 'yes' }, { to: 'planted' }, { stop: 's' }, { action: 'cancel' }, { mayEnd: true },
+        { self: 'yes' }, { to: 'planted' }, { stop: 's' }, { action: 'cancel' }, { mayEnd: true }, { now: 'yes' },
       ])('%j is no request', async (payload) => {
         await named()
         expect(await ask(payload)).toEqual({ error: 'INVALID_REQUEST' })
         expect(last()).toBeUndefined()
+      })
+
+      it('now, at work: its turn is stopped, and what it stopped is said; never by an agent for itself', async () => {
+        await named({
+          background: async () => ({ count: 1, left: async () => 1 }),
+          door: door({
+            look: async () => doing, settled: async () => doing, rested: async () => doing,
+            interrupt: async () => { doing = IDLE; return 'taken' },
+            restart: async ({ home: to, sessionId }) => { moves(to); return { ran: 'new', sessionId } },
+          }),
+        })
+        doing = WORKING
+        expect(await ask({ now: true, self: true })).toEqual({ error: 'NOW_ON_SELF' })
+        expect(last()).toBeUndefined()
+        expect(await ask({ now: true })).toEqual({ state: 'done', ...both, stoppedTurn: true, commands: 1, survivors: 1 })
+        expect(said).toEqual([])
+        expect(logged).toContain('[accounts] claude switch · now · survivors · 1')
+      })
+
+      it('now, where its commands can\'t be counted (Windows): its turn is stopped, and none is said', async () => {
+        await named({
+          background: async () => null,
+          door: door({
+            look: async () => doing, settled: async () => doing, rested: async () => doing,
+            interrupt: async () => { doing = IDLE; return 'taken' },
+            restart: async ({ home: to, sessionId }) => { moves(to); return { ran: 'new', sessionId } },
+          }),
+        })
+        doing = WORKING
+        expect(await ask({ now: true })).toEqual({ state: 'done', ...both, stoppedTurn: true })
+        expect(said).toEqual([])
       })
 
       it('from a guest is refused', async () => {

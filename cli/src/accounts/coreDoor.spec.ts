@@ -780,3 +780,34 @@ describe('words for an agent', () => {
     await expect(made.core.say(AGENT, 'Go on.', INPUT)).rejects.toMatchObject({ code: 'DAEMON_UNREACHABLE' })
   })
 })
+
+describe('Esc in the pane of an agent, to stop its turn', () => {
+  const daemon = nothingLeft()
+
+  it('is one key by the core\'s key door, for the engine it was seen running, pressed only within 5 s', async () => {
+    const { core, sent } = daemon(() => ({ ok: true, pressed: 1 }))
+    expect(await core.interrupt(ROW)).toBe('taken')
+    expect(sent).toEqual([{ type: 'agent_keys', payload: { agentId: AGENT, keys: ['Escape'], engine: 'claude', deadlineMs: Date.now() + 5_000 } }])
+  })
+
+  it.each<[string, Answer, string]>([
+    ['the pane was busy', { ok: false, code: 'PANE_BUSY', pressed: 0 }, 'rejected'],
+    ['another engine runs there', { ok: false, code: 'AGENT_CHANGED', pressed: 0 }, 'rejected'],
+    ['a daemon with no key door', { error: 'UNSUPPORTED' }, 'rejected'],
+    ['the key may have gone in', { ok: false, code: 'KEY_NOT_TAKEN', pressed: 0, key: 'Escape', possibly: true }, 'possibly'],
+    ['the line broke', 'broken', 'possibly'],
+    ['no answer came', 'silent', 'possibly'],
+  ])('%s', async (_, reply, end) => {
+    const { core } = daemon(() => reply)
+    const pressed = core.interrupt(ROW)
+    await tick(20_000)
+    expect(await pressed).toBe(end)
+  })
+
+  it('presses nothing when no line opens', async () => {
+    const made = daemon(() => ({ ok: true, pressed: 1 }))
+    made.state.down = true
+    expect(await made.core.interrupt(ROW)).toBe('rejected')
+    expect(made.sent).toEqual([])
+  })
+})

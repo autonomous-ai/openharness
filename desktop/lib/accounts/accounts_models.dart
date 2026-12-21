@@ -68,6 +68,9 @@ class AgentAccountState {
     this.to,
     this.resetsAt,
     this.commands = 0,
+    this.uncounted = false,
+    this.stoppedTurn = false,
+    this.survivors = 0,
   });
 
   final AgentAccountShow show;
@@ -80,8 +83,17 @@ class AgentAccountState {
   final String? from, to;
   final DateTime? resetsAt;
 
-  /// The background commands that a switch ends.
+  /// The background commands that a switch ends: of one made at once, those it stopped.
   final int commands;
+
+  /// Its background commands can't be counted on its computer (Windows), so a Now says it stops them, with no count.
+  final bool uncounted;
+
+  /// A switch was made at once: the agent's turn was stopped for it, and it rests at its prompt.
+  final bool stoppedTurn;
+
+  /// The background commands still running after a switch made at once.
+  final int survivors;
 
   /// Null also for a state or a reason that only a newer Harness knows: nothing is said then, and nothing is offered.
   static AgentAccountState? read(Object? value) {
@@ -93,8 +105,13 @@ class AgentAccountState {
     if (show == null || value['why'] != null && why == null) return null;
     // A switch that went through asks nothing, and its line stayed until the agent's next turn ended (#5852). This
     // release's daemon sends none; an older one's is none here too, wherever it runs.
-    if (show == AgentAccountShow.moved && why == null) return null;
+    // One a Now made stays: the agent rests at its prompt, as its turn was stopped (#5869).
+    if (show == AgentAccountShow.moved &&
+        why == null &&
+        value['stoppedTurn'] != true)
+      return null;
     final commands = _number(value['commands']) ?? 0;
+    final survivors = _number(value['survivors']) ?? 0;
     return AgentAccountState(
       show: show,
       stop: _text(value['stop']),
@@ -103,6 +120,9 @@ class AgentAccountState {
       to: _text(value['to']),
       resetsAt: _time(value['resetsAt']),
       commands: commands > 0 ? commands : 0,
+      uncounted: value['uncounted'] == true,
+      stoppedTurn: value['stoppedTurn'] == true,
+      survivors: survivors > 0 ? survivors : 0,
     );
   }
 
@@ -122,10 +142,13 @@ class AgentAccountState {
       stop != null &&
       (isOffer || show == AgentAccountShow.refused && why != SwitchWhy.stopped);
 
-  /// How many background commands a tap under the line about it may end: the [commands], where it names them.
+  /// How many background commands a tap under the line about it may end: the [commands], where it or its button names
+  /// them.
   int get mayEnd =>
       why == SwitchWhy.commands ||
-          why == null && show == AgentAccountShow.choice
+          why == null &&
+              (show == AgentAccountShow.choice ||
+                  show == AgentAccountShow.waiting)
       ? commands
       : 0;
 
@@ -143,9 +166,23 @@ class AgentAccountState {
     to: this.to ?? to,
     resetsAt: resetsAt,
     commands: commands,
+    uncounted: uncounted,
+    stoppedTurn: stoppedTurn,
+    survivors: survivors,
   );
 
-  Object get _all => (show, stop, why, from, to, resetsAt, commands);
+  Object get _all => (
+    show,
+    stop,
+    why,
+    from,
+    to,
+    resetsAt,
+    commands,
+    uncounted,
+    stoppedTurn,
+    survivors,
+  );
 
   @override
   bool operator ==(Object other) =>
@@ -157,7 +194,8 @@ class AgentAccountState {
 
 /// What a person can answer about an agent's account. [go]: switch it. [wait]: at its limit, in Claude Code's own menu as
 /// well. [dismiss]: the line alone goes. [cancel]: not the switch that waits, or the line of one that was not made is read.
-enum SwitchTap { go, wait, dismiss, back, cancel }
+/// [now]: the switch that waits stops the agent's turn and is made at once.
+enum SwitchTap { go, wait, dismiss, back, cancel, now }
 
 /// What an agent's pane shows its owner of the account, as `AccountsController.choice` has it now.
 class AccountChoice {
@@ -318,6 +356,7 @@ class EngineAccount {
     this.inUse = false,
     this.limitedUntil,
     this.usage,
+    this.usageUnavailable = false,
     this.sameAs,
   });
 
@@ -356,6 +395,10 @@ class EngineAccount {
   /// That computer's newest reading, or null. `AccountsController.usageOf` is the newest of all computers'.
   final AccountUsage? usage;
 
+  /// That computer asked for its usage and was told nothing of its limits: not the same as not asked yet (#5819). An older
+  /// CLI never says it.
+  final bool usageUnavailable;
+
   /// The first account in the list that is the same one.
   final String? sameAs;
 
@@ -382,6 +425,7 @@ class EngineAccount {
     inUse: inUse,
     limitedUntil: limitedUntil,
     usage: usage,
+    usageUnavailable: usageUnavailable,
     sameAs: sameAs,
   );
 
@@ -413,6 +457,7 @@ class EngineAccount {
       inUse: value['inUse'] == true,
       limitedUntil: _time(value['limitedUntil']),
       usage: AccountUsage.listFrom(value['usage']),
+      usageUnavailable: value['usageUnavailable'] == true,
       sameAs: _text(value['sameAs']),
     );
   }

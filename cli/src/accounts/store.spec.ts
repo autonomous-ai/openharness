@@ -1004,6 +1004,12 @@ describe('what the switch keeps', () => {
     expect(opened().switches(now).map((one) => one.agentId)).toEqual(['agent-2'])
   })
 
+  it('a switch the person said Now to, and its Esc, over a restart too', async () => {
+    const store = await started()
+    await store.saveSwitch(switching({ now: true, interrupted: true }))
+    for (const each of [store, opened()]) expect(each.switches(now)).toEqual([switching({ now: true, interrupted: true })])
+  })
+
   it('nothing of an agent that is there no more', async () => {
     const store = await started()
     for (const agentId of ['agent-1', 'agent-2']) {

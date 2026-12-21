@@ -450,8 +450,9 @@ class AccountsController extends ChangeNotifier {
       SwitchTap.back when stop == null => state.from,
       _ => null,
     };
-    if (tap == SwitchTap.go &&
-        (goesTo == null || !agent.engine.switchesAgents)) {
+    if (tap == SwitchTap.go && goesTo == null ||
+        (tap == SwitchTap.go || tap == SwitchTap.now) &&
+            !agent.engine.switchesAgents) {
       return;
     }
     agent.error = null;
@@ -463,7 +464,8 @@ class AccountsController extends ChangeNotifier {
     notifyListeners();
     final answer = await _ask(machineId, 'accounts_switch', {
       'agentId': agentId,
-      if (stop != null && tap != SwitchTap.cancel) 'stop': stop,
+      if (stop != null && tap != SwitchTap.cancel && tap != SwitchTap.now)
+        'stop': stop,
       // At no limit a switch names its account alone.
       if (stop != null || goesTo == null)
         'action': tap == SwitchTap.go ? 'switch' : tap.name,
@@ -471,6 +473,8 @@ class AccountsController extends ChangeNotifier {
       if (tap == SwitchTap.wait) 'menu': ?menu,
       // Where more run by now, nothing ends, and the line says the new count.
       if (tap == SwitchTap.go && ends > 0) 'mayEnd': ends,
+      // The commands its button named as the finger went down.
+      if (tap == SwitchTap.now) 'mayEnd': ends,
     });
     // The agent went on by itself meanwhile.
     if (_disposed || !identical(_switching[id], switching)) return;
@@ -493,7 +497,8 @@ class AccountsController extends ChangeNotifier {
         agent.state = refused!;
       } else {
         final computer = _nameOf(machineId);
-        agent.error = tap == SwitchTap.go || tap == SwitchTap.back
+        agent.error =
+            tap == SwitchTap.go || tap == SwitchTap.back || tap == SwitchTap.now
             ? switchError(error, computer)
             : updateError(error, computer);
       }
@@ -505,7 +510,8 @@ class AccountsController extends ChangeNotifier {
   /// knows, as it was sent and its own answer never came.
   static bool _goesOn(Object? error, SwitchTap tap) => switch (error) {
     null || 'ALREADY' || 'ALREADY_ON' || 'UNREACHABLE' => true,
-    'NOT_FOUND' => tap == SwitchTap.cancel,
+    // The switch is gone: it was made, or cancelled elsewhere, meanwhile.
+    'NOT_FOUND' => tap == SwitchTap.cancel || tap == SwitchTap.now,
     _ => false,
   };
 

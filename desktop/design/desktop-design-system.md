@@ -1205,10 +1205,13 @@ account hit its limit · Work resets 3:45 pm` (`first reset 3:45 pm` where nobod
 where Codex has room, `Use Codex` first, and `Not now`. `Not now` takes the line away and does nothing more. While Claude Code's own
 limit menu is open in the pane it says `Wait`, and has Claude Code wait in that menu too,
 so the agent goes on by itself at the reset. It is one button whose word follows the
-menu, and a press does what it said as it was pressed. With the arrows mark: `Switches to Work when this turn ends` and `Cancel`
-(a turn that hasn't ended in 30 minutes says `Its turn didn't end in 30 minutes. Try again.`),
+menu, and a press does what it said as it was pressed. With the arrows mark: `Switches to Work when this turn ends` with `Now`
+and `Cancel` (a turn that hasn't ended in 30 minutes says `Its turn didn't end in 30 minutes. Try again.`),
 `Switching to Work…`, and `Switched to Work. Check that it went on.` where it may not have. A switch
-that went through asks nothing, so the line goes. A switch that was not made says why, such as `Send or clear your
+that went through asks nothing, so the line goes, but for one made by `Now`. `Now` stops the turn and switches at once; it reads `Now · stops 2 commands` where background
+commands run, and sends that count, or `Now · stops its commands` where they can't be counted (Windows). The press is the consent: no dialog follows. The agent then waits at its
+prompt, as Harness types nothing for it: `On Work · stopped its turn to switch`, with ` · 1 command didn't
+stop` where one outlived it. A Codex agent's waiting switch has `Cancel` alone. A switch that was not made says why, such as `Send or clear your
 text first`, with `Switch to Work` and `Not now`. Where more background commands run
 than the line had said, it asks again in the first one's words, limit and all. `Work
 already has another copy of this conversation` and `Work keeps its history on another
@@ -1252,7 +1255,7 @@ over its Usage bar, then refresh and ⋯. With no figure the line says why and n
 bar is drawn: `Sign in to see usage`, with `Sign in` in place of refresh, `Uses an
 API key`, `Folder not found` once its folder is gone, `Couldn't check the sign-in`,
 also while its folder's disk doesn't answer. One nobody has read says nothing, never
-0%. The last figure stands until its window's reset, from an hour on with its age
+0%; one read with nothing said of its limits is `Usage unavailable`. The last figure stands until its window's reset, from an hour on with its age
 in place of the reset, `61% used · 2h ago`; then it is `Usage unavailable`, with
 no bar, as one with no reset named is after an hour. At its limit the line is
 `Limited · resets in 2h 5m` in `usageCritical`, until that reset. An account with

@@ -220,7 +220,7 @@ describe('harness mcp', () => {
     const said = async (name: string, args: Record<string, unknown>) => (await answer(call(name, args), d))!.result
     const refused = (text: string) => ({ content: [{ type: 'text', text }], isError: true })
     // With no name the verb moves the caller.
-    expect(await said('harness_switch', { names: ['bob'], account: 'Work' })).toEqual(refused('harness_switch has no argument "names". It takes: account, name, machine. Nothing was done.'))
+    expect(await said('harness_switch', { names: ['bob'], account: 'Work' })).toEqual(refused('harness_switch has no argument "names". It takes: account, name, machine, now. Nothing was done.'))
     expect(await said('harness_whoami', { verbose: true })).toEqual(refused('harness_whoami has no argument "verbose". It takes none. Nothing was done.'))
     expect(await said('harness_close', { name: 'bob', [`\u001b[2J\n${'x'.repeat(60)}`]: 1 })).toEqual(refused(`harness_close has no argument " [2J ${'x'.repeat(34)}…". It takes: name, machine, now. Nothing was done.`))
     for (const { name } of TOOLS) for (const wrong of ['nmae', 'toString', '__proto__']) {
@@ -309,10 +309,10 @@ describe('harness mcp', () => {
     // Without these Codex asks, or refuses where nobody can be asked.
     expect(move.annotations).toEqual({ destructiveHint: false, idempotentHint: true, openWorldHint: false })
     expect(move.inputSchema.required).toEqual(['account'])
-    expect(Object.keys(move.inputSchema.properties)).toEqual(['account', 'name', 'machine'])
+    expect(Object.keys(move.inputSchema.properties)).toEqual(['account', 'name', 'machine', 'now'])
     expect(move.description).toBe('Move a Claude Code agent to another of the person\'s accounts on its machine, in the same pane and conversation; Codex agents can\'t be switched yet. Use it for an agent at its limit, or for yourself before heavy work your account has no room for; '
       + 'pick an account with room from harness_accounts. It answers how it ended; for an agent still working, harness_wait tells you. Leave name out for yourself: it happens when this turn ends, then you are told to go on. '
-      + 'Never switch back and forth. A refusal is final.')
+      + 'With now, another agent\'s turn and background commands are stopped to switch it at once, and it waits for a message. Never switch back and forth. A refusal is final.')
     expect(of('harness_list').description).toContain('its account')
     expect(of('harness_wait').description).toContain('A harness that stopped at a usage limit ends the wait, unless it is being switched.')
   })
@@ -331,13 +331,15 @@ describe('harness mcp', () => {
     ])
     r.calls.length = 0
     for (const args of [{ account: ' Side jobs ' }, { account: 'Work', name: 'code review', machine: 'mini' }, {}, { account: 'Work', name: null }, { account: 'Work', name: '' },
-      { account: 'Work', name: 'scout', machine: null }, { account: 'Work', name: '--account=Other' }]) await answer(call('harness_switch', args), d)
+      { account: 'Work', name: 'scout', machine: null }, { account: 'Work', name: '--account=Other' }, { account: 'Work', name: 'scout', now: true },
+      { account: 'Work', name: 'scout', now: false }]) await answer(call('harness_switch', args), d)
     expect(r.calls.map((c) => c.argv)).toEqual([
       ['switch', '--account', 'Side jobs'], ['switch', 'code review', '--account', 'Work', '--machine', 'mini'],
       ['switch', '--account', ''], ['switch', '', '--account', 'Work'], ['switch', '', '--account', 'Work'],
       ['switch', 'scout', '--account', 'Work', '--machine', ''],
       // No harness's name, and as an option it would move the caller.
       ['switch', '', '--account', 'Work'],
+      ['switch', 'scout', '--account', 'Work', '--now'], ['switch', 'scout', '--account', 'Work'],
     ])
   })
 

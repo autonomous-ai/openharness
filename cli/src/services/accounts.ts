@@ -27,7 +27,8 @@ import { isName, nameOf } from '../accounts/shared.js'
 import { endedInError, type FoundStop } from '../accounts/stops.js'
 import { createAccountStore, isCount, launchEnv, readAccountKeys } from '../accounts/store.js'
 import { isHeldElsewhere } from '../accounts/holders.js'
-import { createSwitcher, tailOf } from '../accounts/switcher.js'
+import { backgroundOf } from '../accounts/background.js'
+import { createSwitcher, tailOf, type Background } from '../accounts/switcher.js'
 import { createTurnWatch } from '../accounts/turns.js'
 import type { Account, AccountEngine, AccountState, Cooldown, Heard, Identity, SharedAccount, Stop, UsageWindow } from '../accounts/types.js'
 import { createStopWatch } from '../accounts/watch.js'
@@ -71,12 +72,16 @@ export interface AccountsDeps extends Pick<ExchangeDeps, 'machines' | 'linked' |
   local(): Promise<Daemon>
   /** Has the dials' process read `accounts_choices` again: its answer has changed. Rejects when it is there and did not hear. */
   tellDials(): Promise<void>
+  /** The background commands of an agent's engine, as this process reads them. */
+  background(row: AgentView): Promise<Background | null>
   home: string
   now(): number
 }
 
 /** What is known of one account since the service started: who is signed in, and the last reading taken here of it. */
-interface Seen { identity: Identity; windows: UsageWindow[] }
+/** `read`: its usage was asked for since the service started, of the account signed in there now, not by what is known alone,
+ *  and the ask has ended. */
+interface Seen { identity: Identity; windows: UsageWindow[]; read?: boolean }
 
 /** [deps]: the real ones unless given. */
 export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): ServiceRequests {
@@ -85,7 +90,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     identities = createIdentities({ readText: settingsThere, env }),
     rows = async () => core.agents.all(), connected = Promise.resolve(), reconnected = () => {},
     local = () => openDaemon(whereFor(undefined)),
-    tellDials = () => tellLimits(core.dataDir),
+    tellDials = () => tellLimits(core.dataDir), background = backgroundOf,
     machines = () => accountMachines(), linked = isLinked, open = (machineId: string) => openDaemon(whereFor(undefined), machineId),
   } = deps
   // The core's own id, as the usage service has it: an account by another id is one that usage_read doesn't know.
@@ -177,6 +182,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
       events.changed(agentId)
     },
     ended: (engine, by, end) => { core.count?.(`account_switch_${engine}_${by}_${end}`) },
+    background,
     stays: stillOn,
   })
   /** The agents whose switch has something to say, and may hear the end of a turn. */
@@ -229,7 +235,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     }
     const { key } = identity
     if (account.adding) await failures.of('not kept as added', store.added(id))
-    seen.set(id, { identity, windows: before === key ? kept : [] })
+    seen.set(id, before === key ? { identity, windows: kept, read: seen.get(id)?.read } : { identity, windows: [] })
     return { identity, changed: await failures.of('key not kept', store.setKey(id, key)) ?? [] }
   }
 
@@ -256,7 +262,9 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     if (identity.state !== 'in') return changed
     const usage = await failures.of('usage not read', door.usage(engine, id, asked))
     // The last report under that folder can be from before somebody else signed in there.
-    if (usage?.key === identity.key) seen.set(id, { identity, windows: usage.windows })
+    // whoIs has just set what it keeps. A read by what is known asked no engine, so it says nothing of whether one answers.
+    const kept = seen.get(id)!
+    seen.set(id, { identity, windows: usage?.key === identity.key ? usage.windows : kept.windows, read: asked === 'known' ? kept.read : true })
     return changed
   }
 
@@ -490,12 +498,14 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
       engine,
       accounts: accounts.map(({ id, key: kept, number, name }, i) => {
         const key = keys[i], first = keys.indexOf(key)
-        const identity = identityOf(id)
+        const identity = identityOf(id), usage = newest(read.filter((each) => each.key === key).map((each) => each.windows))
         const { email, organization, plan } = identity.state === 'in' ? identity : { email: null, organization: null, plan: null }
         return {
           id, key: key ?? kept, number, name, email, organization, plan, state: identity.state, inUse: id === inUse,
           limitedUntil: limits.filter((limit) => limit.key === key).reduce<number | null>((last, { until }) => Math.max(last ?? 0, until), null),
-          usage: newest(read.filter((each) => each.key === key).map((each) => each.windows)),
+          usage,
+          // Asked, and nothing said of either of its limits: the Desktop says so, where a row not read yet is blank (#5819).
+          ...(identity.state === 'in' && seen.get(id)?.read && !usage.some(({ window }) => window !== 'model') ? { usageUnavailable: true } : {}),
           ...(key !== null && first < i ? { sameAs: accounts[first].id } : {}),
         }
       }),
@@ -567,12 +577,17 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   /** Whether the core can bring an agent back on another account. One that doesn't say may be able to: the switch asks again. */
   const canMove = (): Promise<boolean> => door.moves().catch(() => true)
 
-  /** One tap on a row: go, wait, dismiss, go back, or cancel; or an account picked by name for that agent. [to], with `switch`:
+  /** One tap on a row: go, wait, dismiss, go back, cancel, or Now, which stops the turn a switch waits for and [mayEnd] of its
+   *  background commands, as many as its button named; or an account picked by name for that agent. [to], with `switch`:
    *  the account its button named, which it goes to or nowhere. [menu]: the rows of Claude Code's own menu at that limit, where
    *  the person saw it open as they chose to wait. */
   async function switchAgent({ agentId, stop, action, to, mayEnd = 0, menu = [] }: Record<string, unknown>): Promise<Record<string, unknown>> {
     if (!isText(agentId) || !isCount(mayEnd)) return INVALID
     if (action === 'cancel') return switcher.cancel(agentId) || switcher.dismiss(agentId) ? { ok: true } : { error: 'NOT_FOUND' }
+    if (action === 'now') {
+      if (running.get(agentId)?.guest) return { error: 'NOT_YOURS' }
+      return await switcher.hurry(agentId, mayEnd) === 'ok' ? { ok: true } : { error: 'NOT_FOUND' }
+    }
     if (isText(to) && stop === undefined && action === undefined) return pick(agentId, to, mayEnd)
     if (!isText(stop)) return INVALID
     if (action === 'wait' || action === 'dismiss') {
@@ -650,6 +665,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   /** The switch that a tool asks for, and the start of a new agent, by an account's label. */
   const asks = createAskByLabel({
     store, switcher, door, home, env, now, identity: identityOf, readNow, canMove, rows: async () => eachOnce(await rows()),
+    commands: async (row) => (await background(row))?.count ?? 0,
   })
 
   void (async () => {
@@ -700,8 +716,9 @@ const offers = (choice: Choice | null, to: string): boolean =>
 const isUnderWay = ({ show }: AccountState): boolean => show === 'moving' || show === 'waiting'
 /** A switch that went through asks nothing of the person, so its agent's row says nothing of it: a line that stayed until the
  *  agent's next turn ended was found unclear, and never seemed to go (#5852). The switcher keeps it for the tools and the dials.
- *  Sent as no row from here, every app shows none for it, older ones too. */
-const isDone = ({ show, why }: AccountState): boolean => show === 'moved' && why === undefined
+ *  Sent as no row from here, every app shows none for it, older ones too. One a Now made stays: its turn was stopped and
+ *  nothing typed for it, so the agent rests at its prompt, and a command that outlived the stop is said there (#5869). */
+const isDone = ({ show, why, stoppedTurn }: AccountState): boolean => show === 'moved' && why === undefined && !stoppedTurn
 const isEngine = (value: unknown): value is AccountEngine => ENGINES.includes(value as AccountEngine)
 const isText = (value: unknown): value is string => typeof value === 'string' && value !== ''
 

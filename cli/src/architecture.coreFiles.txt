@@ -196,6 +196,7 @@ engines/identities.ts
 engines/inProcess.ts
 engines/kilo/contract.ts
 engines/kit/attribution.ts
+engines/kit/claudeHistoryLink.ts
 engines/kit/continuation.ts
 engines/kit/controlIdentity.ts
 engines/kit/downloadMarker.ts

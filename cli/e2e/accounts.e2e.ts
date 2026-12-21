@@ -3,6 +3,7 @@
  * Windows: System default and an added account of each engine, each signed in as somebody made up, and the same list once
  * the daemon was restarted. The engines are the fakes: nobody signs in to anything.
  */
+import { randomUUID } from 'node:crypto'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
@@ -12,7 +13,6 @@ import { fakeEngineShim, IsolatedDaemon, until } from './harness/daemon.js'
 
 type Json = Record<string, any>
 const RESETS = Math.floor(Date.now() / 1000) + 3 * 3600
-const FOLDERS = { claude: 'added-claude-folder', codex: 'added-codex-folder' } as const
 
 describe('the accounts', () => {
   let daemon: IsolatedDaemon | undefined
@@ -36,9 +36,7 @@ describe('the accounts', () => {
     const codex = (name: string, usedPercent: number) => ({ accountId: `account-${name}`, rateLimits: { primary: { usedPercent, windowDurationMins: 300, resetsAt: RESETS } } })
     signIn(join(home, '.claude'), claude('ada', 'max'))
     signIn(d.engineConfig.codexHome, codex('ada', 12))
-    const added = {
-      claude: signIn(join(home, FOLDERS.claude), claude('grace', 'pro')), codex: signIn(join(home, FOLDERS.codex), codex('grace', 34)),
-    }
+    const grace = { claude: claude('grace', 'pro'), codex: codex('grace', 34) }
     const reported = (usedPercent: number, folder?: string): void => {
       const file = claudeReportPath(d.dataDir, folder)
       mkdirSync(dirname(file), { recursive: true, mode: 0o700 })
@@ -46,7 +44,7 @@ describe('the accounts', () => {
     }
 
     await d.start()
-    reported(56); reported(78, added.claude)
+    reported(56)
     const list = async (client: LocalClient): Promise<Json[]> => {
       const answer = await client.request('accounts_list', {}, 60_000)
       expect(answer.error, JSON.stringify(answer)).toBeUndefined()
@@ -58,11 +56,15 @@ describe('the accounts', () => {
     let client = await LocalClient.connect(d)
     // The edge host connects a moment after the core is up.
     expect((await until('the accounts service', () => list(client), 60_000)).map((each) => each.accounts.length)).toEqual([1, 1])
-    const ids: Json = {}
+    const ids: Json = {}, added: Json = {}
+    // Each added by a sign-in, as a person adds one.
     for (const engine of ['claude', 'codex'] as const) {
-      const answer = await client.request('accounts_add', { engine, path: added[engine] }, 60_000)
-      expect(answer.account, JSON.stringify(answer)).toMatchObject({ engine, home: added[engine], made: false })
+      const answer = await client.request('accounts_add', { engine, creationId: randomUUID() }, 60_000)
+      expect(answer.account, JSON.stringify(answer)).toMatchObject({ engine, made: true })
       ids[engine] = answer.account.id
+      added[engine] = signIn(answer.account.home, grace[engine])
+      if (engine === 'claude') reported(78, added.claude)
+      await client.request('accounts_list', { refresh: ids[engine] }, 60_000)
     }
     const before = await list(client)
     const of = (usedPercent: number) => [['five_hour', usedPercent, RESETS * 1000]]
@@ -94,20 +96,20 @@ describe('the accounts', () => {
     expect(start).toEqual({ engine: 'claude', newAgents: ids.claude, missing: true, name: null, number: 1 })
     expect(shown(await list(client))[0][1]).toEqual([null, null, null, 'missing', 1, true, []])
     client.close()
-    expect(d.log()).not.toMatch(/example\.invalid|Organization of|org-(?:ada|grace)|account-(?:ada|grace)|added-(?:claude|codex)-folder/)
+    expect(d.log()).not.toMatch(/example\.invalid|Organization of|org-(?:ada|grace)|account-(?:ada|grace)/)
   })
 
   it('one that a running agent is on is told by its id, also once it has stopped, and is not removed', async () => {
     const d = daemon = await IsolatedDaemon.create()
     onTestFailed(() => { console.log(`---- daemon log\n${d.log().split('\n').slice(-80).join('\n')}`) })
     for (const engine of ['claude', 'codex'] as const) writeFileSync(join(d.binDir, engine), fakeEngineShim(engine, { ...d.engineConfig, accounts: {} }), { mode: 0o755 })
-    const path = join(d.env.HOME!, FOLDERS.claude), cwd = join(d.projectsDir, 'account')
-    for (const folder of [path, cwd]) mkdirSync(folder, { recursive: true })
-    writeFileSync(join(path, 'fake-account.json'), JSON.stringify({ email: 'grace@example.invalid', orgId: 'org-grace', subscriptionType: 'pro' }))
+    const cwd = join(d.projectsDir, 'account')
+    mkdirSync(cwd, { recursive: true })
     await d.start()
     const client = await LocalClient.connect(d)
-    const { id } = await until('the account added', async () =>
-      (await client.request('accounts_add', { engine: 'claude', path }, 60_000)).account, 60_000)
+    const { id, home: path } = await until('the account added', async () =>
+      (await client.request('accounts_add', { engine: 'claude', creationId: randomUUID() }, 60_000)).account, 60_000)
+    writeFileSync(join(path, 'fake-account.json'), JSON.stringify({ email: 'grace@example.invalid', orgId: 'org-grace', subscriptionType: 'pro' }))
 
     const created = await client.request('agent_create', { engine: 'claude', cwd, bypassPermission: true, claudeHome: path }, 90_000)
     expect(created.error, JSON.stringify(created)).toBeUndefined()
