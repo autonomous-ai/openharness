@@ -92,6 +92,7 @@ cli/src/lib/engineAccount.ts
 cli/src/lib/engineBin.ts
 cli/src/lib/engineCommand.ts
 cli/src/lib/engineHomes.ts
+cli/src/lib/engineProcess.ts
 cli/src/lib/engineRuns.ts
 cli/src/lib/engineSignIn.ts
 cli/src/lib/fileLock.ts
@@ -164,6 +165,7 @@ cli/src/services/devicesListener.ts
 cli/src/testing/canLinkFiles.ts
 cli/src/testing/computerSleep.ts
 cli/src/testing/engineRunRecord.ts
+cli/src/testing/fakeEngineProgram.ts
 cli/src/testing/fakeEye.ts
 cli/src/testing/fakePid.ts
 cli/src/testing/handoffLimits.ts

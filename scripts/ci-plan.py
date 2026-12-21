@@ -194,10 +194,9 @@ WINDOWS_E2E_HARNESS_PATHS = (
 # windows-e2e: the inbox follower's entry and command, which no spec windows.yml runs tests: check-install.ps1 runs the
 # inbox.mjs they build through harness.exe, the follower's one real run (inbox.ts has its spec in WINDOWS_SPECS).
 WINDOWS_FOLLOWER_PATHS = ("cli/src/inboxEntry.ts", "cli/src/deviceClaude/inboxCommand.ts")
-# windows-e2e: what starts an engine's command, what is said of one and the fake one its specs run, which have no spec in
-# WINDOWS_SPECS: engineCommand.windows.real.spec.ts (cli/src/lib/windows/) is their one proof on Windows.
-WINDOWS_ENGINE_PATHS = ("cli/src/lib/engineProcess.ts", "cli/src/lib/engineLines.ts",
-                        "cli/src/testing/fakeEngineProgram.ts")
+# windows-e2e: what is said of an engine's command, which no spec in WINDOWS_SPECS imports or tests:
+# engineCommand.windows.real.spec.ts (cli/src/lib/windows/) runs it through engineCommand.ts, its one proof on Windows.
+WINDOWS_ENGINE_PATHS = ("cli/src/lib/engineLines.ts",)
 # windows-e2e: what windows.yml's specs import (each spec WINDOWS_SPECS names and each test file its folders take,
 # whatever its name: their imports but types, and what they load by new URL), that no other rule selects: a spec proves
 # what it imports on Windows. Direct imports only: what those import in turn has specs of its own, and walking it would
@@ -884,8 +883,8 @@ def windows_only(path):
 def windows_e2e(path):
     """What windows-e2e tests: Windows-only code, cross-platform code with win32 branches that broke only on Windows
     (#4513: the devices, the cable, the engines' hook scripts, the dial plugins), the flasher windows.yml runs, its
-    specs with what they import and the modules they test, the inbox follower its install check runs, what starts an
-    engine's command, the Store's pipe test with what it imports,
+    specs with what they import and the modules they test, the inbox follower its install check runs, what says what
+    an engine's command does, the Store's pipe test with what it imports,
     and the dial desk bundle dialWindowsTools.e2e.ts builds and runs, with the harness and the testing helpers it and
     windows.yml's e2e config run."""
     return windows_only(path) or not windows_docs(path) and (
