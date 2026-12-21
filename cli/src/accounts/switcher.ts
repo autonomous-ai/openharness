@@ -30,7 +30,7 @@ import { TAIL_BYTES } from './watch.js'
 
 export interface SwitchDeps {
   store: AccountStore
-  door: Pick<CoreDoor, 'look' | 'settled' | 'rested' | 'closeLimitMenu' | 'restart' | 'say' | 'usage'>
+  door: Pick<CoreDoor, 'look' | 'settled' | 'rested' | 'closeLimitMenu' | 'restart' | 'say' | 'usage' | 'interrupt'>
   identities: { read(account: Account, fresh?: boolean): Promise<Identity> }
   /** Every agent of this computer, the stopped ones too, as the core itself says now: what it told before may be from before a
    *  restart. Rejects when it can't be asked. */
@@ -54,10 +54,15 @@ export interface SwitchDeps {
   /** That agent's `state` is another. */
   changed(agentId: string): void
   ended(engine: AccountEngine, by: SwitchBy, end: SwitchEnd): void
+  /** The background commands the agent of [row] runs now, and later how many of those still run. Null: that can't be told. */
+  background(row: AgentView): Promise<Background | null>
   /** What an agent that asked for itself is told when it stays on [from], as it was not switched to [to] for that reason.
    *  Null: nothing. [to] undefined: it is gone. */
   stays(from: Account, to: Account | undefined, why: SwitchWhy): string | null
 }
+
+/** An agent's background commands as they were read. */
+export interface Background { count: number; left(): Promise<number> }
 
 /** How long one picked by name waits for its agent's turn to end. */
 const WAIT_MS = 30 * 60_000
@@ -147,6 +152,12 @@ interface Job {
   spoke?: boolean
   /** When its agent was last found idle. */
   rested?: number
+  /** Its agent's background commands as it was last parked, or as a Now found more than it may stop. */
+  commands?: number
+  /** How many turns had ended as Esc was pressed: the one it stopped ends after. */
+  pressed?: number
+  /** What a Now stopped besides the turn: the background commands, and those of them that still ran after. */
+  stopped?: { commands?: number; survivors?: number }
   finish(end: SwitchEnd): void
 }
 
@@ -193,7 +204,7 @@ const modelOf = (row: AgentView, last: FoundStop | null): string | null => last?
 /** Whose account an agent is on, and what its last turn ran. */
 type Whose = Parameters<typeof nextAccount>[0]
 
-interface Want { row: AgentView; stop: Stop | null; to: Account | null; by: SwitchBy; mayEnd: number; named?: boolean; self?: boolean }
+interface Want { row: AgentView; stop: Stop | null; to: Account | null; by: SwitchBy; mayEnd: number; named?: boolean; self?: boolean; now?: boolean }
 
 export function createSwitcher(deps: SwitchDeps): {
   /** Whether [to], picked by name, can take the agent now. Null: yes. `until`: when its limit ends. Changes nothing. */
@@ -204,8 +215,12 @@ export function createSwitcher(deps: SwitchDeps): {
    *  it waits for the end of the agent's turn. `self`: the agent asked for itself, so it is at work, and is told to go on, or that
    *  it stays. */
   ask(want: Want): { state: 'waiting' | 'moving'; ended: Promise<SwitchEnd> } | { error: 'ALREADY' }
-  /** What such an ask finds under way for that agent. `same`: what it asks for. Null: nothing, or one whose place it takes. */
+  /** What such an ask finds under way for that agent. `same`: what it asks for, which a Now [hurry]s. Null: nothing, or one
+   *  whose place it takes. */
   meets(agentId: string, want: Omit<Want, 'row' | 'stop'>): 'same' | 'ALREADY' | null
+  /** The person's Now: the switch under way for that agent stops its turn, and [mayEnd] of its background commands, rather than
+   *  wait for it. Pressed twice, from two computers, or by a tap and an agent, it is one. `NOT_FOUND`: no switch is under way. */
+  hurry(agentId: string, mayEnd: number): Promise<'ok' | 'NOT_FOUND'>
   /** Whether [to] can take a new agent: as [check] has it, but for an agent that is to leave another account. Changes nothing. */
   takesNew(to: Account): Promise<{ why: SwitchWhy; until?: number } | null>
   /** Until when no agent may move that one, as an agent's ask had it restarted. Null: one may, as it does when its account is at
@@ -250,6 +265,8 @@ export function createSwitcher(deps: SwitchDeps): {
   /** When an agent's ask last had each agent restarted. In memory alone: this service starts again seldom, and an agent can then
    *  be moved once more within its HOLD_MS. */
   const restarted = new Map<string, number>()
+  /** The Now of each agent that is being written. */
+  const hurrying = new Map<string, Promise<'ok' | 'NOT_FOUND'>>()
   let running = false
   let timer: NodeJS.Timeout | undefined
 
@@ -261,8 +278,10 @@ export function createSwitcher(deps: SwitchDeps): {
     deps.changed(agentId)
   }
   /** `to` is the same as `from` until one is chosen, where none was named. */
-  const shown = ({ record: { stop, from, to } }: Job, show: AccountState['show'], more: Partial<AccountState> = {}): AccountState =>
-    ({ show, ...(stop === null ? {} : { stop }), ...(from ? { from } : {}), ...(to && to !== from ? { to } : {}), ...more })
+  const shown = ({ record: { stop, from, to, interrupted }, stopped }: Job, show: AccountState['show'], more: Partial<AccountState> = {}): AccountState => ({
+    show, ...(stop === null ? {} : { stop }), ...(from ? { from } : {}), ...(to && to !== from ? { to } : {}),
+    ...(show === 'moved' && interrupted ? { stoppedTurn: true as const, ...stopped } : {}), ...more,
+  })
   const refused = (job: Job, why: SwitchWhy, more: Partial<AccountState> = {}): Over =>
     new Over(endFor(why), shown(job, 'refused', { why, ...more }))
 
@@ -305,7 +324,7 @@ export function createSwitcher(deps: SwitchDeps): {
       return enqueue(job)
     }
     job.parked = true
-    show(job.record, shown(job, 'waiting'))
+    show(job.record, shown(job, 'waiting', job.commands ? { commands: job.commands } : {}))
     arm()
     const { engine, by } = job.record
     log(`[accounts] ${engine} switch · ${by} · waits · ${job.waitsOn}`)
@@ -335,7 +354,7 @@ export function createSwitcher(deps: SwitchDeps): {
 
   /** Ends [job], and tells an agent that asked for itself first when it stays where it is. */
   async function close(job: Job, came: Over): Promise<void> {
-    if (job.record.self) {
+    if (job.record.self && !job.record.now) {
       await tellStays(job, came.state).catch((error: unknown) => {
         if (!job.gone.signal.aborted) log(`[accounts] ${job.record.engine} agent not told · ${errorKind(error)}`)
       })
@@ -352,7 +371,9 @@ export function createSwitcher(deps: SwitchDeps): {
     show(job.record, state)
     const its = states.get(agentId), why = state?.why
     // It stays in another conversation, where that message is at work yet.
+    // Or the end of the turn its Esc stopped is still to be heard of.
     if (its) its.awaits = why === 'busy' || why === 'waited' || state?.show === 'refused' && why === 'unsure' && job.told === job.turns
+      || state?.show === 'moved' && job.pressed === job.turns
     log(`[accounts] ${engine} switch · ${by} · ${end}${state?.why ? ` · ${state.why}` : ''}`)
     if (!open) {
       await forget(agentId)
@@ -406,10 +427,12 @@ export function createSwitcher(deps: SwitchDeps): {
     job.finish('refused')
   }
 
-  function meets(agentId: string, { to, by, mayEnd, named = false, self = false }: Omit<Want, 'row' | 'stop'>): 'same' | 'ALREADY' | null {
+  function meets(agentId: string, { to, by, mayEnd, named = false, self = false, now = false }: Omit<Want, 'row' | 'stop'>): 'same' | 'ALREADY' | null {
     const before = jobs.get(agentId)
     if (!before) return null
     const { record: was, closing } = before, isSame = named && was.named && was.to === to?.id
+    // A Now for the account it goes to already stops the turn of that one, whoever asked for it.
+    if (now && isSame) return 'same'
     // Of two accounts the person picked by name, the later one is meant. One picked twice is one. An agent that asks for itself
     // has to be told how it ends, and is not when another asked for it.
     const other = by === 'tap' ? named && (!isSame || was.mayEnd !== mayEnd) : self && !was.self
@@ -502,8 +525,12 @@ export function createSwitcher(deps: SwitchDeps): {
       if (identity.state !== 'in' || identity.key !== key) throw refused(job, 'busy')
       await save(job, 'restarting', { creationId: randomUUID(), at: now() })
       job.closing = true
+      const noted = job.record.now ? await background(job.row) : null
       const end = await restart(job, to, way, size)
-      if ('on' in end) return landed(job, way, end, copied.path)
+      if ('on' in end) {
+        if (noted?.count) await stoppedBy(job, noted)
+        return landed(job, way, end, copied.path)
+      }
       job.closing = false
       if (!AGAIN.has(end.refused)) {
         await here(job)
@@ -654,8 +681,8 @@ export function createSwitcher(deps: SwitchDeps): {
     return on || gone ? refused(job, on === way.from ? 'went_back' : on ? 'unsure' : 'stopped') : unknown(job)
   }
 
-  /** Only one that stood at its limit, or that asked for itself, is told to go on. */
-  const isTold = ({ record: { stop, self } }: Job): boolean => stop !== null || self
+  /** Only one that stood at its limit, or that asked for itself, is told to go on. After a Now it waits for the person. */
+  const isTold = ({ record: { stop, self, now } }: Job): boolean => !now && (stop !== null || self)
 
   /** The agent is there: what the limit cut off goes on, once. The person's own message carries it on as well. */
   async function tell(job: Job, look: Look, way: Way): Promise<Over> {
@@ -789,8 +816,10 @@ export function createSwitcher(deps: SwitchDeps): {
     // The limit's menu can be drawn after the first try to close it, as when a message met the limit as well.
     if (look?.state === 'asks' && look.dialog === null && await door.closeLimitMenu(row)) look = await doing()
     job.gone.signal.throwIfAborted()
+    if (named && job.record.now && (look?.state === 'working' || look?.state === 'asks')) look = await stopTurn(job, look.state)
     const state = look?.state ?? 'working'
     if (named && (state === 'working' || state === 'asks')) {
+      job.commands = (await background(row))?.count
       return park(job, look ? state : 'unreadable')
     }
     if (state === 'draft') throw refused(job, 'draft')
@@ -806,6 +835,54 @@ export function createSwitcher(deps: SwitchDeps): {
       throw refused(job, 'commands', { commands: look.commands, ...(resetsAt === null ? {} : { resetsAt }) })
     }
   }
+
+  /** The person said Now: Esc stops the agent's turn, once, and the agent at rest is moved. Not when more background commands run
+   *  than they were told of, nor when the pane didn't take it: it waits for the turn again, and its row says why. Still at work
+   *  SETTLE_MS after, it stays. */
+  async function stopTurn(job: Job, state: 'working' | 'asks'): Promise<Look> {
+    const { row, record: { engine, mayEnd } } = job
+    if (!job.record.interrupted) {
+      const commands = (await background(row))?.count ?? 0
+      if (commands > mayEnd) return slow(job, state, 'commands', commands)
+      // A service that starts again after this presses it no more.
+      await save(job, job.record.step, { interrupted: true })
+      job.pressed = job.turns
+      const taken = await door.interrupt(row)
+      if (taken === 'rejected') return slow(job, state, 'not taken', commands)
+    }
+    const look = await inTime(SETTLE_MS, (signal) => door.rested(row, signal), job.gone.signal)
+    if (look) return look
+    log(`[accounts] ${engine} switch · now · still at work`)
+    await here(job)
+    throw refused(job, 'busy')
+  }
+
+  /** The Now is over: it waits for the turn's end as before it, with the [commands] that run. */
+  async function slow(job: Job, state: 'working' | 'asks', why: string, commands: number): Promise<never> {
+    log(`[accounts] ${job.record.engine} switch · now · ${why}`)
+    const { now: _, interrupted: __, ...before } = job.record
+    job.record = before
+    job.commands = commands
+    job.pressed = undefined
+    await save(job, 'waiting', { at: job.asked })
+    return park(job, state)
+  }
+
+  /** What the Now stopped of [noted], the background commands before the restart: each that still runs is said, by count. */
+  async function stoppedBy(job: Job, noted: Background): Promise<void> {
+    const survivors = await noted.left().catch((error: unknown) => {
+      log(`[accounts] ${job.record.engine} commands not read · ${errorKind(error)}`)
+      return 0
+    })
+    if (survivors) log(`[accounts] ${job.record.engine} switch · now · survivors · ${survivors}`)
+    job.stopped = { commands: noted.count, ...(survivors ? { survivors } : {}) }
+  }
+
+  /** The background commands of [row], or none where that can't be read. */
+  const background = (row: AgentView): Promise<Background | null> => deps.background(row).catch((error: unknown) => {
+    log(`[accounts] ${row.engine} commands not read · ${errorKind(error)}`)
+    return null
+  })
 
   /** The agent once it doesn't work and can be read. Null: not in SETTLE_MS. */
   const atRest = (job: Job): Promise<Look | null> => inTime(SETTLE_MS, (signal) => door.settled(job.row, signal), job.gone.signal)
@@ -953,6 +1030,31 @@ export function createSwitcher(deps: SwitchDeps): {
       return (await choose(engine, from)).next
     },
     meets,
+    hurry(agentId, mayEnd) {
+      const job = jobs.get(agentId)
+      if (!job) return Promise.resolve('NOT_FOUND')
+      const going = hurrying.get(agentId)
+      if (going) return going
+      // It is under way to its account already, or stops that turn already.
+      if (job.goes || job.closing || job.record.now) return Promise.resolve('ok')
+      // In memory first, so that a step written meanwhile keeps it too.
+      const before = job.record
+      job.record = { ...before, now: true, mayEnd }
+      const hurried = (async (): Promise<'ok' | 'NOT_FOUND'> => {
+        try {
+          await save(job, job.record.step)
+        } catch (error) {
+          if (job.gone.signal.aborted) return 'NOT_FOUND'
+          job.record = { ...job.record, now: before.now, mayEnd: before.mayEnd }
+          throw error
+        } finally { hurrying.delete(agentId) }
+        show(job.record, shown(job, 'moving'))
+        wake(job)
+        return 'ok'
+      })()
+      hurrying.set(agentId, hurried)
+      return hurried
+    },
     async heldUntil(row) {
       const until = (restarted.get(row.agentId) ?? -Infinity) + HOLD_MS, engine = row.engine as AccountEngine
       if (until <= now()) return null
@@ -963,7 +1065,7 @@ export function createSwitcher(deps: SwitchDeps): {
       const limit = standsAt(last) ?? blocked(key, modelOf(row, last), [...store.cooldowns(now()), ...spent], now())
       return limit ? null : until
     },
-    ask({ row, stop, to, by, mayEnd, named = false, self = false }) {
+    ask({ row, stop, to, by, mayEnd, named = false, self = false, now: hurried = false }) {
       const { agentId } = row, engine = row.engine as AccountEngine, before = jobs.get(agentId)
       if (meets(agentId, { to, by, mayEnd, named, self })) return { error: 'ALREADY' }
       if (before) drop(before)
@@ -972,7 +1074,7 @@ export function createSwitcher(deps: SwitchDeps): {
         agentId, engine, stop: stop?.id ?? null, from: '', to: to?.id ?? '', by, named, mayEnd, step: 'waiting', said: false,
         // It ended its turn to be switched, or will: wherever the person sends it, it is told to go on.
         self: self || before?.record.self === true,
-        creationId: randomUUID(), inputId: `program:${randomUUID()}`, at: now(),
+        creationId: randomUUID(), inputId: `program:${randomUUID()}`, at: now(), ...(hurried ? { now: true as const } : {}),
       }, state, { stop, back })
       job.begun = begin(job)
       // It is asked for once the queue comes to it.

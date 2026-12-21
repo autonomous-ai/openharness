@@ -100,6 +100,13 @@ let held: boolean | 'begun' | Error
 /** What can't be asked at the moment. */
 let broken: 'rows' | 'env' | null
 let saying: ((agentId: string) => Promise<'taken' | 'rejected' | 'unsure'>)[]
+/** The Escs pressed, by agent, and what the core does with each, the first time, the second time… Taken by default: the turn
+ *  stops, and the agent rests. */
+let pressed: string[]
+let escaping: ((agentId: string) => Promise<'taken' | 'rejected' | 'possibly'>)[]
+/** The background commands each agent runs, and how many of them still run once it was restarted. */
+let commands: Map<string, number>
+let surviving: number
 
 const IDLE: Look = { state: 'idle', dialog: null, commands: 0 }
 const WORKING: Look = { state: 'working', dialog: null, commands: 0 }
@@ -225,6 +232,13 @@ async function follow({ agentId }: AgentView, signal: AbortSignal, is: (look: Lo
   } finally { watching-- }
 }
 
+/** Esc, as Claude Code takes it at work: its turn stops, and it rests. */
+async function stopsTurn(agentId: string): Promise<'taken'> {
+  write(line('user', '[Request interrupted by user]', now), agentId)
+  does(IDLE, agentId)
+  return 'taken'
+}
+
 const door: SwitchDeps['door'] = {
   look: async ({ agentId }) => {
     // The last one before it is told to go on.
@@ -252,6 +266,11 @@ const door: SwitchDeps['door'] = {
     const answer = await saying.shift()?.(agentId) ?? 'taken'
     if (answer === 'taken') write(asked(text, now), agentId)
     return answer
+  },
+  interrupt: async ({ agentId }) => {
+    did.calls.push('interrupt')
+    pressed.push(agentId)
+    return (escaping.shift() ?? stopsTurn)(agentId)
   },
   usage: async (engine, accountId) => {
     const account = store.list(engine).find((each) => each.id === accountId)!
@@ -335,6 +354,7 @@ async function open(): Promise<void> {
       if (its !== stands.at(-1)) stands.push(its)
     },
     ended: (...end) => { ends.push(end) },
+    background: async ({ agentId }) => ({ count: commands.get(agentId) ?? 0, left: async () => surviving }),
     stays: (from, to, why) => ['draft', 'unsure', 'lab_refused'].includes(why) ? null : `Still on ${nameOf(from)}: ${to ? nameOf(to) : 'gone'} ${why}`,
   }
   switcher = createSwitcher(deps)
@@ -389,6 +409,7 @@ beforeEach(() => {
   Object.assign(did, { calls: [], copying: () => undefined, preparing: () => undefined, dropping: () => undefined, listing: () => undefined })
   signedIn = new Map(); usage = new Map(); readings = new Map(); adding = new Set(); told = []; changed = []; stands = []; ends = []; saved = []; unsaved = new Map()
   agents = new Map(); heard = new Set(); watching = 0; restarts = []; said = []; instead = []; saying = []; logged = []; held = false; broken = null; dying = async () => {}
+  pressed = []; escaping = []; commands = new Map(); surviving = 0
   for (const level of ['log', 'info', 'warn', 'error'] as const) vi.spyOn(console, level).mockImplementation(() => {})
   // The disk keeps its own time: no test waits for the clock.
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
@@ -2267,6 +2288,176 @@ describe('an agent at work that was picked an account for', () => {
     expect(await switched(pick('b'))).toBe('done')
     expect(await switched(pick('default'))).toBe('refused')
     expect(switcher.state('agent-1')).toMatchObject({ why: 'no_room' })
+  })
+})
+
+describe('Now: a switch that waits for a turn stops it', () => {
+  const pick = (over: Partial<Want> = {}): Partial<Want> => ({ to: account('b'), named: true, stop: null, ...over })
+  const waits = (): Promise<void> => until(() => switcher.state('agent-1')?.show === 'waiting' && switcher.waits('agent-1') === 'turn')
+  const MOVED = (): object => ({ show: 'moved', from: id('default'), to: id('b'), stoppedTurn: true })
+  /** An agent at work whose switch to `b` waits for its turn. */
+  async function parked(over: Partial<Want> = {}): Promise<{ ended: Promise<string> }> {
+    await start('b')
+    agent('agent-1', { lines: '' })
+    does(WORKING)
+    const { ended } = take(pick(over))
+    await waits()
+    return { ended }
+  }
+
+  it('presses Esc once, and moves it at its rest: nothing typed, and the row says it stopped its turn', async () => {
+    const { ended } = await parked()
+    expect(await switcher.hurry('agent-1', 0)).toBe('ok')
+    expect(await ended).toBe('done')
+    expect([pressed, restarted(), said]).toEqual([['agent-1'], ['agent-1 b'], []])
+    expect(switcher.state('agent-1')).toEqual(MOVED())
+    expect(readFileSync(rowOf().transcriptPath!, 'utf8')).toContain('[Request interrupted by user]')
+    expect(store.switches(now)).toEqual([])
+  })
+
+  it('is on the disk before Esc is pressed', async () => {
+    const { ended } = await parked()
+    escaping = [async (agentId) => {
+      expect(store.switches(now)).toMatchObject([{ agentId: 'agent-1', now: true, interrupted: true }])
+      return stopsTurn(agentId)
+    }]
+    await switcher.hurry('agent-1', 0)
+    expect(await ended).toBe('done')
+  })
+
+  it('pressed twice at once, or by a tap and an agent, stops the turn once and switches once', async () => {
+    const { ended } = await parked()
+    expect(switcher.meets('agent-1', { to: account('b'), by: 'agent', named: true, mayEnd: 0, now: true })).toBe('same')
+    expect(await Promise.all([switcher.hurry('agent-1', 0), switcher.hurry('agent-1', 0)])).toEqual(['ok', 'ok'])
+    expect(await switcher.hurry('agent-1', 0)).toBe('ok')
+    expect(await ended).toBe('done')
+    expect([pressed, restarted()]).toEqual([['agent-1'], ['agent-1 b']])
+  })
+
+  it('with no switch under way is not found', async () => {
+    await start('b')
+    agent('agent-1', { lines: '' })
+    expect(await switcher.hurry('agent-1', 0)).toBe('NOT_FOUND')
+    expect(pressed).toEqual([])
+  })
+
+  it('asked with the switch itself stops the turn at once', async () => {
+    await start('b')
+    agent('agent-1', { lines: '' })
+    does(WORKING)
+    expect(await take(pick({ by: 'agent', now: true })).ended).toBe('done')
+    expect([pressed, restarted(), said]).toEqual([['agent-1'], ['agent-1 b'], []])
+    expect(switcher.state('agent-1')).toEqual(MOVED())
+  })
+
+  it('names the background commands the waiting row would stop, and stops them once that many may', async () => {
+    commands.set('agent-1', 2)
+    const { ended } = await parked()
+    expect(switcher.state('agent-1')).toEqual({ show: 'waiting', from: id('default'), to: id('b'), commands: 2 })
+    // One more started since the row was read: nothing is pressed, and the row says how many now.
+    commands.set('agent-1', 3)
+    expect(await switcher.hurry('agent-1', 2)).toBe('ok')
+    await until(() => switcher.state('agent-1')?.commands === 3 && switcher.waits('agent-1') === 'turn')
+    expect([pressed, restarts, store.switches(now)[0]?.now]).toEqual([[], [], undefined])
+    expect(logged).toContain('[accounts] claude switch · now · commands')
+    expect(await switcher.hurry('agent-1', 3)).toBe('ok')
+    // As the core counts them once the turn stopped.
+    escaping = [async (agentId) => {
+      write(line('user', '[Request interrupted by user]', now), agentId)
+      does({ ...IDLE, commands: 3 }, agentId)
+      return 'possibly'
+    }]
+    expect(await ended).toBe('done')
+    expect(restarts.map(({ commandsMayEnd }) => commandsMayEnd)).toEqual([3])
+    expect(switcher.state('agent-1')).toEqual({ ...MOVED(), commands: 3 })
+  })
+
+  it('with an Esc the pane did not take waits for the turn again, and a later Now presses it again', async () => {
+    const { ended } = await parked()
+    escaping = [async () => 'rejected']
+    await switcher.hurry('agent-1', 0)
+    await until(() => pressed.length === 1 && switcher.waits('agent-1') === 'turn')
+    expect([switcher.state('agent-1')?.show, restarts, store.switches(now)[0]]).toMatchObject(['waiting', [], { step: 'waiting' }])
+    expect(store.switches(now)[0]).not.toHaveProperty('now')
+    expect(store.switches(now)[0]).not.toHaveProperty('interrupted')
+    expect(logged).toContain('[accounts] claude switch · now · not taken')
+    await switcher.hurry('agent-1', 0)
+    expect(await ended).toBe('done')
+    expect(pressed).toEqual(['agent-1', 'agent-1'])
+  })
+
+  it('with an Esc that may have gone in presses none again, and moves once it rests', async () => {
+    const { ended } = await parked()
+    escaping = [async () => 'possibly']
+    await switcher.hurry('agent-1', 0)
+    await until(() => watching === 1)
+    does(IDLE)
+    expect(await ended).toBe('done')
+    expect([pressed, switcher.state('agent-1')]).toEqual([['agent-1'], MOVED()])
+  })
+
+  it('still at work 30 s after its Esc was taken stays, and the row says it is busy', async () => {
+    const { ended } = await parked()
+    escaping = [async () => 'taken']
+    await switcher.hurry('agent-1', 0)
+    await until(() => watching === 1)
+    await vi.advanceTimersByTimeAsync(30 * SECOND)
+    expect(await ended).toBe('refused')
+    untouched()
+    expect(switcher.state('agent-1')).toEqual({ show: 'refused', from: id('default'), to: id('b'), why: 'busy' })
+    expect([pressed, ends]).toEqual([['agent-1'], [['claude', 'tap', 'refused']]])
+  })
+
+  it('taken up by a service that starts again after Esc was pressed presses none again', async () => {
+    await parked()
+    escaping = [() => new Promise(() => {})]
+    void switcher.hurry('agent-1', 0)
+    await until(() => pressed.length === 1)
+    await open()
+    await switcher.resume([rowOf()])
+    await until(() => watching === 1)
+    does(IDLE)
+    await until(() => switcher.state('agent-1')?.show === 'moved')
+    expect([pressed, restarted(), said]).toEqual([['agent-1'], ['agent-1 b'], []])
+    expect(switcher.state('agent-1')).toEqual(MOVED())
+  })
+
+  it("on an agent's own switch types nothing for it: it waits for the person", async () => {
+    const { ended } = await parked({ by: 'agent', self: true })
+    await switcher.hurry('agent-1', 0)
+    expect(await ended).toBe('done')
+    expect([pressed, said]).toEqual([['agent-1'], []])
+    expect(switcher.state('agent-1')).toEqual(MOVED())
+  })
+
+  it("on an agent's own switch that stays tells it nothing either", async () => {
+    const { ended } = await parked({ by: 'agent', self: true })
+    escaping = [async () => 'taken']
+    await switcher.hurry('agent-1', 0)
+    await until(() => watching === 1)
+    await vi.advanceTimersByTimeAsync(30 * SECOND)
+    expect(await ended).toBe('refused')
+    expect(said).toEqual([])
+  })
+
+  it('says a command that did not stop, by its count alone', async () => {
+    commands.set('agent-1', 1)
+    surviving = 1
+    const { ended } = await parked()
+    await switcher.hurry('agent-1', 1)
+    expect(await ended).toBe('done')
+    expect(switcher.state('agent-1')).toEqual({ ...MOVED(), commands: 1, survivors: 1 })
+    expect(logged).toContain('[accounts] claude switch · now · survivors · 1')
+  })
+
+  it('keeps its row through the end of the turn it stopped, and takes it off at the next', async () => {
+    const { ended } = await parked()
+    await switcher.hurry('agent-1', 0)
+    expect(await ended).toBe('done')
+    switcher.turnEnded(rowOf(), false)
+    expect(switcher.state('agent-1')).toEqual(MOVED())
+    switcher.turnEnded(rowOf(), false)
+    expect(switcher.state('agent-1')).toBeNull()
   })
 })
 

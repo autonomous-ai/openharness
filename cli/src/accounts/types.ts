@@ -93,7 +93,8 @@ export type SwitchBy = 'tap' | 'agent' | 'auto'
 export type SwitchWaits = 'turn' | 'queue'
 
 /** What an agent's row says of its account. A guest or a shared tab may see it, so it holds ids and codes only. `moved`
- *  has `stop` after a limit alone. */
+ *  has `stop` after a limit alone. `commands`: of `waiting`, the background commands that run now, which a Now stops; of
+ *  `moved`, those it stopped. `stoppedTurn`: a Now stopped its turn to switch it. `survivors`: commands that still ran after. */
 export interface AccountState {
   show: 'choice' | 'none' | 'waiting' | 'moving' | 'moved' | 'refused'
   stop?: string
@@ -102,6 +103,8 @@ export interface AccountState {
   to?: string
   resetsAt?: number
   commands?: number
+  stoppedTurn?: true
+  survivors?: number
 }
 
 /** A switch under way, saved before each step. */
@@ -121,6 +124,10 @@ export interface SwitchRecord {
   /** How many of its background commands may end: those the person was told of. */
   mayEnd: number
   step: 'waiting' | 'copying' | 'restarting' | 'saying'
+  /** The person said Now: its turn is stopped for it, and nothing is typed for it after. */
+  now?: true
+  /** Esc was pressed for that, or may have been: never again. */
+  interrupted?: true
   /** The message was left for the core. */
   said: boolean
   creationId: string

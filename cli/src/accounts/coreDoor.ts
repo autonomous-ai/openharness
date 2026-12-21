@@ -46,6 +46,9 @@ export interface CoreDoor {
     creationId: string }): Promise<Restarted>
   /** Whether this daemon can do that. */
   moves(): Promise<boolean>
+  /** Presses Esc once in the agent's pane, as the person stops a turn, through the core's key door. `rejected`: nothing went
+   *  in. `possibly`: it may have, so it is never pressed again. */
+  interrupt(row: AgentView): Promise<'taken' | 'rejected' | 'possibly'>
   /** [inputId]: `program:` and a UUID. `rejected`: the agent has none of it. `unsure`: it may have, so it is never sent
    *  again. Rejects only when nothing was sent. */
   say(agentId: string, text: string, inputId: string): Promise<'taken' | 'rejected' | 'unsure'>
@@ -78,6 +81,9 @@ const STATUS_MS = [0, 1_000, 2_000, 4_000, 8_000, 16_000, 32_000, 60_000]
 /** How long the core waits for the words to be typed, and again for their turn to begin (core/deliveries.ts). An engine that
  *  just started takes its time. */
 const SAY_MS = 60_000
+/** How long the key door may wait for the pane: it waits 8 s at most (core/input.ts), and a key pressed later would stop
+ *  whatever the agent does by then. */
+const KEY_MS = 5_000
 
 const STATES = new Map<unknown, Look['state']>([
   ['idle', 'idle'], ['working', 'working'], ['needs_input', 'asks'], ['draft', 'draft'], ['unknown', 'unreadable'],
@@ -319,6 +325,14 @@ export function createCoreDoor(connect: (asked?: Asked) => Promise<Daemon> = (as
     async moves() {
       const line = await open()
       try { return canMove(line) } finally { line.close() }
+    },
+    async interrupt({ agentId, engine }) {
+      const line = await open().catch(() => null)
+      if (!line) return 'rejected'
+      try {
+        const { ok, possibly } = await line.request('agent_keys', { agentId, keys: ['Escape'], engine, deadlineMs: Date.now() + KEY_MS }, 2 * KEY_MS)
+        return ok === true ? 'taken' : possibly === true ? 'possibly' : 'rejected'
+      } catch { return 'possibly' } finally { line.close() }
     },
     async say(agentId, text, inputId) {
       const line = await open()

@@ -109,11 +109,11 @@ const link = (name: string): void => { linkClaudeProfile(folder(name), '') }
 
 /** The daemon's part in a switch, where a case doesn't say otherwise: an idle agent, and everything asked of it is done. */
 const IDLE: Look = { state: 'idle', dialog: null, commands: 0 }
-const CORE: Pick<AccountsDeps['door'], 'moves' | 'look' | 'settled' | 'rested' | 'closeLimitMenu' | 'waitAtLimitMenu' | 'restart' | 'say'> = {
+const CORE: Pick<AccountsDeps['door'], 'moves' | 'look' | 'settled' | 'rested' | 'closeLimitMenu' | 'waitAtLimitMenu' | 'restart' | 'say' | 'interrupt'> = {
   moves: async () => true, look: async () => IDLE, settled: async () => IDLE, closeLimitMenu: async () => false, waitAtLimitMenu: async () => false,
   // A switch that waits goes on at its agent's turn's end here, as its looks are followed in the switcher's own spec.
   rested: (_row, signal) => new Promise((_, reject) => { signal.addEventListener('abort', () => { reject(signal.reason) }, { once: true }) }),
-  restart: async ({ sessionId }) => ({ ran: 'new', sessionId }), say: async () => 'taken',
+  restart: async ({ sessionId }) => ({ ran: 'new', sessionId }), say: async () => 'taken', interrupt: async () => 'rejected',
 }
 /** What a late part that returns no promise throws: it can't stall its old service's step, so it ends it. */
 class CaseOver extends Error {}
@@ -1744,6 +1744,68 @@ describe('an agent that stops at its limit', () => {
       expect(restarts).toHaveLength(1)
     })
 
+    describe('and the person says Now', () => {
+      /** Esc pressed in its pane: the turn stops, and it rests. */
+      let pressed: number
+      beforeEach(() => { pressed = 0 })
+      /** At work, with two background commands, and switched to `spare` once its turn ends. */
+      const waits = async (over: Partial<AccountsDeps> = {}): Promise<void> => {
+        writeFileSync(path, '')
+        doing = { ...IDLE, state: 'working' }
+        begin({
+          background: async () => ({ count: 2, left: async () => 0 }),
+          door: door({
+            look: async () => doing, settled: async () => doing, say: async (_id, text) => { said.push(text); return 'taken' },
+            rested: (_row, signal) => doing.state === 'idle' ? Promise.resolve(doing)
+              : new Promise((_, reject) => { signal.addEventListener('abort', () => { reject(signal.reason) }, { once: true }) }),
+            interrupt: async () => {
+              pressed++
+              doing = { ...IDLE, commands: 2 }
+              return 'taken'
+            },
+            restart: async (ask) => {
+              restarts.push(ask)
+              moves(ask.home)
+              return { ran: 'new', sessionId: ask.sessionId }
+            },
+          }), ...over,
+        }).tell({ kind: 'running', session: agent })
+        await pick({ to: idOf('spare') })
+        await soon(() => expect(last()).toEqual({ show: 'waiting', from: idOf('work'), to: idOf('spare'), commands: 2 }))
+      }
+
+      it('its turn is stopped, and it moves with nothing typed: the row says so', async () => {
+        await waits()
+        expect(await pick({ action: 'now', mayEnd: 2 })).toEqual({ ok: true })
+        await soon(() => expect(last()).toEqual({ show: 'moved', from: idOf('work'), to: idOf('spare'), stoppedTurn: true, commands: 2 }))
+        expect([pressed, restarts.map(({ commandsMayEnd }) => commandsMayEnd), said]).toEqual([1, [2], []])
+        expect(await pick({ action: 'now', mayEnd: 0 })).toEqual({ error: 'NOT_FOUND' })
+      })
+
+      it("and an agent's --now as well switch it once", async () => {
+        await waits()
+        for (const [name, label] of [['work', 'Personal'], ['spare', 'Work']]) {
+          await service.ask('accounts_update', { engine: 'claude', action: 'rename', id: idOf(name), name: label })
+        }
+        const [tapped, asked] = await Promise.all([
+          pick({ action: 'now', mayEnd: 2 }), service.ask('accounts_switch', { agentId: 'one', label: 'Work', by: 'agent', now: true }),
+        ])
+        expect([tapped, asked]).toEqual([{ ok: true }, { state: 'done', account: 'Work', from: 'Personal', stoppedTurn: true, commands: 2 }])
+        expect([pressed, restarts.length]).toEqual([1, 1])
+      })
+
+      it("is no guest's, nor for a guest's agent, and with no switch is none", async () => {
+        await waits()
+        expect(await pick({ action: 'now', mayEnd: -1 })).toEqual({ error: 'INVALID_REQUEST' })
+        const guest = { local: false, owner: false, guest: 'kim@example.invalid' }
+        expect(await service.ask('accounts_switch', { agentId: 'one', action: 'now', mayEnd: 2 }, guest)).toEqual({ error: 'OWNER_REQUIRED' })
+        service.tell({ kind: 'running', session: { ...agent, guest: 'kim@example.invalid' } })
+        expect(await pick({ action: 'now', mayEnd: 2 })).toEqual({ error: 'NOT_YOURS' })
+        expect(await pick({ agentId: 'two', action: 'now', mayEnd: 2 })).toEqual({ error: 'NOT_FOUND' })
+        expect(pressed).toBe(0)
+      })
+    })
+
     it('one that waits goes on once the agent is there again, as after a start of the core', async () => {
       writeFileSync(path, '')
       doing = { ...IDLE, state: 'working' }
@@ -2231,11 +2293,28 @@ describe('an agent that stops at its limit', () => {
 
       it.each<Json>([
         { agentId: undefined }, { agentId: '' }, { agentId: 7 }, { label: null }, { label: 7 }, { by: undefined }, { by: 'auto' }, { by: 'tap', self: true },
-        { self: 'yes' }, { to: 'planted' }, { stop: 's' }, { action: 'cancel' }, { mayEnd: true },
+        { self: 'yes' }, { to: 'planted' }, { stop: 's' }, { action: 'cancel' }, { mayEnd: true }, { now: 'yes' },
       ])('%j is no request', async (payload) => {
         await named()
         expect(await ask(payload)).toEqual({ error: 'INVALID_REQUEST' })
         expect(last()).toBeUndefined()
+      })
+
+      it('now, at work: its turn is stopped, and what it stopped is said; never by an agent for itself', async () => {
+        await named({
+          background: async () => ({ count: 1, left: async () => 1 }),
+          door: door({
+            look: async () => doing, settled: async () => doing, rested: async () => doing,
+            interrupt: async () => { doing = IDLE; return 'taken' },
+            restart: async ({ home: to, sessionId }) => { moves(to); return { ran: 'new', sessionId } },
+          }),
+        })
+        doing = WORKING
+        expect(await ask({ now: true, self: true })).toEqual({ error: 'NOW_ON_SELF' })
+        expect(last()).toBeUndefined()
+        expect(await ask({ now: true })).toEqual({ state: 'done', ...both, stoppedTurn: true, commands: 1, survivors: 1 })
+        expect(said).toEqual([])
+        expect(logged).toContain('[accounts] claude switch · now · survivors · 1')
       })
 
       it('from a guest is refused', async () => {

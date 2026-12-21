@@ -15,6 +15,8 @@ const A = folder('a', 'Personal'), B = folder('b', 'Work', { number: 2 }), C = f
 let accounts: Account[], identities: Map<string, Identity>, row: AgentView, doing: Look
 let state: AccountState | null, under: 'same' | 'ALREADY' | null, until: number | null
 let check: (() => Promise<{ why: SwitchWhy; until?: number; commands?: number } | null>), wanted: object[], read: string[]
+/** The background commands the agent runs, and the Nows the switcher was told. */
+let running: number, hurried: [string, number][]
 let asks: ReturnType<typeof createAskByLabel>
 
 beforeEach(() => {
@@ -23,11 +25,15 @@ beforeEach(() => {
   identities = new Map(accounts.map(({ id, key }) => [id, { state: 'in', key: key!, email: 'planted@example.invalid', organization: 'planted', plan: null }]))
   row = { agentId: 'one', engine: 'claude', active: true, claudeHome: A.home, transcriptPath: null } as unknown as AgentView
   doing = { state: 'idle', dialog: null, commands: 0 }
-  state = null; under = null; until = null; check = async () => null; wanted = []; read = []
+  state = null; under = null; until = null; check = async () => null; wanted = []; read = []; running = 0; hurried = []
   const deps: AskByLabelDeps = {
     store: { look: async () => {}, list: (engine) => accounts.filter((each) => each.engine === engine) },
     switcher: {
-      meets: () => under, heldUntil: async () => until, check: () => check(), takesNew: () => check(), state: () => state,
+      meets: () => under, hurry: async (agentId, mayEnd) => {
+        hurried.push([agentId, mayEnd])
+        if (state) says({ ...state, show: 'moving' })
+        return 'ok'
+      }, heldUntil: async () => until, check: () => check(), takesNew: () => check(), state: () => state,
       ask: ({ row: its, to, ...want }) => {
         wanted.push({ agentId: its.agentId, to: to!.id, ...want })
         if (under) return { error: 'ALREADY' }
@@ -37,6 +43,7 @@ beforeEach(() => {
       },
     },
     door: { look: async () => doing },
+    commands: async () => running,
     rows: async () => [row],
     identity: (id) => identities.get(id) ?? { state: 'unknown' },
     readNow: async ({ id }) => { read.push(id); identities.set(id, identities.get(id) ?? { state: 'in', key: id.repeat(16), email: null, organization: null, plan: null }); return identities.get(id)! },
@@ -252,6 +259,37 @@ describe('an ask by a label', () => {
     row = { ...row, claudeHome: '/made-up/elsewhere' } as AgentView
     check = async () => ({ why: 'busy' })
     expect(await ask()).toEqual({ error: 'BUSY', account: 'Work' })
+  })
+})
+
+describe('an ask by a label to switch now', () => {
+  it('stops the turn with the background commands that run now, and answers what it stopped', async () => {
+    running = 2
+    doing = { state: 'working', dialog: null, commands: 0 }
+    const answer = ask({ now: true })
+    await turns()
+    says({ show: 'moved', from: 'a', to: 'b', stoppedTurn: true, commands: 2, survivors: 1 })
+    expect(await answer).toEqual({ state: 'done', ...both, stoppedTurn: true, commands: 2, survivors: 1 })
+    expect(wanted).toEqual([{ agentId: 'one', to: 'b', stop: null, by: 'agent', named: true, mayEnd: 2, self: false, now: true }])
+  })
+
+  it('of one whose switch there waits already has that one stop its turn: no second switch', async () => {
+    under = 'same'
+    state = { show: 'waiting', from: 'a', to: 'b' }
+    running = 1
+    const answer = ask({ now: true, by: 'tap' })
+    await turns()
+    says({ show: 'moved', from: 'a', to: 'b', stoppedTurn: true })
+    expect(await answer).toEqual({ state: 'done', ...both, stoppedTurn: true })
+    expect([wanted, hurried]).toEqual([[], [['one', 1]]])
+  })
+
+  it("is no agent's for itself, and no guest's", async () => {
+    expect(await ask({ now: true, self: true })).toEqual({ error: 'NOW_ON_SELF' })
+    expect(await ask({ now: 'yes' })).toEqual({ error: 'INVALID_REQUEST' })
+    row = { ...row, guest: 'kim@example.invalid' }
+    expect(await ask({ now: true })).toEqual({ error: 'NOT_YOURS' })
+    expect([wanted, hurried]).toEqual([[], []])
   })
 })
 
