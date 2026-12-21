@@ -673,6 +673,51 @@ const tmuxCases = <(String, String, (int, int)?, List<String>?)>[
       'hhhhhhhhhhhhhhhhhhh',
     ],
   ),
+  (
+    'ESC[3;CR6r: a control character inside still sets the region, as in tmux',
+    '\x1b[3;\r6r\x1b[1S',
+    (0, 0),
+    [
+      'aaaaaaaaaaaaaaaaaaa',
+      'bbbbbbbbbbbbbbbbbbb',
+      'ddddddddddddddddddd',
+      'eeeeeeeeeeeeeeeeeee',
+      'fffffffffffffffffff',
+      '',
+      'ggggggggggggggggggg',
+      'hhhhhhhhhhhhhhhhhhh',
+    ],
+  ),
+  (
+    'ESC[3;LF6r: a control character inside still sets the region, as in tmux',
+    '\x1b[3;\n6r\x1b[1S',
+    (0, 0),
+    [
+      'aaaaaaaaaaaaaaaaaaa',
+      'bbbbbbbbbbbbbbbbbbb',
+      'ddddddddddddddddddd',
+      'eeeeeeeeeeeeeeeeeee',
+      'fffffffffffffffffff',
+      '',
+      'ggggggggggggggggggg',
+      'hhhhhhhhhhhhhhhhhhh',
+    ],
+  ),
+  (
+    'ESC[3;6BSr: a control character inside still sets the region, as in tmux',
+    '\x1b[3;6\x08r\x1b[1S',
+    (0, 0),
+    [
+      'aaaaaaaaaaaaaaaaaaa',
+      'bbbbbbbbbbbbbbbbbbb',
+      'ddddddddddddddddddd',
+      'eeeeeeeeeeeeeeeeeee',
+      'fffffffffffffffffff',
+      '',
+      'ggggggggggggggggggg',
+      'hhhhhhhhhhhhhhhhhhh',
+    ],
+  ),
 ];
 
 void main() {
