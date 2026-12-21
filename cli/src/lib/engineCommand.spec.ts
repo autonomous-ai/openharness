@@ -397,6 +397,17 @@ describe('what is not started, or gives no answer', () => {
     nothingLeft()
   })
 
+  // macOS answers a folder made in one that is being removed with EINVAL, not ENOENT: another engine's end took it (#5785).
+  it('the folder of them all being taken away as this one\'s is made, which macOS answers with EINVAL: it is made again', async () => {
+    let times = 0
+    disk.before = (call, path) => { if (call === 'folder' && path.startsWith(join(outputFolders, 'x').slice(0, -1)) && ++times < 3) throw refused('EINVAL') }
+    const cmd = command()
+    cmd.end(0)
+    expect(await runner({}, { start: cmd.start, runs })(['plugin', 'add'], MINUTE)).toEqual({ ...NONE, code: 0 })
+    expect(times).toBe(3)
+    nothingLeft()
+  })
+
   it('so is one whose second output file cannot, and the first is not kept', async () => {
     disk.before = (call, path) => { if (call === 'open' && path.startsWith(outputFolders) && given.length > 0) throw refused('EMFILE') }
     disk.opened = (path, fd) => { if (path.startsWith(outputFolders)) opened(fd, []) }
