@@ -10,6 +10,7 @@ import { limitMenu, limitMenuAnswer } from '../cable/limitMenu.js'
 import { screen } from '../engines/claude/screen.js'
 import { resolveBinaryOnPath } from '../lib/binaryOnPath.js'
 import { readCodexRateLimits } from '../lib/codexRateLimits.js'
+import { readClaudeUsage, resetClaudeUsageForTests } from '../lib/claudeUsage.js'
 import { engineExecutable, EngineSignIns, loopbackRedirectOf, printedPage, printedPageIn, signInPage, startEngineLogin, type EngineLogin, type SignInEngine } from '../lib/engineSignIn.js'
 
 // A person's own engine is named by neither, and no file of Harness's environment fills them as a module loads it.
@@ -648,6 +649,26 @@ describe('the fake engines\' sign-ins, with `accounts` in their config', () => {
       expect(await read(out)).toEqual({ ok: false, reason: 'signedOut' })
     }, 30_000)
   })
+
+  // As the usage service asks it (lib/claudeUsage.ts, #5807). It used to be taken for a launch, which never ended.
+  it('Claude Code\'s /usage says the limits its home\'s file names, its plan alone with none, and the cost with nobody signed in', async () => {
+    const dir = home('a'), bare = home('b', FIRST), out = home('c')
+    writeFileSync(join(dir, 'fake-account.json'), JSON.stringify({ email: FIRST, usage: ['Current week (all models): 100% used · day 6 of 7 · resets Dec 23 at 6pm (UTC)'] }))
+    const usage = async (configDir: string) => {
+      const asked = run('claude', configDir, ['-p', '/usage', '--output-format', 'json', '--no-session-persistence'])
+      return [await asked.ended(), (JSON.parse(asked.output()) as { result: string }).result]
+    }
+    expect(await usage(dir)).toEqual([0, 'You are currently using your subscription to power your Claude Code usage\n\nCurrent week (all models): 100% used · day 6 of 7 · resets Dec 23 at 6pm (UTC)'])
+    expect(await usage(bare)).toEqual([0, 'You are currently using your subscription to power your Claude Code usage'])
+    expect(await usage(out)).toEqual([0, expect.stringMatching(/^Estimated cost: +\$0\.0000\n/)])
+    // Read as the product reads it.
+    const read = (configDir: string) => readClaudeUsage({ configDir, env: { PATH: process.env.PATH, HOME: root }, claudePath: install('claude', ACCOUNTS) })
+    expect(await read(dir)).toEqual({ ok: true, report: { at: expect.any(Number), seven_day: { used_percentage: 100, resets_at: expect.any(Number) } } })
+    expect(await read(bare)).toEqual({ ok: false, reason: 'unreadable' })
+    resetClaudeUsageForTests()
+    // None is a launch: the tests that read launch-argv see agents only, and no hook runs.
+    expect([existsSync(join(root, 'launch-argv')), existsSync(join(root, 'hooks.log'))]).toEqual([false, false])
+  }, 30_000)
 
   describe.each(['claude', 'codex'] as const)('%s\'s logout', (name) => {
     it('signs the home out, and no other', async () => {
