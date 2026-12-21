@@ -258,10 +258,12 @@ class EscapeParser {
     }
 
     _csi.params.clear();
+    _csi.hasIntermediate = false;
 
-    // test whether the csi is a `CSI ? Ps ...` or `CSI Ps ...`
+    // test whether the csi is a `CSI ? Ps ...` or `CSI Ps ...`. Private
+    // markers are `<` to `?`; a leading `;` is an empty first number.
     final prefix = _queue.peek();
-    if (prefix >= Ascii.colon && prefix <= Ascii.questionMark) {
+    if (prefix >= Ascii.lessThan && prefix <= Ascii.questionMark) {
       _csi.prefix = prefix;
       _queue.consume();
     } else {
@@ -279,10 +281,11 @@ class EscapeParser {
       final char = _queue.consume();
 
       if (char == Ascii.semicolon) {
-        if (hasParam) {
-          _csi.params.add(param);
-        }
+        // An empty parameter is kept, as 0, so the ones after it keep their
+        // place: `ESC[;5H` is column 5, not row 5.
+        _csi.params.add(param);
         param = 0;
+        hasParam = true;
         continue;
       }
 
@@ -295,6 +298,8 @@ class EscapeParser {
 
       if (char > Ascii.NULL && char < Ascii.num0) {
         // intermediates.add(char);
+        // Control characters below space are not intermediates.
+        if (char >= Ascii.space) _csi.hasIntermediate = true;
         continue;
       }
 
@@ -339,6 +344,7 @@ class EscapeParser {
     'T'.codeUnitAt(0): _csiHandleScrollDown,
     'X'.codeUnitAt(0): _csiHandleEraseCharacters,
     '@'.codeUnitAt(0): _csiHandleInsertBlankCharacters,
+    '`'.codeUnitAt(0): _csiHandleCursorHorizontalAbsolute,
   });
 
   /// `ESC [ Ps a` Cursor Horizontal Position Relative (HPR)
@@ -397,13 +403,11 @@ class EscapeParser {
   ///
   /// https://terminalguide.namepad.de/seq/csi_sf/
   void _csiHandleCursorPosition() {
-    var row = 1;
-    var col = 1;
-
-    if (_csi.params.length == 2) {
-      row = _csi.params[0];
-      col = _csi.params[1];
-    }
+    // Either number may be left out, and `ESC[nH` (row n) is common: a
+    // missing one is 1, as in tmux and every VT terminal.
+    final params = _csi.params;
+    final row = params.isNotEmpty ? params[0] : 1;
+    final col = params.length > 1 ? params[1] : 1;
 
     handler.setCursor(col - 1, row - 1);
   }
@@ -414,7 +418,7 @@ class EscapeParser {
   void _csiHandelClearTabStop() {
     var cmd = 0;
 
-    if (_csi.params.length == 1) {
+    if (_csi.params.isNotEmpty) {
       cmd = _csi.params[0];
     }
 
@@ -691,20 +695,17 @@ class EscapeParser {
   ///
   /// https://terminalguide.namepad.de/seq/csi_sr/
   void _csiHandleSetMargins() {
-    var top = 1;
-    int? bottom;
+    // A marker or intermediate byte makes it another command (`ESC[?2004r`
+    // restores modes); tmux ignores it here.
+    if (_csi.prefix != null || _csi.hasIntermediate) return;
 
-    if (_csi.params.length > 2) return;
+    // tmux reads a bottom of 0 as 1 (so `ESC[3;0r` is ignored) and an empty
+    // one as the last row. Both arrive as 0; the common empty form wins.
+    final params = _csi.params;
+    final top = params.isNotEmpty && params[0] > 0 ? params[0] : 1;
+    final bottom = params.length > 1 && params[1] > 0 ? params[1] : null;
 
-    if (_csi.params.isNotEmpty) {
-      top = _csi.params[0];
-
-      if (_csi.params.length == 2) {
-        bottom = _csi.params[1] - 1;
-      }
-    }
-
-    handler.setMargins(top - 1, bottom);
+    handler.setMargins(top - 1, bottom == null ? null : bottom - 1);
   }
 
   /// `ESC [ Ps t` Window operations [DISPATCH]
@@ -864,7 +865,7 @@ class EscapeParser {
   void _csiHandleEraseDisplay() {
     var cmd = 0;
 
-    if (_csi.params.length == 1) {
+    if (_csi.params.isNotEmpty) {
       cmd = _csi.params[0];
     }
 
@@ -886,7 +887,7 @@ class EscapeParser {
   void _csiHandleEraseLine() {
     var cmd = 0;
 
-    if (_csi.params.length == 1) {
+    if (_csi.params.isNotEmpty) {
       cmd = _csi.params[0];
     }
 
@@ -908,6 +909,7 @@ class EscapeParser {
 
     if (_csi.params.isNotEmpty) {
       amount = _csi.params[0];
+      if (amount == 0) amount = 1;
     }
 
     handler.insertLines(amount);
@@ -921,6 +923,7 @@ class EscapeParser {
 
     if (_csi.params.isNotEmpty) {
       amount = _csi.params[0];
+      if (amount == 0) amount = 1;
     }
 
     handler.deleteLines(amount);
@@ -934,6 +937,7 @@ class EscapeParser {
 
     if (_csi.params.isNotEmpty) {
       amount = _csi.params[0];
+      if (amount == 0) amount = 1;
     }
 
     handler.deleteChars(amount);
@@ -947,6 +951,7 @@ class EscapeParser {
 
     if (_csi.params.isNotEmpty) {
       amount = _csi.params[0];
+      if (amount == 0) amount = 1;
     }
 
     handler.scrollUp(amount);
@@ -960,6 +965,7 @@ class EscapeParser {
 
     if (_csi.params.isNotEmpty) {
       amount = _csi.params[0];
+      if (amount == 0) amount = 1;
     }
 
     handler.scrollDown(amount);
@@ -973,6 +979,7 @@ class EscapeParser {
 
     if (_csi.params.isNotEmpty) {
       amount = _csi.params[0];
+      if (amount == 0) amount = 1;
     }
 
     handler.eraseChars(amount);
@@ -990,6 +997,7 @@ class EscapeParser {
 
     if (_csi.params.isNotEmpty) {
       amount = _csi.params[0];
+      if (amount == 0) amount = 1;
     }
 
     handler.insertBlankChars(amount);
@@ -1192,6 +1200,9 @@ class _Csi {
   });
 
   int? prefix;
+
+  /// Whether a byte from space to `/` came between the numbers.
+  bool hasIntermediate = false;
 
   List<int> params;
 

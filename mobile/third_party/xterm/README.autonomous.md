@@ -341,3 +341,14 @@ it if one is dropped.
     with the text beside it. Regression:
     `mobile/test/terminal_glyph_presentation_test.dart`,
     which rasterises through the real painter.
+
+- **CSI numbers read as tmux reads them** (`lib/src/core/escape/parser.dart`,
+  `lib/src/terminal.dart`). Upstream read `ESC[Ps;PsH` only with both
+  numbers, so the row-only `ESC[nH` that Claude Code 2.1.352 draws with put
+  every row on row 1 (#5806). A missing, empty or zero number now means what it
+  means in tmux 3.7 for every CSI command; a leading `;` is an empty first
+  number, not a private marker. A scroll region (`r`) with a private marker or
+  an intermediate byte, or with no room to scroll once clamped to the screen, is
+  ignored, and one that is set homes the cursor to the screen's top-left.
+  Regression: `mobile/test/terminal_cursor_position_test.dart`, a table of each
+  sequence with the screen and cursor tmux gave.
