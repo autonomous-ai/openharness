@@ -39,12 +39,13 @@ import { createEngineHooks } from '../engines/hooks.js'
 import { createServiceLinks } from '../serviceLinks.js'
 import type { CloseActivity } from '../../lib/closeAgentService.js'
 import { createLaunchHelpers } from './launch.js'
-import { createHomeRestart, HOME_RESTART_MS, parseHomeAsk, prepareHomeRestart, type HomeAsk, type HomeLaunchDeps, type HomeRestartDeps } from './restartHome.js'
+import { createHomeRestart, HOME_RESTART_MS, homeRefusal, inItsHome, parseHomeAsk, prepareHomeRestart, type HomeAsk, type HomeLaunchDeps, type HomeRestartDeps } from './restartHome.js'
 import { createPaneSwap } from './swap.js'
 
 type Engine = 'claude' | 'codex'
 
-const fixture = vi.hoisted(() => ({ environment: {} as Record<string, string>, help: '', identity: 0, touched: [] as string[] }))
+/** [unread]: the login shell's environment can't be read now. */
+const fixture = vi.hoisted(() => ({ environment: {} as Record<string, string>, unread: false, help: '', identity: 0, touched: [] as string[] }))
 /** The pane's engine and the computer's processes, as every probe reads them. [unreadable]: none can be read. */
 const computer = vi.hoisted(() => ({ engine: null as import('../../lib/registry.js').ProcessIdentity | null,
   processes: [] as import('../../lib/registry.js').ProcessIdentity[], unreadable: false }))
@@ -70,6 +71,7 @@ vi.mock('node:fs/promises', async (original) => {
 })
 vi.mock('../../engines/kit/launchExecutable.js', async (original) => ({
   ...await original<object>(),
+  launchEnvironment: async () => fixture.unread ? null : { ...fixture.environment },
   captureLaunchExecutable: async () => ({ state: 'ready', executable: { command: '/fixture/bin/engine', identity: `engine-${fixture.identity}`, current: () => true },
     environment: { ...fixture.environment } }),
 }))
@@ -114,7 +116,7 @@ beforeEach(() => {
   mkdirSync(join(root, 'home')); mkdirSync(join(root, 'work'))
   fixture.environment = { HOME: join(root, 'home'), PATH: '/fixture/bin' }
   fixture.help = '--permission-mode --dangerously-skip-permissions --approve-for-me --no-daemon'
-  fixture.identity++; fixture.touched = []
+  fixture.identity++; fixture.touched = []; fixture.unread = false
   vi.spyOn(console, 'log').mockImplementation(() => {})
   vi.spyOn(console, 'warn').mockImplementation(() => {})
   vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -565,9 +567,10 @@ describe('a Claude Code started by hand in a home that was added', () => {
     const typed = way === 'plainly' ? own : written(own, way as typeof WAYS[number])
     if (typed === null) return skip('this disk has no such name')
     const before = contents(root), deps = world()
-    expect(await prepareHomeRestart(deps, byHand(typed), ask(b), always)).toEqual({ ok: false, error: 'HOME_UNSUPPORTED', detail: expect.any(String) })
+    expect(await prepareHomeRestart(deps, byHand(typed), ask(b), always)).toEqual({ ok: false, error: 'HOME_UNSUPPORTED',
+      detail: 'This conversation is in a Claude Code folder that isn\'t one of your accounts. Add it in Accounts, then restart.' })
     expect(contents(root)).toEqual(before)
-    expect(vi.mocked(deps.native).mock.calls.map(([, source]) => source!.claudeHome)).toEqual([null, b])
+    expect(deps.native).not.toHaveBeenCalled()
     expect(deps.relaunchOverrides).not.toHaveBeenCalled()
   })
 
@@ -604,6 +607,58 @@ describe('a Claude Code started by hand in a home that was added', () => {
       if (!reply.ok) expect(reply.error).toBe('AGENT_CHANGED')
     } while (!reply.ok && last < 200)
     expect(reply.ok).toBe(true)
+  })
+})
+
+describe('a Claude Code started by hand, resumed, restarted or restored (#5751)', () => {
+  const log = () => vi.mocked(console.log).mock.calls.map(([line]) => String(line)).filter((line) => line.includes('· home ·'))
+
+  it.for(['plainly', ...WAYS])('in a home that was added, named %s: comes back in it, as the list writes it', async (way, { skip }) => {
+    const a = listed(home('claude', 'a'))
+    const typed = way === 'plainly' ? a : written(a, way as typeof WAYS[number])
+    if (typed === null) return skip('this disk has no such name')
+    const session = byHand(typed)
+    expect(await inItsHome(session, 'resume')).toEqual({ ...session, claudeHome: a })
+    expect(log()).toEqual(['[resume] agent-1 · home · added'])
+  })
+
+  it.for(['plainly', 'a link'])('in the default home, named %s: as it is, and nothing is logged', async (way) => {
+    const standard = home('claude', join('home', '.claude')), session = byHand(way === 'plainly' ? standard : link(standard, 'another-path'))
+    listed(home('claude', 'a'))
+    expect(await inItsHome(session, 'restart')).toBe(session)
+    expect(log()).toEqual([])
+  })
+
+  it('in a home nobody added, or gone: unknown, and the log says so without its path', async () => {
+    home('claude', join('home', '.claude'))
+    listed(home('claude', 'a'))
+    expect(await inItsHome(byHand(home('claude', 'stranger')), 'restore')).toBe('unknown')
+    expect(await inItsHome(byHand(join(root, 'gone')), 'restore')).toBe('unknown')
+    expect(log()).toEqual(['[restore] agent-1 · home · unknown', '[restore] agent-1 · home · unknown'])
+    expect(homeRefusal('unknown', 'restart')).toEqual({ ok: false, error: 'HOME_UNSUPPORTED',
+      detail: 'This conversation is in a Claude Code folder that isn\'t one of your accounts. Add it in Accounts, then restart.' })
+  })
+
+  it('on a computer that does not answer: no home is looked up, and the relaunch is refused', async () => {
+    const a = listed(home('claude', 'a'))
+    vi.mocked(checkFolderAgain).mockImplementation(async (path) => path === join(a, 'projects', '-work') ? 'not-answering' : 'folder')
+    fixture.touched = []
+    expect(await inItsHome(byHand(a), 'resume')).toBe('not-answering')
+    expect(fixture.touched.filter((path) => path.startsWith(a))).toEqual([])
+    expect(homeRefusal('not-answering', 'resume')).toMatchObject({ ok: false, error: 'INVALID_HOME' })
+  })
+
+  it('while the login shell can\'t be read: as it is, for its launch waits for that too', async () => {
+    const session = byHand(listed(home('claude', 'a')))
+    fixture.unread = true
+    expect(await inItsHome(session, 'resume')).toBe(session)
+  })
+
+  it('names a home already, is Codex, or has no conversation: as it is', async () => {
+    const a = listed(home('claude', 'a'))
+    for (const session of [row('claude', a), row('codex', null, { transcriptPath: join(a, PLACE.codex) }), { ...byHand(a), transcriptPath: null }]) {
+      expect(await inItsHome(session, 'resume')).toBe(session)
+    }
   })
 })
 

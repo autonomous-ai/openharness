@@ -24,7 +24,7 @@ import type { HeldRestart } from './heldLaunches.js'
 import { folderNotAnswering, workspaceMissing } from '../../lib/workspaceCheck.js'
 import type { createLaunchHelpers } from './launch.js'
 import type { RestartAgent } from './launches.js'
-import type { createHomeRestart } from './restartHome.js'
+import { homeRefusal, inItsHome, type createHomeRestart } from './restartHome.js'
 import type { PaneSwap } from './swap.js'
 import { moveHeldLine } from '../../lib/hostMove/moveAgent.js'
 import { guardHold, legacyNativeHold } from '../../lib/restoreAgents.js'
@@ -271,12 +271,16 @@ export function createAgentRestarter({
     }
     if (!session.processIdentity) return { ok: false, error: 'NO_ACTIVE_PROCESS' }
     if (ask) return homeRestart.run(session, place, ask, operation)
+    // Launched in the home its conversation is in, which a Claude Code started by hand has no word of in its row (#5751).
+    // Nothing is done on it before the inspection below, which asks whether this restart is still current.
+    const source = await inItsHome(session, 'restart')
+    if (typeof source === 'string') return homeRefusal(source, 'restart')
 
     // The relaunch runs the engine's command again, so an engine uninstalled since the agent started
     // cannot come back. Asked anyway, the swap killed the working agent and gave up twenty seconds
     // later with "did not come back up" (updates.e2e.ts, round 24). Asked here, before anything is
     // touched, the agent goes on running and the person is told why.
-    const inspected = await inspectNative?.(engine, session, { id: session.agentId, current })
+    const inspected = await inspectNative?.(engine, source, { id: session.agentId, current })
     if (!current()) return changed
     if (inspected && !inspected.ok) return inspected
     const native = inspected?.ok ? inspected.launch : undefined
@@ -292,7 +296,7 @@ export function createAgentRestarter({
     // half, and an agent moved here by a retarget has nothing in the session env at all), or its
     // Codex profile. Refused before anything is killed, so a restart that cannot honour the grid
     // leaves the running process alone.
-    const built = await relaunchOverrides(session, launchArgs ? { ...session, launchArgs } : session, current, native, session.agentId, { learnsMode: true })
+    const built = await relaunchOverrides(session, launchArgs ? { ...source, launchArgs } : source, current, native, session.agentId, { learnsMode: true })
     if (!current()) return changed
     if (!built.ok) return built
 
@@ -334,7 +338,9 @@ export function createAgentRestarter({
       // real agentId.
       const refreshed = await commitRelaunchedEngine({ registry, announceSession, refreshGridAssignment }, session.agentId, outcome.processIdentity,
         launchedGrid(built.overrides.gridLaunchRecord?.override), place, dispatchCurrent,
-        { launchArgs, ...(built.overrides.gridLaunchRecord ? { gridLaunchRecord: built.overrides.gridLaunchRecord } : {}) }, operation)
+        { launchArgs, ...(built.overrides.gridLaunchRecord ? { gridLaunchRecord: built.overrides.gridLaunchRecord } : {}),
+          // And the row learns the home it came back in.
+          ...(source !== session ? { home: { home: source.claudeHome!, transcriptPath: source.transcriptPath!, resumeOnly: session.resumeOnly === true } } : {}) }, operation)
       if (typeof refreshed === 'string') return changed
       // A grid's name is one the person can choose, short enough to be guessed from a hash: the log says only that it is one.
       console.log(`[restart] ${sid(session.agentId)} ${engine} · ${outcome.resumed ? 'resumed' : 'fresh session'}`

@@ -1,4 +1,6 @@
-import { homedir } from 'node:os'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { engineBin, enginePathOverride } from '../../lib/engineBin.js'
 import { engineInstallRecipe } from '../../lib/engineInstall.js'
@@ -17,7 +19,12 @@ import { IdentityReadUnavailable } from '../../engines/kit/identityScan.js'
 import { hostMoveDeps, type HostMoveWiring } from './hostMove.js'
 import { MoveGate } from '../../lib/hostMove/gate.js'
 import { createHomeRestart, type HomeAsk, type HomeRestartDeps } from './restartHome.js'
+import { LINKED_FILE } from '../../lib/claudeHomes.js'
+import { linkClaudeProfile } from '../../lib/claudeProfiles.js'
 
+/** The login shell's environment, as a launch reads it. */
+const shell = vi.hoisted(() => ({ environment: {} as Record<string, string> }))
+vi.mock('../../engines/kit/launchExecutable.js', async (real) => ({ ...await real<object>(), launchEnvironment: async () => ({ ...shell.environment }) }))
 vi.mock('../../lib/engineBin.js', async (real) => ({ ...await real<object>(), enginePathOverride: vi.fn(() => undefined) }))
 vi.mock('../../lib/engineLaunch.js', async (real) => ({
   ...await real<object>(),
@@ -1115,5 +1122,46 @@ describe('a restart into another home', () => {
     expect(await calls('a1', ['--chrome'])).toEqual(today)
     expect(vi.mocked(run.deps.restartJobs.run).mock.calls).toEqual([['a1', expect.any(Function), 'restart', '["--chrome"]']])
     for (const call of [...Object.values(gate), beginHomeRestart]) expect(call).not.toHaveBeenCalled()
+  })
+})
+
+describe('a Claude Code started by hand on an account of its own (#5751)', () => {
+  let root: string
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    root = realpathSync(mkdtempSync(join(tmpdir(), 'restart-own-home-')))
+    shell.environment = { HOME: join(root, 'home') }
+    vi.mocked(resolvePaneEngineProcess).mockResolvedValue(newProcess)
+  })
+  afterEach(() => {
+    vi.restoreAllMocks()
+    rmSync(root, { recursive: true, force: true })
+    rmSync(LINKED_FILE, { force: true })
+  })
+  /** Its row names no home, and its conversation is in [home]. */
+  const byHand = (home: string): RegisteredSession => {
+    const transcriptPath = join(home, 'projects', '-work', 's1.jsonl')
+    mkdirSync(dirname(transcriptPath), { recursive: true })
+    writeFileSync(transcriptPath, '{}\n')
+    return agent({ transcriptPath })
+  }
+
+  it('comes back in the home the person added that holds its conversation, and its row says so', async () => {
+    const a = join(root, 'a'), row = byHand(a)
+    linkClaudeProfile(a, 'machine-1')
+    const run = setup(row)
+    expect(await run.restart('a1')).toMatchObject({ ok: true })
+    expect(run.deps.relaunchOverrides).toHaveBeenCalledWith(row, expect.objectContaining({ claudeHome: a }), expect.any(Function), undefined, 'a1', { learnsMode: true })
+    expect(vi.mocked(run.deps.registry.confirmLaunch).mock.calls.map(([, input]) => input.home))
+      .toEqual([{ home: a, transcriptPath: row.transcriptPath, resumeOnly: false }])
+  })
+
+  it('in a home nobody added: refused in words, before anything is stopped', async () => {
+    const run = setup(byHand(join(root, 'stranger')))
+    expect(await run.restart('a1')).toEqual({ ok: false, error: 'HOME_UNSUPPORTED',
+      detail: 'This conversation is in a Claude Code folder that isn\'t one of your accounts. Add it in Accounts, then restart.' })
+    expect(run.deps.relaunchOverrides).not.toHaveBeenCalled()
+    expect(restartAgent).not.toHaveBeenCalled()
   })
 })
