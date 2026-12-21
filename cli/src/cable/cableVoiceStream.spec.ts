@@ -1,5 +1,5 @@
-// A Pro's Talk turn streamed to the backend as it is spoken, through the session (#5666, design §5.1, §5.2, §5.6): which
-// turns stream, the `voice.partial` frames the Pro is sent, and what reaches the agent. The stream itself is
+// A Pro's Talk turn streamed to the backend as it is spoken, through the session (#5666, design §5.1, §5.6): which turns
+// stream, what the Pro is sent (its final text alone, #5804), and what reaches the agent. The stream itself is
 // voiceStream.spec.ts's.
 import { mkdtempSync } from 'node:fs'
 import { createServer } from 'node:http'
@@ -21,13 +21,12 @@ import { CableSession, type CableAgent, type CableHost, type CablePort } from '.
 import { DialLog } from './dialLog.js'
 import type { Transcription } from './voiceSegments.js'
 
-/** A port whose two ends are both in this process: the dial speaks with `say`; `sent` is what it was told, and `seqs`
- *  each frame's `seq`, taken off the message. */
+/** A port whose two ends are both in this process: the dial speaks with `say`; `sent` is what it was told, each frame's
+ *  `seq` taken off the message. */
 class LoopbackPort implements CablePort {
   readonly path = '/dev/loopback'
   isOpen = true
   readonly sent: Array<Record<string, unknown>> = []
-  readonly seqs: Array<number | undefined> = []
   private decoder = new CableDecoder()
   constructor(private readonly onData: (chunk: Buffer) => void, private readonly onClosed: (why: string) => void) {}
   async write(bytes: Uint8Array): Promise<void> {
@@ -35,7 +34,6 @@ class LoopbackPort implements CablePort {
       if (frame.type !== CableType.Json) return
       const { seq, ...message } = JSON.parse(Buffer.from(frame.payload).toString('utf8')) as Record<string, unknown>
       this.sent.push(message)
-      this.seqs.push(seq as number | undefined)
     })
   }
   async close(why = 'closed'): Promise<void> {
@@ -128,7 +126,7 @@ async function talk(over: Partial<CableHost> = {}) {
   const begin = (fields: Record<string, unknown> = {}) => port.say({ t: 'voice.begin', uploadId: 'u1', lang: 'en', sr: 16000, ...fields })
   const speak = () => { for (const frame of heardClip()) port.pcm(frame) }
   const end = () => port.say({ t: 'voice.end', uploadId: 'u1' })
-  const answered = () => vi.waitFor(() => expect(port.voice().filter((m) => m.t !== 'voice.partial')).toHaveLength(1))
+  const answered = () => vi.waitFor(() => expect(port.voice()).toHaveLength(1))
   return { port, host, lines, backend, voiceStreamDial, transcribe, greet, begin, speak, end, answered,
     unplug: () => closed('unplugged') }
 }
@@ -149,7 +147,6 @@ describe('which recordings stream', () => {
     expect(voiceStreamDial).not.toHaveBeenCalled()
     expect(transcribe).toHaveBeenCalledTimes(1)
     expect(transcribe.mock.calls[0]![0]).toEqual(Buffer.concat(heardClip()))
-    expect(port.sent.filter((m) => m.t === 'voice.partial')).toEqual([])
     // Today's lines, as they were: no stream line.
     const voiceLines = lines.filter((line) => line.startsWith('cable: voice '))
     expect(voiceLines).toEqual([
@@ -182,7 +179,7 @@ describe('a Pro that says voiceStream v1', () => {
   it.each([
     ['to the agent on its screen', { agentId: 'a2' }, 'a2'],
     ['routed, with no agent named', {}, 'a1'],
-  ])('a Talk turn %s streams: the words show as they come, each frame numbered, and the agent gets the final once', async (_, fields, agentId) => {
+  ])('a Talk turn %s streams: the Pro is sent no words as they come, and the final once at the stop', async (_, fields, agentId) => {
     const { port, host, lines, backend, voiceStreamDial, transcribe, greet, begin, speak, end, answered } = await talk()
     await greet(STREAM_HELLO)
     begin({ ...fields, lang: 'vi' })
@@ -192,27 +189,19 @@ describe('a Pro that says voiceStream v1', () => {
     peer.say({ type: 'ready', model: 'nova-3' })
     speak()
     peer.say({ type: 'partial', text: 'sửa màn', final: false, start: 0, end: 0.3 })
-    await vi.waitFor(() => expect(port.partials()).toHaveLength(1))
     peer.say({ type: 'partial', text: 'sửa màn hình đăng nhập', final: true, start: 0, end: 0.4 })
-    await vi.waitFor(() => expect(port.partials()).toHaveLength(2))
     end()
     await vi.waitFor(() => expect(peer.texts).toEqual([{ type: 'finalize' }]))
     expect(peer.bytes()).toBe(12_800)
     peer.say({ type: 'done', text: 'sửa màn hình đăng nhập', ms: 150 })
     await answered()
-    expect(port.partials()).toEqual([
-      { t: 'voice.partial', uploadId: 'u1', n: 1, text: 'sửa màn', stable: 0, cut: false, state: 'live' },
-      { t: 'voice.partial', uploadId: 'u1', n: 2, text: 'sửa màn hình đăng nhập', stable: Buffer.byteLength('sửa màn hình đăng nhập'), cut: false, state: 'live' },
-    ])
-    // Every frame to a Pro carries its seq, partials too: one without makes the Pro drop the link.
-    const seqs = port.sent.map((m, i) => m.t === 'voice.partial' ? port.seqs[i] : -1).filter((s) => s !== -1)
-    expect(seqs).toEqual([expect.any(Number), expect.any(Number)])
-    expect(port.voice().filter((m) => m.t !== 'voice.partial'))
-      .toEqual([expect.objectContaining({ t: 'voice.transcript', agentId, text: 'sửa màn hình đăng nhập' })])
-    expect(port.voice().at(-1)!.t).toBe('voice.transcript')
+    // The Pro keeps its own Listening and Sending screens (#5804): the one voice frame it is sent is the final.
+    expect(port.voice()).toEqual([expect.objectContaining({ t: 'voice.transcript', agentId, text: 'sửa màn hình đăng nhập' })])
+    expect(port.partials()).toEqual([])
     expect(host.sendTurn).toHaveBeenCalledTimes(1)
     expect(transcribe).not.toHaveBeenCalled()
-    await vi.waitFor(() => expect(lines).toContainEqual(expect.stringMatching(/^cable: voice stream open=\d+ first=\d+ lag=-?\d+ partials=2 shown=2 final=\d+ end=done kind=none$/)))
+    // Both partials were read: the stream still measures them.
+    await vi.waitFor(() => expect(lines).toContainEqual(expect.stringMatching(/^cable: voice stream open=\d+ first=\d+ lag=-?\d+ partials=2 final=\d+ end=done kind=none$/)))
     expect(lines.filter((line) => line.startsWith('cable: voice stream '))).toHaveLength(1)
     expect(lines.join('\n')).not.toMatch(/sửa|màn/)
   })
@@ -247,7 +236,7 @@ describe('a Pro that says voiceStream v1', () => {
     expect(transcribe).toHaveBeenCalledTimes(1)
   })
 
-  it('the stream fails mid-turn: the Pro is told batch once, and the agent gets confirmed words then the batch path\'s', async () => {
+  it('the stream fails mid-turn: the Pro is sent no words, and the agent gets confirmed words then the batch path\'s once', async () => {
     const { port, host, lines, backend, transcribe, greet, begin, speak, end, answered } = await talk({
       transcribe: vi.fn(async () => transcription('the rest')) })
     await greet(STREAM_HELLO)
@@ -257,19 +246,17 @@ describe('a Pro that says voiceStream v1', () => {
     peer.say({ type: 'ready', model: 'nova-3' })
     speak(); speak()
     peer.say({ type: 'partial', text: 'first words', final: true, start: 0, end: 0.2 })
-    await vi.waitFor(() => expect(port.partials()).toHaveLength(1))
     peer.say({ type: 'error', code: 'UPSTREAM_FAILED' })
     await vi.waitFor(() => expect(peer.texts).toEqual([{ type: 'close' }]))
-    await vi.waitFor(() => expect(port.partials()).toHaveLength(2))
     end()
     await answered()
-    expect(port.partials().map((m) => [m.n, m.state])).toEqual([[1, 'live'], [2, 'batch']])
     // 0.2 s in: the 800 ms clip's last 600 ms.
     expect(vi.mocked(host.transcribe).mock.calls.map(([pcm]) => pcm.length)).toEqual([19_200])
     expect(transcribe).not.toHaveBeenCalled()
-    expect(port.voice().at(-1)).toEqual(expect.objectContaining({ t: 'voice.transcript', text: 'first words the rest' }))
+    expect(port.voice()).toEqual([expect.objectContaining({ t: 'voice.transcript', agentId: 'a1', text: 'first words the rest' })])
+    expect(port.partials()).toEqual([])
     expect(host.sendTurn).toHaveBeenCalledTimes(1)
-    await vi.waitFor(() => expect(lines).toContainEqual(expect.stringMatching(/ end=batch kind=UPSTREAM_FAILED$/)))
+    await vi.waitFor(() => expect(lines).toContainEqual(expect.stringMatching(/ partials=1 .* end=batch kind=UPSTREAM_FAILED$/)))
   })
 
   it('the day\'s voice spent: today\'s words at the end, nothing sent to the batch path or the agent', async () => {
@@ -340,7 +327,7 @@ describe('a Pro that says voiceStream v1', () => {
     expect(lines).toContainEqual(expect.stringMatching(/ end=error kind=aborted$/))
   })
 
-  it('no partial goes after an abort, and a newer turn\'s partials start again at 1', async () => {
+  it('the Pro aborts mid-turn: the stream is closed, and the next turn opens its own', async () => {
     const { port, backend, greet, begin, speak } = await talk()
     await greet(STREAM_HELLO)
     begin({ agentId: 'a1' })
@@ -348,15 +335,12 @@ describe('a Pro that says voiceStream v1', () => {
     backend.peers[0]!.say({ type: 'ready', model: 'nova-3' })
     speak()
     backend.peers[0]!.say({ type: 'partial', text: 'one', final: false, start: 0, end: 0.2 })
-    await vi.waitFor(() => expect(port.partials()).toHaveLength(1))
+    await vi.waitFor(() => expect(backend.peers[0]!.bytes()).toBe(12_800))
     port.say({ t: 'voice.abort', uploadId: 'u1' })
     await vi.waitFor(() => expect(backend.peers[0]!.texts).toEqual([{ type: 'close' }]))
     begin({ agentId: 'a1', uploadId: 'u2' })
     await vi.waitFor(() => expect(backend.peers).toHaveLength(2))
-    backend.peers[1]!.say({ type: 'ready', model: 'nova-3' })
-    backend.peers[1]!.say({ type: 'partial', text: 'two', final: false, start: 0, end: 0.2 })
-    await vi.waitFor(() => expect(port.partials()).toHaveLength(2))
-    expect(port.partials().map((m) => [m.uploadId, m.n, m.text])).toEqual([['u1', 1, 'one'], ['u2', 1, 'two']])
+    expect(port.partials()).toEqual([])
   })
 
   it('past the length cap: the same line as today, and the stream is closed', async () => {
@@ -415,9 +399,8 @@ describe('a Talk turn to an agent on another computer', () => {
       expect(sendTurn).toHaveBeenCalledTimes(1)
       expect(sendTurn).toHaveBeenCalledWith('r1', said, undefined, expect.objectContaining({ device: expect.any(String) }))
     }
-    const finals = (port: LoopbackPort) => port.voice().filter((m) => m.t !== 'voice.partial')
-    expect(finals(stream.t.port)).toEqual(finals(batch.t.port))
-    expect(finals(stream.t.port)).toEqual([expect.objectContaining({ t: 'voice.transcript', agentId: 'r1', agentName: 'Release notes', text: said })])
+    expect(stream.t.port.voice()).toEqual(batch.t.port.voice())
+    expect(stream.t.port.voice()).toEqual([expect.objectContaining({ t: 'voice.transcript', agentId: 'r1', agentName: 'Release notes', text: said })])
   })
 })
 
@@ -436,30 +419,32 @@ describe('the real host\'s dial', () => {
     onTestFinished(() => { env.BACKEND_WS_URL = before })
     return t
   }
-  const finals = (port: LoopbackPort) => port.voice().filter((m) => m.t === 'voice.transcript')
 
-  it('signed in: a Pro that says voiceStream v1 streams its Talk turn, and the agent gets the socket\'s final', async () => {
-    const { port, host, backend, transcribe, greet, begin, speak, end } = await real(true)
+  it('signed in: a Pro that says voiceStream v1 streams its Talk turn, sent no words as they come, and the agent gets the socket\'s final', async () => {
+    const { port, host, backend, transcribe, greet, begin, speak, end, answered } = await real(true)
     await greet(STREAM_HELLO)
     begin({ agentId: 'a1' })
     await vi.waitFor(() => expect(backend.peers).toHaveLength(1))
     const peer = backend.peers[0]!
     peer.say({ type: 'ready', model: 'nova-3' })
-    speak(); end()
+    speak()
+    peer.say({ type: 'partial', text: 'streamed words', final: true, start: 0, end: 0.4 })
+    end()
     await vi.waitFor(() => expect(peer.texts).toEqual([{ type: 'finalize' }]))
     peer.say({ type: 'done', text: 'streamed words', ms: 150 })
-    await vi.waitFor(() => expect(finals(port)).toHaveLength(1))
-    expect(finals(port)).toEqual([expect.objectContaining({ agentId: 'a1', text: 'streamed words' })])
+    await answered()
+    expect(port.voice()).toEqual([expect.objectContaining({ t: 'voice.transcript', agentId: 'a1', text: 'streamed words' })])
+    expect(port.partials()).toEqual([])
     expect(transcribe).not.toHaveBeenCalled()
     expect(host.sendTurn).toHaveBeenCalledTimes(1)
   })
 
   it('signed out: no socket, and the turn goes in segments', async () => {
-    const { port, backend, transcribe, greet, begin, speak, end } = await real(false)
+    const { port, backend, transcribe, greet, begin, speak, end, answered } = await real(false)
     await greet(STREAM_HELLO)
     begin({ agentId: 'a1' }); speak(); end()
-    await vi.waitFor(() => expect(finals(port)).toHaveLength(1))
-    expect(finals(port)).toEqual([expect.objectContaining({ agentId: 'a1', text: 'fix the login screen' })])
+    await answered()
+    expect(port.voice()).toEqual([expect.objectContaining({ t: 'voice.transcript', agentId: 'a1', text: 'fix the login screen' })])
     expect(backend.peers).toEqual([])
     expect(transcribe).toHaveBeenCalledTimes(1)
   })

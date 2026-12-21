@@ -1083,8 +1083,9 @@ export class CableSession {
   /** `hello.glass` is `v1` with `hello.wake` `v1` (#5553): its glass turns off only when the computer locks, so it is sent a
    *  bare `sleep` then. A Pro without both keeps its own idle sleep and is sent nothing. */
   private glassOn = false
-  /** `hello.voiceStream` is `v1` (#5666): a Pro's Talk turn streams to the backend, and its words are sent as they come
-   *  (`voice.partial`). Taken only with `hello.board` `pro`, so a Max build that says it by mistake keeps its segments. */
+  /** `hello.voiceStream` is `v1` (#5666): a Pro's Talk turn may stream to the backend; the Pro is sent only its final
+   *  text, as a batch turn's (#5804). Taken only with `hello.board` `pro`, so a Max build that says it by mistake keeps
+   *  its segments. */
   private voiceStreamOn = false
   /** This port's welcome named `ask` (#5643): its Pro's asks are taken from then on. */
   private asksOn = false
@@ -2689,7 +2690,8 @@ export class CableSession {
           const talkTurn = !('replyId' in msg) && !formVoice && !searchVoice && !draftVoice && !questionVoice && !carryVoice &&
             !('selectionId' in msg) && !('cmd' in msg)
           const dial = talkTurn && this.voiceStreamOn && this.greetedBoard === 'pro' ? this.host.voiceStreamDial?.(lang, rate) : undefined
-          this.voiceSegments = dial ? this.voiceStream(dial, rate, lang, transcribe)
+          this.voiceSegments = dial
+            ? new VoiceStream({ rate, lang, dial, transcribe, timer: realTimer, log: (line) => this.log(line) })
             : new VoiceSegments({ rate, lang, timer: realTimer, transcribe })
         }
         return
@@ -3121,18 +3123,6 @@ export class CableSession {
       return
     }
     this.voiceSegments?.push(chunk)
-  }
-
-  /** A Talk turn streamed as it is spoken: its words go to the Pro as `voice.partial`, numbered from 1, each frame with its
-   *  seq as every frame to a Pro, and none once the turn is answered, aborted or replaced (design §5.2). */
-  private voiceStream(dial: VoiceStreamDial, rate: number, lang: string, transcribe: SegmentTranscriber): VoiceStream {
-    const generation = this.voiceGeneration
-    const uploadId = this.voiceUploadId
-    let n = 0
-    return new VoiceStream({ rate, lang, dial, transcribe, timer: realTimer, log: (line) => this.log(line),
-      onPartial: (view) => {
-        if (generation === this.voiceGeneration) void this.send({ t: 'voice.partial', uploadId, n: ++n, ...view }).catch(() => undefined)
-      } })
   }
 
   /** Stops the current recording's uploads: wherever the voice generation moves on, its words are no longer wanted. */
