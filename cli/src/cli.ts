@@ -2973,8 +2973,8 @@ switch (cmd) {
     browserCommand(rest).then(code => { process.exitCode = code }).catch(onErrorExit)
     break
   case 'mcp': {
-    const pane = sendPane(process.env)
-    mcpCommand({ run: harnessRunner(SCRIPT_PATH), inPane: !!pane && (!pane.startsWith('%') || !!paneOwner(pane)) }).then(code => { process.exitCode = code }).catch(onError)
+    const pane = sendPane(process.env), run = harnessRunner(SCRIPT_PATH)
+    mcpCommand({ run, letGo: run.letGo, inPane: !!pane && (!pane.startsWith('%') || !!paneOwner(pane)) }).then(code => { process.exitCode = code }).catch(onError)
     break
   }
   case 'show':
