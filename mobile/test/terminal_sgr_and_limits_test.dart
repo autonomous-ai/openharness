@@ -1295,6 +1295,283 @@ final tmuxCountCases = <(String, String, List<String>, (int, int))>[
   ),
 ];
 
+/// Text, a control character or sequence, then REP and `Q`, with the screen
+/// and cursor tmux 3.7 gave. tmux repeats only a character printed since the
+/// last control character or sequence it knows; one it does not know, or drops,
+/// keeps it.
+final tmuxRepeatCases = <(String, String, List<String>, (int, int))>[
+  ('a ESC[5b Q', 'a\x1b[5bQ', ['aaaaaaQ', '', '', '', '', '', '', ''], (7, 0)),
+  (
+    'ab ESC[2b c ESC[2b Q',
+    'ab\x1b[2bc\x1b[2bQ',
+    ['abbbcccQ', '', '', '', '', '', '', ''],
+    (8, 0),
+  ),
+  ('中 ESC[2b Q', '中\x1b[2bQ', ['中中中Q', '', '', '', '', '', '', ''], (7, 0)),
+  ('é ESC[3b Q', 'é\x1b[3bQ', ['ééééQ', '', '', '', '', '', '', ''], (5, 0)),
+  (
+    'a ESC[m ESC[5b Q',
+    'a\x1b[m\x1b[5bQ',
+    ['aQ', '', '', '', '', '', '', ''],
+    (2, 0),
+  ),
+  (
+    'a ESC[1;3H ESC[5b Q',
+    'a\x1b[1;3H\x1b[5bQ',
+    ['a Q', '', '', '', '', '', '', ''],
+    (3, 0),
+  ),
+  ('a CR ESC[5b Q', 'a\r\x1b[5bQ', ['Q', '', '', '', '', '', '', ''], (1, 0)),
+  (
+    'a ESC[2b ESC[2b Q',
+    'a\x1b[2b\x1b[2bQ',
+    ['aaaQ', '', '', '', '', '', '', ''],
+    (4, 0),
+  ),
+  (
+    'a ESC]2;x BEL ESC[5b Q',
+    'a\x1b]2;x\x07\x1b[5bQ',
+    ['aQ', '', '', '', '', '', '', ''],
+    (2, 0),
+  ),
+  (
+    'a ESC]0;x ESC\\ ESC[3b Q',
+    'a\x1b]0;x\x1b\\\x1b[3bQ',
+    ['aQ', '', '', '', '', '', '', ''],
+    (2, 0),
+  ),
+  (
+    'a ESC7 ESC[5b Q',
+    'a\x1b7\x1b[5bQ',
+    ['aQ', '', '', '', '', '', '', ''],
+    (2, 0),
+  ),
+  (
+    'a ESC8 ESC[3b Q',
+    'a\x1b8\x1b[3bQ',
+    ['Q', '', '', '', '', '', '', ''],
+    (1, 0),
+  ),
+  (
+    'a ESC D ESC[3b Q',
+    'a\x1bD\x1b[3bQ',
+    ['a', ' Q', '', '', '', '', '', ''],
+    (2, 1),
+  ),
+  (
+    'a ESC E ESC[3b Q',
+    'a\x1bE\x1b[3bQ',
+    ['a', 'Q', '', '', '', '', '', ''],
+    (1, 1),
+  ),
+  (
+    'a ESC H ESC[3b Q',
+    'a\x1bH\x1b[3bQ',
+    ['aQ', '', '', '', '', '', '', ''],
+    (2, 0),
+  ),
+  (
+    'a ESC M ESC[3b Q',
+    'a\x1bM\x1b[3bQ',
+    [' Q', 'a', '', '', '', '', '', ''],
+    (2, 0),
+  ),
+  (
+    'a ESC= ESC[3b Q',
+    'a\x1b=\x1b[3bQ',
+    ['aQ', '', '', '', '', '', '', ''],
+    (2, 0),
+  ),
+  (
+    'a ESC> ESC[3b Q',
+    'a\x1b>\x1b[3bQ',
+    ['aQ', '', '', '', '', '', '', ''],
+    (2, 0),
+  ),
+  (
+    'a ESC(B ESC[5b Q',
+    'a\x1b(B\x1b[5bQ',
+    ['aQ', '', '', '', '', '', '', ''],
+    (2, 0),
+  ),
+  (
+    'a ESC(0 ESC(B ESC[5b Q',
+    'a\x1b(0\x1b(B\x1b[5bQ',
+    ['aQ', '', '', '', '', '', '', ''],
+    (2, 0),
+  ),
+  (
+    'a ESC)0 ESC[3b Q',
+    'a\x1b)0\x1b[3bQ',
+    ['aQ', '', '', '', '', '', '', ''],
+    (2, 0),
+  ),
+  (
+    'a ESC\\ ESC[5b Q',
+    'a\x1b\\\x1b[5bQ',
+    ['aQ', '', '', '', '', '', '', ''],
+    (2, 0),
+  ),
+  (
+    'a ESC P x ESC\\ ESC[3b Q',
+    'a\x1bPx\x1b\\\x1b[3bQ',
+    ['aQ', '', '', '', '', '', '', ''],
+    (2, 0),
+  ),
+  (
+    'a ESC _ x ESC\\ ESC[3b Q',
+    'a\x1b_x\x1b\\\x1b[3bQ',
+    ['aQ', '', '', '', '', '', '', ''],
+    (2, 0),
+  ),
+  (
+    'a ESC ^ x ESC\\ ESC[3b Q',
+    'a\x1b^x\x1b\\\x1b[3bQ',
+    ['aQ', '', '', '', '', '', '', ''],
+    (2, 0),
+  ),
+  (
+    'a ESC X x ESC\\ ESC[3b Q',
+    'a\x1bXx\x1b\\\x1b[3bQ',
+    ['aQ', '', '', '', '', '', '', ''],
+    (2, 0),
+  ),
+  (
+    'a NUL ESC[3b Q',
+    'a\x00\x1b[3bQ',
+    ['aQ', '', '', '', '', '', '', ''],
+    (2, 0),
+  ),
+  (
+    'a ENQ ESC[3b Q',
+    'a\x05\x1b[3bQ',
+    ['aQ', '', '', '', '', '', '', ''],
+    (2, 0),
+  ),
+  (
+    'a BEL ESC[3b Q',
+    'a\x07\x1b[3bQ',
+    ['aQ', '', '', '', '', '', '', ''],
+    (2, 0),
+  ),
+  ('a BS ESC[3b Q', 'a\x08\x1b[3bQ', ['Q', '', '', '', '', '', '', ''], (1, 0)),
+  ('a LF ESC[3b Q', 'a\n\x1b[3bQ', ['a', ' Q', '', '', '', '', '', ''], (2, 1)),
+  (
+    'a SO SI ESC[3b Q',
+    'a\x0e\x0f\x1b[3bQ',
+    ['aQ', '', '', '', '', '', '', ''],
+    (2, 0),
+  ),
+  (
+    'a ESC[2:1H ESC[3b Q',
+    'a\x1b[2:1H\x1b[3bQ',
+    ['aQ', '', '', '', '', '', '', ''],
+    (2, 0),
+  ),
+  (
+    'a ESC[?25h ESC[3b Q',
+    'a\x1b[?25h\x1b[3bQ',
+    ['aQ', '', '', '', '', '', '', ''],
+    (2, 0),
+  ),
+  (
+    'a ESC[3 q ESC[3b Q',
+    'a\x1b[3 q\x1b[3bQ',
+    ['aQ', '', '', '', '', '', '', ''],
+    (2, 0),
+  ),
+  (
+    'a ESC[\$p ESC[3b Q',
+    'a\x1b[\$p\x1b[3bQ',
+    ['aQ', '', '', '', '', '', '', ''],
+    (2, 0),
+  ),
+  (
+    'a ESC[?\$p ESC[3b Q',
+    'a\x1b[?\$p\x1b[3bQ',
+    ['aQ', '', '', '', '', '', '', ''],
+    (2, 0),
+  ),
+  (
+    'a ESC[>4m ESC[3b Q',
+    'a\x1b[>4m\x1b[3bQ',
+    ['aQ', '', '', '', '', '', '', ''],
+    (2, 0),
+  ),
+  (
+    'a ESC[?1n ESC[3b Q',
+    'a\x1b[?1n\x1b[3bQ',
+    ['aQ', '', '', '', '', '', '', ''],
+    (2, 0),
+  ),
+  (
+    'a ESC[s ESC[3b Q',
+    'a\x1b[s\x1b[3bQ',
+    ['aQ', '', '', '', '', '', '', ''],
+    (2, 0),
+  ),
+  (
+    'a ESC(A ESC[5b Q',
+    'a\x1b(A\x1b[5bQ',
+    ['aaaaaaQ', '', '', '', '', '', '', ''],
+    (7, 0),
+  ),
+  (
+    'a ESC)A ESC[3b Q',
+    'a\x1b)A\x1b[3bQ',
+    ['aaaaQ', '', '', '', '', '', '', ''],
+    (5, 0),
+  ),
+  (
+    'a ESC Z ESC[3b Q',
+    'a\x1bZ\x1b[3bQ',
+    ['aaaaQ', '', '', '', '', '', '', ''],
+    (5, 0),
+  ),
+  (
+    'a ESC[5y ESC[3b Q',
+    'a\x1b[5y\x1b[3bQ',
+    ['aaaaQ', '', '', '', '', '', '', ''],
+    (5, 0),
+  ),
+  (
+    'a ESC[=c ESC[3b Q',
+    'a\x1b[=c\x1b[3bQ',
+    ['aaaaQ', '', '', '', '', '', '', ''],
+    (5, 0),
+  ),
+  (
+    'a ESC[!p ESC[3b Q',
+    'a\x1b[!p\x1b[3bQ',
+    ['aaaaQ', '', '', '', '', '', '', ''],
+    (5, 0),
+  ),
+  (
+    'a ESC[\$m ESC[3b Q',
+    'a\x1b[\$m\x1b[3bQ',
+    ['aaaaQ', '', '', '', '', '', '', ''],
+    (5, 0),
+  ),
+  (
+    'a ESC[?m ESC[3b Q',
+    'a\x1b[?m\x1b[3bQ',
+    ['aaaaQ', '', '', '', '', '', '', ''],
+    (5, 0),
+  ),
+  (
+    'a ESC[2147483648m ESC[3b Q',
+    'a\x1b[2147483648m\x1b[3bQ',
+    ['aaaaQ', '', '', '', '', '', '', ''],
+    (5, 0),
+  ),
+  (
+    'a ESC[1;…;24m ESC[3b Q',
+    'a\x1b[${List.generate(24, (i) => i + 1).join(';')}m\x1b[3bQ',
+    ['aaaaQ', '', '', '', '', '', '', ''],
+    (5, 0),
+  ),
+];
+
 /// Writes [data] one character at a time, as a program's output may arrive.
 void writeByByte(Terminal terminal, String data) {
   for (final rune in data.runes) {
@@ -1426,6 +1703,15 @@ void main() {
         expect((terminal.buffer.cursorX, terminal.buffer.cursorY), cursor);
       });
     }
+    for (final (name, input, screen, cursor) in tmuxRepeatCases) {
+      test(name, () {
+        final terminal = terminalOf(20, 8);
+        writeByByte(terminal, input);
+
+        expect(screenOf(terminal), screen);
+        expect((terminal.buffer.cursorX, terminal.buffer.cursorY), cursor);
+      });
+    }
     for (final (name, input, autoWrap, cursorVisible) in tmuxColonModeCases) {
       test(name, () {
         final terminal = terminalOf(20, 8);
@@ -1534,5 +1820,40 @@ void main() {
         expect(screenOf(largest), screenOf(capped), reason: command);
       }
     });
+  });
+
+  group('REP repeats only a character printed since the last control '
+      'character or sequence, as in tmux', () {
+    for (final (name, input, screen, cursor) in tmuxRepeatCases) {
+      test(name, () {
+        final terminal = terminalOf(20, 8)..write(input);
+
+        expect(screenOf(terminal), screen);
+        expect((terminal.buffer.cursorX, terminal.buffer.cursorY), cursor);
+      });
+    }
+  });
+
+  group('a window size a program asks for is ignored, as in tmux', () {
+    for (final (name, input) in [
+      ('ESC[8;2147483647;20t', '\x1b[8;$maxCount;20t'),
+      ('ESC[8;8;2147483647t', '\x1b[8;8;${maxCount}t'),
+      ('ESC[8;10;30t', '\x1b[8;10;30t'),
+    ]) {
+      test(name, () {
+        final sizes = <(int, int)>[];
+        final terminal = terminalOf(20, 8)
+          ..onResize = (width, height, pixelWidth, pixelHeight) =>
+              sizes.add((width, height));
+        terminal.write('$filled${input}X');
+
+        expect(
+          screenOf(terminal),
+          screenOf(terminalOf(20, 8)..write('${filled}X')),
+        );
+        expect((terminal.viewWidth, terminal.viewHeight), (20, 8));
+        expect(sizes, isEmpty);
+      });
+    }
   });
 }
