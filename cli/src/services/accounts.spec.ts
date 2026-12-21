@@ -54,9 +54,10 @@ const HERE: Asker = { local: true, owner: true }
 const AWAY: Asker = { local: false, owner: true, accountOwner: true }
 
 let root = '', home = '', now = NOW
-/** A case's own: whether it has ended, and how often its service reached past that, by a part, a call back or a line (#5855). */
-interface Case { over: boolean; late: number }
-let own: Case = { over: false, late: 0 }
+/** A case's own: whether it has ended, how often its service reached past that, by a part, a call back or a line, and how
+ *  often such a part threw [CaseOver] (#5855). */
+interface Case { over: boolean; late: number; thrown: number }
+let own: Case = { over: false, late: 0, thrown: 0 }
 /** The case whose service runs this: what it started, asked or was told, and all that came of it. */
 const serving = new AsyncLocalStorage<Case>()
 let logged: string[] = []
@@ -77,7 +78,7 @@ beforeEach(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), 'accounts-service-')))
   home = join(root, 'home')
   mkdirSync(home); mkdirSync(join(root, 'data'), { mode: 0o700 })
-  own = { over: false, late: 0 }
+  own = { over: false, late: 0, thrown: 0 }
   turns = NONE_FOLLOWED
   now = NOW; logged = []; counted = []; real.elsewhere = async () => false; people = {}; usage = {}; asked = []; usageAsked = []; stands = 'none'
   other = { sent: [], answer: null }
@@ -173,7 +174,7 @@ const calledBack = (of: Case, back: (...args: unknown[]) => unknown) => (...args
   of.late++
 }
 /** The first case's restart, which the second answers, and that case's own (#5855). Set by those two cases alone. */
-let held: { release(): void; root: string; case: Case; rowsAfter: number } | undefined
+let held: { release(): void; root: string; case: Case; rowsAfter: number; tell: Service['tell'] } | undefined
 /** Whom the service follows for the end of a turn, and that end. */
 let turns: { agentIds: string[]; end(agentId: string): void; answered(agentId: string): void }
 /** Each case's own: one left from the last case would end a turn on that case's service. */
@@ -2392,7 +2393,7 @@ describe('an agent that stops at its limit', () => {
         instead = [async () => { await answered; return { ran: 'new', sessionId: SESSION } }]
         expect(await tap(await offeredOne({ rows: async () => { if (mine.over) held!.rowsAfter++; return [agent] } }))).toEqual({ ok: true })
         await soon(() => expect(restarts).toHaveLength(1))
-        held = { release, root, case: own, rowsAfter: 0 }
+        held = { release, root, case: own, rowsAfter: 0, tell: service.tell }
       })
 
       it('goes no further there once the next case runs, and reaches none of what is that case\'s', async () => {
@@ -2409,6 +2410,11 @@ describe('an agent that stops at its limit', () => {
         expect([said, restarts.length, first.rowsAfter]).toEqual([told, asked, 0])
         expect(existsSync(first.root)).toBe(false)
         expect(first.case.late).toBeGreaterThan(late)
+        // The core tells it of the agent there, and it reads its clock, which answered at once in its case: that step ends.
+        const thrown = first.case.thrown
+        expect(() => { first.tell({ kind: 'running', session: agent }) }).toThrow(CaseOver)
+        expect(first.case.thrown).toBe(thrown + 1)
+        expect([turns, logged]).toEqual([mine, lines])
         // Its turn there ends on its own switch.
         turns.end('one')
         await soon(() => expect(last()).toBeUndefined())
