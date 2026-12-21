@@ -294,20 +294,29 @@ describe('the automatic setting', () => {
     })
 
     it('turned off midway: the one that restarts ends, and the rest stay', async () => {
-      agents = [on('a'), on('b'), on('c', K, { engine: 'codex' })]
-      looks = { b: WORKING }
+      agents = [on('a'), on('b'), on('c')]
+      looks = { b: WORKING, c: WORKING }
       cools()
-      cools(limit({ engine: 'codex' }))
       await settle()
       const [first] = open()
       first.closing = true
-      expect([automatic.left('claude'), automatic.left('codex')]).toEqual([2, 1])
+      expect(automatic.left('claude')).toBe(3)
       automatic.on(false)
-      expect([dropped, open().map(({ want }) => want.row.agentId), automatic.left('claude'), automatic.left('codex')]).toEqual([1, ['a'], 1, 0])
+      expect([dropped, open().map(({ want }) => want.row.agentId), automatic.left('claude')]).toEqual([1, ['a'], 1])
       first.end('done')
       heard.ended('b')
       await settle()
       expect([ids(), automatic.left('claude'), followed]).toEqual([['a'], 0, []])
+    })
+
+    // Nobody has seen a Codex go on with a conversation from another account's folder (accounts/shared.ts `switchesAgents`):
+    // new Codex agents start on the next account, and the running ones stay.
+    it('moves no Codex agent: neither at its own stop nor for its account\'s limit', async () => {
+      agents = [on('x', K, { engine: 'codex' }), on('y', K, { engine: 'codex' })]
+      automatic.stop(row('x', { engine: 'codex' }), stopOf('x', { engine: 'codex' }))
+      cools(limit({ engine: 'codex' }))
+      await settle()
+      expect([asked, automatic.left('codex'), followed]).toEqual([[], 0, []])
     })
 
     it('turned off on another computer: the account is asked before each move, and the rest stay', async () => {
