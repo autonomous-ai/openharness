@@ -14,7 +14,6 @@
  * e2e/update.e2e.ts, so nothing here reaches beyond the machine.
  */
 import { execFileSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import { tmpdir } from 'node:os'
@@ -22,10 +21,9 @@ import { join } from 'node:path'
 import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFailed } from 'vitest'
 import { LocalClient, type Frame } from './harness/client.js'
 import { CLI_ROOT, IsolatedDaemon, until } from './harness/daemon.js'
-import { atVersion, withFault } from './harness/release.js'
+import { atVersion, sha, withFault } from './harness/release.js'
 
 const FIRST = '44.0.1'
-const sha = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex')
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms))
 type Row = Record<string, any>
 
@@ -198,12 +196,12 @@ describe('a core with no master', () => {
     await until('the master to roll 44.0.2 back', () => logs().includes('the updated core failed (code 3) — rolled back') || null, 120_000, 250)
     await underMaster(FIRST)
     expect(rejected()).toEqual(['44.0.2'])
-    expect(installed()).toEqual(releases.get(FIRST))
+    expect(sha(installed())).toBe(sha(releases.get(FIRST)!))
     offered = '44.0.3'
     await underMaster('44.0.3')
     await until('the master to keep it', () => logs().includes('the update stayed up — keeping it') || null, 60_000, 250)
     expect((await status())?.harnessd.masterPid).toBe(master)
-    expect(installed()).toEqual(releases.get('44.0.3'))
+    expect(sha(installed())).toBe(sha(releases.get('44.0.3')!))
     await goesOn(agent, 'on 44.0.3, kept')
   }, 600_000)
 
@@ -218,7 +216,7 @@ describe('a core with no master', () => {
     const pid = (await status())?.pid
     await sleep(5_000)
     expect(await status()).toMatchObject({ version: FIRST, pid })
-    expect(installed()).toEqual(releases.get(FIRST))
+    expect(sha(installed())).toBe(sha(releases.get(FIRST)!))
     expect(d.log()).not.toMatch(/\[update\] (newer build available|staged)/)
   }, 300_000)
 })
