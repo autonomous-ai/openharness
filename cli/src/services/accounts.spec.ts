@@ -2317,6 +2317,20 @@ describe('an agent that stops at its limit', () => {
         expect(logged).toContain('[accounts] claude switch · now · survivors · 1')
       })
 
+      it('now, where its commands can\'t be counted (Windows): its turn is stopped, and none is said', async () => {
+        await named({
+          background: async () => null,
+          door: door({
+            look: async () => doing, settled: async () => doing, rested: async () => doing,
+            interrupt: async () => { doing = IDLE; return 'taken' },
+            restart: async ({ home: to, sessionId }) => { moves(to); return { ran: 'new', sessionId } },
+          }),
+        })
+        doing = WORKING
+        expect(await ask({ now: true })).toEqual({ state: 'done', ...both, stoppedTurn: true })
+        expect(said).toEqual([])
+      })
+
       it('from a guest is refused', async () => {
         await named()
         expect(await ask({}, { local: false, owner: false, guest: 'kim@example.invalid' })).toEqual({ error: 'OWNER_REQUIRED' })
