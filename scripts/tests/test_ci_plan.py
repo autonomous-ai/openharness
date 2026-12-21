@@ -1484,7 +1484,9 @@ class SelectionTests(unittest.TestCase):
     def test_the_planner_its_tables_and_every_suites_own_files_run_the_cross_read_scan(self):
         # process-checks' checkout is sparse, where the repository-wide scan skips: two undeclared reads slipped in so.
         # The jobs that run the planner's scripts outside planning run too (GitPlanTests).
-        for path in ("scripts/ci-plan.py", "scripts/tests/test_ci_plan.py", "scripts/record-ci-validation.py"):
+        # Its walk of the Windows specs holds scripts/windows-spec-imports.txt, which the planner loads beside it.
+        for path in ("scripts/ci-plan.py", "scripts/tests/test_ci_plan.py", "scripts/record-ci-validation.py",
+                     "scripts/windows-spec-imports.txt"):
             with self.subTest(path=path):
                 self.assertIn("cross-read-scan", planner.select([path])[0])
         # The CLI's lists the planner's tables mirror (DIAL_HOST_FILES, the CI config's exclude): the job's full-checkout
@@ -2593,8 +2595,8 @@ class GitPlanTests(unittest.TestCase):
     # planner's own scripts, tests of the scripts and a component's file.
     CI_FILES = (".github/actions/x/action.yml", ".github/workflows/other.yml", "scripts/some-tool.sh", "scripts/e2e/x.sh",
                 "Makefile", "GNUmakefile", ".github/pull_request_template.md", ".github/assets/apps/x.png",
-                "scripts/ci-plan.py", "scripts/local-checks.py", "scripts/record-ci-validation.py",
-                "scripts/tests/test_x.py", "scripts/tests/test_desktop_tests.py", "scripts/tests/desktop_vm_fixture.py",
+                "scripts/ci-plan.py", "scripts/local-checks.py", "scripts/windows-spec-imports.txt",
+                "scripts/record-ci-validation.py", "scripts/tests/test_x.py", "scripts/tests/test_desktop_tests.py", "scripts/tests/desktop_vm_fixture.py",
                 "cli/x.ts", ".gitattributes", ".gitmodules", "cli/.gitignore")
 
     def ci_files_base(self):
@@ -2663,7 +2665,7 @@ class GitPlanTests(unittest.TestCase):
 
     def test_the_planners_own_scripts_a_scripts_test_and_a_component_file_plan_what_select_gives_them(self):
         self.ci_files_base()
-        for path in ("scripts/ci-plan.py", "scripts/local-checks.py",
+        for path in ("scripts/ci-plan.py", "scripts/local-checks.py", "scripts/windows-spec-imports.txt",
                      "scripts/tests/test_x.py", "scripts/tests/test_desktop_tests.py",
                      "scripts/tests/desktop_vm_fixture.py", ".github/pull_request_template.md",
                      ".github/assets/apps/x.png", "cli/x.ts"):
@@ -2677,6 +2679,7 @@ class GitPlanTests(unittest.TestCase):
         self.ci_files_base()
         for path, suites in (("scripts/ci-plan.py", ["cli", "cross-read-scan", "windows-e2e"]),
                              ("scripts/local-checks.py", ["cross-read-scan", "windows-e2e"]),
+                             ("scripts/windows-spec-imports.txt", ["cross-read-scan", "windows-e2e"]),
                              ("scripts/tests/test_desktop_tests.py", ["cross-read-scan", "desktop"]),
                              ("scripts/tests/desktop_vm_fixture.py", ["cross-read-scan", "desktop"]),
                              ("scripts/tests/test_x.py", []),
@@ -2695,7 +2698,8 @@ class GitPlanTests(unittest.TestCase):
                 "scripts/x": True, "scripts/e2e/ci-plan.py": True, "scripts/tests-old/x": True, "scripts/Tests/x": True,
                 "scripts/testsX/x": True, "scripts/tests": True, "Scripts/x": True, "Scripts/tests/x": True,
                 "scripts/CI-plan.py": True, "scripts/tests/x": False, "scripts/ci-plan.py": False,
-                "scripts/local-checks.py": False, "scripts/record-ci-validation.py": True,
+                "scripts/local-checks.py": False, "scripts/windows-spec-imports.txt": False,
+                "scripts/Windows-spec-imports.txt": True, "scripts/record-ci-validation.py": True,
                 "scripts/Record-ci-validation.py": True, "cli/scripts/x": False,
                 "Makefile": True, "makefile": True, "MAKEFILE": True, "GNUmakefile": True, "os/Makefile": False,
                 ".github/workflows/x.yml": True, ".github/actions/a/action.yml": True,
