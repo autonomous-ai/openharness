@@ -1279,7 +1279,8 @@ not listed in Settings ▸ Experimental. A click shows the new state at once; a
 refused write turns it back, with the reason in error ink and `Refresh`. Until the
 account's experiments are read, and from a backend without it, nothing is drawn.
 While agents move, an engine's heading says how many are left, `3 left to move`, in
-secondary tabular figures; with none, nothing.
+secondary tabular figures; with none, nothing. While the page is open, each change of
+an agent's account on a computer asks that computer for the count alone.
 
 Under `This machine`, each engine has its heading with `Add account` at the right,
 then System default, the count and Search, and the added accounts, which a grip on

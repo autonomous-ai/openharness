@@ -66,6 +66,7 @@ class _AccountsSectionState extends State<AccountsSection> {
   void initState() {
     super.initState();
     widget.notifier.addListener(_appChanged);
+    _accounts.pageOpened();
     _lifecycle = AppLifecycleListener(
       onResume: () => unawaited(_accounts.refreshAll()),
     );
@@ -75,6 +76,7 @@ class _AccountsSectionState extends State<AccountsSection> {
   @override
   void dispose() {
     _lifecycle.dispose();
+    _accounts.pageClosed();
     widget.notifier.removeListener(_appChanged);
     super.dispose();
   }
@@ -111,9 +113,7 @@ class _AccountsSectionState extends State<AccountsSection> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              SwitchAccountsToggle(
-                store: widget.notifier.experimentalFeatures,
-              ),
+              SwitchAccountsToggle(store: widget.notifier.experimentalFeatures),
               for (final computer in here) ...[
                 if (_accounts.statusOf(computer.id) !=
                     AccountsStatus.unsupported)

@@ -481,6 +481,7 @@ class AccountsController extends ChangeNotifier {
         : _AgentAccount(engine, state);
     _switching[id]?.isOpen = false;
     _changed();
+    unawaited(_readLeft(machineId));
     if ([
       state.from,
       state.to,
@@ -496,7 +497,67 @@ class AccountsController extends ChangeNotifier {
     if (_agents.remove(id) == null) return;
     _switching[id]?.isOpen = false;
     _changed();
+    unawaited(_readLeft(machineId));
   }
+
+  /// How many Settings ▸ Accounts pages are open: while one is, each engine's count of agents left to move is kept
+  /// current.
+  int _pages = 0;
+
+  void pageOpened() => _pages++;
+  void pageClosed() => _pages--;
+
+  /// Asks [machineId] how many agents are left to move, as an agent's account changed there. The daemon answers from
+  /// memory, so this asks no engine. One question at a time: whatever changes meanwhile asks once more after it, never a
+  /// queue. Nothing is asked while no page is open, nor on a timer.
+  Future<void> _readLeft(String machineId) async {
+    final machine = _machines[machineId];
+    if (_pages == 0 || machine == null) return;
+    if (machine.status != AccountsStatus.read) return;
+    if (machine.leftReading) {
+      machine.leftOwed = true;
+      return;
+    }
+    machine.leftReading = true;
+    try {
+      do {
+        machine.leftOwed = false;
+        final asked = ++_asked;
+        final answer = await _ask(machineId, 'accounts_list', const {
+          'left': true,
+        });
+        if (_disposed || !identical(_machines[machineId], machine)) return;
+        _takeLeft(machine, asked, answer);
+      } while (machine.leftOwed && _pages > 0);
+    } finally {
+      machine.leftReading = false;
+    }
+  }
+
+  void _takeLeft(_Machine machine, int asked, Map<String, dynamic> answer) {
+    // A list asked for after it says the count too.
+    if (asked < machine.asked) return;
+    final left = EngineAccounts.leftFrom(answer);
+    if (left == null) return;
+    machine
+      ..left = left
+      ..leftAsked = asked;
+    final engines = _withLeft(machine.engines, left);
+    if (listEquals(engines, machine.engines)) return;
+    machine.engines = engines;
+    _changed();
+  }
+
+  static List<EngineAccounts> _withLeft(
+    List<EngineAccounts> engines,
+    Map<AccountEngine, int> left,
+  ) => [
+    for (final each in engines)
+      switch (left[each.engine]) {
+        final count? => each.withLeft(count),
+        null => each,
+      },
+  ];
 
   /// What the pane of [agentId] shows of its account, or null for nothing.
   AccountChoice? choice(String machineId, String agentId) {
@@ -957,7 +1018,10 @@ class AccountsController extends ChangeNotifier {
     if (engines != null) {
       machine
         ..status = AccountsStatus.read
-        ..engines = engines
+        // A count asked for after this list is newer than its own.
+        ..engines = machine.leftAsked > asked
+            ? _withLeft(engines, machine.left)
+            : engines
         ..asked = asked;
     } else if (answer['error'] == 'UNSUPPORTED') {
       machine
@@ -1129,6 +1193,13 @@ class _Machine {
 
   /// The plain reading on its way.
   Future<void>? reading;
+
+  /// A count of agents left to move is on its way, and another is owed after it.
+  bool leftReading = false, leftOwed = false;
+
+  /// The last count read alone, by engine, and when it was asked for.
+  Map<AccountEngine, int> left = const {};
+  int leftAsked = 0;
 
   /// What it has read of an account, by whose it is, outside its lists.
   final usage = <(AccountEngine, String), AccountUsage>{};

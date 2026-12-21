@@ -63,7 +63,7 @@ class _Experiments implements ExperimentalSettingsTransport {
   }
 }
 
-/// This computer's accounts service: Claude Code's System default, and [left] agents still to move.
+/// This computer's accounts service: Claude Code's System default and Work, and [left] agents still to move.
 class _Daemon extends WsConn {
   _Daemon(String id, this.left)
     : super(
@@ -76,7 +76,13 @@ class _Daemon extends WsConn {
         onStatus: (_) {},
       );
 
-  final Object? left;
+  Object? left;
+
+  /// The counts asked for alone, `accounts_list {left: true}`.
+  int leftAsked = 0;
+
+  /// Holds every answer to a count until it completes.
+  Completer<void>? hold;
 
   @override
   bool get isReady => true;
@@ -89,25 +95,39 @@ class _Daemon extends WsConn {
     String type, {
     _Json payload = const {},
     Duration timeout = const Duration(seconds: 20),
-  }) async => {
-    'engines': [
-      {
-        'engine': 'claude',
-        'newAgents': 'default',
-        'left': ?left,
-        'accounts': [
-          {
-            'id': 'default',
-            'key': 'default',
-            'email': 'ada@example.invalid',
-            'state': 'in',
-            'inUse': true,
-            'usage': const <Object?>[],
-          },
+  }) async {
+    if (type == 'accounts_list' && payload['left'] == true) {
+      leftAsked++;
+      await hold?.future;
+      // Answered from memory: the count alone, of every engine.
+      return {
+        'engines': [
+          {'engine': 'claude', 'left': left},
+          {'engine': 'codex', 'left': 0},
         ],
-      },
-    ],
-  };
+      };
+    }
+    return {
+      'engines': [
+        {
+          'engine': 'claude',
+          'newAgents': 'default',
+          'left': ?left,
+          'accounts': [
+            for (final id in ['default', 'work'])
+              {
+                'id': id,
+                'key': id,
+                'email': '$id@example.invalid',
+                'state': 'in',
+                'inUse': id == 'default',
+                'usage': const <Object?>[],
+              },
+          ],
+        },
+      ],
+    };
+  }
 }
 
 class _Fixture {
@@ -116,7 +136,7 @@ class _Fixture {
       config: AppConfig.dev,
       authSession: AuthSession(),
       configStore: null,
-      connectionForTest: (id) => _Daemon(id, left),
+      connectionForTest: (id) => _daemon ??= _Daemon(id, left),
       experimentalSettingsTransport: experiments,
     );
     addTearDown(app.dispose);
@@ -136,6 +156,27 @@ class _Fixture {
   final WidgetTester tester;
   final experiments = _Experiments();
   late final AppNotifier app;
+  _Daemon? _daemon;
+
+  /// The one computer's daemon, however many times it is connected to.
+  _Daemon get daemon => _daemon!;
+
+  /// An agent of this computer's whose account is [show], from System default to Work.
+  Future<void> agent(String id, String show) async {
+    await app.handleEventForTest('m', {
+      'type': 'agent_synced',
+      'payload': {
+        'agent': {
+          'id': id,
+          'name': id,
+          'engine': 'claude',
+          'terminal': {'available': true},
+          'accountState': {'show': show, 'from': 'default', 'to': 'work'},
+        },
+      },
+    });
+    await tester.pumpAndSettle();
+  }
 
   Future<void> show([Widget? page]) async {
     app.currentUser = const CurrentUserProfile(
@@ -198,9 +239,7 @@ void main() {
     expect(f.shownOn, isFalse);
   });
 
-  testWidgets('a refused write turns it back, with the reason', (
-    tester,
-  ) async {
+  testWidgets('a refused write turns it back, with the reason', (tester) async {
     final f = _Fixture(tester);
     await f.show();
     f.experiments
@@ -229,10 +268,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(
-      find.descendant(
-        of: f.toggle,
-        matching: find.textContaining('Couldn’t'),
-      ),
+      find.descendant(of: f.toggle, matching: find.textContaining('Couldn’t')),
       findsNothing,
     );
     expect(f.shownOn, isFalse);
@@ -271,6 +307,62 @@ void main() {
       ),
       findsOneWidget,
     );
+  });
+
+  testWidgets(
+    'the count follows the agents as they move, while the page is open',
+    (tester) async {
+      final f = _Fixture(tester, left: 2);
+      await f.show();
+      expect(find.text('2 left to move'), findsOneWidget);
+      expect(f.daemon.leftAsked, 0, reason: 'the list said it');
+      f.daemon.left = 1;
+      await f.agent('a1', 'moved');
+      expect(f.daemon.leftAsked, 1);
+      expect(find.text('1 left to move'), findsOneWidget);
+      expect(find.text('2 left to move'), findsNothing);
+      f.daemon.left = 0;
+      await f.agent('a2', 'moved');
+      expect(f.daemon.leftAsked, 2);
+      expect(find.textContaining('left to move'), findsNothing);
+      // The same state again is no change.
+      await f.agent('a2', 'moved');
+      expect(f.daemon.leftAsked, 2);
+    },
+  );
+
+  testWidgets(
+    'one count asked at a time, and one more for what changed meanwhile',
+    (tester) async {
+      final f = _Fixture(tester, left: 3);
+      await f.show();
+      f.daemon.hold = Completer<void>();
+      await f.agent('a1', 'moving');
+      expect(f.daemon.leftAsked, 1);
+      for (final (agent, show) in [
+        ('a1', 'moved'),
+        ('a2', 'moving'),
+        ('a2', 'moved'),
+      ]) {
+        await f.agent(agent, show);
+      }
+      expect(f.daemon.leftAsked, 1, reason: 'one at a time');
+      f.daemon.left = 1;
+      f.daemon.hold!.complete();
+      await tester.pumpAndSettle();
+      expect(f.daemon.leftAsked, 2, reason: 'one more, never a queue');
+      expect(find.text('1 left to move'), findsOneWidget);
+    },
+  );
+
+  testWidgets('with the page closed, a change asks nothing', (tester) async {
+    final f = _Fixture(tester, left: 2);
+    await f.show();
+    expect(find.text('2 left to move'), findsOneWidget);
+    await f.show(const SizedBox());
+    expect(find.text('2 left to move'), findsNothing);
+    await f.agent('a1', 'moved');
+    expect(f.daemon.leftAsked, 0);
   });
 
   for (final left in [0, null, 'three', -2]) {
