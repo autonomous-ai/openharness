@@ -2327,6 +2327,21 @@ describe('a turn the core followed when Harness started a new engine under it', 
     expect(run.deps.emit).not.toHaveBeenCalled()
   })
 
+  // A core restarted under a turn: its end reached the core while the attach still held the fold that had it open
+  // (e2e/nodeFollowsPin.e2e.ts). Told again, that start showed a finished agent working.
+  it('announces no start for a turn whose end came while it was attached', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const restored = relaunched('pi', undefined, {}, false)
+    const original = restored.run.others.streams.open.bind(restored.run.others.streams)
+    restored.open.mockImplementationOnce(async (session, options) => {
+      const opened = await original(session, options)
+      restored.run.others.streams.get(session.sessionId)!.closeTurn('hook')
+      return opened
+    })
+    await restored.run.attach.attachSession(restored.s)
+    expect(vi.mocked(restored.run.deps.emit).mock.calls.filter((call) => call[2]?.resumed)).toEqual([])
+  })
+
   it('tells no end for a turn that ended before the restart, for an idle agent, a resume or a restore', async () => {
     vi.spyOn(console, 'log').mockImplementation(() => {})
     for (const lines of [[{ events: [started('old')], open: true }], FINISHED]) {

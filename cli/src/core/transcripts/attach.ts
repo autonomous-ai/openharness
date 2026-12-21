@@ -693,7 +693,10 @@ export function createAttach({
     // Nor for a turn left open before a new engine was started on the conversation (a resume, or a restore
     // that rebuilt the pane): that turn died with the engine before, and announcing it showed the
     // interrupted message starting anew (core/transcripts/relaunch.ts).
-    if (!session.interpretationHold && !historySuperseded && historyTurnOpen && !handover.hold && !abandonedHistory) {
+    // Nor for one whose end reached the core while this attach ran: the stream that reads the session now has it closed,
+    // and a start told after its end showed a finished agent working (e2e/nodeFollowsPin.e2e.ts).
+    const stillOpen = (opened ? others.get(session.sessionId) : liveParsers.get(session.sessionId))?.turnOpen !== false
+    if (!session.interpretationHold && !historySuperseded && historyTurnOpen && stillOpen && !handover.hold && !abandonedHistory) {
       const opened = historyEvents.findLast((event) => event.type === 'turn_started')
       if (opened) {
         console.log(`[agent] ${sid(session.agentId)} resumed the turn already open at attach`)
