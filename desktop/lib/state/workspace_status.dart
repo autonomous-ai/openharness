@@ -212,7 +212,9 @@ class WorkspacePaneContext {
   );
   String get suffix => branch == null ? '' : '  ($branch)';
   String get text => '$location$suffix';
-  StatusLineParts format(PromptPrefs prefs) {
+
+  /// [account]: the one it runs on, first, where the footer shows it.
+  StatusLineParts format(PromptPrefs prefs, {StatusLineAccount? account}) {
     final note =
         prefs.branch &&
             agent?.gitContext != null &&
@@ -226,6 +228,7 @@ class WorkspacePaneContext {
       branch: prefs.branch && note == null ? branch : null,
       style: prefs.statusStyle,
       separateMachine: true,
+      account: account,
     );
     if (note == null) return parts;
     return StatusLineParts(parts.style, [
