@@ -28,6 +28,8 @@ export interface CoreDoor {
   look(row: AgentView): Promise<Look>
   /** The first look that is neither `working` nor `unreadable`. It ends with [signal]. WATCHES at once: one more waits its turn. */
   settled(row: AgentView, signal: AbortSignal): Promise<Look>
+  /** The first look that is `idle` or `draft`, as [settled]. */
+  rested(row: AgentView, signal: AbortSignal): Promise<Look>
   /** Closes Claude Code's usage-limit menu, and waits until the core has let go of its question, MENU_MS at most. One that the
    *  core hasn't read yet is waited for as long. False when it wasn't there, or is still: a question that isn't the menu by
    *  all its rows is never answered. */
@@ -274,6 +276,7 @@ export function createCoreDoor(connect: (asked?: Asked) => Promise<Daemon> = (as
       try { return await lookOn(line, row) } finally { line.close() }
     },
     settled: (row, signal) => watched(row, signal, ({ state }) => state !== 'working' && state !== 'unreadable'),
+    rested: (row, signal) => watched(row, signal, ({ state }) => state === 'idle' || state === 'draft'),
     async closeLimitMenu(row) {
       const rows = await openRows(row), stop = rows && limitMenuAnswer(rows, 'stop')
       if (!stop) return false

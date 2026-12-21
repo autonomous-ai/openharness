@@ -99,8 +99,10 @@ const link = (name: string): void => { linkClaudeProfile(folder(name), '') }
 
 /** The daemon's part in a switch, where a case doesn't say otherwise: an idle agent, and everything asked of it is done. */
 const IDLE: Look = { state: 'idle', dialog: null, commands: 0 }
-const CORE: Pick<AccountsDeps['door'], 'moves' | 'look' | 'settled' | 'closeLimitMenu' | 'waitAtLimitMenu' | 'restart' | 'say'> = {
+const CORE: Pick<AccountsDeps['door'], 'moves' | 'look' | 'settled' | 'rested' | 'closeLimitMenu' | 'waitAtLimitMenu' | 'restart' | 'say'> = {
   moves: async () => true, look: async () => IDLE, settled: async () => IDLE, closeLimitMenu: async () => false, waitAtLimitMenu: async () => false,
+  // A switch that waits goes on at its agent's turn's end here, as its looks are followed in the switcher's own spec.
+  rested: (_row, signal) => new Promise((_, reject) => { signal.addEventListener('abort', () => { reject(signal.reason) }, { once: true }) }),
   restart: async ({ sessionId }) => ({ ran: 'new', sessionId }), say: async () => 'taken',
 }
 /** Whom the service follows for the end of a turn, and that end. */

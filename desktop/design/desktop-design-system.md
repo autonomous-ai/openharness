@@ -1196,7 +1196,8 @@ account hit its limit · Work resets 3:45 pm` (`first reset 3:45 pm` where nobod
 where Codex has room, `Use Codex` first, and `Not now`. `Not now` takes the line away and does nothing more. While Claude Code's own
 limit menu is open in the pane it says `Wait`, and has Claude Code wait in that menu too,
 so the agent goes on by itself at the reset. It is one button whose word follows the
-menu, and a press does what it said as it was pressed. With the arrows mark: `Switches to Work when this turn ends` and `Cancel`,
+menu, and a press does what it said as it was pressed. With the arrows mark: `Switches to Work when this turn ends` and `Cancel`
+(a turn that hasn't ended in 30 minutes says `Its turn didn't end in 30 minutes. Try again.`),
 `Switching to Work…`, `Switched from Personal to Work · same
 conversation`. A switch that was not made says why, such as `Send or clear your
 text first`, with `Switch to Work` and `Not now`. Where more background commands run
