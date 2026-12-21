@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness_mobile/api/api_client.dart' show VoiceLimitException;
 import 'package:harness_mobile/auth/auth_session.dart';
 import 'package:harness_mobile/core/config.dart';
 import 'package:harness_mobile/phone/terminal_page.dart';
@@ -170,27 +171,37 @@ void main() {
     expect(messages(), hasLength(1));
   });
 
-  testWidgets('speaking with no words, a socket lost, a dead mic: no line '
-      'while the take records', (tester) async {
-    await open(tester);
-    await tester.tap(mic);
-    await tester.pump();
-    await talk(tester, 6100);
-    backend.socket.drop();
-    await tester.pump();
-    await talk(tester, 3100, amplitude: 0);
-    for (final line in [
-      'hearing you · no words yet',
-      'no words yet · audio is kept',
-      'live words paused · still recording',
-      'no sound from the mic · check its input',
-    ]) {
-      expect(find.text(line), findsNothing, reason: line);
-    }
-    expect(face(tester), VoiceMicFace.listening);
-    voice.clear();
-    await tester.pump();
-  });
+  /// The status line above the mic, if anything is on it.
+  final statusLine = find.byWidgetPredicate(
+    (widget) => widget.runtimeType.toString() == '_StatusLine',
+  );
+
+  for (final (name, record) in <(String, Future<void> Function(WidgetTester))>[
+    (
+      'a socket lost mid-take',
+      (tester) async {
+        await talk(tester, 500);
+        backend.socket.drop();
+        await tester.pump();
+        await talk(tester, 3000);
+      },
+    ),
+    ('a long take with a voice and no words', (tester) => talk(tester, 6100)),
+    ('a dead mic from the start', (tester) => talk(tester, 6100, amplitude: 0)),
+  ]) {
+    testWidgets('$name: no line while the take records', (tester) async {
+      await open(tester);
+      await tester.tap(mic);
+      await tester.pump();
+      await record(tester);
+      expect(voice.status, VoiceInputStatus.listening);
+      expect(voice.notice, isNull);
+      expect(statusLine, findsNothing);
+      expect(face(tester), VoiceMicFace.listening);
+      voice.clear();
+      await tester.pump();
+    });
+  }
 
   testWidgets('a dead mic says so at the stop, and keeps nothing', (
     tester,
@@ -205,6 +216,7 @@ void main() {
       find.text('no sound from the mic · check its input'),
       findsOneWidget,
     );
+    expect(statusLine, findsOneWidget);
     expect(voice.kept, isNull);
     expect(messages(), isEmpty);
     await tester.pump(VoiceInputController.noticeLinger);
@@ -367,6 +379,41 @@ void main() {
       expect(messages(), isEmpty);
       voice.clear();
       await tester.pump();
+    });
+  }
+
+  for (final (name, refusal, line) in <(String, VoiceLimitException, String)>[
+    (
+      'too many takes',
+      VoiceLimitException('Too many voice clips', daily: false),
+      'too many takes · wait a minute',
+    ),
+    (
+      'a spent day',
+      VoiceLimitException(
+        'Daily voice limit reached',
+        daily: true,
+        resetAt: DateTime(2026, 12, 20, 7, 5),
+      ),
+      'voice limit reached · resets 07:05',
+    ),
+  ]) {
+    testWidgets('$name from the batch path, the stream failed: its line at the '
+        'stop, nothing kept', (tester) async {
+      await open(tester);
+      await tester.tap(mic);
+      await tester.pump();
+      await talk(tester, 500);
+      backend.socket.say({'type': 'error', 'code': 'UPSTREAM_FAILED'});
+      batch.error = refusal;
+      await tester.tap(mic);
+      await settle(tester);
+
+      expect(find.text(line), findsOneWidget);
+      expect(voice.kept, isNull);
+      expect(face(tester), VoiceMicFace.talk);
+      expect(messages(), isEmpty);
+      await tester.pump(VoiceInputController.noticeLinger);
     });
   }
 

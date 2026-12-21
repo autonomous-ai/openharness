@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart'
     show AppLifecycleState, WidgetsBinding, WidgetsBindingObserver;
 
+import 'package:harness_mobile/api/api_client.dart' show VoiceLimitException;
 import 'package:harness_mobile/logging/app_log.dart';
 
 import 'voice_language_store.dart';
@@ -290,6 +291,14 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
       if (error is DioException && CancelToken.isCancel(error)) return;
       appLog.warn('voice', 'retry failed', error: error);
       if (take != _take) return;
+      // A limit is a final answer, at a retry as at a stop: said, and nothing kept.
+      if (error is VoiceLimitException) {
+        _setStatus(
+          VoiceInputStatus.idle,
+          notice: _limitLine(error.daily, error.resetAt),
+        );
+        return;
+      }
       _keep(
         kept._recording,
         _offline(error) ? VoiceKeptWhy.offline : VoiceKeptWhy.failed,
@@ -323,7 +332,10 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
           appLog.warn('voice', 'kept take lost', error: error);
           // A stop that failed may have left the mic on — this take's only: the recorder runs its
           // calls in order, so a cancel for an old take would land on a new take's mic.
-          if (take == _take) unawaited(_recorder.cancel());
+          if (take != _take || _disposed) return;
+          unawaited(_recorder.cancel());
+          // Its audio is gone with the failed stop: said, with nothing to send.
+          _setStatus(_status, notice: VoiceNotice.lost);
         },
       ),
     );
@@ -706,14 +718,25 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
       appLog.warn('voice', 'stt[${_language.value}] failed', error: error);
       // Below the check: a take started since owns what is in hand now.
       if (take != _take) return _Take.failed;
-      if (recording == null) {
-        _setStatus(VoiceInputStatus.idle, notice: VoiceNotice.notTranscribed);
+      if (error is VoiceLimitException) {
+        // The batch path's limits, as the stream's: a final answer, and nothing kept.
+        _setStatus(
+          VoiceInputStatus.idle,
+          notice: _limitLine(error.daily, error.resetAt),
+        );
+      } else if (recording == null) {
+        // The mic's stop failed: there is no audio to keep, nor to transcribe again.
+        _setStatus(VoiceInputStatus.idle, notice: VoiceNotice.lost);
       } else {
         _keep(recording, offline ? VoiceKeptWhy.offline : VoiceKeptWhy.failed);
       }
       return _Take.failed;
     }
   }
+
+  /// The line for the backend's voice limits: the per-minute count, or the day's voice spent.
+  static String _limitLine(bool daily, DateTime? resetAt) =>
+      daily ? VoiceNotice.limitReached(resetAt) : VoiceNotice.tooManyTakes;
 
   /// Nothing reached the backend: no connection, or none in time.
   static bool _offline(Object error) =>
@@ -758,13 +781,7 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
         );
         return (words: answer.transcript, end: 'again', refusal: null);
       case VoiceStreamRefused(:final daily, :final resetAt):
-        return (
-          words: '',
-          end: 'error',
-          refusal: daily
-              ? VoiceNotice.limitReached(resetAt)
-              : VoiceNotice.tooManyTakes,
-        );
+        return (words: '', end: 'error', refusal: _limitLine(daily, resetAt));
       case VoiceStreamFailed(:final confirmed, :final confirmedMs):
         final rest = _audioAfter(recording.wav, confirmedMs);
         final words = rest == null

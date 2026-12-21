@@ -455,7 +455,8 @@ void main() {
     });
   });
 
-  group('a microphone whose stop throws is cancelled', () {
+  group('a microphone whose stop throws is cancelled, and the take is said to '
+      'be lost', () {
     test('on an interruption while it records', () {
       fakeAsync((async) {
         start(async);
@@ -465,6 +466,8 @@ void main() {
         async.flushMicrotasks();
         expect(recorder.cancels, 1);
         expect(voice.kept, isNull);
+        expect(voice.notice, VoiceNotice.lost);
+        expect(delivered, isEmpty);
       });
     });
 
@@ -477,6 +480,8 @@ void main() {
         async.flushMicrotasks();
         expect(recorder.cancels, 1);
         expect(delivered, isEmpty);
+        expect(voice.kept, isNull);
+        expect(voice.notice, VoiceNotice.lost);
       });
     });
   });

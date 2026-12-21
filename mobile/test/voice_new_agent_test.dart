@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/auth/auth_session.dart';
 import 'package:harness_mobile/core/config.dart';
@@ -154,5 +157,96 @@ void main() {
     voice.clear();
     await tester.pump();
     expect(line, findsNothing);
+  });
+
+  /// A take kept on the pager's shared controller, as a terminal page leaves one: the stream and
+  /// the batch both failed.
+  Future<void> keepOne() async {
+    unawaited(voice.startListening());
+    await pumpEventQueue();
+    recorder.speak(600);
+    backend.socket.say({'type': 'error', 'code': 'UPSTREAM_FAILED'});
+    await pumpEventQueue();
+    batch.fails = true;
+    await voice.submit((_) async => true);
+    expect(voice.kept?.why, VoiceKeptWhy.failed);
+    batch.fails = false;
+  }
+
+  testWidgets('a take kept on a terminal page: a tap on the field mic puts '
+      'its words in the task, once', (tester) async {
+    await tester.runAsync(keepOne);
+    await open(tester);
+    final before = task(tester);
+    expect(find.text("couldn't transcribe · tap the mic"), findsOneWidget);
+
+    batch.replies.add('chạy lại các test');
+    await tester.tap(fieldMic);
+    await settle(tester);
+
+    expect(task(tester), [before, 'chạy lại các test'].join(' ').trim());
+    expect(recorder.starts, 1, reason: 'no new take was started');
+    expect(batch.calls.where((call) => !call.fallback), hasLength(2));
+    expect(voice.kept, isNull);
+    expect(find.text("couldn't transcribe · tap the mic"), findsNothing);
+    await tester.pump(const Duration(seconds: 2));
+  });
+
+  testWidgets('a take kept on this page: a tap on the field mic puts its '
+      'words in the task, once', (tester) async {
+    await open(tester);
+    final before = task(tester);
+    await tester.tap(fieldMic);
+    await tester.pump();
+    recorder.speak(600);
+    backend.socket.say({'type': 'error', 'code': 'UPSTREAM_FAILED'});
+    batch.error = Exception('HTTP 502');
+    await tester.tap(fieldMic);
+    await settle(tester);
+    expect(voice.kept?.why, VoiceKeptWhy.failed);
+
+    batch
+      ..error = null
+      ..replies.add('Thêm chế độ tối');
+    await tester.tap(fieldMic);
+    await settle(tester);
+    expect(task(tester), [before, 'Thêm chế độ tối'].join(' ').trim());
+    expect(recorder.starts, 1);
+    await tester.pump(const Duration(seconds: 2));
+  });
+
+  testWidgets('a swipe down on the field mic deletes a kept take, and its '
+      'line', (tester) async {
+    await tester.runAsync(keepOne);
+    await open(tester);
+    final before = task(tester);
+    await tester.drag(fieldMic, const Offset(0, 60));
+    await tester.pump();
+    expect(voice.kept, isNull);
+    expect(find.text("couldn't transcribe · tap the mic"), findsNothing);
+    expect(task(tester), before);
+    expect(batch.calls, hasLength(1), reason: 'nothing was heard again');
+  });
+
+  testWidgets('VoiceOver deletes a kept take from the field mic', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    await tester.runAsync(keepOne);
+    await open(tester);
+    const delete = CustomSemanticsAction(label: 'Delete');
+    final node = tester.getSemantics(fieldMic);
+    expect(
+      node.getSemanticsData().customSemanticsActionIds,
+      contains(CustomSemanticsAction.getIdentifier(delete)),
+    );
+    node.owner!.performAction(
+      node.id,
+      SemanticsAction.customAction,
+      CustomSemanticsAction.getIdentifier(delete),
+    );
+    await tester.pump();
+    expect(voice.kept, isNull);
+    semantics.dispose();
   });
 }

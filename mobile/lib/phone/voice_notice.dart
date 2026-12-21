@@ -29,6 +29,9 @@ abstract final class VoiceNotice {
   /// screen locked, the mic taken away. Nothing was sent, and a tap on the mic sends it.
   static const interrupted = 'Take interrupted · tap the mic to send';
 
+  /// The microphone failed to hand the take over: its audio is gone, and nothing was sent.
+  static const lost = 'Take lost · nothing was sent';
+
   /// An empty take gone up again, to the backend's second transcriber: the
   /// backend's 110 s budget, inside the call's 3-minute receive timeout, so the
   /// row says why the mic is still busy.

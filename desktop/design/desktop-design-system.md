@@ -633,9 +633,11 @@ terminal page, above the field on the new-agent page and over Chat's composer.
 `trying again · audio is kept` during the second try. A kept take, its mic on
 the retry face, reads `couldn't transcribe · tap the mic` in red, or
 `offline · tap the mic to send` or `take interrupted · tap the mic to send` in
-yellow; a tap sends it, a swipe down deletes it. `no words heard`,
-`no sound from the mic · check its input` and the limits' lines keep nothing.
-A swipe down while it records drops the take with no line.
+yellow; a tap sends it, a swipe down deletes it (VoiceOver: Delete). Chat's
+mic and the new-agent field's mic do the same; the field's mic draws the retry
+arrow then. `no words heard`, `no sound from the mic · check its input`,
+`take lost · nothing was sent` and the limits' lines keep nothing. A swipe down
+while it records drops the take with no line.
 
 **Another account's harness** (`mobile/lib/phone/terminal_page.dart`, #5592)
 offers what the Desktop's shared pane offers its grant, with its words, and

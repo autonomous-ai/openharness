@@ -6,12 +6,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/demo/sample_voice.dart';
 import 'package:harness_mobile/phone/voice_input_controller.dart';
 
-/// Sample mode's takes stream as real ones do (#5723): the whole of the next phrase comes back at
-/// the stop and is sent once, with nothing to the batch path.
+/// Sample mode's takes go through the stream path as real ones do (#5723), though its mic hands
+/// over no audio: the stream's `done` brings the next phrase at the stop, sent once, with nothing
+/// to the batch path.
 void main() {
   // The controller watches the app's lifecycle: a take ends when the app is left.
   TestWidgetsFlutterBinding.ensureInitialized();
-  test('a sample take streams, and its phrase is sent once at the stop', () {
+  test("a sample take's phrase comes in the stream's done at the stop, and is "
+      'sent once, with no batch', () {
     fakeAsync((async) {
       final transcriber = SampleTranscriber(
         after: Timer.new,

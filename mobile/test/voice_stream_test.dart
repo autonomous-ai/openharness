@@ -77,20 +77,15 @@ void main() {
     },
   );
 
-  test('partials: confirmed words settle, the newest do not, and a whole '
-      'done is the take', () {
+  test('partials, then a whole done: the done is the take', () {
     fakeAsync((async) {
       final stream = open();
       async.flushMicrotasks();
       final socket = backend.socket;
       socket.partial('Sửa lối');
-      async.flushMicrotasks();
-      expect(stream.settled, '');
-
       socket.partial('Sửa lỗi đăng nhập,', isFinal: true, end: 1.2);
       socket.partial('rồi chạy');
       async.flushMicrotasks();
-      expect(stream.settled, 'Sửa lỗi đăng nhập,');
 
       VoiceStreamEnd? end;
       unawaited(stream.finish().then((value) => end = value));
@@ -322,15 +317,22 @@ void main() {
     });
   });
 
-  test('Japanese joins its words with no space', () {
+  test('Japanese joins its confirmed words with no space, and keeps the open '
+      'ones out', () {
     fakeAsync((async) {
       final stream = open(lang: 'ja');
       async.flushMicrotasks();
       backend.socket
         ..partial('こんにちは', isFinal: true, end: 1)
-        ..partial('世界', isFinal: true, end: 2);
+        ..partial('世界', isFinal: true, end: 2)
+        ..partial('です');
       async.flushMicrotasks();
-      expect(stream.settled, 'こんにちは世界');
+      backend.socket.drop();
+      async.flushMicrotasks();
+      VoiceStreamEnd? end;
+      unawaited(stream.finish().then((value) => end = value));
+      async.flushMicrotasks();
+      expect((end! as VoiceStreamFailed).confirmed, 'こんにちは世界');
     });
   });
 

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/chat/chat_composer.dart';
@@ -789,8 +790,26 @@ void main() {
       lessThanOrEqualTo(tester.getRect(find.byType(ChatComposer)).top),
     );
 
-    voice.clear();
+    // VoiceOver is offered the swipe down as Delete.
+    final semantics = tester.ensureSemantics();
     await tester.pump();
+    expect(
+      tester
+          .getSemantics(find.byType(ChatMicButton))
+          .getSemanticsData()
+          .customSemanticsActionIds,
+      contains(
+        CustomSemanticsAction.getIdentifier(
+          const CustomSemanticsAction(label: 'Delete'),
+        ),
+      ),
+    );
+    semantics.dispose();
+
+    // A swipe down on the mic deletes the kept take, and its line.
+    await tester.drag(find.byType(ChatMicButton), const Offset(0, 60));
+    await tester.pump();
+    expect(voice.kept, isNull);
     expect(line, findsNothing);
     await leave(tester);
   });

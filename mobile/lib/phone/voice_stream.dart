@@ -199,9 +199,6 @@ class VoiceStream {
   int _partials = 0;
   bool _lost = false;
 
-  /// The words the backend confirmed: they no longer change, and stay if the stream fails.
-  String get settled => _confirmed;
-
   /// The socket went while the take was still being recorded.
   bool get lost => _lost;
 

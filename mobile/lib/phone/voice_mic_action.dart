@@ -90,6 +90,17 @@ VoiceMicAction _tapAction(VoiceInputController voice, TerminalSession session) {
   };
 }
 
+/// A swipe down on a mic: drops a take being recorded or heard again, or deletes the kept take
+/// the mic's tap would send. Null when there is nothing to throw away.
+VoidCallback? voiceSwipeDown(VoiceInputController voice) {
+  if (voice.status == VoiceInputStatus.listening || voice.tryingAgain) {
+    return voice.clear;
+  }
+  // Not under words held from a failed send: the tap sends those.
+  if (voice.kept != null && voice.transcript.isEmpty) return voice.deleteKept;
+  return null;
+}
+
 /// Hold to talk, release to send — [VoiceMicMode.holdToTalk].
 ///
 /// The whole cycle is one gesture, so there is no state the person can be left
