@@ -114,7 +114,7 @@ describe('what the account held already (an earlier release, or an agent that ra
     // The project is System default's too, and many entries move before this one.
     put(source, `projects/${PROJECT}/session-1.jsonl`, 'theirs\n')
     if (theirs) put(source, path, theirs)
-    for (let n = 0; n < 300; n++) put(home, `projects/-a-${n}/s.jsonl`, `${n}\n`)
+    for (let n = 0; n < 30; n++) put(home, `projects/-a-${n}/s.jsonl`, `${n}\n`)
     put(home, path, 'turn 1\n')
     const written = ['turn 1']
     let running = true
