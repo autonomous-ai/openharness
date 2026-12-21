@@ -1,11 +1,10 @@
 import { spawnSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
-import { afterAll, beforeAll, expect, it } from 'vitest'
+import { afterAll, expect, it } from 'vitest'
 import { agentsHelp } from './agentClient/help.js'
 import { STUCK_EXIT } from './lib/windows/__fixtures__/stuckExit.js'
 import { SYSTEM_FOLDERS } from './testing/testPath.js'
@@ -20,14 +19,9 @@ const WINDOWS_ENV = Object.fromEntries(['TEMP', 'TMP', 'SystemRoot'].flatMap(nam
  *  its PATH, which its system folders are on. */
 const PATH = process.platform === 'win32' ? process.env.PATH : [dirname(process.execPath), ...SYSTEM_FOLDERS].join(delimiter)
 const homes: string[] = []
-/** A port nobody holds, so no command reaches a daemon. */
-let port = 0
-beforeAll(async () => {
-  const server = createServer()
-  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
-  port = (server.address() as { port: number }).port
-  await new Promise((done) => server.close(done))
-})
+/** A port nobody holds, so no command reaches a daemon: port 1, as cliCommand.spec.ts uses. A free port let go of here
+ *  could be taken by another spec's server in the minutes these runs take, and a command would talk to it. */
+const PORT = '1'
 afterAll(() => { for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true }) })
 
 /**
@@ -40,7 +34,7 @@ function inChild(argv: string[], stuck: boolean, input?: string): { status: numb
   const run = spawnSync(process.execPath, ['--import', LOADER, ...(stuck ? ['--import', STUCK_EXIT] : []), ...argv], {
     input, encoding: 'utf8', timeout: 30_000, killSignal: 'SIGKILL', windowsHide: true,
     env: {
-      ...WINDOWS_ENV, PATH, HOME: home, USERPROFILE: home, TMUX_TMPDIR: home, PORT: String(port),
+      ...WINDOWS_ENV, PATH, HOME: home, USERPROFILE: home, TMUX_TMPDIR: home, PORT,
       ADAPTER_DATA_DIR: join(home, 'data'), HARNESS_AUTH_DIR: join(home, 'auth'),
     },
   })
