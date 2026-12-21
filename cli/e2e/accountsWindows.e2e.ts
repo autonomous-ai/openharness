@@ -96,7 +96,7 @@ describe.runIf(process.platform === 'win32')('the accounts on Windows', () => {
     expect((await rowsOf(engine)).map(({ state }) => state)).toEqual(['in'])
     // Signed out, its folder there; and System default as it was.
     expect([existsSync(account.home), existsSync(join(account.home, 'fake-account.json'))]).toEqual([true, false])
-    expect(JSON.parse(readFileSync(join(profile, `.${engine}`, 'fake-account.json'), 'utf8'))).toEqual(SIGNED_IN[engine]('ada', 12))
+    expect(JSON.parse(readFileSync(join(profile, `.${engine}`, '.fake-account.json'), 'utf8'))).toEqual(SIGNED_IN[engine]('ada', 12))
   }
 
   it('Claude Code by a redirect and Codex by its one-time code: added, signed in, on the list with its usage and removed, with no console window', async () => {
