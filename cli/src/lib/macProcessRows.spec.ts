@@ -136,7 +136,7 @@ describe('the process table the devices read on macOS', () => {
     const titled = `process.title = ${JSON.stringify(`${node} 127.0.0.1:63834`)}; setTimeout(() => {}, 60_000)`
     const children = [spawn(node, ['-e', 'setTimeout(() => {}, 60_000)']), spawn(node, ['-e', titled])]
     // And one on a terminal of its own, so a terminal's device is read whether the run has a terminal or none (#5859).
-    const onTerminal = spawn('script', ['-q', '/dev/null', node, '-e', 'setTimeout(() => {}, 60_000)'], { stdio: 'ignore' })
+    const onTerminal = spawn('/usr/bin/script', ['-q', '/dev/null', node, '-e', 'setTimeout(() => {}, 60_000)'], { stdio: 'ignore' })
     let terminal: number | undefined
     try {
       // Until `ps` shows each child as it will be read: the second with its new title.
@@ -144,12 +144,13 @@ describe('the process table the devices read on macOS', () => {
         const shown = execFileSync('ps', ['-o', 'pid=,args=', '-p', children.map((child) => child.pid).join(',')], { encoding: 'utf8' })
         // Its `-e` script holds the address too, so the line counts only once `-e` is gone from it: the title is set.
         const lines = shown.trim().split('\n')
-        // The program `script` started, once it is on its terminal.
-        terminal ??= execFileSync('ps', ['-axo', 'pid=,ppid=,tty='], { encoding: 'utf8' }).split('\n')
-          .map((line) => line.trim().split(/\s+/)).find(([, parent, tty]) => Number(parent) === onTerminal.pid && tty.startsWith('ttys'))
+        // The program `script` started, once it runs: by then it is on its terminal.
+        terminal ??= execFileSync('ps', ['-axo', 'pid=,ppid=,tty=,comm='], { encoding: 'utf8' }).split('\n')
+          .map((line) => line.trim().split(/\s+/))
+          .find(([, parent, tty, ...comm]) => Number(parent) === onTerminal.pid && tty.startsWith('ttys') && comm.join(' ') === node)
           ?.map(Number)[0]
         if (terminal && lines.length === 2 && lines.some((line) => line.includes(' 127.0.0.1:63834') && !line.includes(' -e '))) break
-        if (Date.now() > deadline) throw new Error(`the children never showed as started: ${shown}`)
+        if (Date.now() > deadline) throw new Error(`the children never showed as started: ${shown}, on a terminal: ${terminal ?? 'none'}`)
         await new Promise((resolve) => setImmediate(resolve))
       }
       const read = macProcessRows()
@@ -176,8 +177,9 @@ describe('the process table the devices read on macOS', () => {
       }
       expect(mine.find((one) => one.pid === terminal)!.tty).toMatch(/^ttys\d{3}$/)
     } finally {
+      // The program on the terminal first: it ends of its own when `script` goes, and may be gone by then.
+      if (terminal) try { process.kill(terminal) } catch { /* gone already */ }
       for (const child of [...children, onTerminal]) child.kill()
-      if (terminal) process.kill(terminal)
     }
   })
 })
