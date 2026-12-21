@@ -18,7 +18,7 @@ import type { EngineSetup, MergedFile, SetupFolders } from './setup.js'
 
 type Json = Record<string, unknown>
 /** Where a value stands in a file: a key, or a key of a key's. */
-type Path = readonly [outer: string, inner?: string]
+type Path = readonly string[]
 
 /**
  * What Claude Code keeps of each folder's own, as it runs: the sign-in, the sessions and their history, its caches and
@@ -48,6 +48,24 @@ const isOwn = (name: string): boolean => RUNTIME.has(name.toLowerCase()) || OWN_
 
 /** Settings that sign in, or print what does. */
 const SIGN_IN = /^forceLogin|Helper$|AuthRefresh$|CredentialExport$/
+/**
+ * What the person chose in Claude Code, kept in `.claude.json`. A key not named here is the account's: the login, and
+ * what Claude Code counts and records. `apiKeyHelper` is a sign-in, and `bypassPermissionsModeAccepted` a consent one
+ * account gave, not every account's.
+ */
+const PREFERENCES = ['installMethod', 'autoUpdates', 'autoUpdatesProtectedForNative', 'theme', 'verbose', 'preferredNotifChannel',
+  'shiftEnterKeyBindingInstalled', 'editorMode', 'hasUsedBackslashReturn', 'autoCompactEnabled', 'autoScrollEnabled',
+  'showTurnDuration', 'externalEditorContext', 'showMessageTimestamps', 'diffTool', 'todoFeatureEnabled', 'showExpandedTodos',
+  'briefTranscript', 'diffSidebarOpen', 'messageIdleNotifThresholdMs', 'autoConnectIde', 'autoInstallIdeExtension',
+  'fileCheckpointingEnabled', 'terminalProgressBarEnabled', 'showStatusInTerminalTab', 'taskCompleteNotifEnabled',
+  'inputNeededNotifEnabled', 'agentPushNotifEnabled', 'respectGitignore', 'claudeInChromeDefaultEnabled',
+  'hasCompletedClaudeInChromeOnboarding', 'lspRecommendationDisabled', 'lspRecommendationNeverPlugins', 'copyFullResponse',
+  'copyOnSelect', 'leftArrowOpensAgents', 'defaultToAgentsView', 'prStatusFooterEnabled', 'remoteControlAtStartup',
+  'autoUploadSessions', 'autoAddRemoteControlDaemonWorker', 'remoteDialogSeen', 'workflowSizeGuideline', 'favoritePlugins',
+  'preferTmuxOverIterm2', 'codeReviewLastEffort', 'codeReviewLastMaxFindings']
+/** What the person allowed and trusted in each project. */
+const PROJECT_CHOICES = ['allowedTools', 'mcpContextUris', 'mcpServers', 'enabledMcpjsonServers', 'disabledMcpjsonServers',
+  'hasClaudeMdExternalIncludesApproved', 'hasTrustDialogAccepted']
 /** Settings whose own keys come one by one, so that one the account changed keeps only itself as it is. */
 const BY_KEY = new Set(['env', 'hooks', 'permissions', 'enabledPlugins', 'extraKnownMarketplaces'])
 /** What takes Claude Code off the account's subscription, or to another folder than the account's. */
@@ -72,10 +90,19 @@ export const claudeSetup: EngineSetup = {
         yield [path, harnessPart(path, value, false)]
       }
     }),
-    // Its servers alone: the rest of that file is the login's, and what Claude Code remembers of the person.
+    // The person's choices alone: the rest of that file is the login's, and Claude Code's own counters and records.
     jsonFile('.claude.json', function* (root) {
       for (const [name, server] of Object.entries(isRecord(root.mcpServers) ? root.mcpServers : {})) {
         if (!isConnection(server)) yield [['mcpServers', name], server]
+      }
+      for (const key of PREFERENCES) if (own(root, key) !== undefined) yield [[key], root[key]]
+      for (const [name, value] of Object.entries(isRecord(root.env) ? root.env : {})) {
+        if (!namesKey(name, String(value)) && !ELSEWHERE.has(name.toUpperCase())) yield [['env', name], value]
+      }
+      // Done is news; not done is a fresh folder's own.
+      if (root.hasCompletedOnboarding === true) yield [['hasCompletedOnboarding'], true]
+      for (const [project, entry] of Object.entries(isRecord(root.projects) ? root.projects : {})) {
+        if (isRecord(entry)) for (const key of PROJECT_CHOICES) if (own(entry, key) !== undefined) yield [['projects', project, key], entry[key]]
       }
     }, {
       from: (_source, env) => join(launchHomeOf({ variable: 'CLAUDE_CONFIG_DIR', otherwise: 'home' }, null, env), '.claude.json'),
@@ -110,31 +137,31 @@ function jsonFile(name: string, wanted: (root: Json, folders: SetupFolders) => I
       return {
         at(key) {
           const path = JSON.parse(key) as Path
-          const [outer, inner] = path
-          let value = own(root, outer)
-          if (inner !== undefined && value !== undefined) {
+          let value: unknown = root
+          for (const name of path) {
+            if (value === undefined) break
             // Not what Claude Code has there, so the account's own: no text of a key is empty.
             if (!isRecord(value)) return ''
-            value = own(value, inner)
+            value = own(value, name)
           }
           return JSON.stringify(harnessPart(path, value, false))
         },
         put(key, text) {
           const path = JSON.parse(key) as Path
-          const [outer, inner] = path
           const value: unknown = JSON.parse(text)
-          // A new object each time: to assign a key named `__proto__` would set none.
-          if (inner === undefined) root = { ...root, [outer]: value }
-          else {
-            const group = own(root, outer) as Json | undefined ?? {}
-            const harness = harnessPart(path, own(group, inner), true)
-            root = { ...root, [outer]: { ...group, [inner]: Array.isArray(harness) ? [...value as unknown[], ...harness] : value } }
-          }
+          const harness = harnessPart(path, path.reduce<unknown>((at, name) => isRecord(at) ? own(at, name) : undefined, root), true)
+          root = placed(root, path, Array.isArray(harness) ? [...value as unknown[], ...harness] : value)
         },
         text: () => `${JSON.stringify(root, null, 2)}\n`,
       }
     },
   }
+}
+
+/** [group] with [value] at [path], each object on the way a new one: to assign a key named `__proto__` would set none. */
+function placed(group: Json, [name, ...rest]: Path, value: unknown): Json {
+  const inner = own(group, name)
+  return { ...group, [name]: rest.length ? placed(isRecord(inner) ? inner : {}, rest, value) : value }
 }
 
 /** Each value of [root] by its path, those of a key that [byKey] takes one by one. */
