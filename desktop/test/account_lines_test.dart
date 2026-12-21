@@ -17,6 +17,7 @@ EngineAccount _account({
   String? plan,
   AccountState state = AccountState.signedIn,
   DateTime? limitedUntil,
+  bool usageUnavailable = false,
 }) => EngineAccount(
   id: 'a',
   engine: AccountEngine.claude,
@@ -28,6 +29,7 @@ EngineAccount _account({
   plan: plan,
   state: state,
   limitedUntil: limitedUntil,
+  usageUnavailable: usageUnavailable,
 );
 
 AccountUsage _usage(
@@ -151,6 +153,9 @@ void main() {
     expect(line(_account(), _usage(100)), '100% used');
     // Right after a start nothing has been read: no figure, and none made up.
     expect(line(_account()), isNull);
+    // Read, and nothing said of it (#5819).
+    expect(line(_account(usageUnavailable: true)), 'Usage unavailable');
+    expect(line(_account(usageUnavailable: true), _usage(61)), '61% used');
     expect(
       line(_account(), _usage(90, resetsIn: const Duration(seconds: -1))),
       'Usage unavailable',

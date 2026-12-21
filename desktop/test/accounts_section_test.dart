@@ -373,6 +373,24 @@ void main() {
     expect(f.within('default', find.byType(UsageBar)), findsNothing);
   });
 
+  testWidgets(
+    'a signed-in account read with nothing says so, one not read yet is blank',
+    (tester) async {
+      final f = _Fixture(tester);
+      f.add(
+        'Mac Studio',
+        _Service([
+          _account('default'),
+          _account('work', number: 1, more: {'usageUnavailable': true}),
+        ]),
+        here: true,
+      );
+      await f.show();
+      f.has('work', 'Usage unavailable');
+      expect(f.within('default', find.text('Usage unavailable')), findsNothing);
+    },
+  );
+
   testWidgets('the search narrows the rows, which are not dragged meanwhile', (
     tester,
   ) async {
