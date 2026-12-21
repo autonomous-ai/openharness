@@ -500,7 +500,7 @@ export function createSwitcher(deps: SwitchDeps): {
     await store.look()
     const [from, to] = [record.from, record.to].map((id) => store.list(engine).find((account) => account.id === id))
     if (step === 'waiting' || step === 'copying') {
-      if (step === 'copying' && from && to && engine === 'codex') await filesOf(row, from, to, launch).then(dropParts).catch((error: unknown) => {
+      if (step === 'copying' && from && to) await filesOf(row, from, to, launch).then(dropParts).catch((error: unknown) => {
         log(`[accounts] ${engine} half files not dropped · ${errorKind(error)}`)
       })
       // It was told already that it stays.
@@ -521,7 +521,7 @@ export function createSwitcher(deps: SwitchDeps): {
       if (end.on) await atRest(job)
       // The core answers an id it knows with that one's end. One it was never asked for is made now.
       const { size } = await answered(row.transcriptPath!, () => stat(row.transcriptPath!))
-      path = engine === 'codex' ? (await filesOf(row, from, to, launch)).transcript.to : claudeThere(row, to, launch)
+      path = (await filesOf(row, from, to, launch)).transcript.to
       const asked = await restart(job, to, way, size)
       end = 'on' in asked ? asked : await settled()
     }
@@ -539,13 +539,14 @@ export function createSwitcher(deps: SwitchDeps): {
       return null
     })
 
-  const filesOf = ({ transcriptPath, sessionId }: AgentView, from: Account, to: Account, launch: NodeJS.ProcessEnv): Promise<SessionFiles> =>
-    codexFiles(folderOf(from, launch), folderOf(to, launch), transcriptPath!, sessionId!)
-
-  /** Where a Claude Code conversation is under [to]'s folder: in its project's folder of `projects`, which is System default's
-   *  for every account (claudeHistory.ts). */
-  const claudeThere = ({ transcriptPath }: AgentView, to: Account, launch: NodeJS.ProcessEnv): string =>
-    join(folderOf(to, launch), 'projects', basename(dirname(transcriptPath!)), basename(transcriptPath!))
+  /** A Codex conversation's files. A Claude Code one's is its transcript alone, under [to]'s folder as under [from]'s: its
+   *  project's folder of `projects` is System default's for every account (claudeHistory.ts), so the copy finds it there. */
+  const filesOf = async ({ engine, transcriptPath, sessionId }: AgentView, from: Account, to: Account, launch: NodeJS.ProcessEnv): Promise<SessionFiles> => {
+    if (engine === 'codex') return codexFiles(folderOf(from, launch), folderOf(to, launch), transcriptPath!, sessionId!)
+    const there = join(folderOf(to, launch), 'projects', basename(dirname(transcriptPath!)), basename(transcriptPath!))
+    // One file, the same at both ends: no line of it is looked at.
+    return { transcript: { from: transcriptPath!, to: there }, others: [], isTalk: () => true }
+  }
 
   const isOpenElsewhere = (row: AgentView, { from, to, launch }: Way): Promise<boolean> =>
     deps.openElsewhere(row, [folderOf(from, launch), folderOf(to, launch)])
@@ -555,17 +556,12 @@ export function createSwitcher(deps: SwitchDeps): {
    *  is no switch. */
   async function copy(row: AgentView, { from, to, launch }: Way) {
     try {
-      let files: SessionFiles
-      if (row.engine === 'claude') {
-        const path = claudeThere(row, to, launch)
-        if (!await isSameFile(path, row.transcriptPath!)) {
-          log('[accounts] claude switch · history apart')
-          // Nothing was closed: it is still where it was.
-          return { ok: false, why: 'went_back' } as const
-        }
-        // One file, the same at both ends: no line of it is looked at.
-        files = { transcript: { from: row.transcriptPath!, to: path }, others: [], isTalk: () => true }
-      } else files = await filesOf(row, from, to, launch)
+      const files = await filesOf(row, from, to, launch)
+      if (row.engine === 'claude' && !await isSameFile(files.transcript.to, files.transcript.from)) {
+        log('[accounts] claude switch · history apart')
+        // Nothing was closed: it is still where it was.
+        return { ok: false, why: 'went_back' } as const
+      }
       const copied = await copySession(files)
       return copied.ok ? { ...copied, path: files.transcript.to } : copied
     } catch (error) {

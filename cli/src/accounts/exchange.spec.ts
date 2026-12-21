@@ -286,6 +286,31 @@ describe('asking the others', () => {
     expect(wire).toHaveLength(1)
   })
 
+  it('one under way that began longer ago than that is waited for, and they are asked again', async () => {
+    const studio = online(), macbook = computers.get('macbook')!
+    let release = (): void => {}, isHeld = (): void => {}
+    const held = new Promise<void>((resolve) => { isHeld = resolve })
+    // The first line's answer is what the macbook held as it was asked, and comes back once released.
+    reached.set('macbook', async () => {
+      reached.delete('macbook')
+      const line = lineTo('studio', 'macbook')
+      return { ...line, request: async (...args: Parameters<Line['request']>) => {
+        const answer = await line.request(...args)
+        isHeld()
+        await new Promise<void>((resolve) => { release = resolve })
+        return answer
+      } }
+    })
+    studio.exchange.send({ shared: [record(W)] })
+    await held
+    await macbook.store.cool([cooldown(X)], now)
+    now += 2 * MINUTE
+    const asked = studio.exchange.ask(MINUTE)
+    release()
+    await asked
+    expect([wire.length, studio.store.limits(now)]).toEqual([2, [cooldown(X)]])
+  })
+
   it('when nobody answered, the next one asks after a minute, and sooner when the clock was set back', async () => {
     const studio = online()
     reached.set('macbook', async () => { throw Object.assign(new Error('offline'), { code: 'MACHINE_UNAVAILABLE' }) })

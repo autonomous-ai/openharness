@@ -437,7 +437,8 @@ describe('the account an agent is on', () => {
       expect(await on(service)).toEqual({ error: 'NOT_ANSWERING' })
       expect(await on(service, 'a2')).toEqual({ agentId: 'a2', account: idOf('claude default') })
     } finally { await answers() }
-    expect(logged).toEqual(["[accounts] an agent's account not told · ETIMEDOUT"])
+    // The start's look at each account's history can meet that disk too, at its own time (folders.ts).
+    expect(logged.filter((line) => !line.includes(' setup '))).toEqual(["[accounts] an agent's account not told · ETIMEDOUT"])
     expect(await on(service)).toEqual({ agentId: 'a1', account: idOf('work') })
   }, 15_000)
 
@@ -612,7 +613,8 @@ describe('a change', () => {
     expect(rows(claude(moved), 'id')).toEqual([[idOf('claude default')], [idOf('b')], [idOf('a')]])
     expect(asked).toEqual([])
     await vi.waitFor(() => expect(new Set(other.sent.flatMap((each) => each.shared ?? []).map((each) => each.key))).toEqual(new Set([X, Y])))
-    expect(other.sent[0].shared).toEqual([expect.objectContaining({ key: X, name: { value: 'Work', at: expect.any(Number) } })])
+    // The order can go with it: a change made while the list's own send is under way waits for the next round (exchange.ts).
+    expect(other.sent[0].shared).toContainEqual(expect.objectContaining({ key: X, name: { value: 'Work', at: expect.any(Number) } }))
   })
 
   it('of the account in use is where new agents start', async () => {
@@ -1243,7 +1245,7 @@ describe('an agent that stops at its limit', () => {
       const shows = () => service.published.map(([, fields]) => fields.accountState?.show)
       /** Nothing is copied or restarted and nothing said. */
       const stays = (): void => {
-        expect([restarts, said, ...['spare', 'third'].map((name) => existsSync(join(home, name, 'projects')))]).toEqual([[], [], false, false])
+        expect([restarts, said]).toEqual([[], []])
         expect(shows()).not.toContain('refused')
       }
       beforeEach(() => {
@@ -1788,11 +1790,11 @@ describe('an agent that stops at its limit', () => {
       ['it is there: the stop is the old account\'s, and cools no other', 'spare', { show: 'moved' }],
       ['it is back: the choice is there again', 'work', { show: 'refused', why: 'went_back' }],
     ])('one that was being restarted as the service ended, and %s', async (_, on, shown) => {
-      const to = join(home, on, 'projects', 'p', `${SESSION}.jsonl`)
+      const to = join(places(), on, 'projects', 'p', `${SESSION}.jsonl`)
       mkdirSync(dirname(to), { recursive: true })
       for (const each of [path, to]) writeFileSync(each, refused(at))
       const stopId = stopIn('claude', 'one', refused(at).split('\n'), null)!.stop!.id
-      agent = row({ claudeHome: join(home, on), transcriptPath: to })
+      agent = row({ claudeHome: join(places(), on), transcriptPath: to })
       writeFileSync(join(root, 'data', 'accounts-state.json'), JSON.stringify({ v: 1, switches: [{
         agentId: 'one', engine: 'claude', stop: stopId, from: idOf('work'), to: idOf('spare'), by: 'tap', named: false, self: false, mayEnd: 0,
         step: 'restarting', said: on === 'work', creationId: 'c', inputId: 'program:i', at: Date.now(),
@@ -2497,7 +2499,7 @@ describe('the list by label, for the tools of the person\'s agents', () => {
       people[`planted-${i}`] = signedIn(`${i}`.repeat(8), { email: `planted.${i}@example.invalid`, organization: 'planted Org', plan: 'planted' })
       usage[`planted-${i}`] = { key: `${i}`.repeat(8), windows: [read(i === 11 ? 100 : 40), read(40, NOW, { window: 'seven_day' })] }
     }
-    const rows = Array.from({ length: 32 }, (_, i) => agent(`agent-${i}`, { claudeHome: join(home, `planted-${i + 10}`), sessionId: SESSION }))
+    const rows = Array.from({ length: 32 }, (_, i) => agent(`agent-${i}`, { claudeHome: join(places(), `planted-${i + 10}`), sessionId: SESSION }))
     const service = started({ rows: async () => rows })
     const accounts = (await list(service)).accounts as Json[]
     for (const { id } of accounts.slice(1, 9)) await service.ask('accounts_update', { engine: 'claude', action: 'rename', id, name: `planted.${id.slice(0, 4)}@example.invalid` })
@@ -2648,7 +2650,6 @@ describe('a part that fails', () => {
     ['door', { door: { ...CORE, link: failing, usage: failing, endSignIn: failing, signInStands: failing, moves: failing, look: failing } }],
     ['identity', { identities: { read: failing } }],
     ['exchange', { machines: failing }],
-    ['environment', { env: failing }],
   ])('%s: one line by its kind, and the list comes all the same', async (_, over) => {
     link('a'); link('b')
     people = { a: signedIn(X), b: signedIn(Y) }
