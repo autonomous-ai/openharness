@@ -1179,6 +1179,22 @@ class SelectionTests(unittest.TestCase):
                 self.assertIn("windows-e2e", planner.select([path])[0])
                 self.assertTrue(planner.windows_e2e(path))
 
+    def test_every_windows_spec_names_a_module_that_exists(self):
+        # A spec's module named from the spec's name that does not exist selects nothing: a change to
+        # registryPersistence.ts, which registryLock.publish.spec.ts tests, planned no windows-e2e (#5865). A spec
+        # whose module is named otherwise says so in WINDOWS_SPEC_MODULE_NAMES, or None there, which only a spec takes.
+        full_checkout(self, "cli/src/core/agents/hostMove.ts")
+        for module in sorted(planner.WINDOWS_SPEC_MODULES):
+            with self.subTest(module=module):
+                self.assertTrue((REPOSITORY / module).is_file())
+        for spec in planner.WINDOWS_SPEC_MODULE_NAMES:
+            with self.subTest(spec=spec):
+                self.assertIn(spec, planner.WINDOWS_SPECS)
+        for path in ("cli/src/lib/registryPersistence.ts", "cli/src/core/agents/hostMove.ts",
+                     "cli/src/engines/kit/hookSettings.ts"):
+            with self.subTest(path=path):
+                self.assertTrue(planner.windows_e2e(path))
+
     def test_the_engine_commands_run_windows_end_to_end_on_x64_alone(self):
         # Their only Windows proof is windows.yml's specs: engineCommand.windows.real.spec.ts runs them all on the fake
         # engine, and engineProcess.ts, engineLines.ts and the fake have no spec of their own there.
@@ -3836,6 +3852,7 @@ class FullCheckoutTests(unittest.TestCase):
              "SelectionTests.test_what_the_windows_e2e_harness_imports_is_listed",
              "SelectionTests.test_what_the_windows_folder_specs_import_runs_windows_e2e",
              "SelectionTests.test_every_windows_folder_spec_import_listed_is_one_only_the_list_selects",
+             "SelectionTests.test_every_windows_spec_names_a_module_that_exists",
              "SelectionTests.test_what_the_store_pipe_test_imports_is_listed",
              "SelectionTests.test_every_declared_input_exists",
              "SelectionTests.test_the_files_directories_list_harness_from_select_the_website_suite",
