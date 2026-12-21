@@ -1322,7 +1322,7 @@ describe('an agent that stops at its limit', () => {
         expect(await service.ask('accounts_switch', { agentId: 'one', label: 'Account 2', by: 'agent' }))
           .toEqual({ state: 'done', account: 'Account 2', from: 'Account 1' })
         // Its moves on the way, then nothing.
-        expect([shows().filter((show) => show !== 'moving'), restarts.map(({ home: to }) => to)]).toEqual([[undefined], [join(home, 'spare')]])
+        expect([shows().filter((show) => show !== 'moving'), restarts.map(({ home: to }) => to)]).toEqual([[undefined], [join(places(), 'spare')]])
       })
 
       it('waiting, while its agent is at work', async () => {
@@ -1338,7 +1338,7 @@ describe('an agent that stops at its limit', () => {
         let go!: () => void
         const open = new Promise<void>((resolve) => { go = resolve })
         const id = await offeredOne()
-        instead = [async () => { await open; moves(join(home, 'spare')); return { ran: 'new', sessionId: SESSION } }]
+        instead = [async () => { await open; moves(join(places(), 'spare')); return { ran: 'new', sessionId: SESSION } }]
         await tap(id)
         await soon(() => expect(restarts).toHaveLength(1))
         expect(last()).toMatchObject({ show: 'moving', stop: id })
@@ -1356,7 +1356,7 @@ describe('an agent that stops at its limit', () => {
 
       it('refused, when it did not start there', async () => {
         const id = await offeredOne()
-        instead = [async () => { moves(join(home, 'work')); return { ran: 'old', sessionId: SESSION } }]
+        instead = [async () => { moves(join(places(), 'work')); return { ran: 'old', sessionId: SESSION } }]
         await tap(id)
         await soon(() => expect(last()).toMatchObject({ show: 'refused', why: 'went_back', stop: id }))
       })
@@ -1434,7 +1434,7 @@ describe('an agent that stops at its limit', () => {
         expect([last(), shows().includes('moving')]).toEqual([THIRD(), false])
         expect(await tap(id, { to: idOf('third') }, asker)).toEqual({ ok: true })
         await isMoved()
-        expect(restarts.at(-1)!.home).toBe(join(home, 'third'))
+        expect(restarts.at(-1)!.home).toBe(join(places(), 'third'))
       })
 
       it.each<[string, () => unknown]>([
@@ -1452,7 +1452,7 @@ describe('an agent that stops at its limit', () => {
         stays()
         expect(await tap(id, { to: idOf('third') })).toEqual({ ok: true })
         await isMoved()
-        expect(restarts.at(-1)!.home).toBe(join(home, 'third'))
+        expect(restarts.at(-1)!.home).toBe(join(places(), 'third'))
       })
 
       it.each<[string, () => unknown, () => Json]>([
@@ -1808,7 +1808,7 @@ describe('an agent that stops at its limit', () => {
       begin().tell({ kind: 'running', session: agent })
       expect(await pick({ to: idOf('spare') })).toEqual({ state: 'moving' })
       await isMoved()
-      expect([restarts.map(({ home: to }) => to), said]).toEqual([[join(home, 'spare')], []])
+      expect([restarts.map(({ home: to }) => to), said]).toEqual([[join(places(), 'spare')], []])
       // Too late: it has moved.
       expect(await pick({ action: 'cancel' })).toEqual({ error: 'NOT_FOUND' })
     })
@@ -1873,7 +1873,7 @@ describe('an agent that stops at its limit', () => {
       await service.ask('accounts_switch', { agentId: 'two', to: idOf('spare') })
       await soon(() => expect(turns.agentIds).toEqual(['one', 'two']))
       // The other is on its way: it is over before the next case.
-      await soon(() => expect(service.published.filter(([id]) => id === 'two').at(-1)?.[1].accountState.show).not.toBe('moving'))
+      await soon(() => expect(service.published.filter(([id]) => id === 'two').at(-1)?.[1].accountState?.show).not.toBe('moving'))
     })
 
     it('one whose agent was closed on the way leaves no choice behind', async () => {
