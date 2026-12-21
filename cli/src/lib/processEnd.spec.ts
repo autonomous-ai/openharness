@@ -38,7 +38,7 @@ describe('endHere', () => {
     expect(set).toHaveBeenCalledTimes(1)
     expect(isEnded(new Error('x'))).toBe(false)
     const capture = set.mock.calls[0]![0]!
-    capture(first)
+    capture(first as Error)
     expect(write).not.toHaveBeenCalled()
     capture(new Error('later fault'))
     expect(String(write.mock.calls[0]![0])).toMatch(/^Error: later fault\n\s+at /)

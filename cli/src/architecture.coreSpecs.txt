@@ -724,6 +724,7 @@ lib/piSessionHome.spec.ts
 lib/pidFileSettle.spec.ts
 lib/platformDaemon.spec.ts
 lib/processArgv.spec.ts
+lib/processEnd.spec.ts
 lib/processEvidence.spec.ts
 lib/processHeldFiles.spec.ts
 lib/processImages.real.spec.ts
