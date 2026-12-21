@@ -12,7 +12,6 @@ accounts/files.compare.spec.ts
 accounts/files.spec.ts
 accounts/folders.spec.ts
 accounts/identity.spec.ts
-accounts/offered.spec.ts
 accounts/setup.spec.ts
 accounts/store.spec.ts
 accounts/switcher.spec.ts
