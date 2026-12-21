@@ -108,7 +108,7 @@ assert pairs == [
     ("clock", "v1"),
     ("wake", "v1"),
     ("glass", "v1"),
-    ("voiceStream", "v1"),   # the words while you speak (#5666): the daemon may stream a Talk turn and send voice.partial
+    ("voiceStream", "v1"),   # the daemon may stream a Talk turn (#5666); the Pro draws nothing from it (#5804)
 ], pairs
 # A Harness Max build: its own board and the update offer (the daemon offers it the harness-max manifest key); the rest,
 # the clock, the wake and the glass included, as the Pro's (the Max takes `wake` and `sleep` and ignores them, as `clock`).

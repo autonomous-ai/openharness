@@ -308,9 +308,10 @@ static void begin_takes_the_callers_id(void) {
     CHECK(!strcmp(CAB.wire, "begin 0123456789abcdef;"));
     pro_voice_end(false); sender_done(); pro_voice_close();
     situation(); to_agent(1);
-    press();   // through pro_app: the id its Talk was bound to is the one recorded
-    CHECK(recording_for("a2") && strlen(REC.upload) == 16 && !strcmp(REC.upload, U.nav.live.upload));
-    CHECK(strcmp(REC.upload, "0123456789abcdef"));
+    press();   // through pro_app: the id it opened Talk with is the one recorded, so a reply naming it is this Talk's
+    CHECK(recording_for("a2") && strlen(REC.upload) == 16 && strcmp(REC.upload, "0123456789abcdef"));
+    pro_app_voice_result(PRO_VOICE_ERROR, "Didn't catch that", REC.upload);
+    CHECK(!pro_voice_open());
 }
 static void library_only(void) {   // an agent only the library lists: no pane, no roster row
     situation();
