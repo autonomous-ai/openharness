@@ -329,9 +329,15 @@ impl Attachment {
 }
 
 /// What a fresh Windows console's first frame does to the screen it is given (`Pane::respawn`):
-/// attributes reset, the screen cleared into history, the cursor home.
+/// attributes reset, the screen cleared into history, the cursor home. First, what tmux's respawn
+/// resets (`screen_reinit`, and the parser's reset): a child killed in the alternate screen with the
+/// mouse or bracketed paste on (Claude Code's fullscreen view) left the grid and every view there,
+/// and the next child drew into it (#5842). So the normal screen, and its modes as tmux leaves them:
+/// no mouse, focus or bracketed paste reports, normal cursor keys and keypad, replace not insert,
+/// no origin mode, autowrap, a visible cursor, the whole screen as the scroll region.
 #[cfg(any(windows, test))]
-const FRESH_CONSOLE: &[u8] = b"\x1b[m\x1b[2J\x1b[H";
+const FRESH_CONSOLE: &[u8] = b"\x1b[?1049l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1005l\x1b[?1006l\
+\x1b[?1004l\x1b[?2004l\x1b[?1l\x1b>\x1b[4l\x1b[?6l\x1b[?7h\x1b[?25h\x1b[r\x1b[m\x1b[2J\x1b[H";
 
 /// The next child of a pane, which `Pane::start` starts.
 pub struct Prepared {
