@@ -1,3 +1,4 @@
+import collections
 import copy
 import hashlib
 import importlib.util
@@ -85,21 +86,6 @@ def imports_from(root, sources, within):
 
 # A named import's names when each is a type, `{ type A, type B as C }`: the import is erased with them.
 TYPE_NAMES = r"\{\s*type\s+[\w$]+(?:\s+as\s+[\w$]+)?(?:\s*,\s*type\s+[\w$]+(?:\s+as\s+[\w$]+)?)*\s*,?\s*\}"
-# What a test file runs by a relative path: a static import but `import type` and one whose names are all types, an
-# `import('...')` but inside `typeof`, a `vi.importActual('...')`, which runs the real module vitest.setup.ts stands in
-# for, and a `new URL('...', import.meta.url)` its child process loads. A type is erased and runs nothing.
-SPEC_IMPORT = re.compile(r"""(?m)^\s*import(?!\s+type\s)(?!\s*""" + TYPE_NAMES + r"""\s*from\b)"""
-                         r"""\s+[^'"]*?\bfrom\s+['"](\.{1,2}/[^'"]+)['"]"""
-                         r"""|^\s*import\s+['"](\.{1,2}/[^'"]+)['"]"""
-                         r"""|(?<!typeof )\b(?:import|vi\.importActual(?:<[^>]*>)?)\s*\("""
-                         r"""\s*['"](\.{1,2}/[^'"]+)['"]"""
-                         r"""|\bnew URL\(\s*['"](\.{1,2}/[^'"]+)['"]\s*,\s*import\.meta\.url""")
-# A re-export by a relative path, `export { a } from './x.js'` or `export * from './x.js'`: it loads the module as an
-# import does. `export type` and one whose names are all types are erased.
-RUNTIME_REEXPORT = re.compile(r"""(?m)^\s*export(?!\s+type\s)(?!\s*""" + TYPE_NAMES + r"""\s*from\b)"""
-                              r"""\s+[^'"]*?\bfrom\s+['"](\.{1,2}/[^'"]+)['"]""")
-
-
 # A relative path as a literal: quoted, or in backticks with no `${`, which a dynamic import may take.
 RELATIVE_LITERAL = r"""(?:'(\.{1,2}/[^']+)'|"(\.{1,2}/[^"]+)"|`(\.{1,2}/(?:[^`$]|\$(?!\{))+)`)"""
 # Where a statement may start: a line, or after `;`, `}` or `*/` on one.
@@ -107,12 +93,19 @@ STATEMENT = r"""(?:^|[;}]|\*/)\s*"""
 # An import or export clause, `a, { b, c as d }` or `* as e`: at most one brace group, so a match does not run on
 # from an earlier statement into a type-only import.
 CLAUSE = r"""[^'"`;(){}=]*?(?:\{[^'"`;(){}=]*\}[^'"`;(){}=]*?)?"""
-# What a file loads by a relative path when run, for runtime_imports: SPEC_IMPORT's and RUNTIME_REEXPORT's forms, with
-# a statement that does not start its line, no space before a brace or quote, and a dynamic import in backticks.
+# What a file loads by a relative path when run: a static import or re-export (`export { a } from`, `export * from`)
+# but a type-only one (`import type`, `export type`, or one whose names are all types), which is erased and runs
+# nothing; an import() of a literal but inside `typeof`; a vi.importActual(), which runs the real module vitest.setup.ts
+# stands in for; a vi.mock() or vi.doMock(), whose module runs when a factory loads the original or no factory is
+# given (vitest automocks it from the real one), counted whatever the factory, as only a parser could tell them apart
+# and a fully mocked module counted is an extra selection, never a missed one; and a `new URL('...', import.meta.url)`
+# a child process loads. A statement may follow another on its
+# line, with no space before a brace or quote.
 LOADED = re.compile(r"""(?m)""" + STATEMENT + r"""(?:import|export)(?!\s+type\s)(?!\s*""" + TYPE_NAMES
                     + r"""\s*from\b)\b\s*""" + CLAUSE + r"""\bfrom\s*""" + RELATIVE_LITERAL
                     + r"""|""" + STATEMENT + r"""import\s*""" + RELATIVE_LITERAL
-                    + r"""|(?<!typeof )\b(?:import|vi\.importActual(?:<[^>]*>)?)\s*\(\s*""" + RELATIVE_LITERAL
+                    + r"""|(?<!typeof )\b(?:import|vi\.(?:importActual|mock|doMock)(?:<[^>]*>)?)\s*\(\s*"""
+                    + RELATIVE_LITERAL
                     + r"""|\bnew URL\(\s*""" + RELATIVE_LITERAL + r"""\s*,\s*import\.meta\.url""")
 # A type-only import or re-export, which loads nothing, and any `from` of a relative path: each such `from` must end one
 # LOADED or TYPE_ONLY reads, or runtime_imports reports it, as a statement it could not read may load the file.
@@ -126,28 +119,38 @@ UNFOLLOWED = re.compile(r"""\bimport\s*\((?!\s*(?:'[^']*'|"[^"]*"|`(?:[^`$]|\$(?
                         r"""|\bcreateRequire\b|\bimport\.meta\.resolve\b""")
 
 
+def loads(root, path):
+    """The files `path` loads by a relative path when run (LOADED), and each load it could not follow, as 'file: what':
+    a form it does not read, a relative path that names no file, or one into node_modules, an installed package's file,
+    which is reported whether the package is installed or not, so what is reported is the same on every checkout."""
+    text = (root / path).read_text()
+    read = {match.end() for pattern in (LOADED, TYPE_ONLY) for match in pattern.finditer(text)}
+    unread = [*UNFOLLOWED.finditer(text), *(match for match in RELATIVE_FROM.finditer(text) if match.end() not in read)]
+    files, unfollowed = [], [f"{path}: {text[match.start():match.start() + 60].splitlines()[0]}" for match in unread]
+    for groups in LOADED.findall(text):
+        spec = next(group for group in groups if group)
+        if "node_modules" in spec.split("/"):
+            unfollowed.append(f"{path}: {spec} is an installed package's")
+        elif found := imported(root, path, spec):
+            files.append(found)
+        else:
+            unfollowed.append(f"{path}: {spec} names no file")
+    return files, unfollowed
+
+
 def runtime_imports(root, source):
     """The source and every file it loads when run, through the relative imports and re-exports of each in turn: not a
-    type-only one, which TypeScript's loaders (tsx, vitest) erase. With it, each load it could not follow, as
-    'file: what': a relative path that names no file, or a form it does not read, so a missed file fails, not passes."""
+    type-only one, which TypeScript's loaders (tsx, vitest) erase. With it, each load it could not follow (loads), so a
+    missed file fails, not passes."""
     seen, todo, unfollowed = set(), [source], []
     while todo:
         path = todo.pop()
         if path in seen:
             continue
         seen.add(path)
-        text = (root / path).read_text()
-        read = {match.end() for pattern in (LOADED, TYPE_ONLY) for match in pattern.finditer(text)}
-        unread = [*UNFOLLOWED.finditer(text),
-                  *(match for match in RELATIVE_FROM.finditer(text) if match.end() not in read)]
-        unfollowed += [f"{path}: {text[match.start():match.start() + 60].splitlines()[0]}" for match in unread]
-        for groups in LOADED.findall(text):
-            spec = next(group for group in groups if group)
-            found = imported(root, path, spec)
-            if found:
-                todo.append(found)
-            else:
-                unfollowed.append(f"{path}: {spec} names no file")
+        files, unread = loads(root, path)
+        todo += files
+        unfollowed += unread
     return seen, unfollowed
 
 
@@ -178,23 +181,82 @@ def vitest_glob(pattern):
                               for part in re.split(r"(\*\*/|\*)", pattern)) + r"\Z")
 
 
-def windows_folder_spec_imports(root):
-    """Each tracked test file windows.yml's 'src/lib/windows/' filter takes, whatever its name, with the tracked files
-    outside cli/src/lib/windows/ it runs. Vitest takes a filter as a case-insensitive substring of a test file's path
-    from cli/, among the files cli/vitest.config.ts includes."""
+# The loads of the specs windows.yml runs that windows_spec_imports cannot read, each as loads reports it: none hides a
+# module a spec runs. Exact, each as often as it occurs: a new one, or one that no longer occurs, fails the walk.
+WINDOWS_SPEC_UNREAD = (
+    # A folder by new URL, a root a spec runs or reads from: no module.
+    "cli/src/devices/codexPluginTrust.spec.ts: ../../../plugins/harness-device names no file",
+    "cli/src/devices/codexPluginTrust.spec.ts: ../../../plugins/harness-device names no file",
+    "cli/src/harnessDevicePlugin.spec.ts: ../.. names no file",
+    "cli/src/lib/tied.spec.ts: ../.. names no file",
+    "cli/src/lib/uninstall/removal.real.spec.ts: ../../.. names no file",
+    "cli/src/lib/windows/claudeLists.windows.real.spec.ts: ../../.. names no file",
+    "cli/src/lib/windows/codexQueue.windows.real.spec.ts: ../../.. names no file",
+    "cli/src/lib/windows/dataFolderClaim.real.spec.ts: ../../.. names no file",
+    "cli/src/lib/windows/engineAccount.windows.real.spec.ts: ../../.. names no file",
+    "cli/src/lib/windows/engineProcess.windows.real.spec.ts: ../../.. names no file",
+    "cli/src/lib/windows/noWindow.spec.ts: ../.. names no file",
+    "cli/src/lib/windows/oneshot.windows.real.spec.ts: ../../.. names no file",
+    "cli/src/lib/windows/powershellModules.spec.ts: ../.. names no file",
+    "cli/src/lib/windows/providerMove.windows.real.spec.ts: ../../.. names no file",
+    "cli/src/lib/windows/systemProgram.spec.ts: ../.. names no file",
+    # A scratch folder by new URL, which the spec writes into.
+    "cli/src/messages/command.windows.spec.ts: ../.tmp/ names no file",
+    # tsx's loader by new URL, for a child process: an installed package, no file of the repository.
+    "cli/src/lib/engineCommand.spec.ts: ../../node_modules/tsx/dist/loader.mjs is an installed package's",
+    "cli/src/lib/engineRuns.spec.ts: ../../node_modules/tsx/dist/loader.mjs is an installed package's",
+    "cli/src/lib/fileLock.spec.ts: ../../node_modules/tsx/dist/loader.mjs is an installed package's",
+    "cli/src/lib/windows/engineCommand.windows.real.spec.ts: ../../../node_modules/tsx/dist/loader.mjs is an installed "
+    "package's",
+    # An import() in a child process's script, of a module the spec names by new URL, which the walk reads: the
+    # variable named is that URL.
+    "cli/src/cable/windowsSerial.spec.ts: import(${JSON.stringify(source)})",
+    "cli/src/deviceClaude/codexTurn.spec.ts: import(${JSON.stringify(reader)})",
+    "cli/src/lib/engineCommand.spec.ts: import(${JSON.stringify(SOURCE)})",
+    "cli/src/lib/engineRuns.spec.ts: import(${JSON.stringify(SOURCE)})",
+    "cli/src/lib/fileLock.spec.ts: import(${JSON.stringify(SOURCE)})",
+    "cli/src/lib/windows/claudeLists.windows.real.spec.ts: import(${q(LISTS)})",
+    "cli/src/lib/windows/claudeLists.windows.real.spec.ts: import(${q(PROCESS)})",
+    "cli/src/lib/windows/codexQueue.windows.real.spec.ts: import(${q(QUEUE)})",
+    "cli/src/lib/windows/engineAccount.windows.real.spec.ts: import(${JSON.stringify(ACCOUNT)})",
+    "cli/src/lib/windows/engineAccount.windows.real.spec.ts: import(${JSON.stringify(PROCESS)})",
+    "cli/src/lib/windows/engineCommand.windows.real.spec.ts: import(${JSON.stringify(RECORD)})",
+    "cli/src/lib/windows/engineCommand.windows.real.spec.ts: import(${JSON.stringify(SOURCE)})",
+    "cli/src/lib/windows/engineProcess.windows.real.spec.ts: import(${JSON.stringify(SOURCE)})",
+    "cli/src/lib/windows/oneshot.windows.real.spec.ts: import(${q(SOURCE)})",
+    "cli/src/lib/windows/providerMove.windows.real.spec.ts: import(${q(MOVES)})",
+    # createRequire, imported and called once to find tsx's path: a package, no file of the repository.
+    "cli/src/deviceClaude/codexTurn.spec.ts: createRequire } from 'node:module'",
+    "cli/src/deviceClaude/codexTurn.spec.ts: createRequire(import.meta.url).resolve('tsx')).href",
+    # A comment's words: "a fresh import (vi.resetModules)".
+    "cli/src/hookServer.wait.spec.ts: import (vi.resetModules).",
+)
+
+
+def windows_spec_imports(root, allowed=()):
+    """Each tracked test file windows.yml runs, whatever its name, with the tracked files it imports directly but other
+    test files. Vitest takes each of windows.yml's filters as a case-insensitive substring of a test file's path from
+    cli/, among the files cli/vitest.config.ts includes. A load the walk cannot read (loads) could hide a module a spec
+    runs, so it raises unless `allowed` names it, as often as it occurs; one `allowed` names that does not occur raises
+    too, so no allowance outlives its load."""
     tracked = {path for path in git_fixture.git(root, "ls-files", "-z").split("\0") if path}
     include = [vitest_glob(glob) for glob in config_list((root / "cli/vitest.config.ts").read_text(), "include")]
-    filters = [entry for listed in windows_yml_paths(root) for entry in listed if entry == "src/lib/windows/"]
-    imports = {}
-    for spec in sorted(path for path in tracked for relative in [posixpath.relpath(path, "cli")]
-                       if any(glob.match(relative) for glob in include)
-                       and any(entry.lower() in relative.lower() for entry in filters)):
-        found = set()
-        for groups in SPEC_IMPORT.findall((root / spec).read_text()):
-            path = imported(root, spec, next(group for group in groups if group))
-            if path in tracked and not path.startswith("cli/src/lib/windows/"):
-                found.add(path)
-        imports[spec] = found
+    tests = {path for path in tracked if any(glob.match(posixpath.relpath(path, "cli")) for glob in include)}
+    filters = [entry for listed in windows_yml_paths(root) for entry in listed]
+    imports, unread = {}, []
+    for spec in sorted(path for path in tests
+                       if any(entry.lower() in posixpath.relpath(path, "cli").lower() for entry in filters)):
+        files, unfollowed = loads(root, spec)
+        imports[spec] = {path for path in files if path in tracked and path not in tests}
+        unread += unfollowed
+    new, stale = collections.Counter(unread) - collections.Counter(allowed), \
+        collections.Counter(allowed) - collections.Counter(unread)
+    if new or stale:
+        raise ValueError("a Windows spec loads these by a form or path the walk cannot read: name the module by a "
+                         "literal path, or add the load to WINDOWS_SPEC_UNREAD with why it hides none:\n"
+                         + "\n".join(sorted(new.elements()))
+                         + "\nWINDOWS_SPEC_UNREAD allows these, which no spec loads any more: remove them:\n"
+                         + "\n".join(sorted(stale.elements())))
     return imports
 
 
@@ -1148,8 +1210,7 @@ class SelectionTests(unittest.TestCase):
 
     def test_a_cross_platform_file_outside_the_lists_runs_no_end_to_end_suite(self):
         # The spec's negative: a typical CLI change pays for none of them.
-        for path in ("cli/src/lib/tmuxBackend.ts", "cli/src/core/agents.ts", "cli/src/lib/engineLaunch.ts",
-                     "desktop/windows/runner/main.cpp"):
+        for path in ("cli/src/lib/tmuxBackend.ts", "cli/src/core/agents.ts", "desktop/windows/runner/main.cpp"):
             with self.subTest(path=path):
                 self.assertEqual(planner.select([path])[0] & planner.E2E, set())
 
@@ -1180,6 +1241,32 @@ class SelectionTests(unittest.TestCase):
                 self.assertIn("windows-e2e", planner.select([path])[0])
                 self.assertTrue(planner.windows_e2e(path))
 
+    def test_every_module_a_windows_spec_tests_but_does_not_import_is_named(self):
+        # A spec's module named from the spec's name that did not exist selected nothing: a change to
+        # registryPersistence.ts, which registryLock.publish.spec.ts tests, planned no windows-e2e (#5865). What a spec
+        # imports is listed from its walk; WINDOWS_SPEC_MODULE_NAMES names only what a spec in WINDOWS_SPECS tests
+        # without importing it, which no other rule selects.
+        full_checkout(self, "cli/src/core/agents/hostMove.ts")
+        imports = windows_spec_imports(REPOSITORY, WINDOWS_SPEC_UNREAD)
+        for spec, modules in planner.WINDOWS_SPEC_MODULE_NAMES.items():
+            self.assertIn(spec, planner.WINDOWS_SPECS)
+            for module in modules:
+                with self.subTest(spec=spec, module=module):
+                    self.assertTrue((REPOSITORY / module).is_file())
+                    self.assertNotIn(module, imports[spec])
+                    with mock.patch.object(planner, "WINDOWS_SPEC_MODULES", set()):
+                        self.assertFalse(planner.windows_e2e(module))
+        # A spec can test more than one: windowsHooks.spec.ts installs Copilot's and Command Code's hooks through
+        # nativeHookSettings.ts on Windows, hostMove.real.spec.ts moves an agent with lib/hostMove/moveAgent.ts, its
+        # gate holding the input typed meanwhile and its seed the old pane's lines (that spec runs only on Windows), and
+        # nativeHistoryDeletion.spec.ts checks nativeHistoryEvidence.ts's proof itself.
+        for path in ("cli/src/lib/registryPersistence.ts", "cli/src/core/agents/hostMove.ts",
+                     "cli/src/lib/hostMove/moveAgent.ts", "cli/src/lib/hostMove/gate.ts",
+                     "cli/src/lib/hostMove/seed.ts", "cli/src/engines/kit/hookSettings.ts",
+                     "cli/src/engines/kit/nativeHookSettings.ts", "cli/src/lib/nativeHistoryEvidence.ts"):
+            with self.subTest(path=path):
+                self.assertTrue(planner.windows_e2e(path))
+
     def test_the_engine_commands_run_windows_end_to_end_on_x64_alone(self):
         # Their only Windows proof is windows.yml's specs: engineCommand.windows.real.spec.ts runs them all on the fake
         # engine, and engineProcess.ts, engineLines.ts and the fake have no spec of their own there.
@@ -1193,40 +1280,66 @@ class SelectionTests(unittest.TestCase):
                 self.assertIn("windows-e2e", planner.select([path])[0])
                 self.assertFalse(planner.e2e_plan([path], {"windows-e2e"})["windows_arm64"])
 
-    def test_what_the_windows_folder_specs_import_runs_windows_e2e(self):
-        # windows.yml runs every test file its 'src/lib/windows/' filter takes, and what they run from outside that
-        # folder has that run as its one Windows proof: a change to codexRateLimits.ts alone planned no windows-e2e. On
-        # x64 alone, but Windows-only code (ptyHostBackend.ts), which runs on arm64 too.
+    def test_what_the_windows_specs_import_is_listed_unless_another_rule_runs_windows_e2e(self):
+        # windows.yml runs each spec WINDOWS_SPECS names and each test file its folders take, and what a spec imports
+        # runs there: a change to config/env.ts or lib/daemonState.ts alone planned no windows-e2e (#5865). Direct
+        # imports only: the modules they import in turn have specs of their own, and walking them would run
+        # windows-e2e for most CLI pull requests. scripts/windows-spec-imports.txt lists the imports no other rule
+        # selects, so each is selected one way. On x64 alone, but Windows-only code (ptyHostBackend.ts), which runs on
+        # arm64 too.
         full_checkout(self, "cli/src/lib/windows")
-        imports = windows_folder_spec_imports(REPOSITORY)
-        # An empty walk would pass, and one by a spec's name would miss a spec named otherwise.
+        imports = windows_spec_imports(REPOSITORY, WINDOWS_SPEC_UNREAD)
+        # An empty walk would pass: a spec WINDOWS_SPECS names, and one only a folder takes, whatever its name.
+        self.assertIn("cli/src/lib/daemonState.ts", imports.get("cli/src/lib/pidFileSettle.spec.ts", set()))
         self.assertIn("cli/src/lib/codexRateLimits.ts",
                       imports.get("cli/src/lib/windows/codexRateLimits.windows.real.spec.ts", set()))
         self.assertIn("cli/src/lib/windows/daemonPipe.spec.ts", imports)
-        for spec, paths in imports.items():
-            for path in sorted(paths):
-                with self.subTest(spec=spec, path=path):
-                    self.assertTrue(planner.windows_e2e(path))
-                    self.assertIn("windows-e2e", planner.select([path])[0])
-                    self.assertEqual(planner.e2e_plan([path], {"windows-e2e"})["windows_arm64"],
-                                     planner.windows_only(path))
-
-    def test_every_windows_folder_spec_import_listed_is_one_only_the_list_selects(self):
-        # A module the specs stop running would select windows-e2e for nothing, and one another rule selects would be
-        # selected by two.
-        full_checkout(self, "cli/src/lib/windows")
-        run = set().union(*windows_folder_spec_imports(REPOSITORY).values())
-        for path in planner.WINDOWS_SPEC_FOLDER_IMPORTS:
+        run = set().union(*imports.values())
+        missing = sorted(path for path in run if not planner.windows_e2e(path))
+        self.assertEqual(missing, [], "a Windows spec imports these, and no rule selects windows-e2e for them: add "
+                                      "them to scripts/windows-spec-imports.txt:\n" + "\n".join(missing))
+        with mock.patch.object(planner, "WINDOWS_SPEC_IMPORTS", frozenset()):
+            others = {path for path in run if planner.windows_e2e(path)}
+        extra = sorted(planner.WINDOWS_SPEC_IMPORTS - (run - others))
+        self.assertEqual(extra, [], "no Windows spec imports these, or another rule selects windows-e2e for them: "
+                                    "remove them from scripts/windows-spec-imports.txt:\n" + "\n".join(extra))
+        # The hand tables name only what the walk cannot see, so what a spec imports is said once, in the list.
+        hand = sorted(run & {*planner.WINDOWS_ENGINE_PATHS, *planner.WINDOWS_FOLLOWER_PATHS,
+                             *planner.WINDOWS_SPEC_MODULES})
+        self.assertEqual(hand, [], "a Windows spec imports these: move them from their hand table in scripts/ci-plan.py "
+                                   "to scripts/windows-spec-imports.txt:\n" + "\n".join(hand))
+        entries = planner.local_checks.path_entries((REPOSITORY / "scripts/windows-spec-imports.txt").read_text())
+        self.assertEqual(list(entries), sorted(set(entries)), "keep scripts/windows-spec-imports.txt sorted, once each")
+        for path in sorted(run):
             with self.subTest(path=path):
-                self.assertIn(path, run)
-                with mock.patch.object(planner, "WINDOWS_SPEC_FOLDER_IMPORTS", ()):
-                    self.assertFalse(planner.windows_e2e(path))
+                self.assertIn("windows-e2e", planner.select([path])[0])
+                self.assertEqual(planner.e2e_plan([path], {"windows-e2e"})["windows_arm64"],
+                                 planner.windows_only(path))
 
-    def test_what_a_windows_folder_spec_runs_is_its_imports_but_types_and_what_it_loads(self):
+    def test_the_windows_spec_imports_list_is_read_bounded_and_fails_loudly(self):
+        # The planner reads the list at import: one over its bound, or none, fails the plan rather than select nothing.
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, planner.WINDOWS_SPEC_IMPORTS_FILE)
+            path.write_bytes(b"# A note.\r\ncli/src/a.ts\r\n\r\ncli/src/b.ts\n")
+            self.assertEqual(planner.path_list(path, 64), {"cli/src/a.ts", "cli/src/b.ts"})
+            path.write_bytes(b"x" * 65)
+            with self.assertRaisesRegex(ValueError, "windows-spec-imports.txt is over 64 bytes"):
+                planner.path_list(path, 64)
+            path.unlink()
+            with self.assertRaises(FileNotFoundError):
+                planner.path_list(path, 64)
+        self.assertIn("cli/src/config/env.ts", planner.WINDOWS_SPEC_IMPORTS)
+
+    def test_what_a_windows_spec_runs_is_its_imports_but_types_and_what_it_loads(self):
         # vi.importActual runs the real module vitest.setup.ts stands in for (claudeLists.windows.real.spec.ts), and
         # `import { type A }` is erased with its names, as `import type` is. A file outside cli/ it loads is one too:
         # gitBashNode.spec.ts runs store/tools/runtimes.sh in Git Bash. A file vitest.config.ts's include leaves out is
-        # not walked, and one it takes is, whatever its name: the config says what vitest collects, not the walk.
+        # not walked, and one it takes is, whatever its name: the config says what vitest collects, not the walk. A
+        # spec WINDOWS_SPECS names is walked as one its folders take, and a test file a spec imports is no module. A
+        # re-export loads its module as an import does, and so does an import() of a literal in backticks. A vi.mock()
+        # or vi.doMock() loads its module when its factory loads the original (ptyHostBackend.spec.ts runs
+        # paneEngineProcess.ts), in quotes or backticks, on its line or the next; a vi.unmock() loads nothing. A folder
+        # by new URL names no file: the walk reports it, allowed here.
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             spec = "cli/src/lib/windows/a.spec.ts"
@@ -1238,16 +1351,26 @@ class SelectionTests(unittest.TestCase):
                      "const script = new URL('../../../../store/tools/script.sh', import.meta.url)",
                      "const cli = new URL('../../..', import.meta.url)",
                      "const dynamic = await import('../dynamic.js')",
-                     "const actual = await vi.importActual<typeof import('../actual.js')>('../actual.js')"]
+                     "const actual = await vi.importActual<typeof import('../actual.js')>('../actual.js')",
+                     "export { reexported } from '../reexported.js'", "export type { Exported } from '../exportedType.js'",
+                     "const ticked = await import(`../ticked.js`)",
+                     "vi.mock('../mocked.js', async (importOriginal) => ({ ...(await importOriginal()) }))",
+                     "vi.mock(`../tickMocked.js`)", "vi.doMock(", "  '../doMocked.js', () => ({}))",
+                     "vi.unmock('../unmocked.js')"]
             modules = [*(f"cli/src/lib/{name}.ts" for name in ("multi", "mixed", "effect", "typeOnly", "inlineTypes",
-                                                                "typed", "dynamic", "actual", "windows/here")),
+                                                                "typed", "dynamic", "actual", "windows/here",
+                                                                "reexported", "exportedType", "ticked", "mocked",
+                                                                "tickMocked", "doMocked", "unmocked")),
                        "cli/src/loaded.ts", "store/tools/script.sh"]
             workflow = (REPOSITORY / ".github/workflows/windows.yml").read_text()
             config = "export default defineConfig({ test: { include: ['src/**/*.spec.ts', 'src/**/*.check.ts'] } })\n"
             for path, text in [(spec, "\n".join(lines) + "\n"), *((module, "export {}\n") for module in modules),
                                ("cli/src/lib/windows/helper.ts", "import '../helped.js'\n"),
                                ("cli/src/lib/helped.ts", "export {}\n"), (".github/workflows/windows.yml", workflow),
-                               ("scripts/ci-plan.py", "WINDOWS_SPECS = ('cli/src/lib/ptyHost/', 'cli/src/lib/windows/')\n"),
+                               ("scripts/ci-plan.py", "WINDOWS_SPECS = ('cli/src/lib/named.spec.ts', 'cli/src/lib/windows/')\n"),
+                               ("cli/src/lib/named.spec.ts", "import { named } from './named.js'\n"
+                                                             "import { shared } from './other.spec.js'\n"),
+                               ("cli/src/lib/named.ts", "export {}\n"), ("cli/src/lib/other.spec.ts", "export {}\n"),
                                ("cli/vitest.config.ts", config),
                                ("cli/src/lib/windows/left.test.ts", "import '../left.js'\n"),
                                ("cli/src/lib/left.ts", "export {}\n"),
@@ -1257,16 +1380,53 @@ class SelectionTests(unittest.TestCase):
                 (root / path).write_text(text)
             git_fixture.init(root)
             git_fixture.git(root, "add", "-A")
-            self.assertEqual(windows_folder_spec_imports(root), {spec: {
-                "cli/src/lib/multi.ts", "cli/src/lib/mixed.ts", "cli/src/lib/effect.ts", "cli/src/loaded.ts",
-                "cli/src/lib/dynamic.ts", "cli/src/lib/actual.ts", "store/tools/script.sh"},
-                "cli/src/lib/windows/taken.check.ts": {"cli/src/lib/taken.ts"}})
+            self.assertEqual(windows_spec_imports(root, [f"{spec}: ../../.. names no file"]), {spec: {
+                "cli/src/lib/multi.ts", "cli/src/lib/mixed.ts", "cli/src/lib/effect.ts", "cli/src/lib/windows/here.ts",
+                "cli/src/loaded.ts", "cli/src/lib/dynamic.ts", "cli/src/lib/actual.ts", "store/tools/script.sh",
+                "cli/src/lib/reexported.ts", "cli/src/lib/ticked.ts", "cli/src/lib/mocked.ts",
+                "cli/src/lib/tickMocked.ts", "cli/src/lib/doMocked.ts"},
+                "cli/src/lib/windows/taken.check.ts": {"cli/src/lib/taken.ts"},
+                "cli/src/lib/named.spec.ts": {"cli/src/lib/named.ts"}})
             # A glob the walk cannot read whole fails, rather than take no file: braces, an extglob or a group, an
             # escape, and a `**` inside a name, which picomatch reads as `*`.
             for pattern in ("src/**/*.{spec,test}.ts", "src/**/*.@(spec|test).ts", "src/**/*.(spec|test).ts",
                             "src/**/\\*.ts", "src/a**/*.ts"):
                 with self.subTest(pattern=pattern), self.assertRaises(ValueError):
                     vitest_glob(pattern)
+
+    def test_a_load_the_windows_spec_walk_cannot_read_fails_unless_allowed_exactly(self):
+        # A spec that loaded a module by a form the walk does not read (an import() of a variable), or by a path that
+        # names no file, listed nothing and passed: a change to that module planned no windows-e2e. It fails as it does
+        # in runtime_imports, unless allowed as runtime_imports reports it, and an allowed load that no longer occurs
+        # fails too. A path into node_modules is reported whether the package is installed or not, so the allow list is
+        # the same on every checkout.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            spec = "cli/src/lib/windows/a.spec.ts"
+            lines = ["const hidden = '../hidden.js'", "await import(hidden)",
+                     "const gone = new URL('../gone.ts', import.meta.url)",
+                     "const loader = new URL('../../../node_modules/tsx/dist/loader.mjs', import.meta.url)"]
+            workflow = (REPOSITORY / ".github/workflows/windows.yml").read_text()
+            for path, text in [(spec, "\n".join(lines) + "\n"), ("cli/src/lib/hidden.ts", "export {}\n"),
+                               ("cli/node_modules/tsx/dist/loader.mjs", "export {}\n"),
+                               (".github/workflows/windows.yml", workflow),
+                               ("scripts/ci-plan.py", "WINDOWS_SPECS = ('cli/src/lib/windows/',)\n"),
+                               ("cli/vitest.config.ts", "export default defineConfig({ test: { include: ['src/**/*.spec.ts'] } })\n")]:
+                (root / path).parent.mkdir(parents=True, exist_ok=True)
+                (root / path).write_text(text)
+            git_fixture.init(root)
+            git_fixture.git(root, "add", "-A")
+            unread = [f"{spec}: import(hidden)", f"{spec}: ../gone.ts names no file",
+                      f"{spec}: ../../../node_modules/tsx/dist/loader.mjs is an installed package's"]
+            with self.assertRaisesRegex(ValueError, re.escape(unread[0])):
+                windows_spec_imports(root)
+            for missing in unread:
+                with self.subTest(missing=missing), self.assertRaisesRegex(ValueError, re.escape(missing)):
+                    windows_spec_imports(root, [entry for entry in unread if entry != missing])
+            self.assertEqual(windows_spec_imports(root, unread), {spec: set()})
+            for stale in (f"{spec}: import(other)", unread[0]):
+                with self.subTest(stale=stale), self.assertRaisesRegex(ValueError, re.escape(stale)):
+                    windows_spec_imports(root, [*unread, stale])
 
     def test_every_spec_windows_yml_runs_selects_windows_end_to_end(self):
         # Vitest takes each name as a filter (filterFiles): a case-insensitive substring of a test file's path from cli/,
@@ -1454,7 +1614,9 @@ class SelectionTests(unittest.TestCase):
     def test_the_planner_its_tables_and_every_suites_own_files_run_the_cross_read_scan(self):
         # process-checks' checkout is sparse, where the repository-wide scan skips: two undeclared reads slipped in so.
         # The jobs that run the planner's scripts outside planning run too (GitPlanTests).
-        for path in ("scripts/ci-plan.py", "scripts/tests/test_ci_plan.py", "scripts/record-ci-validation.py"):
+        # Its walk of the Windows specs holds scripts/windows-spec-imports.txt, which the planner loads beside it.
+        for path in ("scripts/ci-plan.py", "scripts/tests/test_ci_plan.py", "scripts/record-ci-validation.py",
+                     "scripts/windows-spec-imports.txt"):
             with self.subTest(path=path):
                 self.assertIn("cross-read-scan", planner.select([path])[0])
         # The CLI's lists the planner's tables mirror (DIAL_HOST_FILES, the CI config's exclude): the job's full-checkout
@@ -1730,9 +1892,10 @@ class SelectionTests(unittest.TestCase):
 
     def test_a_file_another_suite_reads_selects_that_suite(self):
         # #4033 changed the CLI's engineLaunch.ts, which Desktop's and the phone's first-task tests read; its CI ran the
-        # CLI's suite only, and main's Desktop CI went red until #4035. companions and pty import the CLI's code.
+        # CLI's suite only, and main's Desktop CI went red until #4035. companions and pty import the CLI's code, and
+        # ptyHostBackend.restart.spec.ts runs it on Windows through vi.mock.
         self.assertEqual(planner.select(["cli/src/lib/engineLaunch.ts"])[0],
-                         {"cli", "companions", "cross-read-scan", "desktop", "mobile", "pty"})
+                         {"cli", "companions", "cross-read-scan", "desktop", "mobile", "pty", "windows-e2e"})
         self.assertEqual(planner.select(["cli/src/lib/tmuxBackend.ts"])[0], {"cli", "companions", "cross-read-scan", "pty"})
         # A desktop file only the desktop reads runs the desktop alone; one the phone's and the CLI's tests read runs all.
         self.assertEqual(planner.select(["desktop/lib/widgets/pane_grid.dart"])[0], {"cross-read-scan", "desktop"})
@@ -2563,8 +2726,8 @@ class GitPlanTests(unittest.TestCase):
     # planner's own scripts, tests of the scripts and a component's file.
     CI_FILES = (".github/actions/x/action.yml", ".github/workflows/other.yml", "scripts/some-tool.sh", "scripts/e2e/x.sh",
                 "Makefile", "GNUmakefile", ".github/pull_request_template.md", ".github/assets/apps/x.png",
-                "scripts/ci-plan.py", "scripts/local-checks.py", "scripts/record-ci-validation.py",
-                "scripts/tests/test_x.py", "scripts/tests/test_desktop_tests.py", "scripts/tests/desktop_vm_fixture.py",
+                "scripts/ci-plan.py", "scripts/local-checks.py", "scripts/windows-spec-imports.txt",
+                "scripts/record-ci-validation.py", "scripts/tests/test_x.py", "scripts/tests/test_desktop_tests.py", "scripts/tests/desktop_vm_fixture.py",
                 "cli/x.ts", ".gitattributes", ".gitmodules", "cli/.gitignore")
 
     def ci_files_base(self):
@@ -2633,7 +2796,7 @@ class GitPlanTests(unittest.TestCase):
 
     def test_the_planners_own_scripts_a_scripts_test_and_a_component_file_plan_what_select_gives_them(self):
         self.ci_files_base()
-        for path in ("scripts/ci-plan.py", "scripts/local-checks.py",
+        for path in ("scripts/ci-plan.py", "scripts/local-checks.py", "scripts/windows-spec-imports.txt",
                      "scripts/tests/test_x.py", "scripts/tests/test_desktop_tests.py",
                      "scripts/tests/desktop_vm_fixture.py", ".github/pull_request_template.md",
                      ".github/assets/apps/x.png", "cli/x.ts"):
@@ -2647,6 +2810,7 @@ class GitPlanTests(unittest.TestCase):
         self.ci_files_base()
         for path, suites in (("scripts/ci-plan.py", ["cli", "cross-read-scan", "windows-e2e"]),
                              ("scripts/local-checks.py", ["cross-read-scan", "windows-e2e"]),
+                             ("scripts/windows-spec-imports.txt", ["cross-read-scan", "windows-e2e"]),
                              ("scripts/tests/test_desktop_tests.py", ["cross-read-scan", "desktop"]),
                              ("scripts/tests/desktop_vm_fixture.py", ["cross-read-scan", "desktop"]),
                              ("scripts/tests/test_x.py", []),
@@ -2665,7 +2829,8 @@ class GitPlanTests(unittest.TestCase):
                 "scripts/x": True, "scripts/e2e/ci-plan.py": True, "scripts/tests-old/x": True, "scripts/Tests/x": True,
                 "scripts/testsX/x": True, "scripts/tests": True, "Scripts/x": True, "Scripts/tests/x": True,
                 "scripts/CI-plan.py": True, "scripts/tests/x": False, "scripts/ci-plan.py": False,
-                "scripts/local-checks.py": False, "scripts/record-ci-validation.py": True,
+                "scripts/local-checks.py": False, "scripts/windows-spec-imports.txt": False,
+                "scripts/Windows-spec-imports.txt": True, "scripts/record-ci-validation.py": True,
                 "scripts/Record-ci-validation.py": True, "cli/scripts/x": False,
                 "Makefile": True, "makefile": True, "MAKEFILE": True, "GNUmakefile": True, "os/Makefile": False,
                 ".github/workflows/x.yml": True, ".github/actions/a/action.yml": True,
@@ -3541,6 +3706,7 @@ class MainPlannerTests(unittest.TestCase):
         (self.root / "scripts/ci-plan.py").write_text(planner_source)
         (self.root / "scripts/record-ci-validation.py").write_text((scripts / "record-ci-validation.py").read_text())
         (self.root / "scripts/local-checks.py").write_text((scripts / "local-checks.py").read_text())
+        (self.root / "scripts/windows-spec-imports.txt").write_text((scripts / "windows-spec-imports.txt").read_text())
         self.git("add", "-A")
         self.git("commit", "-qm", "main")
         return self.git("rev-parse", "HEAD")
@@ -3835,8 +4001,8 @@ class FullCheckoutTests(unittest.TestCase):
              "SelectionTests.test_every_path_the_app_eval_covers_is_in_the_checkout",
              "SelectionTests.test_the_harness_the_app_eval_files_run_runs_them",
              "SelectionTests.test_what_the_windows_e2e_harness_imports_is_listed",
-             "SelectionTests.test_what_the_windows_folder_specs_import_runs_windows_e2e",
-             "SelectionTests.test_every_windows_folder_spec_import_listed_is_one_only_the_list_selects",
+             "SelectionTests.test_what_the_windows_specs_import_is_listed_unless_another_rule_runs_windows_e2e",
+             "SelectionTests.test_every_module_a_windows_spec_tests_but_does_not_import_is_named",
              "SelectionTests.test_what_the_store_pipe_test_imports_is_listed",
              "SelectionTests.test_every_declared_input_exists",
              "SelectionTests.test_the_files_directories_list_harness_from_select_the_website_suite",
