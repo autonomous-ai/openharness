@@ -71,7 +71,7 @@ describe.skipIf(!resolveBinaryOnPath('tmux'))('a pane respawned in place under a
 
   for (const view of [
     { name: 'a window on this computer', connId: 'local:window', loopback: true, compression: ['none'] },
-    { name: 'a phone over the relay', connId: 'relay:phone', loopback: false, compression: ['zlib'] },
+    { name: 'a remote view (zlib)', connId: 'remote:view', loopback: false, compression: ['zlib'] },
   ]) {
     it(`gives ${view.name} one keyframe of the new screen, and what follows it draws exactly tmux's`, async () => {
       const paneId = await tmux.run('new-session', '-d', '-P', '-F', '#{pane_id}', '-s', 'agent', '-x', String(COLS), '-y', String(ROWS),

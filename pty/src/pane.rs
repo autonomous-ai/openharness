@@ -1907,6 +1907,55 @@ mod tests {
         assert!(pane.capture(None, false).0.starts_with("second"));
     }
 
+    /// A child killed in the alternate screen with its modes on (Claude Code's fullscreen view): the next one starts on
+    /// the normal screen with them off, as tmux's respawn leaves it, in the grid and in the bytes every stream draws (#5842).
+    #[test]
+    fn a_fresh_console_frame_leaves_the_alternate_screen_and_the_modes_the_last_child_set() {
+        let (tx, rx) = channel();
+        let modes = "\\033[?1049h\\033[?1000h\\033[?1002h\\033[?1003h\\033[?1005h\\033[?1006h\\033[?1004h\\033[?2004h\
+                     \\033[?25l\\033[?1h\\033=\\033[4h\\033[?6h\\033[?7l\\033[2;5r\\033[31m";
+        let script = format!("printf 'main\\n{modes}ALT'");
+        let pane = Pane::spawn("%16".into(), sh(&script), 1000, tx).unwrap();
+        assert!(wait_for(&rx, |e| matches!(e, PaneEvent::Exited { .. })));
+        assert!(
+            pane.mode()
+                .contains(TermMode::ALT_SCREEN | TermMode::MOUSE_MOTION)
+        );
+        let (_, seq) = pane.capture(None, false);
+        pane.draw_from_host(FRESH_CONSOLE);
+        let set = pane.mode();
+        let off = TermMode::ALT_SCREEN
+            | TermMode::MOUSE_MODE
+            | TermMode::UTF8_MOUSE
+            | TermMode::SGR_MOUSE
+            | TermMode::FOCUS_IN_OUT
+            | TermMode::BRACKETED_PASTE
+            | TermMode::APP_CURSOR
+            | TermMode::APP_KEYPAD
+            | TermMode::INSERT
+            | TermMode::ORIGIN;
+        assert!(!set.intersects(off), "{set:?}");
+        assert!(
+            set.contains(TermMode::SHOW_CURSOR | TermMode::LINE_WRAP),
+            "{set:?}"
+        );
+        let (all, _) = pane.capture(Some(100), false);
+        assert!(all.contains("main") && !all.contains("ALT"), "{all:?}");
+        assert!(wait_for(
+            &rx,
+            |e| matches!(e, PaneEvent::Output { seq: s, bytes } if *s == seq + 1 && &bytes[..] == FRESH_CONSOLE)
+        ));
+        // Drawn at the top left in the default colours, with no scroll region left to hold it.
+        pane.draw_from_host(b"next\r\n1\r\n2\r\n3\r\n4\r\n5\r\n6");
+        let (visible, _) = pane.capture(None, false);
+        assert!(visible.starts_with("next\n1\n2\n3\n4\n5\n6"), "{visible:?}");
+        let (styled, _) = pane.capture(None, true);
+        assert!(
+            !styled.contains("\x1b[31m") && !styled.contains("\x1b[0;31m"),
+            "{styled:?}"
+        );
+    }
+
     /// Its start ends as the wait for it does: one of the two has the process, never neither.
     #[test]
     fn a_process_that_starts_as_its_pane_gives_up_is_the_panes() {
