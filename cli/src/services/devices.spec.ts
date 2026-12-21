@@ -19533,8 +19533,11 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       asked(port)
       await vi.advanceTimersByTimeAsync(10 * MINUTE)
       expect(keys()).toEqual(['q:h9', 'q:h1'])
-      void seen.host.watching!(true)
+      // The 2 minutes count from the reads' end, whenever it comes: the test waits for them, not for a time.
+      const reads = seen.host.watching!(true)
       setTimeout(release, 1_000)
+      await vi.advanceTimersByTimeAsync(1_000)
+      await reads
       await vi.advanceTimersByTimeAsync(MINUTE)
       // A change within the 2 minutes writes the entry still waiting.
       asked(port, 'q_0d4f8b37')
@@ -19555,7 +19558,8 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           first()
         }
         if (viewFirst) view()
-        void seen.host.watching!(true)
+        // Its reads ended, whenever the disk lets them: the 2 minutes may count from them (#5790).
+        await seen.host.watching!(true)
         await vi.advanceTimersByTimeAsync(10 * MINUTE)
         asked(port)
         await vi.advanceTimersByTimeAsync(1_000)
