@@ -2342,6 +2342,26 @@ describe('a turn the core followed when Harness started a new engine under it', 
     expect(vi.mocked(restored.run.deps.emit).mock.calls.filter((call) => call[2]?.resumed)).toEqual([])
   })
 
+  // Claude Code's, read in this process: its parser takes the end, or the end and the next prompt, while the attach
+  // waits on the profile's config. Told, the old start went out after the new one's.
+  it.each(['ended', 'ended, and the next prompt began'])('claude: announces no start for a turn that %s while it was attached', async (after) => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    let parser: ReturnType<NonNullable<ReturnType<AttachDeps['liveFor']>>['create']> | undefined
+    const wrapped: AttachDeps['liveFor'] = (name) => {
+      const real = liveFor(name)!
+      return { ...real, create: (s) => (parser = real.create(s)) }
+    }
+    const { run, s } = relaunched('claude', [CLAUDE_PROMPT], { liveFor: wrapped }, false)
+    vi.mocked(run.deps.runtimeProfiles.ingestConfig).mockImplementationOnce(async () => {
+      parser!.closeTurn('hook')
+      if (after !== 'ended') expect(parser!.ingest(JSON.stringify({ ...CLAUDE_PROMPT, uuid: 'u2', message: { role: 'user', content: 'next' } })).events)
+        .toContainEqual(expect.objectContaining({ type: 'turn_started' }))
+      return false
+    })
+    await run.attach.attachSession(s)
+    expect(vi.mocked(run.deps.emit).mock.calls.filter((call) => call[2]?.resumed)).toEqual([])
+  })
+
   it('tells no end for a turn that ended before the restart, for an idle agent, a resume or a restore', async () => {
     vi.spyOn(console, 'log').mockImplementation(() => {})
     for (const lines of [[{ events: [started('old')], open: true }], FINISHED]) {

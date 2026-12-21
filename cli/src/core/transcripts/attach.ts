@@ -324,6 +324,8 @@ export function createAttach({
       || (session.engine === 'cursor' && replayCursorFromStart))
     const historyEvents: LiveEvent[] = []
     let historyTurnOpen = false
+    /** The turn the history left open, as the session's reader names it. */
+    let historyTurn: string | undefined
     let historyExplicitlyClosed = false
     let historySuperseded = false
     let historyCurrent: (() => boolean) | undefined
@@ -436,6 +438,7 @@ export function createAttach({
       fromEnd = { next: prepared.page.cursor.offset, records: prepared.records, content: prepared.content }
       handover.next = fromEnd.next
       historyTurnOpen = !live && prepared.state.handle.turnOpen
+      historyTurn = prepared.state.handle.snapshot().identity
       historyExplicitlyClosed = !!prepared.page.cursor.closed
       if (prepared.page.lastStarted) historyEvents.push(prepared.page.lastStarted)
     } else if (session.transcriptPath && fromEndFold) {
@@ -470,6 +473,7 @@ export function createAttach({
       catch { return keepLiveNormalizer('could not read its runtime profile') }
       fromEnd = read
       historyTurnOpen = take(stream.finish())
+      historyTurn = parser!.snapshot().identity
       console.log(`[agent] ${sid(session.agentId)} read the transcript from its end · turn @${read.turnFrom} · profile @${read.profileFrom} · ${read.end} bytes${handover.hold ? ' · took over its tail' : ''}`)
     }
     // An engine without a reader from the end folds its transcript from the start, bounded: one huge
@@ -553,7 +557,10 @@ export function createAttach({
       if (replacement) recoveryInstall = () => replacement.commit(recoveryPlan!, prepared!.state.handle)
       else publish()
     } else if (parser) {
-      if (!fromEnd) historyTurnOpen = fold((line) => parser.ingest(line).events, () => parser.turnOpen)
+      if (!fromEnd) {
+        historyTurnOpen = fold((line) => parser.ingest(line).events, () => parser.turnOpen)
+        historyTurn = parser.snapshot().identity
+      }
       const install = () => { liveParsers.set(session.sessionId, parser); return true }
       if (replacement) recoveryInstall = () => replacement.commit(recoveryPlan!, parser)
       else if (profileHydration?.commitWith) {
@@ -561,6 +568,7 @@ export function createAttach({
       } else { install(); profileHydration?.commit() }
     } else if (opened) {
       historyTurnOpen = opened.historyTurnOpen && !opened.abandoned
+      historyTurn = opened.turn.identity
       if (opened.lastStarted) historyEvents.push(opened.lastStarted)
       if (opened.lastEnded) historyEvents.push({ type: 'turn_ended', payload: opened.lastEnded.aborted ? { aborted: true } : {} })
       for (const event of opened.initial) initialEvents.push(event)
@@ -693,14 +701,15 @@ export function createAttach({
     // Nor for a turn left open before a new engine was started on the conversation (a resume, or a restore
     // that rebuilt the pane): that turn died with the engine before, and announcing it showed the
     // interrupted message starting anew (core/transcripts/relaunch.ts).
-    // Nor for one whose end reached the core while this attach ran: the stream that reads the session now has it closed,
-    // and a start told after its end showed a finished agent working (e2e/nodeFollowsPin.e2e.ts).
-    const stillOpen = (opened ? others.get(session.sessionId) : liveParsers.get(session.sessionId))?.turnOpen !== false
-    if (!session.interpretationHold && !historySuperseded && historyTurnOpen && stillOpen && !handover.hold && !abandonedHistory) {
-      const opened = historyEvents.findLast((event) => event.type === 'turn_started')
-      if (opened) {
+    // Nor once the reader of the session has moved past that turn while this attach ran: its end, or its end and the next
+    // prompt, already went out, and the start told after them showed a finished agent working (e2e/nodeFollowsPin.e2e.ts).
+    const now = opened ? others.get(session.sessionId)?.turn : liveParsers.get(session.sessionId)?.snapshot()
+    const stillThatTurn = !now || (now.turnOpen && now.identity === historyTurn)
+    if (!session.interpretationHold && !historySuperseded && historyTurnOpen && stillThatTurn && !handover.hold && !abandonedHistory) {
+      const start = historyEvents.findLast((event) => event.type === 'turn_started')
+      if (start) {
         console.log(`[agent] ${sid(session.agentId)} resumed the turn already open at attach`)
-        emit(session.sessionId, [opened], { resumed: true })
+        emit(session.sessionId, [start], { resumed: true })
       }
     }
     // Watch this pane for a question from ATTACH, not only from the next turn_started.
