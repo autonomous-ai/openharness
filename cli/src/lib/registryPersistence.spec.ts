@@ -442,15 +442,42 @@ describe('a release renames the lock aside, then removes that folder', () => {
     expect(lockEntries()).toEqual([])
   })
 
-  it('a lock replaced just before the release renames it is not left without its owner', async () => {
+  // Between the release's last look and its move, another writer freed the lock and published its own: the move takes
+  // that live writer's lock, which then fails its write as "ownership changed" (a core's first write: safe mode).
+  it('a lock replaced just before the release renames it stays, whole, with its owner', async () => {
     let replaced = false
-    const violations: string[] = []
     interleave.rename = from => { if (from === lock && !replaced) { replaced = true; replace() } }
-    interleave.remove = path => { if (existsSync(lock) && !existsSync(owner)) violations.push(basename(path)) }
     expect(await registryFileLock(directory, deadline(), async () => 'held')).toBe('held')
     expect(replaced).toBe(true)
-    expect(violations).toEqual([])
-    expect(!existsSync(lock) || existsSync(owner)).toBe(true)
+    expect(JSON.parse(readFileSync(owner, 'utf8')).token).toBe('replacement-owner')
+    expect(lines()).toEqual([])
+    expect(lockEntries()).toEqual(['registry.json.lock'])
+  })
+
+  it("a dead owner's lock another writer took over just before the move is left to that writer", async () => {
+    mkdirSync(lock, { mode: 0o700 })
+    publish('dead-owner', 2_147_483_647)
+    let replaced = false
+    interleave.rename = from => { if (from === lock && !replaced) { replaced = true; replace() } }
+    const apply = vi.fn(async () => {})
+    expect(await registryFileLock(directory, deadline(300), apply).catch(error => error)).toBeInstanceOf(Error)
+    expect(replaced).toBe(true)
+    expect(apply).not.toHaveBeenCalled()
+    expect(JSON.parse(readFileSync(owner, 'utf8')).token).toBe('replacement-owner')
+    expect(lockEntries()).toEqual(['registry.json.lock'])
+  })
+
+  it('a lock moved aside by that race that cannot go back, a third lock being there, is named once', async () => {
+    let replaced = false
+    interleave.rename = (from, to) => {
+      if (from === lock && !replaced) { replaced = true; replace() }
+      else if (replaced && to === lock) { mkdirSync(lock, { mode: 0o700 }); publish('third-owner') }
+    }
+    expect(await registryFileLock(directory, deadline(), async () => 'held')).toBe('held')
+    expect(lines()).toEqual([expect.stringMatching(/^\[registry\] another writer's lock left aside · (ENOTEMPTY|EEXIST|EPERM)$/)])
+    expect(JSON.parse(readFileSync(owner, 'utf8')).token).toBe('third-owner')
+    expect(lockEntries()).toEqual(expect.arrayContaining(['registry.json.lock']))
+    expect(lockEntries()).toHaveLength(2)
   })
 
   it('a renamed lock that Windows holds for a moment is removed on a later try', async () => {
