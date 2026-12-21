@@ -127,12 +127,15 @@ describe('how the core admits a Hermes session and learns its home', () => {
 
     const registered: unknown[] = []
     const logs: string[] = []
+    // Per agent, the reason its delivery is held, as the core tells a client.
+    const holding = new Map<string, string>()
     const log = vi.spyOn(console, 'log').mockImplementation((...args: unknown[]) => { logs.push(args.map(String).join(' ')) })
     let server: Server | null = null
     try {
       const started = await m.hookServer.startHookServer(0, {
         onRegistered: (entry) => { registered.push({ sessionId: entry.sessionId, engine: entry.engine, hermesHome: entry.hermesHome ?? null }) },
         onSessionEnd: () => {},
+        onAdmissionHeld: (agentId, reason) => { if (reason === undefined) holding.delete(agentId); else holding.set(agentId, reason) },
       // This spec fakes the platform, so the real lookup of who is calling cannot run (lib/peerAccount.spec.ts tests it).
       }, { peerAccount: async () => true })
       server = started.server
@@ -151,6 +154,9 @@ describe('how the core admits a Hermes session and learns its home', () => {
       ] as const
       let pane = 0
       for (const [label, sessionId] of cases) {
+        // A case's log is its own only if no earlier delivery is still held: a held one retries each second and logs
+        // again when its reason changes, under the same 8-character id (#5872).
+        expect([...holding.keys()], label).toEqual([])
         if (label === 'one whose candidate store cannot be read') {
           // Added only after the existing cases; preserve their former inputs and outcomes.
           // Invalid SQLite bytes are unreadable on every host, including privileged CI users.
