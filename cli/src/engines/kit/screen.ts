@@ -71,8 +71,10 @@ export function teamHold(engine: AgentEngine, capture: string, pane: PaneInspect
   const tail = lines.slice(-15).join('\n')
   if (!allowBusy && ESC_TO_INTERRUPT.test(tail)) return 'team_waiting_idle'
   // Claude Code's wait for a limit's reset holds a teammate's message, though its engine takes typing at work: typed there,
-  // the message would end that wait and run on the limited account.
-  if (LIMIT_WAIT.test(tail)) return 'team_waiting_idle'
+  // the message would end that wait and run on the limited account. A hold of its own, as no turn runs: read as
+  // `team_waiting_idle`, the close's inspection called the agent `unknown`, and a real run's account switch at the limit
+  // was refused `busy` (#5661).
+  if (LIMIT_WAIT.test(tail)) return 'team_waiting_limit'
   // These composers permit an empty first line followed by a multiline human draft.
   // The general profile inspector only needs the first line; team delivery needs every line.
   if (['claude', 'codex', 'cursor', 'hermes'].includes(engine)) {
