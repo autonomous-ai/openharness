@@ -293,6 +293,24 @@ describe('VoiceStream: when the stream fails', () => {
     expect(streamLine(lines)).toEqual([expect.stringMatching(new RegExp(` end=batch kind=${code === 'SOMETHING_NEW' ? 'unknown' : code}$`))])
   })
 
+  it('confirmed words without end: close, and the turn is the batch path\'s words of the whole recording alone', async () => {
+    const { stream, peer, push, calls, lines } = await setup()
+    const p = await peer()
+    p.ready()
+    push(hum(2, 3000))
+    // 68 KB of them, in the backend's largest results.
+    for (let i = 0; i < 17; i++) p.partial('w'.repeat(4_000), true, 0, 1)
+    await vi.waitFor(() => expect(p.types()).toEqual(['close']))
+    push(hum(1, 2000))
+    const finished = stream.finish()
+    expect(calls).toHaveLength(1)
+    expect(calls[0]!.pcm).toEqual(Buffer.concat([hum(2, 3000), hum(1, 2000)]))
+    calls[0]!.resolve('fix the login screen')
+    await expect(finished).resolves.toBe('fix the login screen')
+    stream.abort()
+    expect(streamLine(lines)).toEqual([expect.stringMatching(/ end=batch kind=unknown$/)])
+  })
+
   it('no done 2.5 s after the end: close, the batch path from the last confirmed word, a late done ignored', async () => {
     const { stream, peer, push, calls, fire, tick, heard, lines } = await setup()
     const p = await peer()
