@@ -137,6 +137,8 @@ const signIn = (folder: string, account: Record<string, unknown> = { email: EMAI
 const signedIn = (folder: string): boolean => existsSync(join(folder, 'fake-account.json'))
 /** What the person has in System default, of each engine. */
 const INSTRUCTIONS = { claude: 'CLAUDE.md', codex: 'AGENTS.md' }
+/** What they say in an account: Claude Code's imports the person's own (#5844). */
+const SAID = { claude: '@~/.claude/CLAUDE.md\n', codex: 'Be short.' }
 function hasSetup(): void {
   for (const engine of ENGINES) {
     mkdirSync(join(home, `.${engine}`), { recursive: true })
@@ -196,7 +198,7 @@ describe('a folder made', () => {
     expect(added(engine)).toEqual([(answer as { account: Account }).account])
     expect(there(engine)).toEqual(['1', '2'])
     if (process.platform !== 'win32') expect(statSync(folder).mode & 0o777).toBe(0o700)
-    expect(readFileSync(join(folder, INSTRUCTIONS[engine]), 'utf8')).toBe('Be short.')
+    expect(readFileSync(join(folder, INSTRUCTIONS[engine]), 'utf8')).toBe(SAID[engine])
     expect([started, asked.mock.calls]).toEqual([[], []])
   })
 
@@ -235,7 +237,7 @@ describe('a folder made', () => {
       const answer = await folders().make('claude', 'one')
       expect(answer).toMatchObject({ account: { home: join(places('claude'), '1'), made: true, number: 1 } })
       expect([there('claude'), added('claude').length]).toEqual([['1'], 1])
-      expect(readFileSync(join(places('claude'), '1', 'CLAUDE.md'), 'utf8')).toBe('Be short.')
+      expect(readFileSync(join(places('claude'), '1', 'CLAUDE.md'), 'utf8')).toBe(SAID.claude)
     })
   })
 
