@@ -49,6 +49,14 @@ it('a lock let go during the wait is taken, and its release leaves the folder as
   expect(readdirSync(directory)).toEqual([])
 })
 
+it("a dead owner's lock is taken at once, and its release and the writer's own leave the folder as it was", async () => {
+  mkdirSync(lock, { mode: 0o700 })
+  // No process has this pid on any platform.
+  writeFileSync(join(lock, 'owner.json'), JSON.stringify({ pid: 2_147_483_647, startMarker: '', token: 'dead' }), { mode: 0o600 })
+  expect(await registryFileLock(directory, deadline(), async () => readdirSync(directory))).toEqual(['registry.json.lock'])
+  expect(readdirSync(directory)).toEqual([])
+})
+
 it('an empty lock folder is not replaced', async () => {
   mkdirSync(lock, { mode: 0o700 })
   const before = lstatSync(lock, { bigint: true }).ino
