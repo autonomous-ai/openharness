@@ -222,11 +222,12 @@ export const TOOLS: Tool[] = [
   },
   {
     name: 'harness_switch',
-    description: 'Move a Claude Code agent to another of the person\'s accounts on its machine, in the same pane and conversation; Codex agents can\'t be switched yet. Use it for an agent at its limit, or for yourself before heavy work your account has no room for; pick an account with room from harness_accounts. It answers how it ended; for an agent still working, harness_wait tells you. Leave name out for yourself: it happens when this turn ends, then you are told to go on. Never switch back and forth. A refusal is final.',
+    description: 'Move a Claude Code agent to another of the person\'s accounts on its machine, in the same pane and conversation; Codex agents can\'t be switched yet. Use it for an agent at its limit, or for yourself before heavy work your account has no room for; pick an account with room from harness_accounts. It answers how it ended; for an agent still working, harness_wait tells you. Leave name out for yourself: it happens when this turn ends, then you are told to go on. With now, another agent\'s turn and background commands are stopped to switch it at once, and it waits for a message. Never switch back and forth. A refusal is final.',
     inputSchema: schema({
       account: { type: 'string', description: 'The account\'s label from harness_accounts, never an email.' },
       name: { type: 'string', description: 'The harness to move. Left out: you.' },
       machine: ON_MACHINE,
+      now: { type: 'boolean', description: 'Stop its turn and its background commands to switch it at once. Not for yourself.' },
     }, ['account']),
     // It ends nothing, and asked twice it moves once. Said so, Codex does not ask, as of harness_start.
     annotations: { destructiveHint: false, idempotentHint: true, openWorldHint: false },
@@ -234,7 +235,8 @@ export const TOOLS: Tool[] = [
       // With no name the verb moves the caller, so one that is no name, or would be read as an option, is the empty name,
       // which no harness has.
       const name = str(a.name)
-      return ['switch', ...(a.name === undefined ? [] : [name.startsWith('--') ? '' : name]), '--account', str(a.account), ...given('--machine', a.machine)]
+      return ['switch', ...(a.name === undefined ? [] : [name.startsWith('--') ? '' : name]), '--account', str(a.account), ...given('--machine', a.machine),
+        ...(a.now === true ? ['--now'] : [])]
     },
   },
   {

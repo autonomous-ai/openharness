@@ -16,10 +16,11 @@ import { AgentClientError } from './daemon.js'
 import type { Frame } from './model.js'
 import type { NextStep } from './next.js'
 
-export const SWITCH_USAGE = `Usage: harness switch [<name>] --account <label> [--machine <name>] [--json]
+export const SWITCH_USAGE = `Usage: harness switch [<name>] --account <label> [--now] [--machine <name>] [--json]
 
 Moves a Claude Code agent to another of the person's accounts on its machine: same pane, same conversation. With no
 name, you: it happens when this turn ends. Labels: harness accounts. Codex agents can't be switched yet.
+--now stops another agent's turn, and its background commands, to switch it at once; it then waits for a message.
 Anthropic or OpenAI may see moving at a limit as avoiding it, and lock an account.`
 
 /** The service holds its answer 25 s at most, and the core waits 30 s for it. */
@@ -35,6 +36,8 @@ interface Said {
   /** Why not. */
   code?: string
   next?: NextStep[]
+  /** What `--now` stopped: the turn, the background commands, and those of them that ran on. */
+  stopped?: { stoppedTurn: true; commands?: number; survivors?: number }
 }
 
 /** What a line is made of: [name] is the agent's, [to] a label, or null where the answer has none. */
@@ -127,8 +130,8 @@ export const SAID_AS = new Map([['OWNER_REQUIRED', 'NOT_YOURS'], ['GUEST_NOT_ALL
 
 export function switchCommand(argv: readonly string[], deps: ClientDeps = {}): Promise<number> {
   return run(SWITCH_USAGE, deps, wantsJson, argv, async (s) => {
-    const { names, flags, machine } = words(argv, { '--account': 'value', '--json': 'flag' })
-    const label = String(flags.get('--account') ?? '').trim(), json = flags.has('--json')
+    const { names, flags, machine } = words(argv, { '--account': 'value', '--now': 'flag', '--json': 'flag' })
+    const label = String(flags.get('--account') ?? '').trim(), json = flags.has('--json'), now = flags.has('--now')
     if (names.length > 1) throw new UsageError('Switch one harness at a time.')
     if (!label) throw new UsageError('Name the account: --account <label>.')
     if (label.includes('@')) {
@@ -147,7 +150,10 @@ export function switchCommand(argv: readonly string[], deps: ClientDeps = {}): P
       if (o.orphan) throw new AgentClientError('NOT_YOURS', ORPHAN, 'ORPHAN')
       t = names.length ? await target(s, o, names[0], away) : own!
       const self = !!own && t.machineId === own.machineId && t.frame.id === own.frame.id
-      return say(s, json, await asked(s, t, { label, by: o.caller ? 'agent' : 'tap', ...(self ? { self } : {}) }, commandsFor(s, t, names[0], away)))
+      // Its own turn is the one that asks: it would stop the very command that asked.
+      if (self && now) return say(s, json, { agent: nameOf(t), result: 'refused', code: 'NOW_ON_SELF', line: NOW_ON_SELF })
+      const want = { label, by: o.caller ? 'agent' as const : 'tap' as const, ...(self ? { self } : {}), ...(now ? { now } : {}) }
+      return say(s, json, await asked(s, t, want, commandsFor(s, t, names[0], away)))
     } finally { if (t?.remote) t.daemon.close(); o.daemon.close() }
   })
 }
@@ -189,7 +195,16 @@ export const accountOption = (label: string | null): Command => label === null ?
 export const startOn = (env: NodeJS.ProcessEnv, engine: string, label: string, there: readonly Command[]): string =>
   optioned(env, 'new', '', [{ flag: engine, arg: `agent: ${JSON.stringify(engine)}` }, accountOption(label), ...there])
 
-async function asked(s: Setup, t: Target, want: { label: string; by: 'agent' | 'tap'; self?: true }, { command, there }: ReturnType<typeof commandsFor>): Promise<Said> {
+const NOW_ON_SELF = '--now is for another agent: your own switch happens when your turn ends.'
+
+/** What `--now` stopped, as the answer says it. Null: it stopped no turn, as of one at rest by then. */
+function stoppedIn({ stoppedTurn, commands, survivors }: Record<string, unknown>): Said['stopped'] | null {
+  if (stoppedTurn !== true) return null
+  const stopped = positive(commands), left = positive(survivors)
+  return { stoppedTurn, ...(stopped ? { commands: stopped } : {}), ...(left ? { survivors: left } : {}) }
+}
+
+async function asked(s: Setup, t: Target, want: { label: string; by: 'agent' | 'tap'; self?: true; now?: true }, { command, there }: ReturnType<typeof commandsFor>): Promise<Said> {
   const name = nameOf(t)
   // Its machine has no agent of that id to be asked about.
   const answer: Record<string, unknown> = t.frame.location === 'cloud' ? { error: 'NO_ACCOUNTS' }
@@ -207,7 +222,16 @@ async function asked(s: Setup, t: Target, want: { label: string; by: 'agent' | '
     switch (state) {
       case 'waiting': return { ...its, result: 'waiting', next, line: `${name} switches to ${account} when its turn ends, within 30 minutes. ${hear}` }
       case 'moving': return { ...its, result: 'switching', next, line: `${name} is still switching to ${account}. ${hear}` }
-      case 'done': return { ...its, result: 'switched', line: `${name} is on ${account} now, same conversation.` }
+      case 'done': {
+        const stopped = stoppedIn(answer)
+        if (!stopped) return { ...its, result: 'switched', line: `${name} is on ${account} now, same conversation.` }
+        const { commands, survivors } = stopped
+        return { ...its, result: 'switched', stopped, line: [
+          `${name}: stopped its turn, now on ${account} · same conversation${commands ? ` · stopped ${counted(commands, 'command')}` : ''}`,
+          '  It waits; send it a message to go on.',
+          ...survivors ? [`  ${counted(survivors, 'command')} didn't stop.`] : [],
+        ].join('\n') }
+      }
       case 'already': return { ...its, result: 'already_there', line: `${name} is already on ${account}.` }
     }
   }
@@ -226,9 +250,9 @@ const isRefusal = (code: string): code is keyof typeof REFUSALS => Object.hasOwn
 /** Another machine's word is taken for a label only where it can be one. */
 export const labelIn = (value: unknown): string | null => typeof value === 'string' && isName(value) && !value.includes('@') ? value : null
 
-function say(s: Setup, json: boolean, { agent, result, line, from = null, account = null, code, next }: Said): number {
-  if (json) s.out(JSON.stringify({ agent, result, from, account, ...(code ? { code, detail: line } : {}), ...(next ? { next } : {}) }))
+function say(s: Setup, json: boolean, { agent, result, line, from = null, account = null, code, next, stopped }: Said): number {
+  if (json) s.out(JSON.stringify({ agent, result, from, account, ...stopped, ...(code ? { code, detail: line } : {}), ...(next ? { next } : {}) }))
   else (code ? s.err : s.out)(line)
   if (!code) return EXIT.ok
-  return code === 'NOT_IN_PANE' ? EXIT.usage : REFUSED_CODES.has(code) ? EXIT.refused : EXIT.failed
+  return code === 'NOT_IN_PANE' || code === 'NOW_ON_SELF' ? EXIT.usage : REFUSED_CODES.has(code) ? EXIT.refused : EXIT.failed
 }

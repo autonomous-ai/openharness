@@ -4,13 +4,14 @@
  * and conversation on the other account; and each way a switch ends without that, with nothing closed or lost. Every account
  * is made up.
  */
+import { spawn } from 'node:child_process'
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, afterEach, beforeEach, describe, expect, it, onTestFailed } from 'vitest'
 import { sid } from '../src/lib/log.js'
 import { AccountAgent, AccountsDaemon, GO_ON, losesConversations, refuses, type Json, type TestAccount } from './harness/accounts.js'
 import type { Frame } from './harness/client.js'
-import { IsolatedDaemon, until } from './harness/daemon.js'
+import { IsolatedDaemon, sourcesCli, until } from './harness/daemon.js'
 import { copyNow, holdPaste, holdStart, refuseResumes, type HomeEngine } from './harness/movedHomes.js'
 
 const ACCOUNT_SCREEN = 'This session belongs to another account'
@@ -524,6 +525,73 @@ describe('claude: an agent goes on under another account', () => {
     await runsOn(agent, a, before)
     await agent.turn('after it')
     expect([agent.said(a, 'after it'), agent.said(b, 'after it'), agent.said(a, GO_ON)]).toEqual([1, 0, 1])
+  })
+})
+
+describe('claude: Now, for an agent whose turn goes on (#5869)', () => {
+  /** `harness switch` as the person runs it in a terminal of their own: its exit code and what it printed. */
+  const harness = (...args: string[]): Promise<{ code: number; out: string; err: string }> => new Promise((resolve) => {
+    const { TMUX: _, TMUX_PANE: __, ...env } = on!.d.env
+    const child = spawn(process.execPath, [...sourcesCli(), ...args], { env, stdio: ['ignore', 'pipe', 'pipe'] })
+    let out = '', err = ''
+    child.stdout.on('data', (chunk) => { out += chunk })
+    child.stderr.on('data', (chunk) => { err += chunk })
+    child.on('close', (code) => { resolve({ code: code ?? -1, out: out.trim(), err: err.trim() }) })
+  })
+  /** The Escs the fake Claude Code took, of every engine of this daemon (fakeEngine.mjs notes each in `interrupts`). */
+  const escapes = (): number => {
+    const file = join(on!.d.engineConfig.root, 'interrupts')
+    return existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter((line) => line.startsWith('Escape ')).length : 0
+  }
+  /** The switches that ended, as the accounts service logs each once. */
+  const ends = (from: number): number => (on!.d.log().slice(from).match(/\[accounts\] claude switch · (?:tap|agent|auto) · (?:done|went_back|refused|server_refused|no_account)\b/g) ?? []).length
+  async function named(account: TestAccount, name: string): Promise<TestAccount> {
+    const { error } = await on!.client.request('accounts_update', { engine: 'claude', action: 'rename', id: account.id, name })
+    if (error) throw new Error(`accounts_update: ${error}`)
+    return account
+  }
+  /** On `Personal` beside `Work`, with a background command that runs until the test ends it, in a turn that goes on. */
+  async function atWork(): Promise<{ a: TestAccount; b: TestAccount; agent: AccountAgent; before: Json; pid: number; release: string }> {
+    const a = await named(await on!.account('claude'), 'Personal'), b = await named(await on!.account('claude'), 'Work')
+    const agent = await AccountAgent.begin(on!, a, 'reviewer'), before = await agent.row(), release = join(on!.d.root, `${agent.id}.release`)
+    await agent.turn(`!background echo $$ > "${release}.pid"; while [ ! -e "${release}" ]; do sleep 0.2; done`)
+    const pid = await until('the command', () => existsSync(`${release}.pid`) && Number(readFileSync(`${release}.pid`, 'utf8')))
+    agent.send('!holdtool step 1')
+    await until('its turn', () => agent.said(a, '!holdtool step 1') === 1, 30_000, 20)
+    return { a, b, agent, before, pid, release }
+  }
+  const STOPPED = 'reviewer: stopped its turn, now on Work · same conversation · stopped 1 command\n  It waits; send it a message to go on.'
+
+  it('harness switch --now: one Esc, the stopped turn on the new account whole, no new turn, and the command gone', async () => {
+    const { b, agent, before, pid, release } = await atWork(), pressed = escapes(), from = on!.d.log().length
+    try {
+      expect(await harness('switch', 'reviewer', '--account', 'Work', '--now')).toEqual({ code: 0, out: STOPPED, err: '' })
+      expect([escapes() - pressed, ends(from)]).toEqual([1, 1])
+      await runsOn(agent, b, before)
+      const moved = readFileSync(agent.transcript(b)!, 'utf8')
+      for (const kept of ['!holdtool step 1', '[Request interrupted by user for tool use]', '[Request interrupted by user]']) expect(moved).toContain(kept)
+      expect(IsolatedDaemon.alive(pid)).toBe(false)
+      // It waits for the person: nothing was typed for it, and no turn began.
+      expect([agent.said(b, GO_ON), (await agent.row()).activity?.state]).toEqual([0, 'idle'])
+      await agent.turn('after it')
+      expect(agent.said(b, 'after it')).toBe(1)
+    } finally { writeFileSync(release, '') }
+  })
+
+  it("the row's Now and harness switch --now together: one Esc, one switch", async () => {
+    const { b, agent, before, release } = await atWork()
+    try {
+      const { answer, mark } = await agent.tap({ to: b.id })
+      expect(answer.error).toBeUndefined()
+      expect(await agent.shows('waiting', mark)).toEqual({ show: 'waiting', from: agent.a.id, to: b.id, commands: 1 })
+      const pressed = escapes(), from = on!.d.log().length
+      const [tapped, typed] = await Promise.all([agent.tap({ action: 'now', mayEnd: 1 }), harness('switch', 'reviewer', '--account', 'Work', '--now')])
+      expect(tapped.answer).toEqual({ ok: true })
+      expect(typed).toEqual({ code: 0, out: STOPPED, err: '' })
+      expect(await agent.shows('moved', mark)).toEqual({ show: 'moved', from: agent.a.id, to: b.id, stoppedTurn: true, commands: 1 })
+      expect([escapes() - pressed, ends(from)]).toEqual([1, 1])
+      await runsOn(agent, b, before)
+    } finally { writeFileSync(release, '') }
   })
 })
 
