@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { inspect } from 'node:util'
@@ -340,6 +341,29 @@ describe('Harness\'s own hooks and permission rules', () => {
 const theirFile = () => join(person, '.claude.json')
 const servers = (mcpServers: Json) => write(theirFile(), { mcpServers })
 const ownFile = () => join(home, '.claude.json')
+
+// Two agents on two accounts in one project at once: both accounts have the one setup, and what an agent writes into a
+// folder through either is the person's, so the other sees it (#5844).
+describe('two accounts in one project at once', () => {
+  it('are set up at once to the same folders and the project\'s choices, and what each writes there is one folder\'s', async () => {
+    write(join(source, 'skills', 'review', 'SKILL.md'), 'Review it.')
+    write(theirFile(), { projects: { '/made-up/app': { allowedTools: ['Bash(npm test)'], hasTrustDialogAccepted: true } } })
+    const second = join(root, 'accounts', '2')
+    mkdirSync(second, { recursive: true })
+    const both = () => Promise.all([prepare(), prepareSetup(
+      { id: 'fedcba9876543210', engine: 'claude', home: second, name: null, made: true, key: null, number: 2 }, source, { dataDir, env: { HOME: person } })])
+    const [first, other] = await both()
+    expect(other).toEqual(first)
+    for (const each of [home, second]) {
+      expect(realpathSync(join(each, 'skills'))).toBe(realpathSync(join(source, 'skills')))
+      expect(read(join(each, '.claude.json')).projects).toEqual({ '/made-up/app': { allowedTools: ['Bash(npm test)'], hasTrustDialogAccepted: true } })
+    }
+    await Promise.all([home, second].map((each, i) => writeFile(join(each, 'skills', 'review', `from-${i + 1}.md`), `Account ${i + 1}.`)))
+    expect(readdirSync(join(source, 'skills', 'review')).sort()).toEqual(['SKILL.md', 'from-1.md', 'from-2.md'])
+    expect(readFileSync(join(second, 'skills', 'review', 'from-1.md'), 'utf8')).toBe('Account 1.')
+    expect(await both()).toEqual([{ changed: 0, left: 0 }, { changed: 0, left: 0 }])
+  })
+})
 
 // Only the sign-in differs between accounts: the person's preferences, and what they allowed and trusted in each
 // project, are theirs whichever account an agent runs on (#5844).
