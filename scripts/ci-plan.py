@@ -229,9 +229,11 @@ WINDOWS_SPEC_MODULE_NAMES = {
     "cli/src/lib/nativeHistoryAuthority.spec.ts": ("cli/src/lib/purgeAgentService.ts",),
     "cli/src/lib/nativeHistoryDeletion.spec.ts": ("cli/src/lib/purgeAgentService.ts",
                                                   "cli/src/lib/nativeHistoryEvidence.ts"),
-    # The real move between two terminal hosts: core/agents/hostMove.ts on lib/hostMove/moveAgent.ts.
+    # The real move between two terminal hosts: core/agents/hostMove.ts on lib/hostMove/moveAgent.ts, with the gate that
+    # holds the input typed meanwhile and the seed of the old pane's lines. Only windows-e2e runs it.
     "cli/src/lib/hostMove/hostMove.real.spec.ts": ("cli/src/core/agents/hostMove.ts",
-                                                   "cli/src/lib/hostMove/moveAgent.ts"),
+                                                   "cli/src/lib/hostMove/moveAgent.ts",
+                                                   "cli/src/lib/hostMove/gate.ts", "cli/src/lib/hostMove/seed.ts"),
     "cli/src/cable/serialWindows.spec.ts": ("cli/src/cable/windowsSerial.ts",),
     # The hook line each engine's settings get on Windows, by hookSettings.ts and, for the engines whose hooks are a
     # file of their own, nativeHookSettings.ts; notifyHooks.ts, which it tests too, is in WINDOWS_SPEC_FOLDER_IMPORTS.
