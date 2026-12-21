@@ -311,6 +311,60 @@ describe('a Pro that says voiceStream v1', () => {
     expect(transcribe).not.toHaveBeenCalled()
   })
 
+  // The gate hears no speech in it, and today's path would raise it: 2 s, each half a pause, half a soft 200 Hz hum.
+  const softly = () => {
+    const pcm = Buffer.alloc(64_000)
+    for (let i = 0; i < 32_000; i++) if (i % 16_000 >= 8_000) pcm.writeInt16LE(Math.round(Math.sin(i * Math.PI / 40) * 400), i * 2)
+    return Array.from({ length: 8 }, (_, at) => pcm.subarray(at * 8_000, (at + 1) * 8_000))
+  }
+
+  it.each([['before', true], ['after', false]])('a quiet voice, its final empty: the words of its one retry reach the agent once, with a late final %s them', async (_, before) => {
+    let answer!: (words: Transcription) => void
+    const transcribe = vi.fn((_pcm: Buffer) => new Promise<Transcription>((resolve) => { answer = resolve }))
+    const { port, host, lines, backend, greet, begin, end, answered } = await talk({ transcribe })
+    await greet(STREAM_HELLO)
+    begin({ agentId: 'a1' })
+    await vi.waitFor(() => expect(backend.peers).toHaveLength(1))
+    const peer = backend.peers[0]!
+    peer.say({ type: 'ready', model: 'nova-3' })
+    for (const frame of softly()) port.pcm(frame)
+    end()
+    await vi.waitFor(() => expect(peer.texts).toEqual([{ type: 'finalize' }]))
+    const late = () => peer.say({ type: 'done', text: 'late words', ms: 95 })
+    peer.say({ type: 'done', text: '', ms: 90 })
+    // On its way before the backend hears the close.
+    if (before) late()
+    await vi.waitFor(() => expect(transcribe).toHaveBeenCalledTimes(1))
+    answer(transcription('softly said'))
+    if (!before) late()
+    await answered()
+    // The turn is over: nothing is left that could answer.
+    await vi.waitFor(() => expect(lines).toContainEqual(expect.stringMatching(/ end=batch kind=quiet$/)))
+    expect(port.voice()).toEqual([expect.objectContaining({ t: 'voice.transcript', agentId: 'a1', text: 'softly said' })])
+    expect(host.sendTurn).toHaveBeenCalledTimes(1)
+    expect(host.sendTurn).toHaveBeenCalledWith('a1', 'softly said', undefined, expect.anything())
+    expect(transcribe).toHaveBeenCalledTimes(1)
+  })
+
+  it('a quiet voice whose retry finds no words either: "Didn\'t catch that" once, and no third try', async () => {
+    const transcribe = vi.fn(async (_pcm: Buffer) => transcription('', true))
+    const { port, host, lines, backend, greet, begin, end, answered } = await talk({ transcribe })
+    await greet(STREAM_HELLO)
+    begin({ agentId: 'a1' })
+    await vi.waitFor(() => expect(backend.peers).toHaveLength(1))
+    const peer = backend.peers[0]!
+    peer.say({ type: 'ready', model: 'nova-3' })
+    for (const frame of softly()) port.pcm(frame)
+    end()
+    await vi.waitFor(() => expect(peer.texts).toEqual([{ type: 'finalize' }]))
+    peer.say({ type: 'done', text: '', ms: 90 })
+    await answered()
+    await vi.waitFor(() => expect(lines).toContainEqual(expect.stringMatching(/ end=batch kind=quiet$/)))
+    expect(port.voice()).toEqual([{ t: 'voice.error', uploadId: 'u1', message: "Didn't catch that" }])
+    expect(transcribe).toHaveBeenCalledTimes(1)
+    expect(host.sendTurn).not.toHaveBeenCalled()
+  })
+
   it('the cable drops mid-turn: the stream is closed, and no text goes anywhere', async () => {
     const { host, lines, backend, transcribe, greet, begin, speak, unplug } = await talk()
     await greet(STREAM_HELLO)

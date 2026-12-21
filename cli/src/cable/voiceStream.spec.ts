@@ -419,6 +419,48 @@ describe('VoiceStream: when the stream fails', () => {
     expect(streamLine(lines)).toEqual([expect.stringMatching(/ end=again kind=none$/)])
   })
 
+  // Today's path raises a quiet voice before its first upload; the stream sends it as it came (#5804).
+  it('a quiet voice the stream heard no words in: sent once more, raised as today\'s path raises it, and its words are the turn\'s', async () => {
+    const quiet = hum(2, 400)
+    const today: Buffer[] = []
+    const segments = new VoiceSegments({ rate: 16_000, lang: 'en', timer: realTimer, transcribe: async (pcm) => { today.push(pcm); return { transcript: '', fallback: false } } })
+    segments.push(quiet)
+    await segments.finish()
+    const { stream, peer, push, calls, lines } = await setup()
+    const p = await peer()
+    p.ready()
+    push(quiet)
+    const finished = stream.finish()
+    await vi.waitFor(() => expect(p.types()).toEqual(['finalize']))
+    p.say({ type: 'done', text: '', ms: 100 })
+    await vi.waitFor(() => expect(calls).toHaveLength(1))
+    expect(calls[0]!.pcm).not.toEqual(quiet)
+    expect(calls[0]!.pcm).toEqual(today[0])
+    expect(calls[0]!.fallback).toBe(false)
+    calls[0]!.resolve('softly said')
+    await expect(finished).resolves.toBe('softly said')
+    expect(stream.level()).toEqual(segments.level())
+    expect(calls).toHaveLength(1)
+    stream.abort()
+    expect(streamLine(lines)).toEqual([expect.stringMatching(/ end=batch kind=quiet$/)])
+  })
+
+  it.each([
+    ['a silent take', hum(2, 0), ''],
+    ['a quiet take under a second', hum(0.98, 400), ''],
+    ['a quiet voice the stream found words in', hum(2, 400), 'softly said'],
+  ])('%s: no upload after the stream\'s final', async (_, pcm, text) => {
+    const { stream, peer, push, calls } = await setup()
+    const p = await peer()
+    p.ready()
+    push(pcm)
+    const finished = stream.finish()
+    await vi.waitFor(() => expect(p.types()).toEqual(['finalize']))
+    p.say({ type: 'done', text, ms: 100 })
+    await expect(finished).resolves.toBe(text)
+    expect(calls).toEqual([])
+  })
+
   it('again() runs out of time: no words, and the transcriber is aborted', async () => {
     const { stream, peer, push, calls, fire } = await setup()
     const p = await peer()
