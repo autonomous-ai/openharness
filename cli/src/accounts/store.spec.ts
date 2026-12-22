@@ -734,6 +734,25 @@ describe('a removed folder', () => {
     await store.look()
     for (const each of [store, opened()]) expect(each.removedFolders()).toEqual(removed(false))
   })
+
+  // A new folder is never made at one (folders.ts): a record a removal cut short left there would be given to it.
+  it('homes names the path of every folder record, in every state, as it was linked and as it really is', async () => {
+    const way = join(home, 'way')
+    symlinkSync(folder('real'), way, 'junction')
+    await link('claude', way)
+    await link('codex', folder('x'))
+    const store = await started('removed', 'there', 'gone')
+    await store.remove(id(store, 'removed'))
+    // Off its list and gone, its record left, as a removal cut short between the two leaves it.
+    writeFileSync(CLAUDE_LINKED, JSON.stringify([way, join(home, 'removed'), join(home, 'there')]))
+    rmSync(join(home, 'gone'), { recursive: true })
+    await store.look()
+    expect(store.list('claude').map(({ home: at }) => at)).toEqual([null, way, join(home, 'there')])
+    for (const each of [store, opened()]) {
+      expect([...each.homes('claude')].sort()).toEqual(['gone', 'real', 'removed', 'there', 'way'].map((name) => join(home, name)))
+      expect([...each.homes('codex')]).toEqual([join(home, 'x')])
+    }
+  })
 })
 
 describe('what another computer tells of an account', () => {
