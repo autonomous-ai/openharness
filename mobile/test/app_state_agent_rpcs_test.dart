@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness_mobile/accounts/account_lines.dart';
 import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/core/project_folder.dart';
 import 'package:harness_mobile/state/app_state.dart';
@@ -140,33 +141,31 @@ void main() {
       expect(agent['cwd'], '');
     });
 
-    test(
-      'a Codex profile is sent only where the machine can take one',
-      () async {
-        final rig = await signedInWith({'m': []});
-        addTearDown(rig.app.dispose);
+    test('a Codex account is sent only where the machine can take one, in the '
+        'Desktop\'s words', () async {
+      final rig = await signedInWith({'m': []});
+      addTearDown(rig.app.dispose);
 
-        expect(
-          await rig.app.createAgent(
-            'm',
-            engine: 'claude',
-            folder: '/work',
-            codexHome: '/home/.codex-work',
-          ),
-          'Choose a Codex profile only for Codex',
-        );
-        expect(
-          await rig.app.createAgent(
-            'm',
-            engine: 'codex',
-            folder: '/work',
-            codexHome: '/home/.codex-work',
-          ),
-          contains('Update the harness CLI'),
-        );
-        expect(rig.conn('m').payloadsOf('agent_create'), isEmpty);
-      },
-    );
+      expect(
+        await rig.app.createAgent(
+          'm',
+          engine: 'claude',
+          folder: '/work',
+          codexHome: '/home/.codex-work',
+        ),
+        'Choose a Codex account only for Codex',
+      );
+      expect(
+        await rig.app.createAgent(
+          'm',
+          engine: 'codex',
+          folder: '/work',
+          codexHome: '/home/.codex-work',
+        ),
+        pickUpdateLine(rig.app.stateOf('m')!.machine.displayName),
+      );
+      expect(rig.conn('m').payloadsOf('agent_create'), isEmpty);
+    });
 
     const selectedModel = GridModel(
       id: 'coder',
