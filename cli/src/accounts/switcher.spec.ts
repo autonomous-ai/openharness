@@ -880,14 +880,23 @@ describe('the account it is on', () => {
       expect(rowOf().transcriptPath).toContain(folder('c'))
     })
 
-  it('is nobody\'s that was ever read: the agent stays', async () => {
+  // Signed out, nobody ever read can be told there; a read that failed just now may tell on another try (#5993).
+  it.each<[Identity, string]>([[{ state: 'out' }, 'home_unknown'], [{ state: 'unknown' }, 'not_ready']])(
+    'is nobody\'s that was ever read: the agent stays (%o)', async (who, why) => {
+      await start('b')
+      agent()
+      await store.setKey(id('default'), null)
+      signedIn.set('default', who)
+      expect(await switched()).toBe('refused')
+      untouched()
+      expect(switcher.state('agent-1')).toMatchObject({ why })
+    })
+
+  // A new agent has no folder and no conversation yet: which account it is on is told once it has one (#5993).
+  it('is not known yet of a new agent: try again, not a restart', async () => {
     await start('b')
-    agent()
-    await store.setKey(id('default'), null)
-    signedIn.set('default', { state: 'unknown' })
-    expect(await switched()).toBe('refused')
-    untouched()
-    expect(switcher.state('agent-1')).toMatchObject({ why: 'home_unknown' })
+    const row = { ...agent(), transcriptPath: null } as unknown as AgentView
+    expect(await switcher.check(row, account('b'), 0, 'tap')).toEqual({ why: 'not_ready' })
   })
 })
 
@@ -2712,9 +2721,10 @@ describe('an account that is gone to', () => {
 
   it('and is being taken off by then, signed out, somebody else\'s, or can\'t be read: nothing is closed', async () => {
     await start('b')
-    // Another login there is signed out of this one; one that can't be read just now may be later (#5993).
-    for (const [who, why] of [[null, 'signed_out'], [{ state: 'out' }, 'signed_out'], [{ ...signedIn.get('b') as object, key: keyOf('c') }, 'signed_out'],
-      [{ state: 'unknown' }, 'not_ready']] as [Identity | null, string][]) {
+    // A key there takes no agent. Another login, or one that can't be read just now, is the account's as it is by now: another
+    // try goes there (#5993).
+    for (const [who, why] of [[null, 'signed_out'], [{ state: 'out' }, 'signed_out'], [{ state: 'apiKey' }, 'signed_out'],
+      [{ ...signedIn.get('b') as object, key: keyOf('c') }, 'not_ready'], [{ state: 'unknown' }, 'not_ready']] as [Identity | null, string][]) {
       const before = signedIn.get('b')!
       agent()
       const held = gate()

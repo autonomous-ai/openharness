@@ -97,6 +97,10 @@ void main() {
         (AgentAccountShow.refused, SwitchWhy.newer),
       );
     }
+    // Of any other row it says nothing: it may have gone through.
+    for (final show in const ['moved', 'choice', 'waiting']) {
+      expect(_agent({'show': show, 'why': 'full_moon'}).accountState, isNull);
+    }
   });
 
   test('an older Harness sends none, and a state a newer one adds is none', () {
