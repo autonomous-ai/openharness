@@ -47,6 +47,8 @@ export interface FoldersDeps {
   /** How each add and each remove ended, once each: a repeat that [once] merges, or of a [creationId] made before, is none. */
   addEnded?: (engine: AccountEngine, end: AddEnd) => void
   removeEnded?: (engine: AccountEngine, end: RemoveEnd) => void
+  /** Told of a Codex status run that Harness ended past its bound, to count (lib/engineAccount.ts). */
+  statusEndedByHarness?: () => void
 }
 
 export type AddEnd = 'ok' | 'too_many' | 'failed'
@@ -90,7 +92,7 @@ type Removed = { ok: true; stays: Stays[] } | { error: 'IN_USE'; agents: string[
 
 export function createFolders({
   store, door, identities, dataDir, env, shellAnswers, home = accountHome(), start = startEngine, logoutMs = LOGOUT_MS,
-  signOutMs = SIGN_OUT_MS, addEnded = () => {}, removeEnded = () => {},
+  signOutMs = SIGN_OUT_MS, addEnded = () => {}, removeEnded = () => {}, statusEndedByHarness,
 }: FoldersDeps): Folders {
   const log = (line: string): void => console.log(line)
   const making = new Map<string, Promise<Made>>(), removing = new Map<string, Promise<object>>()
@@ -282,7 +284,7 @@ export function createFolders({
     const own = there && places && dirname(there.real) === places.real && !(standard && isOne(standard, there))
       && (await answered(account.home, () => lstat(account.home))).isDirectory()
     if (!own) return 'another folder'
-    const as = under(account, launch), signedIn = account.engine === 'codex' ? await codexSignedIn(as, { start }) : (await claudeStatus(as, { start }))?.loggedIn
+    const as = under(account, launch), signedIn = account.engine === 'codex' ? await codexSignedIn(as, { start, statusEndedByHarness }) : (await claudeStatus(as, { start }))?.loggedIn
     if (signedIn !== false) return signedIn ? 'somebody signed in' : 'not known who is signed in'
     if (await door.signInStands(account.id) === 'running') return 'a sign-in runs'
     // One begun since, if any. And one that ended well meanwhile has taken the mark off.

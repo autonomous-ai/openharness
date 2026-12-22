@@ -219,6 +219,16 @@ Each is a name and a day's total, with no account, email, path, computer or erro
 report: on the computer, per UTC day, while signed in and sharing is on, days older than 35 dropped; on the backend,
 one total per day and name, kept 396 days.
 
+## A Codex status run Harness ended
+
+`account_status_codex_ended_by_harness` counts each `codex login status` that Harness ended because it still ran a
+minute after its answer (#5995): once, as it ends, with the log line `[account] codex status ended by Harness · pid N`.
+The process that ran it counts it: the accounts, the engine probe and Change agent through the core, and the gateway's
+first-launch look in its own report. Read it as how often Codex hangs on its status, most likely on a keychain or
+keyring prompt nobody answers. Claude Code's status run is never ended, so it has no such count; neither has a run that
+ended by itself, or one Harness could not signal, which is logged `left running`. It carries no pid, account, path or
+output, and goes by the same report as the counts above.
+
 ## Runtime and storage budget
 
 Desktop/CLI health adds separate marginal totals for the numeric public release and broad OS
