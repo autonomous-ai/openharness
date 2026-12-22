@@ -50,7 +50,9 @@ async function runsOn(agent: AccountAgent, at: TestAccount, before: Json): Promi
   const row = await agent.row()
   expect(row).toMatchObject({ id: agent.id, sessionId: before.sessionId, tmuxPane: before.tmuxPane, status: 'active' })
   expect(row[agent.engine === 'claude' ? 'claudeHome' : 'codexHome']).toBe(at.home ?? (agent.engine === 'codex' ? at.files : null))
-  expect(agent.engines()).toHaveLength(1)
+  // A resumed Codex draws its startup draft before it opens the conversation (`codexResumeDrawMs`), as an engine that went
+  // back does after the switch's end.
+  await until('one engine on the conversation', () => agent.engines().length === 1, 10_000, 20)
   expect(await agent.screen()).not.toContain(ACCOUNT_SCREEN)
   expect(fileOf(agent.transcript(at))).toBe(fileOf(agent.transcript(agent.a)))
 }

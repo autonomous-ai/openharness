@@ -22,7 +22,10 @@ export function questionPane(capture: string): PaneView {
   const view = withCodexLabels(found.view)
   return maskPaneView(view, capture, questionCounter(capture, view))
 }
-export const inspectRuntimePane = (capture: string) => inspectPane('codex', capture, takeover, /\bplan mode\b/i)
+export function inspectRuntimePane(capture: string) {
+  const pane = inspectPane('codex', capture, takeover, /\bplan mode\b/i)
+  return pane.idle && startingUp(paneLines(capture)) ? { ...pane, idle: false } : pane
+}
 export const paneModal = (capture: string) => readModal('codex', capture, takeover)
 export const screen: EngineScreen = {
   inspect(capture) {
@@ -59,6 +62,18 @@ function takeover(capture: string, currentUi: string): PaneTakeover | null {
 
 /** A capture's lines, plain. */
 const paneLines = (capture: string) => stripAnsi(capture).replace(/\u00a0/g, ' ').split('\n')
+/** Codex 0.175's startup draft while its server resumes or forks a conversation (tui/src/startup_draft.rs): its header,
+ *  `Resuming session…` or `Forking session…`, and its composer, which takes a draft already. Neither the conversation
+ *  nor its refusal is drawn yet, so it is not idle: a switch that read it so called the agent landed a second before
+ *  Codex refused the conversation there (a real run, 2026-12-22, #5900). Read by the header over it too, as a reply may
+ *  end in those words. */
+function startingUp(lines: string[]): boolean {
+  const composer = lines.findLastIndex(line => /^\s*›/.test(line))
+  const [header, , loading] = lines.slice(0, Math.max(composer, 0)).filter(line => line.trim()).slice(-3)
+  return STARTUP_HEADER.test(header ?? '') && STARTUP_LOADING.test(loading ?? '')
+}
+const STARTUP_HEADER = /^\s*>_ OpenAI Codex\b/
+const STARTUP_LOADING = /^\s*(?:Resuming|Forking) session…\s*$/
 /** The lines below the last composer row, none blank: Codex draws each screen that waits in its composer's place, or
  *  under the composer it draws while it starts (0.178.0's update prompt, sign-in and daemon mismatch), so a screen's
  *  words above it are the conversation's. Its blank rows dropped once: a pane under a short screen is mostly blank

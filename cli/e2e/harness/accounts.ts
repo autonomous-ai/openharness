@@ -76,6 +76,8 @@ export class AccountsDaemon {
   static async over(d: IsolatedDaemon, machineId?: string): Promise<AccountsDaemon> {
     // Codex runs a conversation's SessionStart inside its first turn.
     d.engineConfig.lazySessionStart = true
+    // And draws `Resuming session…` first, as 0.175 does, while its server opens the conversation (#5900).
+    d.engineConfig.codexResumeDrawMs = 1_500
     for (const engine of ENGINES) writeFileSync(join(d.binDir, engine), shimOf(engine, d), { mode: 0o755 })
     writeStartGate(d)
     const on = new AccountsDaemon(d, await LocalClient.connect(d, { machineId }))

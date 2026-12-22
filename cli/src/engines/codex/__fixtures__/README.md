@@ -265,7 +265,7 @@ not seen.**
 
 ## From source (#5900)
 
-Codex 0.175's refusals of a resumed conversation, which no fake reaches: from `codex-rs` at `rust-v0.175.0`
+Codex 0.175's refusals of a resumed conversation, which no fake reaches, and the startup draft it draws before them: from `codex-rs` at `rust-v0.175.0`
 (`740b6bc27193e42ba1a741443760ab77a1bae243`), laid out on the frame of `reconnect-0.178.0-from-source.txt` (its header's
 version written 0.175.0), plain text with no escapes. **The layout is assumed, not seen.**
 
@@ -274,3 +274,4 @@ version written 0.175.0), plain text with no escapes. **The layout is assumed, n
 | `external-writer-0.175.0-from-source.txt` | `tui/src/chatwidget/read_only.rs` (`ReadOnlyThread::ExternalWriter`), in the composer's place | snapshot `chatwidget__rendering__tests__external_writer_command_center_100` | the turn above the reconnect screen |
 | `external-writer-0.175.0-60-from-source.txt` | the same | snapshot `chatwidget__rendering__tests__external_writer_command_center_60`, its footer wrapped | the same, its tip wrapped at 60 columns |
 | `account-check-0.175.0-from-source.txt` | `app-server/src/request_processors/thread_resume_account.rs`, with `cli_resume_account_check` on (off by default) | the error's message, wrapped at 100 columns under Codex's error mark; how the TUI draws it is assumed | the same |
+| `resuming-0.175.0-from-source.txt` | `tui/src/startup_draft.rs`, Codex's startup draft while its server resumes a conversation | snapshot `startup_draft__tests__startup_draft_full_frames` (`resuming`, 48 columns), its message and placeholder dim as the source draws them: the one file here with escapes | none: the whole screen |

@@ -704,7 +704,8 @@ export function createSwitcher(deps: SwitchDeps): {
         const row = await rowOf(agentId)
         if (!row) return { row, look: null }
         const look = await door.look(row)
-        // Codex draws the conversation, or its refusal of it, once it has resumed it (#5900).
+        // Codex draws the conversation, or its refusal of it, once it has resumed it; its startup draft before them, and
+        // a pane not yet drawn, look unreadable (engines/codex/screen.ts, #5900).
         const waits = row.engine === 'claude' ? !!row.launch && look.dialog !== ACCOUNT_SCREEN : look.state === 'unreadable'
         if (late || !waits) return { row, look }
         await new Promise((resolve) => { setTimeout(resolve, STARTS_EVERY_MS) })

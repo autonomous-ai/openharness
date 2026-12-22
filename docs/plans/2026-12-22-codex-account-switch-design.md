@@ -47,6 +47,17 @@ the agent runs in: the switch back was refused `busy` (a real run, 2026-12-22). 
 link that is that home's own `sessions` or `archived_sessions`. One place, outside the core, rather than each reader of
 the path (the accounts service, the core's restart, the readers).
 
+## Codex starting up
+
+Codex 0.175 first draws its startup draft, `Resuming session…` over a composer that takes a draft, while its server opens
+the conversation (`tui/src/startup_draft.rs`). Read as idle, a switch called the agent landed a second before Codex
+refused the conversation there (a real run, 2026-12-22). Codex's screen reader (`engines/codex/screen.ts`, by the header
+over that line) now reads it as not idle, so the core's door looks `unreadable` and the switch's wait for Codex, bounded
+by its 5 s, goes on until the conversation or its refusal is drawn. No switcher or core change.
+
+A refusal drawn after that wait is not caught by the switch: the agent stays on the account it went to, its row says
+Codex's screen (`Open in another app`, or `Another account's conversation`) as Needs you, and a message to it is held.
+
 ## Windows
 
 Windows can't name a lock's holder, so the switch goes on. When Codex shows the active-writer screen on the way back

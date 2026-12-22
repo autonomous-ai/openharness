@@ -534,3 +534,31 @@ describe('a resume Codex refuses (#5900)', () => {
     }
   })
 })
+
+/**
+ * Codex 0.175's startup draft while its server resumes or forks a conversation (tui/src/startup_draft.rs, snapshot
+ * `startup_draft_full_frames`): `Resuming session…` over a composer that takes a draft already. Neither the conversation
+ * nor its refusal is drawn yet, so it is not idle: a switch that read it so called the agent landed a second before Codex
+ * refused the conversation there (a real run, 2026-12-22, #5900).
+ */
+describe('Codex starting up on a conversation (#5900)', () => {
+  const resuming = own('resuming-0.175.0-from-source.txt')
+
+  it('is not idle while it resumes or forks, a draft typed there still a draft', () => {
+    expect(screen.inspect(resuming)).toMatchObject({
+      dialog: null, question: null, teamHold: 'team_waiting_idle', pane: { idle: false, dialog: false, draft: false },
+    })
+    expect(screen.inspect(resuming.replace('Resuming', 'Forking'))).toMatchObject({ teamHold: 'team_waiting_idle', pane: { idle: false } })
+    const typed = resuming.replace('Resuming', 'Forking').replace('\x1b[2mAsk Codex to do anything\x1b[0m', 'draft while loading')
+    expect(screen.inspect(typed)).toMatchObject({ teamHold: 'team_waiting_draft', pane: { idle: false, draft: true } })
+  })
+
+  it('is idle once the conversation is drawn under it, and a reply ending in its words is no startup', () => {
+    const lines = resuming.split('\n'), composer = lines.findIndex(line => line.includes('›'))
+    const drawn = [...lines.slice(0, composer), '› Say done.', '', '• Done.', '', ...lines.slice(composer)].join('\n')
+    expect(screen.inspect(drawn)).toMatchObject({ teamHold: null, pane: { idle: true } })
+    const quoted = ['  >_ OpenAI Codex (v0.175.0)', '     <tmp>/work', '', '› Say what Codex draws.', '',
+      '• It draws:', '  Resuming session…', '', ...lines.slice(composer)].join('\n')
+    expect(screen.inspect(quoted)).toMatchObject({ teamHold: null, pane: { idle: true } })
+  })
+})

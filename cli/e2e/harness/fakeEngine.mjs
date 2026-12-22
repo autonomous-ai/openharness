@@ -730,6 +730,15 @@ export async function run(engine, config = {}, { native = false } = {}) {
   // A conversation Codex archived (its rollout moved to `archived_sessions/`) is not resumed: Codex
   // refuses before its TUI is up (codex-rs app-server thread_processor.rs) until `codex unarchive <id>`
   // moves it back under `sessions/`.
+  // `codexResumeDrawMs`: Codex 0.175 draws its startup draft first, `Resuming session…` over a composer that takes a draft,
+  // while its server opens the conversation (tui/src/startup_draft.rs), then the conversation or its refusal (#5900). On the
+  // alternate screen, as Codex draws: a frame cleared on the main one goes into tmux's history, where a reader finds its
+  // composer over the screen drawn next.
+  if (engine === 'codex' && resumed && !fork && config.codexResumeDrawMs > 0) {
+    process.stdout.write('\x1b[?1049h\x1b[H\x1b[2J  >_ OpenAI Codex (v0.175.0)\r\n     loading\r\n  \x1b[2mResuming session…\x1b[0m\r\n\r\n\x1b[1m›\x1b[0m \x1b[2mAsk Codex to do anything\x1b[0m\r\n\r\n  ? for shortcuts\r\n')
+    await new Promise((resolve) => setTimeout(resolve, config.codexResumeDrawMs))
+    process.stdout.write('\x1b[?1049l')
+  }
   if (engine === 'codex' && resumed && !fork) {
     // Codex 0.163.0 keeps a failed thread's writer in its shared app-server. A --no-daemon resume
     // stays alive on this lock screen without opening the conversation or sending SessionStart
