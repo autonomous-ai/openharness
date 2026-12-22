@@ -20,6 +20,8 @@ import 'package:flutter/semantics.dart'
 import 'package:xterm/xterm.dart' show Terminal, TerminalKey, TerminalStyle;
 
 import 'package:harness_mobile/accounts/account_choice_card.dart';
+import 'package:harness_mobile/accounts/accounts_models.dart'
+    show AccountEngine;
 import 'package:harness_mobile/accounts/agent_account_line.dart';
 import 'package:harness_mobile/chat/agent_settings_sheet.dart';
 import 'package:harness_mobile/chat/chat_attach_sheet.dart';
@@ -74,6 +76,7 @@ import 'held_height.dart';
 import 'machines_tab.dart';
 import 'new_agent_chooser.dart';
 import 'phone_sheet.dart';
+import 'agent_accounts_sheet.dart';
 import 'phone_status.dart';
 import 'accounts_page.dart';
 import 'settings_page.dart';
@@ -4170,8 +4173,17 @@ class _TerminalPageState extends State<TerminalPage>
           label: 'Account',
           value: line,
           chevron: true,
-          onTap: () => Navigator.of(context)
-              .push(phoneRoute((_) => AccountsPage(notifier: widget.notifier))),
+          // Its accounts, where it can go on with another; else all of them (#5897).
+          onTap: () => AccountEngine.of(agent.engine)?.switchesAgents ?? false
+              ? showAgentAccounts(
+                  context,
+                  notifier: widget.notifier,
+                  machineId: widget.machineId,
+                  agent: agent,
+                )
+              : Navigator.of(context).push(
+                  phoneRoute((_) => AccountsPage(notifier: widget.notifier)),
+                ),
         ),
       // This agent as chat or as its terminal, whatever Settings ▸ Chat UI says for the rest.
       if (_showsChat)

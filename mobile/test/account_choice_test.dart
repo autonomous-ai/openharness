@@ -53,13 +53,19 @@ class _Conn extends EdgeConn {
   /// Holds back each switch until it completes.
   Completer<void>? switchGate;
 
+  /// Each switch as it is asked for, before it is held back.
+  final switches = <Json>[];
+
   @override
   Future<Map<String, dynamic>> request(
     String type, {
     Map<String, dynamic> payload = const {},
     Duration timeout = const Duration(seconds: 20),
   }) async {
-    if (type == 'accounts_switch') await switchGate?.future;
+    if (type == 'accounts_switch') {
+      switches.add(payload);
+      await switchGate?.future;
+    }
     return super.request(type, payload: payload, timeout: timeout);
   }
 }
@@ -599,7 +605,7 @@ void main() {
         await page.open(null);
         await page.accountsOf();
         expect(find.textContaining('Claude Code'), findsWidgets);
-        expect(find.text('Personal'), findsOneWidget);
+        expect(find.text('System default · Personal'), findsOneWidget);
         expect(find.text('In use'), findsOneWidget);
         expect(find.text('Work'), findsOneWidget);
         expect(find.text('37% used'), findsOneWidget);
@@ -607,7 +613,12 @@ void main() {
         expect(find.textContaining('Limited'), findsOneWidget);
         expect(find.text('Uses an API key'), findsOneWidget);
         // None of those takes it, nor the one it is on: a tap asks nothing and leaves the list open.
-        for (final name in ['Personal', 'Spare', 'Busy', 'Key']) {
+        for (final name in [
+          'System default · Personal',
+          'Spare',
+          'Busy',
+          'Key',
+        ]) {
           await tester.tap(find.text(name));
           await frames(tester);
           expect(find.text('Work'), findsOneWidget, reason: name);
@@ -627,13 +638,14 @@ void main() {
         await tester.tap(find.text('Work'));
         await frames(tester);
         expect(find.text('37% used'), findsNothing);
-        expect(page.sent, [
+        expect(page.conn.switches, [
           {'agentId': 'b', 'to': 'id-to'},
         ]);
         // Again before its computer answered: nothing more.
         await page.accountsOf();
         await tester.tap(find.text('Work'));
         await frames(tester);
+        expect(page.conn.switches, hasLength(1));
         page.conn.switchGate!.complete();
         await frames(tester);
         expect(page.sent, hasLength(1));
