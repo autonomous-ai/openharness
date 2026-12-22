@@ -1274,6 +1274,23 @@ describe('the copy and the restart', () => {
     expect(said).toHaveLength(1)
   })
 
+  it('whose end isn\'t known, with the engine on its way, and the agent closed meanwhile: ends at once, not at its time', async () => {
+    await start('b')
+    agent()
+    instead = [async () => {
+      agents.get('agent-1')!.row = { ...rowOf(), launch: { state: 'starting', home: { home: folder('b'), transcriptPath: 'x' } } } as unknown as AgentView
+      throw failure('RESTART_UNCONFIRMED')
+    }]
+    const ended = switched()
+    await until(() => restarts.length === 1)
+    await vi.advanceTimersByTimeAsync(5 * SECOND)
+    agents.delete('agent-1')
+    switcher.gone('agent-1')
+    await ended
+    expect(said).toEqual([])
+    expect(logged.filter((line) => line.includes('no row of it'))).toEqual([])
+  })
+
   it('whose end isn\'t known, with the engine on its way past its time: it says so, and its record stays', async () => {
     await start('b')
     agent()
