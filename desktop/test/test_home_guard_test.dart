@@ -127,6 +127,16 @@ void main() {
       await expectLater(() => store.read('k'), throwsStateError);
     });
 
+    test('every file a test home moves, by the guard, and only that file', () {
+      for (final name in personalFileVariables) {
+        final file = p.join(person, 'srv', name);
+        final guard = RealHomeGuard(environment: {name: file});
+        expect(() => guard.createFile(file), throwsStateError, reason: name);
+        expect(guard.createFile('$file.beside').path, '$file.beside');
+      }
+      expect(expectNothingRefused, throwsA(isA<TestFailure>()));
+    });
+
     test('every folder a test home moves, by the guard', () {
       for (final name in personalFolderVariables) {
         final folder = p.join(person, name);
@@ -211,12 +221,40 @@ void main() {
         'AMP_STATE_DIR',
         'CURSOR_CONFIG_DIR',
         'CURSOR_DATA_DIR',
+        'HARNESS_LOGS_DIR',
+        'HARNESS_PTY_DIR',
+        'HARNESS_DEVICES_DIR',
+        'HARNESS_HOOK_ROUTES_DIR',
+        'HARNESS_AGENT_MESSAGES_DIR',
+        'HARNESS_CONNECTIONS_DIR',
+        'HARNESS_APPLICATIONS_DIR',
+        'DSH_DIR',
+        'PI_CODING_AGENT_DIR',
+        'PI_CODING_AGENT_SESSION_DIR',
+        'OPENCODE_CONFIG_DIR',
+        'HARNESS_DESKTOP_PROGRAMS_DIR',
       ];
       final environment = testHomeEnvironment(home, {
         'HOME': person,
         for (final name in names) name: p.join(root, 'srv', name),
       });
       for (final name in names) {
+        expect(p.isWithin(home, environment[name]!), isTrue, reason: name);
+      }
+    });
+
+    test('moves every file the CLI is pointed at', () {
+      final environment = testHomeEnvironment(home, {
+        'HOME': person,
+        for (final name in personalFileVariables)
+          name: p.join(root, 'srv', name, 'file'),
+      });
+      for (final name in [
+        'ADAPTER_COMPUTER_ID_FILE',
+        'OPENCODE_DB',
+        'ORI_CREDENTIALS_PATH',
+        ...personalFileVariables,
+      ]) {
         expect(p.isWithin(home, environment[name]!), isTrue, reason: name);
       }
     });
