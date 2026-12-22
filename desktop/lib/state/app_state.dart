@@ -1,6 +1,8 @@
+import '../accounts/account_lines.dart';
 import '../accounts/accounts_controller.dart';
 import '../accounts/accounts_models.dart';
 import '../accounts/pane_accounts.dart';
+import '../core/codex_profiles.dart';
 import '../browser/browser_availability.dart';
 import '../browser/browser_settings.dart';
 import '../browser/browser_stream.dart';
@@ -297,6 +299,7 @@ class AgentProfile {
     required this.label,
     this.path,
     this.usedPercent,
+    this.why,
   });
 
   /// The account's Swarm profile id ([swarmProfileId]): what `usage_read` and the current-account check use.
@@ -309,6 +312,9 @@ class AgentProfile {
 
   /// Null when the machine could not read this account's usage, or was not asked.
   final double? usedPercent;
+
+  /// Why nobody can pick it there ([unusableLine]): its row is greyed with it. Null: it can be.
+  final String? why;
 }
 
 /// Null and `'default'` both mean the machine's default account.
@@ -15301,10 +15307,10 @@ class AppNotifier extends ChangeNotifier {
     }
   }
 
-  /// Every Codex profile folder the CLI on [machineId] can offer, merged with [observedPaths]
-  /// (Codex homes already known from this same machine's other Codex agents). Runs entirely on that
-  /// machine — this app never touches a filesystem itself, which is what makes it work for a remote
-  /// machine too. Returns `{profiles: [{path, label}]}` or `{error}`.
+  /// Every Codex folder the CLI on [machineId] can offer, merged with [observedPaths] (Codex homes
+  /// already known from this same machine's other Codex agents), each with its account's id. Runs
+  /// entirely on that machine — this app never touches a filesystem itself, which is what makes it
+  /// work for a remote machine too. Returns `{profiles: [{path, label, id}]}` or `{error}`.
   Future<Map<String, dynamic>> listCodexProfiles(
     String machineId, {
     Set<String> observedPaths = const {},
@@ -15314,24 +15320,6 @@ class AppNotifier extends ChangeNotifier {
       return await connection.request(
         'codex_profiles_list',
         payload: {'observedPaths': observedPaths.toList()},
-        timeout: const Duration(seconds: 10),
-      );
-    } catch (error) {
-      return {'error': 'UNREACHABLE'};
-    }
-  }
-
-  /// Links [path] as a Codex profile on [machineId], persisted there so it survives future
-  /// requests. Returns `{profile: {path, label}}` or `{error}`.
-  Future<Map<String, dynamic>> linkCodexProfile(
-    String machineId,
-    String path,
-  ) async {
-    final connection = _conn(machineId);
-    try {
-      return await connection.request(
-        'codex_profile_link',
-        payload: {'path': path},
         timeout: const Duration(seconds: 10),
       );
     } catch (error) {
@@ -15375,6 +15363,8 @@ class AppNotifier extends ChangeNotifier {
     // Only this computer's own daemon is asked. Profile requests are sealed for the relay, so that is
     // no longer what keeps another computer's accounts out of here.
     if (stateOf(machineId)?.isLocalMachine != true) return const [];
+    // Its accounts name the rows: read again with its folders, as another computer may have changed them.
+    final roster = accounts.refresh(machineId);
     final observed = {
       for (final a in stateOf(machineId)?.agents ?? const <Agent>[])
         ?(engine == 'claude' ? a.claudeHome : a.codexHome),
@@ -15387,10 +15377,11 @@ class AppNotifier extends ChangeNotifier {
     } catch (_) {
       return const [];
     }
+    await roster;
     final rows = reply['profiles'];
     if (rows is! List) return const [];
     final defaultId = swarmProfileId(machineId, engine, 'default');
-    final profiles = [
+    final listed = [
       for (final row in rows)
         if (row is Map && row['path'] is String)
           () {
@@ -15417,10 +15408,30 @@ class AppNotifier extends ChangeNotifier {
             );
           }(),
     ];
+    // A person picks an account by its name, never a folder, as in New Harness: System default, and each added account
+    // the folder list has, with why where nobody can use it (#5898).
+    final named = {
+      for (final account in accountFolders(
+        accounts.of(machineId),
+        AccountEngine.values.byName(engine),
+        [
+          for (final p in listed)
+            if (!p.isDefault) LocalCodexProfile(p.path, p.label, id: p.id),
+        ],
+      ))
+        account.id: account,
+    };
+    final profiles = [
+      for (final p in listed)
+        if (p.isDefault)
+          (p, label: kSystemDefault, why: null)
+        else if (named[p.id] case final account?)
+          (p, label: account.label, why: account.why),
+    ];
     // One account has no choice to show, so its usage is not worth a vendor call.
     var budget = usage && profiles.length > 1 ? _usageReadsPerEngine : 0;
     return Future.wait([
-      for (final p in profiles)
+      for (final (p, :label, :why) in profiles)
         () async {
           final key = (machineId, engine, p.id);
           var cached = _usageCache[key];
@@ -15457,9 +15468,10 @@ class AppNotifier extends ChangeNotifier {
           return AgentProfile(
             id: p.id,
             key: p.isDefault ? 'default' : p.path,
-            label: p.label,
+            label: label,
             path: p.path,
             usedPercent: cached?.used,
+            why: why,
           );
         }(),
     ]);
@@ -16002,11 +16014,11 @@ class AppNotifier extends ChangeNotifier {
       }
       if (choices['codexHome'] != null) {
         if (choices['engine'] != 'codex') {
-          return 'Choose a Codex profile only for Codex';
+          return 'Choose a Codex account only for Codex';
         }
         if (!creation._codexHomeTrusted &&
             machine.engines['codex']?.supportsCodexHome != true) {
-          return 'Update the harness CLI on this machine to choose a Codex profile';
+          return pickUpdateLine(machineName);
         }
       }
     }
@@ -17914,7 +17926,7 @@ class AppNotifier extends ChangeNotifier {
   /// Clone (⌘⇧N): another agent of the same kind as [agentId], with a fresh
   /// conversation — fork minus the context. Same machine (its own or a relayed
   /// one: `agent_create` takes the same road either way), same project folder,
-  /// same engine or harness, Codex profile, named agent and permission mode,
+  /// same engine or harness, Codex account, named agent and permission mode,
   /// every one read off the agent's own frame. Nothing of the source is
   /// touched — no session to bind, so a clone works while the source is busy
   /// or has no session yet, where a fork would wait or refuse.

@@ -4087,9 +4087,9 @@ class _SwarmScreenState extends State<SwarmScreen> {
     final current = _newHarness;
     if (current != null) {
       // A pending receipt cannot be retargeted, even by another Store page.
-      if (current.busy || current.checking || current.linkingProfile) {
+      if (current.busy || current.checking) {
         current.warn(
-          current.busy || current.linkingProfile
+          current.busy
               ? 'Finish the current action before opening another harness.'
               : 'Check the pending start before opening another harness.',
         );
@@ -4210,7 +4210,6 @@ class _SwarmScreenState extends State<SwarmScreen> {
       },
       onBrowse: () => _browseForNewHarness(box),
       onStore: _openStore,
-      onLinkProfile: () => unawaited(_linkProfileForNewHarness(box)),
       onNeedsForm: () {
         if (box.busy || box.checking) {
           box.warn('Check the pending creation before changing forms.');
@@ -4317,51 +4316,6 @@ class _SwarmScreenState extends State<SwarmScreen> {
           previousFocus!.canRequestFocus) {
         previousFocus.requestFocus();
       }
-    }
-  }
-
-  Future<void> _linkProfileForNewHarness(NewHarnessController box) async {
-    if (box.locked || !box.supportsProfiles || _pickingFolder) return;
-    final previousFocus = FocusManager.instance.primaryFocus;
-    final machineId = box.machineId;
-    final engine = box.engine;
-    final initialPath = box.draft.profile?.path;
-    final machine = app.stateOf(machineId);
-    _pickingFolder = true;
-    final String? path;
-    try {
-      path = machine?.isLocalMachine == true
-          ? await whileNativePicker(
-              () => getDirectoryPath(
-                initialDirectory: initialPath,
-                confirmButtonText: 'Link profile',
-              ),
-            )
-          : await _withNewHarnessHidden(
-              () => showRemoteFolderPicker(
-                context,
-                notifier: app,
-                machineId: machineId,
-                initialPath: initialPath,
-                desktop: true,
-              ),
-            );
-    } finally {
-      _pickingFolder = false;
-    }
-    if (!mounted ||
-        !identical(_newHarness, box) ||
-        box.machineId != machineId ||
-        box.engine != engine ||
-        box.field != NewHarnessField.profile) {
-      return;
-    }
-    if (path != null) await box.linkProfile(path);
-    if (mounted &&
-        identical(_newHarness, box) &&
-        previousFocus?.context?.mounted == true &&
-        previousFocus!.canRequestFocus) {
-      previousFocus.requestFocus();
     }
   }
 
