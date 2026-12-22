@@ -3504,7 +3504,7 @@ static void test_tabs_picker_closes(void)
     CHECK(max_feed_open(&s_feed, "a") && agent_page("a") && !s_feed.tabs_open);
     max_feed_back(&s_feed);
     // A card that takes the glass.
-    max_feed_needs_on(&s_feed, true, true);
+    max_feed_needs_on(&s_feed, true, true, false);
     CHECK(max_feed_apps_open(&s_feed) && max_feed_apps_pick(&s_feed, POD_APP_HARNESS) && tabs_on_glass());
     feed(1, (ht_need_t[]){need_("n1", "a", HT_NEED_CARD, HT_NEED_VOICE, true)}, 5000);
     CHECK(tick(5000) && card_up() && !s_feed.tabs_open);
