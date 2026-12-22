@@ -142,19 +142,20 @@ class _EngineSignInPanelState extends State<EngineSignInPanel> {
     });
   }
 
-  /// The computer's own sentence, but where it is older than this phone: then Harness's words say to update it.
+  /// Why the setup did not finish. The engine's own refusal is said as it is, as on the sheet; the computer's other
+  /// lines say `this computer`, which reads as the phone here.
   String _refusedLine(String refused, Map<String, dynamic> answer) {
-    final line = signInFailureLine(
+    final detail = answer['detail'];
+    if (refused == 'SIGN_IN_FAILED' && detail is String && detail.isNotEmpty) {
+      return detail;
+    }
+    return signInFailureLine(
       refused,
       engine: widget.engine,
       machineName: widget.machineName,
+      otherwise:
+          "Couldn't finish the setup on ${widget.machineName}. Try again.",
     );
-    final detail = answer['detail'];
-    return detail is String &&
-            detail.isNotEmpty &&
-            line != updateLine(widget.machineName)
-        ? detail
-        : line;
   }
 
   @override

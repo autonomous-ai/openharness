@@ -34,12 +34,13 @@ Future<bool> showSignInSheet(
 }
 
 /// What [failure] of a sign-in of [engine] on [machineName] says: the Desktop panel's lines, and [AccountSignIn]'s own
-/// for a page this phone refused.
+/// for a page this phone refused. [otherwise]: for a code it knows no line for, where no sign-in was under way to end.
 String signInFailureLine(
   String failure, {
   required String engine,
   required String machineName,
   String? accountName,
+  String? otherwise,
 }) {
   final name = AccountEngine.of(engine)?.label ?? engine;
   return switch (failure) {
@@ -62,7 +63,7 @@ String signInFailureLine(
     'PAGE_NEWER' => 'Update Harness on this phone.',
     // The engine's own line, a refused page's, and Codex's System default that can't be caught here.
     final line when line.contains(' ') => line,
-    _ => 'The sign-in ended on $machineName.',
+    _ => otherwise ?? 'The sign-in ended on $machineName.',
   };
 }
 
