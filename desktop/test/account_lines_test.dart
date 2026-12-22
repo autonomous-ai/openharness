@@ -1,6 +1,9 @@
 /// Every line of the accounts screen, word for word (#5661, the plan's "Copy, exact").
 library;
 
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/accounts/account_lines.dart';
 import 'package:harness/accounts/accounts_controller.dart';
@@ -362,9 +365,12 @@ void main() {
       );
       String of(String why, [Map<String, dynamic> more = const {}]) =>
           said({'agentId': 'a1', 'why': why, ...more});
-      // At work: the switch's own line, by its name (#6005). `working`, an older Harness's name for it: not lost.
+      // At work: the switch's own line, by its name (#6005), and by an older Harness's name for it.
       expect(of('busy'), "Fix the login is still working. Try when it's done.");
-      expect(of('working'), "Fix the login can't go to System default now.");
+      expect(
+        of('working'),
+        "Fix the login is still working. Try when it's done.",
+      );
       expect(of('signed_out'), 'System default is signed out.');
       expect(of('draft'), 'Fix the login: Send or clear your text first.');
       // Its background commands are never ended for it.
@@ -760,5 +766,19 @@ void main() {
     expect(stayedWhy(SwitchWhy.homeUnknown, 'Work'), "Can't tell its account");
     expect(stayedWhy(SwitchWhy.newer, 'Work'), "Couldn't switch");
     expect(stayedWhy(null, 'Work'), "Couldn't switch");
+  });
+
+  // One line for one state (#6005): an agent at work is told what the dial tells it (cli/src/accounts/__fixtures__/lines.json).
+  test("an agent at work, in the dial's words", () {
+    final cases =
+        (jsonDecode(
+              File('../cli/src/accounts/__fixtures__/lines.json')
+                  .readAsStringSync(),
+            ) as Map<String, dynamic>)['cases']
+            as List<dynamic>;
+    final dial =
+        cases.firstWhere((each) => each['parts']['why'] == 'busy')['line']
+            as String;
+    expect(busyLine('The agent'), '${dial.replaceFirst(' · ', '. ')}.');
   });
 }

@@ -465,6 +465,19 @@ void main() {
     },
   );
 
+  // At no limit, a tap's own switch: Restart cancels it as Not now does.
+  testWidgets('Restart at no limit cancels its switch', (tester) async {
+    final page = _Page(tester);
+    await page.open(
+      {...choiceState, 'show': 'refused', 'why': 'home_unknown'}
+        ..remove('stop'),
+    );
+    await page.tap('Restart');
+    expect(page.conn.payloads['agent_restart'], hasLength(1));
+    expect(page.sent.single['action'], 'cancel');
+    await page.close();
+  });
+
   testWidgets('a Codex agent is offered no switch', (tester) async {
     final page = _Page(tester, engine: 'codex');
     await page.open(choiceState);

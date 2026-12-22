@@ -607,7 +607,7 @@ describe('an account removed', () => {
       expect(given).toEqual([['running', 'stopped']])
       expect([started, signedIn(account.home)]).toEqual([[], true])
       // What it answers stops the removal there.
-      const stays = { error: 'AGENT_STAYS', agents: [{ agentId: 'running', why: 'working' }] }
+      const stays = { error: 'AGENT_STAYS', agents: [{ agentId: 'running', why: 'busy' }] }
       expect(await folders().remove(account.id, async () => rows, async () => stays)).toEqual(stays)
       expect([started, added('claude').length]).toEqual([[], 1])
       rows = []
@@ -962,7 +962,7 @@ describe('is counted as it ends (#5944)', () => {
   // #5895: a running agent that can't leave it now holds it as one on it does; a refusal of another kind is failed.
   it('a remove its agents can\'t leave now: in_use; one its leave refuses otherwise: failed', async () => {
     const held = await made('claude', 'held'), refused = await made('claude', 'refused')
-    const staying = { error: 'AGENT_STAYS', agents: [{ agentId: 'a1', why: 'working' }] }
+    const staying = { error: 'AGENT_STAYS', agents: [{ agentId: 'a1', why: 'busy' }] }
     expect(await counting().remove(held.id, NONE, async () => staying)).toEqual(staying)
     expect(await counting().remove(refused.id, NONE, async () => ({ error: 'UNSUPPORTED' }))).toEqual({ error: 'UNSUPPORTED' })
     expect(counts).toEqual(['claude in_use', 'claude failed'])

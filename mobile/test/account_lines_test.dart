@@ -2,6 +2,9 @@
 /// test is desktop/test/account_lines_test.dart).
 library;
 
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/accounts/account_lines.dart';
 import 'package:harness_mobile/accounts/accounts_models.dart';
@@ -398,14 +401,14 @@ void main() {
       now: now,
       h24: true,
     );
-    // At work: the switch's own line, by its name (#6005). `working`, an older Harness's name for it: not lost.
+    // At work: the switch's own line, by its name (#6005), and by an older Harness's name for it.
     expect(
       held({'agentId': 'a1', 'why': 'busy'}),
       "Fix login is still working. Try when it's done.",
     );
     expect(
       held({'agentId': 'a1', 'why': 'working'}),
-      "Fix login can't go to System default now.",
+      "Fix login is still working. Try when it's done.",
     );
     expect(
       held({'agentId': 'a2', 'why': 'draft'}),
@@ -532,5 +535,19 @@ void main() {
     expect(stayedWhy(SwitchWhy.homeUnknown, 'Work'), "Can't tell its account");
     expect(stayedWhy(SwitchWhy.newer, 'Work'), "Couldn't switch");
     expect(stayedWhy(null, 'Work'), "Couldn't switch");
+  });
+
+  // One line for one state (#6005): an agent at work is told what the dial tells it (cli/src/accounts/__fixtures__/lines.json).
+  test("an agent at work, in the dial's words", () {
+    final cases =
+        (jsonDecode(
+              File('../cli/src/accounts/__fixtures__/lines.json')
+                  .readAsStringSync(),
+            ) as Map<String, dynamic>)['cases']
+            as List<dynamic>;
+    final dial =
+        cases.firstWhere((each) => each['parts']['why'] == 'busy')['line']
+            as String;
+    expect(busyLine('The agent'), '${dial.replaceFirst(' · ', '. ')}.');
   });
 }

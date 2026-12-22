@@ -1417,8 +1417,8 @@ Remove takes the account's agents to System default
 first, each in its own conversation: a stopped one by what was saved of it, a running
 one as a switch picked by name, which ends its background commands as Move all does. Running ones that can't go now keep the account: the
 dialog says so in red under its text, with a count (`Work is in use by 2 agents.`), and
-under it each of them on a row of its own, with why (`Docs is working. Try when it's
-done.`, `System default is signed out.`, `Docs has 1 background command running.` for one
+under it each of them on a row of its own, with why (`Docs is still working. Try when
+it's done.`, `System default is signed out.`, `Docs has 1 background command running.` for one
 started since Remove asked, or `Docs:` and the switch's own line, with
 when System default's limit resets as the account lines say it) and
 `Switch`, the pane's own switch to System default, which turns to `Switching…`; none

@@ -706,6 +706,8 @@ PR_READS = {
     # agents, branding and hands-on list) and docs/images/ (the Store's example images store_discover_test.dart opens);
     # the scan skips a path outside every component. Its tools also import the web release scripts.
     "desktop": ("backend/src/lib/communityContract.ts", "backend/src/lib/hubMetricsContract.ts", "cli/src/engines/",
+                # account_lines_test.dart holds an agent at work's line to the dial's (#6005).
+                "cli/src/accounts/__fixtures__/lines.json",
                 # The agent browser's fix commands, shared with the CLI (#5080).
                 "cli/src/agentClient/__fixtures__/browser-fix-vectors.json",
                 # personal_variables_drift_test.dart holds the test home's lists to the CLI's path variables (#5923).
@@ -747,6 +749,8 @@ PR_READS = {
     # desk_write_bound_test.dart reads the desk write route's bounds and Desktop's copy of them.
     "mobile": ("backend/src/lib/desk.ts", "backend/src/routes/desk.ts", "backend/src/types/productHealthContract.ts",
                "backend/src/types/productUsage.ts", "cli/src/core/api.ts", "cli/src/engines/",
+               # account_lines_test.dart holds an agent at work's line to the dial's (#6005).
+               "cli/src/accounts/__fixtures__/lines.json",
                # The phone's dialog tests read the lines the daemon sends (#5694).
                "cli/src/lib/dialogLines.ts",
                "cli/src/lib/e2ee/applicationFrames.ts", "cli/src/lib/e2ee/core.ts", "cli/src/lib/engineLaunch.ts",

@@ -359,7 +359,8 @@ String heldLine(
               : null,
         );
   return switch (held['why']) {
-    'busy' => busyLine(agent),
+    // `working`: an older Harness's name for it.
+    'busy' || 'working' => busyLine(agent),
     'signed_out' => 'System default is signed out.',
     'commands' => '$agent has $commands background ${_noun(commands)} running.',
     _ when line != null => '$agent: ${line.endsWith('.') ? line : '$line.'}',

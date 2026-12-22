@@ -753,6 +753,17 @@ void main() {
     },
   );
 
+  // Refused at no limit, a tap's own switch: Restart cancels it as Not now does (#6005).
+  testWidgets('Restart at no limit restarts the agent and cancels its switch', (
+    tester,
+  ) async {
+    final pane = _Pane(tester);
+    await pane.open(_refused('home_unknown'));
+    await pane.tap('Restart');
+    expect(pane.computer.others, contains('agent_restart'));
+    expect(pane.computer.switches.single['action'], 'cancel');
+  });
+
   testWidgets('one that waits for the turn can be cancelled', (tester) async {
     final pane = _Pane(tester);
     await pane.open({'show': 'waiting', 'from': 'default', 'to': 'work'});
