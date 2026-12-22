@@ -1871,7 +1871,7 @@ class _AccountsElements extends StatelessWidget {
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      SizedBox(width: 720, height: 1300, child: AccountsScreen(notifier: app)),
+      SizedBox(width: 720, height: 1340, child: AccountsScreen(notifier: app)),
       // Use's question, Move all's with agents working and with none, and what a Move all came to (#5820).
       ExcludeFocus(
         child: Wrap(
