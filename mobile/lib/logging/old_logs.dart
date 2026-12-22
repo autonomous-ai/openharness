@@ -32,13 +32,40 @@ Future<void> maskOldLogs({
     if (marker.existsSync()) return;
     final dated = RegExp('^(?:${bases.join('|')})-(\\d{8})\\.log\$');
     String day(File file) => dated.firstMatch(_name(file))![1]!;
+    // Links not followed: one in a log's place is not a file this app wrote,
+    // and what it points at is not this pass's to rewrite or remove.
+    final entries = [
+      if (logs.existsSync()) ...logs.listSync(followLinks: false),
+    ];
     final files = [
-      if (logs.existsSync())
-        for (final entry in logs.listSync())
-          if (entry is File && dated.hasMatch(_name(entry))) entry,
+      for (final entry in entries)
+        if (entry is File && dated.hasMatch(_name(entry))) entry,
     ]..sort((a, b) => day(b).compareTo(day(a)));
-    if (errors.existsSync()) files.insert(0, errors);
+    if (FileSystemEntity.typeSync(errors.path, followLinks: false) ==
+        FileSystemEntityType.file) {
+      files.insert(0, errors);
+    }
+    // A pass killed before its rename left a whole unmasked copy of its file,
+    // which no writer prunes.
+    bool isTemp(FileSystemEntity entry) {
+      final name = _name(entry);
+      return name.endsWith(_tempSuffix) &&
+          dated.hasMatch(name.substring(0, name.length - _tempSuffix.length));
+    }
+
+    final temps = [
+      ...entries.where(isTemp),
+      File('${errors.path}$_tempSuffix'),
+    ];
     var passed = 0, bytes = 0, rewritten = 0, removed = 0, left = 0;
+    for (final temp in temps) {
+      if (!temp.existsSync()) continue;
+      if (_delete(temp)) {
+        removed++;
+      } else {
+        left++;
+      }
+    }
     for (final file in files) {
       try {
         final size = file.lengthSync();
@@ -82,11 +109,11 @@ const String _tempSuffix = '.masking';
 /// Read a chunk at a time, so a large file never sits in memory whole.
 const int _chunkBytes = 1 << 20;
 
-String _name(File file) => file.uri.pathSegments.last;
+String _name(FileSystemEntity entry) => entry.uri.pathSegments.last;
 
-bool _delete(File file) {
+bool _delete(FileSystemEntity entry) {
   try {
-    if (file.existsSync()) file.deleteSync();
+    if (entry.existsSync()) entry.deleteSync();
     return true;
   } catch (_) {
     return false;
