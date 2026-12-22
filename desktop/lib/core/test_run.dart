@@ -85,11 +85,12 @@ const personalFolderVariables = [
   'HARNESS_DESKTOP_PROGRAMS_DIR',
 ];
 
-/// The variables that name a file of the person's, one Harness, its CLI or an
-/// agent is pointed at: a credential, a store, a socket. As with
-/// [personalFolderVariables], a test moves each into its own home, and under
-/// test nothing makes the real one (#5923).
+/// The variables that name a file of the person's, one Harness, its CLI, an
+/// agent or git is pointed at: a credential, a store, a socket, a config. As
+/// with [personalFolderVariables], a test moves each into its own home, and
+/// under test nothing makes the real one (#5923).
 const personalFileVariables = [
+  'GIT_CONFIG_GLOBAL',
   'HARNESS_ENV_FILE',
   'DOTENV_CONFIG_PATH',
   'ADAPTER_COMPUTER_ID_FILE',
