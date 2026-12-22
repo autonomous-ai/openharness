@@ -327,6 +327,9 @@ void main() {
     await openAccounts(tester, rig.app);
 
     Future<List<String>> offered(String machineId, String title) async {
+      // A person scrolls to it first: the page can be taller than the screen.
+      await tester.ensureVisible(row(machineId, title));
+      await frames(tester);
       await tapAndWait(tester, row(machineId, title));
       final labels = [
         for (final label in [
