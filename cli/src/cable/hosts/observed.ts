@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto'
-import { realpathSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 // Types only: the devices process must not load core code.
 import type { ObservedAsked, ObservedEvent, ObservedHookEvent } from '../../core/observedHook.js'
@@ -370,6 +369,9 @@ interface Entry {
   otherApp?: DialOtherApp
   /** The process its latest event came from: none for a session the scan found, until its first. */
   caller?: number
+  /** The Codex home its latest hook said it runs under, null for the default: none for a session the scan found, nor one an
+   *  older hook told of (queueHome). */
+  codexHome?: string | null
   /** The hc terminal a session the scan found runs in, until its first hook, and the app and multiplexer the scan gave
    *  it, which a pairing that no longer holds puts back. No hook's hints: only locate() reads it. */
   paired?: { address: string; app: string; appPending?: true; nest?: Nest }
@@ -889,7 +891,7 @@ export class ObservedSource implements HostSource {
   /**
    * The Codex home a live session's words are queued under, when Codex's queue takes them: a Codex session whose rollout
    * is in a home Harness trusts, its session id the thread id. The home comes only from Harness's lists, and the hook's
-   * path only picks among them: the first listed whose sessions folder holds the rollout, the deepest (a home may lie
+   * own home, or else the path, only picks among them: the first listed whose sessions folder holds the rollout, the deepest (a home may lie
    * inside another's sessions folder), and the spelling that matched the one codex runs under. Whether codex is there is
    * asked last: it looks for the binary.
    *
@@ -900,11 +902,12 @@ export class ObservedSource implements HostSource {
   private queueHome(e: Entry, actions: ObservedActions, what: SendKind): string | undefined {
     const rollout = e.transcriptPath
     if (e.agent.engine !== 'codex' || !rollout || !CODEX_THREAD.test(e.agent.sessionId!)) return undefined
-    const homes = actions.codexHomes(), trusted = homes.find(({ sessions }) => within(sessions, rollout))
+    // An added account's conversations are System default's by a link (#5900), so a rollout's path names no account: the
+    // hook's own CODEX_HOME does, and with none named, a folder several homes share is no home's to queue under.
+    const named = e.codexHome, homes = actions.codexHomes()
+    const trusted = typeof named === 'string' ? homes.find(({ home }) => home === named) : homes.find(({ sessions }) => within(sessions, rollout))
     if (trusted === undefined || (trusted.orca && !this.servedBy(e) && this.typerFor(e, what))) return undefined
-    // The scan names a rollout by where the file really is, and an added account's conversations are System default's by a
-    // link (#5900): which account's sign-in it runs under is its first hook's path to say, not that one.
-    if (e.caller === undefined && homes.some((other) => other !== trusted && isSameFolder(other.sessions, trusted.sessions))) return undefined
+    if (named === undefined && trusted.shared) return undefined
     return actions.codexQueue.can(this.inCodexApp(e)) ? trusted.home : undefined
   }
 
@@ -2082,6 +2085,8 @@ export class ObservedSource implements HostSource {
     }
     a.name = this.nameOf(entry)
     if (e.transcriptPath) entry.transcriptPath = e.transcriptPath
+    // Each hook says its own: a resume can run under another account.
+    if (e.engine === 'codex') entry.codexHome = e.codexHome
     if (e.event === 'session-end') {
       entry.endAt = now
       entry.turnUnderWay = undefined
@@ -3188,6 +3193,3 @@ export class ObservedSource implements HostSource {
 }
 
 /** Whether [a] and [b] are one folder, by a link: never when either is not there. */
-function isSameFolder(a: string, b: string): boolean {
-  try { return realpathSync.native(a) === realpathSync.native(b) } catch { return false }
-}

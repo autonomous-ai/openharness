@@ -4939,6 +4939,22 @@ describe('hook notify: what the hook says of its own environment', () => {
     expect(headers.slice(1).map((sent) => sent[CODEX_HOME_HEADER])).toEqual(Array(6).fill(undefined))
   }, hookCase(7))
 
+  // Outside a pane the devices queue a dial's words under that home, as an added account's conversations are System
+  // default's by a link and a rollout's path says no account (cable/hosts/observed.ts queueHome, #5900).
+  it('says its Codex home in a body outside a pane: null for its default, and nothing for another engine', async () => {
+    const home = shortHome(), codexHome = join(home, '.codex-work')
+    const { port, requests } = await collect()
+    const stop = { hook_event_name: 'Stop', session_id: 'sess-1', cwd: '/work/app' }
+    let sent = 0
+    for (const [engine, env] of [['codex', { CODEX_HOME: codexHome }], ['codex', {}], ['claude', { CODEX_HOME: codexHome }]] as const) {
+      await runHook({ port, engine, env: own({ HOME: home, ...env }), input: stop })
+      await received(requests, ++sent)
+    }
+    expect(requests.map(({ url, body }) => [url, body.codexHome])).toEqual([
+      ['/api/hook/observed', codexHome], ['/api/hook/observed', null], ['/api/hook/observed', undefined],
+    ])
+  }, hookCase(3))
+
   it('sends no value of a key or an endpoint, and no fact in the body', async () => {
     const secret = 'sk-or-v1-secret'
     const { port, requests, headers } = await collect()

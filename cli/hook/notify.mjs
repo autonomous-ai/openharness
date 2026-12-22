@@ -1053,7 +1053,8 @@ function observedTitle(value) {
  * What a paneless session's hook tells the devices: which session, what happened and where, and the name it gives
  * itself, never its prompt. A path the core would refuse (over 1024 characters, or with a control character) is left
  * out rather than cost the whole event (core/observedHook.ts), and so are the paths of a body over the 4096 bytes the
- * core reads (hookServer.ts): the transcript's first, as the devices can do without it, then the folder. The title is
+ * core reads (hookServer.ts): the transcript's first, as the devices can do without it, then the folder, then Codex's home,
+ * whose absence only keeps a dial's words from a shared conversations folder's queue. The title is
  * never dropped: at most 64 characters, it fits beside the hints and ids once both paths are gone, so a body without
  * one always means the session said none. The caller and, on Windows, the app it runs in (lookUpWindowsApp) are found
  * only for an event it tells, so an event it drops starts no pty host; the two read the one chain (windowsHookChain).
@@ -1075,9 +1076,13 @@ async function observedBody(engine, event, input) {
   if (relayedPrompt(engine, event, input)) body.relayed = true
   const title = kind === 'session-start' || kind === 'turn-start' ? observedTitle(input.session_title) : undefined
   if (title) body.title = title
+  // The account it runs under, null for the default: an added account's conversations are System default's by a link, so a
+  // rollout's path names none (cable/hosts/observed.ts queueHome, #5900).
+  if (engine === 'codex') body.codexHome = ownCodexHome() ?? null
   const fits = () => Buffer.byteLength(JSON.stringify(body)) <= 4096
   if (!fits()) delete body.transcriptPath
   if (!fits()) delete body.cwd
+  if (!fits()) delete body.codexHome
   return body
 }
 

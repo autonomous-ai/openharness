@@ -220,12 +220,22 @@ describe('codexProfiles', () => {
       .toEqual([...listed('/h/a/sessions/b', '/h/a'), { home: '/h/x/../y', sessions: resolve('/h/y/sessions') }])
   })
 
+  // An added account's conversations are System default's by a link (#5900): a session there runs under whichever account
+  // its hook names, never the one its rollout's path picks.
+  it('an own home whose sessions folder is another own home\'s says so, by the folder each really is', async () => {
+    const { trustedCodexHomes } = await loadModule()
+    const real = (path: string) => path === '/a/sessions' ? '/d/sessions' : path === '/gone/sessions' ? null : path
+    expect(trustedCodexHomes(() => ['/d', '/a', '/b', '/gone'], () => 0, () => ['/l'], real)()).toEqual([
+      { ...listed('/d')[0], shared: true }, { ...listed('/a')[0], shared: true }, ...listed('/b', '/gone', '/l'),
+    ])
+  })
+
   // linkCodexProfile stores a profile by its real path: a linked home on a dead network volume never blocks a look.
-  it('only the own homes are asked their real path, never a linked one', async () => {
+  it('only the own homes are asked their real path, and their sessions folder\'s, never a linked one', async () => {
     const { trustedCodexHomes } = await loadModule()
     const real = vi.fn((path: string) => path)
     trustedCodexHomes(() => ['/o'], () => 0, () => ['/l1', '/l2'], real)()
-    expect(real.mock.calls).toEqual([['/o']])
+    expect(real.mock.calls).toEqual([['/o'], [resolve('/o', 'sessions')]])
   })
 
   it('the own homes are held 1 s, the linked list and the real paths 30 s', async () => {
@@ -241,19 +251,19 @@ describe('codexProfiles', () => {
       clock = call * 9
       homes()
     }
-    expect([own, read, real].map((fn) => fn.mock.calls.length)).toEqual([1, 1, 1])
+    expect([own, read, real].map((fn) => fn.mock.calls.length)).toEqual([1, 1, 2])
 
     // An adopted home counts within the second.
     ownHomes = ['/o', '/adopted']
     clock = 1_000
     expect(homes()).toEqual(listed('/o', '/adopted', '/l'))
-    expect([own, read, real].map((fn) => fn.mock.calls.length)).toEqual([2, 1, 2])
+    expect([own, read, real].map((fn) => fn.mock.calls.length)).toEqual([2, 1, 4])
     clock = 1_999
     homes()
     expect(own).toHaveBeenCalledTimes(2)
 
     clock = 30_000
     homes()
-    expect([own, read, real].map((fn) => fn.mock.calls.length)).toEqual([3, 2, 4])
+    expect([own, read, real].map((fn) => fn.mock.calls.length)).toEqual([3, 2, 8])
   })
 })
