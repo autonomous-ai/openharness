@@ -345,11 +345,13 @@ class AccountsController extends ChangeNotifier {
 
   /// [paused]: keeps [account] out of every "next account" on all the person's computers, or lets it back in.
   Future<String?> pause(String machineId, EngineAccount account, bool paused) =>
-      _update(machineId, account.engine, {
-        'action': 'pause',
-        'id': account.id,
-        'paused': paused,
-      }, (asked) => _Pause(machineId, account, paused, asked));
+      _update(
+        machineId,
+        account.engine,
+        {'action': 'pause', 'id': account.id, 'paused': paused},
+        (asked) => _Pause(machineId, account, paused, asked),
+        pauseError,
+      );
 
   /// [ids]: the added accounts in their new order, without System default.
   Future<String?> order(
@@ -1065,6 +1067,8 @@ class AccountsController extends ChangeNotifier {
     AccountEngine engine,
     Map<String, dynamic> payload, [
     _Change Function(int asked)? shown,
+    String Function(Map<String, dynamic> answer, String computer) error =
+        updateError,
   ]) async {
     if (!_canAsk(machineId)) {
       return updateError(_unreachable, _nameOf(machineId));
@@ -1090,7 +1094,7 @@ class AccountsController extends ChangeNotifier {
       _changed();
       if (answer['error'] == 'NOT_FOUND') unawaited(_readAfresh(machineId));
       _readIfUnsure(machineId, answer);
-      return updateError(gone ? _unreachable : answer, _nameOf(machineId));
+      return error(gone ? _unreachable : answer, _nameOf(machineId));
     }
     change?.done = true;
     _take(machineId, machine, asked, answer);

@@ -228,6 +228,12 @@ String updateError(Map<String, dynamic> answer, String computer) =>
       _ => _computerError(answer, computer) ?? "Couldn't save that. Try again.",
     };
 
+/// Why a Pause or a Resume was not kept: a computer whose Harness is older takes neither.
+String pauseError(Map<String, dynamic> answer, String computer) =>
+    answer['error'] == 'INVALID_REQUEST'
+    ? updateLine(computer)
+    : updateError(answer, computer);
+
 String? _computerError(Map<String, dynamic> answer, String computer) =>
     switch (answer['error']) {
       'UNREACHABLE' => unreachableLine(computer),
