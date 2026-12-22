@@ -40,6 +40,7 @@ const usdOf = (tokens: number) => (tokens * 20) / 1e6 // Opus output tokens
 const SATURDAY = '2026-12-12T03:00:00.000Z' // Saturday 10:00
 const FRIDAY_20 = '2026-12-11T13:00:00.000Z' // Friday 20:00
 const TUESDAY_10 = '2026-12-08T03:00:00.000Z' // Tuesday 10:00
+const TUESDAY_10_15 = '2026-12-08T03:15:00.000Z'
 const TUESDAY_11 = '2026-12-08T04:00:00.000Z'
 const TUESDAY_12 = '2026-12-08T05:00:00.000Z'
 const TUESDAY_02 = '2026-12-07T19:00:00.000Z' // Tuesday 02:00
@@ -102,8 +103,9 @@ function append(dir: string, file: string, row: object) {
 }
 
 /** What one call of the fake runner does: write its probe's row, failed when told, and rows for the first `cases` cases
- *  (all when absent), at most `rows` of them, then exit, or throw as a killed runner would. */
-interface Step { exit?: number | string; cases?: number; rows?: number; kill?: boolean; probeFailure?: string }
+ *  (all when absent), at most `rows` of them, then an error row of each class in `errors` for the next case, then exit,
+ *  or throw as a killed runner would. */
+interface Step { exit?: number | string; cases?: number; rows?: number; kill?: boolean; probeFailure?: string; errors?: string[] }
 
 /** The fake runner: ok rows for each case-rep without one, with the planted score and cost, the flow's harness_sha and
  *  a minimal trace and calls file, and one probe a pass. A `--mode self` pass names tasks, and writes a row for each of
@@ -149,6 +151,7 @@ function runner(w: World, clock: Clock, o: {
       const rings = o.rings ? o.rings(p.variant, s.id) : []
       if (rings) writeFileSync(join(dir, 'traces', `${prompt_id}_rep${rep}.calls.json`), JSON.stringify(rings))
     }
+    for (const failure_class of step.errors ?? []) append(dir, 'errors.jsonl', { prompt_id: `${p.cases[step.cases ?? 0]}.${p.engine}.crowd`, rep: 0, failure_class })
     if (step.kill) throw new Error('killed')
     return step.exit === undefined ? 0 : step.exit
   }
@@ -535,6 +538,33 @@ describe('the round driver', () => {
     expect(climbOf(w).rounds[0].proposal!.cost_usd).toBeCloseTo(usdOf(50_000) + usdOf(61_728), 9)
     expect(climbOf(w).paused_until).toBeNull()
     expect(out.why).toBe(REFUSED)
+  })
+
+  // A network away for minutes ends a Codex run in an outage (lib/codexExec.ts), which says nothing of the account: the
+  // climb waits minutes, not the account limit's hours, and runs the case again.
+  it('pauses 15 minutes when the pass ended because the network was away, then runs the case again', async () => {
+    const w = world()
+    const { clock, sleeps } = clockAt(TUESDAY_10)
+    const r = runner(w, clock, { steps: [{ cases: 2, exit: 3, errors: ['offline'] }, { exit: 2 }] })
+    const deps = depsOf(w, clock, r, proposer())
+
+    await climb(runOf(w), deps)
+
+    expect(sleeps).toEqual([TUESDAY_10_15])
+    expect(r.calls.map((c) => [c.variant, c.at])).toEqual([['baseline', TUESDAY_10], ['baseline', TUESDAY_10_15]])
+    expect(r.calls[1].cases).toEqual(TRAIN.slice(2))
+    expect(deps.lines).toContain(`The network was away: paused until ${TUESDAY_10_15}.`)
+    expect(climbOf(w).paused_until).toBeNull()
+  })
+
+  it('pauses the hours of an account limit when the last error of the pass was not an outage', async () => {
+    const w = world()
+    const { clock, sleeps } = clockAt(TUESDAY_10)
+    const r = runner(w, clock, { steps: [{ cases: 2, exit: 3, errors: ['offline', 'unknown_error'] }, { exit: 2 }] })
+
+    await climb(runOf(w), depsOf(w, clock, r, proposer()))
+
+    expect(sleeps).toEqual([TUESDAY_11])
   })
 
   it("waits the flow's resume_hours after an account limit, and then for the night window", async () => {
