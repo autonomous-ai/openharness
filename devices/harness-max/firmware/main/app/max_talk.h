@@ -22,9 +22,9 @@
 // across a whole sample (over it at the last sample too, and not only fading since), in total: about 300 ms of it at
 // one sample per MAX_TALK_WAVE_MS. A lone knock or pop never counts. The Max's mic is quieter than the Pro's, so speech
 // dips under the gate's bar between words and it can miss a whole talk (#5912). The band is 6 dB over the loudest
-// room-floor median seen (1,024; minima 719-979), the start of level 10: speech medians on this mic were 2,435-2,896
+// room-floor median seen (1,024; minima 719-979), the start of level 10: talk medians on this mic were 1,024-2,896
 // and speech mostly sits at 1.5k-4k (Max USB log 2026-12-22). The first band, 4,096, sat at the gate's own bar and
-// missed Diego's speech on the device (#5912, 2026-12-22 03:37Z).
+// missed real speech on the device (#5912, 2026-12-22 03:37Z).
 #define MAX_TALK_SPEECH_ENVELOPE 2048u
 #define MAX_TALK_SPEECH_SAMPLES 3u
 // Held, not the fade of an earlier peak: over 4/5 of the last sample. The meter holds a peak and fades it 31/32 a 10 ms

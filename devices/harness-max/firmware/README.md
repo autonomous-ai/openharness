@@ -413,7 +413,7 @@ cancelled or closed by silence.
 - Talk: `Listening`, the clock and the wave moving with the voice; ✕ cancels and nothing reaches the agent. Each
   session whose mic was open 100 ms or more then logs one `max: talk levels n=<samples> min=<e> med=<e> max=<e>`, the mic's envelope
   (peak to peak of 16-bit PCM): a quiet room, speech and loud speech give the numbers that tune the wave's scale. A
-  second line, `max: talk series <hex>`, gives its first 100 samples' wave levels (0-f), the 10 s the silence rule
+  second line, `max: talk series <hex>`, gives up to its first 100 samples' wave levels (0-f), the 10 s the silence rule
   judges.
 - Silence: 10 s of silence closes the mic with no words on the glass; the next `alive` shows `silent=1`.
 - Ten talks, then ✕: `talk=10`, `cancel=` as counted and `vfail=0`; the first and last `isr_rx` and `ring_drop`, with
