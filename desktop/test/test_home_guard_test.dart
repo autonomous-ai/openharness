@@ -209,6 +209,8 @@ void main() {
         'AMP_PLUGIN_DIR',
         'AMP_SESSIONS_DIR',
         'AMP_STATE_DIR',
+        'CURSOR_CONFIG_DIR',
+        'CURSOR_DATA_DIR',
       ];
       final environment = testHomeEnvironment(home, {
         'HOME': person,
