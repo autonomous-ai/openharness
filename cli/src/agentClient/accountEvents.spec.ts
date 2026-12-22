@@ -511,14 +511,15 @@ describe.each(['here', 'on another machine'])('a harness %s', (where) => {
     expect(Date.parse(json[1].at) - Date.parse(json[0].at)).toBeGreaterThan(7 * MINUTE - 5_000)
   })
 
-  it.each<[string, (service: Service) => void]>([
-    ['is down', (service) => { service.instead = () => ({ error: 'SERVICE_UNAVAILABLE' }) }],
-    ['stops answering', (service) => { service.instead = () => new Promise(() => {}) }],
-    ['starts again without its file', (service) => { service.agents.clear(); service.seq = 0 }],
-  ])('whose accounts service %s while the switch waits is what it looks like', async (_, makes) => {
+  it.each<[string, (service: Service) => void, number]>([
+    ['is down', (service) => { service.instead = () => ({ error: 'SERVICE_UNAVAILABLE' }) }, EXIT.ok],
+    // No answer can't say it has not stopped at a limit: the wait says so, with 1 (#5964).
+    ['stops answering', (service) => { service.instead = () => new Promise(() => {}) }, EXIT.failed],
+    ['starts again without its file', (service) => { service.agents.clear(); service.seq = 0 }, EXIT.ok],
+  ])('whose accounts service %s while the switch waits is what it looks like', async (_, makes, idleCode) => {
     const then = (p: Place, what: () => void) => ({ 5_000: () => { makes(p.bob.service); p.bob.service.close() }, 10_000: what })
-    const [code, out, said] = await bothSay((p) => then(p, () => { p.bob.idles('bob', 'Done.') }))
-    expect([code, out, said]).toEqual([EXIT.ok, [expect.stringContaining(IDLE)], [DONE]])
+    const [code, out, said, err] = await bothSay((p) => then(p, () => { p.bob.idles('bob', 'Done.') }))
+    expect([code, out, said, err.length]).toEqual([idleCode, [expect.stringContaining(IDLE)], [DONE], idleCode === EXIT.ok ? 0 : 1])
     const [ended, , stopped] = await bothSay((p) => then(p, closes(p)))
     expect([ended, stopped]).toEqual([EXIT.stopped, ['bob: stopped']])
   })
@@ -638,26 +639,31 @@ describe.each(['here', 'on another machine'])('a harness %s', (where) => {
     expect(said.out.map((line) => line.replace(/^\S+ /, ''))).toEqual(['bob: working: asked: fix it', 'bob: not switched: it has unsent text, still on Personal', 'bob: done: Done.'])
   })
 
-  it.each<[string, (service: Service) => void]>([
-    ['an older machine', (service) => { service.instead = () => ({ error: 'UNSUPPORTED' }) }],
-    ['one that answers with its apps\' list', (service) => { service.instead = () => ({ engines: [{ engine: 'codex', accounts: [{ email: EMAIL, name: EMAIL }] }] }) }],
-    ['a service that is down', (service) => { service.instead = () => ({ error: 'SERVICE_UNAVAILABLE' }) }],
-    ['one that never answers', (service) => { service.instead = () => new Promise(() => {}) }],
-    ['a line that fails', (service) => { service.instead = () => Promise.reject(new AgentClientError('DISCONNECTED', EMAIL)) }],
-  ])('%s: what both verbs always said, byte for byte', async (_, makes) => {
+  // One that answers, with nothing to say, changes nothing. One that gives no answer can't say whether it stopped at a limit:
+  // the wait says so and ends with 1, and the watch says what it saw (#5964).
+  it.each<[string, (service: Service) => void, boolean]>([
+    ['an older machine', (service) => { service.instead = () => ({ error: 'UNSUPPORTED' }) }, true],
+    ['one that answers with its apps\' list', (service) => { service.instead = () => ({ engines: [{ engine: 'codex', accounts: [{ email: EMAIL, name: EMAIL }] }] }) }, true],
+    ['a service that is down', (service) => { service.instead = () => ({ error: 'SERVICE_UNAVAILABLE' }) }, true],
+    ['one that never answers', (service) => { service.instead = () => new Promise(() => {}) }, false],
+    ['a line that fails', (service) => { service.instead = () => Promise.reject(new AgentClientError('DISCONNECTED', EMAIL)) }, false],
+  ])('%s: what both verbs always said, byte for byte, but that no answer came', async (_, makes, isAnswered) => {
     for (const json of [[], ['--json']]) {
       const p = place(where), q = place(where)
       makes(p.bob.service)
       makes(q.bob.service)
       const stopped = await wait(p, { 10_000: () => { stops(p)(); p.bob.turns.set('bob', { ask: 'fix it', answer: 'Limit.' }) } }, ...json)
-      expect(stopped.code).toBe(EXIT.ok)
       const read = `harness show ${p.office ? '--machine office ' : ''}bob`
-      if (json.length) expect(JSON.parse(stopped.out.join('\n'))).toEqual({ harnesses: [{ name: 'bob', id: 'bob', state: 'idle', next: [{ run: read, when: 'to read its answer' }] }] })
+      expect([stopped.code, stopped.err]).toEqual(isAnswered ? [EXIT.ok, []]
+        : [EXIT.failed, [`bob: its machine did not say in 10 s whether it is at a usage limit; read it: ${read}`]])
+      const unknown = isAnswered ? {} : { accountUnknown: true }
+      if (json.length) expect(JSON.parse(stopped.out.join('\n'))).toEqual({ harnesses: [{ name: 'bob', id: 'bob', state: 'idle', ...unknown, next: [{ run: read, when: 'to read its answer' }] }] })
       else expect(stopped.out).toEqual([`bob: idle · read it: ${read}`])
       const said = await watch(q, { 10_000: () => { stops(q)(); q.bob.turns.set('bob', { ask: 'fix it', answer: 'Limit.' }) } }, ...json)
       if (json.length) expect(lines(said).map(({ event, state }) => [event, state])).toEqual([['working', 'working'], ['done', 'idle']])
       else expect(said.out.map((line) => line.replace(/^\S+ /, ''))).toEqual(['bob: working: asked: fix it', 'bob: done: Limit.'])
-      expect([stopped.out, stopped.err, said.out, said.err].join('\n')).not.toMatch(/example\.invalid|account/i)
+      // No account is named, nor anything the machine planted; the field that says none answered names none.
+      expect([stopped.out, stopped.err, said.out, said.err].join('\n').replace('"accountUnknown"', '')).not.toMatch(/example\.invalid|account/i)
     }
   })
 
@@ -879,14 +885,14 @@ describe('followAccounts', () => {
     expect([kinds(its.news('bob')), heard()]).toEqual([[], 0])
     expect(service.asks.slice(2, 4).map(({ after }) => after)).toEqual([undefined, ALL])
     service.instead = () => new Promise(() => {})
-    let asked: LabelledAgent | null | 'not yet' = 'not yet'
+    let asked: LabelledAgent | null | 'unanswered' | 'not yet' = 'not yet'
     void its.fresh('bob').then((value) => { asked = value })
     // Past the service's own wait for a stop being worked, and its answer (#5964).
     await vi.advanceTimersByTimeAsync(9_999)
     expect(asked).toBe('not yet')
     await vi.advanceTimersByTimeAsync(1)
-    // Not known any more either.
-    expect([asked, its.now('bob')]).toEqual([null, null])
+    // No answer, which is not "nothing to say" (#5964), and not known any more either.
+    expect([asked, its.now('bob')]).toEqual(['unanswered', null])
     its.close()
   })
 
@@ -907,7 +913,7 @@ describe('followAccounts', () => {
     const { its } = on(service), from = Date.now(), asked = its.fresh('bob').then((value) => [value, Date.now() - from])
     await vi.advanceTimersByTimeAsync(20 * SECOND)
     // As long as its own asks: the first one is what it has of the machine until then (#5964).
-    expect(await asked).toEqual([null, 10_000])
+    expect(await asked).toEqual(['unanswered', 10_000])
     expect(service.asks).toHaveLength(1)
     // It is back before anything else was asked.
     service.instead = null

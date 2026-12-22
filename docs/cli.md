@@ -378,7 +378,9 @@ What the other commands say of accounts, by label, where the machine's service a
 - **`harness wait`** ends with exit 3 for a harness that stopped at a limit, with the next step: `harness switch`, or for
   Codex `harness new codex --account <label>`, or the first reset to tell the person. One that is being switched is waited
   for until it is done on the other account; while the switch only waits, a question, a stop or a close ends the wait as
-  ever, and so does an agent whose switch waits for its turn to end though it has been idle for 2 minutes. `--json` has `accountEvents`, what happened meanwhile, and `lastSwitch`.
+  ever, and so does an agent whose switch waits for its turn to end though it has been idle for 2 minutes. `--json` has `accountEvents`, what happened meanwhile, and `lastSwitch`. When its machine
+  gives no answer in 10 s for the account of one that ended idle or with a question, whether it stopped at a limit is not
+  known: the wait says so on stderr, `--json` has `accountUnknown: true`, and it ends with exit 1.
 - **`harness watch`** has three events more: `limit` (then `needs_person`, unless it is being switched), `switched` (`from`,
   `to`, `by`) and `not_switched` (the same, and `why`).
 
