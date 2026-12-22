@@ -1305,10 +1305,11 @@ describe('an account removed, with agents on it', () => {
   })
 
   it('every running one that can\'t go now is named, each with its reason, up to 16, and nothing changes', async () => {
-    const rows = Array.from({ length: 18 }, (_, i) => onWork(`r${i}`, { active: true }))
+    // One more than are named: the 16th ends the look.
+    const rows = Array.from({ length: 19 }, (_, i) => onWork(`r${i}`, { active: true }))
     doing.set('r0', { state: 'working', dialog: null, commands: 0 })
     doing.set('r2', { ...IDLE, commands: 1 })
-    for (let i = 3; i < 18; i++) doing.set(`r${i}`, { state: 'draft', dialog: null, commands: 0 })
+    for (let i = 3; i < 19; i++) doing.set(`r${i}`, { state: 'draft', dialog: null, commands: 0 })
     begin()
     for (const row of rows) service.tell({ kind: 'running', session: row })
     // r2's background command holds it no more.

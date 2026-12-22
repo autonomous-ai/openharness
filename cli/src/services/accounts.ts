@@ -767,20 +767,20 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     const standard = store.list(account.engine).find(({ home: folder }) => folder === null)!
     const running = on.filter(({ active }) => active), stopped = on.filter(({ active }) => !active)
     // Every one that can't go now is named, so that the person sees them all at once.
-    const kept: Held[] = [], ending = new Map<string, number>()
+    const kept: Held[] = [], going: [AgentView, number][] = []
     for (const row of running) {
       if (kept.length === HELD_MOST) break
       const { state, commands } = await door.look(row)
       if (state === 'working' || state === 'asks') { kept.push(held(row, 'working')); continue }
-      ending.set(row.agentId, commands)
+      going.push([row, commands])
       const may = await mayPick(row, standard.id, commands)
       if ('error' in may && may.error === 'UNSUPPORTED') return { error: 'UNSUPPORTED' }
       if ('error' in may) kept.push(held(row, may.error === 'REFUSED' ? may.why as SwitchWhy : 'busy', may))
     }
     if (kept.length) return stays(kept)
     const asked: [AgentView, Promise<SwitchEnd>][] = []
-    for (const row of running) {
-      const taken = switcher.ask({ row, stop: null, to: standard, by: 'tap', mayEnd: ending.get(row.agentId) ?? 0, named: true })
+    for (const [row, mayEnd] of going) {
+      const taken = switcher.ask({ row, stop: null, to: standard, by: 'tap', mayEnd, named: true })
       if ('error' in taken) return cancelled(asked, row, 'busy')
       asked.push([row, taken.ended])
     }
@@ -788,7 +788,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     for (const [i, [row, ended]] of asked.entries()) {
       if (await inTime(Math.max(0, until - now()), () => ended) === 'done') continue
       const was = switcher.state(row.agentId)
-      return cancelled(asked.slice(i), row, was?.why ?? (was?.show === 'waiting' ? 'working' : 'unsure'), was ?? {})
+      return cancelled(asked.slice(i), row, was?.why ?? (was?.show === 'waiting' ? 'working' : 'unsure'), { ...was })
     }
     // Stopped ones never hold it: one that can't go stays where it is, its conversation with it.
     const { stays: left } = await moveStoppedToDefault(
