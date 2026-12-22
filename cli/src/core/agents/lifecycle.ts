@@ -6,7 +6,9 @@
  */
 import type { clearDeleted as clearDeletedFn, markDeleted as markDeletedFn } from '../../lib/deletedSessions.js'
 import { PurgeAgentService, type PurgeDeps } from '../../lib/purgeAgentService.js'
-import { isAbsolute } from 'node:path'
+import { existsSync } from 'node:fs'
+import { dirname, isAbsolute } from 'node:path'
+import type { SessionStoreEngine } from '../../engines/sessionStoreContracts.js'
 import { within } from '../../lib/pathContainment.js'
 import type { registry, RegisteredSession } from '../../lib/registry.js'
 import { createResumeAgentService, type ResumeAgentServiceDeps } from '../../lib/resumeAgentService.js'
@@ -19,6 +21,7 @@ import { IdentityReadUnavailable } from '../../engines/kit/identityScan.js'
 
 import { WORKSPACES_OFF, type WorkspacesPort } from '../api.js'
 import type { ResumeAgent } from './launches.js'
+import { carried } from './restartHome.js'
 import { GUEST_HARNESS_REFUSAL } from '../guestPolicy.js'
 
 export interface LifecycleDeps {
@@ -242,27 +245,54 @@ const isPath = (value: unknown): value is string => typeof value === 'string' &&
 /**
  * Answers `agent_saved_home`: a stopped agent's record goes to System default, as the account it was on is taken off
  * (services/accounts.ts `remove`, #5895). Its engine's home becomes none, so a resume or a restart comes back on System
- * default, in the conversation at `transcriptPath`, which the asker put in System default's folder first. Only a record on
+ * default, in its conversation there: at the same place under System default's home as under the account's, where a switch
+ * puts it (accounts/switcher.ts `carry`). That place is the core's to say, never the asker's: a path asked with is refused.
+ * The conversation has to be there already, but for one never written, which goes where it would be. Only a record on
  * `home` now moves: by its own home, or, where it names none, by where its conversation is. One that runs, or is being
  * resumed, is refused. Asked again, it is done once: a record there already is answered done, and nothing is written.
+ * Its refusals are codes the usage contract names already (lib/productUsageContract.ts `LAUNCH_ERROR_CODES`).
  */
-export function createSavedHomeRequest({ live, stopped }: {
+export function createSavedHomeRequest({ live, stopped, standard }: {
   live: (agentId: string) => RegisteredSession | undefined
   stopped: Pick<StoppedAgentStore, 'get' | 'patch' | 'resumeReservedAt'>
+  /** [engine]'s System default home (restartHome.ts `defaultHome`); null while it can't be read. */
+  standard: (engine: SessionStoreEngine) => Promise<string | null>
 }) {
-  return (payload: Record<string, unknown>): Record<string, unknown> => {
-    const { agentId, home, transcriptPath } = payload
-    if (typeof agentId !== 'string' || !isPath(home) || !(transcriptPath === null || isPath(transcriptPath))) return { error: 'INVALID_REQUEST' }
-    if (live(agentId) || stopped.resumeReservedAt(agentId) !== null) return { error: 'RUNNING' }
+  const runs = (agentId: string) => live(agentId) !== undefined || stopped.resumeReservedAt(agentId) !== null
+  return async (payload: Record<string, unknown>): Promise<Record<string, unknown>> => {
+    const { agentId, home } = payload
+    if (typeof agentId !== 'string' || !isPath(home) || 'transcriptPath' in payload) return { error: 'INVALID_REQUEST' }
+    if (runs(agentId)) return { error: 'AGENT_BUSY' }
     try {
       const saved = stopped.get(agentId)
-      if (saved?.engine !== 'claude' && saved?.engine !== 'codex') return { error: 'NOT_FOUND' }
-      const field = saved.engine === 'codex' ? 'codexHome' : 'claudeHome', own = saved[field] ?? null, path = saved.transcriptPath ?? null
-      if (own === null && path === transcriptPath) return { ok: true }
-      if (own !== home && !(own === null && path !== null && within(home, path))) return { error: 'NOT_ON_HOME' }
-      stopped.patch(agentId, { [field]: null, transcriptPath })
-      console.log(`[agents] stopped ${saved.engine} · to System default`)
+      if (saved?.engine !== 'claude' && saved?.engine !== 'codex') return { error: 'AGENT_NOT_FOUND' }
+      const { engine } = saved, field = engine === 'codex' ? 'codexHome' : 'claudeHome', own = saved[field] ?? null
+      const path = saved.transcriptPath ?? null, to = await standard(engine)
+      if (to === null) return notOnDefault(engine, 'no home')
+      if (own === null && (path === null || within(to, path))) return { ok: true }
+      if (own !== home && !(own === null && path !== null && within(home, path))) return { error: 'INVALID_HOME' }
+      const place = path === null ? null : await placeOnDefault(engine, path, home, to)
+      if (place === undefined) return notOnDefault(engine, 'no conversation')
+      // It may have been resumed meanwhile.
+      if (runs(agentId)) return { error: 'AGENT_BUSY' }
+      stopped.patch(agentId, { [field]: null, transcriptPath: place })
+      console.log(`[agents] stopped ${engine} · to System default`)
       return { ok: true }
-    } catch { return { error: 'NOT_SAVED' } }
+    // The store could not be read or written now: another ask may be.
+    } catch { return { error: 'UNAVAILABLE' } }
   }
+}
+
+function notOnDefault(engine: SessionStoreEngine, why: string): Record<string, unknown> {
+  console.log(`[agents] stopped ${engine} · not to System default · ${why}`)
+  return { error: 'CONVERSATION_NOT_COPIED' }
+}
+
+/** [path], a conversation of the home [from], at its place under System default's home [to]; undefined where it has none, or
+ *  is not there while [path] is. One never written is in neither, and goes where it would be. */
+async function placeOnDefault(engine: SessionStoreEngine, path: string, from: string, to: string): Promise<string | undefined> {
+  if (await folderNotAnswering(to) || await folderNotAnswering(dirname(path))) return undefined
+  const place = carried(engine, path, from, to)
+  if (place === null || !within(to, place)) return undefined
+  return existsSync(path) && !existsSync(place) ? undefined : place
 }

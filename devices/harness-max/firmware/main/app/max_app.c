@@ -199,7 +199,7 @@ void pro_app_question_close(const char *id, const char *request)
 void pro_app_needs_on(bool needs, bool text)
 {
     const uint32_t revision = lock_feed();
-    max_feed_needs_on(&s_feed, needs, text);
+    max_feed_needs_on(&s_feed, needs, text, pro_cable_needs_ignore_supported());
     unlock_redraw(revision);
 }
 
@@ -248,13 +248,18 @@ void pro_app_set_brightness(uint8_t level)
     ESP_LOGI(TAG, "backlight %u", (unsigned)level);
 }
 
-// What the Max does not draw in M1 (spec section 4): M2-M4 take theirs. A focus frame follows a tap's own agent.open
-// and changes nothing on the Overview.
+// Tim's tabs, kept for the tab picker (#5922). A frame that changes who is in a tab moves the model's revision, which
+// wakes the render task to ask the library for them.
 void pro_app_swarms(const cable_swarm_t *items, int n, const cable_swarm_members_t *members, const char *selected,
                     const cable_tile_t *tiles, int tile_n)
 {
-    (void)items; (void)n; (void)members; (void)selected; (void)tiles; (void)tile_n;
+    const uint32_t revision = lock_feed();
+    max_feed_swarms(&s_feed, items, n, members, selected, tiles, tile_n);
+    unlock_redraw(revision);
 }
+
+// What the Max does not draw in M1 (spec section 4): M2-M4 take theirs. A focus frame follows a tap's own agent.open
+// and changes nothing on the Overview.
 void pro_app_context(const char *id, const char *machine, const char *project, const char *branch, const char *engine)
 {
     (void)id; (void)machine; (void)project; (void)branch; (void)engine;
@@ -310,7 +315,7 @@ void pro_app_note_update(void)
 // ---- the voice's callbacks -------------------------------------------------------------------------------------
 
 // The daemon's reply to a sent clip, on the cable_link task. Read before the close: a reply with no voice open is one
-// nobody waits for (the ✕, the 65 s notice or the link already ended it), and max_talk_result drops it. A card's Reply
+// nobody waits for (Cancel, the 65 s notice or the link already ended it), and max_talk_result drops it. A card's Reply
 // ends with it: reached, the agent's page; refused, the card with the daemon's words (max_feed_voice_result).
 void pro_app_voice_result(int kind, const char *text, const char *upload_id)
 {
@@ -463,6 +468,10 @@ static void heartbeat(max_beat_t *beat)
 static void render_task(void *arg)
 {
     (void)arg;
+    // The Working page's light, once, before the loop and the lock: touch and the cable never wait on it (#5920).
+    const uint32_t bake_from = now_ms();
+    max_view_bake();
+    ESP_LOGI(TAG, "stage light baked in %" PRIu32 " ms", now_ms() - bake_from);
     // Under the task watchdog: a render task that stops turning (a blocked panel call) reboots, not a frozen glass.
     ESP_ERROR_CHECK(esp_task_wdt_add(NULL));
     cable_link_sender(CABLE_SENDER_RENDER);   // its send calls are timed on the alive line (#5475)
@@ -499,9 +508,14 @@ static void render_task(void *arg)
         const int text_n = max_feed_text_asks(&s_feed, now, texts);
         const uint32_t edge = max_feed_edge(&s_feed, now);   // the card's next take, dead time, retry or Clarify end
         unlock();
-        if (session_ended)
+        if (session_ended) {
             ESP_LOGI(TAG, "talk levels n=%" PRIu32 " min=%" PRIu32 " med=%" PRIu32 " max=%" PRIu32, levels.n, levels.min,
                      levels.median, levels.max);
+            // The silence rule's 10 s, a level a sample (#5912): at most 100 digits, under the cable's line cut with
+            // the log's prefix (the 128 bytes kept for it here are far more than an ESP log prefix takes).
+            _Static_assert(sizeof levels.series + 128 <= CABLE_LOG_LINE_MAX, "talk series line past the cable's cut");
+            ESP_LOGI(TAG, "talk series %s", levels.series);
+        }
         if (todo == MAX_TALK_DO_CANCEL) pro_voice_end(false);   // the silence rule, or a voice with no Talk up
         for (int i = 0; i < text_n; i++) (void)pro_cable_needs_text(texts[i]);   // a lost one is asked once more
         if (ask) {
@@ -687,7 +701,7 @@ static void reply(const char *row)
     if (todo == MAX_TALK_DO_BEGIN) begin_voice(agent, reply_id);
 }
 
-// A tap on Talk, a card's Reply's too: the ✕ cancels; anywhere else sends, or cancels before the mic has opened.
+// A tap on Talk, a card's Reply's too: Cancel cancels; anywhere else sends, or cancels before the mic has opened.
 static void talk_tap(bool close)
 {
     lock();
@@ -741,8 +755,9 @@ static void card_pick(const char *row, int opt)
     if (picked) xTaskNotifyGive(s_render);
 }
 
-// The card's letter, ✕, Clarify and a menu's Send. Their effect goes after the unlock: the letter opens the row's agent
-// on the computer (a pane row's page on the Max too), Clarify asks it again, Send sends the menu's pick.
+// The card's letter, Dismiss, Clarify and a menu's Send. Their effect goes after the unlock: the letter opens the row's
+// agent on the computer (a pane row's page on the Max too), Dismiss drops the row, Clarify asks it again, Send sends
+// the menu's pick.
 static void card_act(pod_action_t action, const char *row)
 {
     pod_out_t out;
@@ -755,14 +770,14 @@ static void card_act(pod_action_t action, const char *row)
     case POD_FX_AGENT_OPEN: send_open(out.agent, out.row[0] ? out.row : NULL); break;   // a tap: never a swipe
     case POD_FX_CLARIFY: clarify(out.agent, out.row); break;
     case POD_FX_NEEDS_PICK: pick_send(out.row, out.agent); break;
-    // ✕ has none (it sets aside: NEEDS_IGNORE is the Pro's ✕); Reply's voice is max_feed_reply's and its send Talk's;
-    // the card picks no app and asks nothing (ASK is the Pro's pet).
+    case POD_FX_NEEDS_IGNORE: (void)pro_cable_needs_ignore(out.row); break;   // Dismiss (#5921); lost: the row stays
+    // Reply's voice is max_feed_reply's and its send Talk's; the card picks no app and asks nothing (ASK is the Pro's
+    // pet).
     case POD_FX_NONE:
     case POD_FX_VOICE_BEGIN:
     case POD_FX_VOICE_END:
     case POD_FX_VOICE_ABORT:
     case POD_FX_APP_PICK:
-    case POD_FX_NEEDS_IGNORE:
     case POD_FX_ASK: break;
     }
 }
@@ -780,6 +795,15 @@ static void open_card(max_hit_kind_t kind, const char *row)
     if (opened) xTaskNotifyGive(s_render);
 }
 
+// The card's < (#5921): the card set aside, and the Apps page.
+static void card_back(const char *row)
+{
+    lock();
+    const bool moved = max_feed_card_back(&s_feed, row, now_ms());
+    unlock();
+    if (moved) xTaskNotifyGive(s_render);
+}
+
 // The app column's tap: the Apps page, over the Overview or No agents yet.
 static void apps_open(void)
 {
@@ -789,12 +813,12 @@ static void apps_open(void)
     if (opened) xTaskNotifyGive(s_render);
 }
 
-// An Apps card's tap: the Overview's first page, and the app drawn under the finger picked on the computer, whose ring
-// then replaces the list. No id goes in the log.
+// An Apps card's tap: the Overview's first page, or Tim's tab picker, and the app drawn under the finger picked on the
+// computer, whose ring then replaces the list. No id goes in the log.
 static void app_pick(const char *id)
 {
     lock();
-    const bool picked = max_feed_apps_pick(&s_feed);
+    const bool picked = max_feed_apps_pick(&s_feed, id);
     unlock();
     if (!picked) return;
     xTaskNotifyGive(s_render);
@@ -818,6 +842,36 @@ static void apps_turn(int dir)
     ESP_LOGI(TAG, "apps page %d/%d", page, pages);
 }
 
+// The column of a picked tab: the tab picker (#5922).
+static void tabs_open(void)
+{
+    lock();
+    const bool opened = max_feed_tabs_open(&s_feed);
+    unlock();
+    if (opened) xTaskNotifyGive(s_render);
+}
+
+// A tab's card: the Overview of its agents, on the Max alone; nothing goes to the computer, and no id to the log.
+static void tab_pick(const char *id)
+{
+    lock();
+    const bool picked = max_feed_tabs_pick(&s_feed, id);
+    unlock();
+    if (picked) xTaskNotifyGive(s_render);
+}
+
+// A swipe on the tab picker: its next page of cards (+1, finger left) or the previous one.
+static void tabs_turn(int dir)
+{
+    lock();
+    const bool moved = max_feed_tabs_turn(&s_feed, dir);
+    const int page = s_feed.tabs_page + 1, pages = max_feed_tabs_pages(&s_feed);
+    unlock();
+    if (!moved) return;
+    xTaskNotifyGive(s_render);
+    ESP_LOGI(TAG, "tabs page %d/%d", page, pages);
+}
+
 // A tap acts on what was drawn under its touch-down. A card's hit carries its row's id, an Apps card's its app's.
 static void tap(const max_hit_t *hit)
 {
@@ -828,7 +882,8 @@ static void tap(const max_hit_t *hit)
     case MAX_HIT_CLOSE: talk_tap(true); break;
     case MAX_HIT_SEND: talk_tap(false); break;
     case MAX_HIT_NEED_OPEN: card_act(POD_A_NEED_OPEN, hit->agent); break;
-    case MAX_HIT_NEED_ASIDE: card_act(POD_A_NEED_ASIDE, hit->agent); break;
+    case MAX_HIT_NEED_BACK: card_back(hit->agent); break;
+    case MAX_HIT_NEED_IGNORE: card_act(POD_A_NEED_IGNORE, hit->agent); break;
     case MAX_HIT_NEED_CLARIFY: card_act(POD_A_NEED_CLARIFY, hit->agent); break;
     case MAX_HIT_NEED_REPLY: reply(hit->agent); break;
     case MAX_HIT_NEED_PICK: card_pick(hit->agent, hit->opt); break;
@@ -838,6 +893,8 @@ static void tap(const max_hit_t *hit)
     case MAX_HIT_NEED_CELL: open_card(hit->kind, hit->agent); break;
     case MAX_HIT_APPS: apps_open(); break;
     case MAX_HIT_APP: app_pick(hit->agent); break;
+    case MAX_HIT_TABS: tabs_open(); break;
+    case MAX_HIT_TAB: tab_pick(hit->agent); break;
     }
 }
 
@@ -872,7 +929,7 @@ static void card_turn(int delta)
 
 // A swipe, by the frame drawn at its touch-down: on an agent's page, the next agent (+1, finger left) or the previous
 // one, opened as a swipe; on the Overview, M1's page of cells. Talk's frame has no swipe band, so no swipe reaches here
-// while it is up, the card's goes to card_turn and Apps' to apps_turn.
+// while it is up, the card's goes to card_turn, Apps' to apps_turn and the tab picker's to tabs_turn.
 static void swipe(bool page_drawn, int dir)
 {
     char id[ID_MAX] = "";
@@ -913,6 +970,7 @@ static void touch_task(void *arg)
             if (touch_dropped()) break;
             if (touch.kind == MAX_SCREEN_CARD) card_turn(dir);
             else if (touch.kind == MAX_SCREEN_APPS) apps_turn(dir);
+            else if (touch.kind == MAX_SCREEN_TABS) tabs_turn(dir);
             else swipe(touch.kind == MAX_SCREEN_AGENT, dir);
             break;
         }

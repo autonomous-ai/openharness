@@ -12,6 +12,8 @@ import 'package:harness/logging/app_log.dart';
 import 'package:harness/logging/log_stream.dart';
 import 'package:harness/logging/log_stream_sinks.dart';
 
+import 'support/real_home_guard.dart';
+
 final _v4 = InternetAddress.loopbackIPv4, _v6 = InternetAddress.loopbackIPv6;
 
 /// A port free on both loopbacks.
@@ -77,8 +79,9 @@ Future<bool> _isFree(InternetAddress address, int port) async {
   }
 }
 
-/// A computer with no IPv6, whose loopback is not there to bind.
-final class _NoIpv6 extends IOOverrides {
+/// A computer with no IPv6, whose loopback is not there to bind. A [RealHomeGuard], so the real
+/// home stays guarded in its zone.
+final class _NoIpv6 extends RealHomeGuard {
   final asked = <String>[];
 
   @override

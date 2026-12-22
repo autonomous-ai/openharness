@@ -60,10 +60,11 @@ export interface CoreDoor {
   endSignIn(id: string): Promise<void>
   /** How the last sign-in into the account [id]'s folder stands. Rejects when that can't be told. */
   signInStands(id: string): Promise<SignInStands>
-  /** Puts the stopped agent [agentId]'s record on System default, off the account folder [home], in its conversation at
-   *  [transcriptPath], which is in System default's folder already. `running`: it runs, or is coming back, now. `gone`: there is
-   *  no such record. `elsewhere`: it isn't on [home]. Rejects when the daemon can't be asked, or refused for another reason. */
-  toDefault(agentId: string, home: string, transcriptPath: string | null): Promise<'done' | 'running' | 'gone' | 'elsewhere'>
+  /** Puts the stopped agent [agentId]'s record on System default, off the account folder [home], in its conversation there,
+   *  which has to be in System default's folder already: the core says where (core/agents/lifecycle.ts). `running`: it runs, or
+   *  is coming back, now. `gone`: there is no such record. `elsewhere`: it isn't on [home]. Rejects when the daemon can't be
+   *  asked, or refused for another reason, as `CONVERSATION_NOT_COPIED` where its conversation is not there. */
+  toDefault(agentId: string, home: string): Promise<'done' | 'running' | 'gone' | 'elsewhere'>
 }
 
 /** How long after it was not up yet the usage service is asked again: at a start it is up a moment after this one. */
@@ -104,7 +105,7 @@ const wait = (ms: number): Promise<void> => new Promise((resolve) => { setTimeou
 const STANDS: ReadonlySet<SignInStands> = new Set(['none', 'running', 'done', 'ended', 'left'])
 /** What the core answers of a record it didn't move (core/agents/lifecycle.ts `createSavedHomeRequest`). */
 const NOT_MOVED = new Map<unknown, 'running' | 'gone' | 'elsewhere'>([
-  ['RUNNING', 'running'], ['DELETE_IN_PROGRESS', 'running'], ['NOT_FOUND', 'gone'], ['NOT_ON_HOME', 'elsewhere'],
+  ['AGENT_BUSY', 'running'], ['DELETE_IN_PROGRESS', 'running'], ['AGENT_NOT_FOUND', 'gone'], ['INVALID_HOME', 'elsewhere'],
 ])
 const refusal = (error: unknown, message: string) => new AgentClientError(typeof error === 'string' ? error : 'INVALID_REPLY', message)
 
@@ -371,8 +372,8 @@ export function createCoreDoor(connect: (asked?: Asked) => Promise<Daemon> = (as
       if (!STANDS.has(state as SignInStands)) throw refusal(error, 'Harness did not say how the sign-in stands.')
       return state as SignInStands
     },
-    async toDefault(agentId, home, transcriptPath) {
-      const { ok, error } = await ask('agent_saved_home', { agentId, home, transcriptPath })
+    async toDefault(agentId, home) {
+      const { ok, error } = await ask('agent_saved_home', { agentId, home })
       if (ok === true) return 'done'
       const not = NOT_MOVED.get(error)
       if (!not) throw refusal(error, 'Harness did not move the stopped agent.')

@@ -634,7 +634,7 @@ static void feed_fresh(void)
 static void card_on_the_glass(void)
 {
     feed_fresh();
-    max_feed_needs_on(&F, true, true);
+    max_feed_needs_on(&F, true, true, false);
     ht_need_t c1;
     memset(&c1, 0, sizeof c1);
     snprintf(c1.id, sizeof c1.id, "c1");
@@ -659,7 +659,8 @@ static uint32_t card_reply_listening(void)
     const uint32_t begin = now;
     CHECK(reply_tap("c1") == MAX_TALK_DO_BEGIN);
     CHECK(strcmp(REC.reply, "c1") == 0 && strcmp(REC.agent, "a1") == 0 && REC.starts == 1);
-    CHECK(F.card.replying && strcmp(F.talk.reply, "c1") == 0 && strcmp(F.talk.quote, "Ship it?") == 0);
+    CHECK(F.card.replying && strcmp(F.talk.reply, "c1") == 0 &&
+          strcmp(F.talk.host, pod_model_find(&M, "a1")->host) == 0);
     CHECK(F.talk.phase == MAX_TALK_STARTING && !F.talk.begin_pending && pro_voice_open());
     REC.mic_tried = true;
     now += 100;
@@ -696,7 +697,7 @@ static void card_reply_reached(void)
 static void needs_off(void)
 {
     lock();
-    max_feed_needs_on(&F, false, false);
+    max_feed_needs_on(&F, false, false, false);
     unlock();
 }
 

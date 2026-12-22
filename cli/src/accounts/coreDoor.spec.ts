@@ -134,22 +134,24 @@ describe("the sign-ins into an account's folder, ended", () => {
 describe("a stopped agent's record, onto System default", () => {
   it('asks for that record alone, and says it was done', async () => {
     const { core, request, close } = door({ ok: true })
-    expect(await core.toDefault('a1', '/fixture/work', '/fixture/.claude/projects/p/s.jsonl')).toBe('done')
-    expect(request.mock.calls).toEqual([['agent_saved_home', { agentId: 'a1', home: '/fixture/work', transcriptPath: '/fixture/.claude/projects/p/s.jsonl' }]])
+    expect(await core.toDefault('a1', '/fixture/work')).toBe('done')
+    // No path: where the conversation is on System default is the core's to say.
+    expect(request.mock.calls).toEqual([['agent_saved_home', { agentId: 'a1', home: '/fixture/work' }]])
     expect(close).toHaveBeenCalledTimes(1)
   })
 
-  it.each([['RUNNING', 'running'], ['DELETE_IN_PROGRESS', 'running'], ['NOT_FOUND', 'gone'], ['NOT_ON_HOME', 'elsewhere']])(
+  it.each([['AGENT_BUSY', 'running'], ['DELETE_IN_PROGRESS', 'running'], ['AGENT_NOT_FOUND', 'gone'], ['INVALID_HOME', 'elsewhere']])(
     'says %s as %s', async (error, said) => {
-      expect(await door({ error }).core.toDefault('a1', '/fixture/work', null)).toBe(said)
+      expect(await door({ error }).core.toDefault('a1', '/fixture/work')).toBe(said)
     })
 
   it.each<[string, Record<string, unknown> | Error, string]>([
-    ['refused for any other reason', { error: 'NOT_SAVED' }, 'NOT_SAVED'],
+    ['refused for any other reason', { error: 'UNAVAILABLE' }, 'UNAVAILABLE'],
+    ['refused as its conversation is not on System default', { error: 'CONVERSATION_NOT_COPIED' }, 'CONVERSATION_NOT_COPIED'],
     ['not answered in time', new AgentClientError('TIMEOUT', 'late'), 'TIMEOUT'],
   ])('rejects when %s, and leaves no line open', async (_, reply, code) => {
     const { core, close } = door(reply)
-    await expect(core.toDefault('a1', '/fixture/work', null)).rejects.toMatchObject({ code })
+    await expect(core.toDefault('a1', '/fixture/work')).rejects.toMatchObject({ code })
     expect(close).toHaveBeenCalledTimes(1)
   })
 })

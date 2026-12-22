@@ -34,3 +34,4 @@ bool pro_rec_mic_tried(void);   // the capture task has finished its attempt to 
 bool pro_rec_heard(void);       // coarse energy estimate; never used to discard audio
 unsigned pro_rec_level(void);   // 0..4 mic envelope, for visual feedback
 uint32_t pro_rec_envelope(void);   // the same meter's envelope, peak to peak of 16-bit PCM: the Max's finer wave (#5448)
+                                   // and its Talk's speech count for the silence rule (#5912)

@@ -151,11 +151,13 @@ export function claudeHomeListed(claudeHome: string, options: { home?: string; e
 
 /**
  * [home] when this machine lists it for [engine], else null: System default, which an agent on a home no longer listed goes
- * back to (#5895). Null stays null. A listed home is there: each list's check looks at the folder.
+ * back to (#5895). Null stays null. A listed home is there: each list's check looks at the folder. A Codex home is answered
+ * as the real folder its check found, so a link re-pointed after the check is never what a caller launches; a Claude home
+ * keeps its text, which Claude Code keys its sign-in to.
  */
 export function listedHomeOr(engine: 'claude' | 'codex', home: string | null, options: { home?: string; environment?: NodeJS.ProcessEnv } = {}): string | null {
   if (home === null) return null
-  if (engine === 'codex') return listedCodexHome(home) === null ? null : home
+  if (engine === 'codex') return listedCodexHome(home)
   return claudeHomeListed(home, options) ? home : null
 }
 

@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/core/harness_home.dart';
+import 'package:harness/core/runtime_platform.dart';
 import 'package:path/path.dart' as p;
 
 /// A Linux computer where only [existing] exists.
@@ -133,7 +134,7 @@ void main() {
         platformHomeLook(environment: environment).environment,
         same(environment),
       );
-      expect(platformHomeLook().environment, same(Platform.environment));
+      expect(platformHomeLook().environment, same(RuntimePlatform.environment));
     });
 
     test('a folder by the marker\'s name is no marker', () {

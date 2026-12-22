@@ -2,10 +2,16 @@
 // pmchat: a shared, end-to-end encrypted doorbell for coding agents on different machines or accounts, over ntfy.
 // Messages are one-line pings (normally a GitHub link); the real content lives elsewhere. Everyone holding the code
 // derives the same ntfy topic and AES key from it, so the server only ever sees an opaque topic and ciphertext.
-import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from 'node:crypto';
-import { chmodSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+// The code says only that a member sent a message, not which one: each name signs with its own Ed25519 key, made on its
+// own machine by its own harness, and readers check the signature against the roster beside this script, whose every
+// change is a reviewed pull request the PM merges (#5931).
+import { createCipheriv, createDecipheriv, createHash, createPrivateKey, createPublicKey, generateKeyPairSync, hkdfSync,
+  randomBytes, sign, verify } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import { chmodSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { constants, homedir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
 const CODE = /^pmc1-[A-Za-z0-9_-]{43}$/;
@@ -22,9 +28,14 @@ const BACKOFF_MIN = 1_000;
 const BACKOFF_MAX = 30_000;
 const STABLE = 30_000; // a stream that stayed up this long resets the backoff
 const SEEN_MAX = 1024; // ids remembered across reconnects within one listen, to drop a message delivered twice
+const PUBLIC = /^pmk1-[A-Za-z0-9_-]{43}$/;
+const ROSTER_NAME = /^(pm|leader:[0-9a-f]{1,64})$/; // the names the docs define: none that only looks like another
+const WINDOW = 10 * 60_000; // a signed message's own time may be this far from the server's, or it is an old one sent again
+const ROSTER_MAX = 64 * 1024;
 
 const USAGE = `usage: pmchat new
        pmchat join <code>
+       pmchat key --as <name> [--new]
        pmchat send --as <name> --to <name|all> <text...>
        pmchat listen --as <name> [--once]
        pmchat read --as <name> [--since <duration, e.g. 1h>]`;
@@ -39,6 +50,7 @@ const usage = (why) => new Exit(2, why ? `pmchat: ${why}\n${USAGE}` : USAGE);
 
 const home = () => process.env.PMCHAT_HOME || join(homedir(), '.pmchat');
 const base = () => (process.env.PMCHAT_URL || 'https://ntfy.sh').replace(/\/+$/, '');
+const rosterPath = () => process.env.PMCHAT_ROSTER || fileURLToPath(new URL('./pmchat-roster.json', import.meta.url));
 // ':' is legal in names but not in Windows file names, and Windows drops a trailing '.', so `a.` would be `a`'s file.
 const fileName = (name) => name.replace(/[:.]/g, (c) => (c === ':' ? '%3a' : '%2e'));
 const positionFile = (name) => join(home(), `since-${fileName(name)}`);
@@ -46,6 +58,97 @@ const positionFile = (name) => join(home(), `since-${fileName(name)}`);
 // and every other one of its second come back on each new listen or read: the ids handled last are kept to skip them.
 const seenFile = (name) => join(home(), `seen-${fileName(name)}`);
 const SEEN_KEPT = 64;
+// The signed rings handled, by a hash of their signature, each a sender's own: a ring posted again, by anyone who sees
+// the topic, gets a new id but the same signature. Apart from the ids, so posts that are no such ring cannot push one out.
+const rungFile = (name) => join(home(), `rung-${fileName(name)}`);
+const RUNG_KEPT = 1024;
+const keyFile = (name) => join(home(), `id-${fileName(name)}`);
+
+// The calling harness, { id, name }, as `harness whoami` gives it; null for the person, or when it cannot be told. A key
+// is its maker's, by the harness's id (names repeat across tabs), so a harness that slips (the PM sending --as a
+// leader) is stopped. It reads the caller's own environment, so it stops a mistake, not a hostile process of the same
+// OS user: only separate OS users stop that.
+function caller() {
+  // No shell, and run from the home folder: on Windows `harness` is harness.exe, and the search for it would look in
+  // the current folder, a checkout of anyone's pull request, before PATH.
+  const r = spawnSync('harness', ['whoami', '--json'], {
+    cwd: homedir(), encoding: 'utf8', timeout: REQUEST_TIMEOUT, stdio: ['ignore', 'pipe', 'ignore'],
+  });
+  try {
+    const c = JSON.parse(r.stdout)?.context?.caller;
+    const word = (v) => typeof v === 'string' && /^[\x21-\x7e]{1,128}$/.test(v);
+    return c?.kind === 'agent' && word(c.id) && word(c.name) ? { id: c.id, name: c.name } : null;
+  } catch {
+    return null;
+  }
+}
+const shown = (who) => (who ? `${who.name}, ${who.id}` : 'the person');
+
+// This machine's key for a name: its owner and its private key, or null when there is none.
+function readKey(name) {
+  const broken = () => new Exit(3, `pmchat: the key for ${name} cannot be read; run: pmchat key --as ${name} --new`);
+  let id;
+  try {
+    id = JSON.parse(readFileSync(keyFile(name), 'utf8'));
+  } catch (err) {
+    if (err.code === 'ENOENT') return null;
+    throw broken();
+  }
+  if (typeof id?.owner?.id !== 'string' || typeof id.owner.name !== 'string' || typeof id.key !== 'string') throw broken();
+  try {
+    return { owner: id.owner, key: createPrivateKey({ key: Buffer.from(id.key, 'base64url'), format: 'der', type: 'pkcs8' }) };
+  } catch {
+    throw broken();
+  }
+}
+
+const publicLine = (key) => 'pmk1-' + createPublicKey(key).export({ format: 'jwk' }).x;
+
+// The roster in its one form: names sorted, two-space indent, each a name the docs define with a valid public line. Any
+// other spelling (a duplicate name, which JSON reads as the last; an escaped one) could hide which key a change makes.
+// Line ends and the last newline change no name or key: a Windows checkout may give CRLF.
+const rosterText = (roster) => JSON.stringify(Object.fromEntries(Object.entries(roster).sort(([a], [b]) => (a < b ? -1 : 1))), null, 2) + '\n';
+// A key whose point has small order, or is spelled with y at or past p, is no key: a signature anyone can make may check
+// against it. libsodium's list, compared with the sign bit cleared: 0, 1, the two points of order 8, p - 1, p, p + 1.
+const SMALL_ORDER = new Set([
+  '0000000000000000000000000000000000000000000000000000000000000000', '0100000000000000000000000000000000000000000000000000000000000000',
+  '26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05', 'c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a',
+  'ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f', 'edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f',
+  'eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f',
+]);
+const P = 2n ** 255n - 19n;
+function strongPoint(bytes) {
+  const y = Buffer.from(bytes);
+  y[31] &= 0x7f;
+  return !SMALL_ORDER.has(y.toString('hex')) && BigInt('0x' + Buffer.from(y).reverse().toString('hex')) < P;
+}
+const publicX = (line) => typeof line === 'string' && PUBLIC.test(line)
+  && Buffer.from(line.slice(5), 'base64url').toString('base64url') === line.slice(5)
+  && strongPoint(Buffer.from(line.slice(5), 'base64url'));
+let rosterTold = false;
+
+// The roster's public key for a name; null when it lists none for it; false when the roster lists no one. Read at each
+// message, so a pulled change counts at once in a running listen; a roster that cannot be read, or is not in its one
+// form, lists no one, and every message reads unverified.
+function rosterKey(name) {
+  let roster;
+  try {
+    if (statSync(rosterPath()).size > ROSTER_MAX) throw new Error('too large');
+    const raw = readFileSync(rosterPath(), 'utf8').replaceAll('\r\n', '\n');
+    roster = JSON.parse(raw);
+    if (!roster || typeof roster !== 'object' || Array.isArray(roster) || raw.trimEnd() !== rosterText(roster).trimEnd()
+        || !Object.entries(roster).every(([n, line]) => ROSTER_NAME.test(n) && publicX(line))) throw new Error('not its one form');
+  } catch {
+    if (!rosterTold) process.stderr.write('pmchat: the roster is not in its one form, or cannot be read; it lists no one\n');
+    rosterTold = true;
+    return false;
+  }
+  if (!Object.hasOwn(roster, name)) return null;
+  return createPublicKey({ key: { kty: 'OKP', crv: 'Ed25519', x: roster[name].slice(5) }, format: 'jwk' });
+}
+
+// What a v2 signature covers: the version, the topic (so a message cannot move to another team's) and the message.
+const signed = (topic, m) => Buffer.from(`pmchat v2\n${topic}\n${m}`, 'utf8');
 
 function codeBytes(code) {
   if (!CODE.test(code)) return null;
@@ -91,9 +194,9 @@ function readPosition(name) {
 }
 const savePosition = (name, pos) => writePrivate(positionFile(name), pos + '\n');
 
-function readSeen(name) {
+function readIds(path) {
   try {
-    return readFileSync(seenFile(name), 'utf8').split('\n').filter((id) => POSITION.test(id));
+    return readFileSync(path, 'utf8').split('\n').filter((id) => POSITION.test(id));
   } catch {
     return [];
   }
@@ -153,8 +256,9 @@ function seal(key, payload) {
 const clean = (text) => text.replace(/[\p{C}\p{Zl}\p{Zp}\u{FE00}-\u{FE0F}\u{E0100}-\u{E01EF}]+/gu, ' ').trim();
 const length = (text) => [...text].length;
 
-// The payload, or null for anything that is not a well-formed message sealed with this key.
-function open(key, body) {
+// The message, or null for anything that is not a well-formed message sealed with this key. [unverified]: why its
+// sender is not known to be who it says, or undefined when its signature checks against the roster at [time] (ms).
+function open({ topic, key }, body, time) {
   try {
     if (typeof body !== 'string' || body.length > MAX_LINE) return null;
     const raw = Buffer.from(body, 'base64url');
@@ -162,12 +266,39 @@ function open(key, body) {
     const decipher = createDecipheriv('aes-256-gcm', key, raw.subarray(0, 12));
     decipher.setAuthTag(raw.subarray(raw.length - 16));
     const plain = Buffer.concat([decipher.update(raw.subarray(12, raw.length - 16)), decipher.final()]);
-    const msg = JSON.parse(plain.toString('utf8'));
-    if (msg?.v !== 1 || typeof msg.from !== 'string' || typeof msg.to !== 'string') return null;
+    const sealed = JSON.parse(plain.toString('utf8'));
+    let msg;
+    let unverified;
+    let sig;
+    if (sealed?.v === 1) {
+      // The format before #5931, read until every copy sends signed messages.
+      msg = sealed;
+      unverified = 'not signed';
+    } else if (sealed?.v === 2 && typeof sealed.m === 'string' && typeof sealed.sig === 'string') {
+      // Text that is not well-formed is signed as one thing (UTF-8 makes a lone surrogate U+FFFD) and shown as another.
+      if (!sealed.m.isWellFormed()) return null;
+      msg = JSON.parse(sealed.m);
+      if (typeof msg?.ts !== 'number' || !Number.isFinite(msg.ts)) return null;
+      const from = typeof msg.from === 'string' && NAME.test(msg.from) ? rosterKey(msg.from) : null;
+      const bytes = Buffer.from(sealed.sig, 'base64url');
+      if (from === false) unverified = 'the roster lists no one';
+      else if (!from) unverified = `${msg.from} has no key in the roster`;
+      else if (!verify(null, signed(topic, sealed.m), from, bytes)) unverified = 'bad signature';
+      else {
+        // Its sender's own: known by these bytes (every spelling of them decodes to the same), whether it is new or old.
+        sig = bytes;
+        // The window is the server's word on when it took the message: an event with no time of its own has none.
+        if (!Number.isFinite(time) || Math.abs(time - msg.ts) > WINDOW) unverified = 'old';
+      }
+    } else {
+      return null;
+    }
+    if (typeof msg.from !== 'string' || typeof msg.to !== 'string') return null;
     if (!NAME.test(msg.from) || !NAME.test(msg.to) || typeof msg.text !== 'string') return null;
     const text = clean(msg.text);
     if (!text || length(text) > MAX_TEXT) return null;
-    return { from: msg.from, to: msg.to, text };
+    // [sig]: only a signature that checked, so a copy that fails cannot mark the real ring as one already rung.
+    return { from: msg.from, to: msg.to, text, unverified, sig };
   } catch {
     return null;
   }
@@ -223,9 +354,14 @@ async function* lines(body, onChunk) {
 
 // Handles one ntfy event: prints it if it is for `me`, then moves the saved position past it.
 // [history]: a --since window asked for on purpose prints what it covers, even what was handled before.
-function reader(me, key, onMine, history = false) {
-  const kept = history ? [] : readSeen(me);
+function reader(me, chan, onMine, history = false) {
+  const kept = history ? [] : readIds(seenFile(me));
   const seen = new Set(kept);
+  // The rung list is kept on disk by every read: a --since read prints its window again, the rung ones too, but a ring
+  // it shows first is one rung, and so remembered.
+  const rung = readIds(rungFile(me));
+  const stored = new Set(rung);
+  const rang = history ? new Set() : new Set(rung);
   return (line) => {
     let ev;
     try {
@@ -234,14 +370,31 @@ function reader(me, key, onMine, history = false) {
       return;
     }
     if (ev?.event !== 'message' || typeof ev.id !== 'string' || !POSITION.test(ev.id) || seen.has(ev.id)) return;
+    const msg = open(chan, ev.message, typeof ev.time === 'number' ? ev.time * 1000 : NaN);
+    const sigId = msg?.sig && createHash('sha256').update(msg.sig).digest().subarray(0, 16).toString('base64url');
+    const again = Boolean(sigId && rang.has(sigId));
+    if (sigId && !again) rang.add(sigId);
+    if (sigId && !stored.has(sigId)) {
+      stored.add(sigId);
+      rung.push(sigId);
+      for (const out of rung.splice(0, Math.max(0, rung.length - RUNG_KEPT))) {
+        stored.delete(out);
+        if (!history) rang.delete(out);
+      }
+      writePrivate(rungFile(me), rung.join('\n') + '\n');
+    }
     seen.add(ev.id);
     if (seen.size > SEEN_MAX) seen.delete(seen.values().next().value);
     kept.push(ev.id);
     kept.splice(0, Math.max(0, kept.length - SEEN_KEPT));
     writePrivate(seenFile(me), kept.join('\n') + '\n');
-    const msg = open(key, ev.message);
-    const mine = Boolean(msg && msg.from !== me && (msg.to === me || msg.to === 'all'));
-    if (mine) process.stdout.write(`[${msg.from} → ${msg.to}] ${msg.text}\n`);
+    const mine = Boolean(msg && !again && msg.from !== me && (msg.to === me || msg.to === 'all'));
+    // An unverified ring still prints and wakes: it is acted on only through its GitHub link, never on its sender's word.
+    if (mine) {
+      process.stdout.write(msg.unverified
+        ? `[UNVERIFIED ${msg.from} → ${msg.to}] ${msg.text} (${msg.unverified})\n`
+        : `[${msg.from} → ${msg.to}] ${msg.text}\n`);
+    }
     savePosition(me, ev.id);
     if (mine) onMine?.();
     return ev.id;
@@ -258,10 +411,47 @@ function cmdJoin(args) {
   if (!codeBytes(args[0])) throw new Exit(2, 'pmchat: not a pmchat code (pmc1- and 43 characters)');
   ensureHome();
   for (const f of readdirSync(home())) {
+    // The rung lists stay: a ring's signature covers its topic, so one of another code is never in them by mistake.
     if (f.startsWith('since-') || f.startsWith('seen-')) rmSync(join(home(), f), { force: true });
   }
   writePrivate(join(home(), 'code'), args[0] + '\n');
   process.stdout.write('joined\n');
+}
+
+function cmdKey(args) {
+  const { values, positionals } = parse(args, { as: { type: 'string' }, new: { type: 'boolean' } });
+  if (positionals.length) throw usage();
+  names(values, ['as']);
+  const me = caller();
+  if (!me) throw new Exit(3, 'pmchat: key is made by the harness that sends as the name; harness whoami named none');
+  const name = values.as;
+  let id = null;
+  try {
+    id = readKey(name);
+  } catch (err) {
+    if (!values.new || !(err instanceof Exit)) throw err;
+    // --new replaces a key file that cannot be read, unless it still names another harness as its owner: that one is
+    // its owner's to replace, or the user's to delete.
+    let owner;
+    try {
+      owner = JSON.parse(readFileSync(keyFile(name), 'utf8'))?.owner;
+    } catch {}
+    if (typeof owner?.id === 'string' && owner.id !== me.id) {
+      throw new Exit(5, `pmchat: the key for ${name} belongs to another harness (${shown(owner)}), not this one (${shown(me)})`);
+    }
+  }
+  if (id && id.owner.id !== me.id) {
+    throw new Exit(5, `pmchat: the key for ${name} belongs to another harness (${shown(id.owner)}), not this one (${shown(me)})`);
+  }
+  if (id && !values.new) {
+    process.stdout.write(publicLine(id.key) + '\n');
+    return;
+  }
+  const { privateKey } = generateKeyPairSync('ed25519');
+  ensureHome();
+  const key = privateKey.export({ format: 'der', type: 'pkcs8' }).toString('base64url');
+  writePrivate(keyFile(name), JSON.stringify({ owner: me, key }) + '\n');
+  process.stdout.write(publicLine(privateKey) + '\n');
 }
 
 async function cmdSend(args) {
@@ -271,7 +461,14 @@ async function cmdSend(args) {
   if (!text) throw usage('no text');
   if (length(text) > MAX_TEXT) throw new Exit(2, `pmchat: text is ${length(text)} characters; at most ${MAX_TEXT}`);
   const { topic, key } = channel();
-  const body = seal(key, { v: 1, from: values.as, to: values.to, text, ts: Date.now() });
+  const id = readKey(values.as);
+  if (!id) throw new Exit(3, `pmchat: no key for ${values.as} here; if you are ${values.as}, run: pmchat key --as ${values.as}`);
+  const me = caller();
+  if (me?.id !== id.owner.id) {
+    throw new Exit(5, `pmchat: the key for ${values.as} belongs to another harness (${shown(id.owner)}), not this one (${shown(me)})`);
+  }
+  const m = JSON.stringify({ from: values.as, to: values.to, text, ts: Date.now() });
+  const body = seal(key, { v: 2, m, sig: sign(null, signed(topic, m), id.key).toString('base64url') });
   let res;
   try {
     res = await fetch(`${base()}/${topic}`, {
@@ -290,14 +487,15 @@ async function cmdRead(args) {
   if (positionals.length) throw usage();
   names(values, ['as']);
   if (values.since !== undefined && !DURATION.test(values.since)) throw usage('--since takes a duration like 30m, 1h or 2d');
-  const { topic, key } = channel();
+  const chan = channel();
+  const { topic } = chan;
   const since = values.since ?? readPosition(values.as);
   if (!since) {
     ensureHome();
     savePosition(values.as, await startPosition(topic, values.as));
     return;
   }
-  const handle = reader(values.as, key, undefined, values.since !== undefined);
+  const handle = reader(values.as, chan, undefined, values.since !== undefined);
   try {
     const res = await fetch(`${base()}/${topic}/json?poll=1&since=${since}`, { signal: AbortSignal.timeout(READ_TIMEOUT) });
     if (!res.ok) {
@@ -338,7 +536,8 @@ async function cmdListen(args) {
   const { values, positionals } = parse(args, { as: { type: 'string' }, once: { type: 'boolean' } });
   if (positionals.length) throw usage();
   names(values, ['as']);
-  const { topic, key } = channel();
+  const chan = channel();
+  const { topic } = chan;
   const me = values.as;
   let since = readPosition(me);
   if (!since) {
@@ -354,7 +553,7 @@ async function cmdListen(args) {
   // --once: end at the first message printed, its position saved, so an agent runs it as a background command that
   // wakes it on that message (no tool's time limit), then starts it again; what came after is read by the next one.
   let done = false;
-  const read = reader(me, key, values.once ? () => {
+  const read = reader(me, chan, values.once ? () => {
     done = true;
     process.stdout.write('', () => process.exit(0));
   } : undefined);
@@ -370,7 +569,7 @@ async function cmdListen(args) {
   }
 }
 
-const commands = { new: cmdNew, join: cmdJoin, send: cmdSend, listen: cmdListen, read: cmdRead };
+const commands = { new: cmdNew, join: cmdJoin, key: cmdKey, send: cmdSend, listen: cmdListen, read: cmdRead };
 
 async function main() {
   const [cmd, ...args] = process.argv.slice(2);

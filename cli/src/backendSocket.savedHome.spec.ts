@@ -9,7 +9,7 @@ import { dispatchDown, gatewayOf, relaySocket } from './testing/relaySocket.js'
 describe('agent_saved_home', () => {
   const sockets: BackendSocket[] = []
   afterEach(async () => { await Promise.all(sockets.splice(0).map((socket) => socket.stop())); vi.restoreAllMocks() })
-  const ASK = { agentId: 'h1', home: '/home/ada/.harness/claude-profiles/1', transcriptPath: '/home/ada/.claude/projects/p/s.jsonl' }
+  const ASK = { agentId: 'h1', home: '/home/ada/.harness/claude-profiles/1' }
 
   function local() {
     const socket = new BackendSocket('fixture'), frames: Record<string, unknown>[] = []
@@ -22,7 +22,7 @@ describe('agent_saved_home', () => {
   it("a local client's request reaches the provider and gets its answer", async () => {
     const { socket, frames, send } = local()
     const asked: unknown[] = []
-    socket.savedHomeProvider = (payload) => { asked.push(payload); return { ok: true } }
+    socket.savedHomeProvider = async (payload) => { asked.push(payload); return { ok: true } }
     send({ requestId: 'r1', ...ASK })
     await vi.waitFor(() => expect(frames).toEqual([{ type: 'agent_saved_home_result', payload: { requestId: 'r1', ok: true } }]))
     expect(asked).toEqual([expect.objectContaining(ASK)])
@@ -45,7 +45,7 @@ describe('agent_saved_home', () => {
     const client: RemoteClient = { role: 'web', label: null, identity: 'identity', direct: false, accountOwner: true }
     ;(socket as unknown as { remoteClients: Map<string, RemoteClient> }).remoteClients.set('remote', client)
     const replies = vi.spyOn(gw, 'reply').mockImplementation(() => {})
-    const moved = vi.fn(() => ({ ok: true }))
+    const moved = vi.fn(async () => ({ ok: true }))
     socket.savedHomeProvider = moved
     vi.spyOn(gw.e2ee, 'unwrapDown').mockReturnValue({ type: 'agent_saved_home', payload: { requestId: 'one', ...ASK } })
     await dispatchDown(socket, { type: 'agent_saved_home', payload: { __e2e: { v: 1, k: 'p', n: 1, ct: 'fixture' } } }, 'remote')
@@ -55,7 +55,7 @@ describe('agent_saved_home', () => {
 
   it('a record being purged is not moved', async () => {
     const { socket, frames, send } = local()
-    const moved = vi.fn(() => ({ ok: true }))
+    const moved = vi.fn(async () => ({ ok: true }))
     socket.savedHomeProvider = moved
     socket.purgeAgentService = { busy: (agentId: string) => agentId === 'h1' } as unknown as BackendSocket['purgeAgentService']
     send({ requestId: 'r3', ...ASK })

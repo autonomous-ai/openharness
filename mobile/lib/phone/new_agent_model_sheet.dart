@@ -32,7 +32,7 @@ Future<NewAgentModelChoice?> showNewAgentModelSheet(
   required String machineId,
   required String engine,
   GridModel? selected,
-  String? profileLabel,
+  String? accountLabel,
 }) => showModalBottomSheet<NewAgentModelChoice>(
   context: context,
   useRootNavigator: true,
@@ -50,7 +50,7 @@ Future<NewAgentModelChoice?> showNewAgentModelSheet(
       machineId: machineId,
       engine: engine,
       selected: selected,
-      profileLabel: profileLabel,
+      accountLabel: accountLabel,
     ),
   ),
 );
@@ -61,13 +61,15 @@ class _ModelChooser extends StatefulWidget {
     required this.machineId,
     required this.engine,
     this.selected,
-    this.profileLabel,
+    this.accountLabel,
   });
 
   final AppNotifier notifier;
   final String machineId, engine;
   final GridModel? selected;
-  final String? profileLabel;
+
+  /// The account picked for the agent, by its name; null where nobody picked one.
+  final String? accountLabel;
 
   @override
   State<_ModelChooser> createState() => _ModelChooserState();
@@ -102,8 +104,8 @@ class _ModelChooserState extends State<_ModelChooser> {
     setState(() {});
   }
 
-  /// The account the agent starts on ([AccountsController.startsOn]), unless a profile was picked for it.
-  ({EngineAccount? account})? get _start => widget.profileLabel != null
+  /// The account the agent starts on ([AccountsController.startsOn]), unless one was picked for it.
+  ({EngineAccount? account})? get _start => widget.accountLabel != null
       ? null
       : widget.notifier.accounts.startsOn(widget.machineId, widget.engine);
 
@@ -111,7 +113,7 @@ class _ModelChooserState extends State<_ModelChooser> {
   void _readUsage() {
     if (kUnderTest ||
         _usageRead ||
-        widget.profileLabel != null ||
+        widget.accountLabel != null ||
         _start != null) {
       return;
     }
@@ -156,12 +158,12 @@ class _ModelChooserState extends State<_ModelChooser> {
         'this computer';
     final title = modelSubscriptionLabel(widget.engine);
     final accounts = widget.notifier.accounts;
-    final usage = widget.profileLabel == null
+    final usage = widget.accountLabel == null
         ? _usage.rows.where((row) => row['engine'] == widget.engine).firstOrNull
         : null;
     final detail = switch (_start) {
       null => [
-        '${widget.profileLabel ?? 'Default account'} on $machine',
+        '${widget.accountLabel ?? kSystemDefault} on $machine',
         if (usage?['status'] case final String status) status,
       ],
       (account: final account?) => [

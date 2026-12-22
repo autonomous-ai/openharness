@@ -19,6 +19,8 @@ import { linkCodexProfile } from '../lib/codexProfiles.js'
 import { createFrameParts } from '../core/frameParts.js'
 import { fakeCore } from '../testing/fakeCore.js'
 import { PRODUCT_USAGE_ACCOUNT_METRICS } from '../lib/productUsageContract.js'
+import type { RegisteredSession } from '../lib/registry.js'
+import { createSavedHomeRequest } from '../core/agents/lifecycle.js'
 import { answers, silentDisk } from '../testing/silentDisk.js'
 import { devicesListenerPath } from '../devices/listenerPath.js'
 import { ACCOUNTS_REQUESTS, startAccounts, type AccountsDeps } from './accounts.js'
@@ -941,7 +943,7 @@ describe('an account', () => {
         return 'done'
       } } })
     expect(await service.ask('accounts_remove', { id: idOf('work') })).toEqual({ ok: true })
-    expect(moved).toEqual([['a2', join(places(), 'work'), null]])
+    expect(moved).toEqual([['a2', join(places(), 'work')]])
     expect(await service.ask('accounts_remove', { id: 'x' })).toEqual({ error: 'NOT_FOUND' })
   })
 
@@ -1034,9 +1036,11 @@ describe('an account removed, with agents on it', () => {
         service.tell({ kind: 'running', session: moved })
         return { ran: 'new', sessionId }
       },
-      toDefault: async (agentId, from, path) => {
-        toDefault.push([agentId, from, path])
-        all = all.map((each) => each.agentId === agentId ? { ...each, claudeHome: null, codexHome: null, transcriptPath: path } : each)
+      // The core's own: it says where the conversation is on System default.
+      toDefault: async (agentId, from) => {
+        const answer = await savedHome({ agentId, home: from })
+        toDefault.push([agentId, from, all.find((each) => each.agentId === agentId)!.transcriptPath ?? null])
+        if (answer.ok !== true) throw new Error(String(answer.error))
         return 'done'
       },
       ...over,
@@ -1051,6 +1055,15 @@ describe('an account removed, with agents on it', () => {
     all.push(row)
     return row
   }
+  const savedHome = createSavedHomeRequest({
+    live: () => undefined,
+    stopped: {
+      get: (agentId) => (all.find((each) => each.agentId === agentId) ?? null) as RegisteredSession | null,
+      patch: (agentId, patch) => { all = all.map((each) => each.agentId === agentId ? { ...each, ...patch } as AgentView : each); return true },
+      resumeReservedAt: () => null,
+    },
+    standard: async (engine) => join(home, engine === 'codex' ? '.codex' : '.claude'),
+  })
   const remove = (name = 'work'): Promise<Json> => service.ask('accounts_remove', { id: name === 'cx' ? codexIdOf('cx') : idOf(name) })
   const listed = async (): Promise<string[]> => (await service.ask('accounts_list')).engines.flatMap((engine: Json) => engine.accounts.map(({ id }: Json) => id))
 
@@ -1090,6 +1103,17 @@ describe('an account removed, with agents on it', () => {
     expect(all[0]).toMatchObject({ claudeHome: null })
     expect(await listed()).not.toContain(idOf('work'))
     expect(logged).toContain('[accounts] claude switch · tap · done')
+  })
+
+  // System default with the account's own sign-in is a place to go like any other (#5893): Remove moves its agent there too.
+  it('a running one, idle, where System default has the same sign-in: switched there, then the account goes', async () => {
+    people['claude default'] = people.work
+    const row = onWork('one', { active: true })
+    begin()
+    service.tell({ kind: 'running', session: row })
+    expect(await remove()).toEqual({ ok: true })
+    expect(restarts).toEqual([['one', null]])
+    expect(await listed()).not.toContain(idOf('work'))
   })
 
   it.each<[string, Look, Json]>([
@@ -1220,8 +1244,8 @@ describe('an account removed, with agents on it', () => {
     let clock = Date.now()
     onWork('one'); onWork('second')
     service = started({ now: () => clock, rows: async () => all, door: { ...CORE, usage: async () => null,
-      signInStands: async () => 'none', endSignIn: async () => { people.work = { state: 'out' } }, toDefault: async (agentId, from, path) => {
-        toDefault.push([agentId, from, path])
+      signInStands: async () => 'none', endSignIn: async () => { people.work = { state: 'out' } }, toDefault: async (agentId, from) => {
+        toDefault.push([agentId, from, null])
         all = all.map((each) => each.agentId === agentId ? { ...each, claudeHome: null } : each)
         clock += 3 * MINUTE
         return 'done'
@@ -2481,6 +2505,33 @@ describe('an agent that stops at its limit', () => {
       await tap(id)
       await soon(() => expect(logged).toContain('[accounts] claude switch · tap · went_back · stopped'))
       expect(await choices(service)).toEqual([])
+    })
+
+    // An added account with System default's sign-in: its agents leave it, by name or by the Desktop's pick, so it can be
+    // removed (#5893). The one it is on is its folder, not its login.
+    it.each([
+      // As `harness switch <agent> --account 'System default'` asks it, from a terminal.
+      ['by its label', () => service.ask('accounts_switch', { agentId: 'one', label: 'System default', by: 'tap' })],
+      ['picked in an app', () => pick({ to: idOf('claude default') })],
+    ])('to another account of the same sign-in moves it %s, and the account it left can be removed', async (_, ask) => {
+      writeFileSync(path, 'hello\n')
+      people = { 'claude default': signedIn(X), work: signedIn(X), spare: signedIn(Y) }
+      usage = { 'claude default': { key: X, windows: [room(20)] }, work: { key: X, windows: [room(20)] }, spare: { key: Y, windows: [room(20)] } }
+      begin().tell({ kind: 'running', session: agent })
+      expect(await ask()).toMatchObject({ state: expect.stringMatching(/^(moving|done)$/) })
+      await isMoved()
+      expect(restarts.map(({ home: to, sessionId }) => [to, sessionId])).toEqual([[null, SESSION]])
+      expect(readFileSync(join(home, '.claude', 'projects', 'p', `${SESSION}.jsonl`), 'utf8')).toBe('hello\n')
+      // No agent holds it now. Its sign-out is folders.spec's: here its folder is gone, which wants none.
+      rmSync(join(places(), 'work'), { recursive: true })
+      expect(await service.ask('accounts_remove', { id: idOf('work') })).toEqual({ ok: true })
+    })
+
+    it('to another account of the same sign-in, at its limit, is refused: the limit is the login\'s', async () => {
+      people = { 'claude default': signedIn(X), work: signedIn(X), spare: signedIn(Y) }
+      await offeredOne()
+      expect(await pick({ to: idOf('claude default') })).toEqual({ error: 'REFUSED', why: 'no_room', resetsAt: resets() })
+      expect(restarts).toEqual([])
     })
 
     it('an account that an agent is on its way to is in use', async () => {
