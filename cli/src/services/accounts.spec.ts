@@ -1206,6 +1206,24 @@ describe('an account removed, with agents on it', () => {
     expect(toDefault).toEqual([])
   })
 
+  // An engine writes a conversation's file at its first turn: one stopped before that has nothing to copy, and never holds it.
+  it('a stopped one whose conversation was never written: on System default, where it would be, and the accounts go', async () => {
+    folder('work/projects/p')
+    const work = join(places(), 'work'), cx = codexAccount('cx')
+    all.push(
+      { agentId: 'claude', engine: 'claude', sessionId: CLAUDE_ID, claudeHome: work, transcriptPath: join(work, 'projects', 'p', `${CLAUDE_ID}.jsonl`), registeredAt: 1, active: false } as AgentView,
+      { agentId: 'codex', engine: 'codex', sessionId: CODEX_ID, codexHome: cx, transcriptPath: join(cx, ROLLOUT), registeredAt: 1, active: false } as AgentView,
+    )
+    begin()
+    expect([await remove(), await remove('cx')]).toEqual([{ ok: true }, { ok: true }])
+    expect(toDefault).toEqual([
+      ['claude', work, join(home, '.claude', 'projects', 'p', `${CLAUDE_ID}.jsonl`)],
+      ['codex', cx, join(home, '.codex', ROLLOUT)],
+    ])
+    // Nothing is made for it there.
+    expect(toDefault.map(([, , path]) => existsSync(path!))).toEqual([false, false])
+  })
+
   it('stopped ones past 64 hold it until the next removal, which takes them on', async () => {
     for (let i = 0; i < 65; i++) all.push({ agentId: `s${i}`, engine: 'claude', sessionId: null, claudeHome: join(places(), 'work'), transcriptPath: null, registeredAt: 1, active: false } as unknown as AgentView)
     begin()
