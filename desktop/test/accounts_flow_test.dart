@@ -118,6 +118,12 @@ class _Computer extends WsConn {
   final pages = <Uri>[];
   String? handed;
 
+  /// Every redirect handed to its logins, in order.
+  final handings = <String>[];
+
+  /// The line to it is down: its sign-in's requests never arrive.
+  bool down = false;
+
   /// The login is done: its page was finished.
   bool finished = false;
 
@@ -219,6 +225,7 @@ class _Computer extends WsConn {
         switches.add({...payload});
         return const {'ok': true};
       case 'engine_sign_in':
+        if (down) throw const SocketException('the line is down');
         return _signIn(payload);
       case 'engines_probe':
         return {
@@ -269,6 +276,7 @@ class _Computer extends WsConn {
     if (payload['start'] == true) finished = false;
     if (payload['callback'] case final String redirect) {
       handed = redirect;
+      handings.add(redirect);
       finished = redirect == '${this.redirect}?code=the-code&state=$_state';
       if (!finished) return const {'error': 'SIGN_IN_FAILED'};
     }
@@ -784,6 +792,58 @@ void main() {
         findsOneWidget,
       );
       await tester.runAsync(() async => taken?.close());
+    },
+  );
+
+  testWidgets(
+    'a page that came back with the line down reaches the other computer once the line is back, its panel closed (#5943)',
+    (tester) async {
+      final port = (await tester.runAsync(_freePort))!;
+      final book = _Computer(
+        'book',
+        claude: [_account('book-default', used: 40)],
+        port: port,
+      );
+      final window = _Window(tester, [
+        _Computer('studio', claude: [_account('default', used: 73)]),
+        book,
+      ]);
+      await window.show();
+      await window.openAccounts();
+      await window.tap(find.byKey(const ValueKey('accounts-other-machines')));
+      await window.add('claude', on: 'book');
+      await window.until(
+        () => window.opened.isNotEmpty,
+        'Claude\'s page opens',
+      );
+
+      // The line drops, and the browser brings the page back here.
+      book.down = true;
+      String? shown;
+      await tester.runAsync(() async {
+        unawaited(_finish(window.opened.single).then((page) => shown = page));
+      });
+      await window.until(
+        () => shown != null && find.text('Finishing…').evaluate().isNotEmpty,
+        'the browser is answered, and the panel finishes',
+      );
+      expect(shown, contains('Signed in.'));
+      expect(book.handings, isEmpty);
+
+      // The person closes the panel, and the line comes back.
+      await window.tap(find.text('Close'));
+      expect(find.text('Add Claude Code account · book'), findsNothing);
+      book.down = false;
+      await tester.pump(AccountSignIn.lookEvery);
+      await window.settle();
+      await tester.pump(AccountSignIn.lookEvery);
+      await window.settle();
+
+      expect(book.handings, ['${book.redirect}?code=the-code&state=$_state']);
+      expect(
+        window.inRow('new-claude', 'new-claude@example.invalid'),
+        findsOneWidget,
+      );
     },
   );
 

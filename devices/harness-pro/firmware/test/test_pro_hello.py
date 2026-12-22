@@ -4,9 +4,9 @@ send_hello is lifted out of main/cable/pro_cable.c and compiled against stubs th
 checks the real builder. The capability keys (swarms, recap, activity, stats, player, ota, appFilter, questionTier,
 appCards, needs, needsPick, needsRows, needsAge, clock) are what make the daemon send the Pro extra fields; the round dial's carry, draft, form, visit, workspace, selection and metrics, and speech, must not appear.
 
-A Harness Max compiles the same file with CABLE_BOARD="max", CABLE_HELLO_OTA=1 and CABLE_HELLO_VOICE_STREAM=0: its hello
-names its board, offers the update path, never offers the voice stream (#5666), and is otherwise the Pro's, the clock
-included (#5339)."""
+A Harness Max compiles the same file with CABLE_BOARD="max" and CABLE_HELLO_OTA=1: its hello names its board, offers the
+update path, and is otherwise the Pro's, the clock included (#5339). Neither says voiceStream: the daemon streams a Pro's
+and a Max's Talk turn by its board (#5916)."""
 from pathlib import Path
 import re
 import subprocess
@@ -20,9 +20,8 @@ body = match.group(0)
 settings = re.search(r"^static bool msg_settings\(cJSON \*\*root\)\n\{.*?^\}", source, re.M | re.S)
 assert settings, "msg_settings not found in pro_cable.c"
 body = re.search(r"^static int bright_pct.*$", source, re.M).group(0) + "\n" + settings.group(0) + "\n" + body
-defaults = re.search(r"^#ifndef CABLE_BOARD\n.*?^#ifndef CABLE_HELLO_OTA\n.*?^#ifndef CABLE_HELLO_VOICE_STREAM\n.*?^#endif\n",
-                     source, re.M | re.S)
-assert defaults, "the CABLE_BOARD, CABLE_HELLO_OTA and CABLE_HELLO_VOICE_STREAM defaults not found in pro_cable.c"
+defaults = re.search(r"^#ifndef CABLE_BOARD\n.*?^#ifndef CABLE_HELLO_OTA\n.*?^#endif\n", source, re.M | re.S)
+assert defaults, "the CABLE_BOARD and CABLE_HELLO_OTA defaults not found in pro_cable.c"
 # One cable for both boards (#5320): nothing in it is compiled out by a mode flag.
 assert "CABLE_SCREEN_MODES" not in source, "pro_cable.c still has CABLE_SCREEN_MODES"
 
@@ -109,17 +108,14 @@ assert pairs == [
     ("clock", "v1"),
     ("wake", "v1"),
     ("glass", "v1"),
-    ("voiceStream", "v1"),   # the daemon may stream a Talk turn (#5666); the Pro draws nothing from it (#5804)
 ], pairs
 # A Harness Max build: its own board and the update offer (the daemon offers it the harness-max manifest key); the rest,
 # the clock, the wake and the glass included, as the Pro's (the Max takes `wake` and `sleep` and ignores them, as `clock`).
-max_pairs = hello_pairs(['-DCABLE_BOARD="max"', "-DCABLE_HELLO_OTA=1", "-DCABLE_HELLO_VOICE_STREAM=0", "-DHT_WIDTH=1920",
-                         "-DHT_HEIGHT=480"], 1920)
-assert max_pairs == [("board", "max") if p == ("board", "pro") else p for p in pairs if p[0] != "voiceStream"], max_pairs
-# That the Max's build sets CABLE_HELLO_VOICE_STREAM=0 is the Max's own test (harness-max test_max_hello.py).
+max_pairs = hello_pairs(['-DCABLE_BOARD="max"', "-DCABLE_HELLO_OTA=1", "-DHT_WIDTH=1920", "-DHT_HEIGHT=480"], 1920)
+assert max_pairs == [("board", "max") if p == ("board", "pro") else p for p in pairs], max_pairs
 keys = {k for k, _ in pairs}
 for round_only in ("carry", "draft", "speech", "form", "visit", "workspace", "selection", "metrics", "pcm16"):
     assert round_only not in keys and round_only not in body, f"hello mentions {round_only}"
 # The real hello is not conditional on a board define: nothing in it may be compiled out.
 assert "#if" not in body and "DEVICE_" not in body
-print("Pro hello: fw product proto hw board swarms recap activity stats player ota appFilter questionTier appCards mac settings needs needsPick needsAge clock wake glass voiceStream, and no round-dial keys; Max hello: the same with board=max and no voiceStream")
+print("Pro hello: fw product proto hw board swarms recap activity stats player ota appFilter questionTier appCards mac settings needs needsPick needsAge clock wake glass, and no round-dial keys; Max hello: the same with board=max")

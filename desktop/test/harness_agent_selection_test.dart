@@ -199,7 +199,7 @@ void main() {
     expect(box.error, contains('compatible with Blender'));
     expect(box.engine, 'codex');
     box.toggleAdvanced();
-    box.openLaunchSetting(NewHarnessField.mode);
+    box.focusField(NewHarnessField.mode);
     box.setQuery('ask');
     box.toggleAdvanced();
     expect(box.field, NewHarnessField.launch);

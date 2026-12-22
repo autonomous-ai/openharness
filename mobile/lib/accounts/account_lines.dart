@@ -13,6 +13,7 @@ const kPause = 'Pause', kResume = 'Resume', kPaused = 'Paused';
 /// A stopped agent's line where only paused accounts are left.
 const kOthersPaused = 'Others are paused';
 const kAccountName = 'Account name';
+const kTryAgain = 'Try again';
 const kAccountsFooter = 'Add, sign in or remove on a computer.';
 const kNameTooLong = 'Use at most $kNameMax characters.';
 
@@ -35,19 +36,40 @@ String movingAgents(int count) =>
 /// Of an account's name, in code points, as the computer counts them (cli/src/accounts/shared.ts `isName`).
 const kNameMax = 64;
 
-const _systemDefault = 'System default';
+const kSystemDefault = 'System default';
+
+/// Why an account nobody is signed in to can't be picked: every account picker's words.
+const kNotSignedIn = 'Not signed in';
+
+const kFolderNotFound = 'Folder not found';
+
+/// Why a new agent won't start on the account picked for it: [why] nobody can use it ([unusableLine]), or, null, it is
+/// no account there any more.
+String pickedAccountLine(String? why) =>
+    '${why ?? 'This account is unavailable'}. Choose an account.';
+
+/// Why nobody can pick [account] for a new agent; null when somebody can.
+String? unusableLine(EngineAccount account) => account.canUse
+    ? null
+    : account.state == AccountState.signedOut
+    ? kNotSignedIn
+    : kFolderNotFound;
+
+/// Why a new agent's account can't be picked on [computer]: its CLI lists none, or starts none in an account's folder.
+String pickUpdateLine(String computer) =>
+    'Update Harness CLI on $computer to choose an account.';
 
 /// An account as its row names it.
 String accountTitle(EngineAccount account) {
   final name = account.name;
   return account.isDefault && name != null && !name.contains('@')
-      ? '$_systemDefault · $name'
+      ? '$kSystemDefault · $name'
       : accountName(account);
 }
 
 /// An account as another line names it.
 String accountName(EngineAccount account) => account.isDefault
-    ? _systemDefault
+    ? kSystemDefault
     : _accountName(account.name, account.number);
 
 /// What [account] is called with no name of its own.
@@ -63,7 +85,7 @@ String? usageLine(EngineAccount account, AccountUsage? usage, DateTime now) {
     case AccountState.apiKey:
       return 'Uses an API key';
     case AccountState.missing:
-      return 'Folder not found';
+      return kFolderNotFound;
     case AccountState.unknown:
       return "Couldn't check the sign-in";
     case AccountState.signedIn:

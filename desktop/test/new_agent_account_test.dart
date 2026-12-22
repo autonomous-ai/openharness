@@ -9,17 +9,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/auth/auth_session.dart';
-import 'package:harness/core/codex_profiles.dart';
 import 'package:harness/core/config.dart';
 import 'package:harness/core/github_repository.dart';
-import 'package:harness/core/launch_setup.dart';
 import 'package:harness/core/models.dart';
 import 'package:harness/core/project_folder.dart';
 import 'package:harness/settings/sections/accounts/accounts_section.dart';
 import 'package:harness/state/app_state.dart';
 import 'package:harness/state/harness_placement.dart';
 import 'package:harness/state/new_harness.dart';
-import 'package:harness/widgets/codex_profile_field.dart';
+import 'package:harness/widgets/codex_account_field.dart';
 import 'package:harness/widgets/engine_identity.dart';
 import 'package:harness/ws/ws_conn.dart';
 
@@ -707,7 +705,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 50));
     });
 
-    test('keeps a profile that was picked by hand', () async {
+    test('keeps an account that was picked by hand', () async {
       await clone(engine: 'codex', codexHome: '/made/up/mine');
       await pumpEventQueue();
       f.daemon.asked.clear();
@@ -803,7 +801,7 @@ void main() {
           (each) => each.id == NewHarnessController.defaultProfileId,
         ),
       );
-      expect(box.profileLabel, 'Default account');
+      expect(box.profileLabel, 'System default');
       expect(
         (await box.create(), box.error),
         (NewHarnessOutcome.created, null),
@@ -828,80 +826,47 @@ void main() {
                 ConnectionStatus.connected,
           ),
         ]) {
-      test("whose computer $how doesn't take the last start's", () async {
-        await f.app.agentPreference.remember(
-          'codex',
-          setup: const LaunchSetup(
-            engine: 'codex',
-            profileMachineId: 'm',
-            profile: LocalCodexProfile('/made/up/last', 'Last'),
-          ),
-        );
-        breaks(f);
-        final before = await open('codex');
-        mends(f);
-        final after = await open('codex');
-        breaks(f);
-        await f.app.accounts.refresh('m');
-        f.app.accounts.machineGone('m');
-        expect(after.profileLabel, isNot('Last'));
-        mends(f);
-        await f.app.accounts.refresh('m');
-        for (final box in [before, after]) {
-          expect(box.profileLabel, 'Work');
-        }
-        expect(
-          (await before.create(), before.error),
-          (NewHarnessOutcome.created, null),
-        );
-        expect(f.daemon.created, containsPair('codexHome', '$_home/codex'));
-      });
+      test(
+        'whose computer $how starts on the account in use once it answers',
+        () async {
+          breaks(f);
+          final before = await open('codex');
+          mends(f);
+          final after = await open('codex');
+          breaks(f);
+          await f.app.accounts.refresh('m');
+          f.app.accounts.machineGone('m');
+          mends(f);
+          await f.app.accounts.refresh('m');
+          for (final box in [before, after]) {
+            expect(box.profileLabel, 'Work');
+          }
+          expect(
+            (await before.create(), before.error),
+            (NewHarnessOutcome.created, null),
+          );
+          expect(f.daemon.created, containsPair('codexHome', '$_home/codex'));
+        },
+      );
     }
 
-    for (final (remembered, unsupported, label, home) in [
-      (
-        const LocalCodexProfile('/made/up/last', 'Last'),
-        false,
-        'Work',
-        '$_home/codex',
-      ),
-      (null, false, 'Work', '$_home/codex'),
-      (
-        const LocalCodexProfile('$_home/codex', 'Last'),
-        true,
-        'Last',
-        '$_home/codex',
-      ),
-    ]) {
-      test('the account in use is before the last start\'s '
-          '(${remembered?.label}, unsupported=$unsupported)', () async {
-        if (unsupported) {
-          f.daemon.answers['accounts_list'] = () async =>
-              throw const WsRequestFailure(
-                responseType: 'accounts_list_result',
-                code: 'UNSUPPORTED',
-              );
-        }
-        await f.app.agentPreference.remember(
-          'codex',
-          setup: LaunchSetup(
-            engine: 'codex',
-            profileMachineId: 'm',
-            profile: remembered,
-          ),
-        );
-        final box = NewHarnessController(f.app, machineId: 'm', folder: '/work')
-          ..useDesktopChoices(true);
-        addTearDown(box.dispose);
-        await pumpEventQueue();
-        expect(box.profileLabel, label);
+    test(
+      'on a computer from before accounts starts on System default',
+      () async {
+        f.daemon.answers['accounts_list'] = () async =>
+            throw const WsRequestFailure(
+              responseType: 'accounts_list_result',
+              code: 'UNSUPPORTED',
+            );
+        final box = await open('codex');
+        expect(box.profileLabel, isNull);
         expect(
           (await box.create(), box.error),
           (NewHarnessOutcome.created, null),
         );
-        expect(f.daemon.created, containsPair('codexHome', home));
-      });
-    }
+        expect(f.daemon.created.keys, isNot(contains('codexHome')));
+      },
+    );
   });
 
   testWidgets('the form names the account in use until one is picked', (
@@ -910,10 +875,9 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
-          body: CodexProfileField(
+          body: CodexAccountField(
             notifier: f.app,
             machineId: 'm',
-            machineIsThisComputer: true,
             value: null,
             onChanged: (_) {},
           ),
@@ -921,12 +885,12 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Codex profile: Work'), findsOneWidget);
-    await tester.tap(find.byKey(const Key('new-agent-codex-profile-field')));
+    expect(find.text('Account: Work'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('new-agent-codex-account-field')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Default profile').last);
+    await tester.tap(find.text('System default').last);
     await tester.pumpAndSettle();
-    expect(find.text('Codex profile: Default'), findsOneWidget);
+    expect(find.text('Account: System default'), findsOneWidget);
   });
 
   testWidgets(

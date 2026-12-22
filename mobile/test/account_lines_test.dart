@@ -296,4 +296,39 @@ void main() {
     );
     expect(notice(AccountEngine.claude), 'Claude Code hit its limit');
   });
+  // A new agent's Account picker (#5952): the Desktop's words for an account nobody can pick, a pick gone bad, and a CLI
+  // that can't offer one.
+  test('a new agent\'s account: why it can\'t be picked, and what to do', () {
+    EngineAccount account(String state, {bool isDefault = false}) =>
+        EngineAccounts.listFrom({
+          'engines': [
+            {
+              'engine': 'codex',
+              'accounts': [
+                {'id': 'system', 'state': isDefault ? state : 'in'},
+                {'id': 'work', 'name': 'Work', 'state': state},
+              ],
+            },
+          ],
+        }, now)!.single.accounts[isDefault ? 0 : 1];
+    expect(unusableLine(account('in')), isNull);
+    expect(unusableLine(account('out')), kNotSignedIn);
+    expect(unusableLine(account('missing')), kFolderNotFound);
+    expect(unusableLine(account('out', isDefault: true)), isNull);
+    expect(kNotSignedIn, 'Not signed in');
+    expect(kFolderNotFound, 'Folder not found');
+    expect(kSystemDefault, 'System default');
+    expect(
+      pickedAccountLine(kNotSignedIn),
+      'Not signed in. Choose an account.',
+    );
+    expect(
+      pickedAccountLine(null),
+      'This account is unavailable. Choose an account.',
+    );
+    expect(
+      pickUpdateLine('Mac Studio'),
+      'Update Harness CLI on Mac Studio to choose an account.',
+    );
+  });
 }
