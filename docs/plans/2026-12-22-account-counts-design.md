@@ -56,6 +56,8 @@ into `PRODUCT_USAGE_METRICS` and `SERVICE_METRICS`.
   - An account's sign-in and System default's are counted alike. Both are a person signing in an engine; a split
     would add names nobody acts on. **My call.**
   - A job ended by an account's removal (`endAll`) counts nothing: the person removed the account, not the sign-in.
+    One ended before, or cancelled or replaced before and still running (a Claude Code in its 60 s, one beside),
+    keeps its own count.
 - **Remove** (`accounts.ts` `remove`, `folders.ts` `removeOne`):
   - `ok` when the account is gone; `in_use` when an agent uses it or is switching to it; `failed` when its sign-out
     failed or took too long (`SIGN_OUT_FAILED`) or on a throw.

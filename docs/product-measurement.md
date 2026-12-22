@@ -210,7 +210,7 @@ and `account_remove_<claude|codex>_<ok|in_use|failed>` (#5944). Read the last wo
   minutes ran out; `cancelled` the person cancelled it or Try again replaced it; `not_started` the engine could not
   start. An account's sign-in and System default's share these names. Polls, a repeat after `done`, a read of the
   saved state, a refusal before any sign-in starts (one already running, not the owner, no such account) and a
-  sign-in ended because its account was removed count nothing.
+  sign-in ended because its account was removed count nothing; one cancelled before stays `cancelled`.
 - Remove: `ok` the account is gone; `in_use` an agent uses it or is switching to it; `failed` its sign-out failed or
   took too long, or anything else went wrong. A remove answered `NOT_FOUND` counts nothing: an app retries a remove
   that already worked, and a gone account's engine is not known.

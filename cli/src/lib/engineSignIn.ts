@@ -349,7 +349,8 @@ interface Job {
   left?: true
   /** The redirect's replay failed or timed out: the login's own exit says whether it took all the same. */
   undelivered?: boolean
-  /** Why it was ended here, the first reason only: what it is counted as, unless it signs in all the same. */
+  /** Why it was ended here, or asked to end (a cancel, Try again), the first reason only: what it is counted as, unless
+   *  it signs in all the same. */
   end?: SignInEnd
   /** Counted already, or never to be: its account was removed ([EngineSignIns.endAll]). */
   counted?: true
@@ -551,10 +552,11 @@ export class EngineSignIns {
     const jobs = [...this.unclosed].filter((job) => job.engine === engine && job.home === home && job.login.child.pid !== undefined)
     await Promise.all(jobs.map((job) => {
       const closed = new Promise<void>((resolve) => { job.login.child.once('close', () => resolve()) })
-      // Ended by the account's removal, it counts nothing: the person removed the account, not the sign-in (#5944).
+      // Ended by the account's removal, it counts nothing: the person removed the account, not the sign-in. One they
+      // cancelled or tried again before, which runs on in its 60 s or beside, keeps that count (#5944).
       if (!job.over) {
         job.result = CANCELLED
-        job.counted = true
+        if (!job.end) job.counted = true
       }
       this.end(job)
       return closed
