@@ -166,6 +166,17 @@ class _Service {
           for (final id in payload['ids'] as List)
             claude.firstWhere((each) => each['id'] == id),
         ];
+      case 'accounts_update' when payload['action'] == 'pause':
+        claude = [
+          for (final each in claude)
+            each['id'] == payload['id']
+                ? {
+                    for (final MapEntry(:key, :value) in each.entries)
+                      if (key != 'paused') key: value,
+                    if (payload['paused'] == true) 'paused': true,
+                  }
+                : each,
+        ];
       case 'accounts_update' when payload['action'] == 'use':
         claude = [
           for (final each in claude)
@@ -870,7 +881,8 @@ void main() {
     ) async {
       final service = _Service(
         claude: [
-          _default('out'),
+          // Nobody ever signed in to it, so it has no key to pause either.
+          _account('default', state: 'out'),
           _work(),
           _account('gone', number: 2, name: 'Gone', state: 'missing'),
         ],
@@ -884,7 +896,13 @@ void main() {
       // The computer signs no System default in.
       expect(desk.within('default', find.text('Sign in')), findsNothing);
       await desk.menu('work', 'Work');
-      for (final item in ['Use', 'Rename', 'Sign in again', 'Remove…']) {
+      for (final item in [
+        'Use',
+        'Rename',
+        'Pause',
+        'Sign in again',
+        'Remove…',
+      ]) {
         expect(find.text(item), findsOneWidget, reason: item);
       }
       expect(
@@ -900,7 +918,7 @@ void main() {
     });
 
     both(
-      'Use is first, for new agents from the press on, and System default has it alone',
+      'Use is first, for new agents from the press on, and System default has it and Pause alone',
       (tester, here) async {
         final service = _Service()..hold['accounts_update'] = Completer<void>();
         final desk = _Desk(tester, service, here: here);
@@ -933,18 +951,106 @@ void main() {
         for (final item in ['Rename', 'Sign in again', 'Remove…']) {
           expect(find.text(item), findsNothing, reason: item);
         }
+        expect(find.text('Pause'), findsOneWidget);
         await desk.tap(find.text('Use'));
         desk.has('default', 'Active');
         expect(
           service.of('accounts_update').last,
           containsPair('id', 'default'),
         );
-        expect(
-          desk.within('default', find.byTooltip('More for System default')),
-          findsNothing,
-        );
+        // In use, it can still be paused.
+        await desk.menu('default', 'System default');
+        expect(find.text('Use'), findsNothing);
+        expect(find.text('Pause'), findsOneWidget);
       },
     );
+
+    both(
+      'Pause and Resume from the menu: the row says Paused, and then does not',
+      (tester, here) async {
+        final service = _Service()..hold['accounts_update'] = Completer<void>();
+        final desk = _Desk(tester, service, here: here);
+        await desk.show();
+        expect(
+          desk.within('work', find.textContaining('Paused')),
+          findsNothing,
+        );
+        await desk.menu('work', 'Work');
+        expect(find.text('Resume'), findsNothing);
+        expect(
+          tester.getTopLeft(find.text('Pause')).dy,
+          greaterThan(tester.getTopLeft(find.text('Rename')).dy),
+        );
+        await desk.tap(find.text('Pause'));
+        // Before its computer has answered.
+        desk.has('work', 'Paused');
+        service.hold.remove('accounts_update')!.complete();
+        await desk.settle();
+        expect(service.of('accounts_update').single, {
+          'type': 'accounts_update',
+          'engine': 'claude',
+          'action': 'pause',
+          'id': 'work',
+          'paused': true,
+        });
+        desk.has('work', 'Paused');
+        // First under its name, before who it is.
+        desk.has('work', 'Paused · work@example.invalid');
+
+        await desk.menu('work', 'Work');
+        expect(find.text('Pause'), findsNothing);
+        await desk.tap(find.text('Resume'));
+        expect(service.of('accounts_update').last, {
+          'type': 'accounts_update',
+          'engine': 'claude',
+          'action': 'pause',
+          'id': 'work',
+          'paused': false,
+        });
+        expect(
+          desk.within('work', find.textContaining('Paused')),
+          findsNothing,
+        );
+
+        // System default, signed in and in use: Pause, and nothing it has none of.
+        await desk.menu('default', 'System default');
+        for (final item in ['Use', 'Rename', 'Sign in again', 'Remove…']) {
+          expect(find.text(item), findsNothing, reason: item);
+        }
+        await desk.tap(find.text('Pause'));
+        desk.has('default', 'Paused');
+        expect(service.of('accounts_update').last, {
+          'type': 'accounts_update',
+          'engine': 'claude',
+          'action': 'pause',
+          'id': 'default',
+          'paused': true,
+        });
+      },
+    );
+
+    both("a refused Pause goes back, and says why under the engine's rows", (
+      tester,
+      here,
+    ) async {
+      final held = Completer<void>();
+      final service = _Service()
+        ..hold['accounts_update'] = held
+        ..refuse['accounts_update'] = {'error': 'INVALID'};
+      final desk = _Desk(tester, service, here: here);
+      await desk.show();
+      const line = "Couldn't save that. Try again.";
+      await desk.choose('work', 'Work', 'Pause');
+      desk.has('work', 'Paused');
+      held.complete();
+      await desk.settle();
+      expect(desk.within('work', find.textContaining('Paused')), findsNothing);
+      expect(find.text(line), findsOneWidget);
+      expect(
+        tester.getTopLeft(find.text(line)).dy,
+        greaterThan(tester.getBottomLeft(desk.row('work')).dy - 1),
+      );
+    });
 
     both('Use that is refused goes back and says why under the rows', (
       tester,
@@ -1298,10 +1404,10 @@ void main() {
     more().requestFocus();
     await desk.settle();
     for (final (downs, ids) in [
-      // Use, Rename, Sign in again, Move up, Move down.
-      (4, ['b', 'c', 'a']),
-      (3, ['b', 'a', 'c']),
-      (3, ['a', 'b', 'c']),
+      // Use, Rename, Pause, Sign in again, Move up, Move down.
+      (5, ['b', 'c', 'a']),
+      (4, ['b', 'a', 'c']),
+      (4, ['a', 'b', 'c']),
     ]) {
       await desk.key(LogicalKeyboardKey.enter);
       for (var i = 0; i < downs; i++) {
@@ -1379,12 +1485,13 @@ void main() {
     expect(find.text('Rename Account'), findsOneWidget);
     await desk.key(LogicalKeyboardKey.escape);
     expect(focused(), control);
-    await choose(1);
+    // Rename, Pause, Sign in again.
+    await choose(2);
     expect(desk.panel, findsOneWidget);
     await desk.key(LogicalKeyboardKey.escape);
     expect(desk.panel, findsNothing);
     expect(focused(), control);
-    await choose(2);
+    await choose(3);
     expect(find.text('Remove Work?'), findsOneWidget);
     await desk.key(LogicalKeyboardKey.escape);
     expect(focused(), control);
@@ -1412,7 +1519,7 @@ void main() {
       }
     }
 
-    named(['Rename', 'Sign in again', 'Remove…']);
+    named(['Rename', 'Pause', 'Sign in again', 'Remove…']);
     await desk.tap(find.text('Rename'));
     named(['Account name', 'Cancel', 'Save']);
     await desk.key(LogicalKeyboardKey.escape);

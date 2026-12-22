@@ -1115,6 +1115,67 @@ void main() {
     });
   });
 
+  group('a Pause', () {
+    test(
+      'shows on every computer that has the account until each says it',
+      () async {
+        final f = _Fixture(computers: ['studio', 'book']);
+        final onDefault = _account('default', key: 'w', name: 'Work');
+        await f.has('studio', [_default, _work, _lab]);
+        await f.has('book', [onDefault]);
+        List<bool> paused([String machine = 'studio']) => [
+          for (final account in f.claude(machine).accounts) account.paused,
+        ];
+        // Read before the change, and answered after it.
+        unawaited(f.controller.refresh('book'));
+        final pause = f.controller.pause('studio', f.account('work'), true);
+        expect(f.asked[3].payload, {
+          'engine': 'claude',
+          'action': 'pause',
+          'id': 'work',
+          'paused': true,
+        });
+        expect(paused(), [false, true, false]);
+        expect(paused('book'), [true]);
+        await f.answer(
+          3,
+          _list([
+            _default,
+            {..._work, 'paused': true},
+            _lab,
+          ]),
+        );
+        expect(await pause, isNull);
+        expect(paused(), [false, true, false]);
+        await f.answer(2, _list([onDefault]));
+        expect(paused('book'), [true]);
+        // Asked after it, but that computer has not heard it yet.
+        await f.has('book', [onDefault]);
+        expect(paused('book'), [true]);
+        // Once it has, what it says later is the word: a Resume made there too.
+        await f.has('book', [
+          {...onDefault, 'paused': true},
+        ]);
+        expect(paused('book'), [true]);
+        await f.has('book', [onDefault]);
+        expect(paused('book'), [false]);
+        expect(f.controller.changesWaiting, 0);
+      },
+    );
+
+    test('refused goes back, and says so', () async {
+      final f = _Fixture(computers: ['studio', 'book']);
+      await f.has('studio', [_default, _work]);
+      await f.has('book', [_default, _work]);
+      final pause = f.controller.pause('studio', f.account('work'), true);
+      expect(f.claude('book').accounts.last.paused, isTrue);
+      await f.answer(2, {'error': 'INVALID'});
+      expect(await pause, isNotNull);
+      expect(f.account('work').paused, isFalse);
+      expect(f.claude('book').accounts.last.paused, isFalse);
+    });
+  });
+
   group('an order', () {
     test('is held over a computer that has not heard it', () async {
       final f = _Fixture(computers: ['studio', 'book']);

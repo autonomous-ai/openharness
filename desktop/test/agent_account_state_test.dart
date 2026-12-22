@@ -181,6 +181,22 @@ void main() {
     expect(same(waits, {...waits, 'uncounted': true}), isFalse);
   });
 
+  test('none says when only a Pause kept an account from being offered', () {
+    final paused = _agent({'show': 'none', 'paused': true}).accountState!;
+    expect(paused.paused, isTrue);
+    expect(paused.withTo('lab').paused, isTrue);
+    for (final said in const <Object?>[null, false, 'yes', 1]) {
+      expect(
+        _agent({'show': 'none', 'paused': ?said}).accountState!.paused,
+        isFalse,
+        reason: '$said',
+      );
+    }
+    bool same(Object? a, Object? b) =>
+        AppNotifier.agentsEqual([_agent(a)], [_agent(b)]);
+    expect(same({'show': 'none'}, {'show': 'none', 'paused': true}), isFalse);
+  });
+
   test('it stays with the agent through a change of something else', () {
     final agent = _agent(_choice);
     expect(agent.copyWith(name: 'Other').accountState, agent.accountState);
