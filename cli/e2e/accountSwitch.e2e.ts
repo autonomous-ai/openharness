@@ -400,6 +400,10 @@ describe.each<HomeEngine>(['claude', 'codex'])('%s: a folder that Harness made',
   })
 })
 
+
+/** The message to go on, with the background commands a switch stopped named after it (#5926). */
+const TOLD_STOPPED = /^Continue where you left off\. .+ The switch stopped your background commands: .+\. Start again the ones you still need\.$/
+
 describe('claude: its memory (#5832)', () => {
   it('is there when it goes on under another account, and what it learns there is the person\'s', async () => {
     const a = await on!.systemDefault('claude'), b = await on!.account('claude')
@@ -596,7 +600,9 @@ describe('claude: an agent goes on under another account', () => {
       expect(await agent.switched(stop, { mayEnd: 1 })).toBeUndefined()
       await runsOn(agent, b, before)
       expect(IsolatedDaemon.alive(first)).toBe(false)
-      expect(agent.said(b, GO_ON)).toBe(1)
+      // Told to go on once, with the command that stopped named (#5926).
+      await until('it to be told to go on', () => agent.told(b).length === 1, 60_000, 100)
+      expect(agent.told(b)).toEqual([expect.stringMatching(TOLD_STOPPED)])
     } finally { writeFileSync(release, '') }
   })
 
@@ -671,11 +677,8 @@ describe('claude: Now, for an agent whose turn goes on (#5869)', () => {
       for (const kept of ['!holdtool step 1', '[Request interrupted by user for tool use]', '[Request interrupted by user]']) expect(moved).toContain(kept)
       expect(IsolatedDaemon.alive(pid)).toBe(false)
       // Told to go on, as at a limit, with the command that stopped named (#5926).
-      const told = (): string[] => readFileSync(agent.transcript(b)!, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line))
-        .filter((record) => record.type === 'user' && typeof record.message?.content === 'string' && record.message.content.startsWith(GO_ON))
-        .map((record) => record.message.content as string)
-      await until('it to be told to go on', () => told().length === 1, 60_000, 100)
-      expect(told()[0]).toMatch(/^Continue where you left off\. .+ The switch stopped your background commands: .+\. Start again the ones you still need\.$/)
+      await until('it to be told to go on', () => agent.told(b).length === 1, 60_000, 100)
+      expect(agent.told(b)).toEqual([expect.stringMatching(TOLD_STOPPED)])
       await until('it to rest', async () => (await agent.row()).activity?.state === 'idle', 60_000, 100)
       await agent.turn('after it')
       expect(agent.said(b, 'after it')).toBe(1)
