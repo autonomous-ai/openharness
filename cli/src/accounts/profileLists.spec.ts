@@ -154,7 +154,8 @@ describe('the requests the models service answered, here (#5896)', () => {
     const asked = Date.now()
     await ask(service, 'claude_profiles_list', { observedPaths: observed })
     await ask(service, 'codex_profiles_list', { observedPaths: observed })
-    expect(listClaude.mock.calls[0]?.[0]).toEqual(observed.slice(0, MAX_LINKED))
+    const [claudePaths] = listClaude.mock.calls[0] as unknown as [string[]]
+    expect(claudePaths).toEqual(observed.slice(0, MAX_LINKED))
     const [paths, discovery, by] = listCodex.mock.calls[0] as unknown as [string[], unknown, number]
     expect([paths, discovery]).toEqual([observed.slice(0, MAX_LINKED), undefined])
     // Within the core's wait for a service's answer (core/serviceLinks.ts).
