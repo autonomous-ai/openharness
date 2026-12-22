@@ -9,7 +9,6 @@ import 'accounts_models.dart';
 const kActive = 'Active';
 const kRename = 'Rename', kMoveUp = 'Move up', kMoveDown = 'Move down';
 const kAccountName = 'Account name';
-const kAccountsFooter = 'Add, sign in or remove on a computer.';
 const kNameTooLong = 'Use at most $kNameMax characters.';
 
 /// Of an account's name, in code points, as the computer counts them (cli/src/accounts/shared.ts `isName`).
@@ -74,7 +73,7 @@ String unnamedAccount(EngineAccount account) =>
 String? usageLine(EngineAccount account, AccountUsage? usage, DateTime now) {
   switch (account.state) {
     case AccountState.signedOut:
-      return 'Signed out';
+      return 'Sign in to see usage';
     case AccountState.apiKey:
       return 'Uses an API key';
     case AccountState.missing:
