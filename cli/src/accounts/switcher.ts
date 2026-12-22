@@ -528,7 +528,9 @@ export function createSwitcher(deps: SwitchDeps): {
     while (job.copies < COPIES_MAX) {
       if (job.copies) await isIdle(job)
       await here(job)
-      if (await isOpenElsewhere(job.row, way)) throw refused(job, 'two_panes')
+      // It rejects only for a home that didn't answer (services/accounts.ts): busy, as the check before a switch says, for
+      // nothing moved (#5982's review).
+      if (await isOpenElsewhere(job.row, way).catch(() => { throw refused(job, 'busy') })) throw refused(job, 'two_panes')
       await save(job, 'copying', { from: from.id, to: to.id, at: job.asked })
       const { row } = job
       const { size } = await answered(row.transcriptPath!, () => stat(row.transcriptPath!))
