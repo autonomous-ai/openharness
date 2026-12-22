@@ -241,10 +241,14 @@ describe('the Windows dial tools', () => {
       expect(await consoleWindowsDuring(dir, async () => { cmd(shows('hidden'), { windowsHide: true }); await ended('hidden') })).toBe('')
       log.mockClear()
       // The classic host shows it, as the watch makes it for the run: it names its starters, even where Windows Terminal is
-      // the default (#5779, x64: there it named none, and it was taken for ours).
+      // the default (#5779, x64: there it named none, and it was taken for ours). Another program's window the computer opens
+      // meanwhile is its own too, as the runner's wsl.exe on CI's ARM machines.
       expect(await consoleWindowsDuring(dir, async () => {
         expect(await runPowershellAsync(create, { LINE: `cmd.exe /d /c "${shows('theirs')}"`, DIR: dir }, 60_000)).toMatchObject({ status: 0, stderr: '' })
+        expect(await runPowershellAsync(create, { LINE: 'powershell.exe -NoProfile -Command "ping -n 3 127.0.0.1 >$null; \'ended\' > other"', DIR: dir }, 60_000))
+          .toMatchObject({ status: 0, stderr: '' })
         await ended('theirs')
+        await ended('other')
       })).toBe('')
       expect(log.mock.calls.flat()).toEqual([expect.stringMatching(/^\[windows\] not ours: ConsoleWindowClass of cmd\.exe < WmiPrvSE\.exe < svchost\.exe < services\.exe$/i)])
     } finally {
