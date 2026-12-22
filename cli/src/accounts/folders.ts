@@ -9,7 +9,7 @@
  */
 import { createHash } from 'node:crypto'
 import { mkdir, readdir, realpath, rm, rmdir, stat, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { harnessPath } from '../config/harnessHome.js'
 import type { AgentView } from '../core/api.js'
@@ -25,7 +25,7 @@ import { within } from '../lib/pathContainment.js'
 import { answered } from './answered.js'
 import { isShared } from './claudeHistory.js'
 import type { CoreDoor } from './coreDoor.js'
-import { ownFolder, removeFolder, removeLeftovers, type Removal } from './folderRemoval.js'
+import { ownFolder, removeFolder, removeLeftovers, type Leftovers, type Removal } from './folderRemoval.js'
 import { unlinkHarnessLinks } from './harnessLinks.js'
 import type { ProfileLists } from './profileLists.js'
 import type { Stays } from './stoppedToDefault.js'
@@ -75,10 +75,11 @@ export interface Folders {
   /** Whether that account is being taken off now, from the moment [remove] was asked. */
   isLeaving(id: string): boolean
   /** Once a start, once the core has said where its agents are: what an earlier release left, and a Remove left for a start
-   *  (#5896). A folder of the person's on the list is removed as [remove] does it, its agents given to [leave] first; then
+   *  (#5896). First each folder a walk left under its private name as the service went (folderRemoval.ts
+   *  `removeLeftovers`): back at its path while a record or an agent of [rows] names it, for the steps below, else walked.
+   *  Then a folder of the person's on the list is removed as [remove] does it, its agents given to [leave] first; then
    *  each folder marked removed whose path is still listed, or whose record is kept while its folder is gone, is finished
-   *  as Remove finishes one, but for the sign-out, done as it was removed; then each folder a walk left under its private
-   *  name as the service went (folderRemoval.ts `removeLeftovers`). [leave] moves the stopped agents on a folder to
+   *  as Remove finishes one, but for the sign-out, done as it was removed. [leave] moves the stopped agents on a folder to
    *  System default before anything of it goes, and never moves a running one: a folder an agent runs in, one with agents
    *  to move `later`, and one of the person's that any agent stays on are left as they are for the next start. Never
    *  rejects. */
@@ -388,6 +389,8 @@ export function createFolders({
   }
 
   async function finishRemovals(rows: () => Promise<readonly AgentView[]>, leave: Leave<{ engine: AccountEngine; home: string }, never>): Promise<void> {
+    // Before the look: a folder back at its path is the account's again, as it was before its walk.
+    const asides = { claude: await finishAside('claude', rows), codex: await finishAside('codex', rows) }
     try { await store.look() } catch (error) { return log(`[accounts] old removals not finished · ${errorKind(error)}`) }
     // Taken first: a folder of the person's that leaves the lists below is finished already.
     const removed = store.removedFolders()
@@ -405,13 +408,33 @@ export function createFolders({
           kept += removal.kept
         } catch (error) { notRemoved(place, errorKind(error)) }
       }
-      try {
-        // In turn with the walks: one under way has its folder under the same kind of name.
-        const left = await inTurn(() => removeLeftovers(engine, profilesOf(engine), async () => defaultFolder(engine, await launchEnv())))
-        finished += left.folders
-        kept += left.kept
-      } catch (error) { log(`[accounts] ${engine} old removals not finished · ${errorKind(error)}`) }
+      finished += asides[engine].folders
+      kept += asides[engine].kept
       if (finished) log(`[accounts] ${engine} old removals finished · ${finished} · kept ${kept}`)
+    }
+  }
+
+  /** The folders of [engine] a walk left under its private name, each back at its path while a record or an agent of [rows]
+   *  names it, else walked (folderRemoval.ts `removeLeftovers`). With no answer from the core, none is walked. */
+  async function finishAside(engine: AccountEngine, rows: () => Promise<readonly AgentView[]>): Promise<Leftovers> {
+    let all: Promise<readonly AgentView[]> | undefined
+    // By the path as Harness makes it and as it really is: a record holds both, and an agent's row either.
+    const named = async (path: string): Promise<boolean> => {
+      const forms = [...new Set([path, join(await realOf(profilesOf(engine)), basename(path))])]
+      const homes = store.homes(engine)
+      if (forms.some((form) => homes.has(form))) return true
+      const on = await Promise.all(forms.map(async (form) => rowsOn({ engine, home: form }, await (all ??= rows()))))
+      return on.some((each) => each.length > 0)
+    }
+    try {
+      // In turn with the walks, one under way having its folder under the same kind of name, and with the makes.
+      const left = await inTurn(() => removeLeftovers(engine, profilesOf(engine), async () => defaultFolder(engine, await launchEnv()), named))
+      if (left.back) log(`[accounts] ${engine} old removals back at their path · ${left.back}`)
+      if (left.taken) log(`[accounts] ${engine} old removals left · path taken ${left.taken}`)
+      return left
+    } catch (error) {
+      log(`[accounts] ${engine} old removals not finished · ${errorKind(error)}`)
+      return { folders: 0, unlinked: 0, kept: 0, back: 0, taken: 0 }
     }
   }
 

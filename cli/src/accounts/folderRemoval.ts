@@ -10,15 +10,16 @@
  *
  * Another process may put a link in a folder's place meanwhile, as a setup's `replaceFolder` does: a path through it would
  * then lead into System default's. A look before each delete leaves a moment between the two, so the folder is first moved
- * to a private name beside it, `.removing-<random>`, and walked there: every other writer knows the account by its path,
- * and finds nothing at it. What stays comes back to that path, where the agents left on the account have it. Before
- * anything in a folder is removed, the folder is still looked at again, and the walk stops with `MOVED` when it is no
- * longer the one that was read. A walk the service went during is finished at a start ([removeLeftovers]).
+ * to a private name beside it, `.removing-<its name>-<random>`, and walked there: every other writer knows the account by
+ * its path, and finds nothing at it. What stays comes back to that path, where the agents left on the account have it.
+ * Before anything in a folder is removed, the folder is still looked at again, and the walk stops with `MOVED` when it is
+ * no longer the one that was read. A walk the service went during is finished at a start ([removeLeftovers]): by the
+ * name it carries, a folder whose path is still an account's or an agent's goes back to it first.
  */
 import { randomBytes } from 'node:crypto'
 import type { BigIntStats } from 'node:fs'
 import { lstat, opendir, realpath, rename, rmdir, unlink } from 'node:fs/promises'
-import { dirname, join, relative, resolve } from 'node:path'
+import { basename, dirname, join, relative, resolve } from 'node:path'
 import { launch } from '../engines/codex/launch.js'
 import { sessionStore } from '../engines/codex/sessionStore.js'
 import { ADDING } from '../lib/addingAccount.js'
@@ -33,8 +34,8 @@ import type { AccountEngine } from './types.js'
  *  came before, and the next goes on from what is left. Also of Harness's folder, as [removeLeftovers] reads it. */
 export const REMOVAL_LIMITS = { entries: 100_000 }
 
-/** The start of a folder's name while it is walked. */
-export const REMOVING = '.removing-'
+/** A folder's name while it is walked: its own, then 16 random hex digits. */
+const REMOVING = /^\.removing-(.+)-[0-9a-f]{16}$/
 
 /** `unlinked`: the links taken out. `kept`: the entries at the folder's top that stay. */
 export interface Removal { unlinked: number; kept: number }
@@ -101,7 +102,7 @@ export async function removeFolder(engine: AccountEngine, folder: string, system
   // Looked for before the folder moves: by their paths, they are in it.
   const left = await realPaths(files, io)
   const found = await folderAt(folder, io)
-  const aside = join(dirname(folder), `${REMOVING}${randomBytes(8).toString('hex')}`)
+  const aside = join(dirname(folder), `.removing-${basename(folder)}-${randomBytes(8).toString('hex')}`)
   await move(folder, aside, io)
   let removal: Removal
   try {
@@ -116,15 +117,32 @@ export async function removeFolder(engine: AccountEngine, folder: string, system
   return removal
 }
 
+/** What a start did with the folders walks left: `back` at their path, left as they are as their path is `taken`, and
+ *  `folders` walked. */
+export interface Leftovers extends Removal { folders: number; back: number; taken: number }
+
 /** Finishes each folder a walk left under its private name in [profiles], Harness's `<engine>-profiles`, as the service went
- *  during it: walked where it is, by [ownFolder]'s checks, so one that is a link is not. Its files to keep were its Remove's,
- *  in memory: only what holds conversations stays. [systemDefault] is asked once there is one. */
+ *  during it. Its Remove's files to keep, of the agents left on the account, were in memory: so while a record or an
+ *  agent still names the path it had ([named]), it goes back there, for the start to finish as Remove does, its agents
+ *  moved first and their files kept; with something at that path, it is left as it is. One nothing names is walked where
+ *  it is, by [ownFolder]'s checks, so one that is a link is not, and only what holds conversations stays. [systemDefault]
+ *  is asked once there is one. In turn with the makes (folders.ts `inTurn`): none makes a folder at that path meanwhile. */
 export async function removeLeftovers(engine: AccountEngine, profiles: string, systemDefault: () => Promise<string | null>,
-  io: RemovalIo = FILES): Promise<Removal & { folders: number }> {
-  const done = { folders: 0, unlinked: 0, kept: 0 }
+  named: (path: string) => Promise<boolean>, io: RemovalIo = FILES): Promise<Leftovers> {
+  const done = { folders: 0, unlinked: 0, kept: 0, back: 0, taken: 0 }
   const names = await leftovers(profiles, io)
-  const standard = names.length ? await systemDefault() : null
-  for (const name of names) {
+  let standard: string | null | undefined
+  for (const { name, was } of names) {
+    const path = join(profiles, was)
+    if (await named(path)) {
+      if (await isAt(path, io)) done.taken++
+      else {
+        await move(join(profiles, name), path, io)
+        done.back++
+      }
+      continue
+    }
+    standard ??= await systemDefault()
     const real = await ownFolder({ engine, home: join(profiles, name), made: true }, { profiles, systemDefault: standard })
     if (!real) continue
     const removal = await walk(engine, real, await folderAt(real, io), standard, io, new Set())
@@ -135,20 +153,22 @@ export async function removeLeftovers(engine: AccountEngine, profiles: string, s
   return done
 }
 
-/** The names in [profiles] of the folders walks left, read as a walk reads, within its bound. */
-async function leftovers(profiles: string, io: RemovalIo): Promise<string[]> {
+/** The folders in [profiles] walks left, each by its name and the name it had, read as a walk reads, within its bound. A
+ *  name no walk gives is not Harness's. */
+async function leftovers(profiles: string, io: RemovalIo): Promise<{ name: string; was: string }[]> {
   const entries = await answeredAt(profiles, () => io.opendir(profiles), (late) => { void close(profiles, late) }).catch((error: unknown) => {
     if (codeOf(error) === 'ENOENT') return null
     throw error
   })
   if (!entries) return []
-  const names: string[] = []
+  const names: { name: string; was: string }[] = []
   try {
     for (let read = 1; ; read++) {
       const entry = await answeredAt(profiles, () => entries.read())
       if (!entry) return names
       if (read > REMOVAL_LIMITS.entries) throw failure('TOO_MANY_ENTRIES')
-      if (entry.name.startsWith(REMOVING)) names.push(entry.name)
+      const was = REMOVING.exec(entry.name)?.[1]
+      if (was !== undefined && was !== '.' && was !== '..') names.push({ name: entry.name, was })
     }
   } finally { await close(profiles, entries) }
 }
@@ -279,6 +299,17 @@ async function isSharedPrompts(item: BigIntStats, systemDefault: string | null, 
 }
 
 /** [path], a folder itself and no link. Anything else, or nothing there, is `MOVED`. */
+/** Whether anything is at [path], a link too. */
+async function isAt(path: string, io: RemovalIo): Promise<boolean> {
+  try {
+    await answeredAt(path, () => io.lstat(path, BIG))
+    return true
+  } catch (error) {
+    if (codeOf(error) === 'ENOENT') return false
+    throw error
+  }
+}
+
 async function folderAt(path: string, io: RemovalIo): Promise<BigIntStats> {
   const there = await answeredAt(path, () => io.lstat(path, BIG)).catch((error: unknown) => {
     if (codeOf(error) === 'ENOENT' || codeOf(error) === 'ENOTDIR') return null
