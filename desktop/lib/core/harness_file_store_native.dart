@@ -145,14 +145,16 @@ class HarnessFileStore implements BatchLocalKeyValueStore {
   /// Under `flutter test` a store in the real home would read and overwrite the
   /// person's sign-in and keys, so it refuses before touching anything (#5923).
   /// This process's own environment names that home, not a test's. The system
-  /// temp folder is a test's scratch even where it lies in the home (Windows).
+  /// temp folder is a test's scratch where it lies in the home (Windows), never
+  /// where it holds the home (a HOME under TMPDIR).
   StateError? _refusedUnderTest() {
     if (!kUnderTest) return null;
     final home = maybeHomeDir(environment: Platform.environment);
+    if (home == null) return null;
     final path = p.absolute(directory.path);
-    if (home == null ||
-        !p.isWithin(home, path) ||
-        p.isWithin(Directory.systemTemp.path, path)) {
+    final temp = Directory.systemTemp.path;
+    if (!p.isWithin(home, path) ||
+        (p.isWithin(home, temp) && p.isWithin(temp, path))) {
       return null;
     }
     return StateError(

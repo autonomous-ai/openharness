@@ -9,22 +9,18 @@ import 'package:path/path.dart' as p;
 ///
 /// It sees only this isolate: an isolate a test starts has no overrides of its own.
 base class RealHomeGuard extends IOOverrides {
-  /// Read from this process's environment, which a test home never changes.
-  final List<String> _homes = [
-    for (final name in const ['HOME', 'USERPROFILE'])
-      if (Platform.environment[name] case final home?
-          when home.isNotEmpty && p.isAbsolute(home))
-        p.normalize(home),
-  ];
-
-  /// What the test process needs that may lie in the home.
+  /// What the test process needs that lies in the home. Only a folder inside it counts: one that
+  /// is the home or holds it (a HOME under TMPDIR) would let all of it through.
   final List<String> _allowed = [
-    // The checkout the tests run from (`desktop/`'s parent): sources and fixtures.
-    p.dirname(Directory.current.path),
-    // Every test's scratch; inside the home on Windows.
-    Directory.systemTemp.path,
-    ?_flutterRoot(),
-    ?_pubCache(),
+    for (final root in [
+      // The checkout the tests run from (`desktop/`'s parent): sources and fixtures.
+      p.dirname(Directory.current.path),
+      // Every test's scratch; inside the home on Windows.
+      Directory.systemTemp.path,
+      ?_flutterRoot(),
+      ?_pubCache(),
+    ])
+      if (_realHomes.any((home) => p.isWithin(home, root))) root,
   ];
 
   @override
@@ -40,7 +36,7 @@ base class RealHomeGuard extends IOOverrides {
   String _checked(String path) {
     final full = p.normalize(p.absolute(path));
     bool inside(String root) => p.equals(root, full) || p.isWithin(root, full);
-    if (_homes.any(inside) && !_allowed.any(inside)) {
+    if (_realHomes.any(inside) && !_allowed.any(inside)) {
       throw StateError(
         'A test reached the real home: $full. '
         "Use the test's own home or a temp folder, or inject a store.",
@@ -49,6 +45,15 @@ base class RealHomeGuard extends IOOverrides {
     return path;
   }
 }
+
+/// The real home of whoever runs the tests: read from this process's environment, which a test
+/// home never changes.
+final List<String> _realHomes = [
+  for (final name in const ['HOME', 'USERPROFILE'])
+    if (Platform.environment[name] case final home?
+        when home.isNotEmpty && p.isAbsolute(home))
+      p.normalize(home),
+];
 
 /// The Flutter SDK the tester runs from (`<root>/bin/cache/…/flutter_tester`): its fonts and
 /// artifacts.
