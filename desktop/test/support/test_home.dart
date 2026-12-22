@@ -1,7 +1,9 @@
 import 'dart:io';
 
 import 'package:collection/collection.dart';
+import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/core/home_dir.dart';
+import 'package:harness/core/runtime_platform.dart';
 import 'package:path/path.dart' as p;
 
 /// The variables a home folder is found by.
@@ -48,4 +50,15 @@ Map<String, String> testHomeEnvironment(
           )
         : moved,
   );
+}
+
+/// Has [RuntimePlatform.environment] answer [environment] for the rest of the running test, then
+/// the test home's again. `FLUTTER_TEST` stays: `kUnderTest` reads it once, on first use.
+void useEnvironment(Map<String, String> environment) {
+  final before = RuntimePlatform.environmentOverride;
+  RuntimePlatform.environmentOverride = {
+    'FLUTTER_TEST': 'true',
+    ...environment,
+  };
+  addTearDown(() => RuntimePlatform.environmentOverride = before);
 }
