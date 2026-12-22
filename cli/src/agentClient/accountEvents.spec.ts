@@ -208,6 +208,25 @@ describe.each(['here', 'on another machine'])('a harness %s', (where) => {
     expect([its.code, its.out]).toEqual([EXIT.needsInput, ['bob: needs the person · at its usage limit on Personal', '  14:00:10Z limit: usage limit on Personal', 'Next: tell the person: no switch helps with this limit']])
   })
 
+  it('whose stop its machine is still working as its turn ends: the limit, though that machine answers after 2 s (#5964)', async () => {
+    // Its service waits up to 1.5 s for the stop's work before it answers an ask for one agent (accounts/events.ts FRESH_MS), and
+    // a Windows core that runs every service in its own process can take longer than that on a busy computer.
+    const p = place(where), { bob } = p
+    const late = () => {
+      bob.idles('bob')
+      bob.service.instead = (ask) => ask.after !== undefined ? null : new Promise((done) => {
+        setTimeout(() => {
+          bob.service.instead = null
+          bob.service.tell('bob', { kind: 'limit', limit: LIMIT }, { account: 'Personal', limit: STANDS })
+          done(bob.service.answer(ask))
+        }, 3_000)
+      })
+    }
+    const its = await wait(p, { 10_000: late })
+    expect([its.code, its.err, its.out[0]]).toEqual([EXIT.needsInput, [], 'bob: needs the person · at its 5-hour limit on Personal, resets 3:45 pm'])
+    expect(its.out.at(-1)).toBe(NEXT(p.option))
+  })
+
   it('ends a wait for any while another still works', async () => {
     const p = place(where, 'zed'), its = await ran(waitCommand, [...p.at, 'bob,zed', '--any'], p.here, { office: p.office, then: { 10_000: stops(p) } })
     expect([its.code, its.out[0]]).toEqual([EXIT.needsInput, 'bob: needs the person · at its 5-hour limit on Personal, resets 3:45 pm'])
