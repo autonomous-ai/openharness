@@ -129,7 +129,11 @@ class _NewAgentPageState extends State<NewAgentPage> {
   /// The folders of this machine's Codex accounts, as its CLI lists them (`codex_profiles_list`), matched to its
   /// accounts by id ([_codexAccounts]). Never shown: a person picks an account by its name.
   List<LocalCodexProfile> _codexFolders = const [];
-  bool _codexFoldersLoaded = false;
+  bool _codexFoldersLoading = false, _codexFoldersFailed = false;
+
+  /// The accounts [_codexFolders] are known to answer for: those there were as they were asked for, and those they
+  /// name. Null until they were read.
+  Set<String>? _codexFoldersFor;
 
   /// The Codex account picked for the agent, or System default where it is null and [_codexAccountPicked]. With none
   /// picked, the agent starts on the account its computer starts new agents on (Settings ▸ Accounts).
@@ -196,6 +200,7 @@ class _NewAgentPageState extends State<NewAgentPage> {
   @override
   void initState() {
     super.initState();
+    widget.notifier.accounts.addListener(_accountsChanged);
     _restoreDraft();
     if (!_engineChosen) _engine = _defaultEngine();
     // The last agent started from this phone, the desktop's `agentPreference`: read from disk once,
@@ -257,7 +262,9 @@ class _NewAgentPageState extends State<NewAgentPage> {
   @override
   void dispose() {
     _holdCheck?.cancel();
-    widget.notifier.accounts.closeFor(this);
+    widget.notifier.accounts
+      ..removeListener(_accountsChanged)
+      ..closeFor(this);
     _keepDraft();
     _task.dispose();
     _attachments.dispose();
@@ -473,7 +480,8 @@ class _NewAgentPageState extends State<NewAgentPage> {
       _branchRef = null;
       _branchName = null;
       _codexFolders = const [];
-      _codexFoldersLoaded = false;
+      _codexFoldersFor = null;
+      _codexFoldersFailed = false;
       _codexAccount = null;
       _codexAccountPicked = false;
       _model = null;
@@ -668,17 +676,68 @@ class _NewAgentPageState extends State<NewAgentPage> {
   /// Codex config of its own, and the agent will not run here anyway.
   Future<void> _loadCodexFolders() async {
     final machineId = _machineId;
+    final asked = codexAccountIds(widget.notifier.accounts.of(machineId));
+    setState(() {
+      _codexFoldersLoading = true;
+      _codexFoldersFailed = false;
+    });
     final result = await widget.notifier.listCodexProfiles(machineId);
     // A late answer from a machine the form has since moved off belongs to nobody.
     if (!mounted || machineId != _machineId) return;
+    final failed = result['error'] is String;
     setState(() {
-      _codexFolders = [
-        for (final raw in result['profiles'] as List<dynamic>? ?? const [])
-          LocalCodexProfile.fromJson(Map<String, dynamic>.from(raw as Map)),
-      ];
-      _codexFoldersLoaded = true;
+      if (!failed) {
+        _codexFolders = [
+          for (final raw in result['profiles'] as List<dynamic>? ?? const [])
+            LocalCodexProfile.fromJson(Map<String, dynamic>.from(raw as Map)),
+        ];
+        _codexFoldersFor = {
+          ...asked,
+          for (final each in _codexFolders) ?each.id,
+        };
+      }
+      _codexFoldersFailed = failed;
+      _codexFoldersLoading = false;
     });
+    // Accounts that came while they were read.
+    _accountsChanged();
   }
+
+  /// An account added since the folders were read, here or from another computer, has no folder here yet: they are read
+  /// again, once for each account the last read was not asked for.
+  void _accountsChanged() {
+    final known = _codexFoldersFor;
+    if (!mounted || known == null || _codexFoldersLoading) return;
+    if (!known.containsAll(
+      codexAccountIds(widget.notifier.accounts.of(_machineId)),
+    )) {
+      unawaited(_loadCodexFolders());
+    }
+  }
+
+  /// Try again: the computer's accounts, and their folders.
+  void _readAccountsAgain() {
+    unawaited(widget.notifier.accounts.openFor(this, _machineId));
+    unawaited(_loadCodexFolders());
+  }
+
+  /// A line under Account, in red, with [action] beside it.
+  Widget _accountNote(Tty tty, String line, [Widget? action]) => Padding(
+    padding: const EdgeInsets.fromLTRB(
+      Tty.origin + TtyFormRow.labelWidth,
+      0,
+      Tty.origin,
+      10,
+    ),
+    child: Row(
+      children: [
+        Flexible(
+          child: TtyText(line, color: tty.red, size: TtySize.meta),
+        ),
+        if (action != null) ...[const SizedBox(width: 12), action],
+      ],
+    ),
+  );
 
   /// [_machineId]'s Codex accounts that an agent can start on, by name, in the Accounts page's order: each one its folder
   /// list has. The same list Settings ▸ Accounts shows, never one of the phone's own.
@@ -1492,17 +1551,17 @@ class _NewAgentPageState extends State<NewAgentPage> {
                                         : () => unawaited(_chooseAccount()),
                                   ),
                                   if (_accountProblem case final problem?)
-                                    Padding(
-                                      padding: const EdgeInsets.fromLTRB(
-                                        Tty.origin + TtyFormRow.labelWidth,
-                                        0,
-                                        Tty.origin,
-                                        10,
-                                      ),
-                                      child: TtyText(
-                                        problem,
-                                        color: tty.red,
+                                    _accountNote(tty, problem),
+                                  if (_codexFoldersFailed && _canPickAccount)
+                                    _accountNote(
+                                      tty,
+                                      'Could not load accounts.',
+                                      TtyTextButton(
+                                        label: kTryAgain,
                                         size: TtySize.meta,
+                                        onPressed: _locked
+                                            ? null
+                                            : _readAccountsAgain,
                                       ),
                                     ),
                                 ],
@@ -2149,7 +2208,7 @@ class _NewAgentPageState extends State<NewAgentPage> {
         ChooserItem(
           value: '',
           title: kSystemDefault,
-          subtitle: _codexFoldersLoaded ? null : 'Looking for others…',
+          subtitle: _codexFoldersLoading ? 'Looking for others…' : null,
           icon: LucideIcons.user300,
           selected: current == '',
         ),

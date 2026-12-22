@@ -9,6 +9,7 @@ import 'accounts_models.dart';
 const kActive = 'Active';
 const kRename = 'Rename', kMoveUp = 'Move up', kMoveDown = 'Move down';
 const kAccountName = 'Account name';
+const kTryAgain = 'Try again';
 const kAccountsFooter = 'Add, sign in or remove on a computer.';
 const kNameTooLong = 'Use at most $kNameMax characters.';
 
