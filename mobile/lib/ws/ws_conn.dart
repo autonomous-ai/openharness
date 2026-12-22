@@ -1084,6 +1084,9 @@ class WsConn {
         return '{engine: ${payload['engine']}, action: ${payload['action']}}';
       case 'accounts_remove':
         return '{id: <redacted>}';
+      // The read after a sign-in names the account just added.
+      case 'accounts_list' when payload.containsKey('refresh'):
+        return summariseForLog({...payload, 'refresh': '<redacted>'});
     }
     return summariseForLog(payload);
   }
