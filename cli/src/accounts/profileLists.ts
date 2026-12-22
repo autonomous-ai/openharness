@@ -5,10 +5,13 @@
  * included. No other process writes them. The models service did, which is no longer maintained; the requests it answered
  * for them keep their names, payloads and answers here, for the Desktops and phones out there.
  *
- * Paths and account names are this computer's owner's: a guest is refused, as the models service refused one.
+ * Paths and account names are this computer's owner's: a guest is refused, as the models service refused one. An unlink
+ * changes the person's accounts, as a Remove does, so it is gated as accounts_remove is, and never takes an account's path:
+ * that one leaves its list only by Remove or the start's walk (folders.ts), which sign it out or take Harness's links in it
+ * out first. An unlink is for a folder linked by hand that is no account.
  */
 import { join } from 'node:path'
-import type { ServiceRequest, ServiceRequests } from '../core/api.js'
+import type { Asker, ServiceRequest, ServiceRequests } from '../core/api.js'
 import { accountHome } from '../lib/accountHome.js'
 import { profileId } from '../lib/claudeHomes.js'
 import { linkClaudeProfile, listClaudeProfiles, unlinkClaudeProfile } from '../lib/claudeProfiles.js'
@@ -40,8 +43,17 @@ const LIB: ProfileListFunctions = {
   linkCodex: linkCodexProfile, unlinkCodex: unlinkCodexProfile, listCodex: listCodexProfiles,
 }
 
-/** [lib]: lib/'s own, but those a test gives. */
-export function createProfileLists({ machineId, lib: given = {} }: { machineId: () => string; lib?: Partial<ProfileListFunctions> }): ProfileLists {
+export interface ProfileListsDeps {
+  machineId: () => string
+  /** Who may take a path off a list: the accounts service's gate for accounts_remove (services/accounts.ts `ownAccount`). */
+  mayUnlink: (asker: Asker) => boolean
+  /** Every path an account record of [engine] holds, made or the person's, in any state (store.ts `homes`). */
+  accountHomes: (engine: AccountEngine) => ReadonlySet<string>
+  /** lib/'s own, but those a test gives. */
+  lib?: Partial<ProfileListFunctions>
+}
+
+export function createProfileLists({ machineId, mayUnlink, accountHomes, lib: given = {} }: ProfileListsDeps): ProfileLists {
   const lib = { ...LIB, ...given }
   let last: Promise<unknown> = Promise.resolve()
   /** One change of a list at a time: each reads what the one before it wrote. */
@@ -57,14 +69,16 @@ export function createProfileLists({ machineId, lib: given = {} }: { machineId: 
   }
 
   /** Each answered as the socket answered it before the models service did: a throw is INTERNAL (services/requestErrors.ts). */
-  const owned = (type: string, answer: ServiceRequest): ServiceRequests => ({
-    [type]: internalOnThrow(type, (payload, asker) => asker.owner ? answer(payload, asker) : { error: 'OWNER_REQUIRED' }),
+  const gated = (type: string, may: (asker: Asker) => boolean, answer: ServiceRequest): ServiceRequests => ({
+    [type]: internalOnThrow(type, (payload, asker) => may(asker) ? answer(payload, asker) : { error: 'OWNER_REQUIRED' }),
   })
-  const unlinked = (engine: AccountEngine): ServiceRequest => async ({ path }) => {
+  const owned = (type: string, answer: ServiceRequest): ServiceRequests => gated(type, (asker) => asker.owner, answer)
+  const unlinked = (engine: AccountEngine): ServiceRequests => gated(`${engine}_profile_unlink`, mayUnlink, async ({ path }) => {
     if (typeof path !== 'string' || !path) return { error: 'INVALID_PATH' }
+    if (accountHomes(engine).has(path)) return { error: 'ACCOUNT_FOLDER' }
     await unlink(engine, path)
     return { ok: true }
-  }
+  })
 
   return {
     async link(engine, path) {
@@ -86,7 +100,7 @@ export function createProfileLists({ machineId, lib: given = {} }: { machineId: 
         }
       }),
       ...owned('claude_profile_link', ({ path }) => linkClaude(typeof path === 'string' ? path : '')),
-      ...owned('claude_profile_unlink', unlinked('claude')),
+      ...unlinked('claude'),
       // CODEX_HOME folders, each with its account's one id: the default's is shared with the machine report, and it is
       // marked, as Claude's is.
       ...owned('codex_profiles_list', async ({ observedPaths }) => {
@@ -104,7 +118,7 @@ export function createProfileLists({ machineId, lib: given = {} }: { machineId: 
         const linked = await linkCodex(typeof path === 'string' ? path : '')
         return 'error' in linked ? { error: linked.error } : { profile: linked }
       }),
-      ...owned('codex_profile_unlink', unlinked('codex')),
+      ...unlinked('codex'),
     },
   }
 }
@@ -113,7 +127,8 @@ export function createProfileLists({ machineId, lib: given = {} }: { machineId: 
 const paths = (observed: unknown): string[] => Array.isArray(observed) ? observed.filter((path): path is string => typeof path === 'string') : []
 
 /** Codex's own home, which needs no CODEX_HOME, by its real path as a listed one is named (lib/codexProfiles.ts realFolder):
- *  looked at without waiting on a disk that doesn't answer. Not looked at, it is named as it is set, and none is marked. */
+ *  looked at without waiting on a disk that doesn't answer. Not looked at, it is named as it is set, and none is marked.
+ *  It repeats lib/codexProfiles.ts `defaultCodexHome`, whose look is synchronous, which files.guard.spec.ts forbids here. */
 async function codexDefault(): Promise<string> {
   const folder = process.env.CODEX_HOME || join(accountHome(), '.codex')
   const real = await realFolder(folder)
