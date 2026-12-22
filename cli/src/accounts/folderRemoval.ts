@@ -304,7 +304,6 @@ async function isSharedPrompts(item: BigIntStats, systemDefault: string | null, 
   return there !== null && there.ino !== 0n && item.ino !== 0n && idOf(there) === idOf(item)
 }
 
-/** [path], a folder itself and no link. Anything else, or nothing there, is `MOVED`. */
 /** Whether anything is at [path], a link too. */
 async function isAt(path: string, io: RemovalIo): Promise<boolean> {
   try {
@@ -316,6 +315,7 @@ async function isAt(path: string, io: RemovalIo): Promise<boolean> {
   }
 }
 
+/** [path], a folder itself and no link. Anything else, or nothing there, is `MOVED`. */
 async function folderAt(path: string, io: RemovalIo): Promise<BigIntStats> {
   const there = await answeredAt(path, () => io.lstat(path, BIG)).catch((error: unknown) => {
     if (codeOf(error) === 'ENOENT' || codeOf(error) === 'ENOTDIR') return null
