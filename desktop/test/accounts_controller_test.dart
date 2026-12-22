@@ -1088,6 +1088,32 @@ void main() {
       });
     });
 
+    test(
+      'shows on a computer where the account is signed in elsewhere only, and goes back when refused',
+      () async {
+        final f = _Fixture(computers: ['studio', 'book']);
+        await f.has('studio', [_default, _work]);
+        await f.has(
+          'book',
+          [_default],
+          notHere: [
+            {
+              'key': 'w',
+              'name': 'Work',
+              'computers': ['studio'],
+            },
+          ],
+        );
+        bool paused() => f.claude('book').notHere.single.paused;
+        expect(paused(), isFalse);
+        final pause = f.controller.pause('studio', f.account('work'), true);
+        expect(paused(), isTrue);
+        await f.answer(2, {'error': 'INVALID'});
+        expect(await pause, isNotNull);
+        expect(paused(), isFalse);
+      },
+    );
+
     test('refused goes back, and says so', () async {
       final f = _Fixture(computers: ['studio', 'book']);
       await f.has('studio', [_default, _work]);

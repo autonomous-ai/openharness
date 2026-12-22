@@ -596,6 +596,28 @@ void main() {
     },
   );
 
+  testWidgets('one signed in on another computer only says Paused where it is', (
+    tester,
+  ) async {
+    final f = _Fixture(tester);
+    f.add(
+      'Mac Studio',
+      _Service(_people())
+        ..notHere = [
+          {'key': 't', 'name': 'Team', 'computers': <String>[], 'paused': true},
+          {'key': 'u', 'name': 'Lab', 'computers': <String>[]},
+        ],
+      here: true,
+    );
+    await f.show();
+    Finder within(String key, String text) => find.descendant(
+      of: find.byKey(ValueKey('account-elsewhere:$key')),
+      matching: find.text(text),
+    );
+    expect(within('t', 'Paused'), findsOneWidget);
+    expect(within('u', 'Paused'), findsNothing);
+  });
+
   testWidgets(
     'the other computers have the same rows, menus and buttons under Other machines',
     (tester) async {
