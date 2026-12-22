@@ -690,9 +690,12 @@ can't catch: `Couldn't sign in to Codex from this phone. Sign in on
 in-app browser, and its redirect is caught on the phone, only with the page's
 own `state`, or the sign-in goes by a code. Leaving the sheet by its veil, a
 drag down or back is Cancel, except while it finishes. `Remove…` asks
-(`confirmPhoneAction`) and the question stays open while it works:
+(`confirmPhoneAction`), with the Desktop's words and its background commands line, and the
+question stays open while it works:
 `Removing…` with `Close`, then gone, or the refusal in red in it with
-`Remove` to press again. Codex's `Sign in again` asks first (`This signs
+`Remove` to press again. Under a refusal, each agent that holds it is a row of its own, with
+the Desktop's line and `Switch` (`Switching…` once pressed); what a removal left in the
+account's folder is a quiet line under the engine's rows, as on the Desktop. Codex's `Sign in again` asks first (`This signs
 <name> out until you finish.`), its mark and `Sign in` in the accent: it is no
 danger. A question taller than the screen, at the largest text, scrolls.
 
@@ -726,6 +729,12 @@ state at once; a refused write turns it back, with the Desktop's words in error 
 and `Refresh`. Until it is read, and from a backend without it, nothing is drawn.
 Each engine's heading says `Moving 3 agents` before its `Add account` while its
 agents move on that computer, in secondary tabular figures, asked as on the Desktop.
+An account's sheet has `Move all agents here` while agents run there on other accounts
+(dimmed, with `Limited · resets in 3h` as its value, at the account's limit), and `Use
+on Mac Studio` asks first as on the Desktop: the platform's alert, with the Desktop's
+words and buttons, the last one filled (#5820). Under the account's row, `Moving · 7
+left` with `Stop`; once it ends, `10 moved · 1 stayed` and a line for each that stayed,
+`Builder03: Unsent text`.
 
 **Phone's Pause** (`mobile/lib/phone/accounts_page.dart`,
 `mobile/lib/accounts/account_lines.dart`, #5904): as on the Desktop. A paused account's
@@ -1397,13 +1406,41 @@ the left drags into order. One alone has no grip, nor do rows a search found. �
 `Use`, for new agents on that computer, where the account isn't in use and could
 be, `Rename`, `Pause`, `Sign in again`, `Move up` and `Move down`, which order as the drag
 does, each only where the account can go that way and neither in a search, and, in
-red, `Remove…`, which asks first. `Pause` keeps the account out of every next account, on
+red, `Remove…`, which asks first. Where agents run on the account, its question adds
+Move all's line: `Background commands stop; each agent is told to start them again.`
+Remove takes the account's agents to System default
+first, each in its own conversation: a stopped one by what was saved of it, a running
+one as a switch picked by name, which ends its background commands as Move all does. Running ones that can't go now keep the account: the
+dialog says so in red under its text, with a count (`Work is in use by 2 agents.`), and
+under it each of them on a row of its own, with why (`Docs is working. Try when it's
+done.`, `System default is signed out.`, `Docs has 1 background command running.` for one
+started since Remove asked, or `Docs:` and the switch's own line, with
+when System default's limit resets as the account lines say it) and
+`Switch`, the pane's own switch to System default, which turns to `Switching…`; none
+while System default is signed out. That `Switch` ends no background command,
+and a turn that runs is waited for. The agent's row says the rest; `Remove` is
+pressed again once they are off it. A stopped one never keeps it: one whose
+conversation can't go stays in the account's folder, and once it is removed a quiet line
+under the engine's rows says so (`1 conversation stays in Work's folder.`, `2
+conversations stay…`) until the next Remove. `Pause` keeps the account out of every next account, on
 all the person's computers; it keeps its place. Rows of the same account (`Same account as
 Work`) pause together. Once paused it is `Resume`. It is there for any account somebody has signed in to. System default's is
 `Use`, there also while it is signed out, and `Pause`; with neither it has no ⋯. It has no
 `Sign in`. After `Use` the row is `Active` at once, and after `Pause` `Paused`; each goes
 back if it is refused, with why under the engine's rows (`Update Harness on Mac Studio.` where that
-computer knows no `Pause`). The other computers are folded
+computer knows no `Pause`). While the person's Claude Code agents there run on other accounts,
+`Move all agents here` follows `Use`; at the account's limit it is dimmed, with `Limited · resets in 3h` under it.
+
+**Move all** (`MoveAllPrompt`, `MoveProgress`; gallery `accounts`; #5820) — `Use` asks first, wherever it is offered
+(this page, the accounts menu, Models), while agents there run on other accounts: a prompt dialog, `Use Work on Mac
+Studio`, the account's usage line, `11 agents are running on other accounts. Moving them keeps their conversations,
+but uses some of Work's quota.`, then `Cancel`, `New only` and, filled, `Move all`. Return is `New only`; Esc and a
+click outside cancel. With none to move, or a Harness too old to name them, `Use` asks nothing. `Move all agents here`
+asks `Move 6 agents to Work?`, the computer, `2 are working. Background commands stop; each agent is told to start
+them again.` and `Cancel`, `When idle` and, filled, `Now`; with none working, the line alone and `Move`. Return
+cancels. Under the account, in its row and in the accounts menu, `Moving · 7 left` in secondary tabular figures with
+`Stop`; once it ends, `10 moved · 1 stayed`, whose tooltip names each agent that stayed and why (`Unsent text`, `Work
+hit its limit`), one per line. The other computers are folded
 under `Other machines`, their names beside it, with the same rows. `Add Claude
 account…` in New Harness for one of them opens the page with it unfolded and in
 view.

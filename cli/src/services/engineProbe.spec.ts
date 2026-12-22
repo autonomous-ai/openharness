@@ -15,7 +15,7 @@ import { supportsFirstPrompt } from '../lib/engineLaunch.js'
 import type { EngineAvailability, probeEngines } from '../lib/engineProbe.js'
 import { whetherAnothers } from '../lib/addingAccount.js'
 import { EngineSignIns, SIGN_IN_PINS, type EngineLogin } from '../lib/engineSignIn.js'
-import { PRODUCT_USAGE_ACCOUNT_CHANGE_METRICS } from '../lib/productUsageContract.js'
+import { PRODUCT_USAGE_ACCOUNT_CHANGE_METRICS, PRODUCT_USAGE_ACCOUNT_STATUS_METRICS } from '../lib/productUsageContract.js'
 import { fakeCore } from '../testing/fakeCore.js'
 import { startEngineProbe, type EngineProbeDeps } from './engineProbe.js'
 import { processCoreApi } from './processCoreApi.js'
@@ -76,11 +76,11 @@ describe('which engines this machine has, asked before a create', () => {
   it('probes the engines the caller shows, and all of them when it names none it knows', async () => {
     const { probe, requests } = started()
     await requests.engines_probe!({ engines: ['claude', 'no-such-engine', 7, 'codex'] }, OWNER)
-    expect(probe).toHaveBeenLastCalledWith(['claude', 'codex'], { accounts: true })
+    expect(probe).toHaveBeenLastCalledWith(['claude', 'codex'], { accounts: true, statusEndedByHarness: expect.any(Function) })
     // An older app sends nothing; a list of nothing it knows, or not a list, is the same.
     for (const engines of [undefined, [], ['no-such-engine'], 'claude']) {
       await requests.engines_probe!({ engines }, OWNER)
-      expect(probe).toHaveBeenLastCalledWith(undefined, { accounts: true })
+      expect(probe).toHaveBeenLastCalledWith(undefined, { accounts: true, statusEndedByHarness: expect.any(Function) })
     }
     expect(ENGINES).toContain('claude')
   })
@@ -90,7 +90,7 @@ describe('which engines this machine has, asked before a create', () => {
   it('reads nothing of the owner\'s sign-in or last use for a guest', async () => {
     const { probe, requests } = started([{ engine: 'claude', installed: true, command: 'claude', installable: false }] as EngineAvailability[])
     const reply = await requests.engines_probe!({ engines: ['claude'] }, GUEST) as { engines: Array<Record<string, unknown>> }
-    expect(probe).toHaveBeenLastCalledWith(['claude'], { accounts: false })
+    expect(probe).toHaveBeenLastCalledWith(['claude'], { accounts: false, statusEndedByHarness: expect.any(Function) })
     expect(reply.engines[0]).toMatchObject({ engine: 'claude', installed: true })
     expect(reply.engines[0]).not.toHaveProperty('signedIn')
     expect(reply.engines[0]).not.toHaveProperty('lastUsedAt')
@@ -101,6 +101,16 @@ describe('which engines this machine has, asked before a create', () => {
   it('leaves a probe that could not run at all to its host', async () => {
     const { requests } = started(new Error('spawn EAGAIN'))
     await expect(requests.engines_probe!({}, OWNER)).rejects.toThrow('spawn EAGAIN')
+  })
+
+  // A `codex login status` still running a minute after its answer is ended by Harness (lib/engineAccount.ts): each such
+  // end is counted under one name, with nothing of the engine, the account or the run.
+  it('counts a status run Harness ended, by name alone (#5995)', async () => {
+    const count = vi.fn()
+    const probe = vi.fn<typeof probeEngines>(async (_engines, options) => { options?.statusEndedByHarness?.(); return [] })
+    await startEngineProbe(fakeCore({ count }), { probe }).engines_probe!({ engines: ['codex'] }, OWNER)
+    expect(count.mock.calls).toEqual([['account_status_codex_ended_by_harness']])
+    expect(PRODUCT_USAGE_ACCOUNT_STATUS_METRICS).toContain('account_status_codex_ended_by_harness')
   })
 
   it('probes with the real probe unless given one', () => {

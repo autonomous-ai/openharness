@@ -20,7 +20,7 @@ vi.mock('./prisma.js', () => ({ prisma: db }))
 // A configured key, so deletion through setProductUsageChoice and the legacy delete path is real.
 vi.mock('../config/env.js', () => ({ env: { PRODUCT_USAGE_SUBJECT_KEY: 'k'.repeat(32) } }))
 import { activitySubject, deleteActivity, deleteLegacyProductUsage, ensureProductUsageExpiry, markActivity, resetActivityMarksForTests, resetStaffAccountsForTests, ingestProductUsage, ingestSetupUsage, productUsageChoice, recordRelayUsage, recordVoiceUsage, setProductUsageChoice, flushRelayUsage, resetRelayUsageForTests, startRelayUsageFlush } from './productUsage.js'
-import { LAUNCH_ERROR_CODES, LAUNCH_ERROR_FAMILIES, PRODUCT_USAGE_ACCOUNT_CHANGE_METRICS, PRODUCT_USAGE_METRICS, type ProductUsageReport } from '../types/productUsage.js'
+import { LAUNCH_ERROR_CODES, LAUNCH_ERROR_FAMILIES, PRODUCT_USAGE_ACCOUNT_CHANGE_METRICS, PRODUCT_USAGE_ACCOUNT_STATUS_METRICS, PRODUCT_USAGE_METRICS, type ProductUsageReport } from '../types/productUsage.js'
 
 it('commits release and platform margins under the same unlinked receipt and discards development reports', async () => {
   const context = { surface: 'desktop', release: '1.2.73', platform: 'macos', channel: 'production' } as const
@@ -193,6 +193,18 @@ it('keeps a report naming account add, sign-in and remove counters (#5944)', asy
     its.map(end => `account_${action}_${engine}_${end}`)))
   expect(names).toHaveLength(26)
   expect([...PRODUCT_USAGE_ACCOUNT_CHANGE_METRICS]).toEqual(names)
+  const counters = Object.fromEntries(names.map(name => [name, 1]))
+  expect(await ingestProductUsage('private-account', { ...report, counters }, now)).toEqual({ accepted: true })
+  await flushRelayUsage()
+  expect(db.$runCommandRaw.mock.calls[0][0].updates.map((u: { q: { metric: string } }) => u.q.metric)).toEqual(names)
+})
+
+it('keeps a report naming a Codex status run Harness ended (#5995)', async () => {
+  // Counted by the daemon as a hung `codex login status` ends, a minute past its answer. The backend deploys first: an
+  // older one drops it from a report.
+  const names = ['account_status_codex_ended_by_harness']
+  expect([...PRODUCT_USAGE_ACCOUNT_STATUS_METRICS]).toEqual(names)
+  expect(PRODUCT_USAGE_METRICS).toContain(names[0])
   const counters = Object.fromEntries(names.map(name => [name, 1]))
   expect(await ingestProductUsage('private-account', { ...report, counters }, now)).toEqual({ accepted: true })
   await flushRelayUsage()

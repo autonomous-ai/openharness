@@ -6,9 +6,19 @@ import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:harness/accounts/account_lines.dart' show accountName;
+import 'package:harness/accounts/account_lines.dart'
+    show
+        accountName,
+        heldLine,
+        kRemove,
+        removeLine,
+        kSwitch,
+        removeError,
+        removeTitle,
+        staysLine;
 import 'package:harness/accounts/account_note.dart';
-import 'package:harness/accounts/accounts_models.dart' show AccountEngine;
+import 'package:harness/accounts/accounts_models.dart'
+    show AccountEngine, EngineAccount;
 import 'package:harness/accounts/account_sign_in.dart';
 import 'package:harness/accounts/redirect_catcher.dart';
 import 'package:harness/agent_messages/agent_messages.dart';
@@ -27,6 +37,11 @@ import 'package:harness/core/models.dart';
 import 'package:harness/models/model_search_catalog.dart';
 import 'package:harness/notify/alert_sounds.dart';
 import 'package:harness/settings/experimental_features.dart';
+import 'package:harness/accounts/accounts_models.dart' show MoveAll, SwitchWhy;
+import 'package:harness/settings/sections/accounts/account_menu.dart'
+    show MoveAllPrompt, MoveWay;
+import 'package:harness/settings/sections/accounts/account_row.dart'
+    show MoveProgress;
 import 'package:harness/settings/sections/accounts/accounts_screen.dart';
 import 'package:harness/settings/sections/accounts/sign_in_panel.dart';
 import 'package:harness/settings/sections/connectors_section.dart';
@@ -65,6 +80,7 @@ import 'package:harness/widgets/close_children_dialog.dart';
 import 'package:harness/widgets/copied_chip.dart';
 import 'package:harness/widgets/desk_sync_snack_bar.dart';
 import 'package:harness/widgets/desktop_chrome.dart';
+import 'package:harness/widgets/desktop_prompt_surface.dart';
 import 'package:harness/widgets/engine_identity.dart' show kTerminalEngine;
 import 'package:harness/widgets/device_app_band.dart';
 import 'package:harness/widgets/layout_palette.dart';
@@ -530,7 +546,7 @@ Future<Future<void> Function()> _show(
   tester.view.devicePixelRatio = 1;
   await _decodePictures(tester, rootBundle);
   // Taller than the gallery needs: each section is its own image, so the page's height is in none of them.
-  tester.view.physicalSize = const Size(760, 17700);
+  tester.view.physicalSize = const Size(760, 19100);
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
     MaterialApp(
@@ -1580,7 +1596,9 @@ class _Gallery extends StatelessWidget {
                 'move; System default in use, one with its usage, one signed '
                 'out, one read with nothing said and paused, one at its limit, one that is System default\'s too, and '
                 'one signed in on another computer only; an old figure; the sign-in panel\'s '
-                'steps; the status bar\'s subscriptions, each account\'s percent, and the menu a click '
+                'steps; Remove held by an agent that can\'t go to System default now, '
+                'and what a removal left in its folder; '
+                'the status bar\'s subscriptions, each account\'s percent, and the menu a click '
                 'opens; the account of the focused pane in its context, at '
                 'its limit, and narrow',
             [
@@ -1852,7 +1870,58 @@ class _AccountsElements extends StatelessWidget {
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      SizedBox(width: 720, height: 1100, child: AccountsScreen(notifier: app)),
+      SizedBox(width: 720, height: 1200, child: AccountsScreen(notifier: app)),
+      // Use's question, Move all's with agents working and with none, and what a Move all came to (#5820).
+      ExcludeFocus(
+        child: Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final (title, lines, line, choices) in [
+              (
+                'Use Work on Mac Studio',
+                ['61% used · resets in 3h 11m'],
+                "11 agents are running on other accounts. Moving them keeps their conversations, but uses some of Work's quota.",
+                [('New only', MoveWay.newOnly), ('Move all', MoveWay.whenIdle)],
+              ),
+              (
+                'Move 6 agents to Work?',
+                ['Mac Studio'],
+                '2 are working. Background commands stop; each agent is told to start them again.',
+                [('When idle', MoveWay.whenIdle), ('Now', MoveWay.now)],
+              ),
+            ])
+              SizedBox(
+                width: 420,
+                height: 270,
+                child: MoveAllPrompt(
+                  title: title,
+                  lines: lines,
+                  line: line,
+                  choices: choices,
+                ),
+              ),
+            for (final moving in const [
+              MoveAll(moveId: 'g', to: 'work', left: 7),
+              MoveAll(
+                moveId: 'g',
+                to: 'work',
+                moved: ['b1', 'b2'],
+                stayed: [(agentId: 'b3', why: SwitchWhy.draft)],
+              ),
+            ])
+              SizedBox(
+                width: 300,
+                child: MoveProgress(
+                  moving: moving,
+                  to: 'Work',
+                  nameOf: (_) => 'Builder03',
+                  onStop: () {},
+                ),
+              ),
+          ],
+        ),
+      ),
       // Nothing here takes the focus: the page has one, and the Close warning's Cancel is drawn with it.
       ExcludeFocus(
         child: Wrap(
@@ -1869,6 +1938,14 @@ class _AccountsElements extends StatelessWidget {
               ),
           ],
         ),
+      ),
+      const SizedBox(height: 16),
+      const SizedBox(width: 560, height: 380, child: _RemoveHeld()),
+      const SizedBox(height: 8),
+      // What a removal left in the account's folder, under the engine's rows (computer_accounts.dart).
+      Text(
+        staysLine(1, _RemoveHeld._work),
+        style: AppType.body(color: grid.AppPalette.textSecondary),
       ),
       const SizedBox(height: 16),
       ColoredBox(
@@ -1923,6 +2000,85 @@ class _AccountsElements extends StatelessWidget {
             onRefused: (_) {},
           ),
         ),
+      ),
+    ],
+  );
+}
+
+/// Remove… as it stays open after its agents couldn't all go to System default (account_menu.dart `showRemoveAccount`):
+/// its line in red under the text, each agent that holds it with a Switch, Cancel and Remove again.
+class _RemoveHeld extends StatelessWidget {
+  const _RemoveHeld();
+
+  static const List<Map<String, dynamic>> _held = [
+    {'agentId': 'a1', 'why': 'working'},
+    {'agentId': 'a2', 'why': 'draft'},
+  ];
+
+  static String? _name(String id) =>
+      const {'a1': 'Docs', 'a2': 'Fix the login'}[id];
+
+  // Agents run on it: its Remove says their background commands stop.
+  static const _work = EngineAccount(
+    id: 'work',
+    engine: AccountEngine.claude,
+    isDefault: false,
+    name: 'Work',
+    agents: ['a1', 'a2'],
+  );
+
+  @override
+  Widget build(BuildContext context) => DesktopPromptSurface(
+    body: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(removeTitle(_work), style: DesktopChrome.heading()),
+        const SizedBox(height: 4),
+        Text('Mac Studio', style: DesktopChrome.metadata()),
+        const SizedBox(height: DesktopChrome.groupGap),
+        Text(removeLine(_work), style: DesktopChrome.text(size: 13)),
+      ],
+    ),
+    footer: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        DesktopPromptMessage(
+          removeError(
+            const {'error': 'AGENT_STAYS', 'agents': _held},
+            _work,
+            'Mac Studio',
+          ),
+          color: Theme.of(context).colorScheme.error,
+        ),
+        for (final each in _held)
+          Padding(
+            padding: const EdgeInsets.only(top: DesktopChrome.controlGap),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    heldLine(
+                      each,
+                      _work,
+                      _name,
+                      now: DateTime(2026, 12, 22),
+                      h24: true,
+                    ),
+                    style: DesktopChrome.text(size: 13),
+                  ),
+                ),
+                TextButton(onPressed: () {}, child: const Text(kSwitch)),
+              ],
+            ),
+          ),
+      ],
+    ),
+    actions: [
+      TextButton(onPressed: () {}, child: const Text('Cancel')),
+      FilledButton(
+        onPressed: () {},
+        style: grid.dangerButtonStyle(),
+        child: const Text(kRemove),
       ),
     ],
   );
@@ -2128,6 +2284,14 @@ class _AccountsDaemon extends WsConn {
           'newAgents': _ownAccount,
           'sameAsDefault': 'same',
           'left': 2,
+          // Move all to Work, under way (#5820).
+          'moving': {
+            'moveId': 'g',
+            'to': 'work',
+            'left': 2,
+            'moved': ['b3'],
+            'stayed': <Object?>[],
+          },
           'accounts': [
             _account(_ownAccount, name: 'Personal', email: 'ada', used: 4),
             _account('work', number: 1, name: 'Work', email: 'grace', used: 61),

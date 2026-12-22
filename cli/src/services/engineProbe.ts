@@ -46,6 +46,8 @@ export function startEngineProbe(core: CoreApi, deps: EngineProbeDeps = {}): Ser
   const signIns = (deps.signIns ?? ((ended) => new EngineSignIns(undefined, undefined, undefined, undefined, undefined, undefined, undefined, ended)))(
     // An account's sign-in and System default's alike, by name alone (#5944).
     (engine, end) => { core.count?.(`account_sign_in_${engine}_${end}`) })
+  // A sign-in read's `codex login status` that Harness ended past its bound (lib/engineAccount.ts, #5995), by name alone.
+  const statusEndedByHarness = (): void => { core.count?.('account_status_codex_ended_by_harness') }
   /** The last look for an account's folder. */
   let looked: Promise<unknown> = Promise.resolve()
   /** The folder each account was last found in, so that how its sign-in ended is read after the folder was taken away, as
@@ -60,7 +62,7 @@ export function startEngineProbe(core: CoreApi, deps: EngineProbeDeps = {}): Ser
         : []
       // A guest starts agents on its own sign-in, so it needs only which engines are installed: the owner's
       // sign-in and last use are never read for it (#4259, from #4216's security review).
-      const availability = await probe(asked.length > 0 ? asked : undefined, { accounts: asker.guest === undefined })
+      const availability = await probe(asked.length > 0 ? asked : undefined, { accounts: asker.guest === undefined, statusEndedByHarness })
       return {
         engines: availability.map((entry) => ({
           engine: entry.engine,
