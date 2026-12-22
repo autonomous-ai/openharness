@@ -682,6 +682,17 @@ describe('listedHomeOr', () => {
     expect([listedHomeOr('claude', null), listedHomeOr('codex', null)]).toEqual([null, null])
   })
 
+  // A caller may launch what it answers: a link checked here could be pointed elsewhere before that launch. Codex's check
+  // finds the real folder, and that is what it answers. A Claude home stays as it is named: Claude Code keys its sign-in
+  // to the folder's text.
+  it('is the real folder for a Codex home named through a link', () => {
+    const cx = home('codex', 'cx'), link = join(root, 'cx-link')
+    linkCodexProfile(cx)
+    symlinkSync(cx, link)
+    expect(listedHomeOr('codex', link)).toBe(realpathSync(cx))
+    expect(listedHomeOr('codex', cx)).toBe(realpathSync(cx))
+  })
+
   // Remove keeps the folder: one is gone once it is taken away (#5896), or by hand.
   it("is null for a folder of Harness's own that is gone", () => {
     const made = join(harnessPath('claude-profiles', join(root, 'home')), 'gone')
