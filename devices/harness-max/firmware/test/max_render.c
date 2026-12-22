@@ -20,13 +20,17 @@
 //     the Apps page from page 1 (apps_page()): apps, frame 09's six cards; apps-page2, the second page of nine apps;
 //     apps-none, no app with agents;
 //     overview-bell-done: page1 with flaky-e2e's turn filed POD_TIER_LIST, the bell counting its entry;
-//     notice-queued: page 1 with the daemon's toast in the notice's pill (toasted())
+//     notice-queued: page 1 with the daemon's toast in the notice's pill (toasted());
+//     overview-working: the seven under Tim, three of them working (more_working()), the column's "3 working";
+//     Tim's tabs (tabs_page()): tabs, the picker of four with Leader shown; tabs-page2, the second page of eight with
+//       Billing shown; overview-tab, Leader picked, its four agents under its name
 #include <stdio.h>
 #include <string.h>
 
 #include "max_feed.h"
 #include "max_talk.h"
 #include "max_view.h"
+#include "pod/pod_apps.h"   // POD_APP_HARNESS
 #include "talk_trace.h"
 
 // A fixed clock, so the working clock and the ages read the same on every run.
@@ -280,6 +284,58 @@ static const char *apps_page(const char *name)
     return screen.kind == MAX_SCREEN_APPS ? NULL : "Apps is not on the glass";
 }
 
+// docs-pass and release-notes at work too: three working under Tim (overview-working), two of them in Leader.
+static void more_working(void)
+{
+    max_feed_turn(&f, "docs-pass", "started", "", 0, NOW - 95000);
+    max_feed_turn(&f, "docs-pass", "verb", "Writing", -1, NOW - 95000);
+    max_feed_turn(&f, "release-notes", "started", "", 0, NOW - 40000);
+}
+
+// Tim's tabs (#5922), picked from Apps as its Tim card does: Leader (the window's, selected) and Mobile, whose members
+// the list holds but for one, Research, whose one member the model does not hold, and Ops, whose agentIds a frame past
+// the cable's 8 KB dropped. tabs-page2 adds four more, Billing selected, and turns to the second page; overview-tab
+// picks Leader. NULL, or why the fixture did not reach its screen.
+static const char *tabs_page(const char *name)
+{
+    static const struct { const char *id, *name, *ids[4]; int agents; } tabs[] = {
+        {"t-leader", "Leader", {"auth-refactor", "flaky-e2e", "fix-login", "docs-pass"}, 0},
+        {"t-mobile", "Mobile", {"rate-limiter", "release-notes", "mobile-ci", NULL}, 0},
+        {"t-research", "Research", {"paper-notes", NULL, NULL, NULL}, 0},
+        {"t-ops", "Ops", {NULL, NULL, NULL, NULL}, 4},
+        {"t-docs", "Docs", {NULL, NULL, NULL, NULL}, 2},
+        {"t-infra", "Infra", {NULL, NULL, NULL, NULL}, 5},
+        {"t-design", "Design", {NULL, NULL, NULL, NULL}, 1},
+        {"t-billing", "Billing", {NULL, NULL, NULL, NULL}, 3},
+    };
+    static cable_swarm_t items[8];
+    static cable_swarm_members_t members;
+    const bool page2 = !strcmp(name, "tabs-page2");
+    const int n = page2 ? 8 : 4;
+    for (int i = 0; i < n; i++) {
+        strcpy(items[i].id, tabs[i].id);
+        strcpy(items[i].name, tabs[i].name);
+        int k = 0;
+        for (; k < 4 && tabs[i].ids[k]; k++) strcpy(members.id[i][k], tabs[i].ids[k]);
+        members.count[i] = (uint8_t)k;
+        items[i].agents = items[i].panes = k ? k : tabs[i].agents;
+    }
+    max_feed_swarms(&f, items, n, &members, page2 ? "t-billing" : "t-leader", NULL, 0);
+    more_working();
+    if (!max_feed_apps_open(&f) || !max_feed_apps_pick(&f, POD_APP_HARNESS)) return "Tim was not picked";
+    if (page2 && !max_feed_tabs_turn(&f, +1)) return "no second page";
+    if (!strcmp(name, "overview-tab") && !max_feed_tabs_pick(&f, "t-leader")) return "Leader was not picked";
+    max_feed_screen(&f, &screen);
+    if (!strcmp(name, "overview-tab"))
+        return screen.kind == MAX_SCREEN_OVERVIEW && !strcmp(screen.app_name, "Leader") && screen.agents == 4 &&
+                       screen.working == 2
+                   ? NULL
+                   : "Leader's Overview is not on the glass";
+    return screen.kind == MAX_SCREEN_TABS && screen.tab_cards == (page2 ? 2 : 4) && screen.tab_shown_card == (page2 ? 1 : 0)
+               ? NULL
+               : "the tab picker is not on the glass";
+}
+
 // Talk from the open page: the mic opens 7 s before now, then a render step every 100 ms hears the speech trace, so
 // the wave and the clock read the same on every run. False when Talk is not listening.
 static bool talk(void)
@@ -311,7 +367,8 @@ int main(int argc, char **argv)
         {"overview-99", NULL}, {"overview-long-name", NULL},
         {"update-0", NULL}, {"update-42", NULL}, {"update-restarting", NULL}, {"update-failed", NULL},
         {"apps", NULL}, {"apps-page2", NULL}, {"apps-none", NULL}, {"overview-bell-done", NULL},
-        {"notice-queued", NULL},
+        {"notice-queued", NULL}, {"overview-working", NULL}, {"tabs", NULL}, {"tabs-page2", NULL},
+        {"overview-tab", NULL},
     };
     if (argc != 3) {
         fprintf(stderr, "usage: max_render <screen> <out.ppm>\n");
@@ -331,7 +388,10 @@ int main(int argc, char **argv)
     const bool harness = !strcmp(name, "overview-1") || !strcmp(name, "overview-3") || !strcmp(name, "overview-7") ||
                          ninety_nine,
                ghostty = !strcmp(name, "overview-ghostty");
-    const int listed = ninety_nine ? 7 : harness ? name[9] - '0' : 6;
+    // All seven under Tim with three working, and Tim's tabs (#5922).
+    const bool working = !strcmp(name, "overview-working"),
+               tabs = !strncmp(name, "tabs", 4) || !strcmp(name, "overview-tab");
+    const int listed = ninety_nine || working || tabs ? 7 : harness ? name[9] - '0' : 6;
     static const char LONG_NAME[] = "Visual Studio Code Beta";   // 23 bytes, the most cable_app_t holds
     max_view_bake();   // as the render task does at boot
     max_feed_init(&f, &m);
@@ -341,8 +401,9 @@ int main(int argc, char **argv)
         else apps("orca", long_name ? LONG_NAME : "Orca");
         if (empty) max_feed_agents(&f, NULL, 0, true, true, NOW);
         else agents(!strcmp(name, "overview-bell-done") ? POD_TIER_LIST : POD_TIER_SILENT,
-                    listed, !harness);
+                    listed, !harness && !working && !tabs);
     }
+    if (working) more_working();
     if (!strcmp(name, "page-working")) {   // the daemon's steps, "Tool · target" (cableSession.ts)
         max_feed_turn(&f, "auth-refactor", "step", "Read \xc2\xb7 session.ts", -1, NOW - 222000);
         max_feed_turn(&f, "auth-refactor", "step", "Edit \xc2\xb7 token.ts", -1, NOW - 222000);
@@ -395,6 +456,7 @@ int main(int argc, char **argv)
                       : !strncmp(name, "update-", 7) ? updating(name)
                       : !strcmp(name, "notice-queued") ? toasted()
                       : !strncmp(name, "apps", 4)    ? apps_page(name)
+                      : tabs                         ? tabs_page(name)
                                                      : NULL;
     if (why) {
         fprintf(stderr, "max_render: %s: %s\n", name, why);
@@ -423,6 +485,11 @@ int main(int argc, char **argv)
     if ((harness || ghostty || long_name) &&
         (screen.kind != MAX_SCREEN_OVERVIEW || screen.waiting || screen.agents != listed ||
          strcmp(screen.app_name, harness ? "Tim" : ghostty ? "Ghostty" : LONG_NAME))) {
+        fprintf(stderr, "max_render: %s is not that Overview\n", name);
+        return 1;
+    }
+    if (working && (screen.kind != MAX_SCREEN_OVERVIEW || screen.agents != 7 || screen.working != 3 ||
+                    strcmp(screen.app_name, "Tim"))) {
         fprintf(stderr, "max_render: %s is not that Overview\n", name);
         return 1;
     }
