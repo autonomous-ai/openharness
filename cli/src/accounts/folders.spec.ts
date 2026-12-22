@@ -404,6 +404,27 @@ describe('at a start', () => {
     walking.settle()
     expect(await removing).toEqual({ ok: true, stays: [] })
   }, SLOW)
+
+  it('an account a Remove took off while the steps before it ran gets none, and the history it kept stays its own', async () => {
+    hasSetup()
+    const first = await made('claude', 'made-1'), account = await made('claude', 'made-2'), looking = held<boolean>()
+    // As an earlier release left it: its own history, which its Remove keeps, and the folder with it.
+    rmSync(join(account.home, 'projects'))
+    mkdirSync(join(account.home, 'projects', 'p'), { recursive: true })
+    writeFileSync(join(account.home, 'projects', 'p', 's.jsonl'), '{"uuid":"1"}\n')
+    const asked: string[] = []
+    const service = folders({ isShared: async (folder) => {
+      asked.push(folder)
+      return asked.length === 1 ? looking.promise : false
+    } })
+    const setting = service.setUpAll()
+    await vi.waitFor(() => { expect(asked).toEqual([first.home]) }, WAIT)
+    expect(await service.remove(account.id, NONE, STAYS)).toEqual({ ok: true, stays: [] })
+    looking.settle(true)
+    await setting
+    expect([lstatSync(join(account.home, 'projects')).isSymbolicLink(), existsSync(setupRecord(account))]).toEqual([false, false])
+    expect(readFileSync(join(account.home, 'projects', 'p', 's.jsonl'), 'utf8')).toBe('{"uuid":"1"}\n')
+  }, SLOW)
 })
 
 describe('at a start, what an earlier release left (#5896)', () => {
