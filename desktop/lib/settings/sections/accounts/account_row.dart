@@ -21,6 +21,7 @@ class AccountRow extends StatefulWidget {
     this.onDismiss,
     this.onSignIn,
     this.menu,
+    this.below,
     this.adding = false,
   });
 
@@ -43,6 +44,9 @@ class AccountRow extends StatefulWidget {
   /// Signs in to it; offered while it is signed out. Null: nothing is drawn for it, nor for [menu].
   final VoidCallback? onSignIn;
   final Widget? menu;
+
+  /// Drawn under the row: Move all's progress to it (#5820).
+  final Widget? below;
 
   /// An account is being added, and no sign-in starts meanwhile.
   final bool adding;
@@ -91,18 +95,29 @@ class _AccountRowState extends State<AccountRow> {
           ),
         ?widget.menu,
       ],
-      footer: sameAs == null
+      footer: sameAs == null && widget.below == null
           ? null
-          : Wrap(
-              spacing: AppDesktop.controlGap,
-              crossAxisAlignment: WrapCrossAlignment.center,
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
               children: [
-                Text(
-                  sameAccountLine(sameAs),
-                  style: AppType.caption(color: AppPalette.textSecondary),
-                ),
-                if (widget.onDismiss case final dismiss?)
-                  TextButton(onPressed: dismiss, child: const Text(kDismiss)),
+                if (sameAs != null)
+                  Wrap(
+                    spacing: AppDesktop.controlGap,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Text(
+                        sameAccountLine(sameAs),
+                        style: AppType.caption(color: AppPalette.textSecondary),
+                      ),
+                      if (widget.onDismiss case final dismiss?)
+                        TextButton(
+                          onPressed: dismiss,
+                          child: const Text(kDismiss),
+                        ),
+                    ],
+                  ),
+                ?widget.below,
               ],
             ),
     );
@@ -225,6 +240,58 @@ class _Row extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Move all's progress to one account, with Stop, and once it ended what it came to: each agent that stayed and why, in
+/// its tooltip (#5820).
+class MoveProgress extends StatelessWidget {
+  const MoveProgress({
+    super.key,
+    required this.moving,
+    required this.to,
+    required this.nameOf,
+    required this.onStop,
+  });
+
+  final MoveAll moving;
+
+  /// The account's name.
+  final String to;
+  final String? Function(String agentId) nameOf;
+  final VoidCallback onStop;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = AppType.caption(
+      color: AppPalette.textSecondary,
+      fontFeatures: AppFont.tabularFigures,
+    );
+    if (!moving.ended) {
+      return Wrap(
+        spacing: AppDesktop.controlGap,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Semantics(
+            liveRegion: true,
+            child: Text(movingLeft(moving.left), style: style),
+          ),
+          TextButton(onPressed: onStop, child: const Text(kStop)),
+        ],
+      );
+    }
+    final line = Text(
+      movedLine(moving.moved.length, moving.stayed.length),
+      style: style,
+    );
+    if (moving.stayed.isEmpty) return line;
+    return Tooltip(
+      message: [
+        for (final (:agentId, :why) in moving.stayed)
+          '${nameOf(agentId) ?? kAnAgent}: ${stayedWhy(why, to)}',
+      ].join('\n'),
+      child: line,
     );
   }
 }

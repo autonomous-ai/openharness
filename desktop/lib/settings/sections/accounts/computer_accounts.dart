@@ -10,6 +10,8 @@ import '../../../shared/theme/app_icons.dart';
 import '../../../shared/theme/app_theme.dart';
 import '../../../shared/widgets/section_heading.dart';
 import '../../../shared/widgets/skeleton.dart';
+import '../../../usage/usage_window.dart';
+import 'account_menu.dart';
 import 'account_row.dart';
 
 /// The `Add account` control of one engine on one computer.
@@ -23,6 +25,9 @@ typedef AccountMoves = ({VoidCallback? up, VoidCallback? down});
 
 const AccountMoves kNoMoves = (up: null, down: null);
 
+/// `Move all agents here` of an account (#5820). [run] null: it is at its limit, which [detail] says with its reset.
+typedef MoveAllRow = ({VoidCallback? run, String? detail});
+
 /// The ⋯ of one account. [onUse] has new agents start on it; null: they do already, or it can't be used. Null: there is
 /// nothing to do with it.
 typedef AccountMenuSlot = Widget? Function(
@@ -30,6 +35,7 @@ typedef AccountMenuSlot = Widget? Function(
   EngineAccount account,
   AccountMoves moves,
   VoidCallback? onUse,
+  MoveAllRow? moveAll,
 );
 
 /// Signs in to [account] on [computer]. Answers the error to show under the rows, or null.
@@ -180,6 +186,41 @@ class _EngineState extends State<_Engine> {
   Future<void> _change(Future<String?> change) async {
     final error = await change;
     if (mounted) setState(() => _error = error);
+  }
+
+  /// Use, asking first whether the agents running on other accounts go too (#5820). With none, or a Harness too old to
+  /// say, it asks nothing.
+  Future<void> _use(EngineAccount account) async {
+    final count = widget.engine.toMove(account).length;
+    final way = count == 0
+        ? MoveWay.newOnly
+        : await askUse(
+            context,
+            widget.accounts,
+            widget.computer.name,
+            account,
+            count,
+          );
+    if (way == null || !mounted) return;
+    final accounts = widget.accounts, id = widget.computer.id;
+    await _change(() async {
+      final error = await accounts.use(id, account);
+      if (error != null || way == MoveWay.newOnly) return error;
+      return accounts.move(id, account);
+    }());
+  }
+
+  Future<void> _moveAll(EngineAccount account, List<String> ids) async {
+    final accounts = widget.accounts, id = widget.computer.id;
+    final way = await askMoveAll(
+      context,
+      widget.computer,
+      account,
+      count: ids.length,
+      working: accounts.workingOf(id, ids),
+    );
+    if (way == null || !mounted) return;
+    await _change(accounts.move(id, account, now: way == MoveWay.now));
   }
 
   void _signIn(AccountToSignIn account) => unawaited(
@@ -351,6 +392,9 @@ class _EngineState extends State<_Engine> {
   }) {
     final slots = widget.slots, computer = widget.computer;
     final (:same, :once) = _sameAs(account);
+    final toMove = widget.engine.toMove(account);
+    final limited = isLimited(account, widget.now);
+    final moving = widget.engine.moving;
     return KeyedSubtree(
       key: box,
       child: AccountRow(
@@ -377,10 +421,29 @@ class _EngineState extends State<_Engine> {
           moves,
           account.inUse || !account.canUse
               ? null
-              : () => unawaited(
-                  _change(widget.accounts.use(computer.id, account)),
+              : () => unawaited(_use(account)),
+          toMove.isEmpty || !account.canUse
+              ? null
+              : (
+                  run: limited
+                      ? null
+                      : () => unawaited(_moveAll(account, toMove)),
+                  detail: limited
+                      ? withReset('Limited', account.limitedUntil, widget.now)
+                      : null,
                 ),
         ),
+        below: moving == null || moving.to != account.id
+            ? null
+            : MoveProgress(
+                moving: moving,
+                to: accountName(account),
+                nameOf: (agentId) =>
+                    widget.accounts.agentNameOf(computer.id, agentId),
+                onStop: () => unawaited(
+                  _change(widget.accounts.stopMoving(computer.id, _engine)),
+                ),
+              ),
       ),
     );
   }
