@@ -9,9 +9,16 @@
 
 // Frames count from boot, the maxima from the last line. Zero-initialised.
 #define MAX_BEAT_MS 10000u
+// The screens a line's window can name: every name max_screen_name gives (max_feed.c), each once (#5906).
+#define MAX_BEAT_SCREENS 9
 typedef struct {
     uint32_t frames, raster_max_us, frame_max_us, last_ms;
     bool started;
+    // The window's screens, in the order first painted; the first is the one on the glass when it began. Fixed names
+    // (max_screen_name), never content.
+    const char *shown[MAX_BEAT_SCREENS];
+    int shown_n;
+    const char *current;   // the last frame's: the next window's first; NULL before the first frame
 } max_beat_t;
 // What the line reports beside the frames, numbers only.
 typedef struct {
@@ -31,15 +38,15 @@ typedef struct {
     bool die_ok;          // the die temperature read (#5473, ram_telemetry_die_tenths): die= on the line, else none
     int32_t die_tenths;   // tenths of a degree, clamped on the line to ±99.9 (sys/ram_telemetry.h die_text)
 } max_vitals_t;
-// The caller's line buffer: every number at UINT32_MAX fits, and so does the log's prefix under the cable's cut of a
-// log line (cable_link.h CABLE_LOG_LINE_MAX, 512; test_max_beat.c checks it).
-#define MAX_BEAT_LINE 448
-// A present that pushed pixels: its raster and whole-frame times.
-void max_beat_frame(max_beat_t *b, uint32_t raster_us, uint32_t frame_us);
+// The caller's line buffer: every number at UINT32_MAX and every screen fit, and so does the log's prefix under the
+// cable's cut of a log line (cable_link.h CABLE_LOG_LINE_MAX, 512; test_max_beat.c checks it).
+#define MAX_BEAT_LINE 492
+// A present that pushed pixels: the screen it drew (max_screen_name), its raster and whole-frame times.
+void max_beat_frame(max_beat_t *b, const char *screen, uint32_t raster_us, uint32_t frame_us);
 // The first call starts the clock; true when MAX_BEAT_MS have passed, which restarts it at now_ms.
 bool max_beat_due(max_beat_t *b, uint32_t now_ms);
 // The `alive ...` line into out (cap bytes, NUL-terminated); every number at UINT32_MAX fits in MAX_BEAT_LINE. False: it did
-// not fit and was cut. The maxima restart either way.
+// not fit and was cut. The maxima restart either way, and the next window's screens start with the one on the glass.
 bool max_beat_line(max_beat_t *b, const max_vitals_t *v, char *out, size_t cap);
 // The `sends ...` line logged beside it (#5475): the send times, on their own so neither line passes the cable's cut.
 bool max_beat_sends(const max_vitals_t *v, char *out, size_t cap);

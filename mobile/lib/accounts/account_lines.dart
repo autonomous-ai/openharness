@@ -11,6 +11,22 @@ const kRename = 'Rename', kMoveUp = 'Move up', kMoveDown = 'Move down';
 const kAccountName = 'Account name';
 const kNameTooLong = 'Use at most $kNameMax characters.';
 
+/// The account's automatic switch (the Desktop's `switch_toggle.dart` and `experimental_features.dart`).
+const kSwitchAccounts = 'Switch accounts automatically';
+const kSwitchAccountsLine =
+    'At a usage limit, agents move to the next account in this order and carry on.';
+const kSwitchWarning =
+    'The labs may treat this as avoiding their limits and lock the account.';
+const kBeta = 'Beta', kRefresh = 'Refresh';
+const kSwitchUnsaved =
+    'Couldn’t confirm the change. Refresh to check your saved setting.';
+const kSwitchUnread =
+    'Couldn’t read your account settings. Refresh to try again.';
+
+/// An engine's agents still moving to another account on one computer.
+String movingAgents(int count) =>
+    count == 1 ? 'Moving 1 agent' : 'Moving $count agents';
+
 /// Of an account's name, in code points, as the computer counts them (cli/src/accounts/shared.ts `isName`).
 const kNameMax = 64;
 

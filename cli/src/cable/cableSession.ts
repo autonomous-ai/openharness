@@ -24,7 +24,7 @@ import { readCompanionIdentity, type CompanionIdentity } from './companionProtoc
 
 import { CABLE_MAX_PAYLOAD, CableDecoder, CableType, encodeCableFrame } from './cableFrame.js'
 import { DialLog } from './dialLog.js'
-import { DialPlainText } from './dialPlainText.js'
+import { DialPlainText, HEAD_BYTES, headOnce, plainHead } from './dialPlainText.js'
 import { VoiceSegments, realTimer, type RecordingLevel, type SegmentTranscriber, type TranscribeOptions, type Transcription, type VoiceRecording } from './voiceSegments.js'
 import { VoiceStream, type VoiceStreamDial } from './voiceStream.js'
 import { FirmwareTransfer, isP4Board, otaKeyFor } from './fwPush.js'
@@ -1150,6 +1150,9 @@ export class CableSession {
   /** Bytes and frames seen since this port opened — the evidence for the foreign-dial verdict. */
   private bytesSinceOpen = 0
   private framesSinceOpen = 0
+  /** The first HEAD_BYTES of them: what a port let go as no dial is logged by (#5905). */
+  private readonly head = Buffer.alloc(HEAD_BYTES)
+  private headBytes = 0
   /** Ports written off as another product's, and when it becomes worth looking again. */
   private foreignPort: string | null = null
   private foreignRetryAt = 0
@@ -1476,6 +1479,11 @@ export class CableSession {
       // dial if the user unplugged theirs and plugged ours into the same socket.
       this.foreignRetryAt = Date.now() + 60_000
       this.log(`cable: ${serialPortName(this.link.path)} is not a Harness dial (${this.bytesSinceOpen} B, no frames) — releasing it`)
+      // Once a port in this process, as the fleet tries it again and again: a board in a boot loop or a panic, which
+      // never greets, says why (#5905). In the dial's log alone and redacted, as its plain lines are.
+      if (headOnce(this.dialLog.dir)) {
+        this.dialLog.daemon(`start of what it sent (${this.headBytes} of ${this.bytesSinceOpen} B): ${plainHead(this.head.subarray(0, this.headBytes), this.bytesSinceOpen > this.headBytes)}`)
+      }
       this.logPlain(true)
       this.reportForeign(this.link.path, `${this.bytesSinceOpen} B, no frames`)
       await this.link.close('not ours')
@@ -1620,6 +1628,7 @@ export class CableSession {
     if (opened.path !== this.foreignPort) this.foreignPort = null
     this.bytesSinceOpen = 0
     this.framesSinceOpen = 0
+    this.headBytes = 0
     this.traffic = {
       at: Date.now(), tx: 0, txFrames: 0, rx: 0, rxFrames: 0,
       corrupt: this.decoder.corruptFrames, discarded: this.decoder.discardedBytes, run: 0, noise: 0, ...NO_BURSTS,
@@ -1852,6 +1861,7 @@ export class CableSession {
   private decode(chunk: Buffer, counted: () => void): void {
     this.lastRx = Date.now()
     this.bytesSinceOpen += chunk.length
+    if (this.headBytes < HEAD_BYTES) this.headBytes += chunk.copy(this.head, this.headBytes)
     this.traffic.rx += chunk.length
     this.decoder.onDiscard = this.noted
     this.decoder.feed(chunk, (frame) => {

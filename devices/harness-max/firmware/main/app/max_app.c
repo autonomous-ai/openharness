@@ -401,14 +401,15 @@ void fw_update_ui_failed(void)
 
 // ---- the render task -------------------------------------------------------------------------------------------
 
-// Paint next over prev (NULL: the whole glass). Only a present that pushed pixels is a frame for the heartbeat.
-static void present(const ht_scene_t *prev, const ht_scene_t *next, max_beat_t *beat)
+// Paint next over prev (NULL: the whole glass). Only a present that pushed pixels is a frame for the heartbeat, which
+// names its screen on the alive line (#5906).
+static void present(const ht_scene_t *prev, const ht_scene_t *next, const char *screen, max_beat_t *beat)
 {
     const int64_t started = esp_timer_get_time();
     uint32_t pushed_px = 0;
     const uint32_t raster_us = pro_frame_present(prev, next, &pushed_px);
     const uint32_t frame_us = (uint32_t)(esp_timer_get_time() - started);
-    if (pushed_px) max_beat_frame(beat, raster_us, frame_us);
+    if (pushed_px) max_beat_frame(beat, screen, raster_us, frame_us);
 }
 
 static void heartbeat(max_beat_t *beat)
@@ -498,9 +499,14 @@ static void render_task(void *arg)
         const int text_n = max_feed_text_asks(&s_feed, now, texts);
         const uint32_t edge = max_feed_edge(&s_feed, now);   // the card's next take, dead time, retry or Clarify end
         unlock();
-        if (session_ended)
+        if (session_ended) {
             ESP_LOGI(TAG, "talk levels n=%" PRIu32 " min=%" PRIu32 " med=%" PRIu32 " max=%" PRIu32, levels.n, levels.min,
                      levels.median, levels.max);
+            // The silence rule's 10 s, a level a sample (#5912): at most 100 digits, under the cable's line cut with
+            // the log's prefix (the 128 bytes kept for it here are far more than an ESP log prefix takes).
+            _Static_assert(sizeof levels.series + 128 <= CABLE_LOG_LINE_MAX, "talk series line past the cable's cut");
+            ESP_LOGI(TAG, "talk series %s", levels.series);
+        }
         if (todo == MAX_TALK_DO_CANCEL) pro_voice_end(false);   // the silence rule, or a voice with no Talk up
         for (int i = 0; i < text_n; i++) (void)pro_cable_needs_text(texts[i]);   // a lost one is asked once more
         if (ask) {
@@ -509,7 +515,7 @@ static void render_task(void *arg)
             max_feed_library_sent(&s_feed, sent, now_ms());
             unlock();
         }
-        present(painted ? &s_scene[front] : NULL, &s_scene[front ^ 1], &beat);
+        present(painted ? &s_scene[front] : NULL, &s_scene[front ^ 1], max_screen_name(&screen), &beat);
         front ^= 1;
         // Only now: a touch-down during the present still takes what the glass shows, not the cells about to replace it.
         lock();

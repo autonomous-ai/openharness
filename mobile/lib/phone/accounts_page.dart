@@ -6,6 +6,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:harness_mobile/accounts/account_lines.dart';
 import 'package:harness_mobile/accounts/accounts_controller.dart';
 import 'package:harness_mobile/accounts/accounts_models.dart';
+import 'package:harness_mobile/accounts/automatic_setting.dart';
 import 'package:harness_mobile/accounts/sign_in_sheet.dart';
 import 'package:harness_mobile/shared/theme/app_theme.dart';
 import 'package:harness_mobile/shared/widgets/app_dialog.dart';
@@ -59,6 +60,7 @@ class _AccountsPageState extends State<AccountsPage>
   Timer? _redraw;
 
   AccountsController get _accounts => widget.notifier.accounts;
+  AutomaticSwitch get _automatic => widget.notifier.automaticSwitch;
 
   /// From a press until what it started is over, its sheet too: a second press starts nothing.
   bool _busy = false;
@@ -128,6 +130,7 @@ class _AccountsPageState extends State<AccountsPage>
 
   void _comeInFront() {
     _accounts.open();
+    _automatic.open();
     _redraw ??= Timer.periodic(
       const Duration(minutes: 1),
       (_) => setState(() {}),
@@ -136,6 +139,7 @@ class _AccountsPageState extends State<AccountsPage>
 
   void _goAway() {
     _accounts.close();
+    _automatic.close();
     _redraw?.cancel();
     _redraw = null;
   }
@@ -255,7 +259,8 @@ class _AccountsPageState extends State<AccountsPage>
             const PhoneHeader(title: 'Accounts'),
             Expanded(
               child: RefreshIndicator(
-                onRefresh: _accounts.refresh,
+                onRefresh: () =>
+                    Future.wait([_accounts.refresh(), _automatic.refresh()]),
                 child: Listener(
                   onPointerDown: (_) => _asked = null,
                   child: ListenableBuilder(
@@ -275,6 +280,7 @@ class _AccountsPageState extends State<AccountsPage>
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
+                            _AutomaticChoice(_automatic),
                             for (final machine
                                 in widget.notifier.accountsMachines)
                               KeyedSubtree(
@@ -377,7 +383,7 @@ class _ComputerAccounts extends StatelessWidget {
                 key: ValueKey('accounts-$_id-${engine.engine.name}'),
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  _heading(engine.engine),
+                  _heading(engine),
                   const SizedBox(height: 8),
                   SettingsGroup(
                     children: [
@@ -395,23 +401,44 @@ class _ComputerAccounts extends StatelessWidget {
     );
   }
 
-  /// An engine's name, with `Add account` at its end, and why the last one was not added.
-  Widget _heading(AccountEngine engine) {
+  /// An engine's name, with how many of its agents are still moving to another account when any are and `Add account`
+  /// at its end, and why the last one was not added.
+  Widget _heading(EngineAccounts accounts) {
+    final engine = accounts.engine;
     final place = (_id, engine);
     final error = addError?.$1 == place ? addError!.$2 : null;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // At a large text size the button goes under the name.
+        // At a large text size what is at the end goes under the name.
         Wrap(
           alignment: WrapAlignment.spaceBetween,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             _Line(engine.label, top: 0),
-            OutlinedButton.icon(
-              onPressed: adding == null ? () => add(engine) : null,
-              icon: const Icon(LucideIcons.plus300, size: 20),
-              label: Text(adding == place ? kAdding : kAddAccount),
+            Wrap(
+              spacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                if (accounts.left > 0)
+                  Semantics(
+                    container: true,
+                    liveRegion: true,
+                    child: Text(
+                      movingAgents(accounts.left),
+                      style: TextStyle(
+                        color: AppPalette.textSecondary,
+                        fontSize: 13,
+                        fontFeatures: AppFont.tabularFigures,
+                      ),
+                    ),
+                  ),
+                OutlinedButton.icon(
+                  onPressed: adding == null ? () => add(engine) : null,
+                  icon: const Icon(LucideIcons.plus300, size: 20),
+                  label: Text(adding == place ? kAdding : kAddAccount),
+                ),
+              ],
             ),
           ],
         ),
@@ -654,6 +681,132 @@ class _AccountNameDialogState extends State<_AccountNameDialog> {
         ),
         FilledButton(onPressed: _submit, child: const Text('Save')),
       ],
+    );
+  }
+}
+
+/// The account's automatic switch, first on the page: one choice for all the person's computers. Nothing until it is
+/// read, and nothing from a backend without it unless it is on there.
+class _AutomaticChoice extends StatelessWidget {
+  const _AutomaticChoice(this.choice);
+
+  final AutomaticSwitch choice;
+
+  @override
+  Widget build(BuildContext context) {
+    AppTheme.watch(context);
+    if (!choice.shown) return const SizedBox.shrink();
+    final error = choice.error;
+    final small = TextStyle(fontSize: 12.5, height: 1.4);
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: SettingsGroup(
+        children: [
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // Heard as one with its warning. The reason and Refresh stay apart, so that Refresh is a button a screen
+              // reader reaches.
+              MergeSemantics(
+                child: SettingsRow(
+                  title: kSwitchAccounts,
+                  detail: kSwitchAccountsLine,
+                  detailLines: null,
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const _Beta(),
+                      const SizedBox(width: 8),
+                      Switch.adaptive(
+                        key: const ValueKey('switch-accounts'),
+                        // What was asked shows at once; a refused write turns it back.
+                        value: choice.on,
+                        activeTrackColor: Tty.of(context).green,
+                        onChanged: choice.saving
+                            ? null
+                            : (on) => unawaited(choice.set(on)),
+                      ),
+                    ],
+                  ),
+                  onTap: choice.saving
+                      ? null
+                      : () => unawaited(choice.set(!choice.on)),
+                  below: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.only(top: 2, right: 6),
+                        child: Icon(
+                          LucideIcons.triangleAlert300,
+                          size: 14,
+                          color: AppPalette.warn,
+                        ),
+                      ),
+                      Expanded(
+                        child: Text(
+                          kSwitchWarning,
+                          style: small.copyWith(color: AppPalette.warn),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              if (error != null)
+                Padding(
+                  // Under the row's text, at its own 13-point inset (settings_row.dart).
+                  padding: const EdgeInsets.fromLTRB(13, 0, 13, 8),
+                  child: Wrap(
+                    spacing: 8,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Semantics(
+                        liveRegion: true,
+                        child: Text(
+                          error,
+                          style: small.copyWith(
+                            color: AppPalette.usageCritical,
+                          ),
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: () => unawaited(choice.refresh()),
+                        child: const Text(kRefresh),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The amber tag of a choice that is still being tried.
+class _Beta extends StatelessWidget {
+  const _Beta();
+
+  @override
+  Widget build(BuildContext context) {
+    AppTheme.watch(context);
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: AppPalette.warn.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(4),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+        child: Text(
+          kBeta,
+          style: TextStyle(
+            color: AppPalette.warn,
+            fontSize: 11,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ),
     );
   }
 }
