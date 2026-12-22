@@ -308,4 +308,25 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('An open History names an account by its new name', (
+    tester,
+  ) async {
+    final studio = _Computer('studio', [
+      _account('studio', 'default'),
+      _account('studio', 'work', number: 1, name: 'Work'),
+    ]);
+    final window = _Window(tester, [studio]);
+    await window.show();
+    await window.openAgent(studio, 'work', account: 'work');
+    await window.openHistory();
+    expect(window.row(studio, 'work'), endsWith('MacStudio · Work'));
+
+    // Renamed, on another computer say, while History is open.
+    studio.claude[1] = _account('studio', 'work', number: 1, name: 'Client');
+    await window.app.accounts.refresh('studio');
+    await window.settle();
+    expect(window.row(studio, 'work'), endsWith('MacStudio · Client'));
+    expect(tester.takeException(), isNull);
+  });
 }
