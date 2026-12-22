@@ -1055,6 +1055,8 @@ describe('an account removed, with agents on it', () => {
     mkdirSync(dirname(transcriptPath), { recursive: true })
     writeFileSync(transcriptPath, rollout(CODEX_ID))
     all.push({ agentId: 'codex', engine: 'codex', sessionId: CODEX_ID, codexHome: cx, transcriptPath, registeredAt: 1, active: false } as AgentView)
+    // By the account's folder, which Remove deletes, its links with it (#5896).
+    const real = realpathSync(claude.transcriptPath!)
     begin()
     expect(await remove()).toEqual({ ok: true })
     expect(await remove('cx')).toEqual({ ok: true })
@@ -1064,7 +1066,7 @@ describe('an account removed, with agents on it', () => {
       ['codex', cx, copied],
     ])
     // Claude Code's is the same file: its history is System default's. Codex's is a copy.
-    expect(realpathSync(toDefault[0]![2]!)).toBe(realpathSync(claude.transcriptPath!))
+    expect(realpathSync(toDefault[0]![2]!)).toBe(real)
     expect(readFileSync(copied, 'utf8')).toBe(rollout(CODEX_ID))
     expect(all.map(({ claudeHome, codexHome }) => [claudeHome ?? null, codexHome ?? null])).toEqual([[null, null], [null, null]])
     expect(await listed()).toEqual([idOf('claude default'), idOf('codex default')])
