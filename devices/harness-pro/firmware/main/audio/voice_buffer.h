@@ -22,6 +22,7 @@ typedef struct {
 } voice_gate_t;
 void voice_gate_feed(voice_gate_t *gate, const int16_t *pcm, size_t samples, unsigned rate);
 
-// Visual mic envelope only. Never used to stop capture, gate speech or modify PCM.
+// The mic envelope, for the wave; the Max's Talk also counts speech from it for its silence rule (#5912). Never used
+// to stop capture or modify PCM.
 typedef struct { uint32_t envelope; } voice_level_t;
 unsigned voice_level_feed(voice_level_t *meter, const int16_t *pcm, size_t samples);
