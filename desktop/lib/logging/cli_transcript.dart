@@ -111,7 +111,12 @@ int _writeStream(
       .where((line) => line.trim().isNotEmpty)
       .toList();
   for (final line in lines.take(budget)) {
-    entry.output(clipLogText(line, _maxLineChars), isError: isError);
+    entry.output(
+      line.length > _maxLineChars
+          ? '${line.substring(0, _maxLineChars)}…'
+          : line,
+      isError: isError,
+    );
   }
   final kept = lines.length < budget ? lines.length : budget;
   if (lines.length > kept) {

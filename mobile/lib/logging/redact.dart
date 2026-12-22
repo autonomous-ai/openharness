@@ -12,8 +12,6 @@
 /// that reason, and [redactValue] is exported so a test can pin it.
 library;
 
-import 'dart:math';
-
 /// Key names whose value must never reach the log. Broad on purpose: matching a
 /// field that was not secret costs one unreadable line, missing one that was
 /// costs a credential on disk. An agent's `accountState` holds the ids of its
@@ -57,8 +55,10 @@ const int _maxValue = 120;
 /// a tighter cap reads better but would cut off the last field in it, which is
 /// as likely as any to be the one somebody is reading the log to find. Individual values are
 /// still clipped at [_maxValue], so one blob cannot eat the budget.
-String summariseForLog(Object? value, {int maxLength = 1200}) =>
-    clipLogText(redactValue(value), maxLength);
+String summariseForLog(Object? value, {int maxLength = 1200}) {
+  final text = redactValue(value);
+  return text.length <= maxLength ? text : '${text.substring(0, maxLength)}…';
+}
 
 /// [value] rendered for a log, with any entry whose KEY looks secret replaced,
 /// and any secret a value's TEXT carries blanked ([redactSecretsInText]): a
@@ -91,10 +91,10 @@ String redactValue(Object? value) {
     // frames) and printing it whole turns one line into a page.
     return '[${value.length} item${value.length == 1 ? '' : 's'}]';
   }
-  // Blanked before it is clipped: a clip that cuts a `Bearer` token, or any
-  // token, to fewer characters than its rule needs would keep that start on
-  // disk.
-  return clipLogText(redactSecretsInText('$value'), _maxValue);
+  // Blanked before it is clipped: a clip that cuts a `Bearer` token to fewer
+  // characters than its rule needs would keep that start on disk.
+  final text = redactSecretsInText('$value');
+  return text.length <= _maxValue ? text : '${text.substring(0, _maxValue)}…';
 }
 
 /// Anything in free-form CLI output that could be a secret, blanked.
@@ -168,25 +168,14 @@ final List<_Redaction> _textRedactions = [
 /// The value after any [signInKeys] key is `<redacted>`, in each form a line
 /// holds one: `key: value` (a nested `{…}` whole), `key=value` (a query's, to
 /// its `&`), `key => value` and `"key": value` (JSON's), the key in any case.
-/// So are each query value and the fragment of any URL ([_maskUrls]). And any
-/// run shaped like a token is, by the CLI's rule for what leaves the machine
-/// (`cli/src/lib/secretMask.ts`, `TOKENS` and `looksRandom`). A value ends at
-/// its line: a log entry is one, and a stack below it is not its value.
+/// So are each query value and the fragment of any URL ([_maskUrls]). A value
+/// ends at its line: a log entry is one, and a stack below it is not its value.
 ///
-/// Each is a scan by hand, one pass, because every line pays for them on
-/// the UI isolate: as regular expressions they took 40 µs on a 336-character
-/// frame line, by hand 5.5 µs, and about 1 µs for a short line (the Desktop's
-/// copy, `flutter test` on a Mac, 2026-12-22).
-String maskLogText(String text) => _maskUrls(_maskTokens(_maskKeyed(text)));
-
-/// [text] cut to [max] characters and `…`, as a log keeps a long line or a
-/// long value. Masked first when it is cut: a cut through a token leaves fewer
-/// characters than the token rule needs, and the file's mask would keep them.
-String clipLogText(String text, int max) {
-  if (text.length <= max) return text;
-  final masked = maskLogText(text);
-  return masked.length <= max ? masked : '${masked.substring(0, max)}…';
-}
+/// Each is a scan by hand, one pass, because every line pays for them on the
+/// UI isolate: about 3 µs for a 339-character frame line, 5 µs for one holding
+/// a URL, and under 1 µs for a short line (the Desktop's copy, `flutter test`
+/// on a Mac, 2026-12-22).
+String maskLogText(String text) => _maskUrls(_maskKeyed(text));
 
 /// [signInKeys] in lower case, longest first, so `codeUrl` is not read as
 /// `code`.
@@ -463,122 +452,3 @@ const Set<String> _valueEnds = {
   '"',
   "'",
 };
-
-/// The CLI's `TOKENS`, as its regular expression finds them: an integrity
-/// string (`sha512-<base64>`), wherever it starts, is passed over whole and
-/// kept; a run of 32 or more base64url-ish characters and its `=` padding is
-/// masked when it looks random. A run starts where the one before it, or an
-/// integrity string, ended: a part of a run is never one.
-String _maskTokens(String text) {
-  StringBuffer? out;
-  var at = 0, i = 0;
-  var runStart = true;
-  while (i < text.length) {
-    final integrity = _integrityEnd(text, i);
-    if (integrity > i) {
-      i = integrity;
-      runStart = true;
-      continue;
-    }
-    final inRun = _isRunUnit(text.codeUnitAt(i));
-    if (runStart && inRun) {
-      var end = i + 1;
-      while (end < text.length && _isRunUnit(text.codeUnitAt(end))) {
-        end++;
-      }
-      if (end - i >= 32) {
-        for (var pad = 0; pad < 2 && end < text.length; pad++) {
-          if (text[end] != '=') break;
-          end++;
-        }
-        if (_looksRandom(text.substring(i, end))) {
-          (out ??= StringBuffer())
-            ..write(text.substring(at, i))
-            ..write('<redacted>');
-          at = end;
-        }
-        i = end;
-        continue;
-      }
-    }
-    runStart = !inRun;
-    i++;
-  }
-  if (out == null) return text;
-  return (out..write(text.substring(at))).toString();
-}
-
-/// `[\w+-]`.
-bool _isRunUnit(int unit) => _isWordUnit(unit) || unit == 0x2b || unit == 0x2d;
-
-/// Where an integrity string starting at [at] ends, or [at] for none.
-int _integrityEnd(String text, int at) {
-  if (text.codeUnitAt(at) != 0x73) return at;
-  return _integrityString.matchAsPrefix(text, at)?.end ?? at;
-}
-
-final RegExp _integrityString = RegExp(
-  r'sha(?:256|384|512)-[A-Za-z0-9+/]+={0,2}',
-);
-
-final RegExp _integrityPrefix = RegExp(r'sha(?:256|384|512)-');
-
-/// The CLI's `looksRandom`, with its bounds: random base62 has about 4.8 bits
-/// a character and names about 4.2, and hex, hashes and UUIDs (17 symbols at
-/// most) stay under 4.3; a name keeps a class for a word at a time (about 0.35
-/// of neighbours change), random base62 near 0.6; and a random token of one
-/// case puts a letter beside a digit far more often than a name does.
-bool _looksRandom(String run) {
-  if (_integrityPrefix.matchAsPrefix(run) != null) return false;
-  var letters = false, digits = false;
-  for (final unit in run.codeUnits) {
-    final kind = _classOf(unit);
-    letters |= kind < _digitClass;
-    digits |= kind == _digitClass;
-  }
-  if (!letters || !digits || _entropy(run) < 4.3) return false;
-  final (:classes, :letterDigit) = _changes(run);
-  return classes >= 0.4 || letterDigit >= 0.2;
-}
-
-/// Bits a character. A run is ASCII: `[\w+-]` and its `=` padding.
-double _entropy(String run) {
-  final counts = List<int>.filled(128, 0);
-  for (final unit in run.codeUnits) {
-    counts[unit]++;
-  }
-  var bits = 0.0;
-  for (final n in counts) {
-    if (n == 0) continue;
-    final share = n / run.length;
-    bits -= share * log(share) / ln2;
-  }
-  return bits;
-}
-
-const int _digitClass = 2, _otherClass = 3;
-
-int _classOf(int unit) => switch (unit) {
-  >= 0x61 && <= 0x7a => 0,
-  >= 0x41 && <= 0x5a => 1,
-  >= 0x30 && <= 0x39 => _digitClass,
-  _ => _otherClass,
-};
-
-/// The shares of neighbours that change class, and that are a letter and a
-/// digit.
-({double classes, double letterDigit}) _changes(String run) {
-  var classes = 0, letterDigit = 0;
-  for (var i = 1; i < run.length; i++) {
-    final a = _classOf(run.codeUnitAt(i - 1)), b = _classOf(run.codeUnitAt(i));
-    if (a == b) continue;
-    classes++;
-    if (a != _otherClass &&
-        b != _otherClass &&
-        (a == _digitClass || b == _digitClass)) {
-      letterDigit++;
-    }
-  }
-  final pairs = run.length - 1;
-  return (classes: classes / pairs, letterDigit: letterDigit / pairs);
-}

@@ -91,9 +91,9 @@ class DailyLogFile {
   /// the next [flush].
   void append(String block) {
     // Every line the app log keeps comes through here, so here is where a
-    // sign-in's code or a token is masked (#5910): before it waits in a batch,
-    // whichever caller formatted it. A line the mask fails on is dropped, never
-    // written as it came, and its failure stays out of the caller's flow.
+    // sign-in's code is masked (#5910): before it waits in a batch, whichever
+    // caller formatted it. A line the mask fails on is dropped, never written
+    // as it came, and its failure stays out of the caller's flow.
     final String masked;
     try {
       masked = maskLogText(block);

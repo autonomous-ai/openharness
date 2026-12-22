@@ -1,6 +1,6 @@
-// The phone and the Desktop each mask a sign-in's keys and token-shaped runs in
-// every log line they write (#5910), from copies of one list and one scan. A
-// key added to one copy only stays on the other's disk, so this reads the
+// The phone and the Desktop each mask a sign-in's keys and URLs' query values
+// in every log line they write (#5910), from copies of one list and one scan.
+// A key added to one copy only stays on the other's disk, so this reads the
 // Desktop's source and holds it to the phone's.
 import 'dart:io';
 
@@ -19,8 +19,8 @@ String _read(String path) {
 }
 
 /// The masking code from [maskLogText] to the end of the file, comments and
-/// blank lines left out: the scans and the token-shape bounds (32 characters,
-/// 4.3 bits, 0.4 and 0.2 of neighbours) are written in place there.
+/// blank lines left out: the scans, the Harness codes kept and where a value
+/// ends are written in place there.
 List<String> _maskCode(String source, String path) {
   final start = source.indexOf('String maskLogText(');
   if (start < 0) fail('maskLogText is gone from $path');

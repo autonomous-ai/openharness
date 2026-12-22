@@ -250,54 +250,6 @@ void main() {
     expect(watch.elapsed, lessThan(const Duration(seconds: 1)));
   });
 
-  // The CLI's own rule (cli/src/lib/secretMask.ts, TOKENS and looksRandom), on
-  // a few of its vectors (secretMask.spec.ts).
-  test('a value shaped like a token is masked, as the CLI masks it', () {
-    for (final line in [
-      'token $_code',
-      'token c7vcklr8tni2zmgho8y72dmankk2uzrqc3691014',
-      'key=Zq8vR2xK9mP4tL7wB3nY6cF1hJ5gD0sA== then',
-    ]) {
-      file.append(line);
-    }
-    const kept = [
-      'at 2f763076369915d929b540ab8ca302a45561769b',
-      'sha256 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08',
-      'session 3f9a1c2e-7b4d-4e11-9c0a-5d6e7f8a9b0c',
-      'user 64b7f9c2e1a3d4f5b6c7d8e9',
-      'createAgentSessionFromHandoffRequest',
-      'handleDialNotifySecretMaskForWindows2026',
-      'HARNESS_DEVICE_NOTIFY_SECRET_MASK_V2_2026',
-      '2026-11-23-dial-wezterm-kitty-jump-back-design.md',
-      '"integrity": "sha512-v2kDEa1m2Pq0vLMZ7xZ9cGJmXzS3hW0Hk5sJ3yQ+Kp4gN8yR7tB6a'
-          'E2fU1oI9wQ0eLrTzXcVbNmA/sDfGhJkLq=="',
-    ];
-    for (final line in kept) {
-      file.append(line);
-    }
-
-    expect(
-      file.currentFile.readAsStringSync(),
-      'token <redacted>\n'
-      'token <redacted>\n'
-      'key=<redacted> then\n'
-      '${kept.join('\n')}\n',
-    );
-  });
-
-  // A frame's line and each value in it are cut to a length before the file
-  // masks them, and a cut through a token keeps fewer characters than the
-  // token rule needs.
-  test('a token a clip cuts leaves none of itself', () {
-    file.append('← x ${summariseForLog({'error': '${'word ' * 20}$_code'})}');
-    file.append('← x ${summariseForLog({'requestId': _code}, maxLength: 30)}');
-
-    expect(
-      file.currentFile.readAsStringSync(),
-      isNot(contains(_code.substring(0, 12))),
-    );
-  });
-
   test('errors.log keeps no code either', () {
     final errors = File('${dir.path}/errors.log');
     CrashLog.testFile = errors;

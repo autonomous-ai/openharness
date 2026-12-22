@@ -110,8 +110,8 @@ class DailyLogFile {
   void append(String text, {bool buffered = false, bool durable = false}) {
     try {
       // Every line the app and CLI logs keep comes through here, so here is
-      // where a sign-in's code or a token is masked (#5910): before it waits in
-      // a batch, whichever caller formatted it.
+      // where a sign-in's code is masked (#5910): before it waits in a batch,
+      // whichever caller formatted it.
       final block = maskLogText(text);
       final now = _clock();
       if (_pendingAt case final at? when _ymd(at) != _ymd(now)) {
