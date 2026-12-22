@@ -696,6 +696,24 @@ drag down or back is Cancel, except while it finishes. `Remove…` asks
 <name> out until you finish.`), its mark and `Sign in` in the accent: it is no
 danger. A question taller than the screen, at the largest text, scrolls.
 
+**Phone new agent's Codex Account** (`mobile/lib/phone/new_agent_page.dart`,
+`mobile/lib/core/codex_profiles.dart`, #5952): the Desktop's Account picker
+(#5929) on the phone's New agent. Under Options, for Codex on the person's own
+computer with no model picked, a `TtyFormRow` labelled `account`: the account
+picked by its name, or with none the one Settings ▸ Accounts starts new agents
+on, or `System default`. A tap opens `showNewAgentChooser`, titled `Account`:
+`System default` first, then that computer's Codex accounts by name in the
+Accounts page's order, `✓` on the current one. One nobody can use is greyed with
+why (`Not signed in`, `Folder not found`) and takes no tap. No row and no line
+shows a folder: each account's folder comes from that computer's
+`codex_profiles_list` by the account's id, and goes only into Start's
+`codexHome`. Under the row, in error ink: a pick signed out or removed since
+(`Not signed in. Choose an account.`, `This account is unavailable. Choose an
+account.`), where the button says `Choose an account` and opens the list; or
+`Could not load accounts.` with `Try again`. A CLI that can't offer accounts
+leaves `System default` alone, with `Update Harness CLI on <computer> to choose
+an account.` as the row's note.
+
 **Phone's automatic switch** (`mobile/lib/phone/accounts_page.dart`,
 `mobile/lib/accounts/automatic_setting.dart`, #5897): the Desktop's `Switch accounts
 automatically`, first on Settings ▸ Accounts, in its own group: a `SettingsRow` with

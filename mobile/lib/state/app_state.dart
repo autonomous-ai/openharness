@@ -243,9 +243,9 @@ class AgentCreationAttempt {
   Future<String?>? _inFlight;
   bool _awaitingConfirmation = false, _finished = false;
 
-  /// The Codex profile came off an agent the machine already runs on it (Clone), so the machine
-  /// is known to take one — the desktop's `_codexHomeTrusted`. The New form, which offers profiles
-  /// only from the machine's own engine list, leaves it false.
+  /// The Codex account's folder came off an agent the machine already runs in it (Clone), so the
+  /// machine is known to take one — the desktop's `_codexHomeTrusted`. The New form, which offers
+  /// accounts only from the machine's own engine list, leaves it false.
   bool _codexHomeTrusted = false;
 
   /// Nobody picked an account for it, so it starts on the one in use on its computer.
@@ -7329,10 +7329,10 @@ class AppNotifier extends ChangeNotifier {
     }
   }
 
-  /// Every Codex profile folder the CLI on [machineId] can offer, merged with [observedPaths]
-  /// (Codex homes already known from this same machine's other Codex agents). Runs entirely on that
-  /// machine — this app never touches a filesystem itself, which is what makes it work for a remote
-  /// machine too. Returns `{profiles: [{path, label}]}` or `{error}`.
+  /// Every Codex folder the CLI on [machineId] can offer, merged with [observedPaths] (Codex homes
+  /// already known from this same machine's other Codex agents), each with its account's id. Runs
+  /// entirely on that machine — this app never touches a filesystem itself, which is what makes it
+  /// work for a remote machine too. Returns `{profiles: [{path, label, id}]}` or `{error}`.
   Future<Map<String, dynamic>> listCodexProfiles(
     String machineId, {
     Set<String> observedPaths = const {},
@@ -7342,24 +7342,6 @@ class AppNotifier extends ChangeNotifier {
       return await connection.request(
         'codex_profiles_list',
         payload: {'observedPaths': observedPaths.toList()},
-        timeout: const Duration(seconds: 10),
-      );
-    } catch (error) {
-      return {'error': 'UNREACHABLE'};
-    }
-  }
-
-  /// Links [path] as a Codex profile on [machineId], persisted there so it survives future
-  /// requests. Returns `{profile: {path, label}}` or `{error}`.
-  Future<Map<String, dynamic>> linkCodexProfile(
-    String machineId,
-    String path,
-  ) async {
-    final connection = _conn(machineId);
-    try {
-      return await connection.request(
-        'codex_profile_link',
-        payload: {'path': path},
         timeout: const Duration(seconds: 10),
       );
     } catch (error) {
@@ -7380,7 +7362,8 @@ class AppNotifier extends ChangeNotifier {
   /// picked — cannot be forgotten.
   ///
   /// A Claude Code or Codex agent with no [codexHome] and no [model] starts on the account in use on its computer, and not
-  /// at all where that can't be told ([AccountsController.startOfNewAgent]).
+  /// at all where that can't be told ([AccountsController.startOfNewAgent]). [accountPicked]: its account was picked for
+  /// it, also System default, which has no folder: it starts on that one.
   ///
   /// [deskTabId] is the desk tab the agent joins once started — Find's chip, or on All the tab of
   /// the harness on screen — else it joins the pick. [newDeskTab] opens a desk tab of its own for
@@ -7396,6 +7379,7 @@ class AppNotifier extends ChangeNotifier {
     ProjectFolderRequest? projectFolder,
     String? permissionMode,
     String? codexHome,
+    bool accountPicked = false,
     GridModel? model,
     String? swarmId,
     String? deskTabId,
@@ -7440,6 +7424,7 @@ class AppNotifier extends ChangeNotifier {
       newDeskTab: newDeskTab,
       attempt: creation,
       onAccountInUse:
+          !accountPicked &&
           codexHome == null &&
           model == null &&
           AccountEngine.of(engine) != null &&
@@ -7593,10 +7578,9 @@ class AppNotifier extends ChangeNotifier {
   /// the choices it was first made with. The New form's Check status, the desktop's.
   ///
   /// ⚠️ **Not [createAgent] again with the form's rows as they read now.** An answer that lands
-  /// after the first press — a Git read, a machine's only Codex profile — changes the request the
-  /// form would build, and a changed request is refused ("Check the original request…") rather
-  /// than checked, so the form would be stuck saying so. The attempt holds what was asked; this
-  /// asks about exactly that.
+  /// after the first press — a Git read — changes the request the form would build, and a changed
+  /// request is refused ("Check the original request…") rather than checked, so the form would be
+  /// stuck saying so. The attempt holds what was asked; this asks about exactly that.
   ///
   /// Never a creation: an attempt that was not sent has nothing to check, and nothing is sent.
   Future<String?> checkAgentCreation(AgentCreationAttempt attempt) {
@@ -7808,11 +7792,11 @@ class AppNotifier extends ChangeNotifier {
       if (placementError() case final refusal?) return refusal;
       if (choices['codexHome'] != null) {
         if (choices['engine'] != 'codex') {
-          return 'Choose a Codex profile only for Codex';
+          return 'Choose a Codex account only for Codex';
         }
         if (!creation._codexHomeTrusted &&
             machine.engines['codex']?.supportsCodexHome != true) {
-          return 'Update the harness CLI on this machine to choose a Codex profile';
+          return pickUpdateLine(machineName);
         }
       }
     }
