@@ -313,7 +313,10 @@ describe.each(['here', 'on another machine'])('a harness %s', (where) => {
       return (await wait(p, { 10_000: stops(p, { limit: { ...LIMIT, next: null } }) })).out.at(-1)!
     }
     expect(await its({ labels: true, after: 'Personal', next: null, firstReset: { label: 'Work', until: RESET - 15 * MINUTE } })).toBe('Next: tell the person: every Claude Code account is at its limit, first reset 3:30 pm')
-    expect(await its({ error: 'BUSY' })).toBe('Next: tell the person: every Claude Code account is at its limit')
+    // No answer, or one with nothing in it, says nothing of the other accounts: a busy machine's is not "every account" (#5964).
+    const unsaid = `Next: its machine did not say which account is next; read it: harness accounts --next claude${place(where).option}`
+    expect(await its({ error: 'BUSY' })).toBe(unsaid)
+    expect(await its(new Promise(() => {}))).toBe(unsaid)
     // As --next says it: not every account is at its limit.
     const paused = { labels: true, after: 'Personal', next: null, firstReset: null, paused: true }
     expect(await its(paused)).toBe('Next: tell the person: the other Claude Code accounts are paused')
