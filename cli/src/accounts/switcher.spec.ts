@@ -54,6 +54,8 @@ const HOUR = 60 * MINUTE
 const NOW = 1_790_000_000_000
 const MACHINE = 'machine-1'
 const MESSAGE = 'Continue where you left off. Use the same models as before, subagents too.'
+const stopped = (list: string): string => `The switch stopped your background commands: ${list}. Start again the ones you still need.`
+const MAY_HAVE_STOPPED = 'Your background commands may have stopped with the switch; start again the ones you still need.'
 const OPUS = 'claude-opus-5-5'
 /** An account's key, by its folder's name. */
 const keyOf = (name: string): string => Buffer.from(name.padEnd(8, '-')).toString('hex').slice(0, 16)
@@ -102,6 +104,8 @@ let escaping: ((agentId: string) => Promise<'taken' | 'rejected' | 'possibly'>)[
  *  there, as on Windows. */
 let commands: Map<string, number | null>
 let surviving: number
+/** What each agent's commands are, as the reader names them. Unset: `job 1`, `job 2` and on. */
+let namedLines: Map<string, (string | null)[]>
 
 const IDLE: Look = { state: 'idle', dialog: null, commands: 0 }
 const WORKING: Look = { state: 'working', dialog: null, commands: 0 }
@@ -356,7 +360,9 @@ async function open(): Promise<void> {
     ended: (...end) => { ends.push(end) },
     background: async ({ agentId }) => {
       const count = commands.get(agentId)
-      return count === null ? null : { count: count ?? 0, left: async () => surviving }
+      if (count === null) return null
+      const lines = namedLines.get(agentId) ?? Array.from({ length: count ?? 0 }, (_, at) => `job ${at + 1}`)
+      return { count: lines.length, lines, left: async () => lines.map((_, at) => at < surviving) }
     },
     stays: (from, to, why) => ['draft', 'unsure', 'lab_refused'].includes(why) ? null : `Still on ${nameOf(from)}: ${to ? nameOf(to) : 'gone'} ${why}`,
   }
@@ -412,7 +418,7 @@ beforeEach(() => {
   Object.assign(did, { calls: [], copying: () => undefined, preparing: () => undefined, dropping: () => undefined, listing: () => undefined })
   signedIn = new Map(); usage = new Map(); readings = new Map(); adding = new Set(); told = []; changed = []; stands = []; ends = []; saved = []; unsaved = new Map()
   agents = new Map(); heard = new Set(); watching = 0; restarts = []; said = []; instead = []; saying = []; logged = []; held = false; broken = null; dying = async () => {}
-  pressed = []; escaping = []; commands = new Map(); surviving = 0
+  pressed = []; escaping = []; commands = new Map(); surviving = 0; namedLines = new Map()
   for (const level of ['log', 'info', 'warn', 'error'] as const) vi.spyOn(console, level).mockImplementation(() => {})
   // The disk keeps its own time: no test waits for the clock.
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
@@ -509,8 +515,58 @@ describe('an agent at its limit', () => {
     await start('b')
     agent()
     does({ state: 'idle', dialog: null, commands: 2 })
+    commands.set('agent-1', 2)
     expect(await switched({ mayEnd: 2 })).toBe('done')
     expect(restarts).toMatchObject([{ commandsMayEnd: 2 }])
+    expect(said.map(({ text }) => text)).toEqual([`${MESSAGE} ${stopped('`job 1`, `job 2`')}`])
+  })
+
+  // An automatic switch goes past them: the restart ends those it read, and the agent is told to start them again (#5926).
+  describe('made by the automatic switch, with background commands', () => {
+    beforeEach(async () => {
+      await start('b')
+      agent()
+      does({ state: 'idle', dialog: null, commands: 2 })
+      commands.set('agent-1', 2)
+    })
+
+    it('goes, ends those it read, and tells the agent at its limit to go on and which stopped', async () => {
+      expect(await switched({ by: 'auto' })).toBe('done')
+      expect(restarts).toMatchObject([{ commandsMayEnd: 2 }])
+      expect(said.map(({ text }) => text)).toEqual([`${MESSAGE} ${stopped('`job 1`, `job 2`')}`])
+      // Its commands only ever go to that agent: no log line has them.
+      expect(logged.join('\n')).not.toContain('job 1')
+    })
+
+    it('types a follower that stood at no limit the commands alone', async () => {
+      agent('agent-1', { lines: '' })
+      expect(await switched({ by: 'auto', stop: null })).toBe('done')
+      expect(said.map(({ text }) => text)).toEqual([stopped('`job 1`, `job 2`')])
+    })
+
+    it('names 5 at most, then how many more, one that still runs, and counts one it could not read', async () => {
+      namedLines.set('agent-1', ['a', null, 'c', 'd', 'e', 'f', 'g'])
+      surviving = 1
+      expect(await switched({ by: 'auto' })).toBe('done')
+      expect(said.map(({ text }) => text)).toEqual([`${MESSAGE} ${stopped('`a` (still running), `c`, `d`, `e`, `f`, +2')}`])
+    })
+
+    it("says they may have stopped where they can't be counted, as on Windows", async () => {
+      // Nor can the core count them there.
+      commands.set('agent-1', null)
+      does(IDLE)
+      expect(await switched({ by: 'auto' })).toBe('done')
+      expect(said.map(({ text }) => text)).toEqual([`${MESSAGE} ${MAY_HAVE_STOPPED}`])
+    })
+
+    it("types nothing to a follower whose commands can't be counted", async () => {
+      agent('agent-1', { lines: '' })
+      // Nor can the core count them there.
+      commands.set('agent-1', null)
+      does(IDLE)
+      expect(await switched({ by: 'auto', stop: null })).toBe('done')
+      expect(said).toEqual([])
+    })
   })
 
   it('with one more command that began after the last count says the new count too, and ends none', async () => {
@@ -2388,11 +2444,12 @@ describe('Now: a switch that waits for a turn stops it', () => {
     return { ended }
   }
 
-  it('presses Esc once, and moves it at its rest: nothing typed, and the row says it stopped its turn', async () => {
+  // Told to go on, as at a limit (#5926): a Now no longer leaves it waiting for the person.
+  it('presses Esc once, and moves it at its rest: told to go on, and the row says it stopped its turn', async () => {
     const { ended } = await parked()
     expect(await switcher.hurry('agent-1', 0)).toBe('ok')
     expect(await ended).toBe('done')
-    expect([pressed, restarted(), said]).toEqual([['agent-1'], ['agent-1 b'], []])
+    expect([pressed, restarted(), said.map(({ text }) => text)]).toEqual([['agent-1'], ['agent-1 b'], [MESSAGE]])
     expect(switcher.state('agent-1')).toEqual(MOVED())
     expect(readFileSync(rowOf().transcriptPath!, 'utf8')).toContain('[Request interrupted by user]')
     expect(store.switches(now)).toEqual([])
@@ -2429,7 +2486,7 @@ describe('Now: a switch that waits for a turn stops it', () => {
     agent('agent-1', { lines: '' })
     does(WORKING)
     expect(await take(pick({ by: 'agent', now: true })).ended).toBe('done')
-    expect([pressed, restarted(), said]).toEqual([['agent-1'], ['agent-1 b'], []])
+    expect([pressed, restarted(), said.map(({ text }) => text)]).toEqual([['agent-1'], ['agent-1 b'], [MESSAGE]])
     expect(switcher.state('agent-1')).toEqual(MOVED())
   })
 
@@ -2453,6 +2510,7 @@ describe('Now: a switch that waits for a turn stops it', () => {
     expect(await ended).toBe('done')
     expect(restarts.map(({ commandsMayEnd }) => commandsMayEnd)).toEqual([3])
     expect(switcher.state('agent-1')).toEqual({ ...MOVED(), commands: 3 })
+    expect(said.map(({ text }) => text)).toEqual([`${MESSAGE} ${stopped('`job 1`, `job 2`, `job 3`')}`])
   })
 
   it("says where its background commands can't be counted, as on Windows, and its Now stops the turn all the same", async () => {
@@ -2515,16 +2573,16 @@ describe('Now: a switch that waits for a turn stops it', () => {
     await switcher.resume([rowOf()])
     await until(() => watching === 1)
     does(IDLE)
-    await until(() => switcher.state('agent-1')?.show === 'moved')
-    expect([pressed, restarted(), said]).toEqual([['agent-1'], ['agent-1 b'], []])
+    await until(() => switcher.state('agent-1')?.show === 'moved' && said.length === 1)
+    expect([pressed, restarted(), said.map(({ text }) => text)]).toEqual([['agent-1'], ['agent-1 b'], [MESSAGE]])
     expect(switcher.state('agent-1')).toEqual(MOVED())
   })
 
-  it("on an agent's own switch types nothing for it: it waits for the person", async () => {
+  it("on an agent's own switch tells it to go on too", async () => {
     const { ended } = await parked({ by: 'agent', self: true })
     await switcher.hurry('agent-1', 0)
     expect(await ended).toBe('done')
-    expect([pressed, said]).toEqual([['agent-1'], []])
+    expect([pressed, said.map(({ text }) => text)]).toEqual([['agent-1'], [MESSAGE]])
     expect(switcher.state('agent-1')).toEqual(MOVED())
   })
 
@@ -2545,7 +2603,7 @@ describe('Now: a switch that waits for a turn stops it', () => {
     await switcher.hurry('agent-1', 1)
     expect(await ended).toBe('done')
     expect(switcher.state('agent-1')).toEqual({ ...MOVED(), commands: 1, survivors: 1 })
-    expect(logged).toContain('[accounts] claude switch · now · survivors · 1')
+    expect(logged).toContain('[accounts] claude switch · survivors · 1')
   })
 
   it('keeps its row through the end of the turn it stopped, and takes it off at the next', async () => {
@@ -2784,7 +2842,8 @@ describe('a service that starts again', () => {
     now += SECOND
     await over()
     expect(restarts).toEqual([])
-    expect(said).toEqual(messages ? [{ agentId: 'agent-1', text: MESSAGE, inputId }] : [])
+    // What its restart ended is not known after it (#5926): the message says they may have stopped.
+    expect(said).toEqual(messages ? [{ agentId: 'agent-1', text: `${MESSAGE} ${MAY_HAVE_STOPPED}`, inputId }] : [])
     expect(switcher.state('agent-1')).toEqual({
       show: 'moved', from: id('default'), to: id('b'), ...(stop === null ? {} : { stop }), ...(what.said ? { why: 'unsure' } : {}),
     })

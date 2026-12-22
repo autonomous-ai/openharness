@@ -5,8 +5,8 @@
  * the person's tap or pick and an agent's ask always go before.
  *
  * - **At a stop** with an account to go to, that agent is asked for at once, with its stop: so whoever follows it hears the
- *   switch with the limit (events.ts), and it is told to go on once it is there. It never ends background commands: with them, or
- *   with unsent text, the switch's own row says so, and the person chooses.
+ *   switch with the limit (events.ts), and it is told to go on once it is there. Its background commands end with the restart, and it is
+ *   told which, to start them again (#5926). With unsent text the switch's own row says so, and the person chooses.
  * - **At a limit**, made here or heard from another computer, the others on that account move silently, one after another:
  *   never two of them asked for at once, so a tap waits behind one at most. An idle one goes when its turn comes; a busy one
  *   waits outside the line until its turn ends, which the daemon tells (turns.ts). Not a guest's, nor one on an API key or on a
@@ -167,7 +167,7 @@ export function createAutomatic(deps: AutomaticDeps): {
     if (look.state === 'unknown') return
     if (!await deps.stillOn()) return off()
     if (!isOn) return
-    const taken = switcher.ask({ row: found.row, stop: null, to: null, by: 'auto', mayEnd: 0 })
+    const taken = switcher.ask({ row: found.row, stop: null, to: null, by: 'auto' })
     if (!('error' in taken)) await asked(agentId, engine, taken.ended)
   }
 
@@ -234,7 +234,7 @@ export function createAutomatic(deps: AutomaticDeps): {
       remember(stops, stop.id, stop.at, STOPS_MAX)
       remember(stoppedAt, agentId, stop.at, STOPS_MAX)
       leave(agentId)
-      const taken = switcher.ask({ row, stop, to: null, by: 'auto', mayEnd: 0 })
+      const taken = switcher.ask({ row, stop, to: null, by: 'auto' })
       if (!('error' in taken)) void asked(agentId, stop.engine, taken.ended)
     },
     cooled(entry) {
