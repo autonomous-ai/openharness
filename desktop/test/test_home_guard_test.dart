@@ -98,6 +98,23 @@ void main() {
       expect(environment.containsKey('CODEX_HOME'), isFalse);
     });
 
+    test('moves every folder of Harness\'s own that the environment names', () {
+      final environment = testHomeEnvironment(home, {
+        'HOME': person,
+        // A daemon of the person's own, kept off the home: its token and sockets.
+        'ADAPTER_DATA_DIR': p.join(root, 'srv', 'harness'),
+        'HARNESS_DESKTOP_INSTALL_ROOT': p.join(person, 'Programs', 'Harness'),
+        'HARNESS_FLASHER_CACHE': p.join(root, 'cache', 'flasher'),
+      });
+      for (final name in const [
+        'ADAPTER_DATA_DIR',
+        'HARNESS_DESKTOP_INSTALL_ROOT',
+        'HARNESS_FLASHER_CACHE',
+      ]) {
+        expect(p.isWithin(home, environment[name]!), isTrue, reason: name);
+      }
+    });
+
     test('answers as the process environment does', () {
       final windows = testHomeEnvironment(home, {
         'USERPROFILE': person,
