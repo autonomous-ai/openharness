@@ -436,7 +436,7 @@ int main(int argc, char **argv)
     if (!strcmp(name, "recap-scrolled")) {   // a 2-row drag on the box, clamped by the rows of the frame drawn first
         max_feed_screen(&f, &screen);
         max_view(&s, &screen, NOW, &hits);
-        if (!max_feed_recap_drag(&f, "flaky-e2e", true, 96, hits.recap_rows)) {
+        if (!max_feed_recap_drag(&f, "flaky-e2e", true, 2 * MAX_RECAP_PITCH, hits.recap_rows)) {
             fprintf(stderr, "max_render: the recap did not scroll (%d rows)\n", hits.recap_rows);
             return 1;
         }
