@@ -329,6 +329,16 @@ describe('a System default that is the account\'s own place', () => {
     expect([readdirSync(source).sort(), lstatSync(join(source, 'projects')).isDirectory(), read(source, transcript)]).toEqual([before, true, 'mine\n'])
   })
 
+  // A file link needs a right on Windows that a person rarely has.
+  it.skipIf(windows)("System default's prompts a link to what waits beside: those prompts stay, at every call", async () => {
+    put(home, 'history.jsonl.harness-merge', '{"p":"a"}\n')
+    symlinkSync(join(home, 'history.jsonl.harness-merge'), join(source, 'history.jsonl'))
+    await share()
+    await share()
+    expect(read(home, 'history.jsonl.harness-merge')).toBe('{"p":"a"}\n')
+    expect(logged.join('\n')).toMatch(/same place/)
+  })
+
   it("an account's folder inside System default's: nothing is moved or linked", async () => {
     const inside = join(source, 'nested')
     put(inside, transcript, 'mine\n')
