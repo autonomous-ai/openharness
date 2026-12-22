@@ -30,6 +30,7 @@ import { pipeline } from 'node:stream/promises'
 import { createZstdDecompress } from 'node:zlib'
 import { launch } from '../engines/codex/launch.js'
 import { sessionStore } from '../engines/codex/sessionStore.js'
+import { refusedPath } from '../config/localPath.js'
 import { errorKind } from '../lib/log.js'
 import { answered } from './answered.js'
 import { asideOf, drop, makeLink, onceFree, removePart } from './files.js'
@@ -97,6 +98,18 @@ export async function shareCodexHistory({ home, source }: { home: string; source
     return move.locks ? null : 'written there'
   })()
   try {
+    // A junction can't lead to another computer, and every conversation would be copied onto it before that is known.
+    if (await onAnotherComputer(source, deps.platform ?? process.platform)) leave('on another computer')
+    else await shareFolders()
+  } catch (error) { leave(errorKind(error)) } finally { await move.locks?.release() }
+  if (result.linked || result.moved || result.same || result.kept || result.left) {
+    const reasons = [...why].map(([reason, count]) => ` · ${reason}${count > 1 ? ` ×${count}` : ''}`).join('')
+    console.log(`[accounts] codex history · linked ${result.linked} · moved ${result.moved} · same ${result.same} · kept ${result.kept}`
+      + `${result.left ? ` · left ${result.left}` : ''}${reasons}`)
+  }
+  return result
+
+  async function shareFolders(): Promise<void> {
     // A folder that does not answer, as a network volume's, is asked no more this time (answered.ts).
     await answered(source, () => mkdir(source, { recursive: true, mode: 0o700 }))
     for (const name of [SESSIONS, ARCHIVED]) {
@@ -107,13 +120,19 @@ export async function shareCodexHistory({ home, source }: { home: string; source
     if (await isLinked(home, source, SESSIONS) && await isLinked(home, source, ARCHIVED)) {
       try { counted(await shareFolder(LOCKS, move, free), result, leave) } catch (error) { leave(errorKind(error)) }
     } else leave('waits')
-  } catch (error) { leave(errorKind(error)) } finally { await move.locks?.release() }
-  if (result.linked || result.moved || result.same || result.kept || result.left) {
-    const reasons = [...why].map(([reason, count]) => ` · ${reason}${count > 1 ? ` ×${count}` : ''}`).join('')
-    console.log(`[accounts] codex history · linked ${result.linked} · moved ${result.moved} · same ${result.same} · kept ${result.kept}`
-      + `${result.left ? ` · left ${result.left}` : ''}${reasons}`)
   }
-  return result
+}
+
+/** Whether Windows takes [path] from another computer: by its name (`\\server\share`), or through a drive mapped to one,
+ *  whose real path names it. The nearest folder of it that is there says, as one not made yet would be made on its drive. */
+export async function onAnotherComputer(path: string, platform: NodeJS.Platform, realOf: (path: string) => Promise<string> = realpath): Promise<boolean> {
+  if (platform !== 'win32') return false
+  if (refusedPath(path, platform)) return true
+  for (let at = path; ; at = dirname(at)) {
+    const real = await answered(at, () => realOf(at)).catch(() => null)
+    if (real !== null) return refusedPath(real, platform)
+    if (dirname(at) === at) return false
+  }
 }
 
 /** Whether each of [home]'s conversation folders is a link already: then it is set up for good, and is a switch's to go to.

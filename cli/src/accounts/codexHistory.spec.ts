@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, sep } from 'node:path'
 import { zstdCompressSync } from 'node:zlib'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { isCodexShared, KEPT, shareCodexHistory, switchable } from './codexHistory.js'
+import { isCodexShared, KEPT, onAnotherComputer, shareCodexHistory, switchable } from './codexHistory.js'
 import { holdWriterLocks, lockedFiles } from './writerLocks.js'
 
 /** The moves that cross a disk, by the end of their source: their rename fails as the system's does then. */
@@ -304,6 +304,20 @@ describe('a System default that is the account\'s own place by another name (#59
     ])
     expect(files(other)).toEqual(['archived_sessions/rollout-2026-11-01T10-00-00-019b0000-0000-7000-8000-000000000001.jsonl'])
   })
+})
+
+// A junction can't lead there, and every conversation would be copied onto it before that is known.
+it('a System default on another computer, by its name or a drive mapped to it, is refused before anything moves, counted', async () => {
+  put(ROLLOUT, lines('a'))
+  expect(await shareCodexHistory({ home, source: '//server/share/.codex' }, { ...free, platform: 'win32' })).toEqual({ linked: 0, moved: 0, same: 0, kept: 0, left: 1 })
+  expect(logged.join('\n')).toMatch(/left 1 · on another computer$/m)
+  expect(files(home)).toEqual([ROLLOUT])
+  const real = (path: string) => async (): Promise<string> => path
+  expect(await Promise.all([
+    onAnotherComputer('Z:\\.codex', 'win32', real('\\\\server\\share\\.codex')),
+    onAnotherComputer('C:\\Users\\a\\.codex', 'win32', real('C:\\Users\\a\\.codex')),
+    onAnotherComputer('//server/share/.codex', 'darwin', real('/server/share/.codex')),
+  ])).toEqual([true, false, false])
 })
 
 it('a switch is offered no Codex account whose conversations are its own still, nor one not there', async () => {
