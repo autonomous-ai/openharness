@@ -207,7 +207,8 @@ agent uses is left for the next start.
     by these same rules: Remove may have taken one off its list meanwhile, and a core from before saved creates the
     prefix rule took. A saved create carries `ownerApp` for Codex's rule; one saved without it is anyone's.
   - A malformed `claudeHome` is dropped to System default, as today. One for another engine or with a grid is still
-    refused.
+    refused, and so is one on a drive that doesn't answer, as Codex's is: the list's look is synchronous, so its drive
+    is asked first.
   - Codex keeps today's rules but for the fallback. For an asker whose home must be listed (anyone but the owner's
     app): an unlisted `codexHome` on a drive that answers starts on System default by the same `listedHomeOr`, not
     `INVALID_CODEX_HOME`; a malformed one, or one on a drive that doesn't answer, is still refused.
