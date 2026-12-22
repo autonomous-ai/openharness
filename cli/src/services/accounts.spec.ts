@@ -128,6 +128,8 @@ const link = (name: string): void => {
 
 /** The daemon's part in a switch, where a case doesn't say otherwise: an idle agent, and everything asked of it is done. */
 const IDLE: Look = { state: 'idle', dialog: null, commands: 0 }
+/** A removal stopped by agents that can't go to System default now, the first of [them] named first (#5895). */
+const staying = (...them: Json[]): Json => ({ error: 'AGENT_STAYS', ...them[0], agents: them })
 const CORE: Pick<AccountsDeps['door'], 'moves' | 'look' | 'settled' | 'rested' | 'closeLimitMenu' | 'waitAtLimitMenu' | 'restart' | 'say' | 'interrupt' | 'toDefault'> = {
   toDefault: async () => 'done',
   moves: async () => true, look: async () => IDLE, settled: async () => IDLE, closeLimitMenu: async () => false, waitAtLimitMenu: async () => false,
@@ -913,7 +915,7 @@ describe('an account', () => {
     const service = started({ rows: async () => [agent('a1', { ...there, active: true }), agent('a1', { ...there, active: false }), agent('a3', { ...there, active: false })],
       door: { ...CORE, look: async () => ({ state: 'working', dialog: null, commands: 0 }), link: async (_engine, path) => ({ path }), usage: async () => null,
         endSignIn: async () => {}, signInStands: async () => 'none', toDefault: async (...asked) => { moved.push(asked); return 'done' } } })
-    expect(await service.ask('accounts_remove', { id: idOf('work') })).toEqual({ error: 'AGENT_STAYS', agentId: 'a1', why: 'working' })
+    expect(await service.ask('accounts_remove', { id: idOf('work') })).toEqual(staying({ agentId: 'a1', why: 'working' }))
     expect(moved).toEqual([])
   })
 
@@ -1006,7 +1008,7 @@ describe('an account removed, with agents on it', () => {
   })
   /** A Claude Code agent on 'work', in its own conversation there. */
   const onWork = (agentId: string, over: Partial<AgentView> = {}): AgentView => {
-    const path = join(folder('work/projects/p'), `${CLAUDE_ID.slice(0, -2)}${agentId.length.toString().padStart(2, '0')}.jsonl`)
+    const path = join(folder('work/projects/p'), `${CLAUDE_ID.slice(0, -2)}${all.length.toString().padStart(2, '0')}.jsonl`)
     writeFileSync(path, `${JSON.stringify({ type: 'user', message: { role: 'user', content: 'go on' } })}\n`)
     const row = { agentId, engine: 'claude', sessionId: basename(path, '.jsonl'), claudeHome: join(places(), 'work'), transcriptPath: path,
       model: null, registeredAt: 1, active: false, frameEpoch: 'core:1', ...over } as AgentView
@@ -1064,10 +1066,22 @@ describe('an account removed, with agents on it', () => {
     doing.set('one', look)
     begin()
     service.tell({ kind: 'running', session: row })
-    expect(await remove()).toEqual({ error: 'AGENT_STAYS', agentId: 'one', ...said })
+    expect(await remove()).toEqual(staying({ agentId: 'one', ...said }))
     expect([restarts, toDefault]).toEqual([[], []])
     expect(await listed()).toContain(idOf('work'))
     expect(people.work).toEqual(signedIn(X))
+  })
+
+  it('every running one that can\'t go now is named, each with its reason, up to 16, and nothing changes', async () => {
+    const rows = Array.from({ length: 18 }, (_, i) => onWork(`r${i}`, { active: true }))
+    doing.set('r0', { state: 'working', dialog: null, commands: 0 })
+    doing.set('r2', { ...IDLE, commands: 1 })
+    for (let i = 3; i < 18; i++) doing.set(`r${i}`, { state: 'draft', dialog: null, commands: 0 })
+    begin()
+    for (const row of rows) service.tell({ kind: 'running', session: row })
+    expect(await remove()).toEqual(staying({ agentId: 'r0', why: 'working' }, { agentId: 'r2', why: 'commands', commands: 1 },
+      ...Array.from({ length: 14 }, (_, i) => ({ agentId: `r${i + 3}`, why: 'draft' }))))
+    expect([restarts, toDefault]).toEqual([[], []])
   })
 
   it('System default signed out: a running one stops it; stopped ones go all the same', async () => {
@@ -1075,7 +1089,7 @@ describe('an account removed, with agents on it', () => {
     const row = onWork('one', { active: true })
     begin()
     service.tell({ kind: 'running', session: row })
-    expect(await remove()).toEqual({ error: 'AGENT_STAYS', agentId: 'one', why: 'signed_out' })
+    expect(await remove()).toEqual(staying({ agentId: 'one', why: 'signed_out' }))
     expect([restarts, toDefault]).toEqual([[], []])
     all = []
     onWork('two')
@@ -1088,7 +1102,7 @@ describe('an account removed, with agents on it', () => {
     const row = onWork('one', { active: true })
     begin({ usage: async () => ({ key: Y, windows: [{ window: 'five_hour', usedPercent: 100, resetsAt, at: Date.now() }] }) })
     service.tell({ kind: 'running', session: row })
-    await soon(async () => expect(await remove()).toEqual({ error: 'AGENT_STAYS', agentId: 'one', why: 'no_room', resetsAt }))
+    await soon(async () => expect(await remove()).toEqual(staying({ agentId: 'one', why: 'no_room', resetsAt })))
     expect(restarts).toEqual([])
   })
 
@@ -1106,7 +1120,7 @@ describe('an account removed, with agents on it', () => {
     const row = onWork('one', { active: true })
     begin({ restart: async ({ row: { agentId } }) => { restarts.push([agentId, null]); return { refused: 'other' } } })
     service.tell({ kind: 'running', session: row })
-    expect(await remove()).toEqual({ error: 'AGENT_STAYS', agentId: 'one', why: 'went_back' })
+    expect(await remove()).toEqual(staying({ agentId: 'one', why: 'went_back' }))
     expect(await listed()).toContain(idOf('work'))
   })
 
@@ -1116,7 +1130,7 @@ describe('an account removed, with agents on it', () => {
     expect(await remove()).toEqual({ error: 'UNSUPPORTED' })
     all = [{ ...row, guest: 'kim@example.invalid' } as AgentView]
     begin()
-    expect(await remove()).toEqual({ error: 'AGENT_STAYS', agentId: 'one', why: 'busy' })
+    expect(await remove()).toEqual(staying({ agentId: 'one', why: 'busy' }))
     expect([restarts, toDefault]).toEqual([[], []])
   })
 
@@ -1130,7 +1144,7 @@ describe('an account removed, with agents on it', () => {
     service.tell({ kind: 'running', session: row })
     expect(await service.ask('accounts_switch', { agentId: 'one', to: idOf('spare') })).toEqual({ state: 'moving' })
     await soon(() => expect(restarts).toHaveLength(1))
-    expect(await remove()).toEqual({ error: 'AGENT_STAYS', agentId: 'one', why: 'busy' })
+    expect(await remove()).toEqual(staying({ agentId: 'one', why: 'busy' }))
     go()
   })
 
@@ -1160,7 +1174,7 @@ describe('an account removed, with agents on it', () => {
       },
     })
     for (const row of [first, second]) service.tell({ kind: 'running', session: row })
-    expect(await remove()).toEqual({ error: 'AGENT_STAYS', agentId: 'second', why })
+    expect(await remove()).toEqual(staying({ agentId: 'second', why }))
     expect(await listed()).toContain(idOf('work'))
   })
 
@@ -1188,7 +1202,7 @@ describe('an account removed, with agents on it', () => {
     writeFileSync(join(home, '.codex', ROLLOUT), `${rollout(CODEX_ID)}${JSON.stringify({ type: 'response_item', payload: { type: 'message', role: 'user' } })}\n`)
     all.push({ agentId: 'codex', engine: 'codex', sessionId: CODEX_ID, codexHome: cx, transcriptPath, registeredAt: 1, active: false } as AgentView)
     begin()
-    expect(await remove('cx')).toEqual({ error: 'AGENT_STAYS', agentId: 'codex', why: 'other_copy' })
+    expect(await remove('cx')).toEqual(staying({ agentId: 'codex', why: 'other_copy' }))
     expect(toDefault).toEqual([])
   })
 

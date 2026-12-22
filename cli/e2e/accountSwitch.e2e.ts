@@ -415,12 +415,32 @@ describe.each<HomeEngine>(['claude', 'codex'])('%s: an account removed, with an 
     const a = await on!.account(engine), agent = await AccountAgent.begin(on!, a), running = agent.engines(), { d } = on!
     agent.send('!until removed')
     await until('the turn', () => agent.said(a, '!until removed') === 1, 30_000, 20)
-    expect(await on!.remove(a)).toEqual({ error: 'AGENT_STAYS', agentId: agent.id, why: 'working' })
+    const kept = { agentId: agent.id, why: 'working' }
+    expect(await on!.remove(a)).toEqual({ error: 'AGENT_STAYS', ...kept, agents: [kept] })
     expect(agent.engines()).toEqual(running)
     expect((await agent.row())[engine === 'claude' ? 'claudeHome' : 'codexHome']).toBe(a.home)
     releaseTurn(d, 'removed', 'the whole answer')
     await until('the turn to end', () => readFileSync(agent.transcript(a)!, 'utf8').includes('the whole answer'), 30_000, 20)
     rmSync(join(d.root, 'removed.release'))
+  })
+})
+
+describe('claude: a home that is no longer listed (#5895)', () => {
+  it('its folder gone, as a removed account\'s is: a stopped agent resumes on System default in the same conversation', async () => {
+    const standard = await on!.systemDefault('claude'), a = await on!.account('claude'), agent = await AccountAgent.begin(on!, a)
+    const { client } = on!, from = on!.d.log().length
+    expect((await client.request('agent_delete', { agentId: agent.id }, 60_000)).error).toBeUndefined()
+    await until('the agent to stop', async () => (await agent.row())?.status === 'stopped', 60_000, 50)
+    // Only ever a folder of this test's own home.
+    expect(a.home!.startsWith(`${on!.d.env.HOME!}/`)).toBe(true)
+    rmSync(a.home!, { recursive: true })
+    const resumed = await client.request('agent_resume', { agentId: agent.id }, 90_000)
+    expect(resumed.error, JSON.stringify(resumed)).toBeUndefined()
+    await agent.bound(from)
+    expect((await agent.row()).claudeHome).toBeNull()
+    await agent.turn('after it')
+    expect([agent.said(standard, 'before the limit'), agent.said(standard, 'after it')]).toEqual([1, 1])
+    expect(on!.d.log().slice(from)).toContain(`[resume] ${sid(agent.id)} · home · not listed · System default`)
   })
 })
 
