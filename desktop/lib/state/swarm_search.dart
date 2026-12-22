@@ -2166,8 +2166,13 @@ class SwarmSearchController extends ChangeNotifier {
               ? 'Not supported by this harness'
               : profile?.why != null
               ? profile!.why!
-              : profile?.usedPercent != null
-              ? '${percentUsed(profile!.usedPercent!)} used'
+              : profile != null &&
+                    (profile.paused || profile.usedPercent != null)
+              ? [
+                  if (profile.paused) kPaused,
+                  if (profile.usedPercent case final used?)
+                    '${percentUsed(used)} used',
+                ].join(' · ')
               : isCurrent
               ? 'Current agent'
               : engine.id == 'opencode'

@@ -7,7 +7,13 @@ import '../accounts/accounts_models.dart';
 /// what makes it work for a remote machine too. No credentials are copied, and the path is never shown: a person picks
 /// the account by its name ([accountFolders]), and the agent starts in its folder.
 class LocalCodexProfile {
-  const LocalCodexProfile(this.path, this.label, {this.id, this.why});
+  const LocalCodexProfile(
+    this.path,
+    this.label, {
+    this.id,
+    this.why,
+    this.paused = false,
+  });
 
   final String path;
   final String label;
@@ -17,6 +23,12 @@ class LocalCodexProfile {
 
   /// Why nobody can pick the account now ([unusableLine]): offered greyed with it, never picked. Null: it can be.
   final String? why;
+
+  /// The person paused it: kept off every next account, never off their own pick, so it is offered as any other (#5904).
+  final bool paused;
+
+  /// What its row says beside its name: [why] nobody can pick it, else Paused, as Settings ▸ Accounts says it.
+  String? get note => why ?? (paused ? kPaused : null);
 
   factory LocalCodexProfile.fromJson(Map<String, dynamic> json) =>
       LocalCodexProfile(
@@ -47,6 +59,7 @@ List<LocalCodexProfile> accountFolders(
                 accountName(account),
                 id: account.id,
                 why: unusableLine(account),
+                paused: account.paused,
               ),
   ];
 }

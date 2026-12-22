@@ -52,6 +52,9 @@ class _Daemon extends WsConn {
   /// Work is one of the computer's accounts: false once it was removed.
   bool workListed = true;
 
+  /// Work was paused in Settings ▸ Accounts.
+  bool workPaused = false;
+
   /// Personal was added, with its folder; Spare too, which the folder list doesn't have.
   bool personal = false, spare = false;
 
@@ -117,6 +120,7 @@ class _Daemon extends WsConn {
                     'number': 1,
                     'name': 'Work',
                     'state': workState,
+                    if (workPaused) 'paused': true,
                   },
                 if (personal)
                   {
@@ -423,6 +427,47 @@ void main() {
     await tester.tap(_create);
     await tester.pumpAndSettle();
     expect(daemon.created.single.keys, isNot(contains('codexHome')));
+  });
+
+  // A paused account is kept off every next account, never off the person's own pick (#5904): it is offered and
+  // picked, and says Paused, as its row in Settings ▸ Accounts does.
+  testWidgets(
+    'New Harness says a paused Codex account is Paused, and picks it',
+    (tester) async {
+      daemon.workPaused = true;
+      final box = NewHarnessController(
+        app,
+        machineId: 'm',
+        engine: 'codex',
+        folder: '/work',
+      )..useDesktopChoices(true);
+      addTearDown(box.dispose);
+      await _openNewHarness(tester, box);
+      expect(find.text('Paused'), findsOneWidget);
+      await tester.tap(find.text('Work'));
+      await tester.pumpAndSettle();
+      expect(box.profileLabel, 'Work');
+      await startHarness(tester);
+      await tester.pumpAndSettle();
+      expect(daemon.created.single['codexHome'], _work);
+    },
+  );
+
+  testWidgets('New agent says a paused Codex account is Paused, and picks it', (
+    tester,
+  ) async {
+    daemon.workPaused = true;
+    await _openNewAgent(tester, app);
+    await tester.ensureVisible(_accountField);
+    await tester.tap(_accountField);
+    await tester.pumpAndSettle();
+    expect(find.text('Paused'), findsOneWidget);
+    await tester.tap(find.text('Work'));
+    await tester.pumpAndSettle();
+    expect(find.text('Account: Work'), findsOneWidget);
+    await tester.tap(_create);
+    await tester.pumpAndSettle();
+    expect(daemon.created.single['codexHome'], _work);
   });
 
   // Nor one whose folder is gone: greyed as Settings and the Models menu grey an account nobody can use, with their why.
