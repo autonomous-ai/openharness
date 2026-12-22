@@ -44,7 +44,11 @@ vi.mock('../agentClient/daemon.js', async (original) => ({
 // The computer's own processes say nothing of made-up agents.
 vi.mock('../accounts/holders.js', () => ({ isHeldElsewhere: () => real.elsewhere() }))
 // The automatic setting's own read is accounts/setting.spec.ts: here no daemon of anybody's is asked, only which port would be.
-vi.mock('../accounts/setting.js', () => ({ readSwitchAccounts: ({ port, headers }: { port: number; headers(): Record<string, string> }) => async () => {
+vi.mock('../accounts/setting.js', () => ({ writeSwitchAccounts: ({ port, headers }: { port: number; headers(): Record<string, string> }) => async () => {
+  real.settingPorts.push(port)
+  expect(headers()).toEqual(expect.any(Object))
+  return 'not here'
+}, readSwitchAccounts: ({ port, headers }: { port: number; headers(): Record<string, string> }) => async () => {
   real.settingPorts.push(port)
   expect(headers()).toEqual(expect.any(Object))
   return false
@@ -66,6 +70,8 @@ let root = '', home = '', now = NOW
 let switchOn = false
 /** How many times the service asked for the automatic setting: each ask is a look at the account, through the gateway. */
 let settingAsks = 0
+/** What `harness settings switch-accounts` had the service write to the account, and why the next one is not written. */
+let settingWrites: boolean[] = [], writeRefusal: string | null = null
 /** A case's own: whether it has ended, how often its service reached past that, by a part, a call back or a line, and how
  *  often such a part threw [CaseOver] (#5855). */
 interface Case { over: boolean; late: number; thrown: number }
@@ -92,7 +98,7 @@ beforeEach(() => {
   mkdirSync(home); mkdirSync(join(root, 'data'), { mode: 0o700 })
   own = { over: false, late: 0, thrown: 0 }
   turns = NONE_FOLLOWED
-  now = NOW; switchOn = false; settingAsks = 0; logged = []; counted = []; real.elsewhere = async () => false; people = {}; usage = {}; asked = []; usageAsked = []; stands = 'none'
+  now = NOW; switchOn = false; settingAsks = 0; settingWrites = []; writeRefusal = null; logged = []; counted = []; real.elsewhere = async () => false; people = {}; usage = {}; asked = []; usageAsked = []; stands = 'none'
   other = { sent: [], answer: null }
   for (const level of LEVELS) vi.spyOn(console, level).mockImplementation((...line) => { if (!isLate()) logged.push(line.map(String).join(' ')) })
 })
@@ -239,6 +245,12 @@ function started(over: Partial<AccountsDeps> = {}, machineId = '', put?: CoreApi
     } }),
     guarded(mine, {
       home, now: () => now, env: async () => ({ PATH: '' }), shellAnswers: async () => true, switchAccounts: async () => { settingAsks++; return switchOn },
+      writeSwitchAccounts: async (on) => {
+        if (writeRefusal) return writeRefusal
+        settingWrites.push(on)
+        switchOn = on
+        return null
+      },
       identities: { read: async (account, fresh = false) => {
         asked.push([nameOf(account), fresh])
         return people[nameOf(account)] ?? { state: 'out' }
@@ -511,6 +523,23 @@ describe('where new agents start', () => {
       await list(service)
       return service
     }
+
+    it('is written for harness settings switch-accounts: to the account, and an agent\'s yes is logged, not its name (#5953)', async () => {
+      const service = await two(false)
+      expect(await service.ask('accounts_update', { action: 'automatic', enabled: true, byAgent: 'SECRET-NAME-MARKER' })).toEqual({ automatic: true })
+      expect(await service.ask('accounts_update', { action: 'automatic', enabled: false })).toEqual({ automatic: false })
+      expect(settingWrites).toEqual([true, false])
+      expect(logged.filter((line) => line.includes('automatic switch'))).toEqual(['[accounts] automatic switch on by an agent, which says the person said yes'])
+      expect(logged.join('\n')).not.toContain('SECRET-NAME-MARKER')
+    })
+
+    it('says why the setting was not written, and refuses what is no on or off', async () => {
+      const service = await two(false)
+      writeRefusal = 'Sign in to Harness to change this.'
+      expect(await service.ask('accounts_update', { action: 'automatic', enabled: true })).toEqual({ error: 'NOT_WRITTEN', message: 'Sign in to Harness to change this.' })
+      expect(await service.ask('accounts_update', { action: 'automatic', enabled: 'yes' })).toEqual({ error: 'INVALID_REQUEST' })
+      expect(settingWrites).toEqual([])
+    })
 
     // Each ask is a look at the account, which wakes the gateway: a computer that never meets a limit never pays for it.
     it('is not asked as the service starts, nor as accounts are read and agents start with no limit anywhere; a limit asks it', async () => {
@@ -799,6 +828,15 @@ describe('its own parts', () => {
     expect(answer.engines.map((engine: Json) => rows(engine, 'state').flat())).toEqual([['apiKey', 'apiKey', 'out'], ['apiKey']])
     expect(real.status).toBe(1)
     expect(real.asked).toContain('studio accounts_sync')
+  })
+
+  it("write the automatic setting through this computer's daemon, and say why it was not", async () => {
+    real.settingPorts = []
+    const requests = startAccounts(fakeCore({ dataDir: join(root, 'data'), daemon: { machineId: () => '' } }), {
+      home, now: () => now, identities: { read: async () => ({ state: 'out' }) },
+    })
+    expect(await requests.accounts_update!({ action: 'automatic', enabled: true }, HERE)).toEqual({ error: 'NOT_WRITTEN', message: 'not here' })
+    expect(real.settingPorts).toEqual([expect.any(Number)])
   })
 
   it("ask this computer's daemon for the automatic setting at a limit, and not before", async () => {
