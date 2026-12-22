@@ -19,6 +19,7 @@ import { atomicWriteFileAsync } from '../lib/secureState.js'
 import { errorKind } from '../lib/log.js'
 import { answered } from './answered.js'
 import { hashOf, linesFrom, onceFree, sameFor } from './files.js'
+import { anotherName, overlapping } from './samePlace.js'
 
 /** Claude Code's history, at the top of its folder. Not `sessions`. The links on Windows are the one kind the core's walk
  *  follows, so the list is the core's (engines/kit/claudeHistoryLink.ts). */
@@ -34,6 +35,8 @@ const INDEX = 'MEMORY.md'
 /** Names tried beside a memory of the same name: `<name>.<account>.md`, then `.2` and on. */
 const BESIDE_MAX = 9
 const LINK_REFUSED = new Set(['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'EMLINK', 'EXDEV'])
+/** Why a folder stays as it is: System default's is the account's own place by another name (samePlace.ts). */
+const SAME_PLACE = 'same place'
 
 export interface HistoryShare { linked: number; moved: number; kept: number; left: number }
 
@@ -57,12 +60,16 @@ export async function shareHistory({ home, source, number }: { home: string; sou
   try {
     // A folder that does not answer, as a network volume's, is asked no more this time (answered.ts).
     await answered(source, () => mkdir(source, { recursive: true, mode: 0o700 }))
-    for (const name of HISTORY_FOLDERS) {
-      try { counted(await mergeInto(join(home, name), join(source, name), merge), result, leave) }
+    // An account's folder that is System default's, or inside it or around it, is its history already (#5934).
+    if (await overlapping(home, source)) leave(SAME_PLACE)
+    else {
+      for (const name of HISTORY_FOLDERS) {
+        try { counted(await mergeInto(join(home, name), join(source, name), merge), result, leave) }
+        catch (error) { leave(errorKind(error)) }
+      }
+      try { counted(await sharePrompts(home, source), result, leave) }
       catch (error) { leave(errorKind(error)) }
     }
-    try { counted(await sharePrompts(home, source), result, leave) }
-    catch (error) { leave(errorKind(error)) }
   } catch (error) { leave(errorKind(error)) }
   if (result.linked || result.moved || result.kept || result.left) {
     const reasons = [...why].map(([reason, count]) => ` · ${reason}${count > 1 ? ` ×${count}` : ''}`).join('')
@@ -104,7 +111,12 @@ async function mergeInto(own: string, shared: string, merge: Merge): Promise<Out
   // Paths below are said from the top of the engine's folder: `projects/<project>/memory/<name>`.
   const top = basename(shared)
   const device = (await stat(shared, { bigint: true })).dev
-  for (const waiting of await mergingBeside(own)) {
+  const besides = await mergingBeside(own), there = await present(own)
+  // System default's a link or a mount into what would move: each file would be found there already, by its only name.
+  for (const place of [dirname(own), ...besides, ...there && !there.isSymbolicLink() ? [own] : []]) {
+    if (await overlapping(place, shared)) return SAME_PLACE
+  }
+  for (const waiting of besides) {
     // System default moved to another disk since: it goes back to being the account's own, whole.
     if ((await stat(waiting, { bigint: true })).dev !== device) {
       if (!await present(own)) await moveAside(waiting, own)
@@ -112,7 +124,6 @@ async function mergeInto(own: string, shared: string, merge: Merge): Promise<Out
     }
     await drain(waiting, shared, merge, top)
   }
-  const there = await present(own)
   if (there?.isSymbolicLink()) return await sameTarget(own, shared) ? 'unchanged' : 'its own link'
   if (there && !there.isDirectory()) return 'not a folder'
   let waiting: string | undefined
@@ -204,8 +215,9 @@ async function drain(from: string, to: string, merge: Merge, under = ''): Promis
 
 /** A file of the account's beside one of System default's of the same name. */
 async function settle(at: string, into: string, item: BigIntStats, existing: BigIntStats, merge: Merge, path: string): Promise<void> {
-  // The same file already, by a second name.
-  if (sameFile(item, existing)) return void await unlink(at)
+  // The same file already, by a second name. Only a name of its own in System default's goes: one reached through a link to
+  // this folder is this one.
+  if (sameFile(item, existing)) return void (await anotherName(at, into) ? await unlink(at) : merge.held(SAME_PLACE))
   if (isMemory(path)) {
     await joinMemory(at, dirname(into), basename(path), merge.number)
     merge.result.moved++
@@ -266,6 +278,7 @@ async function sharePrompts(home: string, source: string): Promise<Outcome> {
     // Its old link, to a file put in the shared one's place since: what it holds was taken out there, and stays out.
     replaced = identity(there) === await linkRecord(home)
   }
+  if (there && await overlapping(own, shared)) return SAME_PLACE
   let waiting: string | undefined
   if (there) {
     waiting = await free(`${own}${replaced ? '.harness-replaced' : MERGING}`)
