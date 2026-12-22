@@ -2104,6 +2104,14 @@ describe('an agent that stops at its limit', () => {
         expect(last()).toEqual(THIRD())
       })
 
+      it('the offered one was paused on another computer, which put only that: its line offers the next one (#5999)', async () => {
+        await offeredOne(reads())
+        expect(last()).toEqual(offered())
+        await service.ask('accounts_sync', { at: Date.now(), shared: [record(Y, null, { paused: { value: true, at: Date.now() } })] }, AWAY)
+        await soon(() => expect(last()).toEqual(THIRD()))
+        stays()
+      })
+
       it.each([['here', HERE], ['another computer of the person\'s', AWAY]])('the order was changed before the tap, from %s: its line offers the new one, which a tap takes', async (_, asker) => {
         const id = await offeredOne(reads())
         expect(last()).toEqual(offered())
@@ -4101,5 +4109,69 @@ describe('a part that fails', () => {
     await list(service)
     await service.ask('accounts_update', { engine: 'claude', action: 'rename', id: account.id, name: 'Secretname' })
     expect(logged.join('\n')).not.toMatch(/example|Secretname|accounts-service-/i)
+  })
+})
+
+// An idle computer with a Codex agent stopped at its limit, and Codex's status runs hung, looked at both Codex folders' sign-ins
+// every 32-37 s all night (#5999). Its open choice is made again, and every sign-in it needs read again, each time the service
+// is touched, though nothing about any account was heard: the agent's row seen again, or another computer's limits that are
+// already here. A choice is to be made again only when something new comes.
+describe('an open choice, on an idle computer whose Codex sign-ins can\'t be read (#5999)', () => {
+  const STOPPED_AT = Date.parse('2026-12-18T03:51:27.111Z')
+  /** Codex's own refusal at its five-hour limit, as if written at [at]. */
+  const refusedByCodex = (at: number): string => {
+    const by = Math.floor((at - STOPPED_AT) / 1000)
+    return readFileSync(new URL('../accounts/__fixtures__/stops/codex-five-hour.jsonl', import.meta.url), 'utf8').split('\n').filter(Boolean).map((line) => {
+      const row = JSON.parse(line)
+      row.timestamp = new Date(Date.parse(row.timestamp) + by * 1000).toISOString()
+      for (const field of ['started_at', 'completed_at']) if (typeof row.payload[field] === 'number') row.payload[field] += by
+      for (const window of ['primary', 'secondary']) if (row.payload.rate_limits?.[window]) row.payload.rate_limits[window].resets_at += by
+      return `${JSON.stringify(row)}\n`
+    }).join('')
+  }
+  const limit = { engine: 'claude', key: W, window: 'five_hour', until: Date.now() + 2 * HOUR, hitAt: Date.now() }
+  const sync = (service: Service) => service.ask('accounts_sync', { at: now, cooldowns: [limit] }, AWAY)
+
+  it.each<[string, (service: Service, row: AgentView) => unknown]>([
+    ['its agent\'s row, seen again', (service, session) => { service.tell({ kind: 'running', session }) }],
+    ['a limit another computer told before', (service) => sync(service)],
+  ])('reads no sign-in again by %s every 30 s for 10 minutes', async (_, touch) => {
+    switchOn = true
+    now = Date.now()
+    folder('.codex')
+    const second = join(harnessPath('codex-profiles', home), 'second')
+    mkdirSync(second, { recursive: true })
+    linkCodexProfile(second)
+    onTestFinished(() => { rmSync(CODEX_LINKED, { force: true }) })
+    // Known as the agent stopped: then neither folder can be told.
+    people = { 'codex default': signedIn(X), second: { state: 'unknown' } }
+    const path = join(home, '.codex', 'sessions', '2026', '12', '18', `${SESSION}.jsonl`)
+    mkdirSync(dirname(path), { recursive: true })
+    writeFileSync(path, refusedByCodex(now))
+    // A title of its own each time, as a look whose view changed.
+    const row = (step: number): AgentView => ({
+      agentId: 'cx', engine: 'codex', sessionId: SESSION, codexHome: join(home, '.codex'), claudeHome: null, model: null,
+      transcriptPath: path, registeredAt: 1, active: true, frameEpoch: 'core:1', title: `${step}`,
+    }) as AgentView
+    const service = started()
+    service.tell({ kind: 'running', session: row(0) })
+    await vi.waitFor(() => expect(service.published).toEqual([['cx', { accountState: expect.objectContaining({ show: 'choice' }) }]]), { timeout: 10_000 })
+    // Its limit is news: the choice is made again, and reads both folders.
+    const both = [['codex default', false], ['second', false]]
+    asked = []
+    await sync(service)
+    await vi.waitFor(() => expect(asked).toEqual(both), { timeout: 10_000 })
+    people['codex default'] = { state: 'unknown' }
+    asked = []
+    for (let step = 1; step <= 20; step++) {
+      now += 30_000
+      await touch(service, row(step))
+    }
+    expect(asked).toEqual([])
+    // A choice of an engine is made after all that one began before it: what the touches began is read before this limit's.
+    await service.ask('accounts_sync', { at: now, cooldowns: [{ ...limit, key: Y }] }, AWAY)
+    await vi.waitFor(() => expect(asked.length).toBeGreaterThanOrEqual(both.length), { timeout: 10_000 })
+    expect(asked).toEqual(both)
+    expect(service.published).toHaveLength(1)
   })
 })
