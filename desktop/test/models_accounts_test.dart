@@ -976,13 +976,37 @@ void main() {
           _account('unsure', number: 4, name: 'Far', state: 'unknown'),
         ]),
       );
+      // The same sign-in in another folder is another account, which the pane can go to (#5893).
       for (final account in ['api', 'same', 'gone', 'unsure']) {
         await window.tap(window.row(account));
         expect(window.buttons, [
-          if (account == 'unsure') 'Switch this pane',
+          if (account == 'same' || account == 'unsure') 'Switch this pane',
           'Refresh',
         ], reason: account);
       }
+    });
+
+    // An added account with System default's sign-in: its pane leaves it, so the account can be removed (#5893).
+    testWidgets('a pane on an added account goes to System default of the same sign-in', (
+      tester,
+    ) async {
+      final studio = _Computer('studio', [
+        _account('default', used: 20, key: 'ada'),
+        _account('work', number: 1, name: 'Work', used: 20, key: 'ada'),
+      ]);
+      final window = _Window(tester, [studio]);
+      await window.openAgent(studio, account: 'work');
+      await window.show();
+      await window.openChip();
+      await window.tap(window.row('default'));
+      expect(window.buttons, ['Switch this pane', 'Refresh']);
+      await window.tap(window.button('Switch this pane'));
+      expect(studio.asked, [
+        [
+          'accounts_switch',
+          {'agentId': 'a1', 'to': _id('default')},
+        ],
+      ]);
     });
 
     testWidgets('a pane on another computer is switched there', (tester) async {

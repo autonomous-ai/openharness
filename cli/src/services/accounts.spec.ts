@@ -2059,6 +2059,33 @@ describe('an agent that stops at its limit', () => {
       expect(await choices(service)).toEqual([])
     })
 
+    // An added account with System default's sign-in: its agents leave it, by name or by the Desktop's pick, so it can be
+    // removed (#5893). The one it is on is its folder, not its login.
+    it.each([
+      // As `harness switch <agent> --account 'System default'` asks it, from a terminal.
+      ['by its label', () => service.ask('accounts_switch', { agentId: 'one', label: 'System default', by: 'tap' })],
+      ['picked in an app', () => pick({ to: idOf('claude default') })],
+    ])('to another account of the same sign-in moves it %s, and the account it left can be removed', async (_, ask) => {
+      writeFileSync(path, 'hello\n')
+      people = { 'claude default': signedIn(X), work: signedIn(X), spare: signedIn(Y) }
+      usage = { 'claude default': { key: X, windows: [room(20)] }, work: { key: X, windows: [room(20)] }, spare: { key: Y, windows: [room(20)] } }
+      begin().tell({ kind: 'running', session: agent })
+      expect(await service.ask('accounts_remove', { id: idOf('work') })).toEqual({ error: 'IN_USE', agents: ['one'] })
+      expect(await ask()).toMatchObject({ state: expect.stringMatching(/^(moving|done)$/) })
+      await isMoved()
+      expect(restarts.map(({ home: to, sessionId }) => [to, sessionId])).toEqual([[null, SESSION]])
+      expect(readFileSync(join(home, '.claude', 'projects', 'p', `${SESSION}.jsonl`), 'utf8')).toBe('hello\n')
+      // No agent holds it now: what is left is its sign-out, which the fake engine of accountSwitch.e2e.ts answers.
+      expect(await service.ask('accounts_remove', { id: idOf('work') })).not.toMatchObject({ error: 'IN_USE' })
+    })
+
+    it('to another account of the same sign-in, at its limit, is refused: the limit is the login\'s', async () => {
+      people = { 'claude default': signedIn(X), work: signedIn(X), spare: signedIn(Y) }
+      await offeredOne()
+      expect(await pick({ to: idOf('claude default') })).toEqual({ error: 'REFUSED', why: 'no_room', resetsAt: resets() })
+      expect(restarts).toEqual([])
+    })
+
     it('an account that an agent is on its way to is in use', async () => {
       let go!: () => void
       const open = new Promise<void>((resolve) => { go = resolve })
