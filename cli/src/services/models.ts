@@ -421,7 +421,7 @@ export function launchTargetRequests(core: CoreApi): ServiceRequests {
       try {
         const { profiles } = await listCodexProfiles(observed)
         const defaultHome = defaultCodexHome()
-        // Each account's one id (the default's is shared with the machine report); the default is marked, as Claude's is.
+        // Each account's one id, as the accounts and the apps name it; the default is marked, as Claude's is.
         return { profiles: profiles.map((p) => p.path === defaultHome
           ? { ...p, id: profileId('codex', 'default'), default: true } : { ...p, id: profileId('codex', p.path) }) }
       } catch {

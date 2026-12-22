@@ -38,9 +38,9 @@ const CONTROL_CHARS_RE = /[\x00-\x1f\x7f]/
 const ORCA_HOME_RE = /\/claude-profiles\/([0-9a-f][0-9a-f-]*)\/home$/i
 
 /**
- * Opaque: no path or account name leaves the computer through it. The Desktop and the phone compute the same from a folder an
- * agent reports, with no machine id (engines/__fixtures__/account-id-vectors.json), so it is scoped by its computer wherever
- * it is used (#5962).
+ * Opaque: no path or account name leaves the computer through it. It holds no machine id, as every place that uses it names
+ * its computer beside it, so the Desktop and the phone compute the same from a folder an agent reports
+ * (engines/__fixtures__/account-id-vectors.json, #5962).
  */
 export function profileId(engine: 'claude' | 'codex', pathOrDefault: string): string {
   return createHash('sha256').update(`:${engine}:${pathOrDefault}`).digest('hex').slice(0, 16)
