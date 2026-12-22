@@ -5,6 +5,7 @@ import {
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { harnessRoot } from '../config/harnessHome.js'
+import { ADDING } from '../lib/addingAccount.js'
 import { LINKED_FILE as CLAUDE_LINKED, profileId } from '../lib/claudeHomes.js'
 import { linkClaudeProfile } from '../lib/claudeProfiles.js'
 import { LINKED_FILE as CODEX_LINKED } from '../lib/codexHomes.js'
@@ -639,12 +640,12 @@ describe('numbers', () => {
     expect(rows(store)).toEqual([['default', null, null], ['a', null, 1], ['b', 'Work', 2], ['c', null, 3], ['d', null, 4]])
   })
 
-  it('a folder never signed in has its name, place and number again when it is linked again', async () => {
+  it('a folder never signed in is a new one when it is linked again: no name, the next number, last', async () => {
     const store = await started('a', 'b')
     await store.rename(id(store, 'a'), 'Work')
     await store.remove(id(store, 'a'))
     await store.add('claude', join(home, 'a'))
-    expect(rows(store)).toEqual([['default', null, null], ['a', 'Work', 1], ['b', null, 2]])
+    expect(rows(store)).toEqual([['default', null, null], ['b', null, 2], ['a', null, 3]])
   })
 
   it('the next is past the highest of the accounts other computers have too, and stands last', async () => {
@@ -661,6 +662,75 @@ describe('numbers', () => {
     const before = written()
     await expect(store.add('claude', join(home, 'nowhere'))).rejects.toThrow('not there')
     expect(written()).toBe(before)
+  })
+})
+
+// A removed account's folder goes, and the next account Harness makes takes its path (#5896).
+describe('a removed folder', () => {
+  /** A folder Harness made for an account, linked. */
+  const made = (name: string): string => {
+    const path = join(harnessRoot('data', home), 'claude-profiles', name)
+    mkdirSync(path, { recursive: true })
+    link('claude', path)
+    return path
+  }
+
+  it('forget drops a removed record, and its account row stays', async () => {
+    const store = await started('a', 'b')
+    const [a, b] = [id(store, 'a'), id(store, 'b')]
+    await store.setKey(a, W)
+    await store.rename(a, 'Work')
+    await store.rename(b, 'Mine')
+    await store.remove(a); await store.remove(b)
+    for (const each of [a, b, defaultId()]) await store.forget(each)
+    for (const each of [a, b]) expect(readFileSync(file(), 'utf8')).not.toContain(each)
+    for (const each of [store, opened()]) {
+      expect(each.removedFolders()).toEqual([])
+      expect(rows(each)).toEqual([['default', null, null]])
+      expect(each.known('claude', W)).toEqual({ name: 'Work', number: 1 })
+    }
+  })
+
+  it("add at a removed record's path is a new account: adding, no key, no login", async () => {
+    const path = made('1')
+    const store = await started('b')
+    const a = id(store, '1')
+    await store.setKey(a, W)
+    await store.rename(a, 'Work')
+    await store.remove(a)
+    // Its folder deleted, and the next account made in its place, marked until somebody signs in.
+    rmSync(path, { recursive: true })
+    mkdirSync(path)
+    writeFileSync(join(path, ADDING), '')
+    const fresh = { id: a, engine: 'claude', home: path, name: null, made: true, key: null, number: 3, adding: true }
+    expect(await store.add('claude', path)).toEqual(fresh)
+    const again = opened()
+    await again.look()
+    for (const each of [store, again]) {
+      expect(each.list('claude').find((account) => account.id === a)).toEqual(fresh)
+      expect(each.removedFolders()).toEqual([])
+      expect(each.known('claude', W)).toEqual({ name: 'Work', number: 1 })
+    }
+    expect(readAccountKeys(data)[a]).toBeUndefined()
+  })
+
+  it('removedFolders lists the records marked removed, and only those, with made and linked', async () => {
+    const path = made('1')
+    link('codex', folder('x'))
+    const store = await started('a', 'b')
+    const [m, a, x] = [id(store, '1'), id(store, 'a'), id(store, 'x', 'codex')]
+    for (const each of [m, a, x]) await store.remove(each)
+    const removed = (linked: boolean) => [
+      { id: m, engine: 'claude', home: path, made: true, linked: true },
+      { id: a, engine: 'claude', home: join(home, 'a'), made: false, linked },
+      { id: x, engine: 'codex', home: join(home, 'x'), made: false, linked: true },
+    ]
+    expect(store.removedFolders()).toEqual(removed(true))
+    // The person's folder off its list, and the made one gone while its path is still on it.
+    writeFileSync(CLAUDE_LINKED, JSON.stringify([path, join(home, 'b')]))
+    rmSync(path, { recursive: true })
+    await store.look()
+    for (const each of [store, opened()]) expect(each.removedFolders()).toEqual(removed(false))
   })
 })
 
