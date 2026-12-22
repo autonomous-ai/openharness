@@ -144,6 +144,8 @@ void main() {
 
   /// Whatever a request set off has come, its answer among them.
   Future<void> tapAndWait(WidgetTester tester, Finder finder) async {
+    // The automatic switch and each engine's Add account make the page taller than the screen.
+    await tester.ensureVisible(finder);
     await tester.tap(finder);
     await frames(tester);
   }

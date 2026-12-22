@@ -70,7 +70,12 @@ class _Fixture {
     await pumpEventQueue();
   }
 
-  int lists() => asked.where((each) => each.type == 'accounts_list').length;
+  /// The lists asked for; not the counts of agents still moving (`{left: true}`), which an agent's frame asks.
+  int lists() => asked
+      .where(
+        (each) => each.type == 'accounts_list' && each.payload['left'] != true,
+      )
+      .length;
 
   void frame(Json? state, {String machine = 'm', String agent = 'b'}) {
     final read = AgentAccountState.read(state);
