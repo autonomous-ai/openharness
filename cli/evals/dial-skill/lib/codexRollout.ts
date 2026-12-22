@@ -75,7 +75,9 @@ export interface ExecRead {
   error: string | null
   limited: boolean
   rejected: boolean
-  /** It ended in an error, and in none of the words of a limit or a rejected login. */
+  /** It ended in an error that says only that the network was away. */
+  offline: boolean
+  /** It ended in an error, and in none of the words of a limit, a rejected login or a network away. */
   unknown: boolean
   completed: boolean
 }
@@ -90,6 +92,8 @@ const REROUTED = /^model rerouted:(?: \S+ -> (\S+) \()?/
 // 0.172.0's own texts: protocol/src/error.rs, login/src/auth/manager.rs.
 const LIMITED = /hit your usage limit|workspace is out of credits|hit your spend cap set|Quota exceeded|has reached its spend limit|with your ChatGPT plan, upgrade to/i
 const REJECTED = /access token could not be refreshed|sign in again|401 Unauthorized/i
+// 0.172.0's own texts: its other ends of routing discovery (cancelled, 401 and the rest) are no lost network.
+const OFFLINE = /workspace routing discovery (?:failed|timed out)/
 /** What an async tool answers once the person was shown it. */
 const ACCEPTED = '{"accepted":true}'
 /** What Codex says of a script that runs no more, and of one that goes on: the model's `wait` for that is told its end. */
@@ -369,7 +373,7 @@ export function rolloutFault(r: RolloutRead, e: Expected): Fault | null {
 }
 
 export function readExec(jsonl: string): ExecRead {
-  const read: ExecRead = { thread: null, served: null, error: null, limited: false, rejected: false, unknown: false, completed: false }
+  const read: ExecRead = { thread: null, served: null, error: null, limited: false, rejected: false, offline: false, unknown: false, completed: false }
   for (const event of objectsIn(jsonl).objects) {
     const item = object(event.item)
     if (event.type === 'thread.started') read.thread ??= text(event.thread_id)
@@ -385,7 +389,8 @@ export function readExec(jsonl: string): ExecRead {
   }
   // What a turn that was whole said is what Codex tried again after (codex-rs/core/src/responses_retry.rs at rust-v0.172.0).
   if (read.completed) return { ...read, limited: false, rejected: false }
-  return { ...read, unknown: read.error !== null && !read.limited && !read.rejected }
+  const offline = read.error !== null && OFFLINE.test(read.error)
+  return { ...read, offline, unknown: read.error !== null && !read.limited && !read.rejected && !offline }
 }
 
 /** One exec, its stream and its rollout together. Only a turn that ended in both, and has no fault, is `ok`. */
