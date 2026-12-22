@@ -34,7 +34,8 @@ class NewAgentDraft {
     this.placeholder,
     this.git,
     this.gitFolder,
-    this.codexProfile,
+    this.codexAccount,
+    this.codexAccountPicked = false,
     this.model,
     this.task,
   });
@@ -66,7 +67,10 @@ class NewAgentDraft {
   final GitProjectInfo? git;
   final String? gitFolder;
 
-  final LocalCodexProfile? codexProfile;
+  /// The Codex account picked, by its folder; null with [codexAccountPicked] is System default. Checked again as the form
+  /// opens, as it may have been signed out or removed since.
+  final LocalCodexProfile? codexAccount;
+  final bool codexAccountPicked;
   final GridModel? model;
 }
 

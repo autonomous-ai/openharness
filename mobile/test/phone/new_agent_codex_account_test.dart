@@ -277,8 +277,9 @@ void main() {
     String line,
   ) async {
     expect(find.text(line), findsWidgets);
-    expect(find.text('Choose an account'), findsOneWidget);
-    expect(await start(tester, conn), isNull);
+    await tapInView(tester, find.text('Choose an account'));
+    await frames(tester, count: 20);
+    expect(conn.payloads['agent_create'], isNull);
     expect(find.text('Account'), findsOneWidget);
     expect(find.text(line), findsWidgets);
   }
@@ -325,7 +326,8 @@ void main() {
       engine: 'codex',
       permissionMode: 'default',
       folder: '/code/web',
-      codexProfile: LocalCodexProfile('/made/up/work', 'Work', id: 'work'),
+      codexAccount: LocalCodexProfile('/made/up/work', 'Work', id: 'work'),
+      codexAccountPicked: true,
     );
     final (:app, :conn) = await openNew(tester);
     expect(accountRow(tester).value, 'Work');

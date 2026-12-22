@@ -388,8 +388,8 @@ class _NewAgentPageState extends State<NewAgentPage> {
     _placeholder = draft.placeholder;
     _git = draft.git;
     _gitFolder = draft.gitFolder;
-    _codexAccount = draft.codexProfile;
-    _codexAccountPicked = _codexAccount != null;
+    _codexAccount = draft.codexAccount;
+    _codexAccountPicked = draft.codexAccountPicked;
     _model = draft.model;
     _task.text = draft.task ?? '';
   }
@@ -424,7 +424,8 @@ class _NewAgentPageState extends State<NewAgentPage> {
       // Only an answer is kept. A read still out, or one that failed, comes back as no read at
       // all, so Start asks again instead of taking "not a repository" from it — see [_gitSettled].
       gitFolder: _gitLoading || _gitFailed ? null : _gitFolder,
-      codexProfile: _codexAccount,
+      codexAccount: _codexAccount,
+      codexAccountPicked: _codexAccountPicked,
       model: _model,
       task: _task.text,
     );
@@ -721,6 +722,11 @@ class _NewAgentPageState extends State<NewAgentPage> {
       _ => null,
     };
   }
+
+  /// Why the account picked would start no agent now: signed out or removed since, here or on another computer.
+  String? get _accountProblem => _showsAccount
+      ? codexPickProblem(widget.notifier.accounts, _machineId, _codexAccount)
+      : null;
 
   /// Codex can start in an account's folder; nothing else can, and the CLI has
   /// to be new enough to be told.
@@ -1463,14 +1469,32 @@ class _NewAgentPageState extends State<NewAgentPage> {
                                         ? null
                                         : () => unawaited(_chooseApprovals()),
                                   ),
-                                if (_optionsOpen && _showsAccount)
+                                if (_optionsOpen && _showsAccount) ...[
                                   TtyFormRow(
                                     label: 'account',
                                     value: _accountValue,
+                                    valueColor: _accountProblem == null
+                                        ? null
+                                        : tty.red,
                                     onTap: _locked
                                         ? null
                                         : () => unawaited(_chooseAccount()),
                                   ),
+                                  if (_accountProblem case final problem?)
+                                    Padding(
+                                      padding: const EdgeInsets.fromLTRB(
+                                        Tty.origin + TtyFormRow.labelWidth,
+                                        0,
+                                        Tty.origin,
+                                        10,
+                                      ),
+                                      child: TtyText(
+                                        problem,
+                                        color: tty.red,
+                                        size: TtySize.meta,
+                                      ),
+                                    ),
+                                ],
                                 if (_optionsOpen && !_terminal) ...[
                                   TtyFormRow(
                                     label: 'branch',
@@ -1696,6 +1720,8 @@ class _NewAgentPageState extends State<NewAgentPage> {
                                           ? 'Check status'
                                           : _failed
                                           ? 'Try Again'
+                                          : ready && _accountProblem != null
+                                          ? 'Choose an account'
                                           : ready
                                           ? 'Start'
                                           : _engine == null
@@ -1864,6 +1890,17 @@ class _NewAgentPageState extends State<NewAgentPage> {
     if (_folder == null && _project == null && !_terminal) {
       setState(() => _error = 'Choose a project.');
       await _chooseProject();
+      return;
+    }
+    if (_showsAccount && _codexAccount != null) {
+      // Read again first: the account may have been signed out or removed since, here or on another computer.
+      await widget.notifier.accounts.openFor(this, _machineId);
+      if (!mounted) return;
+    }
+    if (_accountProblem != null) {
+      // Said under Account, which is opened to choose another.
+      setState(() => _optionsOpen = true);
+      await _chooseAccount();
       return;
     }
     await _create();
