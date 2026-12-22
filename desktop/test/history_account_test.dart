@@ -28,17 +28,12 @@ const _channel = MethodChannel('harness/swarm_tabs');
 String _folder(String name) => '/made/up/$name';
 
 _Json _account(
-  String on,
   String folder, {
   String engine = 'claude',
   int? number,
   String? name,
 }) => {
-  'id': swarmProfileId(
-    on,
-    engine,
-    folder == 'default' ? folder : _folder(folder),
-  ),
+  'id': accountId(engine, folder == 'default' ? folder : _folder(folder)),
   'key': '$engine-$folder',
   'number': number,
   'name': name,
@@ -262,11 +257,11 @@ void main() {
     tester,
   ) async {
     final studio = _Computer('studio', [
-      _account('studio', 'default', name: 'Personal'),
-      _account('studio', 'work', number: 1, name: 'Work'),
-      _account('studio', 'mail', number: 2, name: 'me@example.invalid'),
+      _account('default', name: 'Personal'),
+      _account('work', number: 1, name: 'Work'),
+      _account('mail', number: 2, name: 'me@example.invalid'),
     ]);
-    final book = _Computer('book', [_account('book', 'default')]);
+    final book = _Computer('book', [_account('default')]);
     final window = _Window(tester, [studio, book]);
     await window.show();
     await window.openAgent(studio, 'work', account: 'work');
@@ -304,13 +299,10 @@ void main() {
     (tester) async {
       final studio = _Computer(
         'studio',
+        [_account('default'), _account('work', number: 1, name: 'Work')],
         [
-          _account('studio', 'default'),
-          _account('studio', 'work', number: 1, name: 'Work'),
-        ],
-        [
-          _account('studio', 'default', engine: 'codex'),
-          _account('studio', 'team', engine: 'codex', number: 1, name: 'Team'),
+          _account('default', engine: 'codex'),
+          _account('team', engine: 'codex', number: 1, name: 'Team'),
         ],
       );
       final window = _Window(tester, [studio]);
@@ -335,8 +327,8 @@ void main() {
     tester,
   ) async {
     final studio = _Computer('studio', [
-      _account('studio', 'default'),
-      _account('studio', 'work', number: 1, name: 'Work'),
+      _account('default'),
+      _account('work', number: 1, name: 'Work'),
     ]);
     final window = _Window(tester, [studio]);
     await window.show();
@@ -345,7 +337,7 @@ void main() {
     expect(window.row(studio, 'work'), endsWith('MacStudio · Work'));
 
     // Renamed, on another computer say, while History is open.
-    studio.claude[1] = _account('studio', 'work', number: 1, name: 'Client');
+    studio.claude[1] = _account('work', number: 1, name: 'Client');
     await window.app.accounts.refresh('studio');
     await window.settle();
     expect(window.row(studio, 'work'), endsWith('MacStudio · Client'));
@@ -356,8 +348,8 @@ void main() {
     'A Recently closed agent names its account while its computer knows it',
     (tester) async {
       final studio = _Computer('studio', [
-        _account('studio', 'default'),
-        _account('studio', 'work', number: 1, name: 'Work'),
+        _account('default'),
+        _account('work', number: 1, name: 'Work'),
       ]);
       final window = _Window(tester, [studio]);
       await window.show();
