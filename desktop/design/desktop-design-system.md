@@ -1305,7 +1305,7 @@ sign-in begun; one that could not begin says why beside `Add account`.
 
 **Switch accounts automatically** (`SwitchAccountsToggle`; gallery `accounts`) — the
 first thing on Settings ▸ Accounts: a raised `SettingRow` with an amber `Beta` tag,
-`At a usage limit, agents move to the next account in this order and carry on. Paused ones are skipped.`,
+`At a usage limit, agents move to the account whose limit resets soonest, and carry on.`,
 its switch, and under them the warning `The labs may treat this as avoiding their
 limits and lock the account.` in warning ink after a 14-point triangle mark. It is
 the account's `switch_accounts` experiment, one choice for all its computers, and is

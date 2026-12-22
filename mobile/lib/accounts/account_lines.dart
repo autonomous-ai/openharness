@@ -19,7 +19,7 @@ const kNameTooLong = 'Use at most $kNameMax characters.';
 /// The account's automatic switch (the Desktop's `switch_toggle.dart` and `experimental_features.dart`).
 const kSwitchAccounts = 'Switch accounts automatically';
 const kSwitchAccountsLine =
-    'At a usage limit, agents move to the next account in this order and carry on. Paused ones are skipped.';
+    'At a usage limit, agents move to the account whose limit resets soonest, and carry on.';
 const kSwitchWarning =
     'The labs may treat this as avoiding their limits and lock the account.';
 const kBeta = 'Beta', kRefresh = 'Refresh';
