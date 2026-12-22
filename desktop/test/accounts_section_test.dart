@@ -25,6 +25,10 @@ typedef _Json = Map<String, dynamic>;
 
 final _now = DateTime.fromMillisecondsSinceEpoch(1790000000000);
 
+/// What a Mac's daemon says of a Codex account whose sign-in check it ended (#6006).
+const _keychain =
+    "Codex didn't answer. It may be waiting for keychain access: allow it, then refresh.";
+
 _Json _read(
   double used, {
   Duration resets = const Duration(hours: 3, minutes: 11),
@@ -371,6 +375,45 @@ void main() {
     expect(f.within('default', find.textContaining('%')), findsNothing);
     expect(f.within('default', find.byType(UsageBar)), findsNothing);
   });
+
+  testWidgets(
+    'a Codex account its computer couldn\'t check says why in its computer\'s words',
+    (tester) async {
+      final f = _Fixture(tester);
+      f.add(
+        'Mac Studio',
+        _Service(
+          _people(),
+          codex: [
+            _account(
+              'codex',
+              state: 'unknown',
+              more: {'unknownLine': _keychain},
+            ),
+            _account('codex-plain', number: 1, state: 'unknown'),
+          ],
+        ),
+        here: true,
+      );
+      await f.show();
+      f
+        ..has('codex', _keychain)
+        ..has('codex-plain', "Couldn't check the sign-in");
+      expect(
+        f.within('codex', find.text("Couldn't check the sign-in")),
+        findsNothing,
+      );
+      // Its refresh, which the line asks for, is on the row.
+      await tester.tap(
+        f.within('codex', find.byTooltip('Refresh System default')),
+      );
+      await tester.pumpAndSettle();
+      expect(f.services['Mac Studio']!.asked.last, {
+        'type': 'accounts_list',
+        'refresh': 'codex',
+      });
+    },
+  );
 
   testWidgets(
     'a signed-in account read with nothing says so, one not read yet is blank',
@@ -931,7 +974,16 @@ void main() {
       f
         ..add(
           'Mac Studio',
-          _Service([..._people(), long, gone])
+          _Service(
+              [..._people(), long, gone],
+              codex: [
+                _account(
+                  'codex',
+                  state: 'unknown',
+                  more: {'unknownLine': _keychain},
+                ),
+              ],
+            )
             ..sameAsDefault = 'long'
             ..notHere = [
               {'key': 't', 'number': 4, 'name': 'T' * 64},
@@ -954,6 +1006,11 @@ void main() {
         onSignIn: (_, _, _) async => null,
       );
       f.has('gone', 'Folder not found');
+      await tester.scrollUntilVisible(
+        f.within('codex', find.text(_keychain)),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
       await tester.scrollUntilVisible(
         find.text('Other machines'),
         200,
