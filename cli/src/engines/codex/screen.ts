@@ -111,7 +111,8 @@ function waitingScreen(below: string[], asked: boolean): PaneTakeover | null {
   if (anyTwo(TRUST_LINES)) return 'trust'
   if (anyTwo(UPDATE_LINES)) return 'update'
   if (anyTwo(MIGRATION_LINES) || anyTwo(REQUIRED_MIGRATION_LINES) || anyTwo(RATE_LIMIT_NUDGE_LINES)) return 'model'
-  if (anyTwo(SIGN_IN_LINES)) return 'sign_in'
+  if (anyTwo(SIGN_IN_LINES) || anyTwo(ACCOUNT_CHECK_LINES)) return 'sign_in'
+  if (anyTwo(EXTERNAL_WRITER_LINES)) return 'resume'
   if (anyTwo(DAEMON_LINES) || rows(RECONNECT_ROWS)) return 'daemon'
   if (anyTwo(SANDBOX_LINES) || anyTwo(SANDBOX_FALLBACK_LINES)) return 'sandbox'
   const recourse = below.some((_, at) => recourseTitleEnd(below, at) > 0)
@@ -230,6 +231,21 @@ const SIGN_IN_LINES = [
   /^\s*Usage included with Plus, Pro\b/,
   /^\s*Sign in from another device with a one-time code\s*$/,
   /^\s*Use an API key or another provider\s*$/,
+]
+/** A resume another ChatGPT account's conversation refused, with `cli_resume_account_check` on (off by default at
+ *  rust-v0.175.0): app-server's request_processors/thread_resume_account.rs, by its start and its end, as a pane wraps its
+ *  two sentences anywhere between. Read as sign-in, which is what it asks: the original account's (#5900). */
+const ACCOUNT_CHECK_LINES = [
+  /\bThis thread was created with a different\b/,
+  /\bto resume it\.\s*$/,
+]
+/** The conversation another process writes, in the composer's place (chatwidget/read_only.rs at rust-v0.175.0): its title
+ *  and `r to retry`, which a pane under 60 columns keeps on one line, its message and its footer. Codex holds it there until R:
+ *  a switch reads it as a resume to make, and goes back, never pressing R (#5900). */
+const EXTERNAL_WRITER_LINES = [
+  /^\s*(?:🔒\s*)?This conversation is open in another app\b/,
+  /^\s*Close it there and press R to continue here\.\s*$/,
+  /^\s*r retry\s+f fork\b/,
 ]
 /** User verification, a plugin's request (bottom_pane/user_verification.rs, rust-v0.178.0), its title and body the
  *  plugin's: its two rows, numbered, their keys as the keymap names them; and once Verify starts the computer's Touch

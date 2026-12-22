@@ -507,3 +507,28 @@ describe('the screens Codex waits on the person at', () => {
     })
   })
 })
+
+/**
+ * Codex 0.175's refusals of a resumed conversation (#5900), from source (__fixtures__/README.md): another process writes it
+ * (chatwidget/read_only.rs, in the composer's place), or, with `cli_resume_account_check` on, another ChatGPT account made it
+ * (app-server's thread_resume_account.rs). Each is a screen that waits on the person, so a switch reads it on the account it
+ * went to, and goes back: it is never answered, and R is never pressed.
+ */
+describe('a resume Codex refuses (#5900)', () => {
+  it.each([
+    ['external-writer-0.175.0-from-source.txt', 'resume', 'resume_open'],
+    ['external-writer-0.175.0-60-from-source.txt', 'resume', 'resume_open'],
+    ['account-check-0.175.0-from-source.txt', 'sign_in', 'sign_in_open'],
+  ] as const)('%s is the %s screen', (file, dialog, hold) => {
+    expectWaiting(own(file), dialog, hold)
+  })
+
+  it('a line of it alone, or the notice quoted in a reply over a live composer, is no screen', () => {
+    for (const file of ['external-writer-0.175.0-from-source.txt', 'account-check-0.175.0-from-source.txt']) {
+      const lines = own(file).split('\n'), notice = lines.findIndex(line => /This conversation|This thread/.test(line))
+      expect(screen.inspect([...lines.slice(0, notice + 1), ''].join('\n')).dialog).toBeNull()
+      const quoted = [...lines.slice(0, notice), ...lines.slice(notice).map(line => line && `  ${line.trim()}`), '› ', '']
+      expect(screen.inspect(quoted.join('\n')).dialog).toBeNull()
+    }
+  })
+})
