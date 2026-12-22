@@ -367,11 +367,13 @@ class EngineAccount {
   /// CLI never says it.
   final bool usageUnavailable;
 
+  /// Whether somebody may be signed in to it there.
+  bool get hasLogin =>
+      state != AccountState.signedOut && state != AccountState.missing;
+
   /// Whether new agents can start on it there: not while nobody is signed in, or its folder is gone. System default can
   /// be also signed out: with no other, it is the only way back from an account whose folder is gone.
-  bool get canUse =>
-      state != AccountState.missing &&
-      (state != AccountState.signedOut || isDefault);
+  bool get canUse => hasLogin || isDefault && state == AccountState.signedOut;
 
   EngineAccount named(String? name) => EngineAccount._(
     id: id,
@@ -416,21 +418,88 @@ class EngineAccount {
   }
 }
 
+/// An account signed in on other computers only, which this one could be signed in to.
+class AccountElsewhere {
+  const AccountElsewhere({
+    required this.key,
+    this.number,
+    this.name,
+    this.computers = const [],
+  });
+
+  final String key;
+  final int? number;
+  final String? name;
+
+  /// The ids of the computers that have it.
+  final List<String> computers;
+
+  static AccountElsewhere? _from(Object? value) {
+    if (value is! Map) return null;
+    final key = _text(value['key']);
+    if (key == null) return null;
+    return AccountElsewhere(
+      key: key,
+      number: _number(value['number']),
+      name: _text(value['name']),
+      computers: [for (final id in _list(value['computers'])) ?_text(id)],
+    );
+  }
+}
+
+/// The account a person asked to sign in to, on one computer.
+sealed class AccountToSignIn {
+  const AccountToSignIn();
+}
+
+/// It has a folder there, which is signed out.
+class AccountHere extends AccountToSignIn {
+  const AccountHere(this.account);
+
+  final EngineAccount account;
+}
+
+/// It is signed in on other computers only, and has no folder there yet.
+class AccountNotHere extends AccountToSignIn {
+  const AccountNotHere(this.account);
+
+  final AccountElsewhere account;
+}
+
 /// One engine's accounts on one computer: System default first, then the added ones in the person's order.
 class EngineAccounts {
-  const EngineAccounts._(this.engine, this.accounts, this.newAgents);
+  const EngineAccounts._(
+    this.engine,
+    this.accounts,
+    this.newAgents,
+    this.notHere,
+  );
 
   final AccountEngine engine;
   final List<EngineAccount> accounts;
 
   /// The account new agents start on.
   final String? newAgents;
+  final List<AccountElsewhere> notHere;
 
   EngineAccounts having(List<EngineAccount> accounts) =>
-      EngineAccounts._(engine, accounts, newAgents);
+      EngineAccounts._(engine, accounts, newAgents, notHere);
 
   EngineAccounts startingOn(String id) =>
-      EngineAccounts._(engine, accounts, id);
+      EngineAccounts._(engine, accounts, id, notHere);
+
+  /// Without the account [id]. New agents start on System default when it was theirs, as that computer has it.
+  EngineAccounts without(String id) => EngineAccounts._(
+    engine,
+    [
+      for (final each in accounts)
+        if (each.id != id) each,
+    ],
+    newAgents == id
+        ? accounts.where((each) => each.isDefault).firstOrNull?.id
+        : newAgents,
+    notHere,
+  );
 
   /// The engines of an `accounts_list` or `accounts_update` answer, or null when it holds no list of them.
   static List<EngineAccounts>? listFrom(
@@ -456,6 +525,10 @@ class EngineAccounts {
           ?EngineAccount._from(account, engine, now, isDefault: i == 0),
       ], (account) => account.id),
       _text(value['newAgents']),
+      _once([
+        for (final account in _list(value['notHere']))
+          ?AccountElsewhere._from(account),
+      ], (account) => account.key),
     );
   }
 }

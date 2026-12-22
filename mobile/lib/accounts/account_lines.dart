@@ -15,20 +15,55 @@ const kNameTooLong = 'Use at most $kNameMax characters.';
 /// Of an account's name, in code points, as the computer counts them (cli/src/accounts/shared.ts `isName`).
 const kNameMax = 64;
 
-const _systemDefault = 'System default';
+const kSystemDefault = 'System default';
+const kSignIn = 'Sign in', kSignInAgain = 'Sign in again';
+const kTryAgain = 'Try again';
+const kAddAccount = 'Add account', kAdding = 'Adding…';
+const kRemove = 'Remove', kRemoving = 'Removing…';
+
+/// True of a folder Harness made and of one the person linked: a list doesn't tell them apart.
+const kRemoveLine =
+    'Its conversations stay on disk, and a folder Harness made is signed out.';
+
+const kAccountRemoved = 'That account was removed.';
 
 /// An account as its row names it.
 String accountTitle(EngineAccount account) {
   final name = account.name;
   return account.isDefault && name != null && !name.contains('@')
-      ? '$_systemDefault · $name'
+      ? '$kSystemDefault · $name'
       : accountName(account);
 }
 
 /// An account as another line names it.
 String accountName(EngineAccount account) => account.isDefault
-    ? _systemDefault
+    ? kSystemDefault
     : _accountName(account.name, account.number);
+
+String elsewhereName(AccountElsewhere account) =>
+    _accountName(account.name, account.number);
+
+String signInOnLine(AccountElsewhere account, String computer) =>
+    'Sign in to ${elsewhereName(account)} on $computer';
+
+/// In the sign-in sheet, for an account that is one already: a browser may be signed in to another.
+String useAccountLine(String name) => 'Use $name.';
+
+/// Codex signs a folder out before its page opens.
+String signsOutLine(String name) => 'This signs $name out until you finish.';
+
+String removeTitle(EngineAccount account) => 'Remove ${accountName(account)}?';
+
+/// The folder of the account [name] is on a disk that doesn't answer, and may the next time.
+String notAnsweringLine(String name) =>
+    "Couldn't reach $name's folder. Try again.";
+
+/// The same of a folder that is no named account's yet.
+const kNotAnswering = "Couldn't reach that folder. Try again.";
+
+/// Why nobody could sign in: the person's own login may be in that folder, by what the shell sets on [computer].
+String shellUnreadLine(String computer) =>
+    "Couldn't read your shell's setup on $computer. Try again.";
 
 /// What [account] is called with no name of its own.
 String unnamedAccount(EngineAccount account) =>
@@ -284,8 +319,45 @@ String switchError(Object? error, String computer) =>
 
 /// Why [computer] did not take another answer.
 String updateError(Object? error, String computer) => error == 'NOT_FOUND'
-    ? 'That account was removed.'
+    ? kAccountRemoved
     : _computerError(error, computer) ?? "Couldn't save that. Try again.";
+
+/// Why [computer] did not add an account of [engine].
+String addError(Object? error, AccountEngine engine, String computer) =>
+    error == 'TOO_MANY'
+    ? '${engine.label} has 32 accounts already.'
+    : _computerError(error, computer) ?? "Couldn't add the account. Try again.";
+
+/// Why [computer] did not remove [account]: the whole [answer], as an `IN_USE` names the agents on it. [agentName]: what
+/// the phone calls an agent, or null for one it doesn't list.
+String removeError(
+  Map<String, dynamic> answer,
+  EngineAccount account,
+  String computer,
+  String? Function(String agentId) agentName,
+) {
+  final name = accountName(account), error = answer['error'];
+  return switch (error) {
+    'IN_USE' => _inUse(name, answer['agents'], agentName),
+    'SIGN_OUT_FAILED' => '$name is still signed in, so it stays. Try again.',
+    _ => _computerError(error, computer) ?? "Couldn't remove $name. Try again.",
+  };
+}
+
+String _inUse(
+  String name,
+  Object? agents,
+  String? Function(String agentId) agentName,
+) {
+  final ids = agents is List ? agents : const [];
+  final named = ids.whereType<String>().map(agentName).nonNulls.firstOrNull;
+  final others = ids.length - 1;
+  if (ids.isEmpty) return '$name is in use.';
+  if (named == null) {
+    return '$name is in use by ${ids.length} ${ids.length == 1 ? 'agent' : 'agents'}.';
+  }
+  return '$name is in use by $named${others == 0 ? '' : ' and $others more'}.';
+}
 
 String updateLine(String computer) => 'Update Harness on $computer.';
 
