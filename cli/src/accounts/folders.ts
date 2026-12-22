@@ -55,6 +55,10 @@ export interface Folders {
   /** Takes the account [id] and its folder away, when `Add account` made it, nobody is signed in there, no sign-in runs
    *  there and none of [rows] uses it. Else it stays as it is, and may be asked for again. */
   takeUnused(id: string, rows: readonly AgentView[]): Promise<void>
+  /** Takes the account [id], being added, away with its folder: its sign-in was another added account's login (#5899). It
+   *  is signed out there first, and the links in its folder go, never what they lead to. False: it stays, as one that is
+   *  not being added, or whose sign-out failed. */
+  takeTwin(id: string): Promise<boolean>
   /** Whether that account is being taken off now, from the moment [remove] was asked. */
   isLeaving(id: string): boolean
   /** Once a start: a folder of the person's that is on the list leaves it, and each Claude Code account gets the person's
@@ -237,6 +241,27 @@ export function createFolders({
     } catch (error) { log(`[accounts] ${account.engine} folder not taken away · ${errorKind(error)}`) }
   }
 
+  async function takeTwinOne(id: string): Promise<boolean> {
+    await store.look()
+    const account = find(id)
+    if (!account?.adding) return false
+    await settingUp.get(id)
+    try {
+      if (await isThere(account.home) && !await signedOut(id, account.engine)) {
+        log(`[accounts] ${account.engine} folder not taken away · already added, not signed out`)
+        return false
+      }
+      await takeAway(account.home)
+      await store.forget(id)
+      await forgetSetup(account)
+      log(`[accounts] ${account.engine} folder taken away · already added`)
+      return true
+    } catch (error) {
+      log(`[accounts] ${account.engine} folder not taken away · ${errorKind(error)}`)
+      return false
+    }
+  }
+
   /** Why [account]'s folder stays. Null: it is the one that was made, and it is sure that nobody is in it. */
   async function whyKept(account: Added, rows: readonly AgentView[]): Promise<string | null> {
     if ((await agentsOn(account, rows)).length) return 'an agent uses it'
@@ -268,6 +293,7 @@ export function createFolders({
     remove: (id, rows) => once(removing, id, () => removeOne(id, rows)),
     // In turn with those that are made: one may be given the same folder again.
     takeUnused: (id, rows) => inTurn(() => takeUnusedOne(id, rows)),
+    takeTwin: (id) => inTurn(() => takeTwinOne(id)),
     isLeaving: (id) => removing.has(id),
     setUpAll,
   }

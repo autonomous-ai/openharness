@@ -54,7 +54,7 @@ import { windowsEngineArgv } from './windows/launch.js'
 import { notStoreAppAlias } from './windows/storeAppAlias.js'
 import { endChildTree } from './windows/endChildTree.js'
 import { accountHome } from './accountHome.js'
-import { isAdded, signInOver } from './addingAccount.js'
+import { isAdded, isAnothers, signInOver } from './addingAccount.js'
 
 type Json = Record<string, unknown>
 
@@ -354,6 +354,8 @@ interface Job {
 const NOT_DELIVERED: Json = { error: 'NOT_DELIVERED', detail: 'The engine on this computer did not take the sign-in. Try again.' }
 const BUSY: Json = { error: 'SIGN_IN_BUSY', detail: 'Too many sign-ins. Try again in a minute.' }
 const CANCELLED: Json = { ok: true, state: 'cancelled' }
+/** A login another added account has already (#5899). */
+const ALREADY_ADDED: Json = { error: 'ALREADY_ADDED', detail: 'This account is already added.' }
 
 /** How the last sign-in into an account's folder stands. `running`: its process, or one it started, is there still.
  *  `ended`: not signed in, and somebody may try again; `left`: nobody will. */
@@ -386,6 +388,8 @@ export class EngineSignIns {
   private readonly unclosed = new Set<Job>()
   /** How the last one into each account's folder ended, the newest last. */
   private readonly stood = new Map<string, SignInStands>()
+  /** The folders whose sign-in ended well and whose login the accounts are asked about: running until they answer. */
+  private readonly checking = new Set<string>()
   constructor(
     private readonly start: (engine: SignInEngine, at?: LoginAt) => EngineLogin = (engine, at) => startEngineLogin(engine, undefined, at),
     private readonly replay: (url: string) => Promise<number> = loopbackGet,
@@ -521,8 +525,18 @@ export class EngineSignIns {
   }
 
   private stands(home: string): SignInStands {
-    const runs = [...this.unclosed].some((job) => job.home === home && job.login.child.pid !== undefined)
+    const runs = this.checking.has(home) || [...this.unclosed].some((job) => job.home === home && job.login.child.pid !== undefined)
     return runs ? 'running' : this.stood.get(home) ?? 'none'
+  }
+
+  /** [job] signed in: an account's folder is kept, whatever the replay of its redirect said on the way. */
+  private signedIn(job: Job, engine: SignInEngine, at: LoginAt | undefined): void {
+    // Before anyone hears of it: what its engine says of the folder later may be wrong, as with a locked keychain (#5798).
+    if (at) try { isAdded(at.home) } catch { /* `done` says it too, while this process lives */ }
+    this.stoodAs(job, 'done')
+    // The harness waiting on its first-run screens starts again past them (the phone restarts it).
+    try { this.firstRun(engine, folderEnvironment(engine, at?.home)) } catch { /* its screens ask, as before */ }
+    job.result = { ok: true, state: 'done' }
   }
 
   /** Keeps how [job], a sign-in into an account's folder, ended, and tells that it did. */
@@ -658,18 +672,23 @@ export class EngineSignIns {
       this.unclosed.delete(job)
       ended()
       // Asked to end, it says nothing of the sign-in: npm's wrapper of Codex 0.160.0 then ends with 0 (#5661).
-      const signedIn = status === 0 && !job.ending
-      // Before anyone hears of it: what its engine says of the folder later may be wrong, as with a locked keychain (#5798).
-      if (signedIn && at) try { isAdded(at.home) } catch { /* `done` says it too, while this process lives */ }
-      this.stoodAs(job, signedIn ? 'done' : job.left ? 'left' : 'ended')
-      if (job.ending) return
-      // Signed in, whatever the replay of its redirect said on the way.
-      if (status === 0) {
-        // The harness waiting on its first-run screens starts again past them (the phone restarts it).
-        try { this.firstRun(engine, folderEnvironment(engine, at?.home)) } catch { /* its screens ask, as before */ }
-        job.result = { ok: true, state: 'done' }
+      const signedIn = status === 0 && !job.ending, anothers = signedIn && at ? isAnothers() : null
+      // A login another added account has already is not kept (#5899): asked first, the sign-in still running meanwhile.
+      if (anothers && at) {
+        this.checking.add(at.home)
+        job.result = { ok: true, state: 'checking' }
+        void anothers(at.home).catch(() => false).then((refused) => {
+          this.checking.delete(at.home)
+          if (!refused) return this.signedIn(job, engine, at)
+          job.result = ALREADY_ADDED
+          this.stoodAs(job, 'ended')
+          this.log(`[engine-sign-in] ${engine} · already added`)
+        })
         return
       }
+      if (signedIn) return this.signedIn(job, engine, at)
+      this.stoodAs(job, job.left ? 'left' : 'ended')
+      if (job.ending) return
       if (job.result.error || cancelled(job)) return
       if (job.undelivered) { job.result = NOT_DELIVERED; return }
       // A fixed line, never its last line: the output mixes in other programs' words, which the phone would show as

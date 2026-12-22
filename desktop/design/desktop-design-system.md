@@ -1316,7 +1316,10 @@ Close once it is finishing or failed. Escape does the same; a click outside does
 nothing, as the person comes back from the browser by one. Copy buttons read
 `Copied` in place. It closes by itself once signed in, and the row says who came.
 One closed while finishing goes on, and its row says how it ended. An account
-removed meanwhile is `That account was removed.` with Close alone. A folder whose
+removed meanwhile is `That account was removed.` with Close alone. A new account
+signed in as a login another added account has is not kept (its folder is taken
+away): `This account is already added.` with Close alone. One with System
+default's login is kept. A folder whose
 disk doesn't answer is `Couldn't reach Work's folder. Try again.`, and a shell
 that can't be read `Couldn't read your shell's setup. Try again.`, on another
 computer `Couldn't read your shell's setup on Mac Studio. Try again.` A page that

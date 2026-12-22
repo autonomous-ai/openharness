@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { computerSleeps } from '../testing/computerSleep.js'
 import { writeExecutable } from '../testing/executableFixture.js'
 import { alive } from '../testing/spawnedRuns.js'
-import { ADDING, onSignInOver } from './addingAccount.js'
+import { ADDING, onSignInOver, whetherAnothers } from './addingAccount.js'
 import { browserPageOf, deviceSignInOf, engineExecutable, EngineSignIns, finishFirstRun, loopbackRedirectOf, printedSignInPageOf, SIGN_IN_PINS,
   OPAQUE_PAGE_WAIT_MS, signInPage, startEngineLogin, trustHarnessFolder, type EngineLogin, type LoginAt, type SignInEngine } from './engineSignIn.js'
 
@@ -1668,6 +1668,51 @@ describe("a sign-in into an account's folder", () => {
         expect(there).toBe(stays)
       }
     } finally { rmSync(home, { recursive: true, force: true }) }
+  })
+
+  // A login another added account has already: the folder is not kept, and the person is told so (#5899).
+  describe("that ends well as another added account's login", () => {
+    let home: string, mark: string, asked: string[], answer: () => Promise<boolean>, stop: () => void
+    beforeEach(() => {
+      home = mkdtempSync(join(tmpdir(), 'adding-')); mark = join(home, ADDING); writeFileSync(mark, '')
+      asked = []; answer = async () => true
+      stop = whetherAnothers(async (at) => { asked.push(at); return answer() })
+    })
+    afterEach(() => { stop(); rmSync(home, { recursive: true, force: true }) })
+    const ends = async (code = 0): Promise<void> => {
+      await starts({ ...WORK, home })
+      Object.assign(logins.at(-1)!.child, { pid: 6_000 + logins.length })
+      logins.at(-1)!.close(code)
+    }
+    const stands = () => signIns.read({ account: 'a1' }, { ...WORK, home })
+
+    it('is refused: its folder keeps its mark, it stands ended, and it is not looked at again', async () => {
+      let go!: (yes: boolean) => void
+      answer = () => new Promise((resolve) => { go = resolve })
+      await ends()
+      // Still at it while it is asked.
+      expect([await asks({ ...WORK, home }), await stands()]).toEqual([{ ok: true, state: 'checking' }, { ok: true, state: 'running' }])
+      go(true)
+      await vi.waitFor(async () => expect(await asks({ ...WORK, home })).toEqual({ error: 'ALREADY_ADDED', detail: 'This account is already added.' }))
+      expect([existsSync(mark), await stands(), asked]).toEqual([true, { ok: true, state: 'ended' }, [home]])
+      expect(recorded).toEqual([])
+    })
+
+    it.each<[string, () => Promise<boolean>]>([
+      ['nobody else has', async () => false],
+      ['it cannot be told whose', async () => { throw new Error('EIO') }],
+    ])('one that %s is done, as before', async (_, other) => {
+      answer = other
+      await ends()
+      await vi.waitFor(async () => expect(await asks({ ...WORK, home })).toEqual({ ok: true, state: 'done' }))
+      expect([existsSync(mark), await stands()]).toEqual([false, { ok: true, state: 'done' }])
+    })
+
+    it('one that failed is never asked', async () => {
+      await ends(1)
+      await tick()
+      expect([asked, existsSync(mark)]).toEqual([[], true])
+    })
   })
 
   describe('every one ended, asked by the account alone', () => {
