@@ -202,11 +202,14 @@ WINDOWS_E2E_DRIVES = {
     "cli/e2e/dialWindows.e2e.ts": ("cli/src/devices/", "cli/src/cable/", "cli/src/lib/windows/"),
     "cli/e2e/dialWindowsTools.e2e.ts": ("cli/src/lib/windows/", "cli/scripts/windows-dial-e2e/"),
     "cli/e2e/dialWindowsAppSessions.e2e.ts": ("cli/src/cable/", "cli/src/devices/"),
-    # Accounts added, signed in and removed, through the service in the core's process (#5838 broke it unplanned).
+    # Accounts added, signed in and removed, through the service in the core's process (#5838 broke it unplanned), and
+    # engineProbe.ts, which answers engine_sign_in for an added account.
     "cli/e2e/accountsWindows.e2e.ts": ("cli/src/accounts/", "cli/src/services/accounts.ts",
-                                       "cli/src/lib/quotaReports.ts"),
-    # The switch, and the agent's own `harness accounts`, `switch` and `wait` with what they say of accounts.
+                                       "cli/src/services/engineProbe.ts", "cli/src/lib/quotaReports.ts"),
+    # The switch, with the core's restart of its agent into the account's home, and the agent's own `harness accounts`,
+    # `switch` and `wait` with what they say of accounts.
     "cli/e2e/accountSwitchWindows.e2e.ts": ("cli/src/accounts/", "cli/src/services/accounts.ts",
+                                            "cli/src/core/agents/restartHome.ts",
                                             "cli/src/agentClient/accounts.ts", "cli/src/agentClient/switch.ts",
                                             "cli/src/agentClient/accountEvents.ts",
                                             "cli/src/agentClient/agentAccounts.ts"),
