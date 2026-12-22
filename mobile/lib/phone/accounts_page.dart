@@ -34,9 +34,20 @@ Widget? buildAccountsSettingsRow(BuildContext context, AppNotifier notifier) =>
 /// the one new agents start on. An account is added and signed in to as on the Desktop's page: its computer runs the
 /// login, and its page opens on the phone.
 class AccountsPage extends StatefulWidget {
-  const AccountsPage({super.key, required this.notifier});
+  const AccountsPage({
+    super.key,
+    required this.notifier,
+    this.opensOn,
+    this.signInTo,
+  });
 
   final AppNotifier notifier;
+
+  /// The computer whose accounts are brought into view as it opens, by its id.
+  final String? opensOn;
+
+  /// The account it begins to sign in to, as that row's `Sign in` does: as it opens, or once a list has it.
+  final SignInFinder? signInTo;
 
   @override
   State<AccountsPage> createState() => _AccountsPageState();
@@ -58,12 +69,62 @@ class _AccountsPageState extends State<AccountsPage>
   /// Why the last one was not added, under its button.
   (_Place, String)? _addError;
 
+  /// The sign-in the page was opened for, until it or anything else is started here, or the person touches the page.
+  late SignInFinder? _asked = widget.signInTo;
+
+  /// Until every list is read, what is over [AccountsPage.opensOn]'s section grows, and it is brought into view again.
+  late bool _follows = widget.notifier.accountsMachines.any(
+    (each) => each.machine.machineId == widget.opensOn,
+  );
+  final _opensOn = GlobalKey();
+
+  /// Where it was last scrolled to: anywhere else, the person has scrolled since.
+  double? _at;
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _accounts.addListener(_beginAsked);
     _comeInFront();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _beginAsked();
+    });
   }
+
+  /// Begins it once its account is found, unless the page is on its way out.
+  void _beginAsked() {
+    final asked = _asked?.call();
+    if (asked == null || ModalRoute.of(context)?.isCurrent == false) return;
+    final (:machineId, :engine, :account) = asked;
+    final machine = widget.notifier.accountsMachines
+        .where((each) => each.machine.machineId == machineId)
+        .firstOrNull;
+    if (machine == null) return;
+    unawaited(
+      _once(
+        () => _signIn(machine, engine, AccountNotHere(account)),
+        place: (machineId, engine),
+      ),
+    );
+  }
+
+  /// Brings that section into view after this frame, until the lists are read or the person has scrolled.
+  void _follow() => WidgetsBinding.instance.addPostFrameCallback((_) {
+    final section = _opensOn.currentContext;
+    if (!mounted || !_follows || section == null) return;
+    final position = Scrollable.of(section).position;
+    if (_at != null && position.pixels != _at) {
+      _follows = false;
+      return;
+    }
+    unawaited(position.ensureVisible(section.findRenderObject()!));
+    _at = position.pixels;
+    _follows = widget.notifier.accountsMachines.any(
+      (each) =>
+          _accounts.statusOf(each.machine.machineId) == AccountsStatus.reading,
+    );
+  });
 
   void _comeInFront() {
     _accounts.open();
@@ -94,6 +155,7 @@ class _AccountsPageState extends State<AccountsPage>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _accounts.removeListener(_beginAsked);
     _goAway();
     super.dispose();
   }
@@ -102,6 +164,7 @@ class _AccountsPageState extends State<AccountsPage>
   Future<void> _once(Future<String?> Function() start, {_Place? place}) async {
     if (_busy) return;
     _busy = true;
+    _asked = null;
     setState(() => _addError = null);
     try {
       final error = await start();
@@ -113,18 +176,18 @@ class _AccountsPageState extends State<AccountsPage>
     }
   }
 
-  /// Signs in to [account] on [machine], or with none to a new one, which is added there first. Answers why it was not
-  /// added.
+  /// Signs in to [asked] on [machine], or with none to a new one. One that has no folder there is added there first.
+  /// Answers why it was not added.
   Future<String?> _signIn(
     MachineState machine,
     AccountEngine engine, [
-    EngineAccount? account,
+    AccountToSignIn? asked,
   ]) async {
     final machineId = machine.machine.machineId;
     final machineName = machine.machine.displayName;
     final String id;
     final String? name;
-    if (account != null) {
+    if (asked case AccountHere(:final account)) {
       // Codex signs the folder out before its page opens.
       if (engine == AccountEngine.codex &&
           account.state != AccountState.signedOut &&
@@ -148,7 +211,7 @@ class _AccountsPageState extends State<AccountsPage>
       if (mounted) setState(() => _adding = null);
       if (added.id == null) return added.error;
       id = added.id!;
-      name = null;
+      name = asked is AccountNotHere ? elsewhereName(asked.account) : null;
     }
     if (!mounted) return null;
     await showSignInSheet(
@@ -158,6 +221,26 @@ class _AccountsPageState extends State<AccountsPage>
       accountName: name,
     );
     return null;
+  }
+
+  Widget _computer(MachineState machine) {
+    final id = machine.machine.machineId;
+    return _ComputerAccounts(
+      key: ValueKey('accounts-$id'),
+      accounts: _accounts,
+      machine: machine,
+      adding: _adding,
+      addError: _addError,
+      add: (engine) =>
+          unawaited(_once(() => _signIn(machine, engine), place: (id, engine))),
+      signIn: (engine, account) => unawaited(
+        _once(
+          () => _signIn(machine, engine, account),
+          // An account that is added first says why it was not under its engine's `Add account`.
+          place: (id, engine),
+        ),
+      ),
+    );
   }
 
   @override
@@ -173,39 +256,37 @@ class _AccountsPageState extends State<AccountsPage>
             Expanded(
               child: RefreshIndicator(
                 onRefresh: _accounts.refresh,
-                child: ListenableBuilder(
-                  listenable: widget.notifier,
-                  builder: (context, _) => ListView(
-                    physics: const AlwaysScrollableScrollPhysics(),
-                    padding: EdgeInsets.fromLTRB(
-                      Tty.origin,
-                      0,
-                      Tty.origin,
-                      MediaQuery.paddingOf(context).bottom + 24,
-                    ),
-                    children: [
-                      for (final machine in widget.notifier.accountsMachines)
-                        _ComputerAccounts(
-                          key: ValueKey(
-                            'accounts-${machine.machine.machineId}',
-                          ),
-                          accounts: _accounts,
-                          machine: machine,
-                          adding: _adding,
-                          addError: _addError,
-                          add: (engine) => unawaited(
-                            _once(
-                              () => _signIn(machine, engine),
-                              place: (machine.machine.machineId, engine),
-                            ),
-                          ),
-                          signIn: (account) => unawaited(
-                            _once(
-                              () => _signIn(machine, account.engine, account),
-                            ),
-                          ),
+                child: Listener(
+                  onPointerDown: (_) => _asked = null,
+                  child: ListenableBuilder(
+                    listenable: widget.notifier,
+                    builder: (context, _) {
+                      if (_follows) _follow();
+                      // Every computer is laid out, so that the one it opens on can be brought into view: a person has
+                      // a few.
+                      return SingleChildScrollView(
+                        physics: const AlwaysScrollableScrollPhysics(),
+                        padding: EdgeInsets.fromLTRB(
+                          Tty.origin,
+                          0,
+                          Tty.origin,
+                          MediaQuery.paddingOf(context).bottom + 24,
                         ),
-                    ],
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            for (final machine
+                                in widget.notifier.accountsMachines)
+                              KeyedSubtree(
+                                key: machine.machine.machineId == widget.opensOn
+                                    ? _opensOn
+                                    : null,
+                                child: _computer(machine),
+                              ),
+                          ],
+                        ),
+                      );
+                    },
                   ),
                 ),
               ),
@@ -241,7 +322,7 @@ class _ComputerAccounts extends StatelessWidget {
 
   /// Adds an account of the engine here, and signs in to it.
   final void Function(AccountEngine engine) add;
-  final void Function(EngineAccount account) signIn;
+  final void Function(AccountEngine engine, AccountToSignIn account) signIn;
 
   String get _id => machine.machine.machineId;
   String get _name => machine.machine.displayName;
@@ -303,6 +384,8 @@ class _ComputerAccounts extends StatelessWidget {
                       for (final account in engine.accounts)
                         // Heard as one, also where nothing can be done with it.
                         MergeSemantics(child: _row(context, engine, account)),
+                      for (final account in engine.notHere)
+                        MergeSemantics(child: _elsewhere(engine, account)),
                     ],
                   ),
                 ],
@@ -356,7 +439,9 @@ class _ComputerAccounts extends StatelessWidget {
       trailing: account.isDefault || account.state != AccountState.signedOut
           ? null
           : OutlinedButton(
-              onPressed: idle ? () => signIn(account) : null,
+              onPressed: idle
+                  ? () => signIn(account.engine, AccountHere(account))
+                  : null,
               child: const Text(kSignIn),
             ),
       onTap: actions.isEmpty || !idle
@@ -385,6 +470,18 @@ class _ComputerAccounts extends StatelessWidget {
             ),
     );
   }
+
+  /// An account signed in on another computer only: what to do for it to be here too.
+  Widget _elsewhere(EngineAccounts engine, AccountElsewhere account) =>
+      SettingsRow(
+        title: signInOnLine(account, _name),
+        trailing: OutlinedButton(
+          onPressed: adding == null
+              ? () => signIn(engine.engine, AccountNotHere(account))
+              : null,
+          child: const Text(kSignIn),
+        ),
+      );
 
   /// Asks before [account] is taken out of Harness here, and stays open while its computer does it.
   void _remove(BuildContext context, EngineAccount account) {
@@ -442,7 +539,7 @@ class _ComputerAccounts extends StatelessWidget {
           PhoneSheetAction(
             icon: LucideIcons.logIn300,
             label: kSignInAgain,
-            onTap: () => signIn(account),
+            onTap: () => signIn(account.engine, AccountHere(account)),
           ),
         // System default keeps the first place.
         if (place > 1)
