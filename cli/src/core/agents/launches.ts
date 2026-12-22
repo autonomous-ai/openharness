@@ -33,6 +33,7 @@ import { parseLaunchModel } from '../../lib/launchModel.js'
 import { errorKind } from '../../lib/log.js'
 import { parseNewAgentModel, type NewAgentModel } from '../../lib/newAgentModel.js'
 import { parseProjectFolder, prepareNewFolder, projectsRoot, ProjectFolderError, type ProjectFolder } from '../../lib/projectFolder.js'
+import { checkFolderAgain } from '../../lib/folderCheck.js'
 import { folderNotAnswering } from '../../lib/workspaceCheck.js'
 import type { ScmLaunchRecord } from '../../scm/types.js'
 import { parentAgentIdOf, type RegisteredSession } from '../../lib/registry.js'
@@ -449,9 +450,9 @@ export function createLaunchRequests({ receipts, createAgent, prepareCreate, pre
       if (!codexHome || await folderNotAnswering(codexHome)) { reply({ error: 'INVALID_CODEX_HOME', detail: 'codexHome is not a Codex profile of this machine' }); return }
       codexHome = listedCodexHome?.(codexHome) ?? null
       if (!codexHome) console.log('[launch] codex home not listed · System default')
-    } else if (codexHome && !await folderNotAnswering(codexHome) && !await stat(codexHome).then((info) => info.isDirectory(), () => false)) {
-      // The owner's app's that is not there (a removed account's) starts on System default. One on a drive that does not
-      // answer is not looked at, and is launched as named.
+    } else if (codexHome && await checkFolderAgain(codexHome) === 'missing') {
+      // The owner's app's that is not there (a removed account's) starts on System default. One look, bounded where a drive
+      // may not answer (lib/folderCheck.ts): one on a drive that does not answer is launched as named.
       console.log('[launch] codex home not there · System default')
       codexHome = null
     }

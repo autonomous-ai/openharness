@@ -16,6 +16,7 @@ import { MAX_FIRST_PROMPT_CHARS, permissionModeApproves, permissionModeFlags, su
 import { parseGridLaunchOverride } from '../../lib/gridLaunchWire.js'
 import { parseNewAgentModel } from '../../lib/newAgentModel.js'
 import { parseProjectFolder, prepareNewFolder, ProjectFolderError, type GitProjectFolder } from '../../lib/projectFolder.js'
+import { checkFolderAgain } from '../../lib/folderCheck.js'
 import { FOLDER_NOT_ANSWERING, folderNotAnswering } from '../../lib/workspaceCheck.js'
 import type { RegisteredSession } from '../../lib/registry.js'
 import { WORKSPACES_OFF, type PreparedFolder } from '../api.js'
@@ -67,6 +68,10 @@ vi.mock('../../lib/projectFolder.js', async (real) => {
   return { ...actual, parseProjectFolder: vi.fn(actual.parseProjectFolder), prepareNewFolder: vi.fn(async () => '/projects/prepared'), projectsRoot: vi.fn(() => root.projects) }
 })
 vi.mock('../../lib/workspaceCheck.js', async (real) => ({ ...await real<object>(), folderNotAnswering: vi.fn(async () => null) }))
+vi.mock('../../lib/folderCheck.js', async (real) => {
+  const actual = await real<typeof import('../../lib/folderCheck.js')>()
+  return { ...actual, checkFolderAgain: vi.fn(actual.checkFolderAgain) }
+})
 /** The folder workspaces make for what git makes: a worktree where Harness makes them, a clone in the projects folder,
  *  the folder itself on its branch. */
 const gitFolder = (project: GitProjectFolder): PreparedFolder => ({ ok: true,
@@ -368,12 +373,12 @@ describe('agent_create, refused before any pane exists', () => {
       ['[launch] codex home not there · System default'], ['[launch] codex home not there · System default']])
   })
 
-  // Its look would wait on the drive (43 s on Windows): the owner's app's home there is launched as it was, unlooked at.
+  // Its look would wait on the drive (43 s on Windows): the owner's app's home there is launched as it was, looked at once.
   it('the owner\'s app\'s codexHome on a drive that does not answer is launched as named', async () => {
     const { ask, create } = setup()
-    vi.mocked(folderNotAnswering).mockResolvedValueOnce({ ok: false, error: 'CWD_NOT_FOUND', detail: 'not answering' })
+    vi.mocked(checkFolderAgain).mockResolvedValueOnce('not-answering')
     await ask({ engine: 'codex', cwd: '/w', codexHome: '/far/codex' })
-    expect(folderNotAnswering).toHaveBeenCalledWith('/far/codex')
+    expect(checkFolderAgain).toHaveBeenCalledExactlyOnceWith('/far/codex')
     expect(vi.mocked(create!).mock.calls[0][0]).toMatchObject({ codexHome: '/far/codex' })
   })
 
