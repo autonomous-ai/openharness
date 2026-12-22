@@ -78,8 +78,9 @@ The existing product usage path, unchanged:
 
 The counts are made in the accounts and engineProbe services (the edge host, or in the core's process only where it
 runs services in-process). In the edge host each process hands them to the core as a `count` query
-(`services/accountsProcess.ts`, `services/engineProbeProcess.ts`), as the workspaces process does. The core changes only by a list of names it allows (`serviceMetrics.ts`), the same files
-#5661's switch counts changed; it gains no rule, branch or record for this.
+(`services/accountsProcess.ts`, `services/engineProbeProcess.ts`), as the workspaces process does. The core changes
+only by a list of names it allows (`serviceMetrics.ts`), the same files #5661's switch counts changed; it gains no
+rule, branch or record for this.
 
 ### Design checklist (docs/feature-design-rules.md)
 
