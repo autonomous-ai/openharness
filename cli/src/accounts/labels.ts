@@ -9,6 +9,7 @@
 import type { AgentView } from '../core/api.js'
 import { errorKind } from '../lib/log.js'
 import { accountOf, homeOf } from './choices.js'
+import { switchable } from './codexHistory.js'
 import { blocked, fromReading, nextAccount, untilOf, type Candidate } from './rules.js'
 import { isName } from './shared.js'
 import { stopIn } from './stops.js'
@@ -205,8 +206,9 @@ export function createLabels(deps: LabelDeps): {
     return await Promise.race([afresh(), late]) ?? known()
   }
 
-  const candidates = (engine: AccountEngine): Promise<Candidate[]> =>
-    Promise.all(listed(engine).filter(({ id }) => !deps.leaving(id)).map(async (account): Promise<Candidate> => {
+  // One the switch would not take is no next account either (codexHistory.ts `switchable`).
+  const candidates = async (engine: AccountEngine): Promise<Candidate[]> =>
+    Promise.all((await switchable(listed(engine).filter(({ id }) => !deps.leaving(id)).map((account) => ({ account })))).map(async ({ account }): Promise<Candidate> => {
       const key = lastKey(account)
       return key === null ? { account, identity: { state: 'out' }, windows: null }
         : { account, identity: { state: 'in', key, email: null, organization: null, plan: null }, windows: await deps.reading(engine, key) }
