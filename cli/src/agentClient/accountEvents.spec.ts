@@ -210,7 +210,7 @@ describe.each(['here', 'on another machine'])('a harness %s', (where) => {
 
   it('whose stop its machine is still working as its turn ends: the limit, though that machine answers after 2 s (#5964)', async () => {
     // Its service waits up to 1.5 s for the stop's work before it answers an ask for one agent (accounts/events.ts FRESH_MS), and
-    // a Windows core that runs every service in its own process can take longer than that on a busy computer.
+    // on a busy computer a Windows core, which runs every service in the core's process, took over 2 s for the whole answer.
     const p = place(where), { bob } = p
     const late = () => {
       bob.idles('bob')
@@ -223,6 +223,21 @@ describe.each(['here', 'on another machine'])('a harness %s', (where) => {
       })
     }
     const its = await wait(p, { 10_000: late })
+    expect([its.code, its.err, its.out[0]]).toEqual([EXIT.needsInput, [], 'bob: needs the person · at its 5-hour limit on Personal, resets 3:45 pm'])
+    expect(its.out.at(-1)).toBe(NEXT(p.option))
+  })
+
+  it('that stops at its limit while the first ask is still on its way: the limit, though that ask is answered after 2 s (#5964)', async () => {
+    // The first ask is what the wait has of the machine until it is answered, and the same busy computer answers it as late.
+    const p = place(where), { bob } = p
+    bob.service.instead = (ask) => ask.after !== ALL ? null : new Promise((done) => {
+      setTimeout(() => {
+        bob.service.instead = null
+        done(bob.service.answer(ask))
+      }, 3_000)
+    })
+    // Its turn ends within that ask; here that is pushed twice, so the wait looks at it before the ask is answered.
+    const its = await wait(p, { 500: stops(p), 600: () => { bob.idles('bob') } })
     expect([its.code, its.err, its.out[0]]).toEqual([EXIT.needsInput, [], 'bob: needs the person · at its 5-hour limit on Personal, resets 3:45 pm'])
     expect(its.out.at(-1)).toBe(NEXT(p.option))
   })
