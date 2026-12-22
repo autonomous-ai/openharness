@@ -586,10 +586,11 @@ Iterable<Object?> _accountNames(AppNotifier app, String machineId) => [
   ],
 ];
 
-/// The account [agent] of [machineId] runs on, as its harness row names it, or null for none.
+/// The account [agent] of [machineId] runs on, as its harness row names it, or null for none. One on a grid model runs
+/// on no account, as the footer says none (WorkspacePaneAccount).
 String? _agentAccount(AppNotifier app, String machineId, Agent? agent) {
   final engine = AccountEngine.values.asNameMap()[agent?.engine];
-  if (agent == null || engine == null) return null;
+  if (agent == null || engine == null || agent.gridModel != null) return null;
   return agentAccountLabel(
     app.accounts
             .of(machineId)
