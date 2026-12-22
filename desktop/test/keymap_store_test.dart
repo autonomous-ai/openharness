@@ -8,8 +8,10 @@ import 'package:harness/shortcuts/app_keymap.dart';
 import 'package:harness/shortcuts/keymap.dart';
 import 'package:harness/shortcuts/keymap_edit.dart';
 import 'package:harness/shortcuts/keymap_store.dart';
+import 'package:path/path.dart' as p;
 
 import 'support/fed_watches.dart';
+import 'support/test_home.dart';
 
 String config(String command) => jsonEncode({
   'bindings': [
@@ -472,6 +474,21 @@ void main() {
     skip: Platform.isWindows
         ? 'Creating Windows symlinks requires host permission'
         : false,
+  );
+
+  test(
+    'with no environment handed in, the paths are in the test home (#5923)',
+    () {
+      useEnvironment({'HOME': '/h', 'USERPROFILE': '/h'});
+      expect(
+        KeymapStore.defaultPath(),
+        p.join('/h', '.config', 'harness', 'keybindings.jsonc'),
+      );
+      expect(
+        KeymapStore.legacyPath(isWindows: true),
+        p.windows.join('/h', '.config', 'harness', 'keybindings.jsonc'),
+      );
+    },
   );
 
   test('configuration path follows XDG and rejects a relative XDG root', () {

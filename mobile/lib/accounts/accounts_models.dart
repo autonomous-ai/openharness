@@ -372,11 +372,13 @@ class EngineAccount {
   /// old to say. A key two rows share has them on its first row.
   final List<String>? agents;
 
+  /// Whether somebody may be signed in to it there.
+  bool get hasLogin =>
+      state != AccountState.signedOut && state != AccountState.missing;
+
   /// Whether new agents can start on it there: not while nobody is signed in, or its folder is gone. System default can
   /// be also signed out: with no other, it is the only way back from an account whose folder is gone.
-  bool get canUse =>
-      state != AccountState.missing &&
-      (state != AccountState.signedOut || isDefault);
+  bool get canUse => hasLogin || isDefault && state == AccountState.signedOut;
 
   EngineAccount named(String? name) => EngineAccount._(
     id: id,

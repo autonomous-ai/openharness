@@ -4,6 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/bootstrap/windows_git_setup.dart';
 import 'package:path/path.dart' as p;
 
+import 'support/test_home.dart';
+
 void main() {
   late Directory home;
   late List<List<String>> runs;
@@ -111,6 +113,25 @@ void main() {
       expect(runs, isEmpty);
     },
   );
+
+  test('with no environment handed in it reads the test home, never the real one (#5923)', () async {
+    useEnvironment({'USERPROFILE': r'C:\Users\me', 'PATH': ''});
+    final asked = <String>[];
+    // Answering yes for the marker stops start() before it creates the file.
+    await WindowsGitSetup(
+      isFile: (path) {
+        asked.add(path);
+        return path.endsWith('git-install-tried');
+      },
+      isWindows: true,
+      run: (executable, arguments) async {
+        runs.add([executable, ...arguments]);
+        return 0;
+      },
+    ).start();
+    expect(asked.last, r'C:\Users\me\.harness\run\git-install-tried');
+    expect(runs, isEmpty);
+  });
 
   test('a computer without winget goes on without Git', () async {
     await setup(files: {}).start();

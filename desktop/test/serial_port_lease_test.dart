@@ -7,6 +7,8 @@ import 'package:harness/core/serial_port_lease.dart';
 import 'package:harness/core/config.dart';
 import 'package:harness/ws/local_cli_discovery.dart';
 
+import 'support/test_home.dart';
+
 void main() {
   test('per-run Windows leases and the legacy marker each block until retired or stale', () {
     final dir = Directory.systemTemp.createTempSync('flasher-leases-');
@@ -43,6 +45,18 @@ void main() {
       isFalse,
     );
   });
+
+  test(
+    'with no environment handed in, the flasher folder is the test\'s (#5923)',
+    () {
+      useEnvironment({
+        'HOME': '/h',
+        'USERPROFILE': '/h',
+        'HARNESS_FLASHER_CACHE': '/x/f',
+      });
+      expect(SerialPortLease.flasherDirectory(), '/x/f');
+    },
+  );
 
   test(
     'the flasher folder uses HARNESS_FLASHER_CACHE, else the Harness home',
