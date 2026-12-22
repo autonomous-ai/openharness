@@ -6,6 +6,7 @@ import '../logging/cli_transcript.dart';
 import 'harness_home.dart';
 import 'hidden_process.dart';
 import 'home_dir.dart';
+import 'runtime_platform.dart';
 import 'test_run.dart';
 import 'windows_layout.dart';
 
@@ -83,7 +84,7 @@ class HarnessCliRunner {
       Map<String, String>? environment,
     })?
     startProcess,
-  }) : environment = environment ?? Platform.environment,
+  }) : environment = environment ?? RuntimePlatform.environment,
        _isWindows = isWindows ?? Platform.isWindows,
        _fixedHome = harnessHome,
        _runProcess = runProcess ?? runHidden,

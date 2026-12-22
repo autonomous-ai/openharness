@@ -8,13 +8,14 @@
 library;
 
 import '../core/home_dir.dart';
+import '../core/runtime_platform.dart';
 
 import 'dart:convert';
 import 'dart:io';
 
 /// Where harnessd reads the rules on this computer.
 String pairRulesPath({Map<String, String>? environment}) {
-  final env = environment ?? Platform.environment;
+  final env = environment ?? RuntimePlatform.environment;
   final xdg = env['XDG_CONFIG_HOME'];
   final base = xdg != null && xdg.startsWith('/')
       ? xdg

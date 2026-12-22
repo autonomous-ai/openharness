@@ -11,6 +11,7 @@ import 'package:harness/core/harness_home.dart';
 import 'package:harness/ws/local_cli_discovery.dart';
 
 import 'support/scratch_home_look.dart';
+import 'support/test_home.dart';
 
 void main() {
   HttpServer? server;
@@ -208,6 +209,15 @@ void main() {
         .computerId();
     expect(missing, isNull);
     expect(malformed, isNull);
+  });
+
+  test('with no environment handed in it reads the test home, never the real one (#5923)', () async {
+    useEnvironment({'HOME': scratch.path, 'USERPROFILE': scratch.path});
+    const computerId = '0123456789abcdef0123456789abcdef';
+    File(LocalMachineIdentity.defaultComputerIdPath())
+      ..createSync(recursive: true)
+      ..writeAsStringSync('$computerId\n');
+    expect(await LocalMachineIdentity().computerId(), computerId);
   });
 
   test('honors a pinned CLI computer id before the local file', () async {

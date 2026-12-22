@@ -20,7 +20,7 @@ class WindowsGitSetup {
     Future<int> Function(String executable, List<String> arguments)? run,
     bool? isWindows,
     void Function(String line)? log,
-  }) : _environment = environment ?? Platform.environment,
+  }) : _environment = environment ?? RuntimePlatform.environment,
        // Unfollowed: winget.exe in WindowsApps is an App Execution Alias, a
        // link the file system cannot follow, which Windows runs.
        _isFile =
