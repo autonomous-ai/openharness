@@ -309,21 +309,21 @@ describe('agent_create, refused before any pane exists', () => {
       ['[launch] claude home not listed · System default'], ['[launch] claude home not listed · System default']])
   })
 
-  // An old Desktop's "Add Claude account" makes claude-profiles/<n> and creates an agent there to `/login` before it is
-  // linked: on System default that `/login` would replace System default's sign-in. With the deps as core/main.ts wires them.
-  it('an unlisted folder under Harness\'s claude-profiles that is there is refused, and one that is gone starts on System default', async () => {
-    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+  // An old Desktop's "Add Claude account" names claude-profiles/<n> and creates an agent there to `/login` before it is
+  // linked, and Claude Code makes the folder at that `/login`: on System default it would replace System default's sign-in.
+  // With the deps as core/main.ts wires them.
+  it('an unlisted folder under Harness\'s claude-profiles is refused, there or not, and nothing is made', async () => {
     const { ask, create } = setup({ claudeHomeListed, unlistedHarnessFolder })
-    const profiles = harnessPath('claude-profiles'), there = join(profiles, '3'), gone = join(profiles, '4')
+    const profiles = harnessPath('claude-profiles'), there = join(profiles, '3'), named = join(profiles, '4')
     mkdirSync(there, { recursive: true })
     writeFileSync(join(there, '.claude.json'), '{}')
     try {
-      expect(await ask({ engine: 'claude', cwd: '/w', claudeHome: there }, true, false)).toStrictEqual({ error: 'INVALID_CLAUDE_HOME', detail: 'claudeHome is not a Claude profile of this machine' })
+      for (const claudeHome of [there, named]) {
+        expect(await ask({ engine: 'claude', cwd: '/w', claudeHome }, true, false), claudeHome)
+          .toStrictEqual({ error: 'INVALID_CLAUDE_HOME', detail: 'claudeHome is not a Claude profile of this machine' })
+      }
       expect(create).not.toHaveBeenCalled()
-      expect(await ask({ engine: 'claude', cwd: '/w', claudeHome: gone }, true, false)).toStrictEqual({ agent: { id: 'new-agent' } })
-      expect('claudeHome' in vi.mocked(create!).mock.calls[0][0]).toBe(false)
-      expect(log).toHaveBeenCalledWith('[launch] claude home not listed · System default')
-      expect(existsSync(gone)).toBe(false)
+      expect(existsSync(named)).toBe(false)
     } finally {
       rmSync(there, { recursive: true, force: true })
     }
