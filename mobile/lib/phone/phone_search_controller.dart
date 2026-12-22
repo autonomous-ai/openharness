@@ -54,6 +54,7 @@ class PhoneSearchController extends ChangeNotifier {
           notifier.searchSessions(machineId, words, when: when),
     )..addListener(_contentChanged);
     _filter();
+    _readAccounts();
     notifier.addListener(_rebuild);
     notifier.sessionPreviews.addListener(_previewChanged);
     if (built != null) {
@@ -82,6 +83,20 @@ class PhoneSearchController extends ChangeNotifier {
   final bool modes;
 
   PhoneSearchCatalogCache get _cache => PhoneSearchCatalogCache.of(notifier);
+
+  /// The person's computers whose harness rows may name an account (#5901). Their lists are read as this opens, and again
+  /// as one connects while it is open, as an agent's menu reads its computer's: never on a timer.
+  final _accountsRead = <String>{};
+
+  void _readAccounts() {
+    for (final machine in notifier.accountsMachines) {
+      final id = machine.machine.machineId;
+      if (machine.agents.any((agent) => phoneAccountEngine(agent) != null) &&
+          _accountsRead.add(id)) {
+        unawaited(notifier.accounts.openFor((this, id), id));
+      }
+    }
+  }
 
   /// What every machine's session index found for the query — see [contentHitFor].
   late final SessionContentSearch _content;
@@ -340,6 +355,8 @@ class PhoneSearchController extends ChangeNotifier {
     _catalog = next;
     _filter();
     _scheduleNotify();
+    // A computer, or its agents, came after this opened.
+    _readAccounts();
     if (took != null && took.elapsedMicroseconds >= 2000) {
       typingEvent(
         'listener find: catalog ${(catalogMs! / 1000).toStringAsFixed(1)}ms,'
@@ -575,6 +592,9 @@ class PhoneSearchController extends ChangeNotifier {
       ..dispose();
     notifier.removeListener(_rebuild);
     notifier.sessionPreviews.removeListener(_previewChanged);
+    for (final id in _accountsRead) {
+      notifier.accounts.closeFor((this, id));
+    }
     super.dispose();
   }
 }

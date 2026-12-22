@@ -90,11 +90,15 @@ Iterable<Object?> _accountNames(AppNotifier notifier, String machineId) => [
   ],
 ];
 
-/// The account [agent] of [machineId] runs on, as its harness row names it, or null for none. One on a grid model runs
-/// on no account, as its page's menu says none (`AgentAccountLine`).
+/// The engine of the accounts [agent]'s harness row may name one of, or null for none. One on a grid model runs on no
+/// account, as its page's menu says none (`AgentAccountLine`).
+AccountEngine? phoneAccountEngine(Agent agent) =>
+    agent.gridModel == null ? AccountEngine.of(agent.engine) : null;
+
+/// The account [agent] of [machineId] runs on, as its harness row names it, or null for none.
 String? _agentAccount(AppNotifier notifier, String machineId, Agent agent) {
-  final engine = AccountEngine.of(agent.engine);
-  if (engine == null || agent.gridModel != null) return null;
+  final engine = phoneAccountEngine(agent);
+  if (engine == null) return null;
   return agentAccountLabel(
     notifier.accounts
             .of(machineId)

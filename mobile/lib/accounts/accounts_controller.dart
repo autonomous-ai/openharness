@@ -79,7 +79,7 @@ class AccountsController extends ChangeNotifier {
   /// The accounts' page is open, with the app in front.
   bool _isOpen = false;
 
-  /// The open forms for a new agent and agents' menus, each with the computer whose accounts it shows.
+  /// The open forms for a new agent, agents' menus and Find, each with the computer whose accounts it shows.
   final _forms = <Object, String>{};
   bool _disposed = false;
 
@@ -124,7 +124,7 @@ class AccountsController extends ChangeNotifier {
   void close() => _isOpen = false;
 
   /// [form] is for a new agent at [machineId], and says what it starts on ([startsOn]), or is an agent's menu there, which
-  /// names its account. Done once that was read, or no answer came.
+  /// names its account, or Find, which names its agents'. Done once that was read, or no answer came.
   Future<void> openFor(Object form, String machineId) {
     _forms[form] = machineId;
     return _readList(machineId);
