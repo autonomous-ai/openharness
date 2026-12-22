@@ -40,19 +40,15 @@ export interface AgentSettings {
    *  theirs in a pane (`harness reply`, messages/replyLocal.ts), as the person could by typing in Harness. Off by
    *  default, and not `agents-tell-agents`, which is about agents (#1628). */
   programsReply: boolean
-  /** An agent at a usage limit moves to the person's next account by itself (accounts/automatic.ts): the same account
-   *  setting as Settings ▸ Accounts' switch, which the accounts service reads afresh (accounts/setting.ts). The
-   *  person's to allow like the others (Ken, 2026-12-22, #5953). */
-  switchAccounts: boolean
 }
 
-export const AGENT_SETTINGS_DEFAULTS: AgentSettings = { agentsStartAgents: false, pullRequestLine: false, agentMessages: false, agentMessagesHideSummary: false, agentsTellAgents: false, programsReply: false, switchAccounts: false }
+export const AGENT_SETTINGS_DEFAULTS: AgentSettings = { agentsStartAgents: false, pullRequestLine: false, agentMessages: false, agentMessagesHideSummary: false, agentsTellAgents: false, programsReply: false }
 
 /** Each setting's name in `harness settings`, and its key. */
-export const AGENT_SETTING_NAMES: Record<string, keyof AgentSettings> = { 'agents-start-agents': 'agentsStartAgents', 'agents-tell-agents': 'agentsTellAgents', 'pull-request-line': 'pullRequestLine', 'agent-messages': 'agentMessages', 'agent-messages-hide-summary': 'agentMessagesHideSummary', 'programs-reply': 'programsReply', 'switch-accounts': 'switchAccounts' }
+export const AGENT_SETTING_NAMES: Record<string, keyof AgentSettings> = { 'agents-start-agents': 'agentsStartAgents', 'agents-tell-agents': 'agentsTellAgents', 'pull-request-line': 'pullRequestLine', 'agent-messages': 'agentMessages', 'agent-messages-hide-summary': 'agentMessagesHideSummary', 'programs-reply': 'programsReply' }
 
 /** Each setting's account experiment, as the backend names it (lib/experimentalSettings.ts `experimentalFeatures`). */
-export const AGENT_SETTING_EXPERIMENTS: Record<keyof AgentSettings, string> = { agentsStartAgents: 'agents_start_agents', pullRequestLine: 'agent_pull_request_line', agentMessages: 'agent_messages', agentMessagesHideSummary: 'agent_messages_hide_summary', agentsTellAgents: 'agents_tell_agents', programsReply: 'programs_reply', switchAccounts: 'switch_accounts' }
+export const AGENT_SETTING_EXPERIMENTS: Record<keyof AgentSettings, string> = { agentsStartAgents: 'agents_start_agents', pullRequestLine: 'agent_pull_request_line', agentMessages: 'agent_messages', agentMessagesHideSummary: 'agent_messages_hide_summary', agentsTellAgents: 'agents_tell_agents', programsReply: 'programs_reply' }
 
 /** The flag an agent adds to `harness settings <name> on` once the person said yes to it (agentClient/settings.ts). */
 export const PERSON_SAID_YES = '--person-said-yes'
@@ -65,7 +61,6 @@ export const AGENT_SETTING_QUESTIONS: Record<keyof AgentSettings, string> = {
   agentMessages: 'May agents in your account message each other?',
   agentMessagesHideSummary: 'May Harness share a one-line summary of what your harnesses do with the people in your shared tabs?',
   programsReply: 'May programs that act for you, like your lamp, give more work to a harness of yours that is idle, as you could by typing to it?',
-  switchAccounts: 'May agents that reach a usage limit move to your next account by themselves?',
 }
 
 /**
@@ -74,11 +69,12 @@ export const AGENT_SETTING_QUESTIONS: Record<keyof AgentSettings, string> = {
  * and a refusal that sent them to a terminal, or to a Settings switch the app does not show, left the work undone
  * (2026-10-26). Harness takes the agent's word for the yes (the `--person-said-yes` flag), so the words say plainly that
  * the person answers it, never the agent. [otherwise] is what to do if they say no. [value] is the one that grants:
- * `off` for the summary switch, which is stored inverted.
+ * `off` for the summary switch, which is stored inverted. [asked]: the question of a setting outside these lists
+ * (agentClient/settings.ts `switch-accounts`).
  */
-export function askThePersonFirst(name: string, otherwise: string, value: 'on' | 'off' = 'on'): string {
+export function askThePersonFirst(name: string, otherwise: string, value: 'on' | 'off' = 'on', asked?: string): string {
   const key = AGENT_SETTING_NAMES[name]
-  const question = key ? AGENT_SETTING_QUESTIONS[key] : `May I turn ${value} ${name}?`
+  const question = asked ?? (key ? AGENT_SETTING_QUESTIONS[key] : `May I turn ${value} ${name}?`)
   return `${name} is ${value === 'on' ? 'off' : 'on'}. Ask the person, with your tool for asking them (Claude Code: AskUserQuestion; Codex: request_user_input), `
     + `or in your reply, and wait for their answer: "${question}" Only if they say yes, run \`harness settings ${name} ${value} ${PERSON_SAID_YES}\` `
     + `(through MCP: harness_settings with person_said_yes), then try again. Never answer it for them. If they say no: ${otherwise}`

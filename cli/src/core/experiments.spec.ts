@@ -124,7 +124,7 @@ describe('the account\'s agent experiments, kept for this computer', () => {
   })
   afterEach(() => { vi.useRealTimers(); rmSync(dataDir, { recursive: true, force: true }) })
 
-  const OFF = { agentsStartAgents: false, pullRequestLine: false, agentMessages: false, agentMessagesHideSummary: false, agentsTellAgents: false, programsReply: false, switchAccounts: false }
+  const OFF = { agentsStartAgents: false, pullRequestLine: false, agentMessages: false, agentMessagesHideSummary: false, agentsTellAgents: false, programsReply: false }
   /** The account's answer, as backend routes/experimentalSettings.ts gives it. */
   const account = (features: Record<string, boolean>, accountId = 'acct') =>
     ({ status: 200, body: { success: true, data: { accountId, revision: 1, features: { share_button: false, ...features }, available: {} } } })
@@ -338,16 +338,6 @@ describe('the account\'s agent experiments, kept for this computer', () => {
       .toEqual({ status: 200, body: { ...OFF, agentMessages: true, agentsStartAgents: true, signedIn: true } })
     expect(patches).toEqual([{ accountId: 'acct', feature: 'agent_messages', enabled: true }, { accountId: 'acct', feature: 'agents_start_agents', enabled: true }])
     expect(t.want).toHaveBeenCalledOnce()
-  })
-
-  it('writes the automatic account switch to the account setting Settings > Accounts uses (#5953)', async () => {
-    const t = setup()
-    const patches: unknown[] = []
-    answer(account({}))
-    answers.push(async (method, body) => { patches.push(body); return account({ switch_accounts: true }) })
-    expect(await t.sync.settingsWrite({ switchAccounts: true }))
-      .toEqual({ status: 200, body: { ...OFF, switchAccounts: true, signedIn: true } })
-    expect(patches).toEqual([{ accountId: 'acct', feature: 'switch_accounts', enabled: true }])
   })
 
   it('says in its log that an agent turned one on with the person\'s yes, which is only its word, and not the agent\'s name', async () => {

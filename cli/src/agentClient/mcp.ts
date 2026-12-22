@@ -18,7 +18,8 @@ import { VERSION } from '../version.js'
 import { AGENT_SESSION_ENV, clip } from './model.js'
 import { EXIT, VIA_MCP_ENV } from './commands.js'
 import { ENGINES, TERMINAL_ENGINE } from '../engines/types.js'
-import { AGENT_SETTING_NAMES, PERSON_SAID_YES } from '../lib/agentSettings.js'
+import { PERSON_SAID_YES } from '../lib/agentSettings.js'
+import { SETTING_NAMES } from './settings.js'
 
 /** Newest first: the client's own when it is one of these, else the newest. */
 export const PROTOCOL_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'] as const
@@ -244,7 +245,7 @@ export const TOOLS: Tool[] = [
     name: 'harness_settings',
     description: 'What agents may do here, the person\'s settings: with no name, each one and whether it is on. With a name, turn it on or off. Turning one on is the person\'s yes to give: ask them first, with your tool for asking them or in your reply, and set person_said_yes only after they said yes. Turning one off needs no one\'s yes.',
     inputSchema: schema({
-      name: { type: 'string', enum: Object.keys(AGENT_SETTING_NAMES), description: 'The setting, as a refusal names it.' },
+      name: { type: 'string', enum: [...SETTING_NAMES], description: 'The setting, as a refusal names it.' },
       on: { type: 'boolean', description: 'true to turn it on, false to turn it off.' },
       person_said_yes: { type: 'boolean', description: 'The person said yes to turning it on, just now, when you asked them.' },
     }),
