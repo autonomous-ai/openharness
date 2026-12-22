@@ -390,6 +390,12 @@ void main() {
         ') offers no account', (tester) async {
       final (:app, :conn) = await openNew(tester, machine: theirs);
       expect(find.text('account'), findsNothing);
+      // The model sheet names it as Account would.
+      await tapInView(tester, find.text('model'));
+      await frames(tester);
+      expect(choice(tester, 'OpenAI').detail, 'System default on studio');
+      await tester.binding.handlePopRoute();
+      await frames(tester);
       expect((await start(tester, conn))!.keys, isNot(contains('codexHome')));
       await close(tester, app);
     });
