@@ -416,6 +416,35 @@ void main() {
       expect(claude(const []).notHere, isEmpty);
     });
 
+    test('keeps its agents still moving and its accounts on other computers '
+        'through every change', () {
+      final claude = EngineAccounts.listFrom({
+        'engines': [
+          {
+            'engine': 'claude',
+            'accounts': [accountJson('system'), accountJson('a')],
+            'newAgents': 'system',
+            'notHere': [
+              {'key': 'team'},
+            ],
+            'left': 2,
+          },
+        ],
+      }, _now)!.single;
+
+      for (final changed in [
+        claude.having(const []),
+        claude.startingOn('a'),
+        claude.without('a'),
+      ]) {
+        expect(changed.left, 2);
+        expect(changed.notHere.single.key, 'team');
+      }
+      final moved = claude.withLeft(3);
+      expect(moved.left, 3);
+      expect(moved.notHere.single.key, 'team');
+    });
+
     test('without an account, and System default for new agents where it was '
         'theirs', () {
       final claude = EngineAccounts.listFrom(
