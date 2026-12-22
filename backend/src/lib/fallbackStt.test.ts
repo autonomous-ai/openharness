@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createFallbackStt, FALLBACK_TARGET, sttFallback } from './fallbackStt.js'
+import { createFallbackStt, FALLBACK_TARGET, FOREIGN_LETTER, sttFallback } from './fallbackStt.js'
+import { VOICE_WAV_LANGS } from './deepgramWav.js'
 import { wavFile } from './wav.test-support.js'
 
 const env = vi.hoisted(() => ({ JEV_OPENROUTER_API_KEY: undefined as string | undefined }))
@@ -120,6 +121,47 @@ describe('the fallback client', () => {
   it('an answer with no words is empty, with no status', async () => {
     answer = async () => json({ text: ' \n', usage: { seconds: 2 } })
     expect(await fallback()(wavFile({ seconds: 40 }), 'vi')).toStrictEqual({ transcript: '', outcome: 'empty', ms: expect.any(Number) })
+  })
+
+  describe('an answer in a script outside the language is no words (#5955)', () => {
+    const asked = async (text: string, lang: string) => {
+      answer = async () => json({ text })
+      return fallback()(wavFile({ seconds: 2 }), lang)
+    }
+    const script = { transcript: '', outcome: 'script', ms: expect.any(Number) }
+
+    it('Thai for vi, and Cyrillic or Thai for ja, is script, with no status and none of its words', async () => {
+      expect(await asked('สวัสดีครับ วันนี้อากาศดี', 'vi')).toStrictEqual(script)
+      expect(await asked('Привет, как дела?', 'ja')).toStrictEqual(script)
+      expect(await asked('สวัสดีครับ', 'ja')).toStrictEqual(script)
+    })
+
+    it('Latin words with some Thai letters among them, for vi, is script', async () => {
+      expect(await asked('Xin chào bạn ครับ, hôm nay thế nào?', 'vi')).toStrictEqual(script)
+    })
+
+    it('Vietnamese with its diacritics, composed or not, is text as it came', async () => {
+      const composed = 'Xin chào, tôi muốn kiểm tra dữ liệu.'
+      for (const text of [composed, composed.normalize('NFD')]) {
+        expect(await asked(text, 'vi')).toStrictEqual({ transcript: text, outcome: 'text', ms: expect.any(Number) })
+      }
+    })
+
+    it('Japanese kana, kanji, its long vowel mark and Latin, for ja, is text', async () => {
+      for (const text of ['コーヒーを飲みたい OK', '人々は３時に来ます。']) {
+        expect(await asked(text, 'ja')).toStrictEqual({ transcript: text, outcome: 'text', ms: expect.any(Number) })
+      }
+    })
+
+    it('Latin text with digits and punctuation is text in every Latin language', async () => {
+      for (const lang of ['en', 'es', 'fr', 'it', 'de']) {
+        expect((await asked('Größe: 12 €, ¿qué tal? Ça va.', lang)).outcome).toBe('text')
+      }
+    })
+
+    it('every voice language has its scripts, so a language added there cannot skip the check', () => {
+      expect([...FOREIGN_LETTER.keys()].sort()).toEqual([...VOICE_WAV_LANGS].sort())
+    })
   })
 
   it('an answer with another HTTP status is failed with that status, and none of its words', async () => {
