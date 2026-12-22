@@ -390,11 +390,19 @@ void main() {
       );
     });
 
-    test('a Codex limit is said alone: no switch is offered yet', () {
-      for (final (why, commands) in [
-        (null, 0),
-        (null, 2),
-        (SwitchWhy.signedOut, 0),
+    test('a Codex limit says what Claude Code\'s does', () {
+      for (final (why, commands, said) in [
+        (null, 0, 'Personal hit its limit (resets 3:45 pm)'),
+        (
+          null,
+          2,
+          'Personal hit its limit (resets 3:45 pm) · 2 background commands will stop',
+        ),
+        (
+          SwitchWhy.signedOut,
+          0,
+          'Personal hit its limit (resets 3:45 pm) · Sign in to Work on Mac Studio',
+        ),
       ]) {
         expect(
           line(
@@ -404,7 +412,7 @@ void main() {
             resetsAt: resets,
             engine: AccountEngine.codex,
           ),
-          'Personal hit its limit (resets 3:45 pm)',
+          said,
         );
       }
     });

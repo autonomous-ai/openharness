@@ -391,8 +391,11 @@ class _Window {
       words(find.byKey(const ValueKey('model-section:Subscriptions')));
 
   /// The words of [account]'s row in the Models picker.
-  List<String> row(String account) =>
-      words(find.byKey(ValueKey('model:account:claude:${_id(account)}')));
+  List<String> row(String account, {String engine = 'claude'}) => words(
+    find.byKey(
+      ValueKey('model:account:$engine:${_id(account, engine: engine)}'),
+    ),
+  );
 }
 
 /// System default, which is Personal's, at 73% and in use, Work at 4%, and one Codex account.
@@ -545,7 +548,7 @@ void main() {
       },
     );
 
-    testWidgets('Codex shows, and a click opens nothing yet ($on)', (
+    testWidgets('a Codex pane\'s click opens the Models picker too ($on)', (
       tester,
     ) async {
       final studio = _studio(
@@ -558,9 +561,12 @@ void main() {
       await window.openAgent(studio, engine: 'codex', account: 'work');
       await window.show();
       expect(window.shown, 'Work 30%');
-      if (native) expect(window.nativeField!['interactive'], isFalse);
+      if (native) expect(window.nativeField!['interactive'], isTrue);
       await window.click();
-      expect(window.modelsOpen, isFalse);
+      expect(window.modelsOpen, isTrue);
+      expect(window.heading, ['Subscriptions', 'pane: Builder a1 · Codex']);
+      expect(window.row('work', engine: 'codex').first, '●');
+      expect(window.row('default', engine: 'codex').first, 'System default');
     });
 
     testWidgets(

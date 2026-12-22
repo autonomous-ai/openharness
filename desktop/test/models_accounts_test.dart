@@ -1031,7 +1031,7 @@ void main() {
       ]);
     });
 
-    testWidgets('a Codex pane lists its accounts and offers no switch', (
+    testWidgets('a Codex pane switches to another of its accounts too', (
       tester,
     ) async {
       final studio = _Computer(
@@ -1054,8 +1054,16 @@ void main() {
         '4% used · resets in 3h 0m',
       );
       await window.tap(window.row('work', engine: 'codex'));
-      expect(window.buttons, ['Refresh']);
       expect(studio.asked, isEmpty);
+      expect(window.buttons, ['Switch this pane', 'Refresh']);
+      await window.tap(window.button('Switch this pane'));
+      expect(studio.asked, [
+        [
+          'accounts_switch',
+          {'agentId': 'a1', 'to': _id('work', engine: 'codex')},
+        ],
+      ]);
+      expect(window.open, isFalse);
     });
 
     for (final (answer, line) in [
@@ -1242,11 +1250,7 @@ void main() {
         );
         await window.tap(window.row('work', engine: engine));
         expect(window.buttons, ['Refresh']);
-        // No switch follows for a Codex agent.
-        expect(
-          find.text('Back to System default first'),
-          engine == 'claude' ? findsOneWidget : findsNothing,
-        );
+        expect(find.text('Back to System default first'), findsOneWidget);
         await window.tap(window.row('default', engine: engine));
         expect(window.buttons, ['Use', 'Refresh']);
         await window.tap(window.button('Use'));
@@ -1498,10 +1502,7 @@ void main() {
           expect(window.accountRows, engine == 'claude' ? 3 : 2);
           await window.tap(window.row('default', engine: engine));
           expect(window.buttons, ['Refresh']);
-          expect(
-            find.text('Back to its own account first'),
-            engine == 'claude' ? findsOneWidget : findsNothing,
-          );
+          expect(find.text('Back to its own account first'), findsOneWidget);
           await window.tap(own);
           expect(window.buttons, ['Use', 'Refresh']);
           await window.tap(window.button('Use'));

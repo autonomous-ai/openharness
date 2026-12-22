@@ -290,24 +290,32 @@ void main() {
       expect(f.asked.last.payload['to'], 'id-to');
     });
 
-    test(
-      'a switch with no account to go to is none, and none of Codex',
-      () async {
-        final f = _Fixture()..frame({...choiceState}..remove('to'));
-        unawaited(f.controller.answer(f.choice()!, SwitchTap.go));
-        f.controller.agentRead(
-          'm',
-          'c',
-          AccountEngine.codex,
-          AgentAccountState.read(choiceState)!,
-        );
-        unawaited(f.controller.answer(f.choice('m', 'c')!, SwitchTap.go));
-        expect(
-          f.asked.where((each) => each.type == 'accounts_switch'),
-          isEmpty,
-        );
-      },
-    );
+    test('a switch with no account to go to is none; one of Codex is sent as Claude Code\'s', () async {
+      final f = _Fixture()..frame({...choiceState}..remove('to'));
+      unawaited(f.controller.answer(f.choice()!, SwitchTap.go));
+      expect(f.asked.where((each) => each.type == 'accounts_switch'), isEmpty);
+      f.controller.agentRead(
+        'm',
+        'c',
+        AccountEngine.codex,
+        AgentAccountState.read(choiceState)!,
+      );
+      unawaited(f.controller.answer(f.choice('m', 'c')!, SwitchTap.go));
+      expect(
+        [
+          for (final each in f.asked)
+            if (each.type == 'accounts_switch') each.payload,
+        ],
+        [
+          {
+            'agentId': 'c',
+            'stop': choiceState['stop'],
+            'action': 'switch',
+            'to': choiceState['to'],
+          },
+        ],
+      );
+    });
 
     test('an offer or a limit that is over follows the new state, with no error', () async {
       for (final error in ['STALE_OFFER', 'STALE_STOP']) {

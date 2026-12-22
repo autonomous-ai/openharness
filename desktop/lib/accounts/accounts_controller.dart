@@ -617,10 +617,6 @@ class AccountsController extends ChangeNotifier {
       return;
     }
     if (_isSwitching(id)) return;
-    if ((tap == SwitchTap.go || tap == SwitchTap.now) &&
-        !agent.engine.switchesAgents) {
-      return;
-    }
     final stop = state.stop;
     final answer = await _switch(id, {
       ...switch (tap) {
@@ -657,12 +653,10 @@ class AccountsController extends ChangeNotifier {
     String agentId, {
     required EngineAccount to,
     int mayEnd = 0,
-  }) async => to.engine.switchesAgents
-      ? await _switch(
-          (machine: machineId, agent: agentId),
-          {'to': to.id, ..._ending(mayEnd)},
-        )
-      : (refused: null, error: switchError(const {}, _nameOf(machineId)));
+  }) => _switch(
+    (machine: machineId, agent: agentId),
+    {'to': to.id, ..._ending(mayEnd)},
+  );
 
   Future<SwitchAnswer> _switch(_AgentId id, Map<String, dynamic> payload) {
     final going = _switching[id];

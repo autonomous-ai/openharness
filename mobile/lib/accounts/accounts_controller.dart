@@ -501,11 +501,7 @@ class AccountsController extends ChangeNotifier {
       SwitchTap.back when stop == null => state.from,
       _ => null,
     };
-    if (tap == SwitchTap.go && goesTo == null ||
-        (tap == SwitchTap.go || tap == SwitchTap.now) &&
-            !agent.engine.switchesAgents) {
-      return;
-    }
+    if (tap == SwitchTap.go && goesTo == null) return;
     agent.error = null;
     if (!_canAsk(machineId)) {
       agent.error = unreachableLine(_nameOf(machineId));
@@ -574,9 +570,6 @@ class AccountsController extends ChangeNotifier {
       if (mayEnd > 0) 'mayEnd': mayEnd,
     };
     if (mapEquals(_picks[id], payload)) return (refused: null, error: null);
-    if (!to.engine.switchesAgents) {
-      return (refused: null, error: switchError(null, computer));
-    }
     if (!_canAsk(machineId)) {
       return (refused: null, error: unreachableLine(computer));
     }

@@ -20,7 +20,7 @@ class AgentAccountLine extends ChangeNotifier {
     this._accounts,
     this._machineId,
     this._agentId,
-    this._engine,
+    this.engine,
   ) {
     _accounts.addListener(notifyListeners);
     unawaited(_read());
@@ -40,7 +40,7 @@ class AgentAccountLine extends ChangeNotifier {
 
   final AccountsController _accounts;
   final String _machineId, _agentId;
-  final AccountEngine _engine;
+  final AccountEngine engine;
   String? _id;
   bool _closed = false;
 
@@ -70,7 +70,6 @@ class AgentAccountLine extends ChangeNotifier {
     final own = _accountsOf().where(isOn).firstOrNull;
     if (own == null ||
         account.id == own.id ||
-        !account.engine.switchesAgents ||
         !account.hasLogin ||
         account.state == AccountState.apiKey ||
         (account.limitedUntil?.isAfter(now) ?? false) ||
@@ -84,7 +83,7 @@ class AgentAccountLine extends ChangeNotifier {
   List<EngineAccount> _accountsOf() =>
       _accounts
           .of(_machineId)
-          .where((each) => each.engine == _engine)
+          .where((each) => each.engine == engine)
           .firstOrNull
           ?.accounts ??
       const [];

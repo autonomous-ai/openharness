@@ -177,9 +177,6 @@ class PaneAccount {
 
   String get tooltip => usage.detail;
 
-  /// Only where a switch is offered: not for Codex yet.
-  bool get opens => engine.switchesAgents;
-
   /// The field of the status line: the figure in the subscription icons' colours on [surface].
   StatusLineAccount line(Color foreground, Color surface) => (
     name: usage.name,

@@ -1885,8 +1885,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
       StatusLineField.account: (
         label: account.label,
         tooltip: account.tooltip,
-        // A Codex agent is not switched yet: it only shows.
-        onPressed: account.opens && _canSwitchFocusedModel(focused)
+        onPressed: _canSwitchFocusedModel(focused)
             ? () =>
                   _openContextResource(StatusLineField.account, focused.pane.id)
             : null,
@@ -1931,7 +1930,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
     if (focused == null || focused.pane.id != expectedPaneId) return;
     if (field == StatusLineField.account) {
       // The Models picker for that pane, as its model chip opens it.
-      if (_focusedAccount?.opens == true && _canSwitchFocusedModel(focused)) {
+      if (_focusedAccount != null && _canSwitchFocusedModel(focused)) {
         _toggleModels(pane: focused);
       }
       return;

@@ -16,10 +16,6 @@ enum AccountEngine {
 
   final String label;
 
-  /// Whether a switch of its agents is offered. Not for Codex yet: nobody has checked that it resumes a real conversation
-  /// from another account's folder. What its computer says of a switch asked for elsewhere is shown all the same.
-  bool get switchesAgents => this == claude;
-
   /// The accounts of an agent of [engine], or null for one without any.
   static AccountEngine? of(String? engine) => values.asNameMap()[engine];
 }

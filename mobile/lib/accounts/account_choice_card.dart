@@ -170,11 +170,7 @@ class _AccountChoiceCardState extends State<AccountChoiceCard> {
             },
           );
     // None without where to, before it can say where to, or where somebody has to sign in at the computer first.
-    final go =
-        !choice.engine.switchesAgents ||
-            state.to == null ||
-            choice.signsIn ||
-            choice.isNaming
+    final go = state.to == null || choice.signsIn || choice.isNaming
         ? null
         : tap(switchToLabel(choice.to), SwitchTap.go, isMain: true);
     return switch (state.show) {
@@ -185,8 +181,7 @@ class _AccountChoiceCardState extends State<AccountChoiceCard> {
         leave,
       ],
       AgentAccountShow.waiting => [
-        if (choice.engine.switchesAgents)
-          tap(nowLabel(state.uncounted ? null : state.commands), SwitchTap.now),
+        tap(nowLabel(state.uncounted ? null : state.commands), SwitchTap.now),
         tap(kCancelSwitch, SwitchTap.cancel),
       ],
       AgentAccountShow.moving || AgentAccountShow.moved => const [],

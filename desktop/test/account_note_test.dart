@@ -937,51 +937,57 @@ void main() {
   });
 
   testWidgets(
-    'a Codex agent is offered no switch, here and elsewhere, and says the rest as it is',
+    'a Codex agent at its limit switches to the next account as Claude Code\'s does, here and elsewhere',
     (tester) async {
       const limit = 'System default hit its limit (resets 3:45 pm)';
       for (final on in ['studio', 'book']) {
-        for (final (engine, offered) in [('codex', false), ('claude', true)]) {
+        for (final (engine, name, short) in [
+          ('codex', 'Codex', 'Codex'),
+          ('claude', 'Claude Code', 'Claude'),
+        ]) {
           final pane = _Pane(tester, on: on)..computer.engine = engine;
-          pane.app.openAccounts = (_, {signInTo}) {};
           await pane.open(_choice());
-          expect(pane.line, limit);
-          expect(pane.buttons, [if (offered) 'Switch to Work', 'Not now']);
-          if (offered) continue;
+          expect(pane.shown, '$limit | Switch to Work | Not now');
+          await pane.tap('Switch to Work');
+          expect(pane.computer.switches, [
+            {
+              'agentId': 'a1',
+              'stop': 'stop-1',
+              'action': 'switch',
+              'to': 'work',
+            },
+          ], reason: engine);
           for (final (state, shown) in [
-            (_choice(commands: 2), '$limit | Not now'),
-            (_choice(why: 'signed_out'), '$limit | Not now'),
             (
-              {..._choice(), 'show': 'none'},
-              'Every Codex account hit its limit · Work resets 3:45 pm | Not now',
+              _choice(commands: 2),
+              '$limit · 2 background commands will stop | Switch to Work | Not now',
             ),
             (
-              {'show': 'waiting', 'from': 'default', 'to': 'work'},
-              'Switches to Work when this turn ends | Cancel',
+              {..._choice(), 'show': 'none'},
+              'Every $short account hit its limit · Work resets 3:45 pm | Not now',
             ),
             (
               {'show': 'moving', 'from': 'default', 'to': 'work'},
               'Switching to Work…',
             ),
             (
-              _refused('draft', stop: 'stop-1'),
-              'Send or clear your text first | Not now',
-            ),
-            (
-              _refused('signed_out'),
-              'Sign in to Work on ${on == 'studio' ? 'Mac Studio' : 'Ada’s MacBook'} | Not now',
-            ),
-            (
               _refused('lab_refused'),
-              "Codex can't continue this conversation on Work | Go back to System default",
+              "$name can't continue this conversation on Work | Go back to System default",
+            ),
+            (
+              {'show': 'waiting', 'from': 'default', 'to': 'work'},
+              'Switches to Work when this turn ends | Now | Cancel',
             ),
           ]) {
             await pane.frame(state);
-            expect(pane.shown, shown);
+            expect(pane.shown, shown, reason: engine);
           }
-          await pane.frame(_choice());
-          await pane.tap('Not now');
-          expect(pane.computer.switches.single['action'], 'dismiss');
+          await pane.tap('Now');
+          expect(pane.computer.switches.last, {
+            'agentId': 'a1',
+            'action': 'now',
+            'mayEnd': 0,
+          }, reason: engine);
         }
       }
     },

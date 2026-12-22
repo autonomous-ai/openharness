@@ -418,12 +418,20 @@ void main() {
     }
   });
 
-  testWidgets('a Codex agent is offered no switch', (tester) async {
+  testWidgets('a Codex agent at its limit switches as a Claude Code one does', (
+    tester,
+  ) async {
     final page = _Page(tester, engine: 'codex');
     await page.open(choiceState);
-    expect(page.shown, 'Personal hit its limit | Not now');
-    await page.tap('Not now');
-    expect(page.sent.single['action'], 'dismiss');
+    expect(page.shown, 'Personal hit its limit | Switch to Work | Not now');
+    await page.tap('Switch to Work');
+    expect(page.sent, [
+      {'agentId': 'b', 'stop': 'stop-1', 'action': 'switch', 'to': 'id-to'},
+    ]);
+    await page.frame({...choiceState, 'show': 'waiting'});
+    expect(page.shown, 'Switches to Work when this turn ends | Now | Cancel');
+    await page.tap('Now');
+    expect(page.sent.last, {'agentId': 'b', 'action': 'now', 'mayEnd': 0});
     await page.close();
   });
 
@@ -813,29 +821,36 @@ void main() {
       );
     }
 
-    testWidgets("a Codex agent's Account opens Settings ▸ Accounts", (
-      tester,
-    ) async {
-      final page = _Page(tester, engine: 'codex')
-        ..accounts = {
-          'engines': [
-            {
-              'engine': 'codex',
-              'accounts': [
-                accountJson('id-from', name: 'Personal'),
-                accountJson('id-to', number: 1, name: 'Work'),
-              ],
-              'newAgents': 'id-from',
-            },
-          ],
-        }
-        ..on = 'id-from';
-      await page.open(null);
-      await page.accountsOf();
-      expect(find.byType(AccountsPage), findsOneWidget);
-      expect(page.sent, isEmpty);
-      await page.close();
-    });
+    testWidgets(
+      "a Codex agent's Account lists its accounts, and a tap switches it",
+      (tester) async {
+        final page = _Page(tester, engine: 'codex')
+          ..accounts = {
+            'engines': [
+              {
+                'engine': 'codex',
+                'accounts': [
+                  accountJson('id-from', name: 'Personal'),
+                  accountJson('id-to', number: 1, name: 'Work'),
+                ],
+                'newAgents': 'id-from',
+              },
+            ],
+          }
+          ..on = 'id-from';
+        await page.open(null);
+        await page.accountsOf();
+        expect(find.byType(AccountsPage), findsNothing);
+        expect(find.text('Codex · studio'), findsOneWidget);
+        expect(find.text('In use'), findsOneWidget);
+        await tester.tap(find.text('Work'));
+        await frames(tester);
+        expect(page.sent, [
+          {'agentId': 'b', 'to': 'id-to'},
+        ]);
+        await page.close();
+      },
+    );
   });
 
   testWidgets(

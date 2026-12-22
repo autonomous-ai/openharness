@@ -393,9 +393,7 @@ class SwarmSearchController extends ChangeNotifier {
   /// agent does is not offered (cli/src/services/accounts.ts `pick`, accounts/switcher.ts `fits`), what isn't known of
   /// [account] is. While the agent's own isn't known its computer takes no switch at all, so [accountPick] has none.
   bool _takesPane(EngineAccount account) {
-    if (!account.engine.switchesAgents ||
-        !account.hasLogin ||
-        account.state == AccountState.apiKey) {
+    if (!account.hasLogin || account.state == AccountState.apiKey) {
       return false;
     }
     final own = _ownAccount;
@@ -1361,11 +1359,11 @@ class SwarmSearchController extends ChangeNotifier {
     }
   }
 
-  /// The selected agent's engine, where its model chip has its other accounts ([AccountEngine.switchesAgents]). Null: they
-  /// are rows here, each a new conversation.
+  /// The selected agent's engine, where its model chip has its other accounts: one with accounts ([AccountEngine]). Null:
+  /// they are rows here, each a new conversation.
   String? get _chipEngine {
     final engine = agentSelection?.engine;
-    return AccountEngine.switchesAgentsOf(engine) ? engine : null;
+    return AccountEngine.values.asNameMap().containsKey(engine) ? engine : null;
   }
 
   /// Why nobody can pick [row]'s account, as its detail says it; null where it has none or it can be.

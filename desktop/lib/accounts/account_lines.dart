@@ -290,9 +290,6 @@ String? agentAccountLine(
   final resetsAt = state.resetsAt, why = state.why;
   final reset = resetsAt == null ? null : resetTime(resetsAt, now, h24: h24);
   final limit = _atLimit(_hitLimit(state.isAlone ? engine.label : from), reset);
-  if (state.show == AgentAccountShow.choice && !engine.switchesAgents) {
-    return limit;
-  }
   if (why == SwitchWhy.unsure && state.show == AgentAccountShow.moved) {
     return 'Switched to ${to ?? 'the next account'}. Check that it went on.';
   }

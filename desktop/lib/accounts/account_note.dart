@@ -150,8 +150,7 @@ class _AccountNoteState extends State<AccountNote> {
           );
     final openAccounts = notifier.openAccounts;
     // None without where to, which a sign-in on another computer says by its name alone.
-    final go =
-        !choice.engine.switchesAgents || state.to == null && !choice.signsIn
+    final go = state.to == null && !choice.signsIn
         ? null
         : !choice.signsIn
         // Not before it can say where to.
@@ -174,8 +173,7 @@ class _AccountNoteState extends State<AccountNote> {
         leave,
       ],
       AgentAccountShow.waiting => [
-        if (choice.engine.switchesAgents)
-          tap(nowLabel(state.uncounted ? null : state.commands), SwitchTap.now),
+        tap(nowLabel(state.uncounted ? null : state.commands), SwitchTap.now),
         tap(kCancelSwitch, SwitchTap.cancel),
       ],
       AgentAccountShow.moving || AgentAccountShow.moved => const [],

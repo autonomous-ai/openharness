@@ -18038,7 +18038,7 @@ class AppNotifier extends ChangeNotifier {
   bool _onAgent(Agent source, String engine, String? profile) =>
       source.engine == engine &&
       (profile == null ||
-          AccountEngine.switchesAgentsOf(engine) ||
+          AccountEngine.values.asNameMap().containsKey(engine) ||
           sameAgentProfile(
             profile,
             source.engine == 'claude' ? source.claudeHome : source.codexHome,

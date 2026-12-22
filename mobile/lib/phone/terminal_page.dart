@@ -20,8 +20,6 @@ import 'package:flutter/semantics.dart'
 import 'package:xterm/xterm.dart' show Terminal, TerminalKey, TerminalStyle;
 
 import 'package:harness_mobile/accounts/account_choice_card.dart';
-import 'package:harness_mobile/accounts/accounts_models.dart'
-    show AccountEngine;
 import 'package:harness_mobile/accounts/agent_account_line.dart';
 import 'package:harness_mobile/chat/agent_settings_sheet.dart';
 import 'package:harness_mobile/chat/chat_attach_sheet.dart';
@@ -78,7 +76,6 @@ import 'new_agent_chooser.dart';
 import 'phone_sheet.dart';
 import 'agent_accounts_sheet.dart';
 import 'phone_status.dart';
-import 'accounts_page.dart';
 import 'settings_page.dart';
 import 'session_work_page.dart';
 import 'terminal_action_column.dart';
@@ -4152,7 +4149,7 @@ class _TerminalPageState extends State<TerminalPage>
       unawaited(widget.notifier.probeEngines(widget.machineId));
     }
     // The account it runs on: the phone has no footer to say it, and a switch that went through leaves the page no line
-    // (#5852). Filled in once its computer has said it; a door to its accounts, or to Settings ▸ Accounts.
+    // (#5852). Filled in once its computer has said it; a door to its accounts.
     final account = shared
         ? null
         : AgentAccountLine.of(
@@ -4175,26 +4172,19 @@ class _TerminalPageState extends State<TerminalPage>
           label: 'Account',
           value: line,
           chevron: true,
-          // Its accounts, where it can go on with another, as this menu read them; else all of them (#5897).
+          // Its accounts, where it can go on with another, as this menu read them (#5897).
           onTap: () {
-            if (AccountEngine.of(agent.engine) case final engine?
-                when engine.switchesAgents) {
-              accountHandedOn = true;
-              unawaited(
-                showAgentAccounts(
-                  context,
-                  notifier: widget.notifier,
-                  machineId: widget.machineId,
-                  agentId: agent.id,
-                  engine: engine,
-                  line: account!,
-                ),
-              );
-            } else {
-              Navigator.of(context).push(
-                phoneRoute((_) => AccountsPage(notifier: widget.notifier)),
-              );
-            }
+            accountHandedOn = true;
+            unawaited(
+              showAgentAccounts(
+                context,
+                notifier: widget.notifier,
+                machineId: widget.machineId,
+                agentId: agent.id,
+                engine: account!.engine,
+                line: account,
+              ),
+            );
           },
         ),
       // This agent as chat or as its terminal, whatever Settings ▸ Chat UI says for the rest.
