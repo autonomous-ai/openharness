@@ -101,6 +101,12 @@ log writer. This task only pins that our sign-in's frames are covered. It is red
 writing it, merge `origin/main` into the branch; if #5910 is not in yet, this task waits for it (the other tasks do
 not), and the pull request is not opened before it is green.
 
+**As landed (2026-12-22):** #5910 merged its shared list as `code`, `callback`, `userCode`, `codeUrl`, `user_code` and
+`device_code`, without `url`, `state` and `account`, and its `WsConn.worthLogging` writes no line for any
+`engine_sign_in*` frame. So the test below, which calls `summaryOf` directly, is not what keeps a sign-in out of the
+log. Task 1 pins what does instead: no `engine_sign_in*` type our sign-in sends or receives is worth logging, through
+both the send and the receive path, and `maskLogText` hides the code and `state` of the callback and code frames.
+
 **Files:**
 - Test: `mobile/test/ws_log_filter_test.dart`.
 
