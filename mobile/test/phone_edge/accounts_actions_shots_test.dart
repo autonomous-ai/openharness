@@ -441,6 +441,44 @@ void main() {
       await close(tester, rig.app);
     }, skip: shots == null);
 
+    // Not only for pictures: what overflows here fails without them too.
+    testWidgets("an engine's heading with Moving 3 agents and Add account, "
+        '${brightness.name}', (tester) async {
+      _theme(brightness);
+      final rig = await phone(tester, studio()..left = {'claude': 3});
+      for (final (phone, scale, name) in [
+        (_iPhone, 1.0, 'moving-heading'),
+        (smallPhone, textScales.last, 'moving-heading-largest'),
+      ]) {
+        final errors = await collectErrors(() async {
+          setPhone(tester, phone);
+          await openAccounts(tester, rig.app, brightness, textScale: scale);
+          // The whole heading in view, the engine's name over the rest at a large text size.
+          await tester.ensureVisible(
+            find.byKey(const ValueKey('accounts-m-claude')),
+          );
+          await frames(tester);
+        });
+        expect(errors, isEmpty, reason: name);
+        for (final text in ['Claude Code', 'Moving 3 agents', 'Add account']) {
+          final drawn = find.descendant(
+            of: find.byKey(const ValueKey('accounts-m-claude')),
+            matching: find.text(text),
+          );
+          expect(drawn, findsOneWidget, reason: '$name: $text');
+          expect(
+            tester.getRect(drawn).right,
+            lessThanOrEqualTo(phone.size.width),
+            reason: '$name: $text',
+          );
+        }
+        if (shots != null) await _shot(tester, name, brightness);
+        await tester.pumpWidget(const SizedBox());
+        await frames(tester);
+      }
+      await close(tester, rig.app);
+    });
+
     testWidgets('the sign-in sheet, ${brightness.name}', (tester) async {
       _theme(brightness);
       setPhone(tester, _iPhone);
