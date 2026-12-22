@@ -76,8 +76,9 @@ export interface Folders {
    *  (#5896). A folder of the person's on the list is removed as [remove] does it, its agents given to [leave] first; then
    *  each folder marked removed whose path is still listed, or whose record is kept while its folder is gone, is finished
    *  as Remove finishes one, but for the sign-out, done as it was removed. [leave] moves the stopped agents on a folder to
-   *  System default before anything of it goes, and never moves a running one: a folder an agent runs in, or one with
-   *  agents to move `later`, is left as it is for the next start. Never rejects. */
+   *  System default before anything of it goes, and never moves a running one: a folder an agent runs in, one with agents
+   *  to move `later`, and one of the person's that any agent stays on are left as they are for the next start. Never
+   *  rejects. */
   finishRemovals(rows: () => Promise<readonly AgentView[]>, leave: Leave<{ engine: AccountEngine; home: string }, never>): Promise<void>
   /** Once a start: each Claude Code account Harness made gets the person's setup and history, as before a switch, so an
    *  agent moved before that has its history again (#5832). Never rejects. */
@@ -233,8 +234,8 @@ export function createFolders({
     return answer === true
   }
 
-  async function removeOne<L extends { error: string }>(id: string, rows: () => Promise<readonly AgentView[]>, leave: Leave<Added, L>):
-    Promise<Removed | L> {
+  async function removeOne<L extends { error: string }>(id: string, rows: () => Promise<readonly AgentView[]>, leave: Leave<Added, L>,
+    atStart: boolean): Promise<Removed | L> {
     await store.look()
     const account = find(id)
     if (!account) return { error: 'NOT_FOUND' }
@@ -242,6 +243,7 @@ export function createFolders({
     if (!('stays' in off)) return off
     const { stays } = off
     if (account.made) return await removeMade(account, stays) ?? { ok: true, stays }
+    if (atStart && staysAtStart(account, stays)) return { error: 'FOLDER_NOT_REMOVED' }
     try {
       await unlessLater(account, stays, async () => {
         await leaveLists(account)
@@ -320,6 +322,15 @@ export function createFolders({
     return null
   }
 
+  /** At a start, which nobody asked for, a folder of the person's stays on the list, its record as it is, while any of
+   *  [stays] is on it: off the list, the core would resume one whose conversation could not be carried on System default,
+   *  where that conversation is not (#5896). The next start tries it again. True: it stays. */
+  function staysAtStart(place: Place, stays: readonly Stays[]): boolean {
+    if (place.made || !stays.length) return false
+    log(`[accounts] ${place.engine} folder of the person's · still on the list · agents stay ${stays.length}`)
+    return true
+  }
+
   /** A removal that stopped part way, said by its [kind]: the folder is listed still, and its removal may be asked again. */
   function notRemoved(place: Place, kind: string): { error: 'FOLDER_NOT_REMOVED' } {
     log(place.made ? `[accounts] ${place.engine} folder not removed · ${kind}`
@@ -341,7 +352,7 @@ export function createFolders({
     const removed = store.removedFolders()
     for (const engine of ENGINES) {
       for (const account of added(engine).filter(({ made }) => !made)) {
-        const answer = await removeAs(account.id, rows, leave).catch((error: unknown) => notRemoved(account, errorKind(error)))
+        const answer = await removeAs(account.id, rows, leave, true).catch((error: unknown) => notRemoved(account, errorKind(error)))
         if ('error' in answer && answer.error === 'IN_USE') notRemoved(account, answer.error)
       }
       let finished = 0, kept = 0
@@ -366,6 +377,7 @@ export function createFolders({
     if (!place.linked && (!place.made || await isThere(place.home))) return null
     const off = await agentsOff(place, rows, leave)
     if (!('stays' in off)) throw Object.assign(new Error('in use'), { code: off.error })
+    if (staysAtStart(place, off.stays)) return null
     return unlessLater(place, off.stays, async () => {
       if (place.made) return deleteMade(place, await whereMade(place), off.stays)
       await leaveLists(place)
@@ -417,13 +429,13 @@ export function createFolders({
   }
 
   /** Asked twice at once, as an app does whose wait a logout outlasted, or as a Remove while a start takes the same folder off:
-   *  the run under way answers both. */
-  const removeAs = <L extends { error: string }>(id: string, rows: () => Promise<readonly AgentView[]>, leave: Leave<Added, L>) =>
-    once(removing, id, () => removeOne(id, rows, leave)) as Promise<Removed | L>
+   *  the run under way answers both. A start's that left the folder on the list answers `FOLDER_NOT_REMOVED`. */
+  const removeAs = <L extends { error: string }>(id: string, rows: () => Promise<readonly AgentView[]>, leave: Leave<Added, L>, atStart: boolean) =>
+    once(removing, id, () => removeOne(id, rows, leave, atStart)) as Promise<Removed | L>
 
   return {
     make: (engine, creationId) => once(making, `${engine} ${creationId}`, () => makeOne(engine, creationId)),
-    remove: removeAs,
+    remove: (id, rows, leave) => removeAs(id, rows, leave, false),
     // In turn with those that are made: one may be given the same folder again.
     takeUnused: (id, rows) => inTurn(() => takeUnusedOne(id, rows)),
     isLeaving: (id) => removing.has(id),
