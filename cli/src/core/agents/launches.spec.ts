@@ -340,6 +340,35 @@ describe('agent_create, refused before any pane exists', () => {
     expect(second.create).not.toHaveBeenCalled()
   })
 
+  // A held create's home is asked by its create's own rule: one under Harness's claude-profiles that is not listed is refused,
+  // there or not, never started on System default. An old Desktop's "Add Claude account" saved by a core that took any folder
+  // there would otherwise launch on System default, and its `/login` replace System default's sign-in (#5896).
+  it.each(['native', 'model'] as const)('a Claude create held for its %s whose home under Harness\'s claude-profiles is not listed as it launches is refused, as at its create', async (hold) => {
+    if (hold === 'model') {
+      vi.mocked(parseNewAgentModel).mockReturnValue({ state: 'ok', selection: { model: 'fixture-model', grid: 'fixture-grid' } })
+      resolveNewAgentModel.mockResolvedValueOnce(null).mockResolvedValue({ networkId: 'fixture', networkName: 'Fixture', baseUrl: 'http://fixture.invalid', apiKey: 'fixture' })
+    }
+    const named = join(harnessPath('claude-profiles'), '7'), listed = new Set([named])
+    const claudeHomeListed = (home: string) => listed.has(home)
+    const dispatch = vi.fn(async () => ({ ok: true as const, session: session('new-agent') }))
+    let holding = true
+    const prepareCreate = hold === 'native' ? vi.fn<NonNullable<LaunchRequestDeps['prepareCreate']>>(async () => holding
+      ? { ok: false, error: 'NATIVE_LAUNCH_HELD', unavailable: 'native' } : { ok: true, dispatch }) : undefined
+    const first = setup({ prepareCreate, claudeHomeListed, underHarnessProfiles })
+    await first.ask({ creationId: CREATION, engine: 'claude', cwd: '/w', claudeHome: named })
+    await vi.waitFor(() => expect(first.replies[0]).toMatchObject({ state: 'pending', held: { service: hold === 'model' ? 'models' : 'native' } }))
+    first.requests.stop()
+    holding = false
+    listed.clear()
+    const second = setup({ prepareCreate, claudeHomeListed, underHarnessProfiles, receipts: first.deps.receipts })
+    second.requests.open()
+    await vi.waitFor(() => expect(second.deps.receipts.status(CREATION))
+      .toMatchObject({ state: 'failed', error: 'INVALID_CLAUDE_HOME', detail: 'claudeHome is not a Claude profile of this machine' }))
+    expect(dispatch).not.toHaveBeenCalled()
+    expect(second.create).not.toHaveBeenCalled()
+    expect(existsSync(named)).toBe(false)
+  })
+
   it('an engine it does not know, a folder it cannot read, or a cwd that is not an absolute path', async () => {
     const { ask, create } = setup()
     expect(await ask({ cwd: '/w' })).toStrictEqual({ error: 'INVALID_ENGINE' })
