@@ -223,13 +223,15 @@ void main() {
 
   // Every line pays for the mask on the UI isolate, and an error can quote a
   // whole reply on one line: its cost is the line's length, not that length
-  // for each key in it (a 400 KB line took 5 s, 2026-12-22).
-  test('a long line of many keys is masked in one pass', () {
+  // for each key or URL in it (a 400 KB line took 5 s, 2026-12-22).
+  test('a long line of many keys or URLs is masked in one pass', () {
     final plain = List.filled(16000, '{"code":"ok","userCode":"u"}').join(',');
     final escaped = List.filled(16000, r'{\"code\":\"ok\"}').join(',');
+    final urls = List.filled(16000, 'https://h.example/p?a=ok#ok').join(',');
     final watch = Stopwatch()..start();
     file.append('err=[$plain]');
     file.append('err="[$escaped]"');
+    file.append('err=[$urls]');
     watch.stop();
 
     expect(file.currentFile.readAsStringSync(), isNot(contains('ok')));

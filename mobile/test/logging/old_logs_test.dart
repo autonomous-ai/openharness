@@ -12,6 +12,7 @@ const _code =
 const _state =
     'pQ3sT8vW1xZ5bN7mK2cR'
     '9dF4gH6jL0aEu8Yt';
+const _userCode = 'WXYZ-K7QP';
 
 void main() {
   late Directory dir, logs;
@@ -92,6 +93,58 @@ void main() {
     app.writeAsStringSync('code=$_code\n');
     await pass();
     expect(app.readAsStringSync(), 'code=$_code\n');
+  });
+
+  // The lines a sign-in's frames left before the phone stopped writing them,
+  // as its frame summary wrote them then: the code Claude's page showed, the
+  // page, Codex's one-time code, the redirect, a late answer and a refusal.
+  test('an old sign-in frame line keeps none of its codes', () async {
+    const ws = 'DEBUG ws      ';
+    final lines = {
+      '[10:00:00] $ws→ engine_sign_in {engine: claude, operationId: o-1, '
+              'code: $_code#$_state, requestId: r-1}':
+          '[10:00:00] $ws→ engine_sign_in {engine: claude, operationId: o-1, '
+          'code: <redacted>, requestId: r-1}',
+      '[10:00:01] $ws← engine_sign_in {ok: true, state: page, '
+              'url: https://claude.ai/oauth/authorize?code=<redacted>'
+              '&client_id=app-1&state=$_state, '
+              'codeUrl: https://platform.claude.com/oauth/code/callback, '
+              'requestId: r-1}':
+          '[10:00:01] $ws← engine_sign_in {ok: true, state: page, '
+          'url: https://claude.ai/oauth/authorize?code=<redacted>'
+          '&client_id=<redacted>&state=<redacted>, '
+          'codeUrl: <redacted>, requestId: r-1}',
+      '[10:00:02] $ws← engine_sign_in {ok: true, state: page, '
+              'url: https://auth.openai.com/codex/device, codeUrl: null, '
+              'userCode: $_userCode, requestId: r-2}':
+          '[10:00:02] $ws← engine_sign_in {ok: true, state: page, '
+          'url: https://auth.openai.com/codex/device, codeUrl: <redacted>, '
+          'userCode: <redacted>, requestId: r-2}',
+      '[10:00:03] $ws→ engine_sign_in {engine: codex, operationId: o-2, '
+              'callback: http://localhost:1455/auth/callback?code=<redacted>'
+              '&state=$_state, requestId: r-3}':
+          '[10:00:03] $ws→ engine_sign_in {engine: codex, operationId: o-2, '
+          'callback: <redacted>, requestId: r-3}',
+      '[10:00:04] $ws↓ engine_sign_in_result {ok: true, state: page, '
+              'userCode: $_userCode, requestId: r-9}':
+          '[10:00:04] $ws↓ engine_sign_in_result {ok: true, state: page, '
+          'userCode: <redacted>, requestId: r-9}',
+      '[10:00:05] WARN  ws      ← engine_sign_in failed  '
+              'err=engine_sign_in_result: SIGN_IN_EXPIRED — The sign-in '
+              'stopped on this computer.':
+          '[10:00:05] WARN  ws      ← engine_sign_in failed  '
+          'err=engine_sign_in_result: SIGN_IN_EXPIRED — The sign-in '
+          'stopped on this computer.',
+    };
+    final app = log('app-20261221.log', '${lines.keys.join('\n')}\n');
+
+    await pass();
+
+    final text = app.readAsStringSync();
+    for (final secret in [_code, _state, _userCode]) {
+      expect(text, isNot(contains(secret)), reason: secret);
+    }
+    expect(text, '${lines.values.join('\n')}\n');
   });
 
   test('a file past a cap is removed rather than left unmasked', () async {
