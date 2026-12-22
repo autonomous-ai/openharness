@@ -71,7 +71,7 @@ function lineTo(from: string, to: string): Line {
       const one: (typeof wire)[number] = { from, to, payload: sent(payload) }
       wire.push(one)
       now += transit
-      one.answer = sent(await computers.get(to)!.exchange.take({ ...one.payload, requestId: 'request-1' }))
+      one.answer = sent((await computers.get(to)!.exchange.take({ ...one.payload, requestId: 'request-1' })).answer)
       now += transit
       return one.answer
     },
@@ -447,13 +447,14 @@ describe('what another computer puts here', () => {
     const studio = computer('studio')
     studio.signed = [account(X, reading(40, NOW))]
     const limits = Array.from({ length: 70 }, (_, i) => cooldown(keyOf(i), { until: NOW + HOUR + i }))
-    const answer = await studio.exchange.take({ requestId: 'r', at: now, shared: [record(W), { ...record(X), key: 'someone' }], cooldowns: [
+    const { answer, changed } = await studio.exchange.take({ requestId: 'r', at: now, shared: [record(W), { ...record(X), key: 'someone' }], cooldowns: [
       null, cooldown(W, { until: NOW + 32 * DAY }), cooldown(X, { engine: 'gemini' as AccountEngine }), ...limits,
     ] })
     expect(answer.cooldowns).toHaveLength(64)
     expect(answer.cooldowns).toEqual(expect.arrayContaining(limits.slice(6)))
     expect(answer).toEqual({ at: now, cooldowns: studio.store.held(now), shared: [record(W)], accounts: [account(X, reading(40, NOW))] })
-    for (const nothing of [undefined, null, 5, {}, { requestId: 'r' }]) expect(await studio.exchange.take(nothing)).toEqual(answer)
+    expect(changed).toBe(true)
+    for (const nothing of [undefined, null, 5, {}, { requestId: 'r' }]) expect(await studio.exchange.take(nothing)).toEqual({ answer, changed: false })
   })
 
   // On Windows this runs in the core's own process, and a frame can hold a hundred thousand of them.
@@ -479,7 +480,7 @@ describe('what another computer puts here', () => {
     dell.state = 'ready'
     expect(dell.store.limits(now)).toHaveLength(1)
     // Told by it, and asked of it: the other way round it hears of the end.
-    expect((await studio.exchange.take({ at: now, cooldowns: dell.store.held(now) })).cooldowns).toEqual([cooldown(W, { ended: NOW + 1 })])
+    expect((await studio.exchange.take({ at: now, cooldowns: dell.store.held(now) })).answer.cooldowns).toEqual([cooldown(W, { ended: NOW + 1 })])
     await macbook.exchange.ask()
     for (const each of [studio, macbook]) expect(each.store.limits(now)).toEqual([])
     await dell.exchange.ask()
@@ -760,7 +761,7 @@ describe('what crosses between computers', () => {
       reading(100, NOW), reading(100, NOW, { window: 'seven_day' }),
       ...['Opus', 'Sonnet', 'Haiku'].map((model) => reading(100, NOW, { window: 'model', model })),
     ] }))
-    const answer = await studio.exchange.take({})
+    const { answer } = await studio.exchange.take({})
     expect([answer.cooldowns.length, answer.shared.length, answer.accounts!.length]).toEqual([64, 128, 64])
     // A Pause on each record took it from 89.6 KB to 95.2 KB (#5904).
     expect(answer.shared.every((each) => each.paused)).toBe(true)
