@@ -2415,10 +2415,46 @@ static void check_talk_light(void)
     CHECK(p[(130 - 120) * 820 + 20] == 0);
 }
 
-// The pet on the stage at Working's 1.75x, the mockup's size (the listening pose 187 x 102 with its ink, the sending
-// 193 x 92): its ink centred on x 448 with its feet on y 430, under the header (its ink is what stands out of the light
-// under it); nothing but the light left of x 240, where the page's strip was (Talk has
-// no Back).
+// The pet's body on the glass: the orange block, not its props, headphones or arms. Over the lower half of the orange's
+// rows, those that hold one orange run of 40 px or more (the legs split, the headphones' cups cut the top); the median
+// of their widths, so the arms' few wider rows do not count. 0 with no orange.
+static int body_width(void)
+{
+    int top = -1, bottom = -1, w[480], n = 0;
+    for (int pass = 0; pass < 2; pass++)
+        for (int y = 100; y < 474; y++) {
+            int runs = 0, run = 0, width = 0;
+            for (int x = 0; x <= 960; x++) {
+                const uint16_t c = x < 960 ? at(x, y) : 0;
+                const int r = (c >> 11) << 3, g = ((c >> 5) & 63) << 2, b = (c & 31) << 3;
+                if (r > 170 && g > 80 && g < 150 && b < 120 && r - g > 60) {
+                    run++;
+                } else if (run) {
+                    runs++;
+                    if (run > width) width = run;
+                    run = 0;
+                }
+            }
+            if (!pass && runs) {
+                if (top < 0) top = y;
+                bottom = y;
+            } else if (pass && y >= (top + bottom) / 2 && runs == 1 && width >= 40) {
+                w[n++] = width;
+            }
+        }
+    if (!n) return 0;
+    for (int i = 1; i < n; i++)   // insertion sort: at most 374 rows
+        for (int k = i; k > 0 && w[k - 1] > w[k]; k--) {
+            const int v = w[k];
+            w[k] = w[k - 1];
+            w[k - 1] = v;
+        }
+    return w[n / 2];
+}
+
+// The pet on the stage, its feet on Working's floor: its ink centred on x 448 with its feet on y 430, under the header
+// and inside the light's box (x 60..880), clear of the right column (its ink is what stands out of the light under
+// it); nothing but the light left of x 240, where the page's strip was (Talk has no Back).
 static void check_talk_pet(const char *engine, pod_scene_t scene)
 {
     const ht_run_t *light = NULL;
@@ -2431,18 +2467,40 @@ static void check_talk_pet(const char *engine, pod_scene_t scene)
     CHECK(light != NULL && runs_in(240, 120, 880, 474) >= (int)pod_pet_runs(engine, scene));
     int x0 = 1920, x1 = 0, y0 = 480, y1 = 0;
     for (int y = 100; y < 474; y++)
-        for (int x = 240; x < 880; x++) {
-            const uint16_t under = y < 120 || x < 60 ? 0 : light->bitmap.pixels[(y - 120) * 820 + x - 60];
+        for (int x = 0; x < 960; x++) {
+            const uint16_t under = y < 120 || x < 60 || x >= 880 ? 0 : light->bitmap.pixels[(y - 120) * 820 + x - 60];
             if (abs(bright(at(x, y)) - bright(under)) <= 8) continue;   // the art's dark edge over the light
             if (x < x0) x0 = x;
             if (x + 1 > x1) x1 = x + 1;
             if (y < y0) y0 = y;
             if (y + 1 > y1) y1 = y + 1;
         }
-    if (abs((x0 + x1) / 2 - 448) > 6 || abs(y1 - 430) > 4 || y0 < 127)
+    if (abs((x0 + x1) / 2 - 448) > 6 || abs(y1 - 430) > 6 || y0 < 127 || x0 < 60 || x1 > 880)
         fprintf(stderr, "%s's pet ink at x %d..%d, y %d..%d\n", engine, x0, x1, y0, y1);
-    CHECK(abs((x0 + x1) / 2 - 448) <= 6 && abs(y1 - 430) <= 4 && y0 >= 127);
-    if (!strcmp(engine, "claude")) CHECK(y1 - y0 <= 110 && x1 - x0 <= 220);
+    CHECK(abs((x0 + x1) / 2 - 448) <= 6 && abs(y1 - 430) <= 6 && y0 >= 127 && x0 >= 60 && x1 <= 880);
+}
+
+// Talk's pet is drawn as large as Working's (#5956, the leader's review): Claude's body, listening and posting, within
+// 8 px of the Working chef's on the same stage (151 px), each scene's art being drawn at its own scale.
+static void test_talk_pet_as_large_as_working(void)
+{
+    working(3, STEPS, 3);
+    m.agents[0].work_alt = false;   // the chef: the page-working golden's
+    draw_page_at(NOW);
+    const int work = body_width();
+    fprintf(stderr, "body: Working's chef %d px\n", work);
+    CHECK(work >= 140 && work <= 160);
+    fresh();
+    const uint32_t mic = NOW - 7000;
+    listen_from(agent(0, "auth-refactor", "claude", POD_WORKING), mic);
+    talk_screen();
+    draw_page_at(NOW);
+    const int listening = body_width();
+    CHECK(max_talk_tap(&talk, false, false, NOW) == MAX_TALK_DO_SEND);
+    draw_page_at(NOW + 5000);   // the post box's last step
+    const int sending = body_width();
+    fprintf(stderr, "body: Talk listening %d px, sending %d px\n", listening, sending);
+    CHECK(abs(listening - work) <= 8 && abs(sending - work) <= 8);
 }
 
 // The ✕: a 44 px disc at (1830, 38), a 2 px rim round the card colour, and a ✕ 14 px across through its middle
@@ -5087,6 +5145,7 @@ int main(int argc, char **argv)
     test_talk_agent_gone();
     test_talk_cap_clock();
     test_talk_run_budget();
+    test_talk_pet_as_large_as_working();
     test_codex_black_twin();
     test_card_two_buttons();
     test_card_near_miss();
