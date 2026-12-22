@@ -12,7 +12,7 @@
 #include "terminal.h"
 
 typedef enum { MAX_HIT_CELL, MAX_HIT_BACK, MAX_HIT_PAGE, MAX_HIT_CLOSE, MAX_HIT_SEND,
-               MAX_HIT_NEED_OPEN, MAX_HIT_NEED_REPLY, MAX_HIT_NEED_CLARIFY, MAX_HIT_NEED_ASIDE,
+               MAX_HIT_NEED_OPEN, MAX_HIT_NEED_REPLY, MAX_HIT_NEED_CLARIFY, MAX_HIT_NEED_BACK, MAX_HIT_NEED_IGNORE,
                MAX_HIT_TOAST, MAX_HIT_BELL,
                MAX_HIT_NEED_CELL,   // an Overview cell that needs you: its card (decision 11)
                MAX_HIT_APPS,        // the app column of the Overview and No agents yet: the Apps page
@@ -36,14 +36,14 @@ typedef struct { max_hit_t hit[MAX_VIEW_HITS]; int n; int16_t band_x0, band_x1;
 #define MAX_BAND_PAGE_X1 1920
 #define MAX_BAND_APPS_X0 240    // the Apps page: right of Back's line, the cards to the glass's edge
 #define MAX_BAND_APPS_X1 1920
-#define MAX_BAND_CARD_X0 0      // the card: a sideways swipe anywhere turns k/N, on its buttons under ✕ too (#5458);
-#define MAX_BAND_CARD_X1 1920   // a tap on ✕ still sets it aside
+#define MAX_BAND_CARD_X0 0      // the card: a sideways swipe anywhere turns k/N, on its buttons too (#5458); a tap on
+#define MAX_BAND_CARD_X1 1920   // < or Dismiss still takes its tap
 
 // Clears s to black and draws the screen; hits gets the zones drawn, the swipe band, the screen's kind and the card's
 // letter lines. Returns the ms (>= 1) until something drawn next changes: a pet's beat (the card's and the toast's
 // too), a working clock's second, a Done/Failed cell's or page's age, a notice's end (on the card's line too) or Talk's
 // next wave sample (100 ms after the last); UINT32_MAX when nothing moves. Call it from one task, the render task: it
-// bakes its strokes (the Apps page's chevron, Talk's ✕, the bell) on first use and keeps them.
+// bakes its strokes (the Apps page's chevron, the card's <, the bell) on first use and keeps them.
 uint32_t max_view(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms, max_hits_t *hits);
 // Bakes the Working page's stage light (590 KB in PSRAM) and its sweep's beam. Call it once at boot on the render task,
 // before its first frame and outside the model's lock: the bake takes a while, and no frame bakes. Until it runs the

@@ -7,8 +7,8 @@
 # the send tap (talk-sending). Needs you: the card with Reply and Clarify (card), Reply alone
 # (card-reply-alone), Answer in Orca (card-answer-in), page 2 of 3 (card-kn), Clarify on its way (card-sending), Again
 # after a Reply heard nothing (card-again), Not sent. Try again. after a Clarify (card-not-sent), a Reply's Talk 7 s in
-# with the card quoted (card-reply-talk), a Vietnamese question cut at a whole letter with its "…" (card-viet), Claude
-# Code's usage-limit menu (#5326): its choices (card-menu), Wait picked before Send (card-menu-picked), its Send on its
+# under its agent's name alone (card-reply-talk), a Vietnamese question cut at a whole letter with its "…" (card-viet),
+# Claude Code's usage-limit menu (#5326): its choices (card-menu), Wait picked before Send (card-menu-picked), its Send on its
 # way (card-menu-sending), the lines Upgrade's and a closed menu's answers leave (card-menu-upgrade, card-menu-closed), the
 # toast over the Overview (toast), and the bell at the app column's foot
 # with two and twelve waiting (bell-2, bell-12). The Overview of 1, 3 and 7 agents under Tim's icon with
