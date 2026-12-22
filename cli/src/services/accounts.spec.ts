@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -13,7 +13,9 @@ import { harnessPath } from '../config/harnessHome.js'
 import { isAdded, signInOver } from '../lib/addingAccount.js'
 import type { SignInStands } from '../lib/engineSignIn.js'
 import { LINKED_FILE, profileId } from '../lib/claudeHomes.js'
+import { LINKED_FILE as CODEX_LINKED } from '../lib/codexHomes.js'
 import { linkClaudeProfile } from '../lib/claudeProfiles.js'
+import { linkCodexProfile } from '../lib/codexProfiles.js'
 import { createFrameParts } from '../core/frameParts.js'
 import { fakeCore } from '../testing/fakeCore.js'
 import { PRODUCT_USAGE_ACCOUNT_METRICS } from '../lib/productUsageContract.js'
@@ -102,6 +104,7 @@ afterEach(() => {
   // A choice still being made as its case ends may write once more.
   rmSync(root, { recursive: true, force: true, maxRetries: 5 })
   rmSync(LINKED_FILE, { force: true })
+  rmSync(CODEX_LINKED, { force: true })
 })
 
 const nameOf = (account: Account): string => account.home === null ? `${account.engine} default` : basename(account.home)
@@ -3306,6 +3309,43 @@ describe('a new agent on an account by its label', () => {
     const service = await named()
     expect(await ask(service, {}, asker)).toEqual({ error: 'OWNER_REQUIRED' })
     expect(asked).toEqual([])
+  })
+})
+
+// One made before #5900 keeps its conversations in its own folder. The service brings them at its start, asking the core's
+// rows whether an agent runs there: one that does could write a conversation as it moves (folders.ts).
+describe('a Codex account an earlier release made, at a start (#5900)', () => {
+  const ROLLOUT = join('sessions', '2026', '12', '22', 'rollout-2026-12-22T10-00-00-019b0000-0000-7000-8000-000000000001.jsonl')
+  /** Its folder as that release left it: made by Harness, linked, and its `sessions` a folder of its own with a rollout. */
+  const earlier = (): string => {
+    const made = join(harnessPath('codex-profiles', home), '1')
+    mkdirSync(dirname(join(made, ROLLOUT)), { recursive: true })
+    writeFileSync(join(made, ROLLOUT), '{"a":1}\n')
+    expect(linkCodexProfile(made)).not.toHaveProperty('error')
+    return made
+  }
+  const codex = (agentId: string, made: string, active: boolean) => ({ agentId, engine: 'codex', active, codexHome: made }) as AgentView
+  /** A service whose System default is this case's own, never the run's home, and whose core lists [rows]. */
+  const at = (...rows: AgentView[]): Service => started({ rows: async () => rows, env: async () => ({ PATH: '', CODEX_HOME: join(home, '.codex') }) })
+  const history = (): string | undefined => logged.find((line) => line.includes('[accounts] codex history'))
+
+  it("its conversations move into System default's once no agent that runs uses it", async () => {
+    const made = earlier()
+    at(codex('a1', made, false))
+    await vi.waitFor(() => { expect(history()).toBeDefined() })
+    expect(readFileSync(join(home, '.codex', ROLLOUT), 'utf8')).toBe('{"a":1}\n')
+    expect(realpathSync(join(made, 'sessions'))).toBe(realpathSync(join(home, '.codex', 'sessions')))
+  })
+
+  it('with an agent that runs there, nothing moves, and the next start brings them once it stopped', async () => {
+    const made = earlier()
+    at(codex('a1', made, true))
+    await vi.waitFor(() => { expect(history()).toContain('in use') })
+    expect([lstatSync(join(made, 'sessions')).isSymbolicLink(), existsSync(join(home, '.codex', ROLLOUT))]).toEqual([false, false])
+    logged = []
+    at(codex('a1', made, false))
+    await vi.waitFor(() => { expect(history()).toBeDefined() })
+    expect(readFileSync(join(home, '.codex', ROLLOUT), 'utf8')).toBe('{"a":1}\n')
   })
 })
 
