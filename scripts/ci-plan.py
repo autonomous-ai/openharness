@@ -726,6 +726,10 @@ PR_READS = {
                # The phone's dialog tests read the lines the daemon sends (#5694).
                "cli/src/lib/dialogLines.ts",
                "cli/src/lib/e2ee/applicationFrames.ts", "cli/src/lib/e2ee/core.ts", "cli/src/lib/engineLaunch.ts",
+               # sign_in_copies_test.dart holds the phone's sign-in page check and catcher to the Desktop's, and
+               # sign_in_page_test.dart the check to the daemon's pins (#5897).
+               "cli/src/lib/engineSignIn.ts", "desktop/lib/accounts/redirect_catcher.dart",
+               "desktop/lib/accounts/sign_in_page.dart",
                "cli/src/lib/productUsageSignals.ts", "cli/src/lib/relayFrames.ts", "cli/src/lib/shellProtocol.ts",
                "cli/src/lib/viewerFrames.ts", "cli/src/messages/wire.ts", "cli/src/sharing/protocol.ts",
                "daemons/banner.json", "daemons/frames.json", "daemons/plates.json", "daemons/roster.json",
