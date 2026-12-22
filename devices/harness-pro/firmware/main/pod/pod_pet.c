@@ -109,7 +109,7 @@ typedef struct {
     int bx, by, side;      // the square
     int ox, oy;            // where the scene's top-left sits
     unsigned z;            // zoom in sixteenths (16 = 1x)
-    unsigned zmax;         // 16, or 32 when the square is the 2x one (an hd pet's is 16)
+    unsigned zmax;         // 16, or twice zoom8 when the square is a zoomed one (32 at 2x; an hd pet's is 16)
     uint32_t ground;       // 0xRRGGBB the listening waves fade toward
     bool flat;             // the ground under the scene's main frame is the one colour `ground` (pod_pet_draw_flat): a frame below 1x is baked
     bool beat;             // Pets: a step shorter than the 66 ms beat lasts one beat (see beat_step_ms)
@@ -408,7 +408,7 @@ int pod_pet_ink_h(const char *engine, pod_scene_t scene, int side, unsigned zoom
 {
     const ht_pet_t *pet = pod_pet_for(engine);
     if (!pet) return 0;
-    unsigned zmax = zoom8 > 8 && zoom8 <= 16 ? zoom8 : 8u;
+    unsigned zmax = zoom8 > 8 && zoom8 <= 24 ? zoom8 : 8u;
     if (zmax > 8) side = side * (int)zmax / 8;
     const bool hd = is_hd(pet);
     zmax = hd ? 16 : 2 * zmax;
@@ -449,7 +449,7 @@ enum { DRAW_BEAT = 1, DRAW_FLAT = 2, DRAW_BLACK = 4 };   // DRAW_BLACK: the pet'
 static void draw(ht_scene_t *s, int x, int y, int side, const char *engine, pod_scene_t scene,
                  uint32_t clock_ms, uint32_t started_ms, uint32_t ground_rgb, unsigned zoom8, unsigned flags)
 {
-    unsigned zmax = zoom8 > 8 && zoom8 <= 16 ? zoom8 : 8u;   // 9..15 grow the square and draw at that zoom (fit_zoom)
+    unsigned zmax = zoom8 > 8 && zoom8 <= 24 ? zoom8 : 8u;   // 9..24 grow the square and draw at that zoom (fit_zoom)
     if (zmax > 8) { int grown = side * (int)zmax / 8; x -= (grown - side) / 2; y -= (grown - side) / 2; side = grown; }   // the zoomed square, same centre
     const ht_pet_t *pet = pod_pet_for(engine);
     if (!pet) {   // the logo, big, on a pale box; a light mark (Cursor's) on a dark one, else it would vanish

@@ -8,7 +8,7 @@
 
 #include "pod/pod_model.h"   // pod_agent_t, ID_MAX, CABLE_NAME_MAX
 
-#define MAX_TALK_WAVE 40              // bars, one pro_rec_envelope() sample each
+#define MAX_TALK_WAVE 80              // bars, one pro_rec_envelope() sample each: 8 s of the voice (#5975)
 // The wave's levels (#5448): the meter's envelope (peak to peak of 16-bit PCM, 0..65535) on a 3 dB scale. Level 1
 // starts a step above the meter's benched silence (64) and level 15 at 11,586, -15 dB from full scale, so loud close
 // speech reaches the top without clipping a whole utterance there. A first scale, reasoned from the recorder's format;
