@@ -9,10 +9,11 @@
  * is a file no other process may open, so a Codex that is in it keeps it, and one that is not can't come in. Linux has no
  * such open: there a lock is looked up in `/proc/locks`, which sees one held now and holds none itself.
  */
-import type { Stats } from 'node:fs'
+import type { BigIntStats } from 'node:fs'
 import { constants } from 'node:fs'
 import { open, readdir, stat, type FileHandle } from 'node:fs/promises'
 import { join } from 'node:path'
+import { nativeFileKey } from '../engines/kit/nativePaths.js'
 import { answered } from './answered.js'
 
 const FOLDER = 'thread-writer-locks'
@@ -113,27 +114,30 @@ async function lockedOpen(path: string, flag: number): Promise<FileHandle | null
 
 /** Whether a process holds a lock on one of [paths] now, by the file each is: `/proc/locks` names it by its device and number. */
 async function isAnyHeld(paths: readonly string[], procLocks: () => Promise<string>): Promise<boolean> {
-  const files = (await Promise.all(paths.map((path) => stat(path).catch((error: NodeJS.ErrnoException): Stats | null => {
+  const files = (await Promise.all(paths.map((path) => stat(path, { bigint: true }).catch((error: NodeJS.ErrnoException): BigIntStats | null => {
     if (error.code === 'ENOENT') return null
     throw error
-  })))).filter((file): file is Stats => file !== null)
+  })))).filter((file): file is BigIntStats => file !== null)
   if (!files.length) return false
   const locked = lockedFiles(await procLocks())
-  return files.some(({ ino }) => locked.has(ino))
+  return files.some((file) => locked.has(nativeFileKey(file)))
 }
 
-/** The numbers of the files `/proc/locks` lists as locked, by any process and of any kind: `1: FLOCK ADVISORY WRITE 4242
- *  08:01:131074 0 EOF`. The device is left aside: one more file taken for locked only waits for the next call. */
-export function lockedFiles(text: string): Set<number> {
-  const numbers = new Set<number>()
+/** The files `/proc/locks` lists as locked, by any process and of any kind, each as `nativeFileKey` names a stat's: `1: FLOCK
+ *  ADVISORY WRITE 4242 08:01:131074 0 EOF` is the file 131074 on the device of major 8 and minor 1, put together as glibc's
+ *  `makedev` does, which a stat's `dev` is. Both read whole, as bigints: a Number past 2^53 is its neighbour's too (#5007). */
+export function lockedFiles(text: string): Set<string> {
+  const keys = new Set<string>()
   for (const line of text.split('\n')) {
-    const file = /^\d+:\s+(?:->\s+)?\S+\s+\S+\s+\S+\s+\d+\s+[0-9a-f]+:[0-9a-f]+:(\d+)\s/.exec(line)?.[1]
-    if (file) numbers.add(Number(file))
+    const file = /^\d+:\s+(?:->\s+)?\S+\s+\S+\s+\S+\s+\d+\s+([0-9a-f]+):([0-9a-f]+):(\d+)\s/.exec(line)
+    if (!file) continue
+    const [major, minor] = [BigInt(`0x${file[1]}`), BigInt(`0x${file[2]}`)]
+    const dev = (major & 0xfffn) << 8n | (major & ~0xfffn) << 32n | minor & 0xffn | (minor & ~0xffn) << 12n
+    keys.add(nativeFileKey({ dev, ino: BigInt(file[3]) }))
   }
-  return numbers
+  return keys
 }
 
-/** A file of the system's, which says it has no size: read in pieces to its end. */
 async function readProcLocks(): Promise<string> {
   const handle = await open('/proc/locks', 'r')
   try {
