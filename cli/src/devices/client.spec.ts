@@ -420,6 +420,12 @@ describe('harness hardware watch', () => {
     expect(run.printed).toEqual([DEVICES_USAGE])
     expect(run.connect).not.toHaveBeenCalled()
   })
+  it.each(['--help', '-h'])('%s after another word is its usage and exit 0, and watches nothing (#5974)', async (help) => {
+    const run = watch({}, ['--json', help])
+    expect(await run.done).toBe(0)
+    expect(run.printed).toEqual([DEVICES_USAGE])
+    expect(run.connect).not.toHaveBeenCalled()
+  })
   it('--json is accepted and not needed', async () => {
     const run = watch({}, [])
     await opened(run.socket)
