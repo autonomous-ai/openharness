@@ -4,6 +4,7 @@ import 'dart:math';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/core/git_worktree.dart';
+import 'package:harness/core/home_dir.dart';
 import 'package:harness/core/project_folder.dart';
 import 'package:path/path.dart' as p;
 
@@ -129,6 +130,24 @@ void main() {
       expect(await git(['branch', '--show-current'], clone), 'main');
     },
   );
+
+  // The person's git config and hooks never apply to a test's git (#5923).
+  test('git runs in the test home, never the real one', () async {
+    final homes = <String?>[];
+    Future<Process> start(List<String> argv, Map<String, String> env) {
+      homes.add(env['HOME']);
+      return Process.start(
+        'git',
+        argv,
+        environment: env,
+        includeParentEnvironment: false,
+      );
+    }
+
+    await discardPreparedWorktree(repo, startProcess: start);
+    expect(homes, isNotEmpty);
+    expect(homes, everyElement(homeDir()));
+  });
 
   test('refresh coalesces requests for one repository and preserves offline choices', () async {
     final remote = p.join(root.path, 'remote.git');

@@ -32,6 +32,10 @@ typedef SignInFinder = SignInAsked? Function();
 
 typedef _AgentId = ({String machine, String agent});
 
+/// What came of a switch asked for by hand: [refused], and why; or [error] to say. Neither where the agent's frames tell
+/// the rest.
+typedef SwitchAnswer = ({AgentAccountState? refused, String? error});
+
 /// Of a computer's list. [unsupported]: its Harness is from before accounts. [failed]: the last read got no list.
 enum AccountsStatus { reading, read, unsupported, failed }
 
@@ -78,6 +82,9 @@ class AccountsController extends ChangeNotifier {
 
   /// Each agent's answer that is on its way.
   final _switching = <_AgentId, Object>{};
+
+  /// Each agent's switch asked for by hand, until it is answered.
+  final _picks = <_AgentId, Map<String, dynamic>>{};
 
   /// The computers that have no accounts service, until they reconnect: they may run another Harness then.
   final _unsupported = <String>{};
@@ -753,6 +760,49 @@ class AccountsController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Switches [agentId] at [machineId] to [to], as the Desktop's `Switch this pane` (cli/src/services/accounts.ts `pick`).
+  /// [mayEnd]: how many of its background commands the person let stop. The same asked again before it is answered is
+  /// asked once, and answered to the first alone, or each sheet that asked would say it; of two others, the later counts.
+  Future<SwitchAnswer> switchAgent(
+    String machineId,
+    String agentId, {
+    required EngineAccount to,
+    int mayEnd = 0,
+  }) async {
+    final id = (machine: machineId, agent: agentId),
+        computer = _nameOf(machineId);
+    final payload = {
+      'agentId': agentId,
+      'to': to.id,
+      if (mayEnd > 0) 'mayEnd': mayEnd,
+    };
+    if (mapEquals(_picks[id], payload)) return (refused: null, error: null);
+    if (!to.engine.switchesAgents) {
+      return (refused: null, error: switchError(null, computer));
+    }
+    if (!_canAsk(machineId)) {
+      return (refused: null, error: unreachableLine(computer));
+    }
+    _picks[id] = payload;
+    final answer = await _ask(machineId, 'accounts_switch', payload);
+    // Another was asked for since, the person signed out, or its computer is no longer theirs.
+    if (_disposed || !identical(_picks[id], payload)) {
+      return (refused: null, error: null);
+    }
+    _picks.remove(id);
+    final error = answer['error'];
+    if (_goesOn(error, SwitchTap.go)) return (refused: null, error: null);
+    if (error == 'REFUSED') {
+      final refused = AgentAccountState.read({
+        ...answer,
+        'show': 'refused',
+        'to': to.id,
+      });
+      if (refused?.why != null) return (refused: refused, error: null);
+    }
+    return (refused: null, error: switchError(error, computer));
+  }
+
   /// Whether the agent's next frame says what came of an answer with [error]: it was taken, was so already, or nobody
   /// knows, as it was sent and its own answer never came.
   static bool _goesOn(Object? error, SwitchTap tap) => switch (error) {
@@ -869,6 +919,7 @@ class AccountsController extends ChangeNotifier {
     _unsupported.remove(machineId);
     _agents.removeWhere((id, _) => id.machine == machineId);
     _switching.removeWhere((id, _) => id.machine == machineId);
+    _picks.removeWhere((id, _) => id.machine == machineId);
     _letSignInsGo(machineId);
   }
 
@@ -880,6 +931,7 @@ class AccountsController extends ChangeNotifier {
     _adding.clear();
     _agents.clear();
     _switching.clear();
+    _picks.clear();
     _reading.clear();
     _unsupported.clear();
   }

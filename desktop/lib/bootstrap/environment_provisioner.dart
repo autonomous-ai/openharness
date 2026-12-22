@@ -12,6 +12,7 @@ import 'package:path/path.dart' as p;
 import '../core/harness_cli_runner.dart';
 import '../core/harness_home.dart';
 import '../core/hidden_process.dart';
+import '../core/runtime_platform.dart';
 import '../core/staging_build.dart';
 import '../core/windows_folder.dart';
 import '../core/windows_layout.dart';
@@ -535,7 +536,8 @@ class EnvironmentProvisioner {
        _isMacOS = isMacOS ?? Platform.isMacOS,
        _isLinux = isLinux ?? Platform.isLinux,
        _isWindows = isWindows ?? Platform.isWindows,
-       _platformEnvironment = platformEnvironment ?? Platform.environment,
+       _platformEnvironment =
+           platformEnvironment ?? RuntimePlatform.environment,
        _windowsInstallScriptUrl =
            windowsInstallScriptUrl ?? harnessInstallScriptUrl();
 

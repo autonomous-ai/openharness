@@ -643,10 +643,22 @@ while it records drops the take with no line.
 `mobile/lib/accounts/agent_account_line.dart`, #5852): the phone has no
 footer, so the agent page's menu has an `Account` row in its first card, its
 value the account's name and what is used of it (`Work · 37% used`), with a
-chevron: it opens Settings ▸ Accounts. Only for the person's own Claude Code
-and Codex agents, on a computer with two or more accounts of that engine. It
-is asked once as the menu opens (`accounts_list {agentId}`), never on a timer;
-with no answer, or one that names no account, there is no row.
+chevron. Only for the person's own Claude Code and Codex agents, on a computer
+with two or more accounts of that engine. It is asked once as the menu opens
+(`accounts_list {agentId}`), never on a timer; with no answer, or one that
+names no account, there is no row. A Codex agent's opens Settings ▸ Accounts.
+A Claude Code agent's opens its accounts (`mobile/lib/phone/agent_accounts_sheet.dart`,
+#5897): a sheet titled `Account`, `Claude Code · Mac Studio` under it, one row
+per account of the engine there with its usage line, the one it runs on saying
+`In use`, then `All accounts`, the door to Settings ▸ Accounts. A tap on
+another sends `accounts_switch {agentId, to}`, as the Models picker's `Switch
+this pane`, once until it is answered; the agent page's account card then says
+the rest (`Switches to Work when this turn ends`, `Now`, `Cancel`). Those it
+can't go on with are dimmed with why (`Signed out`, `Limited · resets …`,
+`Uses an API key`), as the picker offers them no button. Where its background
+commands would stop, a dialog asks first (`2 background commands will stop.`,
+`Switch anyway`, which sends `mayEnd`); any other refusal is a snack bar with
+the Desktop's line.
 
 **Phone accounts** (`mobile/lib/phone/accounts_page.dart`,
 `mobile/lib/accounts/sign_in_sheet.dart`, #5897): Settings ▸ Accounts adds,
@@ -1458,8 +1470,9 @@ under the Accounts page's name in full (`System default · Personal`), which a s
 on a row selects it, and Return does what its button says. Who opened the picker decides what that is:
 
 - **A pane's model chip**: the heading adds `pane: Builder12 · Claude Code`, and `●` is the account that
-  pane runs on. Another of its engine's says `Switch this pane`, unless it is signed out or at its limit,
-  uses an API key, or is the same one in a second folder; none does where the pane's own uses an API key.
+  pane runs on. Another of its engine's says `Switch this pane`, unless it is signed out or at its limit
+  or uses an API key; none does where the pane's own uses an API key. The same sign-in in a second folder
+  is another account, so the pane can go there and its own can be removed.
   Where background commands would end, the preview says so and the button turns to `Switch anyway`. A
   switch that began closes the picker, and the pane's note tells the rest; one that did not says why in
   the preview. A pane on another model goes back with `Use` on its own account; the others say `Back to

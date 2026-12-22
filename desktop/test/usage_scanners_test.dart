@@ -7,6 +7,8 @@ import 'package:harness/usage/ledger/opencode_ledger_scanner.dart';
 import 'package:harness/usage/ledger/usage_overview.dart';
 import 'package:sqlite3/sqlite3.dart';
 
+import 'support/test_home.dart';
+
 Database createUsageDatabase(String path, {bool wal = false}) {
   final db = sqlite3.open(path);
   if (wal) {
@@ -118,6 +120,26 @@ void main() {
     expect(result.status, LedgerStatus.failed);
     expect(result.message, isNotEmpty);
   });
+
+  test(
+    'with no directory given, it reads the data home the app environment names',
+    () async {
+      // A stand-in XDG data home, never the process's own (#5923).
+      await Directory('${fixture.path}/opencode').create();
+      final writer = createUsageDatabase(
+        '${fixture.path}/opencode/opencode.db',
+      );
+      addUsage(writer);
+      writer.dispose();
+      useEnvironment({'XDG_DATA_HOME': fixture.path});
+      final result = await OpenCodeLedgerScanner().scan({});
+      expect(result.status, LedgerStatus.ok);
+      expect(
+        result.sources.single.path,
+        '${fixture.path}/opencode/opencode.db',
+      );
+    },
+  );
 
   test(
     'a missing data directory differs from a path that is not a directory',

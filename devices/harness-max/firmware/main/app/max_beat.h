@@ -27,8 +27,8 @@ typedef struct {
     uint32_t touch_reads, touch_read_timeouts, touch_read_max_ms;   // touch_health_stats() (#5471)
     bool session;                                               // pro_cable_connected()
     uint32_t seq_gaps, corrupt, discarded, isr_rx, ring_drop;   // pro_cable_seq_gaps(), cable_link_stats()
-    // Talks from boot: started, sent, cancelled (✕ or a tap before the mic opened), cut by the 10 s silence rule, and
-    // voice failures (a refused start, a voice error, a notice from pro_voice_tick, a clip lost to a DMA overrun).
+    // Talks from boot: started, sent, cancelled (Cancel, or a tap before the mic opened), cut by the 10 s silence rule,
+    // and voice failures (a refused start, a voice error, a notice from pro_voice_tick, a clip lost to a DMA overrun).
     uint32_t talk, sent, cancel, silent, vfail;
     bool ppa;           // max_display_ppa(): the PPA turns the strips; false once the CPU does
     uint32_t ppa_cpu;   // max_display_ppa_cpu(): strips from boot the CPU turned; the PPA could not turn them safely

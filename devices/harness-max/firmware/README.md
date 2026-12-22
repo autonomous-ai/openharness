@@ -19,23 +19,25 @@ previous one (finger right), in the Overview's order frozen when the page opened
 swipe, so its app is not brought forward. A tap on the strip returns to the Overview, on the page holding that agent;
 the page also returns by itself when its agent leaves.
 
-A tap on the page opens Talk: `Listening`, the clock, the level wave, `Tap to send` and ✕. A tap anywhere but ✕ sends;
-✕ cancels. After a send it says `Sending` until the daemon replies: reached, the page; refused, the page with the
+A tap on the page opens Talk: the agent's app's logo and name over a panel with `Listening`, the clock, the level wave,
+`Tap to send` and `Cancel` (#5921). A tap anywhere but `Cancel` sends; `Cancel` cancels, and stays while it sends. After a send it says `Sending` until the daemon replies: reached, the page; refused, the page with the
 daemon's words (`Voice failed` when it sent none). Nothing heard in the first 10 s closes the mic and sends nothing.
 The ES8311 records 16 kHz mono through its ADC.
 
 M3 adds Needs you, on the Pro's card (`pod_card.c`) and the round dial's rules. A question that may take the glass
-opens its card once the bar is free: no finger on it, 2 s since the last touch, and no Talk. The card shows the
-agent's pet with its `?`, its name with the app's icon and name after it on the same line (no age), the question in
-seven lines (six under the daemon's line) running to 40 px before the buttons, and in the right column under ✕ Reply
-and Clarify (drawn smaller in touch boxes that keep their size), Reply alone, or `Answer in <app>` and `Tap to open`
-when the question has no buttons. The question holds up to the Pro's 959 bytes and 48 lines; a vertical drag on it
-scrolls it. `k/N` shows when several wait, and a sideways swipe turns to the next or the previous one. ✕, drawn at
-70 % of Talk's, sets the card aside; its touch box stays 128 x 112 px and ends 24 px above Reply's, so a near miss of
-either hits nothing. A tap on the question opens the agent on the computer. A card that came by itself takes no touch
-for its first 0.7 s.
+opens its card once the bar is free: no finger on it, 2 s since the last touch, and no Talk. The card (#5921) shows a
+fine `<` at the top left, the agent's pet with its `?` under it, the app's logo and the agent's name, with `k/N` at the
+row's end when several wait (no age), the question over the full height in seven lines (six under the daemon's line)
+running to 40 px before the right column, and in that 300 px column Reply and Clarify at the top, Reply or Clarify
+alone, or `Answer in <app>` and `Tap to open` when the question has no buttons, and `Dismiss` alone at the foot. The
+question holds up to the Pro's 959 bytes and 48 lines; a vertical drag on it scrolls it. A sideways swipe turns to the
+next or the previous card. `<` goes back to Apps and the question waits again on the bell; its touch box is the strip's
+top, 240 x 140 px, and the rest of the strip takes no tap. `Dismiss` drops the question, as the Pro's ✕ does
+(`needs.ignore`); a daemon whose welcome does not name `needsIgnore` keeps it, set aside. Nothing between Clarify's
+touch box and Dismiss's takes a tap, so a slip off Clarify never dismisses. A tap on the question opens the agent on
+the computer. A card that came by itself takes no touch for its first 0.7 s.
 
-Reply opens Talk with the question quoted (`↳ <question>`). A message that reaches the agent shows the agent's page.
+Reply opens Talk under the agent's name. A message that reaches the agent shows the agent's page.
 One that does not brings the card back with the daemon's words on its line, or `Not sent. Try again.`; 10 s of
 silence gives `Again`, and Talk's own notice (`Can't talk right now`, `Still sending the last message`) stands on that
 line for 3 s. Clarify asks the agent again in its own app: `Sending`, then the agent's page, or the daemon's words (or
@@ -59,7 +61,7 @@ following the computer's focus, Wi-Fi and Ethernet.
 M4 adds Apps and the Done page's own frame. A tap on the app column, on the Overview or on No agents yet, opens
 Apps: the card of Tim (the Desktop app) first, then the other apps in the daemon's order, an app with no agents left out, six
 cards to a page, and a sideways swipe turns the page. Each card shows the app's 104 px icon (Terminal, the daemon's
-`terminal`, a drawn `>_` tile), its name, its agent count and dots, and `Shown` on the app the Overview shows. A tap on a card brings that app forward on the computer and shows
+`terminal`, a drawn `>_` tile), its name and its agent count, centred over `Shown` on the app the Overview shows. A tap on a card brings that app forward on the computer and shows
 the Overview's first page, which the app's agents then fill. Back returns to the Overview as it was; a link drop, an
 agent's page or a Needs you card taking the glass closes Apps too. On the agent page, Back is the pet's strip. A done
 agent's page reads `now` at the end of the name's row for the first minute and then `<age> ago`, and its recap
@@ -67,6 +69,20 @@ in a box of six rows; a longer recap scrolls a row at a time with a vertical dra
 Talk. A turn that asked to be told files a bell entry: it counts on the bell, with no toast and no chime, and is read
 at once when its page is on the glass. With no question waiting, a tap on the bell opens the newest such entry's page,
 its recap, and the count drops.
+
+The redesign's part C (#5922): Apps' cards have no dots, `N agents` says it. Not connected shows Tim's framed icon (the
+Desktop app's) where the Harness mark was. The Overview's column sits 24 px higher, and under its count says `N working`
+after a lavender dot, counted on the Max over the agents it lists (none working, no line). Picking Tim on Apps does
+what any pick does, then, with two or more tabs in the window, shows Choose a tab: `Tabs`, Apps' `<` back to Apps, and
+a card per tab, six to a page and swiped as Apps', with its name, its agent count (the tab's members, or the daemon's
+count when a frame too big for the cable left them out), its working line, and `Shown` on the tab the Overview lists
+(before any pick, the window's). With one tab the Overview lists it at once; with no window it is as before. A tab
+picked lists its agents on the Max alone, nothing sent to the computer, its name in Tim's place under Tim's icon, its
+count and working line over them; a tap on that column opens the picker again (Apps with one tab). The agent page, its
+order and swipes, the bell and Needs you walk that list. The pick follows the tab by id: renamed, it stays; gone from a
+later frame, the Overview lists the daemon's agents again; another app's pick or a link drop drops it, and while the
+computer shows another app the Overview is that app's. A tab's member the daemon's list does not hold joins the model
+from the library sweep (no other library row adds an agent), so the picked tab lists it once a page has named it.
 
 M5 adds the update over the cable, with the Pro's `fw_update.c`. An offer is taken only behind the voice gate: while
 Talk or a Reply is open it is declined, and the daemon offers it again at the next hello. While the image is written,
@@ -92,12 +108,13 @@ pill stops at the glass's right edge: a longer line (a name the font cannot draw
   the Clarify and `needs.text` sends, the chime and the log lines.
 - `main/app/max_feed.c`: the cable's callbacks into the Pod model, the order by need, the pages, the library sweep,
   the agent page (its frozen order, the swipe's steps, Back, who can talk and the recap's scroll), Apps over the Pro's
-  `pod_apps.c` (open, pages, pick, Back), and the Needs you card over the Pro's `pod_card.c`: the take, the toast, the
+  `pod_apps.c` (open, pages, pick, Back), Tim's tabs (the swarms frame kept and built into the Pod model's tabs, the
+  picker and the pick), and the Needs you card over the Pro's `pod_card.c`: the take, the toast, the
   bell and its done entries, the chime's coalescing, Reply and Clarify.
 - `main/app/max_talk.c`: Talk's rules: start, a card's Reply, the mic opening, silence, send, cancel, the reply and
   orphans.
 - `main/app/max_view.c`: Not connected, No agents yet, the Overview, the agent page (with the Done page's age and recap
-  box), Apps, Talk, the card, the toast and the bell, and where each tap zone was drawn.
+  box), Apps, the tab picker, Talk, the card, the toast and the bell, and where each tap zone was drawn.
 - `main/app/max_gesture.c`: one finger to a tap, a swipe or a drag.
 - `main/app/max_beat.c`: the heartbeat's 10 s window and its `alive` line.
 - `main/app/max_app_icons.c`, `max_fonts.h`: the 104 px and 44 px app icons (committed), the Desktop app's (Tim's)
@@ -134,18 +151,19 @@ bash test/golden.sh --check
 `test_max_talk` checks its rules alone, and `test_max_talk_voice` replays them, and the update's gate, over the Pro's
 real `pro_voice.c`, with the recorder, the cable and the clock as host fakes. `test_max_feed` runs the Needs you card,
 the toast, the bell and its done entries, the chime's coalescing, Reply and Clarify, the update's hold, screen and
-notices, the daemon's toasts, Apps and the recap's scroll, as `max_app.c` drives them. `test_max_view` also measures
+notices, the daemon's toasts, Apps, Tim's tabs and the recap's scroll, as `max_app.c` drives them. `test_max_view` also measures
 every line the daemon toasts (the Pro's `test/toast_lines.txt`, which the CLI's test writes) in the notice's pill. `test_fw_update` is the Pro's update test built with
 the Max's flags; its rows include the Max refusing a Pro image and the Pro a Max one. `golden.sh --check` prints
-`golden: 46 screens match`, among them unlinked, empty, page1 and page2 (the Overview), page-working,
+`golden: 50 screens match`, among them unlinked, empty, page1 and page2 (the Overview), page-working,
 page-working-start, page-done, page-needs, page-failed and page-resting (the agent page), recap and recap-scrolled (the Done recap), talk-listening and talk-sending, card, card-reply-alone,
 card-answer-in, card-kn, card-sending, card-again, card-not-sent, card-reply-talk and card-viet (the card),
 card-menu, card-menu-picked, card-menu-sending, card-menu-upgrade and card-menu-closed (Claude Code's usage-limit
 menu, #5326), toast, bell-2 and bell-12, overview-1, overview-3, overview-7, overview-ghostty, overview-99 and
 overview-long-name,
 update-0, update-42, update-restarting and update-failed (the update), apps, apps-page2 and apps-none (Apps),
-overview-bell-done (the bell counting a done entry), and notice-queued (the daemon's toast in the pill). `--record`
-rewrites `test/golden.txt`.
+overview-bell-done (the bell counting a done entry), notice-queued (the daemon's toast in the pill),
+overview-working (the column's `3 working`), and tabs, tabs-page2 and overview-tab (Choose a tab, its second page, and
+a picked tab's Overview). `--record` rewrites `test/golden.txt`.
 
 ## Build and flash
 
@@ -265,6 +283,7 @@ max: swipe not sent (link busy)
 max: stack touch=<B> render=<B>
 max: page <p>/<n>
 max: apps page <p>/<n>
+max: tabs page <p>/<n>
 max: app pick sent
 max: app pick not sent (link busy)
 max_audio: mic stream open (16000 Hz mono)
@@ -294,13 +313,13 @@ fw: no first frame: rolling back
 - `screen` names the screens on the glass in the line's window (#5906): first the one on when it began, then each other
   one painted, in the order first painted, each once. A Needs you card or a Done recap shows here even if it was up for
   less than 10 s. The names are fixed words: `unlinked` (Not connected), `empty` (No agents yet), `home` (the
-  Overview), `agent`, `recap` (a done agent's page, its Done recap), `talk`, `need` (a Needs you card), `update` and
-  `apps`; `none` before the first frame.
+  Overview), `agent`, `recap` (a done agent's page, its Done recap), `talk`, `need` (a Needs you card), `update`,
+  `apps` and `tabs` (Choose a tab); `none` before the first frame.
 - `sends` follows each `alive`, on its own line so neither passes the cable's 511-byte cut of a log line.
   `*_send_max_us` is the longest send call since the last line on the touch, render and voice tasks and the cable's
   own sender (`tx`, one frame's write). Touch and render only queue, so theirs stay near 0; up to 200 ms is a full
   queue (the action then says "Not sent").
-- The five talk numbers count from boot, a card's Replies with the talks: `talk` talks started, `sent`, `cancel` (✕,
+- The five talk numbers count from boot, a card's Replies with the talks: `talk` talks started, `sent`, `cancel` (Cancel,
   or a tap before the mic opened), `silent` (closed by the 10 s rule) and `vfail` (a refused start, a voice error or a
   notice from the voice).
 - `ppa` is 1 while the PPA turns the strips and 0 once the CPU does: no PPA at boot, or a turn refused, late or lost.
@@ -318,8 +337,10 @@ fw: no first frame: rolling back
   `close`) in the next boot's last words; `beep.done` once it closed.
 - `stack` comes once, after the first talk or Reply begins: the bytes the touch and render tasks' stacks have never
   used, to size `STACK_TOUCH` and `RENDER_STACK` in `max_app.c` from.
-- `page <p>/<n>` follows a swipe that moved the Overview's page; `apps page <p>/<n>` one that moved Apps' page.
-- `app pick sent` or `app pick not sent (link busy)` follows a tap on an Apps card. No app id is logged.
+- `page <p>/<n>` follows a swipe that moved the Overview's page; `apps page <p>/<n>` one that moved Apps' page, and
+  `tabs page <p>/<n>` one that moved Choose a tab's.
+- `app pick sent` or `app pick not sent (link busy)` follows a tap on an Apps card. No app id is logged. A tab's pick
+  sends nothing and logs nothing.
 - `mic stream open` comes as each talk opens the mic.
 - The `pro_rec` line comes once per clip, as it ends. `rx_overruns` counts I2S overruns in that clip; `heard` is 1 when
   a voice was heard.
@@ -383,7 +404,7 @@ Not run yet. Each item: not measured yet.
 
 - Build: size and % of `ota_0`.
 - Boot before any daemon: M0's lines, then `max: backlight 220` or the stored level; no `Guru Meditation`, `abort()`
-  or second `rst:` over the whole bench. Harness tile and Not connected, centred.
+  or second `rst:` over the whole bench. Tim's icon and Not connected, centred.
 - Hello, from the daemon log: `board max`, and no `not offering firmware` line (the hello says `ota: "v1"`).
 - `alive` during a session: `session=1 seq_gaps=0 ... ring_drop=0`.
 - 10 minutes with an agent working: `seq_gaps` and `ring_drop` stay 0; first and last `isr_rx` and `discarded`; any
@@ -411,13 +432,13 @@ cancelled or closed by silence.
   right of the pet's strip, the right edge too; the order wraps.
 - Back: a tap anywhere on the pet's strip (x 0..240) shows the Overview on the page holding that agent;
   an agent closed on the computer takes its page back by itself.
-- Talk: `Listening`, the clock and the wave moving with the voice; ✕ cancels and nothing reaches the agent. Each
+- Talk: `Listening`, the clock and the wave moving with the voice; `Cancel` cancels and nothing reaches the agent. Each
   session whose mic was open 100 ms or more then logs one `max: talk levels n=<samples> min=<e> med=<e> max=<e>`, the mic's envelope
   (peak to peak of 16-bit PCM): a quiet room, speech and loud speech give the numbers that tune the wave's scale. A
   second line, `max: talk series <hex>`, gives up to its first 100 samples' wave levels (0-f), the 10 s the silence rule
   judges.
 - Silence: 10 s of silence closes the mic with no words on the glass; the next `alive` shows `silent=1`.
-- Ten talks, then ✕: `talk=10`, `cancel=` as counted and `vfail=0`; the first and last `isr_rx` and `ring_drop`, with
+- Ten talks, then Cancel: `talk=10`, `cancel=` as counted and `vfail=0`; the first and last `isr_rx` and `ring_drop`, with
   no growth; `rx_overruns=0` on every clip and no `DMA dropped samples`; no brown-out reset.
 - Unplug in the middle of a talk: Not connected, and nothing reaches the agent. Replugged, the Overview.
 - The stack line after the first talk: `stack touch=` and `render=`.
