@@ -101,10 +101,9 @@ class _EngineSignInPanelState extends State<EngineSignInPanel> {
       AccountEngine.of(widget.engine) ?? AccountEngine.claude,
       null,
       folder: widget.folder,
-      // Told as it stops, before its step says how it ended: read once that is said.
-      onOver: () => scheduleMicrotask(() {
+      onOver: () {
         if (signIn.step == SignInStep.done) unawaited(start());
-      }),
+      },
     );
     setState(() {
       _busy = true;

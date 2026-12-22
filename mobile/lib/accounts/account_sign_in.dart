@@ -201,8 +201,7 @@ class AccountSignIn extends ChangeNotifier {
     }
     switch (answer['state']) {
       case 'done':
-        unawaited(_stop());
-        _go(SignInStep.done);
+        _endAs(SignInStep.done);
       // Ended there, not from here: the account was signed out or removed meanwhile.
       case 'cancelled':
         _fail('SIGN_IN_EXPIRED');
@@ -379,10 +378,18 @@ class AccountSignIn extends ChangeNotifier {
   }
 
   void _fail(String code, {String? line}) {
-    unawaited(_stop());
     _failure = line ?? code;
     appLog.info('sign-in', '$engine · ${logToken(code)}');
-    _go(SignInStep.failed);
+    _endAs(SignInStep.failed);
+  }
+
+  /// The step is said before it stops, so that [onOver] of one left finishing reads how it ended; it is stopped before
+  /// its listeners hear it, so that one who leaves on hearing it cancels nothing. The Desktop stops first, as its own
+  /// [onOver] reads no step.
+  void _endAs(SignInStep step) {
+    _step = step;
+    unawaited(_stop());
+    _go(step);
   }
 
   /// Nothing is left of this one: no port, no timer, no answer waited for, and none of its secrets.
