@@ -18,7 +18,7 @@ import { answered, leadsTo } from './answered.js'
 import { accountOf } from './choices.js'
 import { keptApart } from './claudeHistory.js'
 import { switchable } from './codexHistory.js'
-import { copySession, dropParts, orNothing, type SessionFiles } from './copy.js'
+import { copySession, orNothing, type SessionFiles } from './copy.js'
 import type { CoreDoor, Look, Restarted } from './coreDoor.js'
 import { linesFrom } from './files.js'
 import { blocked, counts, fromReading, newest, nextAccount, type Candidate } from './rules.js'
@@ -518,7 +518,7 @@ export function createSwitcher(deps: SwitchDeps): {
       await prepareSetup(account, defaultFolder(engine, launch), { dataDir: deps.dataDir, env: launch, homes, inUse })
     }
     const way = { from, to, launch }, key = await keyOf(to)
-    let why: SwitchWhy = 'busy', other = false
+    let why: SwitchWhy = 'busy'
     while (job.copies < COPIES_MAX) {
       if (job.copies) await isIdle(job)
       await here(job)
@@ -528,13 +528,7 @@ export function createSwitcher(deps: SwitchDeps): {
       const { size } = await answered(row.transcriptPath!, () => stat(row.transcriptPath!))
       job.copies++
       const copied = await copy(row, way)
-      if (!copied.ok) {
-        // A file there that only changed just then says so too.
-        if (copied.why !== 'other_copy' || other) throw refused(job, copied.why === 'failed' ? 'went_back' : copied.why)
-        other = true
-        why = copied.why
-        continue
-      }
+      if (!copied.ok) throw refused(job, copied.why === 'failed' ? 'went_back' : copied.why)
       // A whole turn may have come in between, and the files beside it are from before that.
       if (copied.bytes !== size) continue
       // Another app may have taken it off meanwhile, which signs it out.
@@ -572,9 +566,6 @@ export function createSwitcher(deps: SwitchDeps): {
     await store.look()
     const [from, to] = [record.from, record.to].map((id) => store.list(engine).find((account) => account.id === id))
     if (step === 'waiting' || step === 'copying') {
-      if (step === 'copying' && from && to) await filesOf(row, from, to, launch).then(dropParts).catch((error: unknown) => {
-        log(`[accounts] ${engine} half files not dropped · ${errorKind(error)}`)
-      })
       // It was told already that it stays.
       if (!named || said) throw new Over('refused', null)
       // One that was copying had seen its turn end.
@@ -618,8 +609,7 @@ export function createSwitcher(deps: SwitchDeps): {
   const filesOf = async ({ engine, transcriptPath }: AgentView, from: Account, to: Account, launch: NodeJS.ProcessEnv): Promise<SessionFiles> => {
     const there = engine === 'codex' ? codexPlace(transcriptPath!, folderOf(from, launch), folderOf(to, launch))
       : join(folderOf(to, launch), 'projects', basename(dirname(transcriptPath!)), basename(transcriptPath!))
-    // One file, the same at both ends: no line of it is looked at.
-    return { transcript: { from: transcriptPath!, to: there }, isTalk: () => true }
+    return { transcript: { from: transcriptPath!, to: there } }
   }
 
   const isOpenElsewhere = (row: AgentView, { from, to, launch }: Way): Promise<boolean> =>
@@ -629,23 +619,18 @@ export function createSwitcher(deps: SwitchDeps): {
    *  history is System default's (#5844, #5900): the copy finds the same file and writes nothing. One whose history is apart
    *  is no switch. */
   async function copy(row: AgentView, { from, to, launch }: Way) {
-    try {
-      const files = await filesOf(row, from, to, launch)
-      if (!await isSameFile(files.transcript.to, files.transcript.from)) {
-        // Its history is its own: for good, as on another disk than System default's, or until a later try links it. A Codex
-        // one waits for its folder's conversations to move, while no agent runs there.
-        const source = defaultFolder(row.engine as AccountEngine, launch)
-        const apart = row.engine === 'claude'
-          && (await Promise.all([from, to].map((account) => keptApart(folderOf(account, launch), source)))).some(Boolean)
-        log(`[accounts] ${row.engine} switch · history ${apart ? 'apart' : 'not linked yet'}`)
-        return { ok: false, why: apart ? 'history_apart' : 'not_ready' } as const
-      }
-      const copied = await copySession(files)
-      return copied.ok ? { ...copied, path: files.transcript.to } : copied
-    } catch (error) {
-      if (codeOf(error) !== 'OTHER_COPY') throw error
-      return { ok: false, why: 'other_copy' } as const
+    const files = await filesOf(row, from, to, launch)
+    if (!await isSameFile(files.transcript.to, files.transcript.from)) {
+      // Its history is its own: for good, as on another disk than System default's, or until a later try links it. A Codex
+      // one waits for its folder's conversations to move, while no agent runs there.
+      const source = defaultFolder(row.engine as AccountEngine, launch)
+      const apart = row.engine === 'claude'
+        && (await Promise.all([from, to].map((account) => keptApart(folderOf(account, launch), source)))).some(Boolean)
+      log(`[accounts] ${row.engine} switch · history ${apart ? 'apart' : 'not linked yet'}`)
+      return { ok: false, why: apart ? 'history_apart' : 'not_ready' } as const
     }
+    const copied = await copySession(files)
+    return copied.ok ? { ...copied, path: files.transcript.to } : copied
   }
 
   /** Asks the core once to bring the agent back in [into], and says what came of it. When the core can't, its row does. */
