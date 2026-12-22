@@ -12,7 +12,7 @@ import { nativeHookLocations } from '../../engines/kit/nativeLocations.js'
 import { folderTrust } from '../../engines/launchPrep.js'
 import type { NativeLaunch } from '../../engines/nativeLaunch.js'
 import { isSessionStoreEngine, sessionStoreContracts, type SessionStoreEngine } from '../../engines/sessionStoreContracts.js'
-import { claudeHomeListed, readLinkedPaths } from '../../lib/claudeHomes.js'
+import { claudeHomeListed, listedHomeOr, readLinkedPaths } from '../../lib/claudeHomes.js'
 import { checkPidRuntime } from '../../lib/deleteAgentFallback.js'
 import { transcriptIn } from '../../lib/engineHomes.js'
 import type { MoveGate } from '../../lib/hostMove/gate.js'
@@ -147,7 +147,9 @@ async function listedAs(typed: string, at: string | null): Promise<string | null
  */
 export async function inItsHome(session: RegisteredSession, what: 'restart' | 'resume' | 'restore'): Promise<RegisteredSession | 'unknown' | 'not-answering'> {
   const { transcriptPath } = session
-  if (session.engine !== 'claude' || session.claudeHome || !transcriptPath) return session
+  const named = session.engine === 'codex' ? session.codexHome : session.engine === 'claude' ? session.claudeHome : null
+  if (named) return await listedOrDefault(session as RegisteredSession & { engine: SessionStoreEngine }, named, what)
+  if (session.engine !== 'claude' || !transcriptPath) return session
   // The environment the launch reads its homes from, as it reads it. Unread, the launch waits for it too.
   const environment = await launchEnvironment()
   if (!environment) return session
@@ -170,6 +172,30 @@ export async function inItsHome(session: RegisteredSession, what: 'restart' | 'r
   const home = typed === null ? null : await listedAs(typed, at)
   console.log(`[${what}] ${sid(session.agentId)} · home · ${home === null ? 'unknown' : 'added'}`)
   return home === null ? 'unknown' : rowWith(session, { home, transcriptPath })
+}
+
+/** [session], whose row names [named], there when this machine lists it; else on System default, in the same conversation
+ *  by System default's path (#5895): an account no longer listed is no home to launch. Claude Code's is the one file through
+ *  the account's links (#5838); Codex's is there only where it was copied. Where System default has no such conversation it
+ *  is as it is: a stopped conversation is never started afresh. */
+async function listedOrDefault(session: RegisteredSession & { engine: SessionStoreEngine }, named: string, what: string):
+Promise<RegisteredSession | 'not-answering'> {
+  if (!await answers(named)) return 'not-answering'
+  if (listedHomeOr(session.engine, named) !== null) return session
+  const environment = await launchEnvironment()
+  if (!environment) return session
+  let standard: string
+  try {
+    standard = homeIn(session.engine, Object.fromEntries(Object.entries(environment).filter((entry): entry is [string, string] => entry[1] !== undefined)))
+  } catch { return session }
+  if (!await answers(standard)) return 'not-answering'
+  const { transcriptPath } = session, path = transcriptPath ? transcriptIn(transcriptPath, named, standard) : null
+  if (transcriptPath && (path === null || real(path) === null)) {
+    console.log(`[${what}] ${sid(session.agentId)} · home · not listed · conversation not on System default`)
+    return session
+  }
+  console.log(`[${what}] ${sid(session.agentId)} · home · not listed · System default`)
+  return path === null ? { ...session, [session.engine === 'codex' ? 'codexHome' : 'claudeHome']: null } : rowWith(session, { home: null, transcriptPath: path })
 }
 
 /** Why a restore holds a harness whose home [inItsHome] found 'not-answering': its account folder is away, not the folder
@@ -232,8 +258,9 @@ Promise<{ ok: true; into: HomeLaunch; back: HomeLaunch } | Refusal> {
   if (!current()) return changed()
   if (!newHomeAnswers) return notAnswering()
 
-  // The way back is to the home its conversation is in, which a Claude Code started by hand has no word of in its row.
-  const own = await inItsHome(session, 'restart')
+  // The way back is to the home its conversation is in, which a Claude Code started by hand has no word of in its row. One
+  // whose row names its home runs there, listed or not: a switch goes from it, not from System default.
+  const own = (engine === 'codex' ? session.codexHome : session.claudeHome) ? session : await inItsHome(session, 'restart')
   if (!current()) return changed()
   if (typeof own === 'string') return homeRefusal(own, 'restart')
   const authority = { id: session.agentId, current }

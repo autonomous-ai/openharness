@@ -17,8 +17,11 @@ import type { Account } from '../../accounts/types.js'
 import { ResumePreparationError } from '../../engines/facets/resumeRepair.js'
 import { inspectNativeLaunch } from '../../engines/nativeLaunch.js'
 import { startHookServer } from '../../hookServer.js'
-import { LINKED_FILE } from '../../lib/claudeHomes.js'
+import { harnessPath } from '../../config/harnessHome.js'
+import { LINKED_FILE, listedHomeOr } from '../../lib/claudeHomes.js'
 import { linkClaudeProfile } from '../../lib/claudeProfiles.js'
+import { LINKED_FILE as CODEX_LINKED } from '../../lib/codexHomes.js'
+import { linkCodexProfile } from '../../lib/codexProfiles.js'
 import { confirmHomes } from '../../lib/engineHomes.js'
 import { checkFolderAgain, createFolderCheck, FOLDER_BOUND_MS } from '../../lib/folderCheck.js'
 import { readHookCredential } from '../../lib/hookAuth.js'
@@ -125,6 +128,7 @@ afterEach(() => {
   vi.useRealTimers(); vi.restoreAllMocks(); vi.mocked(checkFolderAgain).mockReset()
   rmSync(root, { recursive: true, force: true })
   rmSync(LINKED_FILE, { force: true })
+  rmSync(CODEX_LINKED, { force: true })
 })
 
 /** A home of [engine] that has the conversation, [text] long. */
@@ -607,6 +611,82 @@ describe('a Claude Code started by hand in a home that was added', () => {
       if (!reply.ok) expect(reply.error).toBe('AGENT_CHANGED')
     } while (!reply.ok && last < 200)
     expect(reply.ok).toBe(true)
+  })
+})
+
+// An account that is no longer listed is no home to launch: what was on it comes back on System default, in its own
+// conversation (#5895). Its folder may be gone too.
+describe('a harness on a home that is no longer listed', () => {
+  const log = () => vi.mocked(console.log).mock.calls.map(([line]) => String(line)).filter((line) => line.includes('· home ·'))
+  /** System default's home of [engine], with the conversation where an added account's links put it (#5838), or a copy. */
+  const standard = (engine: Engine): string => home(engine, join('home', `.${engine}`))
+
+  it.for(['resume', 'restart', 'restore'] as const)('Claude Code, at its %s: on System default, the same conversation by System default\'s path', async (what) => {
+    const at = standard('claude'), a = home('claude', 'a', null)
+    symlinkSync(join(at, 'projects'), join(a, 'projects'), 'junction')
+    const session = row('claude', a)
+    expect(await inItsHome(session, what)).toEqual({ ...session, claudeHome: null, transcriptPath: join(at, PLACE.claude) })
+    expect(log()).toEqual([`[${what}] agent-1 · home · not listed · System default`])
+  })
+
+  it('Claude Code, its folder gone with its account: on System default all the same', async () => {
+    const at = standard('claude'), gone = join(root, 'gone')
+    const session = row('claude', gone)
+    expect(await inItsHome(session, 'resume')).toEqual({ ...session, claudeHome: null, transcriptPath: join(at, PLACE.claude) })
+  })
+
+  it('Codex, whose conversation was copied to System default: on it, in that copy', async () => {
+    const at = standard('codex'), a = home('codex', 'a')
+    const session = row('codex', a)
+    expect(await inItsHome(session, 'restore')).toEqual({ ...session, codexHome: null, transcriptPath: join(at, PLACE.codex) })
+  })
+
+  // Codex keeps its conversations in its home, and Harness never starts a stopped one afresh (registry.ts `resumeOnly`).
+  it('Codex, whose conversation System default has no copy of: as it is, and the log says so', async () => {
+    home('codex', join('home', '.codex'), null)
+    const session = row('codex', home('codex', 'a'))
+    expect(await inItsHome(session, 'resume')).toBe(session)
+    expect(log()).toEqual(['[resume] agent-1 · home · not listed · conversation not on System default'])
+  })
+
+  it('one with no conversation yet: on System default', async () => {
+    standard('claude')
+    const session = row('claude', home('claude', 'a', null), { transcriptPath: null })
+    expect(await inItsHome(session, 'restart')).toEqual({ ...session, claudeHome: null })
+  })
+
+  it('one on a listed home, of either engine, is as it is, and nothing is logged', async () => {
+    standard('claude'); standard('codex')
+    const claude = row('claude', listed(home('claude', 'a'))), cx = home('codex', 'cx')
+    linkCodexProfile(cx)
+    const codex = row('codex', cx)
+    expect(await inItsHome(claude, 'resume')).toBe(claude)
+    expect(await inItsHome(codex, 'resume')).toBe(codex)
+    expect(log()).toEqual([])
+  })
+
+  it('on a computer that does not answer: nothing is looked up there', async () => {
+    standard('claude')
+    const a = home('claude', 'a')
+    vi.mocked(checkFolderAgain).mockImplementation(async (path) => path === a ? 'not-answering' : 'folder')
+    expect(await inItsHome(row('claude', a), 'resume')).toBe('not-answering')
+  })
+})
+
+describe('listedHomeOr', () => {
+  it('is the home when it is listed for that engine, else null, and null stays null', () => {
+    const a = listed(home('claude', 'a')), cx = home('codex', 'cx'), loose = home('claude', 'loose')
+    linkCodexProfile(cx)
+    expect([listedHomeOr('claude', a), listedHomeOr('codex', cx)]).toEqual([a, cx])
+    expect([listedHomeOr('claude', loose), listedHomeOr('codex', loose), listedHomeOr('claude', cx), listedHomeOr('codex', a)]).toEqual([null, null, null, null])
+    expect([listedHomeOr('claude', null), listedHomeOr('codex', null)]).toEqual([null, null])
+  })
+
+  it("is null for a folder of Harness's own that is gone, as a removed account's is", () => {
+    const made = join(harnessPath('claude-profiles', join(root, 'home')), 'gone')
+    expect(listedHomeOr('claude', made, { home: join(root, 'home') })).toBeNull()
+    mkdirSync(made, { recursive: true })
+    expect(listedHomeOr('claude', made, { home: join(root, 'home') })).toBe(made)
   })
 })
 
