@@ -395,6 +395,7 @@ class AccountsController extends ChangeNotifier {
         ? known.then(state)
         : _AgentAccount(engine, state);
     notifyListeners();
+    unawaited(_readLeft(machineId));
     unawaited(_readChoices(machineId));
   }
 
@@ -403,6 +404,49 @@ class AccountsController extends ChangeNotifier {
     final id = (machine: machineId, agent: agentId);
     if (_agents.remove(id) == null) return;
     _switching.remove(id);
+    notifyListeners();
+    unawaited(_readLeft(machineId));
+  }
+
+  /// Asks [machineId] how many agents are left to move, as an agent's account changed there. The daemon answers from
+  /// memory, so this asks no engine. One question at a time: whatever changes meanwhile asks once more after it, never a
+  /// queue. Nothing is asked while the page is closed, nor on a timer.
+  Future<void> _readLeft(String machineId) async {
+    final computer = _lists[machineId];
+    if (!_isOpen || computer == null) return;
+    if (computer.status != AccountsStatus.read) return;
+    if (computer.leftReading) {
+      computer.leftOwed = true;
+      return;
+    }
+    computer.leftReading = true;
+    try {
+      do {
+        computer.leftOwed = false;
+        final asked = ++_asked;
+        final answer = await _askList(machineId, const {'left': true});
+        if (_disposed || !identical(_lists[machineId], computer)) return;
+        _takeLeft(computer, asked, answer);
+      } while (computer.leftOwed && _isOpen);
+    } finally {
+      computer.leftReading = false;
+    }
+  }
+
+  void _takeLeft(_Computer computer, int asked, Map<String, dynamic> answer) {
+    // A list asked for after it says the count too.
+    if (asked < computer.asked) return;
+    final left = EngineAccounts.leftFrom(answer);
+    if (left == null) return;
+    final engines = [
+      for (final each in computer.engines)
+        switch (left[each.engine]) {
+          final count? => each.withLeft(count),
+          null => each,
+        },
+    ];
+    if (listEquals(engines, computer.engines)) return;
+    computer.engines = engines;
     notifyListeners();
   }
 
@@ -692,6 +736,9 @@ class _Computer {
   Future<void>? reading;
   int turn = 0;
   bool changeFailed = false;
+
+  /// The count of agents left to move on its way, and whether a change came meanwhile.
+  bool leftReading = false, leftOwed = false;
 }
 
 /// A rename, a move or a pick, shown on every computer that has the account until that computer has said it itself.
