@@ -367,8 +367,40 @@ class _ComputerAccounts extends StatelessWidget {
                 title: accountName(account),
                 place: '${account.engine.label} · $_name',
                 actions: actions,
+                sections: [
+                  // A card of its own, apart from what can be undone.
+                  if (!account.isDefault)
+                    PhoneSheetSection(
+                      actions: [
+                        PhoneSheetAction(
+                          icon: LucideIcons.trash2300,
+                          label: '$kRemove…',
+                          destructive: true,
+                          onTap: () => _remove(context, account),
+                        ),
+                      ],
+                    ),
+                ],
               ),
             ),
+    );
+  }
+
+  /// Asks before [account] is taken out of Harness here, and stays open while its computer does it.
+  void _remove(BuildContext context, EngineAccount account) {
+    // Its computer may have left the account under the sheet.
+    if (!context.mounted) return;
+    unawaited(
+      confirmPhoneAction(
+        context,
+        title: removeTitle(account),
+        detail: _name,
+        message: kRemoveLine,
+        confirmLabel: kRemove,
+        icon: LucideIcons.trash2300,
+        run: () => accounts.remove(_id, account),
+        working: kRemoving,
+      ),
     );
   }
 
