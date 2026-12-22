@@ -57,6 +57,8 @@ const AWAY: Asker = { local: false, owner: true, accountOwner: true }
 let root = '', home = '', now = NOW
 /** What the account says of the automatic setting, as the daemon serves it. */
 let switchOn = false
+/** How many times the service asked for the automatic setting: each ask is a look at the account, through the gateway. */
+let settingAsks = 0
 /** A case's own: whether it has ended, how often its service reached past that, by a part, a call back or a line, and how
  *  often such a part threw [CaseOver] (#5855). */
 interface Case { over: boolean; late: number; thrown: number }
@@ -83,7 +85,7 @@ beforeEach(() => {
   mkdirSync(home); mkdirSync(join(root, 'data'), { mode: 0o700 })
   own = { over: false, late: 0, thrown: 0 }
   turns = NONE_FOLLOWED
-  now = NOW; switchOn = false; logged = []; counted = []; real.elsewhere = async () => false; people = {}; usage = {}; asked = []; usageAsked = []; stands = 'none'
+  now = NOW; switchOn = false; settingAsks = 0; logged = []; counted = []; real.elsewhere = async () => false; people = {}; usage = {}; asked = []; usageAsked = []; stands = 'none'
   other = { sent: [], answer: null }
   for (const level of LEVELS) vi.spyOn(console, level).mockImplementation((...line) => { if (!isLate()) logged.push(line.map(String).join(' ')) })
 })
@@ -229,7 +231,7 @@ function started(over: Partial<AccountsDeps> = {}, machineId = '', put?: CoreApi
       },
     } }),
     guarded(mine, {
-      home, now: () => now, env: async () => ({ PATH: '' }), shellAnswers: async () => true, switchAccounts: async () => switchOn,
+      home, now: () => now, env: async () => ({ PATH: '' }), shellAnswers: async () => true, switchAccounts: async () => { settingAsks++; return switchOn },
       identities: { read: async (account, fresh = false) => {
         asked.push([nameOf(account), fresh])
         return people[nameOf(account)] ?? { state: 'out' }
@@ -502,6 +504,17 @@ describe('where new agents start', () => {
       await list(service)
       return service
     }
+
+    // Each ask is a look at the account, which wakes the gateway: a computer that never meets a limit never pays for it.
+    it('is not asked as the service starts, nor as accounts are read and agents start with no limit anywhere; a limit asks it', async () => {
+      const service = await two(true)
+      expect(claude(await start(service))).toMatchObject({ newAgents: idOf('work') })
+      await list(service)
+      await settled()
+      expect(settingAsks).toBe(0)
+      await service.ask('accounts_sync', { at: now, cooldowns: [limit(X)] }, AWAY)
+      await vi.waitFor(() => { expect(settingAsks).toBeGreaterThan(0) })
+    })
 
     it('on: skips the account in use while it is at its limit, which stays in use, and is back at its reset', async () => {
       const service = await two(true)
