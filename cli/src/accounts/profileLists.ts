@@ -15,6 +15,7 @@ import type { Asker, ServiceRequest, ServiceRequests } from '../core/api.js'
 import { accountHome } from '../lib/accountHome.js'
 import { profileId } from '../lib/claudeHomes.js'
 import { linkClaudeProfile, listClaudeProfiles, unlinkClaudeProfile } from '../lib/claudeProfiles.js'
+import { MAX_LINKED } from '../lib/codexHomes.js'
 import { linkCodexProfile, listCodexProfiles, realFolder, unlinkCodexProfile } from '../lib/codexProfiles.js'
 import { internalOnThrow } from '../services/requestErrors.js'
 import type { AccountEngine } from './types.js'
@@ -37,6 +38,10 @@ export interface ProfileLists {
   /** The apps' requests for the lists. */
   requests: ServiceRequests
 }
+
+/** How long a Codex list looks at its folders, one at a time, each of which may wait on a disk that doesn't answer: the
+ *  core waits 30 s for a service's answer (core/serviceLinks.ts). */
+const LIST_MS = 10_000
 
 const LIB: ProfileListFunctions = {
   linkClaude: linkClaudeProfile, unlinkClaude: unlinkClaudeProfile, listClaude: listClaudeProfiles,
@@ -105,7 +110,7 @@ export function createProfileLists({ machineId, mayUnlink, accountHomes, lib: gi
       // marked, as Claude's is.
       ...owned('codex_profiles_list', async ({ observedPaths }) => {
         try {
-          const { profiles } = await lib.listCodex(paths(observedPaths))
+          const { profiles } = await lib.listCodex(paths(observedPaths), undefined, Date.now() + LIST_MS)
           const standard = await codexDefault(), machine = machineId()
           return { profiles: profiles.map((profile) => profile.path === standard
             ? { ...profile, id: profileId(machine, 'codex', 'default'), default: true }
@@ -123,8 +128,9 @@ export function createProfileLists({ machineId, mayUnlink, accountHomes, lib: gi
   }
 }
 
-/** The folders the asker has seen this computer's agents in. */
-const paths = (observed: unknown): string[] => Array.isArray(observed) ? observed.filter((path): path is string => typeof path === 'string') : []
+/** The folders the asker has seen this computer's agents in, as many as a list holds: the asker sends what it likes. */
+const paths = (observed: unknown): string[] =>
+  Array.isArray(observed) ? observed.slice(0, MAX_LINKED).filter((path): path is string => typeof path === 'string') : []
 
 /** Codex's own home, which needs no CODEX_HOME, by its real path as a listed one is named (lib/codexProfiles.ts realFolder):
  *  looked at without waiting on a disk that doesn't answer. Not looked at, it is named as it is set, and none is marked.
