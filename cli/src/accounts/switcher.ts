@@ -88,6 +88,10 @@ const STARTS_MS = 5_000
 const STARTS_EVERY_MS = 250
 /** That screen, as a look names it. */
 const ACCOUNT_SCREEN = 'account'
+/** Codex's refusals of a conversation it was resumed in, as a look names them (engines/codex/screen.ts, #5900): another app
+ *  writes it (`resume`: "Close it there and press R to continue here."), or another ChatGPT account made it (`sign_in`). */
+const CODEX_REFUSALS = new Map([['resume', 'active_writer'], ['sign_in', 'account_check']] as const)
+type CodexRefusal = 'active_writer' | 'account_check' | 'launch'
 /** How often a conversation is copied in one switch: a turn may begin after each copy. */
 const COPIES_MAX = 3
 /** How many agents' rows are kept: what ended for one that was deleted since is of no use. */
@@ -660,7 +664,10 @@ export function createSwitcher(deps: SwitchDeps): {
   /** The core is done. The agent has to be on the account it goes to, in the copy at [path], where that is known. */
   async function landed(job: Job, way: Way, { on, gone }: Landed, path?: string): Promise<Over> {
     const { agentId, by, stop, at } = job.record
-    if (on === way.from) throw refused(job, 'went_back')
+    if (on === way.from) {
+      if (job.record.engine === 'codex') wentBack(job, 'launch')
+      throw refused(job, 'went_back')
+    }
     if (!on) throw gone ? refused(job, 'stopped') : unknown(job)
     const { row, look } = await started(agentId)
     // The person closed it since.
@@ -668,6 +675,8 @@ export function createSwitcher(deps: SwitchDeps): {
     const place = row.transcriptPath && await leadsTo(row.transcriptPath)
     if (path !== undefined && (row.sessionId !== job.row.sessionId || !place || !await isSameFile(place, path))) return strayed(job, row, way, path)
     job.row = row
+    const refusal = row.engine === 'codex' && look.dialog !== null ? CODEX_REFUSALS.get(look.dialog as 'resume') : undefined
+    if (refusal) return refusedThere(job, row, way, refusal, path ?? row.transcriptPath!)
     job.moved = true
     // A message of the person's that came as it was asked for can have been refused there too: that is the stop it goes on
     // from. As of the restart: a limit the new account met since then is a new one.
@@ -693,11 +702,32 @@ export function createSwitcher(deps: SwitchDeps): {
         const row = await rowOf(agentId)
         if (!row) return { row, look: null }
         const look = await door.look(row)
-        if (late || row.engine !== 'claude' || !row.launch || look.dialog === ACCOUNT_SCREEN) return { row, look }
+        // Codex draws the conversation, or its refusal of it, once it has resumed it (#5900).
+        const waits = row.engine === 'claude' ? !!row.launch && look.dialog !== ACCOUNT_SCREEN : look.state === 'unreadable'
+        if (late || !waits) return { row, look }
         await new Promise((resolve) => { setTimeout(resolve, STARTS_EVERY_MS) })
       }
     } finally { clearTimeout(timer) }
   }
+
+  /** Codex refused the conversation on the account it went to (#5900). Its screen is never answered, and R never pressed, as that
+   *  would take the conversation from the app that writes it: the agent goes back to its own account, in the same conversation.
+   *  Where the other app holds it still, as Windows names no holder before the switch, it waits there, on its own account, and
+   *  its row says it is open somewhere else. A core that restarts no agent at that screen leaves it where it went. */
+  async function refusedThere(job: Job, row: AgentView, way: Way, reason: CodexRefusal, path: string): Promise<Over> {
+    wentBack(job, reason)
+    const { on, gone } = await sendBack(job, row, way, path)
+    const ends = (why: SwitchWhy): Over => new Over('went_back', shown(job, 'refused', { why }))
+    if (on === way.from) {
+      const { look } = await started(job.record.agentId)
+      return ends(look && CODEX_REFUSALS.get(look.dialog as 'resume') === 'active_writer' ? 'two_panes' : 'went_back')
+    }
+    if (on === way.to) return ends(reason === 'active_writer' ? 'two_panes' : 'lab_refused')
+    return on || gone ? ends(on ? 'unsure' : 'stopped') : unknown(job)
+  }
+
+  /** How a Codex switch went back, by its reason alone. */
+  const wentBack = ({ record: { by } }: Job, reason: CodexRefusal): void => { log(`[accounts] codex switch · ${by} · went back · ${reason}`) }
 
   /** The engine is in another conversation than the one at [path]: the agent goes back to that one. */
   async function strayed(job: Job, row: AgentView, way: Way, path: string): Promise<Over> {

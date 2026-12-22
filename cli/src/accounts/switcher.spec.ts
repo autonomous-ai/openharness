@@ -1233,6 +1233,53 @@ describe('the copy and the restart', () => {
     expect(switcher.state('agent-1')).toMatchObject({ show: 'refused', why: 'went_back' })
   })
 
+  describe('Codex refuses the conversation on the account it went to (#5900)', () => {
+    /** Codex 0.175 at a resume it refuses: the conversation is open in another app, or another ChatGPT account made it. */
+    const refuses = (dialog: 'resume' | 'sign_in'): Look => ({ state: 'asks', dialog, commands: 0 })
+    /** The core's restart, and what the new engine shows once it is there. */
+    const shows = (look: Look): typeof instead[0] => async (_, as) => { const ran = await as(); does(look); return ran }
+    /** A core that brings back an agent from Codex's own screen: nothing is held there, and nothing typed. */
+    const leaves = (then?: Look): typeof instead[0] => async (_, as) => { does(IDLE); const ran = await as(); if (then) does(then); return ran }
+
+    it.each([['resume', 'active_writer'], ['sign_in', 'account_check']] as const)(
+      'at its %s screen it goes back to its own account, in the same conversation: nothing is pressed, nothing said', async (dialog, reason) => {
+        await codex()
+        instead = [shows(refuses(dialog)), leaves()]
+        expect(await switched({ stop: codexStop() })).toBe('went_back')
+        expect([restarts.length, pressed, said]).toEqual([2, [], []])
+        expect(restarts[1]).toMatchObject({ home: null, sessionId: CODEX_ID })
+        expect(rowOf()).toMatchObject({ codexHome: folder('default', 'codex'), sessionId: CODEX_ID })
+        expect(switcher.state('agent-1')).toMatchObject({ show: 'refused', why: 'went_back' })
+        expect(logged).toContain(`[accounts] codex switch · tap · went back · ${reason}`)
+        expect(ends).toEqual([['codex', 'tap', 'went_back']])
+      })
+
+    it('the other app holds it on the way back too, as Windows names no holder: it waits there, on its own account', async () => {
+      await codex()
+      instead = [shows(refuses('resume')), leaves(refuses('resume'))]
+      expect(await switched({ stop: codexStop() })).toBe('went_back')
+      expect([restarts.length, pressed]).toEqual([2, []])
+      expect(rowOf()).toMatchObject({ codexHome: folder('default', 'codex') })
+      expect(switcher.state('agent-1')).toMatchObject({ show: 'refused', why: 'two_panes' })
+    })
+
+    it.each([['resume', 'two_panes'], ['sign_in', 'lab_refused']] as const)(
+      'a core that restarts no agent at its %s screen leaves it there: the row says why, and nothing is pressed', async (dialog, why) => {
+        await codex()
+        instead = [shows(refuses(dialog))]
+        expect(await switched({ stop: codexStop() })).toBe('went_back')
+        expect([restarts.length, pressed, said]).toEqual([2, [], []])
+        expect(switcher.state('agent-1')).toMatchObject({ show: 'refused', why })
+      })
+
+    it('a launch that ends is sent back by the core, and counted so', async () => {
+      await codex()
+      instead = [async () => ({ ran: 'old', sessionId: CODEX_ID })]
+      expect(await switched({ stop: codexStop() })).toBe('went_back')
+      expect(logged).toContain('[accounts] codex switch · tap · went back · launch')
+    })
+  })
+
   it('that never says its conversation is taken for the one it was asked for, 5 s later', async () => {
     await start('b')
     agent()
