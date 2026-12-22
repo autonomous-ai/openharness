@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { SYNC_WAIT_MS } from '../../core/connectorsLink.js'
 import { resetDiscoveryForTests } from '../codexProfileDiscovery.js'
 import { resetProfileCache, sync, syncProfileHome } from './agents.js'
 import { MCP_SHIM_SOURCE } from './mcpShimSource.js'
@@ -76,16 +77,18 @@ function stall(): void {
 /** The real loop's turn: fake timers replace the global one. */
 const turn = setImmediate
 
-/** [promise], once settled, fake time running on meanwhile. A folder's look waits for a disk that doesn't answer on
- *  `answered`'s timers, which start only once its real reads (the links on the way) are back: so the loop turns between
- *  steps. Bounded: 60 s of fake time is past any wait of `answered`'s. */
-async function settled<T>(promise: Promise<T>): Promise<T> {
+/** [promise], settled within [withinMs] of fake time, which runs on meanwhile. A folder's look waits for a disk that doesn't
+ *  answer on `answered`'s timers, which start only once its real reads (the links on the way) are back: so the loop turns
+ *  between steps. A launch's sync is waited for by the core for SYNC_WAIT_MS at most (core/connectorsLink.ts, #5388). */
+async function settled<T>(promise: Promise<T>, withinMs = SYNC_WAIT_MS): Promise<T> {
   let done = false
   promise.then(() => { done = true }, () => { done = true })
-  for (let step = 0; !done && step < 120; step++) {
+  for (let waited = 0; !done && waited < withinMs; waited += 250) {
     await new Promise((go) => turn(go))
-    await vi.advanceTimersByTimeAsync(500)
+    await vi.advanceTimersByTimeAsync(250)
   }
+  await new Promise((go) => turn(go))
+  expect(done, `settled within ${withinMs} ms`).toBe(true)
   return promise
 }
 
