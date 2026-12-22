@@ -18,7 +18,7 @@ import 'edge_fixture.dart';
 void main() {
   tearDown(() => newAgentDraft = null);
 
-  /// A second machine, and what each answers about its engines, profiles and repositories.
+  /// A second machine, and what each answers about its engines, its Codex accounts' folders and repositories.
   const answers = {
     'engines_probe': {
       'engines': [
@@ -54,8 +54,8 @@ void main() {
     },
     'codex_profiles_list': {
       'profiles': [
-        {'path': '/home/ada/.codex-work', 'label': 'work'},
-        {'path': '/home/ada/.codex-home', 'label': 'home'},
+        {'id': 'work', 'path': '/home/ada/.codex-work', 'label': 'codex-work'},
+        {'id': 'home', 'path': '/home/ada/.codex-home', 'label': 'codex-home'},
       ],
     },
     'git_project_info': {
@@ -70,6 +70,25 @@ void main() {
           'ref': 'refs/remotes/origin/main',
           'name': 'origin/main',
           'remote': true,
+        },
+      ],
+    },
+  };
+
+  /// `m`'s Codex accounts, work and home, each in its folder above; new agents start on System default.
+  final codexAccounts = {
+    'accounts_list': {
+      'engines': [
+        {
+          ...FakeAccounts({
+                'codex': [
+                  accountJson('system'),
+                  accountJson('work', number: 1, name: 'work'),
+                  accountJson('home', number: 2, name: 'home'),
+                ],
+              }).list['engines'][0]
+              as Map<String, dynamic>,
+          'newAgentsHome': null,
         },
       ],
     },
@@ -201,19 +220,19 @@ void main() {
     },
   );
 
-  testWidgets('the agent chooser: Codex, its profiles and its approvals', (
+  testWidgets('the agent chooser: Codex, its account and its approvals', (
     tester,
   ) async {
-    final (:app, :conn) = await openNew(tester);
+    final (:app, :conn) = await openNew(tester, overrides: codexAccounts);
     await choose(tester, 'agent', 'Codex');
     expect(find.text('Codex', findRichText: true), findsWidgets);
 
-    expect(find.text('profile'), findsNothing);
+    expect(find.text('account'), findsNothing);
     expect(find.text('approvals'), findsNothing);
     expect(find.text('branch'), findsNothing);
     await tapInView(tester, find.text('options'));
     await frames(tester);
-    await choose(tester, 'profile', 'work');
+    await choose(tester, 'account', 'work');
     await tapInView(tester, find.text('approvals'));
     await frames(tester);
     final modes = find.byType(ListView).last;
@@ -221,10 +240,10 @@ void main() {
     await tester.tapAt(tester.getCenter(find.byType(ModalBarrier).last));
     await frames(tester);
 
-    // Collapsing Options hides the rows without discarding the chosen profile.
+    // Collapsing Options hides the rows without discarding the chosen account.
     await tapInView(tester, find.text('options'));
     await frames(tester);
-    expect(find.text('profile'), findsNothing);
+    expect(find.text('account'), findsNothing);
 
     await tapInView(tester, find.text('Start'));
     await frames(tester, count: 20);
@@ -339,13 +358,13 @@ void main() {
     ('shared-coder', 'team-grid'),
   ]) {
     testWidgets(
-      'starts directly on $model from $grid without a Codex profile',
+      'starts directly on $model from $grid without a Codex account',
       (tester) async {
-        final (:app, :conn) = await openNew(tester);
+        final (:app, :conn) = await openNew(tester, overrides: codexAccounts);
         await choose(tester, 'agent', 'Codex');
         await tapInView(tester, find.text('options'));
         await frames(tester);
-        await choose(tester, 'profile', 'work');
+        await choose(tester, 'account', 'work');
         await tapInView(tester, find.text('model'));
         await frames(tester);
         expect(find.text('Subscription'), findsOneWidget);
@@ -357,7 +376,7 @@ void main() {
         await tapInView(tester, find.text(model, findRichText: true).last);
         await frames(tester);
         expect(formRow(tester, 'model').value, model);
-        expect(find.text('profile'), findsNothing);
+        expect(find.text('account'), findsNothing);
         await tapInView(tester, find.text('Start'));
         await frames(tester, count: 20);
         final payload = conn.payloads['agent_create']!.single;
@@ -371,18 +390,19 @@ void main() {
   }
 
   testWidgets(
-    'model, branch and Worktree survive Cancel; subscription restores profile',
+    'model, branch and Worktree survive Cancel; subscription restores account',
     (tester) async {
       // Worktree off moves the folder to fix/login, so nothing may be working in it.
       final (:app, :conn) = await openNew(
         tester,
         remembered: '/code/web',
         agents: elsewhere,
+        overrides: codexAccounts,
       );
       await choose(tester, 'agent', 'Codex');
       await tapInView(tester, find.text('options'));
       await frames(tester);
-      await choose(tester, 'profile', 'work');
+      await choose(tester, 'account', 'work');
       await choose(tester, 'model', 'qwen-coder');
       await choose(tester, 'branch', 'fix/login');
       await tapInView(tester, find.text('worktree'));
@@ -400,7 +420,7 @@ void main() {
       expect(formRow(tester, 'branch').value, 'fix/login');
       expect(formRow(tester, 'worktree').value, '[ ]');
       await choose(tester, 'model', 'OpenAI');
-      expect(formRow(tester, 'profile').value, 'work');
+      expect(formRow(tester, 'account').value, 'work');
       await tapInView(tester, find.text('Start'));
       await frames(tester, count: 20);
       final payload = conn.payloads['agent_create']!.single;
@@ -732,84 +752,18 @@ void main() {
       },
     ],
   };
-  const oneFolder = {
-    'codex_profiles_list': {
-      'profiles': [
-        {'path': '/home/ada/.codex-work', 'label': 'work'},
-      ],
-    },
-  };
-  Machine computer({bool shared = false, String? sessionKind}) => Machine(
-    machineId: 'm',
-    authMode: MachineAuthMode.remote,
-    name: 'studio',
-    shared: shared,
-    sessionKind: sessionKind,
-  );
-
-  // One linked Codex folder: where its Harness has accounts, that folder is one of them, and nobody picked it.
-  for (final (where, said, machine, asked, profile, home) in [
-    (
-      'with accounts, starts on the one in use',
-      accounts,
-      computer(),
-      [
-        <String, dynamic>{},
-        {'newAgents': true},
-      ],
-      'Work',
-      '/made/up/accounts/codex',
-    ),
-    for (final code in ['UNSUPPORTED', 'E2EE_REQUIRED'])
-      (
-        'from before accounts ($code), starts in it',
-        {'error': code},
-        computer(),
-        [
-          for (var i = 0; i < (code == 'UNSUPPORTED' ? 1 : 2); i++)
-            <String, dynamic>{},
-        ],
-        'work',
-        '/home/ada/.codex-work',
-      ),
-    for (final theirs in [
-      computer(shared: true),
-      computer(sessionKind: 'team'),
-    ])
-      (
-        'of somebody else (${theirs.sessionKind ?? 'shared'}) is not asked, '
-            'and starts in it',
-        accounts,
-        theirs,
-        null,
-        'work',
-        '/home/ada/.codex-work',
-      ),
-  ]) {
-    testWidgets('one linked Codex folder: a computer $where', (tester) async {
-      final (:app, :conn) = await openNew(
-        tester,
-        machine: machine,
-        overrides: {...oneFolder, 'accounts_list': said},
-      );
-      await choose(tester, 'agent', 'Codex');
-      await tapInView(tester, find.text('options'));
-      await frames(tester);
-      expect(formRow(tester, 'profile').value, profile);
-      await tapInView(tester, find.text('Start'));
-      await frames(tester, count: 20);
-      final created = conn.payloads['agent_create']!.single;
-      expect(created['codexHome'], home);
-      expect(conn.payloads['accounts_list'], asked);
-      await close(tester, app);
-    });
-  }
-
   testWidgets('the form names the account that the agent starts on, with what '
       'is used of it', (tester) async {
     final (:app, :conn) = await openNew(
       tester,
-      overrides: {'accounts_list': accounts},
+      overrides: {
+        'accounts_list': accounts,
+        'codex_profiles_list': {
+          'profiles': [
+            {'id': 'b', 'path': '/made/up/accounts/codex', 'label': 'codex'},
+          ],
+        },
+      },
     );
     Future<void> expectModel(String detail) async {
       await tapInView(tester, find.text('model'));
@@ -826,18 +780,17 @@ void main() {
     await expectModel('Account 2 on studio');
 
     await choose(tester, 'agent', 'Codex');
-    expect(formRow(tester, 'profile').value, 'Work');
+    expect(formRow(tester, 'account').value, 'Work');
     await expectModel('Work on studio · 61% used');
-    await tapInView(tester, find.text('profile'));
-    await frames(tester);
-    expect(find.text('Default', findRichText: true), findsNothing);
-    await tapInView(tester, find.text('home', findRichText: true).last);
-    await frames(tester);
+    await choose(tester, 'account', 'System default');
     // One picked by hand is said as it is.
-    expect(formRow(tester, 'profile').value, 'home');
+    expect(formRow(tester, 'account').value, 'System default');
     await tapInView(tester, find.text('model'));
     await frames(tester);
-    expect(find.text('home on studio', findRichText: true), findsOneWidget);
+    expect(
+      find.text('System default on studio', findRichText: true),
+      findsOneWidget,
+    );
     await tester.binding.handlePopRoute();
     await frames(tester);
     expect(conn.payloads['accounts_list'], hasLength(1));
@@ -856,7 +809,7 @@ void main() {
     await choose(tester, 'agent', 'Codex');
     await tapInView(tester, find.text('options'));
     await frames(tester);
-    expect(formRow(tester, 'profile').value, 'Reading…');
+    expect(formRow(tester, 'account').value, 'Reading…');
     await tapInView(tester, find.text('model'));
     await frames(tester);
     expect(
@@ -877,7 +830,7 @@ void main() {
     );
     await tester.binding.handlePopRoute();
     await frames(tester);
-    expect(formRow(tester, 'profile').value, 'Work');
+    expect(formRow(tester, 'account').value, 'Work');
     await close(tester, app);
 
     final failed = await openNew(
@@ -889,7 +842,7 @@ void main() {
     await choose(tester, 'agent', 'Codex');
     await tapInView(tester, find.text('options'));
     await frames(tester);
-    expect(formRow(tester, 'profile').value, 'No answer from studio');
+    expect(formRow(tester, 'account').value, 'No answer from studio');
     await close(tester, failed.app);
   });
 
@@ -934,28 +887,28 @@ void main() {
   );
 
   for (final pickDefault in [false, true]) {
-    testWidgets('the Profile sheet put away keeps the profile'
-        '${pickDefault ? '; Default clears it' : ''}', (tester) async {
-      final (:app, :conn) = await openNew(tester);
+    testWidgets('the Account sheet put away keeps the account'
+        '${pickDefault ? '; System default clears it' : ''}', (tester) async {
+      final (:app, :conn) = await openNew(tester, overrides: codexAccounts);
       await choose(tester, 'agent', 'Codex');
       await tapInView(tester, find.text('options'));
       await frames(tester);
-      await choose(tester, 'profile', 'work');
-      expect(formRow(tester, 'profile').value, 'work');
+      await choose(tester, 'account', 'work');
+      expect(formRow(tester, 'account').value, 'work');
 
       // A tap above the sheet: nothing was picked, so nothing changes. It once came back as
-      // Default, whose value is no profile.
-      await tapInView(tester, find.text('profile'));
+      // the first row, whose value is no account.
+      await tapInView(tester, find.text('account'));
       await frames(tester);
-      expect(find.text('Profile'), findsOneWidget);
+      expect(find.text('Account'), findsOneWidget);
       await tester.tapAt(tester.getCenter(find.byType(ModalBarrier).last));
       await frames(tester);
-      expect(find.text('Profile'), findsNothing);
-      expect(formRow(tester, 'profile').value, 'work');
+      expect(find.text('Account'), findsNothing);
+      expect(formRow(tester, 'account').value, 'work');
 
       if (pickDefault) {
-        await choose(tester, 'profile', 'Default');
-        expect(formRow(tester, 'profile').value, 'Default');
+        await choose(tester, 'account', 'System default');
+        expect(formRow(tester, 'account').value, 'System default');
       }
       await tapInView(tester, find.text('Start'));
       await frames(tester, count: 20);

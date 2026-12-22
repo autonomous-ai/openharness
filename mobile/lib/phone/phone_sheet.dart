@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
@@ -517,17 +518,27 @@ class _PhoneSheetRoute<T> extends ModalBottomSheetRoute<T> {
   }
 }
 
-/// A yes/no question before something that cannot be undone — stopping a harness, unlinking a
-/// machine. Returns true only if the destructive button was the one pressed; Cancel, a tap on the
-/// veil and Escape all answer no.
+/// A yes/no question before an action: most often one that cannot be undone (stopping a harness,
+/// unlinking a machine), else one that asks first all the same (Sign in again). Returns true only
+/// if the action was pressed and, with [run], done; Cancel, a tap on the veil and Escape answer no.
 ///
 /// Laid out as the rename dialog is (`widgets/rename_agent_dialog.dart`) and on the same veil —
 /// [showAppDialog]'s blur under its tint — so the app's dialogs read as one set: a heading row with
 /// a mark, the sentence, then Cancel and the act side by side at a thumb's size.
 ///
-/// [icon] is the mark, on a red tile: pass the icon of the row that asked, so the question visibly
-/// continues the tap that opened it. [detail], when given, goes under the title — where the thing
-/// lives, so two of the same name on two machines cannot be confused at the one step that ends one.
+/// [icon] is the mark, on a red tile (the accent's, without [danger]): pass the icon of the row
+/// that asked, so the question visibly continues the tap that opened it. [detail], when given, goes
+/// under the title — where the thing lives, so two of the same name on two machines cannot be
+/// confused at the one step that ends one.
+///
+/// [run], when given, is the action, and the question stays open while it works, as the Desktop's
+/// account questions do: [working] in its place, the action gone and Cancel reading Close. A null
+/// from [run] closes it, answering true; a line from it stays under the message in the error colour,
+/// with the action back to press again. Close while it works answers false, and the work goes on: a
+/// request already sent to a computer is not called back.
+///
+/// [danger] false draws the mark and the action in the accent, for a question whose action ends
+/// nothing (Sign in again).
 Future<bool> confirmPhoneAction(
   BuildContext context, {
   required String title,
@@ -535,6 +546,9 @@ Future<bool> confirmPhoneAction(
   required String confirmLabel,
   IconData icon = LucideIcons.triangleAlert300,
   String? detail,
+  Future<String?> Function()? run,
+  String? working,
+  bool danger = true,
 }) async {
   final confirmed = await showAppDialog<bool>(
     context: context,
@@ -544,19 +558,25 @@ Future<bool> confirmPhoneAction(
       confirmLabel: confirmLabel,
       icon: icon,
       detail: detail,
+      run: run,
+      working: working,
+      danger: danger,
     ),
   );
   return confirmed ?? false;
 }
 
 /// [confirmPhoneAction]'s card.
-class _ConfirmDialog extends StatelessWidget {
+class _ConfirmDialog extends StatefulWidget {
   const _ConfirmDialog({
     required this.title,
     required this.message,
     required this.confirmLabel,
     required this.icon,
     required this.detail,
+    required this.run,
+    required this.working,
+    required this.danger,
   });
 
   final String title;
@@ -564,14 +584,47 @@ class _ConfirmDialog extends StatelessWidget {
   final String confirmLabel;
   final IconData icon;
   final String? detail;
+  final Future<String?> Function()? run;
+  final String? working;
+  final bool danger;
+
+  @override
+  State<_ConfirmDialog> createState() => _ConfirmDialogState();
+}
+
+class _ConfirmDialogState extends State<_ConfirmDialog> {
+  bool _running = false;
+  String? _error;
+
+  Future<void> _act() async {
+    if (_running) return;
+    final run = widget.run;
+    if (run == null) return Navigator.of(context).pop(true);
+    setState(() {
+      _running = true;
+      _error = null;
+    });
+    final error = await run();
+    // Closed meanwhile: it has answered false already.
+    if (!mounted) return;
+    if (error == null) return Navigator.of(context).pop(true);
+    setState(() {
+      _running = false;
+      _error = error;
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
     AppTheme.watch(context);
+    final title = widget.title;
+    final icon = widget.icon;
+    final error = Theme.of(context).colorScheme.error;
     // The red tuned as ink on a dark surface, for the mark. [AppPalette.dangerFill] is darkened to
     // carry white lettering, so it stays on the button — the one place that has any.
-    final danger = Theme.of(context).colorScheme.error;
-    final detail = this.detail;
+    final mark = widget.danger ? error : AppPalette.accentOnSurface;
+    final detail = widget.detail;
+    final said = _error ?? (_running ? widget.working : null);
     return Dialog(
       // 16 from a phone's edges, as the rename dialog: the sentence gets the width, up to the 360
       // the card stops at on anything wider.
@@ -586,7 +639,8 @@ class _ConfirmDialog extends StatelessWidget {
         label: title,
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 360),
-          child: Padding(
+          // Scrolls: a long name at the largest text overflowed every question on a small phone.
+          child: SingleChildScrollView(
             padding: const EdgeInsets.all(20),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -598,15 +652,13 @@ class _ConfirmDialog extends StatelessWidget {
                       width: 40,
                       height: 40,
                       decoration: BoxDecoration(
-                        color: danger.withValues(alpha: 0.14),
+                        color: mark.withValues(alpha: 0.14),
                         borderRadius: BorderRadius.circular(
                           kDialogControlRadius,
                         ),
-                        border: Border.all(
-                          color: danger.withValues(alpha: 0.24),
-                        ),
+                        border: Border.all(color: mark.withValues(alpha: 0.24)),
                       ),
-                      child: Icon(icon, size: 20, color: danger),
+                      child: Icon(icon, size: 20, color: mark),
                     ),
                     const SizedBox(width: 14),
                     Expanded(
@@ -643,13 +695,29 @@ class _ConfirmDialog extends StatelessWidget {
                 ),
                 const SizedBox(height: 16),
                 Text(
-                  message,
+                  widget.message,
                   style: TextStyle(
                     color: AppPalette.textSecondary,
                     fontSize: 15,
                     height: 1.45,
                   ),
                 ),
+                if (said != null) ...[
+                  const SizedBox(height: 10),
+                  Semantics(
+                    liveRegion: true,
+                    child: Text(
+                      said,
+                      style: TextStyle(
+                        color: _error == null
+                            ? AppPalette.textSecondary
+                            : error,
+                        fontSize: 13,
+                        height: 1.4,
+                      ),
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 22),
                 Row(
                   children: [
@@ -663,20 +731,24 @@ class _ConfirmDialog extends StatelessWidget {
                           foreground: AppPalette.textPrimary,
                         ),
                         onPressed: () => Navigator.of(context).pop(false),
-                        child: const Text('Cancel'),
+                        child: Text(_running ? 'Close' : 'Cancel'),
                       ),
                     ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: FilledButton(
-                        style: appDialogButtonStyle(
-                          background: AppPalette.dangerFill,
-                          foreground: Colors.white,
+                    if (!_running) ...[
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: FilledButton(
+                          style: appDialogButtonStyle(
+                            background: widget.danger
+                                ? AppPalette.dangerFill
+                                : AppPalette.accent,
+                            foreground: Colors.white,
+                          ),
+                          onPressed: () => unawaited(_act()),
+                          child: Text(widget.confirmLabel),
                         ),
-                        onPressed: () => Navigator.of(context).pop(true),
-                        child: Text(confirmLabel),
                       ),
-                    ),
+                    ],
                   ],
                 ),
               ],

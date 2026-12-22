@@ -1,3 +1,4 @@
+import 'support/codex_accounts.dart';
 import 'support/no_accounts.dart';
 import 'support/open_harness.dart';
 import 'support/launch_menu.dart';
@@ -79,7 +80,10 @@ class _Connection extends WsConn {
         ],
       });
     }
-    if (type == 'accounts_list') noAccounts();
+    if (type == 'accounts_list') {
+      if (profiles.isEmpty) noAccounts();
+      return Future.value(codexAccounts(profiles));
+    }
     if (type == 'codex_profiles_list') {
       return Future.value({'profiles': profiles});
     }
@@ -217,20 +221,24 @@ void main() {
 
   for (final (dismiss, profile) in [
     ('escape', 'Work'),
-    ('outside', 'Default'),
+    ('outside', 'System default'),
     ('chooser', 'Work'),
   ]) {
     testWidgets(
-      'setup with $profile profile handles $dismiss without starting',
+      'setup with $profile account handles $dismiss without starting',
       (tester) async {
         newHarnessOpensInBox = true;
         addTearDown(() => newHarnessOpensInBox = false);
         final connection = _Connection(
           profiles: [
-            {'path': '/work/.codex-work', 'label': 'Work'},
+            {'id': 'work', 'path': '/work/.codex-work', 'label': 'Work'},
           ],
         );
-        final app = createApp(connectionForTest: (_) => connection);
+        // Connected, so that its accounts can be read.
+        final app = createApp(
+          connectionForTest: (_) => connection,
+          connected: true,
+        );
         addTearDown(app.dispose);
         app.machineStates['m']!.nodeOnline = true;
         app.adoptSessionForTest(terminal('a0', []));
@@ -257,7 +265,7 @@ void main() {
         await tester.tap(
           find.byKey(
             ValueKey(
-              profile == 'Default'
+              profile == 'System default'
                   ? 'new-harness-option-${NewHarnessController.defaultProfileId}'
                   : 'new-harness-option-profile:/work/.codex-work',
             ),
@@ -352,7 +360,7 @@ void main() {
         );
         expect(
           request.payload['codexHome'],
-          profile == 'Default' ? null : '/work/.codex-work',
+          profile == 'System default' ? null : '/work/.codex-work',
         );
         connection.created();
         await tester.pumpAndSettle();

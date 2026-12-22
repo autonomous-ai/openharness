@@ -654,11 +654,65 @@ per account of the engine there with its usage line, the one it runs on saying
 another sends `accounts_switch {agentId, to}`, as the Models picker's `Switch
 this pane`, once until it is answered; the agent page's account card then says
 the rest (`Switches to Work when this turn ends`, `Now`, `Cancel`). Those it
-can't go on with are dimmed with why (`Signed out`, `Limited · resets …`,
-`Uses an API key`), as the picker offers them no button. Where its background
-commands would stop, a dialog asks first (`2 background commands will stop.`,
-`Switch anyway`, which sends `mayEnd`); any other refusal is a snack bar with
-the Desktop's line.
+can't go on with are dimmed with the Accounts page's line
+(`Sign in to see usage`, `Limited · resets …`, `Uses an API key`), as the
+picker offers them no button. Where its background commands would stop, a
+dialog asks first (`2 background commands will stop.`, `Switch anyway`, which
+sends `mayEnd`); any other refusal is a snack bar with the Desktop's line.
+
+**Phone accounts** (`mobile/lib/phone/accounts_page.dart`,
+`mobile/lib/accounts/sign_in_sheet.dart`, #5897): Settings ▸ Accounts adds,
+signs in and removes as the Desktop's page does, in its words. Each engine's
+heading on each computer has `Add account` at the right; while it adds, it
+reads `Adding…` and nothing else on the page can be pressed, and a refusal
+says why under it in red. A signed-out account's row has `Sign in` under its
+name and usage; an account signed in on another computer only has a row of its
+own, as the Desktop's: its name over `Sign in to <name> on <computer>`, read to
+the end, and `Sign in` under them, which adds it there and signs it in. Under
+the words, not at the row's right, each row's name reads whole on a small phone
+at the largest text. A row's sheet has
+`Sign in again` and, in a card of its own, red `Remove…`. The agent's limit
+card has `Sign in`, which opens Accounts at that computer and begins a sign-in
+only for an account another computer has. Every sign-in, the chat's System
+default too, is one sheet on `phoneSheetRoute`, titled
+`Sign in to <account> · <computer>` (`Add <engine> account · <computer>` while
+one is added), with the Desktop panel's steps and words: `Opening the sign-in
+page…`; `Sign in with your browser` with `Open again`, and `Copy link` but
+for Codex's System default, which has no link to give; `Paste the code from
+the page` with `Open page`, and `Copy link` beside it when there is a link;
+`Open the page and enter this code`, the code on one line with `Copy` and
+`Open page`; `Finishing…`, whose `Close` leaves it to the
+computer; a failure's line with `Try again` and `Close`, or `Close` alone
+where a second try from the phone ends the same (a removed account, `Update
+Harness on this phone.`, and Codex's System default whose redirect the phone
+can't catch: `Couldn't sign in to Codex from this phone. Sign in on
+<computer>.`). The page opens in the
+in-app browser, and its redirect is caught on the phone, only with the page's
+own `state`, or the sign-in goes by a code. Leaving the sheet by its veil, a
+drag down or back is Cancel, except while it finishes. `Remove…` asks
+(`confirmPhoneAction`) and the question stays open while it works:
+`Removing…` with `Close`, then gone, or the refusal in red in it with
+`Remove` to press again. Codex's `Sign in again` asks first (`This signs
+<name> out until you finish.`), its mark and `Sign in` in the accent: it is no
+danger. A question taller than the screen, at the largest text, scrolls.
+
+**Phone new agent's Codex Account** (`mobile/lib/phone/new_agent_page.dart`,
+`mobile/lib/core/codex_profiles.dart`, #5952): the Desktop's Account picker
+(#5929) on the phone's New agent. Under Options, for Codex on the person's own
+computer with no model picked, a `TtyFormRow` labelled `account`: the account
+picked by its name, or with none the one Settings ▸ Accounts starts new agents
+on, or `System default`. A tap opens `showNewAgentChooser`, titled `Account`:
+`System default` first, then that computer's Codex accounts by name in the
+Accounts page's order, `✓` on the current one. One nobody can use is greyed with
+why (`Not signed in`, `Folder not found`) and takes no tap. No row and no line
+shows a folder: each account's folder comes from that computer's
+`codex_profiles_list` by the account's id, and goes only into Start's
+`codexHome`. Under the row, in error ink: a pick signed out or removed since
+(`Not signed in. Choose an account.`, `This account is unavailable. Choose an
+account.`), where the button says `Choose an account` and opens the list; or
+`Could not load accounts.` with `Try again`. A CLI that can't offer accounts
+leaves `System default` alone, with `Update Harness CLI on <computer> to choose
+an account.` as the row's note.
 
 **Phone's automatic switch** (`mobile/lib/phone/accounts_page.dart`,
 `mobile/lib/accounts/automatic_setting.dart`, #5897): the Desktop's `Switch accounts
@@ -669,7 +723,7 @@ the warning under it in warning ink after a 14-point triangle mark. The same
 front, on a pull, and at `desk_changed` while the page is open. A tap shows the new
 state at once; a refused write turns it back, with the Desktop's words in error ink
 and `Refresh`. Until it is read, and from a backend without it, nothing is drawn.
-Each engine's line over its accounts says `Moving 3 agents` at the right while its
+Each engine's heading says `Moving 3 agents` before its `Add account` while its
 agents move on that computer, in secondary tabular figures, asked as on the Desktop.
 
 **Another account's harness** (`mobile/lib/phone/terminal_page.dart`, #5592)
@@ -1076,12 +1130,24 @@ In a full tab the footer says `This tab is full. Open a new tab to add more.`
 once, and the empty list says nothing.
 
 **Cmd-N / New Tab** — one shared form and controller. Agent and project above
-the “Harness anything” prompt; model, approvals and profile below; Worktree and
+the “Harness anything” prompt; model, approvals and account below; Worktree and
 branch together.
 The dialog is frameless over its veil. New Tab uses the same width on the page.
 Agent and project capsules use an opaque neutral surface beneath their state
 tints, so workspace text never shows through them. Machine stays inside the
 repo search row.
+
+**Codex Account** (New Harness's `Account`, New agent's `Account:` field; gallery `models-accounts`) — one
+picker: the computer's Codex accounts by name, as Settings ▸ Accounts names them, `System default` first.
+No folder anywhere, not even as a row's detail, and no way to link or refresh one: accounts come by sign-in
+alone. An added account whose folder the computer doesn't list is not offered. With none picked, the row
+names the account new agents start on there. An account no agent can start on stays in the list, its icon
+and name muted and not pickable, with why after its name in the Models menu's words: `Not signed in`, or
+`Folder not found`. A pick that stops being usable before Create or Start blocks it and says why: `Not
+signed in. Choose an account.` Accounts that did not load offer `Try again`: New Harness's list ends with it,
+New agent's field has it under `Could not load accounts.` A computer whose Harness CLI predates picking
+offers `System default` alone and says `Update Harness CLI on <computer> to choose an account.`, in New
+Harness's list and in place of New agent's field.
 
 **Welcome and New Tab hierarchy** — creation is primary. Show at most six rows
 under “Recent harnesses”, separated from creation controls by 56 points. Use

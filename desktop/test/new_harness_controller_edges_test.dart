@@ -11,7 +11,7 @@ import 'package:harness/state/app_state.dart';
 import 'package:harness/state/new_harness.dart';
 import 'package:harness/ws/ws_conn.dart';
 
-import 'support/no_accounts.dart';
+import 'support/codex_accounts.dart';
 import 'swarm_state_test.dart' show createApp;
 
 const _git = <String, dynamic>{
@@ -35,6 +35,9 @@ const _git = <String, dynamic>{
 };
 
 typedef _Reply = FutureOr<Map<String, dynamic>> Function(Map<String, dynamic>);
+
+/// The computer's one added Codex account, as its folder list gives it.
+const _work = {'id': 'work', 'path': '/profiles/work', 'label': 'Work'};
 
 class _Connection extends WsConn {
   _Connection()
@@ -67,7 +70,7 @@ class _Connection extends WsConn {
     Map<String, dynamic> payload = const {},
     Duration timeout = const Duration(seconds: 20),
   }) async {
-    if (type == 'accounts_list') noAccounts();
+    if (type == 'accounts_list') return codexAccounts([_work]);
     calls.add((type, Map.of(payload)));
     if (replies[type] case final reply?) return reply(payload);
     return switch (type) {
@@ -81,9 +84,7 @@ class _Connection extends WsConn {
       'dsh_list' => {'dsh': catalog},
       'fs_list_dir' => {'path': payload['path'] ?? '/home/test', 'entries': []},
       'codex_profiles_list' => {
-        'profiles': [
-          {'path': '/profiles/work', 'label': 'Work'},
-        ],
+        'profiles': [_work],
       },
       'agent_create' || 'agent_create_status' => {
         'creationId': payload['creationId'],
@@ -162,7 +163,7 @@ void main() {
     () async {
       final fixture = _Fixture();
       final box = fixture.box();
-      expect(box.profileHelp, 'Checking Codex profile support on Test host…');
+      expect(box.profileHelp, 'Checking account support on Test host…');
       expect(box.supportsProfiles, isFalse);
       await _settle();
       expect(box.profileHelp, isNull);
@@ -359,18 +360,10 @@ void main() {
     },
   );
 
-  test('agent preview navigation never commits a runner and settings retain its provider', () async {
+  test('agent preview navigation never commits a runner', () async {
     final fixture = _Fixture();
     final box = fixture.box(harnessId: 'autonomous/blender');
     await _settle();
-    expect(
-      box.agentSettingsFor('autonomous/blender').first.detail,
-      'Auto-approve',
-    );
-    expect(
-      box.agentSettingsFor('unknown/tool').first.id,
-      NewHarnessController.permissionsId,
-    );
     box.focusField(NewHarnessField.agent);
     box.move(1);
     expect(box.engine, 'codex');
@@ -436,8 +429,6 @@ void main() {
       final box = fixture.box();
       await _settle();
       for (final (id, field) in [
-        (NewHarnessController.permissionsId, NewHarnessField.mode),
-        (NewHarnessController.profileId, NewHarnessField.profile),
         (NewHarnessController.changeMachineId, NewHarnessField.machine),
         (NewHarnessController.repositoryId, NewHarnessField.projectRepository),
       ]) {
@@ -592,7 +583,7 @@ void main() {
     },
   );
 
-  test('profile discovery includes observed agent paths and link failures preserve selection', () async {
+  test('account discovery includes observed agent paths', () async {
     final fixture = _Fixture();
     fixture.app.machineStates['m']!.agents = [
       const Agent(
@@ -602,9 +593,6 @@ void main() {
         codexHome: '/profiles/seen',
       ),
     ];
-    fixture.connection.replies['codex_profile_link'] = (_) => {
-      'error': 'MISSING',
-    };
     final box = fixture.box();
     await _settle();
     box.focusField(NewHarnessField.profile);
@@ -615,12 +603,6 @@ void main() {
           .single['observedPaths'],
       contains('/profiles/seen'),
     );
-    await box.linkProfile('/profiles/bad');
-    expect(box.linkingProfile, isFalse);
-    expect(box.error, contains('Try another folder'));
-    expect(box.draft.profile, isNull);
-    expect(box.field, NewHarnessField.profile);
-    expect(fixture.connection.requests('agent_create'), isEmpty);
   });
 
   test(
@@ -632,7 +614,11 @@ void main() {
       final box = fixture.box(
         draft: _draft(
           const NewHarnessProject.folder('/work/repo'),
-          profile: const LocalCodexProfile('/profiles/work', 'Work'),
+          profile: const LocalCodexProfile(
+            '/profiles/work',
+            'Work',
+            id: 'work',
+          ),
         ),
       );
       await _settle();
@@ -642,9 +628,7 @@ void main() {
       expect(box.error, contains('still loading'));
       expect(fixture.connection.requests('agent_create'), isEmpty);
       pending.complete({
-        'profiles': [
-          {'path': '/profiles/work', 'label': 'Work'},
-        ],
+        'profiles': [_work],
       });
       await _settle();
       expect(box.loadingProfiles, isFalse);
