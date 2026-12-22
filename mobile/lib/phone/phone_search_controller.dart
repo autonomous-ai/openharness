@@ -45,7 +45,7 @@ class PhoneSearchController extends ChangeNotifier {
     this.history,
     this.commands,
     this.modes = true,
-  }) {
+  }) : _accountLists = PhoneAccountLists(notifier) {
     final built = kTypingTrace ? (Stopwatch()..start()) : null;
     _catalog = _cache.read(notifier);
     _content = SessionContentSearch(
@@ -82,6 +82,9 @@ class PhoneSearchController extends ChangeNotifier {
   final bool modes;
 
   PhoneSearchCatalogCache get _cache => PhoneSearchCatalogCache.of(notifier);
+
+  /// The account lists its harness rows name (#5901).
+  final PhoneAccountLists _accountLists;
 
   /// What every machine's session index found for the query — see [contentHitFor].
   late final SessionContentSearch _content;
@@ -575,6 +578,7 @@ class PhoneSearchController extends ChangeNotifier {
       ..dispose();
     notifier.removeListener(_rebuild);
     notifier.sessionPreviews.removeListener(_previewChanged);
+    _accountLists.dispose();
     super.dispose();
   }
 }
