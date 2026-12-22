@@ -2,8 +2,8 @@
  * A dial's plain text in its log (#5469): what a boot loop or a panic printed outside frames is kept as the device's own
  * lines, redacted and bounded; a broken frame's bytes, where a person's words can be, never are.
  */
-import { describe, expect, it } from 'vitest'
-import { DialPlainText, PLAIN_EVERY_MS, PLAIN_LINES, PLAIN_PER_HOUR } from './dialPlainText.js'
+import { describe, expect, it, vi } from 'vitest'
+import { DialPlainText, HEAD_PORTS, PLAIN_EVERY_MS, PLAIN_LINES, PLAIN_PER_HOUR, plainHead } from './dialPlainText.js'
 
 // Each test its own dial: the cap is per dial, across sessions.
 let dials = 0
@@ -197,5 +197,31 @@ describe('a dial\'s plain text (#5469)', () => {
     feed(plain, 'I (1) t: a\nI (2) t: b\nwords\n')
     expect(plain.keptSince()).toBe(2)
     expect(plain.keptSince()).toBe(0)
+  })
+})
+
+describe('the start of what a port that is no dial sent (#5905)', () => {
+  const head = (text: string) => plainHead(Buffer.from(text, 'latin1'))
+
+  it('shows printable ASCII as itself and every other byte escaped, a backslash doubled', () => {
+    expect(head('a\\b\t\x7f\x00\xff\r\nz')).toBe('a\\\\b\\x09\\x7f\\x00\\xff\\r\\nz')
+  })
+
+  it('redacts as the plain lines are, never across an escaped byte', () => {
+    expect(head('W (9) fw: dev@example.com C:\\esp\\x.c\x00rest ghp_AbCdEfGhIjKlMnOpQrStUvWxYz0123\r\n'))
+      .toBe('W (9) fw: <email> <path>\\x00rest <token>\\r\\n')
+  })
+
+  it('gives a line with a frame\'s JSON in it as <text>: a person\'s words can be there', () => {
+    expect(head('rst:0x1\r\n\x01\x02{"text":"h\xc3\xa9llo SECRET words"}\r\nok')).toBe('rst:0x1\\r\\n<text>\\nok')
+  })
+
+  it('is given once a port, for at most HEAD_PORTS ports in a process', async () => {
+    vi.resetModules()
+    const { headOnce } = await import('./dialPlainText.js')
+    expect(headOnce('usb-a')).toBe(true)
+    expect(headOnce('usb-a')).toBe(false)
+    for (let i = 1; i < HEAD_PORTS; i++) expect(headOnce(`usb-${i}`)).toBe(true)
+    expect(headOnce('usb-one-too-many')).toBe(false)
   })
 })

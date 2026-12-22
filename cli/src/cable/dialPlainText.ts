@@ -55,6 +55,64 @@ const GREETED = new Set<string>()
 
 export interface PlainTail { lines: string[]; held: number }
 
+/** What a log line can echo, a URL, a path, an email, an id or a token, replaced by its kind: a plain line's, and the
+ *  start of what a port sent. */
+function redact(text: string): string {
+  for (const [pattern, kind] of REDACTIONS) text = text.replace(pattern, kind)
+  return text
+}
+
+/** The start of what a port sent, kept to say what a board that is no dial sent as it is let go (#5905). */
+export const HEAD_BYTES = 256
+/** The ports whose start is given in one process: once each, for this many. */
+export const HEAD_PORTS = 64
+const HEADED = new Set<string>()
+
+/** True the first time for [dial] (its log's folder) in this process, while fewer than HEAD_PORTS were: the fleet makes
+ *  a new session at each try of a port, every few seconds, and its start is the same each time. */
+export function headOnce(dial: string): boolean {
+  if (HEADED.has(dial) || HEADED.size >= HEAD_PORTS) return false
+  HEADED.add(dial)
+  return true
+}
+
+/**
+ * The start of what a port sent, for its log (#5905): a board stuck in a boot loop or a panic that never greets says why.
+ * Printable ASCII as itself, a backslash doubled, CR and LF as \r and \n, any other byte as \xNN. Each run of printable
+ * bytes is redacted alone, as a plain line is, so a redaction never reaches across a byte it cannot read. A line with a
+ * frame's JSON in it is <text> whole: a person's words can be there, with letters of theirs that are no ASCII between them.
+ */
+export function plainHead(bytes: Uint8Array): string {
+  const lines: string[] = []
+  let start = 0
+  for (let i = 0; i <= bytes.length; i++) {
+    if (i < bytes.length && bytes[i] !== 0x0a) continue
+    lines.push(headLine(bytes.subarray(start, i)))
+    start = i + 1
+  }
+  return lines.join('\\n')
+}
+
+function headLine(line: Uint8Array): string {
+  if (line.some((b) => b === 0x7b || b === 0x7d || b === 0x22)) return '<text>'
+  let shown = ''
+  let run = ''
+  const flush = () => {
+    shown += redact(run).replaceAll('\\', '\\\\')
+    run = ''
+  }
+  for (const b of line) {
+    if (b >= 0x20 && b < 0x7f) {
+      run += String.fromCharCode(b)
+      continue
+    }
+    flush()
+    shown += b === 0x0d ? '\\r' : `\\x${b.toString(16).padStart(2, '0')}`
+  }
+  flush()
+  return shown
+}
+
 export class DialPlainText {
   private line = ''
   /** The line under way is over long or holds a byte that is not printable ASCII: it is dropped whole at its end. */
@@ -132,9 +190,7 @@ export class DialPlainText {
     this.spoiled = false
     if (!line || spoiled || FRAME_TEXT.test(line)) return
     if (!LOG_LINE.test(line) && !DEVICE_PREFIXES.some((p) => line.startsWith(p))) return
-    let kept = line
-    if (!IMAGE_HASH.test(line)) for (const [pattern, kind] of REDACTIONS) kept = kept.replace(pattern, kind)
-    kept = kept.slice(0, PLAIN_LINE_MAX)
+    const kept = (IMAGE_HASH.test(line) ? line : redact(line)).slice(0, PLAIN_LINE_MAX)
     this.lines.push(kept)
     this.bytes += kept.length + 1
     this.kept++

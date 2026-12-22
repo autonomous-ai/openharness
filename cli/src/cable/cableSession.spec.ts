@@ -6,7 +6,7 @@
 //   · every `hello` is answered, but only an unfamiliar dial gets the whole state pushed again
 //   · silence reopens the port, because a dead handle keeps accepting writes
 //   · a voice turn with no agent named goes through the router before it goes anywhere
-import { mkdtempSync, readFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, onTestFinished, vi, type Mock } from 'vitest'
@@ -9379,24 +9379,70 @@ describe('hello capabilities', () => {
       ])
     })
 
-    it('keeps no plain text of a port that never greeted, and none of it reaches the process log', async () => {
-      vi.useFakeTimers({ toFake: ['Date'] })
+    it('keeps no plain lines of a port that never greeted, only the start of what it sent, and none of it reaches the process log', async () => {
       const log = tmpLog()
       const logged = vi.fn()
-      const { session, port } = await connect(makeHost({ log: logged }), log)
+      const text = 'I (1) other: another product\'s line\r\n'
+      await letGo(log, Buffer.from(text), makeHost({ log: logged }))
+      expect(plainLines(log)).toEqual([])
+      expect(readFileSync(log.currentPath, 'utf8').split('\n').filter((l) => l.includes('another product')))
+        .toEqual([expect.stringMatching(/\[daemon\] start of what it sent/)])
+      expect(logged).toHaveBeenCalled()
+      expect(JSON.stringify(logged.mock.calls)).not.toContain('another product')
+    })
+
+    // #5905: a board that sends only text, a boot loop or a panic, says why in its log, even when it never greeted here.
+    const headLines = (log: DialLog) => readFileSync(log.currentPath, 'utf8').split('\n')
+      .filter((l) => l.includes('[daemon] start of what it sent')).map((l) => l.replace(/^.*?\[daemon\] /, ''))
+    /** A session on [log] whose port sends [bytes] and no frame, until it lets the port go as no dial. */
+    async function letGo(log: DialLog, bytes: Buffer, host = makeHost()): Promise<void> {
+      const releases = () => readFileSync(log.currentPath, 'utf8').split('is not a Harness dial').length
+      await log.flush()
+      const before = existsSync(log.currentPath) ? releases() : 1
+      vi.useFakeTimers({ toFake: ['Date'] })
+      const { session, port } = await connect(host, log)
       try {
-        port.raw(Buffer.from('I (1) other: another product\'s line\r\n'))
+        port.raw(bytes)
         await settle()
         vi.setSystemTime(Date.now() + 13_000)
         await vi.waitFor(async () => {
           await log.flush()
-          expect(readFileSync(log.currentPath, 'utf8')).toContain('is not a Harness dial')
+          expect(releases()).toBeGreaterThan(before)
         }, NEXT_TICKS)
       } finally { vi.useRealTimers(); await session.stop() }
       await log.flush()
-      expect(readFileSync(log.currentPath, 'utf8')).not.toContain('another product')
-      expect(logged).toHaveBeenCalled()
-      expect(JSON.stringify(logged.mock.calls)).not.toContain('another product')
+    }
+
+    it('writes the first 256 B a port that is no dial sent, escaped, as it lets it go', async () => {
+      const log = tmpLog()
+      const logged = vi.fn()
+      const boot = 'ESP-ROM:esp32s3-20210327\r\nBuild:Mar 27 2021\r\nrst:0xc (RTC_SW_CPU_RST),boot:0x8 (SPI_FAST_FLASH_BOOT)\r\n x\\y\x00\xff'
+      const sent = Buffer.concat([Buffer.from(boot, 'latin1'), Buffer.from('z'.repeat(300))])
+      await letGo(log, sent, makeHost({ log: logged }))
+      const shown = 'ESP-ROM:esp32s3-20210327\\r\\nBuild:Mar 27 2021\\r\\nrst:0xc (RTC_SW_CPU_RST),boot:0x8 (SPI_FAST_FLASH_BOOT)\\r\\n x\\\\y\\x00\\xff'
+      expect(headLines(log)).toEqual([`start of what it sent (256 of ${sent.length} B): ${shown}${'z'.repeat(256 - Buffer.byteLength(boot, 'latin1'))}`])
+      // The dial's log alone, as its plain lines are.
+      expect(JSON.stringify(logged.mock.calls)).not.toContain('ESP-ROM')
+    })
+
+    it('writes the start of what a port sent once, however often the fleet tries it again', async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'cable-'))
+      await letGo(new DialLog(dir), Buffer.from('rst:0x7 (TG0WDT_SYS_RST)\r\n'))
+      const log = new DialLog(dir)
+      await letGo(log, Buffer.from('rst:0x7 (TG0WDT_SYS_RST)\r\n'))
+      expect(readFileSync(log.currentPath, 'utf8').split('is not a Harness dial')).toHaveLength(3)
+      expect(headLines(log)).toEqual(['start of what it sent (26 of 26 B): rst:0x7 (TG0WDT_SYS_RST)\\r\\n'])
+    })
+
+    it('writes the start of what a port sent redacted, and a frame\'s text, where a person\'s words can be, not at all', async () => {
+      const log = tmpLog()
+      const frame = '{"t":"turn.send","text":"SECRET words"}'
+      const sent = `E (2440) boot: see https://x.example/a by dev@example.com at /home/dev/fw.c\r\n${frame}\r\nI (2441) ok`
+      await letGo(log, Buffer.from(sent))
+      expect(headLines(log)).toEqual([
+        `start of what it sent (${sent.length} of ${sent.length} B): E (2440) boot: see <url> by <email> at <path>\\r\\n<text>\\nI (2441) ok`,
+      ])
+      expect(readFileSync(log.currentPath, 'utf8')).not.toContain('SECRET')
     })
 
     it('logs once a minute while connected, with the size of the text', async () => {
