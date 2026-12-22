@@ -55,7 +55,8 @@ export interface FoldersDeps {
   unlinkHarnessLinks?: typeof unlinkHarnessLinks
   /** The start's look at whether a Claude Code account's history is System default's already: a spec's own waits. */
   isShared?: typeof isShared
-  /** How each add and each remove ended, once each: a repeat that [once] merges, or of a [creationId] made before, is none. */
+  /** How each add and each remove ended, once each: a repeat that [once] merges, or of a [creationId] made before, is none.
+   *  A start's own removals are none: nobody asked for them. */
   addEnded?: (engine: AccountEngine, end: AddEnd) => void
   removeEnded?: (engine: AccountEngine, end: RemoveEnd) => void
 }
@@ -274,8 +275,8 @@ export function createFolders({
     return answer === true
   }
 
-  /** Counted only once its account is found: a gone one's engine is not known, and an app that asks again reads NOT_FOUND
-   *  as done. */
+  /** Counted once its account is found, and only a person's: a gone one's engine is not known, and an app that asks again
+   *  reads NOT_FOUND as done. */
   async function removeOne<L extends { error: string }>(id: string, rows: () => Promise<readonly AgentView[]>, leave: Leave<Added, L>,
     atStart: boolean): Promise<Removed | L> {
     await store.look()
@@ -284,10 +285,10 @@ export function createFolders({
     leaving.add(account.home)
     let answer: Removed | L
     try { answer = await removeFound(account, rows, leave, atStart) } catch (error) {
-      removeEnded(account.engine, 'failed')
+      if (!atStart) removeEnded(account.engine, 'failed')
       throw error
     } finally { leaving.delete(account.home) }
-    removeEnded(account.engine, 'ok' in answer ? 'ok' : answer.error === 'IN_USE' ? 'in_use' : 'failed')
+    if (!atStart) removeEnded(account.engine, removeEnd(answer))
     return answer
   }
 
@@ -550,6 +551,13 @@ export function createFolders({
     finishRemovals,
     setUpAll,
   }
+}
+
+/** How a Remove that found its account ended, as counted: a refusal of its [leave] keeps agents on it, as `IN_USE` does, and a
+ *  removal that stopped part way failed as a sign-out does. */
+function removeEnd(answer: { ok: true } | { error: string }): RemoveEnd {
+  if ('ok' in answer) return 'ok'
+  return answer.error === 'SIGN_OUT_FAILED' || answer.error === 'FOLDER_NOT_REMOVED' ? 'failed' : 'in_use'
 }
 
 /** Asked again while it runs, as an app does whose wait a logout outlasted: the run under way answers both. */
