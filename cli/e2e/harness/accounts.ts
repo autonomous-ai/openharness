@@ -12,6 +12,7 @@ import { sid } from '../../src/lib/log.js'
 import { startMarkerMs } from '../../src/lib/processProof.js'
 import { LocalClient, type Frame } from './client.js'
 import { fakeEngineShim, IsolatedDaemon, until } from './daemon.js'
+import type { FakeBackend, FakeMachine } from './fakeBackend.js'
 import { defaultHome, enginesOf, timesSaid, transcriptOf, writeStartGate, type Home, type HomeEngine } from './movedHomes.js'
 
 export type Json = Record<string, any>
@@ -46,15 +47,25 @@ export class AccountsDaemon {
   readonly secrets = new Set<string>(['made up'])
   private constructor(readonly d: IsolatedDaemon, public client: LocalClient) {}
 
-  /** Nobody is signed in to either System default. */
-  static async start(): Promise<AccountsDaemon> {
-    const d = await IsolatedDaemon.create({ submissionGate: true })
+  /** Nobody is signed in to either System default. [signedIn]: the daemon is signed in to Harness, the fake backend, as that
+   *  machine, where its account's experiments are (the automatic switch's `switch_accounts`). */
+  static async start(signedIn?: { backend: FakeBackend; machine: FakeMachine }): Promise<AccountsDaemon> {
+    const env = signedIn ? { BACKEND_WS_URL: signedIn.backend.wsUrl, WEB_URL: signedIn.backend.httpUrl, ADAPTER_COMPUTER_ID: signedIn.machine.computerId } : {}
+    const d = await IsolatedDaemon.create({ submissionGate: true, env })
     // Where System default really keeps Claude Code's conversations: an account's folder has them in it.
     d.engineConfig.claudeProjectsDir = d.env.CLAUDE_PROJECTS_DIR = join(d.env.HOME!, '.claude', 'projects')
     mkdirSync(d.engineConfig.claudeProjectsDir, { recursive: true, mode: 0o700 })
     try {
+      if (signedIn) {
+        const { machine } = signedIn
+        writeFileSync(join(d.root, 'auth', 'session.json'), JSON.stringify({
+          version: 1, accessToken: machine.token, autonomousEnv: 'prod', computerId: machine.computerId,
+          machineId: machine.machineId, expiresAt: Date.now() + 30 * 24 * 3600_000, updatedAt: Date.now(), signInEpoch: 'e2e',
+        }), { mode: 0o600 })
+      }
       await d.start()
-      return await AccountsDaemon.over(d)
+      if (signedIn) await until('signed in to the fake backend', () => signedIn.backend.nodeUp(signedIn.machine.machineId) || null, 60_000, 250)
+      return await AccountsDaemon.over(d, signedIn?.machine.machineId)
     } catch (error) {
       await d.close()
       throw error
@@ -208,7 +219,7 @@ function startedAt(pid: string): number {
 const raise = (what: string): never => { throw new Error(what) }
 
 /** A lab that takes no conversation there that another account began, in the way [what] names (fakeEngine.mjs). */
-export const refuses = ({ settings }: Home, what: 'organization' | 'owner' | 'history'): void => writeFileSync(join(settings, `refuse-${what}`), '')
+export const refuses = ({ settings }: Home, what: 'organization' | 'owner' | 'history' | 'writer'): void => writeFileSync(join(settings, `refuse-${what}`), '')
 export const losesConversations = ({ settings }: Home): void => writeFileSync(join(settings, LOSES), '')
 
 /** One harness on an account, its first turn done: what a window sees of it, and what is on the disk. */

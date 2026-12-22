@@ -140,7 +140,7 @@ it('harness wait ends as the agent stops at its limit, and once it is switched w
   expect(JSON.stringify([stopped, done, watching.out()])).not.toMatch(/example\.invalid|made up/)
 })
 
-it('a Codex agent at its limit stays: harness wait starts a new one on the account with room, and harness switch is refused', async () => {
+it('a Codex agent at its limit is switched as a Claude Code one is: harness wait names harness switch, and it moves (#5900)', async () => {
   const a = await named(await on.account('codex'), 'Personal'), b = await named(await on.account('codex'), 'Work')
   const lead = await AccountAgent.begin(on, await on.account('claude')), agent = await AccountAgent.begin(on, a, 'reviewer')
   const before = await agent.row()
@@ -150,13 +150,13 @@ it('a Codex agent at its limit stays: harness wait starts a new one on the accou
   const waiting = await begun(lead, 'wait', 'reviewer')
   await agent.limit('five_hour')
   const stopped = await waiting.end()
-  expect([stopped.code, stopped.err, stopped.out.split('\n').at(-1)]).toEqual([3, '', "Next: harness new codex --account Work  (to start a new one there: Codex agents can't be switched yet)"])
+  expect([stopped.code, stopped.err, stopped.out.split('\n').at(-1)]).toEqual([3, '', 'Next: harness switch reviewer --account Work  (to have it go on there)'])
 
   const asked = await harness(lead, 'switch', 'reviewer', '--account', 'work')
-  expect(asked).toMatchObject({ code: 5, out: '', err: "Codex agents can't be switched yet. Start a new one there: harness new codex --account Work" })
-  expect(await agent.row()).toMatchObject({ id: before.id, sessionId: before.sessionId, tmuxPane: before.tmuxPane, status: 'active', codexHome: a.home })
-  // Nothing was told it, and the conversation is the one file under both, as every account's is System default's (#5900).
-  expect([fileOf(agent.transcript(b)), agent.said(a, GO_ON), agent.engines().length]).toEqual([fileOf(agent.transcript(a)), 0, 1])
+  expect(asked).toMatchObject({ code: 0, out: 'reviewer is on Work now, same conversation.', err: '' })
+  expect(await agent.row()).toMatchObject({ id: before.id, sessionId: before.sessionId, tmuxPane: before.tmuxPane, status: 'active', codexHome: b.home })
+  // The conversation is the one file under both, as every account's is System default's (#5900), and one engine runs it.
+  expect([fileOf(agent.transcript(b)), agent.said(b, 'before the limit'), agent.engines().length]).toEqual([fileOf(agent.transcript(a)), 1, 1])
   expect(JSON.stringify([stopped, asked])).not.toMatch(/example\.invalid/)
 })
 
