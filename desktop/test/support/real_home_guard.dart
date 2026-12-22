@@ -7,7 +7,10 @@ import 'package:path/path.dart' as p;
 /// overwrote (#5923). `flutter_test_config.dart` installs it for every test file as
 /// [IOOverrides.global]; a test's own [IOOverrides] subclass extends it to keep it.
 ///
-/// It sees only this isolate: an isolate a test starts has no overrides of its own.
+/// It sees where this isolate makes one, as written, and no more: not another isolate or a child
+/// process (whose home is the test's only where the code hands it `RuntimePlatform.environment`),
+/// not a link's target, nor a home spelled through a link or, on a Mac, in another case; and a
+/// rename or copy into the home only once it is done, by the [File] it returns.
 base class RealHomeGuard extends IOOverrides {
   /// What the test process needs that lies in the home. Only a folder inside it counts: one that
   /// is the home or holds it (a HOME under TMPDIR) would let all of it through.
