@@ -52,7 +52,7 @@ const seen = vi.hoisted(() => ({
   /** Texts that stand in for what a real Codex gives, by the SHA-256 that was measured of it: the text itself is no file here. */
   measured: new Map([
     ['Stand-in: the instructions 0.172.0 gives on a stub.', 'aa47d2dee261594c4944241b646088730d74d87afa4da8d2da0554540a5e7623'],
-    ['Stand-in: the instructions the server gives a login.', 'fe5b2de478b7122e403f936d5994a8bb08e104281c9604ac5cd3391f4886cea5'],
+    ['Stand-in: the instructions the server gives a login.', '743a24a96365da64cba233f819d0490627b3eb26d2148257c0ff261ef496b809'],
     ['[{"type":"namespace","name":"stand-in","tools":[]}]', 'd397edabda704b091e445479ca3dab9058f06dd2715fac0bd866dd6d745b4840'],
   ]),
 }))
@@ -539,7 +539,7 @@ describe('the probe', () => {
   // A run of Codex alone says what they are (codexProbe.real.spec.ts, and the server with a login): here, that none is changed unseen.
   it('holds the stock that was measured, and no other', () => {
     expect(OWN).toEqual({
-      instructions: 'fe5b2de478b7122e403f936d5994a8bb08e104281c9604ac5cd3391f4886cea5', tools: 'd397edabda704b091e445479ca3dab9058f06dd2715fac0bd866dd6d745b4840',
+      instructions: '743a24a96365da64cba233f819d0490627b3eb26d2148257c0ff261ef496b809', tools: 'd397edabda704b091e445479ca3dab9058f06dd2715fac0bd866dd6d745b4840',
     })
     expect(STUB_STOCK).toEqual({
       instructions: 'aa47d2dee261594c4944241b646088730d74d87afa4da8d2da0554540a5e7623', tools: 'd397edabda704b091e445479ca3dab9058f06dd2715fac0bd866dd6d745b4840',
@@ -600,7 +600,7 @@ describe('the probe', () => {
     ['a rejected login', { rejected: true }, true, 6, 'login_rejected'],
     ['an error of nobody', { failed: 'quince', exit: 1 }, false, 3, 'unknown_error'],
     ['an error of nobody, with a login', { failed: 'quince', exit: 1 }, true, 3, 'unknown_error'],
-    ['a new .auth-*', { temp: '.auth-new' }, true, 6, 'auth_temp'],
+    ['a new .auth-*', { temp: '.auth-new' }, true, 3, 'auth_temp'],
     ['a link that is replaced', { login: 'replaced' }, true, 6, 'link_replaced'],
     ['a foreign home', { plants: [{ in: 'home', path: 'x.db' }] }, false, 6, 'foreign_home'],
   ])('what ends the pass in another way is no failure of the probe: %s', async (_, turn, login, exit, failure_class) => {

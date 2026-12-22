@@ -346,11 +346,12 @@ export interface Pins { instructions: string | null; tools: string | null }
 export type Stock = { [key in keyof Pins]: string }
 
 /** What a pass with a login compares with: what the server gave gpt-6.2-sol through 0.172.0 with a login, measured
- *  2026-12-03 (its tools are the same as on a stub). A server that gives other instructions stops a pass after its probe,
+ *  2026-12-03 and re-pinned 2026-12-15, when the server changed its base instructions (its tools are the same as on a
+ *  stub, and did not change). A server that gives other instructions stops a pass after its probe,
  *  and the probe's row has what it gave: a re-pin takes that row. Null here measures nothing, as a login's probe then
  *  spends no turn. */
 export const STOCK: Stock | null = {
-  instructions: 'fe5b2de478b7122e403f936d5994a8bb08e104281c9604ac5cd3391f4886cea5',
+  instructions: '743a24a96365da64cba233f819d0490627b3eb26d2148257c0ff261ef496b809',
   tools: 'd397edabda704b091e445479ca3dab9058f06dd2715fac0bd866dd6d745b4840',
 }
 /** What a pass on a stub compares with: what 0.172.0 gave gpt-6.2-sol on a stub with the eval's config, measured 2026-11-30.

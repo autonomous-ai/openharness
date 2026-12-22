@@ -68,13 +68,13 @@ const UNREAD: ReadonlySet<string> = new Set(['BUSY', 'SERVICE_UNAVAILABLE', 'SER
 /**
  * The account of [engine] that is called [label] on [machine], read as it is now. Where it can't be that one it throws, with
  * why, whatever came back: no other account takes its place, nor does System default, so nothing starts. [not]: why that
- * machine isn't to be asked at all.
+ * machine isn't to be asked at all. [by]: an agent asked, or the person, which only an agent's is refused a paused account for.
  */
 export async function accountByLabel(daemon: Pick<Daemon, 'request'>, engine: string, label: string,
-  { machine, not, env, ...clock }: { machine: string; not?: 'NOT_YOURS' | 'UNSUPPORTED'; env: NodeJS.ProcessEnv } & Clock): Promise<StartHome> {
+  { machine, not, by, env, ...clock }: { machine: string; not?: 'NOT_YOURS' | 'UNSUPPORTED'; by: 'agent' | 'tap'; env: NodeJS.ProcessEnv } & Clock): Promise<StartHome> {
   const field = HOME_FIELD.get(engine)
   const answer: Record<string, unknown> = !field ? { error: 'NO_ACCOUNTS' } : not ? { error: not }
-    : await askAccounts(daemon, { labels: true, engine, start: label }, LABEL_MS, (error) => error === 'SERVICE_UNAVAILABLE', clock).catch((error: unknown) => {
+    : await askAccounts(daemon, { labels: true, engine, start: label, by }, LABEL_MS, (error) => error === 'SERVICE_UNAVAILABLE', clock).catch((error: unknown) => {
       if (error instanceof AgentClientError && error.code === 'TIMEOUT') return { error: 'SERVICE_UNAVAILABLE' }
       throw error
     })
