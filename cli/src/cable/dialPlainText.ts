@@ -55,9 +55,10 @@ const GREETED = new Set<string>()
 
 export interface PlainTail { lines: string[]; held: number }
 
-/** What a log line can echo, a URL, a path, an email, an id or a token, replaced by its kind: a plain line's, and the
- *  start of what a port sent. */
+/** What a log line can echo, a URL, a path, an email, an id or a token, replaced by its kind; the build's hash stays: a
+ *  plain line's, and the start of what a port sent. */
 function redact(text: string): string {
+  if (IMAGE_HASH.test(text)) return text
   for (const [pattern, kind] of REDACTIONS) text = text.replace(pattern, kind)
   return text
 }
@@ -81,16 +82,28 @@ export function headOnce(dial: string): boolean {
  * Printable ASCII as itself, a backslash doubled, CR and LF as \r and \n, any other byte as \xNN. Each run of printable
  * bytes is redacted alone, as a plain line is, so a redaction never reaches across a byte it cannot read. A line with a
  * frame's JSON in it is <text> whole: a person's words can be there, with letters of theirs that are no ASCII between them.
+ * Its first line is <cut> unless it starts as a device's line: the port may have opened in the middle of a frame's words.
+ * [more]: the port sent more than [bytes], so the word under way at the cut is <cut> too: the start of a token or an
+ * address is too short for its pattern to know it.
  */
-export function plainHead(bytes: Uint8Array): string {
+export function plainHead(bytes: Uint8Array, more: boolean): string {
+  let end = bytes.length
+  if (more) while (end > 0 && bytes[end - 1] > 0x20 && bytes[end - 1] < 0x7f) end--
   const lines: string[] = []
   let start = 0
-  for (let i = 0; i <= bytes.length; i++) {
-    if (i < bytes.length && bytes[i] !== 0x0a) continue
-    lines.push(headLine(bytes.subarray(start, i)))
+  for (let i = 0; i <= end; i++) {
+    if (i < end && bytes[i] !== 0x0a) continue
+    const line = bytes.subarray(start, i)
+    lines.push(start === 0 && !deviceStart(line) ? '<cut>' : headLine(line))
     start = i + 1
   }
-  return lines.join('\\n')
+  return lines.join('\\n') + (more ? '<cut>' : '')
+}
+
+/** The line starts as one of the device's own, after any colour code. */
+function deviceStart(line: Uint8Array): boolean {
+  const text = Buffer.from(line).toString('latin1').replace(/^\x1b\[[0-9;]*m/, '')
+  return LOG_LINE.test(text) || DEVICE_PREFIXES.some((p) => text.startsWith(p))
 }
 
 function headLine(line: Uint8Array): string {
@@ -190,7 +203,7 @@ export class DialPlainText {
     this.spoiled = false
     if (!line || spoiled || FRAME_TEXT.test(line)) return
     if (!LOG_LINE.test(line) && !DEVICE_PREFIXES.some((p) => line.startsWith(p))) return
-    const kept = (IMAGE_HASH.test(line) ? line : redact(line)).slice(0, PLAIN_LINE_MAX)
+    const kept = redact(line).slice(0, PLAIN_LINE_MAX)
     this.lines.push(kept)
     this.bytes += kept.length + 1
     this.kept++

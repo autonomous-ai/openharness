@@ -9420,7 +9420,8 @@ describe('hello capabilities', () => {
       const sent = Buffer.concat([Buffer.from(boot, 'latin1'), Buffer.from('z'.repeat(300))])
       await letGo(log, sent, makeHost({ log: logged }))
       const shown = 'ESP-ROM:esp32s3-20210327\\r\\nBuild:Mar 27 2021\\r\\nrst:0xc (RTC_SW_CPU_RST),boot:0x8 (SPI_FAST_FLASH_BOOT)\\r\\n x\\\\y\\x00\\xff'
-      expect(headLines(log)).toEqual([`start of what it sent (256 of ${sent.length} B): ${shown}${'z'.repeat(256 - Buffer.byteLength(boot, 'latin1'))}`])
+      // Cut at 256 B, the word under way with it.
+      expect(headLines(log)).toEqual([`start of what it sent (256 of ${sent.length} B): ${shown}<cut>`])
       // The dial's log alone, as its plain lines are.
       expect(JSON.stringify(logged.mock.calls)).not.toContain('ESP-ROM')
     })

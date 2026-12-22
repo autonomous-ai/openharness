@@ -1482,7 +1482,7 @@ export class CableSession {
       // Once a port in this process, as the fleet tries it again and again: a board in a boot loop or a panic, which
       // never greets, says why (#5905). In the dial's log alone and redacted, as its plain lines are.
       if (headOnce(this.dialLog.dir)) {
-        this.dialLog.daemon(`start of what it sent (${this.headBytes} of ${this.bytesSinceOpen} B): ${plainHead(this.head.subarray(0, this.headBytes))}`)
+        this.dialLog.daemon(`start of what it sent (${this.headBytes} of ${this.bytesSinceOpen} B): ${plainHead(this.head.subarray(0, this.headBytes), this.bytesSinceOpen > this.headBytes)}`)
       }
       this.logPlain(true)
       this.reportForeign(this.link.path, `${this.bytesSinceOpen} B, no frames`)

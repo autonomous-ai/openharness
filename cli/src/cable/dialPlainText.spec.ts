@@ -201,10 +201,10 @@ describe('a dial\'s plain text (#5469)', () => {
 })
 
 describe('the start of what a port that is no dial sent (#5905)', () => {
-  const head = (text: string) => plainHead(Buffer.from(text, 'latin1'))
+  const head = (text: string, more = false) => plainHead(Buffer.from(text, 'latin1'), more)
 
   it('shows printable ASCII as itself and every other byte escaped, a backslash doubled', () => {
-    expect(head('a\\b\t\x7f\x00\xff\r\nz')).toBe('a\\\\b\\x09\\x7f\\x00\\xff\\r\\nz')
+    expect(head('rst:0x1 a\\b\t\x7f\x00\xff\r\nz')).toBe('rst:0x1 a\\\\b\\x09\\x7f\\x00\\xff\\r\\nz')
   })
 
   it('redacts as the plain lines are, never across an escaped byte', () => {
@@ -214,6 +214,22 @@ describe('the start of what a port that is no dial sent (#5905)', () => {
 
   it('gives a line with a frame\'s JSON in it as <text>: a person\'s words can be there', () => {
     expect(head('rst:0x1\r\n\x01\x02{"text":"h\xc3\xa9llo SECRET words"}\r\nok')).toBe('rst:0x1\\r\\n<text>\\nok')
+  })
+
+  it('keeps the build\'s hash, as the plain lines do', () => {
+    const hash = `ELF file SHA256: ${'0123456789abcdef'.repeat(4)}`
+    expect(head(`${hash}\r\n`)).toBe(`${hash}\\r\\n`)
+  })
+
+  it('gives its first line as <cut> unless it starts as a device\'s line: the port may have opened mid-line, in a frame', () => {
+    expect(head('of a long reply, words of a person\r\nrst:0x1\r\n')).toBe('<cut>\\nrst:0x1\\r\\n')
+    expect(head('\x1b[0;32mI (5) boot: up\x1b[0m\r\n')).toBe('\\x1b[0;32mI (5) boot: up\\x1b[0m\\r\\n')
+  })
+
+  it('drops the word under way where it was cut short: a token or an address cut is too short for its pattern', () => {
+    expect(head('E (1) x: owner dev@exa', true)).toBe('E (1) x: owner <cut>')
+    expect(head('E (1) x: t ghp_AbCd0123', true)).toBe('E (1) x: t <cut>')
+    expect(head('E (1) x: ok\r\nghp_Ab', true)).toBe('E (1) x: ok\\r\\n<cut>')
   })
 
   it('is given once a port, for at most HEAD_PORTS ports in a process', async () => {
