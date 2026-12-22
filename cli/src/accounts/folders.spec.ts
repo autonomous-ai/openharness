@@ -490,6 +490,27 @@ describe('at a start, what an earlier release left (#5896)', () => {
     expect([walked.calls.length, logged.length, files()]).toEqual([1, 1, written])
   }, SLOW)
 
+  // A Remove walks a folder under a private name in Harness's folder (folderRemoval.ts): one the service went during is
+  // finished at the next start, following no link, as the Remove would have.
+  it.each(ENGINES)('%s: a folder a walk cut short left under its private name is finished, following no link, and one that is a link is not touched', async (engine) => {
+    const standard = join(home, `.${engine}`)
+    mkdirSync(join(standard, 'projects', 'p'), { recursive: true })
+    writeFileSync(join(standard, 'projects', 'p', 's.jsonl'), '{}')
+    const before = contents(standard)
+    const left = join(places(engine), '.removing-0123456789abcdef')
+    mkdirSync(join(left, 'plugins'), { recursive: true })
+    writeFileSync(join(left, 'plugins', 'p.json'), '{}')
+    symlinkSync(join(standard, 'projects'), join(left, 'projects'), 'junction')
+    const linked = join(places(engine), '.removing-fedcba9876543210')
+    symlinkSync(standard, linked, 'junction')
+    logged = []
+    await folders().finishRemovals(NONE, STAYS)
+    expect([existsSync(left), lstatSync(linked).isSymbolicLink(), contents(standard)]).toEqual([false, true, before])
+    expect(logged).toEqual([`[accounts] ${engine} old removals finished · 1 · kept 0`])
+    await folders().finishRemovals(NONE, STAYS)
+    expect(logged).toHaveLength(1)
+  })
+
   // A removal left for a start was signed out as it was asked; an agent left on the folder may have signed it in since.
   it.each(ENGINES)('%s: a made folder signed in since it was removed is signed out before it is walked', async (engine) => {
     const account = await made(engine)

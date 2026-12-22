@@ -906,6 +906,13 @@ describe('whose folder it is', () => {
     expect(await prepare()).toEqual({ changed: 0, left: 0 })
     expect(existsSync(home)).toBe(false)
   })
+
+  // A Remove deletes it (folders.ts): a setup from the switcher at the same time would write into it as it goes.
+  it('one a Remove is taking off is not opened', async () => {
+    put('CLAUDE.md', 'Be short.')
+    expect(await prepare({ leaving: (id) => id === account().id })).toEqual({ changed: 0, left: 0 })
+    expect([readdirSync(home), readdirSync(dataDir), seen.opened]).toEqual([[], [], []])
+  })
 })
 
 describe('calls at once', () => {

@@ -1,13 +1,13 @@
 import { linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { lstat, opendir, readdir, realpath, rename, rmdir, symlink, unlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, join, sep } from 'node:path'
+import { basename, dirname, join, sep } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { ownFolder, REMOVAL_LIMITS, removeFolder, type Entries, type RemovalIo } from './folderRemoval.js'
 
 const windows = process.platform === 'win32'
 const ENTRIES = REMOVAL_LIMITS.entries
-const io: RemovalIo = { platform: process.platform, lstat, opendir, realpath, unlink, rmdir }
+const io: RemovalIo = { platform: process.platform, lstat, opendir, realpath, unlink, rmdir, rename }
 /** [names] as a folder's entries, read one at a time. */
 const entriesOf = (names: string[]): Entries => ({ read: async () => names.length ? { name: names.shift()! } : null, close: async () => {} })
 /** All in the test's own temp folder: `person/.claude` stands for System default, `claude-profiles/1` for the account. */
@@ -141,13 +141,14 @@ describe('removeFolder', () => {
       ...io,
       lstat: async (path, options) => {
         const stats = await lstat(path, options)
-        return path === mounted ? Object.assign(Object.create(Object.getPrototypeOf(stats) as object) as typeof stats, stats, { dev: stats.dev + 1n }) : stats
+        // By its name: the walk may name the folder another way.
+        return basename(path) === 'mounted' ? Object.assign(Object.create(Object.getPrototypeOf(stats) as object) as typeof stats, stats, { dev: stats.dev + 1n }) : stats
       },
       unlink: async (path) => { changed.push(path); return unlink(path) },
       rmdir: async (path) => { changed.push(path); return rmdir(path) },
     }
     expect(await removeFolder('claude', home, sd, mount)).toEqual({ unlinked: 0, kept: 1 })
-    expect(changed.filter((path) => path.startsWith(mounted))).toEqual([])
+    expect(changed.filter((path) => path.split(sep).includes('mounted'))).toEqual([])
     expect(tree(home)).toEqual(Object.fromEntries(Object.entries(inside).map(([path, text]) => [`mounted/${path}`, text])))
     expect(tree(sd)).toEqual(before)
   })
@@ -205,15 +206,68 @@ describe('removeFolder', () => {
       ...io,
       opendir: async (path) => {
         const names = await readdir(path)
-        if (path === sub) {
-          await rename(sub, join(root, 'aside'))
-          await symlink(sd, sub, windows ? 'junction' : 'dir')
+        // By its name: the walk may name the folder another way.
+        if (basename(path) === 'sub') {
+          await rename(path, join(root, 'aside'))
+          await symlink(sd, path, windows ? 'junction' : 'dir')
         }
         return entriesOf(names)
       },
     }
     await expect(removeFolder('claude', home, sd, swapping)).rejects.toMatchObject({ code: 'MOVED' })
     expect(tree(sd)).toEqual(before)
+  })
+
+  // A setup step at the same time (setup.ts `replaceFolder`) puts a link to System default's folder in the place of a
+  // folder it copied, by the account's path. Right after the walk's last look before a delete, that delete would go
+  // through the link. The walk is on the folder's private name, which no other writer knows.
+  it("a folder on the way swapped for a link to System default's right after the walk's look: nothing of System default goes", async () => {
+    put(join(sd, 'skills', 'a', 'SKILL.md'), 'theirs\n')
+    const before = tree(sd)
+    put(join(home, 'skills', 'a', 'SKILL.md'), 'copied\n')
+    put(join(home, '.claude.json'), '{}\n')
+    let last = '', swapped = false
+    const racing: RemovalIo = {
+      ...io,
+      lstat: async (path, options) => {
+        const stats = await lstat(path, options)
+        // The look at the folder that holds the file, right after the file's own: the file's delete is next.
+        if (!swapped && last.endsWith(join('skills', 'a', 'SKILL.md')) && path === dirname(last)) {
+          swapped = true
+          try {
+            renameSync(join(home, 'skills'), join(root, 'aside'))
+            linkFolder(join(sd, 'skills'), join(home, 'skills'))
+          } catch { /* nothing at the account's path to swap */ }
+        }
+        last = path
+        return stats
+      },
+    }
+    const walked = await removeFolder('claude', home, sd, racing).catch((error: NodeJS.ErrnoException) => error.code)
+    expect(tree(sd)).toEqual(before)
+    expect([swapped, walked, gone(home)]).toEqual([true, { unlinked: 0, kept: 0 }, true])
+  })
+
+  // Moved to its private name first: a rename the system refuses stops the walk before anything goes.
+  it('a folder that cannot take its private name stops with the reason, and nothing in it goes', async () => {
+    put(join(home, '.claude.json'), '{}\n')
+    const before = tree(home)
+    const refusing: RemovalIo = { ...io, rename: async () => { throw Object.assign(new Error('EXDEV'), { code: 'EXDEV' }) } }
+    await expect(removeFolder('claude', home, sd, refusing)).rejects.toMatchObject({ code: 'EXDEV' })
+    expect([tree(home), readdirSync(profiles)]).toEqual([before, ['1']])
+  })
+
+  // What stays is where it was, for the agents left on the account; a walk that stopped leaves the folder where a second
+  // finds it.
+  it('the folder is back at its path when something stays, and when the walk stops', async () => {
+    put(join(home, 'projects', '-work-app', 'own.jsonl'), '{"own":1}\n')
+    put(join(home, '.claude.json'), '{}\n')
+    expect(await removeFolder('claude', home, sd)).toEqual({ unlinked: 0, kept: 1 })
+    expect([tree(home), readdirSync(profiles)]).toEqual([{ 'projects/-work-app/own.jsonl': '{"own":1}\n' }, ['1']])
+    put(join(home, 'a.json'), '{}\n')
+    const failing: RemovalIo = { ...io, unlink: async () => { throw Object.assign(new Error('EIO'), { code: 'EIO' }) } }
+    await expect(removeFolder('claude', home, sd, failing)).rejects.toMatchObject({ code: 'EIO' })
+    expect(readdirSync(profiles)).toEqual(['1'])
   })
 
   it('the entry bound stops the walk, and a second walk goes on', async () => {
