@@ -133,6 +133,10 @@ A batch never takes the place of a switch already under way for one of its agent
 for: that agent is theirs, counted neither moved nor stayed. After a restart of the daemon, an agent whose engine the
 core doesn't see yet stays in line until it rests; one the core no longer has is let go.
 
+Each agent is checked against the account before it is asked for, since a Now switch stops the turn before it finds that
+the account can't take the agent. Once the account is signed out or at its limit, the rest stay for that reason, none of
+their turns stopped. Removing the account ends its batch, and those still in line stay where they are.
+
 ## The cost
 
 A moved conversation is resumed under the new account and read again in full, where no prompt cache holds it. The pull

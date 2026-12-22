@@ -39,9 +39,11 @@ export const FOLLOWED_MAX = TOOL_WATCH_MAX_AGENTS
 /** How many limits and stops are remembered as acted on: as many as the store keeps. */
 const LIMITS_MAX = 64
 const STOPS_MAX = 256
+/** Why an account takes no agent of a batch: none of the rest goes either. */
+const TAKES_NONE: ReadonlySet<SwitchWhy> = new Set(['no_room', 'signed_out'])
 
 export interface AutomaticDeps {
-  switcher: Pick<ReturnType<typeof createSwitcher>, 'ask' | 'dropAutomatic' | 'state'>
+  switcher: Pick<ReturnType<typeof createSwitcher>, 'ask' | 'check' | 'dropAutomatic' | 'state'>
   /** The agents of [engine] that run here, each with the key of the account it is on: null where that can't be told, or where it
    *  is none of the person's subscriptions, as with an API key. Rejects when they can't be read. */
   agents(engine: AccountEngine): Promise<{ row: AgentView; key: string | null }[]>
@@ -267,6 +269,11 @@ export function createAutomatic(deps: AutomaticDeps): {
     // Now stops a working one's turn; otherwise it goes once that turn ended.
     if (!run.kept.now && (look.state === 'working' || look.state === 'asks')) return wait(its)
     if (look.state === 'unknown') return done(run, agentId, undefined)
+    // Checked first: a Now switch stops the turn before it finds that the account can't take it. Any other reason is the switch's,
+    // which waits out one of a moment, as just after a restart.
+    const no = await switcher.check(found.row, run.to, look.commands)
+    if (!here()) return
+    if (no && TAKES_NONE.has(no.why)) return stays(run, agentId, no.why)
     waiting.delete(agentId)
     follow()
     // The person was told its background commands stop: those read now end, and one started since keeps it where it is.
@@ -283,9 +290,15 @@ export function createAutomatic(deps: AutomaticDeps): {
       end = await taken.ended
     } finally { moving.delete(agentId) }
     const why = end === 'done' ? null : switcher.state(agentId)?.why ?? 'unsure'
+    if (why === null) done(run, agentId, null)
+    else stays(run, agentId, why)
+  }
+
+  /** [agentId] of [run] stays, for [why]. The account at its limit or signed out takes none of the rest either: they stay for the
+   *  same reason, and none of their turns is stopped. */
+  function stays(run: Run, agentId: string, why: SwitchWhy): void {
     done(run, agentId, why)
-    // That account is at its limit: the rest stay, with the same reason.
-    if (why === 'no_room') for (const [other, each] of waiting) if (each.batch === run) done(run, other, 'no_room')
+    if (TAKES_NONE.has(why)) for (const [other, each] of waiting) if (each.batch === run) done(run, other, why)
   }
 
   /** What became of [agentId] of [run]: moved (null), stayed with [why], or neither, as it is no longer the person's to move. */

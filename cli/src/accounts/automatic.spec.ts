@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import type { AgentView } from '../core/api.js'
 import { createAutomatic, FOLLOWED_MAX, QUEUE_MAX, type AutomaticDeps } from './automatic.js'
 import type { Look } from './coreDoor.js'
-import type { Account, AccountState, Batch, Cooldown, Stop, SwitchEnd } from './types.js'
+import type { Account, AccountState, Batch, Cooldown, Stop, SwitchEnd, SwitchWhy } from './types.js'
 
 const NOW = 1_790_000_000_000, HOUR = 3_600_000
 const K = 'k'.repeat(16), L = 'l'.repeat(16)
@@ -24,6 +24,8 @@ let automatic: ReturnType<typeof createAutomatic>
 let stillOn: boolean
 /** Agents the core has whose engine it doesn't see now: as it starts again, or stopped. */
 let parked: Set<string>
+/** What the switch's own check says of each agent going to the batch's account: null, that it can go. */
+let checks: Record<string, { why: SwitchWhy } | null>
 /** What each agent's switch came to, as the switcher's row says; and each batch the queue keeps, as it last said. */
 let states: Record<string, AccountState>, kept: unknown[]
 
@@ -64,6 +66,7 @@ function parts(over: Partial<AutomaticDeps> = {}): AutomaticDeps {
         return { state: 'moving', ended }
       },
       state: (agentId) => states[agentId] ?? null,
+      check: async (row) => checks[row.agentId] ?? null,
       dropAutomatic: () => {
         dropped++
         for (const each of open()) if (!each.closing) each.end('refused')
@@ -94,7 +97,7 @@ function parts(over: Partial<AutomaticDeps> = {}): AutomaticDeps {
 }
 
 beforeEach(() => {
-  now = NOW; stillOn = true; parked = new Set()
+  now = NOW; stillOn = true; parked = new Set(); checks = {}
   asked = []; states = {}; kept = []; dropped = 0; taken = new Set(); logged = []; agents = []; looks = {}; picked = {}; limits = []; followed = []; agentsFail = null
   automatic = createAutomatic(parts())
 })
@@ -481,6 +484,34 @@ describe('Move all', () => {
     await done('refused')
     expect(ids()).toEqual(['a'])
     expect(automatic.batch('claude')).toMatchObject({ left: 0, stayed: [{ agentId: 'a', why: 'no_room' }, { agentId: 'b', why: 'no_room' }, { agentId: 'c', why: 'no_room' }] })
+  })
+
+  it('Now, with that account signed out midway: no later agent\'s turn is stopped, and the rest stay', async () => {
+    agents = [on('a'), on('b'), on('c')]
+    looks = { a: WORKING, b: WORKING, c: WORKING }
+    await move('m1', { now: true })
+    await settle()
+    states.a = { show: 'refused', why: 'signed_out' }
+    await done('refused')
+    expect(ids()).toEqual(['a'])
+    expect(automatic.batch('claude')).toMatchObject({ left: 0, stayed: [{ agentId: 'a', why: 'signed_out' }, { agentId: 'b', why: 'signed_out' }, { agentId: 'c', why: 'signed_out' }] })
+  })
+
+  it('Now, with that account signed out already: no turn is stopped, as each is checked before it is asked for', async () => {
+    agents = [on('a'), on('b')]
+    looks = { a: WORKING, b: WORKING }
+    checks = { a: { why: 'signed_out' }, b: { why: 'signed_out' } }
+    await move('m1', { now: true })
+    await settle()
+    expect([ids(), automatic.batch('claude')]).toEqual([[], { moveId: 'm1', to: 'acc-l', left: 0, moved: [], stayed: [{ agentId: 'a', why: 'signed_out' }, { agentId: 'b', why: 'signed_out' }] }])
+  })
+
+  it('a reason of the agent\'s own, or one of a moment, is the switch\'s to wait out: it is asked for still', async () => {
+    agents = [on('a')]
+    checks = { a: { why: 'busy' } }
+    await move()
+    await settle()
+    expect(ids()).toEqual(['a'])
   })
 
   it('Stop drops what has not begun, and the one under way ends', async () => {
