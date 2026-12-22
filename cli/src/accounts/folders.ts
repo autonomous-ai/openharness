@@ -114,7 +114,9 @@ export function createFolders({
   signOutMs = SIGN_OUT_MS, removeFolder: walk = removeFolder, unlinkHarnessLinks: unlinkLinks = unlinkHarnessLinks,
 }: FoldersDeps): Folders {
   const log = (line: string): void => console.log(line)
-  const making = new Map<string, Promise<Made>>(), removing = new Map<string, Promise<object>>()
+  const making = new Map<string, Promise<Made>>()
+  /** The removals under way, by account: [atStart], the start's own. */
+  const removing = new Map<string, { atStart: boolean; run: Promise<object> }>()
   /** The setups on their way, by account. */
   const settingUp = new Map<string, Promise<void>>()
   let last: Promise<unknown> = Promise.resolve()
@@ -431,10 +433,18 @@ export function createFolders({
     return await isThere(join(account.home, ADDING)) ? null : 'somebody signed in'
   }
 
-  /** Asked twice at once, as an app does whose wait a logout outlasted, or as a Remove while a start takes the same folder off:
-   *  the run under way answers both. A start's that left the folder on the list answers `FOLDER_NOT_REMOVED`. */
-  const removeAs = <L extends { error: string }>(id: string, rows: () => Promise<readonly AgentView[]>, leave: Leave<Added, L>, atStart: boolean) =>
-    once(removing, id, () => removeOne(id, rows, leave, atStart)) as Promise<Removed | L>
+  /** Asked twice at once, as an app does whose wait a logout outlasted: the run under way answers both, and the start's walk
+   *  takes a person's run for its own. A person's Remove that comes while the start's run is under way waits for it, then
+   *  runs its own: the start's leaves a folder a stopped agent stays on where it is, which the person did not ask. */
+  function removeAs<L extends { error: string }>(id: string, rows: () => Promise<readonly AgentView[]>, leave: Leave<Added, L>,
+    atStart: boolean): Promise<Removed | L> {
+    const under = removing.get(id)
+    if (under && (atStart || !under.atStart)) return under.run as Promise<Removed | L>
+    const run: Promise<Removed | L> = (under?.run.catch(() => null) ?? Promise.resolve()).then(() => removeOne(id, rows, leave, atStart))
+      .finally(() => { if (removing.get(id)?.run === run) removing.delete(id) })
+    removing.set(id, { atStart, run })
+    return run
+  }
 
   return {
     make: (engine, creationId) => once(making, `${engine} ${creationId}`, () => makeOne(engine, creationId)),
