@@ -6361,6 +6361,11 @@ class AppNotifier extends ChangeNotifier {
     nameOf: (machineId) =>
         stateOf(machineId)?.machine.displayName ?? 'This computer',
     computers: () => accountsMachines.map((each) => each.machine.machineId),
+    agentName: (machineId, agentId) =>
+        stateOf(machineId)?.agents
+            .where((each) => each.id == agentId)
+            .firstOrNull
+            ?.displayName,
   )..addListener(notifyListeners);
 
   AutomaticSwitch? _automaticSwitch;
@@ -7060,28 +7065,6 @@ class AppNotifier extends ChangeNotifier {
     if (engine != 'claude' && engine != 'codex') return false;
     final found = machine.engines[engine!];
     return found != null && found.installed && found.signedIn == false;
-  }
-
-  /// One question to [machineId]'s sign-in of an engine (CLI lib/engineSignIn.ts): `{operationId, engine}`, and a
-  /// `callback` this phone caught or a `code` Claude's page showed. Its answer, `{error, detail}` when refused, or
-  /// `{error: 'UNAVAILABLE'}` when the machine did not answer.
-  Future<Map<String, dynamic>> engineSignIn(
-    String machineId,
-    Map<String, dynamic> payload,
-  ) async {
-    final machine = machineStates[machineId];
-    if (machine == null || machine.needsLink) return {'error': 'UNAVAILABLE'};
-    try {
-      return await _conn(machineId).request(
-        'engine_sign_in',
-        payload: payload,
-        timeout: const Duration(seconds: 40),
-      );
-    } on WsRequestFailure catch (failure) {
-      return {'error': failure.code, 'detail': ?failure.detail};
-    } catch (_) {
-      return {'error': 'UNAVAILABLE'};
-    }
   }
 
   /// A Harness OS computer, managed from here (CLI services/osDevice.ts): `status`, `update`,
