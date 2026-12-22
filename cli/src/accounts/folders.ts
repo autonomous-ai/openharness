@@ -178,7 +178,9 @@ export function createFolders({
     // is one Harness made, by a sign-in (#5844): a folder of the person's that an earlier release took as one gets nothing,
     // and leaves the lists once the core says where its agents are (finishRemovals).
     for (const account of added('claude')) {
-      if (!account.made) continue
+      // Nor one a Remove takes off now, or took off since this list was read: its step would write into a folder that is no
+      // account's, and move the history it keeps. Asked in the same turn as the step starts: a Remove after it waits for it.
+      if (!account.made || removing.has(account.id) || !find(account.id)) continue
       // The look is part of the step: a Remove that comes during it waits for the whole step.
       await setting(account, async () => {
         try { if (await historyShared(account.home)) return } catch (error) {
