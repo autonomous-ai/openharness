@@ -353,7 +353,7 @@ async function open(): Promise<void> {
       const its = `${agentId} ${switcher.state(agentId)?.show} ${switcher.waits(agentId)}`
       if (its !== stands.at(-1)) stands.push(its)
     },
-    ended: (...end) => { ends.push(end) },
+    ended: (engine, by, end) => { ends.push([engine, by, end]) },
     background: async ({ agentId }) => {
       const count = commands.get(agentId)
       return count === null ? null : { count: count ?? 0, left: async () => surviving }

@@ -2922,7 +2922,7 @@ describe('an agent that stops at its limit', () => {
         // Once is enough: the person chooses from here.
         await service.ask('accounts_list')
         await settled()
-        expect(autoEnds()).toEqual(['account_switch_claude_auto_refused'])
+        expect(autoEnds()).toEqual(['account_switch_claude_auto_refused', `account_switch_refused_${String(says.why)}`])
       })
 
       it('its next account at its limit too is a new stop, and the chain ends there: none is picked again', async () => {

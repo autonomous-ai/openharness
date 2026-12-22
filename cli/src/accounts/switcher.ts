@@ -54,7 +54,7 @@ export interface SwitchDeps {
   log(line: string): void
   /** That agent's `state` is another. */
   changed(agentId: string): void
-  ended(engine: AccountEngine, by: SwitchBy, end: SwitchEnd): void
+  ended(engine: AccountEngine, by: SwitchBy, end: SwitchEnd, refused?: SwitchWhy): void
   /** The background commands the agent of [row] runs now, and later how many of those still run. Null: that can't be told. */
   background(row: AgentView): Promise<Background | null>
   /** What an agent that asked for itself is told when it stays on [from], as it was not switched to [to] for that reason.
@@ -382,7 +382,7 @@ export function createSwitcher(deps: SwitchDeps): {
     log(`[accounts] ${engine} switch · ${by} · ${end}${state?.why ? ` · ${state.why}` : ''}`)
     if (!open) {
       await forget(agentId)
-      deps.ended(engine, by, end)
+      deps.ended(engine, by, end, state?.show === 'refused' ? state.why : undefined)
     }
     job.finish(end)
     const moved = states.get(agentId)
@@ -776,7 +776,7 @@ export function createSwitcher(deps: SwitchDeps): {
     const isLabs = engine === 'claude' ? isOrganizations(lines) : !stopIn('codex', agentId, lines, model) && codexError(lines) !== 'server_overloaded'
     if (!isLabs) return show({ agentId, by }, null)
     show({ agentId, by }, { ...state, show: 'refused', why: 'lab_refused' })
-    deps.ended(engine as AccountEngine, by, 'server_refused')
+    deps.ended(engine as AccountEngine, by, 'server_refused', 'lab_refused')
   }
 
   /** The engine started and can't go on: sends the agent back to the account it came from, once, with its conversation as the
