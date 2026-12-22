@@ -180,16 +180,59 @@ static max_talk_do_t listen_through(max_talk_t *t, const talk_run_t *runs, unsig
 
 #define RUNS(r) r, sizeof r / sizeof r[0]
 
+// A replay's numbers as its log line gives them: its first 99 samples (the silence rule cancels before the 100th),
+// ended, then taken.
+static void logged(const talk_run_t *runs, unsigned n_runs, uint32_t min, uint32_t median, uint32_t max)
+{
+    uint32_t env[MAX_TALK_SILENCE_MS / MAX_TALK_WAVE_MS - 1];
+    const unsigned n = talk_envelopes(runs, n_runs, env, sizeof env / sizeof env[0]);
+    max_talk_t t;
+    listening(&t, 1000);
+    for (unsigned k = 0; k < n; k++) {
+        const max_voice_t v = {.open = true, .envelope = env[k]};
+        (void)max_talk_tick(&t, &v, 1000 + (k + 1) * MAX_TALK_WAVE_MS);
+    }
+    max_talk_drop(&t);
+    max_talk_levels_t l;
+    CHECK(max_talk_levels_take(&t, &l) && l.n == 99 && l.min == min && l.median == median && l.max == max);
+}
+
 static void test_silence_envelope(void)
 {
     max_talk_t t;
-    // The session cancelled mid-speech (Max USB log 2026-12-22, fw 0.0.7: envelope 724..46,215, median 2,896):
-    // syllables of 80-260 ms up to 46,215 over a room floor of 724-1,000, with gaps and pauses between them.
-    const talk_run_t speech[] = {
-        {800, 600},  {9000, 180},  {900, 100},  {46215, 220}, {1000, 120}, {5800, 160}, {724, 300},  {12000, 200},
-        {800, 80},   {3000, 150},  {900, 1200}, {7400, 240},  {800, 140},  {2600, 120}, {979, 200},  {20000, 260},
-        {800, 400},  {6200, 220},  {724, 1000}, {4800, 180},  {900, 120},  {15000, 240}, {800, 3570}};
-    CHECK(listen_through(&t, RUNS(speech)) == MAX_TALK_DO_NOTHING);
+    // Talks the gate never heard, cut at 10 s (Max USB log 2026-12-22): logged are each one's 99 samples' least,
+    // median and greatest envelope; the shape within them is assumed: syllables of 120-300 ms mostly at 1.5k-4k with
+    // short gaps, one peak reaching the greatest, and a pause of a few seconds between sentences over a floor of
+    // 719-900. Diego's two card Replies at 03:37Z on the image with the 4,096 band (739/1,024/26,429 and
+    // 719/1,218/47,706) and the 02:36:24 talk on fw 0.0.7 (724/2,896/46,215).
+    const talk_run_t reply1[] = {
+        {739, 500},  {2600, 180}, {880, 60},   {3100, 240}, {850, 80},   {1900, 150}, {900, 120},  {3400, 200},
+        {2800, 60},  {26429, 10}, {2800, 150}, {820, 100},  {2300, 220}, {900, 90},   {3600, 180}, {880, 70},
+        {1800, 160}, {900, 120},  {2500, 210}, {850, 100},  {1600, 190}, {860, 3000}, {2200, 200}, {880, 70},
+        {3300, 260}, {900, 100},  {1700, 140}, {870, 80},   {2900, 220}, {900, 90},   {2100, 180}, {850, 120},
+        {3200, 240}, {880, 80},   {2400, 200}, {780, 1830}};
+    const talk_run_t reply2[] = {
+        {719, 700},  {1900, 200}, {860, 70},   {2700, 260}, {900, 90},   {3500, 180}, {880, 60},   {2200, 230},
+        {47706, 10}, {2200, 140}, {850, 100},  {1700, 160}, {900, 80},   {3000, 250}, {870, 90},   {2400, 190},
+        {900, 110},  {3700, 220}, {880, 70},   {1600, 180}, {820, 3360}, {2600, 210}, {880, 80},   {3400, 240},
+        {900, 90},   {1800, 150}, {860, 70},   {2800, 230}, {900, 100},  {2300, 200}, {870, 80},   {3100, 260},
+        {850, 110},  {2500, 220}, {760, 1210}};
+    const talk_run_t talk0236[] = {
+        {724, 400},  {3200, 220}, {900, 40},   {3600, 260}, {880, 50},   {3900, 180}, {3300, 150}, {900, 40},
+        {3500, 250}, {46215, 10}, {3500, 170}, {850, 50},   {3100, 200}, {3800, 170}, {900, 40},   {3400, 250},
+        {880, 50},   {3700, 220}, {3000, 160}, {900, 50},   {3600, 230}, {3300, 190}, {850, 40},   {9800, 10},
+        {3500, 200}, {880, 30},   {900, 2400}, {3400, 240}, {880, 40},   {3800, 200}, {3100, 180}, {900, 50},
+        {3600, 260}, {870, 40},   {3300, 190}, {7800, 10},  {3900, 220}, {880, 50},   {3200, 210}, {3700, 180},
+        {900, 40},   {3500, 250}, {860, 50},   {3000, 200}, {3600, 230}, {850, 40},   {3400, 220}, {880, 50},
+        {3100, 190}, {800, 800}};
+    logged(RUNS(reply1), 739, 1024, 26429);
+    CHECK(listen_through(&t, RUNS(reply1)) == MAX_TALK_DO_NOTHING);
+    CHECK(t.phase == MAX_TALK_LISTENING && t.heard && t.silent == 0);
+    logged(RUNS(reply2), 719, 1218, 47706);
+    CHECK(listen_through(&t, RUNS(reply2)) == MAX_TALK_DO_NOTHING);
+    CHECK(t.phase == MAX_TALK_LISTENING && t.heard && t.silent == 0);
+    logged(RUNS(talk0236), 724, 2896, 46215);
+    CHECK(listen_through(&t, RUNS(talk0236)) == MAX_TALK_DO_NOTHING);
     CHECK(t.phase == MAX_TALK_LISTENING && t.heard && t.silent == 0);
 
     // The room's floor alone is silence.
