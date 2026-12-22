@@ -169,7 +169,11 @@ void main() {
     expect(find.text('Opening the sign-in page…'), findsOneWidget);
     expect(rig.starts, 1);
 
-    await _tap(tester, find.text('Cancel'));
+    await tester.tap(find.text('Cancel'));
+    // At once, not by the sign-in's own end once the sheet has slid away.
+    await tester.pump();
+    expect(rig.cancels, hasLength(1));
+    await frames(tester);
     expect(find.text('Sign in to Work · Mac Studio'), findsNothing);
     expect(rig.answer, isFalse);
     await tester.pump(const Duration(seconds: 30));
@@ -455,7 +459,10 @@ void main() {
   });
 
   testWidgets('the veil and back are Cancel, once', (tester) async {
-    Future<_Rig> leaves(
+    /// [leave] tells the computer at once, not by the sign-in's own end once the sheet has slid away: one cancel, or
+    /// none for one the computer is finishing, which goes on there.
+    Future<void> leaves(
+      String name,
       Future<void> Function() leave, {
       bool finishing = false,
     }) async {
@@ -466,12 +473,18 @@ void main() {
         rig.port!.catches(_redirect);
         await frames(tester);
       }
+      final cancels = finishing ? 0 : 1;
       await leave();
+      await tester.pump();
+      expect(rig.cancels, hasLength(cancels), reason: name);
       await frames(tester);
       expect(find.text('Sign in to Work · Mac Studio'), findsNothing);
       expect(rig.answer, isFalse);
       await tester.pump(const Duration(seconds: 30));
-      return rig;
+      expect(rig.cancels, hasLength(cancels), reason: name);
+      for (final cancel in rig.cancels) {
+        expect(cancel['left'], isTrue, reason: name);
+      }
     }
 
     Future<void> veil() => tester.tapAt(const Offset(10, 10));
@@ -487,14 +500,10 @@ void main() {
       ('back', back),
       ('drag', drag),
     ]) {
-      final rig = await leaves(leave);
-      expect(rig.cancels, hasLength(1), reason: name);
-      expect(rig.cancels.single['left'], isTrue, reason: name);
+      await leaves(name, leave);
     }
-    // One the computer is finishing goes on there.
     for (final (name, leave) in [('veil', veil), ('back', back)]) {
-      final rig = await leaves(leave, finishing: true);
-      expect(rig.cancels, isEmpty, reason: name);
+      await leaves(name, leave, finishing: true);
     }
   });
 
