@@ -1202,8 +1202,8 @@ it, and no more after the person did something else there) and `Not now`; where 
 other account, `Claude Code hit its limit (resets 3:45 pm)` with `Not now` alone, the
 engine's name, as nobody with one account knows that one's; or `Every Claude
 account hit its limit · Work resets 3:45 pm` (`first reset 3:45 pm` where nobody can name it) with,
-where Codex has room, `Use Codex` first, and `Not now`; where only paused accounts are left,
-`Personal hit its limit (resets 3:45 pm) · Others are paused`, and Needs you says
+where Codex has room, `Use Codex` first, and `Not now`; where the others are paused or at their limit,
+`Personal hit its limit (resets 3:45 pm) · Others are paused`, with its own reset, and Needs you says
 `Personal hit its limit`. `Not now` takes the line away and does nothing more. While Claude Code's own
 limit menu is open in the pane it says `Wait`, and has Claude Code wait in that menu too,
 so the agent goes on by itself at the reset. It is one button whose word follows the
@@ -1217,7 +1217,7 @@ stop` where one outlived it. A Codex agent's waiting switch has `Cancel` alone. 
 text first`, with `Switch to Work` and `Not now`. Where more background commands run
 than the line had said, it asks again in the first one's words, limit and all. `Work
 already has another copy of this conversation` and `Work keeps its history on another
-disk. Still on Personal.` have `Not now` alone, as a switch would be refused again; `Work isn't ready yet. Try again.`
+disk. Still on Personal.` and `Work is paused` have `Not now` alone, as a switch would be refused again; `Work isn't ready yet. Try again.`
 (its history is linked at the next try) keeps `Switch to Work`; `Claude Code can't continue this conversation on Work` has `Go back to
 Personal`. A Codex agent is offered no switch yet
 (`AccountEngine.switchesAgents`): its limit's line has `Not now` alone, and what its
@@ -1264,7 +1264,8 @@ no bar, as one with no reset named is after an hour. At its limit the line is
 no name, or an email for one, also says its number, `Account 3`. One that is
 another row's too says `Same account as Work` under it; where that is System
 default, `Dismiss` takes the line away for good. One signed in on another computer
-only is a row with `Sign in to Work on Mac Studio` and `Sign in`. In the status
+only is a row with `Sign in to Work on Mac Studio` and `Sign in`, and `Paused` under its name where the person
+paused it. In the status
 bar's menu that line is a row of its own, which opens this page with the same
 sign-in begun; one that could not begin says why beside `Add account`.
 
@@ -1288,12 +1289,13 @@ the left drags into order. One alone has no grip, nor do rows a search found. �
 `Use`, for new agents on that computer, where the account isn't in use and could
 be, `Rename`, `Pause`, `Sign in again`, `Move up` and `Move down`, which order as the drag
 does, each only where the account can go that way and neither in a search, and, in
-red, `Remove…`, which asks first. `Pause` keeps the account out of every next account an
-agent moves to, on all the person's computers, and leaves where it stands; once paused it
-is `Resume`. It is there for any account somebody has signed in to. System default's is
+red, `Remove…`, which asks first. `Pause` keeps the account out of every next account, on
+all the person's computers; it keeps its place. Rows of the same account (`Same account as
+Work`) pause together. Once paused it is `Resume`. It is there for any account somebody has signed in to. System default's is
 `Use`, there also while it is signed out, and `Pause`; with neither it has no ⋯. It has no
 `Sign in`. After `Use` the row is `Active` at once, and after `Pause` `Paused`; each goes
-back if it is refused, with why under the engine's rows. The other computers are folded
+back if it is refused, with why under the engine's rows (`Update Harness on Mac Studio.` where that
+computer knows no `Pause`). The other computers are folded
 under `Other machines`, their names beside it, with the same rows. `Add Claude
 account…` in New Harness for one of them opens the page with it unfolded and in
 view.
