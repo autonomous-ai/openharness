@@ -12,9 +12,9 @@ near-black colour is lifted to the charcoal; then R, G and B are scaled down tog
 on the colour as RGB565 decodes it (what the panel shows). The bottom of the gradient is that top at half brightness.
 Writes main/pod/app_icons.{c,h}: per app and size an RGB565 array in native order (what ht_pro_image wants) and an
 alpha8 array, a table and pod_app_style(). --check writes nothing and fails when the committed files are stale.
---max writes the Harness Max's set instead: a 104 px, a 44 px and a 72 px icon per app, the same crop, resize and
-alpha rule, no card colours, into devices/harness-max/firmware/main/app/max_app_icons.{c,h} with max_app_icon(),
-max_app_icon_44() and max_app_icon_72().
+--max writes the Harness Max's set instead: a 104 px and a 44 px icon per app, the same crop, resize and alpha rule,
+no card colours, into devices/harness-max/firmware/main/app/max_app_icons.{c,h} with max_app_icon() and
+max_app_icon_44().
 Harness's own icon (MAX_ONLY) is baked for the Max alone, at every Max size as any app's; the Pro's set never has it.
 The daemon's `terminal` (an app it cannot name) has no icon to vendor, so --max draws v5's `>_` tile for it
 (terminal_tile, from the committed Inter Bold) at every Max size, and the Pro's set never has it.
@@ -33,8 +33,8 @@ APPS = ("harness orca herdr rex zellij tmux kitty wezterm iterm terminal-app gho
 SIZES = (72,)                   # the Pets cards draw 72
 # Harness's own icon: the Max's Pets draws it wherever it draws the app (#5353); the Pro draws none.
 MAX_ONLY = {"harness"}
-MAX_SIZES = (104, 44, 72)       # the Max's app column and Apps cards, the Needs you card, then the agent page's 72 px
-                                # Back. Every app at each, Harness too: the Max draws its real icon wherever it draws it.
+MAX_SIZES = (104, 44)           # the Max's app column and Apps cards, then the Needs you card and the agent page's
+                                # header. Every app at each, Harness too: the Max draws its real icon wherever it draws it.
 # The daemon's `terminal`, drawn here, not vendored, at every Max size (the leader, 2026-12-10: its Apps card, a terminal
 # agent's Back and its Needs you card), as v5 draws it (max-ui-v5.html APPS.terminal through its icon()).
 TERMINAL_TILE = {"bg": (0x22, 0x22, 0x22), "border": (0x2A, 0x2A, 0x32), "fg": (0xEA, 0xEA, 0xF0), "glyph": ">_"}
@@ -125,10 +125,9 @@ def render(src: Path, max_: bool = False) -> tuple:
     unknown = sorted(p.name for p in src.glob("*.png") if p.stem not in APPS)
     if unknown:
         raise ValueError(f"{src}: not an app id in APPS: {', '.join(unknown)}")
-    # A row holds one field per lookup: the Max's three icon sizes, the Pro's one style.
+    # A row holds one field per lookup: the Max's two icon sizes, the Pro's one style.
     name, kind, lookups = (
-        ("max_app_icons", "max_app_icon_t", (("max_app_icon", "icon"), ("max_app_icon_44", "icon44"),
-                                             ("max_app_icon_72", "icon72"))) if max_ else
+        ("max_app_icons", "max_app_icon_t", (("max_app_icon", "icon"), ("max_app_icon_44", "icon44"))) if max_ else
         ("app_icons", "pod_app_style_t", (("pod_app_style", "style"),)))
     c = [HEADER, "// px is RGB565 in native order (what ht_pro_image wants), a is alpha; one pre-rendered pair per size.",
          "#include <string.h>", f'#include "{name}.h"', ""]
@@ -204,7 +203,7 @@ def render(src: Path, max_: bool = False) -> tuple:
 def main(argv: list, src: Path = SRC, dest: Path = None) -> int:
     # argparse refuses any other argument (exit 2, nothing written): an ignored one let `--max --check` check the Pro.
     parser = argparse.ArgumentParser(description="Bake the app icons into the firmware.")
-    parser.add_argument("--max", action="store_true", help="the Harness Max's 104 px, 44 px and 72 px set")
+    parser.add_argument("--max", action="store_true", help="the Harness Max's 104 px and 44 px set")
     parser.add_argument("--check", action="store_true", help="write nothing; fail when the committed files are stale")
     args = parser.parse_args(argv)
     name = "max_app_icons" if args.max else "app_icons"

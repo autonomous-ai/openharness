@@ -935,31 +935,35 @@ static void recap_open(void)
     CHECK(screen().kind == MAX_SCREEN_AGENT && screen().recap_scroll == 0);
 }
 
-// The scroll moves in whole rows of 48 px from where the drag began, held to 0..rows - 5 (five in the box, #5455), on
+// The scroll moves in whole rows of 44 px from where the drag began, held to 0..rows - 6 (six in the box, #5920), on
 // the page's own agent.
 static void test_recap_drag(void)
 {
     recap_open();
-    CHECK(!max_feed_recap_drag(&s_feed, "b", true, 96, 10));
+    CHECK(!max_feed_recap_drag(&s_feed, "b", true, 88, 10));
     CHECK(screen().recap_scroll == 0);
-    CHECK(max_feed_recap_drag(&s_feed, "a", true, 96, 10));
+    CHECK(max_feed_recap_drag(&s_feed, "a", true, 88, 10));
     CHECK(screen().recap_scroll == 2);
-    CHECK(!max_feed_recap_drag(&s_feed, "a", false, 100, 10));   // still two rows from the start
-    CHECK(max_feed_recap_drag(&s_feed, "a", false, 48 * 20, 10));
-    CHECK(screen().recap_scroll == 5);
-    CHECK(max_feed_recap_drag(&s_feed, "a", true, -144, 10));   // a new drag starts from 5
-    CHECK(screen().recap_scroll == 2);
+    CHECK(!max_feed_recap_drag(&s_feed, "a", false, 131, 10));   // still two rows from the start
+    CHECK(max_feed_recap_drag(&s_feed, "a", false, 132, 10));
+    CHECK(screen().recap_scroll == 3);
+    CHECK(max_feed_recap_drag(&s_feed, "a", false, 44 * 20, 10));
+    CHECK(screen().recap_scroll == 4);
+    CHECK(max_feed_recap_drag(&s_feed, "a", true, -132, 10));   // a new drag starts from 4
+    CHECK(screen().recap_scroll == 1);
     CHECK(max_feed_recap_drag(&s_feed, "a", false, -999, 10));
     CHECK(screen().recap_scroll == 0);
-    CHECK(!max_feed_recap_drag(&s_feed, "a", true, 96, 5));   // five rows fit: nothing to scroll
+    CHECK(!max_feed_recap_drag(&s_feed, "a", true, 88, 6));   // six rows fit: nothing to scroll
     CHECK(screen().recap_scroll == 0);
+    CHECK(max_feed_recap_drag(&s_feed, "a", true, 88, 7));    // a seventh scrolls one
+    CHECK(screen().recap_scroll == 1);
 }
 
 // a's page scrolled two rows down.
 static void recap_scrolled(void)
 {
     recap_open();
-    CHECK(max_feed_recap_drag(&s_feed, "a", true, 96, 10));
+    CHECK(max_feed_recap_drag(&s_feed, "a", true, 88, 10));
     CHECK(screen().recap_scroll == 2);
 }
 

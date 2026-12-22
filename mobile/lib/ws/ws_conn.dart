@@ -1144,7 +1144,10 @@ class WsConn {
   };
 
   @visibleForTesting
-  static bool worthLogging(String type) => !_unlogged.contains(type);
+  static bool worthLogging(String type) =>
+      !_unlogged.contains(type) &&
+      // An account's sign-in: its page, what the page returned, and its codes.
+      !type.startsWith('engine_sign_in');
 
   /// The requests this phone sends that a machine's daemon counts by who sent them — of `actions` and
   /// `message` in cli/src/lib/productUsageSignals.ts, the ones it sends (never a type it does not:
