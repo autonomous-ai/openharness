@@ -79,7 +79,6 @@ import 'package:harness/widgets/workspace_status_line.dart';
 import 'package:harness/widgets/workspace_subscription_usage.dart';
 import 'package:harness/ws/ws_conn.dart';
 
-import 'support/codex_accounts.dart';
 import 'support/device_app.dart';
 import 'support/fake_browser_view.dart';
 import 'swarm_screen_test.dart' show terminal;
@@ -1624,23 +1623,32 @@ class _Gallery extends StatelessWidget {
           section(
             'models-accounts',
             'Models\' accounts: from a pane\'s chip, and alone, for new agents; '
-                'New Harness\'s Codex Account list',
+                'New Harness\'s Codex Account list, one account signed out',
             [
               for (final pane in const [
                 (machineId: 'm', agentId: 'builder'),
                 null,
               ])
                 _ModelsAccounts(app: accountsApp, pane: pane),
-              SizedBox(
-                width: 680,
-                height: 640,
-                child: DesktopChrome(
-                  child: NewHarnessForm(
-                    controller: accountPicker,
-                    desktop: true,
-                    embedded: true,
-                    onClose: () {},
-                    onCreated: () {},
+              // The form sits a little above the middle of what it is given: room for its list below leaves as much
+              // empty above it, which is not drawn.
+              ClipRect(
+                child: Align(
+                  alignment: Alignment.bottomCenter,
+                  widthFactor: 1,
+                  heightFactor: .75,
+                  child: SizedBox(
+                    width: 680,
+                    height: 580,
+                    child: DesktopChrome(
+                      child: NewHarnessForm(
+                        controller: accountPicker,
+                        desktop: true,
+                        embedded: true,
+                        onClose: () {},
+                        onCreated: () {},
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -2222,6 +2230,7 @@ class _CodexAccountsDaemon extends WsConn {
   static const _folders = [
     {'id': 'work', 'path': '/accounts/work', 'label': 'Work'},
     {'id': 'personal', 'path': '/accounts/personal', 'label': 'Personal'},
+    {'id': 'lab', 'path': '/accounts/lab', 'label': 'Lab'},
   ];
 
   @override
@@ -2236,7 +2245,24 @@ class _CodexAccountsDaemon extends WsConn {
     Map<String, dynamic> payload = const {},
     Duration timeout = const Duration(seconds: 20),
   }) async => switch (type) {
-    'accounts_list' => codexAccounts(_folders),
+    // Lab is signed out: there, greyed, with why.
+    'accounts_list' => {
+      'engines': [
+        {
+          'engine': 'codex',
+          'accounts': [
+            {'id': 'codex-default', 'state': 'in', 'inUse': true},
+            for (final row in _folders)
+              {
+                'id': row['id'],
+                'name': row['label'],
+                'state': row['id'] == 'lab' ? 'out' : 'in',
+              },
+          ],
+          'newAgents': 'codex-default',
+        },
+      ],
+    },
     'codex_profiles_list' => {'profiles': _folders},
     'engines_probe' => {
       'engines': [
