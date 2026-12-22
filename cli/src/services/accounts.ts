@@ -297,6 +297,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   /** Every limit there is now, for the automatic setting, which moves the agents once for each: by whichever way it came, a stop
    *  here, a reading or another computer. */
   function limitsHeard(): void {
+    if (store.cooldowns(now()).length === 0) return
     void settingNow().then(() => { for (const limit of store.cooldowns(now())) automatic.cooled(limit) })
   }
 
@@ -307,10 +308,12 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     return store.list(engine).flatMap((account) => (on.get(account.id) ?? []).map((row) => ({ row, key: whose(account) })))
   }
 
-  /** The automatic setting, as the account says: asked as the service starts, at a stop or a limit, before each silent move and
-   *  where new agents start while the account in use is at its limit, which is where it counts. Nothing tells this computer
-   *  when it changes elsewhere, and asking costs a look at the account: one ask at a time, which those who ask meanwhile share. */
-  let switching = false
+  /** The automatic setting, as the account says: asked at a stop or a limit, before each silent move and where new agents start
+   *  while the account in use is at its limit, which is where it counts. Not as the service starts: asking is a look at the
+   *  account, which wakes the gateway, and a computer that never meets a limit never pays for it, signed in or not. Nothing
+   *  tells this computer when it changes elsewhere: one ask at a time, which those who ask meanwhile share. */
+  /** As the account last said, once it has been asked in this process. */
+  let switching: boolean | null = null
   let settingAsked: Promise<boolean> | null = null
   function settingNow(): Promise<boolean> {
     settingAsked ??= switchAccounts().then((on) => {
@@ -321,17 +324,17 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     })
     return settingAsked
   }
-  void settingNow()
 
   /** An agent here was used: a computer that slept through a limit that another one told of hears it so, and its agents on that
-   *  account move. The others are asked when they were asked over 10 minutes ago, and this looks no more than once a minute. */
+   *  account move. The others are asked when they were asked over 10 minutes ago, and this looks no more than once a minute.
+   *  The setting is asked here only while this process doesn't know it yet: an agent at work is where it can count. */
   let usedAt = -Infinity
   function used(): void {
     const at = now()
-    if (!switching || Math.abs(at - usedAt) < ASKED_MS) return
+    if (switching === false || Math.abs(at - usedAt) < ASKED_MS) return
     usedAt = at
     // It rejects nowhere: the exchange logs what fails in its round, and what follows is in memory or has its own catch.
-    void askOthers(ASKED_FOR_STOP_MS)
+    void (switching === null ? settingNow() : Promise.resolve(switching)).then((on) => { if (on) void askOthers(ASKED_FOR_STOP_MS) })
   }
 
   /** Answers the records it changed, for the other computers. */
