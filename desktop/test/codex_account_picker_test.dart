@@ -5,6 +5,7 @@ library;
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/auth/auth_session.dart';
 import 'package:harness/core/config.dart';
@@ -41,6 +42,9 @@ class _Daemon extends WsConn {
   /// Holds the folder list's answer while it is set.
   Completer<void>? folders;
   bool supportsCodexHome = true;
+
+  /// Work's sign-in, as the roster says it: `in`, or `out` once signed out.
+  String workState = 'in';
 
   @override
   bool get isReady => true;
@@ -83,7 +87,7 @@ class _Daemon extends WsConn {
                   'key': 'b',
                   'number': 1,
                   'name': 'Work',
-                  'state': 'in',
+                  'state': workState,
                 },
               ],
               'newAgents': 'codex-default',
@@ -221,6 +225,27 @@ Future<void> _openNewAgent(WidgetTester tester, AppNotifier app) async {
   await tester.pumpAndSettle();
 }
 
+Future<void> _openNewHarness(
+  WidgetTester tester,
+  NewHarnessController box,
+) async {
+  await tester.pumpWidget(
+    MaterialApp(
+      home: Scaffold(
+        body: NewHarnessForm(
+          controller: box,
+          desktop: true,
+          onClose: () {},
+          onCreated: () {},
+        ),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+  await openLaunchRow(tester, 'profile');
+  await tester.pumpAndSettle();
+}
+
 Future<void> _pick(WidgetTester tester, String account) async {
   await tester.ensureVisible(_accountField);
   await tester.tap(_accountField);
@@ -246,21 +271,7 @@ void main() {
       folder: '/work',
     )..useDesktopChoices(true);
     addTearDown(box.dispose);
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: NewHarnessForm(
-            controller: box,
-            desktop: true,
-            onClose: () {},
-            onCreated: () {},
-          ),
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    await openLaunchRow(tester, 'profile');
-    await tester.pumpAndSettle();
+    await _openNewHarness(tester, box);
     _expectNoFolders();
     expect(find.text('System default'), findsOneWidget);
     expect(find.text('Work'), findsOneWidget);
@@ -274,6 +285,51 @@ void main() {
     await startHarness(tester);
     await tester.pumpAndSettle();
     expect(daemon.created.single['codexHome'], _work);
+  });
+
+  // A signed-out account looks as the Desktop's account picker shows one (the Models menu's accounts,
+  // `SwarmSearchController.modelUseReason`): there, but greyed and not picked, with why: Not signed in.
+  testWidgets('New Harness shows a signed-out Codex account, never picks it', (
+    tester,
+  ) async {
+    daemon.workState = 'out';
+    final box = NewHarnessController(
+      app,
+      machineId: 'm',
+      engine: 'codex',
+      folder: '/work',
+    )..useDesktopChoices(true);
+    addTearDown(box.dispose);
+    await _openNewHarness(tester, box);
+    expect(find.text('Work'), findsOneWidget);
+    expect(find.text('Not signed in'), findsOneWidget);
+    await tester.tap(find.text('Work'));
+    await tester.pumpAndSettle();
+    expect(box.profileLabel, isNot('Work'));
+    expect(box.error, 'Not signed in');
+    await startHarness(tester);
+    await tester.pumpAndSettle();
+    expect(daemon.created.single.keys, isNot(contains('codexHome')));
+  });
+
+  testWidgets('New agent shows a signed-out Codex account, never picks it', (
+    tester,
+  ) async {
+    daemon.workState = 'out';
+    await _openNewAgent(tester, app);
+    await tester.ensureVisible(_accountField);
+    await tester.tap(_accountField);
+    await tester.pumpAndSettle();
+    expect(find.text('Work'), findsOneWidget);
+    expect(find.text('Not signed in'), findsOneWidget);
+    await tester.tap(find.text('Work'), warnIfMissed: false);
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.text('Account: System default'), findsOneWidget);
+    await tester.tap(_create);
+    await tester.pumpAndSettle();
+    expect(daemon.created.single.keys, isNot(contains('codexHome')));
   });
 
   testWidgets('New agent picks a Codex account by its name', (tester) async {
