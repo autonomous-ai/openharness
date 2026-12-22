@@ -94,7 +94,8 @@ coherent).
 whose folder is there:
 
 0. **Move it aside.** Once `ownFolder` has proved it is the folder Harness made, it is renamed, in its own
-   `<engine>-profiles` folder, to a private name, `.removing-<random>`, and steps 1–3 work there. Every other writer
+   `<engine>-profiles` folder, to a private name that carries its own, `.removing-<name>-<random>` (`.removing-3-ab12…`),
+   and steps 1–3 work there. Every other writer
    knows the account by its path and finds nothing at it: a setup step at the same time (`setup.ts` `replaceFolder`, the
    switcher's `prepareSetup`) can no longer put a link to System default's folder on the walk's way between its look
    and its delete. The files to keep for agents left on the account are looked for before the move and named under the
@@ -102,8 +103,17 @@ whose folder is there:
    - What stays (step 2) is moved back to the account's path once the walk is over, where those agents have it, so the
      record stays as below. A walk that stops part way moves it back too, so a second Remove finds it.
    - A rename the system refuses (`EPERM` on Windows, `EXDEV`) stops before anything goes: `FOLDER_NOT_REMOVED`.
-   - A service that goes during the walk leaves the `.removing-*` folder. The next start walks it where it is, by
-     `ownFolder`'s checks, so one that is a link is not followed, in turn with the other walks.
+   - A service that goes during the walk leaves the `.removing-*` folder, and the files to keep, which were in memory,
+     with it. The next start looks at it first, in turn with the walks and the makes, at the path it had,
+     `<engine>-profiles/<name>`:
+     - while an account record or any agent's row (its Claude Code or Codex home, its launch's, its conversation) names
+       that path, and nothing is there, it goes back to it. Then the start finishes it as Remove does: its stopped agents
+       are moved first, and the files of those that stay are kept. A walk that stopped during a Remove leaves the
+       account as it was, listed, for a second Remove.
+     - with something at that path, it is left as it is: `[accounts] <engine> old removals left · path taken N`.
+     - with nothing naming it, it is walked where it is, by `ownFolder`'s checks, so one that is a link is not followed.
+     - with no answer from the core, none is walked.
+     - a `.removing-` name no walk gives is not Harness's, and is not touched.
    - `prepareSetup` does nothing for an account a Remove is taking off (`isLeaving`).
 1. **Unlink.** Walk the folder with `lstat` at every entry, never `stat` and never following.
    - A link (a symbolic link, or a junction on Windows, which `lstat` reports as a link) is removed: `unlink`, falling
@@ -302,8 +312,11 @@ nothing new. Remove for another computer, from this Desktop, runs on that comput
    `claude-profiles/2`, with a new id, `adding`, with no old login, also after a restart; a Remove of the old id answers
    `NOT_FOUND` and leaves the new folder. An older `accounts.json` with no number is read as its records' highest.
    - A setup step that swaps a folder on the walk's way for a link to System default's, right after the walk's look,
-     deletes nothing of System default's. A folder left under its private name is finished at a start; one that is a
-     link is not touched. A rename the system refuses removes nothing.
+     deletes nothing of System default's. A rename the system refuses removes nothing.
+   - A folder left under its private name, its name in it: one a removed record names goes back to its path, its stopped
+     agent is given to be moved before anything goes, and its conversation is kept; one only an agent names goes back
+     and nothing of it goes; one whose path is taken is left, and so is what is at the path; with no answer from the
+     core it is left. One nothing names is walked; one that is a link is not touched, nor a name no walk gives.
    - A folder listed by its path, with a separator at its end and by a link: after Remove, none of them is listed.
    - A launch's sync (`lib/connectors/agents.ts` `syncProfileHome`) makes no profile home that is not there, also one
      deleted while its Codex listing was read, and logs it with the engine alone.
