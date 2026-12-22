@@ -130,10 +130,8 @@ export function createAskByLabel({ store, switcher, door, commands, rows, identi
   }
 
   function refusal(its: Going, why: SwitchWhy, { resetsAt, commands }: { resetsAt?: number; commands?: number }): Answer {
-    // An account on a key has no limits to go by, which a switch only finds it can't judge.
-    const isOnKey = why === 'busy' && identity(its.to.id).state === 'apiKey'
     return {
-      error: (isOnKey ? 'signed_out' : why).toUpperCase(), ...labelled(its),
+      error: why.toUpperCase(), ...labelled(its),
       ...(resetsAt === undefined ? {} : { resetsAt }), ...(commands ? { commands } : {}),
     }
   }
@@ -216,7 +214,7 @@ const REASONS: Partial<Record<SwitchWhy, (to: string) => string>> = {
   two_panes: () => 'this conversation is open in another pane',
   busy: (to) => `the switch to ${to} did not go through`,
   history_apart: (to) => `${to} keeps its history on another disk`,
-  not_ready: (to) => `${to} isn't ready yet`,
+  not_ready: (to) => `the switch to ${to} couldn't be made just now`,
   paused: (to) => `${to} is paused`,
 }
 

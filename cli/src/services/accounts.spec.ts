@@ -1745,7 +1745,7 @@ describe('an agent that stops at its limit', () => {
         const id = await offeredOne({ ...reads(), identities: { read: async (account, fresh = false) =>
           fresh && nameOf(account) === 'spare' ? { state: 'unknown' } : people[nameOf(account)] ?? { state: 'out' } } })
         expect(await tap(id)).toEqual({ ok: true })
-        await soon(() => expect(last()).toMatchObject({ show: 'refused', why: 'busy', to: idOf('spare') }))
+        await soon(() => expect(last()).toMatchObject({ show: 'refused', why: 'not_ready', to: idOf('spare') }))
         expect(restarts).toEqual([])
       })
 
@@ -2672,11 +2672,11 @@ describe('an agent that stops at its limit', () => {
         ['signed out', {}, async () => { people.spare = { state: 'out' }; await named() }, { error: 'SIGNED_OUT', ...both }],
         ['its folder is gone', {}, async () => { people.spare = { state: 'missing' }; await named() }, { error: 'SIGNED_OUT', ...both }],
         ['on an API key', {}, async () => { people.spare = { state: 'apiKey' }; await named() }, { error: 'SIGNED_OUT', ...both }],
-        ['nobody can say who is signed in', {}, async () => { people.spare = { state: 'unknown' }; await named() }, { error: 'BUSY', ...both }],
+        ['nobody can say who is signed in', {}, async () => { people.spare = { state: 'unknown' }; await named() }, { error: 'NOT_READY', ...both }],
         ['at its limit', {}, () => named({ door: door({ usage: async () => ({ key: Y, windows: [room(100)] }) }) }), { error: 'NO_ROOM', ...both, resetsAt: expect.any(Number) }],
         ['unsent text', {}, () => asks(() => ({ ...IDLE, state: 'draft' })), { error: 'DRAFT', ...both }],
         ['background commands', {}, () => asks(() => ({ ...IDLE, commands: 2 })), { error: 'COMMANDS', ...both, commands: 2 }],
-        ['an agent that can\'t be read', {}, () => asks(() => ({ ...IDLE, state: 'unreadable' })), { error: 'BUSY', ...both }],
+        ['an agent that can\'t be read', {}, () => asks(() => ({ ...IDLE, state: 'unreadable' })), { error: 'NOT_READY', ...both }],
         ['its conversation in two panes', {}, () => named({ rows: async () => [agent, row({ agentId: 'two' })] }), { error: 'TWO_PANES', ...both }],
         ['another engine\'s', {}, async () => { agent = row({ engine: 'hermes' }); await named() }, { error: 'NO_ACCOUNTS' }],
         ['one on a local model', {}, async () => { agent = row({ grid: { model: 'qwen' } as never }); await named() }, { error: 'NO_ACCOUNTS' }],
@@ -3396,7 +3396,7 @@ describe('a new agent on an account by its label', () => {
       const service = await named()
       people['planted-work'] = { state: 'unknown' }
       return service
-    }, { error: 'BUSY', account: 'Work' }],
+    }, { error: 'NOT_READY', account: 'Work' }],
     ['its folder is gone', {}, async () => {
       const service = await named()
       rmSync(join(places(), 'planted-work'), { recursive: true })
