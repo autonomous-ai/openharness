@@ -615,7 +615,7 @@ void main() {
     },
   );
 
-  testWidgets('direct profile chooser stays visible at enlarged text', (
+  testWidgets('the Account chooser stays visible at enlarged text', (
     tester,
   ) async {
     final fixture = await _mount(
@@ -634,7 +634,6 @@ void main() {
           .label,
       'Codex account',
     );
-    expect(find.text('Codex profile'), findsNothing);
     expect(
       find.byKey(const ValueKey('new-harness-chooser-surface')).hitTestable(),
       findsOneWidget,

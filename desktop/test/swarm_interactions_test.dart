@@ -24,23 +24,25 @@ import 'package:harness/state/app_state.dart';
 import 'package:harness/state/swarm_catalog.dart';
 import 'package:harness/terminal/terminal_binary.dart';
 import 'package:harness/models/models_panel.dart';
-import 'package:harness/widgets/codex_profile_field.dart';
+import 'package:harness/widgets/codex_account_field.dart';
 import 'package:harness/widgets/account_menu.dart';
 import 'package:harness/widgets/agent_drag.dart' show PaneCloseButton;
 import 'package:harness/widgets/new_agent_dialog.dart';
 import 'package:harness/widgets/notification_inbox.dart';
 import 'package:harness/widgets/swarm_dialogs.dart';
 import 'package:harness/widgets/terminal_find_bar.dart';
+import 'package:harness/ws/ws_conn.dart';
 
 import 'swarm_screen_test.dart' show mount, terminal;
 import 'swarm_state_test.dart' show createApp, MemoryStore;
 
 class _ProfilesNotifier extends AppNotifier {
-  _ProfilesNotifier()
+  _ProfilesNotifier({WsConn Function(String machineId)? connection})
     : super(
         config: AppConfig.dev,
         authSession: AuthSession(),
         configStore: null,
+        connectionForTest: connection,
       );
   final pending = <String, Completer<Map<String, dynamic>>>{};
   @override
@@ -50,6 +52,47 @@ class _ProfilesNotifier extends AppNotifier {
     String machineId, {
     Set<String> observedPaths = const {},
   }) => (pending[machineId] = Completer()).future;
+}
+
+/// A computer whose one added Codex account is Work, by the same id on each.
+class _Accounts extends WsConn {
+  _Accounts(String machine)
+    : super(
+        wsBaseUrl: 'ws://fixture.invalid',
+        autonomousEnv: 'test',
+        machineId: machine,
+        accessTokenProvider: (_, _) async => '',
+        onAuthFailure: (_) {},
+        onEvent: (_) {},
+        onStatus: (_) {},
+      );
+
+  @override
+  bool get isReady => true;
+
+  @override
+  Future<void> waitUntilReady({required Duration timeout}) async {}
+
+  @override
+  Future<Map<String, dynamic>> request(
+    String type, {
+    Map<String, dynamic> payload = const {},
+    Duration timeout = const Duration(seconds: 20),
+  }) async => switch (type) {
+    'accounts_list' => {
+      'engines': [
+        {
+          'engine': 'codex',
+          'accounts': [
+            {'id': 'default', 'state': 'in'},
+            {'id': 'work', 'name': 'Work', 'state': 'in'},
+          ],
+          'newAgents': 'default',
+        },
+      ],
+    },
+    _ => const {},
+  };
 }
 
 class _PendingFolder extends FileSelectorPlatform {
@@ -970,39 +1013,66 @@ void main() {
   );
 
   testWidgets(
-    'late profile discovery cannot cross a machine switch with identical observed paths',
+    'late account discovery cannot cross a machine switch with identical observed paths',
     (tester) async {
-      final app = _ProfilesNotifier();
-      final selected = <LocalCodexProfile?>[];
+      final app = _ProfilesNotifier(connection: _Accounts.new);
+      for (final id in ['a', 'b']) {
+        final machine = Machine(
+          machineId: id,
+          name: id,
+          authMode: MachineAuthMode.remote,
+          status: 'online',
+        );
+        app.machines = [...app.machines, machine];
+        app.machineStates[id] = MachineState(machine)
+          ..nodeOnline = true
+          ..localOnly = true
+          ..connectionStatus = ConnectionStatus.connected;
+      }
+      final busy = <bool>[];
+      LocalCodexProfile? picked;
       Widget host(String id) => MaterialApp(
         home: Scaffold(
-          body: CodexProfileField(
+          body: CodexAccountField(
             notifier: app,
             machineId: id,
-            machineIsThisComputer: false,
             value: null,
-            onChanged: selected.add,
+            onChanged: (account) => picked = account,
+            onBusyChanged: busy.add,
           ),
         ),
       );
+      Map<String, dynamic> folders(String id) => {
+        'profiles': [
+          {'id': 'work', 'path': '/$id/work', 'label': 'work'},
+        ],
+      };
+      final field = find.byKey(const Key('new-agent-codex-account-field'));
+      Iterable<String> offered() => tester
+          .widget<AppSelectField<String>>(field)
+          .options
+          .map((option) => option.value);
       await tester.pumpWidget(host('a'));
       await tester.pump();
       await tester.pumpWidget(host('b'));
       await tester.pump();
-      app.pending['a']!.complete({
-        'profiles': [
-          {'path': '/old', 'label': 'Old'},
-        ],
-      });
+      app.pending['a']!.complete(folders('a'));
       await tester.pump();
-      expect(selected, isEmpty);
-      app.pending['b']!.complete({
-        'profiles': [
-          {'path': '/new', 'label': 'New'},
-        ],
-      });
       await tester.pump();
-      expect(selected.single?.path, '/new');
+      // Create still waits: the answer was the other machine's, and none of its rows is offered.
+      expect(busy.last, isTrue);
+      expect(offered(), isNot(contains('/a/work')));
+      app.pending['b']!.complete(folders('b'));
+      await tester.pump();
+      expect(busy.last, isFalse);
+      await tester.pump();
+      expect(offered(), contains('/b/work'));
+      expect(offered(), isNot(contains('/a/work')));
+      await tester.tap(field);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Work').last);
+      await tester.pumpAndSettle();
+      expect(picked?.path, '/b/work');
       await tester.pumpWidget(const SizedBox());
       app.dispose();
     },

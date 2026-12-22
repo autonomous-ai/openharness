@@ -89,18 +89,6 @@ Future<void> focusLaunchRow(WidgetTester tester, String name) async {
   await tester.pumpAndSettle();
 }
 
-/// Settings are deliberately separate from the arrow/Enter selection path.
-Future<void> openAgentSetting(
-  WidgetTester tester,
-  String engine,
-  String setting,
-) async {
-  await openLaunchRow(
-    tester,
-    setting == NewHarnessController.permissionsId ? 'approvals' : 'profile',
-  );
-}
-
 /// Exercises compatibility for carried tasks and advanced drafts. Task is no
 /// longer a visible launch row.
 Future<void> openLegacyTaskEditor(WidgetTester tester) async {

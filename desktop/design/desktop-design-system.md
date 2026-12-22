@@ -660,6 +660,24 @@ commands would stop, a dialog asks first (`2 background commands will stop.`,
 `Switch anyway`, which sends `mayEnd`); any other refusal is a snack bar with
 the Desktop's line.
 
+**Phone new agent's Codex Account** (`mobile/lib/phone/new_agent_page.dart`,
+`mobile/lib/core/codex_profiles.dart`, #5952): the Desktop's Account picker
+(#5929) on the phone's New agent. Under Options, for Codex on the person's own
+computer with no model picked, a `TtyFormRow` labelled `account`: the account
+picked by its name, or with none the one Settings ▸ Accounts starts new agents
+on, or `System default`. A tap opens `showNewAgentChooser`, titled `Account`:
+`System default` first, then that computer's Codex accounts by name in the
+Accounts page's order, `✓` on the current one. One nobody can use is greyed with
+why (`Not signed in`, `Folder not found`) and takes no tap. No row and no line
+shows a folder: each account's folder comes from that computer's
+`codex_profiles_list` by the account's id, and goes only into Start's
+`codexHome`. Under the row, in error ink: a pick signed out or removed since
+(`Not signed in. Choose an account.`, `This account is unavailable. Choose an
+account.`), where the button says `Choose an account` and opens the list; or
+`Could not load accounts.` with `Try again`. A CLI that can't offer accounts
+leaves `System default` alone, with `Update Harness CLI on <computer> to choose
+an account.` as the row's note.
+
 **Phone's automatic switch** (`mobile/lib/phone/accounts_page.dart`,
 `mobile/lib/accounts/automatic_setting.dart`, #5897): the Desktop's `Switch accounts
 automatically`, first on Settings ▸ Accounts, in its own group: a `SettingsRow` with
@@ -1076,12 +1094,24 @@ In a full tab the footer says `This tab is full. Open a new tab to add more.`
 once, and the empty list says nothing.
 
 **Cmd-N / New Tab** — one shared form and controller. Agent and project above
-the “Harness anything” prompt; model, approvals and profile below; Worktree and
+the “Harness anything” prompt; model, approvals and account below; Worktree and
 branch together.
 The dialog is frameless over its veil. New Tab uses the same width on the page.
 Agent and project capsules use an opaque neutral surface beneath their state
 tints, so workspace text never shows through them. Machine stays inside the
 repo search row.
+
+**Codex Account** (New Harness's `Account`, New agent's `Account:` field; gallery `models-accounts`) — one
+picker: the computer's Codex accounts by name, as Settings ▸ Accounts names them, `System default` first.
+No folder anywhere, not even as a row's detail, and no way to link or refresh one: accounts come by sign-in
+alone. An added account whose folder the computer doesn't list is not offered. With none picked, the row
+names the account new agents start on there. An account no agent can start on stays in the list, its icon
+and name muted and not pickable, with why after its name in the Models menu's words: `Not signed in`, or
+`Folder not found`. A pick that stops being usable before Create or Start blocks it and says why: `Not
+signed in. Choose an account.` Accounts that did not load offer `Try again`: New Harness's list ends with it,
+New agent's field has it under `Could not load accounts.` A computer whose Harness CLI predates picking
+offers `System default` alone and says `Update Harness CLI on <computer> to choose an account.`, in New
+Harness's list and in place of New agent's field.
 
 **Welcome and New Tab hierarchy** — creation is primary. Show at most six rows
 under “Recent harnesses”, separated from creation controls by 56 points. Use
