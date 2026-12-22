@@ -403,6 +403,7 @@ describe.each(['here', 'on another machine'])('a harness %s', (where) => {
   const IDLE = 'bob: idle · read it: harness show', DONE = 'bob: done: Done.'
   it.each<[string, Partial<AccountEvent>, string, Json?]>([
     ['no room there', { to: 'Work', why: 'no_room' }, 'Work is at its limit'],
+    ['the account paused', { to: 'Work', why: 'paused' }, 'Work is paused'],
     ['the account signed out', { to: 'Work', why: 'signed_out' }, 'Work is signed out'],
     ['the account removed meanwhile', { to: 'Unknown account', why: 'signed_out' }, 'the other account is signed out'],
     ['unsent text', { to: 'Work', why: 'draft' }, 'it has unsent text', { activity: 'draft' }],
@@ -908,6 +909,7 @@ describe('how an event is said', () => {
     ['one whose message may be lost', went({ why: 'unsure' }), 'switched: Personal to Work, by an agent, check that it went on'],
     ['one that came back', not({ why: 'went_back' }), 'not switched: Work did not start, still on Personal'],
     ['to one at its limit', not({ why: 'no_room' }), 'not switched: Work is at its limit, still on Personal'],
+    ['to one the person paused', not({ why: 'paused' }), 'not switched: Work is paused, still on Personal'],
     ['with none to go to', not({ why: 'no_room', to: undefined }), 'not switched: no account has room, still on Personal'],
     ['to one that is signed out', not({ why: 'signed_out' }), 'not switched: Work is signed out, still on Personal'],
     ['with background commands', not({ why: 'commands' }), 'not switched: background commands would stop, still on Personal'],

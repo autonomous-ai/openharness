@@ -724,6 +724,39 @@ describe('the person\'s order and the Pause (#5904)', () => {
     untouched()
     expect(switcher.state('agent-1')).toMatchObject({ show: 'none', stop: STOP, from: id('default'), paused: true })
   })
+
+  it('check of a paused account: paused for an agent, nothing for the person', async () => {
+    await start('b')
+    agent()
+    await pause('b')
+    expect(await switcher.check(rowOf(), account('b'), 0, 'agent')).toEqual({ why: 'paused' })
+    expect(await switcher.check(rowOf(), account('b'), 0, 'tap')).toBeNull()
+    expect([saved, changed]).toEqual([[], []])
+  })
+
+  it('takesNew the same', async () => {
+    await start('b')
+    await pause('b')
+    expect(await switcher.takesNew(account('b'), 'agent')).toEqual({ why: 'paused' })
+    expect(await switcher.takesNew(account('b'), 'tap')).toBeNull()
+  })
+
+  it('a tap\'s named switch to a paused account goes, one that waited for its turn too', async () => {
+    await start('b', 'c')
+    agent('agent-1', { lines: '' })
+    await pause('b')
+    expect(await switched({ to: account('b'), named: true, stop: null })).toBe('done')
+    expect(rowOf().transcriptPath).toContain(folder('b'))
+    await pause('c')
+    does(WORKING)
+    const { ended } = take({ to: account('c'), named: true, stop: null })
+    await until(() => switcher.state('agent-1')?.show === 'waiting')
+    write(line('assistant', 'done', now += MINUTE))
+    does(IDLE)
+    switcher.turnEnded(rowOf(), false)
+    expect(await ended).toBe('done')
+    expect(rowOf().transcriptPath).toContain(folder('c'))
+  })
 })
 
 describe('a tap goes to the account its button named, or nowhere', () => {
@@ -3134,6 +3167,17 @@ describe('an agent that asked for itself', () => {
     expect(saved.at(-1)!.said).toBe(true)
     expect(switcher.state('agent-1')).toMatchObject({ show: 'refused', why, from: id('default'), to: id('b') })
     expect([rowOf().claudeHome, store.switches(now), ends]).toEqual([null, [], [['claude', 'agent', end]]])
+  })
+
+  it('whose account the person paused while it waited for its turn is refused paused, and told so (#5904)', async () => {
+    await works('b')
+    const { ended } = await asks()
+    await store.pause('claude', keyOf('b'), true)
+    rests()
+    expect(await ended).toBe('refused')
+    expect(texts()).toEqual(['Still on default: b paused'])
+    expect(switcher.state('agent-1')).toMatchObject({ show: 'refused', why: 'paused', from: id('default'), to: id('b') })
+    expect(copies()).toBe(0)
   })
 
   it('is told so of an account that is gone by then', async () => {
