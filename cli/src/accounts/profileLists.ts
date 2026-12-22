@@ -5,10 +5,11 @@
  * included. No other process writes them. The models service did, which is no longer maintained; the requests it answered
  * for them keep their names, payloads and answers here, for the Desktops and phones out there.
  *
- * Paths and account names are this computer's owner's: a guest is refused, as the models service refused one. An unlink
- * changes the person's accounts, as a Remove does, so it is gated as accounts_remove is, and never takes an account's path:
- * that one leaves its list only by Remove or the start's walk (folders.ts), which sign it out or take Harness's links in it
- * out first. An unlink is for a folder linked by hand that is no account.
+ * Paths and account names are this computer's person's, and a link or an unlink changes their accounts: each request is
+ * theirs alone, at this computer or at another of theirs, as accounts_list and accounts_remove are. A guest, and another
+ * account this computer is shared with, is refused. An unlink never takes an account's path: that one leaves its list only
+ * by Remove or the start's walk (folders.ts), which sign it out or take Harness's links in it out first. An unlink is for a
+ * folder linked by hand that is no account.
  */
 import { join } from 'node:path'
 import type { Asker, ServiceRequest, ServiceRequests } from '../core/api.js'
@@ -50,15 +51,15 @@ const LIB: ProfileListFunctions = {
 
 export interface ProfileListsDeps {
   machineId: () => string
-  /** Who may take a path off a list: the accounts service's gate for accounts_remove (services/accounts.ts `ownAccount`). */
-  mayUnlink: (asker: Asker) => boolean
+  /** Who may ask any of them: the accounts service's gate for the person's own (services/accounts.ts `ownAccount`). */
+  own: (asker: Asker) => boolean
   /** Every path an account record of [engine] holds, made or the person's, in any state (store.ts `homes`). */
   accountHomes: (engine: AccountEngine) => ReadonlySet<string>
   /** lib/'s own, but those a test gives. */
   lib?: Partial<ProfileListFunctions>
 }
 
-export function createProfileLists({ machineId, mayUnlink, accountHomes, lib: given = {} }: ProfileListsDeps): ProfileLists {
+export function createProfileLists({ machineId, own, accountHomes, lib: given = {} }: ProfileListsDeps): ProfileLists {
   const lib = { ...LIB, ...given }
   let last: Promise<unknown> = Promise.resolve()
   /** One change of a list at a time: each reads what the one before it wrote. */
@@ -74,11 +75,10 @@ export function createProfileLists({ machineId, mayUnlink, accountHomes, lib: gi
   }
 
   /** Each answered as the socket answered it before the models service did: a throw is INTERNAL (services/requestErrors.ts). */
-  const gated = (type: string, may: (asker: Asker) => boolean, answer: ServiceRequest): ServiceRequests => ({
-    [type]: internalOnThrow(type, (payload, asker) => may(asker) ? answer(payload, asker) : { error: 'OWNER_REQUIRED' }),
+  const owned = (type: string, answer: ServiceRequest): ServiceRequests => ({
+    [type]: internalOnThrow(type, (payload, asker) => own(asker) ? answer(payload, asker) : { error: 'OWNER_REQUIRED' }),
   })
-  const owned = (type: string, answer: ServiceRequest): ServiceRequests => gated(type, (asker) => asker.owner, answer)
-  const unlinked = (engine: AccountEngine): ServiceRequests => gated(`${engine}_profile_unlink`, mayUnlink, async ({ path }) => {
+  const unlinked = (engine: AccountEngine): ServiceRequests => owned(`${engine}_profile_unlink`, async ({ path }) => {
     if (typeof path !== 'string' || !path) return { error: 'INVALID_PATH' }
     if (accountHomes(engine).has(path)) return { error: 'ACCOUNT_FOLDER' }
     await unlink(engine, path)

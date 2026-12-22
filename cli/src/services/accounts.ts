@@ -121,7 +121,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   const store = createAccountStore(core.dataDir, {
     machineId: core.daemon.machineId(), now, home, env: () => env().catch(() => process.env),
   })
-  const lists = createProfileLists({ machineId: () => core.daemon.machineId(), mayUnlink: ownAccount, accountHomes: store.homes })
+  const lists = createProfileLists({ machineId: () => core.daemon.machineId(), own: ownAccount, accountHomes: store.homes })
   const folders = createFolders({ store, door, lists, identities, dataDir: core.dataDir, env, shellAnswers, home })
   const adding = createAdding({
     accounts: () => all().filter((account) => account.adding), door, log,

@@ -35,7 +35,7 @@ afterEach(() => {
 const folder = (name: string): string => { const path = join(root, name); mkdirSync(path, { recursive: true }); return path }
 /** [homes]: the paths the account records hold, by engine. */
 const lists = (lib: Partial<ProfileListFunctions> = {}, homes: Partial<Record<AccountEngine, string[]>> = {}): ProfileLists =>
-  createProfileLists({ machineId: () => MACHINE, lib, mayUnlink: OWN, accountHomes: (engine) => new Set(homes[engine] ?? []) })
+  createProfileLists({ machineId: () => MACHINE, lib, own: OWN, accountHomes: (engine) => new Set(homes[engine] ?? []) })
 const ask = async (on: ProfileLists, type: string, payload: Record<string, unknown> = {}, asker = OWNER) =>
   await on.requests[type]!(payload, asker)
 
