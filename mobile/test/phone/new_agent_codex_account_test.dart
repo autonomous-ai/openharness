@@ -8,6 +8,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/core/codex_profiles.dart';
+import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/phone/find_row.dart';
 import 'package:harness_mobile/phone/new_agent_draft.dart';
 import 'package:harness_mobile/phone/new_agent_page.dart';
@@ -96,6 +97,7 @@ void main() {
   Future<({AppNotifier app, EdgeConn conn})> openNew(
     WidgetTester tester, {
     bool supportsCodexHome = true,
+    Machine? machine,
   }) async {
     setPhone(tester, largePhone);
     final conn = EdgeConn({
@@ -113,6 +115,7 @@ void main() {
     }, computer.respond);
     final app = edgeApp(conn: conn);
     app.stateOf('m')!.terminalCapabilityLoaded = true;
+    if (machine != null) app.stateOf('m')!.machine = machine;
     await tester.pumpWidget(
       phoneApp(
         Scaffold(
@@ -364,6 +367,29 @@ void main() {
         find.text('System default', findRichText: true).last,
       );
       await frames(tester);
+      expect((await start(tester, conn))!.keys, isNot(contains('codexHome')));
+      await close(tester, app);
+    });
+  }
+  // Whose accounts those are is the owner's to know and pick (#5852), as the Desktop leaves a guest none to pick.
+  for (final theirs in [
+    const Machine(
+      machineId: 'm',
+      authMode: MachineAuthMode.remote,
+      name: 'studio',
+      shared: true,
+    ),
+    const Machine(
+      machineId: 'm',
+      authMode: MachineAuthMode.remote,
+      name: 'studio',
+      sessionKind: 'team',
+    ),
+  ]) {
+    testWidgets('a computer of somebody else (${theirs.sessionKind ?? 'shared'}'
+        ') offers no account', (tester) async {
+      final (:app, :conn) = await openNew(tester, machine: theirs);
+      expect(find.text('account'), findsNothing);
       expect((await start(tester, conn))!.keys, isNot(contains('codexHome')));
       await close(tester, app);
     });
