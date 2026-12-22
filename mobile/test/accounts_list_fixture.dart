@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'viewer_app_fixture.dart';
 
 typedef Json = Map<String, dynamic>;
@@ -50,6 +52,12 @@ class FakeAccounts {
   final Map<String, List<Json>> engines;
   Map<String, String> newAgents;
 
+  /// Each engine's agents still to move to another account, as `left` says it; any value, as a computer may send.
+  Map<String, Object?> left = const {};
+
+  /// Each `accounts_list {left: true}` waits for it while set: a count still on its way.
+  Completer<void>? leftGate;
+
   /// In place of its own answer to each, or thrown.
   Object? onList, onUpdate;
 
@@ -62,11 +70,26 @@ class FakeAccounts {
             for (final each in accounts) {...each},
           ],
           'newAgents': newAgents[engine] ?? accounts.firstOrNull?['id'],
+          if (left.containsKey(engine)) 'left': left[engine],
         },
     ],
   };
 
-  Json answerList(Json payload) => _orElse(onList, () => list);
+  /// What `accounts_list {left: true}` answers: the counts alone, from memory (cli/src/services/accounts.ts).
+  Json get counts => {
+    'engines': [
+      for (final engine in engines.keys)
+        {'engine': engine, if (left.containsKey(engine)) 'left': left[engine]},
+    ],
+  };
+
+  Future<Json> answerList(Json payload) async {
+    if (payload['left'] == true) {
+      await leftGate?.future;
+      return counts;
+    }
+    return _orElse(onList, () => list);
+  }
 
   Json answerUpdate(Json payload) => _orElse(onUpdate, () {
     final engine = payload['engine'] as String, accounts = engines[engine]!;

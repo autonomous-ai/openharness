@@ -250,7 +250,7 @@ max: backlight <level>
 ## Log lines
 
 ```
-max: alive up=<s> frames=<n> raster_max_us=<us> frame_max_us=<us> heap=<KB> heap_min=<KB> psram=<KB> psram_min=<KB> touch=<0x5D|0x14|none> session=<0|1> seq_gaps=<n> corrupt=<n> discarded=<n> isr_rx=<n> ring_drop=<n> talk=<n> sent=<n> cancel=<n> silent=<n> vfail=<n> ppa=<0|1> ppa_cpu=<n> link_dropped_logs=<n> [die=<°C>]
+max: alive up=<s> frames=<n> screen=<name>[,<name>…] raster_max_us=<us> frame_max_us=<us> heap=<KB> heap_min=<KB> psram=<KB> psram_min=<KB> touch=<0x5D|0x14|none> session=<0|1> seq_gaps=<n> corrupt=<n> discarded=<n> isr_rx=<n> ring_drop=<n> talk=<n> sent=<n> cancel=<n> silent=<n> vfail=<n> ppa=<0|1> ppa_cpu=<n> link_dropped_logs=<n> [die=<°C>]
 max: sends touch_send_max_us=<us> render_send_max_us=<us> voice_send_max_us=<us> tx_send_max_us=<us>
 max: reads touch_reads=<n> touch_read_timeouts=<n> touch_read_max_ms=<ms>
 touch: i2c stuck, <error>, 8 failed reads
@@ -290,6 +290,11 @@ fw: no first frame: rolling back
 - `alive` comes every 10 s. `session` is 1 while a daemon is connected; `seq_gaps`, `corrupt`, `discarded`, `isr_rx`
   and `ring_drop` are the cable's counts, `link_dropped_logs` the log lines a busy port dropped, from boot. The frame
   maxima restart with each line.
+- `screen` names the screens on the glass in the line's window (#5906): first the one on when it began, then each other
+  one painted, in the order first painted, each once. A Needs you card or a Done recap shows here even if it was up for
+  less than 10 s. The names are fixed words: `unlinked` (Not connected), `empty` (No agents yet), `home` (the
+  Overview), `agent`, `recap` (a done agent's page, its Done recap), `talk`, `need` (a Needs you card), `update` and
+  `apps`; `none` before the first frame.
 - `sends` follows each `alive`, on its own line so neither passes the cable's 511-byte cut of a log line.
   `*_send_max_us` is the longest send call since the last line on the touch, render and voice tasks and the cable's
   own sender (`tx`, one frame's write). Touch and render only queue, so theirs stay near 0; up to 200 ms is a full
@@ -407,13 +412,16 @@ cancelled or closed by silence.
   an agent closed on the computer takes its page back by itself.
 - Talk: `Listening`, the clock and the wave moving with the voice; ✕ cancels and nothing reaches the agent. Each
   session whose mic was open 100 ms or more then logs one `max: talk levels n=<samples> min=<e> med=<e> max=<e>`, the mic's envelope
-  (peak to peak of 16-bit PCM): a quiet room, speech and loud speech give the numbers that tune the wave's scale.
+  (peak to peak of 16-bit PCM): a quiet room, speech and loud speech give the numbers that tune the wave's scale. A
+  second line, `max: talk series <hex>`, gives up to its first 100 samples' wave levels (0-f), the 10 s the silence rule
+  judges.
 - Silence: 10 s of silence closes the mic with no words on the glass; the next `alive` shows `silent=1`.
 - Ten talks, then ✕: `talk=10`, `cancel=` as counted and `vfail=0`; the first and last `isr_rx` and `ring_drop`, with
   no growth; `rx_overruns=0` on every clip and no `DMA dropped samples`; no brown-out reset.
 - Unplug in the middle of a talk: Not connected, and nothing reaches the agent. Replugged, the Overview.
 - The stack line after the first talk: `stack touch=` and `render=`.
-- The mic gain: `MAX_MIC_GAIN_DB` (36 dB until the ten talks say otherwise), with its date.
+- The mic gain: `MAX_MIC_GAIN_DB` (42 dB since 2026-12-22, #5912: at 36 speech sat under the recorder's gate
+  and the daemon's, so an empty transcript was never tried again), with its date.
 - The `alive` heap and PSRAM lows.
 
 The spoken message is checked later, on Diego's daily daemon, once M1 and M2 are in one CLI release and with his OK
