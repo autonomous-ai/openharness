@@ -20,7 +20,7 @@ import 'viewer_app_fixture.dart';
 
 const _title = 'Switch accounts automatically';
 const _line =
-    'At a usage limit, agents move to the next account in this order and carry on. Paused ones are skipped.';
+    'At a usage limit, agents move to the account whose limit resets soonest, and carry on.';
 const _warning =
     'The labs may treat this as avoiding their limits and lock the account.';
 const _unsaved =
