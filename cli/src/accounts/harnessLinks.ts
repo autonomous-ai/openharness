@@ -6,7 +6,7 @@
  */
 import type { BigIntStats } from 'node:fs'
 import { lstat, opendir, readlink, realpath, rmdir, unlink } from 'node:fs/promises'
-import { join, resolve } from 'node:path'
+import { isAbsolute, join, resolve } from 'node:path'
 import { answered, answeredAt, close } from './answered.js'
 import { onceFree } from './files.js'
 import type { Entries } from './folderRemoval.js'
@@ -38,7 +38,8 @@ export async function unlinkHarnessLinks(folder: string, systemDefault: string,
   const real = await answered(folder, () => io.realpath(folder))
   const look = (path: string): Promise<BigIntStats> => answeredAt(path, () => io.lstat(path, { bigint: true }))
   const own = await look(real)
-  if (await isSystemDefault(real, own, systemDefault, io)) throw failure('SYSTEM_DEFAULT')
+  const standard = await answered(systemDefault, () => io.realpath(systemDefault)).catch(missingAsNull)
+  if (await isSystemDefault(real, own, standard, io)) throw failure('SYSTEM_DEFAULT')
 
   // System default's prompts file is looked at once, and only for a history.jsonl here that is a file. One with no number
   // on its disk is no file id: every file there would have it.
@@ -75,7 +76,7 @@ export async function unlinkHarnessLinks(folder: string, systemDefault: string,
       const entry = await look(path).catch(missingAsNull)
       if (entry?.isSymbolicLink()) {
         const text = await answeredAt(path, () => io.readlink(path)).catch(missingAsNull)
-        if (text !== null && isHarnessTarget(folder, text, resolve(systemDefault, name)) && await remove(name, true)) unlinked++
+        if (text !== null && isHarnessTarget(real, text, name, systemDefault, standard) && await remove(name, true)) unlinked++
       } else if (name === PROMPTS && entry?.isFile() && identity(entry) === await sharedPrompts()) {
         // The record first: a call cut short between the two finds the link again, and finishes. With the link gone first, a
         // record left alone would stay for good, as a record with no link beside it is nobody's to take.
@@ -87,20 +88,23 @@ export async function unlinkHarnessLinks(folder: string, systemDefault: string,
   return { unlinked }
 }
 
-/** Whether [real], which [own] describes, is System default's folder: by its real path, or by its place on its disk, as a
- *  folder can have two real paths (a Mac's data volume, a bind mount). */
-async function isSystemDefault(real: string, own: BigIntStats, systemDefault: string, io: HarnessLinksIo): Promise<boolean> {
-  const standard = await answered(systemDefault, () => io.realpath(systemDefault)).catch(missingAsNull)
+/** Whether [real], which [own] describes, is System default's folder, [standard] by its real path: by that, or by its place
+ *  on its disk, as a folder can have two real paths (a Mac's data volume, a bind mount). */
+async function isSystemDefault(real: string, own: BigIntStats, standard: string | null, io: HarnessLinksIo): Promise<boolean> {
   if (standard === null) return false
   if (same(standard, real)) return true
   const there = await answeredAt(standard, () => io.lstat(standard, { bigint: true })).catch(missingAsNull)
   return there !== null && own.ino !== 0n && identity(there) === identity(own)
 }
 
-/** Whether a link's [text], written in [folder], says [target]. A junction's text can begin with `\\?\`; a relative text is
- *  made whole against the folder as named, as System default is compared as named. */
-function isHarnessTarget(folder: string, text: string, target: string): boolean {
-  return same(resolve(folder, windows ? text.replace(/^\\\\\?\\/, '') : text), target)
+/** Whether a link's [text], in the folder whose real path is [real], says [name] in System default's folder. A whole text
+ *  is compared with that folder as named, [systemDefault], as the history and the setup write it; a junction's can begin
+ *  with `\\?\`. The system follows a relative text from where the link really is, so it is made whole against [real] and
+ *  compared with System default's real path, [standard]. */
+function isHarnessTarget(real: string, text: string, name: string, systemDefault: string, standard: string | null): boolean {
+  const whole = windows ? text.replace(/^\\\\\?\\/, '') : text
+  if (isAbsolute(whole)) return same(resolve(whole), resolve(systemDefault, name))
+  return standard !== null && same(resolve(real, whole), resolve(standard, name))
 }
 
 /** Windows' paths are one whatever their letter case. */
