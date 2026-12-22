@@ -66,6 +66,7 @@ void main() {
       ('history_apart', SwitchWhy.historyApart),
       ('not_ready', SwitchWhy.notReady),
       ('paused', SwitchWhy.paused),
+      ('home_unknown', SwitchWhy.homeUnknown),
     ]) {
       expect(_agent({'show': 'refused', 'why': said}).accountState!.why, why);
     }
@@ -87,7 +88,15 @@ void main() {
     );
   });
 
-  test('an older Harness sends none, and what a newer one adds is none', () {
+  // A reason only a newer Harness has is still a switch that was not made: its row says so, never nothing (#5993).
+  test('a reason that only a newer Harness has is one it can\'t name', () {
+    for (final why in const <Object>['full_moon', 7]) {
+      final state = _agent({'show': 'refused', 'why': why}).accountState!;
+      expect((state.show, state.why), (AgentAccountShow.refused, SwitchWhy.newer));
+    }
+  });
+
+  test('an older Harness sends none, and a state a newer one adds is none', () {
     for (final said in <Object?>[
       null,
       'choice',
@@ -95,8 +104,6 @@ void main() {
       const <String, Object?>{},
       const {'show': 'postponed'},
       const {'show': 7},
-      const {'show': 'refused', 'why': 'full_moon'},
-      const {'show': 'refused', 'why': 7},
     ]) {
       expect(_agent(said).accountState, isNull, reason: '$said');
     }

@@ -231,7 +231,10 @@ void main() {
             'Work hit its limit (resets 3:45 pm) · Still on Personal',
         SwitchWhy.historyApart:
             'Work keeps its history on another disk. Still on Personal.',
-        SwitchWhy.notReady: "Work isn't ready yet. Try again.",
+        SwitchWhy.notReady: "Couldn't switch just now. Try again.",
+          SwitchWhy.homeUnknown:
+              "Can't tell which account it's on. Restart the agent.",
+          SwitchWhy.newer: "Couldn't switch. Try again.",
         SwitchWhy.paused: 'Work is paused',
       },
     );
