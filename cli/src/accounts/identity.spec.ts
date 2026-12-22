@@ -436,6 +436,21 @@ describe('a Codex folder whose last status run Harness ended (#6006)', () => {
     expect(counted).toHaveBeenCalledOnce()
   })
 
+  // An unknown stands a minute and more, unasked (#5989), and Harness ends its hung run while it stands.
+  it('on a Mac, an unknown kept through its back-off says so once the run is ended, and a refresh asks at once', async () => {
+    const { read, account, runs, says } = await endedOnce('darwin')
+    says.now += 30_000
+    expect(await read(account)).toEqual({ state: 'unknown', unknownLine: KEYCHAIN })
+    says.now += 30_000
+    expect(await read(account)).toEqual({ state: 'unknown', unknownLine: KEYCHAIN })
+    says.now += 90_000
+    expect(await read(account)).toEqual({ state: 'unknown', unknownLine: KEYCHAIN })
+    expect(runs).toHaveLength(2)
+    // A person's refresh asks at once, back-off or not.
+    expect(await read(account, true)).toEqual({ state: 'unknown', unknownLine: KEYCHAIN })
+    expect(runs).toHaveLength(3)
+  })
+
   it('System default the same, by the folder a launch finds', async () => {
     const { read } = await endedOnce('darwin', systemDefault('codex'))
     expect(await read(systemDefault('codex'))).toEqual({ state: 'unknown', unknownLine: KEYCHAIN })
