@@ -691,15 +691,18 @@ class AccountsController extends ChangeNotifier {
         .firstOrNull;
     if (standard == null) return switchError(const {}, _nameOf(machineId));
     final answer = await switchAgent(machineId, agentId, to: standard);
-    final why = answer.refused?.why;
+    final refused = answer.refused, why = refused?.why;
+    // Said as Remove said what holds it: a switch's own line has its background commands stop, and this one ends none.
     return why == null
         ? answer.error
-        : switchWhyLine(
-            why,
-            engine: account.engine,
-            computer: _nameOf(machineId),
-            from: accountName(account),
-            to: 'System default',
+        : heldLine(
+            {
+              'agentId': agentId,
+              'why': why.code,
+              'commands': refused!.commands,
+            },
+            account,
+            (id) => _agentName?.call(machineId, id),
           );
   }
 
