@@ -71,6 +71,38 @@ const personalFolderVariables = [
   'AMP_STATE_DIR',
   'CURSOR_CONFIG_DIR',
   'CURSOR_DATA_DIR',
+  'HARNESS_LOGS_DIR',
+  'HARNESS_PTY_DIR',
+  'HARNESS_DEVICES_DIR',
+  'HARNESS_HOOK_ROUTES_DIR',
+  'HARNESS_AGENT_MESSAGES_DIR',
+  'HARNESS_CONNECTIONS_DIR',
+  'HARNESS_APPLICATIONS_DIR',
+  'DSH_DIR',
+  'PI_CODING_AGENT_DIR',
+  'PI_CODING_AGENT_SESSION_DIR',
+  'OPENCODE_CONFIG_DIR',
+  'HARNESS_DESKTOP_PROGRAMS_DIR',
+];
+
+/// The variables that name a file of the person's, one Harness, its CLI or an
+/// agent is pointed at: a credential, a store, a socket. As with
+/// [personalFolderVariables], a test moves each into its own home, and under
+/// test nothing makes the real one (#5923).
+const personalFileVariables = [
+  'HARNESS_ENV_FILE',
+  'DOTENV_CONFIG_PATH',
+  'ADAPTER_COMPUTER_ID_FILE',
+  'HARNESS_DEVICE_DUMP',
+  'DEVIN_CONFIG_PATH',
+  'ORI_CREDENTIALS_PATH',
+  'OPENCODE_CONFIG',
+  'OPENCODE_DB',
+  'KILO_DB',
+  'HC_SOCKET',
+  'HARNESSD_BUNDLE',
+  'HARNESSD_CORE_SCRIPT',
+  'HARNESSD_TEST_HOSTNAME_FILE',
 ];
 
 /// The person's folders [environment] names: the home (`HOME`, `USERPROFILE`)
@@ -80,4 +112,13 @@ List<String> personalFolders(Map<String, String> environment) => [
     if (environment[name] case final folder?
         when folder.isNotEmpty && p.isAbsolute(folder))
       p.normalize(folder),
+];
+
+/// The person's files [environment] names by [personalFileVariables], absolute
+/// and normalized.
+List<String> personalFiles(Map<String, String> environment) => [
+  for (final name in personalFileVariables)
+    if (environment[name] case final file?
+        when file.isNotEmpty && p.isAbsolute(file))
+      p.normalize(file),
 ];

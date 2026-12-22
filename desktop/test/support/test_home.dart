@@ -26,10 +26,10 @@ void useTestHome() {
   tearDownAll(() => home.delete(recursive: true));
 }
 
-/// [environment] with its home moved to [home] (#5923), and every folder it names by
-/// [personalFolderVariables] moved into [home] too: one in the real home to the same place in
-/// [home], one kept elsewhere (an `XDG_DATA_HOME` off the home holds Harness's state) to [home]'s
-/// folder of its name. [useTestHome] gives it to each test file; a test that passes its own
+/// [environment] with its home moved to [home] (#5923), and every folder or file it names by
+/// [personalFolderVariables] or [personalFileVariables] moved into [home] too: one in the real home
+/// to the same place in [home], one kept elsewhere (an `XDG_DATA_HOME` off the home holds Harness's
+/// state) to [home]'s entry of its name. [useTestHome] gives it to each test file; a test that passes its own
 /// environment map still gets exactly that.
 ///
 /// It answers as the process's own does, which the code reads in its place: unmodifiable, and on
@@ -44,7 +44,7 @@ Map<String, String> testHomeEnvironment(
     ...environment,
     'HOME': home,
     'USERPROFILE': home,
-    for (final name in personalFolderVariables)
+    for (final name in [...personalFolderVariables, ...personalFileVariables])
       if (environment[name] case final folder? when folder.isNotEmpty)
         name: p.join(
           home,
