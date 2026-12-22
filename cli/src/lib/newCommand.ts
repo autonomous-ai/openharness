@@ -19,6 +19,7 @@ import { projectFolderSlug } from './agentNames.js'
 import { permissionModeFlags } from './engineLaunch.js'
 import { projectsRoot } from './projectFolder.js'
 import { NOT_RUNNING, SANDBOXED, refused } from './unreachable.js'
+import { helpAsked } from './helpAsked.js'
 import { refusedFlag, refusedFolder } from '../config/localPath.js'
 
 /** Engine names, so an unknown word is judged rather than cast (the shape `registry.ts` uses). */
@@ -139,9 +140,10 @@ export function parseNewArgs(argv: string[], env: { cwd: string; home: string; p
     if (next === undefined || next.startsWith('--')) throw new NewUsageError(`${flag} needs a value.`)
     return next
   }
+  // Before the loop, which would take `--name -h`'s help for the name and start a harness (#5974).
+  if (helpAsked(argv)) throw new NewHelpRequested()
   for (let i = 0; i < argv.length; i++) {
     const word = argv[i]!
-    if (word === '-h' || word === '--help') throw new NewHelpRequested()
     if (word === '--') {
       // The rest is the task, as typed: no quoting to get wrong in a shell.
       const rest = argv.slice(i + 1).join(' ').trim()

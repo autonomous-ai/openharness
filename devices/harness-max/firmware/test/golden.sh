@@ -3,10 +3,10 @@
 # the Orca row), the Overview's two pages (page1, page2) of six agents, an agent's page working with three steps
 # (page-working) and before its first (page-working-start), done (page-done), asking (page-needs, Answer its question first.), failed (page-failed) and resting
 # (page-resting), the Done recap of frame 07
-# (recap) and a longer one after a 2-row drag (recap-scrolled), and Talk 7 s in, listening (talk-listening) and after
-# the send tap (talk-sending). Needs you: the card with Reply and Clarify (card), Reply alone
+# (recap) and a longer one after a 2-row drag (recap-scrolled), and Talk 8 s in (a whole wave), listening
+# (talk-listening) and after the send tap (talk-sending). Needs you: the card with Reply and Clarify (card), Reply alone
 # (card-reply-alone), Answer in Orca (card-answer-in), page 2 of 3 (card-kn), Clarify on its way (card-sending), Again
-# after a Reply heard nothing (card-again), Not sent. Try again. after a Clarify (card-not-sent), a Reply's Talk 7 s in
+# after a Reply heard nothing (card-again), Not sent. Try again. after a Clarify (card-not-sent), a Reply's Talk 8 s in
 # under its agent's name alone (card-reply-talk), a Vietnamese question cut at a whole letter with its "…" (card-viet),
 # Claude Code's usage-limit menu (#5326): its choices (card-menu), Wait picked before Send (card-menu-picked), its Send on its
 # way (card-menu-sending), the lines Upgrade's and a closed menu's answers leave (card-menu-upgrade, card-menu-closed), the

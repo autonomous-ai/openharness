@@ -121,6 +121,9 @@ class _Computer extends WsConn {
     if (codex.isNotEmpty) 'codex': codex.first['id'],
   };
 
+  /// The agents running on each of its Claude Code accounts, by the account's id (#5820). Null: a Harness too old to say.
+  Map<String, List<String>>? running;
+
   /// What it was asked to change.
   final asked = <List<Object>>[];
   final refreshed = <String>[];
@@ -159,7 +162,9 @@ class _Computer extends WsConn {
         asked.add([type, payload]);
         await thinking?.future;
         if (refusesUse case final error?) _refuse(type, {'error': error});
-        inUse['${payload['engine']}'] = payload['id'];
+        if (payload['action'] == 'use') {
+          inUse['${payload['engine']}'] = payload['id'];
+        }
       case 'accounts_list' when payload.containsKey('agentId'):
         located.add(payload['agentId']);
         await locating?.future;
@@ -183,7 +188,12 @@ class _Computer extends WsConn {
               'newAgents': inUse[engine],
               'accounts': [
                 for (final each in accounts)
-                  {...each, 'inUse': each['id'] == inUse[engine]},
+                  {
+                    ...each,
+                    'inUse': each['id'] == inUse[engine],
+                    if (running case final running? when engine == 'claude')
+                      'agents': running[each['id']] ?? const <String>[],
+                  },
               ],
             },
       ],
@@ -1590,6 +1600,48 @@ void main() {
       expect(studio.asked, hasLength(1));
       await window.close();
     });
+
+    testWidgets(
+      'with agents running on other accounts, Use asks first: Cancel, New only, or Move all as well (#5820)',
+      (tester) async {
+        final studio = _studio()
+          ..running = {
+            _id('default'): ['a1', 'a2'],
+          };
+        final window = _Window(tester, [studio]);
+        await window.show();
+        await window.openModels();
+        Future<void> use(String button) async {
+          if (!window.open) await window.openModels();
+          await window.tap(window.row('work'));
+          await tester.tap(window.button('Use'));
+          await window.settle();
+          expect(find.text('Use Work on Mac Studio'), findsOneWidget);
+          expect(
+            find.text(
+              "2 agents are running on other accounts. Moving them keeps their conversations, but uses some of Work's quota.",
+            ),
+            findsOneWidget,
+          );
+          await tester.tap(find.text(button));
+          await window.settle();
+        }
+
+        await use('Cancel');
+        expect(studio.asked, isEmpty);
+        await use('Move all');
+        expect(studio.asked.map((each) => each.last), [
+          {'engine': 'claude', 'action': 'use', 'id': _id('work')},
+          {
+            'engine': 'claude',
+            'action': 'move',
+            'id': _id('work'),
+            'moveId': isA<String>(),
+          },
+        ]);
+        await window.close();
+      },
+    );
 
     testWidgets('with no pane at all, also a Codex account', (tester) async {
       final studio = _studio()

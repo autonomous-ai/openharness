@@ -436,11 +436,21 @@ class SwarmSearchController extends ChangeNotifier {
   ({String id, int commands, DateTime at})? _warningOn(SwarmDestination row) =>
       _warned?.id == row.id && modelUseErrorId == row.modelId ? _warned : null;
 
+  /// New agents there start on [to]; with [move], the running ones go there too.
+  Future<String?> _use(EngineAccount to, {required bool move}) async {
+    final machineId = models!.accountsMachineId!;
+    final error = await app.accounts.use(machineId, to);
+    if (error != null || !move) return error;
+    return app.accounts.move(machineId, to);
+  }
+
   /// Does what [accountPick] says of [row], once until it is answered. [done]: it was taken, and [modelsPane] tells the rest; with none
   /// the row's mark does. [said]: why it was not, which the row's preview says too while this picker is open.
+  /// [askMove]: on Use, whether the agents running on other accounts there go too (#5820): null, nothing is done.
   Future<({bool done, String? said})> pickAccount(
     SwarmDestination row, {
     required bool h24,
+    Future<bool?> Function(EngineAccount to, int count)? askMove,
   }) async {
     final pane = modelsPane, warned = _warningOn(row), now = clock.now();
     if (_accountsCameAt case final at?
@@ -460,13 +470,25 @@ class SwarmSearchController extends ChangeNotifier {
     }
     final to = models!.entries[row.modelId]!.account!;
     final from = _ownAccount;
+    var move = false;
+    if (pane == null && askMove != null) {
+      final count = app.accounts
+          .of(models!.accountsMachineId!)
+          .where((each) => each.engine == to.engine)
+          .firstOrNull
+          ?.toMove(to)
+          .length;
+      if (count != null && count > 0) {
+        // The popup closes the picker; what the person chose in it is done all the same.
+        final asked = await askMove(to, count);
+        if (asked == null) return (done: false, said: null);
+        move = asked;
+      }
+    }
     final pick = ++_picks;
     _picking = row.id;
     final (:refused, :error) = pane == null
-        ? (
-            refused: null,
-            error: await app.accounts.use(models!.accountsMachineId!, to),
-          )
+        ? (refused: null, error: await _use(to, move: move))
         : await app.accounts.switchAgent(
             pane.machineId,
             pane.agentId,
