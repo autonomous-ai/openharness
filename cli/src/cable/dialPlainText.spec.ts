@@ -2,8 +2,8 @@
  * A dial's plain text in its log (#5469): what a boot loop or a panic printed outside frames is kept as the device's own
  * lines, redacted and bounded; a broken frame's bytes, where a person's words can be, never are.
  */
-import { describe, expect, it } from 'vitest'
-import { DialPlainText, PLAIN_EVERY_MS, PLAIN_LINES, PLAIN_PER_HOUR } from './dialPlainText.js'
+import { describe, expect, it, vi } from 'vitest'
+import { DialPlainText, HEAD_PORTS, PLAIN_EVERY_MS, PLAIN_LINES, PLAIN_PER_HOUR, plainHead } from './dialPlainText.js'
 
 // Each test its own dial: the cap is per dial, across sessions.
 let dials = 0
@@ -197,5 +197,58 @@ describe('a dial\'s plain text (#5469)', () => {
     feed(plain, 'I (1) t: a\nI (2) t: b\nwords\n')
     expect(plain.keptSince()).toBe(2)
     expect(plain.keptSince()).toBe(0)
+  })
+})
+
+describe('the start of what a port that is no dial sent (#5905)', () => {
+  const head = (text: string, more = false) => plainHead(Buffer.from(text, 'latin1'), more)
+
+  it('shows printable ASCII as itself and every control byte escaped, a backslash doubled', () => {
+    expect(head('rst:0x1 a\\b\t\x7f\x00\x01\r\n')).toBe('rst:0x1 a\\\\b\\x09\\x7f\\x00\\x01\\r\\n')
+  })
+
+  it('redacts as the plain lines are, never across an escaped byte', () => {
+    expect(head('W (9) fw: dev@example.com C:\\esp\\x.c\x00rest ghp_AbCdEfGhIjKlMnOpQrStUvWxYz0123\r\n'))
+      .toBe('W (9) fw: <email> <path>\\x00rest <token>\\r\\n')
+  })
+
+  it('gives a line with a frame\'s JSON in it as <text>: a person\'s words can be there', () => {
+    expect(head('rst:0x1\r\n\x01\x02{"text":"h\xc3\xa9llo SECRET words"}\r\nrst:0x2')).toBe('rst:0x1\\r\\n<text>\\r\\nrst:0x2')
+  })
+
+  it('keeps the build\'s hash, as the plain lines do', () => {
+    const hash = `ELF file SHA256: ${'0123456789abcdef'.repeat(4)}`
+    expect(head(`${hash}\r\n`)).toBe(`${hash}\\r\\n`)
+  })
+
+  it('shows only lines that start as a device\'s own, as the plain lines: any other is <text>', () => {
+    // The port opened in the middle of a frame's words; a board of someone's own printing its secrets.
+    expect(head('of a long reply, words of a person\r\nrst:0x1\r\nWiFi: MyHome pass hunter2\r\n')).toBe('<text>\\r\\nrst:0x1\\r\\n<text>\\r\\n')
+    // A CR ends a line as an LF does, as for the plain lines: what follows it is judged on its own.
+    expect(head('rst:0x1\rWiFi: MyHome pass hunter2\r\n')).toBe('rst:0x1\\r<text>\\r\\n')
+    // A letter past ASCII spoils its line, as for the plain lines: the ASCII beside it is a person's words.
+    expect(head('I (5) x: jos\xc3\xa9@example.com\r\n')).toBe('<text>\\r\\n')
+    // A device's line with a frame's JSON in it.
+    expect(head('I (5) x: "secret"\r\n')).toBe('<text>\\r\\n')
+    // A colour code, or a reset's stray bytes (a few), before the line; more than a few are someone's words.
+    expect(head('\xe4\xbd\xa0\xe5\xa5\xbdrst:0x1\r\n')).toBe('<text>\\r\\n')
+    expect(head('\x1b[0;32mI (5) boot: up\x1b[0m\r\n')).toBe('\\x1b[0;32mI (5) boot: up\\x1b[0m\\r\\n')
+    expect(head('\x00\xffESP-ROM:esp32s3-20210327\r\n\nrst:0x1')).toBe('\\x00\\xffESP-ROM:esp32s3-20210327\\r\\n\\nrst:0x1')
+  })
+
+  it('drops the word under way where it was cut short: a token or an address cut is too short for its pattern', () => {
+    expect(head('E (1) x: owner dev@exa', true)).toBe('E (1) x: owner <cut>')
+    expect(head('E (1) x: t ghp_AbCd0123', true)).toBe('E (1) x: t <cut>')
+    expect(head('E (1) x: ok\r\nghp_Ab', true)).toBe('E (1) x: ok\\r\\n<cut>')
+    expect(head('ghp_AbCd0123', true)).toBe('<cut>')
+  })
+
+  it('is given once a port, for at most HEAD_PORTS ports in a process', async () => {
+    vi.resetModules()
+    const { headOnce } = await import('./dialPlainText.js')
+    expect(headOnce('usb-a')).toBe(true)
+    expect(headOnce('usb-a')).toBe(false)
+    for (let i = 1; i < HEAD_PORTS; i++) expect(headOnce(`usb-${i}`)).toBe(true)
+    expect(headOnce('usb-one-too-many')).toBe(false)
   })
 })
