@@ -247,8 +247,9 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     onRead: events.read, onStop: (found, row) => events.stopped(found, row, () => stopped(found, row)), onAsked: choices.asked, log,
   })
 
-  /** Who is signed in to the account [id]. What its engine said stands for a minute (accounts/identity.ts), and its folder
-   *  can go in that time: then the look says so, here as for a new agent's start ([newAgents]). */
+  /** Who is signed in to the account [id]. What its engine said stands for a minute, an unknown up to half an hour
+   *  (accounts/identity.ts), and its folder can go in that time: then the look says so, here as for a new agent's start
+   *  ([newAgents]). */
   const identityOf = (id: string): Identity =>
     store.isThere(id) ? seen.get(id)?.identity ?? { state: 'unknown' } : { state: 'missing' }
 
