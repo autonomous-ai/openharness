@@ -2020,18 +2020,21 @@ describe('an agent that stops at its limit', () => {
         expect(ends()).toEqual(['account_switch_claude_tap_done'])
       })
 
-      it.each<[string, string, () => void]>([
-        ['refused', 'refused', () => { doing = { ...IDLE, state: 'draft' } }],
-        ['went back', 'went_back', () => { instead = [async () => { moves(join(places(), 'work')); return { ran: 'old', sessionId: SESSION } }] }],
-        ['the lab refused it', 'server_refused', () => {
+      // And by why it was refused, the same names on every engine and for whoever asked (#5993).
+      it.each<[string, string, string, () => void]>([
+        ['refused', 'refused', 'draft', () => { doing = { ...IDLE, state: 'draft' } }],
+        ['refused for nothing read', 'refused', 'not_ready', () => { doing = { ...IDLE, state: 'unknown' } }],
+        ['went back', 'went_back', 'went_back', () => { instead = [async () => { moves(join(places(), 'work')); return { ran: 'old', sessionId: SESSION } }] }],
+        ['the lab refused it', 'server_refused', 'lab_refused', () => {
           instead = [async () => { moves(join(places(), 'spare')); doing = { state: 'asks', dialog: 'account', commands: 0 }; return { ran: 'new', sessionId: SESSION } }]
         }],
-      ])('as it %s', async (_, end, happens) => {
+      ])('as it %s', async (_, end, why, happens) => {
         const id = await offeredOne()
         happens()
         await pick({ stop: id, action: 'switch', to: idOf('spare') })
-        await soon(() => expect(last()).toMatchObject({ show: 'refused' }))
-        await soon(() => expect(ends()).toEqual([`account_switch_claude_tap_${end}`]))
+        await soon(() => expect(last()).toMatchObject({ show: 'refused', why }))
+        await soon(() => expect(ends()).toEqual([`account_switch_claude_tap_${end}`, `account_switch_refused_${why}`]))
+        for (const metric of ends()) expect(PRODUCT_USAGE_ACCOUNT_METRICS).toContain(metric)
       })
 
       it('a second tap while it is under way, a stale one and a Wait count nothing', async () => {
