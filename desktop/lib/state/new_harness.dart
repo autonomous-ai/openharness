@@ -1360,8 +1360,21 @@ class NewHarnessController extends ChangeNotifier {
 
   void _accountsChanged() {
     if (_disposed || locked) return;
+    // An account added since the folders were read, here or from another computer, has no folder here yet: they are
+    // read again, once for each account the last read was not asked for, as Account opens or while it is.
+    if (_profilesLoaded && !_profilesFor.containsAll(_codexAccountIds)) {
+      _profilesMachine = null;
+    }
     _refresh();
   }
+
+  /// The ids of the computer's added Codex accounts, as its accounts say them.
+  Set<String> get _codexAccountIds => {
+    for (final engine in app.accounts.of(_machineId))
+      if (engine.engine == AccountEngine.codex)
+        for (final account in engine.accounts)
+          if (!account.isDefault) account.id,
+  };
 
   NewHarnessDraft get draft => NewHarnessDraft(
     machineId: _machineId,
@@ -2608,6 +2621,9 @@ class NewHarnessController extends ChangeNotifier {
   }
 
   List<LocalCodexProfile> _profiles = const [];
+
+  /// The accounts there were as [_profiles] were asked for.
+  Set<String> _profilesFor = const {};
   bool _profilesLoaded = false;
   String? _profilesMachine;
   int _profileRevision = 0;
@@ -2633,6 +2649,7 @@ class NewHarnessController extends ChangeNotifier {
         revision == _profileRevision &&
         request == _profileRequest;
     _profilesMachine = machine;
+    final accounts = _codexAccountIds;
     loadingProfiles = true;
     _profilesLoaded = false;
     error = null;
@@ -2652,6 +2669,7 @@ class NewHarnessController extends ChangeNotifier {
         for (final raw in result['profiles'] as List? ?? const [])
           LocalCodexProfile.fromJson(Map<String, dynamic>.from(raw as Map)),
       ];
+      _profilesFor = accounts;
       _profilesLoaded = true;
     } catch (_) {
       if (current() && field == NewHarnessField.profile) {
