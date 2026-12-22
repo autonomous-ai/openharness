@@ -668,7 +668,8 @@ picked by its name, or with none the one Settings ▸ Accounts starts new agents
 on, or `System default`. A tap opens `showNewAgentChooser`, titled `Account`:
 `System default` first, then that computer's Codex accounts by name in the
 Accounts page's order, `✓` on the current one. One nobody can use is greyed with
-why (`Not signed in`, `Folder not found`) and takes no tap. No row and no line
+why (`Not signed in`, `Folder not found`) and takes no tap. One the person paused
+says `Paused` under its name, and is picked as any other (#5904). No row and no line
 shows a folder: each account's folder comes from that computer's
 `codex_profiles_list` by the account's id, and goes only into Start's
 `codexHome`. Under the row, in error ink: a pick signed out or removed since
@@ -1117,11 +1118,12 @@ No folder anywhere, not even as a row's detail, and no way to link or refresh on
 alone. An added account whose folder the computer doesn't list is not offered. With none picked, the row
 names the account new agents start on there. An account no agent can start on stays in the list, its icon
 and name muted and not pickable, with why after its name in the Models menu's words: `Not signed in`, or
-`Folder not found`. A pick that stops being usable before Create or Start blocks it and says why: `Not
-signed in. Choose an account.` Accounts that did not load offer `Try again`: New Harness's list ends with it,
-New agent's field has it under `Could not load accounts.` A computer whose Harness CLI predates picking
-offers `System default` alone and says `Update Harness CLI on <computer> to choose an account.`, in New
-Harness's list and in place of New agent's field.
+`Folder not found`. An account the person paused is offered and picked as any other, with `Paused` after
+its name (#5904), and Change agent's row for it says `Paused` before its usage. A pick that stops being
+usable before Create or Start blocks it and says why: `Not signed in. Choose an account.` Accounts that did
+not load offer `Try again`: New Harness's list ends with it, New agent's field has it under `Could not load
+accounts.` A computer whose Harness CLI predates picking offers `System default` alone and says `Update
+Harness CLI on <computer> to choose an account.`, in New Harness's list and in place of New agent's field.
 
 **Welcome and New Tab hierarchy** — creation is primary. Show at most six rows
 under “Recent harnesses”, separated from creation controls by 56 points. Use

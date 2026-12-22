@@ -1623,7 +1623,7 @@ class _Gallery extends StatelessWidget {
           section(
             'models-accounts',
             'Models\' accounts: from a pane\'s chip, and alone, for new agents; '
-                'New Harness\'s Codex Account list, one account signed out',
+                'New Harness\'s Codex Account list, one account signed out and one paused',
             [
               for (final pane in const [
                 (machineId: 'm', agentId: 'builder'),
@@ -2250,7 +2250,7 @@ class _CodexAccountsDaemon extends WsConn {
     Map<String, dynamic> payload = const {},
     Duration timeout = const Duration(seconds: 20),
   }) async => switch (type) {
-    // Lab is signed out: there, greyed, with why.
+    // Lab is signed out: there, greyed, with why. Personal is paused: picked as any other, and says so.
     'accounts_list' => {
       'engines': [
         {
@@ -2262,6 +2262,7 @@ class _CodexAccountsDaemon extends WsConn {
                 'id': row['id'],
                 'name': row['label'],
                 'state': row['id'] == 'lab' ? 'out' : 'in',
+                if (row['id'] == 'personal') 'paused': true,
               },
           ],
           'newAgents': 'codex-default',
