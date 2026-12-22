@@ -986,8 +986,8 @@ export function createSwitcher(deps: SwitchDeps): {
     if (entries.length) deps.cooled(entries)
   }
 
-  /** The next account, asked afresh before it is taken, and the one after it when that shows it spent or signed out. `spent`:
-   *  the limits those readings show. None that is being added: its folder may still be taken away. */
+  /** The next account, asked afresh before it is taken, and the next of the others when that shows it spent, down to its last
+   *  1%, or signed out. `spent`: the limits those readings show. None that is being added: its folder may still be taken away. */
   async function choose(engine: AccountEngine, from: Whose): Promise<{ next: ReturnType<typeof nextAccount>; spent: Cooldown[] }> {
     const candidates = await Promise.all(store.list(engine).filter(({ id, adding }) => !adding && !deps.leaving(id)).map(async (account): Promise<Candidate> => {
       const identity = await who(account)
