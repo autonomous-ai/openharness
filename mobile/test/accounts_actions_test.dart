@@ -271,9 +271,12 @@ void main() {
     await openAccounts(tester, rig.app);
     final button = tester.getSemantics(on('m', find.text('Sign in')));
 
-    tester.binding.pipelineOwner.semanticsOwner!.performAction(
-      button.id,
-      SemanticsAction.tap,
+    tester.binding.performSemanticsAction(
+      SemanticsActionEvent(
+        type: SemanticsAction.tap,
+        nodeId: button.id,
+        viewId: tester.view.viewId,
+      ),
     );
     await frames(tester);
     expect(find.text('Rename'), findsNothing);
