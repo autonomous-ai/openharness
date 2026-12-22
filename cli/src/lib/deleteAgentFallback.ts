@@ -104,11 +104,12 @@ export async function terminateDeletedAgent(
     catch (err) { return { state: 'unknown', reason: errorKind(err) } }
   }
   // An unknown is checked again at once (#5972: a slow `ps` once failed an account switch with no signal sent): the
-  // process table shares its read in flight, so the next check reads after it ends.
+  // process table shares its read in flight, so the next check reads after it ends. A revoked stop checks no more: it
+  // waits only for the check in flight, as before #5972.
   const check = async (): Promise<RuntimeCheck> => {
     const started = performance.now()
     let result = await checkOnce()
-    for (let checks = 1; result.state === 'unknown' && checks < STOP_CHECKS; checks++) {
+    for (let checks = 1; result.state === 'unknown' && checks < STOP_CHECKS && deps.current?.() !== false; checks++) {
       const left = STOP_CHECK_DEADLINE_MS - (performance.now() - started)
       if (left <= 0) break
       let timer: ReturnType<typeof setTimeout> | undefined
@@ -191,7 +192,8 @@ export async function terminateDeletedAgent(
   while (!engineGone && waited < killGraceMs) {
     await deps.sleep(POLL_MS)
     waited += POLL_MS
-    const current = await check()
+    // Once: an unknown is not gone, and the next poll asks again. Checked again, it would hold the grace up to 7 s a poll.
+    const current = await checkOnce()
     if (deps.current?.() === false) return 'not-ours'
     engineGone = current.state === 'gone'
   }
