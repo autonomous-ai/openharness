@@ -247,9 +247,12 @@ export function createLaunchRequests({ receipts, createAgent, prepareCreate, pre
   /** The Claude Code home a create launches in, whoever asked: one this machine lists, else System default (null), said in a
    *  line that names no folder. `refused` for one under Harness's own `claude-profiles`, there or not: an old Desktop's "Add
    *  Claude account" names one and creates an agent in it to `/login`, which on System default would replace System
-   *  default's sign-in (#5896). */
-  const claudeHomeFor = (claudeHome: string): string | null | 'refused' => {
-    if (!claudeHomeListed || claudeHomeListed(claudeHome)) return claudeHome
+   *  default's sign-in (#5896). `refused` too for one on a drive that does not answer, as Codex's is: the list's look is
+   *  synchronous, so its drive is asked first. */
+  const claudeHomeFor = async (claudeHome: string): Promise<string | null | 'refused'> => {
+    if (!claudeHomeListed) return claudeHome
+    if (await folderNotAnswering(claudeHome)) return 'refused'
+    if (claudeHomeListed(claudeHome)) return claudeHome
     if (underHarnessProfiles?.(claudeHome)) return 'refused'
     console.log('[launch] claude home not listed · System default')
     return null
@@ -259,7 +262,7 @@ export function createLaunchRequests({ receipts, createAgent, prepareCreate, pre
    *  create gets, else null. */
   const homesAgain = async (input: CreateInput, ownerApp: boolean): Promise<{ error: string; detail: string } | null> => {
     if (input.claudeHome) {
-      const found = claudeHomeFor(input.claudeHome)
+      const found = await claudeHomeFor(input.claudeHome)
       if (found === 'refused') return CLAUDE_HOME_REFUSED
       if (found === null) delete input.claudeHome
     }
@@ -512,9 +515,9 @@ export function createLaunchRequests({ receipts, createAgent, prepareCreate, pre
       return
     }
     // One this machine does not list starts on System default, whoever asks, as Codex's does, but for one under Harness's own
-    // `claude-profiles` (claudeHomeFor).
+    // `claude-profiles` or on a drive that does not answer (claudeHomeFor).
     if (claudeHome) {
-      const found = claudeHomeFor(claudeHome)
+      const found = await claudeHomeFor(claudeHome)
       if (found === 'refused') { reply(CLAUDE_HOME_REFUSED); return }
       claudeHome = found
     }
