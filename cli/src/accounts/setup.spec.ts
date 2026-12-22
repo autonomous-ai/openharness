@@ -552,6 +552,16 @@ describe('links in System default', () => {
     expect(readdirSync(join(home, 'skills'))).toEqual(['ship'])
   })
 
+  it('a link to another account\'s folder, or into one, brings nothing: its login is in there', async () => {
+    const other = join(root, 'accounts', '2')
+    put('.credentials.json', 'made-up', other)
+    put('style.md', 'Theirs.', join(other, 'rules'))
+    linkFolder(other, join(source, 'agents'))
+    linkFolder(join(other, 'rules'), join(source, 'rules'))
+    expect(await prepare({ homes: [home, other] })).toEqual({ changed: 0, left: 0 })
+    expect(setupIn(home)).toEqual([])
+  })
+
   it('a link to what stays behind there brings it under no other name', async () => {
     put('.credentials.json', 'made-up')
     put('projects/-made-up/a.jsonl', 'made-up')
@@ -563,6 +573,26 @@ describe('links in System default', () => {
     expect(await prepare()).toEqual({ changed: 2, left: 0 })
     expect(readdirSync(join(home, 'skills'))).toEqual(['agents'])
     expect(there('skills/agents/tester.md')).toBe('Test it.')
+  })
+})
+
+// Two homes in one folder would be one sign-in, and a move of one's conversations would take the other's (#5900).
+describe('an account\'s folder that is in another, or holds one', () => {
+  it('is set up never, and says so once: System default\'s, another account\'s or Harness\'s data folder', async () => {
+    put('skills/ship/SKILL.md', 'Ship it.')
+    const other = join(root, 'accounts', '2')
+    mkdirSync(other)
+    linkFolder(other, join(root, 'accounts', 'same'))
+    const homes = [join(source, 'inside'), root, join(dataDir, 'accounts', '3'), join(root, 'accounts', 'same'), source]
+    for (const folder of homes) mkdirSync(folder, { recursive: true })
+    for (const [index, folder] of homes.entries()) {
+      expect(await prepare({ homes: [folder, other] }, account({ id: `000000000000000${index}`, home: folder }))).toEqual({ changed: 0, left: 1 })
+    }
+    expect([existsSync(join(source, 'inside', 'skills')), existsSync(join(root, 'skills')), existsSync(join(dataDir, 'accounts', '3', 'skills'))])
+      .toEqual([false, false, false])
+    await prepare({ homes: [source, other] }, account({ id: '0000000000000004', home: source }))
+    expect(logged.filter((line) => line.includes('refused'))).toHaveLength(homes.length)
+    expect(logged.join('\n')).not.toContain(root)
   })
 })
 

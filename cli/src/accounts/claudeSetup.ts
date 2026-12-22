@@ -40,7 +40,7 @@ const RUNTIME = new Set(['active-time.json',
  */
 const OWN_NAME = /^(?:\.|daemon|agent-memory)|auth|credential|token/i
 /** A saved or half-written copy of a file, which can hold keys gone from the file itself. */
-export const SAVED_COPY = /\.(?:bak|backup|orig|old)\d*(?:[-_ ~][^.]*)?(?:\.[\d\-_:tz]+)*$|\.tmp$|~$|\.tmp\.(?:[0-9a-f]{8}|\d+\.[0-9a-f]{12})$|\.json\.(?:bak|backup|orig|old)\d*(?:\.[^.]+)*$|\.(?:bak|backup|orig|old)\d*\.(?:json[5cl]?|ya?ml|toml|txt|ini|env|conf|cfg|xml|plist|db|sqlite3?)$| (?:- )?copy(?: \d+| \(\d+\))?\.(?:json[5cl]?|ya?ml|toml|txt|ini|env|conf|cfg|xml|plist|db|sqlite3?)$/
+const SAVED_COPY = /\.(?:bak|backup|orig|old)\d*(?:[-_ ~][^.]*)?(?:\.[\d\-_:tz]+)*$|\.tmp$|~$|\.tmp\.(?:[0-9a-f]{8}|\d+\.[0-9a-f]{12})$|\.json\.(?:bak|backup|orig|old)\d*(?:\.[^.]+)*$|\.(?:bak|backup|orig|old)\d*\.(?:json[5cl]?|ya?ml|toml|txt|ini|env|conf|cfg|xml|plist|db|sqlite3?)$| (?:- )?copy(?: \d+| \(\d+\))?\.(?:json[5cl]?|ya?ml|toml|txt|ini|env|conf|cfg|xml|plist|db|sqlite3?)$/
 /** The person's own memory, read where it is, so it is theirs as it changes. */
 const MEMORY = '@~/.claude/CLAUDE.md\n'
 /** What an earlier release merged in `plugins/`, which is linked now. */

@@ -35,17 +35,17 @@ const here = (): string => readFileSync(join(home, 'config.toml'), 'utf8')
 const settings = () => parse(here())
 const record = (): string => readFileSync(join(dataDir, 'accounts-setup', '0123456789abcdef.json'), 'utf8')
 
-// Only the sign-in and Codex's runtime state are the account's own: every other folder of System default is that folder,
-// linked, so an install, an update or a rule approved there is one here at once, and nothing is copied (#5900).
+// The folders of the person's setup are System default's, linked, so an install, an update or a rule approved there is one
+// here at once; anything not named stays the account's own, its sign-in with it (#5900).
 describe('Codex\'s folders', () => {
   const recordFile = () => join(dataDir, 'accounts-setup', '0123456789abcdef.json')
   /** What [folder] holds besides the conversations, which the history step links (codexHistory.ts). */
-  const setupIn = (folder: string): string[] => readdirSync(folder).filter((name) => !['sessions', 'archived_sessions'].includes(name)).sort()
+  const setupIn = (folder: string): string[] => readdirSync(folder).filter((name) => !['sessions', 'archived_sessions', 'thread-writer-locks'].includes(name)).sort()
   const isLink = (path: string): boolean => lstatSync(join(home, path)).isSymbolicLink()
 
   it('each comes as a link to System default\'s, with no file copied, and what is new there is here at once', async () => {
     const folders = ['skills', 'rules', 'agents', 'plugins', 'memories', 'memories_v2', 'memories_extensions', 'themes', 'pets', 'avatars',
-      'worktrees', 'prompts', 'a-tool-of-theirs']
+      'worktrees', 'prompts']
     for (const folder of folders) put(`${folder}/a.md`, 'Theirs.')
     expect(await prepare()).toEqual({ changed: folders.length, left: 0 })
     for (const folder of folders) expect(realpathSync(join(home, folder))).toBe(realpathSync(join(source, folder)))
@@ -55,24 +55,25 @@ describe('Codex\'s folders', () => {
     expect(await prepare()).toEqual({ changed: 0, left: 0 })
   })
 
-  it('a file at the top comes as a copy, and a saved or half-written copy of one does not', async () => {
-    const files = ['AGENTS.md', 'AGENTS.override.md', 'environments.toml', 'managed_config.toml']
+  it('their instructions at the top come as copies, and a saved or half-written copy of them does not', async () => {
+    const files = ['AGENTS.md', 'AGENTS.override.md']
     for (const file of files) put(file, `${file} of theirs`)
-    for (const copy of ['AGENTS.md.bak', 'environments.toml.tmp', 'managed_config.old.toml', 'AGENTS copy.md~']) put(copy, 'made-up')
+    for (const copy of ['AGENTS.md.bak', 'AGENTS.override.md.tmp', 'AGENTS copy.md~']) put(copy, 'made-up')
     expect(await prepare()).toEqual({ changed: files.length, left: 0 })
     expect(setupIn(home)).toEqual([...files].sort())
     for (const file of files) expect(lstatSync(join(home, file)).isFile()).toBe(true)
   })
 
-  it('its sign-in, runtime state, hidden names and any named for a sign-in stay the account\'s own: none of them comes', async () => {
-    for (const path of ['auth.json', 'auth.lock', 'auth.json.lock', 'secrets/codex_auth.age', '.credentials.json', 'mcp-oauth-locks/a',
-      'state_5.sqlite', 'state_5.sqlite-wal', 'state_5.sqlite-shm', 'logs_2.sqlite', 'db-backups/a', 'app-server-control/a', 'app-server-daemon/a',
-      'packages/a', 'ipc/a', 'proxy/a', 'tmp/a', '.tmp/a', 'thread-writer-locks/a.lock', 'rollout-migrations/a', 'shell_snapshots/a.sh', 'log/a.log',
-      'models_cache.json', 'cloud-config-bundle-cache.json', 'managed-config-team.json', 'version.json', 'installation_id', '.sandbox/a',
-      'sandbox-users.json', '.hidden/a', 'hooks.json', 'history.jsonl', 'session_index.jsonl', '.env', 'work.config.toml', 'oauth-cache/a',
-      'my-token.json', 'model-picker-usage.json']) put(path, 'made-up')
+  it('anything not named stays the account\'s own, counted once: its sign-in, Codex\'s state, another tool\'s folder', async () => {
+    const paths = ['auth.json', 'secrets/a', 'state_5.sqlite', 'app-server-daemon/a', 'shell_snapshots/a.sh', 'models_cache.json',
+      'installation_id', 'hooks.json', 'history.jsonl', '.env', 'work.config.toml', 'environments.toml', 'managed_config.toml',
+      'a-tool-of-theirs/a.md', 'a-later-codex.json']
+    for (const path of paths) put(path, 'made-up')
+    expect(await prepare()).toEqual({ changed: 0, left: 0 })
     expect(await prepare()).toEqual({ changed: 0, left: 0 })
     expect(setupIn(home)).toEqual([])
+    expect(logged.filter((line) => line.includes('stays the account\'s own'))).toEqual([`[accounts] codex setup · stays the account's own: ${paths.length}`])
+    expect(logged.join('\n')).not.toMatch(/auth|secrets|environments/)
   })
 
   it('a folder an earlier release copied makes way for the link, with Harness\'s rule and Codex\'s own skills that each home had', async () => {
@@ -244,6 +245,15 @@ describe('what stays behind', () => {
     ].join('\n'))
     expect(await prepare()).toEqual({ changed: 2, left: 0 })
     expect(settings()).toEqual({ model: 'a', features: { memories: true } })
+  })
+
+  // A local provider and an enterprise's managed sign-in are the account's to name; the resume check is a ChatGPT account's.
+  it('the local provider, the managed sign-in for connections and the check of a resume\'s account', async () => {
+    theirs([
+      'oss_provider = "ollama"', 'mcp_enterprise_managed_auth = true', 'model = "a"', '[features]', 'cli_resume_account_check = true',
+    ].join('\n'))
+    expect(await prepare()).toEqual({ changed: 1, left: 0 })
+    expect(settings()).toEqual({ model: 'a' })
   })
 
   it('the person\'s own openharness marketplace does arrive', async () => {

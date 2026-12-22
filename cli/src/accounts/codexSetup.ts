@@ -1,10 +1,11 @@
 /**
- * What of the person's Codex setup comes to an account's folder (setup.ts): all of it but the sign-in and what Codex keeps
- * of each folder's own as it runs (#5900). Every other folder of System default's is that folder, linked, so a rule approved,
- * a skill installed or an update is in every account at once; a file at the top is a copy; config.toml comes by key, the
- * tables in a table each as one. Nothing comes that takes Codex off the account's sign-in or to another folder, and what
- * Harness writes into each folder itself doesn't either. The conversations, `sessions` and `archived_sessions`, are linked
- * by the history step (codexHistory.ts), which first moves what the account has there.
+ * What of the person's Codex setup comes to an account's folder (setup.ts), by its name alone (#5900): the folders of their
+ * setup, linked to System default's (a junction on Windows), so a rule approved, a skill installed or an update is in every
+ * account at once; their instructions at the top, as copies; and config.toml by key, the tables in a table each as one.
+ * Anything else stays the account's own: its sign-in, what Codex keeps of each folder as it runs, a folder another tool
+ * keeps there, and whatever a later Codex adds. So no name of a sign-in is known here, and none comes by a name not
+ * looked at. The conversations and their writer locks are linked by the history step (codexHistory.ts), which first moves
+ * what the account has there. Nothing comes either that takes Codex off the account's sign-in or to another folder.
  *
  * The account's config.toml is edited as text, as engines/kit/hookReview.ts edits it: only what Harness wrote there is
  * replaced, and every other line stays as it is.
@@ -14,7 +15,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { parse as parseToml, stringify } from 'smol-toml'
 import { DIAL_PLUGIN_ID } from '../devices/dialSkill.js'
 import { headers, structure } from '../engines/kit/hookReview.js'
-import { holdsKey, isConnection, SAVED_COPY } from './claudeSetup.js'
+import { holdsKey, isConnection } from './claudeSetup.js'
 import { CODEX_HISTORY_FOLDERS } from './codexHistory.js'
 import type { EngineSetup, MergedFile, OpenFile, SetupFolders } from './setup.js'
 
@@ -25,32 +26,12 @@ interface Span { start: number; end: number }
 /** A header and its fields; or, with no path, the fields above the first header. */
 interface Block extends Span { path: readonly string[] }
 
-/**
- * What Codex keeps of each folder's own as it runs. Linked, it would be every account's: one sign-in for all of them, and
- * two accounts' agents in one daemon and one database (app-server-transport/src/transport/mod.rs). By its reason:
- * - the sign-in, and the locks Codex takes to renew it;
- * - the databases (`*.sqlite` below) and their backups, the daemon's folders, the writer locks and the shell snapshots;
- * - what is keyed to the sign-in or to this folder: the models' cache, the cloud's configuration, the version check, the
- *   installation's id;
- * - `hooks.json`, which Harness writes in each folder at each start;
- * - the prompts typed and the threads' names: files, which Windows can't link, and Codex rewrites the names by a rename;
- * - `.env`, which can hold a key;
- * - the conversations, which the history step links (codexHistory.ts).
- */
-const RUNTIME = new Set(['auth.json', 'auth.lock', 'auth.json.lock', 'secrets', 'mcp-oauth-locks',
-  'db-backups', 'app-server-control', 'app-server-daemon', 'packages', 'ipc', 'proxy', 'tmp', 'thread-writer-locks', 'rollout-migrations',
-  'shell_snapshots', 'log', 'models_cache.json', 'cloud-config-bundle-cache.json', 'version.json', 'installation_id',
-  'hooks.json', 'history.jsonl', 'session_index.jsonl', ...CODEX_HISTORY_FOLDERS])
-/**
- * Codex's own too: hidden (`.env`, `.credentials.json`, `.tmp` and the sandbox's), a database with its journal, a managed
- * configuration a server sent, the pickers' usage, the Windows sandbox's files, a profile's own config (`<profile>.config.toml`,
- * which can name another provider: Harness never picks a profile), and anything named for a sign-in, so one a later Codex
- * adds stays with its account without being listed here.
- */
-const OWN_NAME = /^\.|\.sqlite(?:-wal|-shm|-journal)?$|^managed-config-.*\.json$|usage|sandbox|.\.config\.toml$|auth|credential|token/i
-
-/** Lowercase: on a disk that ignores case, `Auth.JSON` is auth.json. */
-const isOwn = (name: string): boolean => RUNTIME.has(name.toLowerCase()) || OWN_NAME.test(name)
+/** The folders of the person's setup: skills, the rules they approved, agents, plugins, memories, looks, worktrees, and the
+ *  prompts an older Codex reads. */
+const LINKED = new Set(['skills', 'rules', 'agents', 'plugins', 'memories', 'memories_v2', 'memories_extensions', 'themes', 'pets',
+  'avatars', 'worktrees', 'prompts'])
+/** Their instructions. `environments.toml` can hold a bearer token, and Codex 0.175 reads no `managed_config.toml` there. */
+const COPIED = new Set(['AGENTS.md', 'AGENTS.override.md'])
 
 /** What Harness and Codex write in each folder of a folder that an earlier release copied and that is linked now: Harness's
  *  own rules (engines/codex/hookContract.ts), and the skills Codex puts there at its start. No change of the account's. */
@@ -59,10 +40,11 @@ const WRITTEN_IN_EACH = /^rules\/harness\.rules$|^skills\/\.system\//
 /** What names another provider, address, sign-in or place for Codex's records than the account's own. A provider that
  *  nothing names does nothing, so none comes. `profile` picks one of `profiles`, whose provider can be another. `log_dir`
  *  would put every account's logs database in one place (core/src/config/mod.rs). */
-const ELSEWHERE = /^(?:profile|model_providers?|sqlite_home|log_dir)$|_base_url$|^forced_|_credentials_store$|^experimental_thread_store/
-/** Features that rewrite rollouts in `sessions`, which is every account's, checking only their own folder's writer locks:
- *  an agent of another account that writes the same one meanwhile would lose what it wrote. Off by default (0.175.0). */
-const REWRITES_ROLLOUTS = new Set(['local_thread_store_compression', 'background_paginated_rollout_migration'])
+const ELSEWHERE = /^(?:profile|model_providers?|oss_provider|sqlite_home|log_dir|mcp_enterprise_managed_auth)$|_base_url$|^forced_|_credentials_store$|^experimental_thread_store/
+/** Features each account keeps as it has them. Two rewrite rollouts in `sessions`, which is every account's, checking only
+ *  their own folder's writer locks; off by default (0.175.0). The third makes a resume refuse a conversation another
+ *  ChatGPT account began, which a switch is: it is never forced either way. */
+const FEATURES_APART = new Set(['local_thread_store_compression', 'background_paginated_rollout_migration', 'cli_resume_account_check'])
 /** Chosen from the provider's models. */
 const OF_ITS_PROVIDER = /^(?:review_)?model/
 /** They name a file, from config.toml's own folder when the path is not whole. Codex doesn't start without some. */
@@ -99,13 +81,10 @@ const config: MergedFile = {
 
 export const codexSetup: EngineSetup = {
   copied: [],
-  shared: {
-    folder: (name) => !isOwn(name),
-    // config.toml is merged by key: Codex replaces a linked one's target, and a sign-in of the person's in it must not come.
-    file: (name) => !isOwn(name) && !SAVED_COPY.test(name.toLowerCase()),
-  },
+  shared: { folder: (name) => LINKED.has(name), file: (name) => COPIED.has(name) },
   writtenInEach: (path) => WRITTEN_IN_EACH.test(path),
-  stays: () => false,
+  // The history step's (codexHistory.ts), which links them: no setup's to count.
+  stays: (path) => (CODEX_HISTORY_FOLDERS as readonly string[]).includes(path),
   merged: [config],
 }
 
@@ -113,7 +92,7 @@ export const codexSetup: EngineSetup = {
  *  person's choice, not the sign-in's (#5900). */
 function staysBehind([outer, inner]: Path, value: unknown): boolean {
   return ELSEWHERE.test(outer)
-    || outer === 'features' && inner !== undefined && REWRITES_ROLLOUTS.has(inner)
+    || outer === 'features' && inner !== undefined && FEATURES_APART.has(inner)
     || outer === 'hooks' && inner === 'state'
     || outer === 'profiles' && isTable(value) && Object.keys(value).some((name) => ELSEWHERE.test(name))
     || outer === 'plugins' && inner === DIAL_PLUGIN_ID
