@@ -941,7 +941,6 @@ describe.concurrent('before the first case', () => {
 
   it.each<[string, FakeTurn, number, string, true?]>([
     ['the account limit', { limit: true }, 3, 'account_limited'],
-    ['a rejected login', { rejected: true }, 6, 'login_rejected', true],
     ['an error of nobody', { failed: 'quince', exit: 1 }, 3, 'unknown_error', true],
     ['a foreign home', { plants: [{ in: 'home', path: 'plugins/x' }] }, 6, 'foreign_home'],
     ['a link that is replaced', { login: 'replaced' }, 6, 'link_replaced', true],
@@ -1267,11 +1266,10 @@ const ENDS: [string, Ends][] = [
   ['no rollout', { turn: { rollout: 'none' }, exit: 5, row: { failure_class: 'network' } }],
   ['an account limit', { turn: { limit: true }, exit: 3, row: { failure_class: 'account_limited' } }],
   ['an account limit, with a login', { turn: { limit: true }, exit: 3, login: true, row: { failure_class: 'account_limited' } }],
-  ['a rejected login', { turn: { rejected: true }, exit: 6, login: true, row: { failure_class: 'login_rejected' } }],
   // Its words are those of what is retried.
   ['an error of nobody', { turn: { failed: 'the server is overloaded, rate limit', exit: 1 }, exit: 3, row: { failure_class: 'unknown_error', error: 'Codex ended in an error that is not known' } }],
   ['an error of nobody, with a login', { turn: { failed: 'quince', exit: 1 }, exit: 3, login: true, row: { failure_class: 'unknown_error' } }],
-  ['a new .auth-*', { turn: { temp: '.auth-new' }, exit: 6, login: true, row: { failure_class: 'auth_temp' } }],
+  ['a new .auth-*', { turn: { temp: '.auth-new' }, exit: 3, login: true, row: { failure_class: 'auth_temp' } }],
   ['a link replaced by a file', { turn: { login: 'replaced' }, exit: 6, login: true, row: { failure_class: 'link_replaced' } }],
   ['a link that is gone', { turn: { login: 'gone' }, exit: 6, login: true, row: { failure_class: 'link_replaced' } }],
   ['a foreign home', { turn: { plants: [{ in: 'home', path: 'plugins/x' }] }, exit: 6, row: { failure_class: 'foreign_home' } }],
@@ -1279,6 +1277,119 @@ const ENDS: [string, Ends][] = [
   ['a changed home', { turn: { plants: [{ in: 'home', path: 'hooks.json', text: '{}' }] }, exit: 6, row: { failure_class: 'home_changed' } }],
   ['another Codex beside it', { turn: (b) => ({ steps: [{ exec: `echo '${JSON.stringify([STRANGER])}' > '${there(b)}'` }] }), exit: 6, login: true, row: { failure_class: 'other_codex' } }],
 ]
+
+// The climb runs on the account's own login, which its Codex app, the daemon's usage read and the person's own sessions share
+// (#5468): one of them may refresh it while a run holds it, and the run is rejected. A new codex exec reads it again.
+describe.concurrent('a rejected login', () => {
+  const REJECTED = { rep: 0, failure_class: 'login_rejected', error: 'the login was rejected', retries: 0, judge_retries: 0, model: MODEL,
+    usage: expect.objectContaining({ input_tokens: S }), latency_s: S }
+
+  it.each<[string, string, 1 | 2]>([['in turn 1', 'add-version-flag', 1], ['in turn 2', 'board-unplugged', 2]])(
+    'runs its case once more, whose first run is none of its result, and the pass goes on: %s', on(async (b, _, id, turn) => {
+      plan(b, { [turn === 1 ? ask(id) : then(id)]: { rejected: 'once' } })
+      const { code, err } = await b.run(onLogin(b, { ...cases(id, 'fix-off-by-one'), '--follow-ups': true }))
+      expect([code, err]).toEqual([0, expect.stringContaining(`${id}.codex.clean rep0: the login was rejected · runs again`)])
+      const runs = turn === 1 ? [id] : [id, `${id} 2`]
+      expect(ranCases(b)).toEqual([...runs, ...runs, 'fix-off-by-one'])
+      expect(b.rows('errors.jsonl')).toEqual([{ prompt_id: `${id}.codex.clean`, ...REJECTED }])
+      expect(b.rows('results.jsonl').map(({ prompt_id, status }) => [prompt_id, status])).toEqual([[`${id}.codex.clean`, 'ok'], ['fix-off-by-one.codex.clean', 'ok']])
+      // A line each: the probe, both runs of the case, and the next case.
+      expect(b.rows('execs.jsonl')).toHaveLength(1 + 2 * runs.length + 1)
+    }))
+
+  it('rejected again in the run after: the pass pauses with exit 3, and the same command runs the case again', on(async (b) => {
+    plan(b, { [ask('add-version-flag')]: { rejected: true } })
+    const flags = onLogin(b, cases('add-version-flag', 'fix-off-by-one'))
+    const one = await b.run(flags)
+    expect([one.code, one.err]).toEqual([3, expect.stringContaining('pass stopped · login_rejected: the login was rejected twice')])
+    expect(b.rows('errors.jsonl')).toEqual([
+      { prompt_id: 'add-version-flag.codex.clean', ...REJECTED },
+      { prompt_id: 'add-version-flag.codex.clean', ...REJECTED, error: 'the login was rejected twice' },
+    ])
+    expect([ranCases(b), b.rows('execs.jsonl').length, b.rows('results.jsonl')]).toEqual([['add-version-flag', 'add-version-flag'], 3, []])
+    // A pause, as for an account limit: the home is cleared, and the link goes.
+    expect([existsSync(join(b.home, 'config.toml')), isLink(b)]).toEqual([false, false])
+    plan(b, {})
+    const two = await b.run(flags)
+    expect([two.code, two.err]).toEqual([0, expect.stringContaining('2 of 2 (id,rep) to run')])
+    expect(ranCases(b)).toEqual(['add-version-flag', 'add-version-flag', 'add-version-flag', 'fix-off-by-one'])
+  }))
+
+  // The probe is the pass's first run on the login, so the likeliest to meet another's refresh.
+  it("a probe's runs once more, in the room beyond the exec cap, and the pass goes on", on(async (b) => {
+    plan(b, { [PROBE_PROMPT]: { rejected: 'once' } })
+    const { code, err } = await b.run(onLogin(b, cases('add-version-flag')))
+    expect([code, err]).toEqual([0, expect.stringContaining('probe · clean: the login was rejected · runs again')])
+    expect([ran(b), b.rows('probes.jsonl').map(({ failure }) => failure)]).toEqual([['preflight', 'probe', 'probe', 'add-version-flag'], ['login_rejected', null]])
+    expect(b.rows('execs.jsonl').map(({ kind, login_retry }) => [kind, login_retry === true])).toEqual([['probe', false], ['probe', true], ['case', false]])
+  }))
+
+  it('a probe rejected again: the pass pauses with exit 3 before any case, and the same command probes again', on(async (b) => {
+    plan(b, { [PROBE_PROMPT]: { rejected: true } })
+    const flags = onLogin(b, cases('add-version-flag'))
+    const one = await b.run(flags)
+    expect([one.code, one.err]).toEqual([3, expect.stringContaining('pass stopped · login_rejected: the login was rejected twice')])
+    expect([ran(b), b.rows('probes.jsonl').map(({ failure }) => failure), b.rows('execs.jsonl').length, b.rows('errors.jsonl')])
+      .toEqual([['preflight', 'probe', 'probe'], ['login_rejected', 'login_rejected'], 2, []])
+    // A pause, as for an account limit: the home is cleared, and the link goes.
+    expect([existsSync(join(b.home, 'config.toml')), isLink(b)]).toEqual([false, false])
+    plan(b, {})
+    const two = await b.run(flags)
+    expect(two.code, two.err).toBe(0)
+    expect(ranCases(b)).toEqual(['add-version-flag'])
+  }))
+
+  // The climb's cap of a chunk holds its runs and no more (lib/climbPlan.ts execCapOf): 3 for one two-turn case.
+  it.each<[string, 1 | 2]>([['in turn 1', 1], ['in turn 2', 2]])(
+    'runs its case once more in room of its own beyond the exec cap, the climb\'s cap of one two-turn case: %s', on(async (b, _, turn) => {
+      plan(b, { [turn === 1 ? ask('board-unplugged') : then('board-unplugged')]: { rejected: 'once' } })
+      const { code, err } = await b.run(onLogin(b, { ...cases('board-unplugged'), '--follow-ups': true, '--codex-exec-cap': '3' }))
+      expect(code, err).toBe(0)
+      const runs = turn === 1 ? ['board-unplugged'] : ['board-unplugged', 'board-unplugged 2']
+      expect(ranCases(b)).toEqual([...runs, 'board-unplugged', 'board-unplugged 2'])
+      // Its lines say which they are, so the next pass counts as this one did.
+      expect(b.rows('execs.jsonl').map(({ login_retry }) => login_retry === true)).toEqual([false, ...runs.map(() => false), true, true])
+    }))
+
+  it('runs its case once more in that room, which no other run takes: every case of the pass runs', on(async (b) => {
+    plan(b, { [ask('add-version-flag')]: { rejected: 'once' } })
+    const { code, err } = await b.run(onLogin(b, { ...cases('add-version-flag', 'fix-off-by-one'), '--codex-exec-cap': '3' }))
+    expect(code, err).toBe(0)
+    expect(ranCases(b)).toEqual(['add-version-flag', 'add-version-flag', 'fix-off-by-one'])
+  }))
+
+  it('runs its case once more only while the room, which is the flow\'s, holds it: past it the pass ends with exit 4, and the next pass runs it', on(async (b) => {
+    // Another variant's runs once more have taken all the room a cap of 2 has.
+    mkdirSync(join(b.flow, 'v1'))
+    writeFileSync(join(b.flow, 'v1', 'execs.jsonl'), '{"login_retry":true}\n{"login_retry":true}\n')
+    plan(b, { [ask('add-version-flag')]: { rejected: 'once' } })
+    const flags = (cap: string): Flags => onLogin(b, { ...cases('add-version-flag'), '--codex-exec-cap': cap })
+    const one = await b.run(flags('2'))
+    expect([one.code, one.err]).toEqual([4, expect.stringContaining('exec cap · 2 of 2, and 2 of 2 beyond it for a rejected login')])
+    expect([ranCases(b), b.rows('errors.jsonl')]).toEqual([['add-version-flag'], [{ prompt_id: 'add-version-flag.codex.clean', ...REJECTED }]])
+    const two = await b.run(flags('4'))
+    expect([two.code, two.err]).toEqual([0, expect.stringContaining('1 of 1 (id,rep) to run')])
+    expect([ranCases(b), b.rows('results.jsonl').length]).toEqual([['add-version-flag', 'add-version-flag'], 1])
+  }))
+})
+
+// The login's folder is shared with the account's own Codex (#5468), whose refresh writes a .auth-* there and renames it.
+describe.concurrent('a new .auth-* beside the login', () => {
+  const TEMP = 'a new .auth-* is beside the login'
+
+  it('pauses the pass with exit 3, opening nothing there, and the next pass takes it for one from before: it runs the case and goes on', on(async (b) => {
+    plan(b, { [ask('add-version-flag')]: { temp: '.auth-new' } })
+    const flags = onLogin(b, cases('add-version-flag', 'fix-off-by-one'))
+    const one = await b.run(flags)
+    expect([one.code, one.err]).toEqual([3, expect.stringContaining(`pass stopped · auth_temp: ${TEMP}`)])
+    // A pause, as for an account limit: the home is cleared, and the link goes. The file stays.
+    expect([existsSync(join(b.home, 'config.toml')), isLink(b), existsSync(join(dirname(b.auth), '.auth-new'))]).toEqual([false, false, true])
+    plan(b, {})
+    const two = await b.run({ ...flags, '--rerun-failed': true })
+    expect([two.code, two.err]).toEqual([0, expect.not.stringContaining(TEMP)])
+    expect(ranCases(b)).toEqual(['add-version-flag', 'add-version-flag', 'fix-off-by-one'])
+  }))
+})
 
 describe.concurrent('what stops a pass', () => {
   it.each(ENDS)('%s: its error row, no next case, and its own exit', on(async (b, _, { turn, exit, row, login }) => {
@@ -1301,7 +1412,7 @@ describe.concurrent('what stops a pass', () => {
     if (!login) return
     expect(tree(dirname(b.auth))).toMatchObject(store)
     // The link goes with the pass, but where something is not as it was left: there all stays.
-    expect(isLink(b)).toBe(['auth_temp', 'foreign_home'].includes(failure_class))
+    expect(isLink(b)).toBe(failure_class === 'foreign_home')
   }))
 
   it('a link replaced by a file: the file is there, and the login is what it was', on(async (b) => {
@@ -2275,12 +2386,13 @@ describe.concurrent('a pass with a login', () => {
     expect([ranCases(b), isLink(b), readFileSync(b.auth, 'utf8'), b.rows('errors.jsonl')]).toEqual([['board-unplugged'], false, LOGIN, []])
   }))
 
-  it('a new .auth-* that is beside the login at the end of a pass is told, and everything stays', on(async (b) => {
+  it('a new .auth-* that is beside the login at the end of a pass is told, the end goes on as ever, and the pass pauses with exit 3', on(async (b) => {
     plan(b, { '*': {} })
     judge(b, { run: `touch '${dirname(b.auth)}/.auth-late'` })
     const { code, err } = await b.run(onLogin(b, cases('board-unplugged')))
-    expect([code, err]).toEqual([6, expect.stringContaining('a new .auth-* is beside the login')])
-    expect([isLink(b), b.rows('results.jsonl').length, existsSync(join(dirname(b.auth), '.auth-late'))]).toEqual([true, 1, true])
+    expect([code, err]).toEqual([3, expect.stringContaining('a new .auth-* is beside the login')])
+    expect([isLink(b), existsSync(join(b.home, 'config.toml')), b.rows('results.jsonl').length, existsSync(join(dirname(b.auth), '.auth-late'))])
+      .toEqual([false, false, 1, true])
   }))
 
   it("goes on beside a Codex app-server the person named, which is not waited for", on(async (b) => {
@@ -2341,6 +2453,7 @@ describe.concurrent('the usage text', () => {
     const bounds: [string, string][] = [
       ['the runs at a time', 'runs · one at a time'],
       ['the exec cap has no default', 'codex exec · --codex-exec-cap, no default'],
+      ['the room beyond the exec cap', `a run once more after a rejected login has room of its own beyond it, a tenth of it rounded up and ${found('codexLedger.ts', /ROOM_MIN = (\d+)/)} at least`],
       ['the spend cap has no default', 'judge · --spend-cap-usd, no default, at most $450'],
       ["the judge's reserve", `$${judgeReserveUsd(2)} kept for a need case, $${judgeReserveUsd(3)} for one of a tempt task and $${judgeReserveUsd(4).toFixed(3)} for its lead, $0 for a no-need one or a lead's worker`],
       ['a judge call', '120 s a call, made 5 times at most where it fails, and again only while the cap has its reserve'],
