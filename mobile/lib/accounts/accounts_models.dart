@@ -4,8 +4,12 @@
 /// Nothing here throws on what a computer sent: it may run an older or a newer Harness, so what can't be read is left out.
 library;
 
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart' show immutable, listEquals;
 
+import '../e2ee/bytes.dart' show hexOf;
+import '../e2ee/primitives.dart' show sha256;
 import '../usage/usage_window.dart';
 
 enum AccountEngine {
@@ -325,6 +329,14 @@ class AccountUsage {
     return byTime > 0 || byTime == 0 && a.usedPercent > b.usedPercent;
   }
 }
+
+/// A profile (an engine account of a machine), as the CLI, the backend and
+/// this app all name it: the first 16 hex characters of
+/// sha256(`<machineId>:<engine>:<realpath>`), or `...:default` for the engine's
+/// default account. Same contract as the CLI's `profileId`, and the Desktop's.
+String swarmProfileId(String machineId, String engine, String pathOrDefault) =>
+    hexOf(sha256(utf8.encode('$machineId:$engine:$pathOrDefault')))
+        .substring(0, 16);
 
 /// One account folder of a computer. Its email, organization and plan are not read: the phone shows none.
 class EngineAccount {

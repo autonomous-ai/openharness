@@ -109,7 +109,8 @@ class AccountsController extends ChangeNotifier {
   /// The accounts' page is open, with the app in front.
   bool _isOpen = false;
 
-  /// The open forms for a new agent and agents' menus, each with the computer whose accounts it shows.
+  /// The open forms for a new agent, agents' menus, Find and All harnesses, each with the computer whose accounts it
+  /// shows.
   final _forms = <Object, String>{};
 
   /// The id of an add that has not answered an account yet, so that asking again goes on with the same folder.
@@ -166,6 +167,19 @@ class AccountsController extends ChangeNotifier {
   Future<void> openFor(Object form, String machineId) {
     _forms[form] = machineId;
     return _readList(machineId);
+  }
+
+  /// How old a list may be for Find and All harnesses: they open often, and a computer reads its sign-ins and usage for
+  /// each list.
+  static const _namesKept = Duration(minutes: 1);
+
+  /// [form] is Find or All harnesses, which name the accounts of [machineId]'s agents: a list read within [_namesKept]
+  /// names them as it is. A reconnect while it is open reads, as for every form.
+  void openForNames(Object form, String machineId) {
+    _forms[form] = machineId;
+    final readAt = _lists[machineId]?.readAt;
+    if (readAt != null && _now().difference(readAt) < _namesKept) return;
+    unawaited(_readList(machineId));
   }
 
   void closeFor(Object form) => _forms.remove(form);
@@ -559,12 +573,15 @@ class AccountsController extends ChangeNotifier {
     Map<String, dynamic> answer,
   ) {
     final engines = EngineAccounts.listFrom(answer, _now());
+    // Only a list counts for the minute: once a read got none, Find reads again.
+    if (engines == null) computer.readAt = null;
     if (engines != null) {
+      final now = _now();
       computer
         ..status = AccountsStatus.read
         ..engines = engines
-        ..asked = asked;
-      final now = _now();
+        ..asked = asked
+        ..readAt = now;
       for (final change in _changes) {
         // A computer answers for its own change at once, and for another's only once it has heard of it.
         if (asked > change.asked &&
@@ -1057,8 +1074,9 @@ class _Computer {
   List<EngineAccounts> engines = const [];
   AccountsStatus status = AccountsStatus.reading;
 
-  /// When the list that is shown was asked for.
+  /// When the list that is shown was asked for, and when it came.
   int asked = 0;
+  DateTime? readAt;
 
   /// The reading on its way, and how many there were.
   Future<void>? reading;
