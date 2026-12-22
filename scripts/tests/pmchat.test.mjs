@@ -645,7 +645,11 @@ test('a roster not in its one form lists no one: a duplicate or escaped name cou
   const weak = (hex) => 'pmk1-' + Buffer.from(hex, 'hex').toString('base64url');
   for (const bad of [JSON.stringify(roster), good.replace('"pm"', '"p\\u006d"'), good.replace('{\n', `{\n  "pm": "${roster.pm}",\n`),
     rosterText({ ...roster, prn: roster.pm }), rosterText({ ...roster, 'leader:ab': weak('01'.padEnd(64, '0')) }),
-    rosterText({ ...roster, 'leader:ac': weak('c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a') })]) {
+    rosterText({ ...roster, 'leader:ac': weak('c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a') }),
+    // The same points spelled with the sign bit set, or with y at or past p.
+    rosterText({ ...roster, 'leader:ad': weak('01'.padEnd(62, '0') + '80') }),
+    rosterText({ ...roster, 'leader:ae': weak('ee' + 'ff'.repeat(30) + '7f') }),
+    rosterText({ ...roster, 'leader:af': weak('f0' + 'ff'.repeat(30) + '7f') })]) {
     saveRoster(bad);
     try {
       const r = await run(me, 'read', '--as', 'b10', '--since', '1m');
@@ -687,6 +691,14 @@ test('nothing anyone can post, nor a read of the past, pushes a signed ring out 
   assert.equal((await run(me, 'read', '--as', 'b11')).stdout, '');
   assert.match((await run(me, 'read', '--as', 'b11', '--since', '1h')).stdout, /once/);
   publishRaw(topic, ring);
+  assert.equal((await run(me, 'read', '--as', 'b11')).stdout, '');
+  // A ring first seen by a --since read is remembered too, and joining the code again forgets nothing.
+  const seenFirst = signed(keyOf(pm, 'pm'), { from: 'pm', to: 'b11', text: 'twice?', ts: Date.now() });
+  publishRaw(topic, seenFirst);
+  assert.match((await run(me, 'read', '--as', 'b11', '--since', '1h')).stdout, /twice\?/);
+  assert.equal((await run(me, 'join', code)).code, 0);
+  assert.equal((await run(me, 'read', '--as', 'b11')).code, 0); // a first run again, after the join
+  publishRaw(topic, seenFirst);
   assert.equal((await run(me, 'read', '--as', 'b11')).stdout, '');
 });
 

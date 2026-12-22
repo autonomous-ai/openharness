@@ -108,16 +108,23 @@ const publicLine = (key) => 'pmk1-' + createPublicKey(key).export({ format: 'jwk
 // other spelling (a duplicate name, which JSON reads as the last; an escaped one) could hide which key a change makes.
 // Line ends and the last newline change no name or key: a Windows checkout may give CRLF.
 const rosterText = (roster) => JSON.stringify(Object.fromEntries(Object.entries(roster).sort(([a], [b]) => (a < b ? -1 : 1))), null, 2) + '\n';
-// The Ed25519 points of small order: a signature anyone can make checks against them, so none is a key.
+// A key whose point has small order, or is spelled with y at or past p, is no key: a signature anyone can make may check
+// against it. libsodium's list, compared with the sign bit cleared: 0, 1, the two points of order 8, p - 1, p, p + 1.
 const SMALL_ORDER = new Set([
-  '0100000000000000000000000000000000000000000000000000000000000000', 'ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f',
-  '0000000000000000000000000000000000000000000000000000000000000000', '0000000000000000000000000000000000000000000000000000000000000080',
-  'c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a', 'c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac03fa',
-  '26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05', '26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc85',
+  '0000000000000000000000000000000000000000000000000000000000000000', '0100000000000000000000000000000000000000000000000000000000000000',
+  '26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05', 'c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a',
+  'ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f', 'edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f',
+  'eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f',
 ]);
+const P = 2n ** 255n - 19n;
+function strongPoint(bytes) {
+  const y = Buffer.from(bytes);
+  y[31] &= 0x7f;
+  return !SMALL_ORDER.has(y.toString('hex')) && BigInt('0x' + Buffer.from(y).reverse().toString('hex')) < P;
+}
 const publicX = (line) => typeof line === 'string' && PUBLIC.test(line)
   && Buffer.from(line.slice(5), 'base64url').toString('base64url') === line.slice(5)
-  && !SMALL_ORDER.has(Buffer.from(line.slice(5), 'base64url').toString('hex'));
+  && strongPoint(Buffer.from(line.slice(5), 'base64url'));
 let rosterTold = false;
 
 // The roster's public key for a name; null when it lists none for it; false when the roster lists no one. Read at each
@@ -187,17 +194,9 @@ function readPosition(name) {
 }
 const savePosition = (name, pos) => writePrivate(positionFile(name), pos + '\n');
 
-function readRung(name) {
+function readIds(path) {
   try {
-    return readFileSync(rungFile(name), 'utf8').split('\n').filter((id) => POSITION.test(id));
-  } catch {
-    return [];
-  }
-}
-
-function readSeen(name) {
-  try {
-    return readFileSync(seenFile(name), 'utf8').split('\n').filter((id) => POSITION.test(id));
+    return readFileSync(path, 'utf8').split('\n').filter((id) => POSITION.test(id));
   } catch {
     return [];
   }
@@ -356,11 +355,13 @@ async function* lines(body, onChunk) {
 // Handles one ntfy event: prints it if it is for `me`, then moves the saved position past it.
 // [history]: a --since window asked for on purpose prints what it covers, even what was handled before.
 function reader(me, chan, onMine, history = false) {
-  const kept = history ? [] : readSeen(me);
+  const kept = history ? [] : readIds(seenFile(me));
   const seen = new Set(kept);
-  // A --since read prints its window again, the rung ones too, and leaves what later reads remember as it was.
-  const rung = history ? [] : readRung(me);
-  const rang = new Set(rung);
+  // The rung list is kept on disk by every read: a --since read prints its window again, the rung ones too, but a ring
+  // it shows first is one rung, and so remembered.
+  const rung = readIds(rungFile(me));
+  const stored = new Set(rung);
+  const rang = history ? new Set() : new Set(rung);
   return (line) => {
     let ev;
     try {
@@ -372,11 +373,15 @@ function reader(me, chan, onMine, history = false) {
     const msg = open(chan, ev.message, typeof ev.time === 'number' ? ev.time * 1000 : NaN);
     const sigId = msg?.sig && createHash('sha256').update(msg.sig).digest().subarray(0, 16).toString('base64url');
     const again = Boolean(sigId && rang.has(sigId));
-    if (sigId && !again) {
-      rang.add(sigId);
+    if (sigId && !again) rang.add(sigId);
+    if (sigId && !stored.has(sigId)) {
+      stored.add(sigId);
       rung.push(sigId);
-      rung.splice(0, Math.max(0, rung.length - RUNG_KEPT));
-      if (!history) writePrivate(rungFile(me), rung.join('\n') + '\n');
+      for (const out of rung.splice(0, Math.max(0, rung.length - RUNG_KEPT))) {
+        stored.delete(out);
+        if (!history) rang.delete(out);
+      }
+      writePrivate(rungFile(me), rung.join('\n') + '\n');
     }
     seen.add(ev.id);
     if (seen.size > SEEN_MAX) seen.delete(seen.values().next().value);
@@ -406,7 +411,8 @@ function cmdJoin(args) {
   if (!codeBytes(args[0])) throw new Exit(2, 'pmchat: not a pmchat code (pmc1- and 43 characters)');
   ensureHome();
   for (const f of readdirSync(home())) {
-    if (f.startsWith('since-') || f.startsWith('seen-') || f.startsWith('rung-')) rmSync(join(home(), f), { force: true });
+    // The rung lists stay: a ring's signature covers its topic, so one of another code is never in them by mistake.
+    if (f.startsWith('since-') || f.startsWith('seen-')) rmSync(join(home(), f), { force: true });
   }
   writePrivate(join(home(), 'code'), args[0] + '\n');
   process.stdout.write('joined\n');
