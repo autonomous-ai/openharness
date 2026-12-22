@@ -1,8 +1,8 @@
 /**
  * Codex profiles — CODEX_HOME folders this machine can point a Codex agent at.
  *
- * Runs entirely on whatever machine the CLI is on (see `backendSocket.ts`'s `codex_profiles_list`
- * and `codex_profile_link` cases), which is what makes this work for a remote machine: the desktop
+ * Runs entirely on whatever machine the CLI is on (see accounts/profileLists.ts's `codex_profiles_list`
+ * and `codex_profile_link`), which is what makes this work for a remote machine: the desktop
  * app never touches a filesystem itself, it only renders what this reports. Ported from the Flutter
  * desktop app's `lib/core/codex_profiles.dart`, whose discovery half moved to `codexProfileDiscovery.ts`
  * and whose "linked" persistence moved from the app's own local storage (which could not mean

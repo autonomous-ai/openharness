@@ -127,8 +127,8 @@ function carried(engine: SessionStoreEngine, path: string, from: string, to: str
 }
 
 /** [typed], whose real path is [at], as the person's list of added homes spells it; null for a folder not on it. A folder
- *  the person made stays on that list when it leaves their accounts, and still resumes there. A hook can name any path:
- *  it only picks from the list, and is no home to launch by itself. */
+ *  leaves that list as its account is removed, the person's own too (#5896), and resumes there no more. A hook can name
+ *  any path: it only picks from the list, and is no home to launch by itself. */
 async function listedAs(typed: string, at: string | null): Promise<string | null> {
   if (claudeHomeListed(typed)) return typed
   if (at === null) return null

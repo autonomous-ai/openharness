@@ -178,8 +178,8 @@ const EDGE: RegExp[] = [
   /^engines\/(claude|codex)\/(hooks|installHooks)\.ts$/,
   // Claude Code's stop of a `claude --bg` job holding a session it resumes runs in its worker (#4146).
   /^engines\/(backgroundJobs|claude\/backgroundJob)\.ts$/,
-  // Linking a Claude Code profile and what a reported profile id stands for are models' and usage's: the core checks a
-  // launch's Claude home against the listing alone (lib/claudeHomes.ts, #4147).
+  // Linking a Claude Code profile and its list are the accounts service's, and what a reported profile id stands for is
+  // usage's: the core checks a launch's Claude home against the listing alone (lib/claudeHomes.ts, #4147).
   /^lib\/claudeProfiles\.ts$/,
   // Codex's fork of a conversation for its new provider, a retarget's, runs in its worker (#4145).
   /^engines\/(providerMoves|codex\/providerMove)\.ts$/,
@@ -216,7 +216,7 @@ const EDGE: RegExp[] = [
   // The change-agent handoff reads and redacts history and runs git: the edge host owns that work.
   /^lib\/agentHandoff\.ts$/,
   // Codex's profiles and their discovery: a launch on a profile home has its connections written by the connectors
-  // service (ConnectorsPort.syncProfileHome), the profiles' lists are models' and usage's, and the devices process reads
+  // service (ConnectorsPort.syncProfileHome), the profiles' lists are the accounts service's, and the devices process reads
   // the linked homes, read-only, for Codex's queue (readLinkedCodexHomes).
   /^lib\/(codexProfiles|codexProfileDiscovery)\.ts$/,
   // Usage owns all aggregate readers and ledgers. Core reads validated wire snapshots only.
