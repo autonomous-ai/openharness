@@ -160,6 +160,58 @@ static void test_silence(void)
     CHECK(t.silent == 1);
 }
 
+// The Max's mic is quieter than the Pro's, so the recorder's gate (an unbroken 320 ms over its bar) can miss speech
+// that dips between words: the wave's envelope counts it too (#5912). Ticks every MAX_TALK_WAVE_MS from the mic's
+// opening to the silence rule's moment, `env` repeated: what the step answers then.
+static max_talk_do_t listen_through(max_talk_t *t, const uint32_t *env, unsigned n)
+{
+    listening(t, 1000);
+    unsigned k = 0;
+    for (uint32_t at = 1000 + MAX_TALK_WAVE_MS; at < 1000 + MAX_TALK_SILENCE_MS; at += MAX_TALK_WAVE_MS, k++) {
+        const max_voice_t v = {.open = true, .envelope = env[k % n]};
+        CHECK(max_talk_tick(t, &v, at) == MAX_TALK_DO_NOTHING);
+    }
+    const max_voice_t v = {.open = true, .envelope = env[k % n]};
+    return max_talk_tick(t, &v, 1000 + MAX_TALK_SILENCE_MS);
+}
+
+static void test_silence_envelope(void)
+{
+    max_talk_t t;
+    max_talk_levels_t l;
+    // The session cancelled mid-speech (Max USB log 2026-12-22, fw 0.0.7): the room's floor, words up to 46,215 with
+    // pauses, so no two loud samples in a row; its 99 samples' median 2,896.
+    const uint32_t speech[] = {724, 2896, 9000, 3100, 1024, 979, 2900, 46215, 3500, 900};
+    CHECK(listen_through(&t, speech, 10) == MAX_TALK_DO_NOTHING);
+    CHECK(t.phase == MAX_TALK_LISTENING && t.heard && t.silent == 0);
+    CHECK(max_talk_tap(&t, false, false, 1000 + MAX_TALK_SILENCE_MS) == MAX_TALK_DO_SEND);
+    CHECK(max_talk_levels_take(&t, &l) && l.n == 100 && l.min == 724 && l.max == 46215);   // 10 s, the last too
+    CHECK(l.median >= 2435 && l.median <= 2896);   // its bin's lower edge
+
+    // The room's floor alone is silence.
+    const uint32_t room[] = {724, 812, 1024, 979, 755, 900};
+    CHECK(listen_through(&t, room, 6) == MAX_TALK_DO_CANCEL);
+    CHECK(t.phase == MAX_TALK_IDLE && !t.heard && t.silent == 1);
+
+    // Two loud samples are a click or a knock, not speech; the third, in total, is.
+    const max_voice_t loud = {.open = true, .envelope = 5000}, low = {.open = true, .envelope = 900};
+    listening(&t, 1000);
+    CHECK(max_talk_tick(&t, &loud, 1100) == MAX_TALK_DO_NOTHING);
+    CHECK(max_talk_tick(&t, &low, 1200) == MAX_TALK_DO_NOTHING);
+    CHECK(max_talk_tick(&t, &loud, 1300) == MAX_TALK_DO_NOTHING && !t.heard);
+    CHECK(max_talk_tick(&t, &low, 1400) == MAX_TALK_DO_NOTHING);
+    CHECK(max_talk_tick(&t, &loud, 1500) == MAX_TALK_DO_NOTHING && t.heard);
+    // The count starts again with the next talk's mic.
+    listening(&t, 1000);
+    CHECK(max_talk_tick(&t, &loud, 1100) == MAX_TALK_DO_NOTHING);
+    CHECK(max_talk_tick(&t, &loud, 1200) == MAX_TALK_DO_NOTHING && !t.heard);
+    CHECK(max_talk_tap(&t, true, false, 1300) == MAX_TALK_DO_CANCEL);
+    CHECK(max_talk_start(&t, &A, false, 2000) == MAX_TALK_DO_BEGIN);
+    max_talk_begun(&t, true, 2000);
+    CHECK(max_talk_tick(&t, &OPEN, 2000) == MAX_TALK_DO_NOTHING && t.phase == MAX_TALK_LISTENING);
+    CHECK(max_talk_tick(&t, &loud, 2100) == MAX_TALK_DO_NOTHING && !t.heard);
+}
+
 static void test_send(void)
 {
     max_talk_t t;
@@ -544,6 +596,7 @@ int main(void)
     test_begin_pending();
     test_begun();
     test_silence();
+    test_silence_envelope();
     test_send();
     test_cap();
     test_result();
