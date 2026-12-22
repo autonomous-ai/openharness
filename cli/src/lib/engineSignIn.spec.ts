@@ -9,7 +9,7 @@ import { computerSleeps } from '../testing/computerSleep.js'
 import { writeExecutable } from '../testing/executableFixture.js'
 import { alive } from '../testing/spawnedRuns.js'
 import { ADDING, onSignInOver } from './addingAccount.js'
-import { browserPageOf, deviceSignInOf, engineExecutable, EngineSignIns, finishFirstRun, loopbackRedirectOf, printedSignInPageOf, SIGN_IN_PINS,
+import { browserPageOf, deviceSignInOf, engineExecutable, EngineSignInLine, EngineSignIns, finishFirstRun, loopbackRedirectOf, printedSignInPageOf, SIGN_IN_PINS,
   OPAQUE_PAGE_WAIT_MS, signInPage, startEngineLogin, trustHarnessFolder, type EngineLogin, type LoginAt, type SignInEngine } from './engineSignIn.js'
 
 // A person's own engine is named by neither, and no file of Harness's environment fills them as a module loads it.
@@ -21,10 +21,13 @@ const firstRuns: SignInEngine[] = []
 const trusted: string[] = []
 /** What the sign-ins logged: never the person's own log. */
 const logged: string[] = []
+/** How each sign-in ended, as it is counted (#5944). */
+const ends: string[] = []
+beforeEach(() => { ends.length = 0 })
 const signInsOf = (start: (engine: SignInEngine) => EngineLogin, replay?: (url: string) => Promise<number>, now?: () => number,
   codexPorts?: readonly number[]) =>
   new EngineSignIns(start, replay, now, (engine) => { firstRuns.push(engine) }, (engine, folder) => { trusted.push(`${engine} ${folder}`) },
-    (line) => { logged.push(line) }, codexPorts)
+    (line) => { logged.push(line) }, codexPorts, (engine, end) => { ends.push(`${engine} ${end}`) })
 
 /** Another program's words, as any outside text in #5366's tests. */
 const OUTSIDE = 'OUTSIDE-WORDS-5366 <img src=x onerror=alert(1)> "q"\n    at handler (/srv/api/handler.js:42:13)\n'.repeat(30).slice(0, 2000)
@@ -2125,6 +2128,171 @@ child.on('exit', (code, signal) => { ${ends} })
       vi.useRealTimers()
       await soon(() => expect(logins[0]!.child.signalCode).toBe('SIGKILL'))
     })
+  })
+})
+
+// Each sign-in counted by its engine and how it ended, once, whatever is asked of it after (#5944).
+describe('is counted once, as it ends (#5944)', () => {
+  const MINUTE = 60_000
+  const CALLBACK = 'http://localhost:1455/auth/callback?code=c&state=s'
+  /** Ended here, its process goes by a signal, with no exit code. */
+  const killed = (f: ReturnType<typeof fakeLogin>) => { f.child.signalCode = 'SIGKILL'; f.child.emit('close', null) }
+  /** A Codex sign-in under [operationId], at its page. */
+  const codexAtPage = async (signIns: EngineSignIns, f: ReturnType<typeof fakeLogin>, operationId = 'op1') => {
+    await signIns.read({ operationId, engine: 'codex' })
+    f.child.stderr.write(CODEX_OUTPUT)
+    await tick()
+    expect(await signIns.read({ operationId, engine: 'codex' })).toMatchObject({ state: 'page' })
+  }
+
+  it('done on exit 0, and polls and a repeat after it add nothing', async () => {
+    const f = fakeLogin(false)
+    const signIns = signInsOf(() => f.login, vi.fn(async () => 302))
+    await codexAtPage(signIns, f)
+    await signIns.read({ operationId: 'op1', engine: 'codex', callback: CALLBACK })
+    expect(ends).toEqual([])
+    f.close(0)
+    for (const sent of [{}, {}, { callback: CALLBACK }, { cancel: true }]) await signIns.read({ operationId: 'op1', engine: 'codex', ...sent })
+    expect(ends).toEqual(['codex done'])
+  })
+
+  it('failed on a non-zero exit, and on a redirect not handed back', async () => {
+    const f = fakeLogin(false)
+    const signIns = signInsOf(() => f.login, vi.fn(async () => 302))
+    await codexAtPage(signIns, f)
+    f.close(1)
+    await signIns.read({ operationId: 'op1', engine: 'codex' })
+    expect(ends).toEqual(['codex failed'])
+    ends.length = 0
+    const g = fakeLogin(false)
+    const undelivered = signInsOf(() => g.login, vi.fn(async () => { throw new Error('ECONNREFUSED') }))
+    await codexAtPage(undelivered, g)
+    await undelivered.read({ operationId: 'op1', engine: 'codex', callback: CALLBACK })
+    g.close(1)
+    expect(await undelivered.read({ operationId: 'op1', engine: 'codex' })).toMatchObject({ error: 'NOT_DELIVERED' })
+    expect(ends).toEqual(['codex failed'])
+  })
+
+  it('refused for a page not the engine\'s own, and for no page from BROWSER', async () => {
+    const f = fakeLogin(false)
+    const signIns = signInsOf(() => f.login, vi.fn())
+    await signIns.read({ operationId: 'op1', engine: 'codex' })
+    f.child.stderr.write(codexOutputOf(CODEX_PAGE.replace(CODEX_CLIENT, 'app_X')))
+    await tick()
+    expect(await signIns.read({ operationId: 'op1', engine: 'codex' })).toMatchObject({ error: 'SIGN_IN_FAILED' })
+    killed(f)
+    expect(ends).toEqual(['codex refused'])
+    ends.length = 0
+    const g = fakeLogin(false)
+    const claude = signInsOf(() => g.login, vi.fn(), () => 0)
+    await claude.read({ operationId: 'op1', engine: 'claude' })
+    g.child.stdout.write(OPAQUE_OUTPUT)
+    await tick()
+    expect(await claude.read({ operationId: 'op1', engine: 'claude' })).toMatchObject({ error: 'SIGN_IN_FAILED' })
+    killed(g)
+    expect(ends).toEqual(['claude refused'])
+  })
+
+  it('expired at 15 minutes', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date', 'performance'] })
+    try {
+      const f = fakeLogin()
+      const signIns = signInsOf(() => f.login, vi.fn())
+      await signIns.read({ operationId: 'op1', engine: 'claude' })
+      await vi.advanceTimersByTimeAsync(15 * MINUTE)
+      expect(f.end).toHaveBeenCalledTimes(1)
+      killed(f)
+      expect(ends).toEqual(['claude expired'])
+    } finally { vi.useRealTimers() }
+  })
+
+  it('cancelled on a cancel, with left too', async () => {
+    for (const left of [undefined, true]) {
+      ends.length = 0
+      const f = fakeLogin(false)
+      const signIns = signInsOf(() => f.login, vi.fn())
+      await codexAtPage(signIns, f)
+      expect(await signIns.read({ operationId: 'op1', engine: 'codex', cancel: true, left })).toEqual({ ok: true, state: 'cancelled' })
+      killed(f)
+      expect(ends).toEqual(['codex cancelled'])
+    }
+  })
+
+  it('a Claude sign-in cancelled in its 60 s that then signs in: done, once', async () => {
+    const f = fakeLogin()
+    const signIns = signInsOf(() => f.login, vi.fn())
+    await signIns.read({ operationId: 'op1', engine: 'claude' })
+    expect(await signIns.read({ operationId: 'op1', engine: 'claude', cancel: true })).toEqual({ ok: true, state: 'cancelled' })
+    expect(f.end).not.toHaveBeenCalled()
+    f.close(0)
+    await signIns.read({ operationId: 'op1', engine: 'claude', cancel: true })
+    expect(ends).toEqual(['claude done'])
+  })
+
+  it('Try again: the old one cancelled once, the new one by its own end', async () => {
+    // Codex is ended at once.
+    const logins: ReturnType<typeof fakeLogin>[] = []
+    const codex = signInsOf(() => { logins.push(fakeLogin(false)); return logins.at(-1)!.login }, vi.fn())
+    await codex.read({ operationId: 'op1', engine: 'codex' })
+    await codex.read({ operationId: 'op2', engine: 'codex' })
+    expect(logins[0]!.end).toHaveBeenCalledTimes(1)
+    killed(logins[0]!)
+    logins[1]!.close(0)
+    expect(ends).toEqual(['codex cancelled', 'codex done'])
+  })
+
+  it.each([[1, 'claude cancelled'], [0, 'claude done']])('Try again beside a young Claude Code that then exits %i: %s, then the new one', async (status, old) => {
+    const logins: ReturnType<typeof fakeLogin>[] = []
+    const signIns = signInsOf(() => { logins.push(fakeLogin()); return logins.at(-1)!.login }, vi.fn())
+    await signIns.read({ operationId: 'op1', engine: 'claude' })
+    await signIns.read({ operationId: 'op2', engine: 'claude' })
+    expect(logins[0]!.end).not.toHaveBeenCalled()
+    logins[0]!.close(status)
+    logins[1]!.close(0)
+    expect(ends).toEqual([old, 'claude done'])
+  })
+
+  it('not_started when the engine cannot start, and once for a spawn error even if close follows', async () => {
+    await signInsOf(() => { throw new EngineSignInLine('codexNotInstalled') }).read({ operationId: 'op1', engine: 'codex' })
+    await signInsOf(() => { throw Object.assign(new Error('spawn EINVAL'), { code: 'EINVAL' }) }).read({ operationId: 'op1', engine: 'claude' })
+    expect(ends).toEqual(['codex not_started', 'claude not_started'])
+    ends.length = 0
+    const f = fakeLogin(false)
+    const signIns = signInsOf(() => f.login)
+    await signIns.read({ operationId: 'op1', engine: 'codex' })
+    f.child.emit('error', new Error('ENOENT'))
+    f.close(-2)
+    await signIns.read({ operationId: 'op1', engine: 'codex' })
+    expect(ends).toEqual(['codex not_started'])
+  })
+
+  it('a sign-in ended by its account\'s removal counts nothing', async () => {
+    const account = { engine: 'codex', home: '/accounts/team' } as const
+    const f = fakeLogin(false)
+    Object.assign(f.child, { pid: 4_001 })
+    const signIns = signInsOf(() => f.login)
+    await signIns.read({ operationId: 'op1', account: 'a1', start: true }, account)
+    const removed = signIns.read({ account: 'a1', cancel: true }, account)
+    expect(f.end).toHaveBeenCalledTimes(1)
+    killed(f)
+    expect(await removed).toEqual({ ok: true, state: 'cancelled' })
+    expect(ends).toEqual([])
+  })
+
+  it('refusals before a job, an {account} read and firstRun count nothing', async () => {
+    const logins: ReturnType<typeof fakeLogin>[] = []
+    const signIns = signInsOf(() => { logins.push(fakeLogin()); return logins.at(-1)!.login }, vi.fn())
+    await signIns.read({ operationId: 'op1', engine: 'claude' })
+    await signIns.read({ operationId: 'op2', engine: 'claude' })
+    expect(await signIns.read({ operationId: 'op3', engine: 'claude' })).toMatchObject({ error: 'SIGN_IN_BUSY' })
+    expect(await signIns.read({ engine: 'claude' })).toEqual({ error: 'INVALID_REQUEST' })
+    expect(await signIns.read({ operationId: 'op1', engine: 'nope' })).toEqual({ error: 'INVALID_REQUEST' })
+    expect(await signIns.read({ operationId: 'gone', engine: 'claude', callback: 'http://localhost:57001/callback' })).toMatchObject({ error: 'SIGN_IN_EXPIRED' })
+    expect(await signIns.read({ engine: 'codex', firstRun: true })).toEqual({ ok: true, state: 'done' })
+    expect(await signIns.read({ account: 'a1' }, { engine: 'codex', home: '/accounts/team' })).toEqual({ ok: true, state: 'none' })
+    expect(ends).toEqual([])
+    expect(logins).toHaveLength(2)
+    for (const login of logins) login.close(1)
   })
 })
 
