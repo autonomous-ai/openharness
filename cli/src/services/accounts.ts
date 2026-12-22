@@ -34,6 +34,7 @@ import { blocked, newest, nextAccount, untilOf } from '../accounts/rules.js'
 import { isName, nameOf } from '../accounts/shared.js'
 import { endedInError, type FoundStop } from '../accounts/stops.js'
 import { createAccountStore, isCount, launchEnv, readAccountKeys } from '../accounts/store.js'
+import { isNoAnswer } from '../accounts/answered.js'
 import { isHeldElsewhere } from '../accounts/holders.js'
 import { backgroundOf } from '../accounts/background.js'
 import { createSwitcher, tailOf, type Background } from '../accounts/switcher.js'
@@ -173,6 +174,9 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     },
     openElsewhere: async (row, homes) => {
       const held = await isHeldElsewhere(row, homes).catch((error: unknown) => {
+        // A home that doesn't answer may hold a writer's lock no one can see: the switch is refused as busy, never gone ahead
+        // beside that writer (writerLocks.ts, #5982's review).
+        if (isNoAnswer(error)) throw error
         log(`who has the conversation open not read · ${errorKind(error)}`)
         return null
       })

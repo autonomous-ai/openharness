@@ -561,4 +561,14 @@ describe('Codex starting up on a conversation (#5900)', () => {
       '• It draws:', '  Resuming session…', '', ...lines.slice(composer)].join('\n')
     expect(screen.inspect(quoted)).toMatchObject({ teamHold: null, pane: { idle: true } })
   })
+
+  // A finished reply that ends in the whole screen, quoted from a fixture or the docs, read as a start held every message,
+  // and a switch or a close refused the agent as busy, until something else was drawn (#5982's review).
+  it('is idle when a reply ends in the whole startup screen, quoted, over the live composer', () => {
+    const lines = resuming.split('\n'), composer = lines.findIndex(line => line.includes('›'))
+    const quoted = ['  >_ OpenAI Codex (v0.175.0)', '     <tmp>/work', '', '› Show what Codex draws as it resumes.', '',
+      '• It draws:', '', ...lines.slice(1, composer), ...lines.slice(composer)].join('\n')
+    expect(screen.inspect(quoted)).toMatchObject({ teamHold: null, pane: { idle: true } })
+    expect(screen.inspect(resuming)).toMatchObject({ teamHold: 'team_waiting_idle', pane: { idle: false } })
+  })
 })

@@ -65,12 +65,14 @@ const paneLines = (capture: string) => stripAnsi(capture).replace(/\u00a0/g, ' '
 /** Codex 0.175's startup draft while its server resumes or forks a conversation (tui/src/startup_draft.rs): its header,
  *  `Resuming session…` or `Forking session…`, and its composer, which takes a draft already. Neither the conversation
  *  nor its refusal is drawn yet, so it is not idle: a switch that read it so called the agent landed a second before
- *  Codex refused the conversation there (a real run, 2026-12-22, #5900). Read by the header over it too, as a reply may
- *  end in those words. */
+ *  Codex refused the conversation there (a real run, 2026-12-22, #5900). Only as the whole screen, on the alternate
+ *  screen Codex draws: its header the first row drawn and its composer right under the loading line, as a reply may end in
+ *  those words or in the screen itself, quoted, and an agent read as starting holds every message and is refused as busy
+ *  (#5982's review). */
 function startingUp(lines: string[]): boolean {
-  const composer = lines.findLastIndex(line => /^\s*›/.test(line))
-  const [header, , loading] = lines.slice(0, Math.max(composer, 0)).filter(line => line.trim()).slice(-3)
-  return STARTUP_HEADER.test(header ?? '') && STARTUP_LOADING.test(loading ?? '')
+  const drawn = lines.filter(line => line.trim())
+  return STARTUP_HEADER.test(drawn[0] ?? '') && STARTUP_LOADING.test(drawn[2] ?? '')
+    && drawn.findLastIndex(line => /^\s*›/.test(line)) === 3
 }
 const STARTUP_HEADER = /^\s*>_ OpenAI Codex\b/
 const STARTUP_LOADING = /^\s*(?:Resuming|Forking) session…\s*$/

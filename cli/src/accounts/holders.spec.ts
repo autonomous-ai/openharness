@@ -2,10 +2,13 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentView } from '../core/api.js'
 import type { ProcessView, RunningProcess } from '../lib/sessionSearch/externals/types.js'
+import { answers, silentDisk } from '../testing/silentDisk.js'
 import { isHeldElsewhere, lookNow } from './holders.js'
+
+vi.mock('node:fs/promises', async (real) => (await import('../testing/silentDisk.js')).withSilentDisk(await real()))
 
 const ID = '11111111-1111-4111-8111-111111111111', OTHER = '22222222-2222-4222-8222-222222222222'
 const STARTED = Date.UTC(2026, 11, 19, 12)
@@ -147,6 +150,24 @@ describe('codex: the writer lock of its conversation (#5900)', () => {
     lockIn(a)
     expect(await isHeldElsewhere({ engine: 'codex', sessionId: ID, processIdentity: { pid: 10 } as AgentView['processIdentity'] }, [a, b],
       view(), { platform: 'win32', lsof: async () => { throw new Error('not asked') } })).toBe(false)
+  })
+
+  // Each home is asked as every folder of the accounts is (answered.ts): a stat of one on a volume that doesn't answer held the
+  // switch's look, and lsof would wait on it too (#5982's review). A holder seen in the other is enough; none seen is no answer,
+  // which the switch takes for busy.
+  it('a home that does not answer: lsof is asked of the other alone, and with no holder seen there, no answer', { timeout: 15_000 }, async () => {
+    codex(10, a)
+    const there = lockIn(a)
+    lockIn(b)
+    silentDisk.path = b
+    const asked: string[][] = []
+    const look = (holders: number[]) => isHeldElsewhere({ engine: 'codex', sessionId: ID, processIdentity: { pid: 10 } as AgentView['processIdentity'] },
+      [a, b], view(), { platform: 'darwin', lsof: async (paths) => { asked.push([...paths]); return holders } })
+    try {
+      await expect(look([])).rejects.toMatchObject({ code: 'ETIMEDOUT' })
+      expect(await look([4242])).toBe(true)
+      expect(asked).toEqual([[there], [there]])
+    } finally { await answers() }
   })
 
   it('no lock there, or Claude Code: nothing more is asked', async () => {

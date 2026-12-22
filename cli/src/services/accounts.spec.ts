@@ -1813,6 +1813,18 @@ describe('an agent that stops at its limit', () => {
       expect(restarts).toEqual([])
     })
 
+    // A Codex home on a volume that doesn't answer can't say whether another app writes the conversation (writerLocks.ts):
+    // gone ahead, the switch could resume it beside its writer (#5982's review). Refused as a failed switch is, before anything
+    // moved; the check before a switch says busy.
+    it('a home that does not answer the look: it is not switched, and nothing is stopped', async () => {
+      const id = await offeredOne()
+      real.elsewhere = async () => { throw Object.assign(new Error('ETIMEDOUT'), { code: 'ETIMEDOUT' }) }
+      await tap(id)
+      await soon(() => expect(last()).toMatchObject({ show: 'refused', why: 'went_back', stop: id }))
+      expect(restarts).toEqual([])
+      expect(logged.join()).toContain('switch failed at')
+    })
+
     it.each<[string, () => Promise<null>, string]>([
       ['not even its own engine is seen to have it', async () => null, 'claude · not seen who has the conversation open'],
       ['the look fails', async () => { throw Object.assign(new Error('/fixture/private'), { code: 'EIO' }) }, 'who has the conversation open not read · '],
