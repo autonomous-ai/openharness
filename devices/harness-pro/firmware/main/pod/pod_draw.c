@@ -76,7 +76,9 @@ bool pod_cell(ht_scene_t *s, int x, int y, const ht_cell_frame_t *f, unsigned zo
 // Sixteenths: odd 1..15 only (an even count is the eighths' run); text[1] marks the run, whose radius is the zoom in sixteenths.
 bool pod_cell16(ht_scene_t *s, int x, int y, const ht_cell_frame_t *f, unsigned zoom16)
 {
-    if (!(zoom16 & 1) || zoom16 > 15) return pod_cell(s, x, y, f, zoom16 > 32 ? 8 : zoom16 / 2);   // 17..31 odd: 8 (1x)
+    // Even, or 17..32: the eighths' run at zoom16 / 2 (an odd one rounds down a sixteenth), so 18..30 scale up (the
+    // Max's 28, 1.75x) and 32 is 2x; above 32, 1x.
+    if (!(zoom16 & 1) || zoom16 > 15) return pod_cell(s, x, y, f, zoom16 > 32 ? 8 : zoom16 / 2);
     if (!pod_cell(s, x, y, f, 8)) return false;
     ht_run_t *r = &s->runs[s->count - 1];
     r->w = (int16_t)((f->cols * f->cell * zoom16 + 15) / 16); r->pro_height = (int16_t)((f->rows * f->cell * zoom16 + 15) / 16);

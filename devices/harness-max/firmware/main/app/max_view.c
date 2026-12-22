@@ -847,12 +847,14 @@ static uint32_t draw_cell(ht_scene_t *s, const max_screen_t *screen, int i, uint
 // ---- the agent page -----------------------------------------------------------------------------------------------
 
 // The header's left: the app's logo, then the name, stopping CORNER_GAP short of what ends the row at `corner_x` (the
-// age, the Working page's right column, or nothing). No app name: the logo says it (#5920).
+// age, the Working page's right column, or nothing). No app name: the logo says it (#5920). An app with no baked
+// logo leaves no gap: the name starts where the logo would.
 static void page_header(ht_scene_t *s, const max_screen_t *screen, const pod_agent_t *a, int corner_x)
 {
-    app_icon(s, TEXT_X, LOGO_Y, max_app_icon_44(screen->app_id));
-    const int end = corner_x < TEXT_RIGHT ? corner_x - CORNER_GAP : TEXT_RIGHT;
-    ht_pro_text(s, NAME_X, NAME_TOP, end - NAME_X, &NAME_FACE, ht_rgb(INK), a->name);
+    const max_app_icon_t *logo = max_app_icon_44(screen->app_id);
+    app_icon(s, TEXT_X, LOGO_Y, logo);
+    const int x = logo ? NAME_X : TEXT_X, end = corner_x < TEXT_RIGHT ? corner_x - CORNER_GAP : TEXT_RIGHT;
+    ht_pro_text(s, x, NAME_TOP, end - x, &NAME_FACE, ht_rgb(INK), a->name);
 }
 
 // The live step's spinner on (cx, cy): its ring, and a quarter of it in lavender turning clockwise SPINNER_TURN
@@ -886,12 +888,13 @@ static float ellipse_out(float x, float y, float cx, float cy, float rx, float r
 
 // The stage's light and its floor glow over the black ground, as the mockup's two radial gradients: the light lavender
 // at 30 % in its middle, 8 % at 60 % of the way out and none at its edge; the floor 35 % in its middle, none at its edge.
-// An opaque image, baked on the first Working page into PSRAM (590 KB), then copied where the glass is redrawn.
+// An opaque image in PSRAM (590 KB), baked once by max_view_bake, then copied where the glass is redrawn.
 static EXT_RAM_BSS_ATTR uint16_t stage_px[STAGE_W * STAGE_H];
-static void stage_light(ht_scene_t *s)
+static uint16_t beam[SWEEP_W];   // the sweep's beam: one row, lavender in its middle fading to the track at its ends
+
+void max_view_bake(void)
 {
-    static bool baked;
-    for (int y = 0; !baked && y < STAGE_H; y++)
+    for (int y = 0; y < STAGE_H; y++)
         for (int x = 0; x < STAGE_W; x++) {
             const float px = STAGE_X + x + 0.5f, py = STAGE_Y + y + 0.5f;
             const float d = ellipse_out(px, py, STAGE_X + STAGE_W / 2.0f, STAGE_Y + STAGE_BOX_H / 2.0f, STAGE_W / 2.0f,
@@ -905,21 +908,20 @@ static void stage_light(ht_scene_t *s)
             stage_px[y * STAGE_W + x] = (uint16_t)(dither(r, 5, x, y) << 11 | dither(g, 6, x, y) << 5 |
                                                    dither(b, 5, x, y));
         }
-    baked = true;
+    for (int i = 0; i < SWEEP_W; i++)
+        beam[i] = ht_rgb(mix(LAVENDER, SWEEP_TRACK, (unsigned)(100 - abs(2 * i + 1 - SWEEP_W) * 100 / SWEEP_W)));
+}
+
+static void stage_light(ht_scene_t *s)
+{
     const ht_pro_bitmap_t img = {stage_px, NULL, STAGE_W, STAGE_H, 0, NULL};
     ht_pro_image(s, STAGE_X, STAGE_Y, &img);
 }
 
-// The light along the foot: its track across the glass, and a beam SWEEP_W wide, lavender in its middle fading to the
-// track at its ends, crossing it every SWEEP_MS. The beam is one row, drawn on each of the track's rows, cut to the
-// glass. Returns the ms until it next moves (it moves on the beat).
+// The light along the foot: its track across the glass, and the beam crossing it every SWEEP_MS, drawn on each of the
+// track's rows, cut to the glass. Returns the ms until it next moves (it moves on the beat).
 static uint32_t sweep(ht_scene_t *s, uint32_t now_ms)
 {
-    static uint16_t beam[SWEEP_W];
-    static bool baked;
-    for (int i = 0; !baked && i < SWEEP_W; i++)
-        beam[i] = ht_rgb(mix(LAVENDER, SWEEP_TRACK, (unsigned)(100 - abs(2 * i + 1 - SWEEP_W) * 100 / SWEEP_W)));
-    baked = true;
     ht_pro_rect(s, 0, SWEEP_Y, HT_WIDTH, SWEEP_H, 0, ht_rgb(SWEEP_TRACK));
     const int x = -2 * SWEEP_W / 5 + (int)(now_ms % SWEEP_MS * 3 * SWEEP_W / SWEEP_MS);   // 3 widths a pass
     const int x0 = x < 0 ? 0 : x, x1 = x + SWEEP_W > HT_WIDTH ? HT_WIDTH : x + SWEEP_W;
@@ -930,17 +932,27 @@ static uint32_t sweep(ht_scene_t *s, uint32_t now_ms)
     return POD_PH_ANIM_MS - now_ms % POD_PH_ANIM_MS;
 }
 
+static const char TOOL_DOT[] = " " MID " ";   // the daemon's step: "Tool · target" (cableSession.ts)
+
+// The newest step that is a tool: a tool's name before the dot. The model also files the sentence the agent moved on
+// from as a step (pod_model.c, turn.activity), which is no tool. NULL when the steps hold none.
+static const char *live_tool(const pod_agent_t *a)
+{
+    for (int i = 0; i < a->step_count; i++) {
+        const char *dot = strstr(a->steps[i], TOOL_DOT);
+        if (dot && dot > a->steps[i]) return a->steps[i];
+    }
+    return NULL;
+}
+
 // The live step's pill: a lavender rim round its deep fill, the spinner, the tool's tile (">_" for Bash, else the
-// tool's first letter), the tool in ink and its target dim, cut to the column. The daemon's step reads "Tool · target";
-// one without the dot is all tool. Returns the ms until the spinner next turns.
+// tool's first letter), the tool in ink and its target dim, cut to the column. Returns the ms until the spinner next
+// turns.
 static uint32_t live_step(ht_scene_t *s, const char *step, uint32_t now_ms)
 {
-    static const char DOT[] = " " MID " ";
-    char tool[POD_STEP_BYTES];
-    const char *dot = strstr(step, DOT), *target = dot ? dot + strlen(DOT) : "";
-    const size_t len = dot ? (size_t)(dot - step) : strlen(step);
-    memcpy(tool, step, len);
-    tool[len] = 0;
+    char tool[POD_STEP_BYTES] = "";
+    const char *dot = strstr(step, TOOL_DOT), *target = dot + strlen(TOOL_DOT);   // live_tool's: a tool before its dot
+    memcpy(tool, step, (size_t)(dot - step));
     char glyph[8] = ">_";
     if (strcmp(tool, "Bash")) {   // the first letter, whole: a UTF-8 sequence is one letter
         size_t n = 1;
@@ -969,8 +981,8 @@ static uint32_t live_step(ht_scene_t *s, const char *step, uint32_t now_ms)
 }
 
 // Working, the stage: the light, the pet on it, the header (the name stops short of the right column), and the right
-// column: the spinner word, the clock and the steps so far, the live step (the newest the Max holds: a step has no end
-// of its own, so the newest is the one under way) and the latest sentence; then the sweep. Returns the ms until one of
+// column: the spinner word, the clock and the steps so far, the live step (the newest tool the Max holds: a step has no
+// end of its own, so the newest is the one under way) and the latest sentence; then the sweep. Returns the ms until one of
 // them next changes.
 static uint32_t page_working(ht_scene_t *s, const max_screen_t *screen, const pod_agent_t *a, uint32_t now_ms)
 {
@@ -991,7 +1003,8 @@ static uint32_t page_working(ht_scene_t *s, const max_screen_t *screen, const po
         const int x = RIGHT_X + tabular_width(&CLOCK_FACE, clock) + COUNT_GAP;
         ht_pro_text(s, x, COUNT_TOP, TEXT_RIGHT - x, &mx_rg_30, ht_rgb(REST), count);
     }
-    if (a->step_count) next = min_u32(next, live_step(s, a->steps[0], now_ms));
+    const char *tool = live_tool(a);
+    if (tool) next = min_u32(next, live_step(s, tool, now_ms));
     ht_pro_text(s, RIGHT_X, SAYS_TOP, RIGHT_W, &TEXT_FACE, ht_rgb(DIM), a->activity);
     next = min_u32(next, sweep(s, now_ms));
     return min_u32(next, pod_agent_timer_ms(a, now_ms));

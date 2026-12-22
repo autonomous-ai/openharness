@@ -333,6 +333,7 @@ int main(int argc, char **argv)
                ghostty = !strcmp(name, "overview-ghostty");
     const int listed = ninety_nine ? 7 : harness ? name[9] - '0' : 6;
     static const char LONG_NAME[] = "Visual Studio Code Beta";   // 23 bytes, the most cable_app_t holds
+    max_view_bake();   // as the render task does at boot
     max_feed_init(&f, &m);
     if (!unlinked) {
         max_feed_link(&f, true);

@@ -463,6 +463,10 @@ static void heartbeat(max_beat_t *beat)
 static void render_task(void *arg)
 {
     (void)arg;
+    // The Working page's light, once, before the loop and the lock: touch and the cable never wait on it (#5920).
+    const uint32_t bake_from = now_ms();
+    max_view_bake();
+    ESP_LOGI(TAG, "stage light baked in %" PRIu32 " ms", now_ms() - bake_from);
     // Under the task watchdog: a render task that stops turning (a blocked panel call) reboots, not a frozen glass.
     ESP_ERROR_CHECK(esp_task_wdt_add(NULL));
     cable_link_sender(CABLE_SENDER_RENDER);   // its send calls are timed on the alive line (#5475)
