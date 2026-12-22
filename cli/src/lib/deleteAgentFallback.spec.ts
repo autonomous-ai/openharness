@@ -231,6 +231,61 @@ describe('delete-agent termination of the engine\'s tree', () => {
   })
 })
 
+// #5972: under load `ps` passed its 3 s timeout once, the stop read that as "cannot tell", signalled nothing, and the
+// account switch failed with the old engine still running. The stop checks an unknown again: 3 checks at most, within 7 s
+// of the first, so a restart's 10 s stop step still has the 3 s grace after SIGTERM.
+describe('delete-agent process termination when a check cannot tell', () => {
+  const unknown: RuntimeCheck = { state: 'unknown', reason: 'process table is unavailable' }
+  beforeEach(() => { vi.useFakeTimers() })
+  afterEach(() => { vi.useRealTimers() })
+
+  it('checks an unknown again at once, and stops the engine by the check that answers', async () => {
+    let alive = true
+    const answers = [unknown]
+    const d = deps({
+      checkRuntime: async () => answers.shift() ?? runtime(alive),
+      kill: (pid, signal) => { alive = false; d.kills.push([pid, signal]) },
+    })
+    await expect(terminateDeletedAgent(SESSION, d)).resolves.toBe('terminated')
+    expect(d.kills).toEqual([[4242, 'SIGTERM']])
+  })
+
+  it('checks an unknown again before SIGKILL, and kills the engine by the check that answers', async () => {
+    let alive = true, checks = 0
+    const d = deps({
+      // The first check, then the grace's 12 polls; the escalation's check cannot tell once.
+      checkRuntime: async () => ++checks === 14 ? unknown : runtime(alive),
+      kill: (pid, signal) => { if (signal === 'SIGKILL') alive = false; d.kills.push([pid, signal]) },
+    })
+    await expect(terminateDeletedAgent(SESSION, d)).resolves.toBe('killed')
+    expect(d.kills).toEqual([[4242, 'SIGTERM'], [4242, 'SIGKILL']])
+  })
+
+  it('fails the stop after 3 checks that cannot tell, with no signal', async () => {
+    const checkRuntime = vi.fn(async () => unknown)
+    const d = deps({ checkRuntime })
+    await expect(terminateDeletedAgent(SESSION, d)).resolves.toBe('failed')
+    expect(checkRuntime).toHaveBeenCalledTimes(3)
+    expect(d.kills).toEqual([])
+    expect(d.logs.join('\n')).toContain('could not validate')
+  })
+
+  it('fails the stop at 7 s from the first check when a check never ends', async () => {
+    const checkRuntime = vi.fn()
+      .mockImplementationOnce(() => new Promise<RuntimeCheck>((resolve) => { setTimeout(() => resolve(unknown), 3_000) }))
+      .mockReturnValue(new Promise<RuntimeCheck>(() => {}))
+    const d = deps({ checkRuntime })
+    let outcome: string | undefined
+    void terminateDeletedAgent(SESSION, d).then((result) => { outcome = result })
+    await vi.advanceTimersByTimeAsync(6_999)
+    expect(outcome).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(outcome).toBe('failed')
+    expect(checkRuntime).toHaveBeenCalledTimes(2)
+    expect(d.kills).toEqual([])
+  })
+})
+
 describe('delete-agent process termination timing', () => {
   it('polls during the kill grace rather than sleeping through it', async () => {
     // A polled grace lets a well-behaved engine's exit be noticed immediately; one long sleep would make
@@ -316,12 +371,6 @@ describe('checkPidRuntime', () => {
 
   // #5972: under load `ps` passed its 3 s timeout once, the stop read that as "cannot tell", signalled nothing, and the
   // account switch failed with the old engine still running.
-  it('reads the table again when a read fails, and is alive by the read that answers', async () => {
-    processRows.mockResolvedValueOnce(null).mockResolvedValue([row()])
-    await expect(checkPidRuntime(SESSION, probe())).resolves.toEqual({ state: 'alive' })
-    expect(processRows).toHaveBeenCalledTimes(2)
-  })
-
   it('lets a stop go on past a slow first read: SIGTERM, then terminated', async () => {
     let alive = true
     processRows.mockResolvedValueOnce(null).mockImplementation(async () => alive ? [row()] : [row({ pid: 1 })])
@@ -346,20 +395,12 @@ describe('checkPidRuntime', () => {
     expect(processRows).toHaveBeenCalledOnce()
   })
 
-  it('is still unknown after 3 reads that all fail', async () => {
+  // The registry's one-at-a-time writer (5 s a write) and discovery's reconcile pass (30 s) call it too: one read each,
+  // so a slow `ps` holds them ~3 s, not the stop's 7 s.
+  it('reads a failing table once, with the pid still there, and is unknown at once', async () => {
     processRows.mockResolvedValue(null)
     await expect(checkPidRuntime(SESSION, probe())).resolves.toMatchObject({ state: 'unknown' })
-    expect(processRows).toHaveBeenCalledTimes(3)
-  })
-
-  it('is unknown at the 7 s deadline, counted from the first read, when a read never ends', async () => {
-    const waits: number[] = []
-    const d = probe({ wait: async (ms) => { waits.push(ms); d.clock += ms } })
-    processRows.mockImplementationOnce(async () => { d.clock += 3_000; return null }).mockReturnValue(new Promise(() => {}))
-    await expect(checkPidRuntime(SESSION, d)).resolves.toMatchObject({ state: 'unknown' })
-    expect(waits).toEqual([4_000])
-    expect(d.clock).toBe(7_000)
-    expect(processRows).toHaveBeenCalledTimes(2)
+    expect(processRows).toHaveBeenCalledOnce()
   })
 
   // Node's kill(pid, 0) on Windows (libuv uv_kill): OpenProcess fails ERROR_INVALID_PARAMETER for a pid nobody holds,
