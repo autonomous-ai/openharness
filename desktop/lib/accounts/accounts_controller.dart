@@ -34,6 +34,18 @@ typedef AccountsAsk = Future<Map<String, dynamic>> Function(
 /// its answer never came, and the agent's next frame says which.
 typedef SwitchAnswer = ({AgentAccountState? refused, String? error});
 
+/// An agent that holds an account its removal was refused for (#5895): what the refusal [said] of it (account_lines.dart
+/// `heldLine` says it), and whether a Switch can take it to System default, which can't take one while it is signed out.
+typedef HeldAgent = ({
+  String agentId,
+  Map<String, dynamic> said,
+  bool switches,
+});
+
+/// What came of a Switch in Remove: [error], or what holds the agent still, [said] as a refusal's entry; neither: it went
+/// on, and its row says the rest.
+typedef HeldSwitch = ({String? error, Map<String, dynamic>? said});
+
 /// What the last reading of a computer came to. [unsupported]: its Harness has no accounts. [away]: it is off.
 enum AccountsStatus { reading, read, failed, unsupported, away }
 
@@ -95,6 +107,12 @@ class AccountsController extends ChangeNotifier {
   static const _unreachable = <String, dynamic>{'error': 'UNREACHABLE'};
 
   final _machines = <String, _Machine>{};
+
+  /// The agents that held an account as its removal was refused, by computer and account.
+  final _held = <({String machine, String account}), List<HeldAgent>>{};
+
+  /// What the last removal of an account left in its folder, by computer and engine.
+  final _stays = <({String machine, AccountEngine engine}), String>{};
 
   /// What each computer's connecting had read, and has still to.
   final _connects = <String, _Connect>{};
@@ -472,16 +490,32 @@ class AccountsController extends ChangeNotifier {
   /// Takes [account] out of Harness, signed out first when Harness made its folder. New agents start on System default
   /// when it was theirs.
   Future<String?> remove(String machineId, EngineAccount account) async {
+    final key = (machine: machineId, account: account.id);
+    final left = (machine: machineId, engine: account.engine);
+    final hadHeld = _held.remove(key) != null;
+    if (_stays.remove(left) != null || hadHeld) _changed();
     final answer = await _ask(machineId, 'accounts_remove', {'id': account.id});
     // One that is gone already is what was asked for.
     if (answer['ok'] != true && answer['error'] != 'NOT_FOUND') {
       _readIfUnsure(machineId, answer);
-      return removeError(
-        answer,
-        account,
-        _nameOf(machineId),
-        (id) => _agentName?.call(machineId, id),
-      );
+      if (answer['error'] == 'AGENT_STAYS' && answer['agents'] is List) {
+        _held[key] = [
+          for (final each in answer['agents'] as List)
+            if (each is Map && each['agentId'] is String)
+              (
+                agentId: each['agentId'] as String,
+                said: Map<String, dynamic>.from(each),
+                switches: each['why'] != 'signed_out',
+              ),
+        ];
+        _changed();
+      }
+      return removeError(answer, account, _nameOf(machineId));
+    }
+    // Stopped agents never hold it: those whose conversation couldn't go stay in its folder (#5895).
+    final stays = answer['stays'];
+    if (stays is List && stays.isNotEmpty) {
+      _stays[left] = staysLine(stays.length, account);
     }
     final machine = _machines[machineId];
     if (machine != null) {
@@ -690,6 +724,48 @@ class AccountsController extends ChangeNotifier {
     if (mayEnd > 0) 'mayEnd': mayEnd,
   };
 
+  /// The agents that held [accountId] of [machineId] as its removal was last refused; empty once it is asked again.
+  List<HeldAgent> held(String machineId, String accountId) =>
+      _held[(machine: machineId, account: accountId)] ?? const [];
+
+  /// What the window calls [agentId] of [machineId], or null for one it doesn't list.
+  String? agentName(String machineId, String agentId) =>
+      _agentName?.call(machineId, agentId);
+
+  /// What the last removal of an account of [engine] on [machineId] left in its folder; null once another is asked.
+  String? staysNote(String machineId, AccountEngine engine) =>
+      _stays[(machine: machineId, engine: engine)];
+
+  /// The Switch of [agentId], which held [account]: to System default, as the pane's own, ending no background command.
+  Future<HeldSwitch> switchHeld(
+    String machineId,
+    EngineAccount account,
+    String agentId,
+  ) async {
+    final standard = of(machineId)
+        .where((each) => each.engine == account.engine)
+        .expand((each) => each.accounts)
+        .where((each) => each.isDefault)
+        .firstOrNull;
+    if (standard == null) {
+      return (error: switchError(const {}, _nameOf(machineId)), said: null);
+    }
+    final answer = await switchAgent(machineId, agentId, to: standard);
+    final refused = answer.refused, why = refused?.why;
+    // Said as Remove said what holds it: a switch's own line has its background commands stop, and this one ends none.
+    return (
+      error: why == null ? answer.error : null,
+      said: why == null
+          ? null
+          : {
+              'agentId': agentId,
+              'why': why.code,
+              'commands': refused!.commands,
+              'resetsAt': ?refused.resetsAt?.millisecondsSinceEpoch,
+            },
+    );
+  }
+
   /// Switches [agentId] to the account [to] of its computer. [mayEnd]: how many background commands the person was told will stop.
   Future<SwitchAnswer> switchAgent(
     String machineId,
@@ -803,6 +879,8 @@ class AccountsController extends ChangeNotifier {
     _adding.clear();
     _agents.clear();
     _switching.clear();
+    _held.clear();
+    _stays.clear();
     _readingChoices.clear();
     _changed();
   }

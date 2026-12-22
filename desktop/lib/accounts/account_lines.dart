@@ -30,6 +30,10 @@ const kMoveDown = 'Move down';
 const kSignInAgain = 'Sign in again';
 const kRemove = 'Remove';
 const kRemoving = 'Removing…';
+
+/// An agent that holds an account being removed: to System default.
+const kSwitch = 'Switch';
+const kSwitching = 'Switching…';
 const kRenameAccount = 'Rename Account';
 const kAccountName = 'Account name';
 const kNoAccountsMatch = 'No accounts match';
@@ -168,6 +172,12 @@ String signsOutLine(String name) => 'This signs $name out until you finish.';
 
 String menuLabel(EngineAccount account) => 'More for ${accountName(account)}';
 
+/// What Remove of [account] says before it goes: its running agents move to System default, and their background commands
+/// stop as with Move all (#5895). Only where this window knows agents run on it.
+String removeLine(EngineAccount account) => (account.agents ?? const []).isEmpty
+    ? kRemoveLine
+    : '$kRemoveLine $kCommandsStop';
+
 String removeTitle(EngineAccount account) => 'Remove ${accountName(account)}?';
 
 /// True of a folder Harness made and of one the person linked: a list doesn't tell them apart.
@@ -297,31 +307,75 @@ String removeError(
   Map<String, dynamic> answer,
   EngineAccount account,
   String computer,
-  String? Function(String agentId) agentName,
 ) {
-  final name = accountName(account);
+  final name = accountName(account), agents = answer['agents'];
   return switch (answer['error']) {
-    'IN_USE' => _inUse(name, answer['agents'], agentName),
+    // Each that holds it is said on its own line under this one (`heldLine`).
+    'AGENT_STAYS' when agents is List && agents.isNotEmpty => _inUse(
+      name,
+      agents.length,
+    ),
+    // An older Harness, which keeps an account its agents are on.
+    'IN_USE' => _inUse(name, agents is List ? agents.length : 0),
     'SIGN_OUT_FAILED' => '$name is still signed in, so it stays. Try again.',
     _ =>
       _computerError(answer, computer) ?? "Couldn't remove $name. Try again.",
   };
 }
 
-String _inUse(
-  String name,
-  Object? agents,
-  String? Function(String agentId) agentName,
-) {
-  final ids = agents is List ? agents : const [];
-  final named = ids.whereType<String>().map(agentName).nonNulls.firstOrNull;
-  final others = ids.length - 1;
-  if (ids.isEmpty) return '$name is in use.';
-  if (named == null) {
-    return '$name is in use by ${ids.length} ${ids.length == 1 ? 'agent' : 'agents'}.';
-  }
-  return '$name is in use by $named${others == 0 ? '' : ' and $others more'}.';
+/// What a refusal says of one agent that holds [account] in its removal (#5895): [held], an entry of its `agents`, by name,
+/// with the switch's own reason, and when System default's limit ends, as [resetTime] says it at [now]. `commands`: one
+/// started after Remove read them, which it would not end unasked; the switch's own line for them would ask to end them.
+String heldLine(
+  Map<String, dynamic> held,
+  EngineAccount account,
+  String? Function(String agentId) agentName, {
+  required DateTime now,
+  required bool h24,
+}) {
+  final id = held['agentId'];
+  final agent = (id is String ? agentName(id) : null) ?? 'An agent';
+  final why = SwitchWhy.values
+      .where((each) => each.code == held['why'])
+      .firstOrNull;
+  final commands = held['commands'] is int ? held['commands'] as int : 0;
+  final resetsAt = held['resetsAt'];
+  final line = why == null
+      ? null
+      // Its own sign-in is told below: no computer is named.
+      : switchWhyLine(
+          why,
+          engine: account.engine,
+          computer: '',
+          from: accountName(account),
+          to: 'System default',
+          reset: resetsAt is int
+              ? resetTime(
+                  DateTime.fromMillisecondsSinceEpoch(resetsAt),
+                  now,
+                  h24: h24,
+                )
+              : null,
+        );
+  return switch (held['why']) {
+    'working' => "$agent is working. Try when it's done.",
+    'signed_out' => 'System default is signed out.',
+    'commands' => '$agent has $commands background ${_noun(commands)} running.',
+    _ when line != null => '$agent: ${line.endsWith('.') ? line : '$line.'}',
+    _ => "$agent can't go to System default now.",
+  };
 }
+
+/// What stays in [account]'s folder after its removal: [count] conversations of stopped agents that couldn't go to System
+/// default (#5895).
+String staysLine(int count, EngineAccount account) =>
+    '$count ${count == 1 ? 'conversation stays' : 'conversations stay'} in ${accountName(account)}\'s folder.';
+
+String _inUse(String name, int count) => switch (count) {
+  0 => '$name is in use.',
+  1 => '$name is in use by 1 agent.',
+  _ => '$name is in use by $count agents.',
+};
 
 /// Why a rename, a drag, a pick or a dismissal was not kept.
 String updateError(Map<String, dynamic> answer, String computer) =>

@@ -250,6 +250,17 @@ describe('stopped harness persistence', () => {
     expect(store.patch('never-saved', { cwd: '/tmp' })).toBe(false)
   })
 
+  // Its account taken off, it comes back on System default in the same conversation (core/agents/lifecycle.ts, #5895).
+  it('patches its home and conversation in place, and a fresh read has them', async () => {
+    const { StoppedAgentStore, saved, store } = await fixture()
+    store.save({ ...saved, transcriptPath: '/tmp/profile/sessions/r.jsonl' })
+    const before = store.get(saved.agentId)!
+    expect(store.patch(saved.agentId, { codexHome: null, transcriptPath: '/tmp/.codex/sessions/r.jsonl' })).toBe(true)
+    const after = new StoppedAgentStore(join(directory, 'stopped-agents')).get(saved.agentId)!
+    expect(after).toEqual({ ...before, codexHome: null, transcriptPath: '/tmp/.codex/sessions/r.jsonl' })
+    expect(store.list().map(({ codexHome }) => codexHome)).toEqual([null])
+  })
+
   // A stopped shell that is opened again is a new pane: the agent that ended in its old one is nobody's to take.
   it('a saved record never keeps previousAgentId', async () => {
     const { saved, store } = await fixture()
