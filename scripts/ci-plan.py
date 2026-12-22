@@ -688,6 +688,8 @@ PR_READS = {
     "desktop": ("backend/src/lib/communityContract.ts", "backend/src/lib/hubMetricsContract.ts", "cli/src/engines/",
                 # The agent browser's fix commands, shared with the CLI (#5080).
                 "cli/src/agentClient/__fixtures__/browser-fix-vectors.json",
+                # personal_variables_drift_test.dart holds the test home's lists to the CLI's path variables (#5923).
+                "cli/src/config/localPath.ts",
                 "cli/src/lib/__fixtures__/github-repository-vectors.json",
                 # The Desktop's dialog tests read the kinds and lines the daemon sends (#5479, #5694).
                 "cli/src/lib/dialogLines.ts", "cli/src/lib/e2ee/applicationFrames.ts",
