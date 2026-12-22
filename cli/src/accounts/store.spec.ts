@@ -858,7 +858,7 @@ describe('a Pause', () => {
     expect(store.shared()).toContainEqual(made[0])
     expect(store.known('claude', X)).toEqual({ name: null, number: 2 })
     expect(rows(store)).toEqual([['default', null, null], ['a', null, 1]])
-    link('claude', folder('b'))
+    await link('claude', folder('b'))
     await store.add('claude', join(home, 'b'))
     expect(rows(store).at(-1)).toEqual(['b', null, 3])
   })

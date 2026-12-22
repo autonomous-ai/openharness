@@ -547,7 +547,7 @@ describe('where new agents start', () => {
     })
 
     it('on: new agents start on the next unpaused account when the one in use is at its limit (#5904)', async () => {
-      link('work'); link('spare'); link('third')
+      await link('work'); await link('spare'); await link('third')
       people = { work: signedIn(X), spare: signedIn(Y), third: signedIn(W) }
       switchOn = true
       const service = started()
@@ -869,7 +869,7 @@ describe('a change', () => {
     const sent = () => other.sent.flatMap((each) => each.shared ?? [])
 
     it('the list says paused: true, and after Resume the field is left out; each goes to the others', async () => {
-      link('a'); link('b')
+      await link('a'); await link('b')
       people = { a: signedIn(X), b: signedIn(Y) }
       other.answer = holds([])
       const service = started()
@@ -887,7 +887,7 @@ describe('a change', () => {
     })
 
     it('of an account signed out is of the account its row still shows', async () => {
-      link('a')
+      await link('a')
       people = { a: signedIn(X) }
       const service = started()
       await list(service)
@@ -911,7 +911,7 @@ describe('a change', () => {
     })
 
     it('of a folder nobody signed in to is no request', async () => {
-      link('a')
+      await link('a')
       const service = started()
       await list(service)
       expect(await update(service, { action: 'pause', id: idOf('a'), paused: true })).toEqual({ error: 'INVALID_REQUEST' })
@@ -1076,7 +1076,7 @@ describe('an account', () => {
     })
 
     it("a refused add, a remove of none, and one not the owner's count nothing", async () => {
-      link('work')
+      await link('work')
       const service = started(), guest: Asker = { local: false, owner: false, guest: 'kim@example.invalid' }
       expect(await service.ask('accounts_add', { engine: 'claude', path: ofHome('mine') })).toEqual({ error: 'FOLDER_REFUSED' })
       for (const payload of [{ engine: 'claude' }, { engine: 'gemini', creationId: 'c' }, { engine: 'claude', creationId: '' }]) {
@@ -1089,7 +1089,7 @@ describe('an account', () => {
     })
 
     it('a remove whose agents could not be listed: failed, and answered as before', async () => {
-      link('work')
+      await link('work')
       let fails = false
       const service = started({ rows: async () => { if (fails) throw new Error('no list'); return [] } })
       await list(service)
@@ -3030,7 +3030,7 @@ describe('an agent that stops at its limit', () => {
       })
 
       it('one whose turn ends on its limit after the person paused the one it asked for: refused, and its row offers the next (#5904)', async () => {
-        link('third')
+        await link('third')
         people.third = signedIn(W); usage.third = { key: W, windows: [room(10)] }
         doing = WORKING
         await named()
