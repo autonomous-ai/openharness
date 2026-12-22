@@ -140,6 +140,8 @@ export function createLabels(deps: LabelDeps): {
     const its = (name: UsageWindow['window']) => windows.find((each) => each.window === name && untilOf(each) > at)
     const five = its('five_hour'), week = its('seven_day')
     const agents = folders.flatMap(({ id }) => deps.identity(id).state === 'apiKey' ? [] : on.get(id) ?? [])
+    // By whose it was too, as the app's list: one signed out stays paused.
+    const listed = key ?? account.key
     return {
       label: labelOf(account), state: limit ? 'limited' : STATES[state],
       fiveHour: shown(five), week: shown(week),
@@ -150,7 +152,7 @@ export function createLabels(deps: LabelDeps): {
       moreAgents: Math.max(0, agents.length - AGENTS_MAX),
       newAgents: folders.some(({ id }) => id === store.picked(engine).account.id),
       yours: agents.some((row) => row.agentId === agentId),
-      ...(key !== null && store.paused(engine).has(key) ? { paused: true as const } : {}),
+      ...(listed !== null && store.paused(engine).has(listed) ? { paused: true as const } : {}),
     }
   }
 

@@ -425,10 +425,12 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   /** Goes on with the switches that were under way. */
   const goOn = (): Promise<void> => rows().then(switcher.resume).catch((error: unknown) => { log(`switches not gone on with · ${errorKind(error)}`) })
 
-  /** What the row says: how its switch goes or ended, before the choice it was for. A later stop's choice is news again. */
+  /** What the row says: how its switch goes or ended, before the choice it was for. A later stop's choice is news again, and so
+   *  is the choice of a switch refused as its account was paused: that is no account to go to, and the choice has the next. */
   function stateOf(agentId: string): AccountState | undefined {
     const its = switcher.state(agentId), choice = choices.at(agentId)?.state
-    return its && (!choice || its.stop === choice.stop || isUnderWay(its)) ? its : choice
+    const isPausedOut = its?.show === 'refused' && its.why === 'paused'
+    return its && (!choice || its.stop === choice.stop && !isPausedOut || isUnderWay(its)) ? its : choice
   }
 
   /** Puts what is to be said of that agent's account on its row, or takes off what is there. The core keeps that for longer
@@ -609,9 +611,13 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   /** The accounts signed in on another computer and on no folder here. One that was never added on any has no name and no
    *  number to ask for it by: it is another computer's System default. */
   function notHere(engine: AccountEngine, heard: readonly { key: string; machineId: string }[], here: ReadonlySet<string | null>): Record<string, unknown>[] {
+    const paused = store.paused(engine)
     return [...new Set(heard.map((each) => each.key))].filter((key) => !here.has(key)).flatMap((key) => {
       const known = store.known(engine, key)
-      return known ? [{ key, ...known, computers: heard.filter((each) => each.key === key).map((each) => each.machineId) }] : []
+      return known ? [{
+        // Left out when it isn't, as on a row of a folder here.
+        key, ...known, ...(paused.has(key) ? { paused: true } : {}), computers: heard.filter((each) => each.key === key).map((each) => each.machineId),
+      }] : []
     })
   }
 
