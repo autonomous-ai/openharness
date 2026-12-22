@@ -321,6 +321,13 @@ describe('the daemon\'s shape', () => {
     expect(wrong, 'A service may use the core only through CoreApi (src/core/api.ts). If CoreApi lacks it, add it there in its own change (src/services/AGENTS.md).').toEqual([])
   })
 
+  it('a service\'s link to the core loads no core or service code: every service, engine worker and the gateway run it', () => {
+    // Each of those processes evaluates what services/process.ts imports, whether it uses it or not: the core's API
+    // and registry would cost every engine worker and the gateway their memory (#5944).
+    expect([...closureOf('services/process.ts').keys()].filter(file => /^(core|services)\//.test(file) && file !== 'services/process.ts'),
+      'Keep services/process.ts to the link: what a service builds on it imports the link, not the other way round.').toEqual([])
+  })
+
   it('the core never reaches into a service, cli.ts or the socket, but for types', () => {
     // core/main.ts is the composition root: it builds the socket and starts the services, so it is the one
     // core file that imports them. Which of their files the core's process loads is the closure's test
