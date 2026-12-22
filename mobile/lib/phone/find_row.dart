@@ -60,7 +60,7 @@ class FindRow extends StatelessWidget {
   /// After [detail], behind the branch icon — see [ttyBranchMark].
   final String? branch;
 
-  /// Last on line 2, after a `·`: the age, or `current`.
+  /// Last on line 2, after a `·`: a harness's account, or the engine of a conversation Harness did not start.
   final String? tail;
 
   /// `asking`, `working`, `exited` — one word, right-aligned on line 1. Null for a harness with
@@ -86,7 +86,7 @@ class FindRow extends StatelessWidget {
   /// state words stand in one column.
   final double accessoryRoom;
 
-  /// What was typed, lit green in [title] and [detail].
+  /// What was typed, lit green in [title], [detail], [branch] and [tail].
   final List<String> terms;
 
   /// The row Return opens: the raised ground behind it.
@@ -243,8 +243,10 @@ class FindRow extends StatelessWidget {
                         ttyBranchMark(tty, color: detailColor ?? tty.faint),
                         ..._lit(branch, tty),
                       ],
-                      if (tail case final tail? when tail.isNotEmpty)
-                        TextSpan(text: ' · $tail', style: _base(tty)),
+                      if (tail case final tail? when tail.isNotEmpty) ...[
+                        TextSpan(text: ' · ', style: _base(tty)),
+                        ..._lit(tail, tty),
+                      ],
                     ],
                   ),
                   maxLines: detailLines,
