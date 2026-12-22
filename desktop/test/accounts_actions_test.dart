@@ -112,6 +112,9 @@ class _Service {
 
   /// The refusal of each request, and the answer to one held until it completes.
   final refuse = <String, _Json>{};
+
+  /// What a removal that went says besides `ok`.
+  _Json? removed;
   final hold = <String, Completer<void>>{};
 
   /// Requests that nothing answers.
@@ -159,7 +162,7 @@ class _Service {
           for (final each in claude)
             if (each['id'] != payload['id']) each,
         ];
-        return {'ok': true};
+        return {'ok': true, ...?removed};
       case 'accounts_update' when payload['action'] == 'order':
         claude = [
           claude.first,
@@ -1123,12 +1126,13 @@ void main() {
         ),
         // Its agents go to System default first (#5895): one that can't now holds it, by name.
         (
-          {'error': 'AGENT_STAYS', 'agentId': 'a1', 'why': 'working'},
-          "Fix the login is working. Try when it's done.",
-        ),
-        (
-          {'error': 'AGENT_STAYS', 'agentId': 'a1', 'why': 'signed_out'},
-          'System default is signed out.',
+          {
+            'error': 'AGENT_STAYS',
+            'agents': [
+              {'agentId': 'a1', 'why': 'working'},
+            ],
+          },
+          'Work is in use by Fix the login.',
         ),
       ]) {
         service.refuse['accounts_remove'] = refusal;
@@ -1171,8 +1175,6 @@ void main() {
         await desk.choose('work', 'Work', 'Remove…');
         service.refuse['accounts_remove'] = {
           'error': 'AGENT_STAYS',
-          'agentId': 'a1',
-          'why': 'working',
           'agents': [
             {'agentId': 'a1', 'why': 'working'},
             {'agentId': 'a2', 'why': 'commands', 'commands': 2},
@@ -1225,6 +1227,30 @@ void main() {
       },
     );
   }
+
+  // Stopped agents never hold an account (#5895): one whose conversation couldn't go to System default stays in its
+  // folder, and the page says so under the engine's accounts until the next removal.
+  testWidgets(
+    'Remove with a conversation left in its folder: removed, and the page says it stays',
+    (tester) async {
+      final service = _Service();
+      final desk = _Desk(tester, service, here: true);
+      await desk.show();
+      service.removed = {
+        'stays': [
+          {'agentId': 'a1', 'why': 'other_copy'},
+        ],
+      };
+      await desk.choose('work', 'Work', 'Remove…');
+      await desk.tap(desk.button('Remove'));
+      expect(find.text('Remove Work?'), findsNothing);
+      expect(desk.row('work'), findsNothing);
+      expect(
+        find.text("1 conversation stays in Work's folder."),
+        findsOneWidget,
+      );
+    },
+  );
 
   testWidgets('a machine shared by someone else has none of it', (
     tester,
@@ -1562,8 +1588,9 @@ void main() {
       await capture('remove-in-use');
       service.refuse['accounts_remove'] = {
         'error': 'AGENT_STAYS',
-        'agentId': 'a1',
-        'why': 'working',
+        'agents': [
+          {'agentId': 'a1', 'why': 'working'},
+        ],
       };
       await desk.tap(desk.button('Remove'));
       await capture('remove-agent-stays');

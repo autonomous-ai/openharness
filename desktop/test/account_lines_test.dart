@@ -275,79 +275,129 @@ void main() {
         await line({'error': 'SIGN_OUT_FAILED'}),
         'Work is still signed in, so it stays. Try again.',
       );
-      // An agent that can't go to System default now holds it (#5895): by name, with the switch's own reason.
-      Future<String?> stays(
-        String why, [
-        Map<String, dynamic> more = const {},
-      ]) =>
-          line({'error': 'AGENT_STAYS', 'agentId': 'a1', 'why': why, ...more});
-      expect(
-        await stays('working'),
-        "Fix the login is working. Try when it's done.",
-      );
-      expect(await stays('signed_out'), 'System default is signed out.');
-      expect(
-        await stays('draft'),
-        'Fix the login: Send or clear your text first.',
-      );
-      // Its background commands are never ended for it.
-      expect(
-        await stays('commands', {'commands': 2}),
-        'Fix the login has 2 background commands running.',
-      );
-      expect(
-        await stays('two_panes'),
-        'Fix the login: This conversation is open somewhere else. Close it first.',
-      );
-      expect(
-        await stays('went_back'),
-        'Fix the login: System default did not start. Still on Work.',
-      );
-      expect(
-        await line({'error': 'AGENT_STAYS', 'agentId': 'a3', 'why': 'unsure'}),
-        "An agent: Couldn't switch to System default. Check the agent.",
-      );
-      // A reason only a newer Harness knows.
-      expect(await stays('later'), "Couldn't remove Work. Try again.");
-      // Every one that holds it, each on its own line under this one.
+      // Agents that can't go to System default now hold it (#5895): every one, each on its own line under this one.
       expect(
         await line({
           'error': 'AGENT_STAYS',
-          'agentId': 'a1',
-          'why': 'working',
           'agents': [
             {'agentId': 'a1', 'why': 'working'},
             {'agentId': 'a3', 'why': 'later'},
-            // A stopped one whose conversation couldn't be copied: no switch takes it.
-            {'agentId': 'a4', 'why': 'other_copy', 'stopped': true},
+            {'agentId': 'a2', 'why': 'signed_out'},
           ],
         }),
         'Work is in use by Fix the login and 2 more.',
       );
-      expect(accounts.held('studio', 'a'), [
-        (
-          agentId: 'a1',
-          line: "Fix the login is working. Try when it's done.",
-          switches: true,
-        ),
-        (
-          agentId: 'a3',
-          line: "An agent can't go to System default now.",
-          switches: true,
-        ),
-        (
-          agentId: 'a4',
-          line: 'An agent: System default already has another copy of this conversation.',
-          switches: false,
-        ),
-      ]);
+      expect(
+        [
+          for (final each in accounts.held('studio', 'a'))
+            [each.agentId, each.said, each.switches],
+        ],
+        [
+          [
+            'a1',
+            {'agentId': 'a1', 'why': 'working'},
+            true,
+          ],
+          [
+            'a3',
+            {'agentId': 'a3', 'why': 'later'},
+            true,
+          ],
+          // System default can't take one while it is signed out.
+          [
+            'a2',
+            {'agentId': 'a2', 'why': 'signed_out'},
+            false,
+          ],
+        ],
+      );
+      // One shape alone: anything else is no answer this window reads.
+      expect(
+        await line({'error': 'AGENT_STAYS', 'agentId': 'a1', 'why': 'working'}),
+        "Couldn't remove Work. Try again.",
+      );
       // The next try starts afresh.
       await line({'error': 'SIGN_OUT_FAILED'});
       expect(accounts.held('studio', 'a'), isEmpty);
+      // Stopped agents never hold it: those whose conversation couldn't go stay in its folder, which is said under the
+      // engine's accounts.
+      expect(
+        await line({
+          'ok': true,
+          'stays': [
+            {'agentId': 'a1', 'why': 'other_copy'},
+          ],
+        }),
+        isNull,
+      );
+      expect(
+        accounts.staysNote('studio', AccountEngine.claude),
+        "1 conversation stays in Work's folder.",
+      );
+      await line({
+        'ok': true,
+        'stays': [
+          {'agentId': 'a1', 'why': 'other_copy'},
+          {'agentId': 'a2', 'why': 'later'},
+        ],
+      });
+      expect(
+        accounts.staysNote('studio', AccountEngine.claude),
+        "2 conversations stay in Work's folder.",
+      );
+      await line({'ok': true});
+      expect(accounts.staysNote('studio', AccountEngine.claude), isNull);
       expect(
         await line({'error': 'INTERNAL'}, name: 'me@example.invalid'),
         "Couldn't remove Account 2. Try again.",
       );
+    });
+
+    // What Remove says of each agent that holds the account (#5895), by name, with the switch's own reason.
+    test('of an agent that holds an account in its removal', () {
+      final now = DateTime(2026, 12, 22, 13);
+      String said(Map<String, dynamic> held) => heldLine(
+        held,
+        _account(name: 'Work'),
+        (id) => const {'a1': 'Fix the login'}[id],
+        now: now,
+        h24: true,
+      );
+      String of(String why, [Map<String, dynamic> more = const {}]) =>
+          said({'agentId': 'a1', 'why': why, ...more});
+      expect(of('working'), "Fix the login is working. Try when it's done.");
+      expect(of('signed_out'), 'System default is signed out.');
+      expect(of('draft'), 'Fix the login: Send or clear your text first.');
+      // Its background commands are never ended for it.
+      expect(
+        of('commands', {'commands': 2}),
+        'Fix the login has 2 background commands running.',
+      );
+      expect(
+        of('two_panes'),
+        'Fix the login: This conversation is open somewhere else. Close it first.',
+      );
+      expect(
+        of('went_back'),
+        'Fix the login: System default did not start. Still on Work.',
+      );
+      // When System default's limit ends, as every account line says it.
+      expect(
+        of('no_room', {
+          'resetsAt': DateTime(2026, 12, 22, 15).millisecondsSinceEpoch,
+        }),
+        'Fix the login: System default hit its limit (resets 15:00) · Still on Work.',
+      );
+      expect(
+        of('no_room'),
+        'Fix the login: System default hit its limit · Still on Work.',
+      );
+      expect(
+        said({'agentId': 'a3', 'why': 'unsure'}),
+        "An agent: Couldn't switch to System default. Check the agent.",
+      );
+      // A reason only a newer Harness knows.
+      expect(of('later'), "Fix the login can't go to System default now.");
     });
 
     test('of an add', () async {

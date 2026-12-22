@@ -197,13 +197,10 @@ String removeError(
 ) {
   final name = accountName(account), agents = answer['agents'];
   return switch (answer['error']) {
-    // Each that holds it is said on its own line under this one (`heldLine`); an answer that names one alone says it here.
+    // Each that holds it is said on its own line under this one (`heldLine`).
     'AGENT_STAYS' when agents is List && agents.isNotEmpty => _inUse(name, [
-      for (final each in agents) _idOf(each),
+      for (final each in agents) each is Map ? each['agentId'] : null,
     ], agentName),
-    'AGENT_STAYS' =>
-      _agentStays(account, answer, agentName) ??
-          "Couldn't remove $name. Try again.",
     // An older Harness, which keeps an account its agents are on.
     'IN_USE' => _inUse(name, answer['agents'], agentName),
     'SIGN_OUT_FAILED' => '$name is still signed in, so it stays. Try again.',
@@ -212,41 +209,23 @@ String removeError(
   };
 }
 
-/// What a refusal says of one agent that holds [account]: [held], an entry of its `agents`.
+/// What a refusal says of one agent that holds [account] in its removal (#5895): [held], an entry of its `agents`, by name,
+/// with the switch's own reason, and when System default's limit ends, as [resetTime] says it at [now]. Its background
+/// commands are never ended for it, so the switch's line for them, which says they will stop, isn't this one.
 String heldLine(
-  Object? held,
+  Map<String, dynamic> held,
   EngineAccount account,
-  String? Function(String agentId) agentName,
-) {
-  final entry = held is Map
-      ? Map<String, dynamic>.from(held)
-      : const <String, dynamic>{};
-  return _agentStays(account, entry, agentName) ??
-      "${_agentOf(entry, agentName)} can't go to System default now.";
-}
-
-Object? _idOf(Object? held) => held is Map ? held['agentId'] : null;
-
-String _agentOf(
-  Map<String, dynamic> answer,
-  String? Function(String agentId) agentName,
-) {
-  final id = answer['agentId'];
-  return (id is String ? agentName(id) : null) ?? 'An agent';
-}
-
-/// Its agents go to System default first (#5895): one that can't now holds the account, with the switch's reason. Its
-/// background commands are never ended for it, so that switch line, which says they will stop, isn't this one.
-String? _agentStays(
-  EngineAccount account,
-  Map<String, dynamic> answer,
-  String? Function(String agentId) agentName,
-) {
-  final agent = _agentOf(answer, agentName);
+  String? Function(String agentId) agentName, {
+  required DateTime now,
+  required bool h24,
+}) {
+  final id = held['agentId'];
+  final agent = (id is String ? agentName(id) : null) ?? 'An agent';
   final why = SwitchWhy.values
-      .where((each) => each.code == answer['why'])
+      .where((each) => each.code == held['why'])
       .firstOrNull;
-  final commands = answer['commands'] is int ? answer['commands'] as int : 0;
+  final commands = held['commands'] is int ? held['commands'] as int : 0;
+  final resetsAt = held['resetsAt'];
   final line = why == null
       ? null
       // Its own sign-in is told below: no computer is named.
@@ -256,15 +235,27 @@ String? _agentStays(
           computer: '',
           from: accountName(account),
           to: 'System default',
+          reset: resetsAt is int
+              ? resetTime(
+                  DateTime.fromMillisecondsSinceEpoch(resetsAt),
+                  now,
+                  h24: h24,
+                )
+              : null,
         );
-  return switch (answer['why']) {
+  return switch (held['why']) {
     'working' => "$agent is working. Try when it's done.",
     'signed_out' => 'System default is signed out.',
     'commands' => '$agent has $commands background ${_noun(commands)} running.',
     _ when line != null => '$agent: ${line.endsWith('.') ? line : '$line.'}',
-    _ => null,
+    _ => "$agent can't go to System default now.",
   };
 }
+
+/// What stays in [account]'s folder after its removal: [count] conversations of stopped agents that couldn't go to System
+/// default (#5895).
+String staysLine(int count, EngineAccount account) =>
+    '$count ${count == 1 ? 'conversation stays' : 'conversations stay'} in ${accountName(account)}\'s folder.';
 
 String _inUse(
   String name,

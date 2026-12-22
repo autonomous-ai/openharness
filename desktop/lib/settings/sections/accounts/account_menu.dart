@@ -137,17 +137,17 @@ class _Held extends StatefulWidget {
 }
 
 class _HeldState extends State<_Held> {
-  /// What came of each Switch pressed: null while it is asked, or once it went on.
-  final _pressed = <String, String?>{};
+  /// What came of each Switch pressed: null while it is asked.
+  final _pressed = <String, HeldSwitch?>{};
 
   Future<void> _switch(String agentId) async {
     setState(() => _pressed[agentId] = null);
-    final error = await widget.accounts.switchHeld(
+    final came = await widget.accounts.switchHeld(
       widget.computer.id,
       widget.account,
       agentId,
     );
-    if (mounted) setState(() => _pressed[agentId] = error);
+    if (mounted) setState(() => _pressed[agentId] = came);
   }
 
   @override
@@ -159,33 +159,41 @@ class _HeldState extends State<_Held> {
       _pressed.removeWhere((id, _) => !held.any((each) => each.agentId == id));
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          for (final agent in held)
-            Padding(
-              padding: const EdgeInsets.only(top: DesktopChrome.controlGap),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      _pressed[agent.agentId] ?? agent.line,
-                      style: DesktopChrome.text(size: 13),
-                    ),
-                  ),
-                  if (agent.switches)
-                    _pressed.containsKey(agent.agentId) &&
-                            _pressed[agent.agentId] == null
-                        ? Text(kSwitching, style: DesktopChrome.metadata())
-                        : TextButton(
-                            onPressed: () => unawaited(_switch(agent.agentId)),
-                            child: const Text(kSwitch),
-                          ),
-                ],
-              ),
-            ),
-        ],
+        children: [for (final agent in held) _row(context, agent)],
       );
     },
   );
+
+  Widget _row(BuildContext context, HeldAgent agent) {
+    final pressed = _pressed.containsKey(agent.agentId);
+    final came = _pressed[agent.agentId];
+    // Asked, or on its way: its row says the rest.
+    final switching = pressed && came?.error == null && came?.said == null;
+    final line =
+        came?.error ??
+        heldLine(
+          came?.said ?? agent.said,
+          widget.account,
+          (id) => widget.accounts.agentName(widget.computer.id, id),
+          now: DateTime.now(),
+          h24: MediaQuery.alwaysUse24HourFormatOf(context),
+        );
+    return Padding(
+      padding: const EdgeInsets.only(top: DesktopChrome.controlGap),
+      child: Row(
+        children: [
+          Expanded(child: Text(line, style: DesktopChrome.text(size: 13))),
+          if (agent.switches)
+            switching
+                ? Text(kSwitching, style: DesktopChrome.metadata())
+                : TextButton(
+                    onPressed: () => unawaited(_switch(agent.agentId)),
+                    child: const Text(kSwitch),
+                  ),
+        ],
+      ),
+    );
+  }
 }
 
 /// Whether to sign in to [account] all the same, as Codex signs it out first.

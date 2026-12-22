@@ -14,7 +14,8 @@ import 'package:harness/accounts/account_lines.dart'
         kRemoveLine,
         kSwitch,
         removeError,
-        removeTitle;
+        removeTitle,
+        staysLine;
 import 'package:harness/accounts/account_note.dart';
 import 'package:harness/accounts/accounts_models.dart'
     show AccountEngine, EngineAccount;
@@ -1554,7 +1555,8 @@ class _Gallery extends StatelessWidget {
                 'move; System default in use, one with its usage, one signed '
                 'out, one read with nothing said, one at its limit, one that is System default\'s too, and '
                 'one signed in on another computer only; an old figure; the sign-in panel\'s '
-                'steps; Remove held by an agent that can\'t go to System default now; '
+                'steps; Remove held by an agent that can\'t go to System default now, '
+                'and what a removal left in its folder; '
                 'the status bar\'s subscriptions, each account\'s percent, and the menu a click '
                 'opens; the account of the focused pane in its context, at '
                 'its limit, and narrow',
@@ -1822,6 +1824,12 @@ class _AccountsElements extends StatelessWidget {
       ),
       const SizedBox(height: 16),
       const SizedBox(width: 560, height: 360, child: _RemoveHeld()),
+      const SizedBox(height: 8),
+      // What a removal left in the account's folder, under the engine's rows (computer_accounts.dart).
+      Text(
+        staysLine(1, _RemoveHeld._work),
+        style: AppType.body(color: grid.AppPalette.textSecondary),
+      ),
       const SizedBox(height: 16),
       ColoredBox(
         color: grid.AppTheme.palette.value.workspace,
@@ -1885,7 +1893,7 @@ class _AccountsElements extends StatelessWidget {
 class _RemoveHeld extends StatelessWidget {
   const _RemoveHeld();
 
-  static const _held = [
+  static const List<Map<String, dynamic>> _held = [
     {'agentId': 'a1', 'why': 'working'},
     {'agentId': 'a2', 'why': 'commands', 'commands': 2},
   ];
@@ -1931,7 +1939,13 @@ class _RemoveHeld extends StatelessWidget {
               children: [
                 Expanded(
                   child: Text(
-                    heldLine(each, _work, _name),
+                    heldLine(
+                      each,
+                      _work,
+                      _name,
+                      now: DateTime(2026, 12, 22),
+                      h24: true,
+                    ),
                     style: DesktopChrome.text(size: 13),
                   ),
                 ),
