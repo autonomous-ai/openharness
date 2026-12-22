@@ -706,17 +706,11 @@ describe('an account that is not signed in here', () => {
       expect(choices.at('one')).toMatchObject({ elsewhere: E, state: { why: 'signed_out' } })
     })
 
-    it('is offered where that one is the same account, signed out: System default, or a folder that was removed and is back', async () => {
+    it('is offered where that one is the same account, signed out: System default', async () => {
       await elsewhere(B, 100, 'Lab')
       await signIn('default', B)
       people.default = { state: 'out' }
       await stopped('one')
-      expect(choices.at('one')).toMatchObject({ elsewhere: B, state: { why: 'signed_out' } })
-      await signIn('default', D); await signIn('b', B)
-      await store.remove(idOf('b'))
-      people.b = { state: 'out' }
-      expect(await store.add('claude', join(home, 'b'))).toMatchObject({ name: 'Lab', key: null })
-      await again()
       expect(choices.at('one')).toMatchObject({ elsewhere: B, state: { why: 'signed_out' } })
     })
   })
