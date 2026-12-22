@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/demo/sample_mode.dart';
+import 'package:harness_mobile/phone/accounts_page.dart';
 import 'package:harness_mobile/phone/settings_page.dart';
 import 'package:harness_mobile/phone/settings_row.dart';
 import 'package:harness_mobile/state/app_state.dart';
@@ -148,7 +149,8 @@ void main() {
 
   /// Whatever a request set off has come, its answer among them.
   Future<void> tapAndWait(WidgetTester tester, Finder finder) async {
-    // As a person scrolls to a row below the screen's edge.
+    // As a person scrolls to a row below the screen's edge: the automatic switch and each engine's Add account make
+    // the page taller than the screen.
     await tester.ensureVisible(finder);
     await tester.tap(finder);
     await frames(tester);
@@ -205,7 +207,7 @@ void main() {
       'System default · Own',
       'Work | 61% used · resets in 3h 11m | Active',
       'Side | Limited · resets in 3h 11m',
-      'Account 3 | Signed out',
+      'Account 3 | Sign in to see usage',
       'System default | Uses an API key | Active',
     ]);
     await tester.drag(
@@ -216,7 +218,7 @@ void main() {
     await frames(tester);
     expect(on('n', find.text('Codex')), findsNothing);
     expect(rows(tester, 'n'), [
-      'System default | Signed out | Active',
+      'System default | Sign in to see usage | Active',
       // Read two hours ago there, and a minute ago on Mac Studio.
       'Work | 61% used · resets in 3h 11m',
       'Gone | Folder not found',
@@ -323,7 +325,10 @@ void main() {
     });
     expect(rows(tester, 'm')[1], 'Work | 61% used · resets in 3h 11m');
     expect(rows(tester, 'm')[2], 'Side | Limited · resets in 3h 11m | Active');
-    expect(rows(tester, 'n')[0], 'System default | Signed out | Active');
+    expect(
+      rows(tester, 'n')[0],
+      'System default | Sign in to see usage | Active',
+    );
     expect(rig.conn('n').payloadsOf('accounts_update'), isEmpty);
     await close(tester, rig);
   });
@@ -341,8 +346,10 @@ void main() {
           'Rename',
           'Pause',
           'Resume',
+          'Sign in again',
           'Move up',
           'Move down',
+          'Remove…',
         ])
           if (find.text(label).evaluate().isNotEmpty) label,
       ];
@@ -358,15 +365,33 @@ void main() {
       'Pause',
     ]);
     // The active one, and the first.
-    expect(await offered('m', 'Work'), ['Rename', 'Pause', 'Move down']);
+    expect(await offered('m', 'Work'), [
+      'Rename',
+      'Pause',
+      'Sign in again',
+      'Move down',
+      'Remove…',
+    ]);
     // Signed out, and the last.
-    expect(await offered('m', 'Account 3'), ['Rename', 'Pause', 'Move up']);
+    expect(await offered('m', 'Account 3'), [
+      'Rename',
+      'Pause',
+      'Sign in again',
+      'Move up',
+      'Remove…',
+    ]);
     // Nothing can be done with it: it is nobody's account.
     expect(await offered('m', 'System default'), isEmpty);
     expect(find.byType(BottomSheet), findsNothing);
     // Signed out, but whose it was is known.
     expect(await offered('n', 'System default'), ['Pause']);
-    expect(await offered('n', 'Gone'), ['Rename', 'Pause', 'Move up']);
+    // Its folder is gone: there is nowhere to sign in.
+    expect(await offered('n', 'Gone'), [
+      'Rename',
+      'Pause',
+      'Move up',
+      'Remove…',
+    ]);
     await close(tester, rig);
   });
 
@@ -389,8 +414,10 @@ void main() {
           'Rename',
           'Pause',
           'Resume',
+          'Sign in again',
           'Move up',
           'Move down',
+          'Remove…',
         ])
           if (find.text(label).evaluate().isNotEmpty) label,
       ];
@@ -404,8 +431,10 @@ void main() {
       'Use on Mac Studio',
       'Rename',
       'Resume',
+      'Sign in again',
       'Move up',
       'Move down',
+      'Remove…',
     ]);
     await tapAndWait(tester, find.text('Resume'));
     expect(rig.conn('m').payloadsOf('accounts_update').single, {
@@ -418,7 +447,13 @@ void main() {
 
     // One account on two computers: paused on both, asked of one.
     await tapAndWait(tester, row('m', 'Work'));
-    expect(sheet(), ['Rename', 'Pause', 'Move down']);
+    expect(sheet(), [
+      'Rename',
+      'Pause',
+      'Sign in again',
+      'Move down',
+      'Remove…',
+    ]);
     await tapAndWait(tester, find.text('Pause'));
     expect(rig.conn('m').payloadsOf('accounts_update').last, {
       'engine': 'claude',
@@ -643,6 +678,35 @@ void main() {
     rig.app.connectionStatusForTest('m', ConnectionStatus.connected);
     await frames(tester);
     expect(lists(rig, 'm'), hasLength(3));
+    await close(tester, rig);
+  });
+
+  testWidgets('opened at a computer, it follows it until the lists it can '
+      'read are read, also with another computer offline', (tester) async {
+    final first = studio();
+    final rig = await phone(
+      tester,
+      first: first,
+      more: [remoteMachine('off', name: 'Office Mac', status: 'offline')],
+    );
+    setPhone(tester, smallPhone);
+    await tester.pumpWidget(
+      phoneApp(AccountsPage(notifier: rig.app, opensOn: 'n')),
+    );
+    await frames(tester);
+    expect(on('off', find.text('Offline')), findsOneWidget);
+    final page = tester.state<ScrollableState>(find.byType(Scrollable).first);
+    final at = page.position.pixels;
+    expect(at, greaterThan(0), reason: 'Laptop is brought into view');
+
+    // Mac Studio, over Laptop, grows once every list is read.
+    first.engines['claude']!.add(
+      accountJson('fourth', number: 4, name: 'Four'),
+    );
+    await tester.runAsync(() => rig.app.accounts.refresh());
+    await frames(tester);
+    expect(row('m', 'Four'), findsOneWidget);
+    expect(page.position.pixels, at);
     await close(tester, rig);
   });
 

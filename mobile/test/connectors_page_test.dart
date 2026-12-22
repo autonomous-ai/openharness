@@ -1,6 +1,9 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/auth/auth_session.dart';
 import 'package:harness_mobile/core/config.dart';
@@ -39,6 +42,10 @@ class _App extends AppNotifier {
 
   /// Set: `elsewhere` answers only once it completes, as a computer still asking its Claude Code and Codex.
   Completer<void>? holdElsewhere;
+
+  /// Set: Wiki's sign-in opens this page in the phone's browser, and is not finished until [signedIn].
+  String? signInPage;
+  bool signedIn = false;
 
   /// Tracker is connected; Wiki is not. Codes with no bundled icon: the page draws an initial.
   @override
@@ -151,8 +158,9 @@ class _App extends AppNotifier {
         'error': 'CONNECTORS_FAILED',
         'detail': 'Unknown action.',
       },
-      // No address to open: the sign-in is the computer's own, and the page only follows it.
-      'connect' => {'flow': 'f1'},
+      // No address to open, unless [signInPage]: the sign-in is the computer's own, and the page only follows it.
+      'connect' => {'flow': 'f1', 'authorize_url': ?signInPage},
+      'flow' when signInPage != null && !signedIn => {'state': 'waiting'},
       'flow' => {'state': 'connected'},
       _ => {},
     };
@@ -161,6 +169,43 @@ class _App extends AppNotifier {
   List<String> get actions => [
     for (final payload in asked) payload['action'] as String,
   ];
+}
+
+final _v4 = InternetAddress.loopbackIPv4, _v6 = InternetAddress.loopbackIPv6;
+
+/// A port free on both loopbacks.
+Future<int> _freePort() async {
+  while (true) {
+    final first = await ServerSocket.bind(_v4, 0);
+    try {
+      await (await ServerSocket.bind(_v6, first.port, v6Only: true)).close();
+      return first.port;
+    } on SocketException {
+      // Taken on the other one: another port.
+    } finally {
+      await first.close();
+    }
+  }
+}
+
+/// A service's sign-in page, returning to the computer's `127.0.0.1:[port]`, as the computer starts one.
+String _signInPage(int port, {String? state = 'st4te'}) =>
+    'https://wiki.example.invalid/authorize?response_type=code'
+    '&redirect_uri=http%3A%2F%2F127.0.0.1%3A$port%2Fcallback'
+    '${state == null ? '' : '&state=$state'}';
+
+/// What [port] on [at] answers to a `GET` of [target], whole, once it has hung up.
+Future<String> _get(InternetAddress at, int port, String target) async {
+  final socket = await Socket.connect(at, port);
+  unawaited(socket.done.then((_) {}, onError: (_) {}));
+  socket.write(
+    'GET $target HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n',
+  );
+  final answer = await socket
+      .fold<List<int>>([], (all, part) => all..addAll(part))
+      .catchError((_) => <int>[]);
+  socket.destroy();
+  return latin1.decode(answer);
 }
 
 void main() {
@@ -446,6 +491,196 @@ void main() {
     expect(
       find.text('Tracker disconnected on all your computers.'),
       findsNothing,
+    );
+  });
+
+  group('a sign-in that returns to the computer, caught on this phone', () {
+    const launcher = MethodChannel('plugins.flutter.io/url_launcher');
+    late List<MethodCall> browser;
+
+    setUp(() {
+      browser = [];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(launcher, (call) async {
+            browser.add(call);
+            return call.method == 'launch' ? true : null;
+          });
+    });
+
+    tearDown(
+      () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(launcher, null),
+    );
+
+    int calls(String method) => browser.where((c) => c.method == method).length;
+
+    /// Lets the page's sockets work, a frame at a time, until [done].
+    Future<void> until(
+      WidgetTester tester,
+      String what,
+      bool Function() done,
+    ) async {
+      for (var turn = 0; turn < 500 && !done(); turn++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await tester.pump();
+      }
+      expect(done(), isTrue, reason: what);
+    }
+
+    /// What the page's catcher answers [target] with, on [at].
+    Future<String> ask(
+      WidgetTester tester,
+      InternetAddress at,
+      int port,
+      String target,
+    ) async {
+      String? answer;
+      await tester.runAsync(() async {
+        unawaited(
+          _get(at, port, target).then(
+            (text) => answer = text,
+            onError: (Object error) => answer = '$error',
+          ),
+        );
+      });
+      await until(tester, 'an answer to $target', () => answer != null);
+      return answer!;
+    }
+
+    /// Wiki tapped, its sign-in page returning to [port]; [state] null: a page that names none.
+    Future<_App> connect(WidgetTester tester, int port, {String? state}) async {
+      final app = _App(shared: true)
+        ..signInPage = _signInPage(port, state: state);
+      addTearDown(app.dispose);
+      await tester.pumpWidget(MaterialApp(home: ConnectorsPage(notifier: app)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Wiki'));
+      return app;
+    }
+
+    /// The computer finishes the sign-in; the page lets the port go.
+    Future<void> finish(WidgetTester tester, _App app) async {
+      final lists = app.actions.where((a) => a == 'list').length;
+      app.signedIn = true;
+      await tester.pump(const Duration(seconds: 1));
+      await until(
+        tester,
+        'the list read again',
+        () => app.actions.where((a) => a == 'list').length > lists,
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Wiki connected. Your agents can use it now.'),
+        findsOneWidget,
+      );
+    }
+
+    testWidgets("a redirect without its page's state is not taken", (
+      tester,
+    ) async {
+      final port = (await tester.runAsync(_freePort))!;
+      final app = await connect(tester, port, state: 'st4te');
+      await until(tester, 'the page opened', () => calls('launch') == 1);
+
+      for (final (at, target) in [
+        (_v4, '/callback?code=c&state=other'),
+        (_v4, '/callback?code=c'),
+        // `localhost` in the browser may be either loopback.
+        (_v6, '/callback?code=c&state=other'),
+      ]) {
+        expect(
+          await ask(tester, at, port, target),
+          startsWith('HTTP/1.1 404 '),
+          reason: '$at $target',
+        );
+      }
+      await tester.pump();
+      expect(app.actions, isNot(contains('callback')));
+      expect(calls('closeWebView'), 0, reason: 'the browser is still open');
+      await finish(tester, app);
+    });
+
+    testWidgets("a redirect with its page's state goes to the computer, once", (
+      tester,
+    ) async {
+      final port = (await tester.runAsync(_freePort))!;
+      final app = await connect(tester, port, state: 'st4te');
+      await until(tester, 'the page opened', () => calls('launch') == 1);
+
+      expect(
+        await ask(tester, _v4, port, '/callback?code=c&state=st4te'),
+        startsWith('HTTP/1.1 200 '),
+      );
+      await until(
+        tester,
+        'the redirect handed over',
+        () => app.actions.contains('callback'),
+      );
+      expect(app.asked.where((a) => a['action'] == 'callback').single, {
+        'machine': 'studio',
+        'action': 'callback',
+        'flow': 'f1',
+        'url': 'http://127.0.0.1:$port/callback?code=c&state=st4te',
+      });
+      expect(calls('closeWebView'), 1);
+      expect(
+        await ask(tester, _v4, port, '/callback?code=c&state=st4te'),
+        isNot(startsWith('HTTP/1.1 ')),
+        reason: 'a second caller is refused',
+      );
+      expect(app.actions.where((a) => a == 'callback'), hasLength(1));
+      await finish(tester, app);
+    });
+
+    testWidgets('a port taken on this phone says so, and opens no page', (
+      tester,
+    ) async {
+      final port = (await tester.runAsync(_freePort))!;
+      final taken = (await tester.runAsync(
+        () => ServerSocket.bind(_v4, port),
+      ))!;
+      addTearDown(() => tester.runAsync(taken.close));
+      final app = await connect(tester, port, state: 'st4te');
+      final busy =
+          'Port $port is busy on this phone. Close other apps and try again.';
+      await until(
+        tester,
+        'the page opened, or a line',
+        () => calls('launch') > 0 || find.text(busy).evaluate().isNotEmpty,
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text(busy), findsOneWidget);
+      expect(calls('launch'), 0);
+      expect(app.actions, isNot(contains('flow')));
+    });
+
+    testWidgets(
+      "a page that names no state is not listened for, and says it can't finish here",
+      (tester) async {
+        final port = (await tester.runAsync(_freePort))!;
+        final app = await connect(tester, port);
+        const cant =
+            "Wiki can't be connected from this phone. Connect it on studio.";
+        await until(
+          tester,
+          'the page opened, or a line',
+          () => calls('launch') > 0 || find.text(cant).evaluate().isNotEmpty,
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text(cant), findsOneWidget);
+        expect(calls('launch'), 0, reason: 'no page that cannot finish');
+        expect(
+          await ask(tester, _v4, port, '/callback?code=c'),
+          isNot(startsWith('HTTP/1.1 ')),
+          reason: 'nothing listens',
+        );
+        expect(app.actions, isNot(contains('callback')));
+        expect(app.actions, isNot(contains('flow')));
+      },
     );
   });
 }

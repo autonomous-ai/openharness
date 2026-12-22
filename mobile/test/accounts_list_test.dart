@@ -7,6 +7,7 @@ import 'dart:async';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/accounts/account_lines.dart';
+import 'package:harness_mobile/accounts/account_sign_in.dart';
 import 'package:harness_mobile/accounts/accounts_controller.dart';
 import 'package:harness_mobile/accounts/accounts_models.dart';
 
@@ -35,16 +36,25 @@ class _Fixture {
       nameOf: (machine) => machine,
       computers: () => computers,
       now: () => now,
+      agentName: (machine, agent) => agents[(machine, agent)],
     );
-    addTearDown(controller.dispose);
+    addTearDown(() {
+      if (!isDisposed) controller.dispose();
+    });
   }
 
   final asked =
       <({String machine, String type, Json payload, Completer<Json> answer})>[];
   final computers = ['m', 'n'];
   final away = <String>{};
+
+  /// What the phone calls each computer's agents.
+  final agents = <(String, String), String>{};
   DateTime now = _now;
   late final AccountsController controller;
+
+  /// The test disposed of it itself.
+  bool isDisposed = false;
 
   Iterable<
     ({String machine, String type, Json payload, Completer<Json> answer})
@@ -364,6 +374,118 @@ void main() {
       expect(f.titles('m').take(3), ['System default', 'Work', 'Account']);
       expect(f.account('a').state, AccountState.unknown);
     });
+
+    test('an account signed in on another computer only is read, once', () {
+      EngineAccounts claude(List<Object?> notHere) => EngineAccounts.listFrom({
+        'engines': [
+          {
+            'engine': 'claude',
+            'accounts': [accountJson('system'), accountJson('a')],
+            'newAgents': 'system',
+            'notHere': notHere,
+          },
+        ],
+      }, _now)!.single;
+
+      final accounts = claude([
+        {
+          'key': 'team',
+          'number': 3,
+          'name': 'Team',
+          'computers': ['n'],
+        },
+        {'key': 'team'},
+        {'name': 'no key'},
+        'odd',
+      ]);
+      final team = accounts.notHere.single;
+      expect((team.key, team.number, team.name), ('team', 3, 'Team'));
+      expect(team.computers, ['n']);
+      // A change of the list's own rows keeps them.
+      expect(accounts.having(const []).notHere.single.key, 'team');
+      expect(accounts.startingOn('a').notHere.single.key, 'team');
+      expect(accounts.without('a').notHere.single.key, 'team');
+
+      // Another computer sent it: as many as a row of each is read, no more.
+      expect(
+        claude([
+          for (var i = 0; i < 100; i++) {'key': 'k$i'},
+        ]).notHere,
+        hasLength(64),
+      );
+      expect(claude(const []).notHere, isEmpty);
+    });
+
+    test('keeps its agents still moving and its accounts on other computers '
+        'through every change', () {
+      final claude = EngineAccounts.listFrom({
+        'engines': [
+          {
+            'engine': 'claude',
+            'accounts': [accountJson('system'), accountJson('a')],
+            'newAgents': 'system',
+            'notHere': [
+              {'key': 'team'},
+            ],
+            'left': 2,
+          },
+        ],
+      }, _now)!.single;
+
+      for (final changed in [
+        claude.having(const []),
+        claude.startingOn('a'),
+        claude.without('a'),
+      ]) {
+        expect(changed.left, 2);
+        expect(changed.notHere.single.key, 'team');
+      }
+      final moved = claude.withLeft(3);
+      expect(moved.left, 3);
+      expect(moved.notHere.single.key, 'team');
+    });
+
+    test('without an account, and System default for new agents where it was '
+        'theirs', () {
+      final claude = EngineAccounts.listFrom(
+        _list(newAgents: 'a'),
+        _now,
+      )!.single;
+      final withoutA = claude.without('a');
+      expect(
+        [for (final each in withoutA.accounts) each.id],
+        ['system', 'b', 'c'],
+      );
+      expect(withoutA.newAgents, 'system');
+      final withoutB = claude.without('b');
+      expect(
+        [for (final each in withoutB.accounts) each.id],
+        ['system', 'a', 'c'],
+      );
+      expect(withoutB.newAgents, 'a');
+    });
+
+    test('whether somebody may be signed in to an account there', () {
+      final accounts = EngineAccounts.listFrom(
+        FakeAccounts({
+          'claude': [
+            for (final state in ['in', 'out', 'apiKey', 'missing', 'unknown'])
+              accountJson(state, state: state),
+          ],
+        }).list,
+        _now,
+      )!.single.accounts;
+      expect(
+        {for (final each in accounts) each.id: each.hasLogin},
+        {
+          'in': true,
+          'out': false,
+          'apiKey': true,
+          'missing': false,
+          'unknown': true,
+        },
+      );
+    });
   });
 
   group('a change', () {
@@ -591,6 +713,268 @@ void main() {
     });
   });
 
+  group('an add', () {
+    Json made(String id) => {
+      'account': {'id': id, 'engine': 'claude', 'key': null},
+    };
+
+    test('asked again before it answered, it is the same creationId; '
+        'answered, the list is read afresh', () async {
+      final f = _Fixture();
+      await f.open();
+      final first = f.controller.add('m', AccountEngine.claude);
+      final again = f.controller.add('m', AccountEngine.claude);
+      final adds = f.waiting('m', 'accounts_add').toList();
+      final id = adds.first.payload['creationId'];
+      expect(id, isA<String>().having((id) => id, 'id', isNotEmpty));
+      expect([
+        for (final each in adds) each.payload,
+      ], List.filled(2, {'engine': 'claude', 'creationId': id}));
+      adds.first.answer.complete(made('new'));
+      expect(await first, (id: 'new', error: null));
+      expect((f.reads('m'), f.reads('n')), (2, 1));
+      expect(f.waiting('m').single.payload, isEmpty);
+      adds.last.answer.complete(made('new'));
+      expect(await again, (id: 'new', error: null));
+      // The next one is another.
+      unawaited(f.controller.add('m', AccountEngine.claude));
+      expect(
+        f.waiting('m', 'accounts_add').single.payload['creationId'],
+        isNot(id),
+      );
+    });
+
+    test('one whose service is late is asked again after 1, 3 and 5 s', () {
+      fakeAsync((time) {
+        final f = _Fixture();
+        ({String? id, String? error})? added;
+        f.controller
+            .add('m', AccountEngine.claude)
+            .then((answer) => added = answer);
+        void late() {
+          f.waiting('m', 'accounts_add').single.answer.complete(const {
+            'error': 'SERVICE_UNAVAILABLE',
+          });
+          time.flushMicrotasks();
+        }
+
+        for (final wait in const [1, 3, 5]) {
+          late();
+          time.elapse(
+            Duration(seconds: wait) - const Duration(milliseconds: 1),
+          );
+          expect(f.waiting('m', 'accounts_add'), isEmpty);
+          time.elapse(const Duration(milliseconds: 1));
+          expect(f.waiting('m', 'accounts_add'), hasLength(1));
+        }
+        late();
+        time.elapse(const Duration(minutes: 1));
+        final adds = f.asked.where((each) => each.type == 'accounts_add');
+        expect(adds, hasLength(4));
+        expect({
+          for (final each in adds) each.payload['creationId'],
+        }, hasLength(1));
+        expect(added, (
+          id: null,
+          error: "Couldn't add the account. Try again.",
+        ));
+      });
+    });
+
+    test('one refused says why', () async {
+      final f = _Fixture();
+      await f.open();
+      for (final (error, line) in const [
+        ('TOO_MANY', 'Claude Code has 32 accounts already.'),
+        ('UNSUPPORTED', 'Update Harness on m.'),
+        ('UNREACHABLE', "m isn't reachable."),
+      ]) {
+        final added = f.controller.add('m', AccountEngine.claude);
+        await f.answer('m', {'error': error}, type: 'accounts_add');
+        expect(await added, (id: null, error: line));
+      }
+      // The one whose answer never came may have been made all the same.
+      expect(f.reads('m'), 2);
+      expect(f.waiting('m').single.payload, isEmpty);
+    });
+
+    test(
+      'of a computer away it asks nothing and says it is not reachable',
+      () async {
+        final f = _Fixture();
+        await f.open();
+        f.away.add('m');
+        expect(await f.controller.add('m', AccountEngine.claude), (
+          id: null,
+          error: "m isn't reachable.",
+        ));
+        expect(f.asked.where((each) => each.type == 'accounts_add'), isEmpty);
+        expect(f.reads('m'), 1);
+      },
+    );
+  });
+
+  group('a removal', () {
+    test('the account is gone at once, also one gone already, and the list '
+        'read afresh', () async {
+      for (final answer in const [
+        {'ok': true},
+        {'error': 'NOT_FOUND'},
+      ]) {
+        final f = _Fixture();
+        await f.open();
+        // A list asked for before has it still.
+        unawaited(f.controller.refresh());
+        final removed = f.controller.remove('m', f.account('a'));
+        expect(f.waiting('m', 'accounts_remove').single.payload, {'id': 'a'});
+        await f.answer('m', answer, type: 'accounts_remove');
+        expect(await removed, isNull);
+        const without = ['System default', 'Personal', 'Account 3'];
+        expect(f.titles('m'), without);
+        // Another computer's folder is its own.
+        expect(f.titles('n'), _titles);
+        await f.answer('m', _list());
+        expect(f.titles('m'), without);
+        expect(f.waiting('m').single.payload, isEmpty);
+        await f.answer('m', _list(names: const {'b': 'Personal', 'c': null}));
+        expect(f.titles('m'), without);
+      }
+    });
+
+    test(
+      'one refused keeps the account and says why, naming an agent',
+      () async {
+        final f = _Fixture()..agents[('m', 'a1')] = 'Fix login';
+        await f.open();
+        final removed = f.controller.remove('m', f.account('a'));
+        await f.answer('m', const {
+          'error': 'IN_USE',
+          'agents': ['a1', 'a2'],
+        }, type: 'accounts_remove');
+        expect(await removed, 'Work is in use by Fix login and 1 more.');
+        expect(f.titles('m'), _titles);
+        expect(f.reads('m'), 1);
+      },
+    );
+  });
+
+  group('a sign-in', () {
+    test('it asks engine_sign_in of its computer with the account, and reads '
+        'that account once over', () async {
+      final f = _Fixture();
+      await f.open();
+      var over = 0;
+      final signIn = f.controller.signIn(
+        'm',
+        AccountEngine.claude,
+        'a',
+        onOver: () => over++,
+      );
+      unawaited(signIn.start());
+      final start = f.waiting('m', 'engine_sign_in').single.payload;
+      expect((start['account'], start['start']), ('a', true));
+      // An account's request never names an engine: that one is System default's.
+      expect(start, isNot(contains('engine')));
+      await signIn.cancel();
+      final cancel = f.asked.last;
+      expect((cancel.machine, cancel.type), ('m', 'engine_sign_in'));
+      expect(cancel.payload, {
+        'operationId': start['operationId'],
+        'account': 'a',
+        'cancel': true,
+        'left': true,
+      });
+      expect((f.reads('m'), over), (1, 0));
+      signIn.dispose();
+      // However it ended: Codex signs a folder out also for a sign-in that was cancelled.
+      expect(f.waiting('m').single.payload, {'refresh': 'a'});
+      expect((f.reads('n'), over), (1, 1));
+    });
+
+    test('a computer out of reach is UNAVAILABLE to it', () {
+      fakeAsync((time) {
+        final f = _Fixture()..away.add('m');
+        final signIn = f.controller.signIn('m', AccountEngine.claude, 'a');
+        unawaited(signIn.start());
+        time.elapse(AccountSignIn.opensWithin);
+        expect(f.asked, isEmpty);
+        expect(
+          (signIn.step, signIn.failure),
+          (SignInStep.failed, 'UNAVAILABLE'),
+        );
+        signIn.dispose();
+
+        // Nor does a line that dropped under the question say anything of it.
+        f.away.clear();
+        Json? answer;
+        f.controller
+            .askSignIn('m', const {'operationId': 'o', 'account': 'a'})
+            .then((each) => answer = each);
+        f.waiting('m', 'engine_sign_in').single.answer.complete(const {
+          'error': 'UNREACHABLE',
+        });
+        time.flushMicrotasks();
+        expect(answer, {'error': 'UNAVAILABLE'});
+      });
+    });
+
+    test('a sign-in left finishing is let go when its computer leaves, or its '
+        'person signs out', () {
+      fakeAsync((time) {
+        for (final (end, isLeft) in <(void Function(_Fixture), bool)>[
+          ((f) => f.controller.machineGone('m'), true),
+          ((f) => f.controller.reset(), true),
+          ((f) => f.controller.reset(), false),
+          (
+            (f) {
+              f.controller.dispose();
+              f.isDisposed = true;
+            },
+            true,
+          ),
+        ]) {
+          final f = _Fixture();
+          f.controller.open();
+          for (final machine in ['m', 'n']) {
+            f.waiting(machine).single.answer.complete(_list());
+          }
+          time.flushMicrotasks();
+          final signIn = f.controller.signIn('m', AccountEngine.claude, 'a');
+          unawaited(signIn.start());
+          void checking() {
+            f.waiting('m', 'engine_sign_in').single.answer.complete(const {
+              'state': 'checking',
+            });
+            time.flushMicrotasks();
+          }
+
+          checking();
+          expect(signIn.step, SignInStep.finishing);
+          if (isLeft) {
+            signIn.dispose();
+            // Left finishing, it is looked at by its id alone.
+            time.elapse(AccountSignIn.lookEvery);
+            expect(f.waiting('m', 'engine_sign_in').single.payload.keys, {
+              'operationId',
+              'account',
+            });
+            checking();
+            end(f);
+          } else {
+            end(f);
+            signIn.dispose();
+          }
+          final asked = f.asked.length;
+          time.elapse(const Duration(seconds: 10));
+          expect(f.asked, hasLength(asked));
+          // Nor is its account read: nobody waits for it.
+          expect(f.reads('m'), 1);
+          expect(time.pendingTimers, isEmpty);
+        }
+      });
+    });
+  });
+
   test(
     'what is used of an account is its newest reading on any computer',
     () async {
@@ -698,7 +1082,7 @@ void main() {
         'Limited · resets in 3h 11m',
       );
       expect(line(const [], limitedUntil: _ago(minute)), isNull);
-      expect(line(const [], state: 'out'), 'Signed out');
+      expect(line(const [], state: 'out'), 'Sign in to see usage');
       expect(line(const [], state: 'missing'), 'Folder not found');
       expect(line(const [], state: 'apiKey'), 'Uses an API key');
       expect(line(const [], state: 'unknown'), "Couldn't check the sign-in");

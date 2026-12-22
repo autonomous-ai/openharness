@@ -127,6 +127,43 @@ void main() {
       await expectLater(() => store.read('k'), throwsStateError);
     });
 
+    test('every file a test home moves, by the guard, and only that file', () {
+      for (final name in personalFileVariables) {
+        final file = p.join(person, 'srv', name);
+        final guard = RealHomeGuard(environment: {name: file});
+        expect(() => guard.createFile(file), throwsStateError, reason: name);
+        final beside = p.join(person, 'srv', 'beside-$name');
+        expect(guard.createFile(beside).path, beside);
+      }
+      expect(expectNothingRefused, throwsA(isA<TestFailure>()));
+    });
+
+    test('a file\'s sidecars and temp siblings, by the guard', () {
+      // SQLite writes its journal beside the store (OPENCODE_DB), and an atomic write makes its
+      // temp file beside the one it replaces, hidden or not (HarnessFileStore's
+      // `.<name>.<pid>_<time>.tmp`): each holds the file's content.
+      final file = p.join(person, 'srv', 'opencode.db');
+      final guard = RealHomeGuard(environment: {'OPENCODE_DB': file});
+      for (final sibling in [
+        '$file-wal',
+        '$file-shm',
+        '$file-journal',
+        '$file.tmp.4821',
+        p.join(p.dirname(file), '.opencode.db.4821_1766400000000000.tmp'),
+        if (Platform.isWindows) ...[
+          '${p.dirname(file)}/OPENCODE.DB-wal',
+          '${p.dirname(file)}\\Opencode.db.tmp',
+        ],
+      ]) {
+        expect(
+          () => guard.createFile(sibling),
+          throwsStateError,
+          reason: sibling,
+        );
+      }
+      expect(expectNothingRefused, throwsA(isA<TestFailure>()));
+    });
+
     test('every folder a test home moves, by the guard', () {
       for (final name in personalFolderVariables) {
         final folder = p.join(person, name);
@@ -187,6 +224,42 @@ void main() {
         'CLAUDE_CONFIG_DIR',
         'CLAUDE_PROJECTS_DIR',
         'XDG_RUNTIME_DIR',
+        'CURSOR_HOME',
+        'HERMES_HOME',
+        'GROK_HOME',
+        'COMMANDCODE_HOME',
+        'PI_HOME',
+        'OPENCLAW_HOME',
+        'HARNESS_SKILLS_DIR',
+        'TMUX_PASTE_DIR',
+        'AGY_HOME',
+        'AGY_CONFIG_DIR',
+        'COPILOT_HOME',
+        'OPENCLAW_STATE_DIR',
+        'OPENCODE_DATA_DIR',
+        'OPENCODE_PLUGIN_DIR',
+        'KILO_DATA_DIR',
+        'KILO_PLUGIN_DIR',
+        'DEVIN_HOME',
+        'MUSE_HOME',
+        'MUSE_CONFIG_DIR',
+        'AMP_PLUGIN_DIR',
+        'AMP_SESSIONS_DIR',
+        'AMP_STATE_DIR',
+        'CURSOR_CONFIG_DIR',
+        'CURSOR_DATA_DIR',
+        'HARNESS_LOGS_DIR',
+        'HARNESS_PTY_DIR',
+        'HARNESS_DEVICES_DIR',
+        'HARNESS_HOOK_ROUTES_DIR',
+        'HARNESS_AGENT_MESSAGES_DIR',
+        'HARNESS_CONNECTIONS_DIR',
+        'HARNESS_APPLICATIONS_DIR',
+        'DSH_DIR',
+        'PI_CODING_AGENT_DIR',
+        'PI_CODING_AGENT_SESSION_DIR',
+        'OPENCODE_CONFIG_DIR',
+        'HARNESS_DESKTOP_PROGRAMS_DIR',
       ];
       final environment = testHomeEnvironment(home, {
         'HOME': person,
@@ -195,6 +268,79 @@ void main() {
       for (final name in names) {
         expect(p.isWithin(home, environment[name]!), isTrue, reason: name);
       }
+    });
+
+    test('moves every file the CLI is pointed at', () {
+      final environment = testHomeEnvironment(home, {
+        'HOME': person,
+        for (final name in personalFileVariables)
+          name: p.join(root, 'srv', name, 'file'),
+      });
+      for (final name in [
+        'ADAPTER_COMPUTER_ID_FILE',
+        'OPENCODE_DB',
+        'ORI_CREDENTIALS_PATH',
+        ...personalFileVariables,
+      ]) {
+        expect(p.isWithin(home, environment[name]!), isTrue, reason: name);
+      }
+    });
+
+    test('moves the git config the person points git at', () {
+      // git reads its global config there instead of the home's: a test's git child (a project
+      // preview, a worktree) would run the filters it names (#5923).
+      final config = p.join(root, 'srv', 'gitconfig');
+      final environment = testHomeEnvironment(home, {
+        'HOME': person,
+        'GIT_CONFIG_GLOBAL': config,
+      });
+      expect(p.isWithin(home, environment['GIT_CONFIG_GLOBAL']!), isTrue);
+      expect(
+        () =>
+            RealHomeGuard(environment: {'GIT_CONFIG_GLOBAL': config})
+                .createFile(config),
+        throwsStateError,
+      );
+      expect(expectNothingRefused, throwsA(isA<TestFailure>()));
+    });
+
+    test('drops what points git at another config or repository', () {
+      // Config passed through the environment, or a run from a git hook (GIT_DIR, GIT_INDEX_FILE):
+      // a test's git child would read the person's own instead of the test's (#5923).
+      const names = [
+        'GIT_CONFIG',
+        'GIT_CONFIG_COUNT',
+        'GIT_CONFIG_KEY_0',
+        'GIT_CONFIG_VALUE_0',
+        'GIT_CONFIG_PARAMETERS',
+        'GIT_CONFIG_SYSTEM',
+        'GIT_DIR',
+        'GIT_WORK_TREE',
+        'GIT_INDEX_FILE',
+        'GIT_OBJECT_DIRECTORY',
+        'GIT_COMMON_DIR',
+        'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+      ];
+      final parent = {
+        'HOME': person,
+        'GIT_CONFIG_GLOBAL': p.join(root, 'srv', 'gitconfig'),
+        'GIT_TERMINAL_PROMPT': '0',
+        for (final name in names) name: p.join(root, 'srv', name),
+      };
+      final environment = testHomeEnvironment(home, parent);
+      for (final name in names) {
+        expect(environment.containsKey(name), isFalse, reason: name);
+      }
+      expect(p.isWithin(home, environment['GIT_CONFIG_GLOBAL']!), isTrue);
+      expect(environment['GIT_TERMINAL_PROMPT'], '0');
+      // Windows names a variable in any case.
+      final windows = testHomeEnvironment(home, {
+        'USERPROFILE': person,
+        'Git_Dir': p.join(root, 'srv', 'repo'),
+        'git_config_parameters': "'core.pager=less'",
+      }, isWindows: true);
+      expect(windows.containsKey('GIT_DIR'), isFalse);
+      expect(windows.containsKey('GIT_CONFIG_PARAMETERS'), isFalse);
     });
 
     test('answers as the process environment does', () {

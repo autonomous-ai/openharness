@@ -58,6 +58,15 @@ void main() {
       expect(line, '{sdp: ${'v' * 120}…}');
     });
 
+    test('a code is logged as itself only when it is a token', () {
+      expect(logToken('SIGN_IN_EXPIRED'), 'SIGN_IN_EXPIRED');
+      // A computer's line, or a page's words, in place of a code.
+      expect(logToken('Claude did not take it'), '<22 chars>');
+      expect(logToken('A' * 64), 'A' * 64);
+      expect(logToken('A' * 65), '<65 chars>');
+      expect(logToken(null), '<4 chars>');
+    });
+
     test('the whole line has a budget of its own', () {
       final frame = {for (var i = 0; i < 40; i++) 'field$i': 'x' * 100};
       final line = summariseForLog(frame, maxLength: 300);
