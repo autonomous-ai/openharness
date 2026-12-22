@@ -128,12 +128,27 @@ function seedRunningDaemon(root: string): { pid: number; exited: Promise<void> }
 
 /** The daemon's status through this user's private socket, plus its occupied TCP control port. */
 async function daemonStatusServer(root: string, machineId: string, extra: Record<string, unknown> = {}): Promise<number> {
-  const handler: RequestListener = (_req, res) => {
+  return serveDaemon(root, (_req, res) => {
     res.setHeader('content-type', 'application/json')
     // A daemon says its pid (and, under a master, the master's), as every release with the socket has:
     // start-up tells a live daemon from the core of a master that is gone by it (lib/localSocket.ts).
     res.end(JSON.stringify({ machineId, version: '0.0.0-test', sessions: [], pid: process.pid, corePid: process.pid, ...extra }))
-  }
+  })
+}
+
+/** A daemon that answers every request with `{}` and records it, as `<method> <path>`. */
+async function recordingDaemon(root: string): Promise<{ port: number; asked: string[] }> {
+  const asked: string[] = []
+  const port = await serveDaemon(root, (req, res) => {
+    asked.push(`${req.method} ${req.url}`)
+    res.setHeader('content-type', 'application/json')
+    res.end('{}')
+  })
+  return { port, asked }
+}
+
+/** [handler] through this user's private socket, plus its occupied TCP control port. */
+async function serveDaemon(root: string, handler: RequestListener): Promise<number> {
   const server = createServer(handler)
   servers.push(server)
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
@@ -350,13 +365,13 @@ describe('status shows the daemon Node', () => {
 })
 
 describe('start --help', () => {
-  it.each(['--help', '-h'])('%s prints the start options and starts, stops and writes nothing', async (flag) => {
+  it.each([['--help'], ['-h'], ['--restart', '--help']])('%s prints the start options and starts, stops and writes nothing', async (...flags) => {
     const root = freshRoot()
     seedSession(root)
     const daemon = seedRunningDaemon(root)
     const port = await daemonStatusServer(root, 'm_other')
 
-    const result = await runAsync(root, ['start', flag], { PORT: String(port) })
+    const result = await runAsync(root, ['start', ...flags], { PORT: String(port) })
 
     expect(result.timedOut).toBe(false)
     expect(result.status).toBe(0)
@@ -366,6 +381,37 @@ describe('start --help', () => {
     expect(result.stdout).not.toContain('already running')
     expect(alive(daemon.pid)).toBe(true)
     expect(readFileSync(join(root, 'data', 'adapter.pid'), 'utf8').trim()).toBe(String(daemon.pid))
+  }, ONE_RUN_TEST_MS)
+})
+
+// #5974: `harness stop --help` stopped the real daemon. --help was read only as the first word, and the rest of the
+// commands drop a flag they do not know, so each ran as if it had not been typed.
+describe('a command asked for help runs nothing', () => {
+  it.each([['stop', '--help'], ['stop', '-h']])('%s %s prints the usage and leaves the daemon running', async (...args) => {
+    const root = freshRoot()
+    const daemon = seedRunningDaemon(root)
+
+    const result = await runAsync(root, args, {})
+
+    expect(result.timedOut).toBe(false)
+    expect(result.status).toBe(0)
+    expect(result.stdout).toContain('stop the background adapter')
+    expect(result.stdout).not.toContain('machine stopped')
+    expect(alive(daemon.pid)).toBe(true)
+    expect(readFileSync(join(root, 'data', 'adapter.pid'), 'utf8').trim()).toBe(String(daemon.pid))
+  }, ONE_RUN_TEST_MS)
+
+  it('unpair --all --help asks the daemon nothing', async () => {
+    const root = freshRoot()
+    const daemon = await recordingDaemon(root)
+
+    const result = await runAsync(root, ['unpair', '--all', '--help'], { PORT: String(daemon.port) })
+
+    expect(result.timedOut).toBe(false)
+    expect(result.status).toBe(0)
+    expect(result.stdout).toContain('unpair every browser')
+    expect(result.stdout).not.toContain('Unpaired')
+    expect(daemon.asked).toEqual([])
   }, ONE_RUN_TEST_MS)
 })
 

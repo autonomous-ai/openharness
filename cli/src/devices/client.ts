@@ -5,6 +5,7 @@ import { localCredentialHeaders } from '../lib/localCredential.js'
 import { daemonFetch, openLocalWs } from '../lib/localTransport.js'
 import type { ClientSocket } from '../lib/clientSocket.js'
 import { deviceSettingsPatchSchema } from '../lib/harnessDevices.js'
+import { helpAsked } from '../lib/helpAsked.js'
 import { frontAppId } from '../cable/hosts/frontApp.js'
 import { REPLACED_LINE, tabOf, type Tab } from '../cable/hosts/tabs.js'
 import { TYPE_LINE_MAX, typingOf, wroteOf } from '../cable/hosts/tabsLines.js'
@@ -167,9 +168,13 @@ export function dialWatchLine(payload: unknown): string {
 
 /**
  * Not runDevicesCommand, which turns every error into 1: the app reads these codes as its probe of the daemon.
- * 3 the daemon cannot be reached (before or after `connected`) or sends no `connected` in 10 s, 4 it has no dial-watch, 0 stdin closed, 1 the usage.
+ * 3 the daemon cannot be reached (before or after `connected`) or sends no `connected` in 10 s, 4 it has no dial-watch, 0 stdin closed or help asked, 1 the usage.
  */
 export function runDialWatch(argv: string[], deps: DialWatchDeps): Promise<number> {
+  if (helpAsked(argv)) {
+    deps.print(DEVICES_USAGE)
+    return Promise.resolve(0)
+  }
   if (argv.some(word => word !== '--json')) {
     deps.print(DEVICES_USAGE)
     return Promise.resolve(1)
@@ -526,7 +531,7 @@ function observed(reply: Record<string, unknown>, id: string): Record<string, un
 export async function devicesCommand(argv: string[], deps: DevicesClientDeps): Promise<Record<string, unknown>> {
   const words = argv.filter(word => word !== '--json')
   const command = words.shift() ?? 'list'
-  if (command === 'help' || command === '--help') return { help: DEVICES_USAGE }
+  if (command === 'help' || helpAsked(argv)) return { help: DEVICES_USAGE }
   if (command !== 'list' && command !== 'set') throw new Error(DEVICES_USAGE)
   const options: Record<string, string> = {}
   if (command === 'list' && words.length) throw new Error(DEVICES_USAGE)
