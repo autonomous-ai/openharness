@@ -88,8 +88,12 @@ export interface LaunchRequestDeps {
   /** Whether a `claudeHome`, or the home a Claude Code restart names, is a Claude profile of this machine
    *  (lib/claudeHomes.ts claudeHomeListed); absent, any is. */
   claudeHomeListed?: (claudeHome: string) => boolean
+  /** Whether a `claudeHome` this machine does not list is a folder of Harness's own `claude-profiles` that is there
+   *  (lib/claudeHomes.ts unlistedHarnessFolder): a create into one is refused, never started on System default. Absent,
+   *  none is. */
+  unlistedHarnessFolder?: (claudeHome: string) => boolean
   /** The real folder of a `codexHome`, or of the home a Codex restart names, when this machine lists it (lib/codexHomes.ts):
-   *  anyone but the owner's app may name no other, and is launched in that folder; absent, none. */
+   *  anyone but the owner's app is launched in that folder, never another; absent, none is listed. */
   listedCodexHome?: (codexHome: string) => string | null
   /** Workspaces, which make the folder a create asks git for (a clone, a worktree, the folder itself on another branch):
    *  the core runs no git. Null while they are off. */
@@ -108,7 +112,7 @@ export const WORKSPACES_WAIT_MS = 10 * 60_000
 const WORKSPACES_GONE = { state: 'failed' as const, error: 'SERVICE_UNAVAILABLE',
   detail: 'Could not make the project folder: Harness\'s workspaces service was not available for 10 minutes. Try again, or restart Harness.' }
 
-export function createLaunchRequests({ receipts, createAgent, prepareCreate, prepareEngine, forkAgent, resumeAgent, restartAgent, byAgent, stoppedAgent, toProject, modelTarget, guestCreate, claudeHomeListed, listedCodexHome, workspaces }: LaunchRequestDeps) {
+export function createLaunchRequests({ receipts, createAgent, prepareCreate, prepareEngine, forkAgent, resumeAgent, restartAgent, byAgent, stoppedAgent, toProject, modelTarget, guestCreate, claudeHomeListed, unlistedHarnessFolder, listedCodexHome, workspaces }: LaunchRequestDeps) {
   /** Since when each create has waited for workspaces, by its creation id: in memory, as its hold is retried in this
    *  core. An entry lasts only while its create waits: it goes when the create goes on, gives up or is cancelled. */
   const waitingSince = new Map<string, number>()
@@ -438,15 +442,22 @@ export function createLaunchRequests({ receipts, createAgent, prepareCreate, pre
       return
     }
     // A home's settings run commands as the owner, so only the owner's own app may name one this machine does not list.
-    // Anyone else's is refused, never dropped: an agent on another account would look like it worked. The look at it is
-    // synchronous, so its drive is asked first whether it answers.
+    // Anyone else's starts on System default, as an agent on a home no longer listed does at a resume (lib/claudeHomes.ts
+    // listedHomeOr, #5895): a removed account's folder is no home (#5896). One that is no plain path, or on a drive that
+    // does not answer, is refused, never dropped: the look at it is synchronous, so its drive is asked first.
     if (!asker.ownerApp && payload.codexHome !== undefined && payload.codexHome !== null) {
-      codexHome = codexHome && !await folderNotAnswering(codexHome) ? listedCodexHome?.(codexHome) ?? null : null
-      if (!codexHome) { reply({ error: 'INVALID_CODEX_HOME', detail: 'codexHome is not a Codex profile of this machine' }); return }
+      if (!codexHome || await folderNotAnswering(codexHome)) { reply({ error: 'INVALID_CODEX_HOME', detail: 'codexHome is not a Codex profile of this machine' }); return }
+      codexHome = listedCodexHome?.(codexHome) ?? null
+      if (!codexHome) console.log('[launch] codex home not listed · System default')
+    } else if (codexHome && !await folderNotAnswering(codexHome) && !await stat(codexHome).then((info) => info.isDirectory(), () => false)) {
+      // The owner's app's that is not there (a removed account's) starts on System default. One on a drive that does not
+      // answer is not looked at, and is launched as named.
+      console.log('[launch] codex home not there · System default')
+      codexHome = null
     }
     // Claude profiles (CLAUDE_CONFIG_DIR) follow the same rule: Claude only, without a grid.
     const rawClaudeHome = typeof payload.claudeHome === 'string' ? payload.claudeHome : null
-    const claudeHome = rawClaudeHome && homeIsAbsolute(rawClaudeHome) && rawClaudeHome.length <= 4096
+    let claudeHome = rawClaudeHome && homeIsAbsolute(rawClaudeHome) && rawClaudeHome.length <= 4096
       && !/[\x00-\x1f\x7f]/.test(rawClaudeHome)
       ? rawClaudeHome
       : null
@@ -454,9 +465,13 @@ export function createLaunchRequests({ receipts, createAgent, prepareCreate, pre
       reply({ error: 'INVALID_CLAUDE_HOME', detail: 'claudeHome is only valid for claude, without a grid' })
       return
     }
+    // One this machine does not list starts on System default, whoever asks, as Codex's does. But for an unlisted folder of
+    // Harness's own that is there: an old Desktop's "Add Claude account" makes one and creates an agent in it to `/login`,
+    // which on System default would replace System default's sign-in.
     if (claudeHome && claudeHomeListed && !claudeHomeListed(claudeHome)) {
-      reply({ error: 'INVALID_CLAUDE_HOME', detail: 'claudeHome is not a Claude profile of this machine' })
-      return
+      if (unlistedHarnessFolder?.(claudeHome)) { reply({ error: 'INVALID_CLAUDE_HOME', detail: 'claudeHome is not a Claude profile of this machine' }); return }
+      console.log('[launch] claude home not listed · System default')
+      claudeHome = null
     }
     // OpenClaw's own state folder for this run (`harness new --local`). Refused, never dropped as a bad codexHome is: a run
     // dropped onto the shared state folder would look like it worked.
@@ -657,7 +672,9 @@ export function createLaunchRequests({ receipts, createAgent, prepareCreate, pre
       if (!known) { reply({ error: 'AGENT_NOT_FOUND' }); return }
       // Who may name which home is a create's rule, for the same reason: a home's settings run commands as the owner. Claude
       // Code's must be one this machine lists, whoever asks, and is launched by its text, which its sign-in goes by; Codex's
-      // too, but for the owner's app, which names any, and is launched as the folder the list's check found.
+      // too, but for the owner's app, which names any, and is launched as the folder the list's check found. One not listed
+      // is refused, never started on System default as a create's is: a switch names its target, and landing elsewhere
+      // would be a wrong switch.
       const listed = known.engine === 'claude' ? claudeHomeListed && ((path: string) => claudeHomeListed(path) ? path : null)
         : known.engine === 'codex' && !asker.ownerApp ? listedCodexHome ?? (() => null) : undefined
       if (listed) {
