@@ -1032,6 +1032,49 @@ describe('Claude Code\'s Windows process record (procStartFt)', () => {
   })
 })
 
+// Claude Code 2.1.354 on Linux writes `procStart` as its start in clock ticks since boot, the digits of
+// `/proc/<pid>/stat` field 22 (read from a real record, `~/.claude/sessions/<pid>.json`, in a Linux container), never
+// a date. Every such record was held as invalid, so no Linux Claude agent a hook did not bind was ever bound (#5902).
+// The ticks are the process's own (`ProcessIdentity.startTicks`), which no step of the wall clock moves.
+describe('Claude Code\'s Linux process record (procStart in clock ticks)', () => {
+  const id = '11111111-2222-4333-8444-555555555555'
+  const TICKS = 29_114_338
+  const identity = (startTicks?: number) => ({ pid: 77, executable: 'claude', startMarker: new Date(STARTED_AT).toUTCString(),
+    ...(startTicks === undefined ? {} : { startTicks }) })
+  async function find(fields: Record<string, unknown>, startTicks: number | null = TICKS) {
+    const home = tempRoot(); const root = join(home, 'projects')
+    // A busy project: a scan by folder alone names neither, so only the record can.
+    writeTranscript(root, 'project', id, CWD, STARTED_AT)
+    writeTranscript(root, 'project', 'another-session', CWD, STARTED_AT)
+    mkdirSync(join(home, 'sessions'))
+    // The fields 2.1.354 writes beside the four read, so a record as it is reads.
+    writeFileSync(join(home, 'sessions', '77.json'), JSON.stringify({ pid: 77, sessionId: id, cwd: CWD, startedAt: STARTED_AT + 900,
+      procStart: String(TICKS), version: '2.1.354', kind: 'interactive', status: 'idle', ...fields }))
+    const { findLiveSession, processSessionEvidence } = await load(root)
+    // Each lookup starts only when a case asks for it: one left running rejects in the next case's homes.
+    return { found: () => findLiveSession('claude', CWD, STARTED_AT, { pid: 77, bornOnly: true, expectedProcess: identity(startTicks ?? undefined) }), processSessionEvidence }
+  }
+
+  it('finds the session a record in ticks names for this process, by its own ticks', async () => {
+    await expect((await find({})).found()).resolves.toMatchObject({ sessionId: id })
+  })
+
+  it('Stop\'s own read takes the same ticks', async () => {
+    const { processSessionEvidence } = await find({})
+    await expect(processSessionEvidence('claude', 77, CWD, STARTED_AT, undefined, TICKS)).resolves.toMatchObject({ session: { sessionId: id } })
+  })
+
+  it('never binds a record of other ticks or another pid', async () => {
+    await expect((await find({}, TICKS + 1)).found()).resolves.toBeNull()
+    await expect((await find({ pid: 78 })).found()).resolves.toBeNull()
+  })
+
+  it.each([['no ticks to compare', null, {}], ['ticks past a safe integer', TICKS, { procStart: '9'.repeat(16) }]] as const)(
+    'holds the identity with %s, as before', async (_, ticks, fields) => {
+      await expect((await find(fields, ticks)).found()).rejects.toThrow('Conversation identity is held')
+    })
+})
+
 // Claude Code names its session in the record at once but writes the transcript only with the first prompt: a
 // harness opened and never used held its binding, and Change agent waited on it forever (2026-10-21). Its own
 // record is the whole answer: no conversation yet. A sibling's newer file in the same folder never stands in.

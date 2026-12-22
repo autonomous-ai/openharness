@@ -391,7 +391,7 @@ async function storeSession(
 ): Promise<RepairedSession | null> {
   const scan = scanMeta(engine, store.scan, cwd)
   if ('record' in store.live && opts?.pid) {
-    const exact = await processSessionEvidence(engine, opts.pid, cwd, startedAtMs)
+    const exact = await processSessionEvidence(engine, opts.pid, cwd, startedAtMs, undefined, opts.expectedProcess?.startTicks)
     exact.verify()
     // A process that names a conversation it has not written yet has none: a folder scan would guess a sibling's.
     if (exact.session || exact.unwritten) return exact.session
@@ -743,7 +743,7 @@ export async function processSessionOf(engine: AgentEngine, pid: number, cwd: st
 /** Stop retains this proof across its final process probe and any fallback lookup. `unwritten` is the conversation
  * the process names before its first prompt writes it: there is no session yet, and nothing to look for elsewhere. */
 export async function processSessionEvidence(engine: AgentEngine, pid: number, cwd: string, startedAtMs: number,
-  budget = new NativeEvidenceBudget(),
+  budget = new NativeEvidenceBudget(), startTicks?: number,
 ): Promise<{ session: RepairedSession | null; unwritten?: string; verify(): void }> {
   const live = sessionStoreOf(engine)?.live
   if (!live || !('record' in live) || !Number.isSafeInteger(pid) || pid <= 0 || !Number.isFinite(startedAtMs)) {
@@ -768,7 +768,7 @@ export async function processSessionEvidence(engine: AgentEngine, pid: number, c
     const text = await read(file)
     records.push({ file, text })
     if (text === null) continue
-    const found = await processRecord(rule, text, pid, cwd, startedAtMs)
+    const found = await processRecord(rule, text, pid, cwd, startedAtMs, startTicks)
     if (!found) continue
     if (sessionId && sessionId !== found) throw new IdentityReadUnavailable('current process records name different conversations')
     sessionId = found
@@ -801,31 +801,38 @@ export async function processSessionEvidence(engine: AgentEngine, pid: number, c
 type ProcessRecordRule = Extract<SessionStoreContract['live'], { record: unknown }>['record']
 
 /**
- * When a process record says its process started, in ms since the epoch, each way it may be read; null when it says
- * nothing that reads. Each is the exact second or millisecond, not the metadata file's modification time or a
- * recycled PID. A FILETIME is the start whenever the record holds one as text: 64 bits, so at most 20 digits.
- * Otherwise `start` is UTC in current Claude builds and the host's local ps format in older ones: both are tried.
+ * Whether a process record says its process started when this one did; null when it says nothing that reads. Each
+ * form is the exact second, millisecond or tick, not the metadata file's modification time or a recycled PID. A
+ * FILETIME is the start whenever the record holds one as text: 64 bits, so at most 20 digits. Digits alone in `start`
+ * are clock ticks since boot, `/proc/<pid>/stat` field 22, as Claude Code 2.1.354 writes on Linux (#5902): equal to
+ * this process's own ticks, which no step of the wall clock moves (ProcessIdentity.startTicks), and not read without
+ * them. Otherwise `start` is UTC in current Claude builds and the host's local ps format in older ones: both are tried.
  */
-function recordStarts(rule: ProcessRecordRule, record: Record<string, unknown>): (number | null)[] | null {
+function recordStartsAt(rule: ProcessRecordRule, record: Record<string, unknown>, startedAtMs: number, startTicks?: number): boolean | null {
   const filetime = rule.startFiletime === undefined ? undefined : record[rule.startFiletime]
-  if (typeof filetime === 'string') return /^\d{1,20}$/.test(filetime) ? [startMarkerMs(`w:${filetime}`)] : null
+  if (typeof filetime === 'string') return /^\d{1,20}$/.test(filetime) ? startMarkerMs(`w:${filetime}`) === startedAtMs : null
   const start = record[rule.start]
-  return typeof start === 'string' && Number.isFinite(Date.parse(start)) ? [Date.parse(start), Date.parse(`${start} UTC`)] : null
+  if (typeof start !== 'string') return null
+  if (/^\d+$/.test(start)) return startTicks === undefined || !Number.isSafeInteger(Number(start)) ? null : Number(start) === startTicks
+  if (!Number.isFinite(Date.parse(start))) return null
+  return Date.parse(start) === startedAtMs || Date.parse(`${start} UTC`) === startedAtMs
 }
 
 /** The conversation a process record names, when it is this process's; null when it is another's. */
-async function processRecord(rule: ProcessRecordRule, text: string, pid: number, cwd: string, startedAtMs: number): Promise<string | null> {
+async function processRecord(rule: ProcessRecordRule, text: string, pid: number, cwd: string, startedAtMs: number,
+  startTicks?: number,
+): Promise<string | null> {
   try {
     const record = JSON.parse(text)
-    const starts = record && typeof record === 'object' && !Array.isArray(record) ? recordStarts(rule, record) : null
-    if (!starts || !Number.isSafeInteger(record[rule.pid]) || record[rule.pid] <= 0
+    const startsAt = record && typeof record === 'object' && !Array.isArray(record) ? recordStartsAt(rule, record, startedAtMs, startTicks) : null
+    if (startsAt === null || !Number.isSafeInteger(record[rule.pid]) || record[rule.pid] <= 0
       || typeof record[rule.cwd] !== 'string' || !isAbsolute(record[rule.cwd])
       || typeof record[rule.id] !== 'string' || !record[rule.id]) {
       throw new IdentityReadUnavailable('the process record is incomplete or invalid')
     }
     const folder = record[rule.cwd]
     const sessionId = record[rule.id]
-    if (record[rule.pid] !== pid || !starts.includes(startedAtMs)) return null
+    if (record[rule.pid] !== pid || !startsAt) return null
     if (!await sameDir(folder, cwd)) throw new IdentityReadUnavailable('the current process record names a different working directory')
     // A malformed id finds no file, which is no proof the conversation is empty.
     if (!/^[0-9a-f-]{16,128}$/i.test(sessionId)) throw new IdentityReadUnavailable('the process record is incomplete or invalid')

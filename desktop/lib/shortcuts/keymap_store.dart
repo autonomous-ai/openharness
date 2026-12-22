@@ -1,4 +1,5 @@
 import '../core/home_dir.dart';
+import '../core/runtime_platform.dart';
 
 import 'dart:async';
 import 'dart:convert';
@@ -56,7 +57,7 @@ class KeymapStore extends ChangeNotifier {
     Map<String, String>? environment,
     bool? isWindows,
   }) {
-    final env = environment ?? Platform.environment;
+    final env = environment ?? RuntimePlatform.environment;
     final windows = isWindows ?? Platform.isWindows;
     final appData = env['APPDATA'];
     if (windows && appData != null && p.windows.isAbsolute(appData)) {
@@ -74,7 +75,7 @@ class KeymapStore extends ChangeNotifier {
   }) {
     if (!(isWindows ?? Platform.isWindows)) return null;
     return _configurationPath(
-      environment ?? Platform.environment,
+      environment ?? RuntimePlatform.environment,
       windows: true,
     );
   }
