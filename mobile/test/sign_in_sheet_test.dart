@@ -414,7 +414,12 @@ void main() {
       ]) {
         await fails({'error': older}, 'Update Harness on Mac Studio.');
       }
-      await fails({'error': 'PAGE_NEWER'}, 'Update Harness on this phone.');
+      // Updating this phone ends the app, and the sheet with it.
+      await fails(
+        {'error': 'PAGE_NEWER'},
+        'Update Harness on this phone.',
+        again: false,
+      );
       await fails({
         'error': 'SIGN_IN_FAILED',
         'detail': 'The engine said no to that.',
@@ -432,18 +437,29 @@ void main() {
     await tester.pump(AccountSignIn.opensWithin);
     await frames(tester);
     expect(find.text("Mac Studio isn't reachable."), findsOneWidget);
+    // The line may be back the next time.
+    expect(find.text('Try again'), findsOneWidget);
     await unmount(tester);
   });
 
-  testWidgets("Codex's System default that can't be caught says so as it is", (
-    tester,
-  ) async {
-    final rig = _Rig(engine: 'codex', systemDefault: true, portTaken: true)
-      ..computer = (_) => _codex;
-    await rig.show(tester, accountName: 'System default');
-    expect(find.text(kNotCaughtHere), findsOneWidget);
-    await unmount(tester);
-  });
+  testWidgets(
+    "Codex's System default that can't be caught sends the person to the computer, with no Try again",
+    (tester) async {
+      // No one-time code is there to fall back to, so a second try from this phone ends the same.
+      final rig = _Rig(engine: 'codex', systemDefault: true, portTaken: true)
+        ..computer = (_) => _codex;
+      await rig.show(tester, accountName: 'System default');
+      expect(
+        find.text(
+          "Couldn't sign in to Codex from this phone. Sign in on Mac Studio.",
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Try again'), findsNothing);
+      expect(find.text('Close'), findsOneWidget);
+      await unmount(tester);
+    },
+  );
 
   testWidgets('done closes the sheet, answering true', (tester) async {
     final rig = _Rig()..computer = (_) => _claude;

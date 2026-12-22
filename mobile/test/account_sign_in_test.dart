@@ -1316,7 +1316,7 @@ void main() {
         unawaited(phone.signIn.start());
         phone.async.flushMicrotasks();
         expect(phone.signIn.step, SignInStep.failed);
-        expect(phone.signIn.failure, kNotCaughtHere);
+        expect(phone.signIn.failure, 'NOT_CAUGHT');
         expect(
           phone.asked.where((payload) => payload.containsKey('device')),
           isEmpty,
