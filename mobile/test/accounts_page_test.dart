@@ -528,6 +528,24 @@ void main() {
     await close(tester, rig);
   });
 
+  // An older Harness takes no `pause` action: a try again would be refused again, as the Desktop says (#5904).
+  testWidgets('a Pause on a computer that knows none says to update it', (
+    tester,
+  ) async {
+    final service = studio()..onUpdate = refusal('INVALID_REQUEST');
+    final rig = await phone(tester, first: service);
+    await openAccounts(tester, rig.app);
+    await tapAndWait(tester, row('m', 'Work'));
+    await tapAndWait(tester, find.text('Pause'));
+    expect(on('m', find.text('Update Harness on Mac Studio.')), findsOneWidget);
+    expect(
+      find.text("Couldn't change it on Mac Studio. Try again."),
+      findsNothing,
+    );
+    expect(rows(tester, 'm')[1], isNot(contains('Paused')));
+    await close(tester, rig);
+  });
+
   testWidgets('it is read as it opens, by a pull and as a computer comes back: '
       'not in a pocket, on a timer or once closed', (tester) async {
     final service = studio();
