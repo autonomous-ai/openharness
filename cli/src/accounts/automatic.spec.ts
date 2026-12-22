@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import type { AgentView } from '../core/api.js'
 import { createAutomatic, FOLLOWED_MAX, QUEUE_MAX, type AutomaticDeps } from './automatic.js'
 import type { Look } from './coreDoor.js'
-import type { Cooldown, Stop, SwitchEnd } from './types.js'
+import type { Account, AccountState, Cooldown, Stop, SwitchEnd } from './types.js'
 
 const NOW = 1_790_000_000_000, HOUR = 3_600_000
 const K = 'k'.repeat(16), L = 'l'.repeat(16)
@@ -22,6 +22,8 @@ let heard: Parameters<AutomaticDeps['turns']>[0], followed: string[], agentsFail
 let automatic: ReturnType<typeof createAutomatic>
 /** What the account says of the setting when it is asked, before each move. */
 let stillOn: boolean
+/** What each agent's switch came to, as the switcher's row says; and each batch the queue keeps, as it last said. */
+let states: Record<string, AccountState>, kept: unknown[]
 
 const row = (agentId: string, over: Partial<AgentView> = {}): AgentView =>
   ({ agentId, engine: 'claude', active: true, model: 'claude-opus-5-5', sessionId: `s-${agentId}`, ...over }) as AgentView
@@ -59,6 +61,7 @@ function parts(over: Partial<AutomaticDeps> = {}): AutomaticDeps {
         asked.push(one)
         return { state: 'moving', ended }
       },
+      state: (agentId) => states[agentId] ?? null,
       dropAutomatic: () => {
         dropped++
         for (const each of open()) if (!each.closing) each.end('refused')
@@ -82,13 +85,14 @@ function parts(over: Partial<AutomaticDeps> = {}): AutomaticDeps {
     stillOn: async () => stillOn,
     now: () => now,
     log: (line) => { logged.push(line) },
+    kept: (batch) => { kept.push(batch) },
     ...over,
   }
 }
 
 beforeEach(() => {
   now = NOW; stillOn = true
-  asked = []; dropped = 0; taken = new Set(); logged = []; agents = []; looks = {}; picked = {}; limits = []; followed = []; agentsFail = null
+  asked = []; states = {}; kept = []; dropped = 0; taken = new Set(); logged = []; agents = []; looks = {}; picked = {}; limits = []; followed = []; agentsFail = null
   automatic = createAutomatic(parts())
 })
 
@@ -375,5 +379,142 @@ describe('the automatic setting', () => {
       await settle()
       expect(ids()).toEqual(['a'])
     })
+  })
+})
+
+// Use an account for the running agents too (#5820): the person's Move all puts the agents on other accounts in this one
+// queue, each a hand switch to the account they picked, one after another, ahead of the automatic ones.
+describe('Move all', () => {
+  const TO: Account = { id: 'acc-l', engine: 'claude', home: '/h/l', name: 'vinkent', made: true, key: L, number: 2 }
+  const move = (moveId = 'm1', over: Partial<Parameters<typeof automatic.moveAll>[0]> = {}) =>
+    automatic.moveAll({ engine: 'claude', to: TO, moveId, at: NOW, ...over })
+
+  it('asks for each agent on another account, as a tap to that account, one after another, whatever the automatic setting', async () => {
+    agents = [on('a'), on('b', 'm'.repeat(16)), on('c', L)]
+    expect(move()).toBe(2)
+    await settle()
+    expect(asked.map(({ want }) => want)).toEqual([{ row: row('a'), stop: null, to: TO, by: 'tap', mayEnd: 0, named: true }])
+    expect(automatic.batch('claude')).toMatchObject({ moveId: 'm1', to: 'acc-l', left: 2, moved: [], stayed: [] })
+    await done()
+    expect(ids()).toEqual(['a', 'b'])
+    await done()
+    expect(automatic.batch('claude')).toMatchObject({ left: 0, moved: ['a', 'b'], stayed: [] })
+    expect(automatic.left('claude')).toBe(0)
+    expect(logged).toEqual(['[accounts] move all · claude · started · 2', '[accounts] move all · claude · ended · 2 moved · 0 stayed'])
+  })
+
+  it('the same request twice moves each once; a new one takes the place of what has not begun', async () => {
+    agents = [on('a'), on('b'), on('c')]
+    move(); move()
+    await settle()
+    expect(ids()).toEqual(['a'])
+    expect(move('m2')).toBe(2)
+    await done()
+    await done()
+    await done()
+    expect(ids()).toEqual(['a', 'b', 'c'])
+    expect(automatic.batch('claude')).toMatchObject({ moveId: 'm2', moved: ['b', 'c'] })
+  })
+
+  it('counts and moves none on that account, a guest\'s, one on an API key or a local model, nor a Codex agent', async () => {
+    agents = [on('a', L), on('b', K, { guest: 'g' }), on('c', null), on('d', K, { grid: true } as Partial<AgentView>), on('e', K, { engine: 'codex' })]
+    expect(move()).toBe(0)
+    expect(automatic.moveAll({ engine: 'codex', to: { ...TO, engine: 'codex' }, moveId: 'm', at: NOW })).toBe(0)
+    await settle()
+    expect([asked, automatic.batch('claude'), automatic.batch('codex')]).toEqual([[], null, null])
+  })
+
+  it('one the switch leaves stays, with the switch\'s own reason; none is forced', async () => {
+    agents = [on('a'), on('b')]
+    move()
+    await settle()
+    states.a = { show: 'refused', why: 'draft' }
+    await done('refused')
+    states.b = { show: 'refused', why: 'commands', commands: 2 }
+    await done('refused')
+    expect(automatic.batch('claude')).toMatchObject({ left: 0, moved: [], stayed: [{ agentId: 'a', why: 'draft' }, { agentId: 'b', why: 'commands' }] })
+    expect(asked.every(({ want }) => want.mayEnd === 0)).toBe(true)
+  })
+
+  it('a working one goes when its turn ends, the idle ones meanwhile', async () => {
+    agents = [on('a'), on('b')]
+    looks = { a: WORKING }
+    move()
+    await settle()
+    expect([ids(), followed]).toEqual([['b'], ['a']])
+    await done()
+    looks = {}
+    heard.ended('a')
+    await settle()
+    await done()
+    expect([ids(), automatic.batch('claude')?.moved]).toEqual([['b', 'a'], ['b', 'a']])
+  })
+
+  it('with that account at its limit midway, the rest stay and are not asked for', async () => {
+    agents = [on('a'), on('b'), on('c')]
+    move()
+    await settle()
+    states.a = { show: 'refused', why: 'no_room' }
+    await done('refused')
+    expect(ids()).toEqual(['a'])
+    expect(automatic.batch('claude')).toMatchObject({ left: 0, stayed: [{ agentId: 'a', why: 'no_room' }, { agentId: 'b', why: 'no_room' }, { agentId: 'c', why: 'no_room' }] })
+  })
+
+  it('Stop drops what has not begun, and the one under way ends', async () => {
+    agents = [on('a'), on('b'), on('c')]
+    move()
+    await settle()
+    automatic.stopAll('claude')
+    expect(automatic.left('claude')).toBe(1)
+    await done()
+    expect([ids(), automatic.batch('claude')]).toEqual([['a'], expect.objectContaining({ left: 0, moved: ['a'] })])
+    expect(logged).toContain('[accounts] move all · claude · stopped · 2')
+  })
+
+  it('one the person picked an account for since, one that is gone or already there, is left out; a tap meanwhile wins', async () => {
+    agents = [on('a'), on('b'), on('c'), on('d')]
+    taken.add('d')
+    move()
+    picked.a = NOW + 1
+    agents = agents.filter(({ row }) => row.agentId !== 'b')
+    agents.find(({ row }) => row.agentId === 'c')!.key = L
+    await settle()
+    expect(ids()).toEqual([])
+    expect(automatic.batch('claude')).toMatchObject({ left: 0, moved: ['c'], stayed: [] })
+  })
+
+  it('goes before the automatic moves', async () => {
+    automatic.on(true)
+    agents = [on('a'), on('b'), on('c', 'm'.repeat(16))]
+    cools()
+    await settle()
+    expect(ids()).toEqual(['a'])
+    move()
+    await done()
+    expect(ids()).toEqual(['a', 'b'])
+    expect(asked[1].want.by).toBe('tap')
+  })
+
+  it(`keeps ${QUEUE_MAX} at most, and says how many it left out`, async () => {
+    agents = Array.from({ length: QUEUE_MAX + 3 }, (_, i) => on(`a${i}`))
+    expect(move()).toBe(QUEUE_MAX)
+    expect(logged).toContain('[accounts] move all · claude · 3 agents left out')
+  })
+
+  it('tells what it keeps at each change, and goes on with a batch kept before a restart', async () => {
+    agents = [on('a'), on('b')]
+    move()
+    await settle()
+    await done()
+    expect(kept.at(-1)).toEqual({ engine: 'claude', moveId: 'm1', to: 'acc-l', at: NOW, waiting: ['b'], asked: 'b', moved: ['a'], stayed: [] })
+    const saved = { engine: 'claude', moveId: 'm1', to: 'acc-l', at: NOW, waiting: ['b'], asked: 'b', moved: ['a'], stayed: [] } as const
+    asked = []
+    automatic = createAutomatic(parts())
+    automatic.restore(saved, TO)
+    await settle()
+    expect(ids()).toEqual(['b'])
+    await done()
+    expect(automatic.batch('claude')).toMatchObject({ left: 0, moved: ['a', 'b'] })
+    expect(kept.at(-1)).toMatchObject({ waiting: [], asked: null, moved: ['a', 'b'] })
   })
 })
