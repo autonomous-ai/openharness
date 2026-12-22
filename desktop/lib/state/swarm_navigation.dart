@@ -1305,27 +1305,44 @@ List<SwarmDestination> closedWorkDestinations(AppNotifier app) => [
         current: false,
       )
     else if (entry is ClosedAgent)
-      SwarmDestination(
-        id: entry.historyId,
-        closedId: entry.historyId,
-        title: entry.name,
-        detail:
-            '${entry.machineName} · ${_closedAgentSwarm(app, entry)} · Recently closed',
-        swarmId: null,
-        machineId: entry.machineId,
-        machineLabel:
-            app.stateOf(entry.machineId)?.machine.displayName ??
-            entry.machineName,
-        agentId: entry.agentId,
-        engine: entry.engine,
-        current: false,
-        searchFields: [
-          entry.machineName,
-          _closedAgentSwarm(app, entry),
-          entry.engine,
-        ],
-      ),
+      _closedAgentDestination(app, entry),
 ];
+
+/// A closed agent's row names its account as an open one does, while its computer still lists the agent; nothing is said
+/// of one it lists no more.
+SwarmDestination _closedAgentDestination(AppNotifier app, ClosedAgent entry) {
+  final account = _agentAccount(
+    app,
+    entry.machineId,
+    app.machineStates[entry.machineId]?.agents
+        .where((agent) => agent.id == entry.agentId)
+        .firstOrNull,
+  );
+  return SwarmDestination(
+    id: entry.historyId,
+    closedId: entry.historyId,
+    title: entry.name,
+    detail: [
+      entry.machineName,
+      _closedAgentSwarm(app, entry),
+      ?account,
+      'Recently closed',
+    ].join(' · '),
+    swarmId: null,
+    machineId: entry.machineId,
+    machineLabel:
+        app.stateOf(entry.machineId)?.machine.displayName ?? entry.machineName,
+    agentId: entry.agentId,
+    engine: entry.engine,
+    current: false,
+    searchFields: [
+      entry.machineName,
+      _closedAgentSwarm(app, entry),
+      entry.engine,
+      account,
+    ],
+  );
+}
 
 List<SwarmDestination> swarmDestinations(
   AppNotifier app, {
