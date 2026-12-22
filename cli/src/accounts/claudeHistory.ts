@@ -202,6 +202,21 @@ async function drain(from: string, to: string, merge: Merge, under = ''): Promis
   if (!(await readdir(from)).length) await rmdir(from)
 }
 
+/** Whether [folder] has a link anywhere in it, by lstat, never through one. Past [LINK_LOOKS] entries it counts as one: the
+ *  entry-by-entry move is the one that holds. */
+async function holdsLink(folder: string): Promise<boolean> {
+  let looks = 0
+  const walk = async (at: string): Promise<boolean> => {
+    for (const entry of await readdir(at, { withFileTypes: true })) {
+      if (++looks > LINK_LOOKS || entry.isSymbolicLink()) return true
+      if (entry.isDirectory() && await walk(join(at, entry.name))) return true
+    }
+    return false
+  }
+  return walk(folder)
+}
+const LINK_LOOKS = 10_000
+
 /** A file of the account's beside one of System default's of the same name. */
 async function settle(at: string, into: string, item: BigIntStats, existing: BigIntStats, merge: Merge, path: string): Promise<void> {
   // The same file already, by a second name.
@@ -227,6 +242,11 @@ async function settle(at: string, into: string, item: BigIntStats, existing: Big
  *  says its target from where it stands would lead somewhere else (#5900). */
 async function moveIn(at: string, into: string, item: BigIntStats): Promise<boolean> {
   if (item.isSymbolicLink()) return false
+  // Renamed whole, it would take a link in it along: one with a link anywhere in it is made here and moved entry by entry.
+  if (item.isDirectory() && await holdsLink(at)) {
+    await mkdir(into, { mode: 0o700 })
+    return false
+  }
   if (item.isDirectory()) {
     try { await rename(at, into); return true } catch (error) {
       if (['EEXIST', 'ENOTEMPTY', 'EPERM'].includes((error as NodeJS.ErrnoException).code ?? '')) return false
