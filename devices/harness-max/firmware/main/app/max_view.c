@@ -1663,8 +1663,9 @@ uint32_t max_view(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms, ma
         hits->band_x0 = MAX_BAND_CELLS_X0;
         hits->band_x1 = MAX_BAND_CELLS_X1;
     }
-    // The toast lies over the screen, so its hit comes first; over Talk it has none: a tap there sends. The update
-    // screen owns the glass: no toast and no notice over it.
+    // The toast lies over the screen, so its hit comes first; over Talk it has none: a tap there is Talk's, which
+    // sends while listening and does nothing once sent. The update screen owns the glass: no toast and no notice over
+    // it.
     const bool linked_screen = screen->kind != MAX_SCREEN_UNLINKED && screen->kind != MAX_SCREEN_UPDATE;
     const bool toasting = screen->toast && linked_screen && screen->kind != MAX_SCREEN_CARD;
     if (toasting && screen->kind != MAX_SCREEN_TALK)

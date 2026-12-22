@@ -1307,12 +1307,32 @@ static void check_strip(void)
         for (int x = STRIP; x < TEXT_X; x++) CHECK(at(x, y) == ht_rgb(0x000000));
 }
 
+// The <'s box, its stroke's ramp included (max_view.c's CARD_BACK_*): no pet pixel may land in it. The frame drawn
+// without the < run is rastered over the box alone, and every pixel there must be the ground.
+static void check_back_mark_clear(const char *engine, int state)
+{
+    static ht_scene_t bare;
+    static uint16_t box[22 * 38];
+    bare = s;
+    bare.count = 0;
+    for (int i = 0; i < s.count; i++)
+        if (!same_rect(ht_run_bounds(&s.runs[i]), 69, 35, 22, 38)) bare.runs[bare.count++] = s.runs[i];
+    CHECK(bare.count == s.count - 1);
+    ht_raster(&bare, (ht_rect_t){69, 35, 22, 38}, box);
+    for (int i = 0; i < 22 * 38; i++) {
+        if (box[i] != ht_rgb(0x000000))
+            fprintf(stderr, "%s, page state %d: a pixel at (%d, %d) under the <\n", engine, state, 69 + i % 22,
+                    35 + i / 22);
+        CHECK(box[i] == ht_rgb(0x000000));
+    }
+}
+
 // Every settled page (asking, done, failed, resting): the strip and the header, the pet in the strip.
 static void test_page_strip_and_header(void)
 {
     static const struct { pod_state_t pod; max_state_t max; } states[] = {
         {POD_ASKING, MAX_STATE_NEEDS}, {POD_DONE, MAX_STATE_DONE}, {POD_IDLE, MAX_STATE_FAILED},
-        {POD_IDLE, MAX_STATE_RESTING}, {POD_WORKING, MAX_STATE_WORKING}};
+        {POD_IDLE, MAX_STATE_RESTING}, {POD_OFFLINE, MAX_STATE_OFFLINE}, {POD_WORKING, MAX_STATE_WORKING}};
     for (unsigned k = 0; k < sizeof states / sizeof states[0]; k++) {
         fresh();
         pod_agent_t *a = agent(0, "flaky-e2e", "claude", states[k].pod);
@@ -1324,6 +1344,28 @@ static void test_page_strip_and_header(void)
         check_no_tap_to_talk();
         // The card's < marks the way back on every agent page (#5956); the whole strip stays Back's hit (check_header).
         check_back_mark();
+        // Every engine's pet, in every scene an agent page plays (ask, relax, rest, both working scenes), over its loop,
+        // stays clear of the <, its "?" bubble too; an engine with no pet draws its logo or the default mark.
+        static const char *const engines[] = {"claude", "codex", "muse", "fo", "cursor", "zz-unknown"};
+        for (unsigned e = 0; e < sizeof engines / sizeof engines[0]; e++)
+            for (int alt = 0; alt < 2; alt++) {
+                if (alt && states[k].max != MAX_STATE_WORKING) continue;
+                fresh();
+                pod_agent_t *p = agent(0, "flaky-e2e", engines[e], states[k].pod);
+                p->work_alt = alt;
+                pod_copy_str(p->question, sizeof p->question, "Keep it?");
+                page(p, states[k].max);
+                for (uint32_t ms = 0; ms < 4000; ms += 50) {
+                    draw_page_at(NOW + ms);
+                    check_back_mark_clear(engines[e], states[k].max);
+                }
+            }
+        fresh();
+        a = agent(0, "flaky-e2e", "claude", states[k].pod);
+        pod_copy_str(a->question, sizeof a->question, "Keep it?");
+        recap(a, "Fixed the flaky login test.", "Second line.");
+        page(a, states[k].max);
+        draw_page_at(NOW);
         if (states[k].max == MAX_STATE_WORKING) continue;   // the stage: test_stage_*
         check_strip();
         CHECK(runs_in(0, 0, STRIP, 480) >= (int)pod_pet_runs("claude", states[k].max == MAX_STATE_NEEDS ? POD_SCENE_ASK
