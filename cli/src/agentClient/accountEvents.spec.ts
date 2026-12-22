@@ -837,7 +837,7 @@ describe('followAccounts', () => {
     its.close()
   })
 
-  it('fresh: asked by itself within 2 s, with what happened until then, which the held ask doesn\'t tell again', async () => {
+  it('fresh: asked by itself within 10 s, with what happened until then, which the held ask doesn\'t tell again', async () => {
     const service = new Service(), { its, heard } = on(service)
     await vi.advanceTimersByTimeAsync(0)
     // Told to the one that asks, before those that are held hear of it.
@@ -849,10 +849,14 @@ describe('followAccounts', () => {
     expect([kinds(its.news('bob')), heard()]).toEqual([[], 0])
     expect(service.asks.slice(2, 4).map(({ after }) => after)).toEqual([undefined, ALL])
     service.instead = () => new Promise(() => {})
-    const asked = its.fresh('bob')
-    await vi.advanceTimersByTimeAsync(2_000)
+    let asked: LabelledAgent | null | 'not yet' = 'not yet'
+    void its.fresh('bob').then((value) => { asked = value })
+    // Past the service's own wait for a stop being worked, and its answer (#5964).
+    await vi.advanceTimersByTimeAsync(9_999)
+    expect(asked).toBe('not yet')
+    await vi.advanceTimersByTimeAsync(1)
     // Not known any more either.
-    expect([await asked, its.now('bob')]).toEqual([null, null])
+    expect([asked, its.now('bob')]).toEqual([null, null])
     its.close()
   })
 

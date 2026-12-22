@@ -28,6 +28,10 @@ const HELD_MS = 30_000
 const AGAIN_MS = 25_000
 /** The same after one that had something to tell: the rest of it comes in the next seconds. */
 const MORE_MS = 3_000
+/** How long `fresh` waits, which is what ends a wait or says what a watch saw: past the service's own wait for a stop being worked
+ *  (accounts/events.ts FRESH_MS, 1.5 s) and its answer. The 2 s the verbs give it beside today's was too little for a Windows
+ *  core that runs every service in its process on a busy computer: a wait read no answer as no limit and said idle (#5964). */
+const FRESH_ANSWER_MS = 10_000
 /** What a machine calls an account that was taken off since, or that nobody could tell (accounts/events.ts). */
 const UNKNOWN = 'Unknown account'
 
@@ -99,12 +103,12 @@ export function followAccounts(daemon: Followed['daemon'], agentIds: ReadonlySet
         // It had its time, and hasn't answered.
         if (cursor === null) return null
       }
-      const answer = await accountsAnswer(daemon, { agents: [id] })
+      const answer = await accountsAnswer(daemon, { agents: [id] }, FRESH_ANSWER_MS)
       const its = answer?.agents.get(id)
       if (its) standing.set(id, its)
       else standing.delete(id)
       if (answer && answer.cursor !== cursor) {
-        const since = cursor, all = await accountsAnswer(daemon, { agents: named(), after: ALL })
+        const since = cursor, all = await accountsAnswer(daemon, { agents: named(), after: ALL }, FRESH_ANSWER_MS)
         // It tells the events alone: a stop that is being worked as it answers isn't in it.
         if (all) take(all, [], since)
       }
