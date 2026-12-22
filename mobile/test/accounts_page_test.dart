@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/demo/sample_mode.dart';
+import 'package:harness_mobile/phone/accounts_page.dart';
 import 'package:harness_mobile/phone/settings_page.dart';
 import 'package:harness_mobile/phone/settings_row.dart';
 import 'package:harness_mobile/state/app_state.dart';
@@ -556,6 +557,35 @@ void main() {
     rig.app.connectionStatusForTest('m', ConnectionStatus.connected);
     await frames(tester);
     expect(lists(rig, 'm'), hasLength(3));
+    await close(tester, rig);
+  });
+
+  testWidgets('opened at a computer, it follows it until the lists it can '
+      'read are read, also with another computer offline', (tester) async {
+    final first = studio();
+    final rig = await phone(
+      tester,
+      first: first,
+      more: [remoteMachine('off', name: 'Office Mac', status: 'offline')],
+    );
+    setPhone(tester, smallPhone);
+    await tester.pumpWidget(
+      phoneApp(AccountsPage(notifier: rig.app, opensOn: 'n')),
+    );
+    await frames(tester);
+    expect(on('off', find.text('Offline')), findsOneWidget);
+    final page = tester.state<ScrollableState>(find.byType(Scrollable).first);
+    final at = page.position.pixels;
+    expect(at, greaterThan(0), reason: 'Laptop is brought into view');
+
+    // Mac Studio, over Laptop, grows once every list is read.
+    first.engines['claude']!.add(
+      accountJson('fourth', number: 4, name: 'Four'),
+    );
+    await tester.runAsync(() => rig.app.accounts.refresh());
+    await frames(tester);
+    expect(row('m', 'Four'), findsOneWidget);
+    expect(page.position.pixels, at);
     await close(tester, rig);
   });
 
