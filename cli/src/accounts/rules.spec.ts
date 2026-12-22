@@ -349,37 +349,35 @@ describe('the next account', () => {
 
 describe('showsRoom', () => {
   it('a reading with room, 59 or 60 minutes old, does', () => {
-    for (const age of [59 * MINUTE, 60 * MINUTE]) expect(showsRoom([five(40, NOW - age), week(10, NOW - age)], null, NOW)).toBe(true)
+    for (const age of [59 * MINUTE, 60 * MINUTE]) expect(showsRoom([five(40, NOW - age), week(10, NOW - age)], NOW)).toBe(true)
   })
 
   it('one 61 minutes old does not', () => {
-    expect(showsRoom([five(40, NOW - 61 * MINUTE), week(10, NOW - 61 * MINUTE)], null, NOW)).toBe(false)
+    expect(showsRoom([five(40, NOW - 61 * MINUTE), week(10, NOW - 61 * MINUTE)], NOW)).toBe(false)
   })
 
   it('a reading of no window does not', () => {
-    expect(showsRoom([], null, NOW)).toBe(false)
+    expect(showsRoom([], NOW)).toBe(false)
   })
 
   it('an old reading whose windows have all reset since does', () => {
-    expect(showsRoom([five(100, NOW - DAY, NOW - 20 * HOUR), week(80, NOW - DAY, NOW)], null, NOW)).toBe(true)
+    expect(showsRoom([five(100, NOW - DAY, NOW - 20 * HOUR), week(80, NOW - DAY, NOW)], NOW)).toBe(true)
   })
 
   it('an old reading with one window reset and the other not does not', () => {
-    expect(showsRoom([five(100, NOW - DAY, NOW - 20 * HOUR), week(80, NOW - DAY)], null, NOW)).toBe(false)
+    expect(showsRoom([five(100, NOW - DAY, NOW - 20 * HOUR), week(80, NOW - DAY)], NOW)).toBe(false)
   })
 
   it('a spent window that named no reset does not once its 5 hours are over', () => {
-    expect(showsRoom([five(100, NOW - 6 * HOUR, null)], null, NOW)).toBe(false)
+    expect(showsRoom([five(100, NOW - 6 * HOUR, null)], NOW)).toBe(false)
   })
 
   it('a window that is not in the reading says nothing against it', () => {
-    expect(showsRoom([week(10)], null, NOW)).toBe(true)
+    expect(showsRoom([week(10)], NOW)).toBe(true)
   })
 
-  it('an old reading of another model\'s week takes no room away, and a new one alone shows none', () => {
-    const room = [five(40), week(10)]
-    expect(showsRoom([...room, model('Opus', 20, NOW - DAY)], 'Sonnet', NOW)).toBe(true)
-    expect(showsRoom([model('Opus', 20)], 'Sonnet', NOW)).toBe(false)
-    expect(showsRoom([...room, model('Sonnet', 20, NOW - DAY)], 'Sonnet', NOW)).toBe(false)
+  it('an old reading of a model\'s week takes no room away, and a new one alone shows none', () => {
+    expect(showsRoom([five(40), week(10), model('Opus', 20, NOW - DAY)], NOW)).toBe(true)
+    expect(showsRoom([model('Opus', 20)], NOW)).toBe(false)
   })
 })

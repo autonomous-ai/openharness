@@ -404,7 +404,7 @@ export async function accountOf(row: AgentView, accounts: readonly Account[], { 
 function hasRoom(candidates: readonly Candidate[], cooldowns: readonly Cooldown[], now: number, paused: ReadonlySet<string>): boolean {
   return candidates.some(({ account, identity, windows }) => identity.state === 'in' && !paused.has(identity.key)
     && !blocked(identity.key, null, [...cooldowns, ...fromReading(account.engine, identity.key, windows ?? [], now).cool], now)
-    && showsRoom(windows ?? [], null, now))
+    && showsRoom(windows ?? [], now))
 }
 
 const isSameLimit = (a: Cooldown, b: Cooldown): boolean =>

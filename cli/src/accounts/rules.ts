@@ -98,8 +98,8 @@ export function nextAccount(
 }
 
 /** Of an account at no limit: whether each window its reading has was read lately, or has reset since. One the reading
- *  leaves out is one the account doesn't have. */
-export function showsRoom(windows: readonly UsageWindow[], model: string | null, now: number): boolean {
-  const its = windows.filter((each) => concerns(each, model))
+ *  leaves out is one the account doesn't have, and a model's week is no agent's in particular, so it says nothing. */
+export function showsRoom(windows: readonly UsageWindow[], now: number): boolean {
+  const its = windows.filter((each) => concerns(each, null))
   return its.length > 0 && its.every(({ at, resetsAt }) => now - at <= ROOM_MS || (resetsAt !== null && resetsAt <= now))
 }
