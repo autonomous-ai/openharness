@@ -434,6 +434,11 @@ describe('the next step, for an agent', () => {
     expect(await tell([spent('System default'), bare('Old', 'signed_out', { paused: true })]))
       .toEqual([{ tell: 'tell the person: every Claude Code account is at its limit, first reset 3:45 pm' }])
     expect(await tell([account('Spare', { paused: true })])).toEqual([{ run: 'harness accounts --next claude --for a', when: WHEN }])
+    // Its own account comes back first, though the person paused it: it goes on there then.
+    const own = new Machine('m', team('a'), {
+      list: listed([spent('System default', at('19T14:00'), { paused: true }), spent('Work')]), agents: [standing('a', { next: null, resetsAt: at('19T14:00') })],
+    })
+    expect(await nextOf(own)).toEqual([{ tell: "tell the person: every Claude Code account that isn't paused is at its limit, first reset 2:00 pm" }])
   })
 
   it('where the list does not bear it out, it is asked for; what is no account of the list is never offered', async () => {

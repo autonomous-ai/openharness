@@ -256,6 +256,10 @@ describe.each(['here', 'on another machine'])('a harness %s', (where) => {
     }
     expect(await its({ labels: true, after: 'Personal', next: null, firstReset: { label: 'Work', until: RESET - 15 * MINUTE } })).toBe('Next: tell the person: every Claude Code account is at its limit, first reset 3:30 pm')
     expect(await its({ error: 'BUSY' })).toBe('Next: tell the person: every Claude Code account is at its limit')
+    // As --next says it: not every account is at its limit.
+    const paused = { labels: true, after: 'Personal', next: null, firstReset: null, paused: true }
+    expect(await its(paused)).toBe('Next: tell the person: the other Claude Code accounts are paused')
+    expect(await its({ ...paused, firstReset: { label: 'Work', until: RESET - 15 * MINUTE } })).toBe('Next: tell the person: the other Claude Code accounts are paused, first reset 3:30 pm')
     expect(await its({ labels: true, after: 'Personal', next: { label: 'Spare one', email: EMAIL }, firstReset: null })).toBe(`Next: harness switch bob --account "Spare one"${place(where).option}  (to have it go on there)`)
   })
 
