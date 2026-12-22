@@ -12,6 +12,8 @@
 /// that reason, and [redactValue] is exported so a test can pin it.
 library;
 
+import 'dart:math';
+
 /// Key names whose value must never reach the log. Broad on purpose: matching a
 /// field that was not secret costs one unreadable line, missing one that was
 /// costs a credential on disk. An agent's `accountState` holds the ids of its
@@ -21,6 +23,22 @@ final RegExp _secretKey = RegExp(
   r'key|token|secret|password|passphrase|credential|auth|bearer|cookie|session|accountState|claudeHome|codexHome',
   caseSensitive: false,
 );
+
+/// Keys whose values are a sign-in's (#5910): the code its page shows, the
+/// redirect it returns with, its page and that page's `state`, the account it
+/// signs in, and Codex's one-time code and its page. No log file keeps one, at
+/// any depth, whatever its type: a frame shows `<redacted>` for it, and
+/// [maskLogText] masks it in any line a log file is written. The Desktop's
+/// `lib/logging/redact.dart` holds the same list.
+const Set<String> signInKeys = {
+  'code',
+  'callback',
+  'url',
+  'state',
+  'account',
+  'userCode',
+  'codeUrl',
+};
 
 /// Key names whose value is what the person wrote: a harness's first task
 /// (`agent_create`'s `prompt`), a search typed or spoken into Find
@@ -59,7 +77,7 @@ String redactValue(Object? value) {
       final key = '${entry.key}';
       final words = entry.value;
       parts.add(
-        _secretKey.hasMatch(key)
+        _secretKey.hasMatch(key) || signInKeys.contains(key)
             ? '$key: <redacted>'
             : _wordsKey.hasMatch(key) && words is String
             ? '$key: <${words.length} chars>'
@@ -143,3 +161,286 @@ final List<_Redaction> _textRedactions = [
     replace: (m) => '${m[1]}<redacted>',
   ),
 ];
+
+/// [text] as a log file keeps it (#5910). Every log file this app writes goes
+/// through here, so a line a caller formats is covered as a frame is.
+///
+/// Two rules. The value after any [signInKeys] key is `<redacted>`, in each
+/// form a line holds one: `key: value` (a nested `{…}` whole), `key=value` (a
+/// query's, to its `&`) and `"key": value` (JSON's), the key in any case. And
+/// any run shaped like a token is, by the CLI's rule for what leaves the
+/// machine (`cli/src/lib/secretMask.ts`, `TOKENS` and `looksRandom`). A value
+/// ends at its line: a log entry is one, and a stack below it is not its value.
+///
+/// Both are scans by hand, one pass each, because every line pays for them on
+/// the UI isolate: as regular expressions they took 40 µs on a 336-character
+/// frame line, by hand 5.5 µs, and about 1 µs for a short line (the Desktop's
+/// copy, `flutter test` on a Mac, 2026-12-22).
+String maskLogText(String text) => _maskTokens(_maskKeyed(text));
+
+/// [signInKeys] in lower case, longest first, so `codeUrl` is not read as
+/// `code`.
+final List<String> _keysLongestFirst = [
+  for (final key in signInKeys) key.toLowerCase(),
+]..sort((a, b) => b.length - a.length);
+
+/// The letters a listed key starts with: most places in a line start none.
+final Set<int> _keyStarts = {
+  for (final key in _keysLongestFirst) key.codeUnitAt(0),
+};
+
+String _maskKeyed(String text) {
+  StringBuffer? out;
+  var at = 0, i = 0;
+  while (i < text.length) {
+    final key = _keyAt(text, i);
+    if (key == null) {
+      i++;
+      continue;
+    }
+    final (start, end) = _valueAt(text, key.value, query: key.query);
+    if (end <= start) {
+      i = key.value;
+      continue;
+    }
+    (out ??= StringBuffer())
+      ..write(text.substring(at, start))
+      ..write('<redacted>');
+    // Past the value: a key inside one masked already is gone with it.
+    at = i = end;
+  }
+  if (out == null) return text;
+  return (out..write(text.substring(at))).toString();
+}
+
+/// A listed key starting at [at], in any case, bare or quoted (a JSON string
+/// inside a string escapes its quotes), then `:` or `=`: where its value
+/// starts, and whether a query's `&` ends it. Not a key that only ends in one
+/// (`errorCode`, `redirect_url`), nor Dart's `Bad state: <message>`, which
+/// every StateError a log keeps begins with and which names no field.
+({int value, bool query})? _keyAt(String text, int at) {
+  if (!_keyStarts.contains(text.codeUnitAt(at) | 0x20)) return null;
+  if (at > 0 && _isWordUnit(text.codeUnitAt(at - 1))) return null;
+  for (final key in _keysLongestFirst) {
+    final after = at + key.length;
+    if (after > text.length || !_isKeyAt(text, at, key)) continue;
+    for (final quote in _quotesBefore(text, at)) {
+      final open = at - quote.length;
+      if (open > 0 && _isWordUnit(text.codeUnitAt(open - 1))) continue;
+      if (open >= 4 && text.substring(open - 4, open).toLowerCase() == 'bad ') {
+        continue;
+      }
+      if (!text.startsWith(quote, after)) continue;
+      var i = _skipBlanks(text, after + quote.length);
+      if (i >= text.length) continue;
+      final separator = text[i];
+      if (separator != ':' && separator != '=') continue;
+      i = _skipBlanks(text, i + 1);
+      return (value: i, query: separator == '=');
+    }
+  }
+  return null;
+}
+
+/// Whether [key], in lower case, is at [at] in any case: no copy of the text
+/// for each word that starts as a key does.
+bool _isKeyAt(String text, int at, String key) {
+  for (var k = 0; k < key.length; k++) {
+    if (text.codeUnitAt(at + k) | 0x20 != key.codeUnitAt(k)) return false;
+  }
+  return true;
+}
+
+/// The quotes a key at [at] may have opened, the fullest first, and none.
+List<String> _quotesBefore(String text, int at) {
+  if (at == 0) return const [''];
+  final quote = text[at - 1];
+  if (quote != '"' && quote != "'") return const [''];
+  return [if (at >= 2 && text[at - 2] == '\\') '\\$quote', quote, ''];
+}
+
+int _skipBlanks(String text, int from) {
+  var i = from;
+  while (i < text.length && (text[i] == ' ' || text[i] == '\t')) {
+    i++;
+  }
+  return i;
+}
+
+bool _isWordUnit(int unit) =>
+    (unit >= 0x30 && unit <= 0x39) ||
+    (unit >= 0x41 && unit <= 0x5a) ||
+    (unit >= 0x61 && unit <= 0x7a) ||
+    unit == 0x5f;
+
+/// Where the value that starts at [from] is, as the span to mask: inside its
+/// quotes when quoted (a JSON line stays JSON), a bracketed one whole, else a
+/// run to its first separator. A query's value also ends at `&`, the next pair.
+(int, int) _valueAt(String text, int from, {required bool query}) {
+  var lineEnd = text.indexOf('\n', from);
+  if (lineEnd < 0) lineEnd = text.length;
+  if (from >= lineEnd) return (from, from);
+  final first = text[from];
+  if (first == '\\' &&
+      from + 1 < lineEnd &&
+      (text[from + 1] == '"' || text[from + 1] == "'")) {
+    final close = text.indexOf(text.substring(from, from + 2), from + 2);
+    return (from + 2, close < 0 || close > lineEnd ? lineEnd : close);
+  }
+  if (first == '"' || first == "'") {
+    var i = from + 1;
+    while (i < lineEnd && text[i] != first) {
+      i += text[i] == '\\' ? 2 : 1;
+    }
+    return (from + 1, min(i, lineEnd));
+  }
+  if (_closers[first] case final closer?) {
+    var depth = 0;
+    for (var i = from; i < lineEnd; i++) {
+      if (text[i] == first) depth++;
+      if (text[i] == closer && --depth == 0) return (from, i + 1);
+    }
+    return (from, lineEnd);
+  }
+  var i = from;
+  while (i < lineEnd &&
+      !_valueEnds.contains(text[i]) &&
+      !(query && text[i] == '&')) {
+    i++;
+  }
+  return (from, i);
+}
+
+const Map<String, String> _closers = {'{': '}', '[': ']', '(': ')', '<': '>'};
+
+const Set<String> _valueEnds = {
+  ' ',
+  '\t',
+  '\r',
+  ',',
+  ';',
+  '}',
+  ']',
+  ')',
+  '"',
+  "'",
+};
+
+/// The CLI's `TOKENS`, as its regular expression finds them: an integrity
+/// string (`sha512-<base64>`), wherever it starts, is passed over whole and
+/// kept; a run of 32 or more base64url-ish characters and its `=` padding is
+/// masked when it looks random. A run starts where the one before it, or an
+/// integrity string, ended: a part of a run is never one.
+String _maskTokens(String text) {
+  StringBuffer? out;
+  var at = 0, i = 0;
+  var runStart = true;
+  while (i < text.length) {
+    final integrity = _integrityEnd(text, i);
+    if (integrity > i) {
+      i = integrity;
+      runStart = true;
+      continue;
+    }
+    final inRun = _isRunUnit(text.codeUnitAt(i));
+    if (runStart && inRun) {
+      var end = i + 1;
+      while (end < text.length && _isRunUnit(text.codeUnitAt(end))) {
+        end++;
+      }
+      if (end - i >= 32) {
+        for (var pad = 0; pad < 2 && end < text.length; pad++) {
+          if (text[end] != '=') break;
+          end++;
+        }
+        if (_looksRandom(text.substring(i, end))) {
+          (out ??= StringBuffer())
+            ..write(text.substring(at, i))
+            ..write('<redacted>');
+          at = end;
+        }
+        i = end;
+        continue;
+      }
+    }
+    runStart = !inRun;
+    i++;
+  }
+  if (out == null) return text;
+  return (out..write(text.substring(at))).toString();
+}
+
+/// `[\w+-]`.
+bool _isRunUnit(int unit) => _isWordUnit(unit) || unit == 0x2b || unit == 0x2d;
+
+/// Where an integrity string starting at [at] ends, or [at] for none.
+int _integrityEnd(String text, int at) {
+  if (text.codeUnitAt(at) != 0x73) return at;
+  return _integrityString.matchAsPrefix(text, at)?.end ?? at;
+}
+
+final RegExp _integrityString = RegExp(
+  r'sha(?:256|384|512)-[A-Za-z0-9+/]+={0,2}',
+);
+
+final RegExp _integrityPrefix = RegExp(r'sha(?:256|384|512)-');
+
+/// The CLI's `looksRandom`, with its bounds: random base62 has about 4.8 bits
+/// a character and names about 4.2, and hex, hashes and UUIDs (17 symbols at
+/// most) stay under 4.3; a name keeps a class for a word at a time (about 0.35
+/// of neighbours change), random base62 near 0.6; and a random token of one
+/// case puts a letter beside a digit far more often than a name does.
+bool _looksRandom(String run) {
+  if (_integrityPrefix.matchAsPrefix(run) != null) return false;
+  var letters = false, digits = false;
+  for (final unit in run.codeUnits) {
+    final kind = _classOf(unit);
+    letters |= kind < _digitClass;
+    digits |= kind == _digitClass;
+  }
+  if (!letters || !digits || _entropy(run) < 4.3) return false;
+  final (:classes, :letterDigit) = _changes(run);
+  return classes >= 0.4 || letterDigit >= 0.2;
+}
+
+/// Bits a character. A run is ASCII: `[\w+-]` and its `=` padding.
+double _entropy(String run) {
+  final counts = List<int>.filled(128, 0);
+  for (final unit in run.codeUnits) {
+    counts[unit]++;
+  }
+  var bits = 0.0;
+  for (final n in counts) {
+    if (n == 0) continue;
+    final share = n / run.length;
+    bits -= share * log(share) / ln2;
+  }
+  return bits;
+}
+
+const int _digitClass = 2, _otherClass = 3;
+
+int _classOf(int unit) => switch (unit) {
+  >= 0x61 && <= 0x7a => 0,
+  >= 0x41 && <= 0x5a => 1,
+  >= 0x30 && <= 0x39 => _digitClass,
+  _ => _otherClass,
+};
+
+/// The shares of neighbours that change class, and that are a letter and a
+/// digit.
+({double classes, double letterDigit}) _changes(String run) {
+  var classes = 0, letterDigit = 0;
+  for (var i = 1; i < run.length; i++) {
+    final a = _classOf(run.codeUnitAt(i - 1)), b = _classOf(run.codeUnitAt(i));
+    if (a == b) continue;
+    classes++;
+    if (a != _otherClass &&
+        b != _otherClass &&
+        (a == _digitClass || b == _digitClass)) {
+      letterDigit++;
+    }
+  }
+  final pairs = run.length - 1;
+  return (classes: classes / pairs, letterDigit: letterDigit / pairs);
+}

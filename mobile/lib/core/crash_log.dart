@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 
 import '../logging/app_log.dart';
+import '../logging/redact.dart';
 import 'harness_file_store.dart';
 import 'test_run.dart';
 
@@ -56,9 +57,13 @@ class CrashLog {
         file.writeAsStringSync('');
       }
       final where = context == null ? '' : ' [$context]';
+      // What the app log writes too: an error's words can hold a sign-in's
+      // code (#5910).
       file.writeAsStringSync(
-        '${DateTime.now().toIso8601String()}$where $error\n'
-        '${stackTrace ?? StackTrace.current}\n\n',
+        maskLogText(
+          '${DateTime.now().toIso8601String()}$where $error\n'
+          '${stackTrace ?? StackTrace.current}\n\n',
+        ),
         mode: FileMode.append,
       );
     } catch (_) {
