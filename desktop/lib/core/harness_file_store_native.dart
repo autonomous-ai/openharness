@@ -43,6 +43,12 @@ class HarnessFileStore implements BatchLocalKeyValueStore {
   static Future<ProcessResult> Function(String executable, List<String> args)
   runProcess = Process.run;
 
+  /// What names the person's folders a store refuses under `flutter test`: this
+  /// process's own environment, which a test home never changes. A test hands
+  /// in stand-ins to prove the refusal.
+  @visibleForTesting
+  static Map<String, String> realEnvironment = Platform.environment;
+
   final Directory directory;
 
   HarnessFileStore({Directory? directory})
@@ -142,21 +148,23 @@ class HarnessFileStore implements BatchLocalKeyValueStore {
     return result.future;
   }
 
-  /// Under `flutter test` a store in the real home would read and overwrite the
-  /// person's sign-in and keys, so it refuses before touching anything (#5923).
-  /// This process's own environment names that home, not a test's. The system
-  /// temp folder is a test's scratch where it lies in the home (Windows), never
-  /// where it holds the home (a HOME under TMPDIR).
+  /// Under `flutter test` a store in the person's home, or another folder of
+  /// theirs ([personalFolders]), would read and overwrite their sign-in and
+  /// keys, so it refuses before touching anything (#5923). The system temp
+  /// folder is a test's scratch where it lies in such a folder (the home, on
+  /// Windows), never where it holds one (a HOME under TMPDIR).
   StateError? _refusedUnderTest() {
     if (!kUnderTest) return null;
-    final home = maybeHomeDir(environment: Platform.environment);
-    if (home == null) return null;
     final path = p.absolute(directory.path);
     final temp = Directory.systemTemp.path;
-    if (!p.isWithin(home, path) ||
-        (p.isWithin(home, temp) && p.isWithin(temp, path))) {
-      return null;
-    }
+    bool inside(String folder) =>
+        p.equals(folder, path) || p.isWithin(folder, path);
+    final reached = personalFolders(realEnvironment).any(
+      (folder) =>
+          inside(folder) &&
+          !(p.isWithin(folder, temp) && p.isWithin(temp, path)),
+    );
+    if (!reached) return null;
     return StateError(
       'A test reached the real Harness state in $path: '
       "inject a store or use the test's own home",

@@ -1,30 +1,36 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness/core/test_run.dart';
 import 'package:path/path.dart' as p;
 
-/// Refuses to make a [File], [Directory] or [Link] in the real home of whoever runs the tests:
-/// it holds their sign-in and keys (`~/.harness/desktop-app-v2/state.json`), which a test once
-/// overwrote (#5923). `flutter_test_config.dart` installs it for every test file as
-/// [IOOverrides.global]; a test's own [IOOverrides] subclass extends it to keep it.
+/// Refuses to make a [File], [Directory] or [Link] in the real home of whoever runs the tests, or
+/// in another folder of theirs ([personalFolders]: one kept off the home holds as much): it holds
+/// their sign-in and keys (`~/.harness/desktop-app-v2/state.json`), which a test once overwrote
+/// (#5923). `flutter_test_config.dart` installs it for every test file as [IOOverrides.global]; a
+/// test's own [IOOverrides] subclass extends it to keep it.
 ///
 /// It sees where this isolate makes one, as written, and no more: not another isolate or a child
 /// process (whose home is the test's only where the code hands it `RuntimePlatform.environment`),
 /// not a link's target, nor a home spelled through a link or, on a Mac, in another case; and a
 /// rename or copy into the home only once it is done, by the [File] it returns.
 base class RealHomeGuard extends IOOverrides {
-  /// What the test process needs that lies in the home. Only a folder inside it counts: one that
-  /// is the home or holds it (a HOME under TMPDIR) would let all of it through.
-  final List<String> _allowed = [
-    for (final root in [
-      // The checkout the tests run from (`desktop/`'s parent): sources and fixtures.
-      p.dirname(Directory.current.path),
-      // Every test's scratch; inside the home on Windows.
-      Directory.systemTemp.path,
-      ?_flutterRoot(),
-      ?_pubCache(),
-    ])
-      if (_realHomes.any((home) => p.isWithin(home, root))) root,
+  /// [environment] names the person's folders: this process's own by default, which a test home
+  /// never changes. A test hands in stand-ins.
+  RealHomeGuard({Map<String, String>? environment})
+    : _folders = personalFolders(environment ?? Platform.environment);
+
+  final List<String> _folders;
+
+  /// What the test process needs that may lie in one of [_folders]. Each counts only inside the
+  /// folder: one that is the folder or holds it (a HOME under TMPDIR) would let all of it through.
+  final List<String> _needed = [
+    // The checkout the tests run from (`desktop/`'s parent): sources and fixtures.
+    p.dirname(Directory.current.path),
+    // Every test's scratch; inside the home on Windows.
+    Directory.systemTemp.path,
+    ?_flutterRoot(),
+    ?_pubCache(),
   ];
 
   @override
@@ -40,7 +46,13 @@ base class RealHomeGuard extends IOOverrides {
   String _checked(String path) {
     final full = p.normalize(p.absolute(path));
     bool inside(String root) => p.equals(root, full) || p.isWithin(root, full);
-    if (_realHomes.any(inside) && !_allowed.any(inside)) {
+    // Folder by folder, so what one needs never lets another through.
+    final reached = _folders.any(
+      (folder) =>
+          inside(folder) &&
+          !_needed.any((root) => p.isWithin(folder, root) && inside(root)),
+    );
+    if (reached) {
       // Kept as well as thrown: code may catch it (a read that falls back to nothing), and the test
       // must fail all the same.
       _refused.add(full);
@@ -68,15 +80,6 @@ void expectNothingRefused() {
     "Use the test's own home or a temp folder, or inject a store.",
   );
 }
-
-/// The real home of whoever runs the tests: read from this process's environment, which a test
-/// home never changes.
-final List<String> _realHomes = [
-  for (final name in const ['HOME', 'USERPROFILE'])
-    if (Platform.environment[name] case final home?
-        when home.isNotEmpty && p.isAbsolute(home))
-      p.normalize(home),
-];
 
 /// The Flutter SDK the tester runs from (`<root>/bin/cache/…/flutter_tester`): its fonts and
 /// artifacts.
