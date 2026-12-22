@@ -24,7 +24,7 @@
 // dips under the gate's bar between words and it can miss a whole talk (#5912). The band is 6 dB over the loudest
 // room-floor median, at the mic's 42 dB (MAX_MIC_GAIN_DB): logged at 36 dB, the floor's median was at most 1,024 and
 // its quiet samples at most level 9 (2,048), speech mostly 1.5k-4k (Max USB log 2026-12-22); each doubles at 42.
-// Speech then mostly sits at 3k-8k, the start of level 12 and up.
+// Speech then mostly sits at 3k-8k (levels 11-13); the band is the start of level 12.
 #define MAX_TALK_SPEECH_ENVELOPE 4096u
 #define MAX_TALK_SPEECH_SAMPLES 3u
 // Held, not the fade of an earlier peak: over 4/5 of the last sample. The meter holds a peak and fades it 31/32 a 10 ms

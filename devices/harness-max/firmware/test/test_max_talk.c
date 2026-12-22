@@ -212,7 +212,7 @@ static void test_silence_envelope(void)
     // Talks the gate never heard, cut at 10 s (Max USB log 2026-12-22): logged are each one's 99 samples' least,
     // median and greatest envelope; the shape within them is assumed: syllables of 120-300 ms mostly at 1.5k-4k with
     // short gaps, one peak reaching the greatest, and a pause of a few seconds between sentences over a floor of
-    // 719-900. Diego's two card Replies at 03:37Z on the image with the 4,096 band (739/1,024/26,429 and
+    // 719-900. Diego's two card Replies at 03:37Z on the image with the 4,096 band at 36 dB (739/1,024/26,429 and
     // 719/1,218/47,706) and the 02:36:24 talk on fw 0.0.7 (724/2,896/46,215).
     const talk_run_t reply1[] = {
         {739, 500},  {2600, 180}, {880, 60},   {3100, 240}, {850, 80},   {1900, 150}, {900, 120},  {3400, 200},
@@ -245,17 +245,17 @@ static void test_silence_envelope(void)
     CHECK(listen_through(&t, up, louder(RUNS(talk0236), up)) == MAX_TALK_DO_NOTHING);
     CHECK(t.phase == MAX_TALK_LISTENING && t.heard && t.silent == 0);
 
-    // The room's floor alone is silence, as logged and as the louder mic records it: its loudest quiet samples (level
-    // 9 in the 04:05Z talk's series, up to 2,048) stay under the band doubled.
+    // The room's floor alone is silence, as the louder mic records it: its median and its loudest quiet samples (level
+    // 9 in the 04:05Z talk's series, up to 2,047) doubled stay under the band, the last of them only just.
     const talk_run_t room[] = {{724, 2000}, {1000, 3000}, {812, 2500}, {979, 2500}};
-    CHECK(listen_through(&t, RUNS(room)) == MAX_TALK_DO_CANCEL);
+    CHECK(listen_through(&t, up, louder(RUNS(room), up)) == MAX_TALK_DO_CANCEL);
     CHECK(t.phase == MAX_TALK_IDLE && !t.heard && t.silent == 1);
     const talk_run_t hush[] = {{866, 1000}, {2047, 2000}, {1100, 3000}, {1448, 2000}, {980, 2000}};
     CHECK(listen_through(&t, up, louder(RUNS(hush), up)) == MAX_TALK_DO_CANCEL);
     CHECK(t.phase == MAX_TALK_IDLE && !t.heard && t.silent == 1);
 
-    // A knock is one 10 ms read: the meter holds its peak and fades it 31/32 a read, over the band for 5 samples
-    // (12,000) or 9 (46,000), but never a sound held across a sample. Three knocks seconds apart are not speech.
+    // A knock is one 10 ms read: the meter holds its peak and fades it 31/32 a read, over the band for 3 samples
+    // (12,000) or 7 (46,000), but never a sound held across a sample. Three knocks seconds apart are not speech.
     const talk_run_t knocks[] = {{800, 500},   {12000, 10}, {800, 2490}, {46000, 10},
                                  {800, 2490},  {30000, 10}, {800, 4490}};
     CHECK(listen_through(&t, RUNS(knocks)) == MAX_TALK_DO_CANCEL);
