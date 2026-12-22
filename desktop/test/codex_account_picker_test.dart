@@ -586,6 +586,22 @@ void main() {
     expect(find.text('Spare'), findsNothing);
   });
 
+  testWidgets('New agent offers an account added while it is open', (
+    tester,
+  ) async {
+    await _openNewAgent(tester, app);
+    final reads = daemon.folderReads;
+    daemon.personal = true;
+    await app.accounts.refresh('m');
+    await tester.pumpAndSettle();
+    expect(daemon.folderReads, reads + 1);
+    await _pick(tester, 'Personal');
+    expect(find.text('Account: Personal'), findsOneWidget);
+    await tester.tap(_create);
+    await tester.pumpAndSettle();
+    expect(daemon.created.single['codexHome'], '/made/up/personal');
+  });
+
   testWidgets('New agent picks a Codex account by its name', (tester) async {
     await _openNewAgent(tester, app);
     expect(find.text('Account: System default'), findsOneWidget);
