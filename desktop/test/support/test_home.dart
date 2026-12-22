@@ -29,8 +29,8 @@ void useTestHome() {
 /// [environment] with its home moved to [home] (#5923), and every folder or file it names by
 /// [personalFolderVariables] or [personalFileVariables] moved into [home] too: one in the real home
 /// to the same place in [home], one kept elsewhere (an `XDG_DATA_HOME` off the home holds Harness's
-/// state) to [home]'s entry of its name. [useTestHome] gives it to each test file; a test that passes its own
-/// environment map still gets exactly that.
+/// state) to [home]'s entry of its name. [useTestHome] gives it to each test file; a test that
+/// passes its own environment map still gets exactly that.
 ///
 /// It answers as the process's own does, which the code reads in its place: unmodifiable, and on
 /// Windows by a name in any case (`PATH` is `Path` there).
@@ -45,10 +45,10 @@ Map<String, String> testHomeEnvironment(
     'HOME': home,
     'USERPROFILE': home,
     for (final name in [...personalFolderVariables, ...personalFileVariables])
-      if (environment[name] case final folder? when folder.isNotEmpty)
+      if (environment[name] case final path? when path.isNotEmpty)
         name: p.join(
           home,
-          p.isWithin(real, folder) ? p.relative(folder, from: real) : name,
+          p.isWithin(real, path) ? p.relative(path, from: real) : name,
         ),
   };
   return UnmodifiableMapView(
