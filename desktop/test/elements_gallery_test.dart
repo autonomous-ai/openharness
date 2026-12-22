@@ -2012,7 +2012,7 @@ class _RemoveHeld extends StatelessWidget {
 
   static const List<Map<String, dynamic>> _held = [
     {'agentId': 'a1', 'why': 'working'},
-    {'agentId': 'a2', 'why': 'commands', 'commands': 2},
+    {'agentId': 'a2', 'why': 'draft'},
   ];
 
   static String? _name(String id) =>
