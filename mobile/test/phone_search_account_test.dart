@@ -7,7 +7,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/auth/auth_session.dart';
 import 'package:harness_mobile/core/config.dart';
 import 'package:harness_mobile/core/models.dart';
+import 'package:harness_mobile/phone/agents_list_page.dart';
 import 'package:harness_mobile/phone/find_row.dart';
+import 'package:harness_mobile/phone/phone_search_row.dart';
 import 'package:harness_mobile/phone/terminal_search.dart';
 import 'package:harness_mobile/phone/tty.dart';
 import 'package:harness_mobile/state/app_state.dart';
@@ -64,6 +66,43 @@ Widget _find(AppNotifier app) => MaterialApp(
     ),
   ),
 );
+
+/// Find, which goes away as it is closed, as it does over a harness.
+Widget _findThenAway(AppNotifier app) {
+  var open = true;
+  return MaterialApp(
+    home: Scaffold(
+      body: StatefulBuilder(
+        builder: (context, setState) => open
+            ? TerminalSearchOverlay(
+                notifier: app,
+                animation: const AlwaysStoppedAnimation(1),
+                onClose: () => setState(() => open = false),
+              )
+            : const SizedBox(),
+      ),
+    ),
+  );
+}
+
+/// The words of the All harnesses row named [title], each as it is drawn, its name first.
+List<Text> _harnessRow(WidgetTester tester, String title) => tester
+    .widgetList<Text>(
+      find.descendant(
+        of: find.ancestor(
+          of: find.text(title, findRichText: true),
+          matching: find.byType(PhoneSearchRow),
+        ),
+        matching: find.byType(Text),
+      ),
+    )
+    .toList();
+
+/// What the All harnesses row named [title] says, its name first.
+List<String> _harnessWords(WidgetTester tester, String title) => [
+  for (final text in _harnessRow(tester, title))
+    text.data ?? text.textSpan!.toPlainText(),
+];
 
 /// The line under the row named [title].
 InlineSpan _line(WidgetTester tester, String title) => tester
@@ -218,5 +257,71 @@ void main() {
     await tester.pump();
     expect(_lineOf(tester, 'alpha'), 'Mac Studio:site · Office');
     expect(conns['m']!.payloadsOf('accounts_list'), hasLength(asked));
+  });
+
+  testWidgets('All harnesses names each harness account as Find does', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1200, 2400);
+    addTearDown(tester.view.reset);
+    final studio = FakeAccounts({
+      'claude': [
+        accountJson(_mDefault),
+        accountJson(_workId, number: 1, name: 'Work'),
+      ],
+    });
+    final laptop = FakeAccounts({
+      'claude': [accountJson(_nDefault)],
+    });
+    final conns = {'m': ScriptedConn(), 'n': ScriptedConn()};
+    studio.serve(conns['m']!);
+    laptop.serve(conns['n']!);
+    final app = _app([
+      _computer('m', 'Mac Studio', [
+        _claude('alpha', home: _work),
+        _claude('bravo'),
+      ]),
+      _computer('n', 'Laptop', [_claude('echo')]),
+    ], conns);
+    addTearDown(app.dispose);
+
+    // Find's > All harnesses, as a person opens it.
+    await tester.pumpWidget(_findThenAway(app));
+    await tester.pump();
+    await tester.enterText(find.byType(TextField), '> all harnesses');
+    await tester.pump();
+    await tester.tap(find.text('All harnesses', findRichText: true));
+    await tester.pumpAndSettle();
+    expect(find.byType(AgentsListPage), findsOneWidget);
+    expect(find.byType(TerminalSearchOverlay), findsNothing);
+
+    // Last on the line under its name.
+    expect(_harnessWords(tester, 'alpha').last, 'Work');
+    expect(_harnessWords(tester, 'bravo').last, 'System default');
+    // One account there: nobody needs it named.
+    expect(_harnessWords(tester, 'echo'), isNot(contains('System default')));
+
+    // Found by its account, lit as every word typed is.
+    await tester.enterText(find.byType(TextField), 'Work');
+    await tester.pump();
+    expect(find.text('alpha', findRichText: true), findsOneWidget);
+    expect(find.text('bravo', findRichText: true), findsNothing);
+    final lit = <String>[];
+    _harnessRow(tester, 'alpha').last.textSpan?.visitChildren((span) {
+      if (span is TextSpan && span.style?.fontWeight == FontWeight.w600) {
+        lit.add(span.text!);
+      }
+      return true;
+    });
+    expect(lit, ['Work']);
+    await tester.enterText(find.byType(TextField), '');
+    await tester.pump();
+
+    // Work is removed on the Mac Studio, which connects again while the page is open: its list is read for the page.
+    studio.engines['claude']!.removeWhere((each) => each['id'] == _workId);
+    app.accounts.machineConnected('m');
+    await tester.pump();
+    await tester.pump();
+    expect(_harnessWords(tester, 'alpha').last, 'System default');
   });
 }
