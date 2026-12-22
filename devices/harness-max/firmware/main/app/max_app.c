@@ -463,6 +463,10 @@ static void heartbeat(max_beat_t *beat)
 static void render_task(void *arg)
 {
     (void)arg;
+    // The Working page's light, once, before the loop and the lock: touch and the cable never wait on it (#5920).
+    const uint32_t bake_from = now_ms();
+    max_view_bake();
+    ESP_LOGI(TAG, "stage light baked in %" PRIu32 " ms", now_ms() - bake_from);
     // Under the task watchdog: a render task that stops turning (a blocked panel call) reboots, not a frozen glass.
     ESP_ERROR_CHECK(esp_task_wdt_add(NULL));
     cable_link_sender(CABLE_SENDER_RENDER);   // its send calls are timed on the alive line (#5475)
@@ -499,9 +503,14 @@ static void render_task(void *arg)
         const int text_n = max_feed_text_asks(&s_feed, now, texts);
         const uint32_t edge = max_feed_edge(&s_feed, now);   // the card's next take, dead time, retry or Clarify end
         unlock();
-        if (session_ended)
+        if (session_ended) {
             ESP_LOGI(TAG, "talk levels n=%" PRIu32 " min=%" PRIu32 " med=%" PRIu32 " max=%" PRIu32, levels.n, levels.min,
                      levels.median, levels.max);
+            // The silence rule's 10 s, a level a sample (#5912): at most 100 digits, under the cable's line cut with
+            // the log's prefix (the 128 bytes kept for it here are far more than an ESP log prefix takes).
+            _Static_assert(sizeof levels.series + 128 <= CABLE_LOG_LINE_MAX, "talk series line past the cable's cut");
+            ESP_LOGI(TAG, "talk series %s", levels.series);
+        }
         if (todo == MAX_TALK_DO_CANCEL) pro_voice_end(false);   // the silence rule, or a voice with no Talk up
         for (int i = 0; i < text_n; i++) (void)pro_cable_needs_text(texts[i]);   // a lost one is asked once more
         if (ask) {
