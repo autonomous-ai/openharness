@@ -3,7 +3,6 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/core/agent_preference.dart';
-import 'package:harness/core/codex_profiles.dart';
 import 'package:harness/core/dsh_catalog.dart';
 import 'package:harness/core/git_worktree.dart';
 import 'package:harness/core/launch_setup.dart';
@@ -398,52 +397,33 @@ void main() {
     },
   );
 
-  test(
-    'model routes and machine-scoped account references survive reload',
-    () async {
-      final storage = _Store();
-      final preferences = AgentPreference(storage);
-      const model = GridModel(
-        id: 'Qwen-35B',
-        node: 'Studio',
-        grid: 'team-grid',
-      );
-      await preferences.remember(
-        'codex',
-        setup: const LaunchSetup(
-          engine: 'codex',
-          model: model,
-          permissionMode: 'readOnly',
-        ),
-      );
-      var restored = AgentPreference(storage);
-      await restored.load();
-      expect(restored.successfulLaunch?.model?.id, model.id);
-      expect(restored.successfulLaunch?.model?.node, model.node);
-      expect(restored.successfulLaunch?.model?.grid, model.grid);
-      await preferences.remember(
-        'codex',
-        setup: const LaunchSetup(
-          engine: 'codex',
-          profile: LocalCodexProfile('/accounts/work', 'Work'),
-          profileMachineId: 'm',
-        ),
-      );
-      restored = AgentPreference(storage);
-      await restored.load();
-      expect(restored.successfulLaunch?.model, isNull);
-      final fixture = _Fixture(storage: storage, machines: true);
-      final local = fixture.open(engine: null, desktop: true);
-      final remote = fixture.open(
-        engine: null,
-        machine: 'studio',
-        desktop: true,
-      );
-      await _settle();
-      expect(local.draft.profile?.path, '/accounts/work');
-      expect(remote.draft.profile, isNull);
-    },
-  );
+  test('model routes survive reload, and a setup saved with an account still reads', () async {
+    final storage = _Store();
+    final preferences = AgentPreference(storage);
+    const model = GridModel(id: 'Qwen-35B', node: 'Studio', grid: 'team-grid');
+    await preferences.remember(
+      'codex',
+      setup: const LaunchSetup(
+        engine: 'codex',
+        model: model,
+        permissionMode: 'readOnly',
+      ),
+    );
+    var restored = AgentPreference(storage);
+    await restored.load();
+    expect(restored.successfulLaunch?.model?.id, model.id);
+    expect(restored.successfulLaunch?.model?.node, model.node);
+    expect(restored.successfulLaunch?.model?.grid, model.grid);
+    // An older app kept the account's folder too: its setup still reads, without the folder, as new agents start on
+    // the account Settings ▸ Accounts says (#5898).
+    final older = LaunchSetup.fromJson({
+      'engine': 'codex',
+      'permissionMode': 'readOnly',
+      'profile': {'path': '/accounts/work', 'label': 'Work', 'machineId': 'm'},
+    });
+    expect(older?.permissionMode, 'readOnly');
+    expect(older!.toJson().keys, isNot(contains('profile')));
+  });
 
   test(
     'internal utilities cannot replace launch defaults or user projects',

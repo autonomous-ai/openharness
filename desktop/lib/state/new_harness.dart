@@ -11,7 +11,6 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
 import '../accounts/account_lines.dart';
-import '../accounts/accounts_controller.dart';
 import '../accounts/accounts_models.dart';
 import '../core/home_dir.dart';
 import '../core/codex_profiles.dart';
@@ -1359,14 +1358,8 @@ class NewHarnessController extends ChangeNotifier {
         null => null,
       };
 
-  /// Its accounts say which one is for new agents, so the last start's is not asked for again: nor while they can't be
-  /// read, as the start asks for them once more.
-  bool get _hasAccounts =>
-      app.accounts.statusOf(_machineId) != AccountsStatus.unsupported;
-
   void _accountsChanged() {
     if (_disposed || locked) return;
-    if (_desktopChoices) _restoreProfile();
     _refresh();
   }
 
@@ -1524,8 +1517,8 @@ class NewHarnessController extends ChangeNotifier {
   String? get profileHelp => supportsProfiles
       ? null
       : _machine?.engines.loaded == true
-      ? 'Update Harness CLI on $machineLabel to choose a Codex profile.'
-      : 'Checking Codex profile support on $machineLabel…';
+      ? 'Update Harness CLI on $machineLabel to choose an account.'
+      : 'Checking account support on $machineLabel…';
 
   /// Settings are offered separately so browsing never inserts list rows.
   List<NewHarnessOption> agentSettingsFor(String engine) {
@@ -1544,7 +1537,7 @@ class NewHarnessController extends ChangeNotifier {
       if (_baseOf(engine) == 'codex')
         NewHarnessOption(
           id: profileId,
-          title: 'Codex Profile',
+          title: 'Account',
           detail: engine == _engine ? profileLabel ?? 'Default' : 'Default',
           synthetic: true,
         ),
@@ -1761,7 +1754,7 @@ class NewHarnessController extends ChangeNotifier {
         !_profiles.any((profile) => profile.path == _profile!.path)) {
       return (
         field: NewHarnessField.profile,
-        message: 'This profile is unavailable. Choose a profile.',
+        message: 'This account is unavailable. Choose an account.',
       );
     }
     return null;
@@ -1864,7 +1857,7 @@ class NewHarnessController extends ChangeNotifier {
     NewHarnessField.projectName => 'Project name',
     NewHarnessField.projectRepository => 'GitHub URL',
     NewHarnessField.mode => 'How much it may do without asking',
-    NewHarnessField.profile => 'Find a Codex profile',
+    NewHarnessField.profile => 'Find an account',
   };
 
   // ---- moving along the line ----------------------------------------------
@@ -1887,6 +1880,12 @@ class NewHarnessController extends ChangeNotifier {
       );
     }
     if (next == NewHarnessField.mode || next == NewHarnessField.profile) {
+      // A list that did not load is asked for again each time Account opens.
+      if (next == NewHarnessField.profile &&
+          !_profilesLoaded &&
+          !loadingProfiles) {
+        _profilesMachine = null;
+      }
       if (field != NewHarnessField.agent) _agentPreview = null;
       _agentSettingsOrigin = (
         field: field == NewHarnessField.agent
@@ -2059,7 +2058,7 @@ class NewHarnessController extends ChangeNotifier {
       return false;
     }
     if (field == NewHarnessField.profile && option.machineId != _machineId) {
-      warn('Choose a Codex profile on $machineLabel. The machine has changed.');
+      warn('Choose an account on $machineLabel. The machine has changed.');
       return false;
     }
     if (field == NewHarnessField.projectMenu && option.machineId != null) {
@@ -2087,7 +2086,7 @@ class NewHarnessController extends ChangeNotifier {
 
   /// The answers cannot change: a create is running, or one whose reply was
   /// lost has still to be checked on.
-  bool get locked => busy || checking || linkingProfile;
+  bool get locked => busy || checking;
 
   /// Lists always choose. The launch menu and optional task prompt start.
   bool get returnCreates =>
@@ -2153,8 +2152,6 @@ class NewHarnessController extends ChangeNotifier {
   static const permissionsId = 'agent:permissions';
   static const profileId = 'agent:profile';
   static const defaultProfileId = 'profile:default';
-  static const refreshProfilesId = 'profile:refresh';
-  static const linkProfileId = 'profile:link';
   static const _store = NewHarnessOption(
     id: storeId,
     synthetic: true,
@@ -2198,25 +2195,6 @@ class NewHarnessController extends ChangeNotifier {
       _model = saved.model;
       if (_model != null) unawaited(refreshModels());
     }
-    _restoreProfile();
-  }
-
-  void _restoreProfile() {
-    final saved = app.agentPreference.successfulLaunch;
-    if (saved?.profile == null ||
-        _restoringDraft ||
-        _noAgentSetup ||
-        _hasAccounts ||
-        _profileChosen ||
-        saved!.engine != _engine ||
-        saved.profileMachineId != _machineId ||
-        _engine != 'codex' ||
-        _model != null) {
-      return;
-    }
-    _profile = saved.profile;
-    _profileChosen = true;
-    unawaited(refreshProfiles());
   }
 
   List<NewHarnessOption> _projectMenu() {
@@ -2276,11 +2254,6 @@ class NewHarnessController extends ChangeNotifier {
       focusField(NewHarnessField.profile, previewAgent: true);
       return;
     }
-    if (option?.id == refreshProfilesId) {
-      unawaited(refreshProfiles());
-      return;
-    }
-    if (option?.id == linkProfileId) return;
     if (option?.id == changeMachineId) {
       focusField(NewHarnessField.machine);
       return;
@@ -2635,7 +2608,6 @@ class NewHarnessController extends ChangeNotifier {
   int _profileRevision = 0;
   int _profileRequest = 0;
   bool loadingProfiles = false;
-  bool linkingProfile = false;
 
   void _resetProfiles() {
     _profiles = const [];
@@ -2643,10 +2615,10 @@ class NewHarnessController extends ChangeNotifier {
     _profilesMachine = null;
     _profileRevision++;
     _profileRequest++;
-    loadingProfiles = linkingProfile = false;
+    loadingProfiles = false;
   }
 
-  Future<void> refreshProfiles() async {
+  Future<void> _loadProfiles() async {
     if (_disposed || locked || loadingProfiles || !supportsProfiles) return;
     final machine = _machineId;
     final revision = _profileRevision;
@@ -2678,8 +2650,7 @@ class NewHarnessController extends ChangeNotifier {
       _profilesLoaded = true;
     } catch (_) {
       if (current() && field == NewHarnessField.profile) {
-        error =
-            'Could not load Codex profiles on $machineLabel. Choose Refresh profiles to retry.';
+        error = 'Could not load accounts on $machineLabel. Try again.';
       }
     } finally {
       if (current()) {
@@ -2689,88 +2660,25 @@ class NewHarnessController extends ChangeNotifier {
     }
   }
 
-  Future<void> linkProfile(String path) async {
-    if (_disposed ||
-        locked ||
-        !supportsProfiles ||
-        field != NewHarnessField.profile) {
-      return;
-    }
-    final revision = _profileRevision;
-    bool current() => !_disposed && revision == _profileRevision;
-    linkingProfile = true;
-    error = null;
-    _refresh();
-    try {
-      final result = await app.linkCodexProfile(_machineId, path);
-      if (!current()) return;
-      if (result['error'] != null || result['profile'] is! Map) {
-        throw StateError('Profile unavailable');
-      }
-      _selectEngine(_settingsEngine);
-      _profile = LocalCodexProfile.fromJson(
-        Map<String, dynamic>.from(result['profile'] as Map),
-      );
-      _profileChosen = true;
-      _profiles = [..._profiles, _profile!];
-      linkingProfile = false;
-      _returnFromAgentSettings(accepted: true);
-    } catch (_) {
-      if (current()) {
-        error =
-            'Could not link this Codex profile folder on $machineLabel. Try another folder.';
-      }
-    } finally {
-      if (current()) {
-        linkingProfile = false;
-        _refresh();
-      }
-    }
-  }
-
-  List<NewHarnessOption> _profileOptions() {
-    final choices = <String, LocalCodexProfile>{
-      if (supportsProfiles) ...{
-        for (final profile in [..._profiles, ?_settingsProfile])
-          profile.path: profile,
-      },
-    };
-    return [
-      if (supportsProfiles) ...[
-        const NewHarnessOption(
-          id: linkProfileId,
-          title: 'Link profile folder…',
-          synthetic: true,
-        ),
+  /// That computer's Codex accounts by name, System default first: never a folder (#5898).
+  List<NewHarnessOption> _profileOptions() => _ranked([
+    NewHarnessOption(
+      id: defaultProfileId,
+      title: kSystemDefault,
+      machineId: _machineId,
+    ),
+    if (supportsProfiles)
+      for (final account in codexAccountFolders(
+        app.accounts.of(_machineId),
+        _profiles,
+      ))
         NewHarnessOption(
-          id: refreshProfilesId,
-          title: loadingProfiles ? 'Loading profiles…' : 'Refresh profiles',
-          synthetic: true,
-          enabled: !loadingProfiles,
-        ),
-      ],
-      ..._ranked([
-        NewHarnessOption(
-          id: defaultProfileId,
-          title: 'Default profile',
-          detail: 'Use Codex’s default account on $machineLabel',
+          id: 'profile:${account.path}',
+          title: account.label,
+          profile: account,
           machineId: _machineId,
         ),
-        for (final profile in choices.values)
-          NewHarnessOption(
-            id: 'profile:${profile.path}',
-            title: profile.label,
-            detail: profile.path,
-            profile: profile,
-            machineId: _machineId,
-            enabled:
-                !_profilesLoaded ||
-                _profiles.any((available) => available.path == profile.path),
-            why: 'This profile is unavailable. Choose a profile.',
-          ),
-      ]),
-    ];
-  }
+  ]);
 
   String _projectFilter = '';
   bool _editingSuggestedProject = false;
@@ -3082,7 +2990,7 @@ class NewHarnessController extends ChangeNotifier {
     if (field == NewHarnessField.profile &&
         supportsProfiles &&
         _profilesMachine != _machineId) {
-      unawaited(refreshProfiles());
+      unawaited(_loadProfiles());
     }
   }
 
@@ -4088,10 +3996,6 @@ class NewHarnessController extends ChangeNotifier {
   /// Every dismissal path observes the same in-flight receipt and completion.
   /// A second explicit dismissal acknowledges an unresolved creation.
   bool requestDismiss() {
-    if (linkingProfile) {
-      warn('Linking the profile. You can close once it is done.');
-      return false;
-    }
     if (busy) {
       warn('Still working on it. You can close once it is done.');
       return false;
@@ -4115,7 +4019,7 @@ class NewHarnessController extends ChangeNotifier {
   /// nothing on screen until it has an answer.
   Future<NewHarnessOutcome> create({bool quiet = false}) {
     // Refused while one runs: a second press must not start a second harness.
-    if (busy || linkingProfile) return Future.value(NewHarnessOutcome.failed);
+    if (busy) return Future.value(NewHarnessOutcome.failed);
     return _create(quiet: quiet);
   }
 
@@ -4123,12 +4027,12 @@ class NewHarnessController extends ChangeNotifier {
     if (!checking && usesProfile && _profile != null) {
       if (loadingProfiles) {
         return _fail(
-          'Profiles are still loading. Try again when they are ready.',
+          'Accounts are still loading. Try again when they are ready.',
         );
       }
-      final validation = refreshProfiles();
+      final validation = _loadProfiles();
       busy = true;
-      status = 'Checking profile…';
+      status = 'Checking account…';
       notifyListeners();
       await validation;
       if (_disposed) return NewHarnessOutcome.failed;
@@ -4136,9 +4040,7 @@ class NewHarnessController extends ChangeNotifier {
       status = null;
       if (!_profilesLoaded) {
         focusField(NewHarnessField.profile);
-        return _fail(
-          'Could not verify this profile. Choose a profile or refresh to retry.',
-        );
+        return _fail('Could not check this account. Try again.');
       }
     }
     if (requiredChoice case final choice?) {
@@ -4316,8 +4218,6 @@ class NewHarnessController extends ChangeNotifier {
       harnessId: harness,
       permissionMode: permissionMode ?? kDefaultPermissionMode,
       model: model,
-      profile: base == 'codex' && model == null && !asGuest ? _profile : null,
-      profileMachineId: _machineId,
     );
     // Working in a picked worktree says nothing about the next harness's.
     final launchedWorktree = worktreeToRemember;

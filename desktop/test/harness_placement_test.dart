@@ -1,3 +1,4 @@
+import 'support/codex_accounts.dart';
 import 'support/no_accounts.dart';
 import 'support/open_harness.dart';
 import 'support/launch_menu.dart';
@@ -79,7 +80,10 @@ class _Connection extends WsConn {
         ],
       });
     }
-    if (type == 'accounts_list') noAccounts();
+    if (type == 'accounts_list') {
+      if (profiles.isEmpty) noAccounts();
+      return Future.value(codexAccounts(profiles));
+    }
     if (type == 'codex_profiles_list') {
       return Future.value({'profiles': profiles});
     }
@@ -227,10 +231,14 @@ void main() {
         addTearDown(() => newHarnessOpensInBox = false);
         final connection = _Connection(
           profiles: [
-            {'path': '/work/.codex-work', 'label': 'Work'},
+            {'id': 'work', 'path': '/work/.codex-work', 'label': 'Work'},
           ],
         );
-        final app = createApp(connectionForTest: (_) => connection);
+        // Connected, so that its accounts can be read.
+        final app = createApp(
+          connectionForTest: (_) => connection,
+          connected: true,
+        );
         addTearDown(app.dispose);
         app.machineStates['m']!.nodeOnline = true;
         app.adoptSessionForTest(terminal('a0', []));

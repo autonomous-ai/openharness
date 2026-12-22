@@ -15299,10 +15299,10 @@ class AppNotifier extends ChangeNotifier {
     }
   }
 
-  /// Every Codex profile folder the CLI on [machineId] can offer, merged with [observedPaths]
-  /// (Codex homes already known from this same machine's other Codex agents). Runs entirely on that
-  /// machine — this app never touches a filesystem itself, which is what makes it work for a remote
-  /// machine too. Returns `{profiles: [{path, label}]}` or `{error}`.
+  /// Every Codex folder the CLI on [machineId] can offer, merged with [observedPaths] (Codex homes
+  /// already known from this same machine's other Codex agents), each with its account's id. Runs
+  /// entirely on that machine — this app never touches a filesystem itself, which is what makes it
+  /// work for a remote machine too. Returns `{profiles: [{path, label, id}]}` or `{error}`.
   Future<Map<String, dynamic>> listCodexProfiles(
     String machineId, {
     Set<String> observedPaths = const {},
@@ -15312,24 +15312,6 @@ class AppNotifier extends ChangeNotifier {
       return await connection.request(
         'codex_profiles_list',
         payload: {'observedPaths': observedPaths.toList()},
-        timeout: const Duration(seconds: 10),
-      );
-    } catch (error) {
-      return {'error': 'UNREACHABLE'};
-    }
-  }
-
-  /// Links [path] as a Codex profile on [machineId], persisted there so it survives future
-  /// requests. Returns `{profile: {path, label}}` or `{error}`.
-  Future<Map<String, dynamic>> linkCodexProfile(
-    String machineId,
-    String path,
-  ) async {
-    final connection = _conn(machineId);
-    try {
-      return await connection.request(
-        'codex_profile_link',
-        payload: {'path': path},
         timeout: const Duration(seconds: 10),
       );
     } catch (error) {
@@ -16000,11 +15982,11 @@ class AppNotifier extends ChangeNotifier {
       }
       if (choices['codexHome'] != null) {
         if (choices['engine'] != 'codex') {
-          return 'Choose a Codex profile only for Codex';
+          return 'Choose a Codex account only for Codex';
         }
         if (!creation._codexHomeTrusted &&
             machine.engines['codex']?.supportsCodexHome != true) {
-          return 'Update the harness CLI on this machine to choose a Codex profile';
+          return 'Update the harness CLI on this machine to choose a Codex account';
         }
       }
     }
@@ -17912,7 +17894,7 @@ class AppNotifier extends ChangeNotifier {
   /// Clone (⌘⇧N): another agent of the same kind as [agentId], with a fresh
   /// conversation — fork minus the context. Same machine (its own or a relayed
   /// one: `agent_create` takes the same road either way), same project folder,
-  /// same engine or harness, Codex profile, named agent and permission mode,
+  /// same engine or harness, Codex account, named agent and permission mode,
   /// every one read off the agent's own frame. Nothing of the source is
   /// touched — no session to bind, so a clone works while the source is busy
   /// or has no session yet, where a fork would wait or refuse.

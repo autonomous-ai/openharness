@@ -3480,7 +3480,7 @@ class _TerminalHeader extends StatelessWidget {
       machineName,
       if (project != null) project.cwd,
       ?project?.branchDetail,
-      if (profile != null) 'Codex profile: $profile',
+      if (profile != null) 'Codex folder: $profile',
       'Double-click to rename',
     ].join('\n');
     // Reserve space for the pane-local model selector.

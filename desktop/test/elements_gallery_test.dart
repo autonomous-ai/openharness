@@ -22,6 +22,7 @@ import 'package:harness/browser/browser_setup_dialog.dart';
 import 'package:harness/browser/browser_stream.dart';
 import 'package:harness/connectors/connectors_controller.dart';
 import 'package:harness/core/config.dart';
+import 'package:harness/core/engine_availability.dart';
 import 'package:harness/core/models.dart';
 import 'package:harness/models/model_search_catalog.dart';
 import 'package:harness/notify/alert_sounds.dart';
@@ -44,6 +45,7 @@ import 'package:harness/shared/theme/workspace_bar_style.dart';
 import 'package:harness/state/app_state.dart';
 import 'package:harness/state/clone_pane.dart';
 import 'package:harness/state/close_children.dart';
+import 'package:harness/state/new_harness.dart';
 import 'package:harness/state/dial_status.dart';
 import 'package:harness/state/harness_share_status.dart';
 import 'package:harness/state/pane_arrangement.dart';
@@ -66,6 +68,7 @@ import 'package:harness/widgets/desktop_chrome.dart';
 import 'package:harness/widgets/engine_identity.dart' show kTerminalEngine;
 import 'package:harness/widgets/device_app_band.dart';
 import 'package:harness/widgets/layout_palette.dart';
+import 'package:harness/widgets/new_harness_form.dart';
 import 'package:harness/widgets/pane_grid.dart';
 import 'package:harness/widgets/pane_list.dart';
 import 'package:harness/widgets/swarm_switcher.dart';
@@ -76,6 +79,7 @@ import 'package:harness/widgets/workspace_status_line.dart';
 import 'package:harness/widgets/workspace_subscription_usage.dart';
 import 'package:harness/ws/ws_conn.dart';
 
+import 'support/codex_accounts.dart';
 import 'support/device_app.dart';
 import 'support/fake_browser_view.dart';
 import 'swarm_screen_test.dart' show terminal;
@@ -501,10 +505,33 @@ Future<Future<void> Function()> _show(
     },
   });
   final signIns = _signIns();
+  // New Harness on Codex, its Account list open.
+  final accountPickerApp = createApp(
+    connectionForTest: (_) => _CodexAccountsDaemon(),
+    connected: true,
+  );
+  addTearDown(accountPickerApp.dispose);
+  accountPickerApp.gitProjectReaderForTest = (_, _) async => {'isGit': false};
+  accountPickerApp.stateOf('m')!
+    ..localOnly = true
+    ..engines.replace(const [
+      EngineAvailability(
+        engine: 'codex',
+        installed: true,
+        supportsCodexHome: true,
+      ),
+    ]);
+  final accountPicker = NewHarnessController(
+    accountPickerApp,
+    machineId: 'm',
+    engine: 'codex',
+    folder: '/work',
+  )..useDesktopChoices(true);
+  addTearDown(accountPicker.dispose);
   tester.view.devicePixelRatio = 1;
   await _decodePictures(tester, rootBundle);
   // Taller than the gallery needs: each section is its own image, so the page's height is in none of them.
-  tester.view.physicalSize = const Size(760, 17000);
+  tester.view.physicalSize = const Size(760, 17700);
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
     MaterialApp(
@@ -529,6 +556,7 @@ Future<Future<void> Function()> _show(
           closeApp: closeApp,
           accountsApp: accountsApp,
           signIns: signIns,
+          accountPicker: accountPicker,
         ),
       ),
     ),
@@ -539,7 +567,12 @@ Future<Future<void> Function()> _show(
   // as one more listens: it hears of one here, outside a frame, as a List can't be told while one is built.
   await accountsApp.accounts.refreshAll();
   await accountsApp.experimentalFeatures.refresh();
+  await accountPickerApp.accounts.refreshAll();
   paneListClock.didChangeAppLifecycleState(AppLifecycleState.resumed);
+  await tester.pump();
+  await tester.pump();
+  // A click opens the Account list.
+  await tester.tap(find.byKey(const ValueKey('new-harness-field-profile')));
   await tester.pump();
   await tester.pump();
   // Main left past 20, its right column scrolled a row and a half.
@@ -868,6 +901,7 @@ class _Gallery extends StatelessWidget {
     required this.closeApp,
     required this.accountsApp,
     required this.signIns,
+    required this.accountPicker,
   });
 
   /// Where Browser settings reads Faye's.
@@ -916,6 +950,9 @@ class _Gallery extends StatelessWidget {
 
   /// The sign-in panel's steps, with the account each names and its height. Their panels dispose them.
   final List<(AccountSignIn, String?, double)> signIns;
+
+  /// New Harness with its Codex Account list open.
+  final NewHarnessController accountPicker;
 
   /// Each section's boundary is keyed this prefix and its id, the name of its images.
   static const sectionPrefix = 'elements/';
@@ -1586,13 +1623,27 @@ class _Gallery extends StatelessWidget {
           ),
           section(
             'models-accounts',
-            'Models\' accounts: from a pane\'s chip, and alone, for new agents',
+            'Models\' accounts: from a pane\'s chip, and alone, for new agents; '
+                'New Harness\'s Codex Account list',
             [
               for (final pane in const [
                 (machineId: 'm', agentId: 'builder'),
                 null,
               ])
                 _ModelsAccounts(app: accountsApp, pane: pane),
+              SizedBox(
+                width: 680,
+                height: 640,
+                child: DesktopChrome(
+                  child: NewHarnessForm(
+                    controller: accountPicker,
+                    desktop: true,
+                    embedded: true,
+                    onClose: () {},
+                    onCreated: () {},
+                  ),
+                ),
+              ),
             ],
           ),
           section(
@@ -2153,6 +2204,47 @@ class _AccountsDaemon extends WsConn {
       ],
     };
   }
+}
+
+/// A computer with two Codex accounts, each in its folder.
+class _CodexAccountsDaemon extends WsConn {
+  _CodexAccountsDaemon()
+    : super(
+        wsBaseUrl: 'ws://fixture.invalid',
+        autonomousEnv: 'test',
+        machineId: 'm',
+        accessTokenProvider: (_, _) async => '',
+        onAuthFailure: (_) {},
+        onEvent: (_) {},
+        onStatus: (_) {},
+      );
+
+  static const _folders = [
+    {'id': 'work', 'path': '/accounts/work', 'label': 'Work'},
+    {'id': 'personal', 'path': '/accounts/personal', 'label': 'Personal'},
+  ];
+
+  @override
+  bool get isReady => true;
+
+  @override
+  Future<void> waitUntilReady({required Duration timeout}) async {}
+
+  @override
+  Future<Map<String, dynamic>> request(
+    String type, {
+    Map<String, dynamic> payload = const {},
+    Duration timeout = const Duration(seconds: 20),
+  }) async => switch (type) {
+    'accounts_list' => codexAccounts(_folders),
+    'codex_profiles_list' => {'profiles': _folders},
+    'engines_probe' => {
+      'engines': [
+        {'engine': 'codex', 'installed': true, 'supportsCodexHome': true},
+      ],
+    },
+    _ => const {},
+  };
 }
 
 /// A sign-in at each step of its panel, with the account it signs in to again: the page opening, its redirect waited

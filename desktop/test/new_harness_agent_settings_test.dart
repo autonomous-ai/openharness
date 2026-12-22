@@ -28,12 +28,16 @@ class _Profiles extends WsConn {
         onStatus: (_) {},
       );
   final creates = <Map<String, dynamic>>[];
-  final links = <String>[];
   int lists = 0;
   bool failProfiles = false;
   bool supportsProfiles = true;
   Completer<Map<String, dynamic>>? pendingProfiles;
-  Completer<Map<String, dynamic>>? pendingLink;
+
+  /// The machine's added Codex accounts, each with its folder by the same id.
+  List<(String, String)> get _accounts => [
+    ('$machineId-work', 'Work'),
+    ('$machineId-personal', 'Personal'),
+  ];
 
   @override
   Future<Map<String, dynamic>> request(
@@ -57,6 +61,26 @@ class _Profiles extends WsConn {
         return {'dsh': []};
       case 'fs_list_dir':
         return {'path': '/home/$machineId', 'entries': []};
+      case 'accounts_list' when payload['newAgents'] == true:
+        return {
+          'engines': [
+            {'engine': 'codex', 'newAgents': 'default', 'newAgentsHome': null},
+          ],
+        };
+      case 'accounts_list':
+        return {
+          'engines': [
+            {
+              'engine': 'codex',
+              'accounts': [
+                {'id': 'default', 'state': 'in', 'inUse': true},
+                for (final (id, name) in _accounts)
+                  {'id': id, 'key': id, 'name': name, 'state': 'in'},
+              ],
+              'newAgents': 'default',
+            },
+          ],
+        };
       case 'codex_profiles_list':
         lists++;
         if (pendingProfiles != null) return pendingProfiles!.future;
@@ -64,19 +88,14 @@ class _Profiles extends WsConn {
             ? {'error': 'UNREACHABLE'}
             : {
                 'profiles': [
-                  {'path': '/profiles/$machineId/work', 'label': 'Work'},
-                  {
-                    'path': '/profiles/$machineId/personal',
-                    'label': 'Personal',
-                  },
+                  for (final (id, name) in _accounts)
+                    {
+                      'id': id,
+                      'path': '/profiles/$machineId/${name.toLowerCase()}',
+                      'label': name.toLowerCase(),
+                    },
                 ],
               };
-      case 'codex_profile_link':
-        links.add(payload['path'] as String);
-        return pendingLink?.future ??
-            Future.value({
-              'profile': {'path': payload['path'], 'label': 'Linked'},
-            });
       case 'agent_create':
         creates.add(Map.of(payload));
         return {
@@ -123,7 +142,7 @@ void main() {
 
   for (final unavailable in [false, true]) {
     test(
-      'an unverified or missing saved profile requires a choice (lookup failed=$unavailable)',
+      'an unverified or missing saved account requires a choice (lookup failed=$unavailable)',
       () async {
         final connection = _Profiles('m')..failProfiles = unavailable;
         final app = createApp(
@@ -147,7 +166,12 @@ void main() {
         addTearDown(box.dispose);
         await Future<void>.delayed(Duration.zero);
         expect(await box.create(), NewHarnessOutcome.failed);
-        expect(box.error, contains('Choose a profile'));
+        expect(
+          box.error,
+          unavailable
+              ? 'Could not check this account. Try again.'
+              : 'This account is unavailable. Choose an account.',
+        );
         expect(box.field, NewHarnessField.profile);
         expect(box.draft.profile?.path, '/profiles/m/removed');
         expect(connection.creates, isEmpty);
@@ -164,7 +188,7 @@ void main() {
     }
   }
 
-  testWidgets('setup launches with the chosen profile and approvals', (
+  testWidgets('setup launches with the chosen account and approvals', (
     tester,
   ) async {
     final connection = _Profiles('m');
@@ -203,7 +227,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 200));
   });
 
-  testWidgets('profile discovery ignores replies from the previous machine', (
+  testWidgets('account discovery ignores replies from the previous machine', (
     tester,
   ) async {
     final local = _Profiles('m')..pendingProfiles = Completer();
@@ -266,7 +290,7 @@ void main() {
   });
 
   testWidgets(
-    'profiles can retry, link a folder, and restore default without creating',
+    'accounts can retry and restore System default without creating',
     (tester) async {
       final connection = _Profiles('m')..failProfiles = true;
       final app = createApp(connectionForTest: (_) => connection);
@@ -283,30 +307,23 @@ void main() {
       box.focusField(NewHarnessField.agent);
       setting(box, NewHarnessController.profileId);
       await tester.pump();
-      expect(box.error, contains('Refresh profiles'));
+      expect(box.error, 'Could not load accounts on M2. Try again.');
       connection.failProfiles = false;
-      setting(box, NewHarnessController.refreshProfilesId);
+      box.back();
+      box.focusField(NewHarnessField.agent);
+      setting(box, NewHarnessController.profileId);
       await tester.pump();
       expect(box.error, isNull);
       expect(connection.lists, 2);
-      connection.pendingLink = Completer();
-      final link = box.linkProfile('/profiles/m/linked');
-      expect(box.linkingProfile, isTrue);
-      expect(box.requestDismiss(), isFalse);
-      expect(await box.createNow(), NewHarnessOutcome.failed);
-      expect(connection.creates, isEmpty);
-      connection.pendingLink!.complete({
-        'profile': {'path': '/profiles/m/linked', 'label': 'Linked'},
-      });
-      await link;
-      expect(connection.links, ['/profiles/m/linked']);
+      box.setQuery('Work');
+      box.accept();
       expect(box.field, NewHarnessField.agent);
-      expect(box.draft.profile!.path, '/profiles/m/linked');
+      expect(box.draft.profile!.path, '/profiles/m/work');
       box.setQuery('Claude');
       expect(box.agentSettingsFor('claude'), hasLength(1));
       expect(box.engine, 'codex');
       box.back();
-      expect(box.draft.profile!.path, '/profiles/m/linked');
+      expect(box.draft.profile!.path, '/profiles/m/work');
       box.focusField(NewHarnessField.agent);
       setting(box, NewHarnessController.profileId);
       setting(box, NewHarnessController.defaultProfileId);
@@ -327,38 +344,37 @@ void main() {
     },
   );
 
-  testWidgets(
-    'an older machine offers the default profile and explains support',
-    (tester) async {
-      final connection = _Profiles('m')..supportsProfiles = false;
-      final app = createApp(connectionForTest: (_) => connection);
-      seedMixedAgents(app);
-      addTearDown(app.dispose);
-      final box = NewHarnessController(
-        app,
-        machineId: 'm',
+  testWidgets('an older machine offers System default and explains support', (
+    tester,
+  ) async {
+    final connection = _Profiles('m')..supportsProfiles = false;
+    final app = createApp(connectionForTest: (_) => connection);
+    seedMixedAgents(app);
+    addTearDown(app.dispose);
+    final box = NewHarnessController(
+      app,
+      machineId: 'm',
+      engine: 'codex',
+      folder: '/work/local',
+    );
+    addTearDown(box.dispose);
+    await tester.pump(const Duration(milliseconds: 200));
+    box.focusField(NewHarnessField.agent);
+    setting(box, NewHarnessController.profileId);
+    expect(box.profileHelp, contains('Update Harness CLI on M2'));
+    expect(box.options.single.id, NewHarnessController.defaultProfileId);
+    expect(connection.lists, 0);
+    // A later capability response refreshes the open picker automatically.
+    app.machineStates['m']!.engines.replace(const [
+      EngineAvailability(
         engine: 'codex',
-        folder: '/work/local',
-      );
-      addTearDown(box.dispose);
-      await tester.pump(const Duration(milliseconds: 200));
-      box.focusField(NewHarnessField.agent);
-      setting(box, NewHarnessController.profileId);
-      expect(box.profileHelp, contains('Update Harness CLI on M2'));
-      expect(box.options.single.id, NewHarnessController.defaultProfileId);
-      expect(connection.lists, 0);
-      // A later capability response refreshes the open picker automatically.
-      app.machineStates['m']!.engines.replace(const [
-        EngineAvailability(
-          engine: 'codex',
-          installed: true,
-          supportsCodexHome: true,
-        ),
-      ]);
-      app.notifyListeners();
-      await tester.pump(const Duration(milliseconds: 200));
-      expect(connection.lists, 1);
-      expect(box.profileHelp, isNull);
-    },
-  );
+        installed: true,
+        supportsCodexHome: true,
+      ),
+    ]);
+    app.notifyListeners();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(connection.lists, 1);
+    expect(box.profileHelp, isNull);
+  });
 }

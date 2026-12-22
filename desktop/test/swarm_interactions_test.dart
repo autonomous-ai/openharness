@@ -11,7 +11,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/auth/auth_session.dart';
-import 'package:harness/core/codex_profiles.dart';
 import 'package:harness/core/config.dart';
 import 'package:harness/core/models.dart';
 import 'package:harness/screens/swarm_screen.dart';
@@ -24,7 +23,7 @@ import 'package:harness/state/app_state.dart';
 import 'package:harness/state/swarm_catalog.dart';
 import 'package:harness/terminal/terminal_binary.dart';
 import 'package:harness/models/models_panel.dart';
-import 'package:harness/widgets/codex_profile_field.dart';
+import 'package:harness/widgets/codex_account_field.dart';
 import 'package:harness/widgets/account_menu.dart';
 import 'package:harness/widgets/agent_drag.dart' show PaneCloseButton;
 import 'package:harness/widgets/new_agent_dialog.dart';
@@ -970,18 +969,18 @@ void main() {
   );
 
   testWidgets(
-    'late profile discovery cannot cross a machine switch with identical observed paths',
+    'late account discovery cannot cross a machine switch with identical observed paths',
     (tester) async {
       final app = _ProfilesNotifier();
-      final selected = <LocalCodexProfile?>[];
+      final busy = <bool>[];
       Widget host(String id) => MaterialApp(
         home: Scaffold(
-          body: CodexProfileField(
+          body: CodexAccountField(
             notifier: app,
             machineId: id,
-            machineIsThisComputer: false,
             value: null,
-            onChanged: selected.add,
+            onChanged: (_) {},
+            onBusyChanged: busy.add,
           ),
         ),
       );
@@ -989,20 +988,13 @@ void main() {
       await tester.pump();
       await tester.pumpWidget(host('b'));
       await tester.pump();
-      app.pending['a']!.complete({
-        'profiles': [
-          {'path': '/old', 'label': 'Old'},
-        ],
-      });
+      app.pending['a']!.complete({'profiles': []});
       await tester.pump();
-      expect(selected, isEmpty);
-      app.pending['b']!.complete({
-        'profiles': [
-          {'path': '/new', 'label': 'New'},
-        ],
-      });
+      // Create still waits: the answer was the other machine's.
+      expect(busy.last, isTrue);
+      app.pending['b']!.complete({'profiles': []});
       await tester.pump();
-      expect(selected.single?.path, '/new');
+      expect(busy.last, isFalse);
       await tester.pumpWidget(const SizedBox());
       app.dispose();
     },

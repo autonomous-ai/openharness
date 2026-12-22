@@ -2,6 +2,8 @@
 /// agent still starts in the picked account's folder, which that computer's folder list says by the account's id.
 library;
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/auth/auth_session.dart';
@@ -36,6 +38,10 @@ class _Daemon extends WsConn {
 
   final created = <_Json>[];
 
+  /// Holds the folder list's answer while it is set.
+  Completer<void>? folders;
+  bool supportsCodexHome = true;
+
   @override
   bool get isReady => true;
 
@@ -52,11 +58,12 @@ class _Daemon extends WsConn {
       case 'accounts_list' when payload['newAgents'] == true:
         return {
           'engines': [
-            {
-              'engine': 'codex',
-              'newAgents': 'codex-default',
-              'newAgentsHome': null,
-            },
+            for (final engine in ['codex', 'claude'])
+              {
+                'engine': engine,
+                'newAgents': '$engine-default',
+                'newAgentsHome': null,
+              },
           ],
         };
       case 'accounts_list':
@@ -86,6 +93,7 @@ class _Daemon extends WsConn {
       // Folder labels unlike the accounts' names: what the rows say comes from the accounts. The last is a folder
       // linked by hand, which is no account.
       case 'codex_profiles_list':
+        await folders?.future;
         return {
           'profiles': [
             {
@@ -101,7 +109,12 @@ class _Daemon extends WsConn {
       case 'engines_probe':
         return {
           'engines': [
-            {'engine': 'codex', 'installed': true, 'supportsCodexHome': true},
+            {
+              'engine': 'codex',
+              'installed': true,
+              'supportsCodexHome': supportsCodexHome,
+            },
+            {'engine': 'claude', 'installed': true},
           ],
         };
       case 'agent_create':
@@ -156,12 +169,13 @@ _App _app(_Daemon daemon) {
     ..localOnly = true
     ..agentLoadStatus = AgentLoadStatus.loaded
     ..connectionStatus = ConnectionStatus.connected
-    ..engines.replace(const [
+    ..engines.replace([
       EngineAvailability(
         engine: 'codex',
         installed: true,
-        supportsCodexHome: true,
+        supportsCodexHome: daemon.supportsCodexHome,
       ),
+      const EngineAvailability(engine: 'claude', installed: true),
     ]);
   return app;
 }
@@ -173,6 +187,46 @@ void _expectNoFolders() {
   expect(find.text('Link profile folder…'), findsNothing);
   expect(find.text('Refresh profiles'), findsNothing);
   expect(find.text('Add'), findsNothing);
+}
+
+final _accountField = find.byKey(const Key('new-agent-codex-account-field'));
+final _create = find.byKey(const ValueKey('create-agent-submit'));
+
+/// New agent on Codex, with its settings open.
+Future<void> _openNewAgent(WidgetTester tester, AppNotifier app) async {
+  await tester.pumpWidget(
+    MaterialApp(
+      home: Builder(
+        builder: (context) => Scaffold(
+          body: TextButton(
+            onPressed: () => showNewAgentDialog(
+              context,
+              app,
+              'm',
+              source: 'machine_row',
+              initialFolder: '/work',
+            ),
+            child: const Text('open'),
+          ),
+        ),
+      ),
+    ),
+  );
+  await tester.tap(find.text('open'));
+  await tester.pumpAndSettle();
+  await chooseAgent(tester, 'codex');
+  await tester.pumpAndSettle();
+  await tester.ensureVisible(find.byKey(const Key('new-agent-advanced')));
+  await tester.tap(find.byKey(const Key('new-agent-advanced')));
+  await tester.pumpAndSettle();
+}
+
+Future<void> _pick(WidgetTester tester, String account) async {
+  await tester.ensureVisible(_accountField);
+  await tester.tap(_accountField);
+  await tester.pumpAndSettle();
+  await tester.tap(find.text(account).last);
+  await tester.pumpAndSettle();
 }
 
 void main() {
@@ -223,44 +277,79 @@ void main() {
   });
 
   testWidgets('New agent picks a Codex account by its name', (tester) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Builder(
-          builder: (context) => Scaffold(
-            body: TextButton(
-              onPressed: () => showNewAgentDialog(
-                context,
-                app,
-                'm',
-                source: 'machine_row',
-                initialFolder: '/work',
-              ),
-              child: const Text('open'),
-            ),
-          ),
-        ),
-      ),
-    );
-    await tester.tap(find.text('open'));
-    await tester.pumpAndSettle();
-    await chooseAgent(tester, 'codex');
-    await tester.pumpAndSettle();
-    await tester.ensureVisible(find.byKey(const Key('new-agent-advanced')));
-    await tester.tap(find.byKey(const Key('new-agent-advanced')));
-    await tester.pumpAndSettle();
-    final field = find.byKey(const Key('new-agent-codex-account-field'));
+    await _openNewAgent(tester, app);
     expect(find.text('Account: System default'), findsOneWidget);
-    await tester.ensureVisible(field);
-    await tester.tap(field);
+    await tester.ensureVisible(_accountField);
+    await tester.tap(_accountField);
     await tester.pumpAndSettle();
+    _expectNoFolders();
     expect(find.text('System default'), findsWidgets);
     expect(find.text('Work'), findsOneWidget);
-    _expectNoFolders();
     await tester.tap(find.text('Work'));
     await tester.pumpAndSettle();
     expect(find.text('Account: Work'), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('create-agent-submit')));
+    await tester.tap(_create);
     await tester.pumpAndSettle();
     expect(daemon.created.single['codexHome'], _work);
+  });
+
+  testWidgets('New agent waits for the accounts before it can create', (
+    tester,
+  ) async {
+    daemon.folders = Completer();
+    await _openNewAgent(tester, app);
+    expect(tester.widget<FilledButton>(_create).onPressed, isNull);
+    daemon.folders!.complete();
+    await tester.pumpAndSettle();
+    expect(tester.widget<FilledButton>(_create).onPressed, isNotNull);
+  });
+
+  testWidgets('New agent keeps System default when picked, settings hidden', (
+    tester,
+  ) async {
+    await _openNewAgent(tester, app);
+    await _pick(tester, 'Work');
+    await _pick(tester, 'System default');
+    final settings = find.byKey(const Key('new-agent-advanced'));
+    await tester.tap(settings);
+    await tester.pumpAndSettle();
+    expect(_accountField, findsNothing);
+    await tester.tap(settings);
+    await tester.pumpAndSettle();
+    expect(find.text('Account: System default'), findsOneWidget);
+    await tester.tap(_create);
+    await tester.pumpAndSettle();
+    expect(daemon.created.single.keys, isNot(contains('codexHome')));
+  });
+
+  testWidgets('New agent forgets the account for another agent', (
+    tester,
+  ) async {
+    await _openNewAgent(tester, app);
+    await _pick(tester, 'Work');
+    await chooseAgent(tester, 'claude');
+    await tester.pumpAndSettle();
+    expect(_accountField, findsNothing);
+    await tester.tap(_create);
+    await tester.pumpAndSettle();
+    expect(daemon.created.single['engine'], 'claude');
+    expect(daemon.created.single.keys, isNot(contains('codexHome')));
+  });
+
+  testWidgets('New agent on an older CLI says to update it', (tester) async {
+    daemon.supportsCodexHome = false;
+    app.machineStates['m']!.engines.replace(const [
+      EngineAvailability(engine: 'codex', installed: true),
+      EngineAvailability(engine: 'claude', installed: true),
+    ]);
+    await _openNewAgent(tester, app);
+    expect(_accountField, findsNothing);
+    expect(
+      find.text('Update Harness CLI on Studio to choose an account.'),
+      findsOneWidget,
+    );
+    await tester.tap(_create);
+    await tester.pumpAndSettle();
+    expect(daemon.created.single.keys, isNot(contains('codexHome')));
   });
 }

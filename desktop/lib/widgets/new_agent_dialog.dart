@@ -36,7 +36,7 @@ import '../state/harness_placement.dart';
 import '../state/new_harness.dart';
 import '../store/store_editorial.dart';
 import 'engine_identity.dart';
-import 'codex_profile_field.dart';
+import 'codex_account_field.dart';
 import 'agent_picker.dart';
 import 'box_chrome.dart';
 import 'remote_folder_picker.dart';
@@ -649,7 +649,7 @@ class _NewAgentDialogState extends State<_NewAgentDialog> {
   bool get _machineIsThisComputer =>
       widget.notifier.stateOf(_machineId)?.isLocalMachine ?? false;
 
-  /// Create waits while the Codex profile list is still loading on a machine
+  /// Create waits while the Codex accounts are still loading on a machine
   /// that can launch into one, so a click cannot land before the choice does.
   bool get _waitingForCodexProfile =>
       _baseEngine(_engine) == 'codex' &&
@@ -822,8 +822,6 @@ class _NewAgentDialogState extends State<_NewAgentDialog> {
             harnessId: harness,
             permissionMode: permissionMode ?? kDefaultPermissionMode,
             model: model,
-            profile: engine == 'codex' && model == null ? profile : null,
-            profileMachineId: machineId,
           ),
           worktree: worktree,
         ),
@@ -1251,7 +1249,7 @@ class _NewAgentDialogState extends State<_NewAgentDialog> {
                     (_advancedOpen || _confirmationPending) &&
                     constraints.maxWidth < 740 * math.min(1.4, scale);
                 // Keep the controls mounted when the footer wraps or hides.
-                // In particular, an explicit Default profile must stay chosen.
+                // In particular, an explicit System default must stay chosen.
                 final controls = Flex(
                   direction: stacked ? Axis.vertical : Axis.horizontal,
                   mainAxisSize: stacked ? MainAxisSize.min : MainAxisSize.max,
@@ -1641,12 +1639,11 @@ class _NewAgentDialogState extends State<_NewAgentDialog> {
     mainAxisSize: MainAxisSize.min,
     children: [
       if (_availability('codex')?.supportsCodexHome == true)
-        CodexProfileField(
+        CodexAccountField(
           textStyle: boxMonoStyle(),
           valueChosen: _codexProfileChosen,
           notifier: widget.notifier,
           machineId: _machineId,
-          machineIsThisComputer: _machineIsThisComputer,
           value: _codexProfile,
           observedPaths: {
             for (final agent in widget.notifier.stateOf(_machineId)!.agents)
@@ -1671,9 +1668,9 @@ class _NewAgentDialogState extends State<_NewAgentDialog> {
         Text(
           _availability('codex') == null
               ? _engineCheckFailed && !_checkingEngines
-                    ? 'Retry the agent check above to load Codex profiles.'
-                    : 'Checking whether $_machineName supports Codex profiles…'
-              : 'Update Harness CLI on $_machineName to choose a Codex profile.',
+                    ? 'Retry the agent check above to load accounts.'
+                    : 'Checking whether $_machineName supports accounts…'
+              : 'Update Harness CLI on $_machineName to choose an account.',
           style: Theme.of(context).textTheme.bodySmall,
         ),
     ],

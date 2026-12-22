@@ -297,13 +297,13 @@ Tab completes the current argument without accepting it or switching fields.
 Project paths retain common-prefix completion, candidate cycling, and Escape's
 restoration of the original stem. Cmd-Enter can still launch an explicitly
 highlighted agent/project; inside Machine it chooses and returns to Project.
-Inside Agent, select **Permissions** or **Codex profile** to open a
+Inside Agent, select **Permissions** or **Account** to open a
 searchable picker. Enter commits and returns to Agent; Escape returns without
-changing the choice. Profile discovery never selects an account automatically.
-Profiles, refresh, and linking a profile folder use the selected machine;
-switching machine clears the profile, and late responses from the old machine
+changing the choice. Account lists that machine's Codex accounts by name,
+System default first, never a folder, and never picks one automatically;
+switching machine clears the account, and late responses from the old machine
 are ignored. Cmd-period retains the full creation form as a compatibility path.
-Auto-approve remains the default; explicit profiles/nondefault modes get a
+Auto-approve remains the default; explicit accounts/nondefault modes get a
 compact summary beside the launch Agent value.
 Option-Enter inserts a task newline; Ctrl-W/U/H/D/Y retain line editing.
 

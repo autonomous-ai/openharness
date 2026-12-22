@@ -1052,8 +1052,14 @@ In a full tab the footer says `This tab is full. Open a new tab to add more.`
 once, and the empty list says nothing.
 
 **Cmd-N / New Tab** — one shared form and controller. Agent and project above
-the “Harness anything” prompt; model, approvals and profile below; Worktree and
+the “Harness anything” prompt; model, approvals and account below; Worktree and
 branch together.
+
+**Codex Account** (New Harness's `Account`, New agent's `Account:` field; gallery `models-accounts`) — one
+picker: the computer's Codex accounts by name, as Settings ▸ Accounts names them, `System default` first.
+No folder anywhere, not even as a row's detail, and no way to link or refresh one: accounts come by sign-in
+alone. An added account whose folder the computer doesn't list is not offered. With none picked, the row
+names the account new agents start on there.
 The dialog is frameless over its veil. New Tab uses the same width on the page.
 Agent and project capsules use an opaque neutral surface beneath their state
 tints, so workspace text never shows through them. Machine stays inside the

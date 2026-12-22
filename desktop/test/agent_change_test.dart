@@ -202,9 +202,6 @@ class ProfileConnection extends SwitchConnection {
       case 'claude_profile_link':
         links.add(payload['path'] as String);
         return linkReply;
-      case 'codex_profile_link':
-        links.add(payload['path'] as String);
-        return linkReply;
       case 'codex_profiles_list':
         if (codexRows != null) return {'profiles': codexRows};
         return {

@@ -30,12 +30,12 @@ const kManageAccounts = 'Manage accounts…';
 
 const kUsageUnavailable = 'Usage unavailable';
 
-const _systemDefault = 'System default';
+const kSystemDefault = 'System default';
 
 /// An account as its row names it. One the person gave no name, or an email as its name, also says its number: that is
 /// what agents call it.
 String accountTitle(EngineAccount account) => account.isDefault
-    ? [_systemDefault, ?account.name].join(' · ')
+    ? [kSystemDefault, ?account.name].join(' · ')
     : _title(account.name, account.number);
 
 String elsewhereTitle(AccountElsewhere account) =>
@@ -43,7 +43,7 @@ String elsewhereTitle(AccountElsewhere account) =>
 
 /// An account as another line names it: never by an email.
 String accountName(EngineAccount account) =>
-    account.isDefault ? _systemDefault : _name(account.name, account.number);
+    account.isDefault ? kSystemDefault : _name(account.name, account.number);
 
 String _title(String? name, int? number) {
   final said = _name(name, number);

@@ -162,7 +162,7 @@ void main() {
     () async {
       final fixture = _Fixture();
       final box = fixture.box();
-      expect(box.profileHelp, 'Checking Codex profile support on Test host…');
+      expect(box.profileHelp, 'Checking account support on Test host…');
       expect(box.supportsProfiles, isFalse);
       await _settle();
       expect(box.profileHelp, isNull);
@@ -592,7 +592,7 @@ void main() {
     },
   );
 
-  test('profile discovery includes observed agent paths and link failures preserve selection', () async {
+  test('account discovery includes observed agent paths', () async {
     final fixture = _Fixture();
     fixture.app.machineStates['m']!.agents = [
       const Agent(
@@ -602,9 +602,6 @@ void main() {
         codexHome: '/profiles/seen',
       ),
     ];
-    fixture.connection.replies['codex_profile_link'] = (_) => {
-      'error': 'MISSING',
-    };
     final box = fixture.box();
     await _settle();
     box.focusField(NewHarnessField.profile);
@@ -615,12 +612,6 @@ void main() {
           .single['observedPaths'],
       contains('/profiles/seen'),
     );
-    await box.linkProfile('/profiles/bad');
-    expect(box.linkingProfile, isFalse);
-    expect(box.error, contains('Try another folder'));
-    expect(box.draft.profile, isNull);
-    expect(box.field, NewHarnessField.profile);
-    expect(fixture.connection.requests('agent_create'), isEmpty);
   });
 
   test(
