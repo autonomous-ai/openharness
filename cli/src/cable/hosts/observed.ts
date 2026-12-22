@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { realpathSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 // Types only: the devices process must not load core code.
 import type { ObservedAsked, ObservedEvent, ObservedHookEvent } from '../../core/observedHook.js'
@@ -899,8 +900,11 @@ export class ObservedSource implements HostSource {
   private queueHome(e: Entry, actions: ObservedActions, what: SendKind): string | undefined {
     const rollout = e.transcriptPath
     if (e.agent.engine !== 'codex' || !rollout || !CODEX_THREAD.test(e.agent.sessionId!)) return undefined
-    const trusted = actions.codexHomes().find(({ sessions }) => within(sessions, rollout))
+    const homes = actions.codexHomes(), trusted = homes.find(({ sessions }) => within(sessions, rollout))
     if (trusted === undefined || (trusted.orca && !this.servedBy(e) && this.typerFor(e, what))) return undefined
+    // The scan names a rollout by where the file really is, and an added account's conversations are System default's by a
+    // link (#5900): which account's sign-in it runs under is its first hook's path to say, not that one.
+    if (e.caller === undefined && homes.some((other) => other !== trusted && isSameFolder(other.sessions, trusted.sessions))) return undefined
     return actions.codexQueue.can(this.inCodexApp(e)) ? trusted.home : undefined
   }
 
@@ -3181,4 +3185,9 @@ export class ObservedSource implements HostSource {
     e.agent.unseenDone = false
     this.emit()
   }
+}
+
+/** Whether [a] and [b] are one folder, by a link: never when either is not there. */
+function isSameFolder(a: string, b: string): boolean {
+  try { return realpathSync.native(a) === realpathSync.native(b) } catch { return false }
 }

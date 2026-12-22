@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -5088,6 +5088,29 @@ describe('ObservedSource and codex queue', () => {
     expect(src.capabilities(src.list()[0])).toMatchObject({ voice: true })
     expect(await src.send(src.list()[0], 'next')).toEqual({ ok: true })
     expect(actions.codexQueue.send.mock.calls).toEqual([[THREAD, 'next', false, '/home/u/.codex']])
+  })
+
+  // An added account's conversations are System default's by a link (#5900): the scan's path, the file's real one, says
+  // System default's folder for every account's session, so it picks none; the first hook's names the account's.
+  it('a Codex session the scan found in a folder of several accounts\' waits for its hook to name the home', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'observed-shared-sessions-'))
+    try {
+      const [own, added] = [join(root, 'own'), join(root, 'added')]
+      mkdirSync(join(own, 'sessions'), { recursive: true })
+      mkdirSync(added)
+      symlinkSync(join(own, 'sessions'), join(added, 'sessions'), 'junction')
+      const rollout = (home: string) => `${home}/sessions/2026/11/15/rollout-2026-11-15T16-07-59-${THREAD}.jsonl`
+      const { actions } = fakeActions({ codexHomes: () => trusted(added, own) })
+      const { src, open, owners, externals, ev } = setup({ actions })
+      open.set(THREAD, 'terminal')
+      owners.set(THREAD, { pid: 100, engine: 'codex' })
+      externals.set(THREAD, { cwd: '/work/proj', transcriptPath: rollout(own) })
+      await src.scanOpen()
+      expect(src.capabilities(src.list()[0])).toMatchObject({ voice: false })
+      src.ingest(ev('session-start', { ...cx, transcriptPath: rollout(added) }))
+      expect(await src.send(src.list()[0], 'next')).toEqual({ ok: true })
+      expect(actions.codexQueue.send.mock.calls).toEqual([[THREAD, 'next', false, added]])
+    } finally { rmSync(root, { recursive: true, force: true }) }
   })
 
   // `codex queue` loads the home's config.toml: the home is one of Harness's own lists (devices.ts), and a hook's path
