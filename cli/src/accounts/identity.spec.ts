@@ -363,8 +363,8 @@ describe('when the engine is asked', () => {
     await vi.waitFor(async () => expect(await read(added('claude', home), true)).toEqual(CLAUDE_IN))
   })
 
-  // An idle daemon logged an unplaceable Codex sign-in every 30 s all night, two engine processes each time: `codex login
-  // status` that gave no answer in time, as its log said (#5989).
+  // An idle daemon asked an unplaceable Codex sign-in again, and logged it, every 30 s all night: `codex login status`
+  // gave no answer in time, as its log said (#5989).
   it('again after an unknown only once its back-off is over, 1 min doubling, and it is said once', async () => {
     const work = added('codex', folder('codex')), { read, runs, says } = signedIn({ codex: null })
     const at: number[] = []

@@ -27,8 +27,8 @@ export interface IdentityDeps {
 
 /** How long an identity stands. */
 const STANDS_MS = 60_000
-/** How long an unknown stands: a minute, doubling with each one in a row, up to half an hour. Each ask is two engine
- *  processes, and an idle daemon asked an unplaceable sign-in again every 30 s all night (#5989). */
+/** How long an unknown stands: a minute, doubling with each one in a row, up to half an hour. Each ask starts the engine,
+ *  Codex's up to twice, and an idle daemon asked an unplaceable sign-in again every 30 s all night (#5989). */
 const UNKNOWN_MS = 60_000
 const UNKNOWN_MAX_MS = 30 * 60_000
 
