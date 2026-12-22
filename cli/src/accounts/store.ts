@@ -32,7 +32,7 @@ import {
   AHEAD_MAX_MS, byPlace, changeAt, dealt, fields, isName, KEY, merged, numbersOf, SHARED_MAX, sharedFrom,
 } from './shared.js'
 import type {
-  Account, AccountEngine, Cooldown, Heard, LimitWindow, SharedAccount, Stop, SwitchBy, SwitchRecord, SwitchWhy, UsageWindow,
+  Account, AccountEngine, Batch, Cooldown, Heard, LimitWindow, SharedAccount, Stop, SwitchBy, SwitchRecord, SwitchWhy, UsageWindow,
 } from './types.js'
 
 const ENGINES: readonly AccountEngine[] = ['claude', 'codex']
@@ -145,6 +145,10 @@ export interface AccountStore {
   events(now: number): KeptEvent[]
   /** The number of the last one that was kept, also once it has gone. */
   seq(): number
+  /** Each engine's Move all, for a day at most (#5820). */
+  moves(now: number): Batch[]
+  /** In place of that engine's. Null: it has none. */
+  keepMove(engine: AccountEngine, batch: Batch | null): Promise<void>
   /** [agentIds]: those that are there. What is kept of any other goes. */
   onlyAgents(agentIds: readonly string[]): Promise<void>
   /** What a linked computer said, in place of all it said before. Of an account it still names the newest readings stay
@@ -191,7 +195,7 @@ interface Accounts {
 interface PickedFor { agentId: string; at: number }
 /** An answered stop, until it would count no more. */
 interface Handled { id: string; agentId: string; until: number }
-interface State { cooldowns: Cooldown[]; picks: PickedFor[]; handled: Handled[]; switches: SwitchRecord[]; events: KeptEvent[]; seq: number }
+interface State { cooldowns: Cooldown[]; picks: PickedFor[]; handled: Handled[]; switches: SwitchRecord[]; moves: Batch[]; events: KeptEvent[]; seq: number }
 
 export function createAccountStore(dataDir: string, deps: StoreDeps): AccountStore {
   const accounts = stateFile<Accounts>(join(dataDir, ACCOUNTS_FILE), (value) => accountsFrom(value, deps))
@@ -414,6 +418,10 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
       draft.handled = [...draft.handled.filter((each) => each.id !== id && each.until > now), { id, agentId, until: untilOf(stop) }].slice(-AGENTS_MAX)
     }),
     switches: (now) => state.kept().switches.filter((each) => now - each.at < SWITCH_MS),
+    moves: (now) => state.kept().moves.filter((each) => now - each.at < SWITCH_MS),
+    keepMove: (engine, batch) => change(state, (draft) => {
+      draft.moves = [...draft.moves.filter((each) => each.engine !== engine), ...batch ? [batch] : []]
+    }),
     saveSwitch: (record) => change(state, (draft) => {
       const at = draft.switches.findIndex((each) => each.agentId === record.agentId)
       draft.switches = newestAgents(at < 0 ? [...draft.switches, record] : draft.switches.with(at, record))
@@ -724,7 +732,22 @@ const stateFrom = (value: Record<string, unknown>, now: number): State => ({
     return isId(id) && isId(agentId) && isTime(until, ANY_TIME) ? [{ id, agentId, until }] : []
   }),
   switches: items(value.switches).flatMap((entry) => switchFrom(entry) ?? []),
+  moves: ENGINES.flatMap((engine) => items(value.moves).flatMap((entry) => moveFrom(entry) ?? []).filter((each) => each.engine === engine).slice(0, 1)),
 })
+
+/** A Move all, each of its lists to the queue's bound. A reason is a word: a later version may know another. */
+function moveFrom(entry: unknown): Batch | null {
+  const { engine, moveId, to, at, waiting, asked, moved, stayed } = fields(entry)
+  if (!isEngine(engine) || !isId(moveId) || !isId(to) || !isTime(at, ANY_TIME) || asked !== null && !isId(asked)) return null
+  const ids = (value: unknown): string[] => items(value).filter(isId).slice(0, AGENTS_MAX)
+  return {
+    engine, moveId, to, at, waiting: ids(waiting), asked, moved: ids(moved),
+    stayed: items(stayed).flatMap((each) => {
+      const { agentId, why } = fields(each)
+      return isId(agentId) && typeof why === 'string' && /^[a-z_]{1,32}$/.test(why) ? [{ agentId, why: why as SwitchWhy }] : []
+    }).slice(0, AGENTS_MAX),
+  }
+}
 
 function switchFrom(entry: unknown): SwitchRecord | null {
   const { agentId, engine, stop, from, to, by, named, self, mayEnd, step, said, creationId, inputId, at, now, interrupted } = fields(entry)

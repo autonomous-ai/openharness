@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import type { AgentView } from '../core/api.js'
 import { createAutomatic, FOLLOWED_MAX, QUEUE_MAX, type AutomaticDeps } from './automatic.js'
 import type { Look } from './coreDoor.js'
-import type { Account, AccountState, Cooldown, Stop, SwitchEnd } from './types.js'
+import type { Account, AccountState, Batch, Cooldown, Stop, SwitchEnd } from './types.js'
 
 const NOW = 1_790_000_000_000, HOUR = 3_600_000
 const K = 'k'.repeat(16), L = 'l'.repeat(16)
@@ -417,7 +417,7 @@ describe('Move all', () => {
   })
 
   it('counts and moves none on that account, a guest\'s, one on an API key or a local model, nor a Codex agent', async () => {
-    agents = [on('a', L), on('b', K, { guest: 'g' }), on('c', null), on('d', K, { grid: true } as Partial<AgentView>), on('e', K, { engine: 'codex' })]
+    agents = [on('a', L), on('b', K, { guest: 'g' }), on('c', null), on('d', K, { grid: {} as AgentView['grid'] }), on('e', K, { engine: 'codex' })]
     expect(await move()).toBe(0)
     expect(await automatic.moveAll({ engine: 'codex', to: { ...TO, engine: 'codex' }, moveId: 'm', at: NOW })).toBe(0)
     await settle()
@@ -533,7 +533,7 @@ describe('Move all', () => {
     await settle()
     await done()
     expect(kept.at(-1)).toEqual({ engine: 'claude', moveId: 'm1', to: 'acc-l', at: NOW, waiting: [], asked: 'b', moved: ['a'], stayed: [] })
-    const saved = { engine: 'claude', moveId: 'm1', to: 'acc-l', at: NOW, waiting: [], asked: 'b', moved: ['a'], stayed: [] } as const
+    const saved: Batch = { engine: 'claude', moveId: 'm1', to: 'acc-l', at: NOW, waiting: [], asked: 'b', moved: ['a'], stayed: [] }
     asked = []
     automatic = createAutomatic(parts())
     automatic.restore(saved, TO)

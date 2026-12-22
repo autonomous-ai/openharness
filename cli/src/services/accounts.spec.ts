@@ -289,8 +289,8 @@ describe('the list', () => {
     expect(answer).toEqual({ engines: [{
       engine: 'claude',
       accounts: [
-        { id: idOf('claude default'), key: W, number: null, name: null, email: 'ada@example.invalid', organization: 'Example Org', plan: 'max', state: 'in', inUse: true, limitedUntil: null, usage: [read(10)] },
-        { id: idOf('work'), key: X, number: 1, name: null, email: 'grace@example.invalid', organization: 'Example Org', plan: 'pro', state: 'in', inUse: false, limitedUntil: null, usage: [read(40)] },
+        { id: idOf('claude default'), key: W, number: null, name: null, email: 'ada@example.invalid', organization: 'Example Org', plan: 'max', state: 'in', inUse: true, limitedUntil: null, usage: [read(10)], agents: 0 },
+        { id: idOf('work'), key: X, number: 1, name: null, email: 'grace@example.invalid', organization: 'Example Org', plan: 'pro', state: 'in', inUse: false, limitedUntil: null, usage: [read(40)], agents: 0 },
       ],
       newAgents: idOf('claude default'), left: 0, notHere: [],
     }, {
@@ -2913,13 +2913,13 @@ describe('an agent that stops at its limit', () => {
 
           it('each account row says how many of the person\'s agents here could move from it', async () => {
             await crew()
-            expect(rows(await list(service), 'name', 'agents')).toEqual(expect.arrayContaining([['work', 2], ['spare', 0]]))
+            expect(rows(await list(service), 'id', 'agents')).toEqual(expect.arrayContaining([[idOf('work'), 2], [idOf('spare'), 0]]))
           })
 
           it('Use with move uses the account and moves the agents on others to it, one after another, as a tap each', async () => {
             await crew()
             const answer = await use()
-            expect(rows(claude(answer), 'name', 'inUse')).toEqual(expect.arrayContaining([['spare', true]]))
+            expect(rows(claude(answer), 'id', 'inUse')).toEqual(expect.arrayContaining([[idOf('spare'), true]]))
             await moved(1, 2)
             expect(restarts.map(({ row: { agentId }, home: to }) => [agentId, to]))
               .toEqual([['member-1', join(places(), 'spare')], ['member-2', join(places(), 'spare')]])
@@ -2953,7 +2953,7 @@ describe('an agent that stops at its limit', () => {
             expect(await moving()).toEqual({ moveId: 'move-1', to: idOf('spare'), left: 0, moved: ['member-1'], stayed: [] })
             await use({ moveId: 'move-2' })
             await soon(async () => expect((await moving()).left).toBe(0))
-            expect(await moving()).toMatchObject({ moveId: 'move-2', stayed: [{ agentId: 'member-2', why: 'draft', name: expect.any(String) }] })
+            expect(await moving()).toMatchObject({ moveId: 'move-2', stayed: [{ agentId: 'member-2', why: 'draft' }] })
           })
 
           it('a daemon that restarts midway goes on with what was not asked for', async () => {
@@ -2970,6 +2970,15 @@ describe('an agent that stops at its limit', () => {
             await crew()
             await moved(2)
             expect(restarts.map(({ row: { agentId } }) => agentId)).toContain('member-2')
+          })
+
+          it('one kept for an account that is no longer there goes no further', async () => {
+            const state = join(root, 'data', 'accounts-state.json')
+            mkdirSync(join(root, 'data'), { recursive: true })
+            writeFileSync(state, JSON.stringify({ moves: [{ engine: 'claude', moveId: 'move-1', to: 'gone', at: Date.now(), waiting: ['member-1'], asked: null, moved: [], stayed: [] }] }), { mode: 0o600 })
+            await crew()
+            await settled()
+            expect([restarts, await moving()]).toEqual([[], undefined])
           })
 
           it('an engine, an account or a request not known is refused', async () => {

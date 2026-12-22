@@ -29,9 +29,9 @@ import { createExchange, type ExchangeDeps } from '../accounts/exchange.js'
 import { readSettings } from '../accounts/files.js'
 import { createFolders, type FoldersDeps } from '../accounts/folders.js'
 import { createIdentities } from '../accounts/identity.js'
-import { agentsOn, createLabels } from '../accounts/labels.js'
+import { agentsOn, createLabels, isOnOne } from '../accounts/labels.js'
 import { blocked, newest, nextAccount, untilOf } from '../accounts/rules.js'
-import { isName, nameOf } from '../accounts/shared.js'
+import { isName, nameOf, switchesAgents } from '../accounts/shared.js'
 import { endedInError, type FoundStop } from '../accounts/stops.js'
 import { createAccountStore, isCount, launchEnv, readAccountKeys } from '../accounts/store.js'
 import { isHeldElsewhere } from '../accounts/holders.js'
@@ -221,6 +221,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     agents: agentsOf, look: (row) => door.look(row), cooldowns: (at) => store.cooldowns(at), pickedAt: (agentId) => store.pickedAt(agentId),
     turns: (hear) => movesTurns = createTurnWatch({ open: local, log: (line) => { console.log(line) }, ...hear }),
     stillOn: () => settingNow(),
+    kept: (batch, engine) => { void store.keepMove(engine, batch).catch((error: unknown) => { log(`move all not kept · ${errorKind(error)}`) }) },
   })
   const watch = createStopWatch({
     onRead: events.read, onStop: (found, row) => events.stopped(found, row, () => stopped(found, row)), onAsked: choices.asked, log,
@@ -575,11 +576,25 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
 
   async function shown(failures: Failures): Promise<Record<string, unknown>> {
     failures.log()
-    const starts = await Promise.all(ENGINES.map(startsOn))
-    return { engines: ENGINES.map((engine, i) => engineShown(engine, starts[i].id)) }
+    const [starts, running] = await Promise.all([Promise.all(ENGINES.map(startsOn)), Promise.all(ENGINES.map(runningOn))])
+    return { engines: ENGINES.map((engine, i) => engineShown(engine, starts[i].id, running[i])) }
   }
 
-  function engineShown(engine: AccountEngine, newAgents: string): Record<string, unknown> {
+  /** How many of the person's agents here run on each account, by its key, for Move all's count (#5820): only for an engine
+   *  whose agents switch. Null: none to say, or they can't be read, and the list says nothing of it. */
+  async function runningOn(engine: AccountEngine): Promise<Map<string, number> | null> {
+    if (!switchesAgents(engine)) return null
+    try {
+      const byKey = new Map<string, number>()
+      for (const { row, key } of await agentsOf(engine)) if (key !== null && isOnOne(row)) byKey.set(key, (byKey.get(key) ?? 0) + 1)
+      return byKey
+    } catch (error) {
+      log(`agents not counted · ${errorKind(error)}`)
+      return null
+    }
+  }
+
+  function engineShown(engine: AccountEngine, newAgents: string, running: Awaited<ReturnType<typeof runningOn>>): Record<string, unknown> {
     const accounts = store.list(engine).filter((account) => !account.adding), keys = accounts.map(whose), inUse = store.picked(engine).account.id
     const heard = elsewhere(engine), read = [...signedIn(engine), ...heard]
     // One model's week leaves the account its others, so it is in `usage` alone.
@@ -598,9 +613,13 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
           // Asked, and nothing said of either of its limits: the Desktop says so, where a row not read yet is blank (#5819).
           ...(identity.state === 'in' && seen.get(id)?.read && !usage.some(({ window }) => window !== 'model') ? { usageUnavailable: true } : {}),
           ...(key !== null && first < i ? { sameAs: accounts[first].id } : {}),
+          // A key two rows share is counted on its first.
+          ...(running ? { agents: key !== null && first === i ? running.get(key) ?? 0 : 0 } : {}),
         }
       }),
       newAgents, left: automatic.left(engine),
+      // Move all's progress, and once it ended what it came to: the windows name each agent that stayed (#5820).
+      ...(automatic.batch(engine) ? { moving: automatic.batch(engine) } : {}),
       ...(same && !store.isDismissed(engine) ? { sameAsDefault: same.id } : {}),
       notHere: notHere(engine, heard, new Set(accounts.flatMap((account) => [account.key, whose(account)]))),
     }
@@ -615,8 +634,13 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     })
   }
 
-  async function update({ engine, action, id, ids, name }: Record<string, unknown>): Promise<Record<string, unknown>> {
+  async function update({ engine, action, id, ids, name, move, moveId }: Record<string, unknown>): Promise<Record<string, unknown>> {
     if (!isEngine(engine)) return INVALID
+    // Move all's Stop: what has not begun stays (#5820).
+    if (action === 'stop') {
+      automatic.stopAll(engine)
+      return { ok: true }
+    }
     let changed: Awaited<ReturnType<typeof store.rename>> = []
     if (action === 'order') {
       if (!Array.isArray(ids) || !ids.every(isText) || new Set(ids).size < ids.length) return INVALID
@@ -625,8 +649,11 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
       if (!isText(id) || !(name === null || typeof name === 'string' && isName(name.trim()))) return INVALID
       changed = await store.rename(id, name)
     } else if (action === 'use') {
-      if (!isText(id)) return INVALID
+      if (!isText(id) || move !== undefined && (move !== true || !isText(moveId) || moveId.length > ID_MAX)) return INVALID
       if (!await store.use(engine, id)) changed = null
+      // And the agents running on the others go there too, as the person asked (#5820).
+      const to = store.list(engine).find((account) => account.id === id)
+      if (changed && move === true && to) await automatic.moveAll({ engine, to, moveId: moveId as string, at: now() })
     } else if (action === 'dismiss') await store.dismiss(engine)
     else return INVALID
     if (!changed) return { error: 'NOT_FOUND' }
@@ -770,6 +797,11 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     const there = await rows()
     await store.onlyAgents(there.map(({ agentId }) => agentId))
     await switcher.resume(there)
+    // A Move all that was under way as the process ended goes on, to its account while that is still there.
+    for (const batch of store.moves(now())) {
+      const to = store.list(batch.engine).find(({ id }) => id === batch.to)
+      if (to) automatic.restore(batch, to)
+    }
   }).catch((error) => log(`agents not looked at · ${errorKind(error)}`))
   reconnected(() => {
     turns.again()
@@ -818,6 +850,8 @@ const isUnderWay = ({ show }: AccountState): boolean => show === 'moving' || sho
 const isDone = ({ show, why, stoppedTurn }: AccountState): boolean => show === 'moved' && why === undefined && !stoppedTurn
 const isEngine = (value: unknown): value is AccountEngine => ENGINES.includes(value as AccountEngine)
 const isText = (value: unknown): value is string => typeof value === 'string' && value !== ''
+/** How long a Move all's id may be: the Desktop's is a UUID. */
+const ID_MAX = 64
 
 /** One row an agent. The core lists the running ones, then every saved record, and from an agent's first conversation it has
  *  one of a running agent too (core/agents/bind.ts): the running row says where it is now. Not of a pane that is a shell by

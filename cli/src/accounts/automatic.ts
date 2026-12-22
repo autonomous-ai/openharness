@@ -30,7 +30,7 @@ import { isOnOne } from './labels.js'
 import { switchesAgents } from './shared.js'
 import { blocked } from './rules.js'
 import type { createSwitcher } from './switcher.js'
-import type { Account, AccountEngine, Cooldown, Stop, SwitchWhy } from './types.js'
+import type { Account, AccountEngine, Batch, Cooldown, Stop, SwitchWhy } from './types.js'
 
 /** How many agents wait to be moved at most: as many as the store keeps anything of (store.ts). */
 export const QUEUE_MAX = 256
@@ -39,13 +39,6 @@ export const FOLLOWED_MAX = TOOL_WATCH_MAX_AGENTS
 /** How many limits and stops are remembered as acted on: as many as the store keeps. */
 const LIMITS_MAX = 64
 const STOPS_MAX = 256
-
-/** A Move all as it is kept, so that a daemon that restarts goes on with it (store.ts). [to]: the account's id. [waiting]: those not
- *  asked for yet, in order. [asked]: the one whose switch is under way. */
-export interface Batch {
-  engine: AccountEngine; moveId: string; to: string; at: number
-  waiting: string[]; asked: string | null; moved: string[]; stayed: { agentId: string; why: SwitchWhy }[]
-}
 
 export interface AutomaticDeps {
   switcher: Pick<ReturnType<typeof createSwitcher>, 'ask' | 'dropAutomatic' | 'state'>
