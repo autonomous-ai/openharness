@@ -107,7 +107,12 @@ class _Phone {
       },
       closeBrowser: () async => did.add('close'),
       copy: (text) async => clipboard = text,
-      onOver: followed ? () => over++ : null,
+      onOver: followed
+          ? () {
+              over++;
+              overAt = signIn.step;
+            }
+          : null,
     );
   }
 
@@ -116,6 +121,9 @@ class _Phone {
 
   /// How often it was told that it is over.
   int over = 0;
+
+  /// Its step as it was told so.
+  SignInStep? overAt;
   late final AccountSignIn signIn;
 
   /// How the computer answers.
@@ -978,6 +986,22 @@ void main() {
         phone.expectOver();
         expect(phone.over, 1);
       });
+    }
+
+    for (final (step, answer) in [
+      (SignInStep.done, _done),
+      (SignInStep.failed, {'error': 'SIGN_IN_FAILED', 'detail': 'Made up.'}),
+    ]) {
+      _phone(
+        'onOver of a sign-in left finishing sees its step ${step.name}',
+        followed: true,
+        (phone) {
+          finishing(phone);
+          phone.answers(answer);
+          phone.look();
+          expect(phone.overAt, step);
+        },
+      );
     }
 
     _phone('sends what the page gave no more', followed: true, (phone) {
