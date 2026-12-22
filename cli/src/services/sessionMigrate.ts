@@ -51,10 +51,11 @@ export interface MigrateDeps {
   maxBytes?: number
 }
 
-/** The probe the New dialog asks (lib/engineProbe.ts), and the homes a launch made now would use (lib/engineHomes.ts). */
-export const productionMigrateDeps = (conversations: MigrateDeps['conversations']): MigrateDeps => ({
+/** The probe the New dialog asks (lib/engineProbe.ts), and the homes a launch made now would use (lib/engineHomes.ts).
+ *  [statusEndedByHarness]: told of the probe's status run that Harness ended, to count (lib/engineAccount.ts). */
+export const productionMigrateDeps = (conversations: MigrateDeps['conversations'], statusEndedByHarness?: () => void): MigrateDeps => ({
   conversations,
-  probe: async (engine) => (await probeEngines([engine], { accounts: true }))[0]!,
+  probe: async (engine) => (await probeEngines([engine], { accounts: true, statusEndedByHarness }))[0]!,
   home: async (engine) => {
     // The person's shell may move CLAUDE_CONFIG_DIR or CODEX_HOME, and the agent's pane runs in that shell.
     await warmLoginShellEnvironment()

@@ -23,6 +23,8 @@ export interface IdentityDeps {
   /** The environment a session launches with: System default is the login there. */
   env?: () => Promise<NodeJS.ProcessEnv>
   now?: () => number
+  /** Told of a Codex status run that Harness ended past its bound, to count (lib/engineAccount.ts). */
+  statusEndedByHarness?: () => void
 }
 
 /** How long an identity stands. */
@@ -47,7 +49,7 @@ class Unknown extends Error {
 }
 
 export function createIdentities({
-  readText, run, codex = readCodexRateLimits, now = Date.now, env = launchEnv,
+  readText, run, codex = readCodexRateLimits, now = Date.now, env = launchEnv, statusEndedByHarness,
 }: IdentityDeps): { read(account: Account, fresh?: boolean): Promise<Identity> } {
   const folders = new Map<string, Folder>()
   /** The last ask of each engine, which the next one waits for: a fifth status command at once is refused
@@ -91,7 +93,7 @@ export function createIdentities({
     const folder = home ?? launchCodexHome(null, launch)
     // At the top alone: a profile's counts only for who starts Codex with that profile.
     if (await says(join(folder, 'config.toml'), parseToml, ({ model_provider: provider }) => isSet(provider) && provider !== 'openai')) return { state: 'apiKey' }
-    const signedIn = await codexSignedIn(launch, { run })
+    const signedIn = await codexSignedIn(launch, { run, statusEndedByHarness })
     if (signedIn === null) throw new Unknown('no answer')
     if (!signedIn) return { state: 'out' }
     // By the folder's path, as usage_read asks, so that both share one app-server and its answer.
