@@ -6,6 +6,8 @@
  */
 import type { clearDeleted as clearDeletedFn, markDeleted as markDeletedFn } from '../../lib/deletedSessions.js'
 import { PurgeAgentService, type PurgeDeps } from '../../lib/purgeAgentService.js'
+import { isAbsolute } from 'node:path'
+import { within } from '../../lib/pathContainment.js'
 import type { registry, RegisteredSession } from '../../lib/registry.js'
 import { createResumeAgentService, type ResumeAgentServiceDeps } from '../../lib/resumeAgentService.js'
 import { moveHeldLine } from '../../lib/hostMove/moveAgent.js'
@@ -230,5 +232,37 @@ export function createPurgeRequest({ purgeAgentService, invalidateStorage }: {
         if (result.deleted === true || result.worktreeDeleted === true) invalidateStorage()
         reply(result)
       }, () => reply({ error: 'DELETE_FAILED' }))
+  }
+}
+
+/** The longest path `agent_saved_home` takes: a longer one is no folder of this computer's. */
+const PATH_MAX = 4096
+const isPath = (value: unknown): value is string => typeof value === 'string' && value.length <= PATH_MAX && isAbsolute(value) && !value.includes('\0')
+
+/**
+ * Answers `agent_saved_home`: a stopped agent's record goes to System default, as the account it was on is taken off
+ * (services/accounts.ts `remove`, #5895). Its engine's home becomes none, so a resume or a restart comes back on System
+ * default, in the conversation at `transcriptPath`, which the asker put in System default's folder first. Only a record on
+ * `home` now moves: by its own home, or, where it names none, by where its conversation is. One that runs, or is being
+ * resumed, is refused. Asked again, it is done once: a record there already is answered done, and nothing is written.
+ */
+export function createSavedHomeRequest({ live, stopped }: {
+  live: (agentId: string) => RegisteredSession | undefined
+  stopped: Pick<StoppedAgentStore, 'get' | 'patch' | 'resumeReservedAt'>
+}) {
+  return (payload: Record<string, unknown>): Record<string, unknown> => {
+    const { agentId, home, transcriptPath } = payload
+    if (typeof agentId !== 'string' || !isPath(home) || !(transcriptPath === null || isPath(transcriptPath))) return { error: 'INVALID_REQUEST' }
+    if (live(agentId) || stopped.resumeReservedAt(agentId) !== null) return { error: 'RUNNING' }
+    try {
+      const saved = stopped.get(agentId)
+      if (saved?.engine !== 'claude' && saved?.engine !== 'codex') return { error: 'NOT_FOUND' }
+      const field = saved.engine === 'codex' ? 'codexHome' : 'claudeHome', own = saved[field] ?? null, path = saved.transcriptPath ?? null
+      if (own === null && path === transcriptPath) return { ok: true }
+      if (own !== home && !(own === null && path !== null && within(home, path))) return { error: 'NOT_ON_HOME' }
+      stopped.patch(agentId, { [field]: null, transcriptPath })
+      console.log(`[agents] stopped ${saved.engine} · to System default`)
+      return { ok: true }
+    } catch { return { error: 'NOT_SAVED' } }
   }
 }
