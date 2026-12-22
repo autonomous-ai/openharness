@@ -1301,7 +1301,19 @@ be, `Rename`, `Sign in again`, `Move up` and `Move down`, which order as the dra
 does, each only where the account can go that way and neither in a search, and, in
 red, `Remove…`, which asks first. System default's is `Use` alone, there also while
 it is signed out, and goes with it; it has no `Sign in`. After `Use` the row is `Active` at once, and goes back if
-it is refused, with why under the engine's rows. The other computers are folded
+it is refused, with why under the engine's rows. While the person's Claude Code agents there run on other accounts,
+`Move all agents here` follows `Use`; at the account's limit it is dimmed, with `Limited · resets in 3h` under it.
+
+**Move all** (`MoveAllPrompt`, `MoveProgress`; gallery `accounts`; #5820) — `Use` asks first, wherever it is offered
+(this page, the accounts menu, Models), while agents there run on other accounts: a prompt dialog, `Use Work on Mac
+Studio`, the account's usage line, `11 agents are running on other accounts. Moving them keeps their conversations,
+but uses some of Work's quota.`, then `Cancel`, `New only` and, filled, `Move all`. Return is `New only`; Esc and a
+click outside cancel. With none to move, or a Harness too old to name them, `Use` asks nothing. `Move all agents here`
+asks `Move 6 agents to Work?`, the computer, `2 are working. Background commands stop; each agent is told to start
+them again.` and `Cancel`, `When idle` and, filled, `Now`; with none working, the line alone and `Move`. Return
+cancels. Under the account, in its row and in the accounts menu, `Moving · 7 left` in secondary tabular figures with
+`Stop`; once it ends, `10 moved · 1 stayed`, whose tooltip names each agent that stayed and why (`Unsent text`, `Work
+hit its limit`), one per line. The other computers are folded
 under `Other machines`, their names beside it, with the same rows. `Add Claude
 account…` in New Harness for one of them opens the page with it unfolded and in
 view.

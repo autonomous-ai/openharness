@@ -167,7 +167,7 @@ Future<MoveWay?> askUse(
   int count,
 ) => showTerminalPrompt<MoveWay>(
   context,
-  builder: (_) => _Choose(
+  builder: (_) => MoveAllPrompt(
     title: useOnTitle(account, computer),
     lines: [?usageLine(account, accounts.usageOf(account), DateTime.now())],
     line: runningElsewhereLine(count, account),
@@ -185,7 +185,7 @@ Future<MoveWay?> askMoveAll(
   required int working,
 }) => showTerminalPrompt<MoveWay>(
   context,
-  builder: (_) => _Choose(
+  builder: (_) => MoveAllPrompt(
     title: moveAllTitle(count, account),
     lines: [computer.name],
     line: workingLine(working),
@@ -196,9 +196,11 @@ Future<MoveWay?> askMoveAll(
   ),
 );
 
-/// Pops the choice pressed, or null for Cancel. [returns]: Return is the first choice; otherwise Cancel.
-class _Choose extends StatefulWidget {
-  const _Choose({
+/// Use's and Move all's question (#5820): pops the choice pressed, or null for Cancel. [returns]: Return is the first
+/// choice; otherwise Cancel.
+class MoveAllPrompt extends StatefulWidget {
+  const MoveAllPrompt({
+    super.key,
     required this.title,
     required this.lines,
     required this.line,
@@ -212,10 +214,10 @@ class _Choose extends StatefulWidget {
   final bool returns;
 
   @override
-  State<_Choose> createState() => _ChooseState();
+  State<MoveAllPrompt> createState() => _MoveAllPromptState();
 }
 
-class _ChooseState extends State<_Choose> {
+class _MoveAllPromptState extends State<MoveAllPrompt> {
   final _first = FocusNode(debugLabel: 'First');
 
   @override
