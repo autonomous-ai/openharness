@@ -1286,7 +1286,12 @@ the left drags into order. One alone has no grip, nor do rows a search found. �
 `Use`, for new agents on that computer, where the account isn't in use and could
 be, `Rename`, `Sign in again`, `Move up` and `Move down`, which order as the drag
 does, each only where the account can go that way and neither in a search, and, in
-red, `Remove…`, which asks first. System default's is `Use` alone, there also while
+red, `Remove…`, which asks first. Remove takes the account's agents to System default
+first, each in its own conversation: a stopped one by what was saved of it, a running
+one as a switch picked by name. One that can't go now keeps the account, and the
+dialog says which and why, in red under its text (`Docs is working. Try when it's
+done.`, `System default is signed out.`, or `Docs:` and the switch's own line); its
+background commands are never ended for it. System default's is `Use` alone, there also while
 it is signed out, and goes with it; it has no `Sign in`. After `Use` the row is `Active` at once, and goes back if
 it is refused, with why under the engine's rows. The other computers are folded
 under `Other machines`, their names beside it, with the same rows. `Add Claude

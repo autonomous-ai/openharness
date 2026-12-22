@@ -193,10 +193,46 @@ String removeError(
 ) {
   final name = accountName(account);
   return switch (answer['error']) {
+    'AGENT_STAYS' =>
+      _agentStays(account, answer, agentName) ??
+          "Couldn't remove $name. Try again.",
+    // An older Harness, which keeps an account its agents are on.
     'IN_USE' => _inUse(name, answer['agents'], agentName),
     'SIGN_OUT_FAILED' => '$name is still signed in, so it stays. Try again.',
     _ =>
       _computerError(answer, computer) ?? "Couldn't remove $name. Try again.",
+  };
+}
+
+/// Its agents go to System default first (#5895): one that can't now holds the account, with the switch's reason. Its
+/// background commands are never ended for it, so that switch line, which says they will stop, isn't this one.
+String? _agentStays(
+  EngineAccount account,
+  Map<String, dynamic> answer,
+  String? Function(String agentId) agentName,
+) {
+  final id = answer['agentId'];
+  final agent = (id is String ? agentName(id) : null) ?? 'An agent';
+  final why = SwitchWhy.values
+      .where((each) => each.code == answer['why'])
+      .firstOrNull;
+  final commands = answer['commands'] is int ? answer['commands'] as int : 0;
+  final line = why == null
+      ? null
+      // Its own sign-in is told below: no computer is named.
+      : switchWhyLine(
+          why,
+          engine: account.engine,
+          computer: '',
+          from: accountName(account),
+          to: 'System default',
+        );
+  return switch (answer['why']) {
+    'working' => "$agent is working. Try when it's done.",
+    'signed_out' => 'System default is signed out.',
+    'commands' => '$agent has $commands background ${_noun(commands)} running.',
+    _ when line != null => '$agent: ${line.endsWith('.') ? line : '$line.'}',
+    _ => null,
   };
 }
 

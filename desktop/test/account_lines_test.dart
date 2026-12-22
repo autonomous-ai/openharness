@@ -275,6 +275,40 @@ void main() {
         await line({'error': 'SIGN_OUT_FAILED'}),
         'Work is still signed in, so it stays. Try again.',
       );
+      // An agent that can't go to System default now holds it (#5895): by name, with the switch's own reason.
+      Future<String?> stays(
+        String why, [
+        Map<String, dynamic> more = const {},
+      ]) =>
+          line({'error': 'AGENT_STAYS', 'agentId': 'a1', 'why': why, ...more});
+      expect(
+        await stays('working'),
+        "Fix the login is working. Try when it's done.",
+      );
+      expect(await stays('signed_out'), 'System default is signed out.');
+      expect(
+        await stays('draft'),
+        'Fix the login: Send or clear your text first.',
+      );
+      // Its background commands are never ended for it.
+      expect(
+        await stays('commands', {'commands': 2}),
+        'Fix the login has 2 background commands running.',
+      );
+      expect(
+        await stays('two_panes'),
+        'Fix the login: This conversation is open somewhere else. Close it first.',
+      );
+      expect(
+        await stays('went_back'),
+        'Fix the login: System default did not start. Still on Work.',
+      );
+      expect(
+        await line({'error': 'AGENT_STAYS', 'agentId': 'a3', 'why': 'unsure'}),
+        "An agent: Couldn't switch to System default. Check the agent.",
+      );
+      // A reason only a newer Harness knows.
+      expect(await stays('later'), "Couldn't remove Work. Try again.");
       expect(
         await line({'error': 'INTERNAL'}, name: 'me@example.invalid'),
         "Couldn't remove Account 2. Try again.",

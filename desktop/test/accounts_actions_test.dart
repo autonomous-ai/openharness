@@ -1121,6 +1121,15 @@ void main() {
           {'error': 'SIGN_OUT_FAILED'},
           'Work is still signed in, so it stays. Try again.',
         ),
+        // Its agents go to System default first (#5895): one that can't now holds it, by name.
+        (
+          {'error': 'AGENT_STAYS', 'agentId': 'a1', 'why': 'working'},
+          "Fix the login is working. Try when it's done.",
+        ),
+        (
+          {'error': 'AGENT_STAYS', 'agentId': 'a1', 'why': 'signed_out'},
+          'System default is signed out.',
+        ),
       ]) {
         service.refuse['accounts_remove'] = refusal;
         await desk.tap(remove);
@@ -1137,6 +1146,11 @@ void main() {
       await desk.settle();
       expect(find.text('Removing…'), findsOneWidget);
       expect(remove, findsNothing);
+      // Its agents go to System default first: the core waits up to 5 minutes for it (cli/src/core/api.ts LONG_ANSWERS).
+      expect(
+        service.limits['accounts_remove'],
+        const Duration(minutes: 5, seconds: 10),
+      );
       service.hold.remove('accounts_remove')!.complete();
       await desk.settle();
       expect(service.of('accounts_remove').single['id'], 'work');
@@ -1479,6 +1493,13 @@ void main() {
       };
       await desk.tap(desk.button('Remove'));
       await capture('remove-in-use');
+      service.refuse['accounts_remove'] = {
+        'error': 'AGENT_STAYS',
+        'agentId': 'a1',
+        'why': 'working',
+      };
+      await desk.tap(desk.button('Remove'));
+      await capture('remove-agent-stays');
       await desk.tap(find.text('Cancel'));
       service.refuse['accounts_add'] = {'error': 'TOO_MANY'};
       await desk.add();

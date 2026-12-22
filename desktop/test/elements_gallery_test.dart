@@ -6,9 +6,11 @@ import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:harness/accounts/account_lines.dart' show accountName;
+import 'package:harness/accounts/account_lines.dart'
+    show accountName, kRemove, kRemoveLine, removeError, removeTitle;
 import 'package:harness/accounts/account_note.dart';
-import 'package:harness/accounts/accounts_models.dart' show AccountEngine;
+import 'package:harness/accounts/accounts_models.dart'
+    show AccountEngine, EngineAccount;
 import 'package:harness/accounts/account_sign_in.dart';
 import 'package:harness/accounts/redirect_catcher.dart';
 import 'package:harness/agent_messages/agent_messages.dart';
@@ -63,6 +65,7 @@ import 'package:harness/widgets/close_children_dialog.dart';
 import 'package:harness/widgets/copied_chip.dart';
 import 'package:harness/widgets/desk_sync_snack_bar.dart';
 import 'package:harness/widgets/desktop_chrome.dart';
+import 'package:harness/widgets/desktop_prompt_surface.dart';
 import 'package:harness/widgets/engine_identity.dart' show kTerminalEngine;
 import 'package:harness/widgets/device_app_band.dart';
 import 'package:harness/widgets/layout_palette.dart';
@@ -504,7 +507,7 @@ Future<Future<void> Function()> _show(
   tester.view.devicePixelRatio = 1;
   await _decodePictures(tester, rootBundle);
   // Taller than the gallery needs: each section is its own image, so the page's height is in none of them.
-  tester.view.physicalSize = const Size(760, 17000);
+  tester.view.physicalSize = const Size(760, 17400);
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
     MaterialApp(
@@ -1544,7 +1547,8 @@ class _Gallery extends StatelessWidget {
                 'move; System default in use, one with its usage, one signed '
                 'out, one read with nothing said, one at its limit, one that is System default\'s too, and '
                 'one signed in on another computer only; an old figure; the sign-in panel\'s '
-                'steps; the status bar\'s subscriptions, each account\'s percent, and the menu a click '
+                'steps; Remove held by an agent that can\'t go to System default now; '
+                'the status bar\'s subscriptions, each account\'s percent, and the menu a click '
                 'opens; the account of the focused pane in its context, at '
                 'its limit, and narrow',
             [
@@ -1810,6 +1814,8 @@ class _AccountsElements extends StatelessWidget {
         ),
       ),
       const SizedBox(height: 16),
+      const SizedBox(width: 560, height: 280, child: _RemoveHeld()),
+      const SizedBox(height: 16),
       ColoredBox(
         color: grid.AppTheme.palette.value.workspace,
         child: SizedBox(
@@ -1862,6 +1868,50 @@ class _AccountsElements extends StatelessWidget {
             onRefused: (_) {},
           ),
         ),
+      ),
+    ],
+  );
+}
+
+/// Remove… as it stays open after its agents couldn't all go to System default (account_menu.dart `showRemoveAccount`):
+/// its line in red under the text, Cancel and Remove again.
+class _RemoveHeld extends StatelessWidget {
+  const _RemoveHeld();
+
+  static const _work = EngineAccount(
+    id: 'work',
+    engine: AccountEngine.claude,
+    isDefault: false,
+    name: 'Work',
+  );
+
+  @override
+  Widget build(BuildContext context) => DesktopPromptSurface(
+    body: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(removeTitle(_work), style: DesktopChrome.heading()),
+        const SizedBox(height: 4),
+        Text('Mac Studio', style: DesktopChrome.metadata()),
+        const SizedBox(height: DesktopChrome.groupGap),
+        Text(kRemoveLine, style: DesktopChrome.text(size: 13)),
+      ],
+    ),
+    footer: DesktopPromptMessage(
+      removeError(
+        const {'error': 'AGENT_STAYS', 'agentId': 'a1', 'why': 'working'},
+        _work,
+        'Mac Studio',
+        (_) => 'Docs',
+      ),
+      color: Theme.of(context).colorScheme.error,
+    ),
+    actions: [
+      TextButton(onPressed: () {}, child: const Text('Cancel')),
+      FilledButton(
+        onPressed: () {},
+        style: grid.dangerButtonStyle(),
+        child: const Text(kRemove),
       ),
     ],
   );
