@@ -2373,25 +2373,34 @@ static void check_talk_light(void)
     CHECK(p[(130 - 120) * 820 + 20] == 0);
 }
 
-// The pet on the stage, as Working's: 1.75x, centred on x 448 with its feet on y 430, under the header; nothing but the
-// light left of x 240, where the page's strip was (Talk has no Back).
+// The pet on the stage at Working's 1.75x, the mockup's size (the listening pose 187 x 102 with its ink, the sending
+// 193 x 92): its ink centred on x 448 with its feet on y 430, under the header (its ink is what stands out of the light
+// under it); nothing but the light left of x 240, where the page's strip was (Talk has
+// no Back).
 static void check_talk_pet(const char *engine, pod_scene_t scene)
 {
-    int x0 = 1920, x1 = 0, y0 = 480, y1 = 0;
+    const ht_run_t *light = NULL;
     for (int i = 0; i < s.count; i++) {
         const ht_rect_t b = ht_run_bounds(&s.runs[i]);
         if (b.w <= 0) continue;
-        if (b.x < 240) CHECK(same_rect(b, 60, 120, 820, 360));
-        if (s.runs[i].pro_kind != POD_CELL) continue;
-        if (b.x < x0) x0 = b.x;
-        if (b.x + b.w > x1) x1 = b.x + b.w;
-        if (b.y < y0) y0 = b.y;
-        if (b.y + b.h > y1) y1 = b.y + b.h;
+        if (s.runs[i].bitmap.pixels && same_rect(b, 60, 120, 820, 360)) light = &s.runs[i];
+        else CHECK(b.x >= 240);
     }
-    CHECK(runs_in(240, 120, 880, 474) >= (int)pod_pet_runs(engine, scene));
-    if (abs((x0 + x1) / 2 - 448) > 6 || abs(y1 - 430) > 6 || y0 < 127)
-        fprintf(stderr, "%s's pet at x %d..%d, y %d..%d\n", engine, x0, x1, y0, y1);
-    CHECK(abs((x0 + x1) / 2 - 448) <= 6 && abs(y1 - 430) <= 6 && y0 >= 127);
+    CHECK(light != NULL && runs_in(240, 120, 880, 474) >= (int)pod_pet_runs(engine, scene));
+    int x0 = 1920, x1 = 0, y0 = 480, y1 = 0;
+    for (int y = 100; y < 474; y++)
+        for (int x = 240; x < 880; x++) {
+            const uint16_t under = y < 120 || x < 60 ? 0 : light->bitmap.pixels[(y - 120) * 820 + x - 60];
+            if (abs(bright(at(x, y)) - bright(under)) <= 8) continue;   // the art's dark edge over the light
+            if (x < x0) x0 = x;
+            if (x + 1 > x1) x1 = x + 1;
+            if (y < y0) y0 = y;
+            if (y + 1 > y1) y1 = y + 1;
+        }
+    if (abs((x0 + x1) / 2 - 448) > 6 || abs(y1 - 430) > 4 || y0 < 127)
+        fprintf(stderr, "%s's pet ink at x %d..%d, y %d..%d\n", engine, x0, x1, y0, y1);
+    CHECK(abs((x0 + x1) / 2 - 448) <= 6 && abs(y1 - 430) <= 4 && y0 >= 127);
+    if (!strcmp(engine, "claude")) CHECK(y1 - y0 <= 110 && x1 - x0 <= 220);
 }
 
 // The ✕: a 44 px disc at (1830, 38), a 2 px rim round the card colour, and a ✕ 14 px across through its middle
@@ -2578,20 +2587,24 @@ static void test_talk_agent_gone(void)
     check_talk_hits("fix-login", false);
 }
 
-// The clock grows to 10:00 at the cap, still centred, and the wave stays under it: no digit reaches the wave's top
-// (y 268 at its tallest).
+// The clock grows to 10:00 at the cap, still centred in the column, and the wave stays under it at its tallest: a clear
+// band between the digits' ink (to y 218) and the tallest bar's top (y 268), whatever the clock's width.
 static void test_talk_cap_clock(void)
 {
     fresh();
-    listen_from(agent(0, "a", "claude", POD_WORKING), NOW - 700000);
+    const uint32_t mic = NOW - 700000;
+    listen_from(agent(0, "a", "claude", POD_WORKING), mic);
+    for (int i = 0; i < 40; i++) push(65535, mic + 100 * (uint32_t)(i + 1));
     talk_screen();
     draw_page_at(NOW);
     check_talk_frame("claude", POD_SCENE_LISTEN, "a", "Listening", "10:00");
-    for (int i = 0; i < s.count; i++)
-        if (s.runs[i].pro_font == &mx_rg_150) {
-            const ht_rect_t b = ht_run_bounds(&s.runs[i]);
-            CHECK(b.y + b.h <= WAVE_Y - 32 && b.x >= 960 && b.x + b.w <= 1880);
-        }
+    for (int i = 0; i < s.count; i++) {
+        const ht_rect_t b = ht_run_bounds(&s.runs[i]);
+        if (s.runs[i].pro_font == &mx_rg_150) CHECK(b.x >= 960 && b.x + b.w <= 1880);
+        if (b.w == 4 && b.x >= WAVE_X0) CHECK(b.y >= WAVE_Y - 32);
+    }
+    for (int y = 222; y < WAVE_Y - 32; y++)
+        for (int x = 960; x < 1880; x++) CHECK(at(x, y) == ht_rgb(0x000000));
 }
 
 // Review Focus 5: 40 bars at the top level, Codex's tall pet and the clock at 10:00 keep within the scene's runs.
