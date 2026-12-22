@@ -259,6 +259,24 @@ void main() {
       }
     });
 
+    test('moves the git config the person points git at', () {
+      // git reads its global config there instead of the home's: a test's git child (a project
+      // preview, a worktree) would run the filters it names (#5923).
+      final config = p.join(root, 'srv', 'gitconfig');
+      final environment = testHomeEnvironment(home, {
+        'HOME': person,
+        'GIT_CONFIG_GLOBAL': config,
+      });
+      expect(p.isWithin(home, environment['GIT_CONFIG_GLOBAL']!), isTrue);
+      expect(
+        () =>
+            RealHomeGuard(environment: {'GIT_CONFIG_GLOBAL': config})
+                .createFile(config),
+        throwsStateError,
+      );
+      expect(expectNothingRefused, throwsA(isA<TestFailure>()));
+    });
+
     test('answers as the process environment does', () {
       final windows = testHomeEnvironment(home, {
         'USERPROFILE': person,
