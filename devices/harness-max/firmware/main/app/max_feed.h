@@ -122,6 +122,8 @@ typedef struct {
     char page_agent[ID_MAX];
     char frozen[POD_AGENTS_MAX][ID_MAX];          // the Overview's order when the page opened (spec section 3)
     uint8_t frozen_n;
+    char focus_pending[ID_MAX];                   // the computer's focus on an agent not held yet ("" none) and when
+    uint32_t focus_pending_ms;
     max_update_t update;
     max_notice_t notice;
     char toast_wait[80];                          // the daemon's toast held behind the card or Talk ("" none), and
@@ -281,6 +283,14 @@ int max_feed_tabs_pages(const max_feed_t *f);      // ceil(tabs / 6); 0 for none
 // The agent page (spec section 3). While it is open the page walks the Overview's order as it was when the page opened,
 // minus the agents no longer listed, then the agents listed since, by need.
 bool max_feed_open(max_feed_t *f, const char *id);        // a listed agent's page; false (no change) otherwise or during Talk
+// The computer's focus moved to an agent (cable `focus`, #5959): its page, from the Overview or another page, as the
+// Pro's pod_ui_focus. Dropped while the person drives (a finger down, or a touch within MAX_FOLLOW_QUIET_MS), under a
+// card, Talk or the update, and while unlinked. An agent outside a tab picked on the Max drops the pick: the computer's
+// focus wins. One the model does not hold yet is kept for MAX_FOLLOW_PENDING_MS and opened when a list brings it.
+// Nothing goes back to the computer. True when the page moved.
+#define MAX_FOLLOW_QUIET_MS 4000     // the Pro's POD_FOLLOW_QUIET_MS
+#define MAX_FOLLOW_PENDING_MS 5000   // the Pro's POD_FOLLOW_PENDING_MS
+bool max_feed_focus(max_feed_t *f, const char *id, uint32_t now_ms);
 void max_feed_back(max_feed_t *f);                         // the Overview on the page holding page_agent; frozen dropped
 const char *max_feed_step(max_feed_t *f, int dir);         // +1 next (finger left), -1 previous, wrapping; the new id,
                                                            // NULL with one agent, no page or Talk up

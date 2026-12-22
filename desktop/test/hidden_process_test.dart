@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/core/hidden_process.dart';
+import 'package:harness/core/runtime_platform.dart';
 
 /// [script] as PowerShell's -EncodedCommand wants it: UTF-16LE, base64. No quoting to get wrong.
 String _encoded(String script) {
@@ -43,6 +44,34 @@ void main() {
         expect(result.stdout, 'Xin chào Nguyễn|');
       },
     );
+
+    // A child under test gets the test home, as the app's own code does through
+    // RuntimePlatform.environment, never the real one (#5923); a caller's map still adds to the
+    // rest of the environment.
+    const printHome = ['-c', r'printf "%s|%s" "$HOME" "$GREETING"'];
+
+    test('runHidden gives its child the test home', () async {
+      final home = RuntimePlatform.environment['HOME'];
+      expect(home, isNot(Platform.environment['HOME']));
+      expect((await runHidden('/bin/sh', printHome)).stdout, '$home|');
+      final greeted = await runHidden(
+        '/bin/sh',
+        printHome,
+        environment: {'GREETING': 'hi'},
+      );
+      expect(greeted.stdout, '$home|hi');
+    });
+
+    test('startHidden gives its child the test home', () async {
+      final process = await startHidden(
+        '/bin/sh',
+        printHome,
+        environment: {'GREETING': 'hi'},
+      );
+      final home = RuntimePlatform.environment['HOME'];
+      expect(await utf8.decodeStream(process.stdout), '$home|hi');
+      expect(await process.exitCode, 0);
+    });
 
     test('startHidden is Process.start, with pipes', () async {
       final process = await startHidden('/bin/cat', const []);

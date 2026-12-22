@@ -266,7 +266,17 @@ void pro_app_context(const char *id, const char *machine, const char *project, c
 }
 void pro_app_notif_replace(const pro_notif_row_t *rows, int n) { (void)rows; (void)n; }
 void pro_app_notif_seen(const char *id, const char *token) { (void)id; (void)token; }
-void pro_app_focus(const char *id) { (void)id; }
+// The pane focused on the computer (#5959): its agent's page, as the Pro follows it. Nothing goes back, and no id to the
+// log.
+void pro_app_focus(const char *id)
+{
+    lock();
+    const bool moved = max_feed_focus(&s_feed, id, now_ms());
+    unlock();
+    if (!moved) return;
+    xTaskNotifyGive(s_render);
+    ESP_LOGI(TAG, "focus followed");
+}
 // The shared hello asks for the clock, which the Pro's Pets reads for its holiday look; the Max shows no date, so drops it.
 void pro_app_wall(uint32_t epoch_s, int offset_min) { (void)epoch_s; (void)offset_min; }
 // The Max says `wake` and `glass` in the hello it shares with the Pro (#5553) and ignores their frames, as it does
@@ -315,7 +325,7 @@ void pro_app_note_update(void)
 // ---- the voice's callbacks -------------------------------------------------------------------------------------
 
 // The daemon's reply to a sent clip, on the cable_link task. Read before the close: a reply with no voice open is one
-// nobody waits for (Cancel, the 65 s notice or the link already ended it), and max_talk_result drops it. A card's Reply
+// nobody waits for (the ✕, the 65 s notice or the link already ended it), and max_talk_result drops it. A card's Reply
 // ends with it: reached, the agent's page; refused, the card with the daemon's words (max_feed_voice_result).
 void pro_app_voice_result(int kind, const char *text, const char *upload_id)
 {
@@ -701,7 +711,8 @@ static void reply(const char *row)
     if (todo == MAX_TALK_DO_BEGIN) begin_voice(agent, reply_id);
 }
 
-// A tap on Talk, a card's Reply's too: Cancel cancels; anywhere else sends, or cancels before the mic has opened.
+// A tap on Talk, a card's Reply's too: the ✕ cancels; anywhere else sends, or cancels before the mic has opened (once
+// sent, the view draws no Send hit).
 static void talk_tap(bool close)
 {
     lock();

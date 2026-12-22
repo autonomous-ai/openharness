@@ -5,10 +5,12 @@ import 'package:harness/core/test_run.dart';
 import 'package:path/path.dart' as p;
 
 /// Refuses to make a [File], [Directory] or [Link] in the real home of whoever runs the tests, or
-/// in another folder of theirs ([personalFolders]: one kept off the home holds as much): it holds
-/// their sign-in and keys (`~/.harness/desktop-app-v2/state.json`), which a test once overwrote
-/// (#5923). `useTestHome` (`test_home.dart`) installs it for every test file as
-/// [IOOverrides.global]; a test's own [IOOverrides] subclass extends it to keep it.
+/// in another folder of theirs ([personalFolders]: one kept off the home holds as much), or one of
+/// their files kept off the home ([personalFiles]: a credential, a store) with its siblings named
+/// after it (a journal, a temp file): it holds their sign-in and keys
+/// (`~/.harness/desktop-app-v2/state.json`), which a test once overwrote (#5923). `useTestHome`
+/// (`test_home.dart`) installs it for every test file as [IOOverrides.global]; a test's own
+/// [IOOverrides] subclass extends it to keep it.
 ///
 /// It sees where this isolate makes one, as written, and no more:
 /// * not another isolate, which loses the test home as well: [IOOverrides.global] and
@@ -25,9 +27,11 @@ base class RealHomeGuard extends IOOverrides {
   /// [environment] names the person's folders: this process's own by default, which a test home
   /// never changes. A test hands in stand-ins.
   RealHomeGuard({Map<String, String>? environment})
-    : _folders = personalFolders(environment ?? Platform.environment);
+    : _folders = personalFolders(environment ?? Platform.environment),
+      _files = personalFiles(environment ?? Platform.environment);
 
   final List<String> _folders;
+  final List<String> _files;
 
   /// What the test process needs that may lie in one of [_folders]. Each counts only inside the
   /// folder: one that is the folder or holds it (a HOME under TMPDIR) would let all of it through.
@@ -53,12 +57,24 @@ base class RealHomeGuard extends IOOverrides {
   String _checked(String path) {
     final full = p.normalize(p.absolute(path));
     bool inside(String root) => p.equals(root, full) || p.isWithin(root, full);
+    // A file with its siblings named after it: SQLite's `-wal`, `-shm` and `-journal`, an atomic
+    // write's temp file, hidden or not (HarnessFileStore's `.<name>.<pid>_<time>.tmp`). Windows
+    // names a file in any case.
+    String named(String path) =>
+        Platform.isWindows ? p.basename(path).toLowerCase() : p.basename(path);
     // Folder by folder, so what one needs never lets another through.
-    final reached = _folders.any(
-      (folder) =>
-          inside(folder) &&
-          !_needed.any((root) => p.isWithin(folder, root) && inside(root)),
-    );
+    final reached =
+        _files.any(
+          (file) =>
+              p.equals(p.dirname(file), p.dirname(full)) &&
+              (named(full).startsWith(named(file)) ||
+                  named(full).startsWith('.${named(file)}')),
+        ) ||
+        _folders.any(
+          (folder) =>
+              inside(folder) &&
+              !_needed.any((root) => p.isWithin(folder, root) && inside(root)),
+        );
     if (reached) {
       // Kept as well as thrown: code may catch it (a read that falls back to nothing), and the test
       // must fail all the same.

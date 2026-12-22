@@ -31,6 +31,8 @@ static void scroll_reset(max_feed_t *f) { f->recap_scroll = f->recap_from = 0; }
 // The agent's page is open.
 static bool on_page(const max_feed_t *f, const char *id) { return f->page_open && !strcmp(f->page_agent, id); }
 
+static void focus_pending_apply(max_feed_t *f, uint32_t now_ms);
+
 // The agent is on the list max_feed_list walks: the last list named it (or the picked tab does) and the model holds it.
 static bool listed(const max_feed_t *f, const char *id)
 {
@@ -213,6 +215,7 @@ void max_feed_link(max_feed_t *f, bool up)
         close_page(f);
         f->apps_open = false;
         tabs_forget(f);
+        f->focus_pending[0] = 0;   // a focus waiting for its agent was this link's
         max_talk_link_lost(&f->talk);
         return;
     }
@@ -276,6 +279,7 @@ void max_feed_agents(max_feed_t *f, const pro_agent_row_t *rows, int n, bool mac
     if (moved || kept != f->order_n) m->revision++;   // max_app.c redraws when the revision moves
     f->order_n = (uint8_t)kept;
     tabs_build(f);   // a new agent may be a tab's member
+    focus_pending_apply(f, now_ms);   // the computer's focus that came before its agent (#5959)
 }
 
 void max_feed_apps(max_feed_t *f, const cable_app_t *rows, int n, const char *shown)
@@ -795,7 +799,7 @@ void max_feed_talk_begun(max_feed_t *f, bool voice_open, uint32_t now_ms)
     if (f->card.replying && f->talk.phase == MAX_TALK_IDLE) reply_over(f, NULL, now_ms);
 }
 
-// A Reply's send is the card's too (its VOICE_END is this SEND); Cancel, or a tap before the mic opened, brings it
+// A Reply's send is the card's too (its VOICE_END is this SEND); the ✕, or a tap before the mic opened, brings it
 // back.
 max_talk_do_t max_feed_talk_tap(max_feed_t *f, bool on_close, bool start_pending, uint32_t now_ms)
 {
@@ -1131,6 +1135,45 @@ bool max_feed_open(max_feed_t *f, const char *id)
     f->apps_open = f->tabs_open = false;   // the bell's or a card's face: Back from the page goes to the Overview
     scroll_reset(f);
     return true;
+}
+
+// ---- following the computer's focus (#5959, the Pro's pod_ui_focus and follow_now) ----------------------------------
+
+static bool follow(max_feed_t *f, const char *id, uint32_t now_ms)
+{
+    if (!f->model->linked || f->update.on || f->talk.phase != MAX_TALK_IDLE || f->card.up) return false;
+    // The person is driving: what they are reading stays, and the focus is dropped, not kept.
+    if (f->finger || (f->touched && (int32_t)(now_ms - f->last_touch_ms) < (int32_t)MAX_FOLLOW_QUIET_MS)) return false;
+    if (on_page(f, id)) return false;
+    // An agent outside the tab picked on the Max: the computer's focus wins, and the window's list is walked again.
+    if (f->tab[0] && !listed(f, id)) {
+        char picked[sizeof f->tab];
+        memcpy(picked, f->tab, sizeof picked);
+        f->tab[0] = 0;
+        if (!listed(f, id)) memcpy(f->tab, picked, sizeof picked);   // not the window's either: the pick stays
+    }
+    return max_feed_open(f, id);
+}
+
+bool max_feed_focus(max_feed_t *f, const char *id, uint32_t now_ms)
+{
+    if (!pod_id_ok(id) || !f->model->linked) return false;
+    f->focus_pending[0] = 0;   // a newer focus replaces one still waiting
+    if (!pod_model_holds(f->model, id)) {
+        pod_copy_str(f->focus_pending, sizeof f->focus_pending, id);
+        f->focus_pending_ms = now_ms;
+        return false;
+    }
+    return follow(f, id, now_ms);
+}
+
+static void focus_pending_apply(max_feed_t *f, uint32_t now_ms)
+{
+    if (!f->focus_pending[0] || !pod_model_holds(f->model, f->focus_pending)) return;
+    char id[ID_MAX];
+    memcpy(id, f->focus_pending, sizeof id);
+    f->focus_pending[0] = 0;
+    if ((int32_t)(now_ms - f->focus_pending_ms) <= (int32_t)MAX_FOLLOW_PENDING_MS) (void)follow(f, id, now_ms);
 }
 
 void max_feed_back(max_feed_t *f)
