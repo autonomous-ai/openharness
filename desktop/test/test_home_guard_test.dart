@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/core/harness_file_store.dart';
 import 'package:harness/core/home_dir.dart';
+import 'package:harness/core/test_run.dart';
 import 'package:path/path.dart' as p;
 
 import 'support/real_home_guard.dart';
@@ -96,6 +97,49 @@ void main() {
         await expectLater(() => store.read('k'), throwsStateError);
       }),
     );
+  });
+
+  group('a folder of the person\'s kept off the home is guarded too', () {
+    // Stand-ins for the person's folders: only their paths are used, nothing is made in them.
+    final person = p.join(Directory.systemTemp.path, 'person');
+    final environment = {
+      'HOME': p.join(person, 'home'),
+      'USERPROFILE': p.join(person, 'home'),
+      // Where Harness keeps the sign-in and keys on Linux once its data root is set elsewhere.
+      'XDG_DATA_HOME': p.join(person, 'data'),
+    };
+    final state = p.join(person, 'data', 'harness', 'desktop-app-v2');
+
+    test('by the guard', () {
+      final guard = RealHomeGuard(environment: environment);
+      expect(
+        () => guard.createFile(p.join(state, 'state.json')),
+        throwsStateError,
+      );
+      expect(expectNothingRefused, throwsA(isA<TestFailure>()));
+    });
+
+    test('by a store', () async {
+      final before = HarnessFileStore.realEnvironment;
+      HarnessFileStore.realEnvironment = environment;
+      addTearDown(() => HarnessFileStore.realEnvironment = before);
+      final store = HarnessFileStore(directory: _Untouchable(state));
+      await expectLater(() => store.read('k'), throwsStateError);
+    });
+
+    test('every folder a test home moves, by the guard', () {
+      for (final name in personalFolderVariables) {
+        final folder = p.join(person, name);
+        expect(
+          () =>
+              RealHomeGuard(environment: {name: folder})
+                  .createFile(p.join(folder, 'f')),
+          throwsStateError,
+          reason: name,
+        );
+      }
+      expect(expectNothingRefused, throwsA(isA<TestFailure>()));
+    });
   });
 
   group('the test home environment', () {
