@@ -50,6 +50,12 @@ class _Daemon extends WsConn {
   /// Work is one of the computer's accounts: false once it was removed.
   bool workListed = true;
 
+  /// Personal was added, with its folder; Spare too, which the folder list doesn't have.
+  bool personal = false, spare = false;
+
+  /// How many times the folder list was asked for.
+  int folderReads = 0;
+
   @override
   bool get isReady => true;
 
@@ -94,6 +100,20 @@ class _Daemon extends WsConn {
                     'name': 'Work',
                     'state': workState,
                   },
+                if (personal)
+                  {
+                    'id': 'codex-personal',
+                    'number': 2,
+                    'name': 'Personal',
+                    'state': 'in',
+                  },
+                if (spare)
+                  {
+                    'id': 'codex-spare',
+                    'number': 3,
+                    'name': 'Spare',
+                    'state': 'in',
+                  },
               ],
               'newAgents': 'codex-default',
             },
@@ -102,6 +122,7 @@ class _Daemon extends WsConn {
       // Folder labels unlike the accounts' names: what the rows say comes from the accounts. The last is a folder
       // linked by hand, which is no account.
       case 'codex_profiles_list':
+        folderReads++;
         await folders?.future;
         return {
           'profiles': [
@@ -112,6 +133,12 @@ class _Daemon extends WsConn {
               'default': true,
             },
             {'id': 'codex-work', 'path': _work, 'label': 'codex'},
+            if (personal)
+              {
+                'id': 'codex-personal',
+                'path': '/made/up/personal',
+                'label': 'personal',
+              },
             {'id': 'linked', 'path': '/made/up/linked', 'label': 'linked'},
           ],
         };
@@ -506,6 +533,57 @@ void main() {
     expect(find.text('Account: Work'), findsOneWidget);
     expect(find.text(signedOut), findsOneWidget);
     expect(tester.widget<FilledButton>(_create).onPressed, isNull);
+  });
+
+  // An account added while New Harness is open, here or from another computer, is offered: its folder is read once.
+  testWidgets('New Harness offers an account added while it is open', (
+    tester,
+  ) async {
+    final box = NewHarnessController(
+      app,
+      machineId: 'm',
+      engine: 'codex',
+      folder: '/work',
+    )..useDesktopChoices(true);
+    addTearDown(box.dispose);
+    await _openNewHarness(tester, box);
+    expect(find.text('Personal'), findsNothing);
+    final reads = daemon.folderReads;
+    daemon.personal = true;
+    await app.accounts.refresh('m');
+    await tester.pumpAndSettle();
+    expect(find.text('Personal'), findsOneWidget);
+    expect(daemon.folderReads, reads + 1);
+    await tester.tap(find.text('Personal'));
+    await tester.pumpAndSettle();
+    await startHarness(tester);
+    await tester.pumpAndSettle();
+    expect(daemon.created.single['codexHome'], '/made/up/personal');
+  });
+
+  testWidgets('New Harness reads the folders once for an account with none', (
+    tester,
+  ) async {
+    final box = NewHarnessController(
+      app,
+      machineId: 'm',
+      engine: 'codex',
+      folder: '/work',
+    )..useDesktopChoices(true);
+    addTearDown(box.dispose);
+    await _openNewHarness(tester, box);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    final reads = daemon.folderReads;
+    daemon.spare = true;
+    await app.accounts.refresh('m');
+    await tester.pumpAndSettle();
+    await openLaunchRow(tester, 'profile');
+    await tester.pumpAndSettle();
+    await app.accounts.refresh('m');
+    await tester.pumpAndSettle();
+    expect(daemon.folderReads, reads + 1);
+    expect(find.text('Spare'), findsNothing);
   });
 
   testWidgets('New agent picks a Codex account by its name', (tester) async {
