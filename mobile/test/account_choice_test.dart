@@ -2,6 +2,8 @@
 /// tapped as a person does.
 library;
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
@@ -44,10 +46,28 @@ class _Refusal extends WsRequestFailure {
   Json get payload => answer;
 }
 
+/// Its computer, whose answer to a switch can be held back.
+class _Conn extends EdgeConn {
+  _Conn(super.answers, super.respond);
+
+  /// Holds back each switch until it completes.
+  Completer<void>? switchGate;
+
+  @override
+  Future<Map<String, dynamic>> request(
+    String type, {
+    Map<String, dynamic> payload = const {},
+    Duration timeout = const Duration(seconds: 20),
+  }) async {
+    if (type == 'accounts_switch') await switchGate?.future;
+    return super.request(type, payload: payload, timeout: timeout);
+  }
+}
+
 /// The page of agent `b`, on a phone.
 class _Page {
   _Page(this.tester, {this.engine = 'claude', Machine? machine}) {
-    conn = EdgeConn(
+    conn = _Conn(
       const {
         'engines_probe': {
           'engines': [
@@ -91,7 +111,7 @@ class _Page {
 
   final WidgetTester tester;
   final String engine;
-  late final EdgeConn conn;
+  late final _Conn conn;
   late final AppNotifier app;
   Json choices = namedChoice();
   Json answer = const {'ok': true};
@@ -163,6 +183,14 @@ class _Page {
 
   Future<void> tap(String label) async {
     await tester.tap(button(label));
+    await frames(tester);
+  }
+
+  /// Its menu's `Account`.
+  Future<void> accountsOf() async {
+    await menu();
+    await tester.tap(find.text('Account'));
+    await frames(tester);
     await frames(tester);
   }
 
@@ -517,10 +545,199 @@ void main() {
       await tester.tap(find.text('Account'));
       await frames(tester);
       await frames(tester);
+      // Its accounts, with a door to all of them as the row was before (#5897).
+      expect(find.text('In use'), findsOneWidget);
+      await tester.tap(find.text('All accounts'));
+      await frames(tester);
+      await frames(tester);
       expect(find.byType(AccountsPage), findsOneWidget);
       await page.close();
     },
   );
+
+  group("from the agent's menu, it goes on with another account (#5897)", () {
+    /// Claude Code's accounts on its computer: Personal, which it runs on, and Work; Spare is signed out, Busy at its limit,
+    /// Key an API key's.
+    Json five() => {
+      'engines': [
+        {
+          'engine': 'claude',
+          'accounts': [
+            accountJson(
+              'id-from',
+              name: 'Personal',
+              usage: [windowJson(12, at: DateTime.now())],
+            ),
+            accountJson(
+              'id-to',
+              number: 1,
+              name: 'Work',
+              usage: [windowJson(37, at: DateTime.now())],
+            ),
+            accountJson('id-out', number: 2, name: 'Spare', state: 'out'),
+            accountJson(
+              'id-busy',
+              number: 3,
+              name: 'Busy',
+              limitedUntil: DateTime.now().add(const Duration(hours: 2)),
+            ),
+            accountJson('id-key', number: 4, name: 'Key', state: 'apiKey'),
+          ],
+          'newAgents': 'id-from',
+        },
+      ],
+    };
+
+    _Page onPersonal(WidgetTester tester) => _Page(tester)
+      ..accounts = five()
+      ..on = 'id-from';
+
+    testWidgets(
+      'Account lists the accounts of its engine there: the one it is on, and why it goes to none of some',
+      (tester) async {
+        final page = onPersonal(tester);
+        await page.open(null);
+        await page.accountsOf();
+        expect(find.textContaining('Claude Code'), findsWidgets);
+        expect(find.text('Personal'), findsOneWidget);
+        expect(find.text('In use'), findsOneWidget);
+        expect(find.text('Work'), findsOneWidget);
+        expect(find.text('37% used'), findsOneWidget);
+        expect(find.text('Signed out'), findsOneWidget);
+        expect(find.textContaining('Limited'), findsOneWidget);
+        expect(find.text('Uses an API key'), findsOneWidget);
+        // None of those takes it, nor the one it is on: a tap asks nothing and leaves the list open.
+        for (final name in ['Personal', 'Spare', 'Busy', 'Key']) {
+          await tester.tap(find.text(name));
+          await frames(tester);
+          expect(find.text('Work'), findsOneWidget, reason: name);
+        }
+        expect(page.sent, isEmpty);
+        await page.close();
+      },
+    );
+
+    testWidgets(
+      'a tap on another switches it there, asked once, and its card follows the switch',
+      (tester) async {
+        final page = onPersonal(tester);
+        page.conn.switchGate = Completer();
+        await page.open(null);
+        await page.accountsOf();
+        await tester.tap(find.text('Work'));
+        await frames(tester);
+        expect(find.text('37% used'), findsNothing);
+        expect(page.sent, [
+          {'agentId': 'b', 'to': 'id-to'},
+        ]);
+        // Again before its computer answered: nothing more.
+        await page.accountsOf();
+        await tester.tap(find.text('Work'));
+        await frames(tester);
+        page.conn.switchGate!.complete();
+        await frames(tester);
+        expect(page.sent, hasLength(1));
+        expect(find.byType(SnackBar), findsNothing);
+        // A working agent's switch waits for its turn, and can be made now or cancelled.
+        await page.frame({'show': 'waiting', 'from': 'id-from', 'to': 'id-to'});
+        expect(page.button('Now'), findsOneWidget);
+        expect(page.button('Cancel'), findsOneWidget);
+        await page.tap('Now');
+        expect(page.sent.last, {'agentId': 'b', 'action': 'now', 'mayEnd': 0});
+        await page.close();
+      },
+    );
+
+    testWidgets(
+      'where its background commands would stop, it asks first, and Switch anyway lets them',
+      (tester) async {
+        final page = onPersonal(tester)
+          ..answer = const {
+            'error': 'REFUSED',
+            'why': 'commands',
+            'commands': 2,
+          };
+        await page.open(null);
+        await page.accountsOf();
+        await tester.tap(find.text('Work'));
+        await frames(tester);
+        expect(find.text('2 background commands will stop.'), findsOneWidget);
+        await tester.tap(find.text('Cancel'));
+        await frames(tester);
+        expect(page.sent, hasLength(1));
+        await page.accountsOf();
+        await tester.tap(find.text('Work'));
+        await frames(tester);
+        page.answer = const {'ok': true};
+        await tester.tap(find.text('Switch anyway'));
+        await frames(tester);
+        expect(page.sent.last, {'agentId': 'b', 'to': 'id-to', 'mayEnd': 2});
+        expect(page.sent, hasLength(3));
+        expect(find.byType(SnackBar), findsNothing);
+        await page.close();
+      },
+    );
+
+    for (final (answer, line) in <(Json, String?)>[
+      ({'error': 'REFUSED', 'why': 'draft'}, 'Send or clear your text first'),
+      (
+        {'error': 'REFUSED', 'why': 'two_panes'},
+        'This conversation is open somewhere else. Close it first.',
+      ),
+      (
+        {'error': 'REFUSED', 'why': 'other_copy'},
+        'Work already has another copy of this conversation',
+      ),
+      ({'error': 'NO_ACCOUNTS'}, "Couldn't switch the account. Try again."),
+      ({'error': 'UNSUPPORTED'}, null),
+      // It is there already, or its computer went: its frames tell.
+      ({'error': 'ALREADY_ON'}, null),
+      ({'error': 'UNREACHABLE'}, null),
+    ]) {
+      testWidgets('refused with ${answer['why'] ?? answer['error']}, says so', (
+        tester,
+      ) async {
+        final page = onPersonal(tester)..answer = answer;
+        await page.open(null);
+        await page.accountsOf();
+        await tester.tap(find.text('Work'));
+        await frames(tester);
+        if (answer['error'] == 'UNSUPPORTED') {
+          expect(find.textContaining('Update Harness on'), findsOneWidget);
+        } else if (line == null) {
+          expect(find.byType(SnackBar), findsNothing);
+        } else {
+          expect(find.text(line), findsOneWidget);
+        }
+        expect(page.sent, hasLength(1));
+        await page.close();
+      });
+    }
+
+    testWidgets("a Codex agent's Account opens Settings ▸ Accounts", (
+      tester,
+    ) async {
+      final page = _Page(tester, engine: 'codex')
+        ..accounts = {
+          'engines': [
+            {
+              'engine': 'codex',
+              'accounts': [
+                accountJson('id-from', name: 'Personal'),
+                accountJson('id-to', number: 1, name: 'Work'),
+              ],
+              'newAgents': 'id-from',
+            },
+          ],
+        }
+        ..on = 'id-from';
+      await page.open(null);
+      await page.accountsOf();
+      expect(find.byType(AccountsPage), findsOneWidget);
+      expect(page.sent, isEmpty);
+      await page.close();
+    });
+  });
 
   testWidgets(
     "the agent's account row fits a narrow phone at twice the text: the name and what is used, cut short",
