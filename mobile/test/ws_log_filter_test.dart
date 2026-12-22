@@ -52,6 +52,7 @@ void main() {
           'name': 'id-name',
         },
       ),
+      ('accounts_remove', {'id': 'id-acc'}),
       (
         'agent_created',
         {

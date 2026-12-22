@@ -9,6 +9,19 @@ import 'package:harness_mobile/accounts/accounts_controller.dart';
 import 'package:harness_mobile/accounts/accounts_models.dart';
 
 import 'account_fixture.dart' show Json, choiceState, namedChoice;
+import 'accounts_list_fixture.dart' show accountJson;
+
+/// `m`'s list of Claude Code's accounts: System default, [here] and those signed in elsewhere only.
+Json _list({List<Json> here = const [], List<Json> notHere = const []}) => {
+  'engines': [
+    {
+      'engine': 'claude',
+      'accounts': [accountJson('system'), ...here],
+      'newAgents': 'system',
+      'notHere': notHere,
+    },
+  ],
+};
 
 /// Computers that answer when the test says so.
 class _Fixture {
@@ -26,7 +39,7 @@ class _Fixture {
       },
       canAsk: (_) => online,
       nameOf: (_) => 'Mac Studio',
-      computers: () => const [],
+      computers: () => const ['m'],
     )..addListener(() => changes++);
     addTearDown(controller.dispose);
   }
@@ -47,6 +60,17 @@ class _Fixture {
     asked.last.answer.complete(reply);
     await pumpEventQueue();
   }
+
+  /// The last question of [type] that has no answer yet, answered.
+  Future<void> answerLast(String type, Json reply) async {
+    asked
+        .lastWhere((each) => each.type == type && !each.answer.isCompleted)
+        .answer
+        .complete(reply);
+    await pumpEventQueue();
+  }
+
+  int lists() => asked.where((each) => each.type == 'accounts_list').length;
 
   void frame(Json? state, {String machine = 'm', String agent = 'b'}) {
     final read = AgentAccountState.read(state);
@@ -188,6 +212,69 @@ void main() {
     }
     await pumpEventQueue();
     expect(f.changes, changes);
+  });
+
+  test("an account only another computer has is found for the limit's Sign in once a list has it", () async {
+    final f = _Fixture();
+    f.controller.open();
+    await f.answerLast('accounts_list', _list());
+    // Its choices name it, with no id: it has no folder on the agent's computer.
+    const offer = {
+      'show': 'choice',
+      'stop': 'stop-1',
+      'why': 'signed_out',
+      'from': 'system',
+    };
+    f.frame(offer);
+    await f.answerLast('accounts_choices', namedChoice(to: 'Team'));
+    expect((f.choice()!.to, f.choice()!.signsIn), ('Team', true));
+    final find = f.controller.signInOffered(f.choice()!)!;
+    // That list was read before its computer was told of the account.
+    expect(find(), isNull);
+    expect(f.lists(), 2);
+    await f.answerLast(
+      'accounts_list',
+      _list(
+        notHere: [
+          {
+            'key': 'team',
+            'number': 3,
+            'name': 'Team',
+            'computers': ['n'],
+          },
+        ],
+      ),
+    );
+    final asked = find()!;
+    expect(
+      (asked.machineId, asked.engine, asked.account.key),
+      ('m', AccountEngine.claude, 'team'),
+    );
+    // One that names an account of its own computer is no sign-in elsewhere.
+    f.frame({...offer, 'to': 'id-to'});
+    expect(f.controller.signInOffered(f.choice()!), isNull);
+  });
+
+  test('a refused switch to an account signed in since offers the switch, not a sign-in', () async {
+    final f = _Fixture();
+    f.controller.open();
+    await f.answerLast(
+      'accounts_list',
+      _list(here: [accountJson('id-to', number: 1, state: 'out')]),
+    );
+    f.frame({...choiceState, 'show': 'refused', 'why': 'signed_out'});
+    expect(f.choice()!.signsIn, isTrue);
+    unawaited(f.controller.refresh());
+    await f.answerLast(
+      'accounts_list',
+      _list(here: [accountJson('id-to', number: 1)]),
+    );
+    expect(f.choice()!.signsIn, isFalse);
+    // An offer is its computer's: it stands as a sign-in until the computer offers the switch.
+    f.frame({...choiceState, 'why': 'signed_out'});
+    expect(f.choice()!.signsIn, isTrue);
+    f.frame(choiceState);
+    expect(f.choice()!.signsIn, isFalse);
   });
 
   group('the person answers', () {
