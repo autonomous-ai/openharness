@@ -211,5 +211,12 @@ void main() {
     app.accounts.machineConnected('m');
     await tester.pump();
     expect(conns['m']!.payloadsOf('accounts_list'), hasLength(asked));
+
+    // Opened again within the minute: the list just read names its rows, and the computer is not asked again.
+    await tester.pumpWidget(_find(app));
+    await tester.pump();
+    await tester.pump();
+    expect(_lineOf(tester, 'alpha'), 'Mac Studio:site · Office');
+    expect(conns['m']!.payloadsOf('accounts_list'), hasLength(asked));
   });
 }

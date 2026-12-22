@@ -264,6 +264,27 @@ void main() {
       expect(f.reads('m'), 1);
     });
 
+    test('is read for Find no more than once a minute (#5901)', () async {
+      final f = _Fixture();
+      final find = Object();
+      f.controller.openForNames(find, 'm');
+      await f.answer('m', _list());
+      f.controller.closeFor(find);
+      // Opened again within the minute: the names it read are shown as they are.
+      f.now = _now.add(const Duration(seconds: 59));
+      f.controller.openForNames(find, 'm');
+      expect(f.reads('m'), 1);
+      expect(f.titles('m'), _titles);
+      f.controller.closeFor(find);
+      f.now = _now.add(const Duration(minutes: 1));
+      f.controller.openForNames(find, 'm');
+      expect(f.reads('m'), 2);
+      // A reconnect while it is open reads, as for every screen.
+      await f.answer('m', _list());
+      f.controller.machineConnected('m');
+      expect(f.reads('m'), 3);
+    });
+
     test('that could not be read says so, over the last one', () async {
       for (final reply in const [
         {'error': 'UNREACHABLE'},
