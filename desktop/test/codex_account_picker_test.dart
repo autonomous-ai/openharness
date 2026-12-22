@@ -1,0 +1,266 @@
+/// One Account picker for Codex (#5898): a computer's accounts by name, System default first, never a folder. The
+/// agent still starts in the picked account's folder, which that computer's folder list says by the account's id.
+library;
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:harness/auth/auth_session.dart';
+import 'package:harness/core/config.dart';
+import 'package:harness/core/engine_availability.dart';
+import 'package:harness/core/models.dart';
+import 'package:harness/core/project_folder.dart';
+import 'package:harness/state/app_state.dart';
+import 'package:harness/state/new_harness.dart';
+import 'package:harness/widgets/new_agent_dialog.dart';
+import 'package:harness/widgets/new_harness_form.dart';
+import 'package:harness/ws/ws_conn.dart';
+
+import 'support/agent_picker.dart';
+import 'support/launch_menu.dart';
+
+typedef _Json = Map<String, dynamic>;
+
+const _work = '/made/up/accounts/codex';
+
+class _Daemon extends WsConn {
+  _Daemon()
+    : super(
+        wsBaseUrl: 'ws://fixture.invalid',
+        autonomousEnv: 'test',
+        machineId: 'm',
+        accessTokenProvider: (_, _) async => '',
+        onAuthFailure: (_) {},
+        onEvent: (_) {},
+        onStatus: (_) {},
+      );
+
+  final created = <_Json>[];
+
+  @override
+  bool get isReady => true;
+
+  @override
+  Future<void> waitUntilReady({required Duration timeout}) async {}
+
+  @override
+  Future<_Json> request(
+    String type, {
+    _Json payload = const {},
+    Duration timeout = const Duration(seconds: 20),
+  }) async {
+    switch (type) {
+      case 'accounts_list' when payload['newAgents'] == true:
+        return {
+          'engines': [
+            {
+              'engine': 'codex',
+              'newAgents': 'codex-default',
+              'newAgentsHome': null,
+            },
+          ],
+        };
+      case 'accounts_list':
+        return {
+          'engines': [
+            {
+              'engine': 'codex',
+              'accounts': [
+                {
+                  'id': 'codex-default',
+                  'key': 'a',
+                  'state': 'in',
+                  'inUse': true,
+                },
+                {
+                  'id': 'codex-work',
+                  'key': 'b',
+                  'number': 1,
+                  'name': 'Work',
+                  'state': 'in',
+                },
+              ],
+              'newAgents': 'codex-default',
+            },
+          ],
+        };
+      // Folder labels unlike the accounts' names: what the rows say comes from the accounts. The last is a folder
+      // linked by hand, which is no account.
+      case 'codex_profiles_list':
+        return {
+          'profiles': [
+            {
+              'id': 'codex-default',
+              'path': '/made/up/.codex',
+              'label': '.codex',
+              'default': true,
+            },
+            {'id': 'codex-work', 'path': _work, 'label': 'codex'},
+            {'id': 'linked', 'path': '/made/up/linked', 'label': 'linked'},
+          ],
+        };
+      case 'engines_probe':
+        return {
+          'engines': [
+            {'engine': 'codex', 'installed': true, 'supportsCodexHome': true},
+          ],
+        };
+      case 'agent_create':
+        created.add({...payload});
+        return {
+          'creationId': payload['creationId'],
+          'state': 'created',
+          'agent': {
+            'id': 'made',
+            'name': 'Made',
+            'engine': payload['engine'],
+            'terminalAvailable': true,
+          },
+        };
+      case 'dsh_list':
+        return {'dsh': <Object?>[]};
+      case 'fs_list_dir':
+        return {'path': '/made/up', 'entries': <Object?>[]};
+    }
+    return const {};
+  }
+}
+
+class _App extends AppNotifier {
+  _App(_Daemon daemon)
+    : super(
+        config: AppConfig.dev,
+        authSession: AuthSession(),
+        configStore: null,
+        connectionForTest: (_) => daemon,
+      );
+
+  @override
+  Future<String> prepareLocalProjectFolder(
+    ProjectFolderRequest request, {
+    String label = 'harness',
+  }) async => '/made/up/project';
+}
+
+_App _app(_Daemon daemon) {
+  final app = _App(daemon)..hasNavigationRail = false;
+  app.gitProjectReaderForTest = (_, _) async => {'isGit': false};
+  const machine = Machine(
+    machineId: 'm',
+    name: 'Studio',
+    authMode: MachineAuthMode.remote,
+    status: 'online',
+  );
+  app.machines = [machine];
+  app.machineStates['m'] = MachineState(machine)
+    ..nodeOnline = true
+    ..localOnly = true
+    ..agentLoadStatus = AgentLoadStatus.loaded
+    ..connectionStatus = ConnectionStatus.connected
+    ..engines.replace(const [
+      EngineAvailability(
+        engine: 'codex',
+        installed: true,
+        supportsCodexHome: true,
+      ),
+    ]);
+  return app;
+}
+
+/// Nothing on screen is a folder, nor a way to link or refresh one.
+void _expectNoFolders() {
+  expect(find.textContaining('/made/up'), findsNothing);
+  expect(find.text('linked'), findsNothing);
+  expect(find.text('Link profile folder…'), findsNothing);
+  expect(find.text('Refresh profiles'), findsNothing);
+  expect(find.text('Add'), findsNothing);
+}
+
+void main() {
+  late _Daemon daemon;
+  late _App app;
+  setUp(() {
+    daemon = _Daemon();
+    app = _app(daemon);
+  });
+  tearDown(() => app.dispose());
+
+  testWidgets('New Harness picks a Codex account by its name', (tester) async {
+    final box = NewHarnessController(
+      app,
+      machineId: 'm',
+      engine: 'codex',
+      folder: '/work',
+    )..useDesktopChoices(true);
+    addTearDown(box.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: NewHarnessForm(
+            controller: box,
+            desktop: true,
+            onClose: () {},
+            onCreated: () {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await openLaunchRow(tester, 'profile');
+    await tester.pumpAndSettle();
+    _expectNoFolders();
+    expect(find.text('System default'), findsOneWidget);
+    expect(find.text('Work'), findsOneWidget);
+    expect(box.agentSettingsFor('codex').map((row) => row.title), [
+      'Permissions',
+      'Account',
+    ]);
+    await tester.tap(find.text('Work'));
+    await tester.pumpAndSettle();
+    expect(box.profileLabel, 'Work');
+    await startHarness(tester);
+    await tester.pumpAndSettle();
+    expect(daemon.created.single['codexHome'], _work);
+  });
+
+  testWidgets('New agent picks a Codex account by its name', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () => showNewAgentDialog(
+                context,
+                app,
+                'm',
+                source: 'machine_row',
+                initialFolder: '/work',
+              ),
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    await chooseAgent(tester, 'codex');
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const Key('new-agent-advanced')));
+    await tester.tap(find.byKey(const Key('new-agent-advanced')));
+    await tester.pumpAndSettle();
+    final field = find.byKey(const Key('new-agent-codex-account-field'));
+    expect(find.text('Account: System default'), findsOneWidget);
+    await tester.ensureVisible(field);
+    await tester.tap(field);
+    await tester.pumpAndSettle();
+    expect(find.text('System default'), findsWidgets);
+    expect(find.text('Work'), findsOneWidget);
+    _expectNoFolders();
+    await tester.tap(find.text('Work'));
+    await tester.pumpAndSettle();
+    expect(find.text('Account: Work'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('create-agent-submit')));
+    await tester.pumpAndSettle();
+    expect(daemon.created.single['codexHome'], _work);
+  });
+}
