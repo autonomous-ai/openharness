@@ -178,6 +178,25 @@ void main() {
       }
     });
 
+    test('moves every folder the CLI and its agents are pointed at', () {
+      const names = [
+        'HARNESS_AUTH_DIR',
+        'ADAPTER_RUNTIME_DIR',
+        'ADAPTER_CLI_DIR',
+        'HARNESS_BIN_DIR',
+        'CLAUDE_CONFIG_DIR',
+        'CLAUDE_PROJECTS_DIR',
+        'XDG_RUNTIME_DIR',
+      ];
+      final environment = testHomeEnvironment(home, {
+        'HOME': person,
+        for (final name in names) name: p.join(root, 'srv', name),
+      });
+      for (final name in names) {
+        expect(p.isWithin(home, environment[name]!), isTrue, reason: name);
+      }
+    });
+
     test('answers as the process environment does', () {
       final windows = testHomeEnvironment(home, {
         'USERPROFILE': person,
