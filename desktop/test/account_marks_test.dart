@@ -4,7 +4,6 @@ library;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/core/home_dir.dart';
-import 'package:harness/state/app_state.dart';
 import 'package:harness/terminal/terminal_binary.dart';
 
 import 'agent_change_test.dart' show ProfileConnection, fixture;
