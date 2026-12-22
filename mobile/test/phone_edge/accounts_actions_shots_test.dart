@@ -472,6 +472,23 @@ void main() {
             reason: '$name: $text',
           );
         }
+        Rect drawn(Finder finder) => tester.getRect(
+          find.descendant(
+            of: find.byKey(const ValueKey('accounts-m-claude')),
+            matching: finder,
+          ),
+        );
+        final engine = drawn(find.text('Claude Code'));
+        final moving = drawn(find.text('Moving 3 agents'));
+        // Wrapped under the name, what was at its end starts where the name does.
+        if (moving.top >= engine.bottom) {
+          expect(moving.left, engine.left, reason: name);
+          expect(
+            drawn(find.widgetWithText(OutlinedButton, 'Add account')).left,
+            engine.left,
+            reason: name,
+          );
+        }
         if (shots != null) await _shot(tester, name, brightness);
         await tester.pumpWidget(const SizedBox());
         await frames(tester);
