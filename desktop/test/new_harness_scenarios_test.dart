@@ -39,7 +39,6 @@ class _Connection extends WsConn {
   Completer<Map<String, dynamic>>? starting;
   var failStart = false;
   var loseReply = false;
-  var profileReads = 0;
   @override
   Future<Map<String, dynamic>> request(
     String type, {
@@ -66,7 +65,6 @@ class _Connection extends WsConn {
           ],
         };
       case 'codex_profiles_list':
-        profileReads++;
         return {
           'profiles': [
             {'path': '/profiles/work', 'label': 'Work'},
@@ -127,7 +125,7 @@ class _Scenario {
   late final AppNotifier app;
   late final NewHarnessController box;
   final connections = <String, _Connection>{};
-  int closes = 0, creates = 0, stores = 0, links = 0;
+  int closes = 0, creates = 0, stores = 0;
 }
 
 Future<_Scenario> _mount(
@@ -178,7 +176,6 @@ Future<_Scenario> _mount(
             onClose: () => scenario.closes++,
             onCreated: () => scenario.creates++,
             onStore: () => scenario.stores++,
-            onLinkProfile: () => scenario.links++,
             onBrowse: () => onBrowse?.call(scenario),
           ),
         ),
@@ -809,27 +806,15 @@ void main() {
     },
   );
 
-  testWidgets(
-    'Store, profile linking and profile refresh are reachable by pointer',
-    (tester) async {
-      final scenario = await _mount(tester);
-      await openLaunchRow(tester, 'harness');
-      await typeHarnessQuery(tester, 'nothing-installed-with-this-name');
-      await tester.tap(_option(NewHarnessController.storeId));
-      await tester.pump();
-      expect(scenario.stores, 1);
-      await openLaunchRow(tester, 'profile');
-      await tester.tap(_option(NewHarnessController.linkProfileId));
-      await tester.pump();
-      expect(scenario.links, 1);
-      final connection = scenario.connections['m']!;
-      final reads = connection.profileReads;
-      await tester.tap(_option(NewHarnessController.refreshProfilesId));
-      await tester.pumpAndSettle();
-      expect(connection.profileReads, reads + 1);
-      expect(scenario.creates, 0);
-    },
-  );
+  testWidgets('Store is reachable by pointer', (tester) async {
+    final scenario = await _mount(tester);
+    await openLaunchRow(tester, 'harness');
+    await typeHarnessQuery(tester, 'nothing-installed-with-this-name');
+    await tester.tap(_option(NewHarnessController.storeId));
+    await tester.pump();
+    expect(scenario.stores, 1);
+    expect(scenario.creates, 0);
+  });
 
   testWidgets('an empty clone prompt validates without starting', (
     tester,

@@ -41,7 +41,7 @@ class KeyboardLesson {
     'swarm.new' => '[work]  [new tab]\nFind a harness, or create one',
     'agent.open' => '# Projects\nChoose a project to see its harnesses.',
     'agent.add' => '[harness 1] │ [harness 2]\nBoth harnesses share this tab.',
-    'agent.new' => 'Codex · This Mac · payments\nHarness anything (optional)\nNew harness is selected. Return starts with these settings; Tab reaches each control. Model, approvals, and Codex profile are below the message.',
+    'agent.new' => 'Codex · This Mac · payments\nHarness anything (optional)\nNew harness is selected. Return starts with these settings; Tab reaches each control. Model, approvals, and account are below the message.',
     'pane.zoom' => '[harness 2 — full workspace]\nPress the same key to restore the other panes.',
     'pane.close' => '[harness 1]\nClosing the last view saves idle work to disk. Working sessions ask when to stop.',
     'swarm.close' => '[previous tab]\nIdle sessions are saved and closed. Working sessions ask when to stop.',

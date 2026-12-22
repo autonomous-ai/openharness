@@ -20,8 +20,8 @@ explains the operation. Existing branches and worktrees retain their branch name
 The model control retains the provider/subscription picker and shared models.
 Per-agent model selection stays in the agent's own UI. Model, Approvals, Account,
 Worktree, and Branch remain on one row; narrow windows scroll horizontally
-instead of wrapping settings onto another line. Named accounts are currently
-Codex-only; an unnamed account reads **Default account**. Fresh forms and recovered
+instead of wrapping settings onto another line. Account is Codex-only and lists
+**System default** first, then each added account by its name. Fresh forms and recovered
 launches focus the prompt. Terminal, which takes no task, focuses New Harness. In the message,
 Enter submits and Shift-Enter inserts a newline, respecting composition and the
 active keymap. Tab/Shift-Tab traverse the visible controls. Arrow keys navigate
@@ -106,8 +106,8 @@ confirmation dialog is shown. Failed saves do not start a replacement; uncertain
 creation replies retain one receipt for retry.
 
 Explicit entry choices and pending receipts win over remembered defaults. A
-remembered agent, package, project, or profile that is unavailable requires an
-explicit replacement. A package requested explicitly keeps its identity. Packages
+remembered agent, package, or project, or a recovered launch's account, that is
+unavailable requires an explicit replacement. A package requested explicitly keeps its identity. Packages
 offered by the machine can install when started; the dialog narrates installation and
 failure details. Another agent or project machine clears that narration.
 Machine changes re-evaluate compatibility and never silently substitute at
@@ -115,8 +115,8 @@ launch. The installed package's compatibility takes precedence over a newer
 catalog listing.
 
 The existing local state store remembers one global **last successful launch**:
-agent and specialized harness, model route, approvals, and account/profile.
-A profile path is only reusable on its original machine. Worktree is a global
+agent and specialized harness, model route, and approvals. The account is never
+remembered: each form starts on the one new agents use. Worktree is a global
 choice from the last successful Git launch; plain folders leave that choice alone.
 Choosing options, cancelling, or a failed start never changes these defaults.
 A confirmed start saves them even when creation has already replaced the form.
@@ -341,7 +341,7 @@ coverage gate; branch coverage and the native fixtures provide additional eviden
 not a guarantee about every possible external machine or agent failure.
 
 - `test/new_harness_controller_edges_test.dart`: late discovery, unavailable
-  main, conflicting worktrees, profile validation/link errors, stale choices,
+  main, conflicting worktrees, account validation/link errors, stale choices,
   generated-name collisions, bounded folder caches, and lost creation receipts.
 - `test/new_harness_scenarios_test.dart`: keyboard and pointer parity, Unicode
   editing and composition, unavailable replacements, long errors, small windows,
