@@ -22,12 +22,24 @@ The product owner's rule (2026-12-22): an agent whose account is gone goes back 
     `1 conversation stays in Work's folder.`
 - **Running agents are moved by the existing switch** to System default, the same path as a tap
   (`accounts_switch` → `pick` → the switcher). Then the account goes.
+  - **Background commands never hold it** (the product owner, 2026-12-23). Remove reads each idle agent's background
+    commands and lets its switch end those, as Move all does (#5820): the count goes as `mayEnd` to the check and to the
+    switch. The switch's own message tells the agent to start them again (#5926); Remove writes none of its own.
   - Remove first checks each one before anything changes. If any can't go now, Remove changes nothing and names each
     one with its reason:
     - its turn is running: `<agent> is working. Try when it's done.`;
-    - unsent text, background commands, open in two panes;
+    - unsent text, open in two panes;
+    - a background command started after Remove read them: the switch refuses it, and Remove names the agent with
+      the switch's count rather than wait;
     - System default signed out or at its limit, with when it resets.
-  - Each named agent has a `Switch` that sends the same switch to System default. It never ends background commands.
+  - Each named agent has a `Switch` that sends the same switch to System default. That one ends no background command.
+- **The copy.** Remove's question adds Move all's line, `Background commands stop; each agent is told to start them
+  again.`, where the account lists running agents (#5820's `agents`). With none, or a Harness too old to list them,
+  the line is left out. A refusal's title is a count, `Work is in use by 2 agents.`, as each agent is named on its own
+  line under it.
+- **The phone does what the Desktop does** (rule 14): the same question and line, the held rows with `Switch` to
+  System default's id, the `AGENT_STAYS` refusal read by name, and the stays line under the engine's rows. Its own
+  dialog (`confirmPhoneAction`) and rows, with the Desktop's words.
 - **A home that is no longer listed comes back on System default.** At resume, restart and restore, `inItsHome` asks
   `listedHomeOr(engine, home)` (`lib/claudeHomes.ts`). It returns the home if this computer lists it for that engine,
   and the folder still exists; otherwise it returns none. The conversation is looked up under System default. When it
@@ -79,7 +91,7 @@ Reviewed revision: the PR's head. Reviewer: the item's reviewers. Each line: ans
 4. **Scale:** a person has a few accounts and tens of agents. At 10x (hundreds of stopped records on one account),
    Remove takes several calls; the log's counts show it first.
 5. **Compatibility:**
-   - An older Desktop reads `AGENT_STAYS` as "Couldn't remove", and still reads `IN_USE` as today.
+   - An older Desktop or phone reads `AGENT_STAYS` as "Couldn't remove", and still reads `IN_USE` as today.
    - Every reader of `claudeHome`/`codexHome`/`transcriptPath` already takes none as System default.
 6. **Migration and rollback:**
    - No new field.

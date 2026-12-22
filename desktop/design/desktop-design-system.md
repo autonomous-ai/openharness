@@ -690,9 +690,12 @@ can't catch: `Couldn't sign in to Codex from this phone. Sign in on
 in-app browser, and its redirect is caught on the phone, only with the page's
 own `state`, or the sign-in goes by a code. Leaving the sheet by its veil, a
 drag down or back is Cancel, except while it finishes. `Remove…` asks
-(`confirmPhoneAction`) and the question stays open while it works:
+(`confirmPhoneAction`), with the Desktop's words and its background commands line, and the
+question stays open while it works:
 `Removing…` with `Close`, then gone, or the refusal in red in it with
-`Remove` to press again. Codex's `Sign in again` asks first (`This signs
+`Remove` to press again. Under a refusal, each agent that holds it is a row of its own, with
+the Desktop's line and `Switch` (`Switching…` once pressed); what a removal left in the
+account's folder is a quiet line under the engine's rows, as on the Desktop. Codex's `Sign in again` asks first (`This signs
 <name> out until you finish.`), its mark and `Sign in` in the accent: it is no
 danger. A question taller than the screen, at the largest text, scrolls.
 
@@ -1403,15 +1406,18 @@ the left drags into order. One alone has no grip, nor do rows a search found. �
 `Use`, for new agents on that computer, where the account isn't in use and could
 be, `Rename`, `Pause`, `Sign in again`, `Move up` and `Move down`, which order as the drag
 does, each only where the account can go that way and neither in a search, and, in
-red, `Remove…`, which asks first. Remove takes the account's agents to System default
+red, `Remove…`, which asks first. Where agents run on the account, its question adds
+Move all's line: `Background commands stop; each agent is told to start them again.`
+Remove takes the account's agents to System default
 first, each in its own conversation: a stopped one by what was saved of it, a running
-one as a switch picked by name. Running ones that can't go now keep the account: the
-dialog says so in red under its text (`Work is in use by Docs and 1 more.`), and
+one as a switch picked by name, which ends its background commands as Move all does. Running ones that can't go now keep the account: the
+dialog says so in red under its text, with a count (`Work is in use by 2 agents.`), and
 under it each of them on a row of its own, with why (`Docs is working. Try when it's
-done.`, `System default is signed out.`, or `Docs:` and the switch's own line, with
+done.`, `System default is signed out.`, `Docs has 1 background command running.` for one
+started since Remove asked, or `Docs:` and the switch's own line, with
 when System default's limit resets as the account lines say it) and
 `Switch`, the pane's own switch to System default, which turns to `Switching…`; none
-while System default is signed out. Its background commands are never ended for it,
+while System default is signed out. That `Switch` ends no background command,
 and a turn that runs is waited for. The agent's row says the rest; `Remove` is
 pressed again once they are off it. A stopped one never keeps it: one whose
 conversation can't go stays in the account's folder, and once it is removed a quiet line
