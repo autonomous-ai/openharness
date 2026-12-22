@@ -8,13 +8,17 @@ import 'accounts_models.dart';
 /// The account new agents start on.
 const kActive = 'Active';
 const kRename = 'Rename', kMoveUp = 'Move up', kMoveDown = 'Move down';
+const kPause = 'Pause', kResume = 'Resume', kPaused = 'Paused';
+
+/// A stopped agent's line where only paused accounts are left.
+const kOthersPaused = 'Others are paused';
 const kAccountName = 'Account name';
 const kNameTooLong = 'Use at most $kNameMax characters.';
 
 /// The account's automatic switch (the Desktop's `switch_toggle.dart` and `experimental_features.dart`).
 const kSwitchAccounts = 'Switch accounts automatically';
 const kSwitchAccountsLine =
-    'At a usage limit, agents move to the next account in this order and carry on.';
+    'At a usage limit, agents move to the account whose limit resets soonest, and carry on.';
 const kSwitchWarning =
     'The labs may treat this as avoiding their limits and lock the account.';
 const kBeta = 'Beta', kRefresh = 'Refresh';
@@ -75,6 +79,33 @@ String accountTitle(EngineAccount account) {
 String accountName(EngineAccount account) => account.isDefault
     ? kSystemDefault
     : _accountName(account.name, account.number);
+
+/// The account an agent of [engine] on [machineId] runs on, by its folder [home], as a row about the agent names it. Null
+/// where [accounts], that computer's of [engine], are fewer than two: nobody needs one named then. No folder, or one that
+/// is no listed account's (it was removed), is System default's: where such an agent goes back to (#5895).
+String? agentAccountLabel(
+  List<EngineAccount> accounts,
+  String machineId,
+  AccountEngine engine,
+  String? home,
+) {
+  if (accounts.length < 2) return null;
+  final id = home == null ? null : _folderId(machineId, engine, home);
+  final account = accounts.where((each) => each.id == id).firstOrNull;
+  return account == null ? kSystemDefault : accountName(account);
+}
+
+/// Each folder's account id, hashed once: a catalog of thousands of agents has a few folders among them, and a hash for
+/// each row tripled its rebuild. At most [_folderIdsKept].
+final _folderIds = <(String, AccountEngine, String), String>{};
+const _folderIdsKept = 256;
+
+String _folderId(String machineId, AccountEngine engine, String home) {
+  final key = (machineId, engine, home);
+  if (_folderIds[key] case final id?) return id;
+  if (_folderIds.length >= _folderIdsKept) _folderIds.clear();
+  return _folderIds[key] = swarmProfileId(machineId, engine.name, home);
+}
 
 String elsewhereName(AccountElsewhere account) =>
     _accountName(account.name, account.number);
@@ -137,7 +168,7 @@ String? usageLine(EngineAccount account, AccountUsage? usage, DateTime now) {
 
 String useOnLabel(String computer) => 'Use on $computer';
 
-/// Why a rename, a move or a pick was not kept.
+/// Why a rename, a Pause, a move or a pick was not kept.
 String changeError(String computer) =>
     "Couldn't change it on $computer. Try again.";
 
@@ -239,6 +270,10 @@ String? agentAccountLine(
       limit,
       if (state.commands > 0) _commandsLine(state.commands),
     ].join(' · '),
+    AgentAccountShow.none when state.paused => [
+      limit,
+      kOthersPaused,
+    ].join(' · '),
     AgentAccountShow.none => [
       _everyLimited(engine),
       if (reset != null)
@@ -298,6 +333,7 @@ String? switchWhyLine(
       '$first keeps its history on another disk. Still on ${from ?? 'this account'}.',
     // Its history is linked at the next try.
     SwitchWhy.notReady => "$first isn't ready yet. Try again.",
+    SwitchWhy.paused => '$first is paused',
   };
 }
 

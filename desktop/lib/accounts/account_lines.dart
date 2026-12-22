@@ -1,6 +1,7 @@
 /// Every word the app says about an account (docs/plans/2026-12-18-account-switch-plan.md, "Copy, exact").
 library;
 
+import '../usage/usage_account_key.dart';
 import '../usage/usage_window.dart';
 import 'accounts_models.dart';
 
@@ -18,6 +19,12 @@ const kSwitchPane = 'Switch this pane';
 const kSwitchAnyway = 'Switch anyway';
 const kOwnAccount = 'Its own account';
 const kRename = 'Rename';
+const kPause = 'Pause';
+const kResume = 'Resume';
+const kPaused = 'Paused';
+
+/// Why a stopped agent's row offers no account: the others are paused, not at their limit.
+const kOthersPaused = 'Others are paused';
 const kMoveUp = 'Move up';
 const kMoveDown = 'Move down';
 const kSignInAgain = 'Sign in again';
@@ -61,6 +68,33 @@ String elsewhereTitle(AccountElsewhere account) =>
 /// An account as another line names it: never by an email.
 String accountName(EngineAccount account) =>
     account.isDefault ? kSystemDefault : _name(account.name, account.number);
+
+/// The account an agent of [engine] on [machineId] runs on, by its folder [home], as a row about the agent names it. Null
+/// where [accounts], that computer's of [engine], are fewer than two: nobody needs one named then. No folder, or one that
+/// is no listed account's (it was removed), is System default's: where such an agent goes back to (#5895).
+String? agentAccountLabel(
+  List<EngineAccount> accounts,
+  String machineId,
+  AccountEngine engine,
+  String? home,
+) {
+  if (accounts.length < 2) return null;
+  final id = home == null ? null : _folderId(machineId, engine, home);
+  final account = accounts.where((each) => each.id == id).firstOrNull;
+  return account == null ? kSystemDefault : accountName(account);
+}
+
+/// Each folder's account id, hashed once: a catalog of thousands of agents has a few folders among them, and a hash for
+/// each row tripled its rebuild. At most [_folderIdsKept].
+final _folderIds = <(String, AccountEngine, String), String>{};
+const _folderIdsKept = 256;
+
+String _folderId(String machineId, AccountEngine engine, String home) {
+  final key = (machineId, engine, home);
+  if (_folderIds[key] case final id?) return id;
+  if (_folderIds.length >= _folderIdsKept) _folderIds.clear();
+  return _folderIds[key] = swarmProfileId(machineId, engine.name, home);
+}
 
 String _title(String? name, int? number) {
   final said = _name(name, number);
@@ -243,6 +277,12 @@ String updateError(Map<String, dynamic> answer, String computer) =>
       _ => _computerError(answer, computer) ?? "Couldn't save that. Try again.",
     };
 
+/// Why a Pause or a Resume was not kept: a computer whose Harness is older takes neither.
+String pauseError(Map<String, dynamic> answer, String computer) =>
+    answer['error'] == 'INVALID_REQUEST'
+    ? updateLine(computer)
+    : updateError(answer, computer);
+
 String? _computerError(Map<String, dynamic> answer, String computer) =>
     switch (answer['error']) {
       'UNREACHABLE' => unreachableLine(computer),
@@ -317,6 +357,10 @@ String? agentAccountLine(
       limit,
       if (state.commands > 0) _commandsLine(state.commands),
     ].join(' · '),
+    AgentAccountShow.none when state.paused => [
+      limit,
+      kOthersPaused,
+    ].join(' · '),
     AgentAccountShow.none => [
       _everyLimited(engine),
       if (reset != null)
@@ -376,12 +420,15 @@ String? switchWhyLine(
       '$first keeps its history on another disk. Still on ${from ?? 'this account'}.',
     // Its history is linked at the next try.
     SwitchWhy.notReady => "$first isn't ready yet. Try again.",
+    SwitchWhy.paused => '$first is paused',
   };
 }
 
 /// What Needs you says of an agent at a limit that has no answer yet: the same through a switch that was not made.
 String limitNeed(AccountChoice? choice) =>
-    choice != null && choice.state.show == AgentAccountShow.none
+    choice != null &&
+        choice.state.show == AgentAccountShow.none &&
+        !choice.state.paused
     ? _everyLimited(choice.engine)
     : _hitLimit(
         choice != null && choice.state.isAlone

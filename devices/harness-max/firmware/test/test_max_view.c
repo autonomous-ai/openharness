@@ -2935,6 +2935,31 @@ static ht_need_t row_of(const char *id, const char *agent_id, const char *name, 
 
 // The card over a model holding R[0..count) with `total`, its page R[index], linked, with no Talk notice. The model is
 // built by hand (the view reads it and never the feed); the agents it holds are the test's, set before.
+// The card's corner (#5973): the one SemiBold 30 run on the name's row, its right edge at x 1540: the age, and k/N
+// after a middle dot with two rows or more.
+static const ht_run_t *corner_run(void)
+{
+    const ht_run_t *found = NULL;
+    for (int i = 0; i < s.count; i++) {
+        const ht_run_t *t = &s.runs[i];
+        if (t->pro_font != &mx_sb_30 || t->y != 34) continue;
+        CHECK(found == NULL);
+        found = t;
+    }
+    CHECK(found != NULL && found->x + found->w == 1540 && found->fg == ht_rgb(DIM));
+    return found;
+}
+
+// Whether the corner ends with k/N (" · k/N").
+static bool corner_kn(const char *kn)
+{
+    const ht_run_t *c = corner_run();
+    char tail[24];
+    snprintf(tail, sizeof tail, " \xc2\xb7 %s", kn);
+    const size_t n = strlen(c->text), k = strlen(tail);
+    return n > k && !strcmp(c->text + n - k, tail);
+}
+
 static void card_screen(int count, int index)
 {
     pod_model_needs_on(&m, false, false);   // a fresh list: no send, Again, line or text left from the last check
@@ -3104,8 +3129,8 @@ static void test_card_two_buttons(void)
     CHECK(hits.kind == MAX_SCREEN_CARD && hits.band_x0 == 0 && hits.band_x1 == 1920);
     CHECK(hits.letter_lines == 1);
 
-    // No k/N for one row.
-    for (int i = 0; i < s.count; i++) CHECK(s.runs[i].pro_font != &mx_sb_30);
+    // No k/N for one row: the age alone (#5973).
+    CHECK(strchr(corner_run()->text, '/') == NULL);
 
     // The name in the header (a1 is not held: no logo, so the name from x 280, and no app's name after it), and the
     // letter from y 104.
@@ -3414,7 +3439,8 @@ static void test_card_proceeding(void)
     check_card_hit(3, MAX_HIT_NEED_OPEN, HIT_X, 0, HIT_W, 344, "n5");
 }
 
-// k/N at the name row's end (#5921): SemiBold 30, dim, right-aligned to x 1540 on y 34; the name runs up to it.
+// k/N at the name row's end (#5921), after the age and a middle dot (#5973): SemiBold 30, dim, right-aligned to x 1540 on
+// y 34; the name runs up to them.
 static void test_card_total(void)
 {
     fresh();
@@ -3426,8 +3452,7 @@ static void test_card_total(void)
     }
     card_screen(3, 1);
     draw_card(NOW);
-    const ht_run_t *kn = text_at(&mx_sb_30, "2/3", 1540 - ht_pro_width(&mx_sb_30, "2/3"), 34);
-    CHECK(kn != NULL && kn->fg == ht_rgb(DIM));
+    CHECK(corner_kn("2/3"));   // after the age (#5973)
     check_reply_hit(1, "r1");
     // The last of the most it holds, which is all a swipe reaches (#5826).
     for (int i = 0; i < HT_NEEDS_MAX; i++) {
@@ -3437,8 +3462,7 @@ static void test_card_total(void)
     }
     card_screen(HT_NEEDS_MAX, HT_NEEDS_MAX - 1);
     draw_card(NOW);
-    const int w = ht_pro_width(&mx_sb_30, "20/20");
-    CHECK(text_at(&mx_sb_30, "20/20", 1540 - w, 34) != NULL);
+    CHECK(corner_kn("20/20"));
     // A long name stops 40 px short of it (no logo: from x 280).
     memset(R[HT_NEEDS_MAX - 1].name, 'W', sizeof R[0].name - 1);
     R[HT_NEEDS_MAX - 1].name[sizeof R[0].name - 1] = 0;
@@ -3446,11 +3470,55 @@ static void test_card_total(void)
     draw_card(NOW);
     const ht_run_t *names[2];
     CHECK(runs_of(&mx_sb_44, names, 2) == 1 && names[0]->x == 280 && ends_with_dots(names[0]->text));
-    CHECK(names[0]->x + names[0]->w <= 1540 - w - 40);
-    // One row: none, and the name runs to x 1540.
+    CHECK(names[0]->x + names[0]->w <= corner_run()->x - 40);
+    // One row: no k/N, the age alone.
     card_screen(1, 0);
     draw_card(NOW);
-    for (int i = 0; i < s.count; i++) CHECK(s.runs[i].pro_font != &mx_sb_30);
+    CHECK(strchr(corner_run()->text, '/') == NULL);
+}
+
+// How long ago its agent asked (#5973), in the Pro's words (pod_fmt_age, as ph_need.c's): SemiBold 30, dim, at the name
+// row's end, right-aligned to x 1540 on y 34, before k/N with a middle dot when there are two or more; the name stops
+// 40 px short of it. The card wakes when the words next change.
+static void test_card_age(void)
+{
+    fresh();
+    R[0] = row_of("n1", "a1", "fix-login", "cursor", HT_NEED_VOICE, HT_NEED_CARD, "Orca", "A question");
+    static const struct { uint32_t age_s; const char *words; } ages[] = {
+        {0, "now"}, {59, "now"}, {120, "2m"}, {7200, "2h"}, {3 * 86400, "3d"}};
+    for (size_t i = 0; i < sizeof ages / sizeof ages[0]; i++) {
+        R[0].age_s = ages[i].age_s;
+        card_screen(1, 0);
+        draw_card(1000);   // the list came at 1000: the age is the daemon's
+        const int w = ht_pro_width(&mx_sb_30, ages[i].words);
+        const ht_run_t *age = text_at(&mx_sb_30, ages[i].words, 1540 - w, 34);
+        CHECK(age != NULL && age->fg == ht_rgb(DIM));
+    }
+    // It runs on from the list's age: 2m and 61 s later, 3m. A Cursor row has no pet, so only the age wakes the card:
+    // at the next whole minute.
+    R[0].age_s = 120;
+    card_screen(1, 0);
+    CHECK(draw_card(1000 + 61000) == 59000);
+    CHECK(text_at(&mx_sb_30, "3m", 1540 - ht_pro_width(&mx_sb_30, "3m"), 34) != NULL);
+    // A long name stops 40 px short of it.
+    memset(R[0].name, 'W', sizeof R[0].name - 1);
+    R[0].name[sizeof R[0].name - 1] = 0;
+    card_screen(1, 0);
+    draw_card(1000);
+    const ht_run_t *names[2];
+    CHECK(runs_of(&mx_sb_44, names, 2) == 1 && ends_with_dots(names[0]->text));
+    CHECK(names[0]->x + names[0]->w <= 1540 - ht_pro_width(&mx_sb_30, "2m") - 40);
+
+    // Two rows: the age, a middle dot and k/N, one run.
+    R[1] = row_of("n2", "a2", "api-client", "cursor", HT_NEED_VOICE, HT_NEED_CARD, "Orca", "Another");
+    R[1].age_s = 7200;
+    card_screen(2, 1);
+    draw_card(1000);
+    const int w = ht_pro_width(&mx_sb_30, "2h \xc2\xb7 2/2");
+    const ht_run_t *corner = text_at(&mx_sb_30, "2h \xc2\xb7 2/2", 1540 - w, 34);
+    CHECK(corner != NULL && corner->fg == ht_rgb(DIM));
+    const ht_run_t *small[2];
+    CHECK(runs_of(&mx_sb_30, small, 2) == 1);
 }
 
 static void page_rows(void)
@@ -3901,7 +3969,7 @@ static void test_card_run_budget(void)
     draw_card(NOW);
     const int lines = hits.letter_lines, end = lines * PITCH - L_WIN_LINE;
     CHECK(lines > 5 && lines <= HT_NEEDS_TEXT_LINES && end > 0);
-    CHECK(text_run(&mx_sb_30, "1/3") != NULL && text_run(&BTN_FONT, "Reply") && text_run(&BTN_FONT, "Clarify"));
+    CHECK(corner_kn("1/3") && text_run(&BTN_FONT, "Reply") && text_run(&BTN_FONT, "Clarify"));
     for (int scroll = 0; scroll <= end + 11; scroll += 12) {
         m.needs.row[0].scroll = (uint16_t)scroll;
         hits.n = 0;
@@ -3920,15 +3988,16 @@ static void test_card_next_ms(void)
     card_screen(1, 0);
     const uint32_t next = draw_card(NOW);
     CHECK(next == pod_pet_next_beat_ms("claude", POD_SCENE_ASK, NOW, 0) && next < UINT32_MAX && next >= 1);
-    // An engine with no pet (Cursor's logo): nothing on the card moves.
+    // An engine with no pet (Cursor's logo): only the age moves, at its next whole minute (#5973). The list came at
+    // 1000, so at NOW it is 999 s old: 16m, 17m in 21 s.
     pod_copy_str(R[0].engine, sizeof R[0].engine, "cursor");
     card_screen(1, 0);
-    CHECK(draw_card(NOW) == UINT32_MAX);
-    // But the end of its Reply's notice.
+    CHECK(draw_card(NOW) == 21000);
+    // And the end of its Reply's notice.
     pod_copy_str(talk.reply, sizeof talk.reply, "n1");
     max_talk_notice(&talk, "Can't talk right now", NOW - 1000);
     CHECK(draw_card(NOW) == 2000);
-    CHECK(draw_card(NOW + 2000) == UINT32_MAX);
+    CHECK(draw_card(NOW + 2000) == 19000);
 }
 
 // ---- the bell, the toast, Talk's header and a needing cell (v5's toast, talking and empty-agents frames, the
@@ -5225,6 +5294,7 @@ int main(int argc, char **argv)
     test_card_menu_copy_fits();
     test_card_proceeding();
     test_card_total();
+    test_card_age();
     test_card_line();
     test_card_talk_notice();
     test_card_again_sending();

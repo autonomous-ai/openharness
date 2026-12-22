@@ -28,7 +28,8 @@ mode.
   `unswept` where what the run started may still run, so no check ran). A judge's `timeout` or `serving_substitution`
   has no `reason` and stops nothing.
 - **A probe's `failure`** is any word of `unlisted`, or `network`, `model`, `sandbox`, `timeout`, `error`,
-  `stock unknown`, or the class of what stopped the pass.
+  `stock unknown`, or the class of what stopped the pass. `login_rejected` may also be a probe that ran once more: the
+  next row of its condition is that run's.
 - **The close table** has counts of every split and no gate.
 - **The async table** (in [narrative.md](narrative.md)) counts turn 1's calls of the two stock tools that write to the
   person and wait for nothing, those Codex took: one it refused showed nobody anything. A need run is in one of four

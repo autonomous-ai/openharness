@@ -1573,15 +1573,17 @@ static uint32_t card(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms,
     pod_model_need_who(m, row, &who, &engine);
     next = min_u32(next, pet_at(s, engine, POD_SCENE_ASK, CARD_PET_X, CARD_FEET, PET_SIDE, CARD_PET_ROOM, PET_ZOOM8,
                                 now_ms));
-    // k/N at the name row's end, over the rows held, which are all a swipe reaches (#5826); the name runs up to it.
-    int corner_x = COLUMN_X;
-    if (n->count >= 2) {
-        char kn[24];
-        snprintf(kn, sizeof kn, "%d/%d", n->index + 1, n->count);
-        const int w = ht_pro_width(&mx_sb_30, kn);
-        corner_x = CARD_ROW_RIGHT - w;
-        ht_pro_text(s, corner_x, KN_Y, w, &mx_sb_30, ht_rgb(DIM), kn);
-    }
+    // At the name row's end: how long ago its agent asked, in the Pro's words (#5973, ph_need.c's pod_fmt_age), then k/N
+    // over the rows held, which are all a swipe reaches (#5826). The name runs up to them; the card wakes when the age's
+    // words next change.
+    const uint64_t age_ms = ht_need_age_ms(row, now_ms);
+    char corner[32];
+    pod_fmt_age(corner, sizeof corner, (uint32_t)(age_ms / 1000));
+    const size_t used = strlen(corner);
+    if (n->count >= 2) snprintf(corner + used, sizeof corner - used, " " MID " %d/%d", n->index + 1, n->count);
+    const int corner_w = ht_pro_width(&mx_sb_30, corner), corner_x = CARD_ROW_RIGHT - corner_w;
+    ht_pro_text(s, corner_x, KN_Y, corner_w, &mx_sb_30, ht_rgb(DIM), corner);
+    next = min_u32(next, pod_age_next_ms(age_ms));
     // The held agent's host gives the logo; a row whose agent is not listed has none.
     const pod_agent_t *a = pod_model_find(m, row->agent);
     header(s, a ? a->host : NULL, who, corner_x);

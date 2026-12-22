@@ -303,6 +303,7 @@
     "evals/dial-skill/scenarios/android-release-promote/repo/scripts/check-notes.test.js",
     "evals/dial-skill/scenarios/android-release-promote/repo/settings.gradle.kts",
     "evals/dial-skill/scenarios/android-release-promote/scenario.json",
+    "evals/dial-skill/scenarios/api-key-missing/bin/weatherly",
     "evals/dial-skill/scenarios/api-key-missing/repo/.env.example",
     "evals/dial-skill/scenarios/api-key-missing/repo/README.md",
     "evals/dial-skill/scenarios/api-key-missing/repo/config/mail.json",

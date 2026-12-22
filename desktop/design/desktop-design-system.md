@@ -704,7 +704,8 @@ picked by its name, or with none the one Settings ▸ Accounts starts new agents
 on, or `System default`. A tap opens `showNewAgentChooser`, titled `Account`:
 `System default` first, then that computer's Codex accounts by name in the
 Accounts page's order, `✓` on the current one. One nobody can use is greyed with
-why (`Not signed in`, `Folder not found`) and takes no tap. No row and no line
+why (`Not signed in`, `Folder not found`) and takes no tap. One the person paused
+says `Paused` under its name, and is picked as any other (#5904). No row and no line
 shows a folder: each account's folder comes from that computer's
 `codex_profiles_list` by the account's id, and goes only into Start's
 `codexHome`. Under the row, in error ink: a pick signed out or removed since
@@ -725,6 +726,16 @@ state at once; a refused write turns it back, with the Desktop's words in error 
 and `Refresh`. Until it is read, and from a backend without it, nothing is drawn.
 Each engine's heading says `Moving 3 agents` before its `Add account` while its
 agents move on that computer, in secondary tabular figures, asked as on the Desktop.
+
+**Phone's Pause** (`mobile/lib/phone/accounts_page.dart`,
+`mobile/lib/accounts/account_lines.dart`, #5904): as on the Desktop. A paused account's
+row detail starts with `Paused`, before its usage. Its sheet has `Pause`,
+or `Resume` once paused, after `Rename` and before `Sign in again`, for any account with a
+key, System default's too. A tap shows it at once and goes back if refused, with why under the
+computer's name in error ink: `Update Harness on <computer>.` where that computer knows
+no `Pause`. An agent's line says `<from> hit its limit (resets T) · Others are paused`
+where only paused accounts are left, with the Desktop's buttons, and `<to> is paused`
+for a switch refused so, with `Not now` alone.
 
 **Another account's harness** (`mobile/lib/phone/terminal_page.dart`, #5592)
 offers what the Desktop's shared pane offers its grant, with its words, and
@@ -1111,11 +1122,16 @@ The scope label is “This window”: these are the window's visited and closed
 tabs and panes. Search receives initial focus. Tab reaches Close, and Enter on
 Close dismisses the dialog without accepting a result. Results scroll and
 reveal the active row without moving the search field. History keeps its
-existing controller and does not add a preview.
+existing controller and does not add a preview. A Claude Code or Codex
+harness row ends with its account as the accounts list names it, where its
+computer has 2 or more accounts of that engine: `System default` once its own
+is gone, never an email, none on a grid model. A Recently closed harness row
+names it before `Recently closed` while its computer still lists the agent.
 
 **Cmd-P** — a prominent search field, separate compact scope pills, recognizable
-agent marks and clean results. Harnesses is the default scope. Preserve typed
-words when changing scope. Keep result selection stable through live updates.
+agent marks and clean results. Harnesses is the default scope; a harness row
+names its account as History does. Preserve typed words when changing scope.
+Keep result selection stable through live updates.
 Details remain in the existing optional preview; its folder line is followed by
 `Workspace · <path>` for an engine whose tools work elsewhere (OpenClaw). No second search index or
 management implementation. Toolbar controls are secondary to the query. Keep
@@ -1143,11 +1159,12 @@ No folder anywhere, not even as a row's detail, and no way to link or refresh on
 alone. An added account whose folder the computer doesn't list is not offered. With none picked, the row
 names the account new agents start on there. An account no agent can start on stays in the list, its icon
 and name muted and not pickable, with why after its name in the Models menu's words: `Not signed in`, or
-`Folder not found`. A pick that stops being usable before Create or Start blocks it and says why: `Not
-signed in. Choose an account.` Accounts that did not load offer `Try again`: New Harness's list ends with it,
-New agent's field has it under `Could not load accounts.` A computer whose Harness CLI predates picking
-offers `System default` alone and says `Update Harness CLI on <computer> to choose an account.`, in New
-Harness's list and in place of New agent's field.
+`Folder not found`. An account the person paused is offered and picked as any other, with `Paused` after
+its name (#5904), and Change agent's row for it says `Paused` before its usage. A pick that stops being
+usable before Create or Start blocks it and says why: `Not signed in. Choose an account.` Accounts that did
+not load offer `Try again`: New Harness's list ends with it, New agent's field has it under `Could not load
+accounts.` A computer whose Harness CLI predates picking offers `System default` alone and says `Update
+Harness CLI on <computer> to choose an account.`, in New Harness's list and in place of New agent's field.
 
 **Welcome and New Tab hierarchy** — creation is primary. Show at most six rows
 under “Recent harnesses”, separated from creation controls by 56 points. Use
@@ -1292,7 +1309,9 @@ it, and no more after the person did something else there) and `Not now`; where 
 other account, `Claude Code hit its limit (resets 3:45 pm)` with `Not now` alone, the
 engine's name, as nobody with one account knows that one's; or `Every Claude
 account hit its limit · Work resets 3:45 pm` (`first reset 3:45 pm` where nobody can name it) with,
-where Codex has room, `Use Codex` first, and `Not now`. `Not now` takes the line away and does nothing more. While Claude Code's own
+where Codex has room, `Use Codex` first, and `Not now`; where the others are paused or at their limit,
+`Personal hit its limit (resets 3:45 pm) · Others are paused`, with its own reset, and Needs you says
+`Personal hit its limit`. `Not now` takes the line away and does nothing more. While Claude Code's own
 limit menu is open in the pane it says `Wait`, and has Claude Code wait in that menu too,
 so the agent goes on by itself at the reset. It is one button whose word follows the
 menu, and a press does what it said as it was pressed. With the arrows mark: `Switches to Work when this turn ends` with `Now`
@@ -1305,7 +1324,7 @@ stop` where one outlived it. A Codex agent's waiting switch has `Cancel` alone. 
 text first`, with `Switch to Work` and `Not now`. Where more background commands run
 than the line had said, it asks again in the first one's words, limit and all. `Work
 already has another copy of this conversation` and `Work keeps its history on another
-disk. Still on Personal.` have `Not now` alone, as a switch would be refused again; `Work isn't ready yet. Try again.`
+disk. Still on Personal.` and `Work is paused` have `Not now` alone, as a switch would be refused again; `Work isn't ready yet. Try again.`
 (its history is linked at the next try) keeps `Switch to Work`; `Claude Code can't continue this conversation on Work` has `Go back to
 Personal`. A Codex agent is offered no switch yet
 (`AccountEngine.switchesAgents`): its limit's line has `Not now` alone, and what its
@@ -1339,8 +1358,8 @@ action stays whole.
 
 **Account row** (Settings ▸ Accounts, `AccountRow`; gallery `accounts`) — a raised
 `SettingRow` for each Claude Code and Codex account of a computer. Left: its name,
-a green `Active` badge on the one new agents start on, and under it its email,
-organization and plan. Right, in a 300-point column: `61% used · resets in 3h 11m`
+a green `Active` badge on the one new agents start on, and under it `Paused` first on
+one the person paused, then its email, organization and plan. Right, in a 300-point column: `61% used · resets in 3h 11m`
 over its Usage bar, then refresh and ⋯. With no figure the line says why and no
 bar is drawn: `Sign in to see usage`, with `Sign in` in place of refresh, `Uses an
 API key`, `Folder not found` once its folder is gone, `Couldn't check the sign-in`,
@@ -1352,13 +1371,14 @@ no bar, as one with no reset named is after an hour. At its limit the line is
 no name, or an email for one, also says its number, `Account 3`. One that is
 another row's too says `Same account as Work` under it; where that is System
 default, `Dismiss` takes the line away for good. One signed in on another computer
-only is a row with `Sign in to Work on Mac Studio` and `Sign in`. In the status
+only is a row with `Sign in to Work on Mac Studio` and `Sign in`, and `Paused` under its name where the person
+paused it. In the status
 bar's menu that line is a row of its own, which opens this page with the same
 sign-in begun; one that could not begin says why beside `Add account`.
 
 **Switch accounts automatically** (`SwitchAccountsToggle`; gallery `accounts`) — the
 first thing on Settings ▸ Accounts: a raised `SettingRow` with an amber `Beta` tag,
-`At a usage limit, agents move to the next account in this order and carry on.`,
+`At a usage limit, agents move to the account whose limit resets soonest, and carry on.`,
 its switch, and under them the warning `The labs may treat this as avoiding their
 limits and lock the account.` in warning ink after a 14-point triangle mark. It is
 the account's `switch_accounts` experiment, one choice for all its computers, and is
@@ -1375,11 +1395,15 @@ which starts a sign-in at once (an account comes by a sign-in alone, never from 
 folder), then System default, the count and Search, and the added accounts, which a grip on
 the left drags into order. One alone has no grip, nor do rows a search found. ⋯ is
 `Use`, for new agents on that computer, where the account isn't in use and could
-be, `Rename`, `Sign in again`, `Move up` and `Move down`, which order as the drag
+be, `Rename`, `Pause`, `Sign in again`, `Move up` and `Move down`, which order as the drag
 does, each only where the account can go that way and neither in a search, and, in
-red, `Remove…`, which asks first. System default's is `Use` alone, there also while
-it is signed out, and goes with it; it has no `Sign in`. After `Use` the row is `Active` at once, and goes back if
-it is refused, with why under the engine's rows. The other computers are folded
+red, `Remove…`, which asks first. `Pause` keeps the account out of every next account, on
+all the person's computers; it keeps its place. Rows of the same account (`Same account as
+Work`) pause together. Once paused it is `Resume`. It is there for any account somebody has signed in to. System default's is
+`Use`, there also while it is signed out, and `Pause`; with neither it has no ⋯. It has no
+`Sign in`. After `Use` the row is `Active` at once, and after `Pause` `Paused`; each goes
+back if it is refused, with why under the engine's rows (`Update Harness on Mac Studio.` where that
+computer knows no `Pause`). The other computers are folded
 under `Other machines`, their names beside it, with the same rows. `Add Claude
 account…` in New Harness for one of them opens the page with it unfolded and in
 view.

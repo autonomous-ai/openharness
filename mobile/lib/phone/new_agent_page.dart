@@ -2228,7 +2228,7 @@ class _NewAgentPageState extends State<NewAgentPage> {
           ChooserItem(
             value: account.id!,
             title: account.label,
-            subtitle: account.why,
+            subtitle: account.note,
             icon: LucideIcons.user300,
             selected: current == account.id,
             enabled: account.why == null,

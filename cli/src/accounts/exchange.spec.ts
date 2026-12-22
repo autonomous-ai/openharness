@@ -175,6 +175,22 @@ describe('a change made here', () => {
     expect(lines).toEqual({ opened: 8, closed: 8 })
   })
 
+  it('a Pause reaches the other store, and a Resume after it; an older computer that sends the record without it keeps it', async () => {
+    const studio = computer('studio'), macbook = computer('macbook')
+    studio.exchange.send({ shared: await studio.store.pause('claude', W, true) })
+    await quiet(studio)
+    expect([[...macbook.store.paused('claude')], macbook.store.shared()]).toEqual([[W], studio.store.shared()])
+    // An older computer drops a field it doesn't know, and sends its record with its own later rename.
+    const { paused: _paused, ...older } = studio.store.shared()[0]
+    macbook.exchange.send({ shared: [{ ...older, name: { value: 'Work', at: now + 1 } }] })
+    await quiet(macbook)
+    expect(studio.store.shared()).toEqual([{ ...older, name: { value: 'Work', at: now + 1 }, paused: { value: true, at: now } }])
+    now += MINUTE
+    studio.exchange.send({ shared: await studio.store.pause('claude', W, false) })
+    await quiet(studio)
+    expect([[...macbook.store.paused('claude')], macbook.store.shared()]).toEqual([[], studio.store.shared()])
+  })
+
   it('a hundred readings of one spent window are one send', async () => {
     const studio = computer('studio'); computer('macbook')
     for (let i = 0; i < 100; i++) {
@@ -737,6 +753,7 @@ describe('what crosses between computers', () => {
       engines.flatMap((engine) => Array.from({ length: count }, (_, i) => make(engine, i)))
     await studio.store.hear(each(SHARED_MAX, (engine, i) => record(keyOf(i), {
       engine, name: { value: 'ế'.repeat(64), at: NOW }, place: { value: NOW + i + 0.5, at: NOW }, number: { value: i + 1, at: NOW },
+      paused: { value: false, at: NOW },
     })), now)
     await studio.store.cool(each(32, (engine, i) => cooldown(keyOf(i), { engine, window: 'model', model: 'Opus', ended: NOW })), now)
     studio.signed = each(32, (engine, i) => ({ engine, key: keyOf(i), windows: [
@@ -745,6 +762,8 @@ describe('what crosses between computers', () => {
     ] }))
     const answer = await studio.exchange.take({})
     expect([answer.cooldowns.length, answer.shared.length, answer.accounts!.length]).toEqual([64, 128, 64])
+    // A Pause on each record took it from 89.6 KB to 95.2 KB (#5904).
+    expect(answer.shared.every((each) => each.paused)).toBe(true)
     expect(Buffer.byteLength(JSON.stringify(answer))).toBeLessThan(100_000)
   })
 })
