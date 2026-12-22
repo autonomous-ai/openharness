@@ -7,6 +7,7 @@ import { execFileSync } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { parse as parseToml } from 'smol-toml'
+import { MAX_CATALOG_HOMES } from '../../src/engines/kit/homeCatalog.js'
 import { claudeReportPath } from '../../src/lib/quotaReports.js'
 import { sid } from '../../src/lib/log.js'
 import { startMarkerMs } from '../../src/lib/processProof.js'
@@ -42,9 +43,17 @@ let made = 0
 
 export class AccountsDaemon {
   private readonly accounts: TestAccount[] = []
+  /** The folders made here, of each engine. Its core knows at most MAX_CATALOG_HOMES of an engine's and forgets none while it
+   *  runs (lib/engineHomes.ts), a removed account's too: past them, no agent starts in another. */
+  private readonly homes: Record<HomeEngine, number> = { claude: 0, codex: 0 }
   /** What no tool may say of any account there was: its email, organization, id, key and folder. */
   readonly secrets = new Set<string>(['made up'])
   private constructor(readonly d: IsolatedDaemon, public client: LocalClient) {}
+
+  /** Whether [more] folders of each engine can still be made here, and an agent start in each. */
+  hasRoomFor(more: number): boolean {
+    return Object.values(this.homes).every((count) => count + more <= MAX_CATALOG_HOMES)
+  }
 
   /** Nobody is signed in to either System default. */
   static async start(): Promise<AccountsDaemon> {
@@ -85,6 +94,7 @@ export class AccountsDaemon {
     const name = `${engine}-${++made}`
     const { account, error } = await this.client.request('accounts_add', { engine, creationId: name }, 60_000)
     if (error) throw new Error(`accounts_add: ${error}`)
+    this.homes[engine]++
     const files = account.home as string
     const added = { engine, id: account.id, email: as?.email ?? `${name}@example.invalid`, home: files, files, settings: files, trust: join(files, engine === 'claude' ? '.claude.json' : 'config.toml') }
     return this.signedIn(added)
