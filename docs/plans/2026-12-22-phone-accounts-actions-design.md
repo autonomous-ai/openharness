@@ -146,9 +146,9 @@ every sign-in is remote, so the phone always catches or falls back to a code.
    Desktop's words, `Update Harness on <computer>.`; nothing new on the wire.
 6. **Migration and rollback.** None: no stored state. Rolling back the phone build returns the footer.
 7. **Audience.** The daemon decides (`own()`): only the account's own sessions. Copies of private data: the page
-   URL, the callback and the code travel sealed and live in memory for the sheet's life (a sign-in closed while finishing keeps
-   the redirect until the computer has it, 2 minutes at most); none reaches a log, an
-   error line, a measure or the clipboard (but the one-time code and the page link the person copies themselves).
+   URL, the callback and the code travel sealed and live in memory for the sheet's life (a sign-in closed while
+   finishing keeps the redirect until the computer has it, 2 minutes at most); none reaches a log, an error line, a
+   measure or the clipboard (but the one-time code and the page link the person copies themselves).
 8. **Identity.** Every sign-in signs in the engine's account the person chooses on their own computer; the phone
    never signs in as anyone else.
 9. **Failure.** Every refusal and time limit shows in the sheet or the question with an action (Try again, Close);

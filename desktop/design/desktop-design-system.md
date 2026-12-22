@@ -665,10 +665,11 @@ only for an account another computer has. Every sign-in, the chat's System
 default too, is one sheet on `phoneSheetRoute`, titled
 `Sign in to <account> · <computer>` (`Add <engine> account · <computer>` while
 one is added), with the Desktop panel's steps and words: `Opening the sign-in
-page…`; `Sign in with your browser` with `Open again` and `Copy link`; `Paste
-the code from the page` with `Open page`, and `Copy link` beside it when there
-is a link; `Open the page and enter this code`, the code on one
-line with `Copy` and `Open page`; `Finishing…`, whose `Close` leaves it to the
+page…`; `Sign in with your browser` with `Open again`, and `Copy link` but
+for Codex's System default, which has no link to give; `Paste the code from
+the page` with `Open page`, and `Copy link` beside it when there is a link;
+`Open the page and enter this code`, the code on one line with `Copy` and
+`Open page`; `Finishing…`, whose `Close` leaves it to the
 computer; a failure's line with `Try again` and `Close`. The page opens in the
 in-app browser, and its redirect is caught on the phone, only with the page's
 own `state`, or the sign-in goes by a code. Leaving the sheet by its veil, a
