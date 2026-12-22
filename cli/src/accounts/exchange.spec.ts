@@ -697,6 +697,67 @@ describe.each([['ahead', HOUR], ['behind', -HOUR]])('a clock an hour %s', (_, sk
   })
 })
 
+// The service makes its open choices again only on news, and that reads every sign-in they need (#5999).
+describe('news, which ask and take say', () => {
+  it.each<[string, Heard['accounts']]>([
+    ['who is signed in', [account(W)]],
+    ['a new reading', [account(W, reading(40, NOW))]],
+  ])('is %s on another computer; the same said a minute later is not', async (_, signed) => {
+    const studio = computer('studio'), macbook = computer('macbook')
+    await studio.exchange.ask()
+    macbook.signed = signed
+    expect(await studio.exchange.ask()).toBe(true)
+    now += MINUTE
+    expect(await studio.exchange.ask()).toBe(false)
+  })
+
+  it('is a computer no longer linked, as what it said is dropped', async () => {
+    const studio = computer('studio'); computer('macbook')
+    await studio.exchange.ask()
+    pins.delete('macbook')
+    expect(await studio.exchange.ask()).toBe(true)
+    expect(await studio.exchange.ask()).toBe(false)
+  })
+
+  it('is a limit that a reading heard before makes here', async () => {
+    const studio = computer('studio'), macbook = computer('macbook')
+    macbook.signed = [account(W, reading(100, NOW))]
+    // Heard already, so the answer says nothing new of who is signed in there.
+    await studio.store.heard({ machineId: 'macbook', at: now, accounts: macbook.signed })
+    expect(await studio.exchange.ask()).toBe(true)
+    expect(studio.store.limits(now)).toEqual([cooldown(W)])
+    expect(await studio.exchange.ask()).toBe(false)
+  })
+
+  it.each<[string, (other: Computer) => Promise<unknown>]>([
+    ['a limit', (other) => other.store.cool([cooldown(X)], now)],
+    ['a Pause', (other) => other.store.pause('claude', W, true)],
+  ])('is %s another computer holds', async (_, holds) => {
+    const studio = computer('studio'), macbook = computer('macbook')
+    await studio.exchange.ask()
+    await holds(macbook)
+    expect(await studio.exchange.ask()).toBe(true)
+    expect(await studio.exchange.ask()).toBe(false)
+  })
+
+  it('that a round a send began heard is the next ask\'s, though its own round hears nothing new', async () => {
+    const studio = computer('studio'), macbook = computer('macbook')
+    await studio.exchange.ask()
+    macbook.signed = [account(W, reading(40, NOW))]
+    studio.exchange.send({ shared: [record(W)] })
+    expect(await studio.exchange.ask()).toBe(true)
+    expect(wire).toHaveLength(3)
+    expect(await studio.exchange.ask()).toBe(false)
+  })
+
+  it('is a Pause another computer puts here, and the same put again is not', async () => {
+    const studio = computer('studio'), macbook = computer('macbook')
+    const put = { at: now, shared: await macbook.store.pause('claude', W, true) }
+    expect((await studio.exchange.take(put)).changed).toBe(true)
+    expect((await studio.exchange.take(put)).changed).toBe(false)
+  })
+})
+
 describe('clocks', () => {
   it('that agree change no time, however long the answer took', async () => {
     const studio = computer('studio'), macbook = computer('macbook')

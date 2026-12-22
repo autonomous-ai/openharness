@@ -44,9 +44,10 @@ export interface Exchange {
   /** Tells the others what was changed here. Of a limit only what is news: that it is new, ends later, or has ended. */
   send(news: Partial<News>): void
   /** Asks the others for all they hold, unless they were asked less than [olderThanMs] ago. When nobody answered then, a
-   *  minute ago is long enough. Answers whether what they said changed anything here (`changed`). */
+   *  minute ago is long enough. True when what the others said changed anything here since the last `ask` or
+   *  `take`: in any round, also one `send` began, or as a computer no longer linked was dropped; not only this call's. */
   ask(olderThanMs?: number): Promise<boolean>
-  /** Another computer's `accounts_sync`, and whether what they said changed anything here (`changed`). */
+  /** Another computer's `accounts_sync`. [changed]: as `ask` says it. */
   take(payload: unknown): Promise<{ answer: Answer; changed: boolean }>
   /** For once a reading was taken here: the limits become what the newest readings say, and the others hear of it. */
   read(): Promise<void>
@@ -247,7 +248,7 @@ export function createExchange(deps: ExchangeDeps): Exchange {
       const now = deps.now()
       return { answer: { at: now, cooldowns: store.held(now), shared: store.shared(), ...(accounts ? { accounts } : {}) }, changed: wasNews() }
     },
-    // What its own readings changed is followed by the one that read them.
+    // readAll makes the choices again itself.
     read: () => follow().then(() => {}, (error) => log(`readings failed · ${errorKind(error)}`)),
   }
 }

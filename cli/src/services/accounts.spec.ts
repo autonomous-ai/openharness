@@ -1687,6 +1687,14 @@ describe('an agent that stops at its limit', () => {
         expect(last()).toEqual(THIRD())
       })
 
+      it('the offered one was paused on another computer, which put only that: its line offers the next one (#5999)', async () => {
+        await offeredOne(reads())
+        expect(last()).toEqual(offered())
+        await service.ask('accounts_sync', { at: Date.now(), shared: [record(Y, null, { paused: { value: true, at: Date.now() } })] }, AWAY)
+        await soon(() => expect(last()).toEqual(THIRD()))
+        stays()
+      })
+
       it.each([['here', HERE], ['another computer of the person\'s', AWAY]])('the order was changed before the tap, from %s: its line offers the new one, which a tap takes', async (_, asker) => {
         const id = await offeredOne(reads())
         expect(last()).toEqual(offered())
@@ -3717,20 +3725,22 @@ describe('an open choice, on an idle computer whose Codex sign-ins can\'t be rea
     const service = started()
     service.tell({ kind: 'running', session: row(0) })
     await vi.waitFor(() => expect(service.published).toEqual([['cx', { accountState: expect.objectContaining({ show: 'choice' }) }]]), { timeout: 10_000 })
+    // Its limit is news: the choice is made again, and reads both folders.
+    const both = [['codex default', false], ['second', false]]
+    asked = []
     await sync(service)
-    await settled()
+    await vi.waitFor(() => expect(asked).toEqual(both), { timeout: 10_000 })
     people['codex default'] = { state: 'unknown' }
     asked = []
-    const looks: number[] = []
     for (let step = 1; step <= 20; step++) {
       now += 30_000
       await touch(service, row(step))
-      await settled()
-      looks.push(...asked.splice(0).map(() => step * 30))
     }
-    await settled()
-    // Each second at which a sign-in was read, once a folder.
-    expect([...looks, ...asked.map(() => 'late')]).toEqual([])
+    expect(asked).toEqual([])
+    // A choice of an engine is made after all that one began before it: what the touches began is read before this limit's.
+    await service.ask('accounts_sync', { at: now, cooldowns: [{ ...limit, key: Y }] }, AWAY)
+    await vi.waitFor(() => expect(asked.length).toBeGreaterThanOrEqual(both.length), { timeout: 10_000 })
+    expect(asked).toEqual(both)
     expect(service.published).toHaveLength(1)
   })
 })
