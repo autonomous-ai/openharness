@@ -137,6 +137,41 @@ void main() {
     );
   });
 
+  // Harness's own error words under `code` say why something failed (a pane's
+  // Reconnect, a refused page), so a log keeps them; only the exact word, and
+  // only under `code`: a device's code can look like one.
+  test('a Harness error code under code is kept, and only an exact one', () {
+    const kept = [
+      'failed machine=m1 agent=a1 stream=s1 code=TERMINAL_STREAM_NOT_FOUND',
+      '↓ terminal_error {code: NOT_FOUND, requestId: r1}',
+      '{"code":"PAGE_REFUSED"}',
+    ];
+    for (final line in [
+      ...kept,
+      'code=K7QX9M2P',
+      'userCode: K7QX9M2P',
+      'code=NOT_FOUND_X',
+      'code=not_found',
+      'state=TERMINAL_STREAM_NOT_FOUND',
+      'userCode: NOT_FOUND',
+      'code=$_code',
+    ]) {
+      file.append(line);
+    }
+
+    expect(
+      file.currentFile.readAsStringSync(),
+      '${kept.join('\n')}\n'
+      'code=<redacted>\n'
+      'userCode: <redacted>\n'
+      'code=<redacted>\n'
+      'code=<redacted>\n'
+      'state=<redacted>\n'
+      'userCode: <redacted>\n'
+      'code=<redacted>\n',
+    );
+  });
+
   test('a name holding a listed key is not one, nor a StateError', () {
     const line =
         'errorCode: E1, accountId=a1, baseUrl: <27 chars>, accounts: [2 items] '

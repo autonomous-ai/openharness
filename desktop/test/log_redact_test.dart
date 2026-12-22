@@ -154,7 +154,7 @@ void main() {
   test('a sign-in\'s values are redacted at any depth', () {
     expect(
       redactValue({
-        'code': 'NOT_FOUND',
+        'code': 'K7QX9M2P',
         'reply': {
           'callback': 'http://localhost:54545/callback',
           'url': 'https://sign-in.example/authorize',
@@ -168,6 +168,21 @@ void main() {
       'state: <redacted>, account: <redacted>, userCode: <redacted>, '
       'codeUrl: <redacted>}}',
     );
+  });
+
+  test('a Harness error code under code is shown in a frame', () {
+    expect(
+      redactValue({
+        'code': 'NOT_FOUND',
+        'failure': {'code': 'TERMINAL_OPEN_FAILED', 'detail': 'no pane'},
+        'userCode': 'NOT_FOUND',
+        'state': 'TERMINAL_OPEN_FAILED',
+      }),
+      '{code: NOT_FOUND, failure: {code: TERMINAL_OPEN_FAILED, '
+      'detail: <7 chars>}, userCode: <redacted>, state: <redacted>}',
+    );
+    expect(redactValue({'code': 'K7QX9M2P'}), '{code: <redacted>}');
+    expect(redactValue({'code': 'not_found'}), '{code: <redacted>}');
   });
 
   test('an action is shown when it is a token', () {
