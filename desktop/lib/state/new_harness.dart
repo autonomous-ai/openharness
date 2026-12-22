@@ -11,6 +11,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
 import '../accounts/account_lines.dart';
+import '../accounts/accounts_controller.dart';
 import '../accounts/accounts_models.dart';
 import '../core/home_dir.dart';
 import '../core/codex_profiles.dart';
@@ -1043,7 +1044,9 @@ class NewHarnessController extends ChangeNotifier {
   };
   bool get refreshingChoices =>
       field == NewHarnessField.branch ? refreshingBranches : listing;
-  String? get choicesStatus => field == NewHarnessField.branch
+  String? get choicesStatus => field == NewHarnessField.profile
+      ? profileHelp
+      : field == NewHarnessField.branch
       ? refreshingBranches
             ? 'Checking remote branches…'
             : branchRefreshError
@@ -1520,12 +1523,18 @@ class NewHarnessController extends ChangeNotifier {
   // A guest's Codex runs on its owner's subscription, through the relay: no CODEX_HOME of its own to pick (asGuest).
   bool get usesProfile => !asGuest && _base == 'codex' && _model == null;
   bool get hasProfile => !asGuest && _baseOf(_settingsEngine) == 'codex';
+
+  /// The computer's CLI lists its Codex accounts and starts one in an account's folder: an account can be picked there.
   bool get supportsProfiles =>
-      hasProfile && _machine?.engines['codex']?.supportsCodexHome == true;
+      hasProfile &&
+      _machine?.engines['codex']?.supportsCodexHome == true &&
+      app.accounts.statusOf(_machineId) != AccountsStatus.unsupported;
+
+  /// Why Account offers System default alone, said in its list.
   String? get profileHelp => supportsProfiles
       ? null
       : _machine?.engines.loaded == true
-      ? 'Update Harness CLI on $machineLabel to choose an account.'
+      ? pickUpdateLine(machineLabel)
       : 'Checking account support on $machineLabel…';
 
   /// Settings are offered separately so browsing never inserts list rows.

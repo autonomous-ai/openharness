@@ -11,7 +11,7 @@ import 'package:harness/state/app_state.dart';
 import 'package:harness/state/new_harness.dart';
 import 'package:harness/ws/ws_conn.dart';
 
-import 'support/no_accounts.dart';
+import 'support/codex_accounts.dart';
 import 'swarm_state_test.dart' show createApp;
 
 const _git = <String, dynamic>{
@@ -35,6 +35,9 @@ const _git = <String, dynamic>{
 };
 
 typedef _Reply = FutureOr<Map<String, dynamic>> Function(Map<String, dynamic>);
+
+/// The computer's one added Codex account, as its folder list gives it.
+const _work = {'id': 'work', 'path': '/profiles/work', 'label': 'Work'};
 
 class _Connection extends WsConn {
   _Connection()
@@ -67,7 +70,7 @@ class _Connection extends WsConn {
     Map<String, dynamic> payload = const {},
     Duration timeout = const Duration(seconds: 20),
   }) async {
-    if (type == 'accounts_list') noAccounts();
+    if (type == 'accounts_list') return codexAccounts([_work]);
     calls.add((type, Map.of(payload)));
     if (replies[type] case final reply?) return reply(payload);
     return switch (type) {
@@ -81,9 +84,7 @@ class _Connection extends WsConn {
       'dsh_list' => {'dsh': catalog},
       'fs_list_dir' => {'path': payload['path'] ?? '/home/test', 'entries': []},
       'codex_profiles_list' => {
-        'profiles': [
-          {'path': '/profiles/work', 'label': 'Work'},
-        ],
+        'profiles': [_work],
       },
       'agent_create' || 'agent_create_status' => {
         'creationId': payload['creationId'],
@@ -623,7 +624,11 @@ void main() {
       final box = fixture.box(
         draft: _draft(
           const NewHarnessProject.folder('/work/repo'),
-          profile: const LocalCodexProfile('/profiles/work', 'Work'),
+          profile: const LocalCodexProfile(
+            '/profiles/work',
+            'Work',
+            id: 'work',
+          ),
         ),
       );
       await _settle();
@@ -633,9 +638,7 @@ void main() {
       expect(box.error, contains('still loading'));
       expect(fixture.connection.requests('agent_create'), isEmpty);
       pending.complete({
-        'profiles': [
-          {'path': '/profiles/work', 'label': 'Work'},
-        ],
+        'profiles': [_work],
       });
       await _settle();
       expect(box.loadingProfiles, isFalse);

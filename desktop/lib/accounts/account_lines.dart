@@ -175,6 +175,10 @@ String startUnreadLine(String computer) => '${unreadLine(computer)} Try again.';
 
 String updateLine(String computer) => 'Update Harness on $computer.';
 
+/// Why a new agent's account can't be picked on [computer]: its CLI lists none, or starts none in an account's folder.
+String pickUpdateLine(String computer) =>
+    'Update Harness CLI on $computer to choose an account.';
+
 /// The folder of the account [name] is on a disk that doesn't answer, and may the next time.
 String notAnsweringLine(String name) =>
     "Couldn't reach $name's folder. Try again.";

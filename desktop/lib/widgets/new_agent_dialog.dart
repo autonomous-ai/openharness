@@ -11,6 +11,8 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../accounts/account_lines.dart';
+import '../accounts/accounts_controller.dart';
 import '../state/pane_arrangement.dart';
 import '../core/desktop_window.dart';
 import '../core/engine_availability.dart';
@@ -660,16 +662,22 @@ class _NewAgentDialogState extends State<_NewAgentDialog> {
   bool get _waitingForCodexProfile =>
       _baseEngine(_engine) == 'codex' &&
       widget.initialDraft?.model == null &&
-      _availability('codex')?.supportsCodexHome == true &&
+      _picksCodexAccount &&
       _codexProfilesBusy;
 
   /// Why the account picked would start nothing now: Create waits on it, and the field says it.
   String? get _codexPickProblem =>
       _baseEngine(_engine) == 'codex' &&
           widget.initialDraft?.model == null &&
-          _availability('codex')?.supportsCodexHome == true
+          _picksCodexAccount
       ? codexPickProblem(widget.notifier.accounts, _machineId, _codexProfile)
       : null;
+
+  /// The machine's CLI lists its Codex accounts and starts one in an account's folder: an account can be picked there.
+  bool get _picksCodexAccount =>
+      _availability('codex')?.supportsCodexHome == true &&
+      widget.notifier.accounts.statusOf(_machineId) !=
+          AccountsStatus.unsupported;
 
   /// [Machine.displayName], not `name` — the latter is nullable and a machine
   /// that never got one would title the dialog "Create Agent on null".
@@ -1666,7 +1674,7 @@ class _NewAgentDialogState extends State<_NewAgentDialog> {
     crossAxisAlignment: CrossAxisAlignment.start,
     mainAxisSize: MainAxisSize.min,
     children: [
-      if (_availability('codex')?.supportsCodexHome == true)
+      if (_picksCodexAccount)
         CodexAccountField(
           textStyle: boxMonoStyle(),
           valueChosen: _codexProfileChosen,
@@ -1698,7 +1706,7 @@ class _NewAgentDialogState extends State<_NewAgentDialog> {
               ? _engineCheckFailed && !_checkingEngines
                     ? 'Retry the agent check above to load accounts.'
                     : 'Checking whether $_machineName supports accounts…'
-              : 'Update Harness CLI on $_machineName to choose an account.',
+              : pickUpdateLine(_machineName),
           style: Theme.of(context).textTheme.bodySmall,
         ),
     ],

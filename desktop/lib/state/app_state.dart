@@ -1,3 +1,4 @@
+import '../accounts/account_lines.dart';
 import '../accounts/accounts_controller.dart';
 import '../accounts/accounts_models.dart';
 import '../accounts/pane_accounts.dart';
@@ -15986,7 +15987,7 @@ class AppNotifier extends ChangeNotifier {
         }
         if (!creation._codexHomeTrusted &&
             machine.engines['codex']?.supportsCodexHome != true) {
-          return 'Update the harness CLI on this machine to choose a Codex account';
+          return pickUpdateLine(machineName);
         }
       }
     }
