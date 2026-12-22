@@ -39,6 +39,7 @@ export interface Entries {
 
 /** What the walk asks of the system, for a test to stand in. */
 export interface RemovalIo {
+  platform: NodeJS.Platform
   lstat(path: string, options: { bigint: true }): Promise<BigIntStats>
   opendir(path: string): Promise<Entries>
   realpath(path: string): Promise<string>
@@ -46,7 +47,7 @@ export interface RemovalIo {
   rmdir(path: string): Promise<void>
 }
 
-const FILES: RemovalIo = { lstat, opendir, realpath, unlink, rmdir }
+const FILES: RemovalIo = { platform: process.platform, lstat, opendir, realpath, unlink, rmdir }
 const BIG = { bigint: true } as const
 const PROMPTS = 'history.jsonl'
 /** A clash, or entries still to move, beside a history link: `<name>.harness-merge[-N][.offset]` and
@@ -103,11 +104,13 @@ export async function removeFolder(engine: AccountEngine, folder: string, system
   /** At the top: whether [name] holds history of the account's own. */
   const stays = async (name: string, item: BigIntStats): Promise<boolean> => HISTORY[engine].includes(name)
     || name === PROMPTS && !(item.isFile() && await isSharedPrompts(item, systemDefault, io))
-  const remove = (path: string, how: (path: string) => Promise<void>): Promise<void> =>
-    onceFree(process.platform, () => answeredAt(path, () => how(path)))
+  const remove = (path: string, how: (path: string) => Promise<void>, also?: readonly string[]): Promise<void> =>
+    onceFree(io.platform, () => answeredAt(path, () => how(path)), also)
+  /** Windows keeps a deleted file another process has open until it closes it: its folder is not empty for that moment. */
+  const removeEmpty = (path: string): Promise<void> => remove(path, (at) => io.rmdir(at), ['ENOTEMPTY'])
   /** The link alone. Windows may refuse to unlink a link to a folder: a junction then goes as a folder does. */
   const removeLink = (path: string): Promise<void> => remove(path, (at) => io.unlink(at).catch(async (error: unknown) => {
-    if (process.platform !== 'win32' || codeOf(error) !== 'EPERM') throw error
+    if (io.platform !== 'win32' || codeOf(error) !== 'EPERM') throw error
     await io.rmdir(at)
   }))
   /** [at]'s entries closed as it leaves the walk: Windows deletes no folder that is open. */
@@ -132,7 +135,7 @@ export async function removeFolder(engine: AccountEngine, folder: string, system
         if (at.holds) keep(stack[stack.length - 1])
         else {
           await unchanged(at)
-          await remove(at.path, (path) => io.rmdir(path))
+          await removeEmpty(at.path)
         }
         continue
       }
@@ -173,7 +176,7 @@ export async function removeFolder(engine: AccountEngine, folder: string, system
   }
   if (!top.holds) {
     await unchanged(top)
-    await remove(folder, (path) => io.rmdir(path))
+    await removeEmpty(folder)
   }
   return removal
 }

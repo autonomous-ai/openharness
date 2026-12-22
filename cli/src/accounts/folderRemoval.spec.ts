@@ -7,7 +7,7 @@ import { ownFolder, REMOVAL_LIMITS, removeFolder, type Entries, type RemovalIo }
 
 const windows = process.platform === 'win32'
 const ENTRIES = REMOVAL_LIMITS.entries
-const io: RemovalIo = { lstat, opendir, realpath, unlink, rmdir }
+const io: RemovalIo = { platform: process.platform, lstat, opendir, realpath, unlink, rmdir }
 /** [names] as a folder's entries, read one at a time. */
 const entriesOf = (names: string[]): Entries => ({ read: async () => names.length ? { name: names.shift()! } : null, close: async () => {} })
 /** All in the test's own temp folder: `person/.claude` stands for System default, `claude-profiles/1` for the account. */
@@ -238,7 +238,8 @@ describe('removeFolder', () => {
 
   // Windows keeps a file another process has open until it closes it, though it is deleted: its folder is not empty for
   // that moment. Elsewhere a folder that is not empty is no wait.
-  it.each<[NodeJS.Platform, number]>([['win32', 3], ['darwin', 1]])('%s: a folder not empty as it goes is tried %i times', async (platform, tries) => {
+  // On Windows: `sub` three times, then the account's folder once.
+  it.each<[NodeJS.Platform, number]>([['win32', 4], ['darwin', 1]])('%s: a folder not empty as it goes is asked %i times in all', async (platform, tries) => {
     put(join(home, 'sub', 'a.json'), '{}\n')
     let asked = 0
     const pending: RemovalIo = {
