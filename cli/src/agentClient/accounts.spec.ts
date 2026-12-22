@@ -197,6 +197,13 @@ Next: harness switch reviewer --account Work  (it stands at its 5-hour limit)`)
     expect(await on({ agents: ['so we have built harness web, and then\n\u001b[2Jsome'] }, PERSON)).toBe('so we have built harness web, a…')
   })
 
+  it('a name shows as it is: no bidi override, no zero-width mark, no half an emoji, and on one line (#6008)', async () => {
+    const on = async (agents: string[]) => (await run([], new Machine('m', TEAM(), { list: listed([account('System default', { agents })]) }), PERSON)).out.split('\n')[3].trim()
+    expect(await on(['spare\u202Eexe.doc', 'sp\u200Ba\u200Dr\u2060e\uFEFF'])).toBe('spareexe.doc, spare')
+    expect(await on([`${'a'.repeat(30)}😀b`])).toBe(`${'a'.repeat(30)}…`)
+    expect(await on(['one\ntwo'])).toBe('one two')
+  })
+
   it('in a plain terminal nothing is you and nothing is next; an agent outside Harness is no harness on an account', async () => {
     for (const [over, you, shapes] of [[PERSON, null, 1], [OUTSIDE, 'Claude Code', 2]] as const) {
       const studio = STUDIO(), { json } = await run(['--json'], studio, over)

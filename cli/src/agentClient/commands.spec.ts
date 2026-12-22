@@ -2,7 +2,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFile
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { addressOf, agentOrigin, AGENTS_START_AGENTS_OFF, closeCommand, deleteCommand, DEPTH_REFUSAL, EXIT, parseDuration, psCommand, refusalNext, replyCommand, resumeCommand, routeCommand, showCommand, spawnCheck, spawnCount, spawnRefusal, SPAWN_LIMITS, STARTING_MS, step, tellCommand, waitCommand, watchCommand, whoamiCommand, type ClientDeps } from './commands.js'
+import { addressOf, agentOrigin, AGENTS_START_AGENTS_OFF, askedOf, closeCommand, deleteCommand, DEPTH_REFUSAL, EXIT, parseDuration, psCommand, refusalNext, replyCommand, resumeCommand, routeCommand, showCommand, spawnCheck, spawnCount, spawnRefusal, SPAWN_LIMITS, STARTING_MS, step, tellCommand, waitCommand, watchCommand, whoamiCommand, type ClientDeps } from './commands.js'
 import type { LabelledAgent } from '../accounts/events.js'
 import { LIMITS } from '../messages/model.js'
 import { MESSAGE_LINES } from '../messages/messageLines.js'
@@ -2477,6 +2477,14 @@ describe('a harness asked for that has not started (its engine still installing)
     expect(await waitCommand(['cx'], h.deps)).toBe(EXIT.ok)
     expect(desk.adds).toEqual([['t-solo', K1]])
     expect(h.err).toEqual(['cx runs, but "Solo" filled meanwhile. It is in ⌘O.'])
+  })
+
+  it('says what its machine waits for, or why it failed, on one line as it is: no bidi override, no zero-width mark, no half an emoji (#6008)', () => {
+    const said = (status: Record<string, unknown>) => askedOf({} as Parameters<typeof askedOf>[0], status)?.detail
+    const held = (detail: string) => said({ state: 'pending', held: { service: 'install', detail } })
+    expect(held('Installing\u202E Codex.\u200B\nIt starts\u2060 soon.\uFEFF')).toBe('Installing Codex. It starts soon.')
+    expect(held(`${'x'.repeat(499)}😀`)).toBe('x'.repeat(499))
+    expect(said({ state: 'failed', failure: { detail: 'Codex could not\u202E be installed:\u200B offline' } })).toBe('Codex could not be installed: offline')
   })
 })
 

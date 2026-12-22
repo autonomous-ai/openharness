@@ -228,4 +228,9 @@ describe('a harness as the agent verbs show it', () => {
     expect(clip('abcdef', 4)).toBe('abc…')
     expect(clip('abc', 4)).toBe('abc')
   })
+
+  it('never cuts an emoji in half: the half left goes with the cut (#6008)', () => {
+    expect(clip('ab😀cd', 4)).toBe('ab…')
+    expect(clip('ab😀cd', 5)).toBe('ab😀…')
+  })
 })
