@@ -48,13 +48,6 @@ const kRemoveLine =
 /// Of a folder the person linked, which Remove neither signs out nor deletes: only Harness's links in it go.
 const kRemoveLinkedLine = 'Its files stay.';
 
-/// What Remove says goes of [account], and where the phone knows agents run on it, that their background commands stop
-/// as with Move all as they move to System default (#5895).
-String removeLine(EngineAccount account) {
-  final line = account.made ? kRemoveLine : kRemoveLinkedLine;
-  return (account.agents ?? const []).isEmpty ? line : '$line $kCommandsStop';
-}
-
 const kAccountRemoved = 'That account was removed.';
 
 /// Why an account nobody is signed in to can't be picked: every account picker's words.
@@ -129,6 +122,13 @@ String useAccountLine(String name) => 'Use $name.';
 
 /// Codex signs a folder out before its page opens.
 String signsOutLine(String name) => 'This signs $name out until you finish.';
+
+/// What Remove says goes of [account], and where the phone knows agents run on it, that their background commands stop
+/// as with Move all as they move to System default (#5895).
+String removeLine(EngineAccount account) {
+  final line = account.made ? kRemoveLine : kRemoveLinkedLine;
+  return (account.agents ?? const []).isEmpty ? line : '$line $kCommandsStop';
+}
 
 String removeTitle(EngineAccount account) => 'Remove ${accountName(account)}?';
 
