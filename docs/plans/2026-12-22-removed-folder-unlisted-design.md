@@ -47,8 +47,10 @@ coherent).
 - **One writer per list, in the accounts service.** Writing `claude-profiles.json` and `codex-profiles.json`, with link
   and unlink, moves out of the models service, which is no longer maintained, into the accounts service, which owns
   accounts. The models service keeps nothing of it. The old request names keep working for Desktops already out there.
-  Unlink is owner only and idempotent: unlinking a path that isn't on the list is ok. The moved requests and the
-  unlinks keep the models service's `asker.owner` check, so every answer stays the same.
+  Unlink is idempotent: unlinking a path that isn't on the list is ok. The moved requests keep the models service's
+  `asker.owner` check, so every answer stays the same. An unlink changes the person's accounts, as a Remove does: it
+  is gated as `accounts_remove` is (`owner && (local || accountOwner)`), and refuses a path an account record holds
+  (`ACCOUNT_FOLDER`), which leaves its list only by Remove or the start's walk.
 - **No synchronous look in the accounts service.** Both list functions, and link's look at its folder, become async,
   each look bounded. The core's `claudeHomeListed` stays synchronous.
 - **One fallback rule, shared with #5895:** `listedHomeOr(engine, home)` in `cli/src/lib/claudeHomes.ts`, beside
@@ -113,7 +115,8 @@ whose folder is there:
    made gets the same `claude-profiles/<n>` path (`newFolder` takes the first free number), and `look` would give it the
    removed record: its id and its old login. The shared account row (name, number, by login) is a separate record and
    stays as today. While the folder stays (something kept), the record is marked `removed` as today, and the path stays
-   taken. Then `forgetSetup`.
+   taken. Then `forgetSetup`. From the moment a Remove finds its account until it is over, no folder is made at its
+   path either: a take-away under way may drop that record meanwhile, and a folder made there would have its id.
 
 A made account whose folder is another folder now (a link put in its place, or System default's): no sign-out and no
 walk. It leaves the list and is marked `removed`.
@@ -148,8 +151,8 @@ A failure stops there, as for a made folder: the account stays listed, and the l
 **Requests.** `claude_profiles_list`, `claude_profile_link`, `codex_profiles_list` and `codex_profile_link` leave
 `MODELS_REQUESTS` and their handlers in `cli/src/services/models.ts`. They join `ACCOUNTS_REQUESTS` (`core/api.ts`) with
 the same names, payloads and answers, so a Desktop or phone already out there keeps working.
-- The new `claude_profile_unlink` and `codex_profile_unlink` join them. They are owner only, like link (the
-  `asker.owner` check the models service makes), and are sealed both ways in `MACHINE_REQUESTS`
+- The new `claude_profile_unlink` and `codex_profile_unlink` join them. They are the person's alone, gated as
+  `accounts_remove` is, refuse an account's path (`ACCOUNT_FOLDER`), and are sealed both ways in `MACHINE_REQUESTS`
   (`lib/e2ee/applicationFrames.ts`), with no change to the Desktop or the phone.
 - The lists move with link: the models service keeps nothing of the profiles.
 
@@ -180,7 +183,7 @@ agent uses is left for the next start.
   reason), it stays listed and its record as it is, logged `still on the list · agents stay N`, and is tried again at
   the next start: else that agent would resume on System default without its conversation. The person's own Remove
   never waits for this. `setUpAll` keeps the setups, and brings none to a folder
-  Harness didn't make.
+  Harness didn't make, nor to an account a Remove takes off or took off since.
 - **A record marked `removed`:**
   - a made folder that is still there and its own: the Remove walk from step 1 on, under the same checks (the sign-out
     was done when it was removed); its path leaves the list and its record is dropped once the folder is gone;
@@ -265,7 +268,8 @@ nothing new. Remove for another computer, from this Desktop, runs on that comput
    list file, and a second Remove finishes it.
 5. **The record.** After a Remove that deleted `claude-profiles/1`, the next account made there is a new one: a new
    record, `adding`, with no old login.
-6. **The list.** `claude_profile_unlink` drops the path, is idempotent, and refuses a guest. The same for Codex.
+6. **The list.** `claude_profile_unlink` drops the path, is idempotent, refuses a guest and another account this
+   computer is shared with, and refuses an account's path. The same for Codex.
 7. **The core.**
    - `claudeHomeListed` refuses a folder under Harness's `claude-profiles` that is not on the list.
    - A made folder is on the list before its first launch (the make → link → launch path).
