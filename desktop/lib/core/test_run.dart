@@ -69,6 +69,8 @@ const personalFolderVariables = [
   'AMP_PLUGIN_DIR',
   'AMP_SESSIONS_DIR',
   'AMP_STATE_DIR',
+  'CURSOR_CONFIG_DIR',
+  'CURSOR_DATA_DIR',
 ];
 
 /// The person's folders [environment] names: the home (`HOME`, `USERPROFILE`)
