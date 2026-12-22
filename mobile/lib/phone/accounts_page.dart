@@ -74,7 +74,8 @@ class _AccountsPageState extends State<AccountsPage>
   /// The sign-in the page was opened for, until it or anything else is started here, or the person touches the page.
   late SignInFinder? _asked = widget.signInTo;
 
-  /// Until every list is read, what is over [AccountsPage.opensOn]'s section grows, and it is brought into view again.
+  /// Until every list that can be read is, what is over [AccountsPage.opensOn]'s section grows, and it is brought into
+  /// view again.
   late bool _follows = widget.notifier.accountsMachines.any(
     (each) => each.machine.machineId == widget.opensOn,
   );
@@ -122,8 +123,10 @@ class _AccountsPageState extends State<AccountsPage>
     }
     unawaited(position.ensureVisible(section.findRenderObject()!));
     _at = position.pixels;
+    // An offline computer is never asked: its section says so, and stays as it is until it is back.
     _follows = widget.notifier.accountsMachines.any(
       (each) =>
+          !phoneMachineAway(each) &&
           _accounts.statusOf(each.machine.machineId) == AccountsStatus.reading,
     );
   });
