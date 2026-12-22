@@ -549,6 +549,22 @@ describe('at a start, what an earlier release left (#5896)', () => {
     expect(logged).toHaveLength(1)
   })
 
+  // What a walk keeps is back at the folder's path, as a Remove's is (folderRemoval.ts): under its private name it would be
+  // a walk left to finish, walked again and said at every start.
+  it.each(ENGINES)('%s: one nothing names whose walk keeps a history is back at its path, and the next start finds nothing', async (engine) => {
+    const path = join(places(engine), '5'), history = engine === 'claude' ? 'projects' : 'sessions', transcript = '{"uuid":"1"}\n'
+    mkdirSync(join(path, history, 'p'), { recursive: true })
+    writeFileSync(join(path, history, 'p', 's.jsonl'), transcript)
+    writeFileSync(join(path, 'settings.json'), '{}')
+    renameSync(path, join(places(engine), '.removing-5-0123456789abcdef'))
+    logged = []
+    await folders().finishRemovals(NONE, STAYS)
+    expect([readdirSync(places(engine)), existsSync(path) && contents(path)]).toEqual([['5'], { [`${history}/p/s.jsonl`]: transcript }])
+    expect(logged).toEqual([`[accounts] ${engine} old removals finished · 1 · kept 1`])
+    await folders().finishRemovals(NONE, STAYS)
+    expect(logged).toHaveLength(1)
+  })
+
   // A walk cut short leaves the folder under its private name, which carries its own (folderRemoval.ts). While a record or an
   // agent names the path it had, it goes back there first: its agents are moved before anything of it goes, and what
   // stays is kept, as Remove does (#5896).
