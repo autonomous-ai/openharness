@@ -236,9 +236,10 @@ String stayedWhy(SwitchWhy? why, String to) => switch (why) {
   SwitchWhy.stopped => 'Stopped',
   SwitchWhy.noRoom => '$to hit its limit',
   SwitchWhy.historyApart => 'History on another disk',
-  SwitchWhy.notReady => "$to isn't ready yet",
+  SwitchWhy.notReady => 'Not ready just now',
   SwitchWhy.paused => '$to is paused',
-  SwitchWhy.unsure || null => "Couldn't switch",
+  SwitchWhy.homeUnknown => "Can't tell its account",
+  SwitchWhy.unsure || SwitchWhy.newer || null => "Couldn't switch",
 };
 
 /// Agents still to move to another account by themselves, beside their engine's name: what they do, in the accounts' words.

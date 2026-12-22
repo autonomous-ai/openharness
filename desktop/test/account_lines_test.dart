@@ -634,4 +634,13 @@ void main() {
       expect(error('INTERNAL'), "Couldn't switch the account. Try again.");
     });
   });
+
+  // A move of every agent names each one that stayed, and why, in a few words (#5979, #5993).
+  test('why an agent stayed, in a few words', () {
+    expect(stayedWhy(SwitchWhy.busy, 'Work'), 'Still working');
+    expect(stayedWhy(SwitchWhy.notReady, 'Work'), 'Not ready just now');
+    expect(stayedWhy(SwitchWhy.homeUnknown, 'Work'), "Can't tell its account");
+    expect(stayedWhy(SwitchWhy.newer, 'Work'), "Couldn't switch");
+    expect(stayedWhy(null, 'Work'), "Couldn't switch");
+  });
 }
