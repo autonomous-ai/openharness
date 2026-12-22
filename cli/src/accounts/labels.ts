@@ -45,6 +45,8 @@ export interface LabelledAccount {
   newAgents: boolean
   /** The agent that asks runs on it. */
   yours: boolean
+  /** The person keeps it for other work: no "next" takes it. Left out when it isn't. */
+  paused?: true
 }
 
 export interface LabelDeps extends DefaultsDeps {
@@ -148,6 +150,7 @@ export function createLabels(deps: LabelDeps): {
       moreAgents: Math.max(0, agents.length - AGENTS_MAX),
       newAgents: folders.some(({ id }) => id === store.picked(engine).account.id),
       yours: agents.some((row) => row.agentId === agentId),
+      ...(key !== null && store.paused(engine).has(key) ? { paused: true as const } : {}),
     }
   }
 
@@ -226,6 +229,7 @@ export function createLabels(deps: LabelDeps): {
         labels: true, after: leaves && labelOf(leaves.account),
         next: to && await labelled([to, ...store.list(engine).filter((each) => each.id !== to.id && isSame(each, to))], on),
         firstReset: found.to || !found.firstReset ? null : { label: labelOf(found.firstReset.account), until: found.firstReset.until },
+        ...(found.to === null && found.paused ? { paused: true } : {}),
       }
     } finally { clearTimeout(timer) }
   }

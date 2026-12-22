@@ -27,6 +27,7 @@ An agent at a limit:  harness wait and harness watch say so. harness accounts --
                       harness switch <name> --account <label>. Never back and forth.
 Every account spent:  harness accounts --next claude says the first reset. Tell the person, or come back then: switch
                       the agent to that account, or, if it is on it already, harness tell <name> -- go on
+Paused:               harness accounts says paused. The person keeps it for other work: never choose it.
 Codex:                its agents stay on their account, for now. At a limit, harness accounts --next codex --for <name>,
                       then a new one there: harness new codex --account <label> --name <name> -- <task>
 Several agents:       spread them, never all on one account. Short work goes first to the one with room that resets
@@ -197,6 +198,7 @@ function accountIn(value: unknown, agentId?: string): LabelledAccount | null {
     }),
     agents: arrayIn(its.agents).filter((name) => typeof name === 'string').slice(0, AGENTS_MAX).map((name) => name.replace(/\p{Cc}+/gu, ' ')),
     moreAgents: positive(its.moreAgents) ?? 0, newAgents: its.newAgents === true, yours: agentId !== undefined && its.yours === true,
+    ...(its.paused === true ? { paused: true as const } : {}),
   }
 }
 const arrayIn = (value: unknown): unknown[] => Array.isArray(value) ? value : []
@@ -254,16 +256,19 @@ function nextStep(s: Setup, o: Opened, asked: readonly Asked[]): NextStep[] {
   const limit = `stands at its ${its.window === '5h' ? '5-hour' : its.window === 'week' ? 'weekly' : its.model ?? 'model'} limit`, when = `it ${limit}`
   if (to && !switchesAgents(its.engine)) return [{ run: startOn(s.env, its.engine, to, there), when: `${its.address} ${limit}, and ${CODEX_STAYS}` }]
   if (to) return [{ run: optioned(s.env, 'switch', its.address, [accountOption(to), ...there]), when }]
-  const reset = firstReset(accounts, its.model)
-  if (reset !== null) return [{ tell: `tell the person: every ${engineName(its.engine)} account${current ? '' : ` on ${machine}`} is at its limit, first reset ${until(reset, s.now())}` }]
+  const reset = firstReset(accounts, its.model), but = accounts.some((each) => each.paused && isSignedIn(each)) ? " that isn't paused" : ''
+  if (reset !== null) return [{ tell: `tell the person: every ${engineName(its.engine)} account${current ? '' : ` on ${machine}`}${but} is at its limit, first reset ${until(reset, s.now())}` }]
   return [{ run: optioned(s.env, 'accounts', '', [
     { flag: `--next ${its.engine}`, arg: `next: "${its.engine}"` }, { flag: `--for ${its.address}`, arg: `for: "${its.address.replace(/^"(.*)"$/, '$1')}"` }, ...there,
   ]), when }]
 }
 
-/** When the first of [accounts] has room again for a harness on [model]. Null: not all of those signed in are at a limit. */
+const isSignedIn = ({ state }: LabelledAccount): boolean => state === 'ready' || state === 'limited'
+
+/** When the first of [accounts] has room again for a harness on [model]. Null: not all of those signed in and not paused are at
+ *  a limit, or there are none: a paused one is never gone to, so its reset is nobody's. */
 function firstReset(accounts: readonly LabelledAccount[], model: string | null): number | null {
-  const ends = accounts.filter(({ state }) => state === 'ready' || state === 'limited').map(({ limited, limitedModels }) =>
+  const ends = accounts.filter((each) => isSignedIn(each) && !each.paused).map(({ limited, limitedModels }) =>
     Math.max(limited?.until ?? 0, ...limitedModels.filter((each) => each.model === model).map((each) => each.until)))
   return ends.length && ends.every(Boolean) ? Math.min(...ends) : null
 }
@@ -275,12 +280,13 @@ const SIGN_IN: Partial<Record<LabelledAccount['state'], string>> = {
 }
 
 /** What is left of an account, and what keeps agents off it. */
-function leftOf({ state, fiveHour, week, readAt, limited, limitedModels }: LabelledAccount, now: number): string {
+function leftOf({ state, fiveHour, week, readAt, limited, limitedModels, paused }: LabelledAccount, now: number): string {
   const used = (name: string, window: LabelledWindow | null): string =>
     window ? `${name} ${Math.round(window.usedPercent)}% used${window.resetsAt === null ? '' : `, resets ${until(window.resetsAt, now)}`}` : ''
   const windows = [used('5h', fiveHour), used('week', week)].filter(Boolean).join(' · ')
   const isRead = state === 'ready' || state === 'limited' || state === 'unknown'
   return [
+    paused && 'paused',
     SIGN_IN[state],
     windows ? `${windows}${readAt !== null && now - readAt > OLD_MS ? ` (${replyAge(readAt, now)})` : ''}` : isRead && 'usage unknown',
     limited ? `Limited until ${until(limited.until, now)}` : state === 'limited' && 'Limited',
@@ -340,13 +346,17 @@ async function nextAccount(s: Setup, o: Opened, engine: AccountEngine, forName: 
       && (answer.firstReset === null || first !== null && ends !== null)
     if (!isWhole) throw refusalOf(answer.error, t?.frame.name ?? self?.name ?? null, machine)
     const firstReset = first !== null && ends !== null ? { account: first, resetsAt: ends, inSeconds: Math.max(0, Math.ceil((ends - s.now()) / 1000)) } : null
+    // Only paused ones would have been taken.
+    const paused = !next && answer.paused === true
     const said = (): string => {
       const name = engineName(engine)
+      const reset = firstReset && `First reset: ${firstReset.account}, ${until(firstReset.resetsAt, s.now())}, in ${span(firstReset.resetsAt - s.now())}.`
       if (next) return `Next ${after === null ? `${name} account` : `after ${after}`}: ${next.label} · ${leftOf(next, s.now())}`
-      if (firstReset) return `No ${name} account has room on ${machine}. First reset: ${firstReset.account}, ${until(firstReset.resetsAt, s.now())}, in ${span(firstReset.resetsAt - s.now())}.`
+      if (paused) return [`No ${name} account to go to on ${machine}: the others are paused.`, reset].filter(Boolean).join(' ')
+      if (reset) return `No ${name} account has room on ${machine}. ${reset}`
       return `No ${after === null ? '' : 'other '}${name} account is signed in on ${machine}. Ask the person to add one or sign in: ${people}.`
     }
-    if (json) s.out(JSON.stringify({ machine, engine, after, next, firstReset, ...(next ? {} : { code: 'NONE_HAS_ROOM' }) }, isoTimes, 1))
+    if (json) s.out(JSON.stringify({ machine, engine, after, next, firstReset, ...(next ? {} : { code: 'NONE_HAS_ROOM', ...(paused ? { paused: true } : {}) }) }, isoTimes, 1))
     else (next ? s.out : s.err)(said())
     return next ? EXIT.ok : EXIT.failed
   } finally {

@@ -128,6 +128,7 @@ An agent at a limit:  harness wait and harness watch say so. harness accounts --
                       harness switch <name> --account <label>. Never back and forth.
 Every account spent:  harness accounts --next claude says the first reset. Tell the person, or come back then: switch
                       the agent to that account, or, if it is on it already, harness tell <name> -- go on
+Paused:               harness accounts says paused. The person keeps it for other work: never choose it.
 Codex:                its agents stay on their account, for now. At a limit, harness accounts --next codex --for <name>,
                       then a new one there: harness new codex --account <label> --name <name> -- <task>
 Several agents:       spread them, never all on one account. Short work goes first to the one with room that resets
