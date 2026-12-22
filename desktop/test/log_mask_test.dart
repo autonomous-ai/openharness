@@ -137,6 +137,35 @@ void main() {
     );
   });
 
+  // An OAuth device sign-in names its code in snake case, and its page
+  // (`verification_uri_complete`) carries it in the query, in a line with no
+  // listed key before the address.
+  test('an OAuth device code is masked in snake case', () {
+    for (final line in [
+      'Could not launch https://auth.example/device?user_code=$_userCode',
+      'user_code=$_userCode',
+      '{"user_code": "$_userCode", "device_code": "$_code"}',
+    ]) {
+      file.append(line);
+    }
+    expect(
+      file.currentFile.readAsStringSync(),
+      'Could not launch https://auth.example/device?user_code=<redacted>\n'
+      'user_code=<redacted>\n'
+      '{"user_code": "<redacted>", "device_code": "<redacted>"}\n',
+    );
+  });
+
+  test('a listed key\'s value after an arrow is masked', () {
+    file.append('code => $_userCode, state -> $_accountId');
+    file.append('code=>$_userCode');
+    expect(
+      file.currentFile.readAsStringSync(),
+      'code => <redacted>, state -> <redacted>\n'
+      'code=><redacted>\n',
+    );
+  });
+
   // Harness's own error words under `code` say why something failed (a pane's
   // Reconnect, a refused page), so a log keeps them; only the exact word, and
   // only under `code`: a device's code can look like one.
