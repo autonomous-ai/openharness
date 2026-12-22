@@ -1096,14 +1096,15 @@ class WsConn {
   /// An account's answers name it (cli/src/services/accounts.ts): `accounts_add`'s is the whole account, its id and its
   /// folder, whose path holds the computer's user's name; `accounts_list`'s for an agent the id it is on. Of every
   /// `accounts_` answer the line keeps how it ended and how many, which is what someone reading it acts on: its words
-  /// below, a yes or no, a number, a list as its count. Anything else is `<redacted>`, so a field added later is too.
+  /// below, a yes or no, a number, a list as its count, and a null (on no account). Anything else is `<redacted>`, so a
+  /// field added later is too.
   @visibleForTesting
   static String answerOf(String type, Map<String, dynamic> answer) {
     if (!type.startsWith('accounts_')) return summariseForLog(answer);
     return summariseForLog({
       for (final MapEntry(:key, :value) in answer.entries)
         key: switch (value) {
-          List() || bool() || num() => value,
+          null || List() || bool() || num() => value,
           String() when _accountWords.contains(key) => value,
           _ => '<redacted>',
         },
