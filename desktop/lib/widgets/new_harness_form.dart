@@ -784,6 +784,7 @@ class NewHarnessFormState extends State<NewHarnessForm> {
     NewHarnessController.storeId,
     NewHarnessController.manageModelsId,
     NewHarnessController.refreshModelsId,
+    NewHarnessController.retryProfilesId,
   };
   bool _isDoor(NewHarnessOption option) => _doors.contains(option.id);
 
@@ -808,6 +809,10 @@ class NewHarnessFormState extends State<NewHarnessForm> {
     }
     if (option.id == NewHarnessController.refreshModelsId) {
       unawaited(box.refreshModels());
+      return;
+    }
+    if (option.id == NewHarnessController.retryProfilesId) {
+      unawaited(box.loadProfiles());
       return;
     }
     if (option.id == NewHarnessController.storeId) {
@@ -2720,7 +2725,8 @@ class NewHarnessFormState extends State<NewHarnessForm> {
     if (option.id == NewHarnessController.changeMachineId) {
       return AppIcons.monitor;
     }
-    if (option.id == NewHarnessController.refreshModelsId) {
+    if (option.id == NewHarnessController.refreshModelsId ||
+        option.id == NewHarnessController.retryProfilesId) {
       return AppIcons.refreshCw;
     }
     if (option.id == NewHarnessController.storeId) return AppIcons.layoutGrid;

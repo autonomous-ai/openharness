@@ -2165,6 +2165,7 @@ class NewHarnessController extends ChangeNotifier {
   static const permissionsId = 'agent:permissions';
   static const profileId = 'agent:profile';
   static const defaultProfileId = 'profile:default';
+  static const retryProfilesId = 'profile:retry';
   static const _store = NewHarnessOption(
     id: storeId,
     synthetic: true,
@@ -2634,7 +2635,8 @@ class NewHarnessController extends ChangeNotifier {
     loadingProfiles = false;
   }
 
-  Future<void> _loadProfiles() async {
+  /// Reads the folders of the computer's accounts: as Account opens, at Start, and from Account's Try again.
+  Future<void> loadProfiles() async {
     if (_disposed || locked || loadingProfiles || !supportsProfiles) return;
     final machine = _machineId;
     final revision = _profileRevision;
@@ -2678,27 +2680,42 @@ class NewHarnessController extends ChangeNotifier {
     }
   }
 
+  /// The last read of the accounts' folders failed: Account offers to try again, in place.
+  bool get _profilesFailed =>
+      supportsProfiles &&
+      _profilesMachine == _machineId &&
+      !_profilesLoaded &&
+      !loadingProfiles;
+
   /// That computer's Codex accounts by name, System default first: never a folder (#5898).
-  List<NewHarnessOption> _profileOptions() => _ranked([
-    NewHarnessOption(
-      id: defaultProfileId,
-      title: kSystemDefault,
-      machineId: _machineId,
-    ),
-    if (supportsProfiles)
-      for (final account in codexAccountFolders(
-        app.accounts.of(_machineId),
-        _profiles,
-      ))
-        NewHarnessOption(
-          id: 'profile:${account.path}',
-          title: account.label,
-          profile: account,
-          machineId: _machineId,
-          enabled: account.why == null,
-          why: account.why,
-        ),
-  ]);
+  List<NewHarnessOption> _profileOptions() => [
+    ..._ranked([
+      NewHarnessOption(
+        id: defaultProfileId,
+        title: kSystemDefault,
+        machineId: _machineId,
+      ),
+      if (supportsProfiles)
+        for (final account in codexAccountFolders(
+          app.accounts.of(_machineId),
+          _profiles,
+        ))
+          NewHarnessOption(
+            id: 'profile:${account.path}',
+            title: account.label,
+            profile: account,
+            machineId: _machineId,
+            enabled: account.why == null,
+            why: account.why,
+          ),
+    ]),
+    if (_profilesFailed)
+      const NewHarnessOption(
+        id: retryProfilesId,
+        title: kTryAgain,
+        synthetic: true,
+      ),
+  ];
 
   String _projectFilter = '';
   bool _editingSuggestedProject = false;
@@ -3010,7 +3027,7 @@ class NewHarnessController extends ChangeNotifier {
     if (field == NewHarnessField.profile &&
         supportsProfiles &&
         _profilesMachine != _machineId) {
-      unawaited(_loadProfiles());
+      unawaited(loadProfiles());
     }
   }
 
@@ -4052,7 +4069,7 @@ class NewHarnessController extends ChangeNotifier {
       }
       // Another computer may have signed the account out or removed it since it was picked.
       final validation = Future.wait([
-        _loadProfiles(),
+        loadProfiles(),
         app.accounts.refresh(_machineId),
       ]);
       busy = true;
