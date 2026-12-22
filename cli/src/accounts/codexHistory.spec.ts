@@ -1,7 +1,7 @@
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { open, type FileHandle } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, sep } from 'node:path'
 import { zstdCompressSync } from 'node:zlib'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { isCodexShared, KEPT, shareCodexHistory, switchable } from './codexHistory.js'
@@ -47,13 +47,14 @@ const read = (path: string, folder = source): string => readFileSync(join(folder
 const isLinked = (name: string): boolean => lstatSync(join(home, name)).isSymbolicLink() && realpathSync(join(home, name)) === join(source, name)
 const lines = (...each: string[]): string => each.map((line) => `{"line":"${line}"}\n`).join('')
 const files = (folder: string): string[] => readdirSync(folder, { recursive: true, encoding: 'utf8' })
-  .filter((path) => lstatSync(join(folder, path)).isFile()).sort()
+  .filter((path) => lstatSync(join(folder, path)).isFile()).map((path) => path.split(sep).join('/')).sort()
 
 describe('a home with no conversations of its own', () => {
   it('has its conversations and their writer locks linked to System default\'s, which gets those folders, its own alone', async () => {
     expect(await share({})).toEqual({ linked: 3, moved: 0, same: 0, kept: 0, left: 0 })
     expect([isLinked('sessions'), isLinked('archived_sessions'), isLinked('thread-writer-locks')]).toEqual([true, true, true])
-    for (const name of ['sessions', 'archived_sessions', 'thread-writer-locks']) expect(statSync(join(source, name)).mode & 0o777).toBe(0o700)
+    // Windows keeps no such mode: a folder there is the person's by its access list.
+    if (process.platform !== 'win32') for (const name of ['sessions', 'archived_sessions', 'thread-writer-locks']) expect(statSync(join(source, name)).mode & 0o777).toBe(0o700)
     expect(await isCodexShared(home)).toBe(true)
     // Nothing more to do at the next call.
     expect(await share({})).toEqual({ linked: 0, moved: 0, same: 0, kept: 0, left: 0 })
