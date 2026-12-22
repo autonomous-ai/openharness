@@ -163,6 +163,17 @@ describe('selected session and worktree cleanup', () => {
     expect(await service.request({ ...target, mode: 'delete', reviewId: String(plan.reviewId), choices: choices(false, true), path: tree.path })).toMatchObject({ deleted: true, historyKept: true })
     expect(existsSync(originalPath)).toBe(true)
   })
+  // A Delete that keeps the conversation leaves its record, home and conversation as they were: an account removed takes it
+  // to System default like any other stopped one (#5895; lifecycle.spec.ts `agent_saved_home`, kept out of this spec, which
+  // windows.yml runs).
+  it('keeps the record of one whose conversation is kept, with its home and conversation', async () => {
+    const tree = treeReview()
+    vi.spyOn(worktrees, 'inspectWorktree').mockResolvedValue(tree)
+    vi.spyOn(worktrees, 'removeReviewedWorktree').mockResolvedValue()
+    const plan = await service.request({ ...target, mode: 'inspect', includeWorktree: true })
+    expect(await service.request({ ...target, mode: 'delete', reviewId: String(plan.reviewId), choices: choices(false, true), path: tree.path })).toMatchObject({ deleted: true, historyKept: true })
+    expect(stopped.get(session.agentId)).toMatchObject({ codexHome: session.codexHome, transcriptPath: session.transcriptPath })
+  })
   // A worktree's removal is git's, in the workspaces service: asked again before the stop, the harness's first step that
   // cannot be undone, so a delete it cannot finish leaves the harness running and every file where it was.
   it.each(['workspaces down', 'the worktree changed'])('refuses a delete before the stop when %s since the review', async (since) => {

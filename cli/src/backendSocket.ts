@@ -154,6 +154,9 @@ export class BackendSocket {
   /** Answers `agent_delete`, Stop Harness: the validated engine process signalled and the session
    *  forgotten, its recap and name kept (cli.ts binds core/agents/lifecycle.ts). Null answers UNSUPPORTED. */
   stopProvider: ((payload: Record<string, unknown>) => Promise<Record<string, unknown>>) | null = null
+  /** Answers `agent_saved_home`: a stopped agent's record onto System default, as its account is taken off (main.ts binds
+   *  core/agents/lifecycle.ts). Null answers UNSUPPORTED. */
+  savedHomeProvider: ((payload: Record<string, unknown>) => Promise<Record<string, unknown>>) | null = null
   /** The purge service: an agent being deleted takes no other lifecycle request meanwhile. */
   purgeAgentService: PurgeAgentService | null = null
   /** Answers `agent_purge` and `agent_worktree_delete` through its last argument, for the owner alone
@@ -1046,7 +1049,7 @@ export class BackendSocket {
     const ownerApp = owner && !this.toolClients.has(connId)
     const lifecycleTarget = (frame.payload as { agentId?: unknown } | undefined)?.agentId
     if (typeof lifecycleTarget === 'string' && this.purgeAgentService?.busy(lifecycleTarget)
-      && ['agent_close', 'agent_delete', 'agent_resume', 'agent_restart', 'agent_retarget', 'agent_update'].includes(type)) {
+      && ['agent_close', 'agent_delete', 'agent_resume', 'agent_restart', 'agent_retarget', 'agent_update', 'agent_saved_home'].includes(type)) {
       reply(type, (frame.payload as { requestId?: unknown }).requestId, { error: 'DELETE_IN_PROGRESS' }); return
     }
     const payload = (frame.payload ?? {}) as Record<string, unknown>
@@ -1349,6 +1352,12 @@ export class BackendSocket {
         // Stop Harness (core/agents/lifecycle.ts, bound by cli.ts).
         case 'agent_delete':
           answer(this.stopProvider ? await this.stopProvider(payload) : { error: 'UNSUPPORTED' })
+          return
+
+        // A stopped agent's record onto System default (core/agents/lifecycle.ts, bound by main.ts). The accounts service asks
+        // it as a tool on this computer does (accounts/coreDoor.ts): nothing elsewhere moves a record.
+        case 'agent_saved_home':
+          answer(!local ? { error: 'LOCAL_ONLY' } : this.savedHomeProvider ? await this.savedHomeProvider(payload) : { error: 'UNSUPPORTED' })
           return
 
         // A saved conversation resumed, or a live process relaunched in its pane (core/agents/launches.ts).

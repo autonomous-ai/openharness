@@ -896,7 +896,7 @@ void main() {
     });
 
     test(
-      'one refused keeps the account and says why, naming an agent',
+      'one refused keeps the account and says why, counting its agents',
       () async {
         final f = _Fixture()..agents[('m', 'a1')] = 'Fix login';
         await f.open();
@@ -905,7 +905,7 @@ void main() {
           'error': 'IN_USE',
           'agents': ['a1', 'a2'],
         }, type: 'accounts_remove');
-        expect(await removed, 'Work is in use by Fix login and 1 more.');
+        expect(await removed, 'Work is in use by 2 agents.');
         expect(f.titles('m'), _titles);
         expect(f.reads('m'), 1);
       },
