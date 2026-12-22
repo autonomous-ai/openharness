@@ -180,6 +180,15 @@ static max_talk_do_t listen_through(max_talk_t *t, const talk_run_t *runs, unsig
 
 #define RUNS(r) r, sizeof r / sizeof r[0]
 
+// The mic records 6 dB louder than when these talks were logged (MAX_MIC_GAIN_DB 36 -> 42, #5912): each span doubled,
+// to the meter's ceiling. `out` holds at least n_runs.
+static unsigned louder(const talk_run_t *runs, unsigned n_runs, talk_run_t *out)
+{
+    for (unsigned i = 0; i < n_runs; i++)
+        out[i] = (talk_run_t){runs[i].span * 2 < 65534 ? runs[i].span * 2 : 65534, runs[i].ms};
+    return n_runs;
+}
+
 // A replay's numbers as its log line gives them: its first 99 samples (the silence rule cancels before the 100th),
 // ended, then taken.
 static void logged(const talk_run_t *runs, unsigned n_runs, uint32_t min, uint32_t median, uint32_t max)
@@ -225,19 +234,24 @@ static void test_silence_envelope(void)
         {3600, 260}, {870, 40},   {3300, 190}, {7800, 10},  {3900, 220}, {880, 50},   {3200, 210}, {3700, 180},
         {900, 40},   {3500, 250}, {860, 50},   {3000, 200}, {3600, 230}, {850, 40},   {3400, 220}, {880, 50},
         {3100, 190}, {800, 800}};
+    talk_run_t up[64];
     logged(RUNS(reply1), 739, 1024, 26429);
-    CHECK(listen_through(&t, RUNS(reply1)) == MAX_TALK_DO_NOTHING);
+    CHECK(listen_through(&t, up, louder(RUNS(reply1), up)) == MAX_TALK_DO_NOTHING);
     CHECK(t.phase == MAX_TALK_LISTENING && t.heard && t.silent == 0);
     logged(RUNS(reply2), 719, 1218, 47706);
-    CHECK(listen_through(&t, RUNS(reply2)) == MAX_TALK_DO_NOTHING);
+    CHECK(listen_through(&t, up, louder(RUNS(reply2), up)) == MAX_TALK_DO_NOTHING);
     CHECK(t.phase == MAX_TALK_LISTENING && t.heard && t.silent == 0);
     logged(RUNS(talk0236), 724, 2896, 46215);
-    CHECK(listen_through(&t, RUNS(talk0236)) == MAX_TALK_DO_NOTHING);
+    CHECK(listen_through(&t, up, louder(RUNS(talk0236), up)) == MAX_TALK_DO_NOTHING);
     CHECK(t.phase == MAX_TALK_LISTENING && t.heard && t.silent == 0);
 
-    // The room's floor alone is silence.
+    // The room's floor alone is silence, as logged and as the louder mic records it: its loudest quiet samples (level
+    // 9 in the 04:05Z talk's series, up to 2,048) stay under the band doubled.
     const talk_run_t room[] = {{724, 2000}, {1000, 3000}, {812, 2500}, {979, 2500}};
     CHECK(listen_through(&t, RUNS(room)) == MAX_TALK_DO_CANCEL);
+    CHECK(t.phase == MAX_TALK_IDLE && !t.heard && t.silent == 1);
+    const talk_run_t hush[] = {{866, 1000}, {2047, 2000}, {1100, 3000}, {1448, 2000}, {980, 2000}};
+    CHECK(listen_through(&t, up, louder(RUNS(hush), up)) == MAX_TALK_DO_CANCEL);
     CHECK(t.phase == MAX_TALK_IDLE && !t.heard && t.silent == 1);
 
     // A knock is one 10 ms read: the meter holds its peak and fades it 31/32 a read, over the band for 5 samples
@@ -247,16 +261,17 @@ static void test_silence_envelope(void)
     CHECK(listen_through(&t, RUNS(knocks)) == MAX_TALK_DO_CANCEL);
     CHECK(t.phase == MAX_TALK_IDLE && !t.heard && t.silent == 1);
 
-    // The band's edge: 2,047 held all along never counts; 2,048 counts each sample it is held across, 3 in total.
-    const talk_run_t under[] = {{2047, 10000}};
+    // The band's edge: just under held all along never counts; the band counts each sample it is held across, 3 in all.
+    const uint32_t band = MAX_TALK_SPEECH_ENVELOPE;
+    const talk_run_t under[] = {{band - 1, 10000}};
     CHECK(listen_through(&t, RUNS(under)) == MAX_TALK_DO_CANCEL && t.silent == 1);
     // A sample under the band ends a hold, though the next is over it again.
     talk_run_t sway[100];
-    for (unsigned k = 0; k < 100; k++) sway[k] = (talk_run_t){k % 2 ? 2047 : 2048, 100};
+    for (unsigned k = 0; k < 100; k++) sway[k] = (talk_run_t){k % 2 ? band - 1 : band, 100};
     CHECK(listen_through(&t, RUNS(sway)) == MAX_TALK_DO_CANCEL && t.silent == 1);
-    const talk_run_t two[] = {{2048, 300}, {800, 9700}};
+    const talk_run_t two[] = {{band, 300}, {800, 9700}};
     CHECK(listen_through(&t, RUNS(two)) == MAX_TALK_DO_CANCEL && t.silent == 1);
-    const talk_run_t three[] = {{2048, 300}, {800, 1000}, {2048, 200}, {800, 8500}};
+    const talk_run_t three[] = {{band, 300}, {800, 1000}, {band, 200}, {800, 8500}};
     CHECK(listen_through(&t, RUNS(three)) == MAX_TALK_DO_NOTHING && t.heard && t.silent == 0);
 
     // The count starts again with the next talk's mic: two held samples there and one here are not three.
