@@ -233,7 +233,9 @@ class _SignInSheetState extends State<SignInSheet> {
         Semantics(
           liveRegion: true,
           child: Text(
-            'Could not open the browser. Copy the link.',
+            _signIn.offersLink
+                ? 'Could not open the browser. Copy the link.'
+                : 'Could not open the browser.',
             style: error,
           ),
         ),
@@ -255,7 +257,7 @@ class _SignInSheetState extends State<SignInSheet> {
             onPressed: () => unawaited(_signIn.openPage()),
             child: const Text('Open again'),
           ),
-          copyLink,
+          if (_signIn.offersLink) copyLink,
         ]),
       ],
       SignInStep.code => [
