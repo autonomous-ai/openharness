@@ -659,8 +659,8 @@ name over `Sign in to <name> on <computer>`, read to the end, and `Sign in`
 under them, which adds it there and signs it in. A row's sheet has
 `Sign in again` and, in a card of its own, red `Remove…`. The agent's limit
 card has `Sign in`, which opens Accounts at that computer and begins a sign-in
-only for an account another computer has. The footer is gone. Every sign-in,
-the chat's System default too, is one sheet on `phoneSheetRoute`, titled
+only for an account another computer has. Every sign-in, the chat's System
+default too, is one sheet on `phoneSheetRoute`, titled
 `Sign in to <account> · <computer>` (`Add <engine> account · <computer>` while
 one is added), with the Desktop panel's steps and words: `Opening the sign-in
 page…`; `Sign in with your browser` with `Open again` and `Copy link`; `Paste
@@ -673,8 +673,8 @@ drag down or back is Cancel, except while it finishes. `Remove…` asks
 (`confirmPhoneAction`) and the question stays open while it works:
 `Removing…` with `Close`, then gone, or the refusal in red in it with
 `Remove` to press again. Codex's `Sign in again` asks first (`This signs
-<name> out until you finish.`), with a blue `Sign in`: it is no danger. A
-question taller than the screen, at the largest text, scrolls.
+<name> out until you finish.`), its mark and `Sign in` in the accent: it is no
+danger. A question taller than the screen, at the largest text, scrolls.
 
 **Phone's automatic switch** (`mobile/lib/phone/accounts_page.dart`,
 `mobile/lib/accounts/automatic_setting.dart`, #5897): the Desktop's `Switch accounts
