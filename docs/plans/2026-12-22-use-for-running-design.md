@@ -129,6 +129,10 @@ Part 5's queue takes a hand-asked batch beside the automatic one: `moveAll({ eng
 Settings ▸ Accounts on the phone gets the same `Move all agents here` and confirm, by the phone's own controls, and the
 same progress under the account.
 
+A batch never takes the place of a switch already under way for one of its agents, which the person or the agent asked
+for: that agent is theirs, counted neither moved nor stayed. After a restart of the daemon, an agent whose engine the
+core doesn't see yet stays in line until it rests; one the core no longer has is let go.
+
 ## The cost
 
 A moved conversation is resumed under the new account and read again in full, where no prompt cache holds it. The pull

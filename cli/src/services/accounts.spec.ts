@@ -2955,7 +2955,8 @@ describe('an agent that stops at its limit', () => {
             await crew()
             await use()
             await soon(() => expect(restarts).toHaveLength(1))
-            expect(await service.ask('accounts_update', { engine: 'claude', action: 'stop' })).toEqual({ ok: true })
+            // It answers the list, as every change does: what the windows show then.
+            expect((await service.ask('accounts_update', { engine: 'claude', action: 'stop' })).engines).toHaveLength(2)
             go()
             await moved(1)
             await settled()
@@ -2988,6 +2989,16 @@ describe('an agent that stops at its limit', () => {
             await crew()
             await moved(2)
             expect(restarts.map(({ row: { agentId } }) => agentId)).toContain('member-2')
+          })
+
+          it('after a restart, one whose engine the core sees again a moment later waits for it, and one it no longer has is let go', async () => {
+            const state = join(root, 'data', 'accounts-state.json')
+            mkdirSync(join(root, 'data'), { recursive: true })
+            writeFileSync(state, JSON.stringify({ moves: [{ engine: 'claude', moveId: 'move-1', to: idOf('spare'), at: Date.now(), now: false, waiting: ['member-1', 'member-9'], asked: null, moved: [], stayed: [] }] }), { mode: 0o600 })
+            team = [{ ...member(1), active: false }]
+            await crew()
+            await soon(async () => expect(await moving()).toMatchObject({ left: 1, moved: [], stayed: [] }))
+            expect(restarts).toEqual([])
           })
 
           it('one kept for an account that is no longer there goes no further', async () => {

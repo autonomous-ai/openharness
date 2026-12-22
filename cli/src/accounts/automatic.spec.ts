@@ -22,6 +22,8 @@ let heard: Parameters<AutomaticDeps['turns']>[0], followed: string[], agentsFail
 let automatic: ReturnType<typeof createAutomatic>
 /** What the account says of the setting when it is asked, before each move. */
 let stillOn: boolean
+/** Agents the core has whose engine it doesn't see now: as it starts again, or stopped. */
+let parked: Set<string>
 /** What each agent's switch came to, as the switcher's row says; and each batch the queue keeps, as it last said. */
 let states: Record<string, AccountState>, kept: unknown[]
 
@@ -78,6 +80,7 @@ function parts(over: Partial<AutomaticDeps> = {}): AutomaticDeps {
     },
     cooldowns: (at) => limits.filter((each) => each.until > at && each.ended === undefined),
     pickedAt: (agentId) => picked[agentId] ?? 0,
+    isThere: async (agentId) => parked.has(agentId) || agents.some(({ row }) => row.agentId === agentId),
     turns: (hear) => {
       heard = hear
       return { follow: (agentIds) => { followed = [...agentIds] } }
@@ -91,7 +94,7 @@ function parts(over: Partial<AutomaticDeps> = {}): AutomaticDeps {
 }
 
 beforeEach(() => {
-  now = NOW; stillOn = true
+  now = NOW; stillOn = true; parked = new Set()
   asked = []; states = {}; kept = []; dropped = 0; taken = new Set(); logged = []; agents = []; looks = {}; picked = {}; limits = []; followed = []; agentsFail = null
   automatic = createAutomatic(parts())
 })
@@ -564,5 +567,37 @@ describe('Move all', () => {
     await done()
     expect(automatic.batch('claude')).toMatchObject({ left: 0, moved: ['a', 'b'] })
     expect(kept.at(-1)).toMatchObject({ waiting: [], asked: null, moved: ['a', 'b'] })
+  })
+
+  it('after a restart, waits for an agent whose engine the core sees again a moment later, and moves it once it rests', async () => {
+    const saved: Batch = { engine: 'claude', moveId: 'm1', to: 'acc-l', at: NOW, now: false, waiting: ['c'], asked: null, moved: [], stayed: [] }
+    parked = new Set(['c'])
+    automatic.restore(saved, TO)
+    await settle()
+    expect([ids(), automatic.batch('claude')?.left, followed]).toEqual([[], 1, ['c']])
+    agents = [on('c')]
+    heard.rests('c')
+    await settle()
+    expect(ids()).toEqual(['c'])
+  })
+
+  it('one the person or the agent picked an account for meanwhile, its switch under way, is theirs: not asked for again', async () => {
+    agents = [on('a')]
+    looks = { a: WORKING }
+    await move()
+    await settle()
+    for (const show of ['waiting', 'moving'] as const) {
+      states = { a: { show, to: 'acc-x' } }
+      heard.ended('a')
+      await settle()
+    }
+    expect([ids(), automatic.batch('claude')]).toEqual([[], { moveId: 'm1', to: 'acc-l', left: 0, moved: [], stayed: [] }])
+  })
+
+  it("one the core no longer has is the batch's no more", async () => {
+    const saved: Batch = { engine: 'claude', moveId: 'm1', to: 'acc-l', at: NOW, now: false, waiting: ['c'], asked: null, moved: [], stayed: [] }
+    automatic.restore(saved, TO)
+    await settle()
+    expect(automatic.batch('claude')).toMatchObject({ left: 0, moved: [], stayed: [] })
   })
 })

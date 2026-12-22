@@ -219,6 +219,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   const automatic = createAutomatic({
     switcher, now, log: (line) => { console.log(line) },
     agents: agentsOf, look: (row) => door.look(row), cooldowns: (at) => store.cooldowns(at), pickedAt: (agentId) => store.pickedAt(agentId),
+    isThere: async (agentId) => (await rows()).some((row) => row.agentId === agentId),
     turns: (hear) => movesTurns = createTurnWatch({ open: local, log: (line) => { console.log(line) }, ...hear }),
     stillOn: () => settingNow(),
     kept: (batch, engine) => { void store.keepMove(engine, batch).catch((error: unknown) => { log(`move all not kept · ${errorKind(error)}`) }) },
@@ -651,7 +652,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     // Its Stop: what has not begun stays.
     if (action === 'stop') {
       automatic.stopAll(engine)
-      return { ok: true }
+      return list(false)
     }
     let changed: Awaited<ReturnType<typeof store.rename>> = []
     if (action === 'order') {

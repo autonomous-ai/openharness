@@ -50,6 +50,8 @@ export interface AutomaticDeps {
   cooldowns(now: number): Cooldown[]
   /** When the person last picked an account for that agent. 0: never. */
   pickedAt(agentId: string): number
+  /** Whether the core still has that agent, its engine seen or not: as the daemon starts again it sees each a moment later. */
+  isThere(agentId: string): Promise<boolean>
   /** Follows the ends of those agents' turns, by one line for all (turns.ts). */
   turns(hear: { ended(agentId: string): void; rests(agentId: string): void; caughtUp(): void }): { follow(agentIds: readonly string[]): void }
   /** Whether the setting is on still, as the account says now: it can be turned off on another computer, and nothing tells this
@@ -252,7 +254,13 @@ export function createAutomatic(deps: AutomaticDeps): {
     const found = agents.find(({ row }) => row.agentId === agentId)
     // There already, as another switch took it: moved. Gone, on no subscription, or picked for by the person since: theirs.
     if (found?.key === run.to.key) return done(run, agentId, null)
+    // Its engine not seen now, as after a restart of the daemon: it goes once it rests.
+    if (!found && await deps.isThere(agentId).catch(failed('agent not looked for'))) return here() ? wait(its) : undefined
+    if (!here()) return
     if (!found || !isOnOne(found.row) || found.key === null || deps.pickedAt(agentId) > run.kept.at) return done(run, agentId, undefined)
+    // Another switch of it is under way, which the person or the agent asked for: a tap of the batch's would take its place.
+    const going = switcher.state(agentId)?.show
+    if (going === 'waiting' || going === 'moving') return done(run, agentId, undefined)
     const look = await deps.look(found.row).catch(failed('agent not looked at'))
     if (!here()) return
     if (!look) return wait(its)

@@ -50,15 +50,24 @@ fails, at the layer where the behaviour lives. The core does not change.
 
 ## 4. End to end (`cli/e2e/accountMoveAll.e2e.ts`)
 
-- Two computers: Move all from one computer for the other's agents moves them there.
+- When idle: each agent goes in its own pane and conversation, a working one once its turn ended; new agents start
+  where they did.
+- Now: a working one's turn is stopped and it goes at once.
 - A hand pick for one agent meanwhile wins over the batch.
 - The daemon restarts midway, and the batch goes on.
+- Another computer: the window asks that computer's daemon with the same `accounts_update`, as it does for `Use`, so
+  the Desktop's click-through test for another computer covers it; no fleet run (scope addition, 2026-12-22).
 
 ## 5. The cost
 
 - Measure a long conversation's size in tokens on the fake engine's transcript, and on a real test conversation once
   the leader frees an account. Put the numbers in the pull request. If the cost is much, propose plainer popup words to
   the leader for Ken.
+
+## 3b. The phone (`mobile/lib/phone/accounts_page.dart`, `mobile/lib/accounts/`)
+
+- The account's sheet: `Move all agents here`, dimmed at its limit; `Use` asks first; the progress under the account.
+  A tap-through test first (scope addition, 2026-12-22).
 
 ## 6. Docs
 
