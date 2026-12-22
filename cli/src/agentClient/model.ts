@@ -7,7 +7,7 @@ import type { AgentLaunch } from '../lib/registry.js'
 import type { EngineLiveness } from '../lib/paneEngineProcess.js'
 import { MISSING_HELPER, REPLACED_PROGRAM, TRANSCRIPT_REPLACED } from '../engines/kit/identityScan.js'
 import { isOpenclawLocalStopped, OPENCLAW_STATES } from '../engines/openclaw/contract.js'
-import { cutText } from '../lib/cleanText.js'
+import { cutText, shownLine } from '../lib/cleanText.js'
 import { engineName } from '../messages/model.js'
 import type { AgentAccount } from './agentAccounts.js'
 import type { Ledger, LedgerMember } from './ledger.js'
@@ -338,5 +338,9 @@ export function cloudTurn(messages: ReadonlyArray<{ from?: unknown; text?: unkno
   const answer = messages.slice(start + 1).filter((m) => m.from === 'agent').map((m) => text(m.text).trim()).filter(Boolean).join('\n\n')
   return { ask: text(messages[start].text) || null, answer, tools: 0, answered: !!answer }
 }
+
+/** A harness's name as text output shows it (`shownLine`); its id's start where nothing is left of it, as for one with
+ *  no name. Only for what is read: a name is matched and addressed as it was sent. */
+export const shownName = (name: string | null | undefined, id: string): string => shownLine(name ?? '') || id.slice(0, 8)
 
 export const clip = (value: string, max: number): string => (value.length > max ? `${cutText(value, max - 1)}…` : value)

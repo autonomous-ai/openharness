@@ -7,6 +7,10 @@ const UNSHOWN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu
  *  keeps a character another drops (security review, 2026-12-11: line separators survived in headers). */
 export const shownText = (value: string): string => value.replace(UNSHOWN, '')
 
+/** Untrusted text that is one line by design (a name, a folder, a status's words), as it is shown: each run of white
+ *  space, a newline too, one space, then `shownText`. */
+export const shownLine = (value: string): string => shownText(value.replace(/\s+/g, ' '))
+
 /** [value]'s first [max] UTF-16 units, without half an emoji: a cut inside a surrogate pair would leave a lone
  *  surrogate, which shows as a replacement character. The bound stays in UTF-16 units, as the bounds the cut text meets
  *  count (a message's names on the receiving computer, messages/model.ts `text`; a first prompt in the core,

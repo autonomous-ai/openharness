@@ -12,7 +12,7 @@ import type { AccountEngine } from '../accounts/types.js'
 import { replyAge } from '../cable/noticeReply.js'
 import { QUOTA_LIMIT } from '../cable/quotaStop.js'
 import { AuthSessionError, readAuthSession } from '../lib/authSession.js'
-import { shownText } from '../lib/cleanText.js'
+import { shownLine } from '../lib/cleanText.js'
 import { resolveNewMachine, type NewMachine } from '../lib/newCommand.js'
 import { engineName } from '../messages/model.js'
 import { addressOf, EXIT, list, machineOf, named, opened, PS_MACHINES_MAX, run, target, UsageError, wantsJson, words, yoursOn, type Away, type ClientDeps, type Opened, type Setup, type Target } from './commands.js'
@@ -200,15 +200,12 @@ function accountIn(value: unknown, agentId?: string): LabelledAccount | null {
       const model = modelIn(fields(each).model), until = time(fields(each).until)
       return model !== null && until !== null ? { model, until } : []
     }),
-    agents: arrayIn(its.agents).filter((name) => typeof name === 'string').slice(0, AGENTS_MAX).map(shownName),
+    agents: arrayIn(its.agents).filter((name) => typeof name === 'string').slice(0, AGENTS_MAX).map(shownLine),
     moreAgents: positive(its.moreAgents) ?? 0, newAgents: its.newAgents === true, yours: agentId !== undefined && its.yours === true,
     ...(its.paused === true ? { paused: true as const } : {}),
   }
 }
 const arrayIn = (value: unknown): unknown[] => Array.isArray(value) ? value : []
-/** A name as another machine sent it, as `harness accounts` shows it: on one line (a title can hold a newline), and
- *  without what could pass one name for another (`shownText`). */
-const shownName = (name: string): string => shownText(name.replace(/\s+/g, ' '))
 
 /** Null: it is no answer by labels. */
 function enginesIn({ labels, engines }: Record<string, unknown>, agentId?: string): EngineAccounts[] | null {
@@ -304,8 +301,12 @@ function leftOf({ state, fiveHour, week, readAt, limited, limitedModels, paused 
 
 /** Who runs on an account, as `harness ps` names them: the caller, [you], first and by that word. */
 function whoOn({ agents, moreAgents, yours }: LabelledAccount, you: string | undefined): string {
-  const mine = yours ? agents.indexOf(you!) : -1, more = yours && mine < 0 ? moreAgents - 1 : moreAgents
-  const names = [...(yours ? ['you'] : []), ...agents.filter((_, i) => i !== mine).map((name) => clip(name, 32))].join(', ')
+  // The names are kept as shown (`accountIn`), so the caller's is looked for as shown.
+  const mine = yours && you !== undefined ? agents.indexOf(shownLine(you)) : -1
+  // A name with nothing left to show is counted with the ones not named, not shown as an empty slot.
+  const others = agents.filter((_, i) => i !== mine), shown = others.filter(Boolean)
+  const more = (yours && mine < 0 ? moreAgents - 1 : moreAgents) + others.length - shown.length
+  const names = [...(yours ? ['you'] : []), ...shown.map((name) => clip(name, 32))].join(', ')
   return more > 0 ? `${names} and ${more} more` : names
 }
 

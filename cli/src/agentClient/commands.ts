@@ -20,7 +20,7 @@ import { hostname } from 'node:os'
 import { join } from 'node:path'
 import { askThePersonFirst, readAgentSettings } from '../lib/agentSettings.js'
 import { backgroundSaid } from '../lib/backgroundSaid.js'
-import { cleanText } from '../lib/cleanText.js'
+import { cutText, shownLine } from '../lib/cleanText.js'
 import { MAX_FIRST_PROMPT_CHARS } from '../lib/engineLaunch.js'
 import { NewUsageError, resolveNewMachine, type NewMachine, type NewOrigin } from '../lib/newCommand.js'
 import { engineName, MessageError } from '../messages/model.js'
@@ -45,7 +45,7 @@ import { TELL_BY_CODE, TELL_OFF_TEXT } from '../messages/tell.js'
 import { sendPane } from '../messages/command.js'
 import { helpAsked } from '../lib/helpAsked.js'
 import { PROGRAM_TOKEN_FLAG, ProgramRecords, programMay, readProgramToken, sameHash, type ProgramHarness, type ProgramInput } from './program.js'
-import { asSaid, callerOf, clip, cloudMeta, cloudTurn, failureOf, forAgent, isAgent, lastTurn, listedStateOf, matching, namedStateOf, outsideCaller, rowsOf, stateOf, STOPPED_WITHIN_MS, type Caller, type CloudMeta, type Failure, type Frame, type HistoryEvent, type Row, type State } from './model.js'
+import { asSaid, callerOf, clip, cloudMeta, cloudTurn, failureOf, forAgent, isAgent, lastTurn, listedStateOf, matching, namedStateOf, outsideCaller, rowsOf, stateOf, STOPPED_WITHIN_MS, type Caller, type CloudMeta, type Failure, type Frame, type HistoryEvent, shownName, type Row, type State } from './model.js'
 
 export { PS_USAGE, SHOW_USAGE, WAIT_USAGE } from './readUsage.js'
 
@@ -348,8 +348,8 @@ export async function opened(s: Setup, includeStopped = false, engineLiveness = 
 }
 
 /** A creation's words from its machine (what it waits for, why it failed) as `ps` and `wait` show them: on one line,
- *  and without what could pass one text for another (`cleanText`). */
-const statusWords = (value: unknown): string => cleanText(typeof value === 'string' ? value.replace(/\s+/g, ' ') : '', 500).trim()
+ *  and without what could pass one text for another (`shownLine`). */
+const statusWords = (value: unknown): string => typeof value === 'string' ? cutText(shownLine(value), 500).trim() : ''
 
 /** How it stands, from a creation's status: null once there is nothing left to follow (made, cancelled, unknown). */
 export function askedOf(row: Pending, status: Record<string, unknown>): Asked | null {
@@ -833,7 +833,9 @@ const ago = (iso: string | null, now: number): string => {
 }
 
 const home = process.env.HOME ?? ''
-const tilde = (path: string | null): string => (!path ? '-' : home && path.startsWith(home) ? `~${path.slice(home.length)}` : path)
+/** A harness's folder (its home as ~) and branch, as `ps` and `show` say them (`shownLine`). */
+const folderSaid = (path: string | null, branch: string | null): string =>
+  shownLine(`${!path ? '-' : home && path.startsWith(home) ? `~${path.slice(home.length)}` : path}${branch ? ` (${branch})` : ''}`)
 
 export async function run(usage: string, deps: ClientDeps, json: (argv: readonly string[]) => boolean, argv: readonly string[],
   body: (s: Setup) => Promise<number>): Promise<number> {
@@ -859,21 +861,25 @@ export const wantsJson = (argv: readonly string[]): boolean => argv.includes('--
 // ── ps ─────────────────────────────────────────────────────────────────────────────────────────────
 
 /** A failed launch as `ps` and `show` say it: its words, or its code when it has none. */
-const failedLine = (failure: Failure): string => `failed: ${failure.detail ?? failure.error}`
+const failedLine = (failure: Failure): string => `failed: ${failureSaid(failure)}`
+/** A failed launch's words from its machine, or its code, as text output says them (`shownLine`). */
+const failureSaid = (failure: Failure): string => shownLine(failure.detail ?? failure.error)
 
 export function formatRows(rows: Row[], now: number, on = 'this machine'): string {
   if (!rows.length) return `No harnesses on ${on}.`
-  const width = Math.min(32, Math.max(4, ...rows.map((r) => r.name.length)))
+  // Cleaned before the widths are counted, so the columns line up as shown.
+  const names = new Map(rows.map((r) => [r, shownName(r.name, r.id)]))
+  const width = Math.min(32, Math.max(4, ...[...names.values()].map((name) => name.length)))
   // Which account only where one is on another than the person's first: with one account, the table has no column for it.
   const accounts = rows.some(isOnAnother) ? Math.min(32, Math.max(7, ...rows.map((r) => r.account?.length ?? 0))) : 0
   const account = (value: string): string => accounts ? `${clip(value, accounts).padEnd(accounts)}  ` : ''
   const head = `${'NAME'.padEnd(width)}  ${'AGENT'.padEnd(11)}  ${'STATE'.padEnd(11)}  ${'STARTED BY'.padEnd(12)}  ${'ACTIVE'.padEnd(6)}  ${account('ACCOUNT')}FOLDER`
   const lines = rows.map((r) => {
-    const name = clip(r.name, width).padEnd(width)
-    const line = `${name}  ${clip(r.agent, 11).padEnd(11)}  ${r.state.padEnd(11)}  ${clip(r.self ? `${r.startedBy} (you)` : r.startedBy, 12).padEnd(12)}  ${ago(r.lastActive, now).padEnd(6)}  ${account(r.account ?? '-')}${tilde(r.folder)}${r.branch ? ` (${r.branch})` : ''}`
+    const name = clip(names.get(r)!, width).padEnd(width), startedBy = shownLine(r.startedBy)
+    const line = `${name}  ${clip(r.agent, 11).padEnd(11)}  ${r.state.padEnd(11)}  ${clip(r.self ? `${startedBy} (you)` : startedBy, 12).padEnd(12)}  ${ago(r.lastActive, now).padEnd(6)}  ${account(r.account ?? '-')}${folderSaid(r.folder, r.branch)}`
     // Why it started nothing comes first: what it was about never ran. Then the dialog it waits on, the one thing to do.
     const about = r.failure ? failedLine(r.failure) : r.needsYou ? needsYouSaid(r.needsYou) : r.about ?? (r.asks?.length ? `asked: ${r.asks[0]}` : '')
-    return about ? `${line}\n${' '.repeat(2)}${clip(about.replace(/\s+/g, ' '), 200)}` : line
+    return about ? `${line}\n${' '.repeat(2)}${clip(shownLine(about), 200)}` : line
   })
   return [head, ...lines].join('\n')
 }
@@ -1184,7 +1190,7 @@ export function showCommand(argv: readonly string[], deps: ClientDeps = {}): Pro
         const work = await workOf(t)
         const head = { name: t.frame.name, id: t.frame.id, agent: engineName(t.frame.engine ?? ''), machine: t.machine, state, startedBy }
         if (flags.has('--json')) s.out(JSON.stringify({ ...head, work }, null, 1))
-        else for (const line of [`${head.name} on ${head.machine}: ${stateSaid(state)} · ${head.agent} · started by ${startedBy}`, ...workLines(work)]) s.out(line)
+        else for (const line of [`${shownName(head.name, head.id)} on ${head.machine}: ${stateSaid(state)} · ${head.agent} · started by ${shownLine(startedBy)}`, ...workLines(work)]) s.out(line)
         return EXIT.ok
       }
       const turn = await readLastTurn(t)
@@ -1218,10 +1224,10 @@ export function showCommand(argv: readonly string[], deps: ClientDeps = {}): Pro
       }
       if (flags.has('--json')) s.out(JSON.stringify(result, null, 1))
       else {
-        s.out(`${result.name} on ${result.machine}: ${needsYou ? needsYouSaid(needsYou) : stateSaid(state)} · ${result.agent} · started by ${startedBy}`)
+        s.out(`${shownName(result.name, result.id)} on ${result.machine}: ${needsYou ? needsYouSaid(needsYou) : stateSaid(state)} · ${result.agent} · started by ${shownLine(startedBy)}`)
         for (const line of accountLines(known?.get(t.frame.id), s.now())) s.out(line)
         if (named) s.out(named.held ? `held: ${named.sentence}` : named.sentence)
-        s.out(`folder: ${tilde(result.folder)}${result.branch ? ` (${result.branch})` : ''}`)
+        s.out(`folder: ${folderSaid(result.folder, result.branch)}`)
         if (failure) s.out(failedLine(failure))
         if (!turn) s.out('No turn yet.')
         else {
@@ -1271,7 +1277,7 @@ async function workOf(t: Target): Promise<Work> {
 
 /** `show --work` as a line, then the pull request's address. */
 function workLines(work: Work): string[] {
-  const branch = `branch: ${work.branch ?? '-'}`
+  const branch = `branch: ${shownLine(work.branch ?? '-')}`
   const pr = work.pullRequest
   if (pr === 'none') return [`${branch} · no pull request`]
   if (pr === 'unavailable') return [`${branch} · its pull request could not be read on its machine`]
@@ -1910,7 +1916,7 @@ export function waitCommand(argv: readonly string[], deps: ClientDeps = {}): Pro
         s.out(JSON.stringify({ harnesses: results.map((r) => ({ ...r, ...(r.state === 'needs-input' || r.state === 'held' ? { needsPerson: true } : {}), next: nextOf(r) })) }, null, 1))
       }
       else for (const r of results) {
-        if (r.state === 'closed') { s.out(`${r.name}: closed (you closed it)`); continue }
+        if (r.state === 'closed') { s.out(`${shownName(r.name, r.id)}: closed (you closed it)`); continue }
         const read = step(s.env, 'show', onAway(addressOf({ machineId: '', agentId: r.id, name: r.name, engine: '' }), away))
         const limit = limitOf(r)
         const next = limit ? limit.said
@@ -1922,13 +1928,13 @@ export function waitCommand(argv: readonly string[], deps: ClientDeps = {}): Pro
           : r.state === 'timeout' && r.namedState ? `${r.namedState} Wait again or read it: ${read}`
           : r.state === 'timeout' ? `still working; wait again or read it: ${read}`
           : r.state === 'installing' || r.state === 'starting' ? `${askedLine(s.env, following.find((a) => a.row.creation.creationId === r.id)!, away)}`
-          : r.failure ? r.failure.detail ?? r.failure.error
+          : r.failure ? failureSaid(r.failure)
           : r.state === 'failed' && targets.some((t) => t.frame.id === r.id) ? `it failed in the cloud; what it said and its links: ${read}`
           : r.state === 'failed' ? `it never started: ${r.detail || 'its machine refused it'}`
           // Harness closes one another agent started once it has sat idle half an hour (services/agentCleanup.ts): its
           // answer is still there to read.
           : r.state === 'stopped' ? `it was stopped; its answer is kept: ${read}` : 'it is gone'
-        s.out(`${r.name}: ${stateSaid(r.state)} · ${next}`)
+        s.out(`${shownName(r.name, r.id)}: ${stateSaid(r.state)} · ${next}`)
         for (const line of told.get(r.id) ?? []) s.out(line)
         // Gone says nothing of why: whether it was closed is in the list of the stopped ones.
         if (r.state === 'gone' || limit) s.out(formatNext(nextOf(r))!)
@@ -2205,7 +2211,7 @@ function printAccount(s: Setup, { json, machine }: { json: boolean; machine?: st
   s.out(json ? JSON.stringify({
     event: event.kind, at: new Date(event.at).toISOString(), name, id: t.frame.id, ...(machine ? { machine } : {}), agent,
     state: event.kind === 'limit' && needsPerson ? EVENT_STATES.needs_person : stateOf(t.frame), ...eventFields(event),
-  }) : `${clockOf(event.at)} ${name}${machine ? ` @${machine}` : ''}: ${eventSaid(event, agent, now)}`)
+  }) : `${clockOf(event.at)} ${shownName(t.frame.name, t.frame.id)}${machine ? ` @${machine}` : ''}: ${eventSaid(event, agent, now)}`)
 }
 
 /** One `watch` line: a JSON object with `--json`, else the time, the harness, the event and its words. */
@@ -2231,12 +2237,12 @@ function printWatch(s: Setup, { json, chars, machine }: { json: boolean; chars: 
     ...(cloud ? { cloud } : {}), ...(t.frame.cloud?.links?.length ? { links: t.frame.cloud.links } : {}), ...(failure ? { failure } : {}),
   }
   if (json) { s.out(JSON.stringify(line)); return }
-  const said = failure ? failure.detail ?? failure.error
+  const said = failure ? failureSaid(failure)
     : event === 'background' && running ? backgroundSaid(running)
     : typeof words.namedState === 'string' ? words.namedState
     : typeof words.question === 'string' ? words.question : typeof words.summary === 'string' ? words.summary
     : typeof words.ask === 'string' ? `asked: ${clip(words.ask, 200)}` : ''
-  s.out(`${at.slice(11, 19)}Z ${line.name}${machine ? ` @${machine}` : ''}: ${event.replace('_', ' ')}${said ? `: ${said}` : ''}`)
+  s.out(`${at.slice(11, 19)}Z ${shownName(t.frame.name, t.frame.id)}${machine ? ` @${machine}` : ''}: ${event.replace('_', ' ')}${said ? `: ${said}` : ''}`)
 }
 
 // ── close ──────────────────────────────────────────────────────────────────────────────────────────
