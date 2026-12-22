@@ -257,6 +257,30 @@ describe('a folder made', () => {
     expect([added('claude').length, added('codex').length]).toEqual([3, 1])
   })
 
+  // Harness counts its folders up by one (store.ts `lastNumber`). A number past any it gives is a folder named by hand, or a
+  // file written wrong: counted from, the next number would soon be one past where numbers are told apart, and a make
+  // would look for a free one for ever, holding every make and Remove behind it.
+  it.each<[string, () => Promise<number>]>([
+    ['a folder named by hand and linked', async () => {
+      const path = join(places('claude'), String(Number.MAX_SAFE_INTEGER))
+      mkdirSync(path, { recursive: true })
+      await link('claude', path)
+      return 1
+    }],
+    ['its file', async () => {
+      await made()
+      const file = join(data, 'accounts.json')
+      writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')) as object, lastNumbers: { claude: Number.MAX_SAFE_INTEGER, codex: 0 } }))
+      return 2
+    }],
+  ])('a number past any Harness gives, from %s, is not counted from', async (_, given) => {
+    const next = await given()
+    store = newStore()
+    for (const number of [next, next + 1]) {
+      expect(await folders().make('claude', `next-${number}`)).toMatchObject({ account: { home: join(places('claude'), String(number)) } })
+    }
+  })
+
   it('asked again once the service has started again: the same account', async () => {
     const before = await made()
     store = newStore()
