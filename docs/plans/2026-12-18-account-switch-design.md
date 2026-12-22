@@ -26,7 +26,8 @@ agent.
 
 - Engines other than Claude Code and Codex, API keys, and cloud agents.
 - Moving an agent outside a Harness pane: it rings only, naming the account with room.
-- Moving running agents when the person picks the account for new ones. A pane moves when its own is picked.
+- Moving running agents unasked when the person picks the account for new ones. A pane moves when its own is picked;
+  `Use` asks whether the others go too, and `Move all agents here` moves them ([Move all](2026-12-22-use-for-running-design.md), #5820).
 - A setting for usage reads or for how agents restart. Pausing an account: it is not in the approved menu; the person
   drags it last or removes it.
 - Carrying a conversation to another engine beyond today's change-agent handoff.
