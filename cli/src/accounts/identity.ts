@@ -31,14 +31,23 @@ export interface IdentityDeps {
 
 /** How long an identity stands. */
 const STANDS_MS = 60_000
+/** How long an unknown stands: a minute, doubling with each one in a row, up to half an hour. Each ask starts the engine,
+ *  Codex's up to twice, and an idle daemon asked an unplaceable sign-in again every 30 s all night (#5989). */
+const UNKNOWN_MS = 60_000
+const UNKNOWN_MAX_MS = 30 * 60_000
 
 /** What a Codex folder's unknown sign-in says on a Mac while the last status run there is one Harness ended (#6006): one
  *  that waits on a keychain prompt nobody answered is what we have seen hang (lib/engineAccount.ts). The apps' refresh
  *  reads it again. On Linux and Windows no cause is known, and the apps say their own plain line. */
 const KEYCHAIN_LINE = "Codex may be waiting for keychain access. Allow it, then refresh."
 
+/** An identity as it stands. [line]: an unknown's line, asked each time it is shown (Unknown). */
+interface Kept { identity: Identity; at: number; stands: number; line?: () => string | undefined }
+
 interface Folder {
-  kept?: { identity: Identity; at: number }
+  kept?: Kept
+  /** The unknowns in a row and the last one's why, which is logged only as it changes. */
+  unknown?: { inRow: number; why: string }
   running?: Promise<Identity>
   /** What was asked afresh while one ran: it starts when that ends. */
   next?: Promise<Identity>
@@ -50,9 +59,10 @@ interface Folder {
 }
 
 /** Why a folder's identity is unknown: the log line's last words, so never the engine's or a file's own. [line]: what the
- *  apps say of it, where the daemon knows more than they do. */
+ *  apps say of it, where the daemon knows more than they do. It is asked as it is shown: Harness ends a hung run a minute
+ *  after its unknown, while that unknown stands (#5989, #6006). */
 class Unknown extends Error {
-  constructor(readonly why: string, readonly line?: string) { super(why) }
+  constructor(readonly why: string, readonly line?: () => string | undefined) { super(why) }
 }
 
 export function createIdentities({
@@ -63,7 +73,7 @@ export function createIdentities({
    *  (lib/engineAccount.ts), and a list of many accounts would show some as unknown. */
   const last: Record<AccountEngine, Promise<unknown>> = { claude: Promise.resolve(), codex: Promise.resolve() }
 
-  async function ask(account: Account, fresh: boolean, place: Folder): Promise<Identity> {
+  async function ask(account: Account, fresh: boolean, place: Folder): Promise<Identity | Unknown> {
     try {
       // The variable is named for an added account alone. Claude Code keeps a login by it as well as by the folder, so
       // under it System default would be another login.
@@ -73,8 +83,7 @@ export function createIdentities({
       if (account.home !== null && !await see(account.home)) return { state: 'missing' }
       return await (account.engine === 'claude' ? claudeIdentity(account.home, launch) : codexIdentity(account.home, launch, fresh, place))
     } catch (error) {
-      console.log(`[accounts] ${account.engine} identity unknown · ${error instanceof Unknown ? error.why : errorKind(error)}`)
-      return error instanceof Unknown && error.line ? { state: 'unknown', unknownLine: error.line } : { state: 'unknown' }
+      return error instanceof Unknown ? error : new Unknown(errorKind(error))
     }
   }
 
@@ -108,7 +117,7 @@ export function createIdentities({
     }
     const signedIn = await codexSignedIn(launch, { run, statusEndedByHarness: ended })
     if (signedIn === null) {
-      throw new Unknown('no answer', platform === 'darwin' && (place.ended ?? 0) > (place.answered ?? 0) ? KEYCHAIN_LINE : undefined)
+      throw new Unknown('no answer', () => platform === 'darwin' && (place.ended ?? 0) > (place.answered ?? 0) ? KEYCHAIN_LINE : undefined)
     }
     place.answered = Math.max(place.answered ?? 0, at)
     if (!signedIn) return { state: 'out' }
@@ -136,12 +145,27 @@ export function createIdentities({
   function start(folder: Folder, account: Account, fresh: boolean): Promise<Identity> {
     const asked = last[account.engine].then(() => ask(account, fresh, folder))
     last[account.engine] = asked
-    return folder.running = asked.then((identity) => {
+    return folder.running = asked.then((answer) => {
       folder.running = undefined
-      // Neither is an answer to keep: the next ask may have one, and a folder that was gone is back at once.
-      folder.kept = identity.state === 'unknown' || identity.state === 'missing' ? undefined : { identity, at: now() }
-      return identity
+      if (!(answer instanceof Unknown)) {
+        folder.unknown = undefined
+        // A folder that was gone is back at once.
+        folder.kept = answer.state === 'missing' ? undefined : { identity: answer, at: now(), stands: STANDS_MS }
+        return answer
+      }
+      if (folder.unknown?.why !== answer.why) console.log(`[accounts] ${account.engine} identity unknown · ${answer.why}`)
+      const inRow = (folder.unknown?.inRow ?? 0) + 1
+      folder.unknown = { inRow, why: answer.why }
+      const stands = Math.min(UNKNOWN_MS * 2 ** (inRow - 1), UNKNOWN_MAX_MS)
+      folder.kept = { identity: { state: 'unknown' }, at: now(), stands, line: answer.line }
+      return shown(folder.kept)
     })
+  }
+
+  function shown({ identity, line }: Kept): Identity {
+    const said = line?.()
+    // Only an unknown has a line.
+    return said ? { state: 'unknown', unknownLine: said } : identity
   }
 
   return {
@@ -160,7 +184,7 @@ export function createIdentities({
       }
       const age = folder.kept ? now() - folder.kept.at : Infinity
       // Under 0, the clock was set back since.
-      return !fresh && folder.kept && age >= 0 && age < STANDS_MS ? folder.kept.identity : start(folder, account, fresh)
+      return !fresh && folder.kept && age >= 0 && age < folder.kept.stands ? shown(folder.kept) : start(folder, account, fresh)
     },
   }
 }
