@@ -16,7 +16,8 @@ import { join } from 'node:path'
 import { answered } from './answered.js'
 
 const FOLDER = 'thread-writer-locks'
-const COORDINATION = '.coordination.lock'
+/** Codex takes it before a thread's lock: while it is held, no Codex of the folder takes one. */
+export const COORDINATION = '.coordination.lock'
 /** libuv's `UV_FS_O_EXLOCK`, which Node doesn't name. */
 const LOCKED_OPEN: Partial<Record<NodeJS.Platform, number>> = { darwin: 0x20, win32: 0x1000_0000 }
 /** What an open of a file another process holds locked answers. */
@@ -29,6 +30,10 @@ const THREAD_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}
 export interface WriterLocks {
   /** Lets each go, for Codex to take again. */
   release(): Promise<void>
+  /** Whether the lock file [path] is this process's now: held already, taken now, or not there. False: another holds it. */
+  take(path: string): Promise<boolean>
+  /** Lets [path]'s go alone, as before it moves: Windows moves no file a process holds open. */
+  letGo(path: string): Promise<void>
 }
 
 export interface LockDeps {
@@ -50,24 +55,37 @@ export async function holdWriterLocks(home: string, threads?: readonly string[],
   const names = threads ? threads.map((thread) => `${thread}.lock`) : await lockNames(folder)
   if (names === null) return null
   const flag = LOCKED_OPEN[platform]
-  if (flag === undefined) return await isAnyHeld(names.map((name) => join(folder, name)), procLocks) ? null : { release: async () => {} }
-  const held: FileHandle[] = []
-  const release = async (): Promise<void> => { await Promise.all(held.splice(0).map((handle) => handle.close().catch(() => {}))) }
+  if (flag === undefined) {
+    if (await isAnyHeld(names.map((name) => join(folder, name)), procLocks)) return null
+    return { release: async () => {}, take: async (path) => !await isAnyHeld([path], procLocks), letGo: async () => {} }
+  }
+  const held = new Map<string, FileHandle>()
+  const close = async (path: string): Promise<void> => {
+    const handle = held.get(path)
+    held.delete(path)
+    await handle?.close().catch(() => {})
+  }
+  const release = async (): Promise<void> => { await Promise.all([...held.keys()].map(close)) }
+  /** False: another holds it. */
+  const take = async (path: string): Promise<boolean> => {
+    if (held.has(path)) return true
+    const handle = await lockedOpen(path, flag)
+    if (handle === null) return false
+    if (handle !== 'none') held.set(path, handle)
+    return true
+  }
   try {
     // The coordination first, as Codex takes it before a thread's: one that starts meanwhile waits for it.
     for (const name of threads ? names : [COORDINATION, ...names]) {
-      const handle = await lockedOpen(join(folder, name), flag)
-      if (handle === null) {
-        await release()
-        return null
-      }
-      if (handle !== 'none') held.push(handle)
+      if (await take(join(folder, name))) continue
+      await release()
+      return null
     }
   } catch (error) {
     await release()
     throw error
   }
-  return { release }
+  return { release, take, letGo: close }
 }
 
 /** The lock files in [folder], none when it isn't there. Null: more than Codex keeps. */

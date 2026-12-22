@@ -15,6 +15,8 @@ vi.mock('node:fs/promises', async (real) => {
     ...actual,
     rename: (from: string, to: string) => crossing.from && String(from).includes(crossing.from)
       ? Promise.reject(Object.assign(new Error('EXDEV: cross-device link not permitted'), { code: 'EXDEV' })) : actual.rename(from, to),
+    link: (from: string, to: string) => crossing.from && String(from).includes(crossing.from)
+      ? Promise.reject(Object.assign(new Error('EXDEV: cross-device link not permitted'), { code: 'EXDEV' })) : actual.link(from, to),
   }
 })
 
@@ -188,6 +190,39 @@ describe('an earlier release\'s home', () => {
       } finally { await codex.close() }
       expect(await share()).toEqual({ linked: 2, moved: 1, same: 0, kept: 0, left: 0 })
       expect(read(ROLLOUT)).toBe(lines('a', 'b'))
+    })
+  })
+
+  describe('writer locks', () => {
+    const LOCK = `thread-writer-locks/${THREAD}.lock`
+    // Its conversations are System default's already: the locks move in the same window as they would, never outside it.
+    it.skipIf(process.platform === 'linux')('one a Codex holds is never taken; once let go, a namesake of System default\'s keeps the account\'s out of sight, never gone', async () => {
+      put(LOCK, '')
+      put(LOCK, '', source)
+      const codex = await holdAsCodex(join(home, LOCK))
+      try {
+        expect(await share()).toEqual({ linked: 2, moved: 0, same: 0, kept: 0, left: 1 })
+        expect([lstatSync(join(home, 'thread-writer-locks')).isDirectory(), existsSync(join(home, LOCK))]).toEqual([true, true])
+        expect(logged.join('\n')).toMatch(/left 1 · written there$/m)
+      } finally { await codex.close() }
+      expect(await share()).toEqual({ linked: 1, moved: 0, same: 0, kept: 1, left: 0 })
+      expect([isLinked('thread-writer-locks'), files(join(home, KEPT)), files(source)]).toEqual([true, [LOCK], [LOCK]])
+    })
+
+    it('move only while no agent uses the home', async () => {
+      put(LOCK, '')
+      put('thread-writer-locks/.coordination.lock', '')
+      expect(await share({ inUse: async () => true })).toEqual({ linked: 2, moved: 0, same: 0, kept: 0, left: 1 })
+      expect(files(home)).toEqual(['thread-writer-locks/.coordination.lock', LOCK])
+      expect(await share()).toEqual({ linked: 1, moved: 2, same: 0, kept: 0, left: 0 })
+      expect([isLinked('thread-writer-locks'), files(source)]).toEqual([true, ['thread-writer-locks/.coordination.lock', LOCK]])
+    })
+
+    it('across disks: made there anew, and only then does the account\'s go', async () => {
+      put(LOCK, '')
+      crossing.from = `${THREAD}.lock`
+      expect(await share()).toEqual({ linked: 3, moved: 1, same: 0, kept: 0, left: 0 })
+      expect(files(source)).toEqual([LOCK])
     })
   })
 

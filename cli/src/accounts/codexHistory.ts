@@ -7,6 +7,9 @@
  *
  * What a home made by an earlier release holds moves there once, only while no Codex writes in it: no agent's row uses the
  * home, and every writer lock of it, its coordination first, is held here for as long as the move takes (writerLocks.ts).
+ * The locks themselves move last in that window, each once it is held here and its coordination after the rest; none is
+ * removed: one whose name System default has is kept in `harness-kept/` beside the conversations. On Linux nothing is held:
+ * `/proc/locks` says that no Codex holds one, and the row's check stands for the rest of the window.
  * Only regular files and real folders move, each by `lstat`: a link stays where it is, is counted, and keeps its folder
  * from being linked. Each rollout goes to the same place in System default's folder, by a rename on one disk, and across
  * two by a copy of that very file, flushed and renamed into place before its source goes, so a move cut short at any step
@@ -20,7 +23,7 @@
  */
 import type { BigIntStats } from 'node:fs'
 import { constants } from 'node:fs'
-import { lstat, mkdir, open, readdir, realpath, rename, rmdir, type FileHandle } from 'node:fs/promises'
+import { link, lstat, mkdir, open, readdir, realpath, rename, rmdir, unlink, type FileHandle } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import type { Readable, Writable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
@@ -31,7 +34,7 @@ import { errorKind } from '../lib/log.js'
 import { answered } from './answered.js'
 import { asideOf, drop, makeLink, onceFree, removePart } from './files.js'
 import { anotherName, overlapping } from './samePlace.js'
-import { holdWriterLocks, type LockDeps, type WriterLocks } from './writerLocks.js'
+import { COORDINATION, holdWriterLocks, type LockDeps, type WriterLocks } from './writerLocks.js'
 
 const SESSIONS = launch.resumeRepair!.sessions.folder
 const ARCHIVED = sessionStore.sessions.archived!
@@ -49,17 +52,20 @@ export const MOVE_LIMITS = { entries: 200_000 }
 /** At once in one folder: a first move of thousands of rollouts, each by its own calls, would take seconds more one by one. */
 const AT_ONCE = 16
 const PIECE_BYTES = 1024 * 1024
+/** A file can have no second name there: on another disk, or a volume with no hard links. */
+const ONE_NAME = new Set(['EXDEV', 'EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'EMLINK'])
 /** Why a folder stays as it is: System default's is the account's own place by another name (samePlace.ts). */
 const SAME_PLACE = 'same place'
 
 export interface CodexShare {
   /** Folders linked. */
   linked: number
-  /** Conversations moved into System default's, or in the place of a shorter one there. */
+  /** Conversations moved into System default's, or in the place of a shorter one there, and writer locks moved there. */
   moved: number
   /** The account's that System default had already, whole or longer. */
   same: number
-  /** The account's that differ from System default's: in `harness-kept`. */
+  /** The account's that differ from System default's, and its writer locks System default has one of the same name of: in
+   *  `harness-kept`. */
   kept: number
   /** Folders that wait for a later call, and entries that could not move. */
   left: number
@@ -80,31 +86,28 @@ export async function shareCodexHistory({ home, source }: { home: string; source
   const result: CodexShare = { linked: 0, moved: 0, same: 0, kept: 0, left: 0 }
   const why = new Map<string, number>()
   const leave = (reason: string): void => { result.left++; why.set(reason, (why.get(reason) ?? 0) + 1) }
-  let locks: WriterLocks | undefined
   let asked: Promise<string | null> | undefined
-  /** Why the account's conversations may not move now. Null: they may, and no Codex of that folder writes one until the
-   *  locks are let go. Asked once a call. */
+  const move: Move = { home, source, deps, result, budget: MOVE_LIMITS.entries, held: leave }
+  /** Why the account's conversations and writer locks may not move now. Null: they may, and no Codex of that folder writes
+   *  one until the locks are let go. Asked once a call. */
   const free = (): Promise<string | null> => asked ??= (async () => {
     if (!deps.inUse) return 'not known in use'
     if (await deps.inUse()) return 'in use'
-    locks = await holdWriterLocks(home, undefined, deps) ?? undefined
-    return locks ? null : 'written there'
+    move.locks = await holdWriterLocks(home, undefined, deps) ?? undefined
+    return move.locks ? null : 'written there'
   })()
-  const move: Move = { home, source, deps, result, budget: MOVE_LIMITS.entries, held: leave }
   try {
     // A folder that does not answer, as a network volume's, is asked no more this time (answered.ts).
     await answered(source, () => mkdir(source, { recursive: true, mode: 0o700 }))
     for (const name of [SESSIONS, ARCHIVED]) {
       try { counted(await shareFolder(name, move, free), result, leave) } catch (error) { leave(errorKind(error)) }
     }
-    // The locks' own folder moves once the conversations are System default's: Windows renames no folder with a file open in
-    // it, so they are let go first. A Codex of this home that starts meanwhile finds the conversations there already.
-    await locks?.release()
-    locks = undefined
+    // The locks' own folder last, in the same window: a Codex of this home that starts meanwhile finds the conversations
+    // there already.
     if (await isLinked(home, source, SESSIONS) && await isLinked(home, source, ARCHIVED)) {
-      try { counted(await shareFolder(LOCKS, move, async () => null), result, leave) } catch (error) { leave(errorKind(error)) }
+      try { counted(await shareFolder(LOCKS, move, free), result, leave) } catch (error) { leave(errorKind(error)) }
     } else leave('waits')
-  } catch (error) { leave(errorKind(error)) } finally { await locks?.release() }
+  } catch (error) { leave(errorKind(error)) } finally { await move.locks?.release() }
   if (result.linked || result.moved || result.same || result.kept || result.left) {
     const reasons = [...why].map(([reason, count]) => ` · ${reason}${count > 1 ? ` ×${count}` : ''}`).join('')
     console.log(`[accounts] codex history · linked ${result.linked} · moved ${result.moved} · same ${result.same} · kept ${result.kept}`
@@ -157,6 +160,8 @@ interface Move {
   budget: number
   /** An entry that could not move, by why: it waits for the next call. */
   held: (reason: string) => void
+  /** The account's writer locks, held while its folders may move. */
+  locks?: WriterLocks
 }
 
 /** One of the folders: System default's made if it has none, the account's moved into it, then linked. */
@@ -211,20 +216,21 @@ async function emptied(aside: string, shared: string, move: Move, name: string):
  *  could not move, or it is past what one call looks at, so nothing is linked this time. */
 async function moveAll(from: string, to: string, move: Move, path: string): Promise<boolean> {
   const names = (await readdir(from)).sort()
+  // The coordination last: while it is held, no Codex of the home takes a thread's lock as the others move.
+  const last = path === LOCKS && names.includes(COORDINATION) ? [COORDINATION] : []
+  const each = async (batch: readonly string[]): Promise<boolean> => (await Promise.all(batch.map(async (name) => {
+    if (move.budget-- <= 0) return false
+    const [at, into] = [join(from, name), join(to, name)]
+    // One entry held, as a file another process locks, stops none of the rest.
+    try { return await moveEntry(at, into, move, `${path}/${name}`) } catch (error) {
+      move.held(errorKind(error))
+      return false
+    }
+  }))).every(Boolean)
+  const first = names.filter((name) => !last.includes(name))
   let all = true
-  for (let index = 0; index < names.length; index += AT_ONCE) {
-    const done = await Promise.all(names.slice(index, index + AT_ONCE).map(async (name) => {
-      if (move.budget-- <= 0) return false
-      const [at, into] = [join(from, name), join(to, name)]
-      // One entry held, as a file another process locks, stops none of the rest.
-      try { return await moveEntry(at, into, move, `${path}/${name}`) } catch (error) {
-        move.held(errorKind(error))
-        return false
-      }
-    }))
-    all &&= done.every(Boolean)
-  }
-  return all
+  for (let index = 0; index < first.length; index += AT_ONCE) all = await each(first.slice(index, index + AT_ONCE)) && all
+  return all && await each(last)
 }
 
 /** [at], one entry of the account's at [path] from its folder, into [into] in System default's. */
@@ -248,6 +254,7 @@ async function moveEntry(at: string, into: string, move: Move, path: string): Pr
     move.held(item.isSymbolicLink() ? 'a link' : 'not a file')
     return false
   }
+  if (path.startsWith(`${LOCKS}/`)) return await moveLock(at, into, move, path)
   // What a copy across disks cut short left beside it: the part is never the file, and it is made again.
   await removePart(into)
   const other = twinOf(into)
@@ -291,6 +298,36 @@ async function moveEntry(at: string, into: string, move: Move, path: string): Pr
     await onceFree(process.platform, () => rename(at, kept))
     move.result.kept++
   }
+  return true
+}
+
+/** A writer lock of the account's, [at], into System default's folder as [into]. It moves only once it is this process's, so
+ *  never one a Codex holds, and none is ever removed: one whose name System default has stays the account's, out of sight. */
+async function moveLock(at: string, into: string, move: Move, path: string): Promise<boolean> {
+  if (!await move.locks?.take(at)) {
+    move.held('written there')
+    return false
+  }
+  await move.locks!.letGo(at)
+  if (await present(into)) {
+    const kept = await freeName(await keptPlace(move.home, path))
+    await onceFree(process.platform, () => rename(at, kept))
+    move.result.kept++
+    return true
+  }
+  // A second name, then the first goes: a lock System default's Codex made meanwhile is never put out of its place.
+  try { await link(at, into) } catch (error) {
+    const { code = '' } = error as NodeJS.ErrnoException
+    if (code === 'EEXIST') {
+      move.held('written there')
+      return false
+    }
+    if (!ONE_NAME.has(code)) throw error
+    // Across disks, or where a file has one name: a lock holds nothing but its name, made there anew.
+    await (await open(into, 'wx', 0o600)).close()
+  }
+  await onceFree(process.platform, () => unlink(at))
+  move.result.moved++
   return true
 }
 
