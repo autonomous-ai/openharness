@@ -1057,12 +1057,7 @@ describe('an account', () => {
     it('a Codex one cancelled: a status run of its look that Harness ended is counted, by name alone (#5995)', async () => {
       codexEndedByHarness()
       onTestFinished(() => { rmSync(CODEX_LINKED, { force: true }) })
-      // Linked as the core links a Codex folder.
-      const link: CoreDoor['link'] = async (_engine, path) => {
-        const linked = linkCodexProfile(path)
-        return 'error' in linked ? linked : { path: linked.path }
-      }
-      const service = started({ door: { link, usage: async () => null, endSignIn: async () => {}, signInStands: async () => stands, ...CORE } })
+      const service = started()
       const { home: folder } = (await service.ask('accounts_add', { engine: 'codex', creationId: 'c1' })).account
       stands = 'left'
       signInOver(folder!)
