@@ -22,8 +22,8 @@ import { appEngineOps, scanAppModels } from '../lib/appModels.js'
 import { listClaudeCommands } from '../engines/claude/lists.js'
 import { CODEX_COMMANDS } from '../engines/codex/commandList.js'
 import { listOpencodeCommands } from '../engines/opencode/commandList.js'
-import { linkClaudeProfile } from '../lib/claudeProfiles.js'
-import { listClaudeProfiles, profileId } from '../lib/claudeHomes.js'
+import { linkClaudeProfile, listClaudeProfiles } from '../lib/claudeProfiles.js'
+import { profileId } from '../lib/claudeHomes.js'
 import { defaultCodexHome, linkCodexProfile, listCodexProfiles } from '../lib/codexProfiles.js'
 import { createGridAccess, gridNamesLocal, reconcileGridAttach } from '../lib/gridAttach.js'
 import { deriveHarnessGridName, resetGridDeriveMemo, signedInGridEmail } from '../lib/gridDerive.js'
@@ -439,13 +439,13 @@ export function launchTargetRequests(core: CoreApi): ServiceRequests {
 
     // The Claude counterpart: CLAUDE_CONFIG_DIR folders, with their ids and labels.
     // Paths and account names are the owner's alone, so a guest gets nothing.
-    claude_profiles_list: internalOnThrow('claude_profiles_list', (payload, asker) => {
+    claude_profiles_list: internalOnThrow('claude_profiles_list', async (payload, asker) => {
       if (!asker.owner) return { error: 'OWNER_REQUIRED' }
       const observed = Array.isArray(payload.observedPaths)
         ? payload.observedPaths.filter((p): p is string => typeof p === 'string')
         : []
       try {
-        return { profiles: listClaudeProfiles(observed, { machineId: core.daemon.machineId() }) }
+        return { profiles: await listClaudeProfiles(observed, { machineId: core.daemon.machineId() }) }
       } catch {
         return { error: 'CLAUDE_PROFILES_FAILED' }
       }

@@ -1,8 +1,9 @@
 /**
- * The Claude Code homes this machine lists: CLAUDE_CONFIG_DIR folders a Claude agent can be pointed at. The core reads them
- * in line for one check as a launch is asked (claudeHomeListed, core/agents/launches.ts), so this module holds the listing
- * alone and loads no Codex profile code (#4147, part of #1016); linking a folder, the default account's ids and a reported
- * id's folder are lib/claudeProfiles.ts, which the services that answer for profiles load.
+ * The Claude Code homes this machine lists: CLAUDE_CONFIG_DIR folders a Claude agent can be pointed at. The core asks in line
+ * whether one is listed as a launch is asked (claudeHomeListed, core/agents/launches.ts), so this module holds that check and
+ * the rules it shares with the list, and loads no Codex profile code (#4147, part of #1016); the list itself, which looks at
+ * every folder without waiting on any (#5896), linking a folder and a reported id's folder are lib/claudeProfiles.ts, which
+ * the services that answer for profiles load.
  *
  * The default account (no CLAUDE_CONFIG_DIR) is always first, marked `default`; its id is the one every component uses for
  * it, `profileId(machine, 'claude', 'default')`. A profile's `path` is the folder as it was given or linked, which is what
@@ -33,7 +34,8 @@ export type ClaudeProfileError = { error: 'INVALID_PATH' | 'NOT_FOUND' }
 /** The folders linked by hand (lib/claudeProfiles.ts linkClaudeProfile). */
 export const LINKED_FILE = join(env.ADAPTER_DATA_DIR, 'claude-profiles.json')
 export const MAX_LINKED = 256
-const MAX_ENTRIES = 512
+/** At most this many entries of a folder searched for profiles are read. */
+export const MAX_ENTRIES = 512
 const CONTROL_CHARS_RE = /[\x00-\x1f\x7f]/
 const ORCA_HOME_RE = /\/claude-profiles\/([0-9a-f][0-9a-f-]*)\/home$/i
 
@@ -85,8 +87,8 @@ const linkedIn = (list: unknown[]): Set<string> => new Set(list.filter((p): p is
  *  links' looks (lib/claudeProfiles.ts, lib/codexProfiles.ts), which are async. */
 export const pathRefused = (path: string): boolean => path.length > 4096 || CONTROL_CHARS_RE.test(path)
 
-/** Validate + resolve a folder path the same way for linking and for re-checking a saved one. */
-export function resolveFolder(path: string): string | ClaudeProfileError {
+/** A folder's real path, checked as the links and the list check one (lib/codexProfiles.ts realFolder), in line. */
+function resolveFolder(path: string): string | ClaudeProfileError {
   if (!homeIsAbsolute(path) || pathRefused(path)) return { error: 'INVALID_PATH' }
   try {
     if (!statSync(path).isDirectory()) return { error: 'NOT_FOUND' }
@@ -97,8 +99,11 @@ export function resolveFolder(path: string): string | ClaudeProfileError {
   }
 }
 
+/** A folder found by its name is a profile once it holds one of these files. */
+export const PROFILE_FILES = ['.claude.json', 'settings.json']
+
 function holdsProfile(folder: string): boolean {
-  return ['.claude.json', 'settings.json'].some((name) => {
+  return PROFILE_FILES.some((name) => {
     try {
       return statSync(join(folder, name)).isFile()
     } catch {
@@ -107,52 +112,37 @@ function holdsProfile(folder: string): boolean {
   })
 }
 
+/** Where profiles are found by their names: the inherited CLAUDE_CONFIG_DIR, and of each folder searched, the entries its
+ *  rule takes (conventional `~/.claude-*` folders, and the homes another app and Desktop make for each profile). With no
+ *  look at any: claudeHomeListed and the list (lib/claudeProfiles.ts) each look in their own way. */
+export function namedFolders(home: string, environment: NodeJS.ProcessEnv): {
+  inherited?: string
+  searched: { folder: string; take: (name: string) => string | undefined }[]
+} {
+  const orca = join(home, 'Library', 'Application Support', 'orca', 'claude-profiles')
+  // Where Desktop's "Add Claude account…" puts the folders it creates.
+  const own = harnessPath('claude-profiles', home)
+  return {
+    inherited: environment.CLAUDE_CONFIG_DIR || undefined,
+    searched: [
+      { folder: home, take: (name) => name.startsWith('.claude-') ? join(home, name) : undefined },
+      { folder: orca, take: (name) => join(orca, name, 'home') },
+      { folder: own, take: (name) => join(own, name) },
+    ],
+  }
+}
+
 function entries(folder: string): string[] {
   try {
-    return readdirSync(folder).slice(0, MAX_ENTRIES).map((name) => join(folder, name))
+    return readdirSync(folder).slice(0, MAX_ENTRIES)
   } catch {
     return []
   }
 }
 
-/** The inherited CLAUDE_CONFIG_DIR, conventional `~/.claude-*` folders, and the homes another app and Desktop make for each profile.
- *  By name, with no look at any of them. */
 function named(home: string, environment: NodeJS.ProcessEnv): string[] {
-  const found: string[] = []
-  const inherited = environment.CLAUDE_CONFIG_DIR
-  if (inherited) found.push(inherited)
-  found.push(...entries(home).filter((e) => basename(e).startsWith('.claude-')))
-  const orca = join(home, 'Library', 'Application Support', 'orca', 'claude-profiles')
-  found.push(...entries(orca).map((e) => join(e, 'home')))
-  // Where Desktop's "Add Claude account…" puts the folders it creates.
-  found.push(...entries(harnessPath('claude-profiles', home)))
-  return found
-}
-
-/**
- * Every Claude profile this machine lists: the default account, linked folders, `observedPaths`
- * (folders the caller already knows from this machine's other agents) and discovered ones. Never
- * throws; a folder that vanished or is malformed is just not listed.
- */
-export function listClaudeProfiles(
-  observedPaths: readonly string[] = [],
-  options: { home?: string; environment?: NodeJS.ProcessEnv; machineId: string },
-): ClaudeProfile[] {
-  const home = options.home ?? accountHome()
-  const linkedPaths = readLinkedPaths()
-  const candidates = new Set<string>([...linkedPaths, ...observedPaths, ...named(home, options.environment ?? process.env).filter(holdsProfile)])
-  const defaultPath = resolveFolder(home)
-  const defaultProfile = profileFor(options.machineId, home, typeof defaultPath === 'string' ? defaultPath : home, home, true)
-  const profiles = new Map<string, ClaudeProfile>()
-  for (const candidate of candidates) {
-    const resolved = resolveFolder(candidate)
-    // De-duplicated by the real folder; the path kept is the first one given.
-    if (typeof resolved === 'string' && resolved !== (typeof defaultPath === 'string' ? defaultPath : home) && !profiles.has(resolved)) {
-      profiles.set(resolved, profileFor(options.machineId, candidate, resolved, home))
-    }
-  }
-  const others = [...profiles.values()].sort((a, b) => a.label.toLowerCase().localeCompare(b.label.toLowerCase()) || a.path.localeCompare(b.path))
-  return [defaultProfile, ...others]
+  const { inherited, searched } = namedFolders(home, environment)
+  return [...(inherited ? [inherited] : []), ...searched.flatMap(({ folder, take }) => entries(folder).flatMap((name) => take(name) ?? []))]
 }
 
 /**

@@ -17,7 +17,7 @@ import { answered } from '../accounts/answered.js'
 import { env } from '../config/env.js'
 import { hostPlatform } from '../engines/kit/windowsFiles.js'
 import { pathRefused } from './claudeHomes.js'
-import { LINKED_FILE, LIST_MAX_BYTES, MAX_LINKED, linkedIn, readLinkedCodexHomes, resolveCodexHome, wellFormed, type CodexHomeError } from './codexHomes.js'
+import { LINKED_FILE, LIST_MAX_BYTES, MAX_LINKED, linkedIn, readLinkedCodexHomes, wellFormed, type CodexHomeError } from './codexHomes.js'
 import { discoverCodexProfiles } from './codexProfileDiscovery.js'
 import { atomicWriteJson, hardenPrivateStateFileIfPresent, jsonArray, readState, requireState, secureStateDirectory } from './secureState.js'
 import { accountHome } from './accountHome.js'
@@ -127,20 +127,14 @@ export function trustedCodexHomes(
   }
 }
 
-/** A folder to link, or a saved one checked again: its real path, with its name. */
-function profileAt(path: string): CodexProfile | CodexHomeError {
-  const home = resolveCodexHome(path)
-  return 'error' in home ? home : { ...home, label: profileLabel(home.path) }
-}
-
 /** The callback realpath, not fs/promises' native one: it gives what the core's realpathSync gives (a mapped Windows drive
  *  stays a drive, where the native one names its share), and the core compares the two. */
 const realpathLike = promisify(realpath)
 
 /**
- * A folder's real path, checked as the core checks one (resolveFolder, resolveCodexHome), for either engine's link. Each look
- * goes through `answered`: a folder on a volume that doesn't answer would hold the accounts service as long as the system
- * waits, and is NOT_FOUND instead.
+ * A folder's real path, checked as the core checks one (claudeHomes.ts, resolveCodexHome), for either engine's link and list.
+ * Each look goes through `answered`: a folder on a volume that doesn't answer would hold the accounts service as long as the
+ * system waits, and is NOT_FOUND instead.
  */
 export async function realFolder(path: string): Promise<string | CodexHomeError> {
   if (!wellFormed(path)) return { error: 'INVALID_PATH' }
@@ -153,14 +147,20 @@ export async function realFolder(path: string): Promise<string | CodexHomeError>
   }
 }
 
+/** A folder to link, or a saved one checked again: its real path, with its name. */
+async function profileAt(path: string): Promise<CodexProfile | CodexHomeError> {
+  const real = await realFolder(path)
+  return typeof real === 'string' ? { path: real, label: profileLabel(real) } : real
+}
+
 /** Link a folder as a Codex profile, persisted on this machine so it survives future requests. */
 export async function linkCodexProfile(path: string): Promise<CodexProfile | CodexHomeError> {
-  const real = await realFolder(path)
-  if (typeof real !== 'string') return real
+  const profile = await profileAt(path)
+  if ('error' in profile) return profile
   const linked = linkedPathsToChange()
-  linked.add(real)
+  linked.add(profile.path)
   writeLinkedPaths(linked)
-  return { path: real, label: profileLabel(real) }
+  return profile
 }
 
 /** Take a folder off the list, by the text it is listed as. With none, the list is not written. */
@@ -211,8 +211,9 @@ export async function listCodexProfiles(
     // A discovery failure must not hide linked/observed profiles that are still good.
   }
   const profiles = new Map<string, CodexProfile>()
+  // Each looked at without waiting on a disk that doesn't answer (realFolder): a folder there is left out of this list.
   for (const path of candidates) {
-    const resolved = profileAt(path)
+    const resolved = await profileAt(path)
     // A vanished folder or a malformed persisted entry must not be offered as a working profile.
     if (!('error' in resolved)) profiles.set(resolved.path, resolved)
   }

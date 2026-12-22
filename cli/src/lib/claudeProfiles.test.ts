@@ -396,6 +396,15 @@ describe('profileHome', () => {
     for (const refused of [gone, bare, self, alias]) expect(claudeHomeListed(refused, { home, environment: {} }), refused).toBe(false)
     expect(claudeHomeListed(work, { home, environment: {} })).toBe(true)
   })
+
+  // A list an older release or a hand wrote may hold what no link takes now.
+  it('takes no linked claudeHome that is a file or no absolute path', async () => {
+    const { claudeHomeListed } = await loadModule()
+    const file = join(home, 'file')
+    writeFileSync(file, '')
+    writeFileSync(join(dataDir, 'claude-profiles.json'), JSON.stringify([file, 'relative/x']), { mode: 0o600 })
+    for (const refused of [file, 'relative/x']) expect(claudeHomeListed(refused, { home, environment: {} }), refused).toBe(false)
+  })
 })
 
 // The id hashes the folder's real path, so a profile moved with Harness's folder takes its new folder's id; nothing stores
