@@ -7,13 +7,20 @@ import 'package:path/path.dart' as p;
 /// Refuses to make a [File], [Directory] or [Link] in the real home of whoever runs the tests, or
 /// in another folder of theirs ([personalFolders]: one kept off the home holds as much): it holds
 /// their sign-in and keys (`~/.harness/desktop-app-v2/state.json`), which a test once overwrote
-/// (#5923). `flutter_test_config.dart` installs it for every test file as [IOOverrides.global]; a
-/// test's own [IOOverrides] subclass extends it to keep it.
+/// (#5923). `useTestHome` (`test_home.dart`) installs it for every test file as
+/// [IOOverrides.global]; a test's own [IOOverrides] subclass extends it to keep it.
 ///
-/// It sees where this isolate makes one, as written, and no more: not another isolate or a child
-/// process (whose home is the test's only where the code hands it `RuntimePlatform.environment`),
-/// not a link's target, nor a home spelled through a link or, on a Mac, in another case; and a
-/// rename or copy into the home only once it is done, by the [File] it returns.
+/// It sees where this isolate makes one, as written, and no more:
+/// * not another isolate, which loses the test home as well: [IOOverrides.global] and
+///   `RuntimePlatform.environmentOverride` are this isolate's, so `homeDir()` there is the real
+///   home. Work a path out before `Isolate.run` and hand it in;
+/// * not a child process, whose home is the test's only where the code hands it
+///   `RuntimePlatform.environment`;
+/// * not one made by `fromRawPath`, nor one `Directory.list` or `listSync` returns: dart:io makes
+///   those without asking [IOOverrides] (a TODO in the SDK);
+/// * not a Unix socket bound in the home;
+/// * not a link's target, nor a home spelled through a link or, on a Mac, in another case;
+/// * and a rename or copy into the home only once it is done, by the [File] it returns.
 base class RealHomeGuard extends IOOverrides {
   /// [environment] names the person's folders: this process's own by default, which a test home
   /// never changes. A test hands in stand-ins.
@@ -69,8 +76,8 @@ base class RealHomeGuard extends IOOverrides {
 final List<String> _refused = [];
 
 /// Fails the running test when a [RealHomeGuard] refused a path since it last looked, naming each,
-/// and forgets them, so the next test starts with none. `flutter_test_config.dart` runs it after
-/// every test: the refusal only throws, and a `catch (_)` on its way drops it.
+/// and forgets them, so the next test starts with none. `useTestHome` runs it after every test:
+/// the refusal only throws, and a `catch (_)` on its way drops it.
 void expectNothingRefused() {
   if (_refused.isEmpty) return;
   final paths = _refused.toSet().join(', ');
