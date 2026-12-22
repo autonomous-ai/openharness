@@ -393,6 +393,27 @@ static void test_screen(void)
     CHECK(!strcmp(sc.app_id, POD_APP_HARNESS) && !strcmp(sc.app_name, "Tim"));
 }
 
+// The screen's name on the alive line (#5906): fixed words, never content; the Pro's where it has the same screen.
+static void test_screen_name(void)
+{
+    max_screen_t sc = {0};
+    const struct { max_screen_kind_t kind; const char *name; } names[] = {
+        {MAX_SCREEN_UNLINKED, "unlinked"}, {MAX_SCREEN_EMPTY, "empty"}, {MAX_SCREEN_OVERVIEW, "home"},
+        {MAX_SCREEN_TALK, "talk"}, {MAX_SCREEN_CARD, "need"}, {MAX_SCREEN_UPDATE, "update"}, {MAX_SCREEN_APPS, "apps"},
+    };
+    for (size_t i = 0; i < sizeof names / sizeof names[0]; i++) {
+        sc.kind = names[i].kind;
+        CHECK(!strcmp(max_screen_name(&sc), names[i].name));
+    }
+    // The agent page: a done agent's draws the Done recap (max_view.c page_settled).
+    sc.kind = MAX_SCREEN_AGENT;
+    sc.cells = 1;
+    for (max_state_t st = MAX_STATE_NEEDS; st <= MAX_STATE_OFFLINE; st++) {
+        sc.cell_state[0] = st;
+        CHECK(!strcmp(max_screen_name(&sc), st == MAX_STATE_DONE ? "recap" : "agent"));
+    }
+}
+
 // Nine agents, four asking: three pages, the asking ones first on page 0.
 static void test_screen_pages_of_nine(void)
 {
@@ -3163,6 +3184,7 @@ int main(void)
     test_pages();
     test_page_kept_and_clamped();
     test_screen();
+    test_screen_name();
     test_screen_pages_of_nine();
     test_sweep_full();
     test_sweep_statuses();
