@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/phone/settings_page.dart';
+import 'package:harness_mobile/phone/settings_row.dart';
 import 'package:harness_mobile/state/app_state.dart';
 import 'package:harness_mobile/ws/ws_conn.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -298,6 +299,46 @@ void main() {
       'account': 'cx',
       'start': true,
     });
+    await close(tester, rig);
+  });
+
+  testWidgets('an account signed in on another computer only has Sign in to '
+      'Team on Mac Studio, which adds it there and signs it in', (
+    tester,
+  ) async {
+    final service = studio()
+      ..notHere['claude'] = [
+        {
+          'key': 'team',
+          'number': 2,
+          'name': 'Team',
+          'computers': ['n'],
+        },
+      ]
+      ..signIns = [_page];
+    final rig = await phone(tester, first: service);
+    await openAccounts(tester, rig.app);
+    final team = find.widgetWithText(
+      SettingsRow,
+      'Sign in to Team on Mac Studio',
+    );
+    expect(underEngine('m', 'claude', team), findsOneWidget);
+    expect(on('n', find.textContaining('Team')), findsNothing);
+    expect(rig.conn('m').payloadsOf('accounts_add'), isEmpty);
+
+    await tapAndWait(
+      tester,
+      find.descendant(of: team, matching: find.text('Sign in')),
+    );
+    expect(rig.conn('m').payloadsOf('accounts_add'), [
+      {'engine': 'claude', 'creationId': isA<String>()},
+    ]);
+    expect(rig.conn('n').payloadsOf('accounts_add'), isEmpty);
+    expect(find.text('Sign in to Team · Mac Studio'), findsOneWidget);
+    expect(starts(rig, 'm'), [
+      {'operationId': isA<String>(), 'account': 'added-1', 'start': true},
+    ]);
+    expect(opened, [_codePage]);
     await close(tester, rig);
   });
 

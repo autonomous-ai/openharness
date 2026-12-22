@@ -50,6 +50,9 @@ class FakeAccounts {
   final Map<String, List<Json>> engines;
   Map<String, String> newAgents;
 
+  /// By engine: the accounts signed in on other computers only, as `notHere` lists them.
+  final notHere = <String, List<Json>>{};
+
   /// In place of its own answer to each, or thrown.
   Object? onList, onUpdate;
 
@@ -77,6 +80,7 @@ class FakeAccounts {
             for (final each in accounts) {...each},
           ],
           'newAgents': newAgents[engine] ?? accounts.firstOrNull?['id'],
+          'notHere': notHere[engine] ?? const <Json>[],
         },
     ],
   };

@@ -2,6 +2,8 @@
 /// tapped as a person does.
 library;
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
@@ -44,10 +46,35 @@ class _Refusal extends WsRequestFailure {
   Json get payload => answer;
 }
 
+/// A computer that can hold a reading of its accounts on its way.
+class _Conn extends EdgeConn {
+  _Conn(super.answers, super.respond);
+
+  /// Until it completes, the next list of the accounts comes as it was when asked.
+  Completer<void>? held;
+
+  @override
+  Future<Json> request(
+    String type, {
+    Json payload = const {},
+    Duration timeout = const Duration(seconds: 20),
+  }) async {
+    final answer = super.request(type, payload: payload, timeout: timeout);
+    final hold = type == 'accounts_list' && !payload.containsKey('agentId')
+        ? held
+        : null;
+    if (hold != null) {
+      held = null;
+      await hold.future;
+    }
+    return answer;
+  }
+}
+
 /// The page of agent `b`, on a phone.
 class _Page {
   _Page(this.tester, {this.engine = 'claude', Machine? machine}) {
-    conn = EdgeConn(
+    conn = _Conn(
       const {
         'engines_probe': {
           'engines': [
@@ -76,6 +103,12 @@ class _Page {
             null => {'agentId': 'b', 'account': on},
           },
         'accounts_list' => accounts,
+        // A folder made for the account, the same for the same creation.
+        'accounts_add' => {
+          'ok': true,
+          'account': {'id': 'added-${payload['creationId']}'},
+        },
+        'engine_sign_in' => const {'ok': true, 'state': 'starting'},
         _ => null,
       },
     )..handshaken = true;
@@ -91,7 +124,7 @@ class _Page {
 
   final WidgetTester tester;
   final String engine;
-  late final EdgeConn conn;
+  late final _Conn conn;
   late final AppNotifier app;
   Json choices = namedChoice();
   Json answer = const {'ok': true};
@@ -113,6 +146,9 @@ class _Page {
   Json? said;
 
   List<Json> get sent => conn.payloads['accounts_switch'] ?? const [];
+
+  /// How many accounts its computer was asked to add.
+  int get added => conn.payloads['accounts_add']?.length ?? 0;
 
   Future<void> frame(Json? state) async {
     said = state;
@@ -362,10 +398,6 @@ void main() {
   ) async {
     for (final (state, line) in <(Json, String)>[
       ({...choiceState}..remove('to'), 'Claude Code hit its limit'),
-      (
-        {...choiceState, 'why': 'signed_out'},
-        'Personal hit its limit · Sign in to Work on studio',
-      ),
       (
         {...choiceState, 'show': 'none'}..remove('to'),
         'Every Claude account hit its limit',
@@ -718,5 +750,223 @@ void main() {
     );
     expect(find.textContaining('asking', findRichText: true), findsNothing);
     await page.close();
+  });
+
+  testWidgets("at a limit, Sign in opens that computer's accounts", (
+    tester,
+  ) async {
+    final page = _Page(tester)
+      ..accounts = claudeAccounts([
+        for (var i = 0; i < 12; i++) ('id-$i', 'Account $i', 10),
+      ]);
+    await page.open({...choiceState, 'why': 'signed_out'}, phone: smallPhone);
+    expect(
+      page.shown,
+      'Personal hit its limit · Sign in to Work on studio | Sign in | Not now',
+    );
+    // Another of the person's computers, with as many accounts, is listed over the agent's.
+    final app = page.app, own = app.machineStates.remove('m')!;
+    const other = Machine(
+      machineId: 'a',
+      authMode: MachineAuthMode.remote,
+      name: 'Air',
+    );
+    app.machines = [other, own.machine];
+    app.machineStates
+      ..['a'] = (MachineState(other)
+        ..nodeOnline = true
+        ..connectionStatus = ConnectionStatus.connected)
+      ..['m'] = own;
+
+    await page.tap('Sign in');
+    await frames(tester);
+    expect(find.byType(AccountsPage), findsOneWidget);
+    final heading = find.descendant(
+      of: find.byKey(const ValueKey('accounts-m')),
+      matching: find.text('studio'),
+    );
+    expect(heading.hitTestable(), findsOneWidget);
+    expect(
+      tester.getTopLeft(heading).dy,
+      inInclusiveRange(0, smallPhone.size.height / 2),
+    );
+    expect(find.text('Air').hitTestable(), findsNothing);
+    // Its account is on that computer: nothing is begun for it.
+    expect(page.added, 0);
+    expect(page.conn.payloads['engine_sign_in'], isNull);
+    expect(page.sent, isEmpty);
+    await page.close();
+  });
+
+  /// The agent's offer at its limit of an account only another computer has: its choices name it, without an id.
+  const offersTeam = <String, dynamic>{
+    'show': 'choice',
+    'stop': 'stop-1',
+    'why': 'signed_out',
+    'from': 'id-from',
+  };
+
+  /// Claude Code's accounts on the agent's computer: Personal, and Team where [team], signed in on another computer only.
+  Json teamElsewhere({bool team = true}) => {
+    'engines': [
+      {
+        'engine': 'claude',
+        'accounts': [accountJson('id-from', name: 'Personal')],
+        'newAgents': 'id-from',
+        'notHere': [
+          if (team)
+            {
+              'key': 'team',
+              'number': 3,
+              'name': 'Team',
+              'computers': ['n'],
+            },
+        ],
+      },
+    ],
+  };
+
+  final teamSheet = find.text('Sign in to Team · studio');
+
+  testWidgets(
+    'at a limit, the account of another computer is signed in to from the card',
+    (tester) async {
+      final page = _Page(tester)
+        ..accounts = teamElsewhere()
+        ..choices = namedChoice(to: 'Team');
+      await page.open(offersTeam);
+      expect(page.shown, endsWith('| Sign in | Not now'));
+      await page.tap('Sign in');
+      await frames(tester);
+      expect(find.byType(AccountsPage), findsOneWidget);
+      expect(teamSheet, findsOneWidget);
+      expect(page.added, 1);
+      expect(page.conn.payloads['engine_sign_in'], [
+        {'operationId': isA<String>(), 'account': isA<String>(), 'start': true},
+      ]);
+      expect(page.sent, isEmpty);
+      await page.close();
+    },
+  );
+
+  group('it begins once a list has it, and not after the person touched the '
+      'page', () {
+    /// An agent at its limit offered Team, on a computer whose list was read before it was told of Team.
+    Future<_Page> offeredTeam(WidgetTester tester) async {
+      final page = _Page(tester)
+        ..accounts = teamElsewhere(team: false)
+        ..choices = namedChoice(to: 'Team');
+      await page.open(offersTeam);
+      page.app.accounts.open();
+      await frames(tester);
+      page.app.accounts.close();
+      expect(page.app.accounts.of('m'), isNotEmpty);
+      return page;
+    }
+
+    Future<void> told(_Page page) async {
+      page.accounts = teamElsewhere();
+      await page.app.accounts.refresh();
+      await frames(page.tester);
+    }
+
+    testWidgets('begins there, as that list is read again', (tester) async {
+      final page = await offeredTeam(tester);
+      page.accounts = teamElsewhere();
+      await page.tap('Sign in');
+      await frames(tester);
+      expect(find.byType(AccountsPage), findsOneWidget);
+      expect(teamSheet, findsOneWidget);
+      expect(page.added, 1);
+      await page.close();
+    });
+
+    testWidgets('a list from before, still on its way, holds nothing up', (
+      tester,
+    ) async {
+      final page = await offeredTeam(tester);
+      final held = page.conn.held = Completer<void>();
+      page.app.accounts.open();
+      page.app.accounts.close();
+      page.accounts = teamElsewhere();
+      await page.tap('Sign in');
+      await frames(tester);
+      expect(teamSheet, findsOneWidget);
+
+      held.complete();
+      await frames(tester);
+      expect(teamSheet, findsOneWidget);
+      expect(page.added, 1);
+      await page.close();
+    });
+
+    testWidgets('waits while the list comes without it, and begins once', (
+      tester,
+    ) async {
+      final page = await offeredTeam(tester);
+      await page.tap('Sign in');
+      await frames(tester);
+      expect(find.byType(AccountsPage), findsOneWidget);
+      expect(teamSheet, findsNothing);
+      expect(page.added, 0);
+
+      await told(page);
+      expect(teamSheet, findsOneWidget);
+
+      await tester.tap(find.text('Cancel'));
+      await frames(tester);
+      await told(page);
+      expect(find.byType(AccountsPage), findsOneWidget);
+      expect(teamSheet, findsNothing);
+      expect(page.added, 1);
+
+      // Asked for again from the card, it is in a new folder: the computer takes the one that was left away.
+      Navigator.of(tester.element(find.byType(AccountsPage))).pop();
+      await frames(tester);
+      await page.tap('Sign in');
+      await frames(tester);
+      expect(teamSheet, findsOneWidget);
+      expect(page.added, 2);
+      final made = page.conn.payloads['accounts_add']!;
+      expect(made.first['creationId'], isNot(made.last['creationId']));
+      await page.close();
+    });
+
+    for (final (what, act) in <(String, Future<void> Function(_Page))>[
+      (
+        'touched the page',
+        (page) async {
+          await page.tester.tap(find.text('studio'));
+          await frames(page.tester);
+        },
+      ),
+      (
+        'scrolled it',
+        (page) async {
+          await page.tester.drag(find.text('studio'), const Offset(0, -40));
+          await frames(page.tester);
+        },
+      ),
+      // Its page is there still, on its way out.
+      (
+        'left it',
+        (page) async {
+          Navigator.of(page.tester.element(find.byType(AccountsPage))).pop();
+          await page.tester.pump();
+        },
+      ),
+      ('went on past the limit', (page) => page.frame(null)),
+    ]) {
+      testWidgets('begins nothing once the person $what', (tester) async {
+        final page = await offeredTeam(tester);
+        await page.tap('Sign in');
+        await frames(tester);
+        await act(page);
+        await told(page);
+        expect(teamSheet, findsNothing);
+        expect(page.added, 0);
+        await page.close();
+      });
+    }
   });
 }
