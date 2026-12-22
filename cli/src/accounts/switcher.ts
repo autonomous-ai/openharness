@@ -516,7 +516,9 @@ export function createSwitcher(deps: SwitchDeps): {
     show(job.record, { ...shown(job, 'moving'), to: to.id })
     // Each one's history too, System default's (claudeHistory.ts): one that wasn't linked at the start, as Windows leaves a
     // folder with a file open in it, is tried again here.
-    for (const account of [to, from]) if (account.home !== null) await prepareSetup(account, defaultFolder(engine, launch), { dataDir: deps.dataDir, env: launch })
+    for (const account of [to, from]) {
+      if (account.home !== null) await prepareSetup(account, defaultFolder(engine, launch), { dataDir: deps.dataDir, env: launch, leaving: deps.leaving })
+    }
     const way = { from, to, launch }, key = await keyOf(to)
     let why: SwitchWhy = 'busy', other = false
     while (job.copies < COPIES_MAX) {

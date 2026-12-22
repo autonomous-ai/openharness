@@ -61,6 +61,8 @@ export interface SetupFolders { source: string; real: string; home: string }
 
 export interface SetupDeps {
   dataDir: string
+  /** Whether a Remove is taking that account off now (folders.ts `isLeaving`): its folder is not opened, as it goes. */
+  leaving(id: string): boolean
   /** What a session launches with: it says where System default keeps its files. */
   env: NodeJS.ProcessEnv
   /** Injected, so a spec makes no 10,000 files. */
@@ -99,12 +101,12 @@ const running = new Map<string, Promise<SetupResult>>()
 
 /**
  * Brings [account]'s folder up to what the person has in [source], System default's folder. Nothing is opened for a
- * folder the person made. One run an account: a second call is answered by the one under way. Rejects when the disk is
+ * folder the person made, nor for one a Remove takes off. One run an account: a second call is answered by the one under way. Rejects when the disk is
  * full, with the system's code, and when its record can't be read; any other file's failure is counted in `left`.
  */
 export function prepareSetup(account: Account, source: string, deps: SetupDeps): Promise<SetupResult> {
   const part = PARTS[account.engine]
-  if (!account.made || account.home === null || !part) return Promise.resolve({ changed: 0, left: 0 })
+  if (!account.made || account.home === null || !part || deps.leaving(account.id)) return Promise.resolve({ changed: 0, left: 0 })
   const under = running.get(account.id)
   if (under) return under
   const home = account.home

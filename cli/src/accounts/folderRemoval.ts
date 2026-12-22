@@ -9,15 +9,20 @@
  * The walk stays on the folder's own disk: a folder on another, mounted in it, is kept as it is.
  *
  * Another process may put a link in a folder's place meanwhile, as a setup's `replaceFolder` does: a path through it would
- * then lead into System default's. So before anything in a folder is removed, the folder is looked at again, and the walk
- * stops with `MOVED` when it is no longer the one that was read.
+ * then lead into System default's. A look before each delete leaves a moment between the two, so the folder is first moved
+ * to a private name beside it, `.removing-<random>`, and walked there: every other writer knows the account by its path,
+ * and finds nothing at it. What stays comes back to that path, where the agents left on the account have it. Before
+ * anything in a folder is removed, the folder is still looked at again, and the walk stops with `MOVED` when it is no
+ * longer the one that was read. A walk the service went during is finished at a start ([removeLeftovers]).
  */
+import { randomBytes } from 'node:crypto'
 import type { BigIntStats } from 'node:fs'
-import { lstat, opendir, realpath, rmdir, unlink } from 'node:fs/promises'
-import { dirname, join, resolve } from 'node:path'
+import { lstat, opendir, realpath, rename, rmdir, unlink } from 'node:fs/promises'
+import { dirname, join, relative, resolve } from 'node:path'
 import { launch } from '../engines/codex/launch.js'
 import { sessionStore } from '../engines/codex/sessionStore.js'
 import { ADDING } from '../lib/addingAccount.js'
+import { within } from '../lib/pathContainment.js'
 import { answered, answeredAt, close } from './answered.js'
 import { HISTORY_FOLDERS } from './claudeHistory.js'
 import { onceFree } from './files.js'
@@ -25,8 +30,11 @@ import { isOne, see } from './store.js'
 import type { AccountEngine } from './types.js'
 
 /** Entries read in one walk, its folders together, each counted as it is read: past it the walk stops, having removed what
- *  came before, and the next goes on from what is left. */
+ *  came before, and the next goes on from what is left. Also of Harness's folder, as [removeLeftovers] reads it. */
 export const REMOVAL_LIMITS = { entries: 100_000 }
+
+/** The start of a folder's name while it is walked. */
+export const REMOVING = '.removing-'
 
 /** `unlinked`: the links taken out. `kept`: the entries at the folder's top that stay. */
 export interface Removal { unlinked: number; kept: number }
@@ -45,9 +53,10 @@ export interface RemovalIo {
   realpath(path: string): Promise<string>
   unlink(path: string): Promise<void>
   rmdir(path: string): Promise<void>
+  rename(from: string, to: string): Promise<void>
 }
 
-const FILES: RemovalIo = { platform: process.platform, lstat, opendir, realpath, unlink, rmdir }
+const FILES: RemovalIo = { platform: process.platform, lstat, opendir, realpath, unlink, rmdir, rename }
 const BIG = { bigint: true } as const
 const PROMPTS = 'history.jsonl'
 /** A clash, or entries still to move, beside a history link: `<name>.harness-merge[-N][.offset]` and
@@ -81,16 +90,81 @@ export async function ownFolder(account: { engine: AccountEngine; home: string; 
 }
 
 /** Unlinks every link under [folder], the real path [ownFolder] answered, without following one; keeps what stays and
- *  deletes the rest bottom up, [folder] last once it is empty. [systemDefault]: the engine's System default folder, whose
- *  `history.jsonl` an account's may be a hard link to (Windows). [files]: files that stay too, with the folders that hold
- *  them, each by its real path: one that is not in [folder] by its real path, as one behind a link, is none of it, and the
- *  link goes. Rejects with code `MOVED`, `TOO_MANY_ENTRIES` or the system's, having removed what it removed: a second walk
- *  goes on from there. */
+ *  deletes the rest bottom up, [folder] last once it is empty. All that under a private name beside it: what stays is back
+ *  at [folder] after. [systemDefault]: the engine's System default folder, whose `history.jsonl` an account's may be a hard
+ *  link to (Windows). [files]: files that stay too, with the folders that hold them, each by its real path: one that is not
+ *  in [folder] by its real path, as one behind a link, is none of it, and the link goes. Rejects with code `MOVED`,
+ *  `TOO_MANY_ENTRIES` or the system's (a move the system refuses, `EXDEV` or Windows' `EPERM`, before anything goes), having
+ *  removed what it removed, the folder back at [folder]: a second walk goes on from there. */
 export async function removeFolder(engine: AccountEngine, folder: string, systemDefault: string | null,
   io: RemovalIo = FILES, files: readonly string[] = []): Promise<Removal> {
-  const removal: Removal = { unlinked: 0, kept: 0 }
+  // Looked for before the folder moves: by their paths, they are in it.
   const left = await realPaths(files, io)
   const found = await folderAt(folder, io)
+  const aside = join(dirname(folder), `${REMOVING}${randomBytes(8).toString('hex')}`)
+  await move(folder, aside, io)
+  let removal: Removal
+  try {
+    // The walk's first look at it is that it is still the folder that was found: one put in its place before the move is not.
+    removal = await walk(engine, aside, found, systemDefault, io, rebased(left, folder, aside))
+  } catch (error) {
+    // Where a second Remove finds it. With something in its place meanwhile, it stays aside, for a start to finish.
+    await move(aside, folder, io).catch(() => {})
+    throw error
+  }
+  if (removal.kept) await move(aside, folder, io)
+  return removal
+}
+
+/** Finishes each folder a walk left under its private name in [profiles], Harness's `<engine>-profiles`, as the service went
+ *  during it: walked where it is, by [ownFolder]'s checks, so one that is a link is not. Its files to keep were its Remove's,
+ *  in memory: only what holds conversations stays. [systemDefault] is asked once there is one. */
+export async function removeLeftovers(engine: AccountEngine, profiles: string, systemDefault: () => Promise<string | null>,
+  io: RemovalIo = FILES): Promise<Removal & { folders: number }> {
+  const done = { folders: 0, unlinked: 0, kept: 0 }
+  const names = await leftovers(profiles, io)
+  const standard = names.length ? await systemDefault() : null
+  for (const name of names) {
+    const real = await ownFolder({ engine, home: join(profiles, name), made: true }, { profiles, systemDefault: standard })
+    if (!real) continue
+    const removal = await walk(engine, real, await folderAt(real, io), standard, io, new Set())
+    done.folders++
+    done.unlinked += removal.unlinked
+    done.kept += removal.kept
+  }
+  return done
+}
+
+/** The names in [profiles] of the folders walks left, read as a walk reads, within its bound. */
+async function leftovers(profiles: string, io: RemovalIo): Promise<string[]> {
+  const entries = await answeredAt(profiles, () => io.opendir(profiles), (late) => { void close(profiles, late) }).catch((error: unknown) => {
+    if (codeOf(error) === 'ENOENT') return null
+    throw error
+  })
+  if (!entries) return []
+  const names: string[] = []
+  try {
+    for (let read = 1; ; read++) {
+      const entry = await answeredAt(profiles, () => entries.read())
+      if (!entry) return names
+      if (read > REMOVAL_LIMITS.entries) throw failure('TOO_MANY_ENTRIES')
+      if (entry.name.startsWith(REMOVING)) names.push(entry.name)
+    }
+  } finally { await close(profiles, entries) }
+}
+
+/** [from] renamed [to], in its own folder. Windows may hold a folder a moment after a file in it closed. */
+const move = (from: string, to: string, io: RemovalIo): Promise<void> =>
+  onceFree(io.platform, () => answeredAt(from, () => io.rename(from, to)))
+
+/** [paths] in [from] named as they are once it is [to]; any other as it is. */
+const rebased = (paths: ReadonlySet<string>, from: string, to: string): Set<string> =>
+  new Set([...paths].map((path) => within(from, path) ? join(to, relative(from, path)) : path))
+
+/** The walk of [folder], [found] as it was looked at: see [removeFolder]. */
+async function walk(engine: AccountEngine, folder: string, found: BigIntStats, systemDefault: string | null, io: RemovalIo,
+  left: ReadonlySet<string>): Promise<Removal> {
+  const removal: Removal = { unlinked: 0, kept: 0 }
   const top: Folder = { path: folder, id: idOf(found), entries: null, holds: false }
   const stack = [top]
   let read = 0, adding = false

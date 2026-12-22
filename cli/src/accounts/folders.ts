@@ -25,7 +25,7 @@ import { within } from '../lib/pathContainment.js'
 import { answered } from './answered.js'
 import { isShared } from './claudeHistory.js'
 import type { CoreDoor } from './coreDoor.js'
-import { ownFolder, removeFolder, type Removal } from './folderRemoval.js'
+import { ownFolder, removeFolder, removeLeftovers, type Removal } from './folderRemoval.js'
 import { unlinkHarnessLinks } from './harnessLinks.js'
 import type { ProfileLists } from './profileLists.js'
 import type { Stays } from './stoppedToDefault.js'
@@ -77,7 +77,8 @@ export interface Folders {
   /** Once a start, once the core has said where its agents are: what an earlier release left, and a Remove left for a start
    *  (#5896). A folder of the person's on the list is removed as [remove] does it, its agents given to [leave] first; then
    *  each folder marked removed whose path is still listed, or whose record is kept while its folder is gone, is finished
-   *  as Remove finishes one, but for the sign-out, done as it was removed. [leave] moves the stopped agents on a folder to
+   *  as Remove finishes one, but for the sign-out, done as it was removed; then each folder a walk left under its private
+   *  name as the service went (folderRemoval.ts `removeLeftovers`). [leave] moves the stopped agents on a folder to
    *  System default before anything of it goes, and never moves a running one: a folder an agent runs in, one with agents
    *  to move `later`, and one of the person's that any agent stays on are left as they are for the next start. Never
    *  rejects. */
@@ -207,7 +208,7 @@ export function createFolders({
   async function prepare(account: Account): Promise<void> {
     try {
       const launch = await env()
-      await prepareSetup(account, defaultFolder(account.engine, launch), { dataDir, env: launch })
+      await prepareSetup(account, defaultFolder(account.engine, launch), { dataDir, env: launch, leaving: (id) => removing.has(id) })
     } catch (error) { log(`[accounts] ${account.engine} setup failed · ${errorKind(error)}`) }
   }
 
@@ -402,6 +403,12 @@ export function createFolders({
           kept += removal.kept
         } catch (error) { notRemoved(place, errorKind(error)) }
       }
+      try {
+        // In turn with the walks: one under way has its folder under the same kind of name.
+        const left = await inTurn(() => removeLeftovers(engine, profilesOf(engine), async () => defaultFolder(engine, await launchEnv())))
+        finished += left.folders
+        kept += left.kept
+      } catch (error) { log(`[accounts] ${engine} old removals not finished · ${errorKind(error)}`) }
       if (finished) log(`[accounts] ${engine} old removals finished · ${finished} · kept ${kept}`)
     }
   }

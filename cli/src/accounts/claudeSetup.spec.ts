@@ -69,7 +69,7 @@ afterEach(() => {
 })
 
 const prepare = (over: Partial<SetupDeps> = {}, from = source, made = true) => prepareSetup(
-  { id: '0123456789abcdef', engine: 'claude', home, name: null, made, key: null, number: 1 }, from, { dataDir, env: { HOME: person }, ...over })
+  { id: '0123456789abcdef', engine: 'claude', home, name: null, made, key: null, number: 1 }, from, { dataDir, env: { HOME: person }, leaving: () => false, ...over })
 const write = (path: string, value: unknown): void => {
   mkdirSync(dirname(path), { recursive: true })
   writeFileSync(path, typeof value === 'string' ? value : JSON.stringify(value, null, 2))
@@ -361,7 +361,7 @@ describe('two accounts in one project at once', () => {
     const second = join(root, 'accounts', '2')
     mkdirSync(second, { recursive: true })
     const both = () => Promise.all([prepare(), prepareSetup(
-      { id: 'fedcba9876543210', engine: 'claude', home: second, name: null, made: true, key: null, number: 2 }, source, { dataDir, env: { HOME: person } })])
+      { id: 'fedcba9876543210', engine: 'claude', home: second, name: null, made: true, key: null, number: 2 }, source, { dataDir, env: { HOME: person }, leaving: () => false })])
     const [first, other] = await both()
     expect(other).toEqual(first)
     for (const each of [home, second]) {

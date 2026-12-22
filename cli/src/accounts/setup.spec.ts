@@ -82,7 +82,7 @@ const account = (over: Partial<Account> = {}): Account =>
   ({ id: '0123456789abcdef', engine: 'claude', home, name: null, made: true, key: null, number: 1, ...over })
 const asked: Promise<unknown>[] = []
 const prepare = (over: Partial<SetupDeps> = {}, of = account()) => {
-  const answer = prepareSetup(of, source, { dataDir, env: { HOME: person }, ...over })
+  const answer = prepareSetup(of, source, { dataDir, env: { HOME: person }, leaving: () => false, ...over })
   asked.push(answer)
   return answer
 }
