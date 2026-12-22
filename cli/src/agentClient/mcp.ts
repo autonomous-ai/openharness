@@ -242,7 +242,7 @@ export const TOOLS: Tool[] = [
   },
   {
     name: 'harness_settings',
-    description: 'What agents may do here, the person\'s settings: with no name, each one and whether it is on. With a name, turn it on or off. Turning one on is the person\'s yes to give: ask them first, with your tool for asking them or in your reply, and set person_said_yes only after they said yes. Turning one off needs no one\'s yes.',
+    description: 'What agents may do here, the person\'s settings: with no name, each one and whether it is on. With a name, turn it on or off. Turning one on is the person\'s yes to give: ask them first, with your tool for asking them or in your reply, and set person_said_yes only after they said yes. Turning one off needs no one\'s yes. switch-accounts is listed only: the person turns it on or off, in Settings > Accounts.',
     inputSchema: schema({
       name: { type: 'string', enum: Object.keys(AGENT_SETTING_NAMES), description: 'The setting, as a refusal names it.' },
       on: { type: 'boolean', description: 'true to turn it on, false to turn it off.' },

@@ -10,12 +10,12 @@ beforeEach(() => { vi.stubEnv('HOME', `/${'h'.repeat(120)}`) })
 afterEach(() => { vi.unstubAllEnvs() })
 
 /** This computer's daemon as `harness settings` meets it: its answers to `/api/agent-settings`, and what was asked. */
-function daemon(answer: (method: string, body: unknown) => { status: number; body: unknown } | Error, env: NodeJS.ProcessEnv = {}) {
+function daemon(answer: (method: string, body: unknown, url: string) => { status: number; body: unknown } | Error, env: NodeJS.ProcessEnv = {}) {
   const asked: Array<{ url: string; method: string; headers: Record<string, string>; body: unknown }> = []
   const fetch = (async (url: string, init: RequestInit) => {
     const body = init.body ? JSON.parse(String(init.body)) : undefined
     asked.push({ url, method: String(init.method), headers: init.headers as Record<string, string>, body })
-    const reply = answer(String(init.method), body)
+    const reply = answer(String(init.method), body, url)
     if (reply instanceof Error) throw reply
     return new Response(typeof reply.body === 'string' ? reply.body : JSON.stringify(reply.body), { status: reply.status })
   }) as unknown as typeof globalThis.fetch
@@ -25,6 +25,8 @@ function daemon(answer: (method: string, body: unknown) => { status: number; bod
 }
 
 const OFF = { agentsStartAgents: false, pullRequestLine: false, agentMessages: false, agentMessagesHideSummary: false, agentsTellAgents: false }
+
+const SWITCH_OFF = 'switch-accounts             off  agents at a usage limit move to the next account by themselves (Settings > Accounts; only you change it)'
 
 describe('harness settings', () => {
   it('lists the account\'s settings as this computer keeps them, every one off until turned on', async () => {
@@ -37,8 +39,12 @@ describe('harness settings', () => {
       'agent-messages              off  agents in your account message each other',
       'agent-messages-hide-summary off  the one-line summary of what a harness does is kept from a shared tab\'s other accounts',
       'programs-reply              off  a program acting for you may give more work to an idle harness of yours',
+      SWITCH_OFF,
     ].join('\n')])
-    expect(d.asked).toEqual([{ url: 'http://127.0.0.1:4321/api/agent-settings', method: 'GET', headers: { 'x-adapter-local': '1' }, body: undefined }])
+    expect(d.asked).toEqual([
+      { url: 'http://127.0.0.1:4321/api/experimental-settings', method: 'GET', headers: { 'x-adapter-local': '1' }, body: undefined },
+      { url: 'http://127.0.0.1:4321/api/agent-settings', method: 'GET', headers: { 'x-adapter-local': '1' }, body: undefined },
+    ])
     expect(SETTINGS_USAGE).toContain('experiments of your account, the same on each of its\ncomputers, and each off until you turn it on')
   })
 
@@ -137,7 +143,42 @@ describe('harness settings', () => {
         return new Response(JSON.stringify({ ...OFF, signedIn: true }))
       }) as unknown as typeof globalThis.fetch
       expect(await settingsCommand([], { port: 4321, dataDir, fetch, env: {}, out: () => {}, err: () => {} })).toBe(0)
-      expect(asked).toEqual([{ 'x-adapter-local': '1', 'X-Harness-Local': credential }])
+      // Both reads: the settings, and the account's switch.
+      expect(asked).toEqual([{ 'x-adapter-local': '1', 'X-Harness-Local': credential }, { 'x-adapter-local': '1', 'X-Harness-Local': credential }])
     } finally { rmSync(dataDir, { recursive: true, force: true }) }
+  })
+
+  describe('switch-accounts, the automatic account switch (#5953)', () => {
+    it('shows it as the account has it, as the accounts service reads it', async () => {
+      const d = daemon((_, __, url) => url.endsWith('/api/experimental-settings')
+        ? { status: 200, body: { success: true, data: { features: { switch_accounts: true } } } }
+        : { status: 200, body: { ...OFF, signedIn: true } })
+      expect(await d.run()).toBe(0)
+      expect(d.out[0].split('\n').pop()).toBe(SWITCH_OFF.replace(' off ', ' on  '))
+    })
+
+    it('shows it off where the account says nothing of it, as the switch then is', async () => {
+      const d = daemon((_, __, url) => url.endsWith('/api/experimental-settings')
+        ? { status: 503, body: {} }
+        : { status: 200, body: { ...OFF, signedIn: true } })
+      expect(await d.run()).toBe(0)
+      expect(d.out[0].split('\n').pop()).toBe(SWITCH_OFF)
+    })
+
+    it.each([
+      [['switch-accounts', 'on'], {}],
+      [['switch-accounts', 'off'], {}],
+      [['switch-accounts', 'on', '--person-said-yes'], { CLAUDECODE: '1' }],
+      [['switch-accounts', 'off', '--person-said-yes'], {}],
+    ])('refuses %j to anyone, asking the daemon nothing', async (argv, env) => {
+      const d = daemon(() => ({ status: 200, body: { ...OFF, signedIn: true } }), env)
+      expect(await d.run(...argv)).toBe(5)
+      expect(d.err).toEqual(['Only you turn this on or off, in Settings > Accounts.'])
+      expect(d.asked).toEqual([])
+    })
+
+    it('is named read-only in the help', () => {
+      expect(SETTINGS_USAGE).toContain('  switch-accounts       agents at a usage limit move to the next account by themselves;\n                        shown only: you turn it on or off in Settings > Accounts')
+    })
   })
 })
