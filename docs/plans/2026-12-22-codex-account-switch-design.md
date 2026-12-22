@@ -38,6 +38,15 @@ checks take the look's refusal in its place (`IdleCheck.current`'s `refusing`); 
 refuses it. Nothing else that waits on the person restarts. A core without this refuses (`asks`): the agent stays at the
 screen on the new account, its row `two_panes` or `lab_refused`, and Back takes it home once the person closed the app.
 
+## A resumed rollout's real path
+
+Codex 0.175 names a resumed rollout by its real path (state_5 `threads.rollout_path`). An added account's `sessions` is a
+link to System default's, so after a switch its hook said System default's folder, and the conversation read as in no home
+the agent runs in: the switch back was refused `busy` (a real run, 2026-12-22). The hook (`cli/hook/notify.mjs`
+`ownCodexRollout`), where every Codex transcript path enters Harness, names it under its own home again, only through a
+link that is that home's own `sessions` or `archived_sessions`. One place, outside the core, rather than each reader of
+the path (the accounts service, the core's restart, the readers).
+
 ## Windows
 
 Windows can't name a lock's holder, so the switch goes on. When Codex shows the active-writer screen on the way back

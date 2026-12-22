@@ -162,7 +162,7 @@
 // child in the same process group and terminal (`codexWrapper`).
 import { execFileSync, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { appendFileSync, closeSync, constants, existsSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { appendFileSync, closeSync, constants, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -883,7 +883,18 @@ export async function run(engine, config = {}, { native = false } = {}) {
     // A `!clear` created this one already.
     void released(mine.release).then(() => { if (unwritten === mine) createLate() })
   }
-  let transcript = resumed && !fork ? resumedFile : conversationFile(sessionId)
+  // Codex 0.175 names a resumed rollout by its real path: under a home whose `sessions` is a link (an added account's, to
+  // System default's, #5900), its state_5 `threads.rollout_path`, and so its hooks' `transcript_path`, are under the
+  // folder the link points to, not under the home it runs in (a real run, 2026-12-22). One it begins there keeps the home's.
+  const codexRealRollout = (file) => {
+    for (const top of ['sessions', 'archived_sessions']) {
+      const folder = join(codexHome, top)
+      if (!file.startsWith(`${folder}/`)) continue
+      try { return lstatSync(folder).isSymbolicLink() ? join(realpathSync(folder), relative(folder, file)) : file } catch { return file }
+    }
+    return file
+  }
+  let transcript = resumed && !fork ? engine === 'codex' ? codexRealRollout(resumedFile) : resumedFile : conversationFile(sessionId)
   mkdirSync(dirname(transcript), { recursive: true })
   // A fork's conversation is a new one: its transcript is new too.
   if (lateTranscript && (!resumed || fork)) holdTranscript()

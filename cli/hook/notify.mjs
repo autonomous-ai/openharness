@@ -772,6 +772,28 @@ function ownCodexHome() {
 }
 
 /**
+ * [path], a Codex rollout, under this hook's own Codex home as that home spells it. Codex 0.175 names a resumed rollout by
+ * its real path (its state_5 `threads.rollout_path`): in an added account, whose `sessions` is a link to System default's
+ * (#5900), that is System default's folder, and the conversation read as not in the home it runs in, so no switch went
+ * back (a real run, 2026-12-22). Here, where the path comes in, every reader of it gets the home's own. Only through a link
+ * that is the home's own `sessions` or `archived_sessions`; any other path as it is.
+ */
+function ownCodexRollout(path) {
+  const home = ownCodexHome()
+  if (!home || typeof path !== 'string' || !isAbsolute(path)) return path
+  for (const top of ['sessions', 'archived_sessions']) {
+    const folder = join(home, top)
+    if (isWithin(folder, path)) return path
+    try {
+      if (!lstatSync(folder).isSymbolicLink()) continue
+      const target = realpathSync.native(folder), file = realpathSync.native(path)
+      if (file !== target && isWithin(target, file)) return join(folder, relative(target, file))
+    } catch { /* not there: as it is */ }
+  }
+  return path
+}
+
+/**
  * What this hook says of its session's environment: it reads its own, so the daemon need read no other process's. The
  * gateway for Claude Code and Hermes (Codex's argv says its own), the home for Codex; nothing for another engine.
  */
@@ -2831,6 +2853,7 @@ async function main() {
     return
   }
 
+  if (engine === 'codex' && input && typeof input === 'object') input.transcript_path = ownCodexRollout(input.transcript_path)
   const event = input.hook_event_name || input.hookEventName
   const tmuxPane = process.env.TMUX_PANE
   // A pane: tmux's, or a pty host's (Windows). Routing to another daemon and the offline registry fallback read

@@ -2377,6 +2377,25 @@ describe('hook notify, a row with a home pending', () => {
     expect(w.rows()[0].launch).toEqual({ state: 'ready' })
   }, hookCase(2))
 
+  // Codex 0.175 names a resumed rollout by its real path: in an added account, whose `sessions` is a link to System
+  // default's, that is System default's folder (a real run, 2026-12-22). The hook reads it under its own home (#5900).
+  it('a Codex resumed in a home whose sessions are System default\'s, saying its rollout there: the row has it in its own home', async () => {
+    const w = world('codex'), own = w.home('a'), next = w.home('b'), shared = w.home('default')
+    w.share(own, shared); w.share(next, shared)
+    const real = w.transcript(shared), below = real.slice(join(shared, 'sessions').length + 1)
+    const was = join(own, 'sessions', below), now = join(next, 'sessions', below)
+    w.save({ codexHome: own, transcriptPath: was, launch: launch(next, now) })
+    await w.hook(next, real)
+    expect(w.rows()).toHaveLength(1)
+    expect(w.rows()[0]).toMatchObject({ agentId: 'agent-moved', codexHome: next, transcriptPath: now })
+    expect(w.rows()[0].launch).toEqual({ state: 'ready' })
+    // And back: the home it came from, its own spelling again.
+    w.save({ codexHome: next, transcriptPath: now, launch: launch(own, was) })
+    await w.hook(own, real)
+    expect(w.rows()[0]).toMatchObject({ agentId: 'agent-moved', codexHome: own, transcriptPath: was })
+    expect(w.rows()[0].launch).toEqual({ state: 'ready' })
+  }, hookCase(2))
+
   it('a row whose process the daemon had found before it stopped is settled the same way', async () => {
     const w = world('claude'), next = w.home('b'), now = w.transcript(next)
     w.save({ transcriptPath: w.transcript(w.home('default')), launch: { ...launch(next, now), state: 'ready' },

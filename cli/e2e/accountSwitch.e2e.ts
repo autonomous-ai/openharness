@@ -714,6 +714,21 @@ describe('codex: an agent goes on under another account', () => {
     expect([agent.said(a, 'after it'), agent.said(b, 'after it'), agent.said(a, 'gone on with there')]).toEqual([1, 0, 0])
   })
 
+  // Codex 0.175 names a resumed rollout by its real path: on an added account, whose `sessions` is System default's, the hook
+  // says System default's folder for the conversation (a real run, 2026-12-22). Every way back and forth still goes.
+  it('back and forth, a to b to a to b: the same conversation and pane each time, a turn answered after each', async () => {
+    const { a, b, agent } = await pair('codex'), before = await agent.row()
+    for (const [i, to] of [b, a, b].entries()) {
+      const { answer, mark } = await agent.tap({ to: to.id })
+      expect(answer, `switch ${i + 1}`).toEqual({ state: 'moving' })
+      expect(await agent.ended(mark), `switch ${i + 1}`).toBeUndefined()
+      await runsOn(agent, to, before)
+      await agent.turn(`after switch ${i + 1}`)
+      expect(agent.said(to, `after switch ${i + 1}`)).toBe(1)
+    }
+    expect(agent.said(a, GO_ON)).toBe(0)
+  })
+
   it('Codex refuses the other account at the launch: the agent is back on its own, and the row says so', async () => {
     const { a, b, agent } = await pair('codex'), before = await agent.row()
     refuses(b, 'owner')
@@ -786,7 +801,8 @@ describe('codex: the automatic setting moves it (#5900)', () => {
       expect(await agent.row()).toMatchObject({ id: agent.id, sessionId: before.sessionId, tmuxPane: before.tmuxPane, status: 'active' })
       expect(agent.engines()).toHaveLength(1)
       expect(fileOf(agent.transcript(b))).toBe(fileOf(agent.transcript(a)))
-      expect(auto.d.log().slice(from)).toContain('[accounts] codex switch · auto · done')
+      // Its end is logged once the turn it was told to go on with is read, which can come after that turn.
+      await until('its end logged', () => auto.d.log().slice(from).includes('[accounts] codex switch · auto · done') || null, 60_000, 100)
     } finally {
       await auto.close()
       await backend.close()
