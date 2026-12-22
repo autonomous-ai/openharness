@@ -44,7 +44,8 @@ enum SwitchWhy {
   stopped('stopped'),
   noRoom('no_room'),
   historyApart('history_apart'),
-  notReady('not_ready');
+  notReady('not_ready'),
+  paused('paused');
 
   const SwitchWhy(this.code);
 

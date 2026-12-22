@@ -229,6 +229,7 @@ String? switchWhyLine(
       '$first keeps its history on another disk. Still on ${from ?? 'this account'}.',
     // Its history is linked at the next try.
     SwitchWhy.notReady => "$first isn't ready yet. Try again.",
+    SwitchWhy.paused => '$first is paused',
   };
 }
 
