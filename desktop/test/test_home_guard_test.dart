@@ -106,8 +106,8 @@ void main() {
       // Windows names a variable in any case: `PATH` is its `Path`.
       expect(windows['PATH'], 'tools');
       expect(windows['userprofile'], home);
-      final posix = testHomeEnvironment(home, {'HOME': person});
-      expect(() => posix['HOME'] = person, throwsUnsupportedError);
+      final here = testHomeEnvironment(home, {'HOME': person});
+      expect(() => here['HOME'] = person, throwsUnsupportedError);
     });
   });
 }
