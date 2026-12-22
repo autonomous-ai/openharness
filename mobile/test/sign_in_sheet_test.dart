@@ -302,6 +302,23 @@ void main() {
     await unmount(tester);
   });
 
+  // Codex's System default has no link to give: what comes back elsewhere can't be caught here, and only an account
+  // has a one-time code.
+  testWidgets(
+    "Codex's System default offers no link, also when the browser does not open",
+    (tester) async {
+      final rig = _Rig(engine: 'codex', systemDefault: true)
+        ..computer = ((_) => _codex)
+        ..browser = false;
+      await rig.show(tester, accountName: 'System default');
+      expect(find.text('Sign in with your browser'), findsOneWidget);
+      expect(find.text('Could not open the browser.'), findsOneWidget);
+      expect(find.text('Copy link'), findsNothing);
+      expect(find.text('Open again'), findsOneWidget);
+      await unmount(tester);
+    },
+  );
+
   testWidgets('finishing: Close leaves it to the computer', (tester) async {
     final rig = _Rig()..computer = (_) => _claude;
     await rig.show(tester);
