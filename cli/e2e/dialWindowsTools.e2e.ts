@@ -241,8 +241,8 @@ describe('the Windows dial tools', () => {
       expect(await consoleWindowsDuring(dir, async () => { cmd(shows('hidden'), { windowsHide: true }); await ended('hidden') })).toBe('')
       log.mockClear()
       // The classic host shows it, as the watch makes it for the run: it names its starters, even where Windows Terminal is
-      // the default (#5779, x64: there it named none, and it was taken for ours). Another program's window the computer opens
-      // meanwhile is its own too, as the runner's wsl.exe on CI's ARM machines.
+      // the default (#5779, x64: there it named none, and it was taken for ours). A second program the computer starts
+      // meanwhile stands for the runner's own windows, as its wsl.exe on CI's ARM machines (#5779, run 50852150778).
       expect(await consoleWindowsDuring(dir, async () => {
         expect(await runPowershellAsync(create, { LINE: `cmd.exe /d /c "${shows('theirs')}"`, DIR: dir }, 60_000)).toMatchObject({ status: 0, stderr: '' })
         expect(await runPowershellAsync(create, { LINE: 'powershell.exe -NoProfile -Command "ping -n 3 127.0.0.1 >$null; \'ended\' > other"', DIR: dir }, 60_000))
@@ -250,7 +250,7 @@ describe('the Windows dial tools', () => {
         await ended('theirs')
         await ended('other')
       })).toBe('')
-      // These two among the lines, not alone: a runner opens windows of its own during a watch (wsl.exe on CI's ARM machines, #5779).
+      // Both among the lines, not alone: the runner may log windows of its own.
       expect(log.mock.calls.flat()).toEqual(expect.arrayContaining([
         expect.stringMatching(/^\[windows\] not ours: ConsoleWindowClass of cmd\.exe < WmiPrvSE\.exe < svchost\.exe < services\.exe$/i),
         expect.stringMatching(/^\[windows\] not ours: ConsoleWindowClass of powershell\.exe < WmiPrvSE\.exe < svchost\.exe < services\.exe$/i),
