@@ -14,6 +14,7 @@
  * agents on that account follow it (accounts/automatic.ts).
  */
 import { createAdding } from '../accounts/adding.js'
+import { moveStoppedToDefault, type Stays } from '../accounts/stoppedToDefault.js'
 import { createAutomatic } from '../accounts/automatic.js'
 import { readSwitchAccounts } from '../accounts/setting.js'
 import { env as config } from '../config/env.js'
@@ -67,9 +68,6 @@ const INVALID = { error: 'INVALID_REQUEST' }
 /** How long a removal waits for its running agents' switches to System default, all of them. Past it, it stops, and the account
  *  stays: the core waits LONG_ANSWERS' 5 minutes for the whole removal (core/api.ts). */
 const MOVES_MS = 2 * 60_000
-/** How many stopped agents one removal takes to System default, and for how long: a Codex conversation is copied, which can
- *  take seconds. Those past either hold the account still, and the next removal takes them on. */
-const STOPPED_MOST = 64, STOPPED_MS = 2 * 60_000
 /** How many of the running agents that can't go now a refusal names: each is a row with a Switch in the window. */
 const HELD_MOST = 16
 
@@ -661,18 +659,19 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     const agents = switcher.goingTo(id)
     if (agents.length) return { error: 'IN_USE', agents }
     const answer = await folders.remove(id, async () => eachOnce(await rows()), leave)
+    if (!('ok' in answer)) return answer
     // Added again, it is read again.
-    if ('ok' in answer) {
-      seen.delete(id)
-      choices.again()
-    }
-    return answer
+    seen.delete(id)
+    choices.again()
+    // Those left in its folder are named, for the window to say how many: its files and paths are no one else's.
+    return { ok: true, ...answer.stays.length ? { stays: answer.stays.map(({ agentId, why }) => ({ agentId, why })) } : {} }
   }
 
   /** Takes the agents [on] the account off it, to System default, each in its own conversation (#5895): a running one by the
-   *  switch a person picks by name, a stopped one by its record. Null: done. Else why it stops, with nothing more done; nothing
-   *  at all where a running one can't go now. Its background commands are never ended for it. */
-  async function leave(account: Account, on: AgentView[]): Promise<Record<string, unknown> | null> {
+   *  switch a person picks by name, a stopped one by its record (stoppedToDefault.ts). `stays`: done, with the stopped ones that
+   *  stay where they are, which never hold it. Else why it stops, with nothing more done; nothing at all where a running one
+   *  can't go now. Its background commands are never ended for it. */
+  async function leave(account: Account, on: AgentView[]): Promise<{ error: string } | { stays: Stays[] }> {
     const standard = store.list(account.engine).find(({ home: folder }) => folder === null)!
     const running = on.filter(({ active }) => active), stopped = on.filter(({ active }) => !active)
     // Every one that can't go now is named, so that the person sees them all at once.
@@ -682,7 +681,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
       const { state } = await door.look(row)
       if (state === 'working' || state === 'asks') { kept.push(held(row, 'working')); continue }
       const may = await mayPick(row, standard.id, 0)
-      if ('error' in may && may.error === 'UNSUPPORTED') return may
+      if ('error' in may && may.error === 'UNSUPPORTED') return { error: 'UNSUPPORTED' }
       if ('error' in may) kept.push(held(row, may.error === 'REFUSED' ? may.why as SwitchWhy : 'busy', may))
     }
     if (kept.length) return stays(kept)
@@ -698,23 +697,14 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
       const was = switcher.state(row.agentId)
       return cancelled(asked.slice(i), row, was?.why ?? (was?.show === 'waiting' ? 'working' : 'unsure'))
     }
-    const began = now()
-    let moved = 0, left = 0
-    for (const row of stopped) {
-      if (moved >= STOPPED_MOST || now() - began > STOPPED_MS) { left++; continue }
-      const carried = await switcher.carry(row, account, standard)
-      // No switch takes a stopped one: the window shows it with none.
-      if ('why' in carried) return stays([{ ...held(row, carried.why), stopped: true }])
-      const from = (account.engine === 'codex' ? row.codexHome : row.claudeHome) ?? account.home!
-      if (await door.toDefault(row.agentId, from, carried.path) === 'done') moved++
-      else left++
-    }
-    if (stopped.length) log(`${account.engine} stopped agents to System default · ${moved}${left ? ` · ${left} left` : ''}`)
-    return null
+    // Stopped ones never hold it: one that can't go stays where it is, its conversation with it.
+    const { stays: left } = await moveStoppedToDefault(
+      { carry: switcher.carry, toDefault: door.toDefault, now, log: (line) => console.log(line) }, { engine: account.engine, home: account.home! }, stopped)
+    return { stays: left }
   }
 
   /** Ends the switches [asked] that are still under way, as the removal stops for [row]. */
-  function cancelled(asked: readonly [AgentView, unknown][], row: AgentView, why: SwitchWhy | 'working'): Record<string, unknown> {
+  function cancelled(asked: readonly [AgentView, unknown][], row: AgentView, why: SwitchWhy | 'working'): { error: string } {
     for (const [each] of asked) switcher.cancel(each.agentId)
     return stays([held(row, why)])
   }
@@ -879,13 +869,12 @@ const isUnderWay = ({ show }: AccountState): boolean => show === 'moving' || sho
 const isDone = ({ show, why, stoppedTurn }: AccountState): boolean => show === 'moved' && why === undefined && !stoppedTurn
 const isEngine = (value: unknown): value is AccountEngine => ENGINES.includes(value as AccountEngine)
 /** An agent that stays on the account, by a switch's reason or `working`, as its turn runs. With a switch's `resetsAt` and
- *  `commands` where it says them, and `stopped` for one that isn't running. */
-type Held = { agentId: string; why: SwitchWhy | 'working'; resetsAt?: unknown; commands?: unknown; stopped?: true }
+ *  `commands` where it says them. */
+type Held = { agentId: string; why: SwitchWhy | 'working'; resetsAt?: unknown; commands?: unknown }
 const held = ({ agentId }: AgentView, why: Held['why'], { resetsAt, commands }: Record<string, unknown> = {}): Held =>
   ({ agentId, why, ...(resetsAt === undefined ? {} : { resetsAt }), ...(commands ? { commands } : {}) })
-/** Why a removal stopped: the agents [kept] stay on the account. The first is said on its own too, as a window that reads one
- *  alone takes it. */
-const stays = (kept: Held[]): Record<string, unknown> => ({ error: 'AGENT_STAYS', ...kept[0], agents: kept })
+/** Why a removal stopped: the running agents [kept] stay on the account. */
+const stays = (kept: Held[]): { error: string; agents: Held[] } => ({ error: 'AGENT_STAYS', agents: kept })
 const isText = (value: unknown): value is string => typeof value === 'string' && value !== ''
 
 /** One row an agent. The core lists the running ones, then every saved record, and from an agent's first conversation it has

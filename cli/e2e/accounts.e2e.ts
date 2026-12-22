@@ -118,7 +118,7 @@ describe('the accounts', () => {
     await until('the agent on its conversation', async () =>
       (await client.request<{ agents: Json[] }>('agents_list', {}, 30_000)).agents.some((agent) => agent.id === agentId && agent.sessionId), 60_000)
     // Nobody is signed in to System default here: it can't go there (#5895).
-    expect(await client.request('accounts_remove', { id }, 5 * 60_000)).toMatchObject({ error: 'AGENT_STAYS', agentId, why: 'signed_out' })
+    expect(await client.request('accounts_remove', { id }, 5 * 60_000)).toEqual({ error: 'AGENT_STAYS', agents: [{ agentId, why: 'signed_out' }], requestId: expect.any(String) })
 
     const on = async (its: string): Promise<Json> => {
       const { requestId: _, ...answer } = await client.request('accounts_list', { agentId: its }, 60_000)

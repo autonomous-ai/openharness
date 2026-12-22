@@ -129,7 +129,7 @@ const link = (name: string): void => {
 /** The daemon's part in a switch, where a case doesn't say otherwise: an idle agent, and everything asked of it is done. */
 const IDLE: Look = { state: 'idle', dialog: null, commands: 0 }
 /** A removal stopped by agents that can't go to System default now, the first of [them] named first (#5895). */
-const staying = (...them: Json[]): Json => ({ error: 'AGENT_STAYS', ...them[0], agents: them })
+const staying = (...them: Json[]): Json => ({ error: 'AGENT_STAYS', agents: them })
 const CORE: Pick<AccountsDeps['door'], 'moves' | 'look' | 'settled' | 'rested' | 'closeLimitMenu' | 'waitAtLimitMenu' | 'restart' | 'say' | 'interrupt' | 'toDefault'> = {
   toDefault: async () => 'done',
   moves: async () => true, look: async () => IDLE, settled: async () => IDLE, closeLimitMenu: async () => false, waitAtLimitMenu: async () => false,
@@ -1178,7 +1178,7 @@ describe('an account removed, with agents on it', () => {
     expect(await listed()).toContain(idOf('work'))
   })
 
-  it('stopped ones past 2 minutes hold it until the next removal, which takes them on', async () => {
+  it('stopped ones past 2 minutes stay where they are, named, and the account goes', async () => {
     let clock = Date.now()
     onWork('one'); onWork('second')
     service = started({ now: () => clock, rows: async () => all, door: { ...CORE, link: async (_engine, path) => ({ path }), usage: async () => null,
@@ -1188,12 +1188,12 @@ describe('an account removed, with agents on it', () => {
         clock += 3 * MINUTE
         return 'done'
       } } })
-    expect(await remove()).toEqual({ error: 'IN_USE', agents: ['second'] })
-    expect(await remove()).toEqual({ ok: true })
-    expect(toDefault.map(([agentId]) => agentId)).toEqual(['one', 'second'])
+    expect(await remove()).toEqual({ ok: true, stays: [{ agentId: 'second', why: 'later' }] })
+    expect(toDefault.map(([agentId]) => agentId)).toEqual(['one'])
   })
 
-  it("a stopped one whose conversation can't be copied stops it, with the switch's reason", async () => {
+  // Stopped agents never hold an account: one whose conversation can't go is left where it is, and named.
+  it("a stopped one whose conversation can't be copied stays where it is, its record and files untouched, and the account goes", async () => {
     const cx = codexAccount('cx'), transcriptPath = join(cx, ROLLOUT)
     mkdirSync(dirname(transcriptPath), { recursive: true })
     writeFileSync(transcriptPath, rollout(CODEX_ID))
@@ -1202,9 +1202,11 @@ describe('an account removed, with agents on it', () => {
     writeFileSync(join(home, '.codex', ROLLOUT), `${rollout(CODEX_ID)}${JSON.stringify({ type: 'response_item', payload: { type: 'message', role: 'user' } })}\n`)
     all.push({ agentId: 'codex', engine: 'codex', sessionId: CODEX_ID, codexHome: cx, transcriptPath, registeredAt: 1, active: false } as AgentView)
     begin()
-    // Stopped: no switch takes it.
-    expect(await remove('cx')).toEqual(staying({ agentId: 'codex', why: 'other_copy', stopped: true }))
-    expect(toDefault).toEqual([])
+    const before = all[0]
+    expect(await remove('cx')).toEqual({ ok: true, stays: [{ agentId: 'codex', why: 'other_copy' }] })
+    expect([toDefault, all, readFileSync(transcriptPath, 'utf8')]).toEqual([[], [before], rollout(CODEX_ID)])
+    expect(await listed()).not.toContain(codexIdOf('cx'))
+    expect(logged).toContain('[accounts] codex stopped agents to System default · 0 · 1 stays')
   })
 
   // An engine writes a conversation's file at its first turn: one stopped before that has nothing to copy, and never holds it.
@@ -1225,14 +1227,12 @@ describe('an account removed, with agents on it', () => {
     expect(toDefault.map(([, , path]) => existsSync(path!))).toEqual([false, false])
   })
 
-  it('stopped ones past 64 hold it until the next removal, which takes them on', async () => {
+  it('stopped ones past 64 stay where they are, named, and the account goes', async () => {
     for (let i = 0; i < 65; i++) all.push({ agentId: `s${i}`, engine: 'claude', sessionId: null, claudeHome: join(places(), 'work'), transcriptPath: null, registeredAt: 1, active: false } as unknown as AgentView)
     begin()
-    expect(await remove()).toEqual({ error: 'IN_USE', agents: ['s64'] })
+    expect(await remove()).toEqual({ ok: true, stays: [{ agentId: 's64', why: 'later' }] })
     expect(toDefault).toHaveLength(64)
-    expect(logged).toContain('[accounts] claude stopped agents to System default · 64 · 1 left')
-    expect(await remove()).toEqual({ ok: true })
-    expect(toDefault).toHaveLength(65)
+    expect(logged).toContain('[accounts] claude stopped agents to System default · 64 · 1 stays')
   })
 
   // A command that arrives twice does its work once: one removal, and both hear how it went.

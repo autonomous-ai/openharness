@@ -416,7 +416,7 @@ describe.each<HomeEngine>(['claude', 'codex'])('%s: an account removed, with an 
     agent.send('!until removed')
     await until('the turn', () => agent.said(a, '!until removed') === 1, 30_000, 20)
     const kept = { agentId: agent.id, why: 'working' }
-    expect(await on!.remove(a)).toEqual({ error: 'AGENT_STAYS', ...kept, agents: [kept] })
+    expect(await on!.remove(a)).toEqual({ error: 'AGENT_STAYS', agents: [kept] })
     expect(agent.engines()).toEqual(running)
     expect((await agent.row())[engine === 'claude' ? 'claudeHome' : 'codexHome']).toBe(a.home)
     releaseTurn(d, 'removed', 'the whole answer')

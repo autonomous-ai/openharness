@@ -24,6 +24,7 @@ import { within } from '../lib/pathContainment.js'
 import { answered } from './answered.js'
 import { isShared } from './claudeHistory.js'
 import type { CoreDoor } from './coreDoor.js'
+import type { Stays } from './stoppedToDefault.js'
 import { prepareSetup } from './setup.js'
 import { isOne, see, type AccountStore } from './store.js'
 import type { Account, AccountEngine, Identity } from './types.js'
@@ -49,9 +50,10 @@ export interface Folders {
    *  was asked with before, it answers the same account, and finishes what was not. */
   make(engine: AccountEngine, creationId: string): Promise<{ account: Account } | { error: 'TOO_MANY' | 'FAILED' }>
   /** [rows]: every agent of this computer, the stopped ones too, as the core says now. [leave] is given those that use the
-   *  account, to take them off it before it is signed out: what it answers stops the removal, with nothing more done. Those
-   *  still on it after that hold it: `agents`, their ids. Rejects when the store can't be written. */
-  remove<L extends object>(id: string, rows: () => Promise<readonly AgentView[]>, leave: (account: Account, on: AgentView[]) => Promise<L | null>):
+   *  account, to take them off it before it is signed out: a refusal it answers stops the removal, with nothing more done;
+   *  else `stays`, the stopped ones it left where they are (stoppedToDefault.ts), which never hold it and are said with
+   *  `ok`. Those still on it after that hold it: `agents`, their ids. Rejects when the store can't be written. */
+  remove<L extends { error: string }>(id: string, rows: () => Promise<readonly AgentView[]>, leave: (account: Account, on: AgentView[]) => Promise<L | { stays: Stays[] }>):
     Promise<Removed | L>
   /** Takes the account [id] and its folder away, when `Add account` made it, nobody is signed in there, no sign-in runs
    *  there and none of [rows] uses it. Else it stays as it is, and may be asked for again. */
@@ -77,7 +79,7 @@ const LOGOUT = { claude: ['auth', 'logout'], codex: ['logout'] }
 
 type Added = Account & { home: string }
 type Made = Awaited<ReturnType<Folders['make']>>
-type Removed = { ok: true } | { error: 'IN_USE'; agents: string[] } | { error: 'NOT_FOUND' | 'SIGN_OUT_FAILED' }
+type Removed = { ok: true; stays: Stays[] } | { error: 'IN_USE'; agents: string[] } | { error: 'NOT_FOUND' | 'SIGN_OUT_FAILED' }
 
 export function createFolders({
   store, door, identities, dataDir, env, shellAnswers, home = accountHome(), start = startEngine, logoutMs = LOGOUT_MS,
@@ -205,20 +207,22 @@ export function createFolders({
     return answer === true
   }
 
-  async function removeOne<L extends object>(id: string, rows: () => Promise<readonly AgentView[]>,
-    leave: (account: Account, on: AgentView[]) => Promise<L | null>): Promise<Removed | L> {
+  async function removeOne<L extends { error: string }>(id: string, rows: () => Promise<readonly AgentView[]>,
+    leave: (account: Account, on: AgentView[]) => Promise<L | { stays: Stays[] }>): Promise<Removed | L> {
     await store.look()
     const account = find(id)
     if (!account) return { error: 'NOT_FOUND' }
-    const stays = await leave(account, await rowsOn(account, await rows()))
-    if (stays) return stays
-    const agents = (await rowsOn(account, await rows())).map(({ agentId }) => agentId)
+    const left = await leave(account, await rowsOn(account, await rows()))
+    if (!('stays' in left)) return left
+    // One that runs holds it, also one resumed as it was being moved.
+    const kept = new Set(left.stays.filter(({ why }) => why !== 'running').map(({ agentId }) => agentId))
+    const agents = (await rowsOn(account, await rows())).filter((row) => row.active || !kept.has(row.agentId)).map(({ agentId }) => agentId)
     if (agents.length) return { error: 'IN_USE', agents }
     await settingUp.get(id)
     if (account.made && await isThere(account.home) && !await signedOut(id, account.engine)) return { error: 'SIGN_OUT_FAILED' }
     await store.remove(id)
     await forgetSetup(account)
-    return { ok: true }
+    return { ok: true, stays: left.stays.filter(({ agentId }) => kept.has(agentId)) }
   }
 
   /** The record of its setup is kept with the account, not with the folder. */
@@ -260,16 +264,9 @@ export function createFolders({
     return await isThere(join(account.home, ADDING)) ? null : 'somebody signed in'
   }
 
-  /** Those of [rows] that use [account]. */
-  async function rowsOn({ engine, home: folder }: Added, rows: readonly AgentView[]): Promise<AgentView[]> {
-    const real = await realOf(folder)
-    const using = await Promise.all(rows.map((row) => uses(row, engine, real)))
-    return rows.filter((_, i) => using[i])
-  }
-
   return {
     make: (engine, creationId) => once(making, `${engine} ${creationId}`, () => makeOne(engine, creationId)),
-    remove: <L extends object>(id: string, rows: () => Promise<readonly AgentView[]>, leave: (account: Account, on: AgentView[]) => Promise<L | null>) =>
+    remove: <L extends { error: string }>(id: string, rows: () => Promise<readonly AgentView[]>, leave: (account: Account, on: AgentView[]) => Promise<L | { stays: Stays[] }>) =>
       once(removing, id, () => removeOne(id, rows, leave)) as Promise<Removed | L>,
     // In turn with those that are made: one may be given the same folder again.
     takeUnused: (id, rows) => inTurn(() => takeUnusedOne(id, rows)),
@@ -339,6 +336,13 @@ const defaultFolder = (engine: AccountEngine, launch: NodeJS.ProcessEnv): string
 function under({ engine, home }: Added, launch: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const others = new Set([...CLAUDE_ENV, VARIABLE[engine]])
   return { ...Object.fromEntries(Object.entries(launch).filter(([name]) => !others.has(name.toUpperCase()))), [VARIABLE[engine]]: home }
+}
+
+/** Those of [rows] that use the account [engine] keeps in [folder]: by its home, its launch's, or its conversation's place. */
+export async function rowsOn({ engine, home: folder }: { engine: AccountEngine; home: string }, rows: readonly AgentView[]): Promise<AgentView[]> {
+  const real = await realOf(folder)
+  const using = await Promise.all(rows.map((row) => uses(row, engine, real)))
+  return rows.filter((_, i) => using[i])
 }
 
 /** Whether the agent of [row] runs in the folder that really is [real], or is on its way there. One started by hand may have

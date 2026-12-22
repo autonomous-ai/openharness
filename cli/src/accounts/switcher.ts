@@ -173,6 +173,8 @@ interface Shown { state: AccountState; by: SwitchBy; awaits?: boolean }
 
 /** The two accounts of a switch, and what a session launches with. */
 interface Way { from: Account; to: Account; launch: NodeJS.ProcessEnv }
+/** An account as a copy of a conversation knows it: its engine and its folder, null for System default's. */
+type Place = Pick<Account, 'engine' | 'home'>
 /** After a restart: the account the agent runs on. Null: none, when its engine is `gone`, else it can't be told yet. */
 interface Landed { on: Account | null; gone: boolean }
 
@@ -218,7 +220,7 @@ export function createSwitcher(deps: SwitchDeps): {
   /** The conversation of a stopped agent's [row], from [from] into [to], as a switch copies it, in turn with the switches'
    *  copies. `path`: where its transcript is there, or would be for one never written; null for one with no conversation.
    *  Nothing of the agent is closed, nor its record written. */
-  carry(row: AgentView, from: Account, to: Account): Promise<{ path: string | null } | { why: SwitchWhy }>
+  carry(row: AgentView, from: Place, to: Place): Promise<{ path: string | null } | { why: SwitchWhy }>
   /** One switch an agent. While nothing of the agent was closed, a tap takes the place of an agent's ask, and either that of an
    *  automatic one; so does a tap that names another account, of an earlier tap. [to]: for a tap, the account its button named,
    *  which it goes to or nowhere; null for an automatic one, which takes the next. `named`: [to] or nothing, with the reason, and
@@ -600,7 +602,7 @@ export function createSwitcher(deps: SwitchDeps): {
   }
 
   const defaultFolder = (engine: AccountEngine, launch: NodeJS.ProcessEnv): string => defaultFolders(engine, home, launch)[0]
-  const folderOf = ({ engine, home }: Account, launch: NodeJS.ProcessEnv): string => home ?? defaultFolder(engine, launch)
+  const folderOf = ({ engine, home }: Place, launch: NodeJS.ProcessEnv): string => home ?? defaultFolder(engine, launch)
 
   /** The one of [accounts] that the agent of [row] runs on. Null too when that can't be told, as while a folder doesn't answer:
    *  that is never taken for another account. */
@@ -612,7 +614,7 @@ export function createSwitcher(deps: SwitchDeps): {
 
   /** A Codex conversation's files. A Claude Code one's is its transcript alone, under [to]'s folder as under [from]'s: its
    *  project's folder of `projects` is System default's for every account (claudeHistory.ts), so the copy finds it there. */
-  const filesOf = async ({ engine, transcriptPath, sessionId }: AgentView, from: Account, to: Account, launch: NodeJS.ProcessEnv): Promise<SessionFiles> => {
+  const filesOf = async ({ engine, transcriptPath, sessionId }: AgentView, from: Place, to: Place, launch: NodeJS.ProcessEnv): Promise<SessionFiles> => {
     if (engine === 'codex') return codexFiles(folderOf(from, launch), folderOf(to, launch), transcriptPath!, sessionId!)
     const there = join(folderOf(to, launch), 'projects', basename(dirname(transcriptPath!)), basename(transcriptPath!))
     // One file, the same at both ends: no line of it is looked at.
@@ -625,13 +627,13 @@ export function createSwitcher(deps: SwitchDeps): {
   /** Copies the conversation as it is now. `path`: where its transcript is there. A Claude Code one is there already, as every
    *  account's history is System default's (#5844): the copy finds the same file and writes nothing. One whose history is apart
    *  is no switch. */
-  function copy(row: AgentView, way: Way) {
+  function copy(row: AgentView, way: { from: Place; to: Place; launch: NodeJS.ProcessEnv }) {
     const done = copying.then(() => copyNow(row, way))
     copying = done.catch(() => {})
     return done
   }
 
-  async function copyNow(row: AgentView, { from, to, launch }: Way) {
+  async function copyNow(row: AgentView, { from, to, launch }: { from: Place; to: Place; launch: NodeJS.ProcessEnv }) {
     try {
       const files = await filesOf(row, from, to, launch)
       if (row.engine === 'claude' && !await isSameFile(files.transcript.to, files.transcript.from)) {

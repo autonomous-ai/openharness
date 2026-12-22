@@ -24,6 +24,7 @@ import { createIdentities } from './identity.js'
 import { createAccountStore, linkedFolders, readAccountFolder, type AccountStore } from './store.js'
 import { claudeHomeListed } from '../lib/claudeHomes.js'
 import type { Account, AccountEngine } from './types.js'
+import type { Stays } from './stoppedToDefault.js'
 
 // A person's own engine is named by neither, and no file of Harness's environment fills them as a module loads it.
 vi.hoisted(() => { process.env.HARNESS_ENV_FILE = process.env.DOTENV_CONFIG_PATH = process.env.CLAUDE_PATH = process.env.CODEX_PATH = '' })
@@ -195,7 +196,7 @@ async function mine(engine: AccountEngine = 'claude', name = 'mine'): Promise<Ac
 const row = (over: Partial<AgentView>): AgentView => ({ agentId: 'agent-1', engine: 'claude', transcriptPath: null, ...over } as AgentView)
 /** No agent, and none taken off an account: a removal as before #5895. */
 const NONE = async (): Promise<AgentView[]> => []
-const STAYS = async (): Promise<null> => null
+const STAYS = async (): Promise<{ stays: Stays[] }> => ({ stays: [] })
 /** A promise to be settled by hand. */
 function held<T = void>() {
   let settle: (value: T) => void = () => {}
@@ -600,24 +601,35 @@ describe('an account removed', () => {
         expect(to.id).toBe(account.id)
         given.push(on.map(({ agentId }) => agentId))
         rows = rows.map((each) => each.agentId === 'stopped' ? { ...each, claudeHome: null } : each)
-        return null
+        return { stays: [] }
       }
       expect(await folders().remove(account.id, async () => rows, leave)).toEqual({ error: 'IN_USE', agents: ['running'] })
       expect(given).toEqual([['running', 'stopped']])
       expect([started, signedIn(account.home)]).toEqual([[], true])
       // What it answers stops the removal there.
-      const stays = { error: 'AGENT_STAYS', agentId: 'running', why: 'working' }
+      const stays = { error: 'AGENT_STAYS', agents: [{ agentId: 'running', why: 'working' }] }
       expect(await folders().remove(account.id, async () => rows, async () => stays)).toEqual(stays)
       expect([started, added('claude').length]).toEqual([[], 1])
       rows = []
-      expect(await folders().remove(account.id, async () => rows, leave)).toEqual({ ok: true })
+      expect(await folders().remove(account.id, async () => rows, leave)).toEqual({ ok: true, stays: [] })
       expect(given.at(-1)).toEqual([])
+    }, SLOW)
+
+    // A stopped one it leaves where it is never holds it, nor one that runs by then, which does (#5895).
+    it('the stopped ones it leaves where they are do not hold it, and are said with ok', async () => {
+      const account = await made()
+      let rows = [row({ agentId: 'kept', claudeHome: account.home, active: false }), row({ agentId: 'resumed', claudeHome: account.home, active: false })]
+      const left: Stays[] = [{ agentId: 'kept', why: 'history_apart', files: ['/f.jsonl'] }, { agentId: 'resumed', why: 'running', files: [] }]
+      const leave = async () => { rows = rows.map((each) => each.agentId === 'resumed' ? { ...each, active: true } : each); return { stays: left } }
+      expect(await folders().remove(account.id, async () => rows, leave)).toEqual({ error: 'IN_USE', agents: ['resumed'] })
+      rows = rows.filter(({ agentId }) => agentId === 'kept')
+      expect(await folders().remove(account.id, async () => rows, leave)).toEqual({ ok: true, stays: [left[0]] })
     }, SLOW)
 
     it('an agent of the other engine, on System default or beside it, is none of them', async () => {
       const account = await mine()
       const rows = [row({ engine: 'codex', codexHome: account.home }), row({ claudeHome: `${account.home}-2` }), row({ transcriptPath: join(home, '.claude', 'projects', 'p', 's.jsonl') })]
-      expect(await folders().remove(account.id, async () => rows, STAYS)).toEqual({ ok: true })
+      expect(await folders().remove(account.id, async () => rows, STAYS)).toEqual({ ok: true, stays: [] })
     })
   })
 
@@ -632,7 +644,7 @@ describe('an account removed', () => {
     // A key of the shell's, in any letter case as Windows takes them, and the shell's own folder.
     Object.assign(launch, Object.fromEntries(CLAUDE_ENV.map((name) => [name, ''])), { Anthropic_Api_Key: '', CLAUDE_CONFIG_DIR: join(root, 'shell'), CODEX_HOME: join(root, 'shell') })
 
-    expect(await folders().remove(account.id, NONE, STAYS)).toEqual({ ok: true })
+    expect(await folders().remove(account.id, NONE, STAYS)).toEqual({ ok: true, stays: [] })
     expect(started.map(({ args }) => args)).toEqual([LOGOUT[engine]])
     const { env = {} } = started[0]!
     expect(env[VARIABLE[engine]]).toBe(account.home)
@@ -647,14 +659,14 @@ describe('an account removed', () => {
 
   it.each(ENGINES)('%s, in the person\'s own folder: signed out nowhere, and its sign-in is left alone', async (engine) => {
     const account = await mine(engine)
-    expect(await folders().remove(account.id, NONE, STAYS)).toEqual({ ok: true })
+    expect(await folders().remove(account.id, NONE, STAYS)).toEqual({ ok: true, stays: [] })
     expect([started, ended, signedIn(account.home), added(engine)]).toEqual([[], [], true, []])
   })
 
   // A logout can outlast an app's wait, and the app then asks again.
   it('asked twice at once: one logout, and both hear how it went', async () => {
     const account = await made(), service = folders()
-    expect(await Promise.all([service.remove(account.id, NONE, STAYS), service.remove(account.id, NONE, STAYS)])).toEqual([{ ok: true }, { ok: true }])
+    expect(await Promise.all([service.remove(account.id, NONE, STAYS), service.remove(account.id, NONE, STAYS)])).toEqual([{ ok: true, stays: [] }, { ok: true, stays: [] }])
     expect(started).toHaveLength(1)
     expect(await service.remove(account.id, NONE, STAYS)).toEqual({ error: 'NOT_FOUND' })
   }, SLOW)
@@ -662,14 +674,14 @@ describe('an account removed', () => {
   it('the one in use: new agents are on System default', async () => {
     const account = await made()
     await store.use('claude', account.id)
-    expect(await folders().remove(account.id, NONE, STAYS)).toEqual({ ok: true })
+    expect(await folders().remove(account.id, NONE, STAYS)).toEqual({ ok: true, stays: [] })
     expect(store.picked('claude').account.home).toBeNull()
   }, SLOW)
 
   it('whose folder is gone: with no logout', async () => {
     const account = await made()
     rmSync(account.home, { recursive: true })
-    expect(await folders().remove(account.id, NONE, STAYS)).toEqual({ ok: true })
+    expect(await folders().remove(account.id, NONE, STAYS)).toEqual({ ok: true, stays: [] })
     expect([started, ended, added('claude')]).toEqual([[], [], []])
   })
 
@@ -680,7 +692,7 @@ describe('an account removed', () => {
   ])('a logout that %s: what the engine says of the folder afterwards counts (%s, %s)', async (_, engine, how, gone) => {
     const account = await made(engine)
     writeFileSync(join(account.home, 'fake-logout'), how)
-    expect(await folders().remove(account.id, NONE, STAYS)).toEqual(gone ? { ok: true } : { error: 'SIGN_OUT_FAILED' })
+    expect(await folders().remove(account.id, NONE, STAYS)).toEqual(gone ? { ok: true, stays: [] } : { error: 'SIGN_OUT_FAILED' })
     expect([added(engine).length, signedIn(account.home), started.length]).toEqual(gone ? [0, false, 1] : [1, true, 1])
     expect(logged).toEqual(gone ? [] : [`[accounts] ${engine} sign-out failed · still in · exit ${how === 'kept' ? 0 : 1}`])
   }, SLOW)
@@ -704,7 +716,7 @@ describe('an account removed', () => {
     expect([added('claude').length, signedIn(account.home), started.length]).toEqual([1, true, 0])
     expect(logged).toEqual(['[accounts] claude sign-out failed · not over in its time'])
     // Its turn is free again.
-    expect(await folders().remove(account.id, NONE, STAYS)).toEqual({ ok: true })
+    expect(await folders().remove(account.id, NONE, STAYS)).toEqual({ ok: true, stays: [] })
   }, SLOW)
 
   // System default may be this very folder, by what the shell alone sets.
@@ -732,7 +744,7 @@ describe('an account removed', () => {
     silentDisk.path = other.home
     const all = identities()
     void all.read(other)
-    expect(await folders({ identities: all, signOutMs: 10_000 }).remove(account.id, NONE, STAYS)).toEqual({ ok: true })
+    expect(await folders({ identities: all, signOutMs: 10_000 }).remove(account.id, NONE, STAYS)).toEqual({ ok: true, stays: [] })
     expect([signedIn(account.home), added('claude').map(({ id }) => id)]).toEqual([false, [other.id]])
   }, SLOW)
 
@@ -752,7 +764,7 @@ describe('an account removed', () => {
     const account = await mine(), other = await mine('claude', 'silent')
     silentDisk.path = other.home
     const rows = Array.from({ length: 8 }, (_, i) => row({ agentId: `agent-${i}`, claudeHome: other.home, transcriptPath: join(other.home, 'projects', 'p', `${i}.jsonl`) }))
-    expect(await folders().remove(account.id, async () => rows, STAYS)).toEqual({ ok: true })
+    expect(await folders().remove(account.id, async () => rows, STAYS)).toEqual({ ok: true, stays: [] })
     expect(silentDisk.asked).toHaveLength(1)
   })
 
@@ -774,7 +786,7 @@ describe('an account removed', () => {
       const account = await made()
       writeFileSync(join(account.home, 'fake-logout'), how)
       put(account)
-      expect(await folders().remove(account.id, NONE, STAYS)).toEqual(code ? { error: 'SIGN_OUT_FAILED' } : { ok: true })
+      expect(await folders().remove(account.id, NONE, STAYS)).toEqual(code ? { error: 'SIGN_OUT_FAILED' } : { ok: true, stays: [] })
       expect([added('claude').length, signedIn(account.home)]).toEqual([code, code === 1])
       expect(started.map(({ env }) => env!.ANTHROPIC_API_KEY)).toEqual([undefined])
     }, SLOW)
@@ -792,7 +804,7 @@ describe('an account removed', () => {
       mkdirSync(own); signIn(own); mkdirSync(places('claude'), { recursive: true })
       symlinkSync(own, way, 'junction')
       const account = await theirs('claude', way)
-      expect(await folders().remove(account.id, NONE, STAYS)).toEqual({ ok: true })
+      expect(await folders().remove(account.id, NONE, STAYS)).toEqual({ ok: true, stays: [] })
       expect([started, signedIn(own)]).toEqual([[], true])
     })
 
@@ -818,7 +830,7 @@ describe('an account removed', () => {
       const finishes = await begins(account)
       const asked = folders().remove(account.id, NONE, STAYS)
       const [answer] = await Promise.all([asked, vi.waitFor(async () => { expect(await finishes()).toBeNull() }, WAIT)])
-      expect(answer).toEqual({ ok: true })
+      expect(answer).toEqual({ ok: true, stays: [] })
       expect(await finishes()).toBeNull()
       expect([signedIn(account.home), added('claude')]).toEqual([false, []])
     }, SLOW)
@@ -830,7 +842,7 @@ describe('an account removed', () => {
       await new Promise((resolve) => { setTimeout(resolve, 200) })
       expect([started.length, added('claude').length]).toEqual([0, 1])
       over.settle()
-      expect(await asked).toEqual({ ok: true })
+      expect(await asked).toEqual({ ok: true, stays: [] })
       expect(started).toHaveLength(1)
     }, SLOW)
 
@@ -851,7 +863,7 @@ describe('an account removed', () => {
         finishes = await begins(account)
         return identity
       } } })
-      expect(await service.remove(account.id, NONE, STAYS)).toEqual({ ok: true })
+      expect(await service.remove(account.id, NONE, STAYS)).toEqual({ ok: true, stays: [] })
       expect(await finishes()).toBeNull()
       expect([signedIn(account.home), added('claude')]).toEqual([false, []])
     }, SLOW)
@@ -872,7 +884,7 @@ describe('an account removed', () => {
     await new Promise((resolve) => { setTimeout(resolve, 100) })
     expect(added('claude')).toHaveLength(1)
     arrives.settle()
-    expect([await making, await removing]).toEqual([{ account }, { ok: true }])
+    expect([await making, await removing]).toEqual([{ account }, { ok: true, stays: [] }])
     expect([existsSync(join(account!.home!, 'CLAUDE.md')), existsSync(setupRecord(account!))]).toEqual([true, false])
   }, SLOW)
 
