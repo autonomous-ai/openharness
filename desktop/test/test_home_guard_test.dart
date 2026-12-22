@@ -302,6 +302,45 @@ void main() {
       expect(expectNothingRefused, throwsA(isA<TestFailure>()));
     });
 
+    test('drops what points git at another config or repository', () {
+      // Config passed through the environment, or a run from a git hook (GIT_DIR, GIT_INDEX_FILE):
+      // a test's git child would read the person's own instead of the test's (#5923).
+      const names = [
+        'GIT_CONFIG',
+        'GIT_CONFIG_COUNT',
+        'GIT_CONFIG_KEY_0',
+        'GIT_CONFIG_VALUE_0',
+        'GIT_CONFIG_PARAMETERS',
+        'GIT_CONFIG_SYSTEM',
+        'GIT_DIR',
+        'GIT_WORK_TREE',
+        'GIT_INDEX_FILE',
+        'GIT_OBJECT_DIRECTORY',
+        'GIT_COMMON_DIR',
+        'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+      ];
+      final parent = {
+        'HOME': person,
+        'GIT_CONFIG_GLOBAL': p.join(root, 'srv', 'gitconfig'),
+        'GIT_TERMINAL_PROMPT': '0',
+        for (final name in names) name: p.join(root, 'srv', name),
+      };
+      final environment = testHomeEnvironment(home, parent);
+      for (final name in names) {
+        expect(environment.containsKey(name), isFalse, reason: name);
+      }
+      expect(p.isWithin(home, environment['GIT_CONFIG_GLOBAL']!), isTrue);
+      expect(environment['GIT_TERMINAL_PROMPT'], '0');
+      // Windows names a variable in any case.
+      final windows = testHomeEnvironment(home, {
+        'USERPROFILE': person,
+        'Git_Dir': p.join(root, 'srv', 'repo'),
+        'git_config_parameters': "'core.pager=less'",
+      }, isWindows: true);
+      expect(windows.containsKey('GIT_DIR'), isFalse);
+      expect(windows.containsKey('GIT_CONFIG_PARAMETERS'), isFalse);
+    });
+
     test('answers as the process environment does', () {
       final windows = testHomeEnvironment(home, {
         'USERPROFILE': person,
