@@ -995,6 +995,8 @@ describe('an account', () => {
       fails = true
       expect(await service.ask('accounts_remove', { id: idOf('work') })).toEqual({ error: 'INTERNAL' })
       expect(await service.ask('accounts_remove', { id: 'x' })).toEqual({ error: 'INTERNAL' })
+      // System default is no account to remove: answered NOT_FOUND once its agents are listed, and counted as none.
+      expect(await service.ask('accounts_remove', { id: idOf('claude default') })).toEqual({ error: 'INTERNAL' })
       expect(changes()).toEqual(['account_remove_claude_failed'])
     })
   })
