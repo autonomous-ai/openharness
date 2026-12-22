@@ -113,7 +113,7 @@ export interface AccountStore {
   setKey(id: string, key: string | null): Promise<SharedAccount[]>
   /** A folder that is linked already. At a removed one's path it is a new account, with nobody's sign-in, name or number. */
   add(engine: AccountEngine, home: string): Promise<Account>
-  /** A mark here: the lists of linked folders are the models service's to write. */
+  /** A mark here: the lists of linked folders are accounts/profileLists.ts's to write. */
   remove(id: string): Promise<void>
   /** Somebody is signed in to an account that was being added: it is one now. */
   added(id: string): Promise<void>

@@ -707,8 +707,10 @@ export const ENGINE_PROBE_REQUESTS = ['engines_probe', 'engine_sign_in'] as cons
 /** Change agent's handoff file, prepared in the edge host (services/handoff.ts), and the conversation itself moved
  *  between Claude Code and Codex there (services/sessionMigrate.ts). */
 export const HANDOFF_REQUESTS = ['agent_handoff_prepare', 'agent_handoff_complete', 'agent_session_migrate'] as const
-/** The person's Claude Code and Codex accounts, in the edge host (services/accounts.ts). */
-export const ACCOUNTS_REQUESTS = ['accounts_list', 'accounts_update', 'accounts_add', 'accounts_remove', 'accounts_sync', 'accounts_choices', 'accounts_switch'] as const
+/** The person's Claude Code and Codex accounts, in the edge host (services/accounts.ts), and the lists of the folders
+ *  linked by hand, which it alone writes (accounts/profileLists.ts): the models service answered the lists until #5896. */
+export const ACCOUNTS_REQUESTS = ['accounts_list', 'accounts_update', 'accounts_add', 'accounts_remove', 'accounts_sync', 'accounts_choices', 'accounts_switch',
+  'claude_profiles_list', 'claude_profile_link', 'claude_profile_unlink', 'codex_profiles_list', 'codex_profile_link', 'codex_profile_unlink'] as const
 /** Connected services for every local agent, and their MCP bridge, in the edge host (services/connectors.ts). */
 export const CONNECTORS_REQUESTS = ['connectors'] as const
 /** Sharing this machine with other accounts, and adding machines shared with this one, in the edge host
@@ -767,14 +769,13 @@ export const MACHINE_ADDON_REQUESTS = ['machine_addon', 'machine_addons_http'] a
  * (`Asker`). Their handshake, `grid_fleet_capabilities`, is still the socket's: the Grid harness runs a
  * command only after it and reads an answer without its protocol as "update Harness", which a models
  * service that is down must not make it say.
- * The saved APIs and the Codex profiles came out of the socket's switch (launchTargetRequests).
+ * The saved APIs came out of the socket's switch (launchTargetRequests).
  */
 export const MODELS_REQUESTS = [
   'grid_models_list', 'models_list',
   'grid_fleet_models_list', 'grid_fleet_model_download', 'grid_fleet_model_start', 'grid_fleet_model_stop',
   'grid_fleet_run', 'grid_fleet_cancel',
-  'api_connections', 'codex_profiles_list', 'codex_profile_link',
-  'claude_profiles_list', 'claude_profile_link',
+  'api_connections',
 ] as const
 
 const MINUTE = 60_000

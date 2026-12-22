@@ -1,7 +1,8 @@
 /**
  * The person's Claude Code and Codex accounts: the folders each engine can be signed in under, who is signed in there, what
  * is left of each, and which one new agents start on. Its parts are in src/accounts/; this puts them together and answers
- * the apps, and the person's other computers (`accounts_sync`).
+ * the apps, and the person's other computers (`accounts_sync`). It also writes the lists of the folders linked by hand, and
+ * answers their requests (accounts/profileLists.ts).
  *
  * In the edge host, and on Windows in the core's process. So nothing here holds the thread, and a part that fails is a log
  * line by its kind: never an email, an organization, a name or a folder. With no account at its limit and none being
@@ -29,6 +30,7 @@ import { createExchange, type ExchangeDeps } from '../accounts/exchange.js'
 import { readSettings } from '../accounts/files.js'
 import { createFolders, type FoldersDeps } from '../accounts/folders.js'
 import { createIdentities } from '../accounts/identity.js'
+import { createProfileLists } from '../accounts/profileLists.js'
 import { agentsOn, createLabels } from '../accounts/labels.js'
 import { blocked, newest, nextAccount, untilOf } from '../accounts/rules.js'
 import { isName, nameOf } from '../accounts/shared.js'
@@ -113,7 +115,8 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   const store = createAccountStore(core.dataDir, {
     machineId: core.daemon.machineId(), now, home, env: () => env().catch(() => process.env),
   })
-  const folders = createFolders({ store, door, identities, dataDir: core.dataDir, env, shellAnswers, home })
+  const lists = createProfileLists({ machineId: () => core.daemon.machineId() })
+  const folders = createFolders({ store, door, lists, identities, dataDir: core.dataDir, env, shellAnswers, home })
   const adding = createAdding({
     accounts: () => all().filter((account) => account.adding), door, log,
     take: async (id) => {
@@ -800,6 +803,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     }),
     ...own('accounts_choices', asking),
     ...own('accounts_switch', (payload, _, closed) => payload.label === undefined ? switchAgent(payload) : asks.answer(payload, closed)),
+    ...lists.requests,
   }
 }
 

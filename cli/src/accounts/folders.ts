@@ -24,13 +24,16 @@ import { within } from '../lib/pathContainment.js'
 import { answered } from './answered.js'
 import { isShared } from './claudeHistory.js'
 import type { CoreDoor } from './coreDoor.js'
+import type { ProfileLists } from './profileLists.js'
 import { prepareSetup } from './setup.js'
 import { isOne, see, type AccountStore } from './store.js'
 import type { Account, AccountEngine, Identity } from './types.js'
 
 export interface FoldersDeps {
   store: AccountStore
-  door: Pick<CoreDoor, 'link' | 'endSignIn' | 'signInStands'>
+  door: Pick<CoreDoor, 'endSignIn' | 'signInStands'>
+  /** Where a folder made is linked: the lists' one writer. */
+  lists: Pick<ProfileLists, 'link'>
   identities: { read(account: Account, fresh?: boolean): Promise<Identity> }
   dataDir: string
   /** What a session launches with: System default is the folder it names. */
@@ -79,7 +82,7 @@ type Made = Awaited<ReturnType<Folders['make']>>
 type Removed = Awaited<ReturnType<Folders['remove']>>
 
 export function createFolders({
-  store, door, identities, dataDir, env, shellAnswers, home = accountHome(), start = startEngine, logoutMs = LOGOUT_MS,
+  store, door, lists, identities, dataDir, env, shellAnswers, home = accountHome(), start = startEngine, logoutMs = LOGOUT_MS,
   signOutMs = SIGN_OUT_MS,
 }: FoldersDeps): Folders {
   const log = (line: string): void => console.log(line)
@@ -112,7 +115,7 @@ export function createFolders({
         if (!before && await isFull(engine)) return null
         const folder = before ?? (made = await newFolder(folders))
         if (made) for (const name of [mark, ADDING]) await writeFile(join(made, name), '', { flag: 'wx', mode: 0o600 })
-        const linked = await door.link(engine, folder)
+        const linked = await lists.link(engine, folder)
         if ('error' in linked) throw Object.assign(new Error('not linked'), { code: linked.error })
         return store.add(engine, linked.path)
       })
