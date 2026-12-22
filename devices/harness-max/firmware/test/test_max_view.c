@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "max_app_icons.h"
 #include "max_fonts.h"
@@ -1046,7 +1047,7 @@ static void check_page_hit(int i, max_hit_kind_t kind, int x, int w, const char 
 }
 
 // The header and the strip on every agent page: the app's 44 px logo at (280, 32), the name from x 336 on y 24, no app
-// name and no 72 px icon; the strip's hit Back (0, 0, 240, 480), the page's the rest. `icon` NULL: an app with no baked
+// name and no 72 px icon (no logo: the name from x 280); the strip's hit Back (0, 0, 240, 480), the page's the rest. `icon` NULL: an app with no baked
 // icon, its name not shown either. Returns the name's run.
 static const ht_run_t *check_header(const max_app_icon_t *icon, const char *app_name, const char *name, const char *id)
 {
@@ -1057,7 +1058,8 @@ static const ht_run_t *check_header(const max_app_icon_t *icon, const char *app_
             CHECK(icon && same_rect(b, TEXT_X, LOGO_Y, 44, 44));
         CHECK(strcmp(s.runs[i].text, app_name));
     }
-    const ht_run_t *n = text_at(&mx_sb_44, name, NAME_X, NAME_Y);
+    // With no logo the name starts where the logo would, no gap before it.
+    const ht_run_t *n = text_at(&mx_sb_44, name, icon ? NAME_X : TEXT_X, NAME_Y);
     CHECK(n != NULL && n->fg == ht_rgb(INK));
     CHECK(hits.n == 2);
     check_page_hit(0, MAX_HIT_BACK, 0, STRIP, id);
@@ -1841,19 +1843,51 @@ static void test_stage_live_step(void)
     // Only the live step: the done ones are not listed (the count says how many).
     CHECK(text_run(&mx_rg_30, "src/recap.ts") == NULL && text_run(&mx_sb_30, "Edit") == NULL);
 
-    // Another tool: its first letter in the tile. A step with no " · " is all tool.
+    // Another tool: its first letter in the tile.
     working(1, (const char *const[]){"Read " MID " src/recap.ts"}, 1);
     CHECK(text_run(&mx_sb_28, "R") != NULL && text_run(&mx_sb_30, "Read") != NULL);
-    working(1, (const char *const[]){"Thinking it over"}, 1);
-    CHECK(text_run(&mx_sb_28, "T") != NULL && text_run(&mx_sb_30, "Thinking it over") != NULL);
-    for (int i = 0; i < s.count; i++) CHECK(!(s.runs[i].pro_font == &mx_rg_30 && s.runs[i].y == PILL_Y + 32 - mx_rg_30.height / 2));
 
-    // No step yet: no pill, no spinner.
-    working(0, STEPS, 0);
-    for (int i = 0; i < s.count; i++) {
-        CHECK(s.runs[i].pro_kind != POD_ARC);
-        CHECK(ht_run_bounds(&s.runs[i]).y != PILL_Y);
+    // The model also files the sentence the agent moved on from as a step (pod_model.c, turn.activity): the pill is the
+    // newest step that is a tool ("Tool · target", a tool before the dot), never a sentence.
+    working(3, (const char *const[]){"Running the recap tests before the fix goes in", "Bash " MID " npm test",
+                                     "Read " MID " src/recap.ts"}, 3);
+    CHECK(text_run(&mx_sb_28, ">_") != NULL && text_run(&mx_sb_30, "Bash") != NULL && text_run(&mx_rg_30, "npm test"));
+    CHECK(text_run(&mx_sb_28, "R") == NULL && text_run(&mx_sb_30, "Running the recap tests before the fix goes in") == NULL);
+    // A dot with no tool before it is no tool: the next one is the pill.
+    working(2, (const char *const[]){" " MID " npm test", "Edit " MID " src/recap.ts"}, 2);
+    CHECK(text_run(&mx_sb_30, "Edit") != NULL && text_run(&mx_rg_30, "src/recap.ts") != NULL);
+    CHECK(text_run(&mx_rg_30, "npm test") == NULL);
+
+    // No step, only sentences, or a dot with nothing before it: no pill, no spinner.
+    static const char *const none[][2] = {{"Thinking it over", "Reading the tests"}, {" " MID " npm test", ""}};
+    for (int k = 0; k < 3; k++) {
+        if (k < 2) working(none[k][1][0] ? 2 : 1, none[k], 2);
+        else working(0, STEPS, 0);
+        for (int i = 0; i < s.count; i++) {
+            CHECK(s.runs[i].pro_kind != POD_ARC);
+            CHECK(ht_run_bounds(&s.runs[i]).y != PILL_Y);
+        }
     }
+}
+
+// The light is baked once at boot (max_view_bake, on the render task before its loop and outside the model's lock), never
+// by a frame: a Working page drawn first shows the light unbaked (black), and max_view_bake fills it. Its time is
+// logged for the record (host).
+static void test_stage_light_baked_at_boot(void)
+{
+    working(3, STEPS, 3);
+    const ht_run_t *light = NULL;
+    for (int i = 0; i < s.count; i++)
+        if (s.runs[i].bitmap.pixels && same_rect(ht_run_bounds(&s.runs[i]), 60, 120, 820, 360)) light = &s.runs[i];
+    CHECK(light != NULL);
+    const uint16_t *px0 = light->bitmap.pixels;
+    for (int i = 0; i < 820 * 360; i++) CHECK(px0[i] == 0);
+    struct timespec a, b;
+    clock_gettime(CLOCK_MONOTONIC, &a);
+    max_view_bake();
+    clock_gettime(CLOCK_MONOTONIC, &b);
+    fprintf(stderr, "max_view_bake: %.1f ms on this host\n", (b.tv_sec - a.tv_sec) * 1e3 + (b.tv_nsec - a.tv_nsec) / 1e6);
+    CHECK(px0[(310 - 120) * 820 + 410] != 0);
 }
 
 // The stage's light: one opaque image from (60, 120) to the glass's foot, 820 px wide, drawn before the pet; lavender
@@ -4616,6 +4650,7 @@ static void test_apps_touch(void)
 // argv[1]: the daemon's toast lines (run.sh passes the Pro's test/toast_lines.txt).
 int main(int argc, char **argv)
 {
+    test_stage_light_baked_at_boot();   // first: every other test draws after the boot's bake
     test_unlinked();
     test_empty_with_an_icon();
     test_empty_harness();
