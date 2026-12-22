@@ -1984,7 +1984,7 @@ void main() {
     });
 
     test(
-      'folders, Git and Codex profiles are read there, failing softly',
+      'folders, Git and Codex folders are read there, failing softly',
       () async {
         final rig = await signedInWith({
           'm': ['a'],
@@ -1994,9 +1994,6 @@ void main() {
         conn.answers['fs_list_dir'] = (p) => {'path': p['path'] ?? '~'};
         conn.answers['git_project_info'] = (p) => {'isGit': true};
         conn.answers['codex_profiles_list'] = (p) => {'profiles': []};
-        conn.answers['codex_profile_link'] = (p) => {
-          'profile': {'path': p['path']},
-        };
 
         expect(await rig.app.listRemoteFolder('m', null), {'path': '~'});
         expect(await rig.app.listRemoteFolder('m', '/w'), {'path': '/w'});
@@ -2010,15 +2007,11 @@ void main() {
         expect(conn.payloadsOf('codex_profiles_list').single['observedPaths'], [
           '/c',
         ]);
-        expect((await rig.app.linkCodexProfile('m', '/c'))['profile'], {
-          'path': '/c',
-        });
 
         for (final type in [
           'fs_list_dir',
           'git_project_info',
           'codex_profiles_list',
-          'codex_profile_link',
         ]) {
           conn.answers[type] = (_) => throw StateError('down');
         }
@@ -2029,9 +2022,6 @@ void main() {
           'error': 'UNAVAILABLE',
         });
         expect(await rig.app.listCodexProfiles('m'), {'error': 'UNREACHABLE'});
-        expect(await rig.app.linkCodexProfile('m', '/c'), {
-          'error': 'UNREACHABLE',
-        });
       },
     );
 

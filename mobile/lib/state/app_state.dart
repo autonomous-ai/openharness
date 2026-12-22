@@ -243,9 +243,9 @@ class AgentCreationAttempt {
   Future<String?>? _inFlight;
   bool _awaitingConfirmation = false, _finished = false;
 
-  /// The Codex profile came off an agent the machine already runs on it (Clone), so the machine
-  /// is known to take one — the desktop's `_codexHomeTrusted`. The New form, which offers profiles
-  /// only from the machine's own engine list, leaves it false.
+  /// The Codex account's folder came off an agent the machine already runs in it (Clone), so the
+  /// machine is known to take one — the desktop's `_codexHomeTrusted`. The New form, which offers
+  /// accounts only from the machine's own engine list, leaves it false.
   bool _codexHomeTrusted = false;
 
   /// Nobody picked an account for it, so it starts on the one in use on its computer.
@@ -7346,10 +7346,10 @@ class AppNotifier extends ChangeNotifier {
     }
   }
 
-  /// Every Codex profile folder the CLI on [machineId] can offer, merged with [observedPaths]
-  /// (Codex homes already known from this same machine's other Codex agents). Runs entirely on that
-  /// machine — this app never touches a filesystem itself, which is what makes it work for a remote
-  /// machine too. Returns `{profiles: [{path, label}]}` or `{error}`.
+  /// Every Codex folder the CLI on [machineId] can offer, merged with [observedPaths] (Codex homes
+  /// already known from this same machine's other Codex agents), each with its account's id. Runs
+  /// entirely on that machine — this app never touches a filesystem itself, which is what makes it
+  /// work for a remote machine too. Returns `{profiles: [{path, label, id}]}` or `{error}`.
   Future<Map<String, dynamic>> listCodexProfiles(
     String machineId, {
     Set<String> observedPaths = const {},
@@ -7359,24 +7359,6 @@ class AppNotifier extends ChangeNotifier {
       return await connection.request(
         'codex_profiles_list',
         payload: {'observedPaths': observedPaths.toList()},
-        timeout: const Duration(seconds: 10),
-      );
-    } catch (error) {
-      return {'error': 'UNREACHABLE'};
-    }
-  }
-
-  /// Links [path] as a Codex profile on [machineId], persisted there so it survives future
-  /// requests. Returns `{profile: {path, label}}` or `{error}`.
-  Future<Map<String, dynamic>> linkCodexProfile(
-    String machineId,
-    String path,
-  ) async {
-    final connection = _conn(machineId);
-    try {
-      return await connection.request(
-        'codex_profile_link',
-        payload: {'path': path},
         timeout: const Duration(seconds: 10),
       );
     } catch (error) {

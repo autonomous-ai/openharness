@@ -1847,7 +1847,7 @@ class _NewAgentPageState extends State<NewAgentPage> {
       machineId: machineId,
       engine: engine,
       selected: _model,
-      profileLabel: engine == 'codex' && _codexAccountPicked
+      accountLabel: engine == 'codex' && _codexAccountPicked
           ? _accountValue
           : null,
     );
