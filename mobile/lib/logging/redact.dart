@@ -48,6 +48,16 @@ final RegExp _wordsKey = RegExp(r'^(prompt|query)$', caseSensitive: false);
 /// base64 blob buries the fields either side of it.
 const int _maxValue = 120;
 
+/// A string a log may show as it is: an id, a code, a version. No space, so a
+/// sentence never passes.
+final RegExp _token = RegExp(r'^[A-Za-z0-9_.:-]{1,64}$');
+
+/// [value] itself when it is a short token, else its length: for a code or an
+/// id whose shape is whatever the peer sent (the Desktop's).
+String logToken(Object? value) => value is String && _token.hasMatch(value)
+    ? value
+    : '<${'$value'.length} chars>';
+
 /// One frame payload as a log line: `{engine: codex, apiKey: <redacted>}`.
 ///
 /// The cap is generous because of what these lines are for. An `agent_create`
