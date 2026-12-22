@@ -832,7 +832,8 @@ here.
 21. An agent's tools say `Account 2` for an account with no name, and the Accounts screen shows that number. It is the
     same on every linked computer, or an agent that read one computer's list would move an agent on another to the wrong
     account.
-22. The phone has no switch of a pane by hand. It switches at a limit, and sets the account for new agents.
+22. The phone switches an agent by hand from its page's menu (`Account`), as a pane's chip does (#5897). It also
+    switches at a limit, and sets the account for new agents.
 23. An agent that stopped at a limit ends `harness wait` with exit 3, "needs the person", as Claude Code's limit menu
     does today, though another agent may move it.
 24. `harness switch` to the account an agent is on already is a success, so a workflow can run it twice.

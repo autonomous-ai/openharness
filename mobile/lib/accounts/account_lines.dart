@@ -92,6 +92,12 @@ const kWait = 'Wait', kNotNow = 'Not now';
 const kUseCodex = 'Use Codex';
 const kCancelSwitch = 'Cancel';
 
+/// An agent's accounts, from its menu (#5897): the one it runs on, and the door to them all.
+const kInUse = 'In use', kAllAccounts = 'All accounts';
+
+/// Lets its background commands stop.
+const kSwitchAnyway = 'Switch anyway';
+
 /// Stops the turn a switch waits for and switches at once, ending [commands] background commands with it: the press is the
 /// consent. Null where they can't be counted (Windows): the restart ends them all the same, so the button says so.
 String nowLabel(int? commands) => [
