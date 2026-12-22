@@ -22,7 +22,7 @@ neither the lists nor the core take it as a home, and a create that names an unl
 - TypeScript (Node 24, vitest) for the CLI daemon, accounts service and core.
 - Flutter for the Desktop confirm, the gallery and the click-through test.
 
-**Spec:** `docs/superpowers/specs/2026-12-22-removed-folder-unlisted-design.md`
+**Spec:** `docs/plans/2026-12-22-removed-folder-unlisted-design.md`
 
 ## Global Constraints
 
