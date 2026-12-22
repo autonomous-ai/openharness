@@ -536,7 +536,7 @@ describe('an agent at its limit', () => {
     expect(await switched({ mayEnd: 2 })).toBe('refused')
     untouched()
     expect(switcher.state('agent-1')).toMatchObject({ show: 'refused', why: 'commands', commands: 3 })
-    expect(await switcher.check(rowOf(), account('b'), 2)).toEqual({ why: 'commands', commands: 3 })
+    expect(await switcher.check(rowOf(), account('b'), 2, 'tap')).toEqual({ why: 'commands', commands: 3 })
   })
 
   it('still at work 30 s later is busy, and nobody watches it any more', async () => {
@@ -692,6 +692,111 @@ describe('the account an automatic switch goes to', () => {
   })
 })
 
+describe('the person\'s order and the Pause (#5904)', () => {
+  const pause = (name: string) => store.pause('claude', keyOf(name), true)
+
+  it('an automatic move goes to the one after its own, skipping a paused one', async () => {
+    await start('b', 'c', 'd')
+    agent('agent-1', { on: 'b' })
+    await pause('c')
+    expect(await switched({ by: 'auto' })).toBe('done')
+    expect(rowOf().transcriptPath).toContain(folder('d'))
+  })
+
+  it('so does a tap', async () => {
+    await start('b', 'c', 'd')
+    agent('agent-1', { on: 'b' })
+    await pause('c')
+    expect(await switched({ to: account('d') })).toBe('done')
+    expect(rowOf().transcriptPath).toContain(folder('d'))
+  })
+
+  it('choose goes on in order when the one chosen reads spent', async () => {
+    await start('b', 'c', 'd')
+    agent('agent-1', { on: 'b' })
+    usage.set('c', async () => [window(100, { resetsAt: NOW + 3 * HOUR })])
+    expect(await switched({ by: 'auto' })).toBe('done')
+    expect(rowOf().transcriptPath).toContain(folder('d'))
+  })
+
+  /** Room, and a week that resets [at]. */
+  const weekly = (at: number): UsageWindow[] => [window(10, { window: 'seven_day', resetsAt: at })]
+  const DAY = 24 * HOUR
+
+  it.each<[string, () => Partial<Want>]>([['an automatic move', () => ({ by: 'auto' })], ['a tap on it', () => ({ to: account('c') })]])(
+    '%s goes to the one later in order whose week resets soonest', async (_, how) => {
+      await start('b', 'c')
+      agent()
+      readings.set(keyOf('b'), weekly(NOW + 4 * DAY))
+      readings.set(keyOf('c'), weekly(NOW + DAY))
+      expect(await switched(how())).toBe('done')
+      expect(rowOf().transcriptPath).toContain(folder('c'))
+    })
+
+  it.each<[string, () => UsageWindow[]]>([['spent', () => [window(100, { resetsAt: NOW + 3 * HOUR })]], ['down to 1%', () => [window(99)]]])(
+    'choose reads the soonest again, and %s, goes on to the one whose week resets next', async (_, read) => {
+      await start('b', 'c', 'd')
+      agent()
+      readings.set(keyOf('b'), weekly(NOW + 4 * DAY))
+      readings.set(keyOf('c'), weekly(NOW + 2 * DAY))
+      readings.set(keyOf('d'), weekly(NOW + DAY))
+      usage.set('d', async () => read())
+      expect(await switched({ by: 'auto' })).toBe('done')
+      expect(rowOf().transcriptPath).toContain(folder('c'))
+    })
+
+  it('with only paused ones left, an automatic move ends none, with paused: true on the row', async () => {
+    await start('b')
+    agent()
+    await pause('b')
+    expect(await switched({ by: 'auto' })).toBe('no_account')
+    untouched()
+    expect(switcher.state('agent-1')).toMatchObject({ show: 'none', stop: STOP, from: id('default'), paused: true })
+  })
+
+  it('with only paused ones with room, the row names its own reset and no account, not another\'s that comes first', async () => {
+    await start('b', 'c')
+    agent()
+    await store.cool([{ engine: 'claude', key: keyOf('b'), window: 'five_hour', until: NOW + 30 * MINUTE, hitAt: NOW }], now)
+    await pause('c')
+    expect(await switched({ by: 'auto' })).toBe('no_account')
+    expect(switcher.state('agent-1')).toEqual({ show: 'none', stop: STOP, from: id('default'), resetsAt: NOW + HOUR, paused: true })
+  })
+
+  it('check of a paused account: paused for an agent, nothing for the person', async () => {
+    await start('b')
+    agent()
+    await pause('b')
+    expect(await switcher.check(rowOf(), account('b'), 0, 'agent')).toEqual({ why: 'paused' })
+    expect(await switcher.check(rowOf(), account('b'), 0, 'tap')).toBeNull()
+    expect([saved, changed]).toEqual([[], []])
+  })
+
+  it('takesNew the same', async () => {
+    await start('b')
+    await pause('b')
+    expect(await switcher.takesNew(account('b'), 'agent')).toEqual({ why: 'paused' })
+    expect(await switcher.takesNew(account('b'), 'tap')).toBeNull()
+  })
+
+  it('a tap\'s named switch to a paused account goes, one that waited for its turn too', async () => {
+    await start('b', 'c')
+    agent('agent-1', { lines: '' })
+    await pause('b')
+    expect(await switched({ to: account('b'), named: true, stop: null })).toBe('done')
+    expect(rowOf().transcriptPath).toContain(folder('b'))
+    await pause('c')
+    does(WORKING)
+    const { ended } = take({ to: account('c'), named: true, stop: null })
+    await until(() => switcher.state('agent-1')?.show === 'waiting')
+    write(line('assistant', 'done', now += MINUTE))
+    does(IDLE)
+    switcher.turnEnded(rowOf(), false)
+    expect(await ended).toBe('done')
+    expect(rowOf().transcriptPath).toContain(folder('c'))
+  })
+})
+
 describe('a tap goes to the account its button named, or nowhere', () => {
   const reset = NOW + 3 * HOUR
   const nowhere = (): void => {
@@ -796,7 +901,7 @@ describe('an account picked by name', () => {
     await start('b', 'c')
     agent('agent-1', { lines: '' })
     signedIn.set('c', signedIn.get('default')!)
-    expect(await switcher.check(rowOf(), account('c'), 0)).toBeNull()
+    expect(await switcher.check(rowOf(), account('c'), 0, 'tap')).toBeNull()
     expect(await switched(pick('c'))).toBe('done')
     expect(rowOf().transcriptPath).toContain(folder('c'))
     expect(switcher.state('agent-1')).toEqual({ show: 'moved', from: id('default'), to: id('c') })
@@ -805,7 +910,7 @@ describe('an account picked by name', () => {
   it('takes an idle agent that is at no limit, with no message', async () => {
     await start('b', 'c')
     agent('agent-1', { lines: '' })
-    expect(await switcher.check(rowOf(), account('c'), 0)).toBeNull()
+    expect(await switcher.check(rowOf(), account('c'), 0, 'tap')).toBeNull()
     expect(await switched(pick('c'))).toBe('done')
     expect(rowOf().transcriptPath).toContain(folder('c'))
     expect(said).toEqual([])
@@ -832,7 +937,7 @@ describe('an account picked by name', () => {
     const to = account('b')
     await happens()
     const before = [store.cooldowns(now), store.switches(now)]
-    expect(await switcher.check(rowOf(), to, 0)).toEqual(no)
+    expect(await switcher.check(rowOf(), to, 0, 'tap')).toEqual(no)
     expect([store.cooldowns(now), store.switches(now), saved, changed]).toEqual([...before, [], []])
     expect(await switched({ to, named: true })).toBe('refused')
     untouched()
@@ -845,12 +950,12 @@ describe('an account picked by name', () => {
   it('is asked of the agent too, with nothing changed', async () => {
     await start('b')
     const row = agent()
-    const no = () => switcher.check(row, account('b'), 0)
+    const no = () => switcher.check(row, account('b'), 0, 'tap')
     does({ state: 'draft', dialog: null, commands: 0 })
     expect(await no()).toEqual({ why: 'draft' })
     does({ state: 'idle', dialog: null, commands: 3 })
     expect(await no()).toEqual({ why: 'commands', commands: 3 })
-    expect(await switcher.check(row, account('b'), 3)).toBeNull()
+    expect(await switcher.check(row, account('b'), 3, 'tap')).toBeNull()
     does(UNREADABLE)
     expect(await no()).toEqual({ why: 'busy' })
     // It can wait for these to end.
@@ -867,9 +972,9 @@ describe('an account picked by name', () => {
   it('is asked of an agent on an account that nobody knows, or of a core that is away: it can\'t go now', async () => {
     await start('b')
     const row = agent('agent-1', { on: 'elsewhere' })
-    expect(await switcher.check(row, account('b'), 0)).toEqual({ why: 'busy' })
+    expect(await switcher.check(row, account('b'), 0, 'tap')).toEqual({ why: 'busy' })
     broken = 'rows'
-    expect(await switcher.check(row, account('b'), 0)).toEqual({ why: 'busy' })
+    expect(await switcher.check(row, account('b'), 0, 'tap')).toEqual({ why: 'busy' })
     expect(logged).toEqual(['[accounts] claude switch not checked · DISCONNECTED'])
   })
 })
@@ -1071,7 +1176,7 @@ describe('the copy and the restart', () => {
     await start('b')
     const row = agent()
     elsewhere.add('agent-1')
-    expect(await switcher.check(row, account('b'), 0)).toEqual({ why: 'two_panes' })
+    expect(await switcher.check(row, account('b'), 0, 'tap')).toEqual({ why: 'two_panes' })
     expect(await switched()).toBe('refused')
     untouched()
     expect([copies(), switcher.state('agent-1')?.why]).toEqual([0, 'two_panes'])
@@ -2381,7 +2486,7 @@ describe('an agent at work that was picked an account for', () => {
     instead = [async (_, as) => { const ran = await as(); does({ state: 'asks', dialog: 'account', commands: 0 }); return ran }]
     expect(await switched()).toBe('server_refused')
     does(IDLE)
-    expect(await switcher.check(rowOf(), account('default'), 0)).toBeNull()
+    expect(await switcher.check(rowOf(), account('default'), 0, 'tap')).toBeNull()
     expect(await switched(pick('default'))).toBe('done')
     expect(rowOf().claudeHome).toBeNull()
     // And to no other account at its limit, and only then.
@@ -3100,6 +3205,17 @@ describe('an agent that asked for itself', () => {
     expect(saved.at(-1)!.said).toBe(true)
     expect(switcher.state('agent-1')).toMatchObject({ show: 'refused', why, from: id('default'), to: id('b') })
     expect([rowOf().claudeHome, store.switches(now), ends]).toEqual([null, [], [['claude', 'agent', end]]])
+  })
+
+  it('whose account the person paused while it waited for its turn is refused paused, and told so (#5904)', async () => {
+    await works('b')
+    const { ended } = await asks()
+    await store.pause('claude', keyOf('b'), true)
+    rests()
+    expect(await ended).toBe('refused')
+    expect(texts()).toEqual(['Still on default: b paused'])
+    expect(switcher.state('agent-1')).toMatchObject({ show: 'refused', why: 'paused', from: id('default'), to: id('b') })
+    expect(copies()).toBe(0)
   })
 
   it('is told so of an account that is gone by then', async () => {

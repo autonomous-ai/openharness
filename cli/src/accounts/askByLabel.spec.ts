@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentView } from '../core/api.js'
 import { createAskByLabel, stillOn, type AskByLabelDeps } from './askByLabel.js'
 import type { Look } from './coreDoor.js'
-import type { Account, AccountState, Identity, SwitchWhy } from './types.js'
+import type { Account, AccountState, Identity, SwitchBy, SwitchWhy } from './types.js'
 
 /** The switcher, as far as an ask can tell: what it is asked, and what the agent's row says then. The real one is in
  *  services/accounts.spec.ts. */
@@ -14,7 +14,8 @@ const A = folder('a', 'Personal'), B = folder('b', 'Work', { number: 2 }), C = f
 
 let accounts: Account[], identities: Map<string, Identity>, row: AgentView, doing: Look
 let state: AccountState | null, under: 'same' | 'ALREADY' | null, until: number | null
-let check: (() => Promise<{ why: SwitchWhy; until?: number; commands?: number } | null>), wanted: object[], read: string[]
+/** What the switcher's check says, as asked [by] someone. */
+let check: ((by: SwitchBy) => Promise<{ why: SwitchWhy; until?: number; commands?: number } | null>), wanted: object[], read: string[]
 /** The background commands the agent runs, and the Nows the switcher was told. */
 let running: number, hurried: [string, number][]
 let asks: ReturnType<typeof createAskByLabel>
@@ -33,7 +34,7 @@ beforeEach(() => {
         hurried.push([agentId, mayEnd])
         if (state) says({ ...state, show: 'moving' })
         return 'ok'
-      }, heldUntil: async () => until, check: () => check(), takesNew: () => check(), state: () => state,
+      }, heldUntil: async () => until, check: (_row, _to, _mayEnd, by) => check(by), takesNew: (_to, by) => check(by), state: () => state,
       ask: ({ row: its, to, ...want }) => {
         wanted.push({ agentId: its.agentId, to: to!.id, ...want })
         if (under) return { error: 'ALREADY' }
@@ -271,6 +272,23 @@ describe('an ask by a label', () => {
   })
 })
 
+describe('an ask by a label for an account the person paused (#5904)', () => {
+  beforeEach(() => { check = async (by) => by === 'agent' ? { why: 'paused' } : null })
+
+  it("an agent's switch by label to a paused account: PAUSED, nothing queued", async () => {
+    expect(await ask()).toEqual({ error: 'PAUSED', ...both })
+    expect(wanted).toEqual([])
+  })
+
+  it('the same by tap goes', async () => {
+    const asked = ask({ by: 'tap' })
+    await turns()
+    says({ show: 'moved', from: 'a', to: 'b' })
+    expect(await asked).toEqual({ state: 'done', ...both })
+    expect(wanted).toMatchObject([{ to: 'b', by: 'tap' }])
+  })
+})
+
 describe('an ask by a label to switch now', () => {
   it('stops the turn with the background commands that run now, and answers what it stopped', async () => {
     running = 2
@@ -314,6 +332,7 @@ describe('what an agent is told when it stays', () => {
     ['busy', 'Still on Personal: the switch to Account 3 did not go through. Go on.'],
     ['history_apart', 'Still on Personal: Account 3 keeps its history on another disk. Go on.'],
     ['not_ready', "Still on Personal: Account 3 isn't ready yet. Go on."],
+    ['paused', 'Still on Personal: Account 3 is paused. Go on.'],
     // Nothing is typed behind the person's text, and the others are not where they were, or nowhere.
     ['draft', null], ['lab_refused', null], ['unsure', null], ['stopped', null],
   ])('for %s: %s', (why, line) => {
@@ -345,6 +364,17 @@ describe('a start by a label', () => {
     expect(over).toBe(false)
     await vi.advanceTimersByTimeAsync(1)
     expect(await asked).toEqual({ error: 'BUSY' })
+  })
+
+  it('with by agent is PAUSED for a paused account; by tap or with no by, its folder (#5904)', async () => {
+    check = async (by) => by === 'agent' ? { why: 'paused' } : null
+    expect(await start({ by: 'agent' })).toEqual({ error: 'PAUSED', account: 'Work' })
+    for (const by of [{ by: 'tap' }, {}]) expect(await start(by)).toEqual({ labels: true, account: 'Work', claudeHome: B.home })
+  })
+
+  it('with a by of another word is INVALID_REQUEST, and nothing is checked', async () => {
+    check = async () => { throw new Error('not checked') }
+    for (const by of ['auto', 'person', 1, null]) expect(await start({ by })).toEqual({ error: 'INVALID_REQUEST' })
   })
 
   it('is over when the connection that asked is gone', async () => {

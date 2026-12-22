@@ -95,8 +95,8 @@ export class DeviceLimits {
     const told = [...choices, ...Array.isArray(refused) ? refused : []].filter(isTold)
     const now = new Map<string, string>()
     for (const { agentId, engine, state, from, to } of told) {
-      const { stop, show, why, resetsAt, commands = 0 } = state
-      const parts = { engine, show, why, resetsAt, commands, from: from ?? undefined, to: to ?? undefined, computer: this.deps.computer() }
+      const { stop, show, why, resetsAt, commands = 0, paused } = state
+      const parts = { engine, show, why, resetsAt, commands, paused, from: from ?? undefined, to: to ?? undefined, computer: this.deps.computer() }
       const words = (menu?: { resets?: number }) => choiceWords(parts, this.deps.now(), this.deps.clock(), menu)
       const said = words()
       if (stop === undefined || !said) continue

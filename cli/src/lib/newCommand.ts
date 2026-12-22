@@ -739,7 +739,7 @@ export async function newCommand(deps: NewCommandDeps): Promise<number> {
         if (error instanceof RequestRefused) return error.answer
         throw error
       }) }
-      const account = args.account !== undefined ? await accountByLabel(line, engine, args.account, { machine: accountsOn, not: without, now: clock, sleep, env })
+      const account = args.account !== undefined ? await accountByLabel(line, engine, args.account, { machine: accountsOn, not: without, by: origin ? 'agent' : 'tap', now: clock, sleep, env })
         : without ? {} : await accountInUse(line, engine, { now: clock, sleep })
       accountFolder = account?.claudeHome ?? account?.codexHome
       /** Said of one that starts, with its answer: nobody else tells which account it is on. */
