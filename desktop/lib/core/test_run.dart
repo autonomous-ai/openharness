@@ -24,9 +24,9 @@ final bool kUnderTest =
     (!kIsWeb && RuntimePlatform.environment.containsKey('FLUTTER_TEST'));
 
 /// The variables, besides the home's own, that name a folder of the person's:
-/// one a home folder is found by, or one Harness is pointed at. Any may lie off
-/// the home: an `XDG_DATA_HOME` elsewhere holds Harness's sign-in and keys on
-/// Linux. A test moves each into a home of its own
+/// one a home folder is found by, or one Harness, its CLI or an agent is
+/// pointed at. Any may lie off the home: an `XDG_DATA_HOME` elsewhere holds
+/// Harness's sign-in and keys on Linux. A test moves each into a home of its own
 /// (`test/support/test_home.dart`), and under test nothing reaches the real
 /// ones (#5923).
 const personalFolderVariables = [
@@ -34,10 +34,17 @@ const personalFolderVariables = [
   'XDG_DATA_HOME',
   'XDG_STATE_HOME',
   'XDG_CACHE_HOME',
+  'XDG_RUNTIME_DIR',
   'CODEX_HOME',
+  'CLAUDE_CONFIG_DIR',
+  'CLAUDE_PROJECTS_DIR',
   'APPDATA',
   'LOCALAPPDATA',
   'ADAPTER_DATA_DIR',
+  'ADAPTER_RUNTIME_DIR',
+  'ADAPTER_CLI_DIR',
+  'HARNESS_AUTH_DIR',
+  'HARNESS_BIN_DIR',
   'HARNESS_DESKTOP_INSTALL_ROOT',
   'HARNESS_FLASHER_CACHE',
 ];
