@@ -73,10 +73,8 @@ const Set<String> _tokenKeys = {
 /// field, which is as likely as any to be the one somebody is reading the log
 /// to find. A shown value is at most 64 characters, so one field cannot eat
 /// the budget.
-String summariseForLog(Object? value, {int maxLength = 1200}) {
-  final text = redactValue(value);
-  return text.length <= maxLength ? text : '${text.substring(0, maxLength)}…';
-}
+String summariseForLog(Object? value, {int maxLength = 1200}) =>
+    clipLogText(redactValue(value), maxLength);
 
 /// [value] rendered for a log by the rule above. Recurses into maps, so a
 /// prompt or a secret nested a level or two down is caught too.
@@ -179,6 +177,15 @@ final List<_Redaction> _textRedactions = [
 /// frame line, more than its unsynced append (23-32 µs); by hand 5.5 µs, and
 /// about 1 µs for a short line (`flutter test` on a Mac, 2026-12-22).
 String maskLogText(String text) => _maskTokens(_maskKeyed(text));
+
+/// [text] cut to [max] characters and `…`, as a log keeps a long line or a
+/// long value. Masked first when it is cut: a cut through a token leaves fewer
+/// characters than the token rule needs, and the file's mask would keep them.
+String clipLogText(String text, int max) {
+  if (text.length <= max) return text;
+  final masked = maskLogText(text);
+  return masked.length <= max ? masked : '${masked.substring(0, max)}…';
+}
 
 /// [signInKeys] in lower case, longest first, so `codeUrl` is not read as
 /// `code`.

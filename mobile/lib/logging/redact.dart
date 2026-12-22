@@ -57,10 +57,8 @@ const int _maxValue = 120;
 /// a tighter cap reads better but would cut off the last field in it, which is
 /// as likely as any to be the one somebody is reading the log to find. Individual values are
 /// still clipped at [_maxValue], so one blob cannot eat the budget.
-String summariseForLog(Object? value, {int maxLength = 1200}) {
-  final text = redactValue(value);
-  return text.length <= maxLength ? text : '${text.substring(0, maxLength)}…';
-}
+String summariseForLog(Object? value, {int maxLength = 1200}) =>
+    clipLogText(redactValue(value), maxLength);
 
 /// [value] rendered for a log, with any entry whose KEY looks secret replaced,
 /// and any secret a value's TEXT carries blanked ([redactSecretsInText]): a
@@ -91,10 +89,10 @@ String redactValue(Object? value) {
     // frames) and printing it whole turns one line into a page.
     return '[${value.length} item${value.length == 1 ? '' : 's'}]';
   }
-  // Blanked before it is clipped: a clip that cuts a `Bearer` token to fewer
-  // characters than its rule needs would keep that start on disk.
-  final text = redactSecretsInText('$value');
-  return text.length <= _maxValue ? text : '${text.substring(0, _maxValue)}…';
+  // Blanked before it is clipped: a clip that cuts a `Bearer` token, or any
+  // token, to fewer characters than its rule needs would keep that start on
+  // disk.
+  return clipLogText(redactSecretsInText('$value'), _maxValue);
 }
 
 /// Anything in free-form CLI output that could be a secret, blanked.
@@ -177,6 +175,15 @@ final List<_Redaction> _textRedactions = [
 /// frame line, by hand 5.5 µs, and about 1 µs for a short line (the Desktop's
 /// copy, `flutter test` on a Mac, 2026-12-22).
 String maskLogText(String text) => _maskTokens(_maskKeyed(text));
+
+/// [text] cut to [max] characters and `…`, as a log keeps a long line or a
+/// long value. Masked first when it is cut: a cut through a token leaves fewer
+/// characters than the token rule needs, and the file's mask would keep them.
+String clipLogText(String text, int max) {
+  if (text.length <= max) return text;
+  final masked = maskLogText(text);
+  return masked.length <= max ? masked : '${masked.substring(0, max)}…';
+}
 
 /// [signInKeys] in lower case, longest first, so `codeUrl` is not read as
 /// `code`.
