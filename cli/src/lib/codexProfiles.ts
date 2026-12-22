@@ -186,11 +186,20 @@ function processEnvironment(): Record<string, string> {
   return environment
 }
 
+/** [look]'s answer, or `late` once [by] (Date.now()) has passed: the look goes on, and `answered` holds it alone. */
+async function before<T>(look: Promise<T>, by: number): Promise<T | 'late'> {
+  if (by === Infinity) return look
+  let timer: NodeJS.Timeout | undefined
+  const late = new Promise<'late'>((resolve) => { timer = setTimeout(() => resolve('late'), Math.max(0, by - Date.now())) })
+  try { return await Promise.race([look, late]) } finally { clearTimeout(timer) }
+}
+
 /**
  * Every Codex profile this machine lists: previously linked folders, `observedPaths` (Codex
  * homes the caller already knows about from this same machine's other Codex agents), and freshly
  * discovered folders. Never rejects — a discovery scan that fails still returns the linked/observed
- * folders that resolved fine, marked incomplete.
+ * folders that resolved fine, marked incomplete. [by] (Date.now()), for a caller that is waited for: the folders not
+ * looked at by then are left out, and the listing is not complete.
  */
 export async function listCodexProfiles(
   observedPaths: readonly string[] = [],
@@ -199,6 +208,7 @@ export async function listCodexProfiles(
     home: accountHome(),
     environment: processEnvironment(),
   },
+  by = Infinity,
 ): Promise<CodexProfileList> {
   const candidates = new Set<string>([...readLinkedPaths(), ...observedPaths])
   let complete = false
@@ -215,7 +225,8 @@ export async function listCodexProfiles(
   // Each looked at without waiting on a disk that doesn't answer (lookAt): a folder there is left out of this list, which is
   // then not whole, as it may be there still.
   for (const path of candidates) {
-    const real = await lookAt(path)
+    const real = await before(lookAt(path), by)
+    if (real === 'late') { complete = false; break }
     if (real === 'silent') complete = false
     // A vanished folder or a malformed persisted entry must not be offered as a working profile.
     else if (typeof real === 'string') profiles.set(real, { path: real, label: profileLabel(real) })

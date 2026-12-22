@@ -77,18 +77,19 @@ function stall(): void {
 /** The real loop's turn: fake timers replace the global one. */
 const turn = setImmediate
 
-/** [promise], settled within [withinMs] of fake time, which runs on meanwhile. A folder's look waits for a disk that doesn't
+/** [promise], settled within SYNC_WAIT_MS of fake time, which runs on meanwhile. A folder's look waits for a disk that doesn't
  *  answer on `answered`'s timers, which start only once its real reads (the links on the way) are back: so the loop turns
- *  between steps. A launch's sync is waited for by the core for SYNC_WAIT_MS at most (core/connectorsLink.ts, #5388). */
-async function settled<T>(promise: Promise<T>, withinMs = SYNC_WAIT_MS): Promise<T> {
+ *  between steps, each 10 ms, as a read that answers takes a turn or two and not a step of seconds. The core waits for a
+ *  launch's sync that long at most (core/connectorsLink.ts, #5388). */
+async function settled<T>(promise: Promise<T>): Promise<T> {
   let done = false
   promise.then(() => { done = true }, () => { done = true })
-  for (let waited = 0; !done && waited < withinMs; waited += 250) {
+  for (let waited = 0; !done && waited < SYNC_WAIT_MS; waited += 10) {
     await new Promise((go) => turn(go))
-    await vi.advanceTimersByTimeAsync(250)
+    await vi.advanceTimersByTimeAsync(10)
   }
   await new Promise((go) => turn(go))
-  expect(done, `settled within ${withinMs} ms`).toBe(true)
+  expect(done, `settled within ${SYNC_WAIT_MS} ms`).toBe(true)
   return promise
 }
 
@@ -221,8 +222,8 @@ describe('the Codex profile listing', () => {
 })
 
 // A listing cut off at discovery's 3 s bound is unknown, not empty: it takes nothing away, and a launch's listing and
-// lock wait together end inside the 5 s the core waits for it (#5388). Past that bound, a listed folder on a disk that
-// doesn't answer holds the listing for `answered`'s wait, which is bounded: the look itself once held the thread (#5896).
+// lock wait together end inside the 5 s the core waits for it (#5388). Past that bound, the folders' looks get what is left
+// of the listing's 4 s: one on a disk that doesn't answer would hold it for `answered`'s wait, up to 10 s (#5896).
 describe('connections on a cut-off Codex listing', () => {
   const NOT_LISTED = '[connections] profile home not listed in time; launched with what its config holds'
   let profile: string
@@ -271,10 +272,11 @@ describe('connections on a cut-off Codex listing', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     stall()
     expect(await settled(syncProfileHome(vault, 'codex', profile, env))).toEqual([])
-    // The stuck read is gone: the next launch may list afresh.
+    // The stuck reads return, the folder's look the cut-off listing left behind among them: the next launch may list afresh.
     resetDiscoveryForTests()
     fsGate.hold = null
-    expect(await syncProfileHome(vault, 'codex', profile, env)).toEqual(['linear'])
+    fsGate.release()
+    expect(await settled(syncProfileHome(vault, 'codex', profile, env))).toEqual(['linear'])
   })
 })
 
