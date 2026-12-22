@@ -690,8 +690,8 @@ export interface CableHost {
    *  recording that ended without its words being wanted; a host may ignore it. `options.fallback` asks the backend for
    *  its fallback transcriber, and the answer says whether one exists for this language (#5574). */
   transcribe(pcm: Buffer, sampleRate: number, lang: string, signal?: AbortSignal, options?: TranscribeOptions): Promise<Transcription>
-  /** Where a Pro's or a Max's Talk turn or a card's Reply streams as it is spoken (#5666, #5916), with the sign-in it
-   *  carries; undefined, or absent, and the turn goes in segments, as today. */
+  /** Where a dial's Talk turn or a card's Reply streams as it is spoken (#5666, #5916), with the sign-in it carries;
+   *  undefined, or absent, and the turn goes in segments, as today. */
   voiceStreamDial?(lang: string, sampleRate: number): VoiceStreamDial | undefined
   /** Which agent the words belong to. Scored locally first; only a genuine tie should cost a network call. */
   route(transcript: string, agents: CableAgent[]): Promise<RouteDecision>
@@ -2687,11 +2687,11 @@ export class CableSession {
           const transcribe: SegmentTranscriber = (pcm, signal, options) => this.host.transcribe(pcm, rate, lang, signal, options)
           // A Talk turn, to the agent on the screen or routed, or a card's Reply, which carries no other purpose
           // (`alone`, above): every other purpose keeps the segments (design §5.6, #5804). Widening the set is this one
-          // condition. A Pro or a Max streams it, as the device sees no difference: either way it is sent the final text
-          // alone (#5804, #5916). The round dial keeps the segments.
+          // condition. Every dial streams it, the Pro, the Max and the round dial alike, as nothing on the cable differs:
+          // either way it is sent the final text alone (#5804, #5916).
           const streams = !formVoice && !searchVoice && !draftVoice && !questionVoice && !carryVoice &&
             !('selectionId' in msg) && !('cmd' in msg)
-          const dial = streams && isP4Board(this.greetedBoard) ? this.host.voiceStreamDial?.(lang, rate) : undefined
+          const dial = streams ? this.host.voiceStreamDial?.(lang, rate) : undefined
           this.voiceSegments = dial
             ? new VoiceStream({ rate, lang, dial, transcribe, timer: realTimer, log: (line) => this.log(line) })
             : new VoiceSegments({ rate, lang, timer: realTimer, transcribe })

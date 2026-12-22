@@ -39,9 +39,9 @@ type Phase = 'opening' | 'live' | 'done' | 'gone'
 type StreamEnd = 'done' | 'batch' | 'again' | 'error'
 
 /**
- * One Pro or Max Talk turn or Reply streamed to the backend as it is spoken (#5666, #5916, design §5.3, §5.4): the
- * final text is one finalize round trip after the tap that stops. The device is shown no words as they come: it keeps
- * its own Listening screen (#5804).
+ * One dial's Talk turn or Reply streamed to the backend as it is spoken (#5666, #5916, design §5.3, §5.4): the final
+ * text is one finalize round trip after the tap that stops. The dial is shown no words as they come: it keeps its own
+ * Listening screen (#5804).
  *
  * The audio is kept as it came, so when the stream cannot give a final it trusts (it would not open, dropped, said an
  * error, or no whole `done` came within 2.5 s of the end), the words it confirmed stay, and only the audio after the

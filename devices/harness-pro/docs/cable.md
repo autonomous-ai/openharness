@@ -48,8 +48,8 @@ Dropped from the branch's hello: `speech` (`pcm16-v1`). The Pro does not take sp
 
 A Harness Max builds the same hello, with `board: "max"`: it has `clock`, `wake` and `glass` as the Pro does.
 
-Gone: `voiceStream` (`"v1"`, #5666). The daemon streams every Pro's and Max's Talk turn and card Reply by its board, with
-no hello flag (#5916), and reads the field no more. Pro firmware from before #5916 still sends it.
+Gone: `voiceStream` (`"v1"`, #5666). The daemon streams every cable dial's Talk turn and card Reply, with no board or
+hello condition (#5916), and reads the field no more. Pro firmware from before #5916 still sends it.
 
 The daemon answers `appFilter`, `questionTier` and `appCards` (section 2). The Pro firmware that sends them is
 item B of the parity split (`docs/plans/2026-11-20-pro-parity-split.md`); until it lands, the Pro sends none of the three.
@@ -377,12 +377,12 @@ then the pet's asks (above): `asks=status:N,needs:N,failed:N,closed:N`.
 The Max takes both frames and ignores them.
 
 **A Talk turn or a card's Reply streams** (#5666, #5916, docs/plans/2026-12-18-pro-voice-stream-design.md section 5.2).
-The daemon streams every Talk turn or card's Reply of a device whose hello says `board: "pro"` or `board: "max"` to its
-transcriber; no capability asks for it, and the round dial's turns go in segments. The turn ends as a batch turn does,
-with one `voice.transcript` or `voice.error`. Neither board draws words while you speak (#5804): Talk and the Reply
-keep their listening and sending screens, and `voice.transcript`'s `text` draws nothing. A daemon from before #5804
-still sends `{t:"voice.partial", uploadId, n, text, stable, cut, state}` to a Pro whose hello says `voiceStream` while
-the turn is spoken; the Pro reads it no more and counts it as any frame it does not use (`msg_unknown` in the
+The daemon streams every cable dial's Talk turn or card's Reply to its transcriber, the Pro's, the Max's and the round
+dial's (#5916); no capability asks for it. The turn ends as a batch turn does, with one `voice.transcript` or
+`voice.error`. No dial draws words while you speak (#5804): Talk and the Reply keep their listening and sending
+screens, and `voice.transcript`'s `text` draws nothing. A daemon from before #5804 still sends
+`{t:"voice.partial", uploadId, n, text, stable, cut, state}` to a Pro whose hello says `voiceStream` while the turn is
+spoken; the Pro reads it no more and counts it as any frame it does not use (`msg_unknown` in the
 heartbeat). A `voice.transcript` or `voice.error` that names another upload than the one opened last never ends the open
 voice (`pro_app_voice_result`): the Pro makes the recording's upload id as Talk opens, before its `voice.begin` goes
 out, and a `voice.abort` ends the open upload, so its late replies are dropped too.

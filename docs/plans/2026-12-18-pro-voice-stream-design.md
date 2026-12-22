@@ -103,9 +103,9 @@ Today nothing shows while he talks. After the tap that stops, the screen waits a
 
 ### 5.1 The split: who takes the new flow
 
-> Replaced by #5916: the gate is the board alone. The daemon streams every Pro's and Max's Talk turn and card Reply
-> (`isP4Board`), and the round dial keeps its segments. No hello flag: `voiceStream` and `CABLE_HELLO_VOICE_STREAM` are
-> gone, as the device sees no difference since #5804. The rest of this section is the split as first built.
+> Replaced by #5916: every cable dial streams; no board or hello condition. The daemon streams the Talk turn and card
+> Reply of the Pro, the Max and the round dial alike, as nothing on the cable differs since #5804. `voiceStream` and
+> `CABLE_HELLO_VOICE_STREAM` are gone. The rest of this section is the split as first built.
 
 **The Pro advertises the flow:**
 - Its hello gains `voiceStream: "v1"`.
