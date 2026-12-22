@@ -11,7 +11,7 @@
  * Windows only: the Linux and macOS e2e runs find this file and skip it.
  */
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, onTestFailed } from 'vitest'
 import { claudeReportPath } from '../src/lib/quotaReports.js'
@@ -62,6 +62,11 @@ describe.runIf(process.platform === 'win32')('the accounts on Windows', () => {
     return answer.account
   }
 
+  /** A file's id on its disk, by lstat: one file by two names has one. */
+  const fileId = (path: string): string => {
+    const { dev, ino } = lstatSync(path, { bigint: true })
+    return `${dev}:${ino}`
+  }
   /** Every file under [folder], by its path, with its text: what an account's junctions and hard links lead to. */
   const filesIn = (folder: string): Record<string, string> => Object.fromEntries(readdirSync(folder, { recursive: true, withFileTypes: true })
     .filter((entry) => entry.isFile()).map((entry) => {
@@ -113,6 +118,10 @@ describe.runIf(process.platform === 'win32')('the accounts on Windows', () => {
     if (engine === 'claude') {
       expect(Object.keys(filesIn(join(standard, 'projects')))).toHaveLength(3)
       expect(readFileSync(join(standard, 'history.jsonl'), 'utf8')).toBe('{"display":"hi"}\n')
+      // What the Remove is to take out without following: the history's junction and the prompts' hard link, System
+      // default's own file by a second name (claudeHistory.ts). Else the counts after it would prove nothing.
+      expect(lstatSync(join(account.home, 'projects')).isSymbolicLink()).toBe(true)
+      expect(fileId(join(account.home, 'history.jsonl'))).toBe(fileId(join(standard, 'history.jsonl')))
     }
     expect(await client.request('accounts_remove', { id: account.id }, 60_000)).toMatchObject({ ok: true })
     expect((await rowsOf(engine)).map(({ state }) => state)).toEqual(['in'])
