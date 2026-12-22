@@ -187,6 +187,7 @@ const WHY: Record<SwitchWhy, (its: Switch) => string> = {
   stopped: () => 'it stopped on the way',
   history_apart: ({ to }) => `${to ?? 'the other account'} keeps its history on another disk`,
   not_ready: ({ to }) => `${to ?? 'the other account'} isn't ready yet`,
+  paused: ({ to }) => `${to ?? 'the other account'} is paused`,
 }
 /** After these it isn't where it was, or nobody can tell. */
 const LEFT: ReadonlySet<SwitchWhy | undefined> = new Set(['lab_refused', 'unsure', 'stopped'])
@@ -242,7 +243,8 @@ export function limitEnd({ account, limit }: Required<Pick<LabelledAgent, 'limit
     next: to ? [go(to)] : [{ tell: `tell the person: ${
       isOver ? 'a message has it go on'
       : limit.window === 'other' ? 'no switch helps with this limit'
-      : `every ${engine} account is at its limit${first === null ? '' : `, first reset ${until(first, now)}`}`}` }],
+      // As --next says it: not every account is at its limit.
+      : `${found?.paused ? `the other ${engine} accounts are paused` : `every ${engine} account is at its limit`}${first === null ? '' : `, first reset ${until(first, now)}`}`}` }],
   }
 }
 

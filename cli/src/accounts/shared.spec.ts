@@ -169,6 +169,38 @@ describe('merged', () => {
   })
 })
 
+describe('a Pause', () => {
+  const never = account(W, [1, 0], [1, 1])
+  const paused = (value: boolean, at: number): SharedAccount => ({ ...never, paused: { value, at } })
+  const both = (a: SharedAccount, b: SharedAccount) => [merged(a, b).paused, merged(b, a).paused]
+
+  it('goes by its time, and true wins a tie', () => {
+    expect(both(paused(false, 10), paused(true, 20))).toEqual([{ value: true, at: 20 }, { value: true, at: 20 }])
+    expect(both(paused(true, 10), paused(false, 20))).toEqual([{ value: false, at: 20 }, { value: false, at: 20 }])
+    expect(both(paused(false, 20), paused(true, 20))).toEqual([{ value: true, at: 20 }, { value: true, at: 20 }])
+  })
+
+  it('a record heard without paused keeps the one here, and one heard with it is taken', () => {
+    expect(merged(paused(true, 10), never).paused).toEqual({ value: true, at: 10 })
+    expect(merged(paused(false, 10), never).paused).toEqual({ value: false, at: 10 })
+    expect(merged(never, paused(true, 10)).paused).toEqual({ value: true, at: 10 })
+    expect(merged(never, never)).not.toHaveProperty('paused')
+  })
+
+  it('heard in every order, also from a computer that never knew it: the same on each, true at its latest moment', () => {
+    const records = [paused(false, 20), paused(true, 5), never, paused(true, 20), paused(false, 10)]
+    const ends = new Set(ordersOf(records).map((heard) => JSON.stringify(computer(...heard).get(W)!.paused)))
+    expect([...ends]).toEqual([JSON.stringify({ value: true, at: 20 })])
+  })
+
+  it('a rename and a drag leave it as it is', () => {
+    const renamed = { ...paused(true, 10), name: { value: 'Work', at: 30 } }
+    expect(merged(paused(true, 10), { ...never, name: { value: 'Work', at: 30 } })).toEqual(renamed)
+    expect(dealt([paused(true, 10), account(X, [2, 0], [2, 2])], [X, W], 500)).toContainEqual(
+      { ...paused(true, 10), place: { value: 2, at: 500 } })
+  })
+})
+
 describe('changeAt', () => {
   it('is now, or one past the change it takes the place of', () => {
     expect(changeAt(100, undefined)).toBe(100)
@@ -322,6 +354,22 @@ describe('sharedFrom', () => {
     const long = { ...record, name: { value: '🙂'.repeat(NAME_MAX), at: NOW } }
     const off = { ...record, name: { value: null, at: NOW } }
     expect(sharedFrom([long, off], NOW)).toEqual([long, off])
+  })
+
+  it('keeps a Pause and a Resume, after JSON', () => {
+    const paused = { ...record, paused: { value: true, at: NOW } }, resumed = { ...after, paused: { value: false, at: NOW + 31 * DAY } }
+    expect(sharedFrom(JSON.parse(JSON.stringify([paused, resumed])), NOW)).toEqual([paused, resumed])
+  })
+
+  // As if none had been heard: the record's name, place and number still count, and the Pause here stays (merged).
+  it.each([
+    ['a Pause that is no yes or no', { value: 'yes', at: 1 }],
+    ['a Pause given 32 days ahead', { value: true, at: NOW + 32 * DAY }],
+    ['a Pause given before time began', { value: true, at: -1 }],
+    ['a Pause with no time', { value: true }],
+    ['a Pause that says nothing', null],
+  ])('%s: that field is dropped, and the record stays', (_, paused) => {
+    expect(sharedFrom([before, { ...record, paused }, after], NOW)).toEqual([before, record, after])
   })
 
   it('keeps a change from a clock 31 days ahead, and a place between two others', () => {

@@ -314,6 +314,10 @@ describe.each(['here', 'on another machine'])('a harness %s', (where) => {
     }
     expect(await its({ labels: true, after: 'Personal', next: null, firstReset: { label: 'Work', until: RESET - 15 * MINUTE } })).toBe('Next: tell the person: every Claude Code account is at its limit, first reset 3:30 pm')
     expect(await its({ error: 'BUSY' })).toBe('Next: tell the person: every Claude Code account is at its limit')
+    // As --next says it: not every account is at its limit.
+    const paused = { labels: true, after: 'Personal', next: null, firstReset: null, paused: true }
+    expect(await its(paused)).toBe('Next: tell the person: the other Claude Code accounts are paused')
+    expect(await its({ ...paused, firstReset: { label: 'Work', until: RESET - 15 * MINUTE } })).toBe('Next: tell the person: the other Claude Code accounts are paused, first reset 3:30 pm')
     expect(await its({ labels: true, after: 'Personal', next: { label: 'Spare one', email: EMAIL }, firstReset: null })).toBe(`Next: harness switch bob --account "Spare one"${place(where).option}  (to have it go on there)`)
   })
 
@@ -461,6 +465,7 @@ describe.each(['here', 'on another machine'])('a harness %s', (where) => {
   const IDLE = 'bob: idle · read it: harness show', DONE = 'bob: done: Done.'
   it.each<[string, Partial<AccountEvent>, string, Json?]>([
     ['no room there', { to: 'Work', why: 'no_room' }, 'Work is at its limit'],
+    ['the account paused', { to: 'Work', why: 'paused' }, 'Work is paused'],
     ['the account signed out', { to: 'Work', why: 'signed_out' }, 'Work is signed out'],
     ['the account removed meanwhile', { to: 'Unknown account', why: 'signed_out' }, 'the other account is signed out'],
     ['unsent text', { to: 'Work', why: 'draft' }, 'it has unsent text', { activity: 'draft' }],
@@ -989,6 +994,7 @@ describe('how an event is said', () => {
     ['one whose message may be lost', went({ why: 'unsure' }), 'switched: Personal to Work, by an agent, check that it went on'],
     ['one that came back', not({ why: 'went_back' }), 'not switched: Work did not start, still on Personal'],
     ['to one at its limit', not({ why: 'no_room' }), 'not switched: Work is at its limit, still on Personal'],
+    ['to one the person paused', not({ why: 'paused' }), 'not switched: Work is paused, still on Personal'],
     ['with none to go to', not({ why: 'no_room', to: undefined }), 'not switched: no account has room, still on Personal'],
     ['to one that is signed out', not({ why: 'signed_out' }), 'not switched: Work is signed out, still on Personal'],
     ['with background commands', not({ why: 'commands' }), 'not switched: background commands would stop, still on Personal'],
