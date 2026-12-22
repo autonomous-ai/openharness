@@ -17,7 +17,7 @@ Json windowJson(
   'at': at.millisecondsSinceEpoch,
 };
 
-/// One account, as a computer lists it. [key]: whose it is, the same on every computer.
+/// One account, as a computer lists it. [key]: whose it is, the same on every computer. [paused]: left out when not.
 Json accountJson(
   String id, {
   String? key,
@@ -27,6 +27,7 @@ Json accountJson(
   DateTime? limitedUntil,
   List<Json> usage = const [],
   bool usageUnavailable = false,
+  bool paused = false,
 }) => {
   'id': id,
   'key': key ?? 'key-$id',
@@ -39,6 +40,7 @@ Json accountJson(
   'limitedUntil': ?limitedUntil?.millisecondsSinceEpoch,
   'usage': usage,
   if (usageUnavailable) 'usageUnavailable': true,
+  if (paused) 'paused': true,
 };
 
 /// A computer's accounts service: it keeps the changes it is asked for, and lists them.
@@ -74,6 +76,15 @@ class FakeAccounts {
       case 'rename':
         accounts.firstWhere((each) => each['id'] == payload['id'])['name'] =
             payload['name'];
+      case 'pause':
+        final account = accounts.firstWhere(
+          (each) => each['id'] == payload['id'],
+        );
+        if (payload['paused'] == true) {
+          account['paused'] = true;
+        } else {
+          account.remove('paused');
+        }
       case 'order':
         final ids = payload['ids'] as List;
         engines[engine] = [

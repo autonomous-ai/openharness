@@ -22,6 +22,7 @@ void main() {
     int commands = 0,
     bool stoppedTurn = false,
     int survivors = 0,
+    bool paused = false,
     AccountEngine engine = AccountEngine.claude,
     bool h24 = false,
   }) => agentAccountLine(
@@ -34,6 +35,7 @@ void main() {
       commands: commands,
       stoppedTurn: stoppedTurn,
       survivors: survivors,
+      paused: paused,
     ),
     engine: engine,
     computer: 'Mac Studio',
@@ -132,6 +134,18 @@ void main() {
     expect(
       line(none, to: null, engine: AccountEngine.codex),
       'Every Codex account hit its limit',
+    );
+  });
+
+  test('none with paused: its own limit, and the others are paused', () {
+    const none = AgentAccountShow.none;
+    expect(
+      line(none, resetsAt: resets, to: null, toId: null, paused: true),
+      'Personal hit its limit (resets 3:45 pm) · Others are paused',
+    );
+    expect(
+      line(none, to: null, toId: null, paused: true),
+      'Personal hit its limit · Others are paused',
     );
   });
 

@@ -190,6 +190,108 @@ void main() {
     expect(f.changes, changes);
   });
 
+  test('a Pause is one request, and shows on every computer that has the '
+      'account until each says it', () async {
+    Json account(String id, String key, {bool paused = false}) => {
+      'id': id,
+      'key': key,
+      'state': 'in',
+      if (paused) 'paused': true,
+    };
+    Json list(List<Json> accounts) => {
+      'engines': [
+        {
+          'engine': 'claude',
+          'accounts': accounts,
+          'newAgents': accounts[0]['id'],
+        },
+      ],
+    };
+    // What each computer lists, and the Pause it was asked for, answered when the test says so.
+    final lists = {
+      'm': list([account('m-system', 'own'), account('m-work', 'work')]),
+      'n': list([account('n-system', 'other'), account('n-work', 'work')]),
+    };
+    final updates =
+        <({String machine, Json payload, Completer<Json> answer})>[];
+    final controller = AccountsController(
+      ask: (machine, type, payload) async {
+        if (type == 'accounts_list') return lists[machine]!;
+        final answer = Completer<Json>();
+        updates.add((machine: machine, payload: payload, answer: answer));
+        return answer.future;
+      },
+      canAsk: (_) => true,
+      nameOf: (_) => 'Mac Studio',
+      computers: () => const ['m', 'n'],
+    );
+    addTearDown(controller.dispose);
+    List<bool> paused(String machine) => [
+      for (final each in controller.of(machine).single.accounts) each.paused,
+    ];
+
+    controller.open();
+    await pumpEventQueue();
+    expect(
+      [paused('m'), paused('n')],
+      [
+        [false, false],
+        [false, false],
+      ],
+    );
+    final work = controller.of('m').single.accounts[1];
+    unawaited(controller.pause('m', work, true));
+    expect(updates.single.machine, 'm');
+    expect(updates.single.payload, {
+      'engine': 'claude',
+      'action': 'pause',
+      'id': 'm-work',
+      'paused': true,
+    });
+    expect(
+      [paused('m'), paused('n')],
+      [
+        [false, true],
+        [false, true],
+      ],
+    );
+
+    lists['m'] = list([
+      account('m-system', 'own'),
+      account('m-work', 'work', paused: true),
+    ]);
+    updates.single.answer.complete(lists['m']!);
+    await pumpEventQueue();
+    // `n` has not heard it yet.
+    await controller.refresh();
+    expect(
+      [paused('m'), paused('n')],
+      [
+        [false, true],
+        [false, true],
+      ],
+    );
+    // Once it says it, what it says later is the word.
+    lists['n'] = list([
+      account('n-system', 'other'),
+      account('n-work', 'work', paused: true),
+    ]);
+    await controller.refresh();
+    lists['n'] = list([
+      account('n-system', 'other'),
+      account('n-work', 'work'),
+    ]);
+    await controller.refresh();
+    expect(
+      [paused('m'), paused('n')],
+      [
+        [false, true],
+        [false, false],
+      ],
+    );
+    expect(updates, hasLength(1));
+  });
+
   group('the person answers', () {
     /// An agent whose names are read, at [state].
     Future<_Fixture> named([Json state = choiceState]) async {
