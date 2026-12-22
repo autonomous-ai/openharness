@@ -162,6 +162,17 @@ describe('what the account held already (an earlier release, or an agent that ra
     expect(read(home, 'plans.harness-merge/p.md')).toBe('mine\n')
   })
 
+  // Made again in System default's, a link that says its target from where it stands would lead somewhere else (#5900).
+  it('a link of the account\'s is never made again in System default\'s: it stays beside the link, kept', async () => {
+    put(root, 'elsewhere/notes.md', 'theirs\n')
+    put(home, 'plans/p.md', 'mine\n')
+    symlinkSync('../../elsewhere', join(home, 'plans', 'notes'), windows ? 'junction' : 'dir')
+    expect(await share()).toMatchObject({ kept: 1, left: 0 })
+    expect([existsSync(join(source, 'plans', 'notes')), read(source, 'plans/p.md')]).toEqual([false, 'mine\n'])
+    expect(lstatSync(join(home, 'plans.harness-merge', 'notes')).isSymbolicLink()).toBe(true)
+    expect(read(root, 'elsewhere/notes.md')).toBe('theirs\n')
+  })
+
   it("a memory joins System default's: beside its namesake with a line in the index, and the index's lines it lacks", async () => {
     put(source, memory('MEMORY.md'), '- [Style](style.md) — how they like it\n')
     put(source, memory('style.md'), 'short\n')

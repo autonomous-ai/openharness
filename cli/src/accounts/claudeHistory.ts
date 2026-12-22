@@ -12,7 +12,7 @@
  * Nothing but these is read; the log says how many, never a name or a line.
  */
 import { constants, type BigIntStats, type Dirent } from 'node:fs'
-import { appendFile, copyFile, link, lstat, mkdir, open, readdir, readlink, realpath, rename, rmdir, stat, symlink, unlink } from 'node:fs/promises'
+import { appendFile, copyFile, link, lstat, mkdir, open, readdir, realpath, rename, rmdir, stat, symlink, unlink } from 'node:fs/promises'
 import { basename, dirname, join, parse } from 'node:path'
 import { CLAUDE_HISTORY_FOLDERS } from '../engines/kit/claudeHistoryLink.js'
 import { atomicWriteFileAsync } from '../lib/secureState.js'
@@ -223,15 +223,17 @@ async function settle(at: string, into: string, item: BigIntStats, existing: Big
   } else merge.result.kept++
 }
 
-/** [at] as [into], never over another: false when it stays where it is. */
+/** [at] as [into], never over another: false when it stays where it is. A link stays: made again in another folder, one that
+ *  says its target from where it stands would lead somewhere else (#5900). */
 async function moveIn(at: string, into: string, item: BigIntStats): Promise<boolean> {
+  if (item.isSymbolicLink()) return false
   if (item.isDirectory()) {
     try { await rename(at, into); return true } catch (error) {
       if (['EEXIST', 'ENOTEMPTY', 'EPERM'].includes((error as NodeJS.ErrnoException).code ?? '')) return false
       throw error
     }
   }
-  try { await (item.isSymbolicLink() ? symlink(await readlink(at), into) : link(at, into)) } catch (error) {
+  try { await link(at, into) } catch (error) {
     const code = (error as NodeJS.ErrnoException).code ?? ''
     if (code === 'EEXIST' || LINK_REFUSED.has(code)) return false
     throw error
