@@ -966,6 +966,37 @@ void main() {
     );
 
     both(
+      'System default signed out with a last key: Use and Pause, and Pause alone in use',
+      (tester, here) async {
+        Future<void> menu({required bool inUse}) async {
+          final service = _Service(
+            claude: [
+              {..._default('out'), 'inUse': inUse},
+              {..._work(), 'inUse': !inUse},
+            ],
+          );
+          final desk = _Desk(tester, service, here: here);
+          await desk.show();
+          await desk.menu('default', 'System default');
+          for (final item in ['Use', 'Pause']) {
+            expect(
+              find.text(item),
+              item == 'Use' && inUse ? findsNothing : findsOneWidget,
+              reason: '$item, in use: $inUse',
+            );
+          }
+          for (final item in ['Rename', 'Sign in again', 'Remove…']) {
+            expect(find.text(item), findsNothing, reason: item);
+          }
+          await desk.key(LogicalKeyboardKey.escape);
+        }
+
+        await menu(inUse: false);
+        await menu(inUse: true);
+      },
+    );
+
+    both(
       'Pause and Resume from the menu: the row says Paused, and then does not',
       (tester, here) async {
         final service = _Service()..hold['accounts_update'] = Completer<void>();
