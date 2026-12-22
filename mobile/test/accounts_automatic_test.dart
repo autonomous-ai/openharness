@@ -21,6 +21,10 @@ import 'viewer_app_fixture.dart';
 const _title = 'Switch accounts automatically';
 const _line =
     'At a usage limit, agents move to the next account in this order and carry on.';
+
+/// What a switch does to an agent's background commands (#5926).
+const _restarts =
+    'A switch restarts the agent: its background commands stop, and it is told to start them again.';
 const _warning =
     'The labs may treat this as avoiding their limits and lock the account.';
 const _unsaved =
@@ -137,7 +141,7 @@ void main() {
 
   group('the automatic switch', () {
     testWidgets(
-      'is off at first, marked Beta, with its line and the warning word for word',
+      'is off at first, marked Beta, with its lines and the warning word for word',
       (tester) async {
         final rig = await phone(tester);
         await openAccounts(tester, rig.app);
@@ -145,6 +149,7 @@ void main() {
         expect(find.text(_title), findsOneWidget);
         expect(find.text('Beta'), findsOneWidget);
         expect(find.text(_line), findsOneWidget);
+        expect(find.text(_restarts), findsOneWidget);
         expect(find.text(_warning), findsOneWidget);
         expect(isOn(tester), isFalse);
         // It is the first thing on the page, above the computers.

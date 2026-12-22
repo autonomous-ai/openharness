@@ -308,7 +308,7 @@ String? agentAccountLine(
     ].join(' '),
     AgentAccountShow.moving =>
       '${['Switching', if (to != null) 'to $to'].join(' ')}…',
-    // Made by a Now, it stays: the agent rests at its prompt, and nothing was typed for the person.
+    // Made by a Now, it stays: its turn was stopped, which the person is told (#5869).
     AgentAccountShow.moved when state.stoppedTurn => [
       to == null ? kSwitchedAccounts : 'On $to',
       'stopped its turn to switch',

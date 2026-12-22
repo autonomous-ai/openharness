@@ -18,6 +18,11 @@ const kSwitchAccountsLine =
     'At a usage limit, agents move to the next account in this order and carry on.';
 const kSwitchWarning =
     'The labs may treat this as avoiding their limits and lock the account.';
+
+/// What a switch does to an agent's background commands (#5926), under the
+/// automatic switch's line.
+const kSwitchRestarts =
+    'A switch restarts the agent: its background commands stop, and it is told to start them again.';
 const kBeta = 'Beta', kRefresh = 'Refresh';
 const kSwitchUnsaved =
     'Couldn’t confirm the change. Refresh to check your saved setting.';
@@ -190,7 +195,7 @@ String? agentAccountLine(
     ].join(' '),
     AgentAccountShow.moving =>
       '${['Switching', if (to != null) 'to $to'].join(' ')}…',
-    // Made by a Now, it stays: the agent rests at its prompt, and nothing was typed for the person.
+    // Made by a Now, it stays: its turn was stopped, which the person is told (#5869).
     AgentAccountShow.moved when state.stoppedTurn => [
       to == null ? kSwitchedAccounts : 'On $to',
       'stopped its turn to switch',

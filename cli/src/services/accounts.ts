@@ -814,7 +814,7 @@ const isUnderWay = ({ show }: AccountState): boolean => show === 'moving' || sho
 /** A switch that went through asks nothing of the person, so its agent's row says nothing of it: a line that stayed until the
  *  agent's next turn ended was found unclear, and never seemed to go (#5852). The switcher keeps it for the tools and the dials.
  *  Sent as no row from here, every app shows none for it, older ones too. One a Now made stays: its turn was stopped and
- *  nothing typed for it, so the agent rests at its prompt, and a command that outlived the stop is said there (#5869). */
+ *  the agent is told to go on and which commands stopped (#5926), and a command that outlived the stop is said there (#5869). */
 const isDone = ({ show, why, stoppedTurn }: AccountState): boolean => show === 'moved' && why === undefined && !stoppedTurn
 const isEngine = (value: unknown): value is AccountEngine => ENGINES.includes(value as AccountEngine)
 const isText = (value: unknown): value is string => typeof value === 'string' && value !== ''

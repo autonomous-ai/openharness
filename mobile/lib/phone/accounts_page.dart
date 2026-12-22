@@ -432,22 +432,37 @@ class _AutomaticChoice extends StatelessWidget {
                   onTap: choice.saving
                       ? null
                       : () => unawaited(choice.set(!choice.on)),
-                  below: Row(
+                  below: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
+                      // A second line of the row's detail, in its style.
                       Padding(
-                        padding: const EdgeInsets.only(top: 2, right: 6),
-                        child: Icon(
-                          LucideIcons.triangleAlert300,
-                          size: 14,
-                          color: AppPalette.warn,
+                        padding: const EdgeInsets.only(bottom: 6),
+                        child: Text(
+                          kSwitchRestarts,
+                          style: small.copyWith(
+                            color: AppPalette.textSecondary,
+                          ),
                         ),
                       ),
-                      Expanded(
-                        child: Text(
-                          kSwitchWarning,
-                          style: small.copyWith(color: AppPalette.warn),
-                        ),
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.only(top: 2, right: 6),
+                            child: Icon(
+                              LucideIcons.triangleAlert300,
+                              size: 14,
+                              color: AppPalette.warn,
+                            ),
+                          ),
+                          Expanded(
+                            child: Text(
+                              kSwitchWarning,
+                              style: small.copyWith(color: AppPalette.warn),
+                            ),
+                          ),
+                        ],
                       ),
                     ],
                   ),
