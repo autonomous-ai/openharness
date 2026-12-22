@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/auth/auth_session.dart';
 import 'package:harness/core/config.dart';
+import 'package:harness/core/codex_profiles.dart';
 import 'package:harness/core/engine_availability.dart';
 import 'package:harness/core/models.dart';
 import 'package:harness/core/project_folder.dart';
@@ -46,6 +47,9 @@ class _Daemon extends WsConn {
   /// Work's sign-in, as the roster says it: `in`, or `out` once signed out.
   String workState = 'in';
 
+  /// Work is one of the computer's accounts: false once it was removed.
+  bool workListed = true;
+
   @override
   bool get isReady => true;
 
@@ -82,13 +86,14 @@ class _Daemon extends WsConn {
                   'state': 'in',
                   'inUse': true,
                 },
-                {
-                  'id': 'codex-work',
-                  'key': 'b',
-                  'number': 1,
-                  'name': 'Work',
-                  'state': workState,
-                },
+                if (workListed)
+                  {
+                    'id': 'codex-work',
+                    'key': 'b',
+                    'number': 1,
+                    'name': 'Work',
+                    'state': workState,
+                  },
               ],
               'newAgents': 'codex-default',
             },
@@ -195,6 +200,7 @@ void _expectNoFolders() {
 
 final _accountField = find.byKey(const Key('new-agent-codex-account-field'));
 final _create = find.byKey(const ValueKey('create-agent-submit'));
+final _start = find.byKey(const ValueKey('new-harness-field-start'));
 
 /// New agent on Codex, with its settings open.
 Future<void> _openNewAgent(WidgetTester tester, AppNotifier app) async {
@@ -366,6 +372,140 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
     expect(find.text('Account: System default'), findsOneWidget);
+  });
+
+  // An account picked, then signed out or removed, here or from another computer, starts nothing: the form says why,
+  // in the list's words, and asks the computer again as Start is pressed.
+  Future<NewHarnessController> pickWorkInNewHarness(WidgetTester tester) async {
+    final box = NewHarnessController(
+      app,
+      machineId: 'm',
+      engine: 'codex',
+      folder: '/work',
+    )..useDesktopChoices(true);
+    addTearDown(box.dispose);
+    await _openNewHarness(tester, box);
+    await tester.tap(find.text('Work'));
+    await tester.pumpAndSettle();
+    expect(box.profileLabel, 'Work');
+    return box;
+  }
+
+  const signedOut = 'Not signed in. Choose an account.';
+  const removed = 'This account is unavailable. Choose an account.';
+
+  testWidgets('New Harness starts nothing on an account signed out since', (
+    tester,
+  ) async {
+    await pickWorkInNewHarness(tester);
+    daemon.workState = 'out';
+    await app.accounts.refresh('m');
+    await tester.pumpAndSettle();
+    expect(find.text(signedOut), findsOneWidget);
+    await tester.tap(_start, warnIfMissed: false);
+    await tester.pumpAndSettle();
+    expect(daemon.created, isEmpty);
+  });
+
+  testWidgets('New Harness starts nothing on an account removed since', (
+    tester,
+  ) async {
+    await pickWorkInNewHarness(tester);
+    daemon.workListed = false;
+    await app.accounts.refresh('m');
+    await tester.pumpAndSettle();
+    expect(find.text(removed), findsOneWidget);
+    await tester.tap(_start, warnIfMissed: false);
+    await tester.pumpAndSettle();
+    expect(daemon.created, isEmpty);
+  });
+
+  testWidgets('New Harness asks the accounts again as Start is pressed', (
+    tester,
+  ) async {
+    await pickWorkInNewHarness(tester);
+    daemon.workState = 'out';
+    await startHarness(tester);
+    await tester.pumpAndSettle();
+    expect(daemon.created, isEmpty);
+    // Said under the form, and in the Account list it opens on.
+    expect(find.text(signedOut), findsWidgets);
+  });
+
+  testWidgets('New agent creates nothing on an account signed out since', (
+    tester,
+  ) async {
+    await _openNewAgent(tester, app);
+    await _pick(tester, 'Work');
+    daemon.workState = 'out';
+    await app.accounts.refresh('m');
+    await tester.pumpAndSettle();
+    expect(find.text('Account: Work'), findsOneWidget);
+    expect(find.text(signedOut), findsOneWidget);
+    expect(tester.widget<FilledButton>(_create).onPressed, isNull);
+  });
+
+  testWidgets('New agent creates nothing on an account removed since', (
+    tester,
+  ) async {
+    await _openNewAgent(tester, app);
+    await _pick(tester, 'Work');
+    daemon.workListed = false;
+    await app.accounts.refresh('m');
+    await tester.pumpAndSettle();
+    expect(find.text(removed), findsOneWidget);
+    expect(tester.widget<FilledButton>(_create).onPressed, isNull);
+  });
+
+  testWidgets('New agent asks the accounts again as Create is pressed', (
+    tester,
+  ) async {
+    await _openNewAgent(tester, app);
+    await _pick(tester, 'Work');
+    daemon.workState = 'out';
+    await tester.tap(_create);
+    await tester.pumpAndSettle();
+    expect(daemon.created, isEmpty);
+    expect(find.text(signedOut), findsOneWidget);
+  });
+
+  // Start again opens New agent on the form a failed start came from, its account too.
+  testWidgets('Start again on an account signed out since creates nothing', (
+    tester,
+  ) async {
+    daemon.workState = 'out';
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () => showNewAgentDialog(
+                context,
+                app,
+                'm',
+                source: 'clone_pane',
+                initialDraft: const NewHarnessDraft(
+                  machineId: 'm',
+                  engine: 'codex',
+                  advancedOpen: true,
+                  project: NewHarnessProject.folder('/work'),
+                  task: '',
+                  permissionMode: 'default',
+                  profile: LocalCodexProfile(_work, 'Work', id: 'codex-work'),
+                  profileChosen: true,
+                ),
+              ),
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    expect(find.text('Account: Work'), findsOneWidget);
+    expect(find.text(signedOut), findsOneWidget);
+    expect(tester.widget<FilledButton>(_create).onPressed, isNull);
   });
 
   testWidgets('New agent picks a Codex account by its name', (tester) async {
