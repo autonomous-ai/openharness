@@ -83,8 +83,10 @@ async function found(home: string, environment: NodeJS.ProcessEnv): Promise<stri
 }
 
 /**
- * Every Claude profile this machine lists: the default account, linked folders, `observedPaths` (folders the caller already
- * knows from this machine's other agents) and found ones. Never rejects; a folder that vanished, is malformed or is on a
+ * Every Claude profile this machine lists: the default account, linked folders and found ones, as the core takes a home
+ * (claudeHomes.ts claudeHomeListed). Of `observedPaths` (folders the caller already knows from this machine's other agents)
+ * only those: any other, as one an agent ran in before its account was removed, would start on System default (#5896). An
+ * observed one is kept before another found text of its folder. Never rejects; a folder that vanished, is malformed or is on a
  * disk that doesn't answer is just not listed. One look at a time, each through `answered`: a volume that is gone holds the
  * list for one wait (answered.ts), and every other look there is refused at once (#5896).
  */
@@ -93,7 +95,9 @@ export async function listClaudeProfiles(
   options: { home?: string; environment?: NodeJS.ProcessEnv; machineId: string },
 ): Promise<ClaudeProfile[]> {
   const home = options.home ?? accountHome()
-  const candidates = new Set<string>([...readLinkedPaths(), ...observedPaths, ...await found(home, options.environment ?? process.env)])
+  const linked = [...readLinkedPaths()], named = await found(home, options.environment ?? process.env)
+  const taken = new Set([...linked, ...named])
+  const candidates = new Set<string>([...linked, ...observedPaths.filter((path) => taken.has(path)), ...named])
   const own = await realFolder(home)
   const defaultReal = typeof own === 'string' ? own : home
   const profiles = new Map<string, ClaudeProfile>()
