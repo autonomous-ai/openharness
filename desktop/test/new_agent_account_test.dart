@@ -705,7 +705,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 50));
     });
 
-    test('keeps a profile that was picked by hand', () async {
+    test('keeps an account that was picked by hand', () async {
       await clone(engine: 'codex', codexHome: '/made/up/mine');
       await pumpEventQueue();
       f.daemon.asked.clear();

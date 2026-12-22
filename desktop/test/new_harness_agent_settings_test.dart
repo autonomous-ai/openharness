@@ -268,14 +268,18 @@ void main() {
     );
     final stale = local.pendingProfiles!;
     local.pendingProfiles = null;
+    // An id Office's accounts have too: taken there, Work would start in this computer's folder.
     stale.complete({
       'profiles': [
-        {'path': '/profiles/m/private', 'label': 'Private'},
+        {'id': 'studio-work', 'path': '/profiles/m/private', 'label': 'work'},
       ],
     });
     await tester.pump();
     expect(box.machineId, 'studio');
-    expect(box.options.any((row) => row.title == 'Private'), isFalse);
+    expect(
+      box.options.any((row) => row.profile?.path == '/profiles/m/private'),
+      isFalse,
+    );
     expect(box.draft.profile, isNull);
     box.setQuery('Work');
     box.accept();

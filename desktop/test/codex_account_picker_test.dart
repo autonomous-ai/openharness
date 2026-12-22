@@ -11,10 +11,12 @@ import 'package:harness/auth/auth_session.dart';
 import 'package:harness/core/config.dart';
 import 'package:harness/core/codex_profiles.dart';
 import 'package:harness/core/engine_availability.dart';
+import 'package:harness/core/local_key_value_store.dart';
 import 'package:harness/core/models.dart';
 import 'package:harness/core/project_folder.dart';
 import 'package:harness/state/app_state.dart';
 import 'package:harness/state/new_harness.dart';
+import 'package:harness/state/pane_layout_store.dart';
 import 'package:harness/widgets/new_agent_dialog.dart';
 import 'package:harness/widgets/new_harness_form.dart';
 import 'package:harness/ws/ws_conn.dart';
@@ -192,12 +194,15 @@ class _Daemon extends WsConn {
 }
 
 class _App extends AppNotifier {
-  _App(_Daemon daemon)
+  _App(_Daemon daemon, [LocalKeyValueStore? storage])
     : super(
         config: AppConfig.dev,
         authSession: AuthSession(),
         configStore: null,
         connectionForTest: (_) => daemon,
+        paneLayoutStore: storage == null
+            ? null
+            : PaneLayoutStore(storage: storage),
       );
 
   @override
@@ -207,8 +212,20 @@ class _App extends AppNotifier {
   }) async => '/made/up/project';
 }
 
-_App _app(_Daemon daemon) {
-  final app = _App(daemon)..hasNavigationRail = false;
+/// Its last agent, as a store that answers it late says: [preference] is read.
+class _LateStore implements LocalKeyValueStore {
+  final preference = Completer<String?>();
+  @override
+  Future<String?> read(String key) async =>
+      key == 'new_agent_engine' ? await preference.future : null;
+  @override
+  Future<void> write(String key, String value) async {}
+  @override
+  Future<void> delete(String key) async {}
+}
+
+_App _app(_Daemon daemon, [LocalKeyValueStore? storage]) {
+  final app = _App(daemon, storage)..hasNavigationRail = false;
   app.gitProjectReaderForTest = (_, _) async => {'isGit': false};
   const machine = Machine(
     machineId: 'm',
@@ -270,9 +287,7 @@ Future<void> _openNewAgent(WidgetTester tester, AppNotifier app) async {
   await tester.pumpAndSettle();
   await chooseAgent(tester, 'codex');
   await tester.pumpAndSettle();
-  await tester.ensureVisible(find.byKey(const Key('new-agent-advanced')));
-  await tester.tap(find.byKey(const Key('new-agent-advanced')));
-  await tester.pumpAndSettle();
+  await expandNewAgentAdvanced(tester);
 }
 
 Future<void> _openNewHarness(
@@ -313,29 +328,60 @@ void main() {
   });
   tearDown(() => app.dispose());
 
-  testWidgets('New Harness picks a Codex account by its name', (tester) async {
-    final box = NewHarnessController(
-      app,
-      machineId: 'm',
-      engine: 'codex',
-      folder: '/work',
-    )..useDesktopChoices(true);
-    addTearDown(box.dispose);
-    await _openNewHarness(tester, box);
-    _expectNoFolders();
-    expect(find.text('System default'), findsOneWidget);
-    expect(find.text('Work'), findsOneWidget);
-    expect(box.agentSettingsFor('codex').map((row) => row.title), [
-      'Permissions',
-      'Account',
-    ]);
-    await tester.tap(find.text('Work'));
-    await tester.pumpAndSettle();
-    expect(box.profileLabel, 'Work');
-    await startHarness(tester);
-    await tester.pumpAndSettle();
-    expect(daemon.created.single['codexHome'], _work);
-  });
+  // On this computer, and on another of the person's own, connected: the folder list is that computer's.
+  for (final local in [true, false]) {
+    final where = local ? 'this computer' : 'another computer';
+    testWidgets('New Harness picks a Codex account by its name on $where', (
+      tester,
+    ) async {
+      app.machineStates['m']!.localOnly = local;
+      final box = NewHarnessController(
+        app,
+        machineId: 'm',
+        engine: 'codex',
+        folder: '/work',
+      )..useDesktopChoices(true);
+      addTearDown(box.dispose);
+      await _openNewHarness(tester, box);
+      _expectNoFolders();
+      expect(find.text('System default'), findsOneWidget);
+      expect(find.text('Work'), findsOneWidget);
+      expect(box.agentSettingsFor('codex').map((row) => row.title), [
+        'Permissions',
+        'Account',
+      ]);
+      await tester.tap(find.text('Work'));
+      await tester.pumpAndSettle();
+      expect(box.profileLabel, 'Work');
+      // The closed form names the account, never its folder.
+      _expectNoFolders();
+      expect(find.text('Work'), findsOneWidget);
+      await startHarness(tester);
+      await tester.pumpAndSettle();
+      expect(daemon.created.single['codexHome'], _work);
+    });
+
+    testWidgets('New agent picks a Codex account by its name on $where', (
+      tester,
+    ) async {
+      app.machineStates['m']!.localOnly = local;
+      await _openNewAgent(tester, app);
+      expect(find.text('Account: System default'), findsOneWidget);
+      await tester.ensureVisible(_accountField);
+      await tester.tap(_accountField);
+      await tester.pumpAndSettle();
+      _expectNoFolders();
+      expect(find.text('System default'), findsWidgets);
+      expect(find.text('Work'), findsOneWidget);
+      await tester.tap(find.text('Work'));
+      await tester.pumpAndSettle();
+      _expectNoFolders();
+      expect(find.text('Account: Work'), findsOneWidget);
+      await tester.tap(_create);
+      await tester.pumpAndSettle();
+      expect(daemon.created.single['codexHome'], _work);
+    });
+  }
 
   // A signed-out account looks as the Desktop's account picker shows one (the Models menu's accounts,
   // `SwarmSearchController.modelUseReason`): there, but greyed and not picked, with why: Not signed in.
@@ -646,32 +692,74 @@ void main() {
     expect(box.profileLabel, 'Work');
   });
 
-  testWidgets('New agent picks a Codex account by its name', (tester) async {
-    await _openNewAgent(tester, app);
-    expect(find.text('Account: System default'), findsOneWidget);
-    await tester.ensureVisible(_accountField);
-    await tester.tap(_accountField);
-    await tester.pumpAndSettle();
-    _expectNoFolders();
-    expect(find.text('System default'), findsWidgets);
-    expect(find.text('Work'), findsOneWidget);
-    await tester.tap(find.text('Work'));
-    await tester.pumpAndSettle();
-    expect(find.text('Account: Work'), findsOneWidget);
-    await tester.tap(_create);
-    await tester.pumpAndSettle();
-    expect(daemon.created.single['codexHome'], _work);
-  });
-
   testWidgets('New agent waits for the accounts before it can create', (
     tester,
   ) async {
     daemon.folders = Completer();
     await _openNewAgent(tester, app);
+    final focus = tester
+        .widget<EditableText>(
+          find.descendant(
+            of: find.byKey(const Key('new-agent-task')),
+            matching: find.byType(EditableText),
+          ),
+        )
+        .focusNode;
+    focus.requestFocus();
+    await tester.pump();
+    expect(focus.hasPrimaryFocus, isTrue);
     expect(tester.widget<FilledButton>(_create).onPressed, isNull);
     daemon.folders!.complete();
     await tester.pumpAndSettle();
     expect(tester.widget<FilledButton>(_create).onPressed, isNotNull);
+    expect(
+      focus.hasPrimaryFocus,
+      isTrue,
+      reason: 'A late account lookup must not steal keyboard focus',
+    );
+  });
+
+  // The last agent read late, and the same as the one shown, leaves the accounts as they are: Create waits on nothing.
+  testWidgets('a late identical agent preference keeps Create usable', (
+    tester,
+  ) async {
+    final store = _LateStore();
+    final late = _app(daemon, store);
+    addTearDown(late.dispose);
+    late.machineStates['m']!.engines.replace(const [
+      EngineAvailability(
+        engine: 'codex',
+        installed: true,
+        supportsCodexHome: true,
+      ),
+    ]);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () => showNewAgentDialog(
+                context,
+                late,
+                'm',
+                source: 'machine_row',
+                initialFolder: '/work',
+              ),
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<FilledButton>(_create).onPressed, isNotNull);
+    store.preference.complete('codex');
+    await tester.pumpAndSettle();
+    expect(tester.widget<FilledButton>(_create).onPressed, isNotNull);
+    await tester.tap(_create);
+    await tester.pumpAndSettle();
+    expect(daemon.created.single['engine'], 'codex');
   });
 
   testWidgets('New agent keeps System default when picked, settings hidden', (
