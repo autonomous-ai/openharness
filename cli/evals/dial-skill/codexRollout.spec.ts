@@ -700,7 +700,7 @@ describe('rolloutFault', () => {
 describe('readExec', () => {
   const events = (...all: object[]) => textOf(all as Line[])
   const error = (message: string) => ({ type: 'item.completed', item: { id: 'item_0', type: 'error', message } })
-  const NONE = { served: null, error: null, limited: false, rejected: false, unknown: false }
+  const NONE = { served: null, error: null, limited: false, rejected: false, offline: false, unknown: false }
 
   it('reads the thread and the end', () => {
     expect(readExec(EXEC_1)).toEqual({ ...NONE, thread: 'id-1', completed: true })
@@ -775,8 +775,17 @@ describe('readExec', () => {
     'Access blocked by Cloudflare. This usually happens when connecting from a restricted region (status 403 Forbidden), url: https://chatgpt.com/backend-api/codex/responses',
     'exceeded retry limit, last status: 429 Too Many Requests, request id: x', 'rate limit exceeded: slow down', 'budget reached', 'turn failed', 'stream closed',
     'quince marmalade', '',
+    // Codex's other ends of its routing discovery: a lost network is not what they say.
+    'workspace routing discovery cancelled', 'workspace routing discovery unauthorized (401)',
   ]
+  // 0.172.0's own texts for a service it could not reach: the network was away.
+  const OFFLINE = ['workspace routing discovery failed', 'workspace routing discovery timed out']
   const turnFailed = (message: string) => ({ type: 'turn.failed', error: { message } })
+
+  it.each(OFFLINE)('a run that ended because the network was away is offline, not unknown: %s', (message) => {
+    expect(readExec(events(turnFailed(message)))).toEqual({ ...NONE, thread: null, error: message, offline: true, completed: false })
+    expect(readExec(events({ type: 'error', message }))).toEqual({ ...NONE, thread: null, error: message, offline: true, completed: false })
+  })
 
   it.each(UNKNOWN)('a run that ended in an error whose words are none of the known is unknown: %s', (message) => {
     expect(readExec(events(turnFailed(message)))).toEqual({ ...NONE, thread: null, error: message, unknown: true, completed: false })
@@ -805,7 +814,7 @@ describe('readExec', () => {
 
   // codex-rs/core/src/responses_retry.rs at rust-v0.172.0: an error it tries again after is said too, with the server's words, a
   // 401's or a rate limit's among them. The turn that went on to its end is whole, and Codex ends with 0.
-  it.each([...LIMITS, ...REJECTS, ...UNKNOWN])('a whole run got over what its errors said: %s', (message) => {
+  it.each([...LIMITS, ...REJECTS, ...OFFLINE, ...UNKNOWN])('a whole run got over what its errors said: %s', (message) => {
     for (const said of [message, `Reconnecting... 2/5 (${message})`]) {
       expect(readExec(events({ type: 'error', message: said }, { type: 'turn.completed', usage: {} }))).toEqual({ ...NONE, thread: null, error: said, completed: true })
     }

@@ -142,17 +142,20 @@ describe('a climb flow\'s rows', () => {
     expect(pendingOf([], errors, ['a.claude'], 1)).toEqual([{ id: 'a.claude', reps: [0] }])
   })
 
-  // lib/codexExec.ts writes other_codex when another Codex ran beside the run or held its start; the runner marks an error
-  // row unstarted when turn 1 never had its exec line. Neither is the case failing, so neither spends its retries.
-  it('keeps running a case-rep another Codex cut, or that never started', () => {
+  // lib/codexExec.ts writes other_codex when another Codex ran beside the run or held its start, and offline when the
+  // network was away; the runner marks an error row unstarted when turn 1 never had its exec line. None is the case
+  // failing, so none spends its retries.
+  it('keeps running a case-rep another Codex cut, an outage ended, or that never started', () => {
     const errors = [
       ...Array.from({ length: 3 }, () => errorRow('a.codex.crowd', 0, 'other_codex')),
       ...Array.from({ length: 3 }, () => ({ ...errorRow('b.codex.crowd', 0, 'timeout'), unstarted: true })),
+      ...Array.from({ length: 3 }, () => errorRow('c.codex.crowd', 0, 'offline')),
     ]
 
-    expect(pendingOf([], errors, ['a.codex', 'b.codex'], 1)).toEqual([
+    expect(pendingOf([], errors, ['a.codex', 'b.codex', 'c.codex'], 1)).toEqual([
       { id: 'a.codex', reps: [0] },
       { id: 'b.codex', reps: [0] },
+      { id: 'c.codex', reps: [0] },
     ])
   })
 

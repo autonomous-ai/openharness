@@ -452,7 +452,9 @@ export class CodexRunner {
     // It may be the account's or the login's, so no other case starts: an error that is not known, or an end with no word of why,
     // whoever made it. A run that was cut has no end of its own.
     if (!read.completed && !ended.timedOut && !unlisted) {
-      tell(read.unknown ? read.error!.replace(/\s+/g, ' ') : ended.err)
+      tell(read.unknown || read.offline ? read.error!.replace(/\s+/g, ' ') : ended.err)
+      // A network that was away comes back in minutes, so the climb waits those and runs the case again.
+      if (read.offline) throw stop(3, 'Codex could not reach its service', 'offline')
       throw stop(3, 'Codex ended in an error that is not known', 'unknown_error')
     }
     if (ended.unswept && !unlisted) throw failed(UNSWEPT, 'error', run, 'unswept')
