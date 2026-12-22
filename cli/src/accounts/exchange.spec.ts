@@ -753,6 +753,7 @@ describe('what crosses between computers', () => {
       engines.flatMap((engine) => Array.from({ length: count }, (_, i) => make(engine, i)))
     await studio.store.hear(each(SHARED_MAX, (engine, i) => record(keyOf(i), {
       engine, name: { value: 'ế'.repeat(64), at: NOW }, place: { value: NOW + i + 0.5, at: NOW }, number: { value: i + 1, at: NOW },
+      paused: { value: false, at: NOW },
     })), now)
     await studio.store.cool(each(32, (engine, i) => cooldown(keyOf(i), { engine, window: 'model', model: 'Opus', ended: NOW })), now)
     studio.signed = each(32, (engine, i) => ({ engine, key: keyOf(i), windows: [
@@ -761,6 +762,8 @@ describe('what crosses between computers', () => {
     ] }))
     const answer = await studio.exchange.take({})
     expect([answer.cooldowns.length, answer.shared.length, answer.accounts!.length]).toEqual([64, 128, 64])
+    // A Pause on each record took it from 89.6 KB to 95.2 KB (#5904).
+    expect(answer.shared.every((each) => each.paused)).toBe(true)
     expect(Buffer.byteLength(JSON.stringify(answer))).toBeLessThan(100_000)
   })
 })
