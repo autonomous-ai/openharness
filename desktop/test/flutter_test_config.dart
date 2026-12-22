@@ -42,6 +42,9 @@ Future<void> testExecutable(FutureOr<void> Function() testMain) async {
     Platform.environment,
   );
   IOOverrides.global = guard;
+  // A refusal the code caught fails the test all the same; one after the last test, the file.
+  tearDown(expectNothingRefused);
+  tearDownAll(expectNothingRefused);
   tearDownAll(() => home.delete(recursive: true));
   await testMain();
 }

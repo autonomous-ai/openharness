@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
 /// Refuses to make a [File], [Directory] or [Link] in the real home of whoever runs the tests:
@@ -40,6 +41,9 @@ base class RealHomeGuard extends IOOverrides {
     final full = p.normalize(p.absolute(path));
     bool inside(String root) => p.equals(root, full) || p.isWithin(root, full);
     if (_realHomes.any(inside) && !_allowed.any(inside)) {
+      // Kept as well as thrown: code may catch it (a read that falls back to nothing), and the test
+      // must fail all the same.
+      _refused.add(full);
       throw StateError(
         'A test reached the real home: $full. '
         "Use the test's own home or a temp folder, or inject a store.",
@@ -47,6 +51,22 @@ base class RealHomeGuard extends IOOverrides {
     }
     return path;
   }
+}
+
+/// Each path a [RealHomeGuard] refused since [expectNothingRefused] last looked.
+final List<String> _refused = [];
+
+/// Fails the running test when a [RealHomeGuard] refused a path since it last looked, naming each,
+/// and forgets them, so the next test starts with none. `flutter_test_config.dart` runs it after
+/// every test: the refusal only throws, and a `catch (_)` on its way drops it.
+void expectNothingRefused() {
+  if (_refused.isEmpty) return;
+  final paths = _refused.toSet().join(', ');
+  _refused.clear();
+  fail(
+    'A test reached the real home, and the code caught the refusal: $paths. '
+    "Use the test's own home or a temp folder, or inject a store.",
+  );
 }
 
 /// The real home of whoever runs the tests: read from this process's environment, which a test

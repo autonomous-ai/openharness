@@ -44,6 +44,7 @@ void main() {
     expect(() => File(state), refused);
     expect(() => Directory(state), refused);
     expect(() => Link(state), refused);
+    expect(expectNothingRefused, throwsA(isA<TestFailure>()));
   });
 
   test('a refusal the code catches fails the test all the same', () {
@@ -84,6 +85,7 @@ void main() {
       'to the guard',
       () => homeInTemp(() async {
         expect(() => RealHomeGuard().createFile(state), throwsStateError);
+        expect(expectNothingRefused, throwsA(isA<TestFailure>()));
       }),
     );
 
