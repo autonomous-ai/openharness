@@ -6,10 +6,11 @@ import 'package:path/path.dart' as p;
 
 /// Refuses to make a [File], [Directory] or [Link] in the real home of whoever runs the tests, or
 /// in another folder of theirs ([personalFolders]: one kept off the home holds as much), or one of
-/// their files kept off the home ([personalFiles]: a credential, a store), exactly: it holds
-/// their sign-in and keys (`~/.harness/desktop-app-v2/state.json`), which a test once overwrote
-/// (#5923). `useTestHome` (`test_home.dart`) installs it for every test file as
-/// [IOOverrides.global]; a test's own [IOOverrides] subclass extends it to keep it.
+/// their files kept off the home ([personalFiles]: a credential, a store) with its siblings named
+/// after it (a journal, a temp file): it holds their sign-in and keys
+/// (`~/.harness/desktop-app-v2/state.json`), which a test once overwrote (#5923). `useTestHome`
+/// (`test_home.dart`) installs it for every test file as [IOOverrides.global]; a test's own
+/// [IOOverrides] subclass extends it to keep it.
 ///
 /// It sees where this isolate makes one, as written, and no more:
 /// * not another isolate, which loses the test home as well: [IOOverrides.global] and
@@ -56,9 +57,17 @@ base class RealHomeGuard extends IOOverrides {
   String _checked(String path) {
     final full = p.normalize(p.absolute(path));
     bool inside(String root) => p.equals(root, full) || p.isWithin(root, full);
+    // A file with its siblings named after it: SQLite's `-wal`, `-shm` and `-journal`, an atomic
+    // write's temp file. Windows names a file in any case.
+    String named(String path) =>
+        Platform.isWindows ? p.basename(path).toLowerCase() : p.basename(path);
     // Folder by folder, so what one needs never lets another through.
     final reached =
-        _files.any((file) => p.equals(file, full)) ||
+        _files.any(
+          (file) =>
+              p.equals(p.dirname(file), p.dirname(full)) &&
+              named(full).startsWith(named(file)),
+        ) ||
         _folders.any(
           (folder) =>
               inside(folder) &&
