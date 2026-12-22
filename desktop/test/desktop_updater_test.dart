@@ -15,6 +15,7 @@ import 'package:harness/update/tauri_signature.dart';
 import 'package:harness/update/update_signature.dart';
 import 'package:path/path.dart' as p;
 
+import 'support/real_home_guard.dart';
 import 'support/tauri_test_signer.dart';
 
 Future<String> _sha256Hex(List<int> bytes) async {
@@ -934,6 +935,32 @@ void main() {
       ),
       isNull,
     );
+  });
+
+  test('currentBundlePath walks the path alone, making no file or folder', () {
+    // A stand-in for a home holding the Flutter SDK, as on a machine with its checkouts under the
+    // home: the walk up from the tester passes the SDK's parent, which the guard refuses (#5923).
+    final person = p.join(Directory.systemTemp.path, 'person');
+    final tester = p.join(
+      person,
+      'harnesses',
+      'flutter',
+      'bin',
+      'cache',
+      'artifacts',
+      'engine',
+      'darwin-x64',
+      'flutter_tester',
+    );
+    final bundle = IOOverrides.runWithIOOverrides(
+      () => currentBundlePath(
+        isWindows: false,
+        isLinux: false,
+        executablePath: tester,
+      ),
+      RealHomeGuard(environment: {'HOME': person}),
+    );
+    expect(bundle, isNull);
   });
 
   test(

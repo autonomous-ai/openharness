@@ -3533,6 +3533,80 @@ static void test_tabs_pages(void)
     CHECK(max_feed_tabs_turn(&s_feed, -1) && !max_feed_tabs_turn(&s_feed, -1));
 }
 
+// ---- following the computer's focus (#5959) ------------------------------------------------------------------------
+
+// The pane focused in Tim: its agent's page, from the Overview or another page, as the Pro's pod_ui_focus. Nothing goes
+// back to the computer (the feed has no send).
+static void test_focus_opens_the_page(void)
+{
+    fresh();
+    CHECK(max_feed_focus(&s_feed, "b", 2000) && agent_page("b"));
+    CHECK(max_feed_focus(&s_feed, "c", 2100) && agent_page("c"));
+    CHECK(s_feed.frozen_n == 3);
+    CHECK(!max_feed_focus(&s_feed, "c", 2200) && agent_page("c"));   // already there: no change
+    CHECK(!max_feed_focus(&s_feed, "", 2300) && !max_feed_focus(&s_feed, NULL, 2300) && agent_page("c"));
+}
+
+// The person is driving: a finger down, or a touch within MAX_FOLLOW_QUIET_MS, drops the focus (not kept for later).
+static void test_focus_waits_for_the_hand(void)
+{
+    fresh();
+    max_feed_touch(&s_feed, true, 2000);
+    CHECK(!max_feed_focus(&s_feed, "b", 2100) && screen().kind == MAX_SCREEN_OVERVIEW);
+    max_feed_touch(&s_feed, false, 2200);
+    CHECK(!max_feed_focus(&s_feed, "b", 2200 + MAX_FOLLOW_QUIET_MS - 1) && screen().kind == MAX_SCREEN_OVERVIEW);
+    CHECK(max_feed_focus(&s_feed, "b", 2200 + MAX_FOLLOW_QUIET_MS) && agent_page("b"));
+}
+
+// A card, Talk and the update keep the glass: the focus is dropped under them.
+static void test_focus_not_over_a_card_talk_or_update(void)
+{
+    card_short();
+    CHECK(!max_feed_focus(&s_feed, "a3", T_TAKE + 5000) && card_up() && !s_feed.page_open);
+    fresh();
+    CHECK(max_feed_open(&s_feed, "a"));
+    CHECK(max_talk_start(&s_feed.talk, agent("a"), false, 2000) == MAX_TALK_DO_BEGIN);
+    CHECK(!max_feed_focus(&s_feed, "b", 2100) && !strcmp(s_feed.page_agent, "a"));
+    fresh();
+    max_feed_update_begin(&s_feed, "0.1.4");
+    CHECK(!max_feed_focus(&s_feed, "b", 2000) && !s_feed.page_open);
+}
+
+// The computer's focus wins over the Max's own tab pick: an agent outside the picked tab drops the pick, and its page
+// opens in the window's list. One inside it opens in the tab's list, the pick kept.
+static void test_focus_over_a_tab_pick(void)
+{
+    two_tabs();
+    CHECK(max_feed_apps_open(&s_feed) && max_feed_apps_pick(&s_feed, POD_APP_HARNESS) && max_feed_tabs_pick(&s_feed, "t2"));
+    CHECK(max_feed_focus(&s_feed, "e", 2000) && agent_page("e") && !strcmp(s_feed.tab, "t2"));
+    CHECK(max_feed_focus(&s_feed, "a", 2100) && agent_page("a") && !s_feed.tab[0]);
+    max_feed_back(&s_feed);
+    CHECK(screen().kind == MAX_SCREEN_OVERVIEW && screen().agents == 3 && !screen().column_tabs);
+}
+
+// An agent the Max does not hold yet: kept for MAX_FOLLOW_PENDING_MS and opened when the list brings it; later, dropped.
+static void test_focus_waits_for_the_agent(void)
+{
+    fresh();
+    CHECK(!max_feed_focus(&s_feed, "d", 2000) && !s_feed.page_open);
+    static const char *const four[] = {"a", "b", "c", "d"};
+    listed(four, 4, 2000 + MAX_FOLLOW_PENDING_MS - 1);
+    CHECK(agent_page("d"));
+    fresh();
+    CHECK(!max_feed_focus(&s_feed, "d", 2000));
+    listed(four, 4, 2000 + MAX_FOLLOW_PENDING_MS + 1);
+    CHECK(!s_feed.page_open);
+    // A link drop forgets it, and an unlinked Max follows nothing.
+    fresh();
+    CHECK(!max_feed_focus(&s_feed, "d", 2000));
+    max_feed_link(&s_feed, false);
+    max_feed_link(&s_feed, true);
+    listed(four, 4, 2100);
+    CHECK(!s_feed.page_open);
+    max_feed_link(&s_feed, false);
+    CHECK(!max_feed_focus(&s_feed, "a", 2200) && !s_feed.page_open);
+}
+
 int main(void)
 {
     test_agents();
@@ -3700,6 +3774,11 @@ int main(void)
     test_tabs_page_and_bell();
     test_tabs_picker_closes();
     test_tabs_pages();
+    test_focus_opens_the_page();
+    test_focus_waits_for_the_hand();
+    test_focus_not_over_a_card_talk_or_update();
+    test_focus_over_a_tab_pick();
+    test_focus_waits_for_the_agent();
     printf("test_max_feed: %d checks passed\n", checks);
     return 0;
 }
