@@ -365,6 +365,50 @@ void main() {
     await close(tester, rig);
   });
 
+  testWidgets('Sign in to Team on Mac Studio is the Desktop row, whole on a '
+      'small phone at the largest text', (tester) async {
+    final rig = await phone(
+      tester,
+      first: studio()
+        ..notHere['claude'] = [
+          {
+            'key': 'team',
+            'number': 2,
+            'name': 'Team',
+            'computers': ['n'],
+          },
+        ],
+    );
+    setPhone(tester, smallPhone);
+    await tester.pumpWidget(
+      phoneApp(
+        textScale: textScales.last,
+        Scaffold(body: SettingsPage(notifier: rig.app)),
+      ),
+    );
+    await frames(tester);
+    await tapInView(tester, find.text('Accounts'));
+    await frames(tester);
+    final team = underEngine(
+      'm',
+      'claude',
+      find.ancestor(
+        of: find.widgetWithText(OutlinedButton, 'Sign in'),
+        matching: find.byType(SettingsRow),
+      ),
+    ).last;
+    await tester.ensureVisible(team);
+    await frames(tester);
+    final row = tester.widget<SettingsRow>(team);
+    expect((row.title, row.detail), ('Team', 'Sign in to Team on Mac Studio'));
+    for (final line in tester.renderObjectList<RenderParagraph>(
+      find.descendant(of: team, matching: find.byType(RichText)),
+    )) {
+      expect(line.didExceedMaxLines, isFalse, reason: line.text.toPlainText());
+    }
+    await close(tester, rig);
+  });
+
   testWidgets('the footer is gone', (tester) async {
     final rig = await phone(tester);
     await openAccounts(tester, rig.app);
