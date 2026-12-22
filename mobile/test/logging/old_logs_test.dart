@@ -163,6 +163,21 @@ void main() {
     expect(outside.readAsStringSync(), 'code=$_code\n');
   }, skip: Platform.isWindows ? 'a link needs rights on Windows' : false);
 
+  test('a link in a temp\'s place is removed, not written through', () async {
+    // A link to nothing: the pass's copy of errors.log would land where it
+    // points, outside the logs, unmasked.
+    final outside = File('${dir.path}/outside.txt');
+    final temp = Link('${errors.path}.masking')..createSync(outside.path);
+    errors.writeAsStringSync('code=$_code\n');
+
+    await pass();
+
+    expect(outside.existsSync(), isFalse);
+    expect(FileSystemEntity.isLinkSync(temp.path), isFalse);
+    expect(errors.readAsStringSync(), isNot(contains(_code)));
+    expect(marker.existsSync(), isTrue);
+  }, skip: Platform.isWindows ? 'a link needs rights on Windows' : false);
+
   test('no logs at all: nothing to do, and done', () async {
     logs.deleteSync();
     await pass();
