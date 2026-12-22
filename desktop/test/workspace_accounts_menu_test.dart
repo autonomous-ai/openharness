@@ -95,6 +95,9 @@ class _Daemon extends WsConn {
   String? refuse;
   Completer<void>? hold;
 
+  /// Its Move all, as `moving` says it (#5820).
+  _Json? moving;
+
   @override
   bool get isReady => true;
 
@@ -120,6 +123,15 @@ class _Daemon extends WsConn {
           {...each, 'inUse': each['id'] == payload['id']},
       ];
     }
+    if (payload['action'] == 'move') {
+      moving = {
+        'moveId': payload['moveId'],
+        'to': payload['id'],
+        'left': 2,
+        'moved': <String>[],
+        'stayed': <Object?>[],
+      };
+    }
     return {
       'engines': [
         for (final (engine, accounts) in [('claude', claude), ('codex', codex)])
@@ -132,6 +144,7 @@ class _Daemon extends WsConn {
                 orElse: () => accounts.first,
               )['id'],
               'notHere': engine == 'claude' ? notHere : const <Object?>[],
+              if (engine == 'claude') 'moving': ?moving,
             },
       ],
     };
@@ -1201,4 +1214,61 @@ void main() {
       semantics.dispose();
     });
   });
+
+  testWidgets(
+    'with agents running on other accounts, a pick asks first: New only, or Move all as well (#5820)',
+    (tester) async {
+      final studio = _Daemon(
+        'studio',
+        claude: [
+          {
+            ..._account('default', inUse: true, usage: [_read(73)]),
+            'agents': ['a1', 'a2'],
+          },
+          {
+            ..._account('work', number: 1, name: 'Work', usage: [_read(4)]),
+            'agents': <String>[],
+          },
+        ],
+      );
+      final f = _Fixture(tester, [studio]);
+      await f.show();
+      await f.tap(f.control('claude'));
+      await f.tap(f.says('Use Work on this machine'));
+      expect(find.text('Use Work on studio'), findsOneWidget);
+      expect(find.text('4% used · resets in 3h 11m'), findsWidgets);
+      await f.tap(find.text('New only'));
+      expect(
+        studio.asked
+            .where((each) => each['type'] == 'accounts_update')
+            .map((each) => each['action']),
+        ['use'],
+      );
+
+      if (f.menu.evaluate().isEmpty) await f.tap(f.control('claude'));
+      await f.tap(f.says('Use System default on this machine'));
+      // Work has none on it: nothing to ask.
+      expect(find.text('Use System default on studio'), findsNothing);
+      if (f.menu.evaluate().isEmpty) await f.tap(f.control('claude'));
+      studio.claude = [
+        {
+          ...studio.claude![0],
+          'agents': ['a1', 'a2'],
+        },
+        {...studio.claude![1]},
+      ];
+      await f.tap(f.says('Use Work on this machine'));
+      await f.tap(find.text('Move all'));
+      expect(
+        studio.asked
+            .where((each) => each['type'] == 'accounts_update')
+            .map((each) => each['action']),
+        ['use', 'use', 'use', 'move'],
+      );
+      if (f.menu.evaluate().isEmpty) await f.tap(f.control('claude'));
+      expect(f.says('Moving · 2 left'), findsOneWidget);
+      await f.tap(find.descendant(of: f.menu, matching: find.text('Stop')));
+      expect(studio.asked.last, containsPair('action', 'stop'));
+    },
+  );
 }

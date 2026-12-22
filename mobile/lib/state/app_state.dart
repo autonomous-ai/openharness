@@ -6360,6 +6360,8 @@ class AppNotifier extends ChangeNotifier {
     },
     nameOf: (machineId) =>
         stateOf(machineId)?.machine.displayName ?? 'This computer',
+    agentWorking: (machineId, agentId) =>
+        stateOf(machineId)?.processingAgentIds.contains(agentId) ?? false,
     computers: () => accountsMachines.map((each) => each.machine.machineId),
     agentName: (machineId, agentId) =>
         stateOf(machineId)?.agents

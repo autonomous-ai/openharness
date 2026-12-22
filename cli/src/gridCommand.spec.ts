@@ -881,11 +881,14 @@ describe('harness grid env', () => {
     const root = tempRoot()
     seedSession(root)
 
-    for (const args of [['grid', 'env'], ['grid', 'env', '--help']]) {
-      const result = await run(root, args, 'http://127.0.0.1:1')
-      expect(result.status).toBe(2)
-      expect(result.stderr).toContain('Usage: harness grid env <grid>')
-    }
+    const result = await run(root, ['grid', 'env'], 'http://127.0.0.1:1')
+    expect(result.status).toBe(2)
+    expect(result.stderr).toContain('Usage: harness grid env <grid>')
+    // Help is the general usage's, before any command runs (lib/helpAsked.ts, #5974).
+    const help = await run(root, ['grid', 'env', '--help'], 'http://127.0.0.1:1')
+    expect(help.status).toBe(0)
+    expect(help.stdout).toContain('harness grid env <grid>')
+    expect(existsSync(recordFile(root))).toBe(false)
   }, 20_000)
 })
 
