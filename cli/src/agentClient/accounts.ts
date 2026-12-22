@@ -193,6 +193,9 @@ function windowIn(value: unknown): LabelledWindow | null {
 function accountIn(value: unknown, agentId?: string): LabelledAccount | null {
   const its = fields(value), label = labelIn(its.label), limited = fields(its.limited), ends = time(limited.until)
   if (label === null) return null
+  // Another machine's words: on one line, and no longer than a line its service writes. Cleaned before it is judged, so
+  // one of control characters alone leaves the plain words.
+  const unknownLine = its.state === 'unknown' && typeof its.unknownLine === 'string' ? its.unknownLine.replace(/\p{Cc}+/gu, ' ').trim() : ''
   return {
     label, state: STATES.has(its.state) ? its.state as LabelledAccount['state'] : 'unknown',
     fiveHour: windowIn(its.fiveHour), week: windowIn(its.week), readAt: time(its.readAt),
@@ -204,9 +207,7 @@ function accountIn(value: unknown, agentId?: string): LabelledAccount | null {
     agents: arrayIn(its.agents).filter((name) => typeof name === 'string').slice(0, AGENTS_MAX).map((name) => name.replace(/\p{Cc}+/gu, ' ')),
     moreAgents: positive(its.moreAgents) ?? 0, newAgents: its.newAgents === true, yours: agentId !== undefined && its.yours === true,
     ...(its.paused === true ? { paused: true as const } : {}),
-    // Another machine's words: on one line, and no longer than a line its service writes.
-    ...(its.state === 'unknown' && typeof its.unknownLine === 'string' && its.unknownLine.trim()
-      ? { unknownLine: clip(its.unknownLine.replace(/\p{Cc}+/gu, ' ').trim(), UNKNOWN_LINE_MAX) } : {}),
+    ...(unknownLine ? { unknownLine: clip(unknownLine, UNKNOWN_LINE_MAX) } : {}),
   }
 }
 const arrayIn = (value: unknown): unknown[] => Array.isArray(value) ? value : []
