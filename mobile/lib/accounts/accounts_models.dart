@@ -202,6 +202,7 @@ class AccountChoice {
     this.to,
     this.isNaming = false,
     this.codex = false,
+    this.signsIn = false,
     this.busy = false,
     this.error,
   });
@@ -220,7 +221,7 @@ class AccountChoice {
   final bool codex;
 
   /// Somebody has to sign in to [to] at its computer before anything can switch to it.
-  bool get signsIn => state.why == SwitchWhy.signedOut;
+  final bool signsIn;
 
   /// An answer is on its way, or the agent has not said yet what came of it.
   final bool busy;

@@ -1082,6 +1082,8 @@ class WsConn {
       // Nor whose, or what it is called.
       case 'accounts_update':
         return '{engine: ${payload['engine']}, action: ${payload['action']}}';
+      case 'accounts_remove':
+        return '{id: <redacted>}';
     }
     return summariseForLog(payload);
   }

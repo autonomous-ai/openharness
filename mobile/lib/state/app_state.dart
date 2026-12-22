@@ -6358,6 +6358,11 @@ class AppNotifier extends ChangeNotifier {
     nameOf: (machineId) =>
         stateOf(machineId)?.machine.displayName ?? 'This computer',
     computers: () => accountsMachines.map((each) => each.machine.machineId),
+    agentName: (machineId, agentId) =>
+        stateOf(machineId)?.agents
+            .where((each) => each.id == agentId)
+            .firstOrNull
+            ?.displayName,
   )..addListener(notifyListeners);
 
   /// The person's own computers that this phone is let in to, whose accounts they may see.
