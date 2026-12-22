@@ -289,21 +289,38 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
    * state, then the old record goes. Run before accounts.json is saved with the new ids, which is what commits it: until
    * then every look finds the old ids again and does what is left, each step done already a no-op. So a process that stops
    * midway, or two that look at once, end as one that did it all, and a stop after that save leaves nothing behind.
+   *
+   * A step that fails is logged and left, and the ids move all the same: a failed look would fail again at every look,
+   * and the accounts would have no list. What is left costs little: an account whose record stays behind takes its files
+   * for its own (setup.ts), and a switch of the last day may not find its account. A record not copied is not dropped.
    */
   async function moved(moves: ReadonlyMap<string, string>): Promise<void> {
     if (!moves.size) return
-    for (const [from, to] of moves) await copySetupRecord(dataDir, from, to)
-    const next = structuredClone(state.read())
-    const naming: { account?: string | null; from?: string; to?: string }[] = [...next.switches, ...next.events]
-    for (const each of naming) {
-      for (const field of ['account', 'from', 'to'] as const) {
-        const was = each[field]
-        if (was) each[field] = moves.get(was) ?? was
-      }
+    const left = new Set<string>()
+    for (const [from, to] of moves) {
+      await copySetupRecord(dataDir, from, to).catch((error: unknown) => {
+        left.add(from)
+        console.log(`[accounts] setup record not moved · ${errorKind(error)}`)
+      })
     }
-    // Not through change(): this runs in one, and the store's one line of writes would wait for itself.
-    await state.save(next)
-    for (const from of moves.keys()) await dropSetupRecord(dataDir, from)
+    try {
+      const next = structuredClone(state.read())
+      const naming: { account?: string | null; from?: string; to?: string }[] = [...next.switches, ...next.events]
+      for (const each of naming) {
+        for (const field of ['account', 'from', 'to'] as const) {
+          const was = each[field]
+          if (was) each[field] = moves.get(was) ?? was
+        }
+      }
+      // Not through change(): this runs in one, and the store's one line of writes would wait for itself.
+      await state.save(next)
+    } catch (error) {
+      console.log(`[accounts] switches and events not moved · ${errorKind(error)}`)
+    }
+    for (const from of moves.keys()) {
+      if (left.has(from)) continue
+      await dropSetupRecord(dataDir, from).catch((error: unknown) => console.log(`[accounts] setup record not dropped · ${errorKind(error)}`))
+    }
     console.log(`[accounts] account ids moved · ${moves.size}`)
   }
 
