@@ -187,6 +187,14 @@ void main() {
         'CLAUDE_CONFIG_DIR',
         'CLAUDE_PROJECTS_DIR',
         'XDG_RUNTIME_DIR',
+        'CURSOR_HOME',
+        'HERMES_HOME',
+        'GROK_HOME',
+        'COMMANDCODE_HOME',
+        'PI_HOME',
+        'OPENCLAW_HOME',
+        'HARNESS_SKILLS_DIR',
+        'TMUX_PASTE_DIR',
       ];
       final environment = testHomeEnvironment(home, {
         'HOME': person,
