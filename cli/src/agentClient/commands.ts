@@ -27,7 +27,7 @@ import { machineListCachePath } from '../device/machineList.js'
 import { readAuthSession } from '../lib/authSession.js'
 import { dialogLine, isPersonDialog } from '../cable/dialogLines.js'
 import type { PersonDialog } from '../engines/facets/screen.js'
-import { accountsFollowed, asksForNext, clockOf, eventFields, eventSaid, FRESH_ANSWER_MS, limitEnd, restOf, waitedSaid, waitEnds, watchedAccount, type Accounts, type Happened, type LimitEnd } from './accountEvents.js'
+import { accountsFollowed, asksForNext, clockOf, eventFields, eventSaid, limitEnd, restOf, waitedSaid, waitEnds, watchedAccount, type Accounts, type Happened, type LimitEnd } from './accountEvents.js'
 import { switchesAgents } from '../accounts/shared.js'
 import { accountOption, CODEX_STAYS, optioned, startOn, thereOf } from './switch.js'
 import { accountLines, accountOf, agentAccounts, isOnAnother, nextAccountOf, shownOf, type AgentAccount } from './agentAccounts.js'
@@ -1729,8 +1729,9 @@ export function waitCommand(argv: readonly string[], deps: ClientDeps = {}): Pro
       const settled = new Map<Target, Settled>()
       /** Those that ended at their account's limit. */
       const atLimit = new Map<Target, LimitEnd>()
-      /** Those that ended while their machine gave no answer for their account: whether at a limit isn't known (#5964). */
-      const unanswered = new Set<Target>()
+      /** Those that ended while their machine gave no answer for their account, with what it was told of that last: whether it is at
+       *  a limit isn't known (#5964). */
+      const unanswered = new Map<Target, ReturnType<Accounts['now']>>()
       /** Looked at last as working by the daemon's word: its next change, whatever it is, is pushed. */
       const pushedNext = new Set<Target>()
       const sawWorking = new Set<Target>()
@@ -1816,11 +1817,10 @@ export function waitCommand(argv: readonly string[], deps: ClientDeps = {}): Pro
         // No answer is not "no limit": it ends on what was told last, and says that its machine didn't answer.
         const known = accounts.now(t), fresh = await accounts.fresh(t), rest = rests.get(t) ?? restOf(s.now)
         const its = fresh === 'unanswered' ? known : fresh
-        // Only where a limit would have changed its end: a stopped or failed one ends so whatever its account.
-        if (fresh === 'unanswered' && (looked === 'idle' || looked === 'needs-input' || looked === 'limit')) unanswered.add(t)
-        else unanswered.delete(t)
         rests.set(t, rest)
         const end = waitEnds(looked, its, rest.for(its))
+        // Only where it ends, and where a limit would have changed its end: a stopped or failed one ends so whatever its account.
+        if (fresh === 'unanswered' && end && (looked === 'idle' || looked === 'needs-input' || looked === 'limit')) unanswered.set(t, its)
         if (end !== 'limit') {
           // On its way to another account, it is looked at as if for the first time once it is there.
           if (!end) { pushedNext.delete(t); idle.delete(t) }
@@ -1882,7 +1882,8 @@ export function waitCommand(argv: readonly string[], deps: ClientDeps = {}): Pro
           const named = namedStateOf(t.frame)?.sentence
           // Its launch failed on its machine: why, and exit 1. A cloud harness's failure is its maker's.
           const failure = settled.get(t) === 'failed' && t.frame.location !== 'cloud' ? failureOf(t.frame) : undefined
-          const its = accounts.now(t), waited = waitedSaid(its, accounts.news(t), engineName(t.frame.engine ?? ''))
+          // One its machine didn't answer for is said as it ended: on what it was told last.
+          const its = unanswered.has(t) ? unanswered.get(t) ?? null : accounts.now(t), waited = waitedSaid(its, accounts.news(t), engineName(t.frame.engine ?? ''))
           told.set(t.frame.id, waited.lines)
           return { name: t.frame.name ?? t.frame.id.slice(0, 8), id: t.frame.id, state: settled.get(t)!, ...(cloud ? { cloud } : {}), ...(running ? { backgroundCommands: running } : {}),
             ...(named ? { namedState: named } : {}), ...(failure ? { failure } : {}), ...unanswered.has(t) ? { accountUnknown: true as const } : {},
@@ -1934,7 +1935,7 @@ export function waitCommand(argv: readonly string[], deps: ClientDeps = {}): Pro
       for (const r of results) {
         if (!r.accountUnknown) continue
         const read = step(s.env, 'show', onAway(addressOf({ machineId: '', agentId: r.id, name: r.name, engine: '' }), away))
-        s.err(`${r.name}: its machine did not say in ${FRESH_ANSWER_MS / 1000} s whether it is at a usage limit; read it: ${read}`)
+        s.err(`${r.name}: its machine did not say whether it is at a usage limit; read it: ${read}`)
       }
       const states = results.map((r) => r.state)
       // A harness its machine refused and a failed cloud harness keep 4, which clients already read. One whose account its machine

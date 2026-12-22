@@ -32,7 +32,7 @@ const MORE_MS = 3_000
  *  ends a wait or says what a watch saw. Past the service's own wait for a stop being worked (accounts/events.ts FRESH_MS, 1.5 s)
  *  and its answer. The 2 s the verbs give it beside today's was too little for a Windows core that runs every service in its process
  *  on a busy computer: a wait read no answer as no limit and said idle (#5964). */
-export const FRESH_ANSWER_MS = 10_000
+const FRESH_ANSWER_MS = 10_000
 /** What a machine calls an account that was taken off since, or that nobody could tell (accounts/events.ts). */
 const UNKNOWN = 'Unknown account'
 
