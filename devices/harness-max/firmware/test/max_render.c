@@ -136,7 +136,7 @@ static const char *needs(const char *name)
                           "Limit by user or by IP? By user is fairer to teams behind one office IP.");
     const ht_need_t perm = need("n3", "auth-refactor", "claude", HT_NEED_WAIT, 0, "Orca",
                                 "Claude needs your permission to use Bash: npm publish --tag next");
-    max_feed_needs_on(&f, true, true);
+    max_feed_needs_on(&f, true, true, false);
     if (!strcmp(name, "bell-2")) {   // two rows that wait in Notices: neither takes the glass
         fix.take = rate.take = false;
         max_feed_needs(&f, (ht_need_t[]){fix, rate}, 2, T_TAKE);

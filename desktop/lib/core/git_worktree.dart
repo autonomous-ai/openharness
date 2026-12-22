@@ -1018,7 +1018,7 @@ Future<({int code, String output, String errorOutput})> _git(
   GitProcessStarter? startProcess,
   String Function() program = gitProgram,
 }) async {
-  final environment = Map<String, String>.of(Platform.environment)
+  final environment = Map<String, String>.of(RuntimePlatform.environment)
     ..removeWhere(
       (key, _) => const [
         'GIT_DIR',

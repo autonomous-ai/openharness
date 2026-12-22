@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:path/path.dart' as p;
 
 import 'runtime_platform.dart';
 
@@ -21,3 +22,38 @@ import 'runtime_platform.dart';
 final bool kUnderTest =
     const bool.fromEnvironment('HARNESS_TEST') ||
     (!kIsWeb && RuntimePlatform.environment.containsKey('FLUTTER_TEST'));
+
+/// The variables, besides the home's own, that name a folder of the person's:
+/// one a home folder is found by, or one Harness, its CLI or an agent is
+/// pointed at. Any may lie off the home: an `XDG_DATA_HOME` elsewhere holds
+/// Harness's sign-in and keys on Linux. A test moves each into a home of its own
+/// (`test/support/test_home.dart`), and under test nothing reaches the real
+/// ones (#5923).
+const personalFolderVariables = [
+  'XDG_CONFIG_HOME',
+  'XDG_DATA_HOME',
+  'XDG_STATE_HOME',
+  'XDG_CACHE_HOME',
+  'XDG_RUNTIME_DIR',
+  'CODEX_HOME',
+  'CLAUDE_CONFIG_DIR',
+  'CLAUDE_PROJECTS_DIR',
+  'APPDATA',
+  'LOCALAPPDATA',
+  'ADAPTER_DATA_DIR',
+  'ADAPTER_RUNTIME_DIR',
+  'ADAPTER_CLI_DIR',
+  'HARNESS_AUTH_DIR',
+  'HARNESS_BIN_DIR',
+  'HARNESS_DESKTOP_INSTALL_ROOT',
+  'HARNESS_FLASHER_CACHE',
+];
+
+/// The person's folders [environment] names: the home (`HOME`, `USERPROFILE`)
+/// and each of [personalFolderVariables], absolute and normalized.
+List<String> personalFolders(Map<String, String> environment) => [
+  for (final name in ['HOME', 'USERPROFILE', ...personalFolderVariables])
+    if (environment[name] case final folder?
+        when folder.isNotEmpty && p.isAbsolute(folder))
+      p.normalize(folder),
+];

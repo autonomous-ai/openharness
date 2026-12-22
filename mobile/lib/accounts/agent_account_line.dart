@@ -57,6 +57,30 @@ class AgentAccountLine extends ChangeNotifier {
     ].join(' · ');
   }
 
+  /// The accounts of its engine on its computer, System default first.
+  List<EngineAccount> get accounts => _accountsOf();
+
+  /// Whether it runs on [account].
+  bool isOn(EngineAccount account) => _id != null && account.id == _id;
+
+  /// Whether it can go on with [account] by hand: what its computer would refuse whatever the agent does is not offered
+  /// (cli/src/services/accounts.ts `pick`, accounts/switcher.ts `fits`), as in the Desktop's Models picker
+  /// (`swarm_search.dart` `accountPick`). None while its own isn't known: its computer takes no switch then.
+  bool takes(EngineAccount account, DateTime now) {
+    final own = _accountsOf().where(isOn).firstOrNull;
+    if (own == null ||
+        account.id == own.id ||
+        !account.engine.switchesAgents ||
+        !account.hasLogin ||
+        account.state == AccountState.apiKey ||
+        (account.limitedUntil?.isAfter(now) ?? false) ||
+        own.state == AccountState.apiKey) {
+      return false;
+    }
+    // The same sign-in in a second folder is another account, which it can go to and so leave its own (#5907).
+    return own.key != null || own.state == AccountState.unknown;
+  }
+
   List<EngineAccount> _accountsOf() =>
       _accounts
           .of(_machineId)

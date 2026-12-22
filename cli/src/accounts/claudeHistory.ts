@@ -279,7 +279,11 @@ async function moveIn(at: string, into: string, item: BigIntStats): Promise<bool
 async function sharePrompts(home: string, source: string): Promise<Outcome> {
   const [own, shared] = [join(home, PROMPTS), join(source, PROMPTS)]
   await appendFile(shared, '', { mode: 0o600 })
-  for (const waiting of await mergingBeside(own)) {
+  const besides = await mergingBeside(own)
+  // System default's file a link or a mount to one waiting: draining it into itself, then removing it, would take its only
+  // name (#5934).
+  for (const waiting of besides) if (await overlapping(waiting, shared)) return SAME_PLACE
+  for (const waiting of besides) {
     // One that can't be read now waits for the next call, and the link is made all the same.
     try { await drainPrompts(waiting, shared) } catch (error) { console.log(`[accounts] claude history · prompts wait · ${errorKind(error)}`) }
   }
