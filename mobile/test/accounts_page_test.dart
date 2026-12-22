@@ -148,6 +148,8 @@ void main() {
 
   /// Whatever a request set off has come, its answer among them.
   Future<void> tapAndWait(WidgetTester tester, Finder finder) async {
+    // As a person scrolls to a row below the screen's edge.
+    await tester.ensureVisible(finder);
     await tester.tap(finder);
     await frames(tester);
   }
