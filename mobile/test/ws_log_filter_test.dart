@@ -189,6 +189,7 @@ void main() {
           {'agentId': 'a'},
           {'agentId': 'a', 'account': 'id-acc-9'},
         ),
+        ('accounts_list', {'agentId': 'b'}, {'agentId': 'b', 'account': null}),
         ('accounts_list', {'newAgents': true}, {'engines': engines}),
         ('accounts_list', {'refresh': 'id-acc-9'}, {'engines': engines}),
         (
@@ -234,6 +235,8 @@ void main() {
       expect(told, contains(contains('ok: true')));
       expect(told, contains(contains('state: asked')));
       expect(told, contains(contains('engines: [1 item]')));
+      // On no account: a null can name nothing.
+      expect(told, contains(contains('account: null')));
     },
   );
 }
