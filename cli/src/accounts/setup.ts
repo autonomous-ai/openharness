@@ -192,7 +192,9 @@ async function bringSetup(id: string, engine: AccountEngine, home: string, part:
         record.files.delete(folder)
       } else if (there) return there.isDirectory()
       if (filled.has(folder) && !part.copied.includes(folder) && !part.shared) return false
-      await mkdir(join(home, folder), { recursive: true, mode: 0o700 })
+      // Not with what holds it: that is there by the look above, and the account's own folder is never made here. A Remove
+      // may have taken it away meanwhile (folderRemoval.ts), and made again it would be the folder of no account.
+      await mkdir(join(home, folder), { mode: 0o700 })
       return true
     }
 
