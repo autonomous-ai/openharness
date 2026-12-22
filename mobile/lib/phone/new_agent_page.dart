@@ -130,6 +130,7 @@ class _NewAgentPageState extends State<NewAgentPage> {
   /// accounts by id ([_codexAccounts]). Never shown: a person picks an account by its name.
   List<LocalCodexProfile> _codexFolders = const [];
   bool _codexFoldersLoading = false, _codexFoldersFailed = false;
+  int _codexFoldersRead = 0;
 
   /// The accounts [_codexFolders] are known to answer for: those there were as they were asked for, and those they
   /// name. Null until they were read.
@@ -481,6 +482,7 @@ class _NewAgentPageState extends State<NewAgentPage> {
       _branchName = null;
       _codexFolders = const [];
       _codexFoldersFor = null;
+      _codexFoldersLoading = false;
       _codexFoldersFailed = false;
       _codexAccount = null;
       _codexAccountPicked = false;
@@ -675,6 +677,9 @@ class _NewAgentPageState extends State<NewAgentPage> {
   /// Reads the folders of [_machineId]'s accounts. Discovery runs on the MACHINE, never on this device: the phone has no
   /// Codex config of its own, and the agent will not run here anyway.
   Future<void> _loadCodexFolders() async {
+    // Counted before anything else: a read for a machine the form has since moved off, or one a later read for the
+    // same machine overtook (moved off and back), belongs to nobody.
+    final read = ++_codexFoldersRead;
     // Only the person's own: another's folders are the owner's, and Account is not offered there ([_showsAccount]).
     if (_machine?.machine.isOwn != true) return;
     final machineId = _machineId;
@@ -684,8 +689,7 @@ class _NewAgentPageState extends State<NewAgentPage> {
       _codexFoldersFailed = false;
     });
     final result = await widget.notifier.listCodexProfiles(machineId);
-    // A late answer from a machine the form has since moved off belongs to nobody.
-    if (!mounted || machineId != _machineId) return;
+    if (!mounted || read != _codexFoldersRead) return;
     final failed = result['error'] is String;
     setState(() {
       if (!failed) {
