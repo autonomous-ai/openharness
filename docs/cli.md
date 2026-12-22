@@ -555,11 +555,13 @@ A harness waiting on a question or a permission is shown as `needs the person` (
 a sign-in, Codex's update prompt or its model prompt, which also covers its required model switch and its rate-limit
 nudge; Claude Code's bypass-mode warning, API key, organization settings, a held message from another session, an MCP
 server's input, a costly resume, usage credits, auto mode's can't-check prompt or fullscreen offer; Codex's background
-server's screens, its Windows sandbox setup, its user verification or its safety stop) is shown as
+server's screens, its Windows sandbox setup, its user verification, its safety stop, or its refusal of a conversation
+another app writes or another account made) is shown as
 `needs you · <line>`, in Harness's own line (`Choose a Claude account`, `Trust this folder?`, `Sign in`, `Update
 Codex?`, `Switch model?`, `Allow bypass mode?`, `Use this API key?`, `Approve org settings?`, `Deliver a held
 message?`, `Answer an MCP server`, `Resume this conversation?`, `Use usage credits?`, `Stay in auto mode?`, `Try
-fullscreen?`, `Fix Codex's server?`, `Set up the sandbox?`, `Verify it's you?`, `Review the safety stop?`), never the
+fullscreen?`, `Fix Codex's server?`, `Set up the sandbox?`, `Verify it's you?`, `Review the safety stop?`, `Open in another app`,
+`Another account's conversation`), never the
 dialog's words; JSON adds `needsYou: <line>`. `ps` reads the screens of at most 16 live harnesses, an agent's own
 first, and lists each in `show`'s state; the rest keep their list's state.
 An agent Harness cannot follow until the person acts is shown as `held`, with what to do

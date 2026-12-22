@@ -203,6 +203,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
       events.changed(agentId)
     },
     ended: (engine, by, end) => { core.count?.(`account_switch_${engine}_${by}_${end}`) },
+    wentBack: (reason) => { core.count?.(`account_codex_went_back_${reason}`) },
     background,
     stays: stillOn,
   })

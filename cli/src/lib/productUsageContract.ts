@@ -274,8 +274,9 @@ export const PRODUCT_USAGE_CLONE_METRICS = ['clone_started', 'clone_ok', 'clone_
 /** Switches between the person's own accounts (#5661), counted by the accounts service: each switch once, by engine, by who
  * asked (the person's tap, an agent, the automatic setting) and by how it ended: `refused` before the agent was restarted,
  * `went_back` after it, `server_refused` by the lab in the new account, `no_account` with none to go to. And each stop at a
- * limit once: `offered` with another account offered, `all_limited` with every account at its own. Never an id, a
- * name, an email or a path. */
+ * limit once: `offered` with another account offered, `all_limited` with every account at its own. A Codex switch that went
+ * back once more, by why (#5900): `active_writer` another app writes its conversation, `account_check` another account
+ * made it, `launch` its engine ended. Never an id, a name, an email or a path. */
 export const PRODUCT_USAGE_ACCOUNT_METRICS = [
   'account_switch_claude_tap_done', 'account_switch_claude_tap_went_back', 'account_switch_claude_tap_refused',
   'account_switch_claude_tap_server_refused', 'account_switch_claude_tap_no_account',
@@ -289,7 +290,8 @@ export const PRODUCT_USAGE_ACCOUNT_METRICS = [
   'account_switch_codex_agent_server_refused', 'account_switch_codex_agent_no_account',
   'account_switch_codex_auto_done', 'account_switch_codex_auto_went_back', 'account_switch_codex_auto_refused',
   'account_switch_codex_auto_server_refused', 'account_switch_codex_auto_no_account',
-  'account_offered_claude', 'account_offered_codex', 'account_all_limited_claude', 'account_all_limited_codex'] as const
+  'account_offered_claude', 'account_offered_codex', 'account_all_limited_claude', 'account_all_limited_codex',
+  'account_codex_went_back_active_writer', 'account_codex_went_back_account_check', 'account_codex_went_back_launch'] as const
 /** The Layout palette's choice (docs/plans/2026-12-11-desktop-list-layout-design.md, Design): one count per choice
  * applied, List or a grid shape. Names only: never a pane count, a tab or a shape. */
 export const PRODUCT_USAGE_LAYOUT_METRICS = ['ui_desktop_layout_chosen_list', 'ui_desktop_layout_chosen_grid'] as const

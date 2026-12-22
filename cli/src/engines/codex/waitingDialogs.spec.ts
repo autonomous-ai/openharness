@@ -516,11 +516,13 @@ describe('the screens Codex waits on the person at', () => {
  */
 describe('a resume Codex refuses (#5900)', () => {
   it.each([
-    ['external-writer-0.175.0-from-source.txt', 'resume', 'resume_open'],
-    ['external-writer-0.175.0-60-from-source.txt', 'resume', 'resume_open'],
-    ['account-check-0.175.0-from-source.txt', 'sign_in', 'sign_in_open'],
+    ['external-writer-0.175.0-from-source.txt', 'open_elsewhere', 'open_elsewhere_open'],
+    ['external-writer-0.175.0-60-from-source.txt', 'open_elsewhere', 'open_elsewhere_open'],
+    ['account-check-0.175.0-from-source.txt', 'other_account', 'other_account_open'],
   ] as const)('%s is the %s screen', (file, dialog, hold) => {
     expectWaiting(own(file), dialog, hold)
+    // The one flag by which the core's restart into another home may stop an engine that waits on the person.
+    expect(screen.inspect(own(file)).refusesConversation).toBe(true)
   })
 
   it('a line of it alone, or the notice quoted in a reply over a live composer, is no screen', () => {

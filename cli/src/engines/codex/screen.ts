@@ -111,8 +111,9 @@ function waitingScreen(below: string[], asked: boolean): PaneTakeover | null {
   if (anyTwo(TRUST_LINES)) return 'trust'
   if (anyTwo(UPDATE_LINES)) return 'update'
   if (anyTwo(MIGRATION_LINES) || anyTwo(REQUIRED_MIGRATION_LINES) || anyTwo(RATE_LIMIT_NUDGE_LINES)) return 'model'
-  if (anyTwo(SIGN_IN_LINES) || anyTwo(ACCOUNT_CHECK_LINES)) return 'sign_in'
-  if (anyTwo(EXTERNAL_WRITER_LINES)) return 'resume'
+  if (anyTwo(ACCOUNT_CHECK_LINES)) return 'other_account'
+  if (anyTwo(SIGN_IN_LINES)) return 'sign_in'
+  if (anyTwo(EXTERNAL_WRITER_LINES)) return 'open_elsewhere'
   if (anyTwo(DAEMON_LINES) || rows(RECONNECT_ROWS)) return 'daemon'
   if (anyTwo(SANDBOX_LINES) || anyTwo(SANDBOX_FALLBACK_LINES)) return 'sandbox'
   const recourse = below.some((_, at) => recourseTitleEnd(below, at) > 0)

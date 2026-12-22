@@ -386,11 +386,13 @@ export function createHomeRestart(deps: HomeRestartDeps): {
     }
     /** What was under way as the hold began can reach the engine after its screen is read, and be over by the next question. */
     let refusal: Refusal | null = deps.inputUnderWay(agentId) ? busy('used') : null
+    /** The look found the engine refusing to open its conversation here (#5900): its dialog is the question open then. */
+    let refusing = false
     /** Asked all together, and at once, up to the first thing that ends any part of the old engine. A refusal stays one: a
      *  turn that began and ended since leaves nothing to see. */
     const undisturbed = (): boolean => !(refusal ??= halted || !operation() || !ours() ? changed()
       : gate.touched(agentId) || deps.inputUnderWay(agentId) ? busy('used')
-      : !idle.current(registry.byAgent(agentId)!) ? busy('unknown')
+      : !idle.current(registry.byAgent(agentId)!, refusing) ? busy('unknown')
       : transcriptSize(session.transcriptPath!) !== ask.transcriptBytes ? changed()
       : native.current() && backNative.current() ? null : heldLaunch(STALE_EVIDENCE))
 
@@ -500,8 +502,11 @@ export function createHomeRestart(deps: HomeRestartDeps): {
 
     try {
       const looked = await step('look', async () => {
-        const { activity } = await idle.activity(registry.byAgent(agentId)!)
-        if (activity !== 'idle') return busy(activity)
+        const { activity, refusesConversation } = await idle.activity(registry.byAgent(agentId)!)
+        // An engine that refused to open its conversation in this home waits on the person with no work under way: another
+        // home is the way out of it (Codex 0.175's "open in another app", #5900). Nothing else that waits on the person.
+        refusing = activity === 'needs_input' && refusesConversation === true
+        if (activity !== 'idle' && !refusing) return busy(activity)
         if (!undisturbed()) return refusal
         return (await idle.backgroundCommands(registry.byAgent(agentId)!) ?? 0) > (ask.endBackground ?? 0) ? busy('background') : null
       })

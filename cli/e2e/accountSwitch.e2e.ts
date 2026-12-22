@@ -725,19 +725,18 @@ describe('codex: an agent goes on under another account', () => {
   })
 
   // Codex 0.175 at a conversation another process writes: "This conversation is open in another app", "Close it there and press
-  // R to continue here.", and no exit. Harness never presses R, which would take it from that app. A core that restarts no
-  // agent at a screen that waits on the person leaves it there, and its row says it is open somewhere else.
-  it('another app writes its conversation there: nothing is pressed, and the row says it is open somewhere else', async () => {
+  // R to continue here.", and no exit. Harness never presses R, which would take it from that app: the agent goes back to its
+  // own account, in the same conversation, and the row says so.
+  it('another app writes its conversation there: nothing is pressed, and it goes back to its own account', async () => {
     const { a, b, agent } = await pair('codex'), before = await agent.row(), { d } = on!
     refuses(b, 'writer')
     const { stop } = await agent.limit(), from = d.log().length
-    expect(await agent.switched(stop)).toEqual({ show: 'refused', why: 'two_panes', stop, from: a.id, to: b.id })
-    expect(await agent.screen()).toContain('Close it there and press R to continue here.')
+    expect(await agent.switched(stop)).toEqual({ show: 'refused', why: 'went_back', stop, from: a.id, to: b.id })
     expect(d.log().slice(from)).toContain('[accounts] codex switch · tap · went back · active_writer')
-    expect((await agent.row()).sessionId).toBe(before.sessionId)
-    // The old engine is gone, and the one at that screen has not opened the conversation: nothing writes it but that app.
-    expect(agent.engines()).toEqual([])
-    expect([agent.said(a, GO_ON), agent.said(b, GO_ON)]).toEqual([0, 0])
+    await runsOn(agent, a, before)
+    expect(await agent.screen()).not.toContain('Close it there and press R to continue here.')
+    await agent.turn('after it')
+    expect(['after it', GO_ON].map((text) => [agent.said(a, text), agent.said(b, text)])).toEqual([[1, 1], [0, 0]])
   })
 
   it('its server refuses the conversation at the first turn: the row says so, nothing is tried again, and one tap goes back', async () => {

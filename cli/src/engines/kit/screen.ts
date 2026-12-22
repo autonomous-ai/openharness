@@ -12,6 +12,8 @@ const HOLDS: Record<NonNullable<PaneModal>, MessageHold> = {
   daemon: 'daemon_open', sandbox: 'sandbox_open', verify: 'verify_open',
   // Codex's safety stops (#5653).
   safety: 'safety_open',
+  // Codex's refusals of the conversation it was asked to open (#5900).
+  open_elsewhere: 'open_elsewhere_open', other_account: 'other_account_open',
 }
 /** The takeovers that wait on the person, named on the reading so a client can say Needs you (#5479). Rewind, a
  *  transcript and a search are the person's own doing, and a dialog no reader knows is not named. */
@@ -20,7 +22,9 @@ const PERSON_DIALOGS: ReadonlySet<string> = new Set<PersonDialog>(['account', 't
   // Codex's own screens that wait on the person (#5623).
   'daemon', 'sandbox', 'verify',
   // Codex's safety stops (#5653).
-  'safety'])
+  'safety',
+  // Codex's refusals of the conversation it was asked to open (#5900).
+  'open_elsewhere', 'other_account'])
 /** The dialogs an engine draws before it takes a first prompt, so a chat held at one has no conversation to keep
  *  (#5640). Each is seen at a launch:
  *  - `trust`: the folder's, a `.mcp.json`'s and external imports' captures, each at a fresh folder's launch, and
@@ -31,6 +35,10 @@ const PERSON_DIALOGS: ReadonlySet<string> = new Set<PersonDialog>(['account', 't
  *    startup";
  *  - `renderer`: `fullscreen-offer-2.1.351-*`, a home's first start past its launch dialogs. */
 export const BEFORE_CONVERSATION: ReadonlySet<PersonDialog> = new Set(['trust', 'bypass', 'api_key', 'org_settings', 'renderer'])
+/** The dialogs by which an engine refuses to open the conversation it was started on, and waits (#5900): Codex 0.175's
+ *  "This conversation is open in another app" (`open_elsewhere`), which another process writing it draws, and "This thread
+ *  was created with a different ChatGPT account" (`other_account`). No work runs at either. */
+export const REFUSES_CONVERSATION: ReadonlySet<PersonDialog> = new Set(['open_elsewhere', 'other_account'])
 /** The one test for a takeover that waits on the person: named on the reading, and, for Claude Code, never read as a
  *  question too, its rows the person's (#5479's account dialog; the fullscreen offer read its bullet as one, #5622). */
 export function personDialogOf(modal: PaneModal): PersonDialog | null {
@@ -60,7 +68,8 @@ export function assembleScreen(engine: AgentEngine, capture: string, pane: PaneI
     || (typesWhileBusy && pane.idle && !question && atWork(footer))
   const dialog = question ? null : personDialogOf(modal)
   return { pane, question, messageHold, teamHold: teamHold(engine, capture, pane, question, typesWhileBusy), activity, busy, stoppedGoal, dialog,
-    ...dialog && BEFORE_CONVERSATION.has(dialog) ? { beforeConversation: true } : {} }
+    ...dialog && BEFORE_CONVERSATION.has(dialog) ? { beforeConversation: true } : {},
+    ...dialog && REFUSES_CONVERSATION.has(dialog) ? { refusesConversation: true } : {} }
 }
 export function teamHold(engine: AgentEngine, capture: string, pane: PaneInspection, question: PaneView, allowBusy = false): string | null {
   if (!capture) return 'team_waiting_unavailable'

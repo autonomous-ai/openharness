@@ -26,6 +26,13 @@ describe('SERVICE_METRICS', () => {
     expect(SERVICE_METRICS.has('account_switch_claude_tap_other')).toBe(false)
   })
 
+  it('lets it count each Codex switch that went back by why, and no other why (#5900)', () => {
+    for (const name of ['account_codex_went_back_active_writer', 'account_codex_went_back_account_check', 'account_codex_went_back_launch']) {
+      expect(SERVICE_METRICS.has(name), name).toBe(true)
+    }
+    expect(SERVICE_METRICS.has('account_codex_went_back_other')).toBe(false)
+  })
+
   it('a workspaces process may count its clones', () => {
     // The clone registry counts through core.count from its own process (#5664): a name outside the set is refused.
     for (const name of ['clone_ok_5m_to_15m', 'clone_failed_host_key', 'clone_started', 'clone_joined']) expect(SERVICE_METRICS.has(name), name).toBe(true)

@@ -57,6 +57,8 @@ export interface SwitchDeps {
   /** That agent's `state` is another. */
   changed(agentId: string): void
   ended(engine: AccountEngine, by: SwitchBy, end: SwitchEnd): void
+  /** A Codex switch went back, for [reason], before it ended (#5900). */
+  wentBack(reason: CodexRefusal): void
   /** The background commands the agent of [row] runs now, and later how many of those still run. Null: that can't be told. */
   background(row: AgentView): Promise<Background | null>
   /** What an agent that asked for itself is told when it stays on [from], as it was not switched to [to] for that reason.
@@ -90,8 +92,8 @@ const STARTS_EVERY_MS = 250
 const ACCOUNT_SCREEN = 'account'
 /** Codex's refusals of a conversation it was resumed in, as a look names them (engines/codex/screen.ts, #5900): another app
  *  writes it (`resume`: "Close it there and press R to continue here."), or another ChatGPT account made it (`sign_in`). */
-const CODEX_REFUSALS = new Map([['resume', 'active_writer'], ['sign_in', 'account_check']] as const)
-type CodexRefusal = 'active_writer' | 'account_check' | 'launch'
+const CODEX_REFUSALS = new Map([['open_elsewhere', 'active_writer'], ['other_account', 'account_check']] as const)
+export type CodexRefusal = 'active_writer' | 'account_check' | 'launch'
 /** How often a conversation is copied in one switch: a turn may begin after each copy. */
 const COPIES_MAX = 3
 /** How many agents' rows are kept: what ended for one that was deleted since is of no use. */
@@ -675,7 +677,7 @@ export function createSwitcher(deps: SwitchDeps): {
     const place = row.transcriptPath && await leadsTo(row.transcriptPath)
     if (path !== undefined && (row.sessionId !== job.row.sessionId || !place || !await isSameFile(place, path))) return strayed(job, row, way, path)
     job.row = row
-    const refusal = row.engine === 'codex' && look.dialog !== null ? CODEX_REFUSALS.get(look.dialog as 'resume') : undefined
+    const refusal = row.engine === 'codex' && look.dialog !== null ? CODEX_REFUSALS.get(look.dialog as 'open_elsewhere') : undefined
     if (refusal) return refusedThere(job, row, way, refusal, path ?? row.transcriptPath!)
     job.moved = true
     // A message of the person's that came as it was asked for can have been refused there too: that is the stop it goes on
@@ -720,14 +722,17 @@ export function createSwitcher(deps: SwitchDeps): {
     const ends = (why: SwitchWhy): Over => new Over('went_back', shown(job, 'refused', { why }))
     if (on === way.from) {
       const { look } = await started(job.record.agentId)
-      return ends(look && CODEX_REFUSALS.get(look.dialog as 'resume') === 'active_writer' ? 'two_panes' : 'went_back')
+      return ends(look && CODEX_REFUSALS.get(look.dialog as 'open_elsewhere') === 'active_writer' ? 'two_panes' : 'went_back')
     }
     if (on === way.to) return ends(reason === 'active_writer' ? 'two_panes' : 'lab_refused')
     return on || gone ? ends(on ? 'unsure' : 'stopped') : unknown(job)
   }
 
   /** How a Codex switch went back, by its reason alone. */
-  const wentBack = ({ record: { by } }: Job, reason: CodexRefusal): void => { log(`[accounts] codex switch · ${by} · went back · ${reason}`) }
+  const wentBack = ({ record: { by } }: Job, reason: CodexRefusal): void => {
+    log(`[accounts] codex switch · ${by} · went back · ${reason}`)
+    deps.wentBack(reason)
+  }
 
   /** The engine is in another conversation than the one at [path]: the agent goes back to that one. */
   async function strayed(job: Job, row: AgentView, way: Way, path: string): Promise<Over> {

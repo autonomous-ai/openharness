@@ -9,7 +9,9 @@ const HOLDS: ReadonlySet<string> = new Set<MessageHold>(['permission_open', 'que
   // Codex's own screens that wait on the person (#5623).
   'daemon_open', 'sandbox_open', 'verify_open',
   // Codex's safety stops (#5653).
-  'safety_open'])
+  'safety_open',
+  // Codex's refusals of the conversation it was asked to open (#5900).
+  'open_elsewhere_open', 'other_account_open'])
 
 /**
  * The holds that can be passing: an engine still starting draws nothing yet, a redraw can be caught
@@ -145,6 +147,11 @@ export function messageHoldText(engine: string, hold: MessageHold): string {
     // Codex's safety stops (#5653): its safety recourse and its misalignment stop, drawn after a turn.
     case 'safety_open':
       return `${name} stopped on a safety check. Answer it in its terminal, then send the message again.`
+    // Codex's refusals of the conversation it was asked to open (#5900): another app writes it, or another account made it.
+    case 'open_elsewhere_open':
+      return `${name} has this conversation open in another app. Close it there, then send the message again.`
+    case 'other_account_open':
+      return `${name} won't open this conversation on this account. Go back to its own, then send the message again.`
     case 'popup_open':
       return `${name} message not sent. Close suggestions with Esc in its terminal, then retry.`
     case 'prompt_hidden':

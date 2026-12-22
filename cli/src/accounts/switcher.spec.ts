@@ -74,6 +74,7 @@ let changed: string[]
 /** How each agent's switch was told to stand as it changed, each once in a row. */
 let stands: string[]
 let ends: [AccountEngine, SwitchBy, string][]
+let wentBack: string[]
 /** Each record as it was saved. One whose step is in [unsaved] isn't: that disk is full, or fails as it says. */
 let saved: SwitchRecord[]
 let unsaved: Map<string, Error>
@@ -357,6 +358,7 @@ async function open(): Promise<void> {
       if (its !== stands.at(-1)) stands.push(its)
     },
     ended: (...end) => { ends.push(end) },
+    wentBack: (reason) => { wentBack.push(reason) },
     background: async ({ agentId }) => {
       const count = commands.get(agentId)
       return count === null ? null : { count: count ?? 0, left: async () => surviving }
@@ -413,7 +415,7 @@ beforeEach(() => {
   mkdirSync(data, { mode: 0o700 })
   now = NOW
   Object.assign(did, { calls: [], copying: () => undefined, preparing: () => undefined, listing: () => undefined })
-  signedIn = new Map(); usage = new Map(); readings = new Map(); adding = new Set(); told = []; changed = []; stands = []; ends = []; saved = []; unsaved = new Map()
+  signedIn = new Map(); usage = new Map(); readings = new Map(); adding = new Set(); told = []; changed = []; stands = []; ends = []; wentBack = []; saved = []; unsaved = new Map()
   agents = new Map(); heard = new Set(); watching = 0; restarts = []; said = []; instead = []; saying = []; logged = []; held = false; broken = null; dying = async () => {}
   pressed = []; escaping = []; commands = new Map(); surviving = 0
   for (const level of ['log', 'info', 'warn', 'error'] as const) vi.spyOn(console, level).mockImplementation(() => {})
@@ -1235,13 +1237,13 @@ describe('the copy and the restart', () => {
 
   describe('Codex refuses the conversation on the account it went to (#5900)', () => {
     /** Codex 0.175 at a resume it refuses: the conversation is open in another app, or another ChatGPT account made it. */
-    const refuses = (dialog: 'resume' | 'sign_in'): Look => ({ state: 'asks', dialog, commands: 0 })
+    const refuses = (dialog: 'open_elsewhere' | 'other_account'): Look => ({ state: 'asks', dialog, commands: 0 })
     /** The core's restart, and what the new engine shows once it is there. */
     const shows = (look: Look): typeof instead[0] => async (_, as) => { const ran = await as(); does(look); return ran }
     /** A core that brings back an agent from Codex's own screen: nothing is held there, and nothing typed. */
     const leaves = (then?: Look): typeof instead[0] => async (_, as) => { does(IDLE); const ran = await as(); if (then) does(then); return ran }
 
-    it.each([['resume', 'active_writer'], ['sign_in', 'account_check']] as const)(
+    it.each([['open_elsewhere', 'active_writer'], ['other_account', 'account_check']] as const)(
       'at its %s screen it goes back to its own account, in the same conversation: nothing is pressed, nothing said', async (dialog, reason) => {
         await codex()
         instead = [shows(refuses(dialog)), leaves()]
@@ -1251,19 +1253,19 @@ describe('the copy and the restart', () => {
         expect(rowOf()).toMatchObject({ codexHome: folder('default', 'codex'), sessionId: CODEX_ID })
         expect(switcher.state('agent-1')).toMatchObject({ show: 'refused', why: 'went_back' })
         expect(logged).toContain(`[accounts] codex switch · tap · went back · ${reason}`)
-        expect(ends).toEqual([['codex', 'tap', 'went_back']])
+        expect([ends, wentBack]).toEqual([[['codex', 'tap', 'went_back']], [reason]])
       })
 
     it('the other app holds it on the way back too, as Windows names no holder: it waits there, on its own account', async () => {
       await codex()
-      instead = [shows(refuses('resume')), leaves(refuses('resume'))]
+      instead = [shows(refuses('open_elsewhere')), leaves(refuses('open_elsewhere'))]
       expect(await switched({ stop: codexStop() })).toBe('went_back')
       expect([restarts.length, pressed]).toEqual([2, []])
       expect(rowOf()).toMatchObject({ codexHome: folder('default', 'codex') })
       expect(switcher.state('agent-1')).toMatchObject({ show: 'refused', why: 'two_panes' })
     })
 
-    it.each([['resume', 'two_panes'], ['sign_in', 'lab_refused']] as const)(
+    it.each([['open_elsewhere', 'two_panes'], ['other_account', 'lab_refused']] as const)(
       'a core that restarts no agent at its %s screen leaves it there: the row says why, and nothing is pressed', async (dialog, why) => {
         await codex()
         instead = [shows(refuses(dialog))]
@@ -1277,6 +1279,7 @@ describe('the copy and the restart', () => {
       instead = [async () => ({ ran: 'old', sessionId: CODEX_ID })]
       expect(await switched({ stop: codexStop() })).toBe('went_back')
       expect(logged).toContain('[accounts] codex switch · tap · went back · launch')
+      expect(wentBack).toEqual(['launch'])
     })
   })
 
