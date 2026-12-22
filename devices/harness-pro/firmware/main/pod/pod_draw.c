@@ -65,7 +65,7 @@ uint8_t ht_cell_at(const ht_cell_frame_t *f, int col, int row)
 bool pod_cell(ht_scene_t *s, int x, int y, const ht_cell_frame_t *f, unsigned zoom8)
 {
     if (!f || !f->cols || f->cols > HT_CELL_COLS_MAX || !f->rows || !f->cell || !f->cells || !f->palette || !zoom8) return false;
-    if (zoom8 > 8 && zoom8 != 16) zoom8 = 8;   // 16 is an exact 2x; 9..15 and above 16 are 1x
+    if (zoom8 > 16) zoom8 = 8;   // 16 is an exact 2x; 9..15 scale up through the resampler (the Max's 1.75x, #5920); above 16, 1x
     int sw = f->cols * f->cell, sh = f->rows * f->cell;
     ht_run_t *r = new_run(s, POD_CELL, x, y, (int)((sw * zoom8 + 7) / 8), (int)((sh * zoom8 + 7) / 8));
     if (!r) return false;
@@ -223,7 +223,7 @@ static void cell_raster_core(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
         }
         return;
     }
-    if (z >= 8 && !s16 && cell == 1) {
+    if (z == 8 && !s16 && cell == 1) {
         int rows = f->rows;
         for (int y = top; y < bottom; y++) {
             int cy = y - r->y;
@@ -243,7 +243,7 @@ static void cell_raster_core(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
         }
         return;
     }
-    if (z >= 8 && !s16) {
+    if (z == 8 && !s16) {
         for (int y = top; y < bottom; y++) {
             int cy = (y - r->y) / cell;
             const uint8_t *row = cache_row(f, &rc, cy);
@@ -261,8 +261,8 @@ static void cell_raster_core(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
         }
         return;
     }
-    // Zoomed: in units where a frame pixel is z wide and a glass pixel G (8, or 16 for sixteenths), each glass pixel is the mean of the
-    // frame pixels it overlaps, weighted by overlap; what a transparent pixel leaves uncovered is whatever is
+    // Zoomed (below 1x, or 9..15 eighths above it): in units where a frame pixel is z wide and a glass pixel G (8, or 16 for sixteenths),
+    // each glass pixel is the mean of the frame pixels it overlaps, weighted by overlap; what a transparent pixel leaves uncovered is whatever is
     // already in the output (the ground), so an edge fades into the scene, not into black.
     if (cell == 1 && z >= 4) {   // the pet's frames: each source row and its edge flags fetched once per output row
                                  // (z >= 4: a glass pixel spans at most 5 source rows, all R[] holds)

@@ -283,7 +283,7 @@ class CommittedTests(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stderr)
 
     def test_max_harness_icon_at_every_size(self):
-        # The Max draws Harness's real icon wherever Pets draws the app (104, 72, 44 px, #5353).
+        # The Max draws Harness's real icon wherever Pets draws the app (104 and 44 px, #5353).
         c = (gen.MAX_DEST / "max_app_icons.c").read_text()
         for n in gen.MAX_SIZES:
             self.assertIn(f"m_harness_{n}_px[{n * n}]", c)
