@@ -79,7 +79,8 @@ class AccountsController extends ChangeNotifier {
   /// The accounts' page is open, with the app in front.
   bool _isOpen = false;
 
-  /// The open forms for a new agent, agents' menus and Find, each with the computer whose accounts it shows.
+  /// The open forms for a new agent, agents' menus, Find and All harnesses, each with the computer whose accounts it
+  /// shows.
   final _forms = <Object, String>{};
   bool _disposed = false;
 
@@ -130,11 +131,12 @@ class AccountsController extends ChangeNotifier {
     return _readList(machineId);
   }
 
-  /// How old a list may be for Find: it opens often, and a computer reads its sign-ins and usage for each list.
+  /// How old a list may be for Find and All harnesses: they open often, and a computer reads its sign-ins and usage for
+  /// each list.
   static const _namesKept = Duration(minutes: 1);
 
-  /// [form] is Find, which names the accounts of [machineId]'s agents: a list read within [_namesKept] names them as it
-  /// is. A reconnect while it is open reads, as for every form.
+  /// [form] is Find or All harnesses, which name the accounts of [machineId]'s agents: a list read within [_namesKept]
+  /// names them as it is. A reconnect while it is open reads, as for every form.
   void openForNames(Object form, String machineId) {
     _forms[form] = machineId;
     final readAt = _lists[machineId]?.readAt;
@@ -361,7 +363,7 @@ class AccountsController extends ChangeNotifier {
     Map<String, dynamic> answer,
   ) {
     final engines = EngineAccounts.listFrom(answer, _now());
-    // Only a list counts for Find's minute: once a read got none, Find reads again.
+    // Only a list counts for the minute: once a read got none, Find reads again.
     if (engines == null) computer.readAt = null;
     if (engines != null) {
       final now = _now();
