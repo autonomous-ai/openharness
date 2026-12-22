@@ -46,6 +46,23 @@ void main() {
     expect(() => Link(state), refused);
   });
 
+  test('a refusal the code catches fails the test all the same', () {
+    final id = p.join(_realHome, '.harness', 'computer-id');
+    try {
+      File(id);
+    } on StateError {
+      // What a read that falls back to nothing does with it.
+    }
+    expect(
+      expectNothingRefused,
+      throwsA(
+        isA<TestFailure>().having((e) => e.message, 'message', contains(id)),
+      ),
+    );
+    // Told once: the next test starts with nothing refused.
+    expect(expectNothingRefused, returnsNormally);
+  });
+
   test('a store in the real home refuses under flutter test', () async {
     final store = HarnessFileStore(
       directory: _Untouchable(p.join(_realHome, '.harness', 'desktop-app-v2')),
