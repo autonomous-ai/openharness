@@ -110,6 +110,7 @@ const WORKSPACES_HOLD = { service: 'workspaces', detail: 'Waiting for Harness\'s
 /** How long a create waits for workspaces: a restart takes seconds, and one that never comes (parked, switched off, a
  *  build from before that never says it makes folders) must not keep a create to start hours later, when nobody waits. */
 export const WORKSPACES_WAIT_MS = 10 * 60_000
+const CODEX_HOME_REFUSED = { error: 'INVALID_CODEX_HOME', detail: 'codexHome is not a Codex profile of this machine' }
 const WORKSPACES_GONE = { state: 'failed' as const, error: 'SERVICE_UNAVAILABLE',
   detail: 'Could not make the project folder: Harness\'s workspaces service was not available for 10 minutes. Try again, or restart Harness.' }
 
@@ -226,6 +227,40 @@ export function createLaunchRequests({ receipts, createAgent, prepareCreate, pre
     return { state: 'failed', error: result.error, ...(preparedFolder ? { preparedFolder } : {}), ...(result.detail ? { detail: result.detail.slice(0, 2000) } : {}) }
   }
 
+  /** The Codex home a create launches in, by who asked: anyone but the owner's app in the folder this machine lists it as,
+   *  else System default (null); the owner's app in any folder that is there, else System default, and one on a drive that
+   *  does not answer as named. `not-answering` for anyone else's on a drive that does not answer: the list's look is
+   *  synchronous, so its drive is asked first. Each fallback says so in a line that names no folder. */
+  const codexHomeFor = async (codexHome: string, ownerApp: boolean): Promise<string | null | 'not-answering'> => {
+    if (!ownerApp) {
+      if (await folderNotAnswering(codexHome)) return 'not-answering'
+      const listed = listedCodexHome?.(codexHome) ?? null
+      if (!listed) console.log('[launch] codex home not listed · System default')
+      return listed
+    }
+    // One look, bounded where a drive may not answer (lib/folderCheck.ts).
+    if (await checkFolderAgain(codexHome) !== 'missing') return codexHome
+    console.log('[launch] codex home not there · System default')
+    return null
+  }
+  /** A held create's homes, asked again as it launches: Remove may have taken one off its list, and deleted it, while the
+   *  create waited (#5896). Claude Code's no longer listed starts on System default, as a removed account's agent does;
+   *  Codex's by the create's own rule for its asker. The refusal a create gets for a Codex home on a drive that does not
+   *  answer, else null. */
+  const homesAgain = async (input: CreateInput, ownerApp: boolean): Promise<{ error: string; detail: string } | null> => {
+    if (input.claudeHome && claudeHomeListed && !claudeHomeListed(input.claudeHome)) {
+      console.log('[launch] claude home not listed · System default')
+      delete input.claudeHome
+    }
+    if (!input.codexHome) return null
+    const found = await codexHomeFor(input.codexHome, ownerApp)
+    if (found === 'not-answering') return CODEX_HOME_REFUSED
+    input.codexHome = found
+    return null
+  }
+  const refused = (ready: { error: string; detail?: string }) => async (): Promise<AgentCreationOutcome> =>
+    ({ state: 'failed', error: ready.error, ...(ready.detail ? { detail: ready.detail.slice(0, 2000) } : {}) })
+
   const modelHold = { service: 'models', detail: 'Waiting for the selected model. This request is saved and will continue when it is available.' }
   const launchHold = { service: 'launch', detail: 'Waiting for launch preparation. This request is saved and will continue when its dependencies are available.' }
   const pending = createPendingLaunches({ receipts, prepare: async (saved, authority) => {
@@ -247,12 +282,12 @@ export function createLaunchRequests({ receipts, createAgent, prepareCreate, pre
         input.grid = target
         authority.hold(launchHold)
       }
+      const refusal = await homesAgain(input, saved.ownerApp === true)
+      if (refusal) return refused(refusal)
       // An engine Harness is installing for this launch holds it under `install`, which `harness new` waits longer
       // for than any other hold (lib/newCommand.ts): installs take a minute on a fresh computer.
       const held = (ready: { installing?: boolean; unavailable?: string; detail?: string }) =>
         authority.hold({ service: ready.installing ? 'install' : ready.unavailable!, detail: ready.detail ?? 'Waiting for launch preparation.' })
-      const refused = (ready: { error: string; detail?: string }) => async (): Promise<AgentCreationOutcome> =>
-        ({ state: 'failed', error: ready.error, ...(ready.detail ? { detail: ready.detail.slice(0, 2000) } : {}) })
       if (projectFolder) {
         // A new project waits for its engine before its folder is made, so a launch still waiting for an install leaves
         // nothing behind when it is cancelled or the install fails. It used to be refused at once, folder made, saying
@@ -303,6 +338,8 @@ export function createLaunchRequests({ receipts, createAgent, prepareCreate, pre
     const target = await modelTarget(selection)
     if (!target) return null
     input.grid = target
+    const refusal = await homesAgain(input, saved.ownerApp === true)
+    if (refusal) return refused(refusal)
     const projectFolder = (saved.projectFolder ?? null) as ProjectFolder | null
     const folder = waitForFolder(authority, projectFolder)
     if (folder !== 'go') return folder
@@ -442,19 +479,16 @@ export function createLaunchRequests({ receipts, createAgent, prepareCreate, pre
       reply({ error: 'INVALID_CODEX_HOME', detail: 'codexHome is only valid for codex, without a grid' })
       return
     }
-    // A home's settings run commands as the owner, so only the owner's own app may name one this machine does not list.
-    // Anyone else's starts on System default, as an agent on a home no longer listed does at a resume (lib/claudeHomes.ts
-    // listedHomeOr, #5895): a removed account's folder is no home (#5896). One that is no plain path, or on a drive that
-    // does not answer, is refused, never dropped: the look at it is synchronous, so its drive is asked first.
-    if (!asker.ownerApp && payload.codexHome !== undefined && payload.codexHome !== null) {
-      if (!codexHome || await folderNotAnswering(codexHome)) { reply({ error: 'INVALID_CODEX_HOME', detail: 'codexHome is not a Codex profile of this machine' }); return }
-      codexHome = listedCodexHome?.(codexHome) ?? null
-      if (!codexHome) console.log('[launch] codex home not listed · System default')
-    } else if (codexHome && await checkFolderAgain(codexHome) === 'missing') {
-      // The owner's app's that is not there (a removed account's) starts on System default. One look, bounded where a drive
-      // may not answer (lib/folderCheck.ts): one on a drive that does not answer is launched as named.
-      console.log('[launch] codex home not there · System default')
-      codexHome = null
+    // A home's settings run commands as the owner, so only the owner's own app may name one this machine does not list, any
+    // folder that is there. Anyone else's not listed starts on System default, as an agent on a home no longer listed does
+    // at a resume (lib/claudeHomes.ts listedHomeOr, #5895): a removed account's folder is no home (#5896), nor the owner's
+    // app's that is gone. One that is no plain path, or anyone else's on a drive that does not answer, is refused, never
+    // dropped (codexHomeFor).
+    if (!asker.ownerApp && payload.codexHome !== undefined && payload.codexHome !== null && !codexHome) { reply(CODEX_HOME_REFUSED); return }
+    if (codexHome) {
+      const found = await codexHomeFor(codexHome, !!asker.ownerApp)
+      if (found === 'not-answering') { reply(CODEX_HOME_REFUSED); return }
+      codexHome = found
     }
     // Claude profiles (CLAUDE_CONFIG_DIR) follow the same rule: Claude only, without a grid.
     const rawClaudeHome = typeof payload.claudeHome === 'string' ? payload.claudeHome : null
@@ -608,6 +642,8 @@ export function createLaunchRequests({ receipts, createAgent, prepareCreate, pre
         const fingerprint = creationFingerprint(projectFolder ? { ...fingerprintInput, projectFolder } : fingerprintInput)
         // A new project too, which waits for its engine as any other create does (above).
         const durableNative = !!prepareCreate && !resumeSessionId
+        // Who asked, for the homes asked again as a held create launches (homesAgain). One saved without it is anyone's.
+        const ownerApp = asker.ownerApp ? { ownerApp: true } : {}
         // A new project is refused at once for a harness or named agent it cannot have, as it always was, rather than
         // after its engine is installed and its folder made.
         if ((!durableNative || projectFolder) && model.state !== 'ok' && !receipts.has(creationId, fingerprint)) {
@@ -616,9 +652,9 @@ export function createLaunchRequests({ receipts, createAgent, prepareCreate, pre
         }
         const operation = durableNative
           ? pending.start(creationId, fingerprint, { kind: 'native-create-v1', input, ...(projectFolder ? { projectFolder } : {}),
-            selection: model.state === 'ok' ? model.selection : null, label: buildHarnessSessionLabel(engine), local: asker.local }, model.state === 'ok' ? modelHold : launchHold)
+            selection: model.state === 'ok' ? model.selection : null, label: buildHarnessSessionLabel(engine), local: asker.local, ...ownerApp }, model.state === 'ok' ? modelHold : launchHold)
           : model.state === 'ok'
-          ? pending.start(creationId, fingerprint, { kind: 'model-create-v1', input, selection: model.selection, projectFolder, local: asker.local }, modelHold)
+          ? pending.start(creationId, fingerprint, { kind: 'model-create-v1', input, selection: model.selection, projectFolder, local: asker.local, ...ownerApp }, modelHold)
           : receipts.run(creationId, fingerprint, () => executeCreate(input, projectFolder, asker.local, create, true))
         void operation.then(async (status) => {
           reply({ creationId, ...await creationStatusPayload(status) })

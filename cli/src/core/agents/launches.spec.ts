@@ -315,6 +315,31 @@ describe('agent_create, refused before any pane exists', () => {
     expect(log).toHaveBeenCalledWith('[launch] claude home not listed · System default')
   })
 
+  // The list's look is synchronous: a tool's Codex home is never looked at on a drive that does not answer, at its create or
+  // as it launches after a hold.
+  it.each(['native', 'model'] as const)('a tool\'s Codex create held for its %s whose home\'s drive does not answer as it launches is refused, as at its create', async (hold) => {
+    if (hold === 'model') {
+      vi.mocked(parseNewAgentModel).mockReturnValue({ state: 'ok', selection: { model: 'fixture-model', grid: 'fixture-grid' } })
+      resolveNewAgentModel.mockResolvedValueOnce(null).mockResolvedValue({ networkId: 'fixture', networkName: 'Fixture', baseUrl: 'http://fixture.invalid', apiKey: 'fixture' })
+    }
+    const dispatch = vi.fn(async () => ({ ok: true as const, session: session('new-agent') }))
+    let holding = true
+    const prepareCreate = hold === 'native' ? vi.fn<NonNullable<LaunchRequestDeps['prepareCreate']>>(async () => holding
+      ? { ok: false, error: 'NATIVE_LAUNCH_HELD', unavailable: 'native' } : { ok: true, dispatch }) : undefined
+    const listedCodexHome = (home: string) => home
+    const first = setup({ prepareCreate, listedCodexHome })
+    await first.ask({ creationId: CREATION, engine: 'codex', cwd: '/w', codexHome: '/far/codex' }, true, false)
+    await vi.waitFor(() => expect(first.replies[0]).toMatchObject({ state: 'pending', held: { service: hold === 'model' ? 'models' : 'native' } }))
+    first.requests.stop()
+    holding = false
+    vi.mocked(folderNotAnswering).mockResolvedValue({ ok: false, error: 'CWD_NOT_FOUND', detail: 'not answering' })
+    const second = setup({ prepareCreate, listedCodexHome, receipts: first.deps.receipts })
+    second.requests.open()
+    await vi.waitFor(() => expect(second.deps.receipts.status(CREATION)).toMatchObject({ state: 'failed', error: 'INVALID_CODEX_HOME' }))
+    expect(dispatch).not.toHaveBeenCalled()
+    expect(second.create).not.toHaveBeenCalled()
+  })
+
   it('an engine it does not know, a folder it cannot read, or a cwd that is not an absolute path', async () => {
     const { ask, create } = setup()
     expect(await ask({ cwd: '/w' })).toStrictEqual({ error: 'INVALID_ENGINE' })
