@@ -518,17 +518,18 @@ class _PhoneSheetRoute<T> extends ModalBottomSheetRoute<T> {
   }
 }
 
-/// A yes/no question before something that cannot be undone — stopping a harness, unlinking a
-/// machine. Returns true only if the destructive button was the one pressed; Cancel, a tap on the
-/// veil and Escape all answer no.
+/// A yes/no question before an action: most often one that cannot be undone (stopping a harness,
+/// unlinking a machine), else one that asks first all the same (Sign in again). Returns true only
+/// if the action was pressed and, with [run], done; Cancel, a tap on the veil and Escape answer no.
 ///
 /// Laid out as the rename dialog is (`widgets/rename_agent_dialog.dart`) and on the same veil —
 /// [showAppDialog]'s blur under its tint — so the app's dialogs read as one set: a heading row with
 /// a mark, the sentence, then Cancel and the act side by side at a thumb's size.
 ///
 /// [icon] is the mark, on a red tile (the accent's, without [danger]): pass the icon of the row
-/// that asked, so the question visibly continues the tap that opened it. [detail], when given, goes under the title — where the thing
-/// lives, so two of the same name on two machines cannot be confused at the one step that ends one.
+/// that asked, so the question visibly continues the tap that opened it. [detail], when given, goes
+/// under the title — where the thing lives, so two of the same name on two machines cannot be
+/// confused at the one step that ends one.
 ///
 /// [run], when given, is the action, and the question stays open while it works, as the Desktop's
 /// account questions do: [working] in its place, the action gone and Cancel reading Close. A null
