@@ -289,8 +289,8 @@ describe('the list', () => {
     expect(answer).toEqual({ engines: [{
       engine: 'claude',
       accounts: [
-        { id: idOf('claude default'), key: W, number: null, name: null, email: 'ada@example.invalid', organization: 'Example Org', plan: 'max', state: 'in', inUse: true, limitedUntil: null, usage: [read(10)] },
-        { id: idOf('work'), key: X, number: 1, name: null, email: 'grace@example.invalid', organization: 'Example Org', plan: 'pro', state: 'in', inUse: false, limitedUntil: null, usage: [read(40)] },
+        { id: idOf('claude default'), key: W, number: null, name: null, email: 'ada@example.invalid', organization: 'Example Org', plan: 'max', state: 'in', inUse: true, limitedUntil: null, usage: [read(10)], agents: [] },
+        { id: idOf('work'), key: X, number: 1, name: null, email: 'grace@example.invalid', organization: 'Example Org', plan: 'pro', state: 'in', inUse: false, limitedUntil: null, usage: [read(40)], agents: [] },
       ],
       newAgents: idOf('claude default'), left: 0, notHere: [],
     }, {
@@ -2955,6 +2955,9 @@ describe('an agent that stops at its limit', () => {
             } }),
             door: door({
               look: async ({ agentId }) => looks[agentId] ?? IDLE, settled: async ({ agentId }) => looks[agentId] ?? IDLE,
+              // Esc ends a working one's turn.
+              interrupt: async ({ agentId }) => { delete looks[agentId]; return 'taken' },
+              rested: async ({ agentId }, signal) => looks[agentId] ? CORE.rested({ agentId } as AgentView, signal) : IDLE,
               say: async (_id, text) => { said.push(text); return 'taken' },
               restart: async (ask) => {
                 restarts.push(ask)
@@ -3071,6 +3074,145 @@ describe('an agent that stops at its limit', () => {
           await soon(() => expect(logged).toContain('[accounts] turns not followed · DAEMON_GONE'))
           expect([restarts, await left()]).toEqual([[], 2])
           expect(logged.join('\n')).not.toContain('ada')
+        })
+
+        // Use an account for the running agents too (#5820): the person's Move all, whatever the automatic setting says.
+        describe('Move all', () => {
+          beforeEach(() => { switchOn = false })
+          const use = (over: Json = {}): Promise<Json> =>
+            service.ask('accounts_update', { engine: 'claude', action: 'move', id: idOf('spare'), moveId: 'move-1', ...over })
+          const moving = async (): Promise<Json> => (await list(service)).moving
+
+          it('each account row names the person\'s agents here that could move from it, by id alone', async () => {
+            await crew()
+            expect(rows(await list(service), 'id', 'agents')).toEqual(expect.arrayContaining([[idOf('work'), ['member-1', 'member-2']], [idOf('spare'), []]]))
+          })
+
+          it('moves the agents on other accounts to that one, one after another, as a tap each; new agents start where they did', async () => {
+            await crew()
+            const answer = await use()
+            expect(claude(answer).moving).toEqual({ moveId: 'move-1', to: idOf('spare'), left: 2, moved: [], stayed: [] })
+            expect(rows(claude(answer), 'id', 'inUse')).toEqual(expect.arrayContaining([[idOf('spare'), false]]))
+            await moved(1, 2)
+            expect(restarts.map(({ row: { agentId }, home: to }) => [agentId, to]))
+              .toEqual([['member-1', join(places(), 'spare')], ['member-2', join(places(), 'spare')]])
+            await soon(async () => expect(await moving()).toEqual({ moveId: 'move-1', to: idOf('spare'), left: 0, moved: ['member-1', 'member-2'], stayed: [] }))
+            // The count alone carries it too, for the windows that follow it as agents move: no engine is asked.
+            expect(await service.ask('accounts_list', { left: true })).toEqual({ engines: [
+              { engine: 'claude', left: 0, moving: { moveId: 'move-1', to: idOf('spare'), left: 0, moved: ['member-1', 'member-2'], stayed: [] } },
+              { engine: 'codex', left: 0 },
+            ] })
+            expect(said).toEqual([])
+            expect(logged).toContain('[accounts] move all · claude · ended · 2 moved · 0 stayed')
+          })
+
+          it('one its disk won\'t keep still goes, and the log says so', async () => {
+            await crew()
+            const state = join(root, 'data', 'accounts-state.json')
+            rmSync(state, { force: true })
+            mkdirSync(join(state, 'in-the-way'), { recursive: true })
+            expect(claude(await use()).moving).toMatchObject({ moveId: 'move-1', left: 2 })
+            await soon(() => expect(logged.filter((line) => line.startsWith('[accounts] move all not kept · '))).not.toEqual([]))
+          })
+
+          it('asked twice, each moves once; Use moves none', async () => {
+            await crew()
+            await service.ask('accounts_update', { engine: 'claude', action: 'use', id: idOf('spare') })
+            await settled()
+            expect([restarts, await moving()]).toEqual([[], undefined])
+            await Promise.all([use(), use()])
+            await moved(1, 2)
+            expect(restarts).toHaveLength(2)
+          })
+
+          it('one that stays says why, and Stop leaves what has not begun', async () => {
+            let go!: () => void
+            hold = new Promise((resolve) => { go = resolve })
+            team = [member(1), member(2), member(3)]
+            looks = { 'member-2': { ...IDLE, state: 'draft' } }
+            await crew()
+            await use()
+            await soon(() => expect(restarts).toHaveLength(1))
+            // It answers the list, as every change does: what the windows show then.
+            expect((await service.ask('accounts_update', { engine: 'claude', action: 'stop' })).engines).toHaveLength(2)
+            go()
+            await moved(1)
+            await settled()
+            expect(await moving()).toEqual({ moveId: 'move-1', to: idOf('spare'), left: 0, moved: ['member-1'], stayed: [] })
+            await use({ moveId: 'move-2' })
+            await soon(async () => expect((await moving()).left).toBe(0))
+            expect(await moving()).toMatchObject({ moveId: 'move-2', stayed: [{ agentId: 'member-2', why: 'draft' }] })
+          })
+
+          it('Now: a working one\'s turn is stopped, and it moves without waiting for that turn to end', async () => {
+            looks = { 'member-1': { ...IDLE, state: 'working' } }
+            await crew()
+            await use({ now: true })
+            // Its row says it moved till its next turn ends, as after any Now (#5869).
+            await soon(() => expect(restarts.map(({ row: { agentId } }) => agentId)).toEqual(['member-1', 'member-2']))
+            await soon(async () => expect(await moving()).toMatchObject({ left: 0, moved: ['member-1', 'member-2'] }))
+          })
+
+          it('a daemon that restarts midway goes on with what was not asked for', async () => {
+            let go!: () => void
+            hold = new Promise((resolve) => { go = resolve })
+            await crew()
+            await use()
+            await soon(() => expect(restarts).toHaveLength(1))
+            const kept = JSON.parse(readFileSync(join(root, 'data', 'accounts-state.json'), 'utf8')).moves
+            expect(kept).toEqual([expect.objectContaining({ engine: 'claude', moveId: 'move-1', waiting: ['member-2'], asked: 'member-1' })])
+            hold = null
+            go()
+            restarts = []
+            await crew()
+            await moved(2)
+            expect(restarts.map(({ row: { agentId } }) => agentId)).toContain('member-2')
+          })
+
+          it('after a restart, one whose engine the core sees again a moment later waits for it, and one it no longer has is let go', async () => {
+            const state = join(root, 'data', 'accounts-state.json')
+            mkdirSync(join(root, 'data'), { recursive: true })
+            writeFileSync(state, JSON.stringify({ moves: [{ engine: 'claude', moveId: 'move-1', to: idOf('spare'), at: Date.now(), now: false, waiting: ['member-1', 'member-9'], asked: null, moved: [], stayed: [] }] }), { mode: 0o600 })
+            team = [{ ...member(1), active: false }]
+            await crew()
+            await soon(async () => expect(await moving()).toMatchObject({ left: 1, moved: [], stayed: [] }))
+            expect(restarts).toEqual([])
+          })
+
+          it('its account removed meanwhile, those still in line stay where they are', async () => {
+            looks = { 'member-1': { ...IDLE, state: 'working' }, 'member-2': { ...IDLE, state: 'working' } }
+            await crew()
+            await use()
+            await settled()
+            // Its sign-out is folders.spec's: here its folder is gone, which wants none.
+            rmSync(join(places(), 'spare'), { recursive: true })
+            expect(await service.ask('accounts_remove', { id: idOf('spare') })).toEqual({ ok: true })
+            expect(await moving()).toMatchObject({ left: 0, moved: [], stayed: [] })
+            looks = {}
+            for (const { tell, agentIds } of lines) for (const agentId of agentIds) tell(agentId, 'turn_ended')
+            await settled()
+            expect(restarts).toEqual([])
+            expect(logged).toContain('[accounts] move all · claude · stopped · 2')
+          })
+
+          it('one kept for an account that is no longer there goes no further', async () => {
+            const state = join(root, 'data', 'accounts-state.json')
+            mkdirSync(join(root, 'data'), { recursive: true })
+            writeFileSync(state, JSON.stringify({ moves: [{ engine: 'claude', moveId: 'move-1', to: 'gone', at: Date.now(), now: false, waiting: ['member-1'], asked: null, moved: [], stayed: [] }] }), { mode: 0o600 })
+            await crew()
+            await settled()
+            expect([restarts, await moving()]).toEqual([[], undefined])
+          })
+
+          it('an engine, an account or a request not known is refused', async () => {
+            await crew()
+            expect(await use({ id: 'nobody' })).toEqual({ error: 'NOT_FOUND' })
+            for (const over of [{ moveId: 7 }, { moveId: 'm'.repeat(65) }, { now: 'yes' }, { id: 7 }]) {
+              expect(await use(over)).toEqual({ error: 'INVALID_REQUEST' })
+            }
+            expect(restarts).toEqual([])
+            expect(await service.ask('accounts_update', { engine: 'grok', action: 'stop' })).toEqual({ error: 'INVALID_REQUEST' })
+          })
         })
       })
     })
