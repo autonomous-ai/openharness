@@ -107,11 +107,18 @@ class PhoneAccountLists {
   final AppNotifier _notifier;
   final _asked = <String>{};
 
+  /// Each computer's agents as last looked through. The notifier ticks several times a second, and its agents are a new
+  /// list only when they changed (see [PhoneSearchCatalogCache]): only then are they looked through again.
+  final _looked = <String, List<Agent>>{};
+
   void _read() {
     for (final machine in _notifier.accountsMachines) {
       final id = machine.machine.machineId;
-      if (_asked.contains(id) ||
-          !machine.agents.any((agent) => _accountEngine(agent) != null)) {
+      if (_asked.contains(id) || identical(_looked[id], machine.agents)) {
+        continue;
+      }
+      _looked[id] = machine.agents;
+      if (!machine.agents.any((agent) => _accountEngine(agent) != null)) {
         continue;
       }
       _asked.add(id);
