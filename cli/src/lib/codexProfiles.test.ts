@@ -186,8 +186,12 @@ describe('codexProfiles', () => {
     try {
       const { listCodexProfiles } = await loadModule()
       const began = performance.now()
-      expect((await listCodexProfiles([], emptyDiscovery)).profiles).toEqual([{ path: live, label: '.codex-live' }])
+      const listed = await listCodexProfiles([], emptyDiscovery)
+      expect(listed.profiles).toEqual([{ path: live, label: '.codex-live' }])
       expect(performance.now() - began).toBeLessThan(2_000)
+      // It may be there still: a listing without it is not the machine's whole list, so nothing is taken away on it
+      // (lib/connectors/agents.ts recordedProfiles).
+      expect(listed.complete).toBe(false)
     } finally {
       vi.doUnmock('../accounts/answered.js')
     }
@@ -208,7 +212,8 @@ describe('codexProfiles', () => {
     mkdirSync(folder)
     await linkCodexProfile(folder)
     rmSync(folder, { recursive: true, force: true })
-    expect((await listCodexProfiles([], emptyDiscovery)).profiles).toEqual([])
+    // Gone is known: the listing is whole without it.
+    expect(await listCodexProfiles([], emptyDiscovery)).toEqual({ profiles: [], complete: true })
   })
 
   it('listCodexProfiles includes observedPaths without requiring them to be linked', async () => {

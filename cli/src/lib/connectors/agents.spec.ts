@@ -54,6 +54,14 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   return { ...fs, default: fs }
 })
 
+// Pass-through, but a look at a folder in [silent] doesn't answer, as one on a volume whose computer is off.
+const disks = vi.hoisted(() => ({ silent: new Set<string>() }))
+vi.mock('../../accounts/answered.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../accounts/answered.js')>()
+  return { ...actual, answered: <T>(path: string, ask: () => Promise<T>): Promise<T> =>
+    disks.silent.has(path) ? Promise.reject(actual.noAnswer()) : actual.answered(path, ask) }
+})
+
 // Pass-through, so a test reads the lock wait each projection asked for.
 vi.mock('./store.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./store.js')>()
@@ -103,6 +111,7 @@ beforeEach(() => {
   resetDiscoveryForTests()
 })
 afterEach(async () => {
+  disks.silent.clear()
   vi.useRealTimers()
   vi.restoreAllMocks()
   fsGate.hold = null
@@ -170,6 +179,19 @@ describe('the Codex profile listing', () => {
     writePrivate(join(vault.root, 'projections.json'), { [`codex:${folder}`]: [] })
     await sync(vault, env, undefined, 'darwin')
     expect(listing.underLock).toEqual([false])
+  })
+
+  // A folder whose look didn't answer may be there still: a listing without it is not whole, and takes nothing away (#5896).
+  it('keeps the entries and the record of a recorded Codex home whose look did not answer', async () => {
+    const folder = join(home, 'codex-far'), config = join(folder, 'config.toml')
+    const text = 'model = "x"\n\n[mcp_servers.linear]\ncommand = "node"\n'
+    mkdirSync(folder)
+    writeFileSync(config, text)
+    writePrivate(join(vault.root, 'projections.json'), { [`codex:${folder}`]: ['linear'] })
+    disks.silent.add(folder)
+    await sync(vault, env, undefined, 'darwin')
+    expect(readFileSync(config, 'utf8')).toBe(text)
+    expect(vault.file('projections.json')).toMatchObject({ [`codex:${folder}`]: ['linear'] })
   })
 
   it('leaves a Codex home recorded after its look at the record as it is: no listing, no write, no release', async () => {
