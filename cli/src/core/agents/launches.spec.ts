@@ -251,6 +251,70 @@ describe('agent_create, refused before any pane exists', () => {
     await settle()
     expect(dispatch).toHaveBeenCalledOnce()
   })
+  // Remove takes a home off its list, and may delete it, while a create waits: the create's home is asked again as it
+  // launches, by the create's own rule for its asker (#5896). Each launches here as a core started again goes on with what
+  // was held.
+  it('a create held on native launches on System default once its home left the list meanwhile', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const listed = new Set(['/homes/claude', '/homes/codex']), owned = join(dir, 'codex-owned')
+    mkdirSync(owned)
+    const dispatch = vi.fn(async () => ({ ok: true as const, session: session('new-agent') }))
+    let holding = true
+    const prepareCreate = vi.fn<NonNullable<LaunchRequestDeps['prepareCreate']>>(async () => holding
+      ? { ok: false, error: 'NATIVE_LAUNCH_HELD', unavailable: 'native' } : { ok: true, dispatch })
+    const lists = { claudeHomeListed: (home: string) => listed.has(home), listedCodexHome: (home: string) => listed.has(home) ? home : null }
+    const first = setup({ prepareCreate, ...lists })
+    await first.ask({ creationId: `${CREATION}-1`, engine: 'claude', cwd: '/w', claudeHome: '/homes/claude' })
+    await first.ask({ creationId: `${CREATION}-2`, engine: 'codex', cwd: '/w', codexHome: '/homes/codex' }, true, false)
+    await first.ask({ creationId: `${CREATION}-3`, engine: 'codex', cwd: '/w', codexHome: owned })
+    await vi.waitFor(() => expect(first.replies.filter((reply) => reply.state === 'pending')).toHaveLength(3))
+    expect(prepareCreate.mock.calls.map(([input]) => input.claudeHome ?? input.codexHome)).toEqual(['/homes/claude', '/homes/codex', owned])
+    first.requests.stop()
+    listed.clear()
+    rmSync(owned, { recursive: true })
+    holding = false
+    const held = prepareCreate.mock.calls.length
+    setup({ prepareCreate, ...lists, receipts: first.deps.receipts }).requests.open()
+    await vi.waitFor(() => expect(dispatch).toHaveBeenCalledTimes(3))
+    expect(prepareCreate.mock.calls.slice(held).map(([input]) => ['claudeHome' in input, input.codexHome])).toEqual([[false, null], [false, null], [false, null]])
+    expect(log.mock.calls.map(([line]) => String(line)).filter((line) => line.startsWith('[launch]')).sort()).toEqual([
+      '[launch] claude home not listed · System default', '[launch] codex home not listed · System default', '[launch] codex home not there · System default'])
+  })
+
+  it('a create held for its project folder launches on System default once its home left the list meanwhile', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const listed = new Set(['/homes/claude']), claudeHomeListed = (home: string) => listed.has(home)
+    const dispatch = vi.fn(async () => ({ ok: true as const, session: session('new-agent') }))
+    const prepareCreate = vi.fn<NonNullable<LaunchRequestDeps['prepareCreate']>>(async () => ({ ok: true, dispatch }))
+    const first = setup({ prepareCreate, claudeHomeListed })
+    first.workspaces.ready.mockReturnValue(false)
+    await first.ask({ creationId: CREATION, engine: 'claude', claudeHome: '/homes/claude', projectSource: 'worktree', gitSource: '/repo', branchName: 'feature' })
+    await vi.waitFor(() => expect(first.replies[0]).toMatchObject({ state: 'pending', held: { service: 'workspaces' } }))
+    first.requests.stop()
+    listed.clear()
+    setup({ prepareCreate, claudeHomeListed, receipts: first.deps.receipts }).requests.open()
+    await vi.waitFor(() => expect(dispatch).toHaveBeenCalledOnce())
+    expect('claudeHome' in prepareCreate.mock.calls[0][0]).toBe(false)
+    expect(log).toHaveBeenCalledWith('[launch] claude home not listed · System default')
+  })
+
+  it('a create held for its model launches on System default once its home left the list meanwhile', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    vi.mocked(parseNewAgentModel).mockReturnValue({ state: 'ok', selection: { model: 'fixture-model', grid: 'fixture-grid' } })
+    resolveNewAgentModel.mockResolvedValueOnce(null).mockResolvedValue({ networkId: 'fixture', networkName: 'Fixture', baseUrl: 'http://fixture.invalid', apiKey: 'fixture' })
+    const listed = new Set(['/homes/claude']), claudeHomeListed = (home: string) => listed.has(home)
+    const first = setup({ claudeHomeListed })
+    await first.ask({ creationId: CREATION, engine: 'claude', cwd: '/w', claudeHome: '/homes/claude' })
+    await vi.waitFor(() => expect(first.replies[0]).toMatchObject({ state: 'pending', held: { service: 'models' } }))
+    first.requests.stop()
+    listed.clear()
+    const second = setup({ claudeHomeListed, receipts: first.deps.receipts })
+    second.requests.open()
+    await vi.waitFor(() => expect(second.create).toHaveBeenCalledOnce())
+    expect('claudeHome' in vi.mocked(second.create!).mock.calls[0][0]).toBe(false)
+    expect(log).toHaveBeenCalledWith('[launch] claude home not listed · System default')
+  })
+
   it('an engine it does not know, a folder it cannot read, or a cwd that is not an absolute path', async () => {
     const { ask, create } = setup()
     expect(await ask({ cwd: '/w' })).toStrictEqual({ error: 'INVALID_ENGINE' })
