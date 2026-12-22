@@ -109,7 +109,9 @@ describe.runIf(process.platform === 'win32')('a switch between accounts on Windo
 
   /** [asked]: the switch, which ends well. The daemon's log says so, and a fake's is over at once. */
   async function ends(engine: Engine, { id, sessionId }: Json, asked: () => Promise<unknown>): Promise<void> {
-    const said = (): string[] => d.log().match(/\[accounts\] \w+ switch · .*/g) ?? []
+    // Its end lines only, as accountSwitch.e2e.ts counts them: a core that started again shows the wait at once and logs its
+    // `waits` line ~300 ms later, after [before] was counted (#5932).
+    const said = (): string[] => d.log().match(/\[accounts\] \w+ switch · (?:tap|agent|auto) · (?:done|went_back|refused|server_refused|no_account)\b.*/g) ?? []
     const before = said().length
     await asked()
     await until('the switch to end', () => said().length > before, 120_000, 100)
