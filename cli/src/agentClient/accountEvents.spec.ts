@@ -1061,8 +1061,8 @@ describe('what a look means', () => {
   })
 
   it('a limit never offers an account by a name that is none, and reads well with none', () => {
-    const end = (over: Partial<LabelledAgent>, next: string | null) => limitEnd({ ...at, ...over, limit: { ...LIMIT, next } }, 'Codex', NOW, null, (label) => ({ run: `switch ${label}`, when: 'to go on' }))
-    expect(end({ account: 'Unknown account' }, 'Unknown account')).toEqual({ said: 'at its 5-hour limit, resets 3:45 pm', next: [{ tell: 'tell the person: every Codex account is at its limit' }] })
+    const end = (over: Partial<LabelledAgent>, next: string | null) => limitEnd({ ...at, ...over, limit: { ...LIMIT, next } }, 'Codex', NOW, null, (label) => ({ run: `switch ${label}`, when: 'to go on' }), 'accounts --next codex')
+    expect(end({ account: 'Unknown account' }, 'Unknown account')).toEqual({ said: 'at its 5-hour limit, resets 3:45 pm', next: [{ tell: 'its machine did not say which account is next; read it: accounts --next codex' }] })
     expect(end({ account: undefined }, 'Work')).toEqual({ said: 'at its 5-hour limit, resets 3:45 pm', next: [{ run: 'switch Work', when: 'to go on' }] })
     expect(end({ account: null }, null).said).toBe('at its 5-hour limit, resets 3:45 pm')
     expect(end({ account: 'System default' }, null).said).toBe('at its 5-hour limit, resets 3:45 pm')

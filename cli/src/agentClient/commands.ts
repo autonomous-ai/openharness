@@ -1828,7 +1828,8 @@ export function waitCommand(argv: readonly string[], deps: ClientDeps = {}): Pro
         }
         const engine = t.frame.engine ?? '', { limit } = its!
         const next = asksForNext(limit!, s.now()) ? await nextAccountOf(t.daemon, engine, t.frame.id) : null
-        atLimit.set(t, limitEnd({ ...its!, limit: limit! }, engineName(engine), s.now(), next, (label) => goOnStep(s.env, t, label, away)))
+        const askNext = optioned(s.env, 'accounts', '', [{ flag: `--next ${engine}`, arg: `next: "${engine}"` }, ...thereOf(t, away)])
+        atLimit.set(t, limitEnd({ ...its!, limit: limit! }, engineName(engine), s.now(), next, (label) => goOnStep(s.env, t, label, away), askNext))
         return 'needs-input'
       }
       for (;;) {
