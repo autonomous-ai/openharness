@@ -147,7 +147,7 @@ max_talk_do_t max_talk_tick(max_talk_t *t, const max_voice_t *v, uint32_t now_ms
         t->phase = MAX_TALK_LISTENING;
         t->mic_ms = t->wave_ms = now_ms;
         // A session's numbers start with its mic: the last one's are gone, taken or not (max_talk_levels_take).
-        t->level_n = t->level_min = t->level_max = t->speech_n = 0;
+        t->level_n = t->level_min = t->level_max = t->speech_n = t->speech_last = 0;
         memset(t->level_bins, 0, sizeof t->level_bins);
         t->levels_taken = false;
     }
@@ -169,8 +169,11 @@ max_talk_do_t max_talk_tick(max_talk_t *t, const max_voice_t *v, uint32_t now_ms
         t->wave[t->wave_head] = (uint8_t)max_talk_level_of(v->envelope);
         t->wave_ms = now_ms;
         level_count(t, v->envelope);
-        // Speech by the envelope too, as the Max's quiet mic can leave the gate shut (MAX_TALK_SPEECH_ENVELOPE).
-        if (!t->heard && v->envelope >= MAX_TALK_SPEECH_ENVELOPE && ++t->speech_n >= MAX_TALK_SPEECH_SAMPLES)
+        // Speech by the envelope too, as the Max's quiet mic can leave the gate shut: a sound held over the band, not a
+        // peak's fade (MAX_TALK_SPEECH_ENVELOPE). The envelope is 16 bits, so the products fit.
+        const bool held = v->envelope * MAX_TALK_SPEECH_HOLD_DEN > t->speech_last * MAX_TALK_SPEECH_HOLD_NUM;
+        t->speech_last = v->envelope;
+        if (!t->heard && held && v->envelope >= MAX_TALK_SPEECH_ENVELOPE && ++t->speech_n >= MAX_TALK_SPEECH_SAMPLES)
             t->heard = true;
     }
     return MAX_TALK_DO_NOTHING;
