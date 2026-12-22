@@ -323,6 +323,8 @@ String removeError(
     // An older Harness, which keeps an account its agents are on.
     'IN_USE' => _inUse(name, agents is List ? agents.length : 0),
     'SIGN_OUT_FAILED' => '$name is still signed in, so it stays. Try again.',
+    'FOLDER_NOT_REMOVED' =>
+      "Couldn't delete $name's folder. Close any program using it, then try again.",
     _ =>
       _computerError(answer, computer) ?? "Couldn't remove $name. Try again.",
   };
