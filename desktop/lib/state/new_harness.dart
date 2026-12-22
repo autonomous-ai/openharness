@@ -2705,8 +2705,9 @@ class NewHarnessController extends ChangeNotifier {
         machineId: _machineId,
       ),
       if (supportsProfiles)
-        for (final account in codexAccountFolders(
+        for (final account in accountFolders(
           app.accounts.of(_machineId),
+          AccountEngine.codex,
           _profiles,
         ))
           NewHarnessOption(

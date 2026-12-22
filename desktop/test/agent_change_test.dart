@@ -1652,7 +1652,7 @@ void main() {
       ]);
       expect(
         titles,
-        containsAll(['Codex · Default', 'Codex · A', 'Codex · B']),
+        containsAll(['Codex · System default', 'Codex · A', 'Codex · B']),
       );
       final current = search.rows.singleWhere((r) => r.current);
       expect(current.title, 'Claude Code');
@@ -1667,7 +1667,7 @@ void main() {
 
     test('a Codex agent, which its chip doesn\'t switch, has one row per account of every engine', () async {
       for (final (home, own) in [
-        (null, 'Codex · Default'),
+        (null, 'Codex · System default'),
         ('/home/me/.codex-a', 'Codex · A'),
       ]) {
         final connection = ProfileConnection();
@@ -1683,9 +1683,9 @@ void main() {
         expect(
           titles,
           containsAll([
-            'Claude · Default',
+            'Claude · System default',
             'Claude · Work',
-            'Codex · Default',
+            'Codex · System default',
             'Codex · A',
             'Codex · B',
           ]),

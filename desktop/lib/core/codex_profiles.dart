@@ -27,19 +27,20 @@ class LocalCodexProfile {
       );
 }
 
-/// The added Codex accounts of a computer ([engines], its accounts) that a new agent can start on, each named as its
-/// account is and in the folder [folders] (its `codex_profiles_list`) gives that account's id. A person picks an
-/// account, never a folder: one no account has is not offered, nor an account the list has no folder for. System
-/// default needs none, so it is not here.
-List<LocalCodexProfile> codexAccountFolders(
+/// The added [engine] accounts of a computer ([engines], its accounts) that an agent can start on, each named as its
+/// account is and in the folder [folders] (its `codex_profiles_list` or `claude_profiles_list`) gives that account's id.
+/// A person picks an account, never a folder: one no account has is not offered, nor an account the list has no folder
+/// for. System default needs none, so it is not here.
+List<LocalCodexProfile> accountFolders(
   List<EngineAccounts> engines,
+  AccountEngine engine,
   Iterable<LocalCodexProfile> folders,
 ) {
   final byId = {for (final folder in folders) ?folder.id: folder};
   return [
-    for (final engine in engines)
-      if (engine.engine == AccountEngine.codex)
-        for (final account in engine.accounts)
+    for (final each in engines)
+      if (each.engine == engine)
+        for (final account in each.accounts)
           if (!account.isDefault)
             if (byId[account.id] case final folder?)
               LocalCodexProfile(

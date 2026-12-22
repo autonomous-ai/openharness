@@ -93,8 +93,9 @@ class _CodexAccountFieldState extends State<CodexAccountField> {
   Set<String> get _accountIds =>
       codexAccountIds(widget.notifier.accounts.of(widget.machineId));
 
-  List<LocalCodexProfile> get _accounts => codexAccountFolders(
+  List<LocalCodexProfile> get _accounts => accountFolders(
     widget.notifier.accounts.of(widget.machineId),
+    AccountEngine.codex,
     _folders,
   );
 
