@@ -112,15 +112,15 @@ static void test_swipe_starts_on_the_cells(void)
     CHECK(contact(CELLS_X0, CELLS_X1, 1919, 240, 1819, 240, &tx, &ty) == MAX_GESTURE_NEXT);
 }
 
-// The agent page's band, x 160 to the glass's edge (no next column, #5442), pages from anywhere on it; a contact on the
-// app column left of it only taps, the Overview's way back.
+// The agent page's band, x 240 to the glass's edge (no next column, #5442), pages from anywhere on it; a contact on the
+// pet's strip left of it only taps, the Overview's way back (#5920).
 static void test_page_band(void)
 {
     int tx, ty;
-    CHECK(contact(160, 1920, 160, 240, 260, 240, &tx, &ty) == MAX_GESTURE_PREV);
-    CHECK(contact(160, 1920, 159, 240, 259, 240, &tx, &ty) == MAX_GESTURE_NONE);
-    CHECK(contact(160, 1920, 1919, 240, 1819, 240, &tx, &ty) == MAX_GESTURE_NEXT);
-    CHECK(contact(160, 1920, 80, 240, 82, 241, &tx, &ty) == MAX_GESTURE_TAP && tx == 80 && ty == 240);
+    CHECK(contact(240, 1920, 240, 240, 340, 240, &tx, &ty) == MAX_GESTURE_PREV);
+    CHECK(contact(240, 1920, 239, 240, 339, 240, &tx, &ty) == MAX_GESTURE_NONE);
+    CHECK(contact(240, 1920, 1919, 240, 1819, 240, &tx, &ty) == MAX_GESTURE_NEXT);
+    CHECK(contact(240, 1920, 120, 240, 122, 241, &tx, &ty) == MAX_GESTURE_TAP && tx == 120 && ty == 240);
 }
 
 // A screen with no band swipes nothing, and still taps.

@@ -997,52 +997,83 @@ static void test_worst_page_fits_the_runs(void)
 #define WAIT_WHY "Answer its question first."
 static max_talk_t talk;
 
-// Round 3's alt (#5442), trimmed (#5455): the app's icon and name centred in the left column, no Back chevron, no next
-// column, no rail and no "Tap to talk"; the pet's feet at y 316 with the state word under it (none on Done); the name at
-// y 24 with the clock (or the age) on its row at the right; the words from y 112 to x 1880, five rows; a notice or a
-// reason on the state word's row.
+// #5920: the app column and the pet's room (x 0..560) become one 240 px strip, the pet centred in it with its state word
+// under it, whose tap is Back; the header is the app's 44 px logo at x 280 and the name (SemiBold 44) after it, no app
+// name; the words run x 280..1880. A settled page's text is Regular 32 in 44 px rows, six from y 104, and the hint row
+// sits under the sixth, at y 404. Working draws the stage (working.html A): the pet at 1.75x on a lavender light at the
+// left; at the right the spinner word, the clock (Regular 150) with the steps so far, the live step's pill and the
+// latest sentence; a light sweeping along the foot.
+#define STRIP 240
+#define TEXT_X 280
 #define PAGE_RIGHT 1880
+#define LOGO_Y 32
+#define NAME_X 336
 #define NAME_Y 24
-#define LINE_Y 112
+#define LINE_Y 104
+#define ROW 44
+#define ROWS 6
+#define HINT_Y 404
 #define STATE_TOP 338
-static int hint_y(void) { return STATE_TOP + (mx_sb_64.height - mx_sb_32.height) / 2; }
-static int app_top(void) { return (480 - (72 + 14 + mx_sb_28.height)) / 2; }
+#define PET_X 120
+#define ROW_TEXT mx_rg_32
+#define RIGHT_X 960            // Working: the right column, to x 1880
+#define VERB_Y 41
+#define CLOCK_Y 68
+#define COUNT_Y 151
+#define PILL_Y 270
+#define SAYS_Y 362
+#define WORK_HINT_Y 416
+#define SWEEP_Y 474
+#define LIVE_FILL 0x2A2140
+#define TILE_FILL 0x3B2F57
+#define SWEEP_TRACK 0x15121D
 
-// The state word under the pet, whole, in the state's colour, centred in x 160..520: SemiBold 64, or SemiBold 52 on the
-// same row when the 64 does not fit.
+// The state word under the pet in the strip: SemiBold 36 in the state's colour, centred in x 0..240.
 static void check_state_word(const char *text, unsigned colour)
 {
-    const ht_pro_font_t *f = ht_pro_width(&mx_sb_64, text) <= 360 ? &mx_sb_64 : &mx_sb_52;
-    const int x = 160 + (360 - imin_(ht_pro_width(f, text), 360)) / 2, y = STATE_TOP + (mx_sb_64.height - f->height) / 2;
-    const ht_run_t *r = text_at(f, text, x, y);
-    if (!r) fprintf(stderr, "no state word \"%s\" at (%d, %d)\n", text, x, y);
+    const int w = ht_pro_width(&mx_sb_36, text);
+    CHECK(w <= STRIP);
+    const ht_run_t *r = text_at(&mx_sb_36, text, (STRIP - w) / 2, STATE_TOP);
+    if (!r) fprintf(stderr, "no state word \"%s\" at (%d, %d)\n", text, (STRIP - w) / 2, STATE_TOP);
     CHECK(r != NULL && r->fg == ht_rgb(colour));
 }
 
-// The left column: the app's 72 px icon and its name (SemiBold 28, dim) centred as one block, no Back chevron, and the
-// column's 160 x 480 hit, the old Back column's. `icon` NULL: an app with no baked icon, its name still shown.
-static void check_app_column(const max_app_icon_t *icon, const char *name, const char *id)
+static void check_page_hit(int i, max_hit_kind_t kind, int x, int w, const char *id)
 {
-    const int top = app_top();
-    if (icon) check_icon(icon, 44, top);
-    const ht_run_t *n = text_at(&mx_sb_28, name, 8 + (144 - imin_(ht_pro_width(&mx_sb_28, name), 144)) / 2, top + 86);
-    CHECK(n != NULL && n->fg == ht_rgb(DIM));
-    // No image in the column but the icon: no Back chevron, wherever it was baked.
-    for (int i = 0; i < s.count; i++) {
-        const ht_rect_t b = ht_run_bounds(&s.runs[i]);
-        if (s.runs[i].bitmap.pixels && b.x < 160) CHECK(icon && same_rect(b, 44, top, 72, 72));
-    }
-    const max_hit_t *h = &hits.hit[0];
-    CHECK(h->kind == MAX_HIT_BACK && h->x == 0 && h->y == 0 && h->w >= 160 && h->h == 480 && !strcmp(h->agent, id));
+    const max_hit_t *h = &hits.hit[i];
+    CHECK(h->kind == kind && h->x == x && h->y == 0 && h->w == w && h->h == 480);
+    CHECK(!strcmp(h->agent, id));
 }
 
-// The age on the name's row at the right: SemiBold 52, dim, ending at x 1880. Returns its x, or none when `text` is NULL.
+// The header and the strip on every agent page: the app's 44 px logo at (280, 32), the name from x 336 on y 24, no app
+// name and no 72 px icon; the strip's hit Back (0, 0, 240, 480), the page's the rest. `icon` NULL: an app with no baked
+// icon, its name not shown either. Returns the name's run.
+static const ht_run_t *check_header(const max_app_icon_t *icon, const char *app_name, const char *name, const char *id)
+{
+    if (icon) check_icon(icon, TEXT_X, LOGO_Y);
+    for (int i = 0; i < s.count; i++) {
+        const ht_rect_t b = ht_run_bounds(&s.runs[i]);
+        if (s.runs[i].bitmap.pixels && s.runs[i].pro_kind < POD_KIND_BASE && b.y < LINE_Y)
+            CHECK(icon && same_rect(b, TEXT_X, LOGO_Y, 44, 44));
+        CHECK(strcmp(s.runs[i].text, app_name));
+    }
+    const ht_run_t *n = text_at(&mx_sb_44, name, NAME_X, NAME_Y);
+    CHECK(n != NULL && n->fg == ht_rgb(INK));
+    CHECK(hits.n == 2);
+    check_page_hit(0, MAX_HIT_BACK, 0, STRIP, id);
+    check_page_hit(1, MAX_HIT_PAGE, STRIP, 1920 - STRIP, id);
+    CHECK(hits.band_x0 == STRIP && hits.band_x1 == 1920);
+    CHECK(MAX_BAND_PAGE_X0 == STRIP && MAX_BAND_PAGE_X1 == 1920);
+    return n;
+}
+
+// The age on the name's row at the right: SemiBold 44, dim, ending at x 1880. Returns its x, or 1880 when `text` is NULL.
 static int check_age(const char *text)
 {
     const ht_run_t *r[4];
     int n = 0;
     for (int i = 0; i < s.count; i++)
-        if (s.runs[i].pro_font == &mx_sb_52 && s.runs[i].x > 560) {
+        if (s.runs[i].pro_font == &mx_sb_44 && s.runs[i].x > NAME_X) {
             CHECK(n < 4);
             r[n++] = &s.runs[i];
         }
@@ -1051,7 +1082,7 @@ static int check_age(const char *text)
         return PAGE_RIGHT;
     }
     CHECK(n == 1 && !strcmp(r[0]->text, text) && r[0]->y == NAME_Y && r[0]->fg == ht_rgb(DIM));
-    CHECK(r[0]->x + ht_pro_width(&mx_sb_52, text) == PAGE_RIGHT);
+    CHECK(r[0]->x + ht_pro_width(&mx_sb_44, text) == PAGE_RIGHT);
     return r[0]->x;
 }
 
@@ -1144,18 +1175,20 @@ static int check_tabular_from(const ht_pro_font_t *f, const char *text, int x, i
 
 static int check_tabular(const ht_pro_font_t *f, const char *text, int x, int y) { return check_tabular_from(f, text, x, y, 0); }
 
-// The working clock: SemiBold 52 ink on the name's row, tabular, the row's right edge at x 1880; the name is the face's
-// one run at x 560. Returns the clock's left edge.
-static int check_clock(const char *text)
+// The working clock: Regular 150 ink, tabular, from x 960 on y 68. Returns its right edge.
+static int check_clock(const char *text) { return check_tabular_from(&mx_rg_150, text, RIGHT_X, CLOCK_Y, 0); }
+
+// The spinner word with its "…": SemiBold 30 lavender at the right column's top. Returns the run.
+static const ht_run_t *check_spinner_word(const char *text)
 {
-    const int cell = widest_digit(&mx_sb_52);
-    int total = 0;
-    for (const char *p = text; *p; p++) {
-        const char t[2] = {*p, 0};
-        total += *p >= '0' && *p <= '9' ? cell : ht_pro_width(&mx_sb_52, t);
+    const ht_run_t *r = text_run_at_x(&mx_sb_30, RIGHT_X);
+    CHECK(r != NULL && r->y == VERB_Y && r->fg == ht_rgb(LAVENDER) && r->x + r->w <= PAGE_RIGHT);
+    if (text) {
+        char want[80];
+        snprintf(want, sizeof want, "%s\xe2\x80\xa6", text);
+        CHECK(!strcmp(r->text, want));
     }
-    CHECK(check_tabular_from(&mx_sb_52, text, PAGE_RIGHT - total, NAME_Y, 561) == PAGE_RIGHT);
-    return PAGE_RIGHT - total;
+    return r;
 }
 
 // A stroke on the glass, checked by its pixels: its colour along each segment, black where `clear` lists.
@@ -1170,13 +1203,13 @@ static void check_stroke(const int (*pt)[2], int n, unsigned colour, const int (
     for (int i = 0; i < n_clear; i++) CHECK(at(clear[i][0], clear[i][1]) == ht_rgb(0x000000));
 }
 
-// Runs inside the box, the rail at y 0 aside.
+// Runs inside the box.
 static int runs_in(int x0, int y0, int x1, int y1)
 {
     int n = 0;
     for (int i = 0; i < s.count; i++) {
         const ht_rect_t b = ht_run_bounds(&s.runs[i]);
-        if (b.y >= 8 && b.x >= x0 && b.y >= y0 && b.x + b.w <= x1 && b.y + b.h <= y1) n++;
+        if (b.x >= x0 && b.y >= y0 && b.x + b.w <= x1 && b.y + b.h <= y1) n++;
     }
     return n;
 }
@@ -1188,98 +1221,103 @@ static void check_no_tap_to_talk(void)
     for (int i = 0; i < s.count; i++) CHECK(!(s.runs[i].pro_kind == POD_ARC && s.runs[i].fg == ht_rgb(DIM)));
 }
 
-static void check_page_hit(int i, max_hit_kind_t kind, int x, int w, const char *id)
-{
-    const max_hit_t *h = &hits.hit[i];
-    CHECK(h->kind == kind && h->x == x && h->y == 0 && h->w == w && h->h == 480);
-    CHECK(!strcmp(h->agent, id));
-}
-
 static int index_of(const ht_run_t *r) { return (int)(r - s.runs); }
 
-static void test_page_working(void)
+// The settled text's rows (Regular 32), each at x 280, 44 px apart from y 104, inside x 1880. Returns how many.
+static int text_rows(const ht_run_t *rows[], int max)
 {
-    fresh();
-    pod_agent_t *w = agent(0, "auth-refactor", "claude", POD_WORKING);
-    w->elapsed_s = 222;
-    pod_copy_str(w->verb, sizeof w->verb, "editing");
-    pod_copy_str(w->activity, sizeof w->activity, "session.ts");
-    set_steps(w, 3, (const char *const[]){"Edited token.ts", "Ran 14 tests", "Read session.ts"});
-    page(w, MAX_STATE_WORKING);
-    draw_page_at(NOW);
-
-    // No coloured line at the top (#5455): the state word, the clock and the pet tell the state.
-    CHECK(find_rect(160, 0, 1760, 8) == NULL);
-    const ht_run_t *name = text_at(&mx_sb_52, "auth-refactor", 560, NAME_Y);
-    CHECK(name != NULL && name->fg == ht_rgb(INK));
-    check_state_word("Editing", LAVENDER);
-    const ht_run_t *verb = text_at(&mx_sb_64, "Editing", 160 + (360 - ht_pro_width(&mx_sb_64, "Editing")) / 2, STATE_TOP);
-    const ht_run_t *act = text_at(&mx_rg_36, "session.ts", 560, LINE_Y);
-    CHECK(act != NULL && act->fg == ht_rgb(WORDS));
-    // The three steps, oldest first, 36 px apart.
-    const ht_run_t *st[3];
-    CHECK(runs_of(&mx_rg_30, st, 3) == 3);
-    CHECK(!strcmp(st[0]->text, TICK "Read session.ts") && st[0]->x == 560);
-    CHECK(!strcmp(st[1]->text, TICK "Ran 14 tests") && st[1]->x == st[0]->x + st[0]->w + 36);
-    CHECK(!strcmp(st[2]->text, TICK "Edited token.ts") && st[2]->x == st[1]->x + st[1]->w + 36);
-    for (int i = 0; i < 3; i++) CHECK(st[i]->y == 176 && st[i]->fg == ht_rgb(REST));
-    CHECK(index_of(verb) < index_of(name) && index_of(name) < index_of(act) &&
-          index_of(act) < index_of(st[0]));
-
-    // The pet: Claude's working scene, centred on x 340 with its feet on y 316, the state word under it.
-    CHECK(runs_in(160, 8, 560, 480) >= (int)pod_pet_runs("claude", POD_SCENE_WORK));
-    bool feet = false;
-    for (int y = 8; y < STATE_TOP; y++)
-        for (int x = 160; x < 560; x++) {
-            if (at(x, y) == ht_rgb(0x000000)) continue;
-            CHECK(y < 318);
-            if (y >= 296) feet = true;
-        }
-    CHECK(feet);
-
-    const int x0 = check_clock("3:42");
-    CHECK(name->x + name->w <= x0 - 40);
-    check_no_tap_to_talk();
-    check_app_column(max_app_icon_72("orca"), "Orca", "auth-refactor");
-
-    // Nothing right of the words: no next column, no rail.
-    for (int y = 0; y < 480; y += 2)
-        for (int x = PAGE_RIGHT + 1; x < 1920; x++) CHECK(at(x, y) == ht_rgb(0x000000));
-    CHECK(hits.n == 2);
-    check_page_hit(0, MAX_HIT_BACK, 0, 160, "auth-refactor");
-    check_page_hit(1, MAX_HIT_PAGE, 160, 1760, "auth-refactor");
-    CHECK(hits.band_x0 == MAX_BAND_PAGE_X0 && hits.band_x1 == MAX_BAND_PAGE_X1);
-    CHECK(MAX_BAND_PAGE_X0 == 160 && MAX_BAND_PAGE_X1 == 1920);
-    CHECK(max_view_hit(&hits, 100, 240)->kind == MAX_HIT_BACK);
-    CHECK(max_view_hit(&hits, 900, 240)->kind == MAX_HIT_PAGE);
-    CHECK(max_view_hit(&hits, 1900, 240)->kind == MAX_HIT_PAGE);
-
-    // Tabular: 3:11 starts where 3:42 did.
-    w->elapsed_s = 191;
-    draw_page_at(NOW);
-    CHECK(check_clock("3:11") == x0);
+    const int n = runs_of(&ROW_TEXT, rows, max);
+    for (int k = 0; k < n; k++)
+        CHECK(rows[k]->x == TEXT_X && rows[k]->y == LINE_Y + ROW * k && rows[k]->x + rows[k]->w <= PAGE_RIGHT &&
+              rows[k]->fg == ht_rgb(WORDS));
+    return n;
 }
 
-// Every engine's pet in every page scene stands clear of the state word under it and of the glass's top edge: nothing drawn
-// in the pet's column on the 12 px over the word's row (Fo's asking and resting pets reach 7 px past their feet, to
-// y 323), and the top edge empty.
-static void test_page_pets_clear(void)
+// Nothing in the strip but the pet and its state word: every run that starts left of x 280 ends inside the strip, and
+// the glass between the strip and the words is empty.
+static void check_strip(void)
+{
+    for (int i = 0; i < s.count; i++) {
+        const ht_rect_t b = ht_run_bounds(&s.runs[i]);
+        if (b.x >= TEXT_X || b.w <= 0) continue;   // a pet's empty arc keeps its slot with no size
+        if (b.x < 0 || b.x + b.w > STRIP)
+            fprintf(stderr, "run %d (kind %d) at x %d..%d, y %d: out of the strip\n", i, s.runs[i].pro_kind, b.x, b.x + b.w,
+                    b.y);
+        CHECK(b.x >= 0 && b.x + b.w <= STRIP);
+    }
+    for (int y = 0; y < 480; y += 2)
+        for (int x = STRIP; x < TEXT_X; x++) CHECK(at(x, y) == ht_rgb(0x000000));
+}
+
+// Every settled page (asking, done, failed, resting): the strip and the header, the pet in the strip.
+static void test_page_strip_and_header(void)
+{
+    static const struct { pod_state_t pod; max_state_t max; } states[] = {
+        {POD_ASKING, MAX_STATE_NEEDS}, {POD_DONE, MAX_STATE_DONE}, {POD_IDLE, MAX_STATE_FAILED},
+        {POD_IDLE, MAX_STATE_RESTING}, {POD_WORKING, MAX_STATE_WORKING}};
+    for (unsigned k = 0; k < sizeof states / sizeof states[0]; k++) {
+        fresh();
+        pod_agent_t *a = agent(0, "flaky-e2e", "claude", states[k].pod);
+        pod_copy_str(a->question, sizeof a->question, "Keep it?");
+        recap(a, "Fixed the flaky login test.", "Second line.");
+        page(a, states[k].max);
+        draw_page_at(NOW);
+        check_header(max_app_icon_44("orca"), "Orca", "flaky-e2e", "flaky-e2e");
+        check_no_tap_to_talk();
+        if (states[k].max == MAX_STATE_WORKING) continue;   // the stage: test_stage_*
+        check_strip();
+        CHECK(runs_in(0, 0, STRIP, 480) >= (int)pod_pet_runs("claude", states[k].max == MAX_STATE_NEEDS ? POD_SCENE_ASK
+                                                                   : states[k].max == MAX_STATE_DONE ? POD_SCENE_RELAX
+                                                                                                    : POD_SCENE_REST));
+        // Its tap is Back, from the glass's edge to x 240, top to foot; right of it the page (Talk).
+        for (int y = 0; y < 480; y += 40) {
+            for (int x = 0; x < STRIP; x += 10) CHECK(max_view_hit(&hits, x, y)->kind == MAX_HIT_BACK);
+            for (int x = STRIP; x < 1920; x += 40) CHECK(max_view_hit(&hits, x, y)->kind == MAX_HIT_PAGE);
+        }
+    }
+}
+
+// The header's logo is the app's 44 px icon, Harness's real one when no app is shown and the drawn `>_` tile for the
+// daemon's `terminal`; an app with no baked icon draws none, and the name keeps its place.
+static void test_page_logo(void)
+{
+    fresh();
+    page(agent(0, "r", "claude", POD_IDLE), MAX_STATE_RESTING);
+    draw_page_at(NOW);
+    check_header(max_app_icon_44("orca"), "Orca", "r", "r");
+    sc.app_id = POD_APP_HARNESS;
+    sc.app_name = "Harness";
+    draw_page_at(NOW);
+    check_header(max_app_icon_44(POD_APP_HARNESS), "Harness", "r", "r");
+    check_no_h_tile();
+    sc.app_id = "terminal";
+    sc.app_name = "Terminal";
+    draw_page_at(NOW);
+    check_header(max_app_icon_44("terminal"), "Terminal", "r", "r");
+    sc.app_id = "nope";
+    sc.app_name = "Nope";
+    CHECK(max_app_icon_44("nope") == NULL);
+    draw_page_at(NOW);
+    check_header(NULL, "Nope", "r", "r");
+}
+
+// Every engine's pet in every settled scene stays in the strip, clear of its state word and of the glass's top edge, over
+// four seconds of its loop (Fo's asking and resting pets reach 7 px past their feet).
+static void test_page_pets_in_the_strip(void)
 {
     static const char *const engines[] = {"claude", "codex", "muse", "fo", "cursor", "zz-unknown"};
-    static const struct { pod_state_t pod; max_state_t max; bool alt; } scenes[] = {
-        {POD_ASKING, MAX_STATE_NEEDS, false}, {POD_WORKING, MAX_STATE_WORKING, false},
-        {POD_WORKING, MAX_STATE_WORKING, true}, {POD_DONE, MAX_STATE_DONE, false}, {POD_IDLE, MAX_STATE_RESTING, false}};
+    static const struct { pod_state_t pod; max_state_t max; } scenes[] = {
+        {POD_ASKING, MAX_STATE_NEEDS}, {POD_DONE, MAX_STATE_DONE}, {POD_IDLE, MAX_STATE_RESTING}};
     for (unsigned e = 0; e < sizeof engines / sizeof engines[0]; e++)
         for (unsigned k = 0; k < sizeof scenes / sizeof scenes[0]; k++) {
             fresh();
-            pod_agent_t *a = agent(0, "a", engines[e], scenes[k].pod);
-            a->work_alt = scenes[k].alt;
-            page(a, scenes[k].max);
+            page(agent(0, "a", engines[e], scenes[k].pod), scenes[k].max);
             for (uint32_t t = 0; t < 4000; t += 250) {
                 draw_page_at(NOW + t);
+                check_strip();
                 bool over = false;
-                for (int x = 160; x < 560; x++) {
-                    for (int y = 0; y < 8; y++) CHECK(at(x, y) == ht_rgb(0x000000));   // no rail, no pet that high
+                for (int x = 0; x < STRIP; x++) {
+                    for (int y = 0; y < 8; y++) CHECK(at(x, y) == ht_rgb(0x000000));
                     for (int y = STATE_TOP - 12; y < STATE_TOP; y++) over |= at(x, y) != ht_rgb(0x000000);
                 }
                 if (over) fprintf(stderr, "%s scene %u: drawn over the state word at %u ms\n", engines[e], k, t);
@@ -1288,110 +1326,35 @@ static void test_page_pets_clear(void)
         }
 }
 
-// A spinner word too wide for the 64 px face under the pet steps down to the 52 px one; one too wide for that is cut.
-static void test_page_long_spinner_word(void)
-{
-    fresh();
-    pod_agent_t *w = agent(0, "w", "claude", POD_WORKING);
-    page(w, MAX_STATE_WORKING);
-    // Whole: on the 64 px face, or the 52 px one ("Reticulating" and "Manifesting" are wider than 360 px at 64).
-    static const char *const whole[] = {"Editing", "Reticulating", "Manifesting"};
-    for (unsigned i = 0; i < sizeof whole / sizeof whole[0]; i++) {
-        pod_copy_str(w->verb, sizeof w->verb, whole[i]);
-        draw_page_at(NOW);
-        CHECK(ht_pro_width(&mx_sb_52, whole[i]) <= 360);
-        check_state_word(whole[i], LAVENDER);
-    }
-    CHECK(ht_pro_width(&mx_sb_64, "Reticulating") > 360 && ht_pro_width(&mx_sb_64, "Manifesting") > 360);
-    // Cut: wider than 360 px at 52 too, inside x 160..520 with dots.
-    static const char *const cut[] = {"Combobulating", "Accomplishing"};
-    for (unsigned i = 0; i < sizeof cut / sizeof cut[0]; i++) {
-        pod_copy_str(w->verb, sizeof w->verb, cut[i]);
-        draw_page_at(NOW);
-        CHECK(ht_pro_width(&mx_sb_52, cut[i]) > 360);
-        const ht_run_t *r = text_run_at_x(&mx_sb_52, 160);
-        CHECK(r != NULL && r->y == STATE_TOP + (mx_sb_64.height - mx_sb_52.height) / 2 &&
-              ht_pro_width(&mx_sb_52, r->text) <= 360 && ends_with_dots(r->text) && r->fg == ht_rgb(LAVENDER));
-    }
-}
-
-static void test_page_working_no_verb_no_steps(void)
-{
-    fresh();
-    pod_agent_t *w = agent(0, "w", "claude", POD_WORKING);
-    w->elapsed_s = 5;
-    page(w, MAX_STATE_WORKING);
-    draw_page_at(NOW);
-    check_state_word("Working", LAVENDER);
-    const ht_run_t *r[1];
-    CHECK(runs_of(&mx_rg_30, r, 1) == 0);
-    check_clock("0:05");
-}
-
-static void test_page_steps_fit(void)
-{
-    fresh();
-    pod_agent_t *w = agent(0, "w", "claude", POD_WORKING);
-    char a[61], b[61], c[61];
-    memset(a, 'i', 60);
-    memset(b, 'i', 60);
-    memset(c, 'i', 60);
-    a[0] = 'A', b[0] = 'B', c[0] = 'C';
-    a[60] = b[60] = c[60] = 0;
-    set_steps(w, 3, (const char *const[]){c, b, a});   // c the newest
-    char ta[80];
-    snprintf(ta, sizeof ta, TICK "%s", a);
-    const int one = ht_pro_width(&mx_rg_30, ta);
-    CHECK(3 * one + 72 > 1320 && 2 * one + 36 <= 1320);   // three do not fit together, two do
-    page(w, MAX_STATE_WORKING);
-    draw_page_at(NOW);
-    const ht_run_t *r[3];
-    CHECK(runs_of(&mx_rg_30, r, 3) == 2);
-    CHECK(!strncmp(r[0]->text, TICK "B", strlen(TICK) + 1) && !strncmp(r[1]->text, TICK "C", strlen(TICK) + 1));
-    CHECK(r[1]->x + r[1]->w <= PAGE_RIGHT);
-
-    // One 159-byte step alone: cut, inside x 1880.
-    char long_step[160] = "";
-    while (strlen(long_step) < 150) strcat(long_step, "Edited token ");
-    memset(long_step + strlen(long_step), 'x', 159 - strlen(long_step));
-    long_step[159] = 0;
-    set_steps(w, 1, (const char *const[]){long_step});
-    draw_page_at(NOW);
-    CHECK(runs_of(&mx_rg_30, r, 3) == 1);
-    CHECK(r[0]->x == 560 && r[0]->x + r[0]->w <= PAGE_RIGHT && ends_with_dots(r[0]->text));
-}
-
 static void test_page_done(void)
 {
     fresh();
     pod_agent_t *d = agent(0, "flaky-e2e", "claude", POD_DONE);
     d->has_act = true;
     d->act_ms = NOW - 120000;
-    static const char *const lines[] = {
-        "The flaky login test waited on a cookie that Safari 15 sets late, so it now waits for it to be set.",
-        "Second line.", "Third line.", "Fourth line.", "Fifth line.", "Sixth line."};
+    static const char first[] = "The flaky login test waited on a cookie that Safari 15 sets late, so it now waits for "
+                                "it to be set, and fifty runs in a row pass on every browser.";
+    static const char *const lines[] = {first, "Second line.", "Third line.", "Fourth line.", "Fifth line.",
+                                        "Sixth line."};
     recap_n(d, 6, lines);
-    CHECK(ht_pro_width(&mx_rg_36, lines[0]) > 1320 && ht_pro_width(&mx_rg_36, lines[0]) < 2600);   // two rows
+    CHECK(ht_pro_width(&ROW_TEXT, lines[0]) > 1600 && ht_pro_width(&ROW_TEXT, lines[0]) < 3000);   // two rows
     page(d, MAX_STATE_DONE);
     draw_page_at(NOW);
 
-    const ht_run_t *name = text_at(&mx_sb_52, "flaky-e2e", 560, NAME_Y);
-    CHECK(name != NULL && name->fg == ht_rgb(INK));
+    const ht_run_t *name = check_header(max_app_icon_44("orca"), "Orca", "flaky-e2e", "flaky-e2e");
     // No word under the pet on a Done page (#5455): the turn's age on the name's row and the recap say it; no chip.
-    CHECK(text_run(&mx_sb_64, "Done") == NULL && text_run(&mx_sb_52, "Done") == NULL);
+    CHECK(text_run(&mx_sb_36, "Done") == NULL);
     CHECK(name->x + name->w <= check_age("2m ago") - 40);
     const ht_run_t *chip[1];
     CHECK(runs_of(&mx_sb_30, chip, 1) == 0);
 
     // Frame 07 draws the recap as one paragraph: its sentences joined with a space, wrapped on words, so the five
     // short ones run on in the long one's second row rather than each starting a row.
-    const ht_run_t *rows[5];
-    const int n = runs_of(&mx_rg_36, rows, 5);
+    const ht_run_t *rows[ROWS];
+    const int n = text_rows(rows, ROWS);
     CHECK(n == 2 && hits.recap_rows == 2);
     char drawn[512] = "", joined[512];
     for (int k = 0; k < n; k++) {
-        CHECK(rows[k]->x == 560 && rows[k]->y == LINE_Y + 48 * k && rows[k]->fg == ht_rgb(WORDS));
-        CHECK(rows[k]->x + rows[k]->w <= PAGE_RIGHT);
         if (k) strcat(drawn, " ");
         strcat(drawn, rows[k]->text);
     }
@@ -1400,14 +1363,13 @@ static void test_page_done(void)
     const char *second = strstr(rows[1]->text, "Second line.");
     CHECK(second != NULL && second > rows[1]->text);   // after the long sentence's end, in the same row
     check_no_tap_to_talk();
-    check_app_column(max_app_icon_72("orca"), "Orca", "flaky-e2e");
 
     // A recap the model cut (its source ended "…", or it ran out of room) ends with dots too, as the Pro's recap does,
-    // also when its sentences fit the five rows.
+    // also when its sentences fit the six rows.
     recap(d, "Fixed the flaky login test.", "Second line.");
     d->recap_cut = true;
     draw_page_at(NOW);
-    CHECK(runs_of(&mx_rg_36, rows, 5) == 1 && hits.recap_rows == 1);
+    CHECK(text_rows(rows, ROWS) == 1 && hits.recap_rows == 1);
     CHECK(!strncmp(rows[0]->text, "Fixed the flaky login test. Second line.", 40) && ends_with_dots(rows[0]->text));
 }
 
@@ -1458,18 +1420,18 @@ static void test_page_ages(void)
     page_age_is(120, "");
 }
 
-// Sentence i (from 1) of ten_rows' recap: one word, "Line<i>-xx...x.", at least 450 px wide, so two share a row and a
+// Sentence i (from 1) of ten_rows' recap: one word, "Line<i>-xx...x.", at least 560 px wide, so two share a row and a
 // third does not fit beside them.
 static void row_word(char out[64], int i)
 {
     int len = snprintf(out, 64, "Line%d-", i);
-    while (ht_pro_width(&mx_rg_36, out) < 450 && len < 60) {
+    while (ht_pro_width(&ROW_TEXT, out) < 560 && len < 60) {
         out[len++] = 'x';
         out[len] = 0;
     }
     strcat(out, ".");
-    const int w = ht_pro_width(&mx_rg_36, out), space = ht_pro_width(&mx_rg_36, " ");
-    CHECK(2 * w + space <= 1320 && 3 * w + 2 * space > 1320);
+    const int w = ht_pro_width(&ROW_TEXT, out), space = ht_pro_width(&ROW_TEXT, " ");
+    CHECK(2 * w + space <= 1600 && 3 * w + 2 * space > 1600);
 }
 
 // Row r (from 1) of ten_rows' recap: its two sentences, one space apart.
@@ -1499,17 +1461,16 @@ static pod_agent_t *ten_rows(void)
     return d;
 }
 
-// The five rows drawn (#5455) are ten_rows' rows from `first` on, at x 560 and 48 px apart from y 112; none ends in
-// dots but the fifth when `dots_last` is set.
+// The six rows drawn are ten_rows' rows from `first` on, at x 280 and 44 px apart from y 104; none ends in dots but the
+// sixth when `dots_last` is set.
 static void check_recap_rows(int first, bool dots_last)
 {
-    const ht_run_t *rows[6];
-    CHECK(runs_of(&mx_rg_36, rows, 6) == 5);
-    for (int k = 0; k < 5; k++) {
+    const ht_run_t *rows[ROWS + 1];
+    CHECK(text_rows(rows, ROWS + 1) == ROWS);
+    for (int k = 0; k < ROWS; k++) {
         char want[128];
         row_text(want, first + k);
-        CHECK(rows[k]->x == 560 && rows[k]->y == LINE_Y + 48 * k);
-        if (k == 4 && dots_last) CHECK(!strncmp(rows[k]->text, want, strlen(want)) && ends_with_dots(rows[k]->text));
+        if (k == ROWS - 1 && dots_last) CHECK(!strncmp(rows[k]->text, want, strlen(want)) && ends_with_dots(rows[k]->text));
         else CHECK(!strcmp(rows[k]->text, want));
     }
 }
@@ -1523,35 +1484,41 @@ static void test_recap_scrolls(void)
     draw_page_at(NOW);
     check_recap_rows(4, false);
     CHECK(hits.recap_rows == 10);
+    CHECK(MAX_RECAP_PITCH == ROW && MAX_RECAP_ROWS == ROWS);   // max_feed_recap_drag's rows are these
 
     d->recap_cut = true;
-    sc.recap_scroll = 5;
+    sc.recap_scroll = 4;
     draw_page_at(NOW);
-    check_recap_rows(6, true);
+    check_recap_rows(5, true);
     sc.recap_scroll = 0;
     draw_page_at(NOW);
     check_recap_rows(1, false);
 }
 
-// A scroll past the end (a stale one, after a shorter recap) shows the last five rows, never blank ones.
+// A scroll past the end (a stale one, after a shorter recap) shows the last six rows, never blank ones.
 static void test_recap_scroll_clamps(void)
 {
     ten_rows();
     sc.recap_scroll = 99;
     draw_page_at(NOW);
-    check_recap_rows(6, false);
+    check_recap_rows(5, false);
 }
 
-// A vertical drag scrolls the text box of a recap longer than five rows, and nothing else.
+// A vertical drag scrolls the text box of a recap longer than six rows, x 280..1880 and y 104..368, and nothing else.
 static void test_recap_touch(void)
 {
     ten_rows();
     draw_page_at(NOW);
     const max_touch_t t = max_view_touch(&hits, 600, 200);
     CHECK(t.hit != NULL && t.hit->kind == MAX_HIT_PAGE && t.drag_ok);
-    CHECK(max_view_touch(&hits, 600, LINE_Y + 4 * 48 + 10).drag_ok);   // the fifth row (#5455)
-    CHECK(!max_view_touch(&hits, 600, 400).drag_ok);    // under the box
-    CHECK(!max_view_touch(&hits, 1890, 200).drag_ok);   // right of the box, still the page
+    CHECK(max_view_touch(&hits, TEXT_X, LINE_Y).drag_ok);
+    CHECK(max_view_touch(&hits, PAGE_RIGHT - 1, LINE_Y + ROWS * ROW - 1).drag_ok);   // the sixth row's foot
+    CHECK(!max_view_touch(&hits, 600, LINE_Y + ROWS * ROW).drag_ok);                 // under the box
+    CHECK(!max_view_touch(&hits, 600, LINE_Y - 1).drag_ok);                          // the name's row
+    CHECK(!max_view_touch(&hits, PAGE_RIGHT, 200).drag_ok);                          // right of the box, still the page
+    CHECK(!max_view_touch(&hits, TEXT_X - 1, 200).drag_ok);
+    const max_touch_t strip = max_view_touch(&hits, 120, 200);
+    CHECK(strip.hit->kind == MAX_HIT_BACK && !strip.drag_ok);
 
     // Three short sentences share one row: nothing to scroll.
     recap_n(&m.agents[0], 3, (const char *const[]){"Line 1.", "Line 2.", "Line 3."});
@@ -1577,16 +1544,14 @@ static void test_page_needs(void)
     page(q, MAX_STATE_NEEDS);
     sc.why = WAIT_WHY;
     draw_page_at(NOW);
-    CHECK(text_at(&mx_sb_52, "fix-login", 560, NAME_Y) != NULL);
+    check_header(max_app_icon_44("orca"), "Orca", "fix-login", "fix-login");
     check_state_word("Needs you", WAIT);
     check_age(NULL);
-    const ht_run_t *rows[4];
-    CHECK(runs_of(&mx_rg_36, rows, 4) == 1);
-    CHECK(!strcmp(rows[0]->text, q->question) && rows[0]->x == 560 && rows[0]->y == LINE_Y);
-    const ht_run_t *why = text_at(&mx_sb_32, WAIT_WHY, 560, hint_y());
+    const ht_run_t *rows[ROWS];
+    CHECK(text_rows(rows, ROWS) == 1 && !strcmp(rows[0]->text, q->question));
+    const ht_run_t *why = text_at(&mx_sb_32, WAIT_WHY, TEXT_X, HINT_Y);
     CHECK(why != NULL && why->fg == ht_rgb(DIM));
     check_no_tap_to_talk();
-    check_app_column(max_app_icon_72("orca"), "Orca", "fix-login");
 }
 
 // A word longer than a row's bytes after the first (a long URL mid-question): the rows before it, then it cut with
@@ -1605,15 +1570,14 @@ static void test_long_word_after_the_first_shows(void)
 
     page(q, MAX_STATE_NEEDS);
     draw_page_at(NOW);
-    const ht_run_t *rows[4];
-    const int n = runs_of(&mx_rg_36, rows, 4);
+    const ht_run_t *rows[ROWS];
+    const int n = text_rows(rows, ROWS);
     CHECK(n >= 2 && !strcmp(rows[0]->text, "Should I merge"));
     CHECK(!strncmp(rows[1]->text, "https://github.com/", 19));
     const char *end = "wait for CI?";
     const size_t last = strlen(rows[n - 1]->text);
     CHECK(ends_with_dots(rows[n - 1]->text) ||
           (last >= strlen(end) && !strcmp(rows[n - 1]->text + last - strlen(end), end)));
-    for (int k = 0; k < n; k++) CHECK(rows[k]->x == 560 && rows[k]->x + rows[k]->w <= PAGE_RIGHT);
 
     overview_page(1, (const max_state_t[]){MAX_STATE_NEEDS});
     draw_overview();
@@ -1623,10 +1587,10 @@ static void test_long_word_after_the_first_shows(void)
     CHECK(!strncmp(cell[1]->text, "https://github.com/", 19) && ends_with_dots(cell[1]->text));
 }
 
-// No row of words under the name: no question, recap, latest line or step.
+// No row of words under the name: no question, recap, latest line or stop.
 static void check_no_text(void)
 {
-    for (int i = 0; i < s.count; i++) CHECK(s.runs[i].pro_font != &mx_rg_36 && s.runs[i].pro_font != &mx_rg_30);
+    for (int i = 0; i < s.count; i++) CHECK(s.runs[i].pro_font != &ROW_TEXT && s.runs[i].pro_font != &mx_rg_30);
 }
 
 static void test_page_resting(void)
@@ -1636,10 +1600,9 @@ static void test_page_resting(void)
     recap(r, "Rewrote the setup guide.", "Second line.");
     page(r, MAX_STATE_RESTING);
     draw_page_at(NOW);
-    const ht_run_t *rows[4];
-    CHECK(runs_of(&mx_rg_36, rows, 4) == 2);
-    CHECK(!strcmp(rows[0]->text, "Rewrote the setup guide.") && rows[0]->y == LINE_Y);
-    CHECK(!strcmp(rows[1]->text, "Second line.") && rows[1]->y == LINE_Y + 48);
+    const ht_run_t *rows[ROWS];
+    CHECK(text_rows(rows, ROWS) == 2);
+    CHECK(!strcmp(rows[0]->text, "Rewrote the setup guide.") && !strcmp(rows[1]->text, "Second line."));
     check_state_word("Resting", FAINT);
     check_age(NULL);
 
@@ -1650,76 +1613,89 @@ static void test_page_resting(void)
     page(&m.agents[0], MAX_STATE_OFFLINE);
     draw_page_at(NOW);
     check_no_text();
+    check_state_word("Offline", FAINT);
 }
 
+// The hint row, under the sixth row (on Working under the right column's sentence): the reason the agent cannot talk
+// (dim), or a notice for its 3 s (ink) over it.
 static void test_hint_row(void)
 {
-    fresh();
-    page(agent(0, "r", "claude", POD_IDLE), MAX_STATE_RESTING);
-    draw_page_at(NOW);
-    check_no_tap_to_talk();
-
-    sc.why = "See it in ChatGPT";
-    draw_page_at(NOW);
-    check_no_tap_to_talk();
-    const ht_run_t *why = text_at(&mx_sb_32, "See it in ChatGPT", 560, hint_y());
-    CHECK(why != NULL && why->fg == ht_rgb(DIM));
-
-    // A notice takes the row for 3 s, in ink, over the reason.
-    max_talk_notice(&talk, "Voice failed", NOW);
-    for (uint32_t t = 0; t < 3000; t += 2999) {
-        draw_page_at(NOW + t);
-        const ht_run_t *n = text_at(&mx_sb_32, "Voice failed", 560, hint_y());
-        CHECK(n != NULL && n->fg == ht_rgb(INK));
-        CHECK(text_at(&mx_sb_32, "See it in ChatGPT", 560, hint_y()) == NULL);
+    for (int k = 0; k < 2; k++) {
+        fresh();
+        pod_agent_t *a = agent(0, "r", "claude", k ? POD_WORKING : POD_IDLE);
+        set_steps(a, 3, (const char *const[]){"Edit " MID " token.ts", "Bash " MID " npm test", "Read " MID " session.ts"});
+        page(a, k ? MAX_STATE_WORKING : MAX_STATE_RESTING);
+        draw_page_at(NOW);
         check_no_tap_to_talk();
+        const int x = k ? RIGHT_X : TEXT_X, y = k ? WORK_HINT_Y : HINT_Y;
+
+        sc.why = "See it in ChatGPT";
+        draw_page_at(NOW);
+        const ht_run_t *why = text_at(&mx_sb_32, "See it in ChatGPT", x, y);
+        CHECK(why != NULL && why->fg == ht_rgb(DIM) && why->x + why->w <= PAGE_RIGHT);
+        // Under the sixth row; on Working under the right column's sentence.
+        CHECK(HINT_Y >= LINE_Y + ROWS * ROW && WORK_HINT_Y >= SAYS_Y + 44 && WORK_HINT_Y + 44 <= SWEEP_Y);
+
+        // A notice takes the row for 3 s, in ink, over the reason.
+        max_talk_notice(&talk, "Voice failed", NOW);
+        for (uint32_t t = 0; t < 3000; t += 2999) {
+            draw_page_at(NOW + t);
+            const ht_run_t *n = text_at(&mx_sb_32, "Voice failed", x, y);
+            CHECK(n != NULL && n->fg == ht_rgb(INK));
+            CHECK(text_at(&mx_sb_32, "See it in ChatGPT", x, y) == NULL);
+        }
+        draw_page_at(NOW + 3000);
+        CHECK(text_at(&mx_sb_32, "Voice failed", x, y) == NULL);
+        CHECK(text_at(&mx_sb_32, "See it in ChatGPT", x, y) != NULL);
     }
-    draw_page_at(NOW + 3000);
-    CHECK(text_at(&mx_sb_32, "Voice failed", 560, hint_y()) == NULL);
-    CHECK(text_at(&mx_sb_32, "See it in ChatGPT", 560, hint_y()) != NULL);
 }
 
-// No next column and no rail: nothing reaches past the words' x 1880, and the page takes the taps there.
+// No next column and no rail: nothing reaches past the words' x 1880 but Working's sweep along the foot, and the page
+// takes the taps there.
 static void test_page_no_next_column(void)
 {
-    fresh();
-    page(agent(0, "solo", "claude", POD_IDLE), MAX_STATE_RESTING);
-    draw_page_at(NOW);
-    for (int i = 0; i < s.count; i++) {
-        const ht_rect_t b = ht_run_bounds(&s.runs[i]);
-        CHECK(b.x + b.w <= PAGE_RIGHT);
+    for (int k = 0; k < 2; k++) {
+        fresh();
+        pod_agent_t *a = agent(0, "solo", "claude", k ? POD_WORKING : POD_IDLE);
+        set_steps(a, 1, (const char *const[]){"Bash " MID " npm test -- src/recap.test.ts --runInBand --reporter=dot "
+                                              "--testNamePattern keeps six rows"});
+        page(a, k ? MAX_STATE_WORKING : MAX_STATE_RESTING);
+        draw_page_at(NOW);
+        for (int i = 0; i < s.count; i++) {
+            const ht_rect_t b = ht_run_bounds(&s.runs[i]);
+            CHECK(b.x + b.w <= PAGE_RIGHT || b.y >= SWEEP_Y);
+        }
+        CHECK(max_view_hit(&hits, 1900, 240)->kind == MAX_HIT_PAGE);
+        for (int y = 0; y < SWEEP_Y; y += 3)
+            for (int x = PAGE_RIGHT + 1; x < 1920; x++) CHECK(at(x, y) == ht_rgb(0x000000));
     }
-    CHECK(hits.n == 2);
-    CHECK(max_view_hit(&hits, 1900, 240)->kind == MAX_HIT_PAGE);
-    for (int y = 0; y < 480; y += 3)
-        for (int x = PAGE_RIGHT + 1; x < 1920; x++) CHECK(at(x, y) == ht_rgb(0x000000));
 }
 
-// A Failed or Resting recap of seven lines: five rows, each line its own, the fifth ending with dots (#5455).
-static void test_settled_recap_takes_five_rows(void)
+// A Failed or Resting recap of eight lines: six rows, each line its own, the sixth ending with dots.
+static void test_settled_recap_takes_six_rows(void)
 {
-    static const char *const seven[] = {"One.", "Two.", "Three.", "Four.", "Five.", "Six.", "Seven."};
+    static const char *const eight[] = {"One.", "Two.", "Three.", "Four.", "Five.", "Six.", "Seven.", "Eight."};
     for (int k = 0; k < 2; k++) {
         fresh();
         pod_agent_t *a = agent(0, "a", "codex", POD_IDLE);
         a->failed = k == 0;
-        recap_n(a, 7, seven);
+        recap_n(a, 8, eight);
         page(a, k == 0 ? MAX_STATE_FAILED : MAX_STATE_RESTING);
         draw_page_at(NOW);
-        const ht_run_t *rows[6];
-        CHECK(runs_of(&mx_rg_36, rows, 6) == 5);
-        for (int r = 0; r < 4; r++) CHECK(!strcmp(rows[r]->text, seven[r]) && rows[r]->y == LINE_Y + 48 * r);
-        CHECK(!strncmp(rows[4]->text, "Five.", 5) && ends_with_dots(rows[4]->text) && rows[4]->y == LINE_Y + 4 * 48);
+        const ht_run_t *rows[ROWS + 1];
+        CHECK(text_rows(rows, ROWS + 1) == ROWS);
+        for (int r = 0; r < ROWS - 1; r++) CHECK(!strcmp(rows[r]->text, eight[r]));
+        CHECK(!strncmp(rows[ROWS - 1]->text, "Six.", 4) && ends_with_dots(rows[ROWS - 1]->text));
     }
 }
 
-// With no rail and no word on Done (#5455), each state is still told apart on its page: Working by its spinner word
-// and clock, Needs you by its yellow word and the reason it cannot talk yet, Done by its age and recap with no word,
-// Failed and Resting by their own words. Nothing is drawn on the rail's old row.
+// With no rail and no word on Done (#5455), each state is still told apart on its page: Working by its spinner word,
+// clock and stage, Needs you by its yellow word and the reason it cannot talk yet, Done by its age and recap with no
+// word, Failed and Resting by their own words. Nothing is drawn on the rail's old row.
 static void test_states_told_apart_without_the_rail(void)
 {
     static const struct { pod_state_t pod; max_state_t max; const char *word; unsigned colour; } states[] = {
-        {POD_WORKING, MAX_STATE_WORKING, "Editing", LAVENDER}, {POD_ASKING, MAX_STATE_NEEDS, "Needs you", WAIT},
+        {POD_WORKING, MAX_STATE_WORKING, NULL, 0}, {POD_ASKING, MAX_STATE_NEEDS, "Needs you", WAIT},
         {POD_DONE, MAX_STATE_DONE, NULL, 0}, {POD_IDLE, MAX_STATE_FAILED, "Failed", FAIL},
         {POD_IDLE, MAX_STATE_RESTING, "Resting", FAINT}, {POD_OFFLINE, MAX_STATE_OFFLINE, "Offline", FAINT}};
     for (unsigned k = 0; k < sizeof states / sizeof states[0]; k++) {
@@ -1734,12 +1710,12 @@ static void test_states_told_apart_without_the_rail(void)
         page(a, states[k].max);
         if (states[k].max == MAX_STATE_NEEDS) sc.why = WAIT_WHY;
         draw_page_at(NOW);
-        for (int i = 0; i < s.count; i++) CHECK(!same_rect(ht_run_bounds(&s.runs[i]), 160, 0, 1760, 8));
+        for (int i = 0; i < s.count; i++) CHECK(!same_rect(ht_run_bounds(&s.runs[i]), STRIP, 0, 1920 - STRIP, 8));
         if (states[k].word) check_state_word(states[k].word, states[k].colour);
-        else CHECK(text_run(&mx_sb_64, "Done") == NULL && text_run(&mx_sb_52, "Done") == NULL);
+        else CHECK(text_run(&mx_sb_36, "Done") == NULL && text_run(&mx_sb_36, "Working") == NULL);
         switch (states[k].max) {
-        case MAX_STATE_WORKING: check_clock("3:42"); break;
-        case MAX_STATE_NEEDS: CHECK(text_at(&mx_sb_32, WAIT_WHY, 560, hint_y()) != NULL); break;
+        case MAX_STATE_WORKING: check_spinner_word("Editing"); check_clock("3:42"); break;
+        case MAX_STATE_NEEDS: CHECK(text_at(&mx_sb_32, WAIT_WHY, TEXT_X, HINT_Y) != NULL); break;
         case MAX_STATE_DONE:
         case MAX_STATE_FAILED: check_age("2m ago"); break;
         default: check_age(NULL); break;
@@ -1752,72 +1728,240 @@ static void test_states_told_apart_without_the_rail(void)
     page(d, MAX_STATE_DONE);
     draw_page_at(NOW);
     check_age(NULL);
-    CHECK(text_run(&mx_sb_64, "Done") == NULL && text_run(&mx_sb_52, "Done") == NULL);
-    CHECK(text_at(&mx_rg_36, "Fixed the flaky login test. Second line.", 560, LINE_Y) != NULL);
-    CHECK(runs_in(160, 8, 560, 480) >= (int)pod_pet_runs("claude", POD_SCENE_RELAX));
+    CHECK(text_run(&mx_sb_36, "Done") == NULL);
+    CHECK(text_at(&ROW_TEXT, "Fixed the flaky login test. Second line.", TEXT_X, LINE_Y) != NULL);
+    CHECK(runs_in(0, 8, STRIP, 480) >= (int)pod_pet_runs("claude", POD_SCENE_RELAX));
 }
 
-// Talk starts as it always has, with no label to say so (#5455): a tap anywhere on the page right of the app column is
-// the page's hit, which max_app.c's tap() turns into start_talk (MAX_HIT_PAGE).
+// Talk starts as it always has, with no label to say so (#5455): a tap anywhere on the page right of the strip is the
+// page's hit, which max_app.c's tap() turns into start_talk (MAX_HIT_PAGE).
 static void test_a_tap_anywhere_on_the_page_is_talk(void)
 {
     fresh();
     page(agent(0, "a", "claude", POD_IDLE), MAX_STATE_RESTING);
     draw_page_at(NOW);
     for (int y = 0; y < 480; y += 16)
-        for (int x = 160; x < 1920; x += 16) {
+        for (int x = STRIP; x < 1920; x += 16) {
             const max_hit_t *h = max_view_hit(&hits, x, y);
             CHECK(h != NULL && h->kind == MAX_HIT_PAGE && !strcmp(h->agent, "a"));
         }
 }
 
-// The left column on every agent page: the app's 72 px icon and name centred as one block, Harness's real icon when no
-// app is shown, the drawn `>_` tile for the daemon's `terminal`, and only the name for an app with no baked icon. No Back
-// chevron; the column's hit keeps the old Back column's 160 x 480, and its tap opens the Overview (max_app.c back()).
-static void test_app_column(void)
+// ---- Working: the stage (working.html A) ----------------------------------------------------------------------------
+
+// The working page of auth-refactor, Claude (its builder: work_alt), with these steps, `total` so far this turn.
+static pod_agent_t *working(int n, const char *const *newest_first, int total)
 {
     fresh();
-    page(agent(0, "r", "claude", POD_IDLE), MAX_STATE_RESTING);
-    draw_page_at(NOW);   // sc.app_id "orca"
-    const max_app_icon_t *orca = max_app_icon_72("orca");
-    CHECK(orca != NULL && orca->size == 72);
-    check_app_column(orca, "Orca", "r");
-    CHECK(find_rect(28, app_top(), 104, 104) == NULL);
-    // The hit is at least the old Back column's: 160 x 480 from x 0.
-    for (int y = 0; y < 480; y += 40)
-        for (int x = 0; x < 160; x += 10) CHECK(max_view_hit(&hits, x, y)->kind == MAX_HIT_BACK);
-
-    sc.app_id = POD_APP_HARNESS;
-    sc.app_name = "Harness";
+    pod_agent_t *w = agent(0, "auth-refactor", "claude", POD_WORKING);
+    w->elapsed_s = 259;
+    w->work_alt = true;
+    w->step_total = (int16_t)total;
+    pod_copy_str(w->verb, sizeof w->verb, "Moonwalking");
+    pod_copy_str(w->activity, sizeof w->activity, "Running the recap tests before the fix goes in");
+    set_steps(w, n, newest_first);
+    page(w, MAX_STATE_WORKING);
     draw_page_at(NOW);
-    const max_app_icon_t *harness = max_app_icon_72(POD_APP_HARNESS);
-    CHECK(harness != NULL && harness->size == 72);
-    check_app_column(harness, "Harness", "r");
-    check_no_h_tile();
+    return w;
+}
 
-    sc.app_id = "terminal";
-    sc.app_name = "Terminal";
-    draw_page_at(NOW);
-    const max_app_icon_t *term = max_app_icon_72("terminal");
-    CHECK(term != NULL);
-    check_app_column(term, "Terminal", "r");
+static const char *const STEPS[] = {"Bash " MID " npm test src/recap.test.ts", "Edit " MID " src/recap.ts",
+                                    "Read " MID " src/recap.ts"};   // newest first
 
-    sc.app_id = "nope";
-    sc.app_name = "Nope";
-    CHECK(max_app_icon_72("nope") == NULL);
+// A colour's brightness, as RGB565 holds it.
+static int bright(uint16_t c) { return 2 * (c >> 11) + ((c >> 5) & 63) + 2 * (c & 31); }
+
+// The right column: the spinner word, the clock (Regular 150, tabular) with "N steps" 32 px after it, the latest
+// sentence one dim row; the name stops 40 px short of the column.
+static void test_stage_right_column(void)
+{
+    working(3, STEPS, 12);
+    const ht_run_t *name = check_header(max_app_icon_44("orca"), "Orca", "auth-refactor", "auth-refactor");
+    CHECK(name->x + name->w <= RIGHT_X - 40);
+    check_spinner_word("Moonwalking");
+    const int clock_end = check_clock("4:19");
+    const ht_run_t *count = text_at(&mx_rg_30, "12 steps", clock_end + 32, COUNT_Y);
+    CHECK(count != NULL && count->fg == ht_rgb(REST));
+    const ht_run_t *says[2];
+    CHECK(runs_of(&ROW_TEXT, says, 2) == 1);
+    CHECK(says[0]->x == RIGHT_X && says[0]->y == SAYS_Y && says[0]->fg == ht_rgb(DIM) && says[0]->x + says[0]->w <= PAGE_RIGHT);
+    CHECK(!strcmp(says[0]->text, "Running the recap tests before the fix goes in"));
+    // No state word under a pet, and no app name.
+    CHECK(text_run(&mx_sb_36, "Moonwalking") == NULL && text_run(&mx_sb_36, "Working") == NULL);
+
+    // Tabular: 3:11 ends where 3:42 does; one step is "1 step"; none, or none known, draws no count.
+    m.agents[0].elapsed_s = 222;
     draw_page_at(NOW);
-    const ht_rect_t box = {44, app_top(), 72, 72};
-    for (int i = 0; i < s.count; i++) {
-        const ht_rect_t r = ht_run_bounds(&s.runs[i]);
-        CHECK(!(r.x < box.x + box.w && box.x < r.x + r.w && r.y < box.y + box.h && box.y < r.y + r.h));
+    const int at342 = check_clock("3:42");
+    m.agents[0].elapsed_s = 191;
+    draw_page_at(NOW);
+    CHECK(check_clock("3:11") == at342);
+    m.agents[0].step_total = 1;
+    draw_page_at(NOW);
+    CHECK(text_at(&mx_rg_30, "1 step", at342 + 32, COUNT_Y) != NULL);
+    for (int total = -1; total <= 0; total++) {
+        m.agents[0].step_total = (int16_t)total;
+        draw_page_at(NOW);
+        for (int i = 0; i < s.count; i++) CHECK(!(s.runs[i].pro_font == &mx_rg_30 && s.runs[i].y == COUNT_Y));
     }
-    check_app_column(NULL, "Nope", "r");
-
-    // A long app name is cut inside the column.
-    sc.app_name = "Visual Studio Code Insiders";
+    // No verb: "Working…".
+    m.agents[0].verb[0] = 0;
     draw_page_at(NOW);
-    const ht_run_t *n[2];
-    CHECK(runs_of(&mx_sb_28, n, 2) == 1 && ends_with_dots(n[0]->text) && n[0]->x >= 8 && n[0]->x + n[0]->w <= 152);
+    check_spinner_word("Working");
+}
+
+// The live step (the newest the Max holds) in its pill: the rim and the fill, the spinner (two arcs), the tool's tile
+// (">_" for Bash, else the tool's first letter), the tool in ink and its target dim. No step: no pill.
+static void test_stage_live_step(void)
+{
+    working(3, STEPS, 3);
+    const ht_run_t *rim = NULL;
+    for (int i = 0; i < s.count; i++) {
+        const ht_rect_t b = ht_run_bounds(&s.runs[i]);
+        if (!s.runs[i].pro_font && s.runs[i].pro_kind < POD_KIND_BASE && b.x == RIGHT_X && b.y == PILL_Y && b.h == 64) rim = &s.runs[i];
+    }
+    CHECK(rim != NULL && rim->fg == ht_rgb(LAVENDER) && rim->radius == 32 && rim->x + rim->w <= PAGE_RIGHT);
+    const ht_run_t *fill = find_rect(RIGHT_X + 2, PILL_Y + 2, rim->w - 4, 60);
+    CHECK(fill != NULL && fill->fg == ht_rgb(LIVE_FILL));
+    int arcs = 0;
+    for (int i = 0; i < s.count; i++)
+        if (s.runs[i].pro_kind == POD_ARC) {
+            const ht_rect_t b = ht_run_bounds(&s.runs[i]);
+            CHECK(b.x >= RIGHT_X + 24 - 2 && b.x + b.w <= RIGHT_X + 50 + 2 && b.y >= PILL_Y && b.y + b.h <= PILL_Y + 64);
+            arcs++;
+        }
+    CHECK(arcs == 2);
+    const ht_run_t *tile = find_rect(RIGHT_X + 64, PILL_Y + 12, 40, 40);
+    CHECK(tile != NULL && tile->fg == ht_rgb(TILE_FILL));
+    CHECK(text_run(&mx_sb_28, ">_") != NULL);
+    const ht_run_t *tool = text_at(&mx_sb_30, "Bash", RIGHT_X + 118, PILL_Y + 32 - mx_sb_30.height / 2);
+    CHECK(tool != NULL && tool->fg == ht_rgb(INK));
+    const ht_run_t *target = text_at(&mx_rg_30, "npm test src/recap.test.ts", tool->x + tool->w + 14, PILL_Y + 32 - mx_rg_30.height / 2);
+    CHECK(target != NULL && target->fg == ht_rgb(DIM) && target->x + target->w + 24 == rim->x + rim->w);
+    // Only the live step: the done ones are not listed (the count says how many).
+    CHECK(text_run(&mx_rg_30, "src/recap.ts") == NULL && text_run(&mx_sb_30, "Edit") == NULL);
+
+    // Another tool: its first letter in the tile. A step with no " · " is all tool.
+    working(1, (const char *const[]){"Read " MID " src/recap.ts"}, 1);
+    CHECK(text_run(&mx_sb_28, "R") != NULL && text_run(&mx_sb_30, "Read") != NULL);
+    working(1, (const char *const[]){"Thinking it over"}, 1);
+    CHECK(text_run(&mx_sb_28, "T") != NULL && text_run(&mx_sb_30, "Thinking it over") != NULL);
+    for (int i = 0; i < s.count; i++) CHECK(!(s.runs[i].pro_font == &mx_rg_30 && s.runs[i].y == PILL_Y + 32 - mx_rg_30.height / 2));
+
+    // No step yet: no pill, no spinner.
+    working(0, STEPS, 0);
+    for (int i = 0; i < s.count; i++) {
+        CHECK(s.runs[i].pro_kind != POD_ARC);
+        CHECK(ht_run_bounds(&s.runs[i]).y != PILL_Y);
+    }
+}
+
+// The stage's light: one opaque image from (60, 120) to the glass's foot, 820 px wide, drawn before the pet; lavender
+// at its brightest in its middle, fading to black at its edge, and brighter again on the floor's glow.
+static void test_stage_light(void)
+{
+    working(3, STEPS, 3);
+    const ht_run_t *light = NULL;
+    for (int i = 0; i < s.count; i++)
+        if (s.runs[i].bitmap.pixels && same_rect(ht_run_bounds(&s.runs[i]), 60, 120, 820, 360)) light = &s.runs[i];
+    CHECK(light != NULL && light->bitmap.alpha == NULL);
+    for (int i = 0; i < s.count; i++)
+        if (s.runs[i].pro_kind == POD_CELL) CHECK(index_of(light) < i);
+    const ht_pro_bitmap_t *b = &light->bitmap;
+    const uint16_t mid = b->pixels[(310 - 120) * 820 + 410], edge = b->pixels[(130 - 120) * 820 + 20];
+    const uint16_t floor = b->pixels[(417 - 120) * 820 + 410], above = b->pixels[(395 - 120) * 820 + 410];
+    CHECK(bright(mid) > bright(above) / 2 && bright(edge) == 0 && bright(floor) > bright(above));
+    CHECK(bright(mid) < bright(ht_rgb(LAVENDER)) / 2);   // 30 % at most, and the floor 35 %
+    // Lavender: its blue over its green, as LAVENDER's.
+    CHECK((mid & 31) * 2 > ((mid >> 5) & 63));
+}
+
+// The pet on the stage: Claude's builder at 1.75x, 440 x 247, where the mockup puts it (x 244..684, y 180..427), under
+// the header, and every engine's working pet, both scenes, on the light's box (x 60..880), clear of the right column.
+static void test_stage_pet(void)
+{
+    working(3, STEPS, 3);
+    int x0 = 1920, x1 = 0, y0 = 480, y1 = 0;
+    for (int i = 0; i < s.count; i++) {
+        if (s.runs[i].pro_kind != POD_CELL) continue;
+        const ht_rect_t b = ht_run_bounds(&s.runs[i]);
+        if (b.x < x0) x0 = b.x;
+        if (b.x + b.w > x1) x1 = b.x + b.w;
+        if (b.y < y0) y0 = b.y;
+        if (b.y + b.h > y1) y1 = b.y + b.h;
+    }
+    if (abs(x0 - 244) > 2 || abs(x1 - 684) > 2 || abs(y0 - 180) > 2 || abs(y1 - 427) > 2)
+        fprintf(stderr, "the builder at x %d..%d, y %d..%d\n", x0, x1, y0, y1);
+    CHECK(abs(x0 - 244) <= 2 && abs(x1 - 684) <= 2 && abs(y0 - 180) <= 2 && abs(y1 - 427) <= 2);
+
+    static const char *const engines[] = {"claude", "codex", "muse", "fo", "cursor", "zz-unknown"};
+    for (unsigned e = 0; e < sizeof engines / sizeof engines[0]; e++)
+        for (int alt = 0; alt < 2; alt++) {
+            fresh();
+            pod_agent_t *w = agent(0, "w", engines[e], POD_WORKING);
+            w->work_alt = alt;
+            page(w, MAX_STATE_WORKING);
+            for (uint32_t t = 0; t < 4000; t += 250) {
+                draw_page_at(NOW + t);
+                for (int i = 0; i < s.count; i++) {
+                    if (s.runs[i].pro_kind != POD_CELL && !(s.runs[i].bitmap.pixels && ht_run_bounds(&s.runs[i]).y == 430 - 72)) continue;
+                    const ht_rect_t b = ht_run_bounds(&s.runs[i]);
+                    if (b.w <= 0) continue;
+                    if (b.x < 60 || b.x + b.w > 880 || b.y < 100 || b.y + b.h > SWEEP_Y)
+                        fprintf(stderr, "%s alt %d: a pet run at (%d, %d) %d x %d\n", engines[e], alt, b.x, b.y, b.w, b.h);
+                    CHECK(b.x >= 60 && b.x + b.w <= 880 && b.y >= 100 && b.y + b.h <= SWEEP_Y);
+                }
+            }
+        }
+}
+
+// The sweep along the foot: its 6 px track across the glass, and the 672 px beam on each of its rows, cut to the glass,
+// one pass every 2.4 s, moving on the beat.
+static void test_stage_sweep(void)
+{
+    working(3, STEPS, 3);
+    const ht_run_t *track = find_rect(0, SWEEP_Y, 1920, 6);
+    CHECK(track != NULL && track->fg == ht_rgb(SWEEP_TRACK));
+    for (uint32_t t = 0; t < 2400; t += 100) {
+        const uint32_t now = NOW - NOW % 2400 + t;
+        draw_page_at(now);
+        const int x = -268 + (int)(t * 3 * 672 / 2400), x0 = x < 0 ? 0 : x, x1 = x + 672 > 1920 ? 1920 : x + 672;
+        int rows = 0;
+        for (int i = 0; i < s.count; i++) {
+            const ht_rect_t b = ht_run_bounds(&s.runs[i]);
+            if (!s.runs[i].bitmap.pixels || b.y < SWEEP_Y || b.h != 1) continue;
+            CHECK(b.x == x0 && b.x + b.w == x1 && b.y == SWEEP_Y + rows);
+            rows++;
+        }
+        CHECK(rows == (x1 > x0 ? 6 : 0));
+        paint();
+        if (x0 < 960 && x + 336 > 0 && x + 336 < 1920) CHECK(bright(at(x + 336, SWEEP_Y)) > bright(ht_rgb(SWEEP_TRACK)) * 4);
+    }
+    // The spinner and the sweep move on the 66 ms beat.
+    const uint32_t next = draw_page_at(NOW);
+    CHECK(next >= 1 && next <= POD_PH_ANIM_MS - NOW % POD_PH_ANIM_MS);
+}
+
+// The spinner turns on the beat: the arc moves.
+static void test_stage_spinner_turns(void)
+{
+    working(2, STEPS, 2);
+    ht_run_t before = {0};
+    int arcs = 0;
+    for (int i = 0; i < s.count; i++)
+        if (s.runs[i].pro_kind == POD_ARC && s.runs[i].fg == ht_rgb(LAVENDER)) {
+            before = s.runs[i];
+            arcs++;
+        }
+    CHECK(arcs == 1);
+    draw_page_at(NOW + POD_PH_ANIM_MS);
+    const ht_rect_t was = ht_run_bounds(&before);
+    bool moved = false;
+    for (int i = 0; i < s.count; i++)
+        if (s.runs[i].pro_kind == POD_ARC && s.runs[i].fg == ht_rgb(LAVENDER))
+            moved = memcmp(s.runs[i].text, before.text, sizeof before.text) ||
+                    !same_rect(ht_run_bounds(&s.runs[i]), was.x, was.y, was.w, was.h);
+    CHECK(moved);
 }
 
 // A Vietnamese text at least `min` bytes long (and below `cap`).
@@ -1830,20 +1974,7 @@ static void vietnamese(char *out, size_t cap, size_t min)
     CHECK(strlen(out) >= min);
 }
 
-// The clock as check_clock reads it, and the name on its row ending 40 px left of it.
-static void check_words_clear_of_the_clock(const char *clock)
-{
-    const int clock_x = check_clock(clock);
-    const ht_run_t *name = NULL;
-    for (int i = 0; i < s.count; i++)
-        if (s.runs[i].pro_font == &mx_sb_52 && s.runs[i].x == 560) name = &s.runs[i];
-    CHECK(name != NULL);
-    if (name->x + name->w > clock_x - 40) fprintf(stderr, "the name ends at x %d, the clock %s starts at %d\n",
-                                                  name->x + name->w, clock, clock_x);
-    CHECK(name->x + name->w <= clock_x - 40);
-}
-
-// Review Focus 4: each text longer than its box stays inside it, cut with an ellipsis.
+// Each text longer than its box stays inside it, cut with an ellipsis.
 static void test_page_long_texts(void)
 {
     char name[40];
@@ -1870,14 +2001,13 @@ static void test_page_long_texts(void)
     CHECK(bytes > 1900);
     page(d, MAX_STATE_DONE);
     draw_page_at(NOW);
-    const ht_run_t *nm = text_run_at_x(&mx_sb_52, 560);
+    const ht_run_t *nm = text_run_at_x(&mx_sb_44, NAME_X);
     CHECK(nm != NULL && ends_with_dots(nm->text));
     CHECK(nm->x + nm->w <= check_age("59m ago") - 40);
-    const ht_run_t *rows[6];
-    CHECK(runs_of(&mx_rg_36, rows, 6) == 5);
-    for (int k = 0; k < 5; k++) CHECK(rows[k]->x == 560 && rows[k]->x + rows[k]->w <= PAGE_RIGHT);
+    const ht_run_t *rows[ROWS + 1];
+    CHECK(text_rows(rows, ROWS + 1) == ROWS);
 
-    // A 320-byte Vietnamese question: its rows inside the box, at most five, the last cut or holding the question's end.
+    // A 320-byte Vietnamese question: its rows inside the box, at most six, the last cut or holding the question's end.
     fresh();
     pod_agent_t *q = agent(0, "q", "claude", POD_ASKING);
     char big[1200];
@@ -1886,25 +2016,25 @@ static void test_page_long_texts(void)
     CHECK(strlen(q->question) >= 316);
     page(q, MAX_STATE_NEEDS);
     draw_page_at(NOW);
-    const int asked = runs_of(&mx_rg_36, rows, 6);
-    CHECK(asked == 4);   // its 316 bytes fit four rows at x 560..1880
-    for (int k = 0; k < asked; k++) CHECK(rows[k]->x == 560 && rows[k]->x + rows[k]->w <= PAGE_RIGHT);
+    const int asked = text_rows(rows, ROWS + 1);
+    CHECK(asked >= 3 && asked <= ROWS);
     size_t end = strlen(q->question);
     while (end && q->question[end - 1] == ' ') end--;
     const size_t last = strlen(rows[asked - 1]->text);
     CHECK(ends_with_dots(rows[asked - 1]->text) ||
           (end >= last && !strncmp(q->question + end - last, rows[asked - 1]->text, last)));
 
-    // A question of wide words: five rows, the fifth cut with dots (#5455).
-    char wide[300] = "";
+    // The widest question the model holds (319 bytes of wide words) fits the six rows whole: no row is cut.
+    char wide[400] = "";
     while (strlen(wide) + 5 < sizeof wide - 1) strcat(wide, "WWWW ");
     pod_copy_str(q->question, sizeof q->question, wide);
     draw_page_at(NOW);
-    CHECK(runs_of(&mx_rg_36, rows, 6) == 5);
-    for (int k = 0; k < 5; k++) CHECK(rows[k]->y == LINE_Y + 48 * k && rows[k]->x + rows[k]->w <= PAGE_RIGHT);
-    CHECK(ends_with_dots(rows[4]->text));
+    const int wide_rows = text_rows(rows, ROWS + 1);
+    CHECK(wide_rows >= 5 && wide_rows <= ROWS);
+    for (int k = 0; k < wide_rows; k++) CHECK(!ends_with_dots(rows[k]->text));
 
-    // A 63-byte spinner word, a 511-byte activity, six 159-byte steps, the clock at 23h 59m, a 127-byte notice.
+    // A 63-byte spinner word, a 511-byte activity, a 159-byte step, the clock at 23h 59m, 32767 steps, a 127-byte notice:
+    // each inside the right column.
     fresh();
     pod_agent_t *w = agent(0, "w", "codex", POD_WORKING);
     pod_copy_str(w->name, sizeof w->name, name);
@@ -1912,12 +2042,13 @@ static void test_page_long_texts(void)
     w->verb[63] = 0;
     pod_copy_str(w->activity, sizeof w->activity, big);
     CHECK(strlen(w->activity) >= 500);
-    char step[160];
-    vietnamese(step, sizeof step, 100);
+    char step[160] = "Bash " MID " ";
+    vietnamese(step + strlen(step), sizeof step - strlen(step), 100);
     memset(step + strlen(step), 'x', 159 - strlen(step));
     step[159] = 0;
     set_steps(w, 6, (const char *const[]){step, step, step, step, step, step});
     w->elapsed_s = 86399;
+    w->step_total = 32767;
     page(w, MAX_STATE_WORKING);
     char notice[128];
     memset(notice, 'N', 127);
@@ -1927,23 +2058,16 @@ static void test_page_long_texts(void)
     draw_page_at(NOW);
     for (int i = 0; i < s.count; i++) {
         const ht_run_t *r = &s.runs[i];
-        // The state word: on the 52 px face, cut to fit x 160..520 (checked after the loop).
-        CHECK(r->pro_font != &mx_sb_64);
-        if (r->pro_font == &mx_rg_36 || r->pro_font == &mx_rg_30 || r->pro_font == &mx_sb_32)
-            CHECK(r->x == 560 && r->x + r->w <= PAGE_RIGHT && ends_with_dots(r->text));
+        if (r->pro_font == &ROW_TEXT || r->pro_font == &mx_sb_32 || (r->pro_font == &mx_rg_30 && r->y != COUNT_Y))
+            CHECK(r->x >= RIGHT_X && r->x + r->w <= PAGE_RIGHT && ends_with_dots(r->text));
+        if (r->pro_font && r->x >= RIGHT_X) CHECK(r->x + r->w <= PAGE_RIGHT);
     }
-    CHECK(ends_with_dots(text_run_at_x(&mx_sb_52, 560)->text));
-    const ht_run_t *word = text_run_at_x(&mx_sb_52, 160);
-    int words = 0;
-    for (int i = 0; i < s.count; i++) words += s.runs[i].pro_font == &mx_sb_52 && s.runs[i].x < 560;
-    CHECK(words == 1 && word != NULL && ends_with_dots(word->text) && ht_pro_width(&mx_sb_52, word->text) <= 360);
-    const ht_run_t *st[6];
-    CHECK(runs_of(&mx_rg_30, st, 6) == 1);
-    check_words_clear_of_the_clock("23h 59m");
-    // A wider clock, and the name still clear of it.
-    w->elapsed_s = 600;
-    draw_page_at(NOW);
-    check_words_clear_of_the_clock("10:00");
+    CHECK(ends_with_dots(check_spinner_word(NULL)->text));
+    const ht_run_t *nw = text_run_at_x(&mx_sb_44, NAME_X);
+    CHECK(nw != NULL && ends_with_dots(nw->text) && nw->x + nw->w <= RIGHT_X - 40);
+    const int clock_end = check_clock("23h 59m");
+    const ht_run_t *count = text_at(&mx_rg_30, "32767 steps", clock_end + 32, COUNT_Y);
+    CHECK(count != NULL && count->x + count->w <= PAGE_RIGHT);
 }
 
 // Review Focus 5: the busiest pages keep within the scene's runs over four seconds of their loops.
@@ -1961,40 +2085,45 @@ static void test_page_run_budget(void)
 {
     char vn[400];
     vietnamese(vn, sizeof vn, 300);
-    static const char *const three[] = {"Edited token.ts", "Ran 14 tests", "Read session.ts"};
 
-    // An asking Claude (its bubble), four rows of question, the state word, a reason, the Harness icon and name.
+    // An asking Claude (its bubble), six rows of question, the state word, a reason, the Harness icon.
     fresh();
     pod_agent_t *q = agent(0, "q", "claude", POD_ASKING);
     pod_copy_str(q->question, sizeof q->question, vn);
-    set_steps(q, 3, three);
+    set_steps(q, 3, STEPS);
     page(q, MAX_STATE_NEEDS);
     sc.app_id = POD_APP_HARNESS;
     sc.why = WAIT_WHY;
     check_budget();
 
-    // Codex at work: three steps, the clock at 23h 59m, a spinner word on the smaller face, a notice.
+    // Codex and Claude's builder at work: the live step, the clock at 23h 59m and the count, a notice, the sweep.
+    for (int k = 0; k < 2; k++) {
     fresh();
-    pod_agent_t *w = agent(0, "w", "codex", POD_WORKING);
+    pod_agent_t *w = agent(0, "w", k ? "claude" : "codex", POD_WORKING);
+    w->work_alt = k;
+    w->step_total = 999;
     pod_copy_str(w->verb, sizeof w->verb, "Reticulating");
     pod_copy_str(w->activity, sizeof w->activity, vn);
-    set_steps(w, 3, three);
+    set_steps(w, 3, STEPS);
     w->elapsed_s = 86399;
     page(w, MAX_STATE_WORKING);
     max_talk_notice(&talk, "Can't talk right now", NOW);
     check_budget();
+    }
 }
 
 static void test_page_redraw(void)
 {
-    // A working clock 990 ms into its second.
+    // A working clock 990 ms into its second: the clock, the pet's beat or the spinner's and the sweep's, whichever comes
+    // first.
     fresh();
     pod_agent_t *w = agent(0, "w", "claude", POD_WORKING);
     w->elapsed_s = 222;
     w->event_ms = NOW - 990;
     page(w, MAX_STATE_WORKING);
     const uint32_t next = draw_page_at(NOW);
-    CHECK(next == min_u32(10, pod_pet_next_beat_ms("claude", POD_SCENE_WORK, NOW, 0)));
+    CHECK(next == min_u32(min_u32(10, pod_pet_next_beat_ms("claude", POD_SCENE_WORK, NOW, 0)),
+                          POD_PH_ANIM_MS - NOW % POD_PH_ANIM_MS));
     CHECK(next >= 1 && next <= 10);
 
     // No pets (Cursor has a logo): nothing moves, but a notice's end and a Done page's age.
@@ -3679,17 +3808,19 @@ static bool touch_is(int x, int y, max_hit_kind_t kind, int band_x0, int band_x1
            t.band_x1 == band_x1 && t.drag_ok == drag_ok;
 }
 
-// The agent page's touch: a tap on the app column is Back (the Overview); a swipe pages between agents from anywhere on
-// the page, to the glass's right edge where the next column was.
+// The agent page's touch: a tap on the pet's strip is Back (the Overview); a swipe pages between agents from anywhere
+// right of it, to the glass's right edge where the next column was.
 static void test_page_touch(void)
 {
     fresh();
     page(agent(0, "a", "claude", POD_IDLE), MAX_STATE_RESTING);
     draw_page_at(NOW);
-    CHECK(touch_is(80, 240, MAX_HIT_BACK, 160, 1920, false));
-    CHECK(touch_is(0, 0, MAX_HIT_BACK, 160, 1920, false));
-    CHECK(touch_is(600, 240, MAX_HIT_PAGE, 160, 1920, false));
-    CHECK(touch_is(1919, 479, MAX_HIT_PAGE, 160, 1920, false));
+    CHECK(touch_is(80, 240, MAX_HIT_BACK, 240, 1920, false));
+    CHECK(touch_is(0, 0, MAX_HIT_BACK, 240, 1920, false));
+    CHECK(touch_is(239, 479, MAX_HIT_BACK, 240, 1920, false));
+    CHECK(touch_is(240, 0, MAX_HIT_PAGE, 240, 1920, false));
+    CHECK(touch_is(600, 240, MAX_HIT_PAGE, 240, 1920, false));
+    CHECK(touch_is(1919, 479, MAX_HIT_PAGE, 240, 1920, false));
 }
 
 // As the Pro's toast: a contact that starts on the toast belongs to it. It taps (the card opens), and its swipe or
@@ -4509,12 +4640,9 @@ int main(int argc, char **argv)
     test_long_first_word_shows();
     test_worst_page_fits_the_runs();
     test_hit();
-    test_app_column();
-    test_page_working();
-    test_page_pets_clear();
-    test_page_long_spinner_word();
-    test_page_working_no_verb_no_steps();
-    test_page_steps_fit();
+    test_page_strip_and_header();
+    test_page_logo();
+    test_page_pets_in_the_strip();
     test_page_done();
     test_page_ages();
     test_recap_scrolls();
@@ -4525,9 +4653,15 @@ int main(int argc, char **argv)
     test_page_resting();
     test_hint_row();
     test_page_no_next_column();
-    test_settled_recap_takes_five_rows();
+    test_settled_recap_takes_six_rows();
     test_states_told_apart_without_the_rail();
     test_a_tap_anywhere_on_the_page_is_talk();
+    test_stage_right_column();
+    test_stage_live_step();
+    test_stage_light();
+    test_stage_pet();
+    test_stage_sweep();
+    test_stage_spinner_turns();
     test_page_long_texts();
     test_page_run_budget();
     test_page_redraw();
