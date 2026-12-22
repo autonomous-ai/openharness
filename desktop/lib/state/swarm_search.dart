@@ -401,9 +401,8 @@ class SwarmSearchController extends ChangeNotifier {
     final own = _ownAccount;
     if (own == null) return true;
     if (own.state == AccountState.apiKey) return false;
-    if (own.key == null) return own.state == AccountState.unknown;
-    // The same one in a second folder.
-    return account.state != AccountState.signedIn || account.key != own.key;
+    // The same sign-in in a second folder is another account, which the pane can go to and so leave its own (#5893).
+    return own.key != null || own.state == AccountState.unknown;
   }
 
   /// What a pick of [row]'s account does, as its button says it. Null: nothing, and it has no button.
@@ -699,7 +698,7 @@ class SwarmSearchController extends ChangeNotifier {
             ? 'Claude only'
             : 'Codex only';
       }
-      if (account.state == AccountState.signedOut) return 'Not signed in';
+      if (account.state == AccountState.signedOut) return kNotSignedIn;
       if (agent?.gridModel == null ||
           !_takesPane(account) ||
           _isPaneOwn(account)) {
@@ -716,7 +715,7 @@ class SwarmSearchController extends ChangeNotifier {
             ? 'Claude only'
             : 'Codex only';
       }
-      if (subscription['status'] == 'Not signed in') return 'Not signed in';
+      if (subscription['status'] == 'Not signed in') return kNotSignedIn;
       return 'Other account';
     }
     if (entry.apiModel != null) {
@@ -1368,6 +1367,12 @@ class SwarmSearchController extends ChangeNotifier {
     final engine = agentSelection?.engine;
     return AccountEngine.switchesAgentsOf(engine) ? engine : null;
   }
+
+  /// Why nobody can pick [row]'s account, as its detail says it; null where it has none or it can be.
+  String? _accountWhy(SwarmDestination row) => _agentProfiles[row.agentEngine]
+      ?.where((profile) => profile.key == row.agentProfile)
+      .firstOrNull
+      ?.why;
 
   bool canSelectAgent(String engine) =>
       agentSelection != null &&
@@ -2157,6 +2162,8 @@ class SwarmSearchController extends ChangeNotifier {
               ? 'Focus a harness to change its agent'
               : !canSelectAgent(engine.id)
               ? 'Not supported by this harness'
+              : profile?.why != null
+              ? profile!.why!
               : profile?.usedPercent != null
               ? '${percentUsed(profile!.usedPercent!)} used'
               : isCurrent
@@ -2831,7 +2838,7 @@ class SwarmSearchController extends ChangeNotifier {
   }
 
   bool canSubmit(SwarmDestination? row) => row?.agentEngine != null
-      ? canSelectAgent(row!.agentEngine!)
+      ? canSelectAgent(row!.agentEngine!) && _accountWhy(row) == null
       : row?.devicePub != null
       ? isMachineMode && _machineDevices?.byPub(row!.devicePub!) != null
       : row?.isNote == true ||

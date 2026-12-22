@@ -643,10 +643,40 @@ while it records drops the take with no line.
 `mobile/lib/accounts/agent_account_line.dart`, #5852): the phone has no
 footer, so the agent page's menu has an `Account` row in its first card, its
 value the account's name and what is used of it (`Work · 37% used`), with a
-chevron: it opens Settings ▸ Accounts. Only for the person's own Claude Code
-and Codex agents, on a computer with two or more accounts of that engine. It
-is asked once as the menu opens (`accounts_list {agentId}`), never on a timer;
-with no answer, or one that names no account, there is no row.
+chevron. Only for the person's own Claude Code and Codex agents, on a computer
+with two or more accounts of that engine. It is asked once as the menu opens
+(`accounts_list {agentId}`), never on a timer; with no answer, or one that
+names no account, there is no row. A Codex agent's opens Settings ▸ Accounts.
+A Claude Code agent's opens its accounts (`mobile/lib/phone/agent_accounts_sheet.dart`,
+#5897): a sheet titled `Account`, `Claude Code · Mac Studio` under it, one row
+per account of the engine there with its usage line, the one it runs on saying
+`In use`, then `All accounts`, the door to Settings ▸ Accounts. A tap on
+another sends `accounts_switch {agentId, to}`, as the Models picker's `Switch
+this pane`, once until it is answered; the agent page's account card then says
+the rest (`Switches to Work when this turn ends`, `Now`, `Cancel`). Those it
+can't go on with are dimmed with why (`Signed out`, `Limited · resets …`,
+`Uses an API key`), as the picker offers them no button. Where its background
+commands would stop, a dialog asks first (`2 background commands will stop.`,
+`Switch anyway`, which sends `mayEnd`); any other refusal is a snack bar with
+the Desktop's line.
+
+**Phone new agent's Codex Account** (`mobile/lib/phone/new_agent_page.dart`,
+`mobile/lib/core/codex_profiles.dart`, #5952): the Desktop's Account picker
+(#5929) on the phone's New agent. Under Options, for Codex on the person's own
+computer with no model picked, a `TtyFormRow` labelled `account`: the account
+picked by its name, or with none the one Settings ▸ Accounts starts new agents
+on, or `System default`. A tap opens `showNewAgentChooser`, titled `Account`:
+`System default` first, then that computer's Codex accounts by name in the
+Accounts page's order, `✓` on the current one. One nobody can use is greyed with
+why (`Not signed in`, `Folder not found`) and takes no tap. No row and no line
+shows a folder: each account's folder comes from that computer's
+`codex_profiles_list` by the account's id, and goes only into Start's
+`codexHome`. Under the row, in error ink: a pick signed out or removed since
+(`Not signed in. Choose an account.`, `This account is unavailable. Choose an
+account.`), where the button says `Choose an account` and opens the list; or
+`Could not load accounts.` with `Try again`. A CLI that can't offer accounts
+leaves `System default` alone, with `Update Harness CLI on <computer> to choose
+an account.` as the row's note.
 
 **Phone's automatic switch** (`mobile/lib/phone/accounts_page.dart`,
 `mobile/lib/accounts/automatic_setting.dart`, #5897): the Desktop's `Switch accounts
@@ -1065,12 +1095,24 @@ In a full tab the footer says `This tab is full. Open a new tab to add more.`
 once, and the empty list says nothing.
 
 **Cmd-N / New Tab** — one shared form and controller. Agent and project above
-the “Harness anything” prompt; model, approvals and profile below; Worktree and
+the “Harness anything” prompt; model, approvals and account below; Worktree and
 branch together.
 The dialog is frameless over its veil. New Tab uses the same width on the page.
 Agent and project capsules use an opaque neutral surface beneath their state
 tints, so workspace text never shows through them. Machine stays inside the
 repo search row.
+
+**Codex Account** (New Harness's `Account`, New agent's `Account:` field; gallery `models-accounts`) — one
+picker: the computer's Codex accounts by name, as Settings ▸ Accounts names them, `System default` first.
+No folder anywhere, not even as a row's detail, and no way to link or refresh one: accounts come by sign-in
+alone. An added account whose folder the computer doesn't list is not offered. With none picked, the row
+names the account new agents start on there. An account no agent can start on stays in the list, its icon
+and name muted and not pickable, with why after its name in the Models menu's words: `Not signed in`, or
+`Folder not found`. A pick that stops being usable before Create or Start blocks it and says why: `Not
+signed in. Choose an account.` Accounts that did not load offer `Try again`: New Harness's list ends with it,
+New agent's field has it under `Could not load accounts.` A computer whose Harness CLI predates picking
+offers `System default` alone and says `Update Harness CLI on <computer> to choose an account.`, in New
+Harness's list and in place of New agent's field.
 
 **Welcome and New Tab hierarchy** — creation is primary. Show at most six rows
 under “Recent harnesses”, separated from creation controls by 56 points. Use
@@ -1425,8 +1467,9 @@ under the Accounts page's name in full (`System default · Personal`), which a s
 on a row selects it, and Return does what its button says. Who opened the picker decides what that is:
 
 - **A pane's model chip**: the heading adds `pane: Builder12 · Claude Code`, and `●` is the account that
-  pane runs on. Another of its engine's says `Switch this pane`, unless it is signed out or at its limit,
-  uses an API key, or is the same one in a second folder; none does where the pane's own uses an API key.
+  pane runs on. Another of its engine's says `Switch this pane`, unless it is signed out or at its limit
+  or uses an API key; none does where the pane's own uses an API key. The same sign-in in a second folder
+  is another account, so the pane can go there and its own can be removed.
   Where background commands would end, the preview says so and the button turns to `Switch anyway`. A
   switch that began closes the picker, and the pane's note tells the rest; one that did not says why in
   the preview. A pane on another model goes back with `Use` on its own account; the others say `Back to

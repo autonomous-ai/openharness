@@ -3,7 +3,6 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/core/agent_preference.dart';
-import 'package:harness/core/codex_profiles.dart';
 import 'package:harness/core/dsh_catalog.dart';
 import 'package:harness/core/git_worktree.dart';
 import 'package:harness/core/launch_setup.dart';
@@ -398,52 +397,33 @@ void main() {
     },
   );
 
-  test(
-    'model routes and machine-scoped account references survive reload',
-    () async {
-      final storage = _Store();
-      final preferences = AgentPreference(storage);
-      const model = GridModel(
-        id: 'Qwen-35B',
-        node: 'Studio',
-        grid: 'team-grid',
-      );
-      await preferences.remember(
-        'codex',
-        setup: const LaunchSetup(
-          engine: 'codex',
-          model: model,
-          permissionMode: 'readOnly',
-        ),
-      );
-      var restored = AgentPreference(storage);
-      await restored.load();
-      expect(restored.successfulLaunch?.model?.id, model.id);
-      expect(restored.successfulLaunch?.model?.node, model.node);
-      expect(restored.successfulLaunch?.model?.grid, model.grid);
-      await preferences.remember(
-        'codex',
-        setup: const LaunchSetup(
-          engine: 'codex',
-          profile: LocalCodexProfile('/accounts/work', 'Work'),
-          profileMachineId: 'm',
-        ),
-      );
-      restored = AgentPreference(storage);
-      await restored.load();
-      expect(restored.successfulLaunch?.model, isNull);
-      final fixture = _Fixture(storage: storage, machines: true);
-      final local = fixture.open(engine: null, desktop: true);
-      final remote = fixture.open(
-        engine: null,
-        machine: 'studio',
-        desktop: true,
-      );
-      await _settle();
-      expect(local.draft.profile?.path, '/accounts/work');
-      expect(remote.draft.profile, isNull);
-    },
-  );
+  test('model routes survive reload, and a setup saved with an account still reads', () async {
+    final storage = _Store();
+    final preferences = AgentPreference(storage);
+    const model = GridModel(id: 'Qwen-35B', node: 'Studio', grid: 'team-grid');
+    await preferences.remember(
+      'codex',
+      setup: const LaunchSetup(
+        engine: 'codex',
+        model: model,
+        permissionMode: 'readOnly',
+      ),
+    );
+    var restored = AgentPreference(storage);
+    await restored.load();
+    expect(restored.successfulLaunch?.model?.id, model.id);
+    expect(restored.successfulLaunch?.model?.node, model.node);
+    expect(restored.successfulLaunch?.model?.grid, model.grid);
+    // An older app kept the account's folder too: its setup still reads, without the folder, as new agents start on
+    // the account Settings ▸ Accounts says (#5898).
+    final older = LaunchSetup.fromJson({
+      'engine': 'codex',
+      'permissionMode': 'readOnly',
+      'profile': {'path': '/accounts/work', 'label': 'Work', 'machineId': 'm'},
+    });
+    expect(older?.permissionMode, 'readOnly');
+    expect(older!.toJson().keys, isNot(contains('profile')));
+  });
 
   test(
     'internal utilities cannot replace launch defaults or user projects',
@@ -918,51 +898,6 @@ void main() {
       expect(next.mode, 'acceptEdits');
       expect(fixture.app.agentPreference.permissionModeFor('terminal'), isNull);
     });
-
-    test(
-      'previewed agent approvals stay separate until explicitly accepted',
-      () async {
-        final storage = _Store()
-          ..values[_agentKey] = _storedModes({
-            'codex': 'readOnly',
-            'claude': 'plan',
-          });
-        final fixture = _Fixture(storage: storage);
-        final box = fixture.open();
-        await _settle();
-        expect(
-          box
-              .agentSettingsFor('claude')
-              .singleWhere(
-                (row) => row.id == NewHarnessController.permissionsId,
-              )
-              .detail,
-          'Plan first',
-        );
-        box.focusField(NewHarnessField.agent);
-        box.openAgentSetting('claude', NewHarnessController.permissionsId);
-        expect(box.selected!.id, 'plan');
-        box.setQuery('skip all');
-        expect(box.selected!.id, 'full');
-        box.back();
-        expect(box.engine, 'codex');
-        expect(box.mode, 'readOnly');
-        box.openAgentSetting('claude', NewHarnessController.permissionsId);
-        box.accept(box.options.singleWhere((row) => row.id == 'acceptEdits'));
-        await _settle();
-        expect(box.engine, 'claude');
-        expect(box.mode, 'acceptEdits');
-        expect(
-          fixture.app.agentPreference.permissionModeFor('claude'),
-          'acceptEdits',
-        );
-        expect(
-          fixture.app.agentPreference.permissionModeFor('codex'),
-          'readOnly',
-        );
-        expect(fixture.connections['m']!.creates, isEmpty);
-      },
-    );
 
     test('unsupported remembered modes use the engine default and never cross engines', () async {
       final storage = _Store()

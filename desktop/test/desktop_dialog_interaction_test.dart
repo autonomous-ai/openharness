@@ -20,13 +20,18 @@ import 'keymap_host_test.dart' show MemoryKeymap, key;
 import 'keymap_runtime_test.dart' show mount, native, nativeChannel;
 import 'support/launch_menu.dart' show focusLaunchRow, openLaunchRow;
 import 'support/mixed_agents.dart';
-import 'support/no_accounts.dart';
+import 'support/codex_accounts.dart';
 import 'swarm_screen_test.dart' show terminal;
 import 'swarm_state_test.dart' show createApp;
 
 // These scenarios run the actual workspace overlays and native method-channel
 // dispatch. The only transport is this in-memory fixture: no user state or
 // running daemon is involved.
+/// Its one Codex folder, Work's.
+const _folders = [
+  {'id': 'work', 'path': '/profiles/work', 'label': 'Work'},
+];
+
 class _DialogConnection extends WsConn {
   _DialogConnection(String machine)
     : super(
@@ -48,8 +53,9 @@ class _DialogConnection extends WsConn {
     Map<String, dynamic> payload = const {},
     Duration timeout = const Duration(seconds: 20),
   }) async {
-    if (type == 'accounts_list') noAccounts();
     switch (type) {
+      case 'accounts_list':
+        return codexAccounts(_folders);
       case 'engines_probe':
         return {
           'engines': [
@@ -60,11 +66,7 @@ class _DialogConnection extends WsConn {
       case 'dsh_list':
         return {'dsh': []};
       case 'codex_profiles_list':
-        return {
-          'profiles': [
-            {'path': '/profiles/work', 'label': 'Work'},
-          ],
-        };
+        return {'profiles': _folders};
       case 'fs_list_dir':
         return {'path': payload['path'] ?? '/work', 'entries': []};
       case 'agent_create':
@@ -737,7 +739,7 @@ void main({bool nativeSmoke = false}) {
           await open(field('profile'), keyboard: keyboard);
           await choose(
             profile == null ? 'profile:default' : 'profile:$profile',
-            profile == null ? 'Default' : 'Work',
+            profile == null ? 'System default' : 'Work',
             keyboard: !keyboard,
           );
           expect(original.draft.profile?.path, profile);

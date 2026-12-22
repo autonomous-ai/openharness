@@ -8,6 +8,7 @@ import 'package:harness/auth/auth_session.dart';
 import 'package:harness/core/config.dart';
 import 'package:harness/core/models.dart';
 import 'package:harness/measurement/product_measurement.dart';
+import 'package:harness/notify/system_notifications.dart';
 import 'package:harness/shared/theme/app_theme.dart' as grid;
 import 'package:harness/state/app_state.dart';
 import 'package:harness/state/pane_layout_store.dart';
@@ -929,7 +930,11 @@ void main() {
         ..signedIn = true
         ..api = api
         ..phoneOfferClock = (() => now)
-        ..lifecycle = (() => state);
+        ..lifecycle = (() => state)
+        // Coming back to the front records the notifications offer: never in the shared store.
+        ..notificationOfferStoreForTest = NotificationOfferStore(
+          storage: MemoryStore(),
+        );
       if (disposeAtTearDown) addTearDown(app.dispose);
       return (app, kept);
     }

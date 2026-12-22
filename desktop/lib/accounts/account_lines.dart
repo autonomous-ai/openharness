@@ -30,12 +30,29 @@ const kManageAccounts = 'Manage accounts…';
 
 const kUsageUnavailable = 'Usage unavailable';
 
-const _systemDefault = 'System default';
+const kSystemDefault = 'System default';
+
+/// Why an account nobody is signed in to can't be picked: the Models menu's words, and every account picker's.
+const kNotSignedIn = 'Not signed in';
+
+const kFolderNotFound = 'Folder not found';
+
+/// Why a new agent won't start on the account picked for it: [why] nobody can use it ([unusableLine]), or, null, it is
+/// no account there any more.
+String pickedAccountLine(String? why) =>
+    '${why ?? 'This account is unavailable'}. Choose an account.';
+
+/// Why nobody can pick [account] for an agent, as Settings and the Models menu grey it; null when somebody can.
+String? unusableLine(EngineAccount account) => account.canUse
+    ? null
+    : account.state == AccountState.signedOut
+    ? kNotSignedIn
+    : kFolderNotFound;
 
 /// An account as its row names it. One the person gave no name, or an email as its name, also says its number: that is
 /// what agents call it.
 String accountTitle(EngineAccount account) => account.isDefault
-    ? [_systemDefault, ?account.name].join(' · ')
+    ? [kSystemDefault, ?account.name].join(' · ')
     : _title(account.name, account.number);
 
 String elsewhereTitle(AccountElsewhere account) =>
@@ -43,7 +60,7 @@ String elsewhereTitle(AccountElsewhere account) =>
 
 /// An account as another line names it: never by an email.
 String accountName(EngineAccount account) =>
-    account.isDefault ? _systemDefault : _name(account.name, account.number);
+    account.isDefault ? kSystemDefault : _name(account.name, account.number);
 
 String _title(String? name, int? number) {
   final said = _name(name, number);
@@ -76,7 +93,7 @@ String? usageLine(EngineAccount account, AccountUsage? usage, DateTime now) {
     case AccountState.apiKey:
       return 'Uses an API key';
     case AccountState.missing:
-      return 'Folder not found';
+      return kFolderNotFound;
     case AccountState.unknown:
       return "Couldn't check the sign-in";
     case AccountState.signedIn:
@@ -157,6 +174,10 @@ String startGoneLine(String? name, int? number) =>
 String startUnreadLine(String computer) => '${unreadLine(computer)} Try again.';
 
 String updateLine(String computer) => 'Update Harness on $computer.';
+
+/// Why a new agent's account can't be picked on [computer]: its CLI lists none, or starts none in an account's folder.
+String pickUpdateLine(String computer) =>
+    'Update Harness CLI on $computer to choose an account.';
 
 /// The folder of the account [name] is on a disk that doesn't answer, and may the next time.
 String notAnsweringLine(String name) =>

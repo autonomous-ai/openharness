@@ -31,11 +31,86 @@ static void scroll_reset(max_feed_t *f) { f->recap_scroll = f->recap_from = 0; }
 // The agent's page is open.
 static bool on_page(const max_feed_t *f, const char *id) { return f->page_open && !strcmp(f->page_agent, id); }
 
-// The agent is on the list max_feed_list walks: the last list named it and the model holds it.
+// The agent is on the list max_feed_list walks: the last list named it (or the picked tab does) and the model holds it.
 static bool listed(const max_feed_t *f, const char *id)
 {
-    for (int i = 0; i < f->order_n; i++)
-        if (!strcmp(f->order[i], id)) return pod_model_holds(f->model, id);
+    const pod_agent_t *list[POD_AGENTS_MAX];
+    const int n = max_feed_list(f, list, POD_AGENTS_MAX);
+    for (int i = 0; i < n; i++)
+        if (!strcmp(list[i]->id, id)) return true;
+    return false;
+}
+
+// The bell keeps the agent's news: the daemon's list brought it (agents.*), or the picked tab lists it. Another tab's
+// members, which the library alone brought, are held for their states, and their entries would take the bell's sixteen
+// slots from the agents it counts.
+static bool followed(const max_feed_t *f, const pod_agent_t *a)
+{
+    return (a->src & POD_SRC_TAB) || listed(f, a->id);
+}
+
+// ---- Tim's tabs (#5922) ---------------------------------------------------------------------------------
+
+// The model's index of the tab with that id, or -1.
+static int tab_index(const pod_model_t *m, const char *id)
+{
+    for (int t = 0; t < m->tab_count; t++)
+        if (!strcmp(m->tabs[t].id, id)) return t;
+    return -1;
+}
+
+// The row of the app the Overview's column names while the daemon sends its ring; NULL: Harness's own (the window's
+// tab, or a shown app the rows do not hold).
+static const pod_app_t *shown_app(const pod_model_t *m)
+{
+    if (!m->machine_view || !m->app_shown[0]) return NULL;
+    for (int i = 0; i < m->app_count; i++)
+        if (!strcmp(m->apps[i].id, m->app_shown)) return &m->apps[i];
+    return NULL;
+}
+
+// The model's index of the picked tab the Overview lists, or -1: none picked, or another app than Tim shown.
+static int tab_listed(const max_feed_t *f)
+{
+    const pod_app_t *app = shown_app(f->model);
+    if (!f->tab[0] || (app && strcmp(app->id, POD_APP_HARNESS))) return -1;
+    return tab_index(f->model, f->tab);
+}
+
+// The model's tabs from the kept frame, as pod_glue.c's rebuild_tabs: after each frame, and after each change of the
+// roster their indices point into. A pick whose tab the frame no longer shows is dropped: the daemon's list again.
+static void tabs_build(max_feed_t *f)
+{
+    pod_model_swarms(f->model, f->swarms.item, f->swarms.list, f->swarms.ids_n, f->swarms.n, f->swarms.selected,
+                     f->swarms.tile, f->swarms.tile_n);
+    if (f->tab[0] && tab_index(f->model, f->tab) < 0) f->tab[0] = 0;
+}
+
+// The tabs are the session's: a drop, or another computer on the link, forgets them with the pick and the picker.
+static void tabs_forget(max_feed_t *f)
+{
+    f->swarms.n = f->swarms.tile_n = 0;
+    f->tab[0] = 0;
+    f->tabs_open = false;
+    tabs_build(f);
+}
+
+// A tab card's "N agents": the members the frame names (agentIds, or the window's tiles), whether the model holds them
+// or not; a frame that dropped them for its size gives the daemon's count. Only the tab's own places count, the ones
+// a pick lists (pod_model_tab_agents): the window's tab names a member on no tile past them.
+static int tab_agents_of(const pod_tab_t *t)
+{
+    if (!t->members_known) return t->count;
+    int n = 0;
+    for (int k = 0; k < t->count && k < POD_PANES_MAX; k++) n += t->member_hash[k] != 0;
+    return n;
+}
+
+// A swarms frame's tab names the agent among its members.
+static bool tab_member(const pod_model_t *m, const char *id)
+{
+    for (int t = 0; t < m->tab_count; t++)
+        if (pod_model_tab_names(m, t, id)) return true;
     return false;
 }
 
@@ -70,7 +145,7 @@ static void card_apply(max_feed_t *f, const pod_card_res_t *r)
     if (r->face[0]) max_feed_open(f, r->face);
     if (f->card.up && !f->card.replying) {
         f->toast[0] = 0;
-        f->apps_open = false;
+        f->apps_open = f->tabs_open = false;
     }
 }
 
@@ -133,15 +208,20 @@ void max_feed_link(max_feed_t *f, bool up)
         // The sweep is abandoned; the next link starts it again from offset 0.
         f->sweep.active = f->sweep.ask = f->sweep.pending = false;
         // The page is forgotten with the model; the next link shows the Overview. The cable is dead, so the talk ends
-        // quietly (max_app.c has already called pro_voice_link_lost). Apps goes with the apps it listed.
+        // quietly (max_app.c has already called pro_voice_link_lost). Apps goes with the apps it listed, and the tab
+        // picker and the pick with the tabs.
         close_page(f);
         f->apps_open = false;
+        tabs_forget(f);
         max_talk_link_lost(&f->talk);
         return;
     }
-    // Another computer on a live link: the last one's apps are not its, and an older daemon there sends none to replace
-    // them. needs_on and apps_switch came with its welcome, before this call, so nothing else is reset here.
-    if (m->linked) pod_model_apps(m, NULL, 0, "");
+    // Another computer on a live link: the last one's apps and tabs are not its, and an older daemon there sends none to
+    // replace them. needs_on and apps_switch came with its welcome, before this call, so nothing else is reset here.
+    if (m->linked) {
+        pod_model_apps(m, NULL, 0, "");
+        tabs_forget(f);
+    }
     pod_model_link(m, true);
     // Every link-up looks the library up at once; another computer's abandons the last one's sweep.
     f->sweep.active = f->sweep.ask = f->sweep.pending = false;
@@ -195,6 +275,7 @@ void max_feed_agents(max_feed_t *f, const pro_agent_row_t *rows, int n, bool mac
     pod_model_agents_end(m);
     if (moved || kept != f->order_n) m->revision++;   // max_app.c redraws when the revision moves
     f->order_n = (uint8_t)kept;
+    tabs_build(f);   // a new agent may be a tab's member
 }
 
 void max_feed_apps(max_feed_t *f, const cable_app_t *rows, int n, const char *shown)
@@ -203,6 +284,37 @@ void max_feed_apps(max_feed_t *f, const cable_app_t *rows, int n, const char *sh
 }
 
 void max_feed_apps_switch(max_feed_t *f, bool on) { pod_model_apps_switch(f->model, on); }
+
+// pod_glue.c pod_ui_swarms, without its follow: the Max moves to a tab only when the person picks it.
+void max_feed_swarms(max_feed_t *f, const cable_swarm_t *items, int n, const cable_swarm_members_t *members,
+                     const char *selected, const cable_tile_t *tiles, int tile_n)
+{
+    if (n < 0 || !items) n = 0;
+    if (n > SWARMS_MAX) n = SWARMS_MAX;
+    if (tile_n < 0 || !tiles) tile_n = 0;
+    if (tile_n > SWARM_TILES_MAX) tile_n = SWARM_TILES_MAX;
+    // Another set of members: the library is asked again at once, for the ones the model does not hold yet.
+    bool same = n == f->swarms.n;
+    for (int i = 0; i < n; i++) {
+        int c = members ? members->count[i] : 0;
+        if (c > SWARM_MEMBERS_MAX) c = SWARM_MEMBERS_MAX;
+        same = same && !strcmp(items[i].id, f->swarms.item[i].id) && c == f->swarms.ids_n[i];
+        for (int k = 0; k < c; k++) {
+            same = same && !strcmp(members->id[i][k], f->swarms.ids[i][k]);
+            pod_copy_str(f->swarms.ids[i][k], ID_MAX, members->id[i][k]);
+            f->swarms.id_of[i][k] = f->swarms.ids[i][k];
+        }
+        f->swarms.ids_n[i] = (uint8_t)c;
+        f->swarms.list[i] = f->swarms.id_of[i];
+    }
+    if (!same) f->sweep.restart = true;
+    f->swarms.n = (uint8_t)n;
+    if (n) memcpy(f->swarms.item, items, (size_t)n * sizeof *items);
+    pod_copy_str(f->swarms.selected, sizeof f->swarms.selected, selected);
+    f->swarms.tile_n = (uint8_t)tile_n;
+    if (tile_n) memcpy(f->swarms.tile, tiles, (size_t)tile_n * sizeof *tiles);
+    tabs_build(f);
+}
 
 // ---- turns (pro_app.c turn_locked, the Pro's R1-R4) -----------------------------------------------------
 
@@ -276,8 +388,8 @@ void max_feed_summary(max_feed_t *f, const char *id, const char *text, const cha
     if ((recap && recap[0]) || has_text) pod_model_recap(m, id, recap && recap[0] ? recap : text, restore);
     if (full && full[0]) pod_model_recap(m, id, full, restore);   // the long recap wins last (R6)
     if (on_page(f, id)) scroll_reset(f);
-    if (restore || tier == POD_TIER_SILENT) return;   // a restore is history, never news
     const pod_agent_t *a = pod_model_find(m, id);
+    if (restore || tier == POD_TIER_SILENT || !followed(f, a)) return;   // a restore is history, never news
     char joined[POD_UNREAD_TEXT];
     pod_model_recap_joined(a, joined, sizeof joined);
     pod_model_unread_add(m, id, a->name, joined, (int32_t)a->elapsed_s, now_ms);
@@ -317,7 +429,7 @@ static void reply_over(max_feed_t *f, const char *error, uint32_t now_ms);
 // A Reply not yet sent ends with them: its row is gone, so no tap may send it with that replyId. Talk goes down here,
 // and the voice it leaves is the next step's orphan (max_talk_tick), as pro_app.c's orphan rule ends a voice whose
 // Reply card is not up. A sent clip is on its way, as the Pro leaves it: its result ends the Reply.
-void max_feed_needs_on(max_feed_t *f, bool needs, bool text)
+void max_feed_needs_on(max_feed_t *f, bool needs, bool text, bool ignore)
 {
     const uint32_t now_ms = f->model->clock_ms;
     if (!needs && f->card.replying && f->talk.phase != MAX_TALK_SENDING) {
@@ -326,6 +438,7 @@ void max_feed_needs_on(max_feed_t *f, bool needs, bool text)
     }
     pod_card_res_t r;
     pod_card_needs_on(f->model, &f->card, needs, text, now_ms, &r);
+    f->card.ignore_on = needs && ignore;   // pod_glue.c pod_ui_needs_on's rule
     card_apply(f, &r);
     if (!needs) f->toast[0] = 0;   // its rows went, and the ones needs on brings back come quiet
 }
@@ -547,9 +660,9 @@ bool max_feed_cell_open(max_feed_t *f, const char *row, uint32_t now_ms)
 
 // pod_glue.c card_lift's act at a tap's lift. Refused, with nothing done: a Reply (max_feed_reply's) and Talk's send
 // (max_feed_talk_tap's, the Reply's too); a hit on a frame drawn before the card closed (its row can still be the page,
-// set aside); a lift in the dead time of a card that came by itself (pod_card_act's ✕ does not check it,
+// set aside); a lift in the dead time of a card that came by itself (pod_card_act's set-aside does not check it,
 // pod_card_aside does); and a hit drawn for a row that is no longer the page (Review Focus 3; pod_card_act would still
-// close on a stale ✕).
+// close on a stale <).
 bool max_feed_card_act(max_feed_t *f, pod_action_t action, const char *row, uint32_t now_ms, pod_out_t *out)
 {
     memset(out, 0, sizeof *out);
@@ -560,6 +673,15 @@ bool max_feed_card_act(max_feed_t *f, pod_action_t action, const char *row, uint
     if (!pod_card_act(f->model, &f->card, action, row, now_ms, &r)) return false;
     card_apply(f, &r);
     *out = r.out;   // max_app.c performs AGENT_OPEN and CLARIFY after its unlock
+    return true;
+}
+
+bool max_feed_card_back(max_feed_t *f, const char *row, uint32_t now_ms)
+{
+    pod_out_t out;
+    if (!max_feed_card_act(f, POD_A_NEED_ASIDE, row, now_ms, &out)) return false;
+    if (f->page_open) max_feed_back(f);
+    (void)max_feed_apps_open(f);   // linked, no Talk and no update: the card's own guards
     return true;
 }
 
@@ -659,8 +781,9 @@ max_talk_do_t max_feed_reply(max_feed_t *f, const char *row, bool voice_open, ui
     card_apply(f, &r);
     const pod_card_t *c = &f->card;
     if (!c->replying) return MAX_TALK_DO_NOTHING;   // dimmed since the draw: a send out, or the link down
-    const max_talk_do_t todo = max_talk_reply(&f->talk, c->reply_agent, c->reply_name, c->reply_engine, c->reply_row,
-                                              page->text, voice_open, now_ms);
+    const pod_agent_t *a = pod_model_find(m, c->reply_agent);
+    const max_talk_do_t todo = max_talk_reply(&f->talk, c->reply_agent, c->reply_name, c->reply_engine,
+                                              a ? a->host : "", c->reply_row, voice_open, now_ms);
     if (todo != MAX_TALK_DO_BEGIN) reply_over(f, NULL, now_ms);
     return todo;
 }
@@ -672,7 +795,8 @@ void max_feed_talk_begun(max_feed_t *f, bool voice_open, uint32_t now_ms)
     if (f->card.replying && f->talk.phase == MAX_TALK_IDLE) reply_over(f, NULL, now_ms);
 }
 
-// A Reply's send is the card's too (its VOICE_END is this SEND); ✕, or a tap before the mic opened, brings it back.
+// A Reply's send is the card's too (its VOICE_END is this SEND); Cancel, or a tap before the mic opened, brings it
+// back.
 max_talk_do_t max_feed_talk_tap(max_feed_t *f, bool on_close, bool start_pending, uint32_t now_ms)
 {
     const max_talk_do_t todo = max_talk_tap(&f->talk, on_close, start_pending, now_ms);
@@ -790,16 +914,21 @@ void max_feed_talk_backed_out(max_feed_t *f, uint32_t now_ms)
 
 int max_feed_list(const max_feed_t *f, const pod_agent_t *out[], int max)
 {
-    // The order's ids resolved once; an id the model could not take (a full roster) is not listed.
+    // The order's ids resolved once; an id the model could not take (a full roster) is not listed. A picked tab lists
+    // its members the model holds, in the tab's order, as the Pro's POD_A_ENTER_TAB (#5922).
     const pod_agent_t *held_a[POD_AGENTS_MAX];
     max_state_t held_s[POD_AGENTS_MAX];
     int held_n = 0;
-    for (int i = 0; i < f->order_n; i++) {
-        const pod_agent_t *a = pod_model_find(f->model, f->order[i]);
-        if (!a) continue;
-        held_a[held_n] = a;
-        held_s[held_n++] = max_state_of(f->model, a);
+    const int tab = tab_listed(f);
+    if (tab >= 0) {
+        held_n = pod_model_tab_agents(f->model, tab, held_a, POD_AGENTS_MAX);
+    } else {
+        for (int i = 0; i < f->order_n; i++) {
+            const pod_agent_t *a = pod_model_find(f->model, f->order[i]);
+            if (a) held_a[held_n++] = a;
+        }
     }
+    for (int i = 0; i < held_n; i++) held_s[i] = max_state_of(f->model, held_a[i]);
     // One pass per state, so ties keep the daemon's order.
     int n = 0;
     for (int s = MAX_STATE_NEEDS; s <= MAX_STATE_OFFLINE; s++)
@@ -813,9 +942,8 @@ static int apps_pages_of(int cards) { return (cards + MAX_APPS_PER_PAGE - 1) / M
 
 int max_feed_pages(const max_feed_t *f)
 {
-    int n = 0;
-    for (int i = 0; i < f->order_n; i++) n += pod_model_find(f->model, f->order[i]) != NULL;
-    return pages_of(n);
+    const pod_agent_t *list[POD_AGENTS_MAX];
+    return pages_of(max_feed_list(f, list, POD_AGENTS_MAX));
 }
 
 // The page (the Overview's, or Apps') is kept across updates; a list that shrank under it moves it to its last page.
@@ -882,6 +1010,7 @@ void max_feed_screen(max_feed_t *f, max_screen_t *out)
         .agents = n,   // the agents listed, never the app row's count (PM decision 5)
         .talk = &f->talk,
     };
+    for (int i = 0; i < n; i++) out->working += max_state_of(m, list[i]) == MAX_STATE_WORKING;   // the same list (#5922)
     // The update screen owns the glass, Not connected's too: nothing else is drawn, no toast and no notice.
     if (f->update.on) {
         out->kind = MAX_SCREEN_UPDATE;
@@ -894,15 +1023,17 @@ void max_feed_screen(max_feed_t *f, max_screen_t *out)
         out->notice_bad = f->notice.bad;
     }
     // The shown app only while the daemon sends its ring; the window's tab, or a shown app the rows do not hold, is
-    // Harness's own.
-    if (m->machine_view && m->app_shown[0]) {
-        for (int i = 0; i < m->app_count; i++) {
-            if (!strcmp(m->apps[i].id, m->app_shown)) {
-                out->app_id = m->apps[i].id;
-                out->app_name = m->apps[i].name;
-                break;
-            }
-        }
+    // Harness's own. A picked tab's name stands in Tim's (its icon stays Tim's), and its column opens the picker while
+    // there is another tab to pick (#5922).
+    const pod_app_t *app = shown_app(m);
+    if (app) {
+        out->app_id = app->id;
+        out->app_name = app->name;
+    }
+    const int tab = tab_listed(f);
+    if (tab >= 0) {
+        out->app_name = m->tabs[tab].name;
+        out->column_tabs = m->tab_count >= 2;
     }
     const int page = clamp_page(&f->page, pages_of(n));
     // The toast over every linked screen but the card, while its row is held and its page has not been on the glass
@@ -933,6 +1064,24 @@ void max_feed_screen(max_feed_t *f, max_screen_t *out)
             const pod_app_t *a = &m->apps[card[i]];
             if (!strcmp(a->id, out->app_id)) out->app_shown_card = out->app_cards;
             out->app_card[out->app_cards++] = a;
+        }
+        return;
+    }
+    // Choose a tab: this page's cards, each with its counts, and the Shown card, the tab the Overview lists, else the
+    // window's (the frame's selected) (#5922); the toast stays.
+    if (m->linked && f->tabs_open) {
+        out->kind = MAX_SCREEN_TABS;
+        const char *shown = f->tab[0] ? f->tab : m->selected < m->tab_count ? m->tabs[m->selected].id : "";
+        const int first = clamp_page(&f->tabs_page, apps_pages_of(m->tab_count)) * MAX_APPS_PER_PAGE;
+        out->tab_shown_card = -1;
+        for (int t = first; t < m->tab_count && out->tab_cards < MAX_APPS_PER_PAGE; t++) {
+            const int c = out->tab_cards++;
+            if (!strcmp(m->tabs[t].id, shown)) out->tab_shown_card = c;
+            out->tab_card[c] = &m->tabs[t];
+            out->tab_agents[c] = tab_agents_of(&m->tabs[t]);
+            const pod_agent_t *members[POD_AGENTS_MAX];
+            const int held = pod_model_tab_agents(m, t, members, POD_AGENTS_MAX);
+            for (int i = 0; i < held; i++) out->tab_working[c] += max_state_of(m, members[i]) == MAX_STATE_WORKING;
         }
         return;
     }
@@ -979,13 +1128,19 @@ bool max_feed_open(max_feed_t *f, const char *id)
     f->frozen_n = (uint8_t)n;
     pod_copy_str(f->page_agent, ID_MAX, id);
     f->page_open = true;
-    f->apps_open = false;   // the bell's or a card's face: Back from the page goes to the Overview
+    f->apps_open = f->tabs_open = false;   // the bell's or a card's face: Back from the page goes to the Overview
     scroll_reset(f);
     return true;
 }
 
 void max_feed_back(max_feed_t *f)
 {
+    if (f->tabs_open) {   // the picker's <: Apps, on its first page (#5922)
+        f->tabs_open = false;
+        f->apps_open = true;
+        f->apps_page = 0;
+        return;
+    }
     if (f->apps_open) {   // the Overview's page as it was
         f->apps_open = false;
         return;
@@ -1053,7 +1208,7 @@ int max_feed_apps_pages(const max_feed_t *f) { return apps_pages_of(pod_apps_car
 bool max_feed_apps_open(max_feed_t *f)
 {
     if (!f->model->linked || f->update.on || f->talk.phase != MAX_TALK_IDLE || f->card.up || f->page_open ||
-        f->apps_open)
+        f->apps_open || f->tabs_open)
         return false;
     f->apps_open = true;
     f->apps_page = 0;
@@ -1070,12 +1225,54 @@ bool max_feed_apps_turn(max_feed_t *f, int dir)
     return true;
 }
 
-// Decision 5: the picked app's ring replaces the list, so the Overview starts at its first page.
-bool max_feed_apps_pick(max_feed_t *f)
+// Decision 5: the picked app's ring replaces the list, so the Overview starts at its first page. Tim's has its tabs
+// (#5922): two or more, the picker; one, that tab picked, a picker of one choice being a wasted tap; none (no window),
+// the Overview as before. Another app's drops the tab picked.
+bool max_feed_apps_pick(max_feed_t *f, const char *id)
 {
     if (!f->apps_open) return false;
     f->apps_open = false;
     f->page = 0;
+    const pod_model_t *m = f->model;
+    const bool tim = id && !strcmp(id, POD_APP_HARNESS);
+    if (tim && m->tab_count >= 2) {
+        f->tabs_open = true;
+        f->tabs_page = 0;
+    } else {
+        pod_copy_str(f->tab, sizeof f->tab, tim && m->tab_count == 1 ? m->tabs[0].id : "");
+    }
+    return true;
+}
+
+int max_feed_tabs_pages(const max_feed_t *f) { return apps_pages_of(f->model->tab_count); }
+
+bool max_feed_tabs_open(max_feed_t *f)
+{
+    if (!f->model->linked || f->update.on || f->talk.phase != MAX_TALK_IDLE || f->card.up || f->page_open ||
+        f->apps_open || f->tabs_open || tab_listed(f) < 0 || f->model->tab_count < 2)
+        return false;
+    f->tabs_open = true;
+    f->tabs_page = 0;
+    return true;
+}
+
+bool max_feed_tabs_turn(max_feed_t *f, int dir)
+{
+    if (!f->tabs_open) return false;
+    const int pages = max_feed_tabs_pages(f);
+    const int p = clamp_page(&f->tabs_page, pages) + dir;
+    if (p < 0 || p >= pages) return false;
+    f->tabs_page = p;
+    return true;
+}
+
+// On the device alone, as the Pro's POD_A_ENTER_TAB: nothing goes to the computer, whose window keeps its own tab.
+bool max_feed_tabs_pick(max_feed_t *f, const char *id)
+{
+    if (!f->tabs_open || !id || tab_index(f->model, id) < 0) return false;
+    f->tabs_open = false;
+    f->page = 0;
+    pod_copy_str(f->tab, sizeof f->tab, id);
     return true;
 }
 
@@ -1119,13 +1316,22 @@ void max_feed_library(max_feed_t *f, const pro_library_row_t *rows, int count, i
 {
     if (!f->model->linked) return;   // a page after a drop: the sweep was abandoned with the link
     f->sweep.pending = false;
-    // A status only: a library row never adds an agent, so the Overview stays the daemon's list.
+    // A status only: a library row adds no agent, so the Overview stays the daemon's list, but for a tab's member the
+    // model does not hold (#5922), which joins it as the Pro's sweep adds its rows: a picked tab lists it.
+    bool joined = false;
     for (int i = 0; i < count; i++) {
         // A row that is not working or question says no turn is live, which Done already says: only a live turn moves
         // a Done agent. Elsewhere the model raises the failed flag on `failed`, lowers it on `finished`, and an idle row
         // keeps it.
         const pod_agent_t *a = pod_model_find(f->model, rows[i].id);
         const char *status = rows[i].status;
+        if (!a && pod_id_ok(rows[i].id) && tab_member(f->model, rows[i].id)) {
+            const char *name = rows[i].name && rows[i].name[0] ? rows[i].name : rows[i].id;
+            pod_model_library_row(f->model, rows[i].id, name, rows[i].engine, rows[i].machine, status, rows[i].age_s,
+                                  now_ms);
+            joined = true;
+            continue;
+        }
         if (a && a->state == POD_DONE && !(status && (!strcmp(status, "working") || !strcmp(status, "question"))))
             continue;
         const bool was_live = a && (a->state == POD_WORKING || a->state == POD_ASKING);
@@ -1134,6 +1340,7 @@ void max_feed_library(max_feed_t *f, const pro_library_row_t *rows, int count, i
         if (a && !was_live && (a->state == POD_WORKING || a->state == POD_ASKING))
             pod_model_unread_read(f->model, a->id);
     }
+    if (joined) tabs_build(f);
     if (!f->sweep.active) return;   // a page nobody here asked for: statuses only
     // The daemon clamps an offset past the last full page, so the page's own offset + count is where it ended.
     const int next = offset + count;
@@ -1156,6 +1363,7 @@ const char *max_screen_name(const max_screen_t *s)
     case MAX_SCREEN_CARD: return "need";
     case MAX_SCREEN_UPDATE: return "update";
     case MAX_SCREEN_APPS: return "apps";
+    case MAX_SCREEN_TABS: return "tabs";
     }
     return "other";
 }

@@ -8,6 +8,7 @@ import 'package:harness/api/api_client.dart';
 import 'package:harness/auth/auth_session.dart';
 import 'package:harness/core/config.dart';
 import 'package:harness/core/home_dir.dart';
+import 'package:harness/core/runtime_platform.dart';
 import 'package:harness/e2ee/envelope.dart';
 import 'package:harness/core/first_task.dart';
 import 'package:harness/state/agent_handoff_file.dart';
@@ -27,6 +28,7 @@ import 'package:harness/usage/usage_account_key.dart';
 import 'package:harness/widgets/engine_identity.dart';
 
 import 'support/harness_monitor.dart';
+import 'support/test_home.dart';
 import 'experimental_features_test.dart' show AccountSettings;
 import 'swarm_screen_test.dart' show mount, terminal;
 import 'swarm_state_test.dart' show MemoryStore, createApp;
@@ -142,6 +144,9 @@ class ProfileConnection extends SwitchConnection {
   /// The Claude account new agents use, where the machine has accounts.
   String? newClaudeAgents;
   var claudeAgentsGone = false;
+
+  /// The folder list's rows. Each is an account of the computer by the row's id, but one marked `'roster': false` (a
+  /// folder linked by hand): named its `name`, else its label, and in its `state`, else signed in.
   List<Map<String, dynamic>>? codexRows;
   var claudeRows = <Map<String, dynamic>>[
     {
@@ -160,6 +165,34 @@ class ProfileConnection extends SwitchConnection {
     },
   ];
 
+  List<Map<String, dynamic>> get _codexRows =>
+      codexRows ??
+      [
+        {'path': '${homeDir()}/.codex', 'label': 'Default'},
+        {'path': '/home/me/.codex-a', 'label': 'A'},
+        {'path': '/home/me/.codex-b', 'label': 'B'},
+      ];
+
+  /// The computer's accounts of [engine], as [rows] say them: its default first.
+  static List<Map<String, dynamic>> _roster(
+    String engine,
+    List<Map<String, dynamic>> rows,
+  ) => [
+    for (final (i, row) in rows.indexed)
+      if (row['roster'] != false)
+        {
+          'id':
+              row['id'] ??
+              swarmProfileId(
+                'm',
+                engine,
+                i == 0 ? 'default' : row['path'] as String,
+              ),
+          'name': row['name'] ?? row['label'],
+          'state': row['state'] ?? 'in',
+        },
+  ];
+
   @override
   Future<Map<String, dynamic>> request(
     String type, {
@@ -168,8 +201,23 @@ class ProfileConnection extends SwitchConnection {
   }) async {
     requests.add(type);
     switch (type) {
+      case 'accounts_list' when payload['newAgents'] != true:
+        return {
+          'engines': [
+            {
+              'engine': 'claude',
+              'accounts': _roster('claude', claudeRows),
+              'newAgents': newClaudeAgents ?? claudeRows.first['id'],
+            },
+            {
+              'engine': 'codex',
+              'accounts': _roster('codex', _codexRows),
+              'newAgents': swarmProfileId('m', 'codex', 'default'),
+            },
+          ],
+        };
       case 'accounts_list' when newClaudeAgents != null:
-        if (payload['newAgents'] == true) {
+        {
           final row = claudeRows.firstWhere((r) => r['id'] == newClaudeAgents);
           return {
             'engines': [
@@ -186,34 +234,13 @@ class ProfileConnection extends SwitchConnection {
             ],
           };
         }
-        return {
-          'engines': [
-            {
-              'engine': 'claude',
-              'accounts': [
-                for (final row in claudeRows) {'id': row['id'], 'state': 'in'},
-              ],
-              'newAgents': newClaudeAgents,
-            },
-          ],
-        };
       case 'claude_profiles_list':
         return {'profiles': claudeRows};
       case 'claude_profile_link':
         links.add(payload['path'] as String);
         return linkReply;
-      case 'codex_profile_link':
-        links.add(payload['path'] as String);
-        return linkReply;
       case 'codex_profiles_list':
-        if (codexRows != null) return {'profiles': codexRows};
-        return {
-          'profiles': [
-            {'path': '${homeDir()}/.codex', 'label': 'Default'},
-            {'path': '/home/me/.codex-a', 'label': 'A'},
-            {'path': '/home/me/.codex-b', 'label': 'B'},
-          ],
-        };
+        return {'profiles': _codexRows};
       case 'usage_read':
         usageReads.add(Map.of(payload));
         if (plainUsage && payload['profile'] == null) {
@@ -1627,7 +1654,7 @@ void main() {
       ]);
       expect(
         titles,
-        containsAll(['Codex · Default', 'Codex · A', 'Codex · B']),
+        containsAll(['Codex · System default', 'Codex · A', 'Codex · B']),
       );
       final current = search.rows.singleWhere((r) => r.current);
       expect(current.title, 'Claude Code');
@@ -1642,7 +1669,7 @@ void main() {
 
     test('a Codex agent, which its chip doesn\'t switch, has one row per account of every engine', () async {
       for (final (home, own) in [
-        (null, 'Codex · Default'),
+        (null, 'Codex · System default'),
         ('/home/me/.codex-a', 'Codex · A'),
       ]) {
         final connection = ProfileConnection();
@@ -1658,9 +1685,9 @@ void main() {
         expect(
           titles,
           containsAll([
-            'Claude · Default',
+            'Claude · System default',
             'Claude · Work',
-            'Codex · Default',
+            'Codex · System default',
             'Codex · A',
             'Codex · B',
           ]),
@@ -1720,6 +1747,61 @@ void main() {
         expect(
           connection.creations.single,
           containsPair('codexHome', '/home/me/.codex-b'),
+        );
+      },
+    );
+
+    // Each row is an account of the computer by its name, never a folder, as in New Harness: System default, then the
+    // accounts the folder list has, greyed with why where nobody can use one (#5898).
+    test(
+      'a row is an account by its name, never a folder no account has',
+      () async {
+        final connection = ProfileConnection()
+          ..codexRows = [
+            {'path': '${homeDir()}/.codex', 'label': '.codex'},
+            {
+              'path': '/home/me/.codex-a',
+              'label': '.codex-a',
+              'name': 'Personal',
+            },
+            {
+              'path': '/home/me/.codex-b',
+              'label': '.codex-b',
+              'name': 'Work',
+              'state': 'out',
+            },
+            {'path': '/home/me/linked', 'label': 'linked', 'roster': false},
+          ];
+        connection.claudeRows[1]['name'] = 'Office';
+        final app = fixture(connection, sourceEngine: 'codex');
+        app.stateOf('m')!.localOnly = true;
+        addTearDown(app.dispose);
+        final search = SwarmSearchController(app, []);
+        addTearDown(search.dispose);
+        search.setQuery('&');
+        search.setAgentSelection('m', 'a0');
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        final titles = [for (final r in search.rows) r.title];
+        expect(
+          titles.where(
+            (t) => t.startsWith('Codex') || t.startsWith('Claude ·'),
+          ),
+          [
+            'Claude · System default',
+            'Claude · Office',
+            'Codex · System default',
+            'Codex · Personal',
+            'Codex · Work',
+          ],
+        );
+        final work = search.rows.firstWhere((r) => r.title == 'Codex · Work');
+        expect(work.detail, 'Not signed in');
+        expect(search.canSubmit(work), isFalse);
+        expect(
+          search.canSubmit(
+            search.rows.firstWhere((r) => r.title == 'Codex · Personal'),
+          ),
+          isTrue,
         );
       },
     );
@@ -1816,6 +1898,23 @@ void main() {
       expect(rows.first.path, '/home/me');
       await app.changeAgent('m', 'a0', 'claude', profile: rows.first.key);
       expect(connection.creations.single, isNot(contains('claudeHome')));
+    });
+
+    test('an old Codex CLI: the row in the test\'s CODEX_HOME is the default (#5923)', () async {
+      useEnvironment({
+        ...RuntimePlatform.environment,
+        'CODEX_HOME': '/elsewhere/codex',
+      });
+      final connection = ProfileConnection();
+      final app = fixture(connection, sourceEngine: 'claude');
+      app.stateOf('m')!.localOnly = true;
+      addTearDown(app.dispose);
+      connection.codexRows = [
+        {'path': '/elsewhere/codex', 'label': 'Default'},
+        {'path': '/home/me/.codex-a', 'label': 'A'},
+      ];
+      final rows = await app.agentProfiles('m', 'codex');
+      expect(rows.first.key, 'default');
     });
 
     test('a Codex row marked default is keyed default', () async {

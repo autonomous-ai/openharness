@@ -52,10 +52,11 @@ bool pod_pet_has(const char *engine, pod_scene_t scene);
 unsigned pod_pet_runs(const char *engine, pod_scene_t scene);
 // The scene centred in the side x side square at (x, y) on the glass, every run inside it. SEND plays once from
 // started_ms and holds its last step.
-// zoom8 is 8 (1x, the box as given) or 16 (2x). At 16 the box is the 2 * side square with the same centre as the
-// 1x one, i.e. (x - side / 2, y - side / 2, 2 * side); the scene is placed and sized at 2x inside it (its runs are
-// the same ones, every run inside that square). If the scene would not fit the 2x square at exactly 2x (a
-// scene larger than side), it is drawn at the largest zoom <= 8 that fits that square. Any other zoom8 draws at 8.
+// zoom8 is 8 (1x, the box as given), 16 (2x) or 9..15 (the Max's stage draws 14, 1.75x). Above 8 the box is the
+// side * zoom8 / 8 square with the same centre as the 1x one (at 16, (x - side / 2, y - side / 2, 2 * side)); the scene
+// is placed and sized at that zoom inside it (its runs are the same ones, every run inside that square); 9..15 scale
+// the art up through the area resampler, 16 doubles it exactly. If the scene would not fit the square at that zoom,
+// it is drawn at the largest zoom <= 8 that fits it (the HD Codex never above 8). Any other zoom8 draws at 8.
 void pod_pet_draw(ht_scene_t *s, int x, int y, int side, const char *engine, pod_scene_t scene,
                   uint32_t clock_ms, uint32_t started_ms, unsigned zoom8);
 // Pets' draw, which pod_pet_draw is: steps shorter than the 66 ms beat last one beat (every step is drawn in turn instead of some being skipped

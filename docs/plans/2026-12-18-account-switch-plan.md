@@ -1633,7 +1633,7 @@ over all machines, titled by the lab and the email.
 **The phone's twin,** for the record, not changed: Find's `:` lists the agent's own subscription as one row (lab,
 percent, account), and a tap on it only brings an agent back from a local model. The model sheet on the terminal page is
 turned off (`kModelSheetEnabled`). So the phone switches an agent at its limit (4.10) and sets the account for new ones
-(4.11), and has no switch of a pane by hand.
+(4.11). Its switch by hand came later, from the agent page's menu (#5897).
 
 ### Task 4.12: Click-through on the Desktop
 

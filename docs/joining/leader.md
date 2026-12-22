@@ -172,7 +172,9 @@ builder or teammate does not see it. Only a builder's phase-line pings go `--fyi
     another account's computer, which `harness keys` does not reach. After a permission dialog, the leader tells the
     user once per teammate that it runs with permissions that ask, with the flag it should have (Requires). No 5-minute
     job. A dialog already told still showing at the restart is not told again.
-  - **A usage limit** (its words give the reset time): a one-shot CronCreate job just after it: "Team leader: send
+  - **A usage limit** (its words give the reset time): the leader moves a Claude Code teammate once, to the account the
+    account rule picks with its own left out, and handles the switch's answer there. With every account at a limit, or a
+    Codex teammate (it cannot switch yet): a one-shot CronCreate job just after the first reset: "Team leader: send
     <name> continue."; it sends `continue` with `harness send`.
   - **Stopped, failed, or the watch ended:** read it with `harness show`; a teammate whose agent ended goes to the user,
     who reopens it in its clone with "read docs/joining.md; you are a builder" (it resumes from its state file).
@@ -189,13 +191,38 @@ builder or teammate does not see it. Only a builder's phase-line pings go `--fyi
   again, then tell the user.
 - **A builder that checks in with no item** while the board shows it busy (it lost its conversation and had no state
   file): ping it its item comment's link again, with a comment of the decisions so far and the branch to reuse.
+- **The account rule:** which of the user's accounts a Claude Code teammate works on, so that what an account has left
+  is used before its reset loses it. `harness accounts` (`--machine <machine>` for one on another machine) lists the
+  accounts on the teammate's machine, how much of their 5-hour and weekly limits is used and when each resets. Of those
+  signed in and at no limit, the one whose week resets first; at the same reset, the one with more left; one with no
+  reading last. Two labels with the same readings are one sign-in (`System default` is often another label's): moving
+  between them gains nothing. Its own account picked: it stays. Else `harness switch <name> --account <label>`
+  (`--machine <machine>` too; same pane, same conversation), first without `--now`. The leader moves a teammate only
+  when it gives it an item and at a usage limit, and never back to an account it left before that one resets. Codex
+  teammates cannot switch yet. The accounts themselves are the user's: the leader never signs one in or out, adds,
+  removes, pauses or reorders one, and never picks the account for new agents. What the switch answers:
+  - **Switched:** if it has not gone on by itself, `continue` with `harness send`.
+  - **Waiting** (it switches when its turn ends, within 30 minutes): `harness wait <name>`, as a background command,
+    tells how it ended.
+  - **Background commands would stop:** `harness show <name>` says what runs. Within its usual time: wait for its end
+    (it spends no quota), then switch again. Past its usual time, or hung: `--now`.
+  - **Its turn did not end in 30 minutes:** `harness show <name>`; stuck (a tool that hangs, a wait for what never
+    comes): `--now`.
+  - **Unsent text:** never `--now`, as it may be the user's own typing; tell the user.
+  - **Too soon** (another agent moved it minutes ago): switch again after the minutes it names.
+  - **At its limit:** the next account by the rule.
+  - **`--now`** presses Esc once, stops the background commands running as it is asked (one started since refuses it:
+    ask again) and moves the teammate at rest, where it then waits. The leader sends it one line, with the count its
+    answer gives: "You are on <label> now; --now stopped your turn and <n> background commands. Run again what you still
+    need, then go on." Never on the leader itself.
 -  **The backlog:** the tab's open issues labelled `approved` with no `builder:` label
   (`gh issue list --label <tab label> --label approved --state open --limit 100 --json number,labels,createdAt`): the
   user's first, in their order, then approved proposals, oldest first. Give the next at once to a free builder that has
-  checked in, while no builder is stopped by a usage limit on the same account; the user can set a cap. An item that
-  would likely change the same files as a running one waits for its merge. One that needs another merged first may be
-  given for its spec and plan; its builder parks it at the go (phases.md), and once that merge lands it goes first, to
-  its old builder when free, else to any free one.
+  checked in; a Claude Code builder first goes to the account the account rule picks, while it is idle. With every
+  account at a limit, the item waits for the first reset. The user can set a cap. An item that would likely change the
+  same files as a running one waits for its merge. One that needs another merged first may be given for its spec and
+  plan; its builder parks it at the go (phases.md), and once that merge lands it goes first, to its old builder when
+  free, else to any free one.
 - **Shared things**, one builder or tester at a time each: the turn for heavy GitHub workflows (the builders share the
   account's runners), and each test machine or device. Requests wait in order. The holder gives it back when its run
   ends and asks again for a rerun; its `ready-to-merge` label or stop frees it too. A holder silent for 45 minutes loses
