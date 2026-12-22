@@ -577,7 +577,12 @@ A person can have several Claude Code and Codex accounts on one computer, 32 of 
 engine's normal login. Each has a folder of its own, which the engine is given as `CLAUDE_CONFIG_DIR` or `CODEX_HOME`:
 one Harness made, or one the person linked. The daemon answers `accounts_list`, `accounts_add`, `accounts_update` and
 `accounts_remove`, to the computer's owner alone; the Desktop shows them in Settings ▸ Accounts. Removing an account
-signs a folder Harness made out with the engine's own logout. It deletes no folder. While the login shell doesn't say its
+signs a folder Harness made out with the engine's own logout, then deletes it. Each link in it goes, never what it leads
+to, and what holds conversations stays there: Claude Code's history kept apart, Codex's `sessions` and
+`archived_sessions`, and the conversations of agents that could not move to System default. A folder the person linked is
+never signed out nor deleted: only the links Harness put in it to System default's go. Either leaves its engine's list.
+One that stops part way stays listed (`FOLDER_NOT_REMOVED`), and can be removed again; while some of its agents are still
+to move, the next start finishes it. While the login shell doesn't say its
 environment, no sign-in starts in a folder the person linked (`SHELL_NOT_READ`): that one may be System default's own, and
 a login there would take the place of the person's. A folder whose disk doesn't answer within 2 s is as it was last known,
 never gone: its account reads as unknown, the account in use stays so, and a request for it answers `NOT_ANSWERING`. The

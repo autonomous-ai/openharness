@@ -266,7 +266,7 @@ describe('a folder made', () => {
   describe('by a service that went before it was done', () => {
     const never = () => new Promise<never>(() => {})
     it.each<[string, (reached: () => void) => Partial<FoldersDeps>]>([
-      ['before its link', (reached) => ({ lists: { link: () => { reached(); return never() } } })],
+      ['before its link', (reached) => ({ lists: { link: () => { reached(); return never() }, unlink } })],
       ['before its account', (reached) => ({ store: { ...store, add: () => { reached(); return never() } } })],
       ['before its setup', (reached) => ({ env: () => { reached(); return never() } })],
     ])('%s: asked again, the same folder is finished', async (_, over) => {
@@ -286,7 +286,7 @@ describe('a folder made', () => {
     ['refused', async () => ({ error: 'NOT_FOUND' }), 'NOT_FOUND'],
     ['not answered', async () => { throw Object.assign(new Error('late'), { code: 'TIMEOUT' }) }, 'TIMEOUT'],
   ])('a link %s leaves no folder', async (_, answer, code) => {
-    expect(await folders({ lists: { link: answer } }).make('claude', 'one')).toEqual({ error: 'FAILED' })
+    expect(await folders({ lists: { link: answer, unlink } }).make('claude', 'one')).toEqual({ error: 'FAILED' })
     expect([there('claude'), added('claude')]).toEqual([[], []])
     expect(logged).toEqual([`[accounts] claude folder not made · ${code}`])
     // And the id is free for another try.
@@ -298,12 +298,12 @@ describe('a folder made', () => {
       writeFileSync(join(path, 'notes.md'), 'mine')
       throw new Error('gone')
     }
-    expect(await folders({ lists: { link: put } }).make('claude', 'one')).toEqual({ error: 'FAILED' })
+    expect(await folders({ lists: { link: put, unlink } }).make('claude', 'one')).toEqual({ error: 'FAILED' })
     expect(readFileSync(join(places('claude'), '1', 'notes.md'), 'utf8')).toBe('mine')
     // One made before, whose link fails as it is asked for again, keeps its id too.
     const before = await made()
     store = newStore()
-    expect(await folders({ lists: { link: async () => ({ error: 'NOT_FOUND' }) } }).make('claude', 'made-1')).toEqual({ error: 'FAILED' })
+    expect(await folders({ lists: { link: async () => ({ error: 'NOT_FOUND' }), unlink } }).make('claude', 'made-1')).toEqual({ error: 'FAILED' })
     expect(await folders().make('claude', 'made-1')).toMatchObject({ account: { id: before.id } })
     expect(signedIn(before.home)).toBe(true)
   })

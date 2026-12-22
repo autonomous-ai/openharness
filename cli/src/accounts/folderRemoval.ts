@@ -3,14 +3,15 @@
  * Such a folder holds links into System default's (its history, its shared setup), so each entry is looked at by `lstat`
  * alone and no link is followed: the link goes, and what it leads to stays, unread. What holds the person's conversations
  * stays too: a history kept apart, a clash or entries still to move beside a link (claudeHistory.ts), prompts of the
- * account's own and Codex's sessions. The rest goes, bottom up, and the folder itself once it is empty.
+ * account's own and Codex's sessions, and the conversations of agents left on the account (stoppedToDefault.ts). The rest
+ * goes, bottom up, and the folder itself once it is empty.
  *
  * Another process may put a link in a folder's place meanwhile, as a setup's `replaceFolder` does: a path through it would
  * then lead into System default's. So before anything in a folder is removed, the folder is looked at again, and the walk
  * stops with `MOVED` when it is no longer the one that was read.
  */
 import type { BigIntStats } from 'node:fs'
-import { lstat, readdir, rmdir, unlink } from 'node:fs/promises'
+import { lstat, readdir, realpath, rmdir, unlink } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { launch } from '../engines/codex/launch.js'
 import { sessionStore } from '../engines/codex/sessionStore.js'
@@ -31,11 +32,12 @@ export interface Removal { unlinked: number; kept: number }
 export interface RemovalIo {
   lstat(path: string, options: { bigint: true }): Promise<BigIntStats>
   readdir(path: string): Promise<string[]>
+  realpath(path: string): Promise<string>
   unlink(path: string): Promise<void>
   rmdir(path: string): Promise<void>
 }
 
-const FILES: RemovalIo = { lstat, readdir, unlink, rmdir }
+const FILES: RemovalIo = { lstat, readdir, realpath, unlink, rmdir }
 const BIG = { bigint: true } as const
 const PROMPTS = 'history.jsonl'
 /** A clash, or entries still to move, beside a history link: `<name>.harness-merge[-N][.offset]` and
@@ -67,11 +69,14 @@ export async function ownFolder(account: { engine: AccountEngine; home: string; 
 
 /** Unlinks every link under [folder], the real path [ownFolder] answered, without following one; keeps what stays and
  *  deletes the rest bottom up, [folder] last once it is empty. [systemDefault]: the engine's System default folder, whose
- *  `history.jsonl` an account's may be a hard link to (Windows). Rejects with code `MOVED`, `TOO_MANY_ENTRIES` or the
- *  system's, having removed what it removed: a second walk goes on from there. */
+ *  `history.jsonl` an account's may be a hard link to (Windows). [files]: files that stay too, with the folders that hold
+ *  them, each by its real path: one that is not in [folder] by its real path, as one behind a link, is none of it, and the
+ *  link goes. Rejects with code `MOVED`, `TOO_MANY_ENTRIES` or the system's, having removed what it removed: a second walk
+ *  goes on from there. */
 export async function removeFolder(engine: AccountEngine, folder: string, systemDefault: string | null,
-  io: RemovalIo = FILES): Promise<Removal> {
+  io: RemovalIo = FILES, files: readonly string[] = []): Promise<Removal> {
   const removal: Removal = { unlinked: 0, kept: 0 }
+  const left = await realPaths(files, io)
   const top: Folder = { path: folder, id: idOf(await folderAt(folder, io)), names: null, next: 0, holds: false }
   const stack = [top]
   let read = 0, adding = false
@@ -110,7 +115,7 @@ export async function removeFolder(engine: AccountEngine, folder: string, system
       continue
     }
     const name = at.names[at.next++], path = join(at.path, name)
-    if (WAITING.test(name)) {
+    if (WAITING.test(name) || left.has(path)) {
       keep(at)
       continue
     }
@@ -142,6 +147,16 @@ export async function removeFolder(engine: AccountEngine, folder: string, system
     await remove(folder, (path) => io.rmdir(path))
   }
   return removal
+}
+
+/** Where [files] really are, as the walk names what it finds: in the folder's own letter case, by no other way to it. One
+ *  that is not there has nothing to keep. */
+async function realPaths(files: readonly string[], io: RemovalIo): Promise<Set<string>> {
+  const found = await Promise.all(files.map((file) => answered(file, () => io.realpath(file)).catch((error: unknown) => {
+    if (codeOf(error) === 'ENOENT' || codeOf(error) === 'ENOTDIR') return null
+    throw error
+  })))
+  return new Set(found.filter((path): path is string => path !== null))
 }
 
 /** Whether [item] is System default's `history.jsonl` by a second name, the hard link Harness makes on Windows
