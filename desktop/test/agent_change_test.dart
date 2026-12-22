@@ -1977,6 +1977,10 @@ void main() {
       // The plain read answers Claude first, then Codex: Claude's 88% used wins.
       expect(rows.first.usedPercent, 88);
       expect(connection.usageReads.any((r) => r.isEmpty), isTrue);
+      expect(
+        connection.usageReads.map((r) => (r['profile'] as Map?)?['id']),
+        isNot(contains('default')),
+      );
     });
 
     test('the default account passes no claudeHome', () async {
