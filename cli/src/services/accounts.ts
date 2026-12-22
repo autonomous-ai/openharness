@@ -113,7 +113,11 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   const store = createAccountStore(core.dataDir, {
     machineId: core.daemon.machineId(), now, home, env: () => env().catch(() => process.env),
   })
-  const folders = createFolders({ store, door, identities, dataDir: core.dataDir, env, shellAnswers, rows: async () => eachOnce(await rows()), home })
+  const folders = createFolders({
+    store, door, identities, dataDir: core.dataDir, env, shellAnswers, rows: async () => eachOnce(await rows()), home,
+    addEnded: (engine, end) => { core.count?.(`account_add_${engine}_${end}`) },
+    removeEnded: (engine, end) => { core.count?.(`account_remove_${engine}_${end}`) },
+  })
   const adding = createAdding({
     accounts: () => all().filter((account) => account.adding), door, log,
     take: async (id) => {
@@ -652,11 +656,24 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
 
   async function remove({ id }: Record<string, unknown>): Promise<Record<string, unknown>> {
     if (!isText(id)) return INVALID
-    const all = eachOnce(await rows())
+    // The ends answered before folders.remove, which counts its own. None for an id no added account has, as there:
+    // System default is none.
+    const ended = (end: 'in_use' | 'failed'): void => {
+      const engine = all().find(({ id: its, home }) => its === id && home !== null)?.engine
+      if (engine) core.count?.(`account_remove_${engine}_${end}`)
+    }
+    let agentRows: AgentView[]
+    try { agentRows = eachOnce(await rows()) } catch (error) {
+      ended('failed')
+      throw error
+    }
     // One on its way there isn't on it yet. From here to the removal nothing is waited for: a switch sees the one or the other.
     const agents = switcher.goingTo(id)
-    if (agents.length) return { error: 'IN_USE', agents }
-    const answer = await folders.remove(id, all)
+    if (agents.length) {
+      ended('in_use')
+      return { error: 'IN_USE', agents }
+    }
+    const answer = await folders.remove(id, agentRows)
     // Added again, it is read again.
     if ('ok' in answer) {
       seen.delete(id)
