@@ -81,13 +81,17 @@ export function linkedPathsToChange(): Set<string> {
 
 const linkedIn = (list: unknown[]): Set<string> => new Set(list.filter((p): p is string => typeof p === 'string').slice(0, MAX_LINKED))
 
+/** Text no folder's path may be, as given or real: over 4096 characters, or with a control character. Asked here and by the
+ *  links' looks (lib/claudeProfiles.ts, lib/codexProfiles.ts), which are async. */
+export const pathRefused = (path: string): boolean => path.length > 4096 || CONTROL_CHARS_RE.test(path)
+
 /** Validate + resolve a folder path the same way for linking and for re-checking a saved one. */
 export function resolveFolder(path: string): string | ClaudeProfileError {
-  if (!homeIsAbsolute(path) || path.length > 4096 || CONTROL_CHARS_RE.test(path)) return { error: 'INVALID_PATH' }
+  if (!homeIsAbsolute(path) || pathRefused(path)) return { error: 'INVALID_PATH' }
   try {
     if (!statSync(path).isDirectory()) return { error: 'NOT_FOUND' }
     const resolved = realpathSync(path)
-    return resolved.length > 4096 || CONTROL_CHARS_RE.test(resolved) ? { error: 'INVALID_PATH' } : resolved
+    return pathRefused(resolved) ? { error: 'INVALID_PATH' } : resolved
   } catch {
     return { error: 'NOT_FOUND' }
   }

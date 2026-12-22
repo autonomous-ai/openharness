@@ -9,11 +9,15 @@
  * anything for a remote machine) to this machine's own state directory.
  */
 
-import { realpathSync } from 'fs'
+import { realpath, realpathSync } from 'fs'
+import { stat } from 'fs/promises'
 import { join, resolve, sep } from 'path'
+import { promisify } from 'util'
+import { answered } from '../accounts/answered.js'
 import { env } from '../config/env.js'
 import { hostPlatform } from '../engines/kit/windowsFiles.js'
-import { LINKED_FILE, LIST_MAX_BYTES, MAX_LINKED, linkedIn, readLinkedCodexHomes, resolveCodexHome, type CodexHomeError } from './codexHomes.js'
+import { pathRefused } from './claudeHomes.js'
+import { LINKED_FILE, LIST_MAX_BYTES, MAX_LINKED, linkedIn, readLinkedCodexHomes, resolveCodexHome, wellFormed, type CodexHomeError } from './codexHomes.js'
 import { discoverCodexProfiles } from './codexProfileDiscovery.js'
 import { atomicWriteJson, hardenPrivateStateFileIfPresent, jsonArray, readState, requireState, secureStateDirectory } from './secureState.js'
 import { accountHome } from './accountHome.js'
@@ -129,14 +133,42 @@ function profileAt(path: string): CodexProfile | CodexHomeError {
   return 'error' in home ? home : { ...home, label: profileLabel(home.path) }
 }
 
+/** The callback realpath, not fs/promises' native one: it gives what the core's realpathSync gives (a mapped Windows drive
+ *  stays a drive, where the native one names its share), and the core compares the two. */
+const realpathLike = promisify(realpath)
+
+/**
+ * A folder's real path, checked as the core checks one (resolveFolder, resolveCodexHome), for either engine's link. Each look
+ * goes through `answered`: a folder on a volume that doesn't answer would hold the accounts service as long as the system
+ * waits, and is NOT_FOUND instead.
+ */
+export async function realFolder(path: string): Promise<string | CodexHomeError> {
+  if (!wellFormed(path)) return { error: 'INVALID_PATH' }
+  try {
+    if (!(await answered(path, () => stat(path))).isDirectory()) return { error: 'NOT_FOUND' }
+    const real = await answered(path, () => realpathLike(path))
+    return pathRefused(real) ? { error: 'INVALID_PATH' } : real
+  } catch {
+    return { error: 'NOT_FOUND' }
+  }
+}
+
 /** Link a folder as a Codex profile, persisted on this machine so it survives future requests. */
-export function linkCodexProfile(path: string): CodexProfile | CodexHomeError {
-  const profile = profileAt(path)
-  if ('error' in profile) return profile
+export async function linkCodexProfile(path: string): Promise<CodexProfile | CodexHomeError> {
+  const real = await realFolder(path)
+  if (typeof real !== 'string') return real
   const linked = linkedPathsToChange()
-  linked.add(profile.path)
+  linked.add(real)
   writeLinkedPaths(linked)
-  return profile
+  return { path: real, label: profileLabel(real) }
+}
+
+/** Take a folder off the list, by the text it is listed as. With none, the list is not written. */
+export async function unlinkCodexProfile(path: string): Promise<{ unlinked: boolean }> {
+  const linked = linkedPathsToChange()
+  if (!linked.delete(path)) return { unlinked: false }
+  writeLinkedPaths(linked)
+  return { unlinked: true }
 }
 
 /** The Codex account that needs no CODEX_HOME: an inherited CODEX_HOME, or ~/.codex. */

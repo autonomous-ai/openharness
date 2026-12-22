@@ -235,7 +235,7 @@ describe('the usage service', () => {
       it('an added account in its own folder', async () => {
         const work = join(realpathSync(dataDir), 'work')
         mkdirSync(work)
-        linkClaudeProfile(work, 'machine-1')
+        await linkClaudeProfile(work, 'machine-1')
         const store = createAccountStore(dataDir, { machineId: 'machine-1', now: () => NOW, home: emptyHome, env: async () => ({}) })
         const { id } = await store.add('claude', work)
         const { requests, deps } = usage({ claude: said() })
@@ -585,8 +585,8 @@ describe('the usage service', () => {
       mkdirSync(claude)
       mkdirSync(codexHome)
       const real = realpathSync(dir)
-      expect(linkClaudeProfile(claude, 'machine-1')).toHaveProperty('profile')
-      linkCodexProfile(codexHome)
+      expect(await linkClaudeProfile(claude, 'machine-1')).toHaveProperty('profile')
+      await linkCodexProfile(codexHome)
       report({ five_hour: { used_percentage: 64, resets_at: null } }, claude)
       const codex = vi.fn(async () => CODEX)
       const { requests } = usage({ codex })
@@ -605,8 +605,8 @@ describe('the usage service', () => {
   it('usage_read for an account looks at its folder alone, and one whose folder is gone is unknown as fast', async () => {
     const real = realpathSync(dataDir), folders = { claude: join(real, 'work'), codex: join(real, 'codex-work') }
     for (const folder of Object.values(folders)) mkdirSync(folder)
-    expect(linkClaudeProfile(folders.claude, 'machine-1')).toHaveProperty('profile')
-    linkCodexProfile(folders.codex)
+    expect(await linkClaudeProfile(folders.claude, 'machine-1')).toHaveProperty('profile')
+    await linkCodexProfile(folders.codex)
     const store = createAccountStore(dataDir, { machineId: 'machine-1', now: () => NOW, home: emptyHome, env: async () => ({}) })
     const ids = { claude: (await store.add('claude', folders.claude)).id, codex: (await store.add('codex', folders.codex)).id }
     report({ five_hour: { used_percentage: 64, resets_at: null } }, folders.claude)
@@ -632,7 +632,7 @@ describe('the usage service', () => {
   it('usage_read for an account that was removed finds its folder as any other', async () => {
     const work = join(dataDir, 'work')
     mkdirSync(work)
-    linkClaudeProfile(work, 'machine-1')
+    await linkClaudeProfile(work, 'machine-1')
     const store = createAccountStore(dataDir, { machineId: 'machine-1', now: () => NOW, home: emptyHome, env: async () => ({}) })
     const { id } = await store.add('claude', work)
     await store.remove(id)

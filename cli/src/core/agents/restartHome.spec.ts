@@ -154,7 +154,7 @@ function row(engine: Engine, folder: string | null, over: Partial<RegisteredSess
 const ask = (to: string | null, over: Partial<HomeAsk> = {}): HomeAsk => ({ home: to, sessionId: ID, transcriptBytes: BYTES, ...over })
 
 /** [folder] as one of the homes the person added. */
-const listed = (folder: string): string => { linkClaudeProfile(folder, 'machine-1'); return folder }
+const listed = async (folder: string): Promise<string> => { await linkClaudeProfile(folder, 'machine-1'); return folder }
 /** A Claude Code the person started by hand, its home [typed] before its name: its row names none, and its conversation does. */
 const byHand = (typed: string): RegisteredSession => row('claude', null, { transcriptPath: join(typed, PLACE.claude) })
 /** The ways to write [folder]: the first is another path to it, which every disk has. */
@@ -290,7 +290,7 @@ describe.each(['claude', 'codex'] as const)('a %s restart into another home', (e
 
   // Started by hand, the engine names its conversation by the home as the person typed it. Codex's own hook names the home.
   it.for(WAYS)('leaves a home its transcript names by %s', async (way, { skip }) => {
-    const a = listed(home(engine, 'a')), b = home(engine, 'b'), typed = written(a, way)
+    const a = await listed(home(engine, 'a')), b = home(engine, 'b'), typed = written(a, way)
     if (typed === null) return skip('this disk has no such name')
     const session = engine === 'claude' ? byHand(typed) : row(engine, a, { transcriptPath: join(typed, PLACE[engine]) })
     const { into, back } = await prepared(world(), session, ask(b), always)
@@ -301,7 +301,7 @@ describe.each(['claude', 'codex'] as const)('a %s restart into another home', (e
   })
 
   it.for(WAYS)('leaves a home its transcript names by %s, whose conversations are kept elsewhere by a link', async (way, { skip }) => {
-    const a = listed(home(engine, 'a', null)), b = home(engine, 'b'), kept = home(engine, 'kept'), typed = written(a, way)
+    const a = await listed(home(engine, 'a', null)), b = home(engine, 'b'), kept = home(engine, 'kept'), typed = written(a, way)
     if (typed === null) return skip('this disk has no such name')
     const [folder] = PLACE[engine].split(sep)
     symlinkSync(join(kept, folder!), join(a, folder!), 'junction')
@@ -346,14 +346,14 @@ describe.each(['claude', 'codex'] as const)('a %s restart into another home', (e
       ['in another home than its row names', (a, b) => row(engine, a, { transcriptPath: join(b, PLACE[engine]) })],
       ['beside the conversations of its home', (a) => row(engine, a, { transcriptPath: join(a, 'archived_sessions', `${ID}.jsonl`) })],
     ])('a conversation %s, and no switch is offered for it', async (_what, its) => {
-      const a = listed(home(engine, 'a')), b = home(engine, 'b'), c = home(engine, 'c'), session = its(a, b)
+      const a = await listed(home(engine, 'a')), b = home(engine, 'b'), c = home(engine, 'c'), session = its(a, b)
       expect(await offeredFrom(session, [a, b, c])).toBeUndefined()
       await refused(session, ask(c), 'HOME_UNSUPPORTED')
     })
 
     // Node gives a folder there the same number on its disk, and another real path.
     it.runIf(process.platform === 'darwin')('a conversation named through the Mac\'s data volume, and no switch is offered for it', async () => {
-      const a = listed(home(engine, 'a')), b = home(engine, 'b'), typed = join('/System/Volumes/Data', a)
+      const a = await listed(home(engine, 'a')), b = home(engine, 'b'), typed = join('/System/Volumes/Data', a)
       const session = engine === 'claude' ? byHand(typed) : row(engine, a, { transcriptPath: join(typed, PLACE[engine]) })
       expect(await offeredFrom(session, [a, b])).toBeUndefined()
       await refused(session, ask(b), 'HOME_UNSUPPORTED')
@@ -541,7 +541,7 @@ it('a Codex whose row names no home, its conversation in one that was added: ref
 
 describe('a Claude Code started by hand in a home that was added', () => {
   it('goes into another, and the way back is to its own, with the variable as the list writes it', async () => {
-    const a = listed(home('claude', 'a')), b = listed(home('claude', 'b')), session = byHand(a)
+    const a = await listed(home('claude', 'a')), b = await listed(home('claude', 'b')), session = byHand(a)
     const { into, back } = await prepared(world(), session, ask(b), always)
     expect(into.facts).toEqual({ home: b, transcriptPath: join(b, PLACE.claude) })
     expect(into.overrides.env.CLAUDE_CONFIG_DIR).toBe(b)
@@ -553,7 +553,7 @@ describe('a Claude Code started by hand in a home that was added', () => {
   })
 
   it('goes to the default home, and not to the one it is in', async () => {
-    const standard = home('claude', join('home', '.claude')), a = listed(home('claude', 'a'))
+    const standard = home('claude', join('home', '.claude')), a = await listed(home('claude', 'a'))
     const { into, back } = await prepared(world(), byHand(a), ask(null), always)
     expect(into.facts).toEqual({ home: null, transcriptPath: join(standard, PLACE.claude) })
     expect(into.overrides.clearPaneEnv).toEqual(['CLAUDE_CONFIG_DIR'])
@@ -563,7 +563,7 @@ describe('a Claude Code started by hand in a home that was added', () => {
 
   it.for(['plainly', ...WAYS])('whose home nobody added, named %s: refused, and nothing is launched, inspected or written there', async (way, { skip }) => {
     const own = home('claude', 'stranger'), b = home('claude', 'b')
-    listed(home('claude', 'a'))
+    await listed(home('claude', 'a'))
     const typed = way === 'plainly' ? own : written(own, way as typeof WAYS[number])
     if (typed === null) return skip('this disk has no such name')
     const before = contents(root), deps = world()
@@ -575,13 +575,13 @@ describe('a Claude Code started by hand in a home that was added', () => {
   })
 
   it('whose home is listed and no longer there is refused', async () => {
-    const a = listed(home('claude', 'a')), b = home('claude', 'b')
+    const a = await listed(home('claude', 'a')), b = home('claude', 'b')
     renameSync(a, join(root, 'moved'))
     expect(await prepareHomeRestart(world(), byHand(a), ask(b), always)).toMatchObject({ ok: false, error: 'HOME_UNSUPPORTED' })
   })
 
   it('looks at no other home on a computer that does not answer', async () => {
-    const gone = listed(home('claude', 'gone')), a = listed(home('claude', 'a')), b = home('claude', 'b'), typed = link(a, 'another-path')
+    const gone = await listed(home('claude', 'gone')), a = await listed(home('claude', 'a')), b = home('claude', 'b'), typed = link(a, 'another-path')
     vi.mocked(checkFolderAgain).mockImplementation(async (path) => path === gone ? 'not-answering' : 'folder')
     fixture.touched = []
     const { back } = await prepared(world(), byHand(typed), ask(b), always)
@@ -590,7 +590,7 @@ describe('a Claude Code started by hand in a home that was added', () => {
   })
 
   it('stays where it is when the launch in its own home is held', async () => {
-    const a = listed(home('claude', 'a')), b = home('claude', 'b'), deps = world(), inspect = vi.mocked(deps.native).getMockImplementation()!
+    const a = await listed(home('claude', 'a')), b = home('claude', 'b'), deps = world(), inspect = vi.mocked(deps.native).getMockImplementation()!
     vi.mocked(deps.native).mockImplementation(async (...args) =>
       args[1]!.claudeHome === a ? { ok: false, error: 'NATIVE_LAUNCH_HELD', detail: 'Waiting.' } as never : inspect(...args))
     expect(await prepareHomeRestart(deps, byHand(a), ask(b), always)).toEqual({ ok: false, error: 'NATIVE_LAUNCH_HELD', detail: 'Waiting.' })
@@ -598,7 +598,7 @@ describe('a Claude Code started by hand in a home that was added', () => {
   })
 
   it('stops at whichever step it changes', async () => {
-    const a = listed(home('claude', 'a')), b = home('claude', 'b')
+    const a = await listed(home('claude', 'a')), b = home('claude', 'b')
     let reply: Awaited<ReturnType<typeof prepareHomeRestart>>, last = 0
     do {
       let asked = 0
@@ -614,7 +614,7 @@ describe('a Claude Code started by hand, resumed, restarted or restored (#5751)'
   const log = () => vi.mocked(console.log).mock.calls.map(([line]) => String(line)).filter((line) => line.includes('· home ·'))
 
   it.for(['plainly', ...WAYS])('in a home that was added, named %s: comes back in it, as the list writes it', async (way, { skip }) => {
-    const a = listed(home('claude', 'a'))
+    const a = await listed(home('claude', 'a'))
     const typed = way === 'plainly' ? a : written(a, way as typeof WAYS[number])
     if (typed === null) return skip('this disk has no such name')
     const session = byHand(typed)
@@ -623,7 +623,7 @@ describe('a Claude Code started by hand, resumed, restarted or restored (#5751)'
   })
 
   it('on an account whose projects are System default\'s by a link, as #5844 makes them: resumes and restarts on that account', async () => {
-    const standard = home('claude', join('home', '.claude')), a = listed(home('claude', 'a', null)), b = listed(home('claude', 'b'))
+    const standard = home('claude', join('home', '.claude')), a = await listed(home('claude', 'a', null)), b = await listed(home('claude', 'b'))
     symlinkSync(join(standard, 'projects'), join(a, 'projects'), 'junction')
     const session = byHand(a)
     expect(await inItsHome(session, 'resume')).toEqual({ ...session, claudeHome: a })
@@ -634,21 +634,21 @@ describe('a Claude Code started by hand, resumed, restarted or restored (#5751)'
 
   it('in a folder the person made, gone from their accounts and still linked: resumes and restarts there, not refused', async () => {
     // The core's linked list keeps every folder linked by hand; the accounts' own list is not the core's to read.
-    const a = listed(home('claude', 'a')), b = listed(home('claude', 'b')), session = byHand(a)
+    const a = await listed(home('claude', 'a')), b = await listed(home('claude', 'b')), session = byHand(a)
     expect(await inItsHome(session, 'resume')).toEqual({ ...session, claudeHome: a })
     expect((await prepared(world(), session, ask(b), always)).back.facts.home).toBe(a)
   })
 
   it.for(['plainly', 'a link'])('in the default home, named %s: as it is, and nothing is logged', async (way) => {
     const standard = home('claude', join('home', '.claude')), session = byHand(way === 'plainly' ? standard : link(standard, 'another-path'))
-    listed(home('claude', 'a'))
+    await listed(home('claude', 'a'))
     expect(await inItsHome(session, 'restart')).toBe(session)
     expect(log()).toEqual([])
   })
 
   it('in a home nobody added, gone, or in no projects folder: unknown, and the log says so without its path', async () => {
     home('claude', join('home', '.claude'))
-    listed(home('claude', 'a'))
+    await listed(home('claude', 'a'))
     expect(await inItsHome(byHand(home('claude', 'stranger')), 'restore')).toBe('unknown')
     expect(await inItsHome(byHand(join(root, 'gone')), 'restore')).toBe('unknown')
     expect(await inItsHome({ ...byHand(root), transcriptPath: join(root, 'a', `${ID}.jsonl`) }, 'restore')).toBe('unknown')
@@ -658,7 +658,7 @@ describe('a Claude Code started by hand, resumed, restarted or restored (#5751)'
   })
 
   it('on a computer that does not answer: no home is looked up, and the relaunch is refused', async () => {
-    const a = listed(home('claude', 'a'))
+    const a = await listed(home('claude', 'a'))
     vi.mocked(checkFolderAgain).mockImplementation(async (path) => path === join(a, 'projects', '-work') ? 'not-answering' : 'folder')
     fixture.touched = []
     expect(await inItsHome(byHand(a), 'resume')).toBe('not-answering')
@@ -667,20 +667,20 @@ describe('a Claude Code started by hand, resumed, restarted or restored (#5751)'
   })
 
   it('while the login shell can\'t be read: as it is, for its launch waits for that too', async () => {
-    const session = byHand(listed(home('claude', 'a')))
+    const session = byHand(await listed(home('claude', 'a')))
     fixture.unread = true
     expect(await inItsHome(session, 'resume')).toBe(session)
   })
 
   it.for([{ HOME: undefined }, { HOME: 'home' }])('with no home, or a relative one, in its login shell (HOME $HOME): as it is, for its launch waits for that too', async ({ HOME }) => {
-    const session = byHand(listed(home('claude', 'a')))
+    const session = byHand(await listed(home('claude', 'a')))
     const { HOME: _, ...rest } = fixture.environment
     fixture.environment = HOME === undefined ? rest : { ...rest, HOME }
     expect(await inItsHome(session, 'resume')).toBe(session)
   })
 
   it('names a home already, is Codex, or has no conversation: as it is', async () => {
-    const a = listed(home('claude', 'a'))
+    const a = await listed(home('claude', 'a'))
     for (const session of [row('claude', a), row('codex', null, { transcriptPath: join(a, PLACE.codex) }), { ...byHand(a), transcriptPath: null }]) {
       expect(await inItsHome(session, 'resume')).toBe(session)
     }
@@ -963,7 +963,7 @@ describe('the hold', () => {
   describe('of a Claude Code started by hand in a home that was added', () => {
     const started = async (starts: Start[]) => {
       const agent = await running('claude', { starts, unnamed: true })
-      listed(agent.a)
+      await listed(agent.a)
       expect(agent.before).toMatchObject({ claudeHome: null, transcriptPath: join(agent.a, PLACE.claude) })
       return agent
     }

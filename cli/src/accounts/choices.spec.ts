@@ -86,7 +86,7 @@ async function signIn(name: string, key: string | null): Promise<void> {
   if (!name.endsWith('default') && !account(name)) {
     const path = join(home, name)
     mkdirSync(path, { recursive: true })
-    if (engineOf(name) === 'codex') linkCodexProfile(path); else linkClaudeProfile(path, 'machine-1')
+    if (engineOf(name) === 'codex') await linkCodexProfile(path); else await linkClaudeProfile(path, 'machine-1')
     // Each later than the one before, so they are in the order they are added in.
     now++
     await store.look()

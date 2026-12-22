@@ -104,7 +104,7 @@ const newStore = (): AccountStore => createAccountStore(data, { machineId: MACHI
 
 /** The core's answer to a link, by the code it links with. */
 async function link(engine: AccountEngine, path: string) {
-  const linked = engine === 'claude' ? linkClaudeProfile(path, MACHINE) : linkCodexProfile(path)
+  const linked = engine === 'claude' ? await linkClaudeProfile(path, MACHINE) : await linkCodexProfile(path)
   return 'error' in linked ? linked : { path: 'profile' in linked ? linked.profile.path : linked.path }
 }
 /** Ends the sign-ins into an account's folder, as the probe service does for the door. */
@@ -291,7 +291,7 @@ describe('a folder made', () => {
 it('the 33rd account of an engine is too many: nothing is made and nothing is linked', async () => {
   for (let i = 1; i <= 31; i++) {
     mkdirSync(join(root, `linked-${i}`))
-    linkClaudeProfile(join(root, `linked-${i}`), MACHINE)
+    await linkClaudeProfile(join(root, `linked-${i}`), MACHINE)
   }
   const service = folders()
   const answers = await Promise.all([service.make('claude', 'one'), service.make('claude', 'two')])

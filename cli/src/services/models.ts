@@ -429,10 +429,10 @@ export function launchTargetRequests(core: CoreApi): ServiceRequests {
       }
     }),
 
-    codex_profile_link: internalOnThrow('codex_profile_link', (payload, asker) => {
+    codex_profile_link: internalOnThrow('codex_profile_link', async (payload, asker) => {
       if (!asker.owner) return { error: 'OWNER_REQUIRED' }
       const path = typeof payload.path === 'string' ? payload.path : ''
-      const result = linkCodexProfile(path)
+      const result = await linkCodexProfile(path)
       if ('error' in result) return { error: result.error }
       return { profile: result }
     }),

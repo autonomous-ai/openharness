@@ -7,9 +7,9 @@
 import { randomUUID } from 'crypto'
 import { closeSync, constants, fchmodSync, fsyncSync, openSync, renameSync, writeFileSync } from 'fs'
 import { env } from '../config/env.js'
-import { LINKED_FILE, linkedPathsToChange, listClaudeProfiles, MAX_LINKED, profileFor, profileId, resolveFolder, type ClaudeProfile,
+import { LINKED_FILE, linkedPathsToChange, listClaudeProfiles, MAX_LINKED, profileFor, profileId, type ClaudeProfile,
   type ClaudeProfileError } from './claudeHomes.js'
-import { defaultCodexHome, listCodexProfiles } from './codexProfiles.js'
+import { defaultCodexHome, listCodexProfiles, realFolder } from './codexProfiles.js'
 import { removeQuietly } from './removePath.js'
 import { hardenPrivateStateFileIfPresent, secureStateDirectory } from './secureState.js'
 import { accountHome } from './accountHome.js'
@@ -36,13 +36,21 @@ function writeLinkedPaths(paths: Set<string>): void {
 }
 
 /** Link a folder as a Claude profile, persisted on this machine so it survives future requests. */
-export function linkClaudeProfile(path: string, machineId: string): { profile: ClaudeProfile } | ClaudeProfileError {
-  const resolved = resolveFolder(path)
+export async function linkClaudeProfile(path: string, machineId: string): Promise<{ profile: ClaudeProfile } | ClaudeProfileError> {
+  const resolved = await realFolder(path)
   if (typeof resolved !== 'string') return resolved
   const linked = linkedPathsToChange()
   linked.add(path)
   writeLinkedPaths(linked)
   return { profile: profileFor(machineId, path, resolved, accountHome()) }
+}
+
+/** Take a folder off the list, by the text it is listed as (the path as it was linked). With none, the list is not written. */
+export async function unlinkClaudeProfile(path: string): Promise<{ unlinked: boolean }> {
+  const linked = linkedPathsToChange()
+  if (!linked.delete(path)) return { unlinked: false }
+  writeLinkedPaths(linked)
+  return { unlinked: true }
 }
 
 /**
