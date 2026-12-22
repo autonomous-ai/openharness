@@ -19,8 +19,8 @@ phone the Desktop's three actions; part (b) (the automatic-switch setting and "M
   limit card, which both run the same sign-in.
 - **Remove…** in a row's sheet, which asks first and shows the daemon's answer.
 - **One way to sign in on the phone:** the chat's own System default sign-in moves onto the same checked path.
-- **No code reaches a log:** the phone's frame log hides `code`, `callback`, `url` and `state`, by #5910's shared key
-  list, which this PR relies on.
+- **No code reaches a log:** no sign-in frame is written to the phone's log (#5910's `worthLogging`), and an
+  account's id or folder is in no line, of a request or of its answer.
 
 ## Non-goals
 
@@ -120,11 +120,14 @@ code shows `Couldn't remove <name>. Try again.` System default has no Remove.
 
 ### The footer and the logs
 
-The footer `Add, sign in or remove on a computer.` and its test go. The masking is #5910's (Builder03): one shared
-key list in both apps' log writers, the phone's included, hides `code`, `callback`, `url`, `state`, `account`,
-`userCode` and `codeUrl`. This PR relies on it and changes no log writer's key list; it adds a test that its sign-in's
-frames log none of them, which passes once #5910 is on main (the PR merges main before its receipt, and waits for
-#5910 if it isn't in). The new `accounts_remove {id}` is logged without its id, as `accounts_update` is.
+The footer `Add, sign in or remove on a computer.` and its test go. No frame of a sign-in is written to the log:
+#5910's `WsConn.worthLogging` skips every `engine_sign_in*` type, both ways, and a test pins it for this sign-in's.
+Were a line written anyway, the log file's writer masks #5910's list as merged: `code`, `callback`, `userCode`,
+`codeUrl`, `user_code` and `device_code`, and each URL's query values; it has no `url`, `state` or `account`. This PR
+changes no key list. An account's id is in no line, of a request or of
+its answer (#5661): the new `accounts_remove {id}` is logged without its id, as `accounts_update` is, and every
+`accounts_` answer keeps only its code, state, yes or no and counts (`WsConn.answerOf`), so `accounts_add`'s account
+and its folder, whose path holds the computer's user's name, are never written.
 
 ### Every computer (AGENTS.md 14)
 

@@ -86,7 +86,7 @@ void main() {
   // the frames carry (a page, its state, a code, an account) is never formatted
   // for a log. The test above drives both ways through a WsConn; this one pins
   // every type of it, from `engine_sign_in` in cli/src/services/engineProbe.ts.
-  test("a sign-in's frames log no code, callback, url, state or account (#5897, by #5910)", () {
+  test("a sign-in's frames are never written, and a line's code and state are masked (#5897, by #5910)", () {
     for (final type in const ['engine_sign_in', 'engine_sign_in_result']) {
       expect(WsConn.worthLogging(type), isFalse, reason: type);
     }

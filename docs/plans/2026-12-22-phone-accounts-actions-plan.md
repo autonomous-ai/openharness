@@ -38,9 +38,11 @@ The leader's answers on #5897 are under [Decisions](#decisions), cited as "decis
   `account_sign_in.dart`); buttons 1-2 words. An older Harness on the computer (`UNSUPPORTED`, an unknown type) is
   `Update Harness on <computer>.` (decision 8). A page the phone's own check refuses as maybe newer (`PAGE_NEWER`) is
   `Update Harness on this phone.` (decision 10).
-- No page URL, callback, code, one-time code, `state` or account id in any log line, error line or measure. The log
-  writer's masking of `code`, `callback`, `url`, `state`, `account`, `userCode` and `codeUrl` is #5910's, which this
-  plan does not change (decision 9); our own log lines name a failure only through `logToken` (Task 4). Nothing
+- No page URL, callback, code, one-time code, `state` or account id in any log line, error line or measure. No sign-in
+  frame is written (#5910's `worthLogging`), and the log writer masks `code`, `callback`, `userCode`, `codeUrl`,
+  `user_code` and `device_code`, and each URL's query values (decision 9); an `accounts_` request or answer is
+  written without an account's id or folder (`summaryOf`, `answerOf`); our own log lines name a failure only through
+  `logToken` (Task 4). Nothing
   reaches the clipboard but what the person copies (Copy, Copy link). The page and the codes live in memory for the
   sheet's life (`AccountSignIn._stop` clears them).
 - Phone sizes from the design doc's Phone section: 44-point touch targets, body 17, meta 13, side inset 16, capsule
@@ -95,11 +97,11 @@ Longest chain: 2 → 4 → 5 → 8 → 9 → 10 → 12 (seven tasks). Task 1 wai
 
 **Effort:** medium (one test file). **Depends on:** none in this plan; #5910 on `main`.
 
-The masking is #5910's (Builder03): one shared key list in both apps' log writers, the phone's included, hides
-`code`, `callback`, `url`, `state`, `account`, `userCode` and `codeUrl`. This pull request relies on it and changes no
-log writer. This task only pins that our sign-in's frames are covered. It is red until #5910 is on `main`: before
-writing it, merge `origin/main` into the branch; if #5910 is not in yet, this task waits for it (the other tasks do
-not), and the pull request is not opened before it is green.
+The masking is #5910's (Builder03): one shared key list in both apps' log writers, the phone's included, was to hide
+`code`, `callback`, `url`, `state`, `account`, `userCode` and `codeUrl` (what it hides as landed is below). This pull
+request relies on it and changes no log writer. This task only pins that our sign-in's frames are covered. It is red
+until #5910 is on `main`: before writing it, merge `origin/main` into the branch; if #5910 is not in yet, this task
+waits for it (the other tasks do not), and the pull request is not opened before it is green.
 
 **As landed (2026-12-22):** #5910 merged its shared list as `code`, `callback`, `userCode`, `codeUrl`, `user_code` and
 `device_code`, without `url`, `state` and `account`, and its `WsConn.worthLogging` writes no line for any
@@ -378,7 +380,7 @@ Task 4.
   `?.displayName`), and `_askAccounts` keeps a refusal's `detail` (add `'detail': ?failure.detail` if
   `failure.payload` lacks it).
 - Modify: `mobile/lib/ws/ws_conn.dart`: `summaryOf('accounts_remove', …)` is `{id: <redacted>}` (an account's id is in
-  no line, #5661; #5910's list has `account`, not `id`).
+  no line, #5661; #5910's list has neither `account` nor `id`).
 - Test: `mobile/test/accounts_list_test.dart`, `mobile/test/accounts_controller_test.dart`,
   `mobile/test/ws_log_filter_test.dart`.
 
@@ -816,15 +818,17 @@ The leader's answers on #5897 to the draft's questions, each the first option:
    account another computer has (Task 10).
 4. No measures in this pull request; recorded as found, not done, for both apps in its body.
 5. The log hides `code`, `callback`, `url` and `state` wherever they appear, and `account`, `userCode` and `codeUrl`:
-   now done by #5910 (decision 9).
+   as done, no sign-in frame is written at all (#5910), and no account id in any line (decision 9).
 6. The chat's sheet is titled `Sign in to System default · <computer>` (Task 11).
 7. Tests use fakes only; the check on a phone is the PM's TestFlight pass (Verification).
 8. An older Harness on the computer: `Update Harness on <computer>.` (Tasks 3, 6, 11).
 
 And the leader's later decisions:
-9. The masking is #5910's (Builder03): one shared key list in both apps' log writers, the phone's included (`code`,
-   `callback`, `url`, `state`, `account`, `userCode`, `codeUrl`). This plan changes no log writer's key list and keeps
-   only a test that our sign-in's frames log none of them (Task 1), which passes once #5910 is on `main`.
+9. The masking is #5910's (Builder03): one shared key list in both apps' log writers, the phone's included, as merged
+   `code`, `callback`, `userCode`, `codeUrl`, `user_code` and `device_code`, and each URL's query values; it writes no
+   line for any `engine_sign_in*` frame. This plan changes no log writer's key list; Task 1 pins that our sign-in's
+   frames are never written. An account's id or folder is in no line, of a request or of its answer (Task 9 and
+   #5942's security review).
 10. A page the phone's own check refuses as maybe newer: the phone is the older one, `Update Harness on this phone.`
     (`PAGE_NEWER`, Tasks 4 and 6). `UNSUPPORTED` or an unknown type from the computer stays
     `Update Harness on <computer>.`
