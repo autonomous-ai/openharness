@@ -289,6 +289,16 @@ describe('a folder made', () => {
     expect(signedIn(before.home)).toBe(true)
   })
 
+  // A walk the service went during leaves the folder under its private name (folderRemoval.ts), the file that says which
+  // request made it still in it. That folder is a start's to finish, never an account's.
+  it('asked again once its folder was left under the private name of a walk: a new folder', async () => {
+    const before = await made()
+    renameSync(before.home, join(places('claude'), '.removing-1-0123456789abcdef'))
+    store = newStore()
+    expect(await folders().make('claude', 'made-1')).toMatchObject({ account: { home: join(places('claude'), '2') } })
+    expect(listed('claude', join(places('claude'), '.removing-1-0123456789abcdef'))).toBe(false)
+  })
+
   describe('by a service that went before it was done', () => {
     const never = () => new Promise<never>(() => {})
     it.each<[string, (reached: () => void) => Partial<FoldersDeps>]>([
