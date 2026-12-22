@@ -693,5 +693,12 @@ describe('the status command', () => {
     await ask('codex', codex)
     await codex.end(0)
     expect([vi.getTimerCount(), started()]).toEqual([0, [true, false, true]])
+    // Hung, it is watched, and its KILL waits keeping nothing running either; its end takes that wait with it.
+    const hung = fakeStart()
+    await ask('codex', hung)
+    await advance(5_000 + 60_000)
+    expect([vi.getTimerCount(), started().slice(3)]).toEqual([1, [true, false, false]])
+    await hung.end(null)
+    expect(vi.getTimerCount()).toBe(0)
   })
 })
