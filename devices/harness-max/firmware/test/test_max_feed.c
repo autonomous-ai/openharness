@@ -3402,6 +3402,54 @@ static void test_tabs_without_ids(void)
     CHECK(max_feed_tabs_open(&s_feed) && tabs_on_glass());
 }
 
+// Another tab's members are held for their states alone: a summary of theirs files no bell entry, which would take one
+// of the bell's sixteen slots from an agent it counts. The picked tab's agents and the daemon's list file theirs.
+static void test_tabs_summary_of_another_tab_files_nothing(void)
+{
+    two_tabs();
+    max_feed_summary(&s_feed, "d", "Did it", "Fixed the bug.", NULL, false, POD_TIER_LIST, 3000);
+    CHECK(agent("d") && !pod_model_unread_find(&s_model, "d"));
+    CHECK(max_feed_apps_open(&s_feed) && max_feed_apps_pick(&s_feed, POD_APP_HARNESS) && max_feed_tabs_pick(&s_feed, "t2"));
+    max_feed_summary(&s_feed, "e", "Did it", "Fixed the bug.", NULL, false, POD_TIER_LIST, 3100);
+    max_feed_summary(&s_feed, "a", "Did it", "Fixed the bug.", NULL, false, POD_TIER_LIST, 3200);
+    CHECK(pod_model_unread_find(&s_model, "e") && pod_model_unread_find(&s_model, "a"));
+}
+
+// The window's tab with tiles: a member the frame names with no tile is not in the window, so neither the card's count
+// nor the pick's list holds it.
+static void test_tabs_card_counts_its_tiles(void)
+{
+    two_tabs();
+    static cable_swarm_t items[2];
+    static cable_swarm_members_t members;
+    static cable_tile_t tiles[3];
+    memset(items, 0, sizeof items);
+    memset(&members, 0, sizeof members);
+    memset(tiles, 0, sizeof tiles);
+    const char *leader[] = {"a", "b", "c", "e"};   // e: named, on no tile
+    snprintf(items[0].id, sizeof items[0].id, "t1");
+    snprintf(items[0].name, sizeof items[0].name, "Leader");
+    for (int k = 0; k < 4; k++) snprintf(members.id[0][k], ID_MAX, "%s", leader[k]);
+    members.count[0] = 4;
+    items[0].agents = items[0].panes = 3;
+    snprintf(items[1].id, sizeof items[1].id, "t2");
+    snprintf(items[1].name, sizeof items[1].name, "Mobile");
+    snprintf(members.id[1][0], ID_MAX, "d");
+    members.count[1] = 1;
+    items[1].agents = items[1].panes = 1;
+    for (int k = 0; k < 3; k++) {
+        tiles[k] = (cable_tile_t){.x1 = (int16_t)(k * 333), .y1 = 0, .x2 = (int16_t)(k * 333 + 333), .y2 = 1000};
+        snprintf(tiles[k].agent_id, ID_MAX, "%s", leader[k]);
+    }
+    max_feed_swarms(&s_feed, items, 2, &members, "t1", tiles, 3);
+    CHECK(max_feed_apps_open(&s_feed) && max_feed_apps_pick(&s_feed, POD_APP_HARNESS));
+    max_screen_t sc = screen();
+    CHECK(sc.tab_cards == 2 && sc.tab_agents[0] == 3);
+    CHECK(max_feed_tabs_pick(&s_feed, "t1"));
+    sc = screen();
+    CHECK(sc.agents == 3);
+}
+
 // A member the frame names before the list brings it is placed once the list or a library row holds it.
 static void test_tabs_follow_the_roster(void)
 {
@@ -3646,6 +3694,8 @@ int main(void)
     test_tabs_back_paths();
     test_tabs_follow_by_id();
     test_tabs_without_ids();
+    test_tabs_summary_of_another_tab_files_nothing();
+    test_tabs_card_counts_its_tiles();
     test_tabs_follow_the_roster();
     test_tabs_page_and_bell();
     test_tabs_picker_closes();

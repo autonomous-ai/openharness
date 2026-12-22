@@ -41,6 +41,14 @@ static bool listed(const max_feed_t *f, const char *id)
     return false;
 }
 
+// The bell keeps the agent's news: the daemon's list brought it (agents.*), or the picked tab lists it. Another tab's
+// members, which the library alone brought, are held for their states, and their entries would take the bell's sixteen
+// slots from the agents it counts.
+static bool followed(const max_feed_t *f, const pod_agent_t *a)
+{
+    return (a->src & POD_SRC_TAB) || listed(f, a->id);
+}
+
 // ---- Tim's tabs (#5922) ---------------------------------------------------------------------------------
 
 // The model's index of the tab with that id, or -1.
@@ -88,12 +96,13 @@ static void tabs_forget(max_feed_t *f)
 }
 
 // A tab card's "N agents": the members the frame names (agentIds, or the window's tiles), whether the model holds them
-// or not; a frame that dropped them for its size gives the daemon's count.
+// or not; a frame that dropped them for its size gives the daemon's count. Only the tab's own places count, the ones
+// a pick lists (pod_model_tab_agents): the window's tab names a member on no tile past them.
 static int tab_agents_of(const pod_tab_t *t)
 {
     if (!t->members_known) return t->count;
     int n = 0;
-    for (int k = 0; k < POD_PANES_MAX; k++) n += t->member_hash[k] != 0;
+    for (int k = 0; k < t->count && k < POD_PANES_MAX; k++) n += t->member_hash[k] != 0;
     return n;
 }
 
@@ -379,8 +388,8 @@ void max_feed_summary(max_feed_t *f, const char *id, const char *text, const cha
     if ((recap && recap[0]) || has_text) pod_model_recap(m, id, recap && recap[0] ? recap : text, restore);
     if (full && full[0]) pod_model_recap(m, id, full, restore);   // the long recap wins last (R6)
     if (on_page(f, id)) scroll_reset(f);
-    if (restore || tier == POD_TIER_SILENT) return;   // a restore is history, never news
     const pod_agent_t *a = pod_model_find(m, id);
+    if (restore || tier == POD_TIER_SILENT || !followed(f, a)) return;   // a restore is history, never news
     char joined[POD_UNREAD_TEXT];
     pod_model_recap_joined(a, joined, sizeof joined);
     pod_model_unread_add(m, id, a->name, joined, (int32_t)a->elapsed_s, now_ms);
