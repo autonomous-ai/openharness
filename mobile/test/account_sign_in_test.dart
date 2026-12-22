@@ -1066,6 +1066,29 @@ void main() {
       );
     }
 
+    // A browser signed in already returns before its open does: the open's note comes to a sheet that is gone.
+    _phone(
+      'an open that ends after the sheet closed says nothing',
+      followed: true,
+      (phone) {
+        final opening = Completer<bool>();
+        phone.browser = () => opening.future;
+        phone.startsWith(_claude);
+        phone.answers(_checking);
+        phone.ports.single.catches(_redirect);
+        phone.async.flushMicrotasks();
+        expect(phone.signIn.step, SignInStep.finishing);
+        phone.leave();
+
+        opening.complete(false);
+        phone.async.flushMicrotasks();
+        expect(phone.signIn.note, isNull);
+        phone.answers(_done);
+        phone.look();
+        expect(phone.overAt, SignInStep.done);
+      },
+    );
+
     _phone('one let go is looked at no more', followed: true, (phone) {
       phone.startsWith(_claude);
       // With its sheet open it goes on.
