@@ -42,7 +42,7 @@ import { createEngineHooks } from '../engines/hooks.js'
 import { createServiceLinks } from '../serviceLinks.js'
 import type { CloseActivity } from '../../lib/closeAgentService.js'
 import { createLaunchHelpers } from './launch.js'
-import { createHomeRestart, HOME_RESTART_MS, homeRefusal, inItsHome, parseHomeAsk, prepareHomeRestart, type HomeAsk, type HomeLaunchDeps, type HomeRestartDeps } from './restartHome.js'
+import { createHomeRestart, HOME_RESTART_MS, homeRefusal, defaultHome as standardHome, inItsHome, parseHomeAsk, prepareHomeRestart, type HomeAsk, type HomeLaunchDeps, type HomeRestartDeps } from './restartHome.js'
 import { createPaneSwap } from './swap.js'
 
 type Engine = 'claude' | 'codex'
@@ -649,10 +649,18 @@ describe('a harness on a home that is no longer listed', () => {
     expect(log()).toEqual(['[resume] agent-1 · home · not listed · conversation not on System default'])
   })
 
-  it('one with no conversation yet: on System default', async () => {
-    standard('claude')
+  it('one with no conversation yet, of either engine: on System default', async () => {
+    standard('claude'); standard('codex')
     const session = row('claude', home('claude', 'a', null), { transcriptPath: null })
     expect(await inItsHome(session, 'restart')).toEqual({ ...session, claudeHome: null })
+    const codex = row('codex', home('codex', 'cx', null), { transcriptPath: null })
+    expect(await inItsHome(codex, 'restart')).toEqual({ ...codex, codexHome: null })
+  })
+
+  // Only Claude Code and Codex are kept in an account's home.
+  it('one of another engine is as it is', async () => {
+    const session = { ...row('claude', home('claude', 'a')), engine: 'opencode' } as RegisteredSession
+    expect(await inItsHome(session, 'resume')).toBe(session)
   })
 
   it('one on a listed home, of either engine, is as it is, and nothing is logged', async () => {
@@ -662,6 +670,29 @@ describe('a harness on a home that is no longer listed', () => {
     const codex = row('codex', cx)
     expect(await inItsHome(claude, 'resume')).toBe(claude)
     expect(await inItsHome(codex, 'resume')).toBe(codex)
+    expect(log()).toEqual([])
+  })
+
+  // System default's home is read from the login shell, as a launch reads it: with no absolute HOME there, there is none.
+  it('while System default\'s home can\'t be told: as it is, for its launch waits for that too', async () => {
+    standard('claude')
+    const session = row('claude', home('claude', 'a'))
+    fixture.environment = { ...fixture.environment, HOME: 'home' }
+    expect([await standardHome('claude'), await standardHome('codex')]).toEqual([null, null])
+    for (const what of ['resume', 'restart', 'restore'] as const) expect(await inItsHome(session, what)).toBe(session)
+    expect(log()).toEqual([])
+    fixture.unread = true
+    expect(await standardHome('claude')).toBeNull()
+    fixture.unread = false; fixture.environment = { ...fixture.environment, HOME: join(root, 'home') }
+    expect(await standardHome('claude')).toBe(join(root, 'home', '.claude'))
+    // Once it can be, the same row goes there.
+    expect(await inItsHome(session, 'resume')).toMatchObject({ claudeHome: null })
+  })
+
+  it('while System default\'s folder does not answer: held, as for its own', async () => {
+    const at = standard('claude'), session = row('claude', home('claude', 'a'))
+    vi.mocked(checkFolderAgain).mockImplementation(async (path) => path === at ? 'not-answering' : 'folder')
+    expect(await inItsHome(session, 'resume')).toBe('not-answering')
     expect(log()).toEqual([])
   })
 

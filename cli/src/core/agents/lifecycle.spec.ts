@@ -489,6 +489,37 @@ describe('agent_saved_home', () => {
     expect(none.patched).toEqual([{ claudeHome: null, transcriptPath: null }])
   })
 
+  // Its conversation's place is looked for on disk, which takes a while: a resume may begin meanwhile.
+  it('refuses one resumed while its conversation is looked for, and writes nothing', async () => {
+    const records = new Map([['a1', saved()]]), patch = vi.fn(() => true)
+    const resumeReservedAt = vi.fn((): number | null => null)
+    const request = createSavedHomeRequest({
+      live: () => undefined,
+      stopped: { get: (id) => records.get(id) ?? null, patch, resumeReservedAt },
+      standard: async () => STD,
+    })
+    vi.mocked(folderNotAnswering).mockImplementationOnce(async () => { resumeReservedAt.mockReturnValue(1); return null })
+    expect(await request({ agentId: 'a1', home: WORK })).toStrictEqual({ error: 'AGENT_BUSY' })
+    expect(patch).not.toHaveBeenCalled()
+  })
+
+  it.for([['System default\'s folder', 0], ["the conversation's folder", 1]] as const)(
+    'refuses one whose place can\'t be told as %s does not answer, and writes nothing', async ([, which]) => {
+      quiet()
+      const { patched, request } = setup(saved())
+      const asked: string[] = []
+      vi.mocked(folderNotAnswering).mockImplementation(async (path) => {
+        asked.push(path!)
+        return asked.length - 1 === which ? { ok: false, error: 'CWD_NOT_FOUND', detail: FOLDER_NOT_ANSWERING } : null
+      })
+      try {
+        expect(await request({ agentId: 'a1', home: WORK })).toStrictEqual({ error: 'CONVERSATION_NOT_COPIED' })
+      } finally { vi.mocked(folderNotAnswering).mockImplementation(async () => null) }
+      expect(asked).toEqual([STD, join(WORK, 'projects', 'p')].slice(0, which + 1))
+      expect(patched).toEqual([])
+      expect(logged).toEqual(['[agents] stopped claude · not to System default · no conversation'])
+    })
+
   it('says a record it could not read or write was not moved', async () => {
     const request = createSavedHomeRequest({
       live: () => undefined,
