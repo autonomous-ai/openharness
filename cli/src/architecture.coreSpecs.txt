@@ -546,6 +546,7 @@ lib/commandcodeModel.spec.ts
 lib/commander.spec.ts
 lib/compactSummary.spec.ts
 lib/computerIdentity.spec.ts
+lib/connectors/agents.spec.ts
 lib/connectors/bridgePipe.spec.ts
 lib/connectors/call.spec.ts
 lib/connectors/connectorLines.spec.ts
