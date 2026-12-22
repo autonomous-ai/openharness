@@ -722,6 +722,27 @@ stays open while it works and that Sign in again's question is no danger, and th
 
 ---
 
+## Task 13: The Connectors page catches its redirect with the same catcher, only with its page's state
+
+Added on the leader's word (#5897, the same cause as the pane's catch in Task 2). Effort: high. Depends on: Task 2.
+
+**Files:**
+- Modify: `mobile/lib/phone/connectors_page.dart` (`_catchRedirect`, `_loopback` and their caller)
+- Test: `mobile/test/connectors_page_test.dart`
+
+Today `_catchRedirect` binds IPv4 only and takes any `/callback` on the redirect's port, without the page's `state`,
+then hands it to `connectors {action: callback}`. It moves onto `RedirectCatcher` (Task 2's copy in
+`mobile/lib/accounts/redirect_catcher.dart`), as the pane's handoff did: both loopbacks, the page's `state` required,
+the catcher's limits, the browser closed and the caught URL delivered once. The page answer and the "back in front"
+delivery keep their behaviour; a busy port keeps its line.
+
+- [ ] **Red** (commit alone): click-through tests in `connectors_page_test.dart`: a redirect on the port without the
+  page's `state` is not taken (no `connectors {action: callback}` sent; answered 404); one with the right `state`
+  is delivered once; a page whose URL has no `state` is not listened for (the flow says it can't finish here). Run
+  them on the old code and see them fail for that reason.
+- [ ] **Green:** `_catchRedirect` built on `RedirectCatcher`; `_loopback` gone if the catcher's own check replaces it.
+- [ ] `flutter test --no-pub -j 4 test/connectors_page_test.dart test/redirect_catcher_test.dart`, format, analyze.
+
 ## Verification
 
 **PR CI** runs `mobile-checks` (every phone test, and formatting), `process-checks` (the planner's tests, for
