@@ -509,12 +509,7 @@ class AccountsController extends ChangeNotifier {
         ];
         _changed();
       }
-      return removeError(
-        answer,
-        account,
-        _nameOf(machineId),
-        (id) => _agentName?.call(machineId, id),
-      );
+      return removeError(answer, account, _nameOf(machineId));
     }
     // Stopped agents never hold it: those whose conversation couldn't go stay in its folder (#5895).
     final stays = answer['stays'];

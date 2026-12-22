@@ -172,6 +172,12 @@ String signsOutLine(String name) => 'This signs $name out until you finish.';
 
 String menuLabel(EngineAccount account) => 'More for ${accountName(account)}';
 
+/// What Remove of [account] says before it goes: its running agents move to System default, and their background commands
+/// stop as with Move all (#5895). Only where this window knows agents run on it.
+String removeLine(EngineAccount account) => (account.agents ?? const []).isEmpty
+    ? kRemoveLine
+    : '$kRemoveLine $kCommandsStop';
+
 String removeTitle(EngineAccount account) => 'Remove ${accountName(account)}?';
 
 /// True of a folder Harness made and of one the person linked: a list doesn't tell them apart.
@@ -301,16 +307,16 @@ String removeError(
   Map<String, dynamic> answer,
   EngineAccount account,
   String computer,
-  String? Function(String agentId) agentName,
 ) {
   final name = accountName(account), agents = answer['agents'];
   return switch (answer['error']) {
     // Each that holds it is said on its own line under this one (`heldLine`).
-    'AGENT_STAYS' when agents is List && agents.isNotEmpty => _inUse(name, [
-      for (final each in agents) each is Map ? each['agentId'] : null,
-    ], agentName),
+    'AGENT_STAYS' when agents is List && agents.isNotEmpty => _inUse(
+      name,
+      agents.length,
+    ),
     // An older Harness, which keeps an account its agents are on.
-    'IN_USE' => _inUse(name, answer['agents'], agentName),
+    'IN_USE' => _inUse(name, agents is List ? agents.length : 0),
     'SIGN_OUT_FAILED' => '$name is still signed in, so it stays. Try again.',
     _ =>
       _computerError(answer, computer) ?? "Couldn't remove $name. Try again.",
@@ -318,8 +324,8 @@ String removeError(
 }
 
 /// What a refusal says of one agent that holds [account] in its removal (#5895): [held], an entry of its `agents`, by name,
-/// with the switch's own reason, and when System default's limit ends, as [resetTime] says it at [now]. Its background
-/// commands are never ended for it, so the switch's line for them, which says they will stop, isn't this one.
+/// with the switch's own reason, and when System default's limit ends, as [resetTime] says it at [now]. `commands`: one
+/// started after Remove read them, which it would not end unasked; the switch's own line for them would ask to end them.
 String heldLine(
   Map<String, dynamic> held,
   EngineAccount account,
@@ -365,20 +371,11 @@ String heldLine(
 String staysLine(int count, EngineAccount account) =>
     '$count ${count == 1 ? 'conversation stays' : 'conversations stay'} in ${accountName(account)}\'s folder.';
 
-String _inUse(
-  String name,
-  Object? agents,
-  String? Function(String agentId) agentName,
-) {
-  final ids = agents is List ? agents : const [];
-  final named = ids.whereType<String>().map(agentName).nonNulls.firstOrNull;
-  final others = ids.length - 1;
-  if (ids.isEmpty) return '$name is in use.';
-  if (named == null) {
-    return '$name is in use by ${ids.length} ${ids.length == 1 ? 'agent' : 'agents'}.';
-  }
-  return '$name is in use by $named${others == 0 ? '' : ' and $others more'}.';
-}
+String _inUse(String name, int count) => switch (count) {
+  0 => '$name is in use.',
+  1 => '$name is in use by 1 agent.',
+  _ => '$name is in use by $count agents.',
+};
 
 /// Why a rename, a drag, a pick or a dismissal was not kept.
 String updateError(Map<String, dynamic> answer, String computer) =>
