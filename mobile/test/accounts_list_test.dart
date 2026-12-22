@@ -1053,7 +1053,7 @@ void main() {
         'Limited · resets in 3h 11m',
       );
       expect(line(const [], limitedUntil: _ago(minute)), isNull);
-      expect(line(const [], state: 'out'), 'Signed out');
+      expect(line(const [], state: 'out'), 'Sign in to see usage');
       expect(line(const [], state: 'missing'), 'Folder not found');
       expect(line(const [], state: 'apiKey'), 'Uses an API key');
       expect(line(const [], state: 'unknown'), "Couldn't check the sign-in");
