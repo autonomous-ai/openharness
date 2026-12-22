@@ -5,10 +5,12 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:path/path.dart' as p;
 
 import 'harness_home.dart';
 import 'host_platform.dart';
 import 'posix_file_mode.dart';
+import 'test_run.dart';
 import 'viewer_mode.dart';
 import 'local_key_value_store.dart';
 
@@ -118,6 +120,8 @@ class HarnessFileStore implements BatchLocalKeyValueStore {
   }
 
   Future<T> _serialized<T>(Future<T> Function() operation) {
+    final refused = _refusedUnderTest();
+    if (refused != null) return Future.error(refused);
     final result = Completer<T>();
     final path = directory.absolute.path;
     final previous = _pathTails[path] ?? Future<void>.value();
@@ -136,6 +140,25 @@ class HarnessFileStore implements BatchLocalKeyValueStore {
       }),
     );
     return result.future;
+  }
+
+  /// Under `flutter test` a store in the real home would read and overwrite the
+  /// person's sign-in and keys, so it refuses before touching anything (#5923).
+  /// This process's own environment names that home, not a test's. The system
+  /// temp folder is a test's scratch even where it lies in the home (Windows).
+  StateError? _refusedUnderTest() {
+    if (!kUnderTest) return null;
+    final home = maybeHomeDir(environment: Platform.environment);
+    final path = p.absolute(directory.path);
+    if (home == null ||
+        !p.isWithin(home, path) ||
+        p.isWithin(Directory.systemTemp.path, path)) {
+      return null;
+    }
+    return StateError(
+      'A test reached the real Harness state in $path: '
+      "inject a store or use the test's own home",
+    );
   }
 
   Future<T> _withFileLock<T>(Future<T> Function() operation) async {

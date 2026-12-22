@@ -3,6 +3,11 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/agent_messages/update_harness.dart';
+import 'package:harness/core/home_dir.dart';
+import 'package:harness/core/runtime_platform.dart';
+import 'package:path/path.dart' as p;
+
+import 'support/real_home_guard.dart';
 
 /// Runs before every test file under `test/`.
 ///
@@ -16,6 +21,11 @@ import 'package:harness/agent_messages/update_harness.dart';
 /// widget tests never used to get it, and theirs talk to real loopback servers (the daemon's status,
 /// the updater's manifest, the API client): over a hundred of them failed. [_LoopbackOnly] replaces
 /// the mock with what it was for: no request leaves the machine, and loopback works as it did.
+///
+/// Never the person's home either (#5923): it holds their sign-in and keys. Each test file gets a
+/// fresh home of its own, removed when the file ends, and [RealHomeGuard] fails a test that makes a
+/// file in the real one. The guard is [IOOverrides.global], not a zone around `testMain`: the
+/// binding runs test bodies, timers and callbacks in zones of its own that do not descend from it.
 Future<void> testExecutable(FutureOr<void> Function() testMain) async {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
   if (binding is AutomatedTestWidgetsFlutterBinding) {
@@ -25,7 +35,38 @@ Future<void> testExecutable(FutureOr<void> Function() testMain) async {
   // Never the developer's daemon (18473) or the real `harness update`.
   daemonVersionReader = (_, _) async => null;
   harnessUpdateRunner = (_) async => false;
+  // Made before the home moves: it reads the real one from this process's environment.
+  final guard = RealHomeGuard();
+  final home = Directory.systemTemp.createTempSync('desktop-test-home-');
+  RuntimePlatform.environmentOverride = _movedInto(home.path);
+  IOOverrides.global = guard;
+  tearDownAll(() => home.delete(recursive: true));
   await testMain();
+}
+
+/// The variables a home folder is found by, moved from the real home into [home]. A test that
+/// passes its own environment map still gets exactly that.
+const _homeFolders = [
+  'XDG_CONFIG_HOME',
+  'XDG_DATA_HOME',
+  'XDG_STATE_HOME',
+  'XDG_CACHE_HOME',
+  'CODEX_HOME',
+  'APPDATA',
+  'LOCALAPPDATA',
+];
+
+Map<String, String> _movedInto(String home) {
+  final real = homeDir(environment: Platform.environment);
+  return {
+    ...Platform.environment,
+    'HOME': home,
+    'USERPROFILE': home,
+    for (final name in _homeFolders)
+      if (Platform.environment[name] case final folder?
+          when p.isWithin(real, folder))
+        name: p.join(home, p.relative(folder, from: real)),
+  };
 }
 
 class _LoopbackOnly extends HttpOverrides {

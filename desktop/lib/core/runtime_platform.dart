@@ -20,7 +20,13 @@ abstract final class RuntimePlatform {
   static bool get isIOS => !kIsWeb && io.Platform.isIOS;
   static bool get isAndroid => !kIsWeb && io.Platform.isAndroid;
   static Map<String, String> get environment =>
-      kIsWeb ? const {} : io.Platform.environment;
+      kIsWeb ? const {} : environmentOverride ?? io.Platform.environment;
+
+  /// What [environment] answers in a test instead of this process's own:
+  /// `test/flutter_test_config.dart` gives each test file a home of its own
+  /// through it, so no test reaches the person's sign-in and keys (#5923).
+  @visibleForTesting
+  static Map<String, String>? environmentOverride;
   static String get operatingSystem =>
       kIsWeb ? 'web' : io.Platform.operatingSystem;
   static String get operatingSystemVersion =>
