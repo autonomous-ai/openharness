@@ -654,8 +654,9 @@ signs in and removes as the Desktop's page does, in its words. Each engine's
 heading on each computer has `Add account` at the right; while it adds, it
 reads `Adding…` and nothing else on the page can be pressed, and a refusal
 says why under it in red. A signed-out account's row has `Sign in`; an account
-signed in on another computer only has a row of its own, `Sign in to <name> on
-<computer>`, whose `Sign in` adds it there and signs it in. A row's sheet has
+signed in on another computer only has a row of its own, as the Desktop's: its
+name over `Sign in to <name> on <computer>`, read to the end, and `Sign in`
+under them, which adds it there and signs it in. A row's sheet has
 `Sign in again` and, in a card of its own, red `Remove…`. The agent's limit
 card has `Sign in`, which opens Accounts at that computer and begins a sign-in
 only for an account another computer has. The footer is gone. Every sign-in,

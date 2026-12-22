@@ -501,11 +501,17 @@ class _ComputerAccounts extends StatelessWidget {
     return signsIn ? row : MergeSemantics(child: row);
   }
 
-  /// An account signed in on another computer only: what to do for it to be here too.
+  /// An account signed in on another computer only: what to do for it to be here too. Titled as a row of the phone
+  /// names an account, never by an email.
   Widget _elsewhere(EngineAccounts engine, AccountElsewhere account) =>
       SettingsRow(
-        title: signInOnLine(account, _name),
-        trailing: OutlinedButton(
+        title: elsewhereName(account),
+        detail: signInOnLine(account, _name),
+        // What its button does is read to the end, whatever the names.
+        detailLines: null,
+        // Under the words, not at their right: there it leaves the name too little room on a small phone at a large
+        // text size.
+        below: OutlinedButton(
           onPressed: adding == null
               ? () => signIn(engine.engine, AccountNotHere(account))
               : null,
