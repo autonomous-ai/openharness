@@ -1229,8 +1229,10 @@ class SelectionTests(unittest.TestCase):
     def test_the_accounts_code_the_windows_e2e_drives_runs_it_on_x64_alone(self):
         # accountsWindows.e2e.ts and accountSwitchWindows.e2e.ts reach cli/src/accounts/ through the daemon they start,
         # which no import walk finds: #5838 changed accounts code alone, planned no windows-e2e, and main went red
-        # (#5865). The service, the agent's commands, and what a file imports directly from cli/src/ run it too.
+        # (#5865). The service, an added account's sign-in, the core's restart into its home, the agent's commands, and
+        # what a file imports directly from cli/src/ run it too.
         for path in ("cli/src/accounts/switcher.ts", "cli/src/accounts/claudeSetup.ts", "cli/src/services/accounts.ts",
+                     "cli/src/services/engineProbe.ts", "cli/src/core/agents/restartHome.ts",
                      "cli/src/agentClient/accounts.ts", "cli/src/agentClient/switch.ts",
                      "cli/src/agentClient/accountEvents.ts", "cli/src/lib/quotaReports.ts"):
             with self.subTest(path=path):
