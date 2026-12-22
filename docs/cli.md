@@ -317,11 +317,12 @@ harness on another of your machines: `harness new claude --machine office --name
 `harness accounts` (`harness_accounts`) says the Claude Code and Codex [accounts](#accounts) on each of the person's
 machines, by their labels alone, never an email: how much of the 5-hour and the weekly limit is used, when each resets,
 and which harnesses run on each. Each machine has 10 s, and 32 others are asked at most. To an agent it ends with the step
-for a harness that stands at a limit. `--next <claude|codex>` gives the one account to go to now, for you, for the harness
-`--for` names, or for a new one. It moves nothing and keeps no place; with none that has room it says the first reset and
-exits 1. An account the person paused says `paused` first on its line, and `--next` never gives one: where only paused ones
-are left, it says so, with the first reset if there is one, and exits 1. `harness accounts --help` ends with the guide for
-agents: heavy work, a limit, every account spent, a paused account, several agents. The skill has the same.
+for a harness that stands at a limit. `--next <claude|codex>` gives the one account to go to now, picked as at a usage
+limit (below), for you, for the harness `--for` names, or for a new one. It moves nothing and keeps no place; with none
+that has room it says the first reset and exits 1. An account the person paused says `paused` first on its line, and
+`--next` never gives one: where only paused ones are left, it says so, with the first reset if there is one, and exits 1.
+`harness accounts --help` ends with the guide for agents: heavy work, a limit, every account spent, a paused account,
+several agents. The skill has the same.
 
 ```
 {"you", "machines": [{"machine", "current", "state": "ok" | "unreachable" | "unsupported" | "refused" | "failed" | "not_asked",
@@ -616,9 +617,12 @@ where it is signed in, and the newest usage reading. They tell each other direct
 key. Each computer's own: the folders, the logins, the setup, the one picked, and the email, which the engine there is
 asked for.
 
-**At a usage limit.** An agent that stops at its account's 5-hour or weekly limit is offered the next account: the one after
-its own in the person's order, going round, that is signed in, not paused and at no limit. It is on the agent's own row:
-`accountState` in its frame, of ids and codes only, as a guest may see that row.
+**At a usage limit.** An agent that stops at its account's 5-hour or weekly limit is offered the next account on its own
+row: `accountState` in its frame, of ids and codes only, as a guest may see that row. The next account is, of those signed
+in, not paused, at no limit and with more than 1% left of each window, the one whose weekly limit resets soonest, as what is
+left of a week is lost at its reset. Between weeks that reset within the same hour, and after them accounts whose weekly
+reset is not known, the person's order decides: the first after the agent's own, going round. With Switch accounts
+automatically on, the agent moves there and carries on, and new agents start there while the account in use is at its limit.
 `accounts_choices` gives the owner the same with the accounts' names. Where no other account exists, that row says the limit
 alone, with nothing to go to. Nothing is said of an agent on an API key, a provider, or a local or shared model. An account whose reading is older than its limit
 is read again first: an old figure is never taken for room.

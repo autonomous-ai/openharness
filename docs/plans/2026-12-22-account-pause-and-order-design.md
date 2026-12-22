@@ -18,8 +18,10 @@ lower down with a recent reading goes ahead of one higher up. Ken asked for both
   - the account a stopped agent's row offers for a tap;
   - `harness accounts next`, an agent's ask;
   - a new agent's account while the account in use is at its limit.
-- The pick is the **next account in the person's list, after the account the agent is on, going round**. The list is
-  the one Settings ▸ Accounts shows, in the order the person set by dragging or by Move up/down.
+- The pick is **the account whose weekly limit resets soonest**, of those with more than 1% left (Ken's change, 22 Dec,
+  through the PO; it replaced "the next in the person's list", decision 2). The person's list, the one Settings ▸
+  Accounts shows in the order set by dragging or by Move up/down, decides between weeks that reset within the same hour,
+  after the account the agent is on, going round.
 - The Pause is the same on every computer and on the phone, and reaches them the way a rename does.
 - The row says **Paused**. Pause and Resume are in the row's ⋯ menu on the Desktop and in the row's sheet on the phone.
 
@@ -43,7 +45,9 @@ lower down with a recent reading goes ahead of one higher up. Ken asked for both
 1. **The Pause is stored in the account's shared record**, `SharedAccount` (`cli/src/accounts/types.ts:84`), beside
    `name`, `place` and `number`. It is the same on every computer through `accounts_sync`, as name and order already
    are, and the phone reads it from its computer. There is no backend change and no list of accounts on the backend.
-2. **"Next" starts after the account the agent is on, and goes round** the list, ending with the accounts above it.
+2. **"Next" is the account whose weekly limit resets soonest** (Ken's go, 22 Dec, through the PO, folded into #5945
+   before it merges, so "next" changes once). It replaces 2A, "next starts after the account the agent is on, and goes
+   round the list", which now only breaks ties. The rule is in "Picking the next account".
 3. **Agents keep off a paused account too** (1A of the second round). `harness accounts`, its `--json` and
    `harness_accounts` over MCP show "paused" beside the account, and the agents' guide (`GUIDE` in
    `cli/src/agentClient/accounts.ts`, and the plugin's SKILL.md where it says the same) says not to choose it. A
@@ -88,16 +92,42 @@ lower down with a recent reading goes ahead of one higher up. Ken asked for both
 
 ### Picking the next account
 
-- `nextAccount` (`rules.ts:77`) takes the paused keys and the list order:
+**The rule (Ken, 22 Dec, through the PO)**, for every next: the automatic move, a stop's offer, `harness accounts
+--next`, new agents at a limit, and the limit event.
+- **Which accounts count:** signed in, not paused, at no limit (a cooldown, or a spent window of its reading), and with
+  more than 1% left in every window that concerns the agent: an account at 99% used or more of its 5 hours, its week, or
+  its model's week for an agent on that model, is skipped. A window whose reset has passed has reset: it counts as full.
+- **Which one is picked:** of those, the one whose weekly (`seven_day`) window resets soonest, since what is left there is
+  lost at its reset.
+- **Ties:** the person's order decides only between accounts whose weekly resets are within one hour of the soonest
+  (reset < soonest + 1 h): of them, the first after the agent's own account, going round.
+- **None left:** "<account> hit its limit (resets T)" as today, or "· Others are paused".
+
+The builder's calls on that rule:
+- An account with no future weekly reset known (no reading, a reading with no week, or a week already reset) comes after
+  every account with one, in that same order. So where no account has a weekly reading, the pick is the next in the
+  person's order, as before.
+- The agent's own account is never picked, whatever its reset.
+- `choose()` still reads a picked account again before it is taken, and goes on to the following one in this ranking if
+  it turns out spent or down to its last 1%.
+- The `none` result is unchanged: `firstReset` comes from the accounts at a limit only (an account down to its last 1%
+  is no limit, so its reset is not named), and `paused` is set when a paused account at no limit was left out.
+- A window down to its last 1% that names no reset counts as reset 5 hours after its reading, as a limit that names
+  none does (`untilOf`).
+- No option or setting: the 1% and the hour are constants in `rules.ts`.
+
+How the code walks it:
+- `nextAccount` (`rules.ts`) takes the paused keys and the list order:
   - It walks the candidates **starting after `from.key`'s position and going round**. When `from.key` isn't in the
     list, or is null, it starts at the top.
   - It skips any candidate that is paused, not signed in, at a known limit, or is `from` itself (as today).
-  - It takes **the first one left**, with no preference for a fresh reading. The "shows room first" step goes; `showsRoom`
-    stays only where something else still uses it.
+  - Of the ones left with more than 1% of each window, it takes the one whose week resets soonest, a tie within the hour
+    going to the first in that walk (the rule above). The "shows room first" step goes; `showsRoom` stays only where
+    something else still uses it.
   - `firstReset` comes from accounts that aren't paused. `from`'s own account still counts, since the agent can wait on
     it.
 - `choose()` (`switcher.ts:987`) keeps its loop. It reads the chosen account afresh, and if that one shows it is spent,
-  goes on to the next in order. That covers an account whose reading was old.
+  or down to its last 1%, goes on to the next in the ranking. That covers an account whose reading was old.
 - Every caller passes the paused keys from one place, the store:
   - `choose()`, which the automatic move and a tap use;
   - the choice shown on a stopped agent's row (`choices.ts`);
@@ -141,8 +171,10 @@ lower down with a recent reading goes ahead of one higher up. Ken asked for both
 ## Tests (red first)
 
 - **Rules (`rules.spec.ts`):**
-  - the next account is after `from`, going round;
-  - an account lower in the list with a fresh reading no longer beats one higher up;
+  - the next account is after `from`, going round, where no week's reset is known;
+  - of two with room, the one later in the list whose week resets sooner is picked (Ken's rule);
+  - one with 1% left in a window is skipped, one with 2% left is not; a model's week only for an agent on that model;
+  - weeks that reset within the same hour go by the list; one with no weekly reset known comes last;
   - a paused account is skipped;
   - `firstReset` leaves paused accounts out;
   - all others paused means no account, so the agent stays.

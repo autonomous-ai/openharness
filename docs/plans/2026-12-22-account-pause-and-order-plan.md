@@ -3,12 +3,14 @@
 > **For agentic workers:** run this plan by docs/joining/phases.md phase 3. Each task is one implementer subagent in its
 > own worktree, test-first: a red commit (the failing tests), then a code commit. Steps use checkbox (`- [ ]`) syntax.
 
-**Goal:** an account can be paused, and is then never picked as "next" by any route; "next" is the account after the
-agent's own in the person's list, going round.
+**Goal:** an account can be paused, and is then never picked as "next" by any route; "next" is the account whose weekly
+limit resets soonest, of those with more than 1% left, the person's list going round from the agent's own deciding a tie
+within the hour (Ken's go, 22 Dec, through the PO: Task 8; it replaced "the account after the agent's own in the
+person's list, going round").
 
 **Architecture:** the Pause is one `Said<boolean>` field of the account's shared record (`SharedAccount`), merged and
 synced as `name` is. The store answers the paused keys of an engine; `nextAccount` takes them, walks the candidates from
-after the agent's own key, and every caller passes them. An agent's own named switch or start is refused `paused`; the
+after the agent's own key, ranks those left by their weekly reset (Task 8), and every caller passes them. An agent's own named switch or start is refused `paused`; the
 person's is not. The Desktop and the phone show `Paused` and offer Pause/Resume.
 
 **Tech stack:** TypeScript daemon and CLI (vitest), Flutter Desktop and phone (flutter_test, gallery goldens).
@@ -62,6 +64,7 @@ before your task; this plan only adds what the code made concrete.
 | 5 | Desktop: Paused, Pause/Resume, design doc, gallery, click-through | none | high |
 | 6 | Phone: Paused and Pause/Resume | none | high |
 | 7 | Two computers see the Pause (e2e) | 1, 2, 4 | high |
+| 8 | "Next" by the soonest weekly reset (Ken's go, 22 Dec) | 2, 4 | high |
 
 Longest chain: 1 → 2 → 4 → 7. Tasks 5 and 6 start at once, from the wire in Global constraints. Tasks 3 and 4 run side
 by side after 2 (no file in common).
@@ -475,6 +478,55 @@ runs the e2e files a PR changes. It spawns no real Codex: `start()` writes `fake
   - A resumes it: on B, Work's row has no `paused`, and `--next` is `Work` again.
   - Neither daemon's log matches `PRIVATE`.
 - [ ] **Step 2: Commit.** Its run is in Verification.
+
+---
+
+### Task 8: "Next" by the soonest weekly reset (CLI)
+
+Ken's go (22 Dec, through the PO, the last comment of #5904), folded into this branch before it merges, so "next"
+changes once. It replaces Task 2's "the first one left in the person's order" for every next: the automatic move and a
+tap's offer (`choose()`), the stopped agent's offer (`choices.ts`), `harness accounts --next` (`labels.ts`), new agents at
+a limit (`startsOn`) and the limit event's `next` (`events.ts`). All go through `nextAccount`, which stays the one
+function. The rule and the builder's calls are in the spec, "Picking the next account". The Desktop's and the phone's
+Settings line is another task.
+
+**Files:**
+- Modify: `cli/src/accounts/rules.ts` (`nextAccount`, `hasLeft`, `weekEnds`), `cli/src/accounts/switcher.ts` (`choose`'s
+  comment), `cli/src/agentClient/accounts.ts` (`GUIDE`), `plugins/harness/skills/harness/SKILL.md`, the plugins'
+  `plugin.json` (by `npm run plugin-versions`), `docs/cli.md`, this plan and the spec.
+- Test: `cli/src/accounts/rules.spec.ts`, `switcher.spec.ts`, `choices.spec.ts`, `labels.spec.ts`, `events.spec.ts`.
+
+- [x] **Step 1: The failing tests** (one red commit):
+  - `rules.spec.ts`, `describe('the one whose week resets soonest (#5904)')`: of two with room, the one later in order
+    whose week resets sooner goes first; one with 1% left of a window (99%, 99.5% used) is skipped, one with 2% (98%,
+    98.9%) is not; 1% left of a model's week skips it for an agent on that model alone; a window down to its last 1%
+    whose reset has passed is full again; weeks within the hour after the soonest go by order (59 minutes is a tie, 60
+    is not); a tie goes round from after the agent's own; one with no weekly reset ahead known (no reading, no week, a
+    week with no reset, a week already reset) comes last; never the agent's own; with only ones at 1% left, none, and
+    `firstReset` is of those at a limit.
+  - `switcher.spec.ts`: an automatic move, and a tap on it, go to the one later in order whose week resets soonest;
+    `choose` reads the soonest again and, spent or down to 1%, goes on to the one whose week resets next.
+  - `choices.spec.ts`: the row offers the one later in order whose week resets soonest; the row skips one with 1% left.
+  - `labels.spec.ts`: `--next` is the one whose week resets soonest, asked afresh and from what is known.
+  - `events.spec.ts`: a limit's `next` is the one whose week resets soonest, later in the person's order.
+  - Changed: `rules.spec.ts` `a fresh reading lower down no longer goes first` is gone (its case, a known week before an
+    unknown one, is now the opposite answer and is the "no weekly reset known comes last" test); `starts at the top when
+    the agent's own is not listed, or not known` gives both candidates the same reading, as a reading with a week now
+    puts one ahead.
+- [x] **Step 2: The code.** `nextAccount` keeps its walk, gathers those left (not `from`, more than 1% left of each window
+  that concerns the agent, `untilOf` for a window's reset) with their week's reset (Infinity: none ahead known), and
+  takes the first whose week resets less than an hour after the soonest. The `none` answer is unchanged.
+- [x] **Step 3: The words.** The guide's and the skill's "An agent at a limit" line says that with Switch accounts
+  automatically on, an agent moves to the account whose limit resets soonest and carries on, and that `--next` names
+  that account; "Several agents" keeps its advice. `docs/cli.md`: `--next` is picked as at a usage limit, and "At a
+  usage limit" says the rule.
+- **The e2e files:** no assertion changes. Every account reading the e2e harness gives an account that could be next
+  has no weekly window (`AccountsDaemon.spend` and the files' own `reported`/`codexAccount` write only the 5-hour one), so
+  the weekly reset of each is unknown and the person's order decides, as before; and no e2e reading is between 99% and
+  100%. `accountsFleet.e2e.ts`'s only weekly readings (`one account on both`) assert no next.
+- Checks (MacbookPro, nothing that spawns Codex): `npm run typecheck`; `npx vitest run src/accounts src/agentClient
+  src/services/accounts.spec.ts --exclude src/accounts/folders.spec.ts` (the 10 known Mac failures of the Node 24.3.0
+  `rmSync` of a link in `setup.spec`, `switcher.spec`, `watch.spec` aside).
 
 ---
 
