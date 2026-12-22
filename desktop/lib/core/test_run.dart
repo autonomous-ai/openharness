@@ -55,6 +55,20 @@ const personalFolderVariables = [
   'COMMANDCODE_HOME',
   'PI_HOME',
   'OPENCLAW_HOME',
+  'OPENCLAW_STATE_DIR',
+  'AGY_HOME',
+  'AGY_CONFIG_DIR',
+  'COPILOT_HOME',
+  'OPENCODE_DATA_DIR',
+  'OPENCODE_PLUGIN_DIR',
+  'KILO_DATA_DIR',
+  'KILO_PLUGIN_DIR',
+  'DEVIN_HOME',
+  'MUSE_HOME',
+  'MUSE_CONFIG_DIR',
+  'AMP_PLUGIN_DIR',
+  'AMP_SESSIONS_DIR',
+  'AMP_STATE_DIR',
 ];
 
 /// The person's folders [environment] names: the home (`HOME`, `USERPROFILE`)
