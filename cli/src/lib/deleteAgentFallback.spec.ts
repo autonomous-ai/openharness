@@ -284,6 +284,28 @@ describe('delete-agent process termination when a check cannot tell', () => {
     expect(checkRuntime).toHaveBeenCalledTimes(2)
     expect(d.kills).toEqual([])
   })
+
+  // A restart's stop step ends at 10 s and revokes the stop: it waits no more than the check in flight, as before #5972.
+  it('checks no more once the stop is revoked', async () => {
+    let current = true
+    const checkRuntime = vi.fn(async () => { current = false; return unknown })
+    const d = deps({ current: () => current, checkRuntime })
+    await expect(terminateDeletedAgent(SESSION, d)).resolves.toBe('not-ours')
+    expect(checkRuntime).toHaveBeenCalledOnce()
+    expect(d.kills).toEqual([])
+  })
+
+  // A grace poll only asks "gone yet?" and the next poll asks again 250 ms later: checking its unknown again would hold
+  // the grace up to 7 s a poll, past the restart's 10 s stop step, and change no outcome.
+  it('checks an unknown grace poll once: the next poll asks again', async () => {
+    const sleeps: number[] = []
+    const answers: RuntimeCheck[] = [{ state: 'alive' }, unknown, runtime(false)]
+    const checkRuntime = vi.fn(async () => answers.shift() ?? runtime(false))
+    const d = deps({ checkRuntime, sleep: async (ms) => { sleeps.push(ms) } })
+    await expect(terminateDeletedAgent(SESSION, d)).resolves.toBe('terminated')
+    expect(sleeps).toEqual([0, 250, 250])
+    expect(checkRuntime).toHaveBeenCalledTimes(3)
+  })
 })
 
 describe('delete-agent process termination timing', () => {
