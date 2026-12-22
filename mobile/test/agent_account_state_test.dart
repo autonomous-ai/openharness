@@ -92,7 +92,10 @@ void main() {
   test('a reason that only a newer Harness has is one it can\'t name', () {
     for (final why in const <Object>['full_moon', 7]) {
       final state = _agent({'show': 'refused', 'why': why}).accountState!;
-      expect((state.show, state.why), (AgentAccountShow.refused, SwitchWhy.newer));
+      expect(
+        (state.show, state.why),
+        (AgentAccountShow.refused, SwitchWhy.newer),
+      );
     }
   });
 

@@ -418,9 +418,13 @@ String? switchWhyLine(
       '${_atLimit(_hitLimit(first), reset)} · Still on ${from ?? 'this account'}',
     SwitchWhy.historyApart =>
       '$first keeps its history on another disk. Still on ${from ?? 'this account'}.',
-    // Its history is linked at the next try.
-    SwitchWhy.notReady => "$first isn't ready yet. Try again.",
+    // Something couldn't be read just now, or its history is linked at the next try.
+    SwitchWhy.notReady => "Couldn't switch just now. Try again.",
     SwitchWhy.paused => '$first is paused',
+    // Another try won't tell which. One on a removed account goes on in System default once restarted.
+    SwitchWhy.homeUnknown =>
+      "Can't tell which account it's on. Restart the agent.",
+    SwitchWhy.newer => "Couldn't switch. Try again.",
   };
 }
 

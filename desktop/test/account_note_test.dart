@@ -722,27 +722,28 @@ void main() {
   });
 
   // Refused for no work, it says what to do: try again, or restart the agent (#5993).
-  testWidgets('a switch refused for no work says what to do, and Switch tries again', (
-    tester,
-  ) async {
-    final pane = _Pane(tester);
-    await pane.open(_choice());
-    await pane.tap('Switch to Work');
-    await pane.frame(_refused('not_ready', stop: 'stop-1'));
-    expect(
-      pane.shown,
-      "Couldn't switch just now. Try again. | Switch to Work | Not now",
-    );
-    await pane.tap('Switch to Work');
-    expect(pane.computer.switches, hasLength(2));
-    await pane.frame(_refused('home_unknown', stop: 'stop-1'));
-    expect(
-      pane.shown,
-      "Can't tell which account it's on. Restart the agent. | Not now",
-    );
-    await pane.tap('Not now');
-    expect(pane.computer.switches.last['action'], 'dismiss');
-  });
+  testWidgets(
+    'a switch refused for no work says what to do, and Switch tries again',
+    (tester) async {
+      final pane = _Pane(tester);
+      await pane.open(_choice());
+      await pane.tap('Switch to Work');
+      await pane.frame(_refused('not_ready', stop: 'stop-1'));
+      expect(
+        pane.shown,
+        "Couldn't switch just now. Try again. | Switch to Work | Not now",
+      );
+      await pane.tap('Switch to Work');
+      expect(pane.computer.switches, hasLength(2));
+      await pane.frame(_refused('home_unknown', stop: 'stop-1'));
+      expect(
+        pane.shown,
+        "Can't tell which account it's on. Restart the agent. | Not now",
+      );
+      await pane.tap('Not now');
+      expect(pane.computer.switches.last['action'], 'dismiss');
+    },
+  );
 
   testWidgets('one that waits for the turn can be cancelled', (tester) async {
     final pane = _Pane(tester);
