@@ -6,13 +6,21 @@ import '../accounts/accounts_models.dart';
 /// filesystem itself: discovery runs on that machine, which is what makes it work for a remote
 /// machine too. No credentials are copied — this is a path and a display label only.
 class LocalCodexProfile {
-  const LocalCodexProfile(this.path, this.label, {this.id});
+  const LocalCodexProfile(
+    this.path,
+    this.label, {
+    this.id,
+    this.signedOut = false,
+  });
 
   final String path;
   final String label;
 
   /// The account's id on that machine, or null from a CLI that says none.
   final String? id;
+
+  /// Nobody is signed in to the account: offered, but not to be picked, as the Desktop's other account pickers show one.
+  final bool signedOut;
 
   factory LocalCodexProfile.fromJson(Map<String, dynamic> json) =>
       LocalCodexProfile(
@@ -21,6 +29,9 @@ class LocalCodexProfile {
         id: json['id'] as String?,
       );
 }
+
+/// Why a signed-out account can't be picked: the words of the Models menu's accounts (`modelUseReason`).
+const kNotSignedIn = 'Not signed in';
 
 /// The added Codex accounts of a computer ([engines], its accounts) that a new agent can start on, each named as its
 /// account is and in the folder [folders] (its `codex_profiles_list`) gives that account's id. A person picks an
@@ -41,6 +52,7 @@ List<LocalCodexProfile> codexAccountFolders(
                 folder.path,
                 accountName(account),
                 id: account.id,
+                signedOut: account.state == AccountState.signedOut,
               ),
   ];
 }

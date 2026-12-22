@@ -163,7 +163,12 @@ class _CodexAccountFieldState extends State<CodexAccountField> {
             options: [
               const SelectOption(value: '', label: kSystemDefault),
               for (final account in choices.values)
-                SelectOption(value: account.path, label: account.label),
+                SelectOption(
+                  value: account.path,
+                  label: account.label,
+                  note: account.signedOut ? kNotSignedIn : null,
+                  enabled: !account.signedOut,
+                ),
             ],
             onChanged: (value) => _select(choices[value]),
             trigger: Row(

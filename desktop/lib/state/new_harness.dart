@@ -2677,6 +2677,8 @@ class NewHarnessController extends ChangeNotifier {
           title: account.label,
           profile: account,
           machineId: _machineId,
+          enabled: !account.signedOut,
+          why: account.signedOut ? kNotSignedIn : null,
         ),
   ]);
 
