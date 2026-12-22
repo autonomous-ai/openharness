@@ -59,6 +59,9 @@ class _Daemon extends WsConn {
   /// The folder list can't be read.
   bool foldersFail = false;
 
+  /// A Harness CLI from before the accounts list.
+  bool accountsUnsupported = false;
+
   @override
   bool get isReady => true;
 
@@ -72,6 +75,8 @@ class _Daemon extends WsConn {
     Duration timeout = const Duration(seconds: 20),
   }) async {
     switch (type) {
+      case 'accounts_list' when accountsUnsupported:
+        return {'error': 'UNSUPPORTED'};
       case 'accounts_list' when payload['newAgents'] == true:
         return {
           'engines': [
@@ -699,6 +704,42 @@ void main() {
       EngineAvailability(engine: 'codex', installed: true),
       EngineAvailability(engine: 'claude', installed: true),
     ]);
+    await _openNewAgent(tester, app);
+    expect(_accountField, findsNothing);
+    expect(
+      find.text('Update Harness CLI on Studio to choose an account.'),
+      findsOneWidget,
+    );
+    await tester.tap(_create);
+    await tester.pumpAndSettle();
+    expect(daemon.created.single.keys, isNot(contains('codexHome')));
+  });
+
+  // A Harness CLI from before the accounts list has none to offer: both say so, as an older one without account folders
+  // does.
+  testWidgets('New Harness on a CLI without accounts says to update it', (
+    tester,
+  ) async {
+    daemon.accountsUnsupported = true;
+    final box = NewHarnessController(
+      app,
+      machineId: 'm',
+      engine: 'codex',
+      folder: '/work',
+    )..useDesktopChoices(true);
+    addTearDown(box.dispose);
+    await _openNewHarness(tester, box);
+    expect(
+      find.text('Update Harness CLI on Studio to choose an account.'),
+      findsOneWidget,
+    );
+    expect(find.text('Work'), findsNothing);
+  });
+
+  testWidgets('New agent on a CLI without accounts says to update it', (
+    tester,
+  ) async {
+    daemon.accountsUnsupported = true;
     await _openNewAgent(tester, app);
     expect(_accountField, findsNothing);
     expect(
