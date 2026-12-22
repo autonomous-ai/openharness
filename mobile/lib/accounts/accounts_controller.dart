@@ -124,10 +124,22 @@ class AccountsController extends ChangeNotifier {
   void close() => _isOpen = false;
 
   /// [form] is for a new agent at [machineId], and says what it starts on ([startsOn]), or is an agent's menu there, which
-  /// names its account, or Find, which names its agents'. Done once that was read, or no answer came.
+  /// names its account. Done once that was read, or no answer came.
   Future<void> openFor(Object form, String machineId) {
     _forms[form] = machineId;
     return _readList(machineId);
+  }
+
+  /// How old a list may be for Find: it opens often, and a computer reads its sign-ins and usage for each list.
+  static const _namesKept = Duration(minutes: 1);
+
+  /// [form] is Find, which names the accounts of [machineId]'s agents: a list read within [_namesKept] names them as it
+  /// is. A reconnect while it is open reads, as for every form.
+  void openForNames(Object form, String machineId) {
+    _forms[form] = machineId;
+    final readAt = _lists[machineId]?.readAt;
+    if (readAt != null && _now().difference(readAt) < _namesKept) return;
+    unawaited(_readList(machineId));
   }
 
   void closeFor(Object form) => _forms.remove(form);
@@ -350,11 +362,12 @@ class AccountsController extends ChangeNotifier {
   ) {
     final engines = EngineAccounts.listFrom(answer, _now());
     if (engines != null) {
+      final now = _now();
       computer
         ..status = AccountsStatus.read
         ..engines = engines
-        ..asked = asked;
-      final now = _now();
+        ..asked = asked
+        ..readAt = now;
       for (final change in _changes) {
         // A computer answers for its own change at once, and for another's only once it has heard of it.
         if (asked > change.asked &&
@@ -729,8 +742,9 @@ class _Computer {
   List<EngineAccounts> engines = const [];
   AccountsStatus status = AccountsStatus.reading;
 
-  /// When the list that is shown was asked for.
+  /// When the list that is shown was asked for, and when it came.
   int asked = 0;
+  DateTime? readAt;
 
   /// The reading on its way, and how many there were.
   Future<void>? reading;

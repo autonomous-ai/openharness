@@ -84,8 +84,8 @@ class PhoneSearchController extends ChangeNotifier {
 
   PhoneSearchCatalogCache get _cache => PhoneSearchCatalogCache.of(notifier);
 
-  /// The person's computers whose harness rows may name an account (#5901). Their lists are read as this opens, and
-  /// again as one connects while it is open, as an agent's menu reads its computer's: never on a timer.
+  /// The person's computers whose harness rows may name an account (#5901). Their lists are read as this opens, unless
+  /// read within the last minute, and again as one connects while it is open: never on a timer.
   final _accountsRead = <String>{};
 
   void _readAccounts() {
@@ -96,7 +96,7 @@ class PhoneSearchController extends ChangeNotifier {
         continue;
       }
       _accountsRead.add(id);
-      unawaited(notifier.accounts.openFor((this, id), id));
+      notifier.accounts.openForNames((this, id), id);
     }
   }
 
