@@ -268,6 +268,12 @@ class _NewAgentDialogState extends State<_NewAgentDialog> {
   bool get _confirmationPending => _creation?.awaitingConfirmation == true;
   bool get _choicesLocked => _submitting || _confirmationPending;
 
+  /// The window's state, and the computers' accounts, which decide whether the account picked can start.
+  late final _changes = Listenable.merge([
+    widget.notifier,
+    widget.notifier.accounts,
+  ]);
+
   Future<void> _cancelPending() async {
     if (_submitting || _creation?.canCancelPending != true) return;
     setState(() => _submitting = true);
@@ -657,6 +663,14 @@ class _NewAgentDialogState extends State<_NewAgentDialog> {
       _availability('codex')?.supportsCodexHome == true &&
       _codexProfilesBusy;
 
+  /// Why the account picked would start nothing now: Create waits on it, and the field says it.
+  String? get _codexPickProblem =>
+      _baseEngine(_engine) == 'codex' &&
+          widget.initialDraft?.model == null &&
+          _availability('codex')?.supportsCodexHome == true
+      ? codexPickProblem(widget.notifier.accounts, _machineId, _codexProfile)
+      : null;
+
   /// [Machine.displayName], not `name` — the latter is nullable and a machine
   /// that never got one would title the dialog "Create Agent on null".
   String get _machineName =>
@@ -704,7 +718,8 @@ class _NewAgentDialogState extends State<_NewAgentDialog> {
         (_folderSource == _FolderSource.local ? _folder : null);
     if ((folder == null && project == null && !terminal) ||
         _submitting ||
-        (!_confirmationPending && _waitingForCodexProfile)) {
+        (!_confirmationPending &&
+            (_waitingForCodexProfile || _codexPickProblem != null))) {
       return;
     }
     final choice = _engine;
@@ -734,6 +749,18 @@ class _NewAgentDialogState extends State<_NewAgentDialog> {
       _submitting = true;
       _error = null;
     });
+    // Another computer may have signed the account out or removed it since it was picked.
+    if (!_confirmationPending &&
+        engine == 'codex' &&
+        widget.initialDraft?.model == null &&
+        profile != null) {
+      await widget.notifier.accounts.refresh(_machineId);
+      if (!mounted) return;
+      if (_codexPickProblem != null) {
+        setState(() => _submitting = false);
+        return;
+      }
+    }
     // A harness the machine does not have yet is installed FIRST, as its own
     // step with its own words: minutes of clone and toolchain under a button
     // that said "Creating harness…" would read as a create that hung. The
@@ -952,7 +979,7 @@ class _NewAgentDialogState extends State<_NewAgentDialog> {
     // opened with.
     grid.AppTheme.watch(context);
     return ListenableBuilder(
-      listenable: widget.notifier,
+      listenable: _changes,
       builder: (context, _) => PopScope<NewAgentDialogResult>(
         // The launch request cannot be cancelled after it is sent. Keep its
         // outcome visible instead of allowing an accidental second launch.
@@ -986,7 +1013,8 @@ class _NewAgentDialogState extends State<_NewAgentDialog> {
         !_picking &&
         !_submitting &&
         (_confirmationPending || !_taskTooLong) &&
-        (_confirmationPending || !_waitingForCodexProfile);
+        (_confirmationPending ||
+            !_waitingForCodexProfile && _codexPickProblem == null);
 
     return CallbackShortcuts(
       bindings: {

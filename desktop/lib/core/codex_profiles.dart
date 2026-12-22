@@ -1,4 +1,5 @@
 import '../accounts/account_lines.dart';
+import '../accounts/accounts_controller.dart';
 import '../accounts/accounts_models.dart';
 
 /// A reference to an existing Codex state folder, reported by the harness CLI running on the
@@ -48,4 +49,25 @@ List<LocalCodexProfile> codexAccountFolders(
                 why: unusableLine(account),
               ),
   ];
+}
+
+/// Why [pick] would start no agent on [machineId] now, by that computer's [accounts] once read: it is no account there
+/// any more, or nobody can use it, here or from another computer. Null: it can, or its accounts can't say yet.
+String? codexPickProblem(
+  AccountsController accounts,
+  String machineId,
+  LocalCodexProfile? pick,
+) {
+  if (pick == null || accounts.statusOf(machineId) != AccountsStatus.read) {
+    return null;
+  }
+  final account = [
+    for (final engine in accounts.of(machineId))
+      if (engine.engine == AccountEngine.codex) ...engine.accounts,
+  ].where((each) => !each.isDefault && each.id == pick.id).firstOrNull;
+  if (account == null) return pickedAccountLine(null);
+  return switch (unusableLine(account)) {
+    final why? => pickedAccountLine(why),
+    null => null,
+  };
 }

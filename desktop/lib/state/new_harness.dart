@@ -1748,14 +1748,19 @@ class NewHarnessController extends ChangeNotifier {
         message: 'This project has no default branch. Choose a branch.',
       );
     }
-    if (usesProfile &&
-        _profile != null &&
-        _profilesLoaded &&
-        !_profiles.any((profile) => profile.path == _profile!.path)) {
-      return (
-        field: NewHarnessField.profile,
-        message: 'This account is unavailable. Choose an account.',
-      );
+    if (usesProfile) {
+      if (codexPickProblem(app.accounts, _machineId, _profile)
+          case final problem?) {
+        return (field: NewHarnessField.profile, message: problem);
+      }
+      if (_profile != null &&
+          _profilesLoaded &&
+          !_profiles.any((profile) => profile.path == _profile!.path)) {
+        return (
+          field: NewHarnessField.profile,
+          message: pickedAccountLine(null),
+        );
+      }
     }
     return null;
   }
@@ -4032,7 +4037,11 @@ class NewHarnessController extends ChangeNotifier {
           'Accounts are still loading. Try again when they are ready.',
         );
       }
-      final validation = _loadProfiles();
+      // Another computer may have signed the account out or removed it since it was picked.
+      final validation = Future.wait([
+        _loadProfiles(),
+        app.accounts.refresh(_machineId),
+      ]);
       busy = true;
       status = 'Checking account…';
       notifyListeners();

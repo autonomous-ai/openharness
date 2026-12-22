@@ -37,6 +37,11 @@ const kNotSignedIn = 'Not signed in';
 
 const kFolderNotFound = 'Folder not found';
 
+/// Why a new agent won't start on the account picked for it: [why] nobody can use it ([unusableLine]), or, null, it is
+/// no account there any more.
+String pickedAccountLine(String? why) =>
+    '${why ?? 'This account is unavailable'}. Choose an account.';
+
 /// Why nobody can pick [account] for an agent, as Settings and the Models menu grey it; null when somebody can.
 String? unusableLine(EngineAccount account) => account.canUse
     ? null

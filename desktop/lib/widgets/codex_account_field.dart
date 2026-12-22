@@ -131,10 +131,13 @@ class _CodexAccountFieldState extends State<CodexAccountField> {
 
   Widget _field(BuildContext context) {
     TerminalFontScope.watch(context);
-    final choices = {
-      for (final account in _accounts) account.path: account,
-      ?widget.value?.path: ?widget.value,
-    };
+    // The accounts as they are now, never the copy picked: one signed out or removed since is said below.
+    final choices = {for (final account in _accounts) account.path: account};
+    final problem = codexPickProblem(
+      widget.notifier.accounts,
+      widget.machineId,
+      widget.value,
+    );
     final inUse = _inUse;
     final textStyle =
         widget.textStyle ??
@@ -191,6 +194,13 @@ class _CodexAccountFieldState extends State<CodexAccountField> {
             ),
           ),
         ),
+        if (problem != null)
+          Text(
+            problem,
+            style: grid.AppType.body(
+              color: Theme.of(context).colorScheme.error,
+            ),
+          ),
         if (_failed) ...[
           Text(
             'Could not load accounts.',
