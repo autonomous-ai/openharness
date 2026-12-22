@@ -77,9 +77,8 @@ class AgentAccountLine extends ChangeNotifier {
         own.state == AccountState.apiKey) {
       return false;
     }
-    if (own.key == null) return own.state == AccountState.unknown;
-    // The same login in a second folder.
-    return account.state != AccountState.signedIn || account.key != own.key;
+    // The same sign-in in a second folder is another account, which it can go to and so leave its own (#5907).
+    return own.key != null || own.state == AccountState.unknown;
   }
 
   List<EngineAccount> _accountsOf() =>
