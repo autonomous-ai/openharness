@@ -1,4 +1,5 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { spawn, type ChildProcess } from 'node:child_process'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -97,4 +98,60 @@ it.skipIf(process.platform === 'win32')('codex: one that an interpreter runs is 
   const asked: (readonly number[])[] = []
   await lookNow('codex', { ...view(), openFiles: async (pids) => { asked.push(pids); return open } }).openFilesOf(['codex'])
   expect(asked).toEqual([[10, 11]])
+})
+
+/** A process of its own that holds [path] as Codex holds a writer lock (codex-rs/rollout/src/writer_lock.rs), as the app's server
+ *  under an editor does while it has the thread open. Its pid, once it holds it. */
+async function holdsLock(path: string): Promise<number> {
+  const child = spawn(process.execPath, ['-e', `require('node:fs').openSync(${JSON.stringify(path)}, 2 | 0x20); console.log('held'); setInterval(() => {}, 60_000)`],
+    { stdio: ['ignore', 'pipe', 'inherit'] })
+  children.push(child)
+  await new Promise<void>((resolve, reject) => {
+    child.stdout!.on('data', () => { resolve() })
+    child.on('exit', (code) => { reject(new Error(`exited ${code}`)) })
+  })
+  return child.pid!
+}
+const children: ChildProcess[] = []
+afterEach(() => { for (const child of children.splice(0)) child.kill() })
+
+describe('codex: the writer lock of its conversation (#5900)', () => {
+  const lockIn = (home: string): string => {
+    mkdirSync(join(home, 'thread-writer-locks'), { recursive: true })
+    const path = join(home, 'thread-writer-locks', `${ID}.lock`)
+    writeFileSync(path, '')
+    return path
+  }
+
+  it.runIf(process.platform === 'darwin')('held by a process that is not the agent\'s own engine: it is open elsewhere', async () => {
+    codex(10, a)
+    const holder = await holdsLock(lockIn(b))
+    expect(await held('codex')).toBe(true)
+    // The agent's own engine, or one under it, holds its own lock.
+    runs(holder, 'codex', 10)
+    expect(await held('codex')).toBe(false)
+  })
+
+  it('on Linux, by /proc/locks: by the file each lock is on, and who holds it', async () => {
+    codex(10, a)
+    const { ino } = statSync(lockIn(a))
+    const locks = (pid: number) => `1: FLOCK  ADVISORY  WRITE ${pid} 08:01:${ino} 0 EOF\n2: POSIX  ADVISORY  READ 77 fd:00:12 0 EOF\n`
+    const asked = (pid: number) => isHeldElsewhere({ engine: 'codex', sessionId: ID, processIdentity: { pid: 10 } as AgentView['processIdentity'] }, [a, b],
+      view(), { platform: 'linux', procLocks: async () => locks(pid) })
+    expect(await asked(4242)).toBe(true)
+    expect(await asked(10)).toBe(false)
+  })
+
+  it('on Windows nobody can name a holder: only the panes say', async () => {
+    codex(10, a)
+    lockIn(a)
+    expect(await isHeldElsewhere({ engine: 'codex', sessionId: ID, processIdentity: { pid: 10 } as AgentView['processIdentity'] }, [a, b],
+      view(), { platform: 'win32', lsof: async () => { throw new Error('not asked') } })).toBe(false)
+  })
+
+  it('no lock there, or Claude Code: nothing more is asked', async () => {
+    codex(10, a)
+    expect(await isHeldElsewhere({ engine: 'codex', sessionId: ID, processIdentity: { pid: 10 } as AgentView['processIdentity'] }, [a, b],
+      view(), { lsof: async () => { throw new Error('not asked') } })).toBe(false)
+  })
 })

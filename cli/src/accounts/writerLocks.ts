@@ -13,6 +13,7 @@ import type { Stats } from 'node:fs'
 import { constants } from 'node:fs'
 import { open, readdir, stat, type FileHandle } from 'node:fs/promises'
 import { join } from 'node:path'
+import { run } from '../lib/sessionSearch/externals/support.js'
 import { answered } from './answered.js'
 
 const FOLDER = 'thread-writer-locks'
@@ -26,6 +27,8 @@ const HELD = new Set(['EAGAIN', 'EWOULDBLOCK', 'EBUSY', 'EPERM', 'EACCES'])
 export const LOCKS_MAX = 10_000
 /** A thread's id as Codex gives one (a UUID): a lock's path is made of nothing else, so none leads out of its folder. */
 const THREAD_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+/** How long `lsof` is waited for: it reads every process's files. */
+const LSOF_MS = 5_000
 
 export interface WriterLocks {
   /** Lets each go, for Codex to take again. */
@@ -40,6 +43,8 @@ export interface LockDeps {
   platform?: NodeJS.Platform
   /** The text of `/proc/locks`, for a test. */
   procLocks?: () => Promise<string>
+  /** Who has those files open, for a test. */
+  lsof?: (paths: readonly string[]) => Promise<number[] | null>
 }
 
 /**
@@ -122,15 +127,44 @@ async function isAnyHeld(paths: readonly string[], procLocks: () => Promise<stri
   return files.some(({ ino }) => locked.has(ino))
 }
 
-/** The numbers of the files `/proc/locks` lists as locked, by any process and of any kind: `1: FLOCK ADVISORY WRITE 4242
- *  08:01:131074 0 EOF`. The device is left aside: one more file taken for locked only waits for the next call. */
-export function lockedFiles(text: string): Set<number> {
-  const numbers = new Set<number>()
+/** The files `/proc/locks` lists as locked, by any process and of any kind, by their numbers, and who holds each: `1: FLOCK
+ *  ADVISORY WRITE 4242 08:01:131074 0 EOF`. The device is left aside: one more file taken for locked only waits for the next
+ *  call. An open file description's lock names no process (`-1`). */
+export function lockedFiles(text: string): Map<number, number[]> {
+  const files = new Map<number, number[]>()
   for (const line of text.split('\n')) {
-    const file = /^\d+:\s+(?:->\s+)?\S+\s+\S+\s+\S+\s+\d+\s+[0-9a-f]+:[0-9a-f]+:(\d+)\s/.exec(line)?.[1]
-    if (file) numbers.add(Number(file))
+    const [, pid, file] = /^\d+:\s+(?:->\s+)?\S+\s+\S+\s+\S+\s+(-?\d+)\s+[0-9a-f]+:[0-9a-f]+:(\d+)\s/.exec(line) ?? []
+    if (file) files.set(Number(file), [...files.get(Number(file)) ?? [], Number(pid)])
   }
-  return numbers
+  return files
+}
+
+/** The processes that hold the writer lock of [thread] in one of [homes]: by `lsof` on a Mac, where Codex's `flock` is an open
+ *  file, and by `/proc/locks` on Linux. Null: that can't be told, as on Windows, where a holder can't be named, or as a read
+ *  failed. None when there is no such lock. */
+export async function lockHolders(homes: readonly string[], thread: string,
+  { platform = process.platform, procLocks = readProcLocks, lsof = readLsof }: LockDeps = {}): Promise<number[] | null> {
+  if (!THREAD_ID.test(thread) || platform === 'win32') return null
+  const files = (await Promise.all(homes.map(async (home) => {
+    const path = join(home, FOLDER, `${thread}.lock`)
+    const file = await stat(path).catch((error: NodeJS.ErrnoException): Stats | null => {
+      if (error.code === 'ENOENT') return null
+      throw error
+    })
+    return file && { path, file }
+  }))).filter((each): each is { path: string; file: Stats } => each !== null)
+  if (!files.length) return []
+  if (platform === 'linux') {
+    const locked = lockedFiles(await procLocks())
+    return [...new Set(files.flatMap(({ file }) => locked.get(file.ino) ?? []).filter((pid) => pid > 0))]
+  }
+  return lsof([...new Set(files.map(({ path }) => path))])
+}
+
+/** The pids that have one of [paths] open: `lsof -t` prints nothing and exits 1 for none. */
+async function readLsof(paths: readonly string[]): Promise<number[] | null> {
+  const out = await run('lsof', ['-t', '--', ...paths], LSOF_MS)
+  return out === null ? null : [...new Set(out.split('\n').map(Number).filter((pid) => Number.isSafeInteger(pid) && pid > 0))]
 }
 
 /** A file of the system's, which says it has no size: read in pieces to its end. */

@@ -338,9 +338,10 @@ it('builds a lock\'s path only from a thread id in the shape Codex gives one', a
   expect(held).toBeNull()
 })
 
-it('reads /proc/locks by the file each lock is on', () => {
-  expect(lockedFiles('1: FLOCK  ADVISORY  WRITE 4242 08:01:131074 0 EOF\n2: POSIX  ADVISORY  READ 77 fd:00:12 0 EOF\n3: -> FLOCK ADVISORY WRITE 4243 08:01:131075 0 EOF\n'))
-    .toEqual(new Set([131074, 12, 131075]))
+it('reads /proc/locks by the file each lock is on, and who holds it', () => {
+  expect(lockedFiles('1: FLOCK  ADVISORY  WRITE 4242 08:01:131074 0 EOF\n2: POSIX  ADVISORY  READ 77 fd:00:12 0 EOF\n3: -> FLOCK ADVISORY WRITE 4243 08:01:131075 0 EOF\n'
+    + '4: OFDLCK ADVISORY WRITE -1 08:01:131074 0 EOF\n'))
+    .toEqual(new Map([[131074, [4242, -1]], [12, [77]], [131075, [4243]]]))
 })
 
 /** [path] held as Codex holds a writer lock, from another open of it. */
