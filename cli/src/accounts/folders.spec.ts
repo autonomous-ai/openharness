@@ -381,6 +381,29 @@ describe('at a start', () => {
     expect(overAtRemove).toBe(true)
     expect([existsSync(account.home), existsSync(setupRecord(account))]).toEqual([false, false])
   }, SLOW)
+
+  // The other way round: a step that came once the Remove was past its wait wrote into the folder it deletes, and a record
+  // written after the Remove forgot its own would be the next account's at that path, which has its id.
+  it('an account a Remove is taking off gets no setup step', async () => {
+    hasSetup()
+    const account = await made(), walking = held(), walked = held()
+    // As an earlier release left it: its setup not brought.
+    rmSync(setupRecord(account))
+    const service = folders({
+      isShared: async () => false,
+      removeFolder: async (...asked) => {
+        walked.settle()
+        await walking.promise
+        return removeFolder(...asked)
+      },
+    })
+    const removing = service.remove(account.id, NONE, STAYS)
+    await walked.promise
+    await service.setUpAll()
+    expect(existsSync(setupRecord(account))).toBe(false)
+    walking.settle()
+    expect(await removing).toEqual({ ok: true, stays: [] })
+  }, SLOW)
 })
 
 describe('at a start, what an earlier release left (#5896)', () => {
