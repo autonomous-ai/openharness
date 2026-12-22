@@ -660,6 +660,16 @@ and `Refresh`. Until it is read, and from a backend without it, nothing is drawn
 Each engine's line over its accounts says `Moving 3 agents` at the right while its
 agents move on that computer, in secondary tabular figures, asked as on the Desktop.
 
+**Phone's Pause** (`mobile/lib/phone/accounts_page.dart`,
+`mobile/lib/accounts/account_lines.dart`, #5904): as on the Desktop. A paused account's
+row detail starts with `Paused`, before its usage. Its sheet has `Pause`,
+or `Resume` once paused, after `Rename`, for any account with a key, System
+default's too. A tap shows it at once and goes back if refused, with why under the
+computer's name in error ink: `Update Harness on <computer>.` where that computer knows
+no `Pause`. An agent's line says `<from> hit its limit (resets T) · Others are paused`
+where only paused accounts are left, with the Desktop's buttons, and `<to> is paused`
+for a switch refused so, with `Not now` alone.
+
 **Another account's harness** (`mobile/lib/phone/terminal_page.dart`, #5592)
 offers what the Desktop's shared pane offers its grant, with its words, and
 nothing else. Under the title, the shared bar's line: `<engine> · <owner>`;
