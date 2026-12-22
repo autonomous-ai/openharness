@@ -99,7 +99,7 @@ describe('the accounts', () => {
     expect(d.log()).not.toMatch(/example\.invalid|Organization of|org-(?:ada|grace)|account-(?:ada|grace)/)
   })
 
-  it('one that a running agent is on is told by its id, also once it has stopped, and is not removed', async () => {
+  it('one that a running agent is on is told by its id, also once it has stopped, and is not removed while it can\'t go', async () => {
     const d = daemon = await IsolatedDaemon.create()
     onTestFailed(() => { console.log(`---- daemon log\n${d.log().split('\n').slice(-80).join('\n')}`) })
     for (const engine of ['claude', 'codex'] as const) writeFileSync(join(d.binDir, engine), fakeEngineShim(engine, { ...d.engineConfig, accounts: {} }), { mode: 0o755 })
@@ -117,7 +117,8 @@ describe('the accounts', () => {
     // From here on the core has a record of it to resume from, beside its running row.
     await until('the agent on its conversation', async () =>
       (await client.request<{ agents: Json[] }>('agents_list', {}, 30_000)).agents.some((agent) => agent.id === agentId && agent.sessionId), 60_000)
-    expect(await client.request('accounts_remove', { id }, 60_000)).toMatchObject({ error: 'IN_USE', agents: [agentId] })
+    // Nobody is signed in to System default here: it can't go there (#5895).
+    expect(await client.request('accounts_remove', { id }, 5 * 60_000)).toEqual({ error: 'AGENT_STAYS', agents: [{ agentId, why: 'signed_out' }], requestId: expect.any(String) })
 
     const on = async (its: string): Promise<Json> => {
       const { requestId: _, ...answer } = await client.request('accounts_list', { agentId: its }, 60_000)
