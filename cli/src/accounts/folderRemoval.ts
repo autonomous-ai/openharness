@@ -14,7 +14,7 @@
  */
 import type { BigIntStats } from 'node:fs'
 import { lstat, readdir, realpath, rmdir, unlink } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { launch } from '../engines/codex/launch.js'
 import { sessionStore } from '../engines/codex/sessionStore.js'
 import { ADDING } from '../lib/addingAccount.js'
@@ -66,7 +66,10 @@ export async function ownFolder(account: { engine: AccountEngine; home: string; 
     see(account.home), see(places.profiles), places.systemDefault === null ? null : see(places.systemDefault),
   ])
   if (!there || !profiles || dirname(there.real) !== profiles.real || standard && isOne(standard, there)) return null
-  return (await answered(account.home, () => lstat(account.home))).isDirectory() ? there.real : null
+  // Resolved: with a separator at its end, the path's last name is followed even by lstat (POSIX), and a link there would pass
+  // for the folder.
+  const own = resolve(account.home)
+  return (await answered(own, () => lstat(own))).isDirectory() ? there.real : null
 }
 
 /** Unlinks every link under [folder], the real path [ownFolder] answered, without following one; keeps what stays and

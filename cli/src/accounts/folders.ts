@@ -193,8 +193,9 @@ export function createFolders({
     return env()
   }
 
-  /** Signs [id] out under its folder. True: nobody is signed in there, and no sign-in runs that could change it. */
-  async function signOut(id: string, engine: AccountEngine): Promise<boolean> {
+  /** Signs [id] out under its folder, while its path still leads to [real], the folder [whereMade] found. True: nobody is
+   *  signed in there, and no sign-in runs that could change it. */
+  async function signOut(id: string, engine: AccountEngine, real: string): Promise<boolean> {
     try {
       // One that waits at its page goes on for 15 minutes, and its browser would sign the folder in again.
       await door.endSignIn(id)
@@ -204,7 +205,9 @@ export function createFolders({
       await store.look()
       const account = find(id)
       const [there, standard] = await Promise.all([account ? see(account.home) : null, see(defaultFolder(engine, launch))])
-      if (!account?.made || !there || standard && isOne(standard, there)) throw Object.assign(new Error('another folder'), { code: 'FOLDER_CHANGED' })
+      if (!account?.made || !there || there.real !== real || standard && isOne(standard, there)) {
+        throw Object.assign(new Error('another folder'), { code: 'FOLDER_CHANGED' })
+      }
       const run = engineRunner({ engine, bin: engineBin(engine), env: under(account, launch), cwd: home, maxBytes: OUTPUT_MAX, dataDir, log }, { start })
       const answer = await run(LOGOUT[engine], logoutMs)
       // What the logout says is not taken. But with a key set, in the shell or in the folder's settings, an engine is never
@@ -225,10 +228,10 @@ export function createFolders({
 
   /** [signOut], answered in its time. One that takes longer goes on by itself, and its account is on the list still, signed
    *  out or not. */
-  async function signedOut(id: string, engine: AccountEngine): Promise<boolean> {
+  async function signedOut(id: string, engine: AccountEngine, real: string): Promise<boolean> {
     const over = new AbortController()
     const late = delay(signOutMs, 'late' as const, { signal: over.signal }).catch(() => false)
-    const answer = await Promise.race([signOut(id, engine), late])
+    const answer = await Promise.race([signOut(id, engine, real), late])
     over.abort()
     if (answer === 'late') log(`[accounts] ${engine} sign-out failed · not over in its time`)
     return answer === true
@@ -278,7 +281,7 @@ export function createFolders({
       log(`[accounts] ${account.engine} sign-out failed · ${errorKind(error)}`)
       return { error: 'SIGN_OUT_FAILED' }
     }
-    if (at.real && !await signedOut(account.id, account.engine)) return { error: 'SIGN_OUT_FAILED' }
+    if (at.real && !await signedOut(account.id, account.engine, at.real)) return { error: 'SIGN_OUT_FAILED' }
     try {
       await unlessLater(account, stays, async () => {
         const removal = await deleteMade(account, at, stays)
