@@ -7,6 +7,25 @@ import 'package:harness/core/runtime_platform.dart';
 import 'package:harness/core/test_run.dart';
 import 'package:path/path.dart' as p;
 
+import 'real_home_guard.dart';
+
+/// Gives the test file a home of its own, removed when the file ends, and guards the real one
+/// ([RealHomeGuard]): it holds the person's sign-in and keys (#5923). Each test config calls it
+/// before the file's tests. The guard is [IOOverrides.global], not a zone around them: the binding
+/// runs test bodies, timers and callbacks in zones of its own that do not descend from it.
+void useTestHome() {
+  final home = Directory.systemTemp.createTempSync('desktop-test-home-');
+  RuntimePlatform.environmentOverride = testHomeEnvironment(
+    home.path,
+    Platform.environment,
+  );
+  IOOverrides.global = RealHomeGuard();
+  // A refusal the code caught fails the test all the same; one after the last test, the file.
+  tearDown(expectNothingRefused);
+  tearDownAll(expectNothingRefused);
+  tearDownAll(() => home.delete(recursive: true));
+}
+
 /// [environment] with its home moved to [home] (#5923), and every folder it names by
 /// [personalFolderVariables] moved into [home] too: one in the real home to the same place in
 /// [home], one kept elsewhere (an `XDG_DATA_HOME` off the home holds Harness's state) to [home]'s

@@ -3,9 +3,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/agent_messages/update_harness.dart';
-import 'package:harness/core/runtime_platform.dart';
 
-import 'support/real_home_guard.dart';
 import 'support/test_home.dart';
 
 /// Runs before every test file under `test/`.
@@ -21,10 +19,8 @@ import 'support/test_home.dart';
 /// the updater's manifest, the API client): over a hundred of them failed. [_LoopbackOnly] replaces
 /// the mock with what it was for: no request leaves the machine, and loopback works as it did.
 ///
-/// Never the person's home either (#5923): it holds their sign-in and keys. Each test file gets a
-/// fresh home of its own, removed when the file ends, and [RealHomeGuard] fails a test that makes a
-/// file in the real one. The guard is [IOOverrides.global], not a zone around `testMain`: the
-/// binding runs test bodies, timers and callbacks in zones of its own that do not descend from it.
+/// Never the person's home either (#5923): [useTestHome] gives each test file a home of its own and
+/// fails a test that reaches the real one.
 Future<void> testExecutable(FutureOr<void> Function() testMain) async {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
   if (binding is AutomatedTestWidgetsFlutterBinding) {
@@ -34,18 +30,7 @@ Future<void> testExecutable(FutureOr<void> Function() testMain) async {
   // Never the developer's daemon (18473) or the real `harness update`.
   daemonVersionReader = (_, _) async => null;
   harnessUpdateRunner = (_) async => false;
-  // Made before the home moves: it reads the real one from this process's environment.
-  final guard = RealHomeGuard();
-  final home = Directory.systemTemp.createTempSync('desktop-test-home-');
-  RuntimePlatform.environmentOverride = testHomeEnvironment(
-    home.path,
-    Platform.environment,
-  );
-  IOOverrides.global = guard;
-  // A refusal the code caught fails the test all the same; one after the last test, the file.
-  tearDown(expectNothingRefused);
-  tearDownAll(expectNothingRefused);
-  tearDownAll(() => home.delete(recursive: true));
+  useTestHome();
   await testMain();
 }
 
