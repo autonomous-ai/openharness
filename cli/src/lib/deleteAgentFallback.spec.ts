@@ -330,11 +330,8 @@ describe('checkPidRuntime', () => {
     pid: 4242, parentPid: 1, executable: 'claude', startMarker: 'Mon Aug  3 09:00:00 2026', args: 'claude', ...over,
   })
   const esrch = () => { throw Object.assign(new Error('no such process'), { code: 'ESRCH' }) }
-  /** The saved pid exists (kill 0 answers), a clock that moves only when told to, and waits that never end. */
-  const probe = (over: Partial<PidRuntimeDeps> = {}): PidRuntimeDeps & { clock: number } => {
-    const d: PidRuntimeDeps & { clock: number } = { clock: 0, kill: () => {}, now: () => d.clock, wait: () => new Promise<void>(() => {}), ...over }
-    return d
-  }
+  /** The saved pid exists: kill 0 answers. */
+  const probe = (over: Partial<PidRuntimeDeps> = {}): PidRuntimeDeps => ({ kill: () => {}, ...over })
 
   beforeEach(() => { processRows.mockReset() })
 

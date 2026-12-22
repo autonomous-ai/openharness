@@ -1,6 +1,5 @@
 /** Stop the exact discovered engine process, and every process it started, while leaving the user's tmux pane and shell alive. */
 
-import { setTimeout as delay } from 'node:timers/promises'
 import type { RegisteredSession } from './registry.js'
 import { type RuntimeCheck } from './paneEngineProcess.js'
 import { processRows } from './processTable.js'
@@ -15,24 +14,18 @@ export const TERMINATE_CHECK_MS = 0
 export const FALLBACK_KILL_GRACE_MS = 3_000
 const POLL_MS = 250
 
-/** Reads of the table when one fails (a `ps` past its 3 s timeout under load, #5972), all within [PROCESS_TABLE_DEADLINE_MS]. */
-const PROCESS_TABLE_READS = 3
-/** From the first read: a restart's stop step (HOME_RESTART_MS.stop, 10 s) still has the 3 s grace after SIGTERM. */
-const PROCESS_TABLE_DEADLINE_MS = 7_000
+/** The stop's checks when one cannot tell (a `ps` past its 3 s timeout under load, #5972), all within [STOP_CHECK_DEADLINE_MS]. */
+const STOP_CHECKS = 3
+/** From the first check: a restart's stop step (HOME_RESTART_MS.stop, 10 s) still has the 3 s grace after SIGTERM. */
+const STOP_CHECK_DEADLINE_MS = 7_000
 
 export interface PidRuntimeDeps {
   /** `process.kill`, sent signal 0 only: it tests that the pid exists. */
   kill: (pid: number, signal: 0) => void
-  /** A monotonic clock, in ms. */
-  now: () => number
-  /** Resolves after [ms], unless [signal] aborts it first. */
-  wait: (ms: number, signal: AbortSignal) => Promise<unknown>
 }
 
 const PID_RUNTIME: PidRuntimeDeps = {
   kill: (pid, signal) => { process.kill(pid, signal) },
-  now: () => performance.now(),
-  wait: (ms, signal) => delay(ms, undefined, { signal }),
 }
 
 /**
@@ -54,17 +47,9 @@ export async function checkPidRuntime(
   try { deps.kill(expected.pid, 0) } catch (err) {
     if ((err as NodeJS.ErrnoException)?.code === 'ESRCH') return { state: 'gone', reason: 'saved process identity is no longer running' }
   }
-  // A failed read is read again at once: processRows shares the read in flight, so the next one starts after it ends.
-  const started = deps.now()
-  let rows = await processRows()
-  for (let reads = 1; !rows && reads < PROCESS_TABLE_READS; reads++) {
-    const left = PROCESS_TABLE_DEADLINE_MS - (deps.now() - started)
-    if (left <= 0) break
-    const timer = new AbortController()
-    try {
-      rows = await Promise.race([processRows(), deps.wait(left, timer.signal).then(() => null, () => null)])
-    } finally { timer.abort() }
-  }
+  // One read: the registry's one-at-a-time writer (5 s a write) and discovery's reconcile pass call this too, so a failed
+  // read is read again only by the stop that needs the answer (terminateDeletedAgent).
+  const rows = await processRows()
   if (!rows) return { state: 'unknown', reason: 'process table is unavailable' }
   const live = rows.find((row) => row.pid === expected.pid)
   return live && sameProcessIdentity(live, expected) && live.executable === expected.executable
@@ -114,9 +99,23 @@ export async function terminateDeletedAgent(
   await deps.sleep(checkAfterMs)
   if (deps.current?.() === false) return 'not-ours'
 
-  const check = async (): Promise<RuntimeCheck> => {
+  const checkOnce = async (): Promise<RuntimeCheck> => {
     try { return await deps.checkRuntime(session) }
     catch (err) { return { state: 'unknown', reason: errorKind(err) } }
+  }
+  // An unknown is checked again at once (#5972: a slow `ps` once failed an account switch with no signal sent): the
+  // process table shares its read in flight, so the next check reads after it ends.
+  const check = async (): Promise<RuntimeCheck> => {
+    const started = performance.now()
+    let result = await checkOnce()
+    for (let checks = 1; result.state === 'unknown' && checks < STOP_CHECKS; checks++) {
+      const left = STOP_CHECK_DEADLINE_MS - (performance.now() - started)
+      if (left <= 0) break
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const deadline = new Promise<RuntimeCheck>((resolve) => { timer = setTimeout(resolve, left, result); timer.unref?.() })
+      try { result = await Promise.race([checkOnce(), deadline]) } finally { clearTimeout(timer) }
+    }
+    return result
   }
   // PID + start marker validation is what prevents a recycled PID from receiving our signal. Unknown
   // means we cannot prove the target and must leave the runtime suppressed rather than call it gone.
