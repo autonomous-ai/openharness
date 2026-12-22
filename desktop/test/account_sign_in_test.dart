@@ -956,24 +956,57 @@ void main() {
       });
     }
 
-    _desk('sends what the page gave no more', followed: true, (desk) {
+    // Caught with the line down, it has not reached the computer yet (#5943).
+    _desk('sends what the page gave until it is answered', followed: true, (
+      desk,
+    ) {
       desk.startsWith(_claude);
       desk.answers(_away);
       desk.ports.single.catches(_redirect);
       desk.async.flushMicrotasks();
       final before = desk.asked.length;
       desk.leave();
-      // Nobody takes it: for the time it had, and no cancel, as it may be finishing there.
-      desk.async.elapse(AccountSignIn.takesWithin);
-      expect(desk.asked.length, greaterThan(before));
+      desk.look();
+      desk.look();
+      expect(desk.asked.skip(before), isNotEmpty);
       expect(
-        desk.asked.skip(before).any((each) => each.containsKey('callback')),
+        desk.asked.skip(before).map((each) => each['callback']),
+        everyElement(_redirect),
+      );
+
+      // The line is back: the computer has it, and it goes no more.
+      desk.answers(_checking);
+      desk.look();
+      final answered = desk.asked.length;
+      expect(desk.asked.last['callback'], _redirect);
+      desk.look();
+      desk.answers(_done);
+      desk.look();
+      expect(
+        desk.asked.skip(answered).any((each) => each.containsKey('callback')),
         isFalse,
       );
       expect(desk.over, 1);
       expect(desk.cancels, isEmpty);
       desk.expectOver();
     });
+
+    _desk(
+      'a redirect left with nobody taking it ends at its 2 minutes',
+      followed: true,
+      (desk) {
+        desk.startsWith(_claude);
+        desk.answers(_away);
+        desk.ports.single.catches(_redirect);
+        desk.async.flushMicrotasks();
+        desk.leave();
+        // For the time it had, and no cancel, as it may be finishing there.
+        desk.async.elapse(AccountSignIn.takesWithin);
+        expect(desk.over, 1);
+        expect(desk.cancels, isEmpty);
+        desk.expectOver();
+      },
+    );
 
     _desk('one let go is looked at no more', followed: true, (desk) {
       desk.startsWith(_claude);
