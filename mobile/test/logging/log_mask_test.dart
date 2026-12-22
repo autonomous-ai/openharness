@@ -151,6 +151,8 @@ void main() {
       'failed machine=m1 agent=a1 stream=s1 code=TERMINAL_STREAM_NOT_FOUND',
       '↓ terminal_error {code: NOT_FOUND, requestId: r1}',
       '{"code":"PAGE_REFUSED"}',
+      '{"failure":{"code":"TERMINAL_OPEN_FAILED","detail":"x"}}',
+      'CODE=NOT_FOUND',
     ];
     for (final line in [
       ...kept,
@@ -161,6 +163,12 @@ void main() {
       'state=TERMINAL_STREAM_NOT_FOUND',
       'userCode: NOT_FOUND',
       'code=$_code',
+      'code=NOT_FOUND#$_state',
+      'code=NOT_FOUND%20x',
+      'code=NOT_FOUND.',
+      // A word, not a secret: a redirect's real code is random, and its state
+      // is masked beside it.
+      'GET /callback?code=NOT_FOUND&state=$_state',
     ]) {
       file.append(line);
     }
@@ -174,7 +182,11 @@ void main() {
       'code=<redacted>\n'
       'state=<redacted>\n'
       'userCode: <redacted>\n'
-      'code=<redacted>\n',
+      'code=<redacted>\n'
+      'code=<redacted>\n'
+      'code=<redacted>\n'
+      'code=<redacted>\n'
+      'GET /callback?code=NOT_FOUND&state=<redacted>\n',
     );
   });
 
