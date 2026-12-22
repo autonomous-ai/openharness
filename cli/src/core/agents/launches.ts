@@ -86,16 +86,14 @@ export interface LaunchRequestDeps {
   modelTarget: (selection: NewAgentModel) => Promise<GridLaunchOverride | null>
   /** A guest's New Harness, as the guest's own OS user (core/agents/guestCreate.ts); null where there is none. */
   guestCreate?: () => GuestCreate | null
-  /** Whether a `claudeHome`, or the home a Claude Code restart names, is a Claude profile of this machine
-   *  (lib/claudeHomes.ts claudeHomeListed); absent, any is. */
-  claudeHomeListed?: (claudeHome: string) => boolean
+  /** The home a create or a restart of [engine] launches in when this machine lists [home], else null (lib/claudeHomes.ts
+   *  listedHomeOr, the rule a resume falls back to System default by): a Claude home as named, a Codex home as the real
+   *  folder the list's check found. Absent, any Claude home is taken as named, and no Codex home is listed. */
+  listedHomeOr?: (engine: 'claude' | 'codex', home: string) => string | null
   /** Whether a `claudeHome` this machine does not list names a folder of Harness's own `claude-profiles`, there or not
    *  (lib/claudeHomes.ts underHarnessProfiles): a create into one is refused, never started on System default. Absent,
    *  none does. */
   underHarnessProfiles?: (claudeHome: string) => boolean
-  /** The real folder of a `codexHome`, or of the home a Codex restart names, when this machine lists it (lib/codexHomes.ts):
-   *  anyone but the owner's app is launched in that folder, never another; absent, none is listed. */
-  listedCodexHome?: (codexHome: string) => string | null
   /** Workspaces, which make the folder a create asks git for (a clone, a worktree, the folder itself on another branch):
    *  the core runs no git. Null while they are off. */
   workspaces: () => WorkspacesPort | null
@@ -115,7 +113,7 @@ const CLAUDE_HOME_REFUSED = { error: 'INVALID_CLAUDE_HOME', detail: 'claudeHome 
 const WORKSPACES_GONE = { state: 'failed' as const, error: 'SERVICE_UNAVAILABLE',
   detail: 'Could not make the project folder: Harness\'s workspaces service was not available for 10 minutes. Try again, or restart Harness.' }
 
-export function createLaunchRequests({ receipts, createAgent, prepareCreate, prepareEngine, forkAgent, resumeAgent, restartAgent, byAgent, stoppedAgent, toProject, modelTarget, guestCreate, claudeHomeListed, underHarnessProfiles, listedCodexHome, workspaces }: LaunchRequestDeps) {
+export function createLaunchRequests({ receipts, createAgent, prepareCreate, prepareEngine, forkAgent, resumeAgent, restartAgent, byAgent, stoppedAgent, toProject, modelTarget, guestCreate, listedHomeOr, underHarnessProfiles, workspaces }: LaunchRequestDeps) {
   /** Since when each create has waited for workspaces, by its creation id: in memory, as its hold is retried in this
    *  core. An entry lasts only while its create waits: it goes when the create goes on, gives up or is cancelled. */
   const waitingSince = new Map<string, number>()
@@ -235,7 +233,7 @@ export function createLaunchRequests({ receipts, createAgent, prepareCreate, pre
   const codexHomeFor = async (codexHome: string, ownerApp: boolean): Promise<string | null | 'not-answering'> => {
     if (!ownerApp) {
       if (await folderNotAnswering(codexHome)) return 'not-answering'
-      const listed = listedCodexHome?.(codexHome) ?? null
+      const listed = listedHomeOr?.('codex', codexHome) ?? null
       if (!listed) console.log('[launch] codex home not listed · System default')
       return listed
     }
@@ -250,9 +248,10 @@ export function createLaunchRequests({ receipts, createAgent, prepareCreate, pre
    *  default's sign-in (#5896). `refused` too for one on a drive that does not answer, as Codex's is: the list's look is
    *  synchronous, so its drive is asked first. */
   const claudeHomeFor = async (claudeHome: string): Promise<string | null | 'refused'> => {
-    if (!claudeHomeListed) return claudeHome
+    if (!listedHomeOr) return claudeHome
     if (await folderNotAnswering(claudeHome)) return 'refused'
-    if (claudeHomeListed(claudeHome)) return claudeHome
+    const listed = listedHomeOr('claude', claudeHome)
+    if (listed !== null) return listed
     if (underHarnessProfiles?.(claudeHome)) return 'refused'
     console.log('[launch] claude home not listed · System default')
     return null
@@ -725,8 +724,8 @@ export function createLaunchRequests({ receipts, createAgent, prepareCreate, pre
       // too, but for the owner's app, which names any, and is launched as the folder the list's check found. One not listed
       // is refused, never started on System default as a create's is: a switch names its target, and landing elsewhere
       // would be a wrong switch.
-      const listed = known.engine === 'claude' ? claudeHomeListed && ((path: string) => claudeHomeListed(path) ? path : null)
-        : known.engine === 'codex' && !asker.ownerApp ? listedCodexHome ?? (() => null) : undefined
+      const listed = known.engine === 'claude' ? listedHomeOr && ((path: string) => listedHomeOr('claude', path))
+        : known.engine === 'codex' && !asker.ownerApp ? (path: string) => listedHomeOr?.('codex', path) ?? null : undefined
       if (listed) {
         // The look at it is synchronous: its drive is asked first whether it answers.
         if (await folderNotAnswering(ask.home)) { const { error, detail } = notAnswering(); reply({ error, detail }); return }
