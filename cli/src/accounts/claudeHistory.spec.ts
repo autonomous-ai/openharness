@@ -302,6 +302,41 @@ describe('what is not a history folder of its own', () => {
   })
 })
 
+// One place by two names: System default's folder a link into the account's, or the account's folder System default's own.
+// Nothing moves, as a move there would take a conversation's only name (#5934).
+describe('a System default that is the account\'s own place', () => {
+  const link = windows ? 'junction' : 'dir'
+  it("System default's folder a link to the account's: nothing moves, and the conversation stays", async () => {
+    put(home, transcript, 'mine\n')
+    symlinkSync(join(home, 'projects'), join(source, 'projects'), link)
+    expect(await share()).toMatchObject({ left: 1 })
+    expect(lstatSync(join(home, 'projects')).isDirectory()).toBe(true)
+    expect([read(home, transcript), readdirSync(home).filter((name) => name.includes('.harness-merge'))]).toEqual(['mine\n', []])
+    expect(logged.join('\n')).toMatch(/left 1 · same place/)
+  })
+
+  it("a link to what waits beside from a call before: nothing of it is removed", async () => {
+    put(home, `projects.harness-merge/${PROJECT}/session-1.jsonl`, 'waiting\n')
+    symlinkSync(join(home, 'projects.harness-merge'), join(source, 'projects'), link)
+    await share()
+    expect(read(home, `projects.harness-merge/${PROJECT}/session-1.jsonl`)).toBe('waiting\n')
+  })
+
+  it("the account's folder System default's own: nothing is moved or linked", async () => {
+    put(source, transcript, 'mine\n')
+    const before = readdirSync(source).sort()
+    expect(await share(source)).toMatchObject({ linked: 0, moved: 0 })
+    expect([readdirSync(source).sort(), lstatSync(join(source, 'projects')).isDirectory(), read(source, transcript)]).toEqual([before, true, 'mine\n'])
+  })
+
+  it("an account's folder inside System default's: nothing is moved or linked", async () => {
+    const inside = join(source, 'nested')
+    put(inside, transcript, 'mine\n')
+    expect(await share(inside)).toMatchObject({ linked: 0, moved: 0 })
+    expect([lstatSync(join(inside, 'projects')).isDirectory(), read(inside, transcript)]).toEqual([true, 'mine\n'])
+  })
+})
+
 describe('removing the account', () => {
   it('removes its links, never the history they lead to', async () => {
     put(home, transcript, 'mine\n')
