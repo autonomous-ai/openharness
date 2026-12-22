@@ -169,12 +169,12 @@ max_talk_do_t max_talk_tick(max_talk_t *t, const max_voice_t *v, uint32_t now_ms
         t->wave[t->wave_head] = (uint8_t)max_talk_level_of(v->envelope);
         t->wave_ms = now_ms;
         level_count(t, v->envelope);
-        // Speech by the envelope too, as the Max's quiet mic can leave the gate shut: a sound held over the band, not a
-        // peak's fade (MAX_TALK_SPEECH_ENVELOPE). The envelope is 16 bits, so the products fit.
-        const bool held = v->envelope * MAX_TALK_SPEECH_HOLD_DEN > t->speech_last * MAX_TALK_SPEECH_HOLD_NUM;
+        // Speech by the envelope too, as the Max's quiet mic can leave the gate shut: a sound over the band at both
+        // ends of a sample and held, not a peak's fade (MAX_TALK_SPEECH_ENVELOPE). 16-bit envelopes: the products fit.
+        const bool held = t->speech_last >= MAX_TALK_SPEECH_ENVELOPE && v->envelope >= MAX_TALK_SPEECH_ENVELOPE &&
+                          v->envelope * MAX_TALK_SPEECH_HOLD_DEN > t->speech_last * MAX_TALK_SPEECH_HOLD_NUM;
         t->speech_last = v->envelope;
-        if (!t->heard && held && v->envelope >= MAX_TALK_SPEECH_ENVELOPE && ++t->speech_n >= MAX_TALK_SPEECH_SAMPLES)
-            t->heard = true;
+        if (!t->heard && held && ++t->speech_n >= MAX_TALK_SPEECH_SAMPLES) t->heard = true;
     }
     return MAX_TALK_DO_NOTHING;
 }

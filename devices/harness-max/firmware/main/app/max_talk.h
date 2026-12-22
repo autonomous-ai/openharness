@@ -17,16 +17,17 @@
 #define MAX_TALK_LEVEL_BINS 64        // quarter octaves of the envelope (1.5 dB), for a session's median
 #define MAX_TALK_WAVE_MS 100u         // at most one sample this often, while listening
 #define MAX_TALK_SILENCE_MS 10000u    // nothing heard this long after the mic opened: cancelled, nothing sent
-// Heard: the recorder's gate (pro_rec_heard), or this many wave samples of a sound held at or over the speech
-// envelope, in total: about 300 ms of it at one sample per MAX_TALK_WAVE_MS. The Max's mic is quieter than the Pro's,
-// so speech dips under the gate's bar between words and it can miss a whole talk (#5912). The band is 12 dB over the
-// loudest room-floor median seen (1,024; minima 724-979), the start of level 12; speech peaked at 7.8k-47k (Max USB log
-// 2026-12-22, fw 0.0.7).
+// Heard: the recorder's gate (pro_rec_heard), or this many wave samples of a sound held at or over the speech envelope
+// across a whole sample (over it at the last sample too, and not only fading since), in total: about 300 ms of it at
+// one sample per MAX_TALK_WAVE_MS. A knock or a pop is one read, so it never counts. The Max's mic is quieter than
+// the Pro's, so speech dips under the gate's bar between words and it can miss a whole talk (#5912). The band is
+// 12 dB over the loudest room-floor median seen (1,024; minima 724-979), the start of level 12; speech peaked at
+// 7.8k-47k (Max USB log 2026-12-22, fw 0.0.7).
 #define MAX_TALK_SPEECH_ENVELOPE 4096u
 #define MAX_TALK_SPEECH_SAMPLES 3u
 // Held, not the fade of an earlier peak: over 4/5 of the last sample. The meter holds a peak and fades it 31/32 a 10 ms
-// read (voice_level_feed), to at most x0.728 in a sample's 10 reads, so a knock counts once however loud; 4/5 leaves
-// margin for a sample a few reads short.
+// read (voice_level_feed), to at most x0.728 in a sample's 10 reads, so a knock's fade never counts however loud; 4/5
+// leaves margin for a sample up to 2 reads short.
 #define MAX_TALK_SPEECH_HOLD_NUM 4u
 #define MAX_TALK_SPEECH_HOLD_DEN 5u
 #define MAX_TALK_CAP_S 600u           // the clock stops by 10:00 (usually 9:59: pro_voice.c's cap counts from the begin)

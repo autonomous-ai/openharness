@@ -198,29 +198,33 @@ static void test_silence_envelope(void)
     CHECK(t.phase == MAX_TALK_IDLE && !t.heard && t.silent == 1);
 
     // A knock is one 10 ms read: the meter holds its peak and fades it 31/32 a read, over the band for 3 samples
-    // (12,000) or 7 (46,000), but only the first is a sound held. Two knocks count twice: not speech.
-    const talk_run_t knocks[] = {{800, 500}, {12000, 10}, {800, 4490}, {46000, 10}, {800, 4990}};
+    // (12,000) or 7 (46,000), but never a sound held across a sample. Three knocks, or a pop and two, are not speech.
+    const talk_run_t knocks[] = {{800, 500},   {12000, 10}, {800, 2490}, {46000, 10},
+                                 {800, 2490},  {30000, 10}, {800, 4490}};
     CHECK(listen_through(&t, RUNS(knocks)) == MAX_TALK_DO_CANCEL);
     CHECK(t.phase == MAX_TALK_IDLE && !t.heard && t.silent == 1);
 
-    // The band's edge: 4,095 held all along never counts; 4,096 held counts each sample, 3 in total.
+    // The band's edge: 4,095 held all along never counts; 4,096 counts each sample it is held across, 3 in total.
     const talk_run_t under[] = {{4095, 10000}};
     CHECK(listen_through(&t, RUNS(under)) == MAX_TALK_DO_CANCEL && t.silent == 1);
-    const talk_run_t two[] = {{4096, 200}, {800, 9800}};
+    const talk_run_t two[] = {{4096, 300}, {800, 9700}};
     CHECK(listen_through(&t, RUNS(two)) == MAX_TALK_DO_CANCEL && t.silent == 1);
-    const talk_run_t three[] = {{4096, 200}, {800, 1000}, {4096, 100}, {800, 8700}};
+    const talk_run_t three[] = {{4096, 300}, {800, 1000}, {4096, 200}, {800, 8500}};
     CHECK(listen_through(&t, RUNS(three)) == MAX_TALK_DO_NOTHING && t.heard && t.silent == 0);
 
-    // The count starts again with the next talk's mic.
+    // The count starts again with the next talk's mic: two held samples there and one here are not three.
     const max_voice_t loud = {.open = true, .envelope = 5000};
     listening(&t, 1000);
-    CHECK(max_talk_tick(&t, &loud, 1100) == MAX_TALK_DO_NOTHING);
-    CHECK(max_talk_tick(&t, &loud, 1200) == MAX_TALK_DO_NOTHING && !t.heard);
-    CHECK(max_talk_tap(&t, true, false, 1300) == MAX_TALK_DO_CANCEL);
+    for (uint32_t ms = 1100; ms <= 1300; ms += MAX_TALK_WAVE_MS)
+        CHECK(max_talk_tick(&t, &loud, ms) == MAX_TALK_DO_NOTHING);
+    CHECK(t.speech_n == 2 && !t.heard);
+    CHECK(max_talk_tap(&t, true, false, 1400) == MAX_TALK_DO_CANCEL);
     CHECK(max_talk_start(&t, &A, false, 2000) == MAX_TALK_DO_BEGIN);
     max_talk_begun(&t, true, 2000);
     CHECK(max_talk_tick(&t, &OPEN, 2000) == MAX_TALK_DO_NOTHING && t.phase == MAX_TALK_LISTENING);
-    CHECK(max_talk_tick(&t, &loud, 2100) == MAX_TALK_DO_NOTHING && !t.heard);
+    for (uint32_t ms = 2100; ms <= 2200; ms += MAX_TALK_WAVE_MS)
+        CHECK(max_talk_tick(&t, &loud, ms) == MAX_TALK_DO_NOTHING);
+    CHECK(t.speech_n == 1 && !t.heard);
 }
 
 static void test_send(void)
