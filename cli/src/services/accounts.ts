@@ -578,6 +578,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
 
   function engineShown(engine: AccountEngine, newAgents: string): Record<string, unknown> {
     const accounts = store.list(engine).filter((account) => !account.adding), keys = accounts.map(whose), inUse = store.picked(engine).account.id
+    const paused = store.paused(engine)
     const heard = elsewhere(engine), read = [...signedIn(engine), ...heard]
     // One model's week leaves the account its others, so it is in `usage` alone.
     const limits = store.limits(now()).filter((limit) => limit.engine === engine && limit.window !== 'model')
@@ -585,11 +586,13 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     return {
       engine,
       accounts: accounts.map(({ id, key: kept, number, name }, i) => {
-        const key = keys[i], first = keys.indexOf(key)
+        const key = keys[i], first = keys.indexOf(key), listed = key ?? kept
         const identity = identityOf(id), usage = newest(read.filter((each) => each.key === key).map((each) => each.windows))
         const { email, organization, plan } = identity.state === 'in' ? identity : { email: null, organization: null, plan: null }
         return {
-          id, key: key ?? kept, number, name, email, organization, plan, state: identity.state, inUse: id === inUse,
+          id, key: listed, number, name, email, organization, plan, state: identity.state, inUse: id === inUse,
+          // Left out when it isn't, so that an older client reads the same.
+          ...(listed !== null && paused.has(listed) ? { paused: true } : {}),
           limitedUntil: limits.filter((limit) => limit.key === key).reduce<number | null>((last, { until }) => Math.max(last ?? 0, until), null),
           usage,
           // Asked, and nothing said of either of its limits: the Desktop says so, where a row not read yet is blank (#5819).
@@ -612,7 +615,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     })
   }
 
-  async function update({ engine, action, id, ids, name }: Record<string, unknown>): Promise<Record<string, unknown>> {
+  async function update({ engine, action, id, ids, name, paused }: Record<string, unknown>): Promise<Record<string, unknown>> {
     if (!isEngine(engine)) return INVALID
     let changed: Awaited<ReturnType<typeof store.rename>> = []
     if (action === 'order') {
@@ -624,6 +627,16 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     } else if (action === 'use') {
       if (!isText(id)) return INVALID
       if (!await store.use(engine, id)) changed = null
+    } else if (action === 'pause') {
+      if (!isText(id) || typeof paused !== 'boolean') return INVALID
+      const account = store.list(engine).find((each) => each.id === id)
+      if (!account) changed = null
+      else {
+        // The account its row shows, also signed out: a folder nobody has signed in to has none to pause.
+        const key = whose(account) ?? account.key
+        if (key === null) return INVALID
+        changed = await store.pause(engine, key, paused)
+      }
     } else if (action === 'dismiss') await store.dismiss(engine)
     else return INVALID
     if (!changed) return { error: 'NOT_FOUND' }

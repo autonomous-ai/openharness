@@ -73,6 +73,8 @@ export interface SharedAccount {
   place: { value: number; at: number }
   /** The first it was given, and when. */
   number: { value: number; at: number }
+  /** True: the person keeps it out of every "next" (#5904). Left out: never paused. */
+  paused?: { value: boolean; at: number }
 }
 
 /** What a linked computer last said of the accounts signed in there. `windows`: its last reading of each. */
