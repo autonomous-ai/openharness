@@ -23,6 +23,10 @@ const kMoveDown = 'Move down';
 const kSignInAgain = 'Sign in again';
 const kRemove = 'Remove';
 const kRemoving = 'Removing…';
+
+/// An agent that holds an account being removed: to System default.
+const kSwitch = 'Switch';
+const kSwitching = 'Switching…';
 const kRenameAccount = 'Rename Account';
 const kAccountName = 'Account name';
 const kNoAccountsMatch = 'No accounts match';
@@ -191,8 +195,12 @@ String removeError(
   String computer,
   String? Function(String agentId) agentName,
 ) {
-  final name = accountName(account);
+  final name = accountName(account), agents = answer['agents'];
   return switch (answer['error']) {
+    // Each that holds it is said on its own line under this one (`heldLine`); an answer that names one alone says it here.
+    'AGENT_STAYS' when agents is List && agents.isNotEmpty => _inUse(name, [
+      for (final each in agents) _idOf(each),
+    ], agentName),
     'AGENT_STAYS' =>
       _agentStays(account, answer, agentName) ??
           "Couldn't remove $name. Try again.",
@@ -204,6 +212,29 @@ String removeError(
   };
 }
 
+/// What a refusal says of one agent that holds [account]: [held], an entry of its `agents`.
+String heldLine(
+  Object? held,
+  EngineAccount account,
+  String? Function(String agentId) agentName,
+) {
+  final entry = held is Map
+      ? Map<String, dynamic>.from(held)
+      : const <String, dynamic>{};
+  return _agentStays(account, entry, agentName) ??
+      "${_agentOf(entry, agentName)} can't go to System default now.";
+}
+
+Object? _idOf(Object? held) => held is Map ? held['agentId'] : null;
+
+String _agentOf(
+  Map<String, dynamic> answer,
+  String? Function(String agentId) agentName,
+) {
+  final id = answer['agentId'];
+  return (id is String ? agentName(id) : null) ?? 'An agent';
+}
+
 /// Its agents go to System default first (#5895): one that can't now holds the account, with the switch's reason. Its
 /// background commands are never ended for it, so that switch line, which says they will stop, isn't this one.
 String? _agentStays(
@@ -211,8 +242,7 @@ String? _agentStays(
   Map<String, dynamic> answer,
   String? Function(String agentId) agentName,
 ) {
-  final id = answer['agentId'];
-  final agent = (id is String ? agentName(id) : null) ?? 'An agent';
+  final agent = _agentOf(answer, agentName);
   final why = SwitchWhy.values
       .where((each) => each.code == answer['why'])
       .firstOrNull;

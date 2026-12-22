@@ -7,7 +7,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/accounts/account_lines.dart'
-    show accountName, kRemove, kRemoveLine, removeError, removeTitle;
+    show
+        accountName,
+        heldLine,
+        kRemove,
+        kRemoveLine,
+        kSwitch,
+        removeError,
+        removeTitle;
 import 'package:harness/accounts/account_note.dart';
 import 'package:harness/accounts/accounts_models.dart'
     show AccountEngine, EngineAccount;
@@ -507,7 +514,7 @@ Future<Future<void> Function()> _show(
   tester.view.devicePixelRatio = 1;
   await _decodePictures(tester, rootBundle);
   // Taller than the gallery needs: each section is its own image, so the page's height is in none of them.
-  tester.view.physicalSize = const Size(760, 17400);
+  tester.view.physicalSize = const Size(760, 17600);
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
     MaterialApp(
@@ -1814,7 +1821,7 @@ class _AccountsElements extends StatelessWidget {
         ),
       ),
       const SizedBox(height: 16),
-      const SizedBox(width: 560, height: 280, child: _RemoveHeld()),
+      const SizedBox(width: 560, height: 360, child: _RemoveHeld()),
       const SizedBox(height: 16),
       ColoredBox(
         color: grid.AppTheme.palette.value.workspace,
@@ -1874,9 +1881,17 @@ class _AccountsElements extends StatelessWidget {
 }
 
 /// Remove… as it stays open after its agents couldn't all go to System default (account_menu.dart `showRemoveAccount`):
-/// its line in red under the text, Cancel and Remove again.
+/// its line in red under the text, each agent that holds it with a Switch, Cancel and Remove again.
 class _RemoveHeld extends StatelessWidget {
   const _RemoveHeld();
+
+  static const _held = [
+    {'agentId': 'a1', 'why': 'working'},
+    {'agentId': 'a2', 'why': 'commands', 'commands': 2},
+  ];
+
+  static String? _name(String id) =>
+      const {'a1': 'Docs', 'a2': 'Fix the login'}[id];
 
   static const _work = EngineAccount(
     id: 'work',
@@ -1897,14 +1912,34 @@ class _RemoveHeld extends StatelessWidget {
         Text(kRemoveLine, style: DesktopChrome.text(size: 13)),
       ],
     ),
-    footer: DesktopPromptMessage(
-      removeError(
-        const {'error': 'AGENT_STAYS', 'agentId': 'a1', 'why': 'working'},
-        _work,
-        'Mac Studio',
-        (_) => 'Docs',
-      ),
-      color: Theme.of(context).colorScheme.error,
+    footer: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        DesktopPromptMessage(
+          removeError(
+            const {'error': 'AGENT_STAYS', 'agents': _held},
+            _work,
+            'Mac Studio',
+            _name,
+          ),
+          color: Theme.of(context).colorScheme.error,
+        ),
+        for (final each in _held)
+          Padding(
+            padding: const EdgeInsets.only(top: DesktopChrome.controlGap),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    heldLine(each, _work, _name),
+                    style: DesktopChrome.text(size: 13),
+                  ),
+                ),
+                TextButton(onPressed: () {}, child: const Text(kSwitch)),
+              ],
+            ),
+          ),
+      ],
     ),
     actions: [
       TextButton(onPressed: () {}, child: const Text('Cancel')),

@@ -1159,6 +1159,60 @@ void main() {
     });
   });
 
+  // Its agents go to System default first (#5895): those that can't now are each named, with a Switch there, as the
+  // pane's own; the person presses Remove again once they are off it.
+  for (final here in [true, false]) {
+    testWidgets(
+      'Remove held by agents: each has a Switch to System default, then Remove goes, ${here ? 'here' : 'elsewhere'}',
+      (tester) async {
+        final service = _Service();
+        final desk = _Desk(tester, service, here: here);
+        await desk.show();
+        await desk.choose('work', 'Work', 'Remove…');
+        service.refuse['accounts_remove'] = {
+          'error': 'AGENT_STAYS',
+          'agentId': 'a1',
+          'why': 'working',
+          'agents': [
+            {'agentId': 'a1', 'why': 'working'},
+            {'agentId': 'a2', 'why': 'commands', 'commands': 2},
+            {'agentId': 'a3', 'why': 'signed_out'},
+          ],
+        };
+        await desk.tap(desk.button('Remove'));
+        expect(
+          find.text('Work is in use by Fix the login and 2 more.'),
+          findsOneWidget,
+        );
+        expect(
+          find.text("Fix the login is working. Try when it's done."),
+          findsOneWidget,
+        );
+        expect(
+          find.text('An agent has 2 background commands running.'),
+          findsOneWidget,
+        );
+        expect(find.text('System default is signed out.'), findsOneWidget);
+        // System default can't take one while it is signed out.
+        expect(desk.button('Switch'), findsNWidgets(2));
+        expect(service.of('accounts_switch'), isEmpty);
+
+        await desk.tap(desk.button('Switch').first);
+        expect(service.of('accounts_switch'), [
+          {'type': 'accounts_switch', 'agentId': 'a1', 'to': 'default'},
+        ]);
+        expect(find.text('Switching…'), findsOneWidget);
+        expect(desk.button('Switch'), findsOneWidget);
+
+        service.refuse.clear();
+        await desk.tap(desk.button('Remove'));
+        expect(service.of('accounts_remove'), hasLength(2));
+        expect(find.text('Remove Work?'), findsNothing);
+        expect(desk.row('work'), findsNothing);
+      },
+    );
+  }
+
   testWidgets('a machine shared by someone else has none of it', (
     tester,
   ) async {

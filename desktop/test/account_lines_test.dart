@@ -309,6 +309,34 @@ void main() {
       );
       // A reason only a newer Harness knows.
       expect(await stays('later'), "Couldn't remove Work. Try again.");
+      // Every one that holds it, each on its own line under this one.
+      expect(
+        await line({
+          'error': 'AGENT_STAYS',
+          'agentId': 'a1',
+          'why': 'working',
+          'agents': [
+            {'agentId': 'a1', 'why': 'working'},
+            {'agentId': 'a3', 'why': 'later'},
+          ],
+        }),
+        'Work is in use by Fix the login and 1 more.',
+      );
+      expect(accounts.held('studio', 'a'), [
+        (
+          agentId: 'a1',
+          line: "Fix the login is working. Try when it's done.",
+          switches: true,
+        ),
+        (
+          agentId: 'a3',
+          line: "An agent can't go to System default now.",
+          switches: true,
+        ),
+      ]);
+      // The next try starts afresh.
+      await line({'error': 'SIGN_OUT_FAILED'});
+      expect(accounts.held('studio', 'a'), isEmpty);
       expect(
         await line({'error': 'INTERNAL'}, name: 'me@example.invalid'),
         "Couldn't remove Account 2. Try again.",

@@ -1288,10 +1288,14 @@ be, `Rename`, `Sign in again`, `Move up` and `Move down`, which order as the dra
 does, each only where the account can go that way and neither in a search, and, in
 red, `Remove…`, which asks first. Remove takes the account's agents to System default
 first, each in its own conversation: a stopped one by what was saved of it, a running
-one as a switch picked by name. One that can't go now keeps the account, and the
-dialog says which and why, in red under its text (`Docs is working. Try when it's
-done.`, `System default is signed out.`, or `Docs:` and the switch's own line); its
-background commands are never ended for it. System default's is `Use` alone, there also while
+one as a switch picked by name. Those that can't go now keep the account: the
+dialog says so in red under its text (`Work is in use by Docs and 1 more.`), and
+under it each of them on a row of its own, with why (`Docs is working. Try when it's
+done.`, `System default is signed out.`, or `Docs:` and the switch's own line) and
+`Switch`, the pane's own switch to System default, which turns to `Switching…`; none
+while System default is signed out. Its background commands are never ended for it,
+and a turn that runs is waited for. The agent's row says the rest; `Remove` is
+pressed again once they are off it. System default's is `Use` alone, there also while
 it is signed out, and goes with it; it has no `Sign in`. After `Use` the row is `Active` at once, and goes back if
 it is refused, with why under the engine's rows. The other computers are folded
 under `Other machines`, their names beside it, with the same rows. `Add Claude
