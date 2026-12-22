@@ -154,6 +154,21 @@ void main() {
     );
   });
 
+  // Every line pays for the mask on the UI isolate, and an error can quote a
+  // whole reply on one line: its cost is the line's length, not that length
+  // for each key in it (a 400 KB line took 5 s, 2026-12-22).
+  test('a long line of many keys is masked in one pass', () {
+    final plain = List.filled(16000, '{"state":"ok","url":"u"}').join(',');
+    final escaped = List.filled(16000, r'{\"state\":\"ok\"}').join(',');
+    final watch = Stopwatch()..start();
+    file.append('err=[$plain]');
+    file.append('err="[$escaped]"');
+    watch.stop();
+
+    expect(file.currentFile.readAsStringSync(), isNot(contains('ok')));
+    expect(watch.elapsed, lessThan(const Duration(seconds: 1)));
+  });
+
   // The CLI's own rule (cli/src/lib/secretMask.ts, TOKENS and looksRandom), on
   // a few of its vectors (secretMask.spec.ts).
   test('a value shaped like a token is masked, as the CLI masks it', () {
