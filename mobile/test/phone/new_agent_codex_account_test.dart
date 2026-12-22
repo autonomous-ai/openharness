@@ -34,6 +34,9 @@ class _Computer {
   /// The account Settings ▸ Accounts starts new agents on.
   String newAgents = 'system';
 
+  /// A Harness CLI from before the accounts list: it answers none ([EdgeConn]'s own answer).
+  bool accountsUnsupported = false;
+
   static const homes = {'work': '/made/up/work'};
 
   Json get accounts => {
@@ -52,6 +55,7 @@ class _Computer {
   };
 
   Json? respond(String type, Json payload) => switch (type) {
+    'accounts_list' when accountsUnsupported => null,
     'accounts_list' when payload['newAgents'] == true => {
       'engines': [
         {
@@ -334,4 +338,31 @@ void main() {
     await expectBlocked(tester, conn, signedOut);
     await close(tester, app);
   });
+  // A Harness CLI that lists no accounts, or starts none in an account's folder, has none to offer: System default alone.
+  for (final (why, older) in [
+    ('starts none in an account\'s folder', false),
+    ('lists no accounts', true),
+  ]) {
+    testWidgets('a computer whose CLI $why says to update it', (tester) async {
+      computer.accountsUnsupported = older;
+      final (:app, :conn) = await openNew(tester, supportsCodexHome: older);
+      expect(accountRow(tester).value, 'System default');
+      expect(
+        accountRow(tester).detail,
+        'Update Harness CLI on studio to choose an account.',
+      );
+      await openAccounts(tester);
+      expect(
+        [
+          for (final row in tester.widgetList<FindRow>(find.byType(FindRow)))
+            row.title,
+        ],
+        ['System default'],
+      );
+      await tapInView(tester, find.text('System default', findRichText: true));
+      await frames(tester);
+      expect((await start(tester, conn))!.keys, isNot(contains('codexHome')));
+      await close(tester, app);
+    });
+  }
 }
