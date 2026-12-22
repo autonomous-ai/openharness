@@ -222,7 +222,7 @@ describe('harness mcp', () => {
     // With no name the verb moves the caller.
     expect(await said('harness_switch', { names: ['bob'], account: 'Work' })).toEqual(refused('harness_switch has no argument "names". It takes: account, name, machine, now. Nothing was done.'))
     expect(await said('harness_whoami', { verbose: true })).toEqual(refused('harness_whoami has no argument "verbose". It takes none. Nothing was done.'))
-    expect(await said('harness_close', { name: 'bob', [`\u001b[2J\n${'x'.repeat(60)}`]: 1 })).toEqual(refused(`harness_close has no argument " [2J ${'x'.repeat(34)}…". It takes: name, machine, now. Nothing was done.`))
+    expect(await said('harness_close', { name: 'bob', [`\u001b[2J\n${'x'.repeat(60)}`]: 1 })).toEqual(refused(`harness_close has no argument "[2J${'x'.repeat(36)}…". It takes: name, machine, now. Nothing was done.`))
     // As it is: no bidi override, no zero-width mark, no half an emoji (#6008).
     expect(await said('harness_close', { 'nm\u202Eae\u200B': 1 })).toEqual(refused('harness_close has no argument "nmae". It takes: name, machine, now. Nothing was done.'))
     expect(await said('harness_close', { [`${'x'.repeat(38)}😀y`]: 1 })).toEqual(refused(`harness_close has no argument "${'x'.repeat(38)}…". It takes: name, machine, now. Nothing was done.`))

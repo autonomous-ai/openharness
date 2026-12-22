@@ -12,6 +12,7 @@ import type { AccountEngine } from '../accounts/types.js'
 import { replyAge } from '../cable/noticeReply.js'
 import { QUOTA_LIMIT } from '../cable/quotaStop.js'
 import { AuthSessionError, readAuthSession } from '../lib/authSession.js'
+import { shownText } from '../lib/cleanText.js'
 import { resolveNewMachine, type NewMachine } from '../lib/newCommand.js'
 import { engineName } from '../messages/model.js'
 import { addressOf, EXIT, list, machineOf, named, opened, PS_MACHINES_MAX, run, target, UsageError, wantsJson, words, yoursOn, type Away, type ClientDeps, type Opened, type Setup, type Target } from './commands.js'
@@ -199,12 +200,15 @@ function accountIn(value: unknown, agentId?: string): LabelledAccount | null {
       const model = modelIn(fields(each).model), until = time(fields(each).until)
       return model !== null && until !== null ? { model, until } : []
     }),
-    agents: arrayIn(its.agents).filter((name) => typeof name === 'string').slice(0, AGENTS_MAX).map((name) => name.replace(/\p{Cc}+/gu, ' ')),
+    agents: arrayIn(its.agents).filter((name) => typeof name === 'string').slice(0, AGENTS_MAX).map(shownName),
     moreAgents: positive(its.moreAgents) ?? 0, newAgents: its.newAgents === true, yours: agentId !== undefined && its.yours === true,
     ...(its.paused === true ? { paused: true as const } : {}),
   }
 }
 const arrayIn = (value: unknown): unknown[] => Array.isArray(value) ? value : []
+/** A name as another machine sent it, as `harness accounts` shows it: on one line (a title can hold a newline), and
+ *  without what could pass one name for another (`shownText`). */
+const shownName = (name: string): string => shownText(name.replace(/\s+/g, ' '))
 
 /** Null: it is no answer by labels. */
 function enginesIn({ labels, engines }: Record<string, unknown>, agentId?: string): EngineAccounts[] | null {

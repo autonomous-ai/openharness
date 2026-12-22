@@ -20,6 +20,7 @@ import { hostname } from 'node:os'
 import { join } from 'node:path'
 import { askThePersonFirst, readAgentSettings } from '../lib/agentSettings.js'
 import { backgroundSaid } from '../lib/backgroundSaid.js'
+import { cleanText } from '../lib/cleanText.js'
 import { MAX_FIRST_PROMPT_CHARS } from '../lib/engineLaunch.js'
 import { NewUsageError, resolveNewMachine, type NewMachine, type NewOrigin } from '../lib/newCommand.js'
 import { engineName, MessageError } from '../messages/model.js'
@@ -346,22 +347,20 @@ export async function opened(s: Setup, includeStopped = false, engineLiveness = 
   } catch (error) { daemon.close(); throw error }
 }
 
-/** What a held creation waits for, in the machine's words (`held.detail`). */
-const heldDetail = (status: Record<string, unknown>): string => {
-  const held = status.held as { detail?: unknown } | undefined
-  return typeof held?.detail === 'string' ? held.detail.replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, 500) : ''
-}
+/** A creation's words from its machine (what it waits for, why it failed) as `ps` and `wait` show them: on one line,
+ *  and without what could pass one text for another (`cleanText`). */
+const statusWords = (value: unknown): string => cleanText(typeof value === 'string' ? value.replace(/\s+/g, ' ') : '', 500).trim()
 
 /** How it stands, from a creation's status: null once there is nothing left to follow (made, cancelled, unknown). */
 export function askedOf(row: Pending, status: Record<string, unknown>): Asked | null {
   if (status.state === 'pending') {
-    const install = (status.held as { service?: unknown } | undefined)?.service === 'install'
-    return { row, state: install ? 'installing' : 'starting', detail: heldDetail(status) }
+    const held = status.held as { service?: unknown; detail?: unknown } | undefined
+    return { row, state: held?.service === 'install' ? 'installing' : 'starting', detail: statusWords(held?.detail) }
   }
   if (status.state !== 'failed') return null
   const failure = (status.failure ?? {}) as { code?: unknown; detail?: unknown }
   const detail = typeof failure.detail === 'string' && failure.detail ? failure.detail : typeof failure.code === 'string' ? failure.code : ''
-  return { row, state: 'failed', detail: detail.slice(0, 500) }
+  return { row, state: 'failed', detail: statusWords(detail) }
 }
 
 /** A harness asked for and made since. */
