@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/logging/app_log.dart';
+import 'package:harness_mobile/logging/redact.dart';
 import 'package:harness_mobile/ws/ws_conn.dart';
 
 import 'ws/memory_web_socket.dart';
@@ -104,6 +105,31 @@ void main() {
     expect(lines.where((line) => line.contains('agents_list')), isNotEmpty);
     expect(lines.where((line) => line.contains('engine_sign_in')), isEmpty);
     expect(lines.where((line) => line.contains(code)), isEmpty);
+  });
+
+  // The phone's own sign-in (#5897) writes no line for any frame of it: what
+  // the frames carry (a page, its state, a code, an account) is never formatted
+  // for a log. The test above drives both ways through a WsConn; this one pins
+  // every type of it, from `engine_sign_in` in cli/src/services/engineProbe.ts.
+  test("a sign-in's frames log no code, callback, url, state or account (#5897, by #5910)", () {
+    for (final type in const ['engine_sign_in', 'engine_sign_in_result']) {
+      expect(WsConn.worthLogging(type), isFalse, reason: type);
+    }
+    // Were a line written anyway, however a caller formatted it, #5910's
+    // mask in the log file's writer hides the code and the state.
+    const frames = <Map<String, dynamic>>[
+      {
+        'operationId': 'phone-1',
+        'account': 'acct-1',
+        'callback': 'http://localhost:1455/auth/callback?code=c0de&state=st4te',
+      },
+      {'operationId': 'phone-1', 'account': 'acct-1', 'code': 'c0de#st4te'},
+    ];
+    for (final payload in frames) {
+      final line = maskLogText('→ engine_sign_in $payload');
+      expect(line, isNot(contains('c0de')), reason: line);
+      expect(line, isNot(contains('st4te')), reason: line);
+    }
   });
 
   test("an account's id is in no line (#5661)", () {
