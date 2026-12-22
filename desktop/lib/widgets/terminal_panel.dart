@@ -3397,12 +3397,6 @@ class _TerminalHeader extends StatelessWidget {
       TerminalSessionStatus.error => AppColors.danger,
       TerminalSessionStatus.closed => AppColors.mutedStrong,
     };
-    final profile = notifier
-        .stateOf(session.machineId)
-        ?.agents
-        .where((agent) => agent.id == session.agentId)
-        .firstOrNull
-        ?.codexHome;
     final taker = session.takenOverBy?.label(
       (id) => notifier.stateOf(id)?.machine.displayName,
     );
@@ -3480,7 +3474,6 @@ class _TerminalHeader extends StatelessWidget {
       machineName,
       if (project != null) project.cwd,
       ?project?.branchDetail,
-      if (profile != null) 'Codex profile: $profile',
       'Double-click to rename',
     ].join('\n');
     // Reserve space for the pane-local model selector.

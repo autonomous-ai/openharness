@@ -323,7 +323,7 @@ void main() {
           findsOneWidget,
         );
         expect(
-          find.byKey(const Key('new-agent-codex-profile-field')),
+          find.byKey(const Key('new-agent-codex-account-field')),
           findsNothing,
         );
         if (terminal) {
@@ -463,7 +463,7 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     },
   );
-  test('subscription details identify the selected Codex profile and retain it when returning from a model', () async {
+  test('subscription details identify the selected Codex account and retain it when returning from a model', () async {
     final box = controller(
       draft: const NewHarnessDraft(
         machineId: 'm',
