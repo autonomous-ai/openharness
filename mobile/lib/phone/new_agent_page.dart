@@ -675,6 +675,8 @@ class _NewAgentPageState extends State<NewAgentPage> {
   /// Reads the folders of [_machineId]'s accounts. Discovery runs on the MACHINE, never on this device: the phone has no
   /// Codex config of its own, and the agent will not run here anyway.
   Future<void> _loadCodexFolders() async {
+    // Only the person's own: another's folders are the owner's, and Account is not offered there ([_showsAccount]).
+    if (_machine?.machine.isOwn != true) return;
     final machineId = _machineId;
     final asked = codexAccountIds(widget.notifier.accounts.of(machineId));
     setState(() {
