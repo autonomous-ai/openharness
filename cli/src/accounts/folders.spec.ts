@@ -778,6 +778,39 @@ describe('a folder made that nobody signed in to, taken away', () => {
     expect([there('claude'), added('claude'), walks]).toEqual([[], [], 1])
   }, SLOW)
 
+  // The take-away forgets its record. A folder made next at its path would have its id (store.ts `look`), and the Remove,
+  // whose delete comes after, would sign out and delete the new account.
+  it('an account made while a Remove of it waits for its delete is never that Remove\'s', async () => {
+    const account = await adding(), walking = held(), walked = held(), signedOut = held()
+    let walks = 0, ends = 0
+    const service = folders({
+      removeFolder: async (...asked) => {
+        if (walks++ === 0) {
+          walked.settle()
+          await walking.promise
+        }
+        return removeFolder(...asked)
+      },
+      // The Remove's last end of the sign-ins, after its logout: its delete is next.
+      door: { signInStands, endSignIn: async (id) => {
+        await endSignIn(id)
+        if (++ends === 3) await signedOut.promise
+      } },
+    })
+    const taking = service.takeUnused(account.id, [])
+    await walked.promise
+    const asked = service.remove(account.id, NONE, STAYS)
+    await vi.waitFor(() => { expect(ends).toBe(3) }, WAIT)
+    walking.settle()
+    await taking
+    const next = await service.make('claude', 'made-2')
+    if ('error' in next) throw new Error(next.error)
+    signedOut.settle()
+    expect(await asked).toEqual({ ok: true, stays: [] })
+    expect([existsSync(next.account.home!), listed('claude', next.account.home!), added('claude').map(({ id }) => id)])
+      .toEqual([true, true, [next.account.id]])
+  }, SLOW)
+
   it('cut short before its record went: the next one finishes it', async () => {
     const account = await adding()
     rmSync(account.home, { recursive: true })
