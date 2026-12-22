@@ -178,6 +178,12 @@ describe('the list by label', () => {
     expect((await claude()).map(({ label }) => label)).toEqual(['System default', 'Account 3'])
   })
 
+  it('a paused account is listed with paused: true, the field left out otherwise (#5904)', async () => {
+    const { claude } = world({ paused: new Set(['key-work']) })
+    const [first, work] = await claude()
+    expect([first.label, 'paused' in first, work.label, work.paused]).toEqual(['System default', false, 'Work', true])
+  })
+
   it('one that is signed out is at no limit', async () => {
     const { claude } = world({ accounts: [standard()], cooldowns: [cooldown()], readings: { 'key-default': [five(100)] }, identities: { 'id-default': { state: 'out' } } })
     expect(await claude()).toMatchObject([{ state: 'signed_out', limited: null, fiveHour: null }])
@@ -400,6 +406,11 @@ describe('the next account by label', () => {
     await vi.advanceTimersByTimeAsync(25_000)
     expect(await answered).toMatchObject({ after: 'Work', next: { label: 'System default' } })
     reject(new Error('late'))
+  })
+
+  it('next with only paused ones left answers paused: true (#5904)', async () => {
+    const { answer } = world({ accounts: three(), rows: [agent('one', 'work')], paused: new Set(['key-default', 'key-spare']) })
+    expect(await answer({ next: 'claude', agentId: 'one' })).toEqual({ labels: true, after: 'Work', next: null, firstReset: null, paused: true })
   })
 
   it('fails as the accounts do, when they can\'t be read', async () => {
