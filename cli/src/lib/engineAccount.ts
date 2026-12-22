@@ -12,9 +12,10 @@
  * included. A CLI that is not there, does not answer in time or answers what this cannot read answers
  * null, unknown, rather than "signed out". Their output is never logged: it can name the account.
  *
- * Nothing of Harness's ends either one: Claude Code renews a login that is due while it answers, and Harness must not
- * be what cuts it. Claude Code 2.1.332, with a dummy login and a local stub, printed its answer at 0.1 s and went on
- * renewing, and a SIGKILL at 5 s cut a renewal of 8 s; no real login has been seen lost by this.
+ * Nothing of Harness's ends Claude Code's: it renews a login that is due while it answers, and Harness must not be what
+ * cuts it. Claude Code 2.1.332, with a dummy login and a local stub, printed its answer at 0.1 s and went on renewing, and
+ * a SIGKILL at 5 s cut a renewal of 8 s; no real login has been seen lost by this. Codex's is ended once it has hung a
+ * minute past its answer, as `codex login status` only reads its login (`runEngineStatus`).
  *
  * "Last used" is the newest session folder the engine itself made: Claude Code's project folders
  * under `projects/`, and Codex's `sessions/YYYY/MM/DD` day folder. A file the engine rewrites on
@@ -60,8 +61,10 @@ export interface EngineAccountDeps {
 const ANSWER_MS = 5_000
 /** Past this much output nothing is kept: no answer is so long. */
 const MAX_OUTPUT_BYTES = 64 * 1024
-/** Still running so long after its caller was told, a status command is left. */
+/** Still running so long after its caller was told, a status command is left, or Codex's ended. */
 const LEFT_MS = 60_000
+/** How long a Codex status run has after its TERM before its KILL. */
+const KILL_AFTER_MS = 5_000
 const MAX_UNFINISHED = 4
 
 /** How many of each engine's status commands still run, hung ones among them. */
@@ -71,10 +74,10 @@ const mtime = (path: string) => stat(path).then(info => info.mtimeMs, () => null
 const readJson = (path: string) => readFile(path).then(bytes => JSON.parse(settingsText(bytes)) as Record<string, unknown>).catch(() => null)
 
 /**
- * The engine's own CLI, found on [env]'s PATH (or its *_PATH override) and started by lib/engineProcess.ts: it gets no
- * signal, and ends by itself. Claude Code goes on renewing after its answer, so that is taken as soon as it is whole, the
- * process still running; Codex's is its exit code. Then its end is only watched: one that stays is named in the log, and
- * with 4 of an engine still running an ask starts none.
+ * The engine's own CLI, found on [env]'s PATH (or its *_PATH override) and started by lib/engineProcess.ts. Claude Code
+ * goes on renewing after its answer, so that is taken as soon as it is whole, the process still running; Codex's is its
+ * exit code. Then its end is watched: Claude Code's gets no signal, and one that stays is named in the log; Codex's still
+ * running a minute after its answer is ended. With 4 of an engine still running an ask starts none.
  */
 async function runEngineStatus(engine: 'claude' | 'codex', args: readonly string[], env: NodeJS.ProcessEnv, start = startEngine): Promise<EngineStatus> {
   if (unfinished[engine] >= MAX_UNFINISHED) return null
@@ -90,7 +93,7 @@ async function runEngineStatus(engine: 'claude' | 'codex', args: readonly string
   if (!stdout) return ended.then(() => null)
 
   unfinished[engine]++
-  let running = true, left = false
+  let running = true, left = false, ending = false
   let leaving: NodeJS.Timeout | undefined
   // At its exit, not its output's close: something it started may hold that.
   void ended.then(() => {
@@ -98,10 +101,32 @@ async function runEngineStatus(engine: 'claude' | 'codex', args: readonly string
     unfinished[engine]--
     clearTimeout(leaving)
     if (left) console.log(`[account] ${engine} status ended · pid ${pid}`)
+    else if (ending) console.log(`[account] ${engine} status ended by harness · pid ${pid}`)
   })
   const leave = () => {
     left = true
     console.log(`[account] ${engine} status left running · pid ${pid}`)
+  }
+  /** Its session's group, which startEngine made for it alone, or on Windows the runner, whose job ends the engine with it.
+   *  Only while it runs: once its exit is seen, its pid may be another process's. One gone already counts as ended; false
+   *  when it may not be signalled. */
+  const signal = (name: NodeJS.Signals): boolean => {
+    try {
+      if (running && pid !== null) process.kill(process.platform === 'win32' ? pid : -pid, name)
+      return true
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code === 'ESRCH'
+    }
+  }
+  // Four `codex login status` that never ended held every place for good, and each ask after them was unknown until a
+  // restart (#5995). Unlike Claude Code's, it can be ended: by Codex's own source (rust-v0.177.4, cli/src/login.rs) it only
+  // loads the config and the login and prints a line, and saves no renewal and takes no lock, so ending it cuts no write.
+  // Only its own group is signalled: a sign-in, `codex login`, runs in a session of its own.
+  const end = () => {
+    if (!signal('SIGTERM')) return leave()
+    ending = true
+    // A group that took the TERM takes the KILL.
+    leaving = setTimeout(() => signal('SIGKILL'), KILL_AFTER_MS).unref()
   }
   return new Promise(resolve => {
     let kept: Buffer[] = [], bytes = 0
@@ -121,7 +146,7 @@ async function runEngineStatus(engine: 'claude' | 'codex', args: readonly string
     const settle = (answer: EngineStatus) => {
       clearTimeout(unanswered)
       drop()
-      if (running) leaving = setTimeout(leave, LEFT_MS).unref()
+      if (running) leaving = setTimeout(engine === 'codex' ? end : leave, LEFT_MS).unref()
       resolve(answer)
     }
     // Nothing of the engine keeps this process from ending, and one that only asks must not end before its answer.
