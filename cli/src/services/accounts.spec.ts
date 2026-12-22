@@ -1180,7 +1180,7 @@ describe('an account removed, with agents on it', () => {
   const CLAUDE_ID = '00000000-0000-4000-8000-000000000001', CODEX_ID = '01a20001-1111-7222-8333-444455556666'
   const ROLLOUT = `sessions/2026/12/19/rollout-2026-12-19T10-00-00-${CODEX_ID}.jsonl`
   const codexPlaces = (): string => harnessPath('codex-profiles', home)
-  const codexIdOf = (name: string): string => name === 'default' ? idOf('codex default') : profileId('', 'codex', join(codexPlaces(), name))
+  const codexIdOf = (name: string): string => name === 'default' ? idOf('codex default') : profileId('codex', join(codexPlaces(), name))
   /** A Codex account as this release makes one. */
   const codexAccount = (name: string): string => {
     const path = join(codexPlaces(), name)
