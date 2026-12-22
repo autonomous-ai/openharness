@@ -37,6 +37,9 @@ export const REMOVAL_LIMITS = { entries: 100_000 }
 /** A folder's name while it is walked: its own, then 16 random hex digits. */
 const REMOVING = /^\.removing-(.+)-[0-9a-f]{16}$/
 
+/** Whether [name] is one a walk gives a folder: what is in it is a start's to finish ([removeLeftovers]), no account's. */
+export const isRemoving = (name: string): boolean => REMOVING.test(name)
+
 /** `unlinked`: the links taken out. `kept`: the entries at the folder's top that stay. */
 export interface Removal { unlinked: number; kept: number }
 

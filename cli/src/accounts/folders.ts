@@ -25,7 +25,7 @@ import { within } from '../lib/pathContainment.js'
 import { answered } from './answered.js'
 import { isShared } from './claudeHistory.js'
 import type { CoreDoor } from './coreDoor.js'
-import { ownFolder, removeFolder, removeLeftovers, type Leftovers, type Removal } from './folderRemoval.js'
+import { isRemoving, ownFolder, removeFolder, removeLeftovers, type Leftovers, type Removal } from './folderRemoval.js'
 import { unlinkHarnessLinks } from './harnessLinks.js'
 import type { ProfileLists } from './profileLists.js'
 import type { Stays } from './stoppedToDefault.js'
@@ -579,7 +579,10 @@ async function markedBy(folders: string, mark: string): Promise<string | undefin
     if (error.code === 'ENOENT') return []
     throw error
   })
-  for (const entry of there) if (entry.isDirectory() && await isThere(join(folders, entry.name, mark))) return join(folders, entry.name)
+  // Not one a walk left under its private name, the mark still in it: that one is a start's to finish (folderRemoval.ts).
+  for (const entry of there) {
+    if (entry.isDirectory() && !isRemoving(entry.name) && await isThere(join(folders, entry.name, mark))) return join(folders, entry.name)
+  }
   return undefined
 }
 
