@@ -1,0 +1,265 @@
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { open, type FileHandle } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { zstdCompressSync } from 'node:zlib'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { isCodexShared, KEPT, shareCodexHistory, switchable } from './codexHistory.js'
+import { holdWriterLocks, lockedFiles } from './writerLocks.js'
+
+/** The moves that cross a disk, by the end of their source: their rename fails as the system's does then. */
+const crossing = vi.hoisted(() => ({ from: '' }))
+vi.mock('node:fs/promises', async (real) => {
+  const actual = await real<typeof import('node:fs/promises')>()
+  return {
+    ...actual,
+    rename: (from: string, to: string) => crossing.from && String(from).includes(crossing.from)
+      ? Promise.reject(Object.assign(new Error('EXDEV: cross-device link not permitted'), { code: 'EXDEV' })) : actual.rename(from, to),
+  }
+})
+
+let root = '', source = '', home = ''
+let logged: string[] = []
+beforeEach(() => {
+  root = realpathSync(mkdtempSync(join(tmpdir(), 'accounts-codex-history-')))
+  source = join(root, 'person', '.codex')
+  home = join(root, 'accounts', '1')
+  for (const folder of [source, home]) mkdirSync(folder, { recursive: true })
+  crossing.from = ''
+  logged = []
+  for (const level of ['log', 'info', 'warn', 'error'] as const) vi.spyOn(console, level).mockImplementation((...line) => { logged.push(line.map(String).join(' ')) })
+})
+afterEach(() => {
+  vi.restoreAllMocks()
+  rmSync(root, { recursive: true, force: true })
+})
+
+const THREAD = '019b2c3d-4e5f-7a8b-9c0d-1e2f3a4b5c6d'
+const DAY = 'sessions/2026/12/20'
+const ROLLOUT = `${DAY}/rollout-2026-12-20T10-00-00-${THREAD}.jsonl`
+const free = { inUse: async () => false }
+const share = (deps: Parameters<typeof shareCodexHistory>[1] = free) => shareCodexHistory({ home, source }, deps)
+const put = (path: string, text: string | Buffer, folder = home): void => {
+  mkdirSync(dirname(join(folder, path)), { recursive: true })
+  writeFileSync(join(folder, path), text)
+}
+const read = (path: string, folder = source): string => readFileSync(join(folder, path), 'utf8')
+const isLinked = (name: string): boolean => lstatSync(join(home, name)).isSymbolicLink() && realpathSync(join(home, name)) === join(source, name)
+const lines = (...each: string[]): string => each.map((line) => `{"line":"${line}"}\n`).join('')
+const files = (folder: string): string[] => readdirSync(folder, { recursive: true, encoding: 'utf8' })
+  .filter((path) => lstatSync(join(folder, path)).isFile()).sort()
+
+describe('a home with no conversations of its own', () => {
+  it('has its conversations and their writer locks linked to System default\'s, which gets those folders, its own alone', async () => {
+    expect(await share({})).toEqual({ linked: 3, moved: 0, same: 0, kept: 0, left: 0 })
+    expect([isLinked('sessions'), isLinked('archived_sessions'), isLinked('thread-writer-locks')]).toEqual([true, true, true])
+    for (const name of ['sessions', 'archived_sessions', 'thread-writer-locks']) expect(statSync(join(source, name)).mode & 0o777).toBe(0o700)
+    expect(await isCodexShared(home)).toBe(true)
+    // Nothing more to do at the next call.
+    expect(await share({})).toEqual({ linked: 0, moved: 0, same: 0, kept: 0, left: 0 })
+  })
+
+  it('what Codex writes there next is System default\'s, and an older Harness\'s path to it leads to the same file', async () => {
+    await share({})
+    put(ROLLOUT, lines('a'))
+    expect(read(ROLLOUT)).toBe(lines('a'))
+  })
+})
+
+describe('an earlier release\'s home', () => {
+  it('moves each rollout to the same place in System default\'s, and the folders become links; System default\'s own stay', async () => {
+    put(ROLLOUT, lines('a', 'b'))
+    put('archived_sessions/rollout-2026-11-01T10-00-00-019b0000-0000-7000-8000-000000000001.jsonl', lines('old'))
+    put('sessions/2026/12/19/rollout-2026-12-19T10-00-00-019b0000-0000-7000-8000-000000000002.jsonl', lines('theirs'), source)
+    expect(await share()).toEqual({ linked: 3, moved: 2, same: 0, kept: 0, left: 0 })
+    expect(read(ROLLOUT)).toBe(lines('a', 'b'))
+    expect(files(source)).toEqual([
+      'archived_sessions/rollout-2026-11-01T10-00-00-019b0000-0000-7000-8000-000000000001.jsonl',
+      'sessions/2026/12/19/rollout-2026-12-19T10-00-00-019b0000-0000-7000-8000-000000000002.jsonl', ROLLOUT,
+    ])
+    expect([isLinked('sessions'), isLinked('archived_sessions')]).toEqual([true, true])
+    // An agent on this home resumes by the path it kept: through the link, the same file.
+    expect(read(ROLLOUT, home)).toBe(lines('a', 'b'))
+    expect(readdirSync(home).sort()).toEqual(['archived_sessions', 'sessions', 'thread-writer-locks'])
+  })
+
+  it('a conversation both have the same, or the account\'s the start of System default\'s: System default\'s stays', async () => {
+    const shorter = `${DAY}/rollout-2026-12-20T11-00-00-019b0000-0000-7000-8000-000000000003.jsonl`
+    put(ROLLOUT, lines('a'))
+    put(ROLLOUT, lines('a'), source)
+    put(shorter, lines('a'))
+    put(shorter, lines('a', 'b'), source)
+    expect(await share()).toEqual({ linked: 3, moved: 0, same: 2, kept: 0, left: 0 })
+    expect([read(ROLLOUT), read(shorter)]).toEqual([lines('a'), lines('a', 'b')])
+  })
+
+  // A conversation a switch copied, and that went on in the account.
+  it('one where System default\'s is the start of the account\'s: the account\'s, longer, takes its place', async () => {
+    put(ROLLOUT, lines('a', 'b', 'c'))
+    put(ROLLOUT, lines('a'), source)
+    expect(await share()).toEqual({ linked: 3, moved: 1, same: 0, kept: 0, left: 0 })
+    expect(read(ROLLOUT)).toBe(lines('a', 'b', 'c'))
+  })
+
+  it('a compressed one and a plain one are compared by their text, and Codex reads the longer', async () => {
+    const plain = `${DAY}/rollout-2026-12-20T12-00-00-019b0000-0000-7000-8000-000000000004.jsonl`
+    put(ROLLOUT, lines('a', 'b'))
+    put(`${ROLLOUT}.zst`, zstdCompressSync(lines('a')), source)
+    put(`${plain}.zst`, zstdCompressSync(lines('a', 'b', 'c')))
+    put(plain, lines('a'), source)
+    expect(await share()).toEqual({ linked: 3, moved: 2, same: 0, kept: 0, left: 0 })
+    // The plain one is the one Codex reads of two; the compressed one there is left as it was.
+    expect([read(ROLLOUT), read(plain)]).toEqual([lines('a', 'b'), lines('a', 'b', 'c')])
+    expect(existsSync(join(source, `${ROLLOUT}.zst`))).toBe(true)
+  })
+
+  it('two that differ past their start: System default\'s stays, and the account\'s is kept out of Codex\'s sight, counted', async () => {
+    put(ROLLOUT, lines('a', 'mine'))
+    put(ROLLOUT, lines('a', 'theirs'), source)
+    expect(await share()).toEqual({ linked: 3, moved: 0, same: 0, kept: 1, left: 0 })
+    expect([read(ROLLOUT), read(ROLLOUT, join(home, KEPT))]).toEqual([lines('a', 'theirs'), lines('a', 'mine')])
+    expect(logged.join('\n')).toMatch(/codex history · linked 3 · moved 0 · same 0 · kept 1$/m)
+  })
+
+  it('a kept one is never put through a link in the way', async () => {
+    put(ROLLOUT, lines('a', 'mine'))
+    put(ROLLOUT, lines('a', 'theirs'), source)
+    mkdirSync(join(root, 'elsewhere'))
+    symlinkSync(join(root, 'elsewhere'), join(home, KEPT), 'junction')
+    expect(await share()).toEqual({ linked: 1, moved: 0, same: 0, kept: 0, left: 3 })
+    expect([readdirSync(join(root, 'elsewhere')), read(ROLLOUT, home)]).toEqual([[], lines('a', 'mine')])
+  })
+
+  it('moves across disks: a copy in System default\'s first, then the account\'s goes', async () => {
+    put(ROLLOUT, lines('a', 'b'))
+    crossing.from = join(home, 'sessions', '2026')
+    expect(await share()).toEqual({ linked: 3, moved: 1, same: 0, kept: 0, left: 0 })
+    expect(read(ROLLOUT)).toBe(lines('a', 'b'))
+    expect(files(source)).toEqual([ROLLOUT])
+  })
+
+  // Made again in another folder, a link that says its target from where it stands would lead elsewhere.
+  it('a link of the account\'s stays where it is, counted, and keeps its folder the account\'s; what it leads to is untouched', async () => {
+    put('elsewhere/notes.txt', 'theirs', root)
+    put(ROLLOUT, lines('a'))
+    symlinkSync('../../../../elsewhere', join(home, DAY, 'notes'))
+    expect(await share()).toEqual({ linked: 1, moved: 1, same: 0, kept: 0, left: 3 })
+    expect([lstatSync(join(home, DAY, 'notes')).isSymbolicLink(), existsSync(join(source, DAY, 'notes')), isLinked('sessions')]).toEqual([true, false, false])
+    expect(read('elsewhere/notes.txt', root)).toBe('theirs')
+    expect(logged.join('\n')).toMatch(/a link/)
+  })
+
+  describe('waits, with nothing moved', () => {
+    // The archive it has none of is linked all the same: nothing moves for that.
+    it('while an agent\'s row uses the home, or that can\'t be told', async () => {
+      put(ROLLOUT, lines('a'))
+      expect(await share({ inUse: async () => true })).toEqual({ linked: 1, moved: 0, same: 0, kept: 0, left: 2 })
+      expect(await share({})).toEqual({ linked: 0, moved: 0, same: 0, kept: 0, left: 2 })
+      expect([files(source), isLinked('sessions'), await isCodexShared(home)]).toEqual([[], false, false])
+      expect(logged.join('\n')).toMatch(/left 2 · in use · waits$/m)
+      expect(logged.join('\n')).toMatch(/left 2 · not known in use · waits$/m)
+    })
+
+    // Codex holds a thread's lock while it writes its rollout (writerLocks.ts). Linux has no locked open: /proc/locks says.
+    it.skipIf(process.platform === 'linux')('while a Codex holds a writer lock of the home; and goes on once it is let go', async () => {
+      put(ROLLOUT, lines('a'))
+      put(`thread-writer-locks/${THREAD}.lock`, '')
+      const codex = await holdAsCodex(join(home, 'thread-writer-locks', `${THREAD}.lock`))
+      try {
+        expect(await share()).toEqual({ linked: 1, moved: 0, same: 0, kept: 0, left: 2 })
+        expect(files(source)).toEqual([])
+      } finally { await codex.close() }
+      // The lock moves too, the writer locks being every account's now.
+      expect(await share()).toEqual({ linked: 2, moved: 2, same: 0, kept: 0, left: 0 })
+      expect(isLinked('thread-writer-locks')).toBe(true)
+    })
+
+    it.skipIf(process.platform === 'linux')('a longer one while System default\'s own Codex writes the shorter: that one alone', async () => {
+      const other = `${DAY}/rollout-2026-12-20T13-00-00-019b0000-0000-7000-8000-000000000005.jsonl`
+      put(ROLLOUT, lines('a', 'b'))
+      put(ROLLOUT, lines('a'), source)
+      put(other, lines('x'))
+      put(`thread-writer-locks/${THREAD}.lock`, '', source)
+      const codex = await holdAsCodex(join(source, 'thread-writer-locks', `${THREAD}.lock`))
+      try {
+        expect(await share()).toEqual({ linked: 1, moved: 1, same: 0, kept: 0, left: 3 })
+        expect([read(ROLLOUT), isLinked('sessions')]).toEqual([lines('a'), false])
+      } finally { await codex.close() }
+      expect(await share()).toEqual({ linked: 2, moved: 1, same: 0, kept: 0, left: 0 })
+      expect(read(ROLLOUT)).toBe(lines('a', 'b'))
+    })
+  })
+
+  describe('cut short, and called again', () => {
+    it('after a copy across disks was in place but before the account\'s went: that one goes, as the same', async () => {
+      put(ROLLOUT, lines('a'))
+      put(ROLLOUT, lines('a'), source)
+      expect(await share()).toEqual({ linked: 3, moved: 0, same: 1, kept: 0, left: 0 })
+      expect(files(source)).toEqual([ROLLOUT])
+    })
+
+    it('in the middle of a copy across disks: the part is made again', async () => {
+      put(ROLLOUT, lines('a', 'b'))
+      put(`${ROLLOUT}.harness-part`, lines('a'), source)
+      crossing.from = join(home, 'sessions', '2026')
+      expect(await share()).toEqual({ linked: 3, moved: 1, same: 0, kept: 0, left: 0 })
+      expect(files(source)).toEqual([ROLLOUT])
+      expect(read(ROLLOUT)).toBe(lines('a', 'b'))
+    })
+
+    it('with the folder set aside and no link yet: the link is made, what was written there moves, and the folder goes', async () => {
+      put(`sessions.harness-aside/${ROLLOUT.slice('sessions/'.length)}`, lines('a'))
+      expect(await share()).toEqual({ linked: 3, moved: 1, same: 0, kept: 0, left: 0 })
+      expect(read(ROLLOUT)).toBe(lines('a'))
+      expect([isLinked('sessions'), existsSync(join(home, 'sessions.harness-aside'))]).toEqual([true, false])
+    })
+
+    it('with the link made and the emptied folder still aside: the folder goes', async () => {
+      await share({})
+      mkdirSync(join(home, 'sessions.harness-aside', '2026'), { recursive: true })
+      expect(await share()).toEqual({ linked: 0, moved: 0, same: 0, kept: 0, left: 0 })
+      expect(existsSync(join(home, 'sessions.harness-aside'))).toBe(false)
+    })
+  })
+
+  it('the log has counts and kinds, no folder, name or line of the person\'s', async () => {
+    put(ROLLOUT, lines('made-up-line'))
+    put(ROLLOUT, lines('made-up-other'), source)
+    await share()
+    expect(logged.join('\n')).not.toMatch(/made-up|accounts-codex-history|rollout-|sessions\//)
+  })
+})
+
+it('a home whose conversations folder is a link of its own is left as it is, counted', async () => {
+  mkdirSync(join(root, 'mine'))
+  symlinkSync(join(root, 'mine'), join(home, 'sessions'), 'junction')
+  expect(await share()).toEqual({ linked: 1, moved: 0, same: 0, kept: 0, left: 2 })
+  expect(realpathSync(join(home, 'sessions'))).toBe(join(root, 'mine'))
+})
+
+it('a switch is offered no Codex account whose conversations are not System default\'s yet', async () => {
+  const account = (home: string | null, engine = 'codex') => ({ account: { engine, home } })
+  const unmoved = join(root, 'accounts', '2')
+  mkdirSync(join(unmoved, 'sessions'), { recursive: true })
+  await share({})
+  const all = [account(null), account(home), account(unmoved), account(unmoved, 'claude'), account(join(root, 'gone'))]
+  expect(await switchable(all)).toEqual([all[0], all[1], all[3]])
+})
+
+it('builds a lock\'s path only from a thread id in the shape Codex gives one', async () => {
+  mkdirSync(join(root, 'outside'))
+  const way = join(root, 'outside', 'x.lock')
+  writeFileSync(way, '')
+  const held = await holdWriterLocks(home, ['../../outside/x'], { platform: 'linux', procLocks: async () => '' })
+  expect(held).toBeNull()
+})
+
+it('reads /proc/locks by the file each lock is on', () => {
+  expect(lockedFiles('1: FLOCK  ADVISORY  WRITE 4242 08:01:131074 0 EOF\n2: POSIX  ADVISORY  READ 77 fd:00:12 0 EOF\n3: -> FLOCK ADVISORY WRITE 4243 08:01:131075 0 EOF\n'))
+    .toEqual(new Set([131074, 12, 131075]))
+})
+
+/** [path] held as Codex holds a writer lock, from another open of it. */
+async function holdAsCodex(path: string): Promise<FileHandle> {
+  return open(path, 2 | (process.platform === 'win32' ? 0x1000_0000 : 0x20))
+}

@@ -23,6 +23,8 @@ const LOCKED_OPEN: Partial<Record<NodeJS.Platform, number>> = { darwin: 0x20, wi
 const HELD = new Set(['EAGAIN', 'EWOULDBLOCK', 'EBUSY', 'EPERM', 'EACCES'])
 /** More than Codex keeps: one a thread, swept by Codex itself. Past it the folder waits for the next call. */
 export const LOCKS_MAX = 10_000
+/** A thread's id as Codex gives one (a UUID): a lock's path is made of nothing else, so none leads out of its folder. */
+const THREAD_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 export interface WriterLocks {
   /** Lets each go, for Codex to take again. */
@@ -38,11 +40,13 @@ export interface LockDeps {
 /**
  * Holds the writer locks of the Codex folder [home]: all of them with [threads] undefined, else the lock of each of those
  * threads alone, and no coordination (System default's, whose Codex is the person's own: it would stop it from starting a
- * conversation meanwhile). Null: a Codex writes there now, or the locks can't be counted, and nothing is held.
+ * conversation meanwhile). Null: a Codex writes there now, the locks can't be counted, or a thread's id is not one, and
+ * nothing is held.
  */
 export async function holdWriterLocks(home: string, threads?: readonly string[], { platform = process.platform, procLocks = readProcLocks }: LockDeps = {}):
   Promise<WriterLocks | null> {
   const folder = join(home, FOLDER)
+  if (threads?.some((thread) => !THREAD_ID.test(thread))) return null
   const names = threads ? threads.map((thread) => `${thread}.lock`) : await lockNames(folder)
   if (names === null) return null
   const flag = LOCKED_OPEN[platform]
