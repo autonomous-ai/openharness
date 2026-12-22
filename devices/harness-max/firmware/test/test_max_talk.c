@@ -635,27 +635,27 @@ static void test_notice_cut(void)
     CHECK(strlen(n) == 126 && memcmp(n, viet, 126) == 0);
 }
 
-// A card's Reply: Talk's start, for an agent named by the card's row (it may not be listed), with the row and its text
-// kept for pro_voice_begin's replyId and the quoted line. The page's Talk clears both.
+// A card's Reply: Talk's start, for an agent named by the card's row (it may not be listed), with the row kept for
+// pro_voice_begin's replyId and the agent's app for the header's icon (#5921). The page's Talk names no row.
 static void test_reply_start(void)
 {
     max_talk_t t = {0};
     max_talk_notice(&t, "Voice failed", 900);   // the last talk's notice: a Reply clears it too
-    CHECK(max_talk_reply(&t, "a2", "Beta", "codex", "c1", "Ship it?", false, 1000) == MAX_TALK_DO_BEGIN);
+    CHECK(max_talk_reply(&t, "a2", "Beta", "codex", "orca", "c1", false, 1000) == MAX_TALK_DO_BEGIN);
     CHECK(t.phase == MAX_TALK_STARTING && t.begin_pending && t.talks == 1);
     CHECK(strcmp(t.agent, "a2") == 0 && strcmp(t.name, "Beta") == 0 && strcmp(t.engine, "codex") == 0);
-    CHECK(strcmp(t.reply, "c1") == 0 && strcmp(t.quote, "Ship it?") == 0);
+    CHECK(strcmp(t.reply, "c1") == 0 && strcmp(t.host, "orca") == 0);
     CHECK(max_talk_notice_now(&t, 1000) == NULL);
 
     // Talk up: nothing, and the Reply under way keeps its row.
-    CHECK(max_talk_reply(&t, "a3", "Gamma", "claude", "c2", "Merge?", false, 1100) == MAX_TALK_DO_NOTHING);
+    CHECK(max_talk_reply(&t, "a3", "Gamma", "claude", "vscode", "c2", false, 1100) == MAX_TALK_DO_NOTHING);
     CHECK(strcmp(t.reply, "c1") == 0 && strcmp(t.agent, "a2") == 0 && t.talks == 1);
 
     // The last talk's clip still out: no Talk and the notice, with the row named, so the notice is that card's line
     // (decision 10). Nothing else is taken.
     max_talk_t u = {0};
-    CHECK(max_talk_reply(&u, "a2", "Beta", "codex", "c1", "Ship it?", true, 1000) == MAX_TALK_DO_NOTHING);
-    CHECK(u.phase == MAX_TALK_IDLE && !u.begin_pending && u.talks == 0 && u.vfail == 1 && !u.agent[0] && !u.quote[0]);
+    CHECK(max_talk_reply(&u, "a2", "Beta", "codex", "orca", "c1", true, 1000) == MAX_TALK_DO_NOTHING);
+    CHECK(u.phase == MAX_TALK_IDLE && !u.begin_pending && u.talks == 0 && u.vfail == 1 && !u.agent[0] && !u.host[0]);
     CHECK(strcmp(u.reply, "c1") == 0 && notice_is(&u, 1000, "Still sending the last message"));
     // A page's Talk refused the same way: its notice is no card's.
     CHECK(max_talk_start(&u, &A, true, 1100) == MAX_TALK_DO_NOTHING && !u.reply[0] && !u.agent[0]);
@@ -664,13 +664,14 @@ static void test_reply_start(void)
     max_talk_begun(&t, true, 1200);
     CHECK(max_talk_tap(&t, true, false, 1300) == MAX_TALK_DO_CANCEL);
     CHECK(max_talk_start(&t, &A, false, 2000) == MAX_TALK_DO_BEGIN);
-    CHECK(!t.reply[0] && !t.quote[0] && strcmp(t.agent, "a1") == 0);
+    CHECK(!t.reply[0] && strcmp(t.host, "codex") == 0 && strcmp(t.agent, "a1") == 0);   // the page's agent's app
 }
 
 int main(void)
 {
     snprintf(A.id, sizeof A.id, "a1");
     snprintf(A.name, sizeof A.name, "Alpha");
+    snprintf(A.host, sizeof A.host, "codex");
     snprintf(A.engine, sizeof A.engine, "claude");
     test_start();
     test_start_voice_open();

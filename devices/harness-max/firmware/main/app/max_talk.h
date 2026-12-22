@@ -65,7 +65,7 @@ typedef struct {
     char reply[16];                                // the card row a Reply answers ("" for Talk): pro_voice_begin's replyId;
                                                    // set by every start, refused too, and kept after the talk: whose
                                                    // notice it is (max_feed_card_line)
-    char quote[240];                               // that row's text when the Reply began: the quoted line
+    char host[16];                                 // the agent's app (pod_agent_t.host), "" unknown: the header's icon
     uint32_t mic_ms;                               // LISTENING began (the mic opened)
     uint32_t clock_s;                              // the clock, frozen at the send
     uint8_t wave[MAX_TALK_WAVE]; int wave_head; uint32_t wave_ms;   // levels, 0..MAX_TALK_LEVELS - 1
@@ -82,9 +82,9 @@ typedef struct {
 // The page's tap on an agent that can talk. `voice_open`: pro_voice_open() before the tap.
 max_talk_do_t max_talk_start(max_talk_t *t, const pod_agent_t *a, bool voice_open, uint32_t now_ms);
 // A card's Reply: max_talk_start's rules, with agent, name and engine as pod_model_need_who gives them (the agent may
-// not be listed), and reply and quote set. max_talk_start clears both.
-max_talk_do_t max_talk_reply(max_talk_t *t, const char *agent, const char *name, const char *engine, const char *row,
-                             const char *quote, bool voice_open, uint32_t now_ms);
+// not be listed, so its app may be ""), and reply set; max_talk_start clears it.
+max_talk_do_t max_talk_reply(max_talk_t *t, const char *agent, const char *name, const char *engine, const char *host,
+                             const char *row, bool voice_open, uint32_t now_ms);
 // pro_voice_begin returned; `voice_open`: pro_voice_open() after it (false: the start was refused).
 void max_talk_begun(max_talk_t *t, bool voice_open, uint32_t now_ms);
 // pro_voice_begin returned and its voice was ended at once (an update holds voice off): as max_talk_begun refused, with

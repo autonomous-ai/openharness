@@ -12,9 +12,9 @@ static void show(max_talk_t *t, const char *text, uint32_t now_ms)
     t->notice_on = true;
 }
 
-// The page's Talk and a card's Reply start alike; only a Reply names a row (and its text, the quoted line).
-static max_talk_do_t start(max_talk_t *t, const char *agent, const char *name, const char *engine, const char *row,
-                           const char *quote, bool voice_open, uint32_t now_ms)
+// The page's Talk and a card's Reply start alike; only a Reply names a row.
+static max_talk_do_t start(max_talk_t *t, const char *agent, const char *name, const char *engine, const char *host,
+                           const char *row, bool voice_open, uint32_t now_ms)
 {
     if (t->phase != MAX_TALK_IDLE || t->begin_pending) return MAX_TALK_DO_NOTHING;
     // Named before the refusal below too: a notice belongs to the card whose row this is (max_feed_card_line), and a
@@ -28,7 +28,7 @@ static max_talk_do_t start(max_talk_t *t, const char *agent, const char *name, c
     pod_copy_str(t->agent, sizeof t->agent, agent);
     pod_copy_str(t->name, sizeof t->name, name);
     pod_copy_str(t->engine, sizeof t->engine, engine);
-    pod_copy_str(t->quote, sizeof t->quote, quote);
+    pod_copy_str(t->host, sizeof t->host, host);
     t->phase = MAX_TALK_STARTING;
     t->begin_pending = true;
     t->heard = false;
@@ -42,13 +42,13 @@ static max_talk_do_t start(max_talk_t *t, const char *agent, const char *name, c
 
 max_talk_do_t max_talk_start(max_talk_t *t, const pod_agent_t *a, bool voice_open, uint32_t now_ms)
 {
-    return start(t, a->id, a->name, a->engine, "", "", voice_open, now_ms);
+    return start(t, a->id, a->name, a->engine, a->host, "", voice_open, now_ms);
 }
 
-max_talk_do_t max_talk_reply(max_talk_t *t, const char *agent, const char *name, const char *engine, const char *row,
-                             const char *quote, bool voice_open, uint32_t now_ms)
+max_talk_do_t max_talk_reply(max_talk_t *t, const char *agent, const char *name, const char *engine, const char *host,
+                             const char *row, bool voice_open, uint32_t now_ms)
 {
-    return start(t, agent, name, engine, row, quote, voice_open, now_ms);
+    return start(t, agent, name, engine, host, row, voice_open, now_ms);
 }
 
 void max_talk_begun(max_talk_t *t, bool voice_open, uint32_t now_ms)
