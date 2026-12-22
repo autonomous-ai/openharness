@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from 'vitest'
-import { terminateDeletedAgent, checkPidRuntime, type TerminateDeps } from './deleteAgentFallback.js'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { terminateDeletedAgent, checkPidRuntime, type PidRuntimeDeps, type TerminateDeps } from './deleteAgentFallback.js'
 import type { RegisteredSession } from './registry.js'
 import type { RuntimeCheck } from './paneEngineProcess.js'
 import type { ProcessRow } from './processTable.js'
@@ -274,35 +274,111 @@ describe('checkPidRuntime', () => {
   const row = (over: Partial<ProcessRow> = {}): ProcessRow => ({
     pid: 4242, parentPid: 1, executable: 'claude', startMarker: 'Mon Aug  3 09:00:00 2026', args: 'claude', ...over,
   })
+  const esrch = () => { throw Object.assign(new Error('no such process'), { code: 'ESRCH' }) }
+  /** The saved pid exists (kill 0 answers), a clock that moves only when told to, and waits that never end. */
+  const probe = (over: Partial<PidRuntimeDeps> = {}): PidRuntimeDeps & { clock: number } => {
+    const d: PidRuntimeDeps & { clock: number } = { clock: 0, kill: () => {}, now: () => d.clock, wait: () => new Promise<void>(() => {}), ...over }
+    return d
+  }
+
+  beforeEach(() => { processRows.mockReset() })
 
   it('is alive when pid, startMarker, and executable all match', async () => {
     processRows.mockResolvedValue([row()])
-    await expect(checkPidRuntime(SESSION)).resolves.toEqual({ state: 'alive' })
+    await expect(checkPidRuntime(SESSION, probe())).resolves.toEqual({ state: 'alive' })
   })
 
   it('is gone when the saved pid is no longer in the process table', async () => {
     processRows.mockResolvedValue([row({ pid: 1 })])
-    await expect(checkPidRuntime(SESSION)).resolves.toMatchObject({ state: 'gone' })
+    await expect(checkPidRuntime(SESSION, probe())).resolves.toMatchObject({ state: 'gone' })
   })
 
   it('is gone — not alive — when the pid was recycled by a different process', async () => {
     // Same pid, different start time: the PID-reuse guard.
     processRows.mockResolvedValue([row({ startMarker: 'Tue Aug  4 09:00:00 2026' })])
-    await expect(checkPidRuntime(SESSION)).resolves.toMatchObject({ state: 'gone' })
+    await expect(checkPidRuntime(SESSION, probe())).resolves.toMatchObject({ state: 'gone' })
   })
 
   it('is gone when the executable identity does not match, even with the same pid/startMarker', async () => {
     processRows.mockResolvedValue([row({ executable: 'not-claude' })])
-    await expect(checkPidRuntime(SESSION)).resolves.toMatchObject({ state: 'gone' })
+    await expect(checkPidRuntime(SESSION, probe())).resolves.toMatchObject({ state: 'gone' })
   })
 
   it('is unknown, not gone, when the process table itself could not be read', async () => {
     processRows.mockResolvedValue(null)
-    await expect(checkPidRuntime(SESSION)).resolves.toMatchObject({ state: 'unknown' })
+    await expect(checkPidRuntime(SESSION, probe())).resolves.toMatchObject({ state: 'unknown' })
   })
 
   it('is gone when the session never had a saved process identity', async () => {
     processRows.mockResolvedValue([row()])
-    await expect(checkPidRuntime({ ...SESSION, processIdentity: null })).resolves.toMatchObject({ state: 'gone' })
+    await expect(checkPidRuntime({ ...SESSION, processIdentity: null }, probe())).resolves.toMatchObject({ state: 'gone' })
+  })
+
+  // #5972: under load `ps` passed its 3 s timeout once, the stop read that as "cannot tell", signalled nothing, and the
+  // account switch failed with the old engine still running.
+  it('reads the table again when a read fails, and is alive by the read that answers', async () => {
+    processRows.mockResolvedValueOnce(null).mockResolvedValue([row()])
+    await expect(checkPidRuntime(SESSION, probe())).resolves.toEqual({ state: 'alive' })
+    expect(processRows).toHaveBeenCalledTimes(2)
+  })
+
+  it('lets a stop go on past a slow first read: SIGTERM, then terminated', async () => {
+    let alive = true
+    processRows.mockResolvedValueOnce(null).mockImplementation(async () => alive ? [row()] : [row({ pid: 1 })])
+    const d = deps({
+      checkRuntime: (session) => checkPidRuntime(session, probe()),
+      kill: (pid, signal) => { alive = false; d.kills.push([pid, signal]) },
+    })
+    await expect(terminateDeletedAgent(SESSION, d)).resolves.toBe('terminated')
+    expect(d.kills).toEqual([[4242, 'SIGTERM']])
+  })
+
+  it('is gone without reading the table when the saved pid no longer exists (kill 0: ESRCH)', async () => {
+    processRows.mockResolvedValue([row()])
+    await expect(checkPidRuntime(SESSION, probe({ kill: esrch }))).resolves.toMatchObject({ state: 'gone' })
+    expect(processRows).not.toHaveBeenCalled()
+  })
+
+  it('reads the table when kill 0 is refused (EPERM): a pid that exists is never alive by kill 0 alone', async () => {
+    processRows.mockResolvedValue([row({ startMarker: 'Tue Aug  4 09:00:00 2026' })])
+    const kill = () => { throw Object.assign(new Error('operation not permitted'), { code: 'EPERM' }) }
+    await expect(checkPidRuntime(SESSION, probe({ kill }))).resolves.toMatchObject({ state: 'gone' })
+    expect(processRows).toHaveBeenCalledOnce()
+  })
+
+  it('is still unknown after 3 reads that all fail', async () => {
+    processRows.mockResolvedValue(null)
+    await expect(checkPidRuntime(SESSION, probe())).resolves.toMatchObject({ state: 'unknown' })
+    expect(processRows).toHaveBeenCalledTimes(3)
+  })
+
+  it('is unknown at the 7 s deadline, counted from the first read, when a read never ends', async () => {
+    const waits: number[] = []
+    const d = probe({ wait: async (ms) => { waits.push(ms); d.clock += ms } })
+    processRows.mockImplementationOnce(async () => { d.clock += 3_000; return null }).mockReturnValue(new Promise(() => {}))
+    await expect(checkPidRuntime(SESSION, d)).resolves.toMatchObject({ state: 'unknown' })
+    expect(waits).toEqual([4_000])
+    expect(d.clock).toBe(7_000)
+    expect(processRows).toHaveBeenCalledTimes(2)
+  })
+
+  // Node's kill(pid, 0) on Windows (libuv uv_kill): OpenProcess fails ERROR_INVALID_PARAMETER for a pid nobody holds,
+  // and an exited process reads as not STILL_ACTIVE: both ESRCH. So the same probe runs there.
+  describe('on Windows', () => {
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+    beforeEach(() => { Object.defineProperty(process, 'platform', { ...platform, value: 'win32' }) })
+    afterEach(() => { Object.defineProperty(process, 'platform', platform) })
+
+    it('is gone by kill 0 alone when the pid no longer exists, with no table read', async () => {
+      processRows.mockResolvedValue([row()])
+      await expect(checkPidRuntime(SESSION, probe({ kill: esrch }))).resolves.toMatchObject({ state: 'gone' })
+      expect(processRows).not.toHaveBeenCalled()
+    })
+
+    it('checks a pid that exists in the table', async () => {
+      processRows.mockResolvedValue([row()])
+      await expect(checkPidRuntime(SESSION, probe())).resolves.toEqual({ state: 'alive' })
+      expect(processRows).toHaveBeenCalledOnce()
+    })
   })
 })
