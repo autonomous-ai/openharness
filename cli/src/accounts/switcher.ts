@@ -214,6 +214,10 @@ interface Want { row: AgentView; stop: Stop | null; to: Account | null; by: Swit
 export function createSwitcher(deps: SwitchDeps): {
   /** Whether [to], picked by name, can take the agent now. Null: yes. `until`: when its limit ends. Changes nothing. */
   check(row: AgentView, to: Account, mayEnd: number): Promise<{ why: SwitchWhy; until?: number; commands?: number } | null>
+  /** The conversation of a stopped agent's [row], from [from] into [to], as a switch copies it, in turn with the switches'
+   *  copies. `path`: where its transcript is there; null for one with no conversation. Nothing of the agent is closed, nor its
+   *  record written. */
+  carry(row: AgentView, from: Account, to: Account): Promise<{ path: string | null } | { why: SwitchWhy }>
   /** One switch an agent. While nothing of the agent was closed, a tap takes the place of an agent's ask, and either that of an
    *  automatic one; so does a tap that names another account, of an earlier tap. [to]: for a tap, the account its button named,
    *  which it goes to or nowhere; null for an automatic one, which takes the next. `named`: [to] or nothing, with the reason, and
@@ -274,6 +278,8 @@ export function createSwitcher(deps: SwitchDeps): {
   const hurrying = new Map<string, Promise<'ok' | 'NOT_FOUND'>>()
   let running = false
   let timer: NodeJS.Timeout | undefined
+  /** The copy under way: one at a time, as two at once can share a file (copy.ts). */
+  let copying: Promise<unknown> = Promise.resolve()
 
   function show({ agentId, by }: Pick<SwitchRecord, 'agentId' | 'by'>, state: AccountState | null): void {
     states.delete(agentId)
@@ -618,7 +624,13 @@ export function createSwitcher(deps: SwitchDeps): {
   /** Copies the conversation as it is now. `path`: where its transcript is there. A Claude Code one is there already, as every
    *  account's history is System default's (#5844): the copy finds the same file and writes nothing. One whose history is apart
    *  is no switch. */
-  async function copy(row: AgentView, { from, to, launch }: Way) {
+  function copy(row: AgentView, way: Way) {
+    const done = copying.then(() => copyNow(row, way))
+    copying = done.catch(() => {})
+    return done
+  }
+
+  async function copyNow(row: AgentView, { from, to, launch }: Way) {
     try {
       const files = await filesOf(row, from, to, launch)
       if (row.engine === 'claude' && !await isSameFile(files.transcript.to, files.transcript.from)) {
@@ -1049,6 +1061,17 @@ export function createSwitcher(deps: SwitchDeps): {
       } catch (error) {
         log(`[accounts] ${to.engine} switch not checked · ${errorKind(error)}`)
         return { why: 'busy' }
+      }
+    },
+    async carry(row, from, to) {
+      if (!row.transcriptPath || !row.sessionId) return { path: row.transcriptPath ?? null }
+      try {
+        const copied = await copy(row, { from, to, launch: await deps.env() })
+        // A copy that failed for no reason it names leaves the agent where it was.
+        return copied.ok ? { path: copied.path } : { why: copied.why === 'failed' ? 'unsure' : copied.why }
+      } catch (error) {
+        log(`[accounts] ${row.engine} conversation not carried · ${errorKind(error)}`)
+        return { why: 'unsure' }
       }
     },
     takesNew: async (to) => (await fits(to.id, { key: null, model: null }, to.engine, false)).no,

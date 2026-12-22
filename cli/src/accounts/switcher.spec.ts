@@ -1320,6 +1320,78 @@ describe('the copy and the restart', () => {
   })
 })
 
+// An account taken off takes its stopped agents to System default (services/accounts.ts `remove`, #5895).
+describe("a stopped agent's conversation, carried to another account", () => {
+  /** A stopped Codex agent on account `b`, its rollout there. */
+  async function stoppedCodex(): Promise<{ row: AgentView; path: string }> {
+    await codex()
+    agents.clear()
+    const path = `sessions/2026/12/19/rollout-2026-12-19T10-00-00-${CODEX_ID}.jsonl`, transcriptPath = join(folder('b'), path)
+    mkdirSync(dirname(transcriptPath), { recursive: true })
+    writeFileSync(transcriptPath, codexTurn(NOW - MINUTE))
+    rmSync(join(folder('default', 'codex'), path))
+    const row = { agentId: 'agent-1', engine: 'codex', sessionId: CODEX_ID, transcriptPath, codexHome: folder('b'), registeredAt: 1, active: false } as unknown as AgentView
+    return { row, path }
+  }
+
+  it('Codex: its rollout is copied into System default, and the copy is where it is', async () => {
+    const { row, path } = await stoppedCodex()
+    expect(await switcher.carry(row, account('b', 'codex'), account('default', 'codex'))).toEqual({ path: join(folder('default', 'codex'), path) })
+    expect(readFileSync(join(folder('default', 'codex'), path), 'utf8')).toBe(readFileSync(row.transcriptPath!, 'utf8'))
+    // Carried again, it is the same: nothing is written twice.
+    expect(await switcher.carry(row, account('b', 'codex'), account('default', 'codex'))).toEqual({ path: join(folder('default', 'codex'), path) })
+    expect([restarts, said]).toEqual([[], []])
+  })
+
+  it("Claude Code: its conversation is System default's already, under System default's own folder", async () => {
+    await start('a')
+    const row = { ...agent('agent-2', { on: 'a', n: 2 }), active: false }
+    agents.delete('agent-2')
+    const there = join(folder('default'), 'projects', '-work-app', `${idOf(2)}.jsonl`)
+    expect(await switcher.carry(row, account('a'), account('default'))).toEqual({ path: there })
+    expect(copies()).toBe(1)
+  })
+
+  it('with no conversation has none to carry', async () => {
+    await start('a')
+    const row = { agentId: 'agent-3', engine: 'claude', sessionId: null, transcriptPath: null, claudeHome: folder('a'), active: false } as unknown as AgentView
+    expect(await switcher.carry(row, account('a'), account('default'))).toEqual({ path: null })
+    expect(copies()).toBe(0)
+  })
+
+  it("says why the copy wasn't made, in a switch's words", async () => {
+    const { row } = await stoppedCodex()
+    did.copying = () => ({ ok: false, why: 'disk' })
+    expect(await switcher.carry(row, account('b', 'codex'), account('default', 'codex'))).toEqual({ why: 'disk' })
+    did.copying = () => ({ ok: false, why: 'failed' })
+    expect(await switcher.carry(row, account('b', 'codex'), account('default', 'codex'))).toEqual({ why: 'unsure' })
+    // Its files can't be told, as when System default's folder is gone.
+    did.copying = () => undefined
+    rmSync(folder('default', 'codex'), { recursive: true })
+    expect(await switcher.carry(row, account('b', 'codex'), account('default', 'codex'))).toEqual({ why: 'unsure' })
+    expect(logged).toContain('[accounts] codex conversation not carried · ENOENT')
+  })
+
+  // Two copies at once can share a file, as two forks do their parent (copy.ts).
+  it("waits for a switch's copy under way", async () => {
+    const { row } = await stoppedCodex()
+    let go!: () => void
+    const held = new Promise<void>((resolve) => { go = resolve })
+    await start('a')
+    agent('agent-2', { on: 'default', n: 2 })
+    did.copying = async () => { did.copying = () => undefined; await held }
+    const ended = ask({ row: rowOf('agent-2'), to: account('a') })
+    if ('error' in ended) throw new Error(ended.error)
+    await until(() => copies() === 1)
+    const carried = switcher.carry(row, account('b', 'codex'), account('default', 'codex'))
+    for (let i = 0; i < 20; i++) await new Promise((resolve) => { setImmediate(resolve) })
+    expect(copies()).toBe(1)
+    go()
+    expect(await carried).toMatchObject({ path: expect.any(String) })
+    expect(await passing(ended.ended)).toBe('done')
+  })
+})
+
 describe('a limit menu that Claude Code draws after the tap', () => {
   const MENU: Look = { state: 'asks', dialog: null, commands: 0 }
 
