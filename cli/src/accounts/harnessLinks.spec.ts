@@ -173,13 +173,16 @@ it.each<[string, () => string]>([
   expect({ sd: files(sd), mine: links(aside), to: links(to) }).toEqual(before)
 })
 
-it('the entry bound stops before any unlink', async () => {
+// Read in pieces: a folder of more entries than the bound is not read whole before anything goes.
+it('the entry bound: a call unlinks up to it, and the next finishes', async () => {
   linkAsHarness(mine)
-  const [behind, written] = [files(sd), links(mine)]
+  const behind = files(sd)
   HARNESS_LINKS_LIMITS.entries = 2
 
   expect(await unlinkHarnessLinks(mine, sd).then(() => null, codeOf)).toBe('TOO_MANY_ENTRIES')
+  expect(readdirSync(mine)).toHaveLength(1)
+  expect(await unlinkHarnessLinks(mine, sd)).toEqual({ unlinked: 1 })
 
-  expect(links(mine)).toEqual(written)
+  expect(readdirSync(mine)).toEqual([])
   expect(files(sd)).toEqual(behind)
 })

@@ -224,6 +224,16 @@ describe('removeFolder', () => {
     expect(gone(home)).toBe(true)
   })
 
+  // Read in pieces: a folder of more entries than the bound is not read whole before anything goes.
+  it('one folder past the entry bound: a walk removes up to it, and the next finishes', async () => {
+    for (let n = 0; n < 8; n++) put(join(home, `${n}.json`), '{}\n')
+    REMOVAL_LIMITS.entries = 5
+    await expect(removeFolder('claude', home, sd)).rejects.toMatchObject({ code: 'TOO_MANY_ENTRIES' })
+    expect(readdirSync(home)).toHaveLength(3)
+    expect(await removeFolder('claude', home, sd)).toEqual({ unlinked: 0, kept: 0 })
+    expect(gone(home)).toBe(true)
+  })
+
   it('a takeAway cut short is still one being added', async () => {
     put(join(home, '.harness-adding'), '')
     for (const name of ['a.json', 'b.json', 'c.json']) put(join(home, name), '{}\n')
