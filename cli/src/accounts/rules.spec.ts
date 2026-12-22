@@ -395,6 +395,23 @@ describe('the next account', () => {
     it('with only ones at 1% left: none, and the first reset is of those at a limit', () => {
       expect(next([folder('a'), folder('b', [five(99)])], [cooldownOf(fiveHourStop, 'a')])).toEqual({ account: 'a', until: NOW + 3 * HOUR })
     })
+
+    // The first reset is when the row looks again: one waiting on its own week would sit for days while another account's
+    // last 1% comes back within the hour.
+    it('with only ones at 1% left, the first reset is one\'s getting more than 1% back, where that comes sooner', () => {
+      const spent = [cooldownOf(weeklyStop, 'a')]
+      expect(next([folder('a'), folder('b', [five(99.5, NOW, NOW + HOUR), week(10)])], spent)).toEqual({ account: 'b', until: NOW + HOUR })
+      // Each window down to its last 1% has to reset.
+      expect(next([folder('a'), folder('b', [five(99.5, NOW, NOW + HOUR), week(99, NOW, NOW + 2 * DAY)])], spent))
+        .toEqual({ account: 'b', until: NOW + 2 * DAY })
+      // A model's week only for an agent on that model.
+      const opus = [folder('a'), folder('b', [five(40), week(10), model('Opus', 99.5)])], longer = [{ ...spent[0]!, until: NOW + 6 * DAY }]
+      expect(next(opus, longer, { key: 'a', model: 'claude-opus-5-5' })).toEqual({ account: 'b', until: NOW + 4 * DAY })
+      expect(next(opus, longer, { key: 'a', model: 'claude-sonnet-5-5' })).toBe('b')
+      // A paused one is never waited on.
+      expect(next([folder('a'), folder('b', [five(99.5, NOW, NOW + HOUR)])], spent, from, new Set(['b'])))
+        .toEqual({ account: 'a', until: NOW + 4 * DAY })
+    })
   })
 })
 
