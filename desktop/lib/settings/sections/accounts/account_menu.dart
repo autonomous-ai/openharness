@@ -133,13 +133,92 @@ Future<void> showRemoveAccount(
   builder: (_) => _Confirm(
     title: removeTitle(account),
     computer: computer.name,
-    line: kRemoveLine,
+    line: removeLine(account),
     action: kRemove,
     working: kRemoving,
     danger: true,
     run: () => accounts.remove(computer.id, account),
+    refused: _Held(accounts: accounts, computer: computer, account: account),
   ),
 );
+
+/// The agents that held [account] as its removal was refused (#5895), each with what stands in the way and a Switch to
+/// System default, the pane's own: it ends no background command, and waits for a turn that runs. Its row says the rest;
+/// Remove is pressed again once they are off it.
+class _Held extends StatefulWidget {
+  const _Held({
+    required this.accounts,
+    required this.computer,
+    required this.account,
+  });
+
+  final AccountsController accounts;
+  final AccountsComputer computer;
+  final EngineAccount account;
+
+  @override
+  State<_Held> createState() => _HeldState();
+}
+
+class _HeldState extends State<_Held> {
+  /// What came of each Switch pressed: null while it is asked.
+  final _pressed = <String, HeldSwitch?>{};
+
+  Future<void> _switch(String agentId) async {
+    setState(() => _pressed[agentId] = null);
+    final came = await widget.accounts.switchHeld(
+      widget.computer.id,
+      widget.account,
+      agentId,
+    );
+    if (mounted) setState(() => _pressed[agentId] = came);
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: widget.accounts,
+    builder: (context, _) {
+      final held = widget.accounts.held(widget.computer.id, widget.account.id);
+      // A new refusal is a new list: what was pressed before says nothing of it.
+      _pressed.removeWhere((id, _) => !held.any((each) => each.agentId == id));
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [for (final agent in held) _row(context, agent)],
+      );
+    },
+  );
+
+  Widget _row(BuildContext context, HeldAgent agent) {
+    final pressed = _pressed.containsKey(agent.agentId);
+    final came = _pressed[agent.agentId];
+    // Asked, or on its way: its row says the rest.
+    final switching = pressed && came?.error == null && came?.said == null;
+    final line =
+        came?.error ??
+        heldLine(
+          came?.said ?? agent.said,
+          widget.account,
+          (id) => widget.accounts.agentName(widget.computer.id, id),
+          now: DateTime.now(),
+          h24: MediaQuery.alwaysUse24HourFormatOf(context),
+        );
+    return Padding(
+      padding: const EdgeInsets.only(top: DesktopChrome.controlGap),
+      child: Row(
+        children: [
+          Expanded(child: Text(line, style: DesktopChrome.text(size: 13))),
+          if (agent.switches)
+            switching
+                ? Text(kSwitching, style: DesktopChrome.metadata())
+                : TextButton(
+                    onPressed: () => unawaited(_switch(agent.agentId)),
+                    child: const Text(kSwitch),
+                  ),
+        ],
+      ),
+    );
+  }
+}
 
 /// Whether to sign in to [account] all the same, as Codex signs it out first.
 Future<bool> confirmSignsOut(
@@ -301,9 +380,13 @@ class _Confirm extends StatefulWidget {
     this.working,
     this.danger = false,
     this.run,
+    this.refused,
   });
 
   final String title, computer, line, action;
+
+  /// Drawn under a refusal of [run].
+  final Widget? refused;
 
   /// What it says while [run] goes on, which it does when the dialog is closed.
   final String? working;
@@ -378,14 +461,20 @@ class _ConfirmState extends State<_Confirm> {
         ),
       ),
       footer: switch (_error ?? (_running ? widget.working : null)) {
-        final said? => Semantics(
-          liveRegion: true,
-          child: DesktopPromptMessage(
-            said,
-            color: _error == null
-                ? DesktopChrome.muted
-                : Theme.of(context).colorScheme.error,
-          ),
+        final said? => Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Semantics(
+              liveRegion: true,
+              child: DesktopPromptMessage(
+                said,
+                color: _error == null
+                    ? DesktopChrome.muted
+                    : Theme.of(context).colorScheme.error,
+              ),
+            ),
+            if (_error != null) ?widget.refused,
+          ],
         ),
         null => null,
       },
