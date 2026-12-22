@@ -251,10 +251,19 @@ describe.each(['here', 'on another machine'])('a harness %s', (where) => {
     bob.service.instead = (ask) => silent(ask) ? new Promise(() => {}) : null
     const its = await wait(p, { 10_000: () => { bob.idles('bob') } })
     expect([its.code, its.out[0], its.err]).toEqual([EXIT.failed, `bob: idle · read it: harness show${p.option} bob`,
-      [`bob: its machine did not say in 10 s whether it is at a usage limit; read it: harness show${p.option} bob`]])
+      [`bob: its machine did not say whether it is at a usage limit; read it: harness show${p.option} bob`]])
     const q = place(where)
     q.bob.service.instead = bob.service.instead
     expect(waited(await wait(q, { 10_000: () => { q.bob.idles('bob') } }, '--json'))).toMatchObject({ state: 'idle', accountUnknown: true })
+  })
+
+  it('whose limit was told before its machine stopped answering: it ends on that limit, in --json too, and says no answer came (#5964)', async () => {
+    const hangs = (p: Place) => () => { stops(p)(); p.bob.service.instead = () => new Promise(() => {}) }
+    const p = place(where), text = await wait(p, { 10_000: hangs(p) })
+    expect([text.code, text.out[0], text.err]).toEqual([EXIT.needsInput, 'bob: needs the person · at its 5-hour limit on Personal, resets 3:45 pm',
+      [`bob: its machine did not say whether it is at a usage limit; read it: harness show${p.option} bob`]])
+    const q = place(where), json = waited(await wait(q, { 10_000: hangs(q) }, '--json'))
+    expect(json).toMatchObject({ state: 'needs-input', accountUnknown: true, account: 'Personal', limit: { window: '5h', resetsAt: ISO, next: 'Work' } })
   })
 
   it('ends a wait for any while another still works', async () => {
@@ -524,6 +533,18 @@ describe.each(['here', 'on another machine'])('a harness %s', (where) => {
     expect([ended, stopped]).toEqual([EXIT.stopped, ['bob: stopped']])
   })
 
+  it('whose accounts service stops answering while the switch waits, and that works again until the wait times out: no word of an answer it did not end on (#5964)', async () => {
+    // Its idle look found no answer and was held back for the switch the first ask told, then it worked again: that look is not how
+    // it ended.
+    const p = place(where)
+    p.bob.service.tell('bob', null, waits)
+    const its = await wait(p, {
+      5_000: () => { p.bob.service.instead = () => new Promise(() => {}); p.bob.service.close() },
+      10_000: () => { p.bob.idles('bob', 'Done.') }, 18_000: () => { p.bob.works('bob', 'and this') },
+    }, '--timeout', '40s', '--json')
+    expect([its.code, its.err, waited(its).state, waited(its).accountUnknown]).toEqual([EXIT.timeout, [], 'timeout', undefined])
+  })
+
   it('whose accounts service is back with the switch still waiting: the switch is heard of', async () => {
     const [code, out, said] = await bothSay(({ bob }) => ({
       5_000: () => { bob.service.instead = () => ({ error: 'SERVICE_UNAVAILABLE' }); bob.service.close() },
@@ -655,7 +676,7 @@ describe.each(['here', 'on another machine'])('a harness %s', (where) => {
       const stopped = await wait(p, { 10_000: () => { stops(p)(); p.bob.turns.set('bob', { ask: 'fix it', answer: 'Limit.' }) } }, ...json)
       const read = `harness show ${p.office ? '--machine office ' : ''}bob`
       expect([stopped.code, stopped.err]).toEqual(isAnswered ? [EXIT.ok, []]
-        : [EXIT.failed, [`bob: its machine did not say in 10 s whether it is at a usage limit; read it: ${read}`]])
+        : [EXIT.failed, [`bob: its machine did not say whether it is at a usage limit; read it: ${read}`]])
       const unknown = isAnswered ? {} : { accountUnknown: true }
       if (json.length) expect(JSON.parse(stopped.out.join('\n'))).toEqual({ harnesses: [{ name: 'bob', id: 'bob', state: 'idle', ...unknown, next: [{ run: read, when: 'to read its answer' }] }] })
       else expect(stopped.out).toEqual([`bob: idle · read it: ${read}`])
