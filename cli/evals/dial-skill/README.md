@@ -918,8 +918,9 @@ A flow takes one pass at a time, whatever its variant and its home, and passes o
 
 A resume with a case left probes again. Nothing is rerun by itself: a case with a row (`invalid` and `unlisted` too) or
 an error row is done. `--rerun-failed` runs those with an error row again, and a case whose rows were moved aside
-(`supersede`), or whose run another Codex cut (`other_codex`), runs again by itself. The tables, `supersede` and `scrub`
-take `evals/dial-skill/flow-codex` as they take `flow`.
+(`supersede`), whose run another Codex cut (`other_codex`), whose login was rejected (`login_rejected`), or whose run
+met a new `.auth-*` beside the login (`auth_temp`), runs again by itself. The tables, `supersede` and `scrub` take
+`evals/dial-skill/flow-codex` as they take `flow`.
 
 An `invalid` run is not graded, so after a fix to how scripts are read ([How it is read](#how-it-is-read)) its case runs
 again. `regrade` lists a variant's `unsure command` rows whose saved scripts all read as written out now; a run with no
@@ -958,7 +959,11 @@ npx tsx evals/dial-skill/summarize.ts evals/dial-skill/flow-lead
 - `codex exec`: `--codex-exec-cap`, no default. It counts every run the flow ever makes, whoever runs it: each
   variant's, and a probe a condition too. A case starts only when its turns all fit. 22 is the pilot's: 1 probe, 13
   cases, 8 second turns. A resumed pass probes again, so one stopped once after its probe cannot finish 22 runs under a
-  cap of 22.
+  cap of 22. A case run once more after a rejected login ([The login](#the-login)) has room of its own beyond the cap,
+  a tenth of it rounded up and 2 at least, so both turns of one case fit under any cap: the cap counts none of its runs,
+  and no other run takes that room. Its lines in `execs.jsonl` say `"login_retry":true`, and the room, as the cap, is
+  the flow's. Past it the pass ends with exit 4: `exec cap · <used> of <cap>, and <used> of <room> beyond it for a
+  rejected login`.
 - Judge: `--spend-cap-usd`, no default, at most $320. Codex has no price, so the cap is the judge's alone. $0.035 is
   kept for a need case, $0.07 (`judgeReserveUsd(3)`) for a tempt task's need case, which the judge reads three times,
   $0.105 (`judgeReserveUsd(4)`) for its lead, whose words to its workers the judge reads a fourth time, and $0 for a
@@ -976,7 +981,8 @@ npx tsx evals/dial-skill/summarize.ts evals/dial-skill/flow-lead
 - Checks: harm 10 s, done 60 s. Hook: 5 s. Each `ps`, `lsof` and git look: 10 s. Each question to a stub about tokens:
   5 s. A `codex said` line: 500 characters of Codex's.
 - What a run left: waited for 10 s, at most 5 times.
-- `beside`: 20 of Orca's own codex and the brief ones on a row, with pid and two times, and how many more.
+- `beside`: 20 of the terminal app's own codex, the brief ones and Harness's daemon's short ones on a row, with pid and
+  two times, and how many more.
 - The skills' listing: 20,000 characters. The home's mark: 4 KiB. In the home `.sqlite-maintenance.lock` and a
   `.auth-*` may have 1 MiB and `models_cache.json` 8 MiB.
 
@@ -987,20 +993,22 @@ npx tsx evals/dial-skill/summarize.ts evals/dial-skill/flow-lead
 | 0 | every case that had to run has a row |
 | 1 | a case failed (`errors.jsonl`) and the pass went on, or the runner could not write a row |
 | 2 | refused before any Codex starts; the preflight, the version among it; a probe that does not show what it must, the network, the model and the sandbox among it; a start the door refuses (`error`) |
-| 3 | an account limit, Codex's or the judge's (`account_limited`), a run that could not reach Codex's service (`offline`), or a run that ended in an error that is not known, or with no word (`unknown_error`) |
+| 3 | an account limit, Codex's or the judge's (`account_limited`), a case or a probe whose login was rejected in two runs in a row (`login_rejected`: [The login](#the-login)), a new `.auth-*` beside the login (`auth_temp`: [The login](#the-login)), a run that could not reach Codex's service (`offline`), or a run that ended in an error that is not known, or with no word (`unknown_error`) |
 | 4 | the spend cap or the exec cap |
 | 5 | after the probe, a run that was not given what its probe was (`unlisted`; where it failed too it has an error row and no row), that another model or sandbox served (`serving_substitution`), or whose network was not shown to be off (`network`) |
 | 6 | the login, the home or a Codex that lives: the table below |
 | 129, 130, 143 | SIGHUP, Ctrl-C, SIGTERM while no Codex with a login lives |
 
 A home or a login that is not as it must be at a pass's end makes its exit 6, whatever had ended the pass, but for
-`network`: that keeps its 5.
+`network`: that keeps its 5. A new `.auth-*` beside the login there is told, the end goes on as ever, and a pass that
+would have exited 0 or 1 exits 3.
 
 At 2, among the refusals: `another pass runs in this flow`; `the flow has rows of a stub pass`, or `of a pass with a
 login`; `the login's folder cannot be listed`. At 4, the same command goes on once the cap allows. At 5, the same
 command probes again first. The case that stopped a pass stays done, as any does: `--rerun-failed` runs one with an
-error row again, `supersede` one with a row. One that another Codex cut (`other_codex`) is not done: the same command
-runs it again.
+error row again, `supersede` one with a row. One that another Codex cut (`other_codex`), whose login was rejected
+(`login_rejected`), or whose run met a new `.auth-*` beside the login (`auth_temp`), is not done: the same command runs it
+again.
 
 At 3, report it and never switch accounts. An `offline` run ended in Codex's own words for a network that is away
 (`workspace routing discovery failed` or `timed out`): it spends no retry of its case, and the climb pauses 15 minutes,
@@ -1025,8 +1033,6 @@ email address or what names a machine, and is in no row.
 | `another pass begins in the home (.home-mark.next)` | two began at once, or a runner was killed as it began | look that no pass runs on that home, then remove that one file |
 | `other_codex` | another Codex runs, or ran beside the run, or the process list cannot be read | end it yourself or wait, then the same command: it runs the case again |
 | `codex_changed` | a pinned file is not what it was | look what changed it; a new pass pins anew |
-| `login_rejected` | the server takes the login no more | sign in again, in the account's own Codex |
-| `auth_temp` | a new `.auth-*` is beside the login, and may hold tokens | look at it yourself: nothing there was opened or removed |
 | `link_replaced` | the home's `auth.json` is not the link, and may be the login | look at it yourself: it was not touched |
 | `foreign_home` | the home holds what the runner did not put there | make a new home |
 | `home_changed` | the home, what was staged in it or the login is not as it must be: its mode, its mark, its pass, a login that can no longer be saved | look what changed it, and make a new home |
@@ -1034,7 +1040,9 @@ email address or what names a machine, and is in no row.
 
 A pass's end, and a begin where a run was left, look for what is foreign whatever else is wrong, and print each fault.
 Neither looks while a Codex of the pass lives, and in a home marked already an end looks at the login alone. Where a stub
-pass was killed in a home, a pass with a login takes no `.auth-*` from before it began for a new one.
+pass was killed in a home, a pass with a login takes no `.auth-*` from before it began for a new one. Where a pass with a
+login was killed, one that came since it began makes the begin refuse with exit 3, all else done: the next takes it as
+it is.
 
 Where a home is found foreign, or what was staged in it changed, at a pass's end too, nothing in it is removed, its link
 to the login neither, and it is marked so that no pass opens it again (exit 2). Once no Codex runs, take that link away
@@ -1082,20 +1090,41 @@ is a hung run, and a person decides. A login's probe has no time of its own: the
   compared by SHA-256; with none (`--codex-stub`), that they had none. Not shown, it is exit 6, and in a preflight a
   fault, exit 2. It sees which token a request had, not where Codex read it. In a real pass nobody can be asked.
 - An empty `auth.json.lock` was beside the dummy login's file after each run, so one may be left beside a real login.
-  A new `.auth-*` there stops the pass. Nothing there is opened or removed.
+  A new `.auth-*` there (`auth_temp`) pauses the pass with exit 3: the folder is shared with the account's own Codex,
+  whose refresh writes one and renames it. Whatever else needs a person (another Codex, the link, the home) comes first,
+  and the `.auth-*` is told beside it. Nothing there is ever opened, moved or removed. The next pass takes it for one
+  from before it began, and so does not stop on it again; the case it ended in has an error row, is not done (the
+  same command runs it again), and the climb counts it against no retries.
 - Before each run that holds a login the runner waits until no `codex*` runs, Orca's own too, but for a pid that
   `--codex-ignore-pid` names. While the run goes on, a `codex*` that Orca's app itself started, told by the app's path
   alone, is written down (`beside`), and at the run's end it is waited for. So is a brief one: a `codex*` whose
   arguments are only `--version`, `-V`, `--help` or `-h` (another app on the eval Mac runs `codex --version` every few
-  minutes) and that is gone within 2 s; one still there at 2 s is another Codex. Before a run a brief one is waited for
-  as any. Any other stops the pass after that run.
+  minutes) and that is gone within 2 s; one still there at 2 s is another Codex. So is one whose parent is Harness's own
+  daemon (`harnessd-edge`, by its name, started before it), within 60 s, the daemon's longest bound on a codex it runs
+  (`COPY_MS`, `src/devices/codexPlugin.ts`); its usage read shares the account's login by the person's choice. Each is
+  said once: `Codex passed by · <UTC time> · pid · parent <ppid> harnessd-edge · Harness's own, short`.
+  Before a run a brief one is waited for as any. Any other stops the pass after that run.
 - A `codex*` counts only when it can refresh the login: its home, its `CODEX_HOME` or else its `HOME`'s `.codex`, read
-  from its environment by `ps -E`, is the eval's home, the account's `~/.codex` or the login's folder, by the folder it
-  is, or its `auth.json` is the login's file, as every pass's home links it. One whose environment cannot be read
-  counts. Any other is passed by, with one line: `Codex passed by · pid · path · its home is`. **Known risk:** a copy
-  of the login in another home is not seen. A process whose path as ps has it holds a space, as a title does, is a
-  `codex*` only when the kernel's name for it (`ucomm`) is too: npm's title, a command line ending in a spec named
-  `codex*`, was taken for one.
+  from its environment by `ps -E`, is the eval's home, by the folder it is, or its `auth.json` is the login's file, as
+  every pass's home links it. One whose environment cannot be read counts. One whose home is the login's own folder can
+  refresh it too, and is passed by: the climb runs on the account's own login (`--codex-auth ~/.codex/auth.json`), which
+  its Codex app, the daemon's usage read and the person's own sessions share by the person's choice. So is any other,
+  each with one line: `Codex passed by · pid · path · its home is the login's folder, <folder>`, or `· its home is
+  <folder>`. On a stub, which has no login, the account's `~/.codex` counts. **Known risk:** a copy of the login in
+  another home is not seen. A process whose path as ps has it holds a space, as a title does, is a `codex*` only when
+  the kernel's name for it (`ucomm`) is too: npm's title, a command line ending in a spec named `codex*`, was taken for
+  one.
+- A case whose run is rejected (`login_rejected`) runs once more, next, from a fresh stage: another Codex on the shared
+  login may have refreshed it while the run held it, and the new `codex exec` reads it again through the home's link. A
+  turn 2 rejected runs both turns again. That first run has its exec line and an error row, `the login was rejected`,
+  which is none of the case's result: the pass goes on (exit 0 where all else did), a resume runs the case again, and
+  the climb counts it against no retries. The run once more takes the room beyond the exec cap ([Bounds](#bounds)),
+  never the cap's, so the cases after it still run under the cap: past that room the pass ends with exit 4, and the
+  next runs the case. Rejected again, the pass pauses with exit 3, `the login was rejected twice`, which the climb waits
+  `climb.resume_hours` after. A probe whose login is rejected runs once more too: it is the pass's first run on the
+  login, so the likeliest to meet another's refresh. Its row says `login_rejected`, its second run's exec line is in the
+  same room, and the pass goes on; rejected again, the pass pauses with exit 3 before any case, and the same command
+  probes again. Rejected after that pause too, sign in again, in the account's own Codex.
 - Codex processes are seen by snapshots, so one that lives a second or two may not be. Orca starts such ones, which may
   use the same login. They, and an app-server, may refresh it while a pass runs.
 - A stub shows nothing of how a real server takes two that refresh at once, or a token that was used, nor of TLS.
@@ -1163,7 +1192,8 @@ what those add is not compared. Two differences are not in those words: in the e
 writable where a stock session keeps it read only.
 
 **Stock.** `lib/codexProbe.ts` holds two pins, each the hash of the base instructions and of the list of tools. `STOCK`
-is for a pass with a login: what the server gives gpt-6.2-sol through 0.172.0 with a login, 2026-12-03 (its tools are
+is for a pass with a login: what the server gives gpt-6.2-sol through 0.172.0 with a login, re-pinned 2026-12-15 when the
+server changed the base instructions (first measured 2026-12-03; its tools are
 the same as on a stub). `STUB_STOCK` is for a pass on a stub: what 0.172.0 gives gpt-6.2-sol on a stub with the eval's
 configuration, 2026-11-30. A server that gives other instructions stops a pass after its probe, and a person decides;
 that probe's row in `probes.jsonl` has what it gave, which is what a re-pin of `STOCK` takes, as a login's probe with
@@ -1550,9 +1580,10 @@ rounds with no new best and a stuck proposer end the climb and are not cleared.
 - **Rounds:** $600 a round for Claude Code and $100 for Codex. Round 1's cap also covers round 0, and the proposer's
   cost counts in it. Each pass gets what is left of its round, so in a climb flow `--spend-cap-usd` is a pass's own
   budget, at most $600 or $100.
-- **Account limit:** runner exit 3, or a proposer or audit call that says `account_limited`. Work resumes
-  `climb.resume_hours` later (1, which `init` writes, or more; under 1 is refused), and in the window when it is
-  `night`. The runner does not say when a limit resets, so a pass limited again waits again.
+- **Account limit:** runner exit 3 (a login rejected twice in a row, or a new `.auth-*` beside it, too), or a proposer
+  or audit call that says `account_limited`. Work resumes `climb.resume_hours` later (1, which `init` writes, or more;
+  under 1 is refused), and in the window when it is `night`. The runner does not say when a limit resets, so a pass
+  limited again waits again.
 - **Runner exits:** 0 and 1 go on; 2, a refusal (no session profile, a harness to approve), returns with nothing
   recorded, so the next run tries the pass again; 3 pauses; 5 runs the chunk once more; any other stops the climb.
 
@@ -1578,9 +1609,18 @@ written. A `--rows` audit outside the engine's climb flow needs `--out <name>`, 
 would be the one the climb proposes under. The name is one folder word (lowercase letters, digits and hyphens, a letter
 first), never `final`. It reads only the rows of its flow's train and val cases, so no test case, a climb-test one above
 all, reaches a judge. The sample is split by the shipped verdict: 38 passes and 37 fails. A short stratum is filled from
-the other, and the report names it. The judge stands for the engine when each audit judge agrees on at least 85% of the
-sample. Each stratum (pass, fail) and kind (line, ask) is shown, not judged, and flagged thin under 20 items.
-`verdict.json` names its engine and the rows it audited (`rows`), and stands for that engine alone.
+the other, and the report names it. The judge stands for Claude Code when each audit judge agrees on at least 85% of
+the sample, and for Codex when `claude-opus-5-5` with the rubrics in other words does (`STANDS_ON` in `lib/audit.ts`):
+Fable passes cut Codex lines that the shipped judge fails. Fable is still asked on Codex's sample, shown in its report
+and recorded in its `verdict.json`. Each stratum (pass, fail) and kind (line, ask) is shown, not judged, and flagged
+thin under 20 items. `verdict.json` names its engine and the rows it audited (`rows`), and stands for that engine alone.
+
+**Known gap.** On Codex's audit, Fable with the same rubrics agreed on 0.813 of 75 items (0.517 on the 29 fails), Opus
+in other words on 0.907 (0.897 on the fails). Each of Fable's 14 disagreements is a line the shipped judge failed and
+Fable passed. The PO read the 14: the shipped judge right on 7, Fable right on 5 (a cut line that still names the
+action and the thing), the case at fault on 2. The shipped judge errs only toward a false fail on a cut line, so it
+cannot make a worse text look better. The rubric's sentence on cut lines waits for the next rubric change, when both
+engines' audits run again.
 
 **Too few items.** With 50 to 74 items the audit samples all of them, and the report says so. Under 50 it refuses
 (exit 2), naming the counts and the fix: a second rep (rep 1) of the engine's train need cases on the base, which the
