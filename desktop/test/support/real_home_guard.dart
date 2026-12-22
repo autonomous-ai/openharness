@@ -58,7 +58,8 @@ base class RealHomeGuard extends IOOverrides {
     final full = p.normalize(p.absolute(path));
     bool inside(String root) => p.equals(root, full) || p.isWithin(root, full);
     // A file with its siblings named after it: SQLite's `-wal`, `-shm` and `-journal`, an atomic
-    // write's temp file. Windows names a file in any case.
+    // write's temp file, hidden or not (HarnessFileStore's `.<name>.<pid>_<time>.tmp`). Windows
+    // names a file in any case.
     String named(String path) =>
         Platform.isWindows ? p.basename(path).toLowerCase() : p.basename(path);
     // Folder by folder, so what one needs never lets another through.
@@ -66,7 +67,8 @@ base class RealHomeGuard extends IOOverrides {
         _files.any(
           (file) =>
               p.equals(p.dirname(file), p.dirname(full)) &&
-              named(full).startsWith(named(file)),
+              (named(full).startsWith(named(file)) ||
+                  named(full).startsWith('.${named(file)}')),
         ) ||
         _folders.any(
           (folder) =>
