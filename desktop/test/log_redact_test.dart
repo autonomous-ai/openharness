@@ -143,12 +143,49 @@ void main() {
       redactValue({
         'error': 'could not read zebra-orchard',
         'status': 'waiting on zebra-orchard',
-        'code': 'NOT_FOUND',
         'type': 'agent_create_result',
       }),
-      '{error: <28 chars>, status: <24 chars>, code: NOT_FOUND, '
-      'type: agent_create_result}',
+      '{error: <28 chars>, status: <24 chars>, type: agent_create_result}',
     );
+  });
+
+  // A sign-in's codes and its redirect (#5910): none is shown, whatever its
+  // type. A state, an address and an account are shown as any field is.
+  test('a sign-in\'s values are redacted at any depth', () {
+    expect(
+      redactValue({
+        'code': 'K7QX9M2P',
+        'reply': {
+          'callback': 'http://localhost:54545/callback',
+          'userCode': 'WXYZ-K7QP',
+          'codeUrl': 'https://sign-in.example/code',
+          'user_code': 'WXYZ-K7QP',
+          'device_code': 'K7QX9M2P',
+          'state': 'page',
+          'url': 'https://sign-in.example/authorize',
+          'account': {'engine': 'claude', 'id': 'acct-7f3k9q'},
+        },
+      }),
+      '{code: <redacted>, reply: {callback: <redacted>, userCode: <redacted>, '
+      'codeUrl: <redacted>, user_code: <redacted>, device_code: <redacted>, '
+      'state: <4 chars>, url: <33 chars>, '
+      'account: {engine: claude, id: acct-7f3k9q}}}',
+    );
+  });
+
+  test('a Harness error code under code is shown in a frame', () {
+    expect(
+      redactValue({
+        'code': 'NOT_FOUND',
+        'failure': {'code': 'TERMINAL_OPEN_FAILED', 'detail': 'no pane'},
+        'userCode': 'NOT_FOUND',
+        'user_code': 'TERMINAL_OPEN_FAILED',
+      }),
+      '{code: NOT_FOUND, failure: {code: TERMINAL_OPEN_FAILED, '
+      'detail: <7 chars>}, userCode: <redacted>, user_code: <redacted>}',
+    );
+    expect(redactValue({'code': 'K7QX9M2P'}), '{code: <redacted>}');
+    expect(redactValue({'code': 'not_found'}), '{code: <redacted>}');
   });
 
   test('an action is shown when it is a token', () {

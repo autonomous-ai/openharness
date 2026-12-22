@@ -24,6 +24,7 @@ import 'package:harness/state/app_state.dart';
 import 'package:harness/ws/ws_conn.dart';
 
 import 'support/capture.dart';
+import 'support/real_home_guard.dart';
 
 typedef _Json = Map<String, dynamic>;
 
@@ -47,8 +48,8 @@ const _codexPage = <String, dynamic>{
 };
 const _checking = <String, dynamic>{'state': 'checking'};
 
-/// No port of this computer is opened by a test.
-final class _NoPort extends IOOverrides {
+/// No port of this computer is opened by a test. A [RealHomeGuard], so the real home stays guarded.
+final class _NoPort extends RealHomeGuard {
   @override
   Future<ServerSocket> serverSocketBind(
     dynamic address,
@@ -403,8 +404,12 @@ class _Desk {
 
 void main() {
   setUpAll(() => loadCaptureFonts(_captureDir));
-  setUp(() => IOOverrides.global = _NoPort());
-  tearDown(() => IOOverrides.global = null);
+  setUp(() {
+    // Put back, not cleared: the guard flutter_test_config installed is the one before it.
+    final before = IOOverrides.current;
+    IOOverrides.global = _NoPort();
+    addTearDown(() => IOOverrides.global = before);
+  });
 
   /// [body] on this computer, and on another.
   void both(

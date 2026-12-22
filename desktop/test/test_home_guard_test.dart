@@ -1,0 +1,212 @@
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:harness/core/harness_file_store.dart';
+import 'package:harness/core/home_dir.dart';
+import 'package:harness/core/test_run.dart';
+import 'package:path/path.dart' as p;
+
+import 'support/real_home_guard.dart';
+import 'support/test_home.dart';
+
+/// The home of whoever runs the tests: the process's own, not the one each test file gets.
+final String _realHome = homeDir(environment: Platform.environment);
+
+/// A store's folder that answers nothing but its path: were the store to touch it, the test
+/// fails on the touch instead of the person's state being read or written (#5923).
+final class _Untouchable implements Directory {
+  @override
+  final String path;
+
+  _Untouchable(this.path);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw UnimplementedError('touched ${invocation.memberName}');
+}
+
+void main() {
+  test(
+    'a test file has a home of its own, and the shared store lives in it',
+    () {
+      expect(p.equals(homeDir(), _realHome), isFalse);
+      expect(
+        p.isWithin(homeDir(), HarnessFileStore.shared.directory.path),
+        isTrue,
+      );
+    },
+  );
+
+  test('nothing in the real home can be made', () {
+    final state = p.join(_realHome, '.harness', 'desktop-app-v2', 'state.json');
+    final refused = throwsA(
+      isA<StateError>().having((e) => e.message, 'message', contains(state)),
+    );
+    expect(() => File(state), refused);
+    expect(() => Directory(state), refused);
+    expect(() => Link(state), refused);
+    expect(expectNothingRefused, throwsA(isA<TestFailure>()));
+  });
+
+  test('a refusal the code catches fails the test all the same', () {
+    final id = p.join(_realHome, '.harness', 'computer-id');
+    try {
+      File(id);
+    } on StateError {
+      // What a read that falls back to nothing does with it.
+    }
+    expect(
+      expectNothingRefused,
+      throwsA(
+        isA<TestFailure>().having((e) => e.message, 'message', contains(id)),
+      ),
+    );
+    // Told once: the next test starts with nothing refused.
+    expect(expectNothingRefused, returnsNormally);
+  });
+
+  test('a store in the real home refuses under flutter test', () async {
+    final store = HarnessFileStore(
+      directory: _Untouchable(p.join(_realHome, '.harness', 'desktop-app-v2')),
+    );
+    await expectLater(() => store.read('k'), throwsA(isA<StateError>()));
+  });
+
+  group('a temp folder that holds the real home lets none of it through', () {
+    final state = p.join(_realHome, '.harness', 'desktop-app-v2');
+
+    /// [body] where the temp folder is the real home's parent, as with a HOME under TMPDIR.
+    Future<void> homeInTemp(Future<void> Function() body) =>
+        IOOverrides.runZoned(
+          body,
+          getSystemTempDirectory: () => _Untouchable(p.dirname(_realHome)),
+        );
+
+    test(
+      'to the guard',
+      () => homeInTemp(() async {
+        expect(() => RealHomeGuard().createFile(state), throwsStateError);
+        expect(expectNothingRefused, throwsA(isA<TestFailure>()));
+      }),
+    );
+
+    test(
+      'to a store',
+      () => homeInTemp(() async {
+        final store = HarnessFileStore(directory: _Untouchable(state));
+        await expectLater(() => store.read('k'), throwsStateError);
+      }),
+    );
+  });
+
+  group('a folder of the person\'s kept off the home is guarded too', () {
+    // Stand-ins for the person's folders: only their paths are used, nothing is made in them.
+    final person = p.join(Directory.systemTemp.path, 'person');
+    final environment = {
+      'HOME': p.join(person, 'home'),
+      'USERPROFILE': p.join(person, 'home'),
+      // Where Harness keeps the sign-in and keys on Linux once its data root is set elsewhere.
+      'XDG_DATA_HOME': p.join(person, 'data'),
+    };
+    final state = p.join(person, 'data', 'harness', 'desktop-app-v2');
+
+    test('by the guard', () {
+      final guard = RealHomeGuard(environment: environment);
+      expect(
+        () => guard.createFile(p.join(state, 'state.json')),
+        throwsStateError,
+      );
+      expect(expectNothingRefused, throwsA(isA<TestFailure>()));
+    });
+
+    test('by a store', () async {
+      final before = HarnessFileStore.realEnvironment;
+      HarnessFileStore.realEnvironment = environment;
+      addTearDown(() => HarnessFileStore.realEnvironment = before);
+      final store = HarnessFileStore(directory: _Untouchable(state));
+      await expectLater(() => store.read('k'), throwsStateError);
+    });
+
+    test('every folder a test home moves, by the guard', () {
+      for (final name in personalFolderVariables) {
+        final folder = p.join(person, name);
+        expect(
+          () =>
+              RealHomeGuard(environment: {name: folder})
+                  .createFile(p.join(folder, 'f')),
+          throwsStateError,
+          reason: name,
+        );
+      }
+      expect(expectNothingRefused, throwsA(isA<TestFailure>()));
+    });
+  });
+
+  group('the test home environment', () {
+    final root = p.rootPrefix(p.current);
+    final person = p.join(root, 'home', 'a');
+    final home = p.join(root, 'tmp', 'test-home');
+
+    test('moves every home folder into the test home, wherever it was', () {
+      final environment = testHomeEnvironment(home, {
+        'HOME': person,
+        'USERPROFILE': person,
+        'XDG_CONFIG_HOME': p.join(person, '.config'),
+        // A data root kept off the home: Harness's state lives there once the CLI moved it.
+        'XDG_DATA_HOME': p.join(root, 'data', 'a'),
+      });
+      expect(environment['HOME'], home);
+      expect(environment['XDG_CONFIG_HOME'], p.join(home, '.config'));
+      expect(p.isWithin(home, environment['XDG_DATA_HOME']!), isTrue);
+      expect(environment.containsKey('CODEX_HOME'), isFalse);
+    });
+
+    test('moves every folder of Harness\'s own that the environment names', () {
+      final environment = testHomeEnvironment(home, {
+        'HOME': person,
+        // A daemon of the person's own, kept off the home: its token and sockets.
+        'ADAPTER_DATA_DIR': p.join(root, 'srv', 'harness'),
+        'HARNESS_DESKTOP_INSTALL_ROOT': p.join(person, 'Programs', 'Harness'),
+        'HARNESS_FLASHER_CACHE': p.join(root, 'cache', 'flasher'),
+      });
+      for (final name in const [
+        'ADAPTER_DATA_DIR',
+        'HARNESS_DESKTOP_INSTALL_ROOT',
+        'HARNESS_FLASHER_CACHE',
+      ]) {
+        expect(p.isWithin(home, environment[name]!), isTrue, reason: name);
+      }
+    });
+
+    test('moves every folder the CLI and its agents are pointed at', () {
+      const names = [
+        'HARNESS_AUTH_DIR',
+        'ADAPTER_RUNTIME_DIR',
+        'ADAPTER_CLI_DIR',
+        'HARNESS_BIN_DIR',
+        'CLAUDE_CONFIG_DIR',
+        'CLAUDE_PROJECTS_DIR',
+        'XDG_RUNTIME_DIR',
+      ];
+      final environment = testHomeEnvironment(home, {
+        'HOME': person,
+        for (final name in names) name: p.join(root, 'srv', name),
+      });
+      for (final name in names) {
+        expect(p.isWithin(home, environment[name]!), isTrue, reason: name);
+      }
+    });
+
+    test('answers as the process environment does', () {
+      final windows = testHomeEnvironment(home, {
+        'USERPROFILE': person,
+        'Path': 'tools',
+      }, isWindows: true);
+      // Windows names a variable in any case: `PATH` is its `Path`.
+      expect(windows['PATH'], 'tools');
+      expect(windows['userprofile'], home);
+      final here = testHomeEnvironment(home, {'HOME': person});
+      expect(() => here['HOME'] = person, throwsUnsupportedError);
+    });
+  });
+}

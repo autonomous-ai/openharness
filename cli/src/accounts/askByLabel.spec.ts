@@ -247,13 +247,22 @@ describe('an ask by a label', () => {
     expect(read.sort()).toEqual(['a', 'd'])
   })
 
-  it('for the account it is on is nothing to do, in whichever folder of it', async () => {
+  it('for the account it is on is nothing to do, signed in or out', async () => {
     expect(await ask({ label: ' personal ' })).toEqual({ state: 'already', account: 'Personal' })
-    accounts = [A, { ...B, key: A.key }, C]
-    expect(await ask()).toEqual({ state: 'already', account: 'Work' })
     // Signed out, it is still whose it was.
     identities.set('a', { state: 'out' })
-    expect([await ask(), wanted]).toEqual([{ state: 'already', account: 'Work' }, []])
+    expect([await ask({ label: 'Personal' }), wanted]).toEqual([{ state: 'already', account: 'Personal' }, []])
+  })
+
+  // The one it is on is its folder: another of the same sign-in is somewhere to go, so its own can be removed (#5893).
+  it('for another folder of the same sign-in is a switch', async () => {
+    accounts = [A, { ...B, key: A.key }, C]
+    identities.set('b', identities.get('a')!)
+    const answer = ask()
+    await turns()
+    says({ show: 'moved', from: 'a', to: 'b' })
+    expect(await answer).toEqual({ state: 'done', ...both })
+    expect(wanted).toMatchObject([{ to: 'b' }])
   })
 
   it('goes on to the check when it can\'t be told where the agent is', async () => {

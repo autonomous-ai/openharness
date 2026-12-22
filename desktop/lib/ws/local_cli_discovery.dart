@@ -14,6 +14,7 @@ import '../core/config.dart';
 import '../core/harness_cli_runner.dart';
 import '../core/harness_home.dart';
 import '../core/models.dart';
+import '../core/runtime_platform.dart';
 import 'daemon_node.dart';
 import 'local_daemon_transport.dart';
 
@@ -89,7 +90,7 @@ class LocalMachineIdentity {
     this.computerIdFile,
     Map<String, String>? environment,
     this.look,
-  }) : environment = environment ?? Platform.environment;
+  }) : environment = environment ?? RuntimePlatform.environment;
 
   static String defaultComputerIdPath({
     Map<String, String>? environment,

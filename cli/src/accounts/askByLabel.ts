@@ -109,10 +109,9 @@ export function createAskByLabel({ store, switcher, door, commands, rows, identi
       return null
     }
     if (met) return { error: met, ...both }
-    const signedIn = from && await readNow(from)
-    if (signedIn?.state === 'apiKey') return { error: 'NO_ACCOUNTS' }
-    const key = signedIn?.state === 'in' ? signedIn.key : from?.key
-    if (from?.id === to.id || key && key === to.key) return { state: 'already', account: labelOf(to) }
+    if ((from && await readNow(from))?.state === 'apiKey') return { error: 'NO_ACCOUNTS' }
+    // The one it is on is its folder: another of the same sign-in is somewhere to go, so its own can be removed (#5893).
+    if (from?.id === to.id) return { state: 'already', account: labelOf(to) }
     if (!await canMove()) return { error: 'UNSUPPORTED', ...both }
     const until = by === 'agent' ? await switcher.heldUntil(row) : null
     if (until !== null) {

@@ -1012,7 +1012,8 @@ export function createSwitcher(deps: SwitchDeps): {
     if (!to || deps.leaving(id)) return { no: { why: 'signed_out' }, spent: [] }
     const it = await afresh(to), { identity } = it, spent = limitsOf(it)
     if (identity.state !== 'in') return { no: { why: identity.state === 'out' || identity.state === 'missing' ? 'signed_out' : 'busy' }, spent }
-    if (identity.key === from.key) return { no: { why: 'busy' }, spent }
+    // The same sign-in in another folder is another account: the agent moves there, as from an account that is removed
+    // (#5893). Its limit is the login's, so one at its limit is refused below.
     // The person keeps a paused account for other work, so no agent picks it; the person still may (#5904).
     if (by === 'agent' && store.paused(engine).has(identity.key)) return { no: { why: 'paused' }, spent }
     const limit = back ? null : blocked(identity.key, from.model, [...store.cooldowns(now()), ...spent], now())
