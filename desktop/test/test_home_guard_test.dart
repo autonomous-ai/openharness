@@ -5,6 +5,8 @@ import 'package:harness/core/harness_file_store.dart';
 import 'package:harness/core/home_dir.dart';
 import 'package:path/path.dart' as p;
 
+import 'support/test_home.dart';
+
 /// The home of whoever runs the tests: the process's own, not the one each test file gets.
 final String _realHome = homeDir(environment: Platform.environment);
 
@@ -48,5 +50,37 @@ void main() {
       directory: _Untouchable(p.join(_realHome, '.harness', 'desktop-app-v2')),
     );
     await expectLater(() => store.read('k'), throwsA(isA<StateError>()));
+  });
+
+  group('the test home environment', () {
+    final root = p.rootPrefix(p.current);
+    final person = p.join(root, 'home', 'a');
+    final home = p.join(root, 'tmp', 'test-home');
+
+    test('moves every home folder into the test home, wherever it was', () {
+      final environment = testHomeEnvironment(home, {
+        'HOME': person,
+        'USERPROFILE': person,
+        'XDG_CONFIG_HOME': p.join(person, '.config'),
+        // A data root kept off the home: Harness's state lives there once the CLI moved it.
+        'XDG_DATA_HOME': p.join(root, 'data', 'a'),
+      });
+      expect(environment['HOME'], home);
+      expect(environment['XDG_CONFIG_HOME'], p.join(home, '.config'));
+      expect(p.isWithin(home, environment['XDG_DATA_HOME']!), isTrue);
+      expect(environment.containsKey('CODEX_HOME'), isFalse);
+    });
+
+    test('answers as the process environment does', () {
+      final windows = testHomeEnvironment(home, {
+        'USERPROFILE': person,
+        'Path': 'tools',
+      }, isWindows: true);
+      // Windows names a variable in any case: `PATH` is its `Path`.
+      expect(windows['PATH'], 'tools');
+      expect(windows['userprofile'], home);
+      final posix = testHomeEnvironment(home, {'HOME': person});
+      expect(() => posix['HOME'] = person, throwsUnsupportedError);
+    });
   });
 }
