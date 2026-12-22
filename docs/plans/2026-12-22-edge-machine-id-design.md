@@ -94,6 +94,10 @@ Desktop and the phone keep none (`launch_setup.dart` keeps no account).
     `to` are mapped to the new ids in the same write.
 - An agent's chosen account is its folder path, never an id, so no choice depends on an id.
 - Names, order, Pause, limits and what other computers said are keyed by account key: an id change never touches them.
+- A step that fails (a record that isn't UTF-8 or is over 8 MB, a file that can't be written or removed) is logged
+  with its error kind and left, and the ids move all the same: a look that failed would fail at every look after it,
+  and the accounts would have no list. A record left behind is the safe side above, and one that wasn't copied is
+  never dropped.
 
 So nothing a person chose is lost. On macOS and Linux no stored id changes at all.
 
