@@ -32,6 +32,9 @@ const kUsageUnavailable = 'Usage unavailable';
 
 const kSystemDefault = 'System default';
 
+/// Why an account nobody is signed in to can't be picked: the Models menu's words, and every account picker's.
+const kNotSignedIn = 'Not signed in';
+
 /// An account as its row names it. One the person gave no name, or an email as its name, also says its number: that is
 /// what agents call it.
 String accountTitle(EngineAccount account) => account.isDefault

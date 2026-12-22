@@ -699,7 +699,7 @@ class SwarmSearchController extends ChangeNotifier {
             ? 'Claude only'
             : 'Codex only';
       }
-      if (account.state == AccountState.signedOut) return 'Not signed in';
+      if (account.state == AccountState.signedOut) return kNotSignedIn;
       if (agent?.gridModel == null ||
           !_takesPane(account) ||
           _isPaneOwn(account)) {
@@ -716,7 +716,7 @@ class SwarmSearchController extends ChangeNotifier {
             ? 'Claude only'
             : 'Codex only';
       }
-      if (subscription['status'] == 'Not signed in') return 'Not signed in';
+      if (subscription['status'] == 'Not signed in') return kNotSignedIn;
       return 'Other account';
     }
     if (entry.apiModel != null) {

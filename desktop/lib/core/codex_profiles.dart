@@ -30,9 +30,6 @@ class LocalCodexProfile {
       );
 }
 
-/// Why a signed-out account can't be picked: the words of the Models menu's accounts (`modelUseReason`).
-const kNotSignedIn = 'Not signed in';
-
 /// The added Codex accounts of a computer ([engines], its accounts) that a new agent can start on, each named as its
 /// account is and in the folder [folders] (its `codex_profiles_list`) gives that account's id. A person picks an
 /// account, never a folder: one no account has is not offered, nor an account the list has no folder for. System
