@@ -48,10 +48,11 @@ export interface Folders {
   /** A new folder of Harness's, linked, with the person's setup in it. Not signed in. Asked again with the [creationId] it
    *  was asked with before, it answers the same account, and finishes what was not. */
   make(engine: AccountEngine, creationId: string): Promise<{ account: Account } | { error: 'TOO_MANY' | 'FAILED' }>
-  /** [rows]: every agent of this computer, the stopped ones too. `agents`: the ids of those that use it. Rejects when the
-   *  store can't be written. */
-  remove(id: string, rows: readonly AgentView[]):
-    Promise<{ ok: true } | { error: 'IN_USE'; agents: string[] } | { error: 'NOT_FOUND' | 'SIGN_OUT_FAILED' }>
+  /** [rows]: every agent of this computer, the stopped ones too, as the core says now. [leave] is given those that use the
+   *  account, to take them off it before it is signed out: what it answers stops the removal, with nothing more done. Those
+   *  still on it after that hold it: `agents`, their ids. Rejects when the store can't be written. */
+  remove<L extends object>(id: string, rows: () => Promise<readonly AgentView[]>, leave: (account: Account, on: AgentView[]) => Promise<L | null>):
+    Promise<Removed | L>
   /** Takes the account [id] and its folder away, when `Add account` made it, nobody is signed in there, no sign-in runs
    *  there and none of [rows] uses it. Else it stays as it is, and may be asked for again. */
   takeUnused(id: string, rows: readonly AgentView[]): Promise<void>
@@ -76,14 +77,14 @@ const LOGOUT = { claude: ['auth', 'logout'], codex: ['logout'] }
 
 type Added = Account & { home: string }
 type Made = Awaited<ReturnType<Folders['make']>>
-type Removed = Awaited<ReturnType<Folders['remove']>>
+type Removed = { ok: true } | { error: 'IN_USE'; agents: string[] } | { error: 'NOT_FOUND' | 'SIGN_OUT_FAILED' }
 
 export function createFolders({
   store, door, identities, dataDir, env, shellAnswers, home = accountHome(), start = startEngine, logoutMs = LOGOUT_MS,
   signOutMs = SIGN_OUT_MS,
 }: FoldersDeps): Folders {
   const log = (line: string): void => console.log(line)
-  const making = new Map<string, Promise<Made>>(), removing = new Map<string, Promise<Removed>>()
+  const making = new Map<string, Promise<Made>>(), removing = new Map<string, Promise<object>>()
   /** The setups on their way, by account. */
   const settingUp = new Map<string, Promise<void>>()
   let last: Promise<unknown> = Promise.resolve()
@@ -204,11 +205,14 @@ export function createFolders({
     return answer === true
   }
 
-  async function removeOne(id: string, rows: readonly AgentView[]): Promise<Removed> {
+  async function removeOne<L extends object>(id: string, rows: () => Promise<readonly AgentView[]>,
+    leave: (account: Account, on: AgentView[]) => Promise<L | null>): Promise<Removed | L> {
     await store.look()
     const account = find(id)
     if (!account) return { error: 'NOT_FOUND' }
-    const agents = await agentsOn(account, rows)
+    const stays = await leave(account, await rowsOn(account, await rows()))
+    if (stays) return stays
+    const agents = (await rowsOn(account, await rows())).map(({ agentId }) => agentId)
     if (agents.length) return { error: 'IN_USE', agents }
     await settingUp.get(id)
     if (account.made && await isThere(account.home) && !await signedOut(id, account.engine)) return { error: 'SIGN_OUT_FAILED' }
@@ -239,7 +243,7 @@ export function createFolders({
 
   /** Why [account]'s folder stays. Null: it is the one that was made, and it is sure that nobody is in it. */
   async function whyKept(account: Added, rows: readonly AgentView[]): Promise<string | null> {
-    if ((await agentsOn(account, rows)).length) return 'an agent uses it'
+    if ((await rowsOn(account, rows)).length) return 'an agent uses it'
     if (!await shellAnswers()) return 'shell not read'
     const launch = await env()
     const [there, places, standard] = await Promise.all([
@@ -256,16 +260,17 @@ export function createFolders({
     return await isThere(join(account.home, ADDING)) ? null : 'somebody signed in'
   }
 
-  /** The ids of those of [rows] that use [account]. */
-  async function agentsOn({ engine, home: folder }: Added, rows: readonly AgentView[]): Promise<string[]> {
+  /** Those of [rows] that use [account]. */
+  async function rowsOn({ engine, home: folder }: Added, rows: readonly AgentView[]): Promise<AgentView[]> {
     const real = await realOf(folder)
     const using = await Promise.all(rows.map((row) => uses(row, engine, real)))
-    return rows.filter((_, i) => using[i]).map(({ agentId }) => agentId)
+    return rows.filter((_, i) => using[i])
   }
 
   return {
     make: (engine, creationId) => once(making, `${engine} ${creationId}`, () => makeOne(engine, creationId)),
-    remove: (id, rows) => once(removing, id, () => removeOne(id, rows)),
+    remove: <L extends object>(id: string, rows: () => Promise<readonly AgentView[]>, leave: (account: Account, on: AgentView[]) => Promise<L | null>) =>
+      once(removing, id, () => removeOne(id, rows, leave)) as Promise<Removed | L>,
     // In turn with those that are made: one may be given the same folder again.
     takeUnused: (id, rows) => inTurn(() => takeUnusedOne(id, rows)),
     isLeaving: (id) => removing.has(id),

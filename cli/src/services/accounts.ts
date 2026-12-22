@@ -36,9 +36,9 @@ import { endedInError, type FoundStop } from '../accounts/stops.js'
 import { createAccountStore, isCount, launchEnv, readAccountKeys } from '../accounts/store.js'
 import { isHeldElsewhere } from '../accounts/holders.js'
 import { backgroundOf } from '../accounts/background.js'
-import { createSwitcher, tailOf, type Background } from '../accounts/switcher.js'
+import { createSwitcher, inTime, tailOf, type Background } from '../accounts/switcher.js'
 import { createTurnWatch } from '../accounts/turns.js'
-import type { Account, AccountEngine, AccountState, Cooldown, Heard, Identity, SharedAccount, Stop, UsageWindow } from '../accounts/types.js'
+import type { Account, AccountEngine, AccountState, Cooldown, Heard, Identity, SharedAccount, Stop, SwitchEnd, SwitchWhy, UsageWindow } from '../accounts/types.js'
 import { createStopWatch } from '../accounts/watch.js'
 import { openDaemon, whereFor, type Daemon } from '../agentClient/daemon.js'
 import type { AgentView, Asker, CoreApi, ServiceRequest, ServiceRequests } from '../core/api.js'
@@ -64,6 +64,12 @@ const LABELS_WAIT_MS = 5_000
 /** When the dials are told again after they did not hear, twice as long each time, up to the longest. */
 const TELL_AGAIN_MS = 1_000, TELL_AGAIN_MAX_MS = 30_000
 const INVALID = { error: 'INVALID_REQUEST' }
+/** How long a removal waits for its running agents' switches to System default, all of them. Past it, it stops, and the account
+ *  stays: the core waits LONG_ANSWERS' 5 minutes for the whole removal (core/api.ts). */
+const MOVES_MS = 2 * 60_000
+/** How many stopped agents one removal takes to System default, and for how long: a Codex conversation is copied, which can
+ *  take seconds. Those past either hold the account still, and the next removal takes them on. */
+const STOPPED_MOST = 64, STOPPED_MS = 2 * 60_000
 
 /** For this computer's person alone, at it or at another of theirs. `owner` is also true for who it is shared with. */
 const ownAccount = (asker: Asker): boolean => asker.owner && (asker.local || asker.accountOwner === true)
@@ -649,17 +655,60 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
 
   async function remove({ id }: Record<string, unknown>): Promise<Record<string, unknown>> {
     if (!isText(id)) return INVALID
-    const all = eachOnce(await rows())
-    // One on its way there isn't on it yet. From here to the removal nothing is waited for: a switch sees the one or the other.
+    // One on its way there isn't on it yet. From here on it is leaving: no switch goes to it (switcher.ts `fits`).
     const agents = switcher.goingTo(id)
     if (agents.length) return { error: 'IN_USE', agents }
-    const answer = await folders.remove(id, all)
+    const answer = await folders.remove(id, async () => eachOnce(await rows()), leave)
     // Added again, it is read again.
     if ('ok' in answer) {
       seen.delete(id)
       choices.again()
     }
     return answer
+  }
+
+  /** Takes the agents [on] the account off it, to System default, each in its own conversation (#5895): a running one by the
+   *  switch a person picks by name, a stopped one by its record. Null: done. Else why it stops, with nothing more done; nothing
+   *  at all where a running one can't go now. Its background commands are never ended for it. */
+  async function leave(account: Account, on: AgentView[]): Promise<Record<string, unknown> | null> {
+    const standard = store.list(account.engine).find(({ home: folder }) => folder === null)!
+    const running = on.filter(({ active }) => active), stopped = on.filter(({ active }) => !active)
+    for (const row of running) {
+      const { state } = await door.look(row)
+      if (state === 'working' || state === 'asks') return stays(row, 'working')
+      const may = await mayPick(row, standard.id, 0)
+      if ('error' in may) return may.error === 'UNSUPPORTED' ? may : stays(row, may.error === 'REFUSED' ? may.why as SwitchWhy : 'busy', may)
+    }
+    const asked: [AgentView, Promise<SwitchEnd>][] = []
+    for (const row of running) {
+      const taken = switcher.ask({ row, stop: null, to: standard, by: 'tap', mayEnd: 0, named: true })
+      if ('error' in taken) return cancelled(asked, row, 'busy')
+      asked.push([row, taken.ended])
+    }
+    const until = now() + MOVES_MS
+    for (const [i, [row, ended]] of asked.entries()) {
+      if (await inTime(Math.max(0, until - now()), () => ended) === 'done') continue
+      const was = switcher.state(row.agentId)
+      return cancelled(asked.slice(i), row, was?.why ?? (was?.show === 'waiting' ? 'working' : 'unsure'))
+    }
+    const began = now()
+    let moved = 0, left = 0
+    for (const row of stopped) {
+      if (moved >= STOPPED_MOST || now() - began > STOPPED_MS) { left++; continue }
+      const carried = await switcher.carry(row, account, standard)
+      if ('why' in carried) return stays(row, carried.why)
+      const from = (account.engine === 'codex' ? row.codexHome : row.claudeHome) ?? account.home!
+      if (await door.toDefault(row.agentId, from, carried.path) === 'done') moved++
+      else left++
+    }
+    if (stopped.length) log(`${account.engine} stopped agents to System default · ${moved}${left ? ` · ${left} left` : ''}`)
+    return null
+  }
+
+  /** Ends the switches [asked] that are still under way, as the removal stops for [row]. */
+  function cancelled(asked: readonly [AgentView, unknown][], row: AgentView, why: SwitchWhy | 'working'): Record<string, unknown> {
+    for (const [each] of asked) switcher.cancel(each.agentId)
+    return stays(row, why)
   }
 
   /** Whether the core can bring an agent back on another account. One that doesn't say may be able to: the switch asks again. */
@@ -722,6 +771,14 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   async function pick(agentId: string, to: string, mayEnd: number): Promise<Record<string, unknown>> {
     const row = (await rows()).find((each) => each.agentId === agentId && each.active)
     if (!row) return { error: 'NOT_FOUND' }
+    const may = await mayPick(row, to, mayEnd)
+    if ('error' in may) return may
+    const taken = switcher.ask({ row, stop: null, to: may.account, by: 'tap', mayEnd, named: true })
+    return 'error' in taken ? taken : { state: taken.state }
+  }
+
+  /** Whether the agent of [row] can go to the account [to] now, picked by name: the account, or why not. Changes nothing. */
+  async function mayPick(row: AgentView, to: string, mayEnd: number): Promise<{ account: Account } | { error: string; [more: string]: unknown }> {
     if (row.guest) return { error: 'NOT_YOURS' }
     const { engine } = row
     // On a local, shared or API model it runs on no account.
@@ -735,8 +792,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     if (!await canMove()) return { error: 'UNSUPPORTED' }
     const no = await switcher.check(row, account, mayEnd)
     if (no) return { error: 'REFUSED', why: no.why, ...(no.until === undefined ? {} : { resetsAt: no.until }), ...(no.commands ? { commands: no.commands } : {}) }
-    const taken = switcher.ask({ row, stop: null, to: account, by: 'tap', mayEnd, named: true })
-    return 'error' in taken ? taken : { state: taken.state }
+    return { account }
   }
 
   /** The accounts as the tools of the person's agents see them. */
@@ -814,6 +870,10 @@ const isUnderWay = ({ show }: AccountState): boolean => show === 'moving' || sho
  *  nothing typed for it, so the agent rests at its prompt, and a command that outlived the stop is said there (#5869). */
 const isDone = ({ show, why, stoppedTurn }: AccountState): boolean => show === 'moved' && why === undefined && !stoppedTurn
 const isEngine = (value: unknown): value is AccountEngine => ENGINES.includes(value as AccountEngine)
+/** Why a removal stopped: the agent [agentId] stays on the account, by a switch's reason or `working`, as its turn runs. With a
+ *  switch's `resetsAt` and `commands` where it says them. */
+const stays = ({ agentId }: AgentView, why: SwitchWhy | 'working', { resetsAt, commands }: Record<string, unknown> = {}): Record<string, unknown> =>
+  ({ error: 'AGENT_STAYS', agentId, why, ...(resetsAt === undefined ? {} : { resetsAt }), ...(commands ? { commands } : {}) })
 const isText = (value: unknown): value is string => typeof value === 'string' && value !== ''
 
 /** One row an agent. The core lists the running ones, then every saved record, and from an agent's first conversation it has

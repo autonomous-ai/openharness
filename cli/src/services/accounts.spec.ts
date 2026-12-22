@@ -14,6 +14,8 @@ import { isAdded, signInOver } from '../lib/addingAccount.js'
 import type { SignInStands } from '../lib/engineSignIn.js'
 import { LINKED_FILE, profileId } from '../lib/claudeHomes.js'
 import { linkClaudeProfile } from '../lib/claudeProfiles.js'
+import { LINKED_FILE as CODEX_LINKED } from '../lib/codexHomes.js'
+import { linkCodexProfile } from '../lib/codexProfiles.js'
 import { createFrameParts } from '../core/frameParts.js'
 import { fakeCore } from '../testing/fakeCore.js'
 import { PRODUCT_USAGE_ACCOUNT_METRICS } from '../lib/productUsageContract.js'
@@ -126,7 +128,8 @@ const link = (name: string): void => {
 
 /** The daemon's part in a switch, where a case doesn't say otherwise: an idle agent, and everything asked of it is done. */
 const IDLE: Look = { state: 'idle', dialog: null, commands: 0 }
-const CORE: Pick<AccountsDeps['door'], 'moves' | 'look' | 'settled' | 'rested' | 'closeLimitMenu' | 'waitAtLimitMenu' | 'restart' | 'say' | 'interrupt'> = {
+const CORE: Pick<AccountsDeps['door'], 'moves' | 'look' | 'settled' | 'rested' | 'closeLimitMenu' | 'waitAtLimitMenu' | 'restart' | 'say' | 'interrupt' | 'toDefault'> = {
+  toDefault: async () => 'done',
   moves: async () => true, look: async () => IDLE, settled: async () => IDLE, closeLimitMenu: async () => false, waitAtLimitMenu: async () => false,
   // A switch that waits goes on at its agent's turn's end here, as its looks are followed in the switcher's own spec.
   rested: (_row, signal) => new Promise((_, reject) => { signal.addEventListener('abort', () => { reject(signal.reason) }, { once: true }) }),
@@ -888,19 +891,30 @@ describe('an account', () => {
     })
   })
 
-  it('that an agent uses stays, a stopped one too, and one that is none is not found', async () => {
+  it('that a stopped agent uses goes all the same, and one that is none is not found', async () => {
     link('work')
-    const service = started({ rows: async () => [agent('a1'), agent('a2', { claudeHome: join(places(), 'work') })] })
-    expect(await service.ask('accounts_remove', { id: idOf('work') })).toEqual({ error: 'IN_USE', agents: ['a2'] })
+    let all = [agent('a1'), agent('a2', { claudeHome: join(places(), 'work'), active: false })]
+    const moved: unknown[] = []
+    const service = started({ rows: async () => all, door: { ...CORE, link: async (_engine, path) => ({ path }), usage: async () => null,
+      endSignIn: async () => {}, signInStands: async () => 'none', toDefault: async (...asked) => {
+        moved.push(asked)
+        all = all.map((each) => each.agentId === asked[0] ? { ...each, claudeHome: null } : each)
+        return 'done'
+      } } })
+    expect(await service.ask('accounts_remove', { id: idOf('work') })).toEqual({ ok: true })
+    expect(moved).toEqual([['a2', join(places(), 'work'), null]])
     expect(await service.ask('accounts_remove', { id: 'x' })).toEqual({ error: 'NOT_FOUND' })
   })
 
   // The core lists a running agent twice: as it is now, then as it was saved to resume from (core/agents/bind.ts).
-  it('that a running agent uses is held by it once', async () => {
+  it('that a running agent uses is held by it, as it is now, not by its record', async () => {
     link('work')
-    const there = { claudeHome: join(places(), 'work') }
-    const service = started({ rows: async () => [agent('a1', there), agent('a2', there), agent('a1', { ...there, active: false }), agent('a3', { ...there, active: false })] })
-    expect(await service.ask('accounts_remove', { id: idOf('work') })).toEqual({ error: 'IN_USE', agents: ['a1', 'a2', 'a3'] })
+    const there = { claudeHome: join(places(), 'work') }, moved: unknown[] = []
+    const service = started({ rows: async () => [agent('a1', { ...there, active: true }), agent('a1', { ...there, active: false }), agent('a3', { ...there, active: false })],
+      door: { ...CORE, look: async () => ({ state: 'working', dialog: null, commands: 0 }), link: async (_engine, path) => ({ path }), usage: async () => null,
+        endSignIn: async () => {}, signInStands: async () => 'none', toDefault: async (...asked) => { moved.push(asked); return 'done' } } })
+    expect(await service.ask('accounts_remove', { id: idOf('work') })).toEqual({ error: 'AGENT_STAYS', agentId: 'a1', why: 'working' })
+    expect(moved).toEqual([])
   })
 
   it('that a running agent has moved off is not held by what was saved of it before', async () => {
@@ -909,16 +923,21 @@ describe('an account', () => {
     expect(await service.ask('accounts_remove', { id: idOf('work') })).toEqual({ ok: true })
   })
 
+  // The core refuses to move a record whose id runs, as a shell (core/agents/lifecycle.ts `createSavedHomeRequest`).
   it('that a conversation uses whose engine has ended is held by it, also while its pane is a shell under the same id', async () => {
     link('work')
-    const service = started({ rows: async () => [agent('a1', { engine: 'terminal' }), agent('a1', { claudeHome: join(places(), 'work'), active: false })] })
+    const service = started({ rows: async () => [agent('a1', { engine: 'terminal' }), agent('a1', { claudeHome: join(places(), 'work'), active: false })],
+      door: { ...CORE, link: async (_engine, path) => ({ path }), usage: async () => null, endSignIn: async () => {}, signInStands: async () => 'none',
+        toDefault: async () => 'running' } })
     expect(await service.ask('accounts_remove', { id: idOf('work') })).toEqual({ error: 'IN_USE', agents: ['a1'] })
   })
 
   it("is in use by what the core lists, in the core's own process", async () => {
     link('work')
     const core = fakeCore({ dataDir: join(root, 'data'), daemon: { machineId: () => '' }, agents: { all: () => [agent('a3', { claudeHome: join(places(), 'work') })] } })
-    const requests = startAccounts(core, { home, now: () => now, env: async () => ({}), machines: async () => [], identities: { read: async () => ({ state: 'out' }) } })
+    const requests = startAccounts(core, { home, now: () => now, env: async () => ({}), machines: async () => [], identities: { read: async () => ({ state: 'out' }) },
+      door: { ...CORE, link: async (_engine, path) => ({ path }), usage: async () => null, endSignIn: async () => {}, signInStands: async () => 'none',
+        toDefault: async () => 'running' } })
     expect(await requests.accounts_remove!({ id: idOf('work') }, HERE)).toEqual({ error: 'IN_USE', agents: ['a3'] })
   })
 
@@ -927,6 +946,283 @@ describe('an account', () => {
     ['accounts_add', { engine: 'claude', creationId: '' }], ['accounts_remove', {}],
   ])('%s of %j is no request', async (type, payload) => {
     expect(await started().ask(type, payload)).toEqual({ error: 'INVALID_REQUEST' })
+  })
+})
+
+// An agent whose account is gone goes back to System default (#5895): a stopped one by its record, a running one by the switch a
+// person picks by name. Remove is never held by a stopped one.
+describe('an account removed, with agents on it', () => {
+  const soon = (check: () => unknown) => vi.waitFor(check, { timeout: 10_000 })
+  const CLAUDE_ID = '00000000-0000-4000-8000-000000000001', CODEX_ID = '01a20001-1111-7222-8333-444455556666'
+  const ROLLOUT = `sessions/2026/12/19/rollout-2026-12-19T10-00-00-${CODEX_ID}.jsonl`
+  const codexPlaces = (): string => harnessPath('codex-profiles', home)
+  const codexIdOf = (name: string): string => name === 'default' ? idOf('codex default') : profileId('', 'codex', join(codexPlaces(), name))
+  /** A Codex account as this release makes one. */
+  const codexAccount = (name: string): string => {
+    const path = join(codexPlaces(), name)
+    mkdirSync(path, { recursive: true })
+    linkCodexProfile(path)
+    return path
+  }
+  const rollout = (id: string): string => [
+    { type: 'session_meta', payload: { id, cwd: '/work/app' } },
+    { type: 'event_msg', payload: { type: 'user_message', message: 'go on' } },
+  ].map((line) => `${JSON.stringify({ timestamp: new Date(NOW).toISOString(), ...line })}\n`).join('')
+
+  /** The agents as the core lists them, and what the core was asked and did. */
+  let all: AgentView[], toDefault: [agentId: string, home: string, path: string | null][], restarts: [agentId: string, home: string | null][]
+  let doing: Map<string, Look>
+  let service: Service
+  beforeEach(() => {
+    link('work')
+    mkdirSync(join(home, '.codex'))
+    people = { work: signedIn(X), 'claude default': signedIn(Y), cx: signedIn(W), 'codex default': signedIn(Y) }
+    all = []; toDefault = []; restarts = []; doing = new Map()
+  })
+  afterEach(() => { rmSync(CODEX_LINKED, { force: true }) })
+
+  const begin = (over: Partial<AccountsDeps['door']> = {}): Service => service = started({
+    now: Date.now, rows: async () => all,
+    door: {
+      ...CORE, link: async (_engine, path) => ({ path }), usage: async () => null, signInStands: async () => 'none',
+      // The logout: nobody is signed in there after it. No engine runs here.
+      endSignIn: async () => { for (const name of ['work', 'cx']) people[name] = { state: 'out' } },
+      look: async ({ agentId }) => doing.get(agentId) ?? IDLE, settled: async ({ agentId }) => doing.get(agentId) ?? IDLE,
+      // As the core does: the engine closed, and started again in that home, in the conversation that was copied there.
+      restart: async ({ row, home: to, sessionId }) => {
+        restarts.push([row.agentId, to])
+        const was = all.find(({ agentId }) => agentId === row.agentId)!, moved = { ...was, claudeHome: to, transcriptPath: join(to ?? join(home, '.claude'), 'projects', 'p', basename(was.transcriptPath!)) }
+        all = all.map((each) => each.agentId === row.agentId ? moved : each)
+        service.tell({ kind: 'running', session: moved })
+        return { ran: 'new', sessionId }
+      },
+      toDefault: async (agentId, from, path) => {
+        toDefault.push([agentId, from, path])
+        all = all.map((each) => each.agentId === agentId ? { ...each, claudeHome: null, codexHome: null, transcriptPath: path } : each)
+        return 'done'
+      },
+      ...over,
+    },
+  })
+  /** A Claude Code agent on 'work', in its own conversation there. */
+  const onWork = (agentId: string, over: Partial<AgentView> = {}): AgentView => {
+    const path = join(folder('work/projects/p'), `${CLAUDE_ID.slice(0, -2)}${agentId.length.toString().padStart(2, '0')}.jsonl`)
+    writeFileSync(path, `${JSON.stringify({ type: 'user', message: { role: 'user', content: 'go on' } })}\n`)
+    const row = { agentId, engine: 'claude', sessionId: basename(path, '.jsonl'), claudeHome: join(places(), 'work'), transcriptPath: path,
+      model: null, registeredAt: 1, active: false, frameEpoch: 'core:1', ...over } as AgentView
+    all.push(row)
+    return row
+  }
+  const remove = (name = 'work'): Promise<Json> => service.ask('accounts_remove', { id: name === 'cx' ? codexIdOf('cx') : idOf(name) })
+  const listed = async (): Promise<string[]> => (await service.ask('accounts_list')).engines.flatMap((engine: Json) => engine.accounts.map(({ id }: Json) => id))
+
+  // The leader's own case: two stopped agents, a Claude Code one and a Codex one, each on an added account.
+  it('stopped ones: each record is on System default, in its own conversation, and the accounts go', async () => {
+    const claude = onWork('claude')
+    const cx = codexAccount('cx'), transcriptPath = join(cx, ROLLOUT)
+    mkdirSync(dirname(transcriptPath), { recursive: true })
+    writeFileSync(transcriptPath, rollout(CODEX_ID))
+    all.push({ agentId: 'codex', engine: 'codex', sessionId: CODEX_ID, codexHome: cx, transcriptPath, registeredAt: 1, active: false } as AgentView)
+    begin()
+    expect(await remove()).toEqual({ ok: true })
+    expect(await remove('cx')).toEqual({ ok: true })
+    const copied = join(home, '.codex', ROLLOUT)
+    expect(toDefault).toEqual([
+      ['claude', join(places(), 'work'), join(home, '.claude', 'projects', 'p', basename(claude.transcriptPath!))],
+      ['codex', cx, copied],
+    ])
+    // Claude Code's is the same file: its history is System default's. Codex's is a copy.
+    expect(realpathSync(toDefault[0]![2]!)).toBe(realpathSync(claude.transcriptPath!))
+    expect(readFileSync(copied, 'utf8')).toBe(rollout(CODEX_ID))
+    expect(all.map(({ claudeHome, codexHome }) => [claudeHome ?? null, codexHome ?? null])).toEqual([[null, null], [null, null]])
+    expect(await listed()).toEqual([idOf('claude default'), idOf('codex default')])
+    expect(restarts).toEqual([])
+    expect(logged).toContain('[accounts] claude stopped agents to System default · 1')
+    expect(logged.join('\n')).not.toMatch(/example|accounts-service-|00000000|01a20001/)
+  })
+
+  it('a running one, idle: switched to System default as a person picks it, then the account goes', async () => {
+    const row = onWork('one', { active: true })
+    begin()
+    service.tell({ kind: 'running', session: row })
+    expect(await remove()).toEqual({ ok: true })
+    expect(restarts).toEqual([['one', null]])
+    expect(all[0]).toMatchObject({ claudeHome: null })
+    expect(await listed()).not.toContain(idOf('work'))
+    expect(logged).toContain('[accounts] claude switch · tap · done')
+  })
+
+  it.each<[string, Look, Json]>([
+    ['mid-turn', { state: 'working', dialog: null, commands: 0 }, { why: 'working' }],
+    ['at a question', { state: 'asks', dialog: null, commands: 0 }, { why: 'working' }],
+    ['with unsent text', { state: 'draft', dialog: null, commands: 0 }, { why: 'draft' }],
+    // Background commands are never ended without the person.
+    ['with background commands', { ...IDLE, commands: 2 }, { why: 'commands', commands: 2 }],
+  ])('a running one %s stops it, named, and nothing changes: not the stopped ones either', async (_, look, said) => {
+    const row = onWork('one', { active: true })
+    onWork('two')
+    doing.set('one', look)
+    begin()
+    service.tell({ kind: 'running', session: row })
+    expect(await remove()).toEqual({ error: 'AGENT_STAYS', agentId: 'one', ...said })
+    expect([restarts, toDefault]).toEqual([[], []])
+    expect(await listed()).toContain(idOf('work'))
+    expect(people.work).toEqual(signedIn(X))
+  })
+
+  it('System default signed out: a running one stops it; stopped ones go all the same', async () => {
+    people['claude default'] = { state: 'out' }
+    const row = onWork('one', { active: true })
+    begin()
+    service.tell({ kind: 'running', session: row })
+    expect(await remove()).toEqual({ error: 'AGENT_STAYS', agentId: 'one', why: 'signed_out' })
+    expect([restarts, toDefault]).toEqual([[], []])
+    all = []
+    onWork('two')
+    expect(await remove()).toEqual({ ok: true })
+    expect(toDefault.map(([agentId]) => agentId)).toEqual(['two'])
+  })
+
+  it('System default at its limit: a running one stops it, with when that ends', async () => {
+    const resetsAt = Math.round((Date.now() + HOUR) / 1000) * 1000
+    const row = onWork('one', { active: true })
+    begin({ usage: async () => ({ key: Y, windows: [{ window: 'five_hour', usedPercent: 100, resetsAt, at: Date.now() }] }) })
+    service.tell({ kind: 'running', session: row })
+    await soon(async () => expect(await remove()).toEqual({ error: 'AGENT_STAYS', agentId: 'one', why: 'no_room', resetsAt }))
+    expect(restarts).toEqual([])
+  })
+
+  it('a stopped Codex one started by hand there, whose record names no account: by its conversation', async () => {
+    const cx = codexAccount('cx'), transcriptPath = join(cx, ROLLOUT)
+    mkdirSync(dirname(transcriptPath), { recursive: true })
+    writeFileSync(transcriptPath, rollout(CODEX_ID))
+    all.push({ agentId: 'codex', engine: 'codex', sessionId: CODEX_ID, codexHome: null, transcriptPath, registeredAt: 1, active: false } as AgentView)
+    begin()
+    expect(await remove('cx')).toEqual({ ok: true })
+    expect(toDefault).toEqual([['codex', cx, join(home, '.codex', ROLLOUT)]])
+  })
+
+  it("a switch that doesn't end done stops it, names the agent, and the account stays", async () => {
+    const row = onWork('one', { active: true })
+    begin({ restart: async ({ row: { agentId } }) => { restarts.push([agentId, null]); return { refused: 'other' } } })
+    service.tell({ kind: 'running', session: row })
+    expect(await remove()).toEqual({ error: 'AGENT_STAYS', agentId: 'one', why: 'went_back' })
+    expect(await listed()).toContain(idOf('work'))
+  })
+
+  it("one this computer's Harness can't switch, or another's agent, stops it: an older core, a guest's", async () => {
+    const row = onWork('one', { active: true })
+    begin({ moves: async () => false })
+    expect(await remove()).toEqual({ error: 'UNSUPPORTED' })
+    all = [{ ...row, guest: 'kim@example.invalid' } as AgentView]
+    begin()
+    expect(await remove()).toEqual({ error: 'AGENT_STAYS', agentId: 'one', why: 'busy' })
+    expect([restarts, toDefault]).toEqual([[], []])
+  })
+
+  it('one whose switch to another account is closing it already stops it', async () => {
+    link('spare')
+    people.spare = signedIn(W)
+    const row = onWork('one', { active: true })
+    let go!: () => void
+    const open = new Promise<void>((resolve) => { go = resolve })
+    begin({ restart: async ({ row: { agentId }, home: to, sessionId }) => { restarts.push([agentId, to]); await open; return { ran: 'new', sessionId } } })
+    service.tell({ kind: 'running', session: row })
+    expect(await service.ask('accounts_switch', { agentId: 'one', to: idOf('spare') })).toEqual({ state: 'moving' })
+    await soon(() => expect(restarts).toHaveLength(1))
+    expect(await remove()).toEqual({ error: 'AGENT_STAYS', agentId: 'one', why: 'busy' })
+    go()
+  })
+
+  it.each<[string, Look, string]>([
+    ['began a turn, and waits for its end', { state: 'working', dialog: null, commands: 0 }, 'working'],
+    ['is still being restarted', IDLE, 'unsure'],
+  ])('one whose switch is not over in 2 minutes stops it: it %s', async (_, after, why) => {
+    let clock = Date.now()
+    const first = onWork('one', { active: true }), second = onWork('second', { active: true })
+    service = started({
+      now: () => clock, rows: async () => all,
+      door: {
+        ...CORE, link: async (_engine, path) => ({ path }), usage: async () => null, signInStands: async () => 'none', endSignIn: async () => {},
+        // The second is idle as it is checked, and then as its own switch says.
+        look: async ({ agentId }) => agentId === 'second' && restarts.length ? after : IDLE,
+        settled: async () => IDLE,
+        restart: async ({ row, home: to, sessionId }) => {
+          restarts.push([row.agentId, to])
+          if (row.agentId === 'second') return new Promise(() => {})
+          // The first takes the time of both.
+          clock += 3 * MINUTE
+          const moved = { ...first, claudeHome: to, transcriptPath: join(home, '.claude', 'projects', 'p', basename(first.transcriptPath!)) }
+          all = all.map((each) => each.agentId === 'one' ? moved : each)
+          service.tell({ kind: 'running', session: moved })
+          return { ran: 'new', sessionId }
+        },
+      },
+    })
+    for (const row of [first, second]) service.tell({ kind: 'running', session: row })
+    expect(await remove()).toEqual({ error: 'AGENT_STAYS', agentId: 'second', why })
+    expect(await listed()).toContain(idOf('work'))
+  })
+
+  it('stopped ones past 2 minutes hold it until the next removal, which takes them on', async () => {
+    let clock = Date.now()
+    onWork('one'); onWork('second')
+    service = started({ now: () => clock, rows: async () => all, door: { ...CORE, link: async (_engine, path) => ({ path }), usage: async () => null,
+      signInStands: async () => 'none', endSignIn: async () => { people.work = { state: 'out' } }, toDefault: async (agentId, from, path) => {
+        toDefault.push([agentId, from, path])
+        all = all.map((each) => each.agentId === agentId ? { ...each, claudeHome: null } : each)
+        clock += 3 * MINUTE
+        return 'done'
+      } } })
+    expect(await remove()).toEqual({ error: 'IN_USE', agents: ['second'] })
+    expect(await remove()).toEqual({ ok: true })
+    expect(toDefault.map(([agentId]) => agentId)).toEqual(['one', 'second'])
+  })
+
+  it("a stopped one whose conversation can't be copied stops it, with the switch's reason", async () => {
+    const cx = codexAccount('cx'), transcriptPath = join(cx, ROLLOUT)
+    mkdirSync(dirname(transcriptPath), { recursive: true })
+    writeFileSync(transcriptPath, rollout(CODEX_ID))
+    // System default goes on in another rollout of that conversation already.
+    mkdirSync(dirname(join(home, '.codex', ROLLOUT)), { recursive: true })
+    writeFileSync(join(home, '.codex', ROLLOUT), `${rollout(CODEX_ID)}${JSON.stringify({ type: 'response_item', payload: { type: 'message', role: 'user' } })}\n`)
+    all.push({ agentId: 'codex', engine: 'codex', sessionId: CODEX_ID, codexHome: cx, transcriptPath, registeredAt: 1, active: false } as AgentView)
+    begin()
+    expect(await remove('cx')).toEqual({ error: 'AGENT_STAYS', agentId: 'codex', why: 'other_copy' })
+    expect(toDefault).toEqual([])
+  })
+
+  it('stopped ones past 64 hold it until the next removal, which takes them on', async () => {
+    for (let i = 0; i < 65; i++) all.push({ agentId: `s${i}`, engine: 'claude', sessionId: null, claudeHome: join(places(), 'work'), transcriptPath: null, registeredAt: 1, active: false } as unknown as AgentView)
+    begin()
+    expect(await remove()).toEqual({ error: 'IN_USE', agents: ['s64'] })
+    expect(toDefault).toHaveLength(64)
+    expect(logged).toContain('[accounts] claude stopped agents to System default · 64 · 1 left')
+    expect(await remove()).toEqual({ ok: true })
+    expect(toDefault).toHaveLength(65)
+  })
+
+  // A command that arrives twice does its work once: one removal, and both hear how it went.
+  it('asked twice at once: each record is moved once', async () => {
+    onWork('two')
+    begin()
+    expect(await Promise.all([remove(), remove()])).toEqual([{ ok: true }, { ok: true }])
+    expect(toDefault).toHaveLength(1)
+  })
+
+  it('one picked for it meanwhile by name, to the account itself, holds it as before', async () => {
+    link('spare')
+    people.spare = signedIn(W)
+    let row = onWork('one', { active: true })
+    all = [row = { ...row, claudeHome: join(places(), 'spare'), transcriptPath: join(places(), 'spare', 'projects', 'p', basename(row.transcriptPath!)) }]
+    let go!: () => void
+    const open = new Promise<void>((resolve) => { go = resolve })
+    begin({ restart: async ({ row: { agentId }, home: to, sessionId }) => { restarts.push([agentId, to]); await open; return { ran: 'new', sessionId } } })
+    service.tell({ kind: 'running', session: row })
+    expect(await service.ask('accounts_switch', { agentId: 'one', to: idOf('work') })).toEqual({ state: 'moving' })
+    await soon(() => expect(restarts).toHaveLength(1))
+    expect(await remove()).toEqual({ error: 'IN_USE', agents: ['one'] })
+    go()
   })
 })
 

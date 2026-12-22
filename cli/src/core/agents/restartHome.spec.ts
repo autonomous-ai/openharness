@@ -632,6 +632,17 @@ describe('a Claude Code started by hand, resumed, restarted or restored (#5751)'
     expect(back.overrides.env.CLAUDE_CONFIG_DIR).toBe(a)
   })
 
+  // A removal points a stopped one's record at System default (#5895): its conversation by System default's path to the one
+  // file. By the account's own path it would come back on the account that is gone.
+  it('moved to System default as its account was removed: resumes there, in the same conversation', async () => {
+    const standard = home('claude', join('home', '.claude')), a = listed(home('claude', 'a', null))
+    symlinkSync(join(standard, 'projects'), join(a, 'projects'), 'junction')
+    const moved = { ...byHand(a), transcriptPath: join(standard, PLACE.claude) }
+    expect(await inItsHome(moved, 'resume')).toBe(moved)
+    expect(log()).toEqual([])
+    expect(await inItsHome(byHand(a), 'resume')).toEqual({ ...byHand(a), claudeHome: a })
+  })
+
   it('in a folder the person made, gone from their accounts and still linked: resumes and restarts there, not refused', async () => {
     // The core's linked list keeps every folder linked by hand; the accounts' own list is not the core's to read.
     const a = listed(home('claude', 'a')), b = listed(home('claude', 'b')), session = byHand(a)
