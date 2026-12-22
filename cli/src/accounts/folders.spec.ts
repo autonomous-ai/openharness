@@ -2,6 +2,7 @@ import {
   chmodSync,
   existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync,
 } from 'node:fs'
+import { stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, delimiter, dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -349,6 +350,36 @@ describe('at a start', () => {
     expect(readdirSync(join(project(source), 'memory')).sort()).toEqual(['since.md', 'user.md'])
     expect(readFileSync(join(project(source), 'a-conversation.jsonl'), 'utf8')).toBe('{"uuid":"1"}\n')
     expect(realpathSync(join(account.home, 'projects'))).toBe(realpathSync(join(source, 'projects')))
+  }, SLOW)
+
+  // The step begins with its look at the history: a Remove that came then went on as if no setup came, and the setup wrote
+  // into the folder as it was deleted.
+  it('a Remove while its history is still looked at waits for the whole setup step', async () => {
+    hasSetup()
+    const account = await made(), looked = held(), looking = held<boolean>()
+    let setUpOver = false, overAtRemove: boolean | undefined
+    const service = folders({
+      isShared: async () => { looked.settle(); return looking.promise },
+      // The Remove's first look at the login shell is its first step after that wait.
+      shellAnswers: async () => { overAtRemove ??= setUpOver; return true },
+    })
+    const setting = service.setUpAll().then(() => { setUpOver = true })
+    await looked.promise
+    // Its last look before that wait, at where its agents are, is held: once it has answered, and a look after it has too,
+    // the Remove is past that wait or in it.
+    const leave = async (): Promise<{ stays: Stays[] }> => {
+      Object.assign(silentDisk, { path: account.home, asks: ['realpath'] })
+      return { stays: [] }
+    }
+    const removing = service.remove(account.id, NONE, leave)
+    await vi.waitFor(() => { expect(silentDisk.asked).toHaveLength(1) }, WAIT)
+    await answers()
+    await stat(root)
+    looking.settle(false)
+    expect(await removing).toEqual({ ok: true, stays: [] })
+    await setting
+    expect(overAtRemove).toBe(true)
+    expect([existsSync(account.home), existsSync(setupRecord(account))]).toEqual([false, false])
   }, SLOW)
 })
 

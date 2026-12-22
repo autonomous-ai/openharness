@@ -53,6 +53,8 @@ export interface FoldersDeps {
    *  waits. */
   removeFolder?: typeof removeFolder
   unlinkHarnessLinks?: typeof unlinkHarnessLinks
+  /** The start's look at whether a Claude Code account's history is System default's already: a spec's own waits. */
+  isShared?: typeof isShared
 }
 
 export interface Folders {
@@ -112,6 +114,7 @@ type NotRemoved = { error: 'SIGN_OUT_FAILED' | 'FOLDER_NOT_REMOVED' }
 export function createFolders({
   store, door, lists, identities, dataDir, env, shellAnswers, home = accountHome(), start = startEngine, logoutMs = LOGOUT_MS,
   signOutMs = SIGN_OUT_MS, removeFolder: walk = removeFolder, unlinkHarnessLinks: unlinkLinks = unlinkHarnessLinks,
+  isShared: historyShared = isShared,
 }: FoldersDeps): Folders {
   const log = (line: string): void => console.log(line)
   const making = new Map<string, Promise<Made>>()
@@ -167,7 +170,7 @@ export function createFolders({
     // and leaves the lists once the core says where its agents are (finishRemovals).
     for (const account of added('claude')) {
       if (!account.made) continue
-      try { if (await isShared(account.home)) continue } catch (error) {
+      try { if (await historyShared(account.home)) continue } catch (error) {
         log(`[accounts] claude setup not brought · ${errorKind(error)}`)
         continue
       }
