@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""The Max's 104 px, 44 px and 72 px app icons, baked by the Pro's scripts/gen_app_icons.py --max into
-main/app/max_app_icons.{c,h}, Harness's own at every size, with the `>_` tile it draws for the daemon's `terminal`.
+"""The Max's 104 px and 44 px app icons, baked by the Pro's scripts/gen_app_icons.py --max into
+main/app/max_app_icons.{c,h}, Harness's own at both sizes, with the `>_` tile it draws for the daemon's `terminal`.
 
 The Pro's own icons and their --check stay in the Pro's test/test_app_icons.py."""
 import subprocess
@@ -35,10 +35,10 @@ class MaxIconTests(unittest.TestCase):
         self.assertIn("m_orca_44_px[1936]", (APP / "max_app_icons.c").read_text())
 
     def test_committed_files_hold_harness_at_every_size(self):
-        # Pets draws Harness's real icon wherever it draws the app (#5353): the app column and Apps card (104), Back
-        # (72), the card (44).
+        # Pets draws Harness's real icon wherever it draws the app (#5353): the app column and Apps card (104), the
+        # agent page's header and the card (44).
         c = (APP / "max_app_icons.c").read_text()
-        for n in (104, 44, 72):
+        for n in (104, 44):
             self.assertIn(f"m_harness_{n}_px[{n * n}]", c)
 
     def test_committed_files_hold_the_harness_mark_at_104_alone(self):
@@ -46,13 +46,13 @@ class MaxIconTests(unittest.TestCase):
         c = (APP / "max_app_icons.c").read_text()
         self.assertIn("max_harness_mark(void)", (APP / "max_app_icons.h").read_text())
         self.assertIn("m_mark_104_px[10816]", c)
-        self.assertNotIn("m_mark_72_", c)
         self.assertNotIn("m_mark_44_", c)
         self.assertNotIn("mark", (PRO / "main" / "pod" / "app_icons.c").read_text())
 
-    def test_committed_files_hold_the_72_px_set(self):
-        self.assertIn("max_app_icon_72(", (APP / "max_app_icons.h").read_text())
-        self.assertIn("m_orca_72_px[5184]", (APP / "max_app_icons.c").read_text())
+    def test_committed_files_hold_no_72_px_set(self):
+        # The agent page's app column drew the 72 px icon; its header draws the 44 px one (#5920).
+        self.assertNotIn("max_app_icon_72(", (APP / "max_app_icons.h").read_text())
+        self.assertNotIn("_72_px", (APP / "max_app_icons.c").read_text())
 
     def run_c(self, main: str) -> subprocess.CompletedProcess:
         """Compiles main with the committed max_app_icons.c and runs it."""
@@ -71,29 +71,23 @@ class MaxIconTests(unittest.TestCase):
                 '    if (!i || i->size != 104 || !i->rgb565 || !i->alpha) { puts("orca"); return 1; }\n'
                 '    const max_app_icon_t *s = max_app_icon_44("orca");\n'
                 '    if (!s || s->size != 44 || !s->rgb565 || !s->alpha) { puts("orca 44"); return 1; }\n'
-                '    const max_app_icon_t *b = max_app_icon_72("orca");\n'
-                '    if (!b || b->size != 72 || !b->rgb565 || !b->alpha) { puts("orca 72"); return 1; }\n'
-                # The daemon's `terminal` (an app it cannot name) has the drawn tile at every size.
+                # The daemon's `terminal` (an app it cannot name) has the drawn tile at both sizes.
                 '    const max_app_icon_t *t = max_app_icon("terminal");\n'
                 '    if (!t || t->size != 104 || !t->rgb565 || !t->alpha) { puts("terminal"); return 1; }\n'
                 '    const max_app_icon_t *t44 = max_app_icon_44("terminal");\n'
                 '    if (!t44 || t44->size != 44 || !t44->rgb565 || !t44->alpha) { puts("terminal 44"); return 1; }\n'
-                '    const max_app_icon_t *t72 = max_app_icon_72("terminal");\n'
-                '    if (!t72 || t72->size != 72 || !t72->rgb565 || !t72->alpha) { puts("terminal 72"); return 1; }\n'
-                # Harness: its real icon at every size.
-                '    const max_app_icon_t *hs[] = {max_app_icon("harness"), max_app_icon_44("harness"),\n'
-                '        max_app_icon_72("harness")};\n'
-                '    const int sizes[] = {104, 44, 72};\n'
-                '    for (int k = 0; k < 3; k++)\n'
+                # Harness: its real icon at both sizes.
+                '    const max_app_icon_t *hs[] = {max_app_icon("harness"), max_app_icon_44("harness")};\n'
+                '    const int sizes[] = {104, 44};\n'
+                '    for (int k = 0; k < 2; k++)\n'
                 '        if (!hs[k] || hs[k]->size != sizes[k] || !hs[k]->rgb565 || !hs[k]->alpha) {\n'
                 '            printf("harness %d\\n", sizes[k]); return 1; }\n'
                 # Rex's own app icon (#5345) at the Max's sizes.
                 '    const max_app_icon_t *r = max_app_icon("rex");\n'
-                '    if (!r || r->size != 104 || !max_app_icon_44("rex") || !max_app_icon_72("rex")) { puts("rex"); return 1; }\n'
+                '    if (!r || r->size != 104 || !max_app_icon_44("rex")) { puts("rex"); return 1; }\n'
                 '    const char *absent[] = {NULL, "", "nope"};\n'
                 "    for (size_t k = 0; k < sizeof absent / sizeof absent[0]; k++)\n"
-                '        if (max_app_icon(absent[k]) || max_app_icon_44(absent[k])\n'
-                '            || max_app_icon_72(absent[k])) {\n'
+                '        if (max_app_icon(absent[k]) || max_app_icon_44(absent[k])) {\n'
                 '            printf("%s\\n", absent[k]); return 1; }\n'
                 "    return 0;\n}\n")
         run = self.run_c(main)
@@ -101,7 +95,7 @@ class MaxIconTests(unittest.TestCase):
 
     def test_terminal_tile_is_v5s(self):
         # v5's tile at each size: a rounded square (24 %) of #222 inside a 2 px #2A2A32 border, ">_" in #EAEAF0.
-        for lookup in ("max_app_icon", "max_app_icon_44", "max_app_icon_72"):
+        for lookup in ("max_app_icon", "max_app_icon_44"):
             with self.subTest(lookup=lookup):
                 self.check_terminal_tile(lookup)
 

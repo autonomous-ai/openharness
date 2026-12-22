@@ -4,8 +4,9 @@
 //   max_render <screen> <out.ppm>
 //     unlinked: Not connected; empty: linked with the Orca row and no agents; page1, page2: the Overview's two pages;
 //     page-working, page-done, page-needs, page-failed, page-resting: auth-refactor's, flaky-e2e's, fix-login's,
-//     migrate-db's and docs-pass's pages;
-//     recap, recap-scrolled: flaky-e2e's page with frame 07's recap, and with six more lines after a 2-row drag;
+//     migrate-db's and docs-pass's pages; page-working-start: auth-refactor's before its first step (no live step, no
+//     count);
+//     recap, recap-scrolled: flaky-e2e's page with frame 07's recap, and with eleven more lines after a 2-row drag;
 //     talk-listening, talk-sending: Talk from auth-refactor's page, 7 s in, before and after the send tap;
 //     overview-1, overview-3, overview-7: the Overview of 1, 3 and 7 agents under Harness, nothing waiting;
 //     overview-ghostty: page 1 under Ghostty;
@@ -296,7 +297,8 @@ int main(int argc, char **argv)
 {
     static const struct { const char *name, *page; } screens[] = {
         {"unlinked", NULL}, {"empty", NULL}, {"page1", NULL}, {"page2", NULL},
-        {"page-working", "auth-refactor"}, {"page-done", "flaky-e2e"}, {"page-needs", "fix-login"},
+        {"page-working", "auth-refactor"}, {"page-working-start", "auth-refactor"}, {"page-done", "flaky-e2e"},
+        {"page-needs", "fix-login"},
         {"page-failed", "migrate-db"}, {"page-resting", "docs-pass"},
         {"recap", "flaky-e2e"}, {"recap-scrolled", "flaky-e2e"},
         {"talk-listening", "auth-refactor"}, {"talk-sending", "auth-refactor"},
@@ -331,6 +333,7 @@ int main(int argc, char **argv)
                ghostty = !strcmp(name, "overview-ghostty");
     const int listed = ninety_nine ? 7 : harness ? name[9] - '0' : 6;
     static const char LONG_NAME[] = "Visual Studio Code Beta";   // 23 bytes, the most cable_app_t holds
+    max_view_bake();   // as the render task does at boot
     max_feed_init(&f, &m);
     if (!unlinked) {
         max_feed_link(&f, true);
@@ -340,10 +343,10 @@ int main(int argc, char **argv)
         else agents(!strcmp(name, "overview-bell-done") ? POD_TIER_LIST : POD_TIER_SILENT,
                     listed, !harness);
     }
-    if (!strcmp(name, "page-working")) {
-        max_feed_turn(&f, "auth-refactor", "step", "Read session.ts", -1, NOW - 222000);
-        max_feed_turn(&f, "auth-refactor", "step", "Ran 14 tests", -1, NOW - 222000);
-        max_feed_turn(&f, "auth-refactor", "step", "Edited token.ts", -1, NOW - 222000);
+    if (!strcmp(name, "page-working")) {   // the daemon's steps, "Tool · target" (cableSession.ts)
+        max_feed_turn(&f, "auth-refactor", "step", "Read \xc2\xb7 session.ts", -1, NOW - 222000);
+        max_feed_turn(&f, "auth-refactor", "step", "Edit \xc2\xb7 token.ts", -1, NOW - 222000);
+        max_feed_turn(&f, "auth-refactor", "step", "Bash \xc2\xb7 npm test src/auth/session.test.ts", -1, NOW - 222000);
     }
     if (!strncmp(name, "recap", 5)) {
         // Frame 07's recap; the scrolled one runs on past the box.
@@ -353,7 +356,12 @@ int main(int argc, char **argv)
             strcat(recap, "\nThe other two flaky tests shared the same wait, so they pass now too.\nI left a note in "
                           "the test plan.\nNothing else changed in checkout.\nThe CI run on main is green.\nThe "
                           "retry wrapper that hid it is gone, so a flake shows at once.\nNext: the same wait in the "
-                          "signup suite.");
+                          "signup suite.\nThe login suite has no such wait, so it stays as it is.\nThe flaky-test "
+                          "dashboard drops checkout from its list after the next nightly run.\nNo other suite "
+                          "retries a request this way.\nI ran the whole end-to-end suite three times on each browser to be "
+                          "sure, and the checkout, cart and payment tests passed every time.\nThe pull request has the "
+                          "one-line fix, the removed retry wrapper and a note for the test plan, and it is ready for "
+                          "review.");
         max_feed_summary(&f, "flaky-e2e", "", recap, "", false, POD_TIER_SILENT, NOW - 120000);
     }
     if (!strcmp(name, "page2") && !max_feed_turn_page(&f, +1)) {
@@ -399,7 +407,8 @@ int main(int argc, char **argv)
     }
     // Each page in the state its name says, so the golden never records another.
     static const struct { const char *name; max_state_t state; } states[] = {
-        {"page-working", MAX_STATE_WORKING}, {"page-done", MAX_STATE_DONE}, {"page-needs", MAX_STATE_NEEDS},
+        {"page-working", MAX_STATE_WORKING}, {"page-working-start", MAX_STATE_WORKING}, {"page-done", MAX_STATE_DONE},
+        {"page-needs", MAX_STATE_NEEDS},
         {"page-failed", MAX_STATE_FAILED},   {"page-resting", MAX_STATE_RESTING},
     };
     for (unsigned i = 0; i < sizeof states / sizeof states[0]; i++)
