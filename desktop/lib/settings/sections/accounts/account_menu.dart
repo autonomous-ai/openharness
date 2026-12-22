@@ -109,7 +109,7 @@ Future<void> showRemoveAccount(
   builder: (_) => AccountConfirm(
     title: removeTitle(account),
     computer: computer.name,
-    line: kRemoveLine,
+    line: removeLine(account),
     action: kRemove,
     working: kRemoving,
     danger: true,

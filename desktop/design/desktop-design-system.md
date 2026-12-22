@@ -1300,7 +1300,8 @@ the left drags into order. One alone has no grip, nor do rows a search found. â‹
 be, `Rename`, `Sign in again`, `Move up` and `Move down`, which order as the drag
 does, each only where the account can go that way and neither in a search, and, in
 red, `Removeâ€¦`, which asks first (`AccountConfirm`; gallery `account-remove`): `Remove Work?`, the computer,
-`Its folder and sign-in are deleted. Its conversations stay.`, `Cancel`, focused, and `Remove` in red. A refusal
+`Its folder and sign-in are deleted. Its conversations stay.` (for a folder the person linked, which is neither signed
+out nor deleted, `Its files stay.`), `Cancel`, focused, and `Remove` in red. A refusal
 says why in the dialog, which stays. Remove takes the account's agents to System default
 first, each in its own conversation: a stopped one by what was saved of it, a running
 one as a switch picked by name. Running ones that can't go now keep the account: the

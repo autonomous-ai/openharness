@@ -358,10 +358,15 @@ class EngineAccount {
     this.usage,
     this.usageUnavailable = false,
     this.sameAs,
+    this.made = true,
   });
 
   final String id;
   final AccountEngine engine;
+
+  /// Harness made its folder, which Remove deletes; a folder the person linked stays. An older CLI never says it: Remove
+  /// says what it said before.
+  final bool made;
 
   /// System default: the engine's own login on that computer. It has no number, no place and no name of its own; [name]
   /// is the one its account has where it was added.
@@ -427,6 +432,7 @@ class EngineAccount {
     usage: usage,
     usageUnavailable: usageUnavailable,
     sameAs: sameAs,
+    made: made,
   );
 
   static EngineAccount? _from(
@@ -459,6 +465,7 @@ class EngineAccount {
       usage: AccountUsage.listFrom(value['usage']),
       usageUnavailable: value['usageUnavailable'] == true,
       sameAs: _text(value['sameAs']),
+      made: value['made'] != false,
     );
   }
 }

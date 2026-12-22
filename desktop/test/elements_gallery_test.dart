@@ -15,6 +15,7 @@ import 'package:harness/accounts/account_lines.dart'
         kRemoving,
         kSwitch,
         removeError,
+        removeLine,
         removeTitle,
         staysLine;
 import 'package:harness/accounts/account_note.dart';
@@ -864,6 +865,16 @@ Future<({int width, int height, Uint8List bytes})> _pixels(
   return pixels;
 }
 
+/// The account `account-remove` asks about: in a folder Harness made, or in one the person linked.
+EngineAccount _removed(bool made) => EngineAccount(
+  id: 'work',
+  engine: AccountEngine.claude,
+  isDefault: false,
+  number: 2,
+  name: 'Work',
+  made: made,
+);
+
 class _Gallery extends StatelessWidget {
   const _Gallery({
     required this.browserApp,
@@ -1575,28 +1586,29 @@ class _Gallery extends StatelessWidget {
               ),
             ],
           ),
-          section('account-remove', 'Remove an account: the confirm, in red', [
-            SizedBox(
-              width: 500,
-              height: 260,
-              child: AccountConfirm(
-                title: removeTitle(
-                  const EngineAccount(
-                    id: 'work',
-                    engine: AccountEngine.claude,
-                    isDefault: false,
-                    number: 2,
-                    name: 'Work',
+          section(
+            'account-remove',
+            'Remove an account: the confirm, in red; then a folder the person '
+                'linked',
+            [
+              for (final made in const [true, false])
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: SizedBox(
+                    width: 500,
+                    height: 260,
+                    child: AccountConfirm(
+                      title: removeTitle(_removed(made)),
+                      computer: 'Mac Studio',
+                      line: removeLine(_removed(made)),
+                      action: kRemove,
+                      working: kRemoving,
+                      danger: true,
+                    ),
                   ),
                 ),
-                computer: 'Mac Studio',
-                line: kRemoveLine,
-                action: kRemove,
-                working: kRemoving,
-                danger: true,
-              ),
-            ),
-          ]),
+            ],
+          ),
           section(
             'footer',
             'The footer: every Claude account\'s percent and Codex\'s on the '
