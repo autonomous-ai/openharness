@@ -67,18 +67,19 @@ MAX_FACES = [('mx_sb_52', 'Inter-SemiBold.ttf', 52, '', CONSOLE_EXTRA),       # 
              ('mx_sb_48', 'Inter-SemiBold.ttf', 48, 'No agents yet', CONSOLE_EXTRA),
              ('mx_sb_46', 'Inter-SemiBold.ttf', 46, '', CONSOLE_EXTRA),       # app names
              ('mx_sb_44', 'Inter-SemiBold.ttf', 44, '', CONSOLE_EXTRA),       # agent names, the agent page's age
-             ('mx_sb_30', 'Inter-SemiBold.ttf', 30, '', CONSOLE_EXTRA),       # chips, the Working page's spinner word and tool
-             # counts, details, Reply's quoted line (its ↳), the Working page's step count and live step's target
+             # chips, the Working page's spinner word and tool, Talk's Listening and Sending
+             ('mx_sb_30', 'Inter-SemiBold.ttf', 30, '', CONSOLE_EXTRA),
+             # counts, details, Reply's quoted line (its ↳), the Working page's step count and live step's target,
+             # Talk's Tap to send
              ('mx_rg_30', 'Inter-Regular.ttf', 30, '', CONSOLE_EXTRA + A3 + [0x21b3]),
              ('mx_rg_36', 'Inter-Regular.ttf', 36, '', CONSOLE_EXTRA + A3),   # the card's letter
              ('mx_rg_32', 'Inter-Regular.ttf', 32, '', CONSOLE_EXTRA + A3),   # the agent page's activity, recap, question
              ('mx_sb_112', 'Inter-SemiBold.ttf', 112, '0123456789', CONSOLE_EXTRA),  # the update's percent
-             # the Working page's clock: pod_fmt_elapsed's "3:42", "1h 5m", "1d 5h" and "99d+" alone (#5920)
+             # the Working page's and Talk's clock: pod_fmt_elapsed's "3:42", "1h 5m", "1d 5h", "99d+" alone (#5920)
              ('mx_rg_150', 'Inter-Regular.ttf', 150, '0123456789:dhm+', CONSOLE_EXTRA),
-             ('mx_sb_80', 'Inter-SemiBold.ttf', 80, '0123456789:', CONSOLE_EXTRA),        # the talk clock
-             # Talk's and the agent page's state words, the spinner word (the daemon's), the Apps card's name
+             # the agent page's state words, the spinner word (the daemon's), the Apps card's name
              ('mx_sb_36', 'Inter-SemiBold.ttf', 36, '', CONSOLE_EXTRA),
-             # Talk, Answer in <app>, the toast's name
+             # Answer in <app>, the toast's name
              ('mx_sb_34', 'Inter-SemiBold.ttf', 34, '', CONSOLE_EXTRA),
              ('mx_sb_32', 'Inter-SemiBold.ttf', 32, '', CONSOLE_EXTRA + A3),  # the hint row (the daemon's words)
              ('mx_sb_28', 'Inter-SemiBold.ttf', 28, '', CONSOLE_EXTRA),       # the card's buttons, Apps' Shown

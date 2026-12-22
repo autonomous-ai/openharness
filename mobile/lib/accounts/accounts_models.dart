@@ -4,8 +4,12 @@
 /// Nothing here throws on what a computer sent: it may run an older or a newer Harness, so what can't be read is left out.
 library;
 
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart' show immutable;
 
+import '../e2ee/bytes.dart' show hexOf;
+import '../e2ee/primitives.dart' show sha256;
 import '../usage/usage_window.dart';
 
 enum AccountEngine {
@@ -202,6 +206,7 @@ class AccountChoice {
     this.to,
     this.isNaming = false,
     this.codex = false,
+    this.signsIn = false,
     this.busy = false,
     this.error,
   });
@@ -220,7 +225,7 @@ class AccountChoice {
   final bool codex;
 
   /// Somebody has to sign in to [to] at its computer before anything can switch to it.
-  bool get signsIn => state.why == SwitchWhy.signedOut;
+  final bool signsIn;
 
   /// An answer is on its way, or the agent has not said yet what came of it.
   final bool busy;
@@ -325,6 +330,14 @@ class AccountUsage {
   }
 }
 
+/// A profile (an engine account of a machine), as the CLI, the backend and
+/// this app all name it: the first 16 hex characters of
+/// sha256(`<machineId>:<engine>:<realpath>`), or `...:default` for the engine's
+/// default account. Same contract as the CLI's `profileId`, and the Desktop's.
+String swarmProfileId(String machineId, String engine, String pathOrDefault) =>
+    hexOf(sha256(utf8.encode('$machineId:$engine:$pathOrDefault')))
+        .substring(0, 16);
+
 /// One account folder of a computer. Its email, organization and plan are not read: the phone shows none.
 class EngineAccount {
   const EngineAccount._({
@@ -418,12 +431,61 @@ class EngineAccount {
   }
 }
 
+/// An account signed in on other computers only, which this one could be signed in to.
+class AccountElsewhere {
+  const AccountElsewhere({
+    required this.key,
+    this.number,
+    this.name,
+    this.computers = const [],
+  });
+
+  final String key;
+  final int? number;
+  final String? name;
+
+  /// The ids of the computers that have it.
+  final List<String> computers;
+
+  static AccountElsewhere? _from(Object? value) {
+    if (value is! Map) return null;
+    final key = _text(value['key']);
+    if (key == null) return null;
+    return AccountElsewhere(
+      key: key,
+      number: _number(value['number']),
+      name: _text(value['name']),
+      computers: [for (final id in _list(value['computers'])) ?_text(id)],
+    );
+  }
+}
+
+/// The account a person asked to sign in to, on one computer.
+sealed class AccountToSignIn {
+  const AccountToSignIn();
+}
+
+/// It has a folder there, which is signed out.
+class AccountHere extends AccountToSignIn {
+  const AccountHere(this.account);
+
+  final EngineAccount account;
+}
+
+/// It is signed in on other computers only, and has no folder there yet.
+class AccountNotHere extends AccountToSignIn {
+  const AccountNotHere(this.account);
+
+  final AccountElsewhere account;
+}
+
 /// One engine's accounts on one computer: System default first, then the added ones in the person's order.
 class EngineAccounts {
   const EngineAccounts._(
     this.engine,
     this.accounts,
-    this.newAgents, [
+    this.newAgents,
+    this.notHere, [
     this.left = 0,
   ]);
 
@@ -435,17 +497,32 @@ class EngineAccounts {
 
   /// The account new agents start on.
   final String? newAgents;
+  final List<AccountElsewhere> notHere;
 
   EngineAccounts having(List<EngineAccount> accounts) =>
-      EngineAccounts._(engine, accounts, newAgents, left);
+      EngineAccounts._(engine, accounts, newAgents, notHere, left);
 
   EngineAccounts startingOn(String id) =>
-      EngineAccounts._(engine, accounts, id, left);
+      EngineAccounts._(engine, accounts, id, notHere, left);
+
+  /// Without the account [id]. New agents start on System default when it was theirs, as that computer has it.
+  EngineAccounts without(String id) => EngineAccounts._(
+    engine,
+    [
+      for (final each in accounts)
+        if (each.id != id) each,
+    ],
+    newAgents == id
+        ? accounts.where((each) => each.isDefault).firstOrNull?.id
+        : newAgents,
+    notHere,
+    left,
+  );
 
   /// With [left] agents still to move.
   EngineAccounts withLeft(int left) => left == this.left
       ? this
-      : EngineAccounts._(engine, accounts, newAgents, left);
+      : EngineAccounts._(engine, accounts, newAgents, notHere, left);
 
   /// The engines' counts of an `accounts_list {left: true}` answer, or null when it holds no list of them.
   static Map<AccountEngine, int>? leftFrom(Map<String, dynamic> answer) {
@@ -481,6 +558,10 @@ class EngineAccounts {
           ?EngineAccount._from(account, engine, now, isDefault: i == 0),
       ], (account) => account.id),
       _text(value['newAgents']),
+      _once([
+        for (final account in _list(value['notHere']))
+          ?AccountElsewhere._from(account),
+      ], (account) => account.key),
       _left(value['left']),
     );
   }

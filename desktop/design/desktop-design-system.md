@@ -654,11 +654,47 @@ per account of the engine there with its usage line, the one it runs on saying
 another sends `accounts_switch {agentId, to}`, as the Models picker's `Switch
 this pane`, once until it is answered; the agent page's account card then says
 the rest (`Switches to Work when this turn ends`, `Now`, `Cancel`). Those it
-can't go on with are dimmed with why (`Signed out`, `Limited · resets …`,
-`Uses an API key`), as the picker offers them no button. Where its background
-commands would stop, a dialog asks first (`2 background commands will stop.`,
-`Switch anyway`, which sends `mayEnd`); any other refusal is a snack bar with
-the Desktop's line.
+can't go on with are dimmed with the Accounts page's line
+(`Sign in to see usage`, `Limited · resets …`, `Uses an API key`), as the
+picker offers them no button. Where its background commands would stop, a
+dialog asks first (`2 background commands will stop.`, `Switch anyway`, which
+sends `mayEnd`); any other refusal is a snack bar with the Desktop's line.
+
+**Phone accounts** (`mobile/lib/phone/accounts_page.dart`,
+`mobile/lib/accounts/sign_in_sheet.dart`, #5897): Settings ▸ Accounts adds,
+signs in and removes as the Desktop's page does, in its words. Each engine's
+heading on each computer has `Add account` at the right; while it adds, it
+reads `Adding…` and nothing else on the page can be pressed, and a refusal
+says why under it in red. A signed-out account's row has `Sign in` under its
+name and usage; an account signed in on another computer only has a row of its
+own, as the Desktop's: its name over `Sign in to <name> on <computer>`, read to
+the end, and `Sign in` under them, which adds it there and signs it in. Under
+the words, not at the row's right, each row's name reads whole on a small phone
+at the largest text. A row's sheet has
+`Sign in again` and, in a card of its own, red `Remove…`. The agent's limit
+card has `Sign in`, which opens Accounts at that computer and begins a sign-in
+only for an account another computer has. Every sign-in, the chat's System
+default too, is one sheet on `phoneSheetRoute`, titled
+`Sign in to <account> · <computer>` (`Add <engine> account · <computer>` while
+one is added), with the Desktop panel's steps and words: `Opening the sign-in
+page…`; `Sign in with your browser` with `Open again`, and `Copy link` but
+for Codex's System default, which has no link to give; `Paste the code from
+the page` with `Open page`, and `Copy link` beside it when there is a link;
+`Open the page and enter this code`, the code on one line with `Copy` and
+`Open page`; `Finishing…`, whose `Close` leaves it to the
+computer; a failure's line with `Try again` and `Close`, or `Close` alone
+where a second try from the phone ends the same (a removed account, `Update
+Harness on this phone.`, and Codex's System default whose redirect the phone
+can't catch: `Couldn't sign in to Codex from this phone. Sign in on
+<computer>.`). The page opens in the
+in-app browser, and its redirect is caught on the phone, only with the page's
+own `state`, or the sign-in goes by a code. Leaving the sheet by its veil, a
+drag down or back is Cancel, except while it finishes. `Remove…` asks
+(`confirmPhoneAction`) and the question stays open while it works:
+`Removing…` with `Close`, then gone, or the refusal in red in it with
+`Remove` to press again. Codex's `Sign in again` asks first (`This signs
+<name> out until you finish.`), its mark and `Sign in` in the accent: it is no
+danger. A question taller than the screen, at the largest text, scrolls.
 
 **Phone new agent's Codex Account** (`mobile/lib/phone/new_agent_page.dart`,
 `mobile/lib/core/codex_profiles.dart`, #5952): the Desktop's Account picker
@@ -687,7 +723,7 @@ the warning under it in warning ink after a 14-point triangle mark. The same
 front, on a pull, and at `desk_changed` while the page is open. A tap shows the new
 state at once; a refused write turns it back, with the Desktop's words in error ink
 and `Refresh`. Until it is read, and from a backend without it, nothing is drawn.
-Each engine's line over its accounts says `Moving 3 agents` at the right while its
+Each engine's heading says `Moving 3 agents` before its `Add account` while its
 agents move on that computer, in secondary tabular figures, asked as on the Desktop.
 
 **Another account's harness** (`mobile/lib/phone/terminal_page.dart`, #5592)
@@ -1075,11 +1111,16 @@ The scope label is “This window”: these are the window's visited and closed
 tabs and panes. Search receives initial focus. Tab reaches Close, and Enter on
 Close dismisses the dialog without accepting a result. Results scroll and
 reveal the active row without moving the search field. History keeps its
-existing controller and does not add a preview.
+existing controller and does not add a preview. A Claude Code or Codex
+harness row ends with its account as the accounts list names it, where its
+computer has 2 or more accounts of that engine: `System default` once its own
+is gone, never an email, none on a grid model. A Recently closed harness row
+names it before `Recently closed` while its computer still lists the agent.
 
 **Cmd-P** — a prominent search field, separate compact scope pills, recognizable
-agent marks and clean results. Harnesses is the default scope. Preserve typed
-words when changing scope. Keep result selection stable through live updates.
+agent marks and clean results. Harnesses is the default scope; a harness row
+names its account as History does. Preserve typed words when changing scope.
+Keep result selection stable through live updates.
 Details remain in the existing optional preview; its folder line is followed by
 `Workspace · <path>` for an engine whose tools work elsewhere (OpenClaw). No second search index or
 management implementation. Toolbar controls are secondary to the query. Keep

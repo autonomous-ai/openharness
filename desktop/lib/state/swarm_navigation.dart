@@ -6,6 +6,8 @@ import 'dart:convert';
 import 'package:collection/collection.dart' show compareNatural;
 import 'package:flutter/foundation.dart' show immutable, listEquals, setEquals;
 
+import '../accounts/account_lines.dart';
+import '../accounts/accounts_models.dart';
 import '../core/fuzzy_match.dart';
 import '../core/local_key_value_store.dart';
 import '../core/models.dart';
@@ -222,6 +224,7 @@ class SwarmNavigationHistory {
           machine.localProjects,
         ),
         ...machine.dsh.byId.values,
+        ..._accountNames(app, machine.machine.machineId),
       ],
     ];
     if (listEquals(_menuPresentation, presentation)) return _menuDestinations;
@@ -485,6 +488,7 @@ Future<void> _resumeStoppedDestination(
   String machine,
   bool offline, {
   required String agentLabel,
+  required String? account,
 }) {
   final prefix = [
     type,
@@ -498,12 +502,14 @@ Future<void> _resumeStoppedDestination(
       if (offline) 'Offline',
       project?.label,
       branch,
+      account,
     ].whereType<String>().where((part) => part.isNotEmpty).join(' · '),
     text: [
       prefix,
       branch,
       machine,
       if (offline) 'Offline',
+      account,
     ].whereType<String>().where((part) => part.isNotEmpty).join(' · '),
     branchOffset: branch?.isNotEmpty == true
         ? (prefix.isNotEmpty ? prefix.length + 3 : 0)
@@ -565,8 +571,38 @@ List<Object?> _catalogPresentation(
       machine.localProjects,
     ),
     ...machine.dsh.byId.values,
+    ..._accountNames(app, machine.machine.machineId),
   ],
 ];
+
+/// What harness rows say of [machineId]'s accounts, for the caches of those rows: a name, or one going, changes them.
+Iterable<Object?> _accountNames(AppNotifier app, String machineId) => [
+  for (final engine in app.accounts.of(machineId)) ...[
+    engine.engine,
+    for (final account in engine.accounts) ...[
+      account.id,
+      accountName(account),
+    ],
+  ],
+];
+
+/// The account [agent] of [machineId] runs on, as its harness row names it, or null for none. One on a grid model runs
+/// on no account, as the footer says none (WorkspacePaneAccount).
+String? _agentAccount(AppNotifier app, String machineId, Agent? agent) {
+  final engine = AccountEngine.values.asNameMap()[agent?.engine];
+  if (agent == null || engine == null || agent.gridModel != null) return null;
+  return agentAccountLabel(
+    app.accounts
+            .of(machineId)
+            .where((each) => each.engine == engine)
+            .firstOrNull
+            ?.accounts ??
+        const [],
+    machineId,
+    engine,
+    engine == AccountEngine.claude ? agent.claudeHome : agent.codexHome,
+  );
+}
 
 /// One catalog for all search entry points. Terminal output leaves these
 /// normalized snapshots intact; only discovery, membership or metadata changes
@@ -738,6 +774,7 @@ class SwarmLocationCatalog {
       machineLabel,
       machine?.nodeOnline == false,
       agentLabel: label,
+      account: _agentAccount(app, pane.machineId, agent),
     );
     return SwarmDestination(
       id: agentLocationId(swarm.id, pane.id),
@@ -1268,27 +1305,44 @@ List<SwarmDestination> closedWorkDestinations(AppNotifier app) => [
         current: false,
       )
     else if (entry is ClosedAgent)
-      SwarmDestination(
-        id: entry.historyId,
-        closedId: entry.historyId,
-        title: entry.name,
-        detail:
-            '${entry.machineName} · ${_closedAgentSwarm(app, entry)} · Recently closed',
-        swarmId: null,
-        machineId: entry.machineId,
-        machineLabel:
-            app.stateOf(entry.machineId)?.machine.displayName ??
-            entry.machineName,
-        agentId: entry.agentId,
-        engine: entry.engine,
-        current: false,
-        searchFields: [
-          entry.machineName,
-          _closedAgentSwarm(app, entry),
-          entry.engine,
-        ],
-      ),
+      _closedAgentDestination(app, entry),
 ];
+
+/// A closed agent's row names its account as an open one does, while its computer still lists the agent; nothing is said
+/// of one it lists no more.
+SwarmDestination _closedAgentDestination(AppNotifier app, ClosedAgent entry) {
+  final account = _agentAccount(
+    app,
+    entry.machineId,
+    app.machineStates[entry.machineId]?.agents
+        .where((agent) => agent.id == entry.agentId)
+        .firstOrNull,
+  );
+  return SwarmDestination(
+    id: entry.historyId,
+    closedId: entry.historyId,
+    title: entry.name,
+    detail: [
+      entry.machineName,
+      _closedAgentSwarm(app, entry),
+      ?account,
+      'Recently closed',
+    ].join(' · '),
+    swarmId: null,
+    machineId: entry.machineId,
+    machineLabel:
+        app.stateOf(entry.machineId)?.machine.displayName ?? entry.machineName,
+    agentId: entry.agentId,
+    engine: entry.engine,
+    current: false,
+    searchFields: [
+      entry.machineName,
+      _closedAgentSwarm(app, entry),
+      entry.engine,
+      account,
+    ],
+  );
+}
 
 List<SwarmDestination> swarmDestinations(
   AppNotifier app, {
@@ -1407,12 +1461,14 @@ List<SwarmDestination> swarmDestinations(
     final engine = row?.$2.identityEngine ?? pane?.session?.engineId;
     final type = _harnessType(machine, engine);
     final label = _harnessLabel(machine, engine, row?.$2.identityDisplayName);
+    final account = _agentAccount(app, machineId, row?.$2);
     final detail = _harnessDetail(
       type,
       project,
       machineName,
       machine?.nodeOnline == false,
       agentLabel: label,
+      account: account,
     );
     result.add(
       SwarmDestination(
@@ -1450,6 +1506,7 @@ List<SwarmDestination> swarmDestinations(
           project?.cwd,
           engine,
           label,
+          account,
           ...memberships.map((s) => s.name),
         ],
         titleFields: row?.$2.title == null ? 1 : 2,
