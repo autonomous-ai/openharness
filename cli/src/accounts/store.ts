@@ -12,7 +12,7 @@
  */
 import { realpath as realpathAsGiven } from 'node:fs'
 import { realpath, rm, stat } from 'node:fs/promises'
-import { basename, isAbsolute, join, relative, sep } from 'node:path'
+import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { isDeepStrictEqual, promisify } from 'node:util'
 import { harnessRoot } from '../config/harnessHome.js'
 import { homeIsAbsolute } from '../engines/kit/homeAdoption.js'
@@ -125,6 +125,9 @@ export interface AccountStore {
   /** The folders marked removed whose record is kept, for what a removal left to finish. [linked]: whether the last look
    *  found its path on its engine's list. */
   removedFolders(): readonly { id: string; engine: AccountEngine; home: string; made: boolean; linked: boolean }[]
+  /** The texts the folder [id] is listed by, as the last look found them: its own, another with a separator at its end, a
+   *  link to it. Of one that was gone, those that name its path. A Remove takes each off its list (folders.ts). */
+  listedAs(id: string): readonly string[]
   /** Every path a folder record of [engine] holds, as it was linked and as it really is: removed or not, there or not. A new
    *  folder is never made at one (folders.ts), which would be given that record and its sign-in (`look`). */
   homes(engine: AccountEngine): ReadonlySet<string>
@@ -231,6 +234,8 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
   }
   /** The linked paths that lead to System default's own folder, as last looked at. */
   const defaults: Record<AccountEngine, Set<string>> = { claude: new Set(), codex: new Set() }
+  /** The linked paths of each folder, by its id, as last looked at (`listedAs`). */
+  const listed: Record<AccountEngine, Map<string, string[]>> = { claude: new Map(), codex: new Map() }
   const held = (now: number) => state.kept().cooldowns.filter((each) => each.until > now)
   const limits = (now: number) => held(now).filter((each) => each.ended === undefined)
 
@@ -263,6 +268,7 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
     const reals = [...new Set(seen.filter((each) => !isDefault(each)).map((each) => each.real))]
     // First by the folder itself, so that a path that now leads elsewhere takes no other folder's name with it.
     const known = reals.map((real) => take((folder) => folder.real === real))
+    const listedNow = new Map<string, string[]>()
     reals.forEach((real, i) => {
       const ways = seen.filter((each) => each.real === real)
       const kept = known[i] ?? take(({ home: path }) => ways.some((way) => way.home === path))
@@ -284,10 +290,15 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
       // In the write that keeps its record, so that its number outlives it.
       raiseLastNumber(draft, folder)
       if (!folder.removed) stand(draft, folder, deps.now())
+      listedNow.set(folder.id, ways.map((each) => each.home))
     })
     // A path that leads to another account's folder, or to System default's, is no account of its own.
     for (const { home: path } of seen) paths.delete(path)
-    for (const folder of left) Object.assign(folder, { linked: paths.has(folder.home!), there: folder.there && silent.has(folder.home!) })
+    for (const folder of left) {
+      Object.assign(folder, { linked: paths.has(folder.home!), there: folder.there && silent.has(folder.home!) })
+      listedNow.set(folder.id, [...paths].filter((path) => resolve(path) === resolve(folder.home!)))
+    }
+    listed[engine] = listedNow
     standard(draft, engine).id = profileId(deps.machineId, engine, 'default')
     const added = seen.find((each) => each.home === adding)
     return added && (draft.folders.find((folder) => folder.engine === engine && folder.there && folder.real === added.real)
@@ -413,6 +424,7 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
     homes: (engine) => new Set(accounts.kept().folders.flatMap((folder) =>
       folder.engine === engine && folder.home !== null ? [folder.home, folder.real] : [])),
     lastNumber: (engine) => accounts.kept().lastNumbers[engine],
+    listedAs: (id) => listed.claude.get(id) ?? listed.codex.get(id) ?? [],
     cooldowns: (now) => {
       const aside = accounts.kept().aside.filter((each) => each.until > now)
       return limits(now).filter((each) => !aside.some((one) => isSameLimit(one, each)))

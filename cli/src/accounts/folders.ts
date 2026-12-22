@@ -335,16 +335,18 @@ export function createFolders({
   const deleteMade = (place: Place, at: Where, stays: readonly Stays[]): Promise<Removal> => inTurn(async () => {
     // Taken away in the turn before this one ([takeUnused]), as the Remove of one being added signed it out: nothing is left.
     if (!store.has(place.id)) return { unlinked: 0, kept: 0 }
+    const listed = store.listedAs(place.id)
     const removal = at.real ? await walk(place.engine, at.real, at.systemDefault, undefined, stays.flatMap(({ files }) => files)) : { unlinked: 0, kept: 0 }
-    await offTheList(place, at.real ? removal.kept > 0 : at.there)
+    await offTheList(place, at.real ? removal.kept > 0 : at.there, listed)
     return removal
   })
 
   /** Takes [place], a folder of the person's, off the list: Harness's links in it go, and nothing else of it. It is not
    *  signed out. Throws when that stops part way; each caller says its own line. */
   async function leaveLists(place: Place): Promise<void> {
+    const listed = store.listedAs(place.id)
     if (await isThere(place.home)) await unlinkLinks(place.home, defaultFolder(place.engine, await launchEnv()))
-    await offTheList(place, true)
+    await offTheList(place, true, listed)
   }
 
   /** [finish]es the removal of [place]'s folder, unless one of [stays] is to move `later` (stoppedToDefault.ts): then its
@@ -374,13 +376,13 @@ export function createFolders({
     return { error: 'FOLDER_NOT_REMOVED' }
   }
 
-  /** [place]'s record marked removed, then its path off its list, then the record dropped once its folder is gone, so that
-   *  the next account made there is a new one (store.ts `look`); while its folder, [there] still, keeps the path taken, the
-   *  record stays marked. Marked first, a removal cut short at any step after is one the next start finishes
-   *  ([finishRemovals]). */
-  async function offTheList(place: Place, there: boolean): Promise<void> {
+  /** [place]'s record marked removed, then each text its folder is [listed] by off its list, then the record dropped once its
+   *  folder is gone; while its folder, [there] still, keeps the path taken, the record stays marked. Marked first, a removal
+   *  cut short at any step after is one the next start finishes ([finishRemovals]). [listed]: store.ts `listedAs`, read before
+   *  anything of the folder went, as a link to a folder that is gone leads nowhere. One text left would list it still. */
+  async function offTheList(place: Place, there: boolean, listed: readonly string[]): Promise<void> {
     await store.remove(place.id)
-    await lists.unlink(place.engine, place.home)
+    for (const path of new Set([place.home, ...listed])) await lists.unlink(place.engine, path)
     if (!there) await store.forget(place.id)
     await forgetSetup(place)
   }
@@ -453,9 +455,10 @@ export function createFolders({
       const there = await isThere(account.home)
       const why = there ? await whyKept(account, rows) : null
       if (why) return log(`[accounts] ${account.engine} folder not taken away · ${why}`)
+      const listed = store.listedAs(account.id)
       const removal = there ? await takeAway(account) : null
       // Last, so that one cut short is found again.
-      await offTheList(account, (removal?.kept ?? 0) > 0)
+      await offTheList(account, (removal?.kept ?? 0) > 0, listed)
       log(`[accounts] ${account.engine} folder taken away · nobody signed in`)
     } catch (error) { log(`[accounts] ${account.engine} folder not taken away · ${errorKind(error)}`) }
   }
