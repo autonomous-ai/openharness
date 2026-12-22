@@ -1204,6 +1204,19 @@ void main() {
         expect(find.text('Switching…'), findsOneWidget);
         expect(desk.button('Switch'), findsOneWidget);
 
+        // Its background commands are never ended for it: refused, its row says what holds it, as Remove did.
+        service.refuse['accounts_switch'] = {
+          'error': 'REFUSED',
+          'why': 'commands',
+          'commands': 2,
+        };
+        await desk.tap(desk.button('Switch'));
+        expect(
+          find.text('An agent has 2 background commands running.'),
+          findsOneWidget,
+        );
+        expect(find.textContaining('will stop'), findsNothing);
+
         service.refuse.clear();
         await desk.tap(desk.button('Remove'));
         expect(service.of('accounts_remove'), hasLength(2));
