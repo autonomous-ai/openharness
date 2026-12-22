@@ -137,6 +137,33 @@ void main() {
     );
   });
 
+  test('a temp a killed pass left is removed', () async {
+    // The pass copies a file whole before it masks the copy: killed then, the
+    // copy keeps every code, and its own file may be pruned by the next start.
+    final temp = log('app-20261220.log.masking', 'code=$_code\n');
+    final errorsTemp = File('${errors.path}.masking')
+      ..writeAsStringSync('code=$_code\n');
+
+    await pass();
+
+    expect(temp.existsSync(), isFalse);
+    expect(errorsTemp.existsSync(), isFalse);
+    expect(marker.existsSync(), isTrue);
+  });
+
+  test('a link in a log\'s place is not followed', () async {
+    final outside = File('${dir.path}/outside.txt')
+      ..writeAsStringSync('code=$_code\n');
+    final day = Link('${logs.path}/app-20261220.log')..createSync(outside.path);
+    Link(errors.path).createSync(outside.path);
+
+    await pass();
+
+    expect(FileSystemEntity.isLinkSync(day.path), isTrue);
+    expect(FileSystemEntity.isLinkSync(errors.path), isTrue);
+    expect(outside.readAsStringSync(), 'code=$_code\n');
+  }, skip: Platform.isWindows ? 'a link needs rights on Windows' : false);
+
   test('no logs at all: nothing to do, and done', () async {
     logs.deleteSync();
     await pass();
