@@ -172,8 +172,15 @@ builder or teammate does not see it. Only a builder's phase-line pings go `--fyi
     another account's computer, which `harness keys` does not reach. After a permission dialog, the leader tells the
     user once per teammate that it runs with permissions that ask, with the flag it should have (Requires). No 5-minute
     job. A dialog already told still showing at the restart is not told again.
-  - **A usage limit** (its words give the reset time): a one-shot CronCreate job just after it: "Team leader: send
-    <name> continue."; it sends `continue` with `harness send`.
+  - **A usage limit** (its words give the reset time): the leader moves a Claude Code teammate to another of the
+    user's accounts on its machine, once: `harness accounts --next claude --for <name>` names one with room, then
+    `harness switch <name> --account <label>` (same pane, same conversation; `--machine <machine>` on both for one on
+    another machine), and once `harness accounts` lists it there, `continue` with `harness send`. Never back to an
+    account it left before that one resets. With none that has room (`--next` exits 1 and says the first reset), or a
+    Codex teammate (it cannot switch yet): a one-shot CronCreate job just after the reset: "Team leader: send <name>
+    continue."; it sends `continue` with `harness send`. The accounts themselves are the user's: the leader never signs
+    one in or out, adds, removes, pauses or reorders one, never picks the account for new agents, and never switches
+    with `--now`.
   - **Stopped, failed, or the watch ended:** read it with `harness show`; a teammate whose agent ended goes to the user,
     who reopens it in its clone with "read docs/joining.md; you are a builder" (it resumes from its state file).
 
@@ -192,7 +199,9 @@ builder or teammate does not see it. Only a builder's phase-line pings go `--fyi
 -  **The backlog:** the tab's open issues labelled `approved` with no `builder:` label
   (`gh issue list --label <tab label> --label approved --state open --limit 100 --json number,labels,createdAt`): the
   user's first, in their order, then approved proposals, oldest first. Give the next at once to a free builder that has
-  checked in, while no builder is stopped by a usage limit on the same account; the user can set a cap. An item that
+  checked in, while its account, or the one `harness accounts --next <engine> --for <builder>` names, has room; a long
+  item goes to the free builder whose account has the most left of its week (`harness accounts`). The user can set a
+  cap. An item that
   would likely change the same files as a running one waits for its merge. One that needs another merged first may be
   given for its spec and plan; its builder parks it at the go (phases.md), and once that merge lands it goes first, to
   its old builder when free, else to any free one.
