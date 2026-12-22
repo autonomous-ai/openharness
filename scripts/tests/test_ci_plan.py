@@ -269,6 +269,19 @@ def config_list(config, key):
     return re.findall(r"'([^']+)'", lists[0])
 
 
+def windows_e2e_drives(config):
+    """The Windows e2e config's `include` files, from the repository root, once each has its WINDOWS_E2E_DRIVES entry
+    and each entry is for one of them: a file with none would prove code on Windows that no change to it runs."""
+    files = [posixpath.normpath(posixpath.join("cli", name)) for name in config_list(config, "include")]
+    missing = sorted(set(files) - set(planner.WINDOWS_E2E_DRIVES))
+    stale = sorted(set(planner.WINDOWS_E2E_DRIVES) - set(files))
+    if missing or stale:
+        raise ValueError("say in WINDOWS_E2E_DRIVES what each Windows e2e file drives through the daemon it starts:\n"
+                         + "".join(f"{path}: no entry\n" for path in missing)
+                         + "".join(f"{path}: an entry, not in the config's include\n" for path in stale))
+    return files
+
+
 def yaml_entries(text):
     """A YAML mapping's keys at its first key's indent, each with the rest of its line and the lines indented below it;
     comment lines left out."""
@@ -1212,6 +1225,56 @@ class SelectionTests(unittest.TestCase):
             with self.subTest(entry=entry):
                 self.assertIn(entry, run | set(by_path))
                 self.assertTrue((root / entry).is_file())
+
+    def test_the_accounts_code_the_windows_e2e_drives_runs_it_on_x64_alone(self):
+        # accountsWindows.e2e.ts and accountSwitchWindows.e2e.ts reach cli/src/accounts/ through the daemon they start,
+        # which no import walk finds: #5838 changed accounts code alone, planned no windows-e2e, and main went red
+        # (#5865). The service, an added account's sign-in, the core's restart into its home, the agent's commands, and
+        # what a file imports directly from cli/src/ run it too.
+        for path in ("cli/src/accounts/switcher.ts", "cli/src/accounts/claudeSetup.ts", "cli/src/services/accounts.ts",
+                     "cli/src/services/engineProbe.ts", "cli/src/core/agents/restartHome.ts",
+                     "cli/src/agentClient/accounts.ts", "cli/src/agentClient/switch.ts",
+                     "cli/src/agentClient/accountEvents.ts", "cli/src/lib/quotaReports.ts"):
+            with self.subTest(path=path):
+                self.assertIn("windows-e2e", planner.select([path])[0])
+                self.assertFalse(planner.e2e_plan([path], {"windows-e2e"})["windows_arm64"])
+
+    def test_every_windows_e2e_file_says_what_it_drives(self):
+        # A Windows e2e file proves what the daemon it starts runs, which walking its imports cannot find, and walking
+        # the bundle would run windows-e2e for almost every CLI pull request: each file in the config's include has a
+        # WINDOWS_E2E_DRIVES entry, so a new one has to say what it proves. What it imports from cli/src/ directly
+        # runs windows-e2e too; the testing helpers are the harness walk's.
+        root = REPOSITORY
+        full_checkout(self, "cli/vitest.e2e.windows.config.ts", "cli/src/accounts", "cli/e2e/accountsWindows.e2e.ts")
+        files = windows_e2e_drives((root / "cli/vitest.e2e.windows.config.ts").read_text())
+        for file, entries in planner.WINDOWS_E2E_DRIVES.items():
+            self.assertTrue(entries, file)
+            for entry in entries:
+                with self.subTest(file=file, entry=entry):
+                    self.assertTrue((root / entry).is_dir() if entry.endswith("/") else (root / entry).is_file())
+        imports, unread = set(), []
+        for file in files:
+            loaded, unfollowed = loads(root, file)
+            imports |= {path for path in loaded
+                        if path.startswith("cli/src/") and not path.startswith("cli/src/testing/")}
+            unread += unfollowed
+        self.assertEqual(unread, [])
+        # An empty walk would pass.
+        self.assertIn("cli/src/lib/quotaReports.ts", imports)
+        missing = sorted(path for path in imports if not planner.windows_e2e(path))
+        self.assertEqual(missing, [], "a Windows e2e file imports these, and no rule selects windows-e2e for them: add "
+                                      "them to its WINDOWS_E2E_DRIVES entry:\n" + "\n".join(missing))
+
+    def test_a_windows_e2e_file_with_no_drives_entry_fails(self):
+        # The config's include read against the table: a file added with no entry, or an entry left for a file gone.
+        named = [posixpath.relpath(path, "cli") for path in planner.WINDOWS_E2E_DRIVES]
+        include = ", ".join(f"'{name}'" for name in named)
+        self.assertEqual(windows_e2e_drives(f"include: [{include}],"), list(planner.WINDOWS_E2E_DRIVES))
+        with self.assertRaisesRegex(ValueError, "cli/e2e/newWindows.e2e.ts: no entry"):
+            windows_e2e_drives(f"include: [{include}, 'e2e/newWindows.e2e.ts'],")
+        rest = ", ".join(f"'{name}'" for name in named[1:])
+        with self.assertRaisesRegex(ValueError, f"cli/{named[0]}: an entry, not in the config's include"):
+            windows_e2e_drives(f"include: [{rest}],")
 
     def test_a_cross_platform_file_outside_the_lists_runs_no_end_to_end_suite(self):
         # The spec's negative: a typical CLI change pays for none of them.
@@ -4006,6 +4069,7 @@ class FullCheckoutTests(unittest.TestCase):
              "SelectionTests.test_every_path_the_app_eval_covers_is_in_the_checkout",
              "SelectionTests.test_the_harness_the_app_eval_files_run_runs_them",
              "SelectionTests.test_what_the_windows_e2e_harness_imports_is_listed",
+             "SelectionTests.test_every_windows_e2e_file_says_what_it_drives",
              "SelectionTests.test_what_the_windows_specs_import_is_listed_unless_another_rule_runs_windows_e2e",
              "SelectionTests.test_every_module_a_windows_spec_tests_but_does_not_import_is_named",
              "SelectionTests.test_what_the_store_pipe_test_imports_is_listed",
