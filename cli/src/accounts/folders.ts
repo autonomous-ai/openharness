@@ -156,7 +156,7 @@ export function createFolders({
       const account = await inTurn(async () => {
         const before = await markedBy(folders, mark)
         if (!before && await isFull(engine)) return null
-        const folder = before ?? (made = await newFolder(folders, new Set([...store.homes(engine), ...leaving])))
+        const folder = before ?? (made = await newFolder(folders, new Set([...store.homes(engine), ...leaving]), store.lastNumber(engine)))
         if (made) for (const name of [mark, ADDING]) await writeFile(join(made, name), '', { flag: 'wx', mode: 0o600 })
         const linked = await lists.link(engine, folder)
         if ('error' in linked) throw Object.assign(new Error('not linked'), { code: linked.error })
@@ -523,14 +523,16 @@ async function markedBy(folders: string, mark: string): Promise<string | undefin
   return undefined
 }
 
-/** Named by the first number that is free, as Desktop's `Add Claude account…` names them. Never one that is there: it may be
- *  a removed account's. Nor one a record still holds, [taken], whose folder is gone: a removal cut short before it dropped
- *  that record would leave it, and its sign-in, to the account made there. A record names it as it was linked, which for
- *  Codex is its real path (lib/codexProfiles.ts): Harness's data folder may be behind a link. */
-async function newFolder(folders: string, taken: ReadonlySet<string>): Promise<string> {
+/** Named by a number, as Desktop's `Add Claude account…` names them: the first free one past [last], the highest a folder
+ *  Harness made had (store.ts `lastNumber`). A number is never given again: the account's id is of its path, so a late
+ *  request naming a removed account's id would reach the new one, and on macOS Claude Code keeps a login by that path
+ *  (#5896). Never one that is there, nor one a record still holds, [taken]: a person's folder may be linked at one. A
+ *  record names it as it was linked, which for Codex is its real path (lib/codexProfiles.ts): Harness's data folder may be
+ *  behind a link. */
+async function newFolder(folders: string, taken: ReadonlySet<string>, last: number): Promise<string> {
   await mkdir(folders, { recursive: true, mode: 0o700 })
   const real = await answered(folders, () => realpath(folders))
-  for (let number = 1; ; number++) {
+  for (let number = last + 1; ; number++) {
     const folder = join(folders, String(number))
     if (taken.has(folder) || taken.has(join(real, String(number)))) continue
     try {
