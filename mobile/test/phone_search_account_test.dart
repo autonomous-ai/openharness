@@ -40,6 +40,44 @@ MachineState _computer(String id, String name, List<Agent> agents) =>
       ..agentLoadStatus = AgentLoadStatus.loaded
       ..agents = agents;
 
+AppNotifier _app(List<MachineState> machines, Map<String, ScriptedConn> conns) {
+  final app = AppNotifier(
+    config: AppConfig.dev,
+    authSession: AuthSession(),
+    configStore: null,
+    connectionForTest: (id) => conns[id]!,
+  );
+  app.machines = [for (final each in machines) each.machine];
+  for (final each in machines) {
+    app.machineStates[each.machine.machineId] = each;
+  }
+  return app;
+}
+
+Widget _find(AppNotifier app) => MaterialApp(
+  home: Scaffold(
+    body: TerminalSearchOverlay(
+      notifier: app,
+      animation: const AlwaysStoppedAnimation(1),
+      onClose: () {},
+    ),
+  ),
+);
+
+/// The line under the row named [title], as it reads.
+String _lineOf(WidgetTester tester, String title) => tester
+    .widgetList<RichText>(
+      find.descendant(
+        of: find.ancestor(
+          of: find.text(title, findRichText: true),
+          matching: find.byType(FindRow),
+        ),
+        matching: find.byType(RichText),
+      ),
+    )
+    .map((each) => each.text.toPlainText())
+    .firstWhere((text) => text.contains(':site'));
+
 void main() {
   testWidgets('Find names each harness account as the accounts list does', (
     tester,
@@ -68,17 +106,8 @@ void main() {
       ]),
       _computer('n', 'Laptop', [_claude('echo')]),
     ];
-    final app = AppNotifier(
-      config: AppConfig.dev,
-      authSession: AuthSession(),
-      configStore: null,
-      connectionForTest: (id) => conns[id]!,
-    );
+    final app = _app(machines, conns);
     addTearDown(app.dispose);
-    app.machines = [for (final each in machines) each.machine];
-    for (final each in machines) {
-      app.machineStates[each.machine.machineId] = each;
-    }
 
     // The person looked at Settings ▸ Accounts: the phone knows both computers' lists from then on.
     Future<void> readAccounts() async {
@@ -88,34 +117,9 @@ void main() {
     }
 
     await readAccounts();
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: TerminalSearchOverlay(
-            notifier: app,
-            animation: const AlwaysStoppedAnimation(1),
-            onClose: () {},
-          ),
-        ),
-      ),
-    );
+    await tester.pumpWidget(_find(app));
     await tester.pump();
-
-    /// The line under the row named [title], as it reads.
-    String lineOf(String title) => tester
-        .widgetList<RichText>(
-          find.descendant(
-            of: find.ancestor(
-              of: find.text(title, findRichText: true),
-              matching: find.byType(FindRow),
-            ),
-            matching: find.byType(RichText),
-          ),
-        )
-        .map((each) => each.text.toPlainText())
-        .firstWhere(
-          (text) => text.startsWith('Mac Studio') || text.startsWith('Laptop'),
-        );
+    String lineOf(String title) => _lineOf(tester, title);
 
     expect(lineOf('alpha'), 'Mac Studio:site · Work');
     expect(lineOf('bravo'), 'Mac Studio:site · System default');
@@ -138,5 +142,56 @@ void main() {
     await readAccounts();
     await tester.pump();
     expect(lineOf('alpha'), 'Mac Studio:site · System default');
+  });
+
+  testWidgets('Find reads the account lists it names, while it is open', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1200, 2400);
+    addTearDown(tester.view.reset);
+    final studio = FakeAccounts({
+      'claude': [
+        accountJson(_mDefault),
+        accountJson(_workId, number: 1, name: 'Work'),
+      ],
+    });
+    final conns = {'m': ScriptedConn(), 'p': ScriptedConn()};
+    studio.serve(conns['m']!);
+    final app = _app([
+      _computer('m', 'Mac Studio', [_claude('alpha', home: _work)]),
+      // None of its agents runs on an account: its list is never asked for.
+      _computer('p', 'Pi', [
+        const Agent(
+          id: 'oscar',
+          name: 'oscar',
+          status: 'active',
+          engine: 'opencode',
+          project: AgentProject(name: 'site', cwd: '/srv/site'),
+          terminalAvailable: true,
+        ),
+      ]),
+    ], conns);
+    addTearDown(app.dispose);
+
+    // Find is the first screen opened: nothing has read the Mac Studio's list before.
+    await tester.pumpWidget(_find(app));
+    await tester.pump();
+    await tester.pump();
+    expect(_lineOf(tester, 'alpha'), 'Mac Studio:site · Work');
+    expect(conns['p']!.payloadsOf('accounts_list'), isEmpty);
+
+    // Renamed on the Desktop meanwhile: read again as the Mac Studio connects again.
+    studio.engines['claude']![1]['name'] = 'Office';
+    app.accounts.machineConnected('m');
+    await tester.pump();
+    await tester.pump();
+    expect(_lineOf(tester, 'alpha'), 'Mac Studio:site · Office');
+    final asked = conns['m']!.payloadsOf('accounts_list').length;
+
+    // Closed, Find asks for no list.
+    await tester.pumpWidget(const SizedBox());
+    app.accounts.machineConnected('m');
+    await tester.pump();
+    expect(conns['m']!.payloadsOf('accounts_list'), hasLength(asked));
   });
 }
