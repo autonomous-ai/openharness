@@ -75,6 +75,12 @@ describe('what the dials show of an agent at its limit', () => {
     expect(shown[0]![2].words().opts.map(({ key }) => key)).not.toContain('stop')
   })
 
+  it('with only paused ones left, says the others are paused (#5904)', async () => {
+    list = { choices: [told({ show: 'none', paused: true })] }
+    await limits().read()
+    expect(rows()).toMatchObject([{ go: undefined, line: 'Work hit its limit (resets 8:00 am) · Others are paused' }])
+  })
+
   it('is nothing of a switch under way, nor of what is no agent at its limit', async () => {
     list = { choices: [told({ show: 'moving' }), null, {}, { agentId: 'two' }, told({}, { engine: 'other' }), told({ stop: undefined })] }
     await limits().read()

@@ -445,10 +445,12 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   /** Goes on with the switches that were under way. */
   const goOn = (): Promise<void> => rows().then(switcher.resume).catch((error: unknown) => { log(`switches not gone on with · ${errorKind(error)}`) })
 
-  /** What the row says: how its switch goes or ended, before the choice it was for. A later stop's choice is news again. */
+  /** What the row says: how its switch goes or ended, before the choice it was for. A later stop's choice is news again, and so
+   *  is the choice of a switch refused as its account was paused: that is no account to go to, and the choice has the next. */
   function stateOf(agentId: string): AccountState | undefined {
     const its = switcher.state(agentId), choice = choices.at(agentId)?.state
-    return its && (!choice || its.stop === choice.stop || isUnderWay(its)) ? its : choice
+    const isPausedOut = its?.show === 'refused' && its.why === 'paused'
+    return its && (!choice || its.stop === choice.stop && !isPausedOut || isUnderWay(its)) ? its : choice
   }
 
   /** Puts what is to be said of that agent's account on its row, or takes off what is there. The core keeps that for longer
@@ -568,7 +570,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     const { account } = store.picked(engine), key = whose(account), at = now()
     if (key === null || !blocked(key, null, store.cooldowns(at), at) || !await settingNow()) return account
     // The candidates reject nowhere: each one's reading is what this process holds.
-    return nextAccount({ key, model: null }, await labels.candidates(engine), store.cooldowns(at), at).to ?? account
+    return nextAccount({ key, model: null }, await labels.candidates(engine), store.cooldowns(at), at, store.paused(engine)).to ?? account
   }
 
   /** The account that agent is on, for an app that marks it: as light as [newAgents]. Null: none of those listed, as for an
@@ -598,6 +600,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
 
   function engineShown(engine: AccountEngine, newAgents: string): Record<string, unknown> {
     const accounts = store.list(engine).filter((account) => !account.adding), keys = accounts.map(whose), inUse = store.picked(engine).account.id
+    const paused = store.paused(engine)
     const heard = elsewhere(engine), read = [...signedIn(engine), ...heard]
     // One model's week leaves the account its others, so it is in `usage` alone.
     const limits = store.limits(now()).filter((limit) => limit.engine === engine && limit.window !== 'model')
@@ -605,11 +608,13 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     return {
       engine,
       accounts: accounts.map(({ id, key: kept, number, name }, i) => {
-        const key = keys[i], first = keys.indexOf(key)
+        const key = keys[i], first = keys.indexOf(key), listed = key ?? kept
         const identity = identityOf(id), usage = newest(read.filter((each) => each.key === key).map((each) => each.windows))
         const { email, organization, plan } = identity.state === 'in' ? identity : { email: null, organization: null, plan: null }
         return {
-          id, key: key ?? kept, number, name, email, organization, plan, state: identity.state, inUse: id === inUse,
+          id, key: listed, number, name, email, organization, plan, state: identity.state, inUse: id === inUse,
+          // Left out when it isn't, so that an older client reads the same.
+          ...(listed !== null && paused.has(listed) ? { paused: true } : {}),
           limitedUntil: limits.filter((limit) => limit.key === key).reduce<number | null>((last, { until }) => Math.max(last ?? 0, until), null),
           usage,
           // Asked, and nothing said of either of its limits: the Desktop says so, where a row not read yet is blank (#5819).
@@ -626,13 +631,17 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   /** The accounts signed in on another computer and on no folder here. One that was never added on any has no name and no
    *  number to ask for it by: it is another computer's System default. */
   function notHere(engine: AccountEngine, heard: readonly { key: string; machineId: string }[], here: ReadonlySet<string | null>): Record<string, unknown>[] {
+    const paused = store.paused(engine)
     return [...new Set(heard.map((each) => each.key))].filter((key) => !here.has(key)).flatMap((key) => {
       const known = store.known(engine, key)
-      return known ? [{ key, ...known, computers: heard.filter((each) => each.key === key).map((each) => each.machineId) }] : []
+      return known ? [{
+        // Left out when it isn't, as on a row of a folder here.
+        key, ...known, ...(paused.has(key) ? { paused: true } : {}), computers: heard.filter((each) => each.key === key).map((each) => each.machineId),
+      }] : []
     })
   }
 
-  async function update({ engine, action, id, ids, name }: Record<string, unknown>): Promise<Record<string, unknown>> {
+  async function update({ engine, action, id, ids, name, paused }: Record<string, unknown>): Promise<Record<string, unknown>> {
     if (!isEngine(engine)) return INVALID
     let changed: Awaited<ReturnType<typeof store.rename>> = []
     if (action === 'order') {
@@ -644,6 +653,16 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     } else if (action === 'use') {
       if (!isText(id)) return INVALID
       if (!await store.use(engine, id)) changed = null
+    } else if (action === 'pause') {
+      if (!isText(id) || typeof paused !== 'boolean') return INVALID
+      const account = store.list(engine).find((each) => each.id === id)
+      if (!account) changed = null
+      else {
+        // The account its row shows, also signed out: a folder nobody has signed in to has none to pause.
+        const key = whose(account) ?? account.key
+        if (key === null) return INVALID
+        changed = await store.pause(engine, key, paused)
+      }
     } else if (action === 'dismiss') await store.dismiss(engine)
     else return INVALID
     if (!changed) return { error: 'NOT_FOUND' }
@@ -766,7 +785,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     if (from?.id === to) return { error: 'ALREADY_ON' }
     if (from && (await readNow(from)).state === 'apiKey') return { error: 'NO_ACCOUNTS' }
     if (!await canMove()) return { error: 'UNSUPPORTED' }
-    const no = await switcher.check(row, account, mayEnd)
+    const no = await switcher.check(row, account, mayEnd, 'tap')
     if (no) return { error: 'REFUSED', why: no.why, ...(no.until === undefined ? {} : { resetsAt: no.until }), ...(no.commands ? { commands: no.commands } : {}) }
     const taken = switcher.ask({ row, stop: null, to: account, by: 'tap', mayEnd, named: true })
     return 'error' in taken ? taken : { state: taken.state }

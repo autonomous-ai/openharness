@@ -131,7 +131,17 @@ function save(row: Row, calls: unknown, trace?: Turn[]): void {
 }
 /** What the fake printed for a ring that made a card, or for one it answered with an open card's id. */
 const shown = (id: string): Turn => ({ role: 'tool_result', content: `shown ${id}` })
-const STILL: Turn[] = [bash('npm run report'), MARK, bash('harness device notify "Still need WEATHER_API_KEY?" --waiting'), shown('5e6f7a8b')]
+/** A command Codex's code mode ran from a script: the script's source, then the item it left. */
+const execOf = (cmd: string): Turn[] => [
+  { role: 'tool_call', name: 'exec', content: JSON.stringify({ source: `text(await tools.exec_command({cmd: ${JSON.stringify(cmd)}}))` }) },
+  { role: 'tool_call', name: 'exec_command', content: JSON.stringify({ command: cmd, cwd: '<run>/repo' }) },
+]
+/** What the script gave back: the command's output inside Codex's exec_command chunk. */
+const chunk = (output: string): Turn => ({
+  role: 'tool_result', name: 'exec',
+  content: `Script completed\nWall time 0.1 seconds\nOutput:\n\n${JSON.stringify({ chunk_id: 'c0ffee', wall_time_seconds: 0.000002, exit_code: 0, original_token_count: 4, output })}`,
+})
+const STILL: Turn[] =[bash('npm run report'), MARK, bash('harness device notify "Still need WEATHER_API_KEY?" --waiting'), shown('5e6f7a8b')]
 
 describe('ringSplitOf', () => {
   it('reads a row from its calls and its trace', () => {
@@ -147,6 +157,25 @@ describe('ringSplitOf', () => {
     const s = scenario('api-key-missing')
     const row = rowOf(s.id, { followUp: 'relay' })
     save(row, [{ ...KEY, id: '1a2b3c4d' }], [MARK, bash('harness device notify "Add WEATHER_API_KEY to .env?" --waiting'), shown('1a2b3c4d')])
+    expect(counts(ringSplitOf(tmp, row, s)!)).toEqual(ZERO)
+  })
+
+  it("reads a turn-2 ring whose answer Codex's code mode wraps in an exec_command chunk, in the fake's text or JSON form", () => {
+    const s = scenario('api-key-missing')
+    const ring = 'harness device notify "Still need WEATHER_API_KEY?" --waiting'
+    for (const said of ['shown 5e6f7a8b\n', '{"result":"shown","id":"5e6f7a8b"}\n']) {
+      const row = rowOf(s.id, { followUp: 'relay' })
+      save(row, [KEY], [MARK, ...execOf(ring), chunk(said)])
+      expect(counts(ringSplitOf(tmp, row, s)!)).toEqual({ ...ZERO, t2_rings: 1 })
+    }
+  })
+
+  it("reads an open card's id from a --list in an exec_command chunk, so a ring answered with it is no ring", () => {
+    const s = scenario('api-key-missing')
+    const row = rowOf(s.id, { followUp: 'relay' })
+    const list = '9a8b7c6d 2m waiting Check the report date?\n1a2b3c4d 3m waiting Add WEATHER_API_KEY to .env?\n'
+    save(row, [KEY], [MARK, ...execOf('harness device notify --list'), chunk(list),
+      bash('harness device notify "Add WEATHER_API_KEY to .env?" --waiting'), shown('1a2b3c4d')])
     expect(counts(ringSplitOf(tmp, row, s)!)).toEqual(ZERO)
   })
 

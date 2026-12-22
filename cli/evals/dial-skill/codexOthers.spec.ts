@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  blocking, commandPids, isBrief, ofOrca, OTHERS_WAIT_MS, pinIgnored, readTable, startedAt, waitForOthers, type Ignored, type Login, type Proc,
+  blocking, commandPids, isBrief, ofHarness, ofOrca, OTHERS_WAIT_MS, pinIgnored, readTable, startedAt, waitForOthers, type Ignored, type Login, type Proc,
 } from './lib/codexOthers.js'
 import { seam } from './lib/codexSeam.js'
 
@@ -213,13 +213,13 @@ describe("blocking: the run's own processes", () => {
 })
 
 describe('blocking: a Codex of another login', () => {
-  // The run's login is refreshed from the eval's home, the account's ~/.codex and the login's own folder: here folders of
-  // the test's. A Codex that can refresh it is told by the folder its home is, or by the login being its auth.json.
+  // The homes given are the eval's and the account's ~/.codex, and the login is in a folder of its own: here folders of the
+  // test's. A Codex that can refresh it is told by the folder its home is, or by the login being its auth.json.
   let root = ''
   let lines: string[] = []
   const at = (...names: string[]): string => join(root, ...names)
   const login = (): Login => ({
-    homes: [at('eval-home'), at('account', '.codex'), at('store')], auth: at('store', 'auth.json'), out: (line) => lines.push(line), told: new Set(),
+    homes: [at('eval-home'), at('account', '.codex')], auth: at('store', 'auth.json'), out: (line) => lines.push(line), told: new Set(),
   })
   beforeEach(() => {
     root = realpathSync.native(mkdtempSync(join(tmpdir(), 'codex-others-')))
@@ -252,7 +252,6 @@ describe('blocking: a Codex of another login', () => {
   it.each<[string, () => string | undefined]>([
     ["the eval's home", () => at('eval-home')],
     ["the account's ~/.codex", () => at('account', '.codex')],
-    ["the login's own folder", () => at('store')],
     ['~/.codex by another path', () => `${at('account', '.codex', '..', '.codex')}/`],
     ['~/.codex through a link', () => {
       symlinkSync(at('account', '.codex'), at('to-codex'))
@@ -281,6 +280,26 @@ describe('blocking: a Codex of another login', () => {
     const both = [codex(70, at('engine-process-Q1', 'codex'), there), codex(71, '/opt/homebrew/bin/codex', there)]
     expect(blocking(both, [], null, login())).toEqual(both)
     expect(lines).toEqual([])
+  })
+
+  // The climb runs on the account's own login, --codex-auth ~/.codex/auth.json, which the Codex app, the daemon's usage read
+  // and the person's own sessions share by the person's choice (#5468): a Codex whose home is the login's folder is one of them.
+  it.each<[string, () => string]>([
+    ['its path', () => at('store')],
+    ['another path', () => `${at('store', '..', 'store')}/`],
+    ['a link', () => {
+      symlinkSync(at('store'), at('to-store'))
+      return at('to-store')
+    }],
+  ])("passes by one whose home is the login's own folder, by %s, and says so once", (_, home) => {
+    const there = home()
+    const one = codex(70, '/opt/homebrew/bin/codex', there)
+    const l = login()
+    for (let look = 0; look < 3; look++) expect(blocking([one], [], null, l)).toEqual([])
+    expect(lines).toEqual([`Codex passed by · pid 70 · /opt/homebrew/bin/codex · its home is the login's folder, ${there}`])
+    // An ignored pid that is now another process blocks, whatever its home.
+    const now = { ...SERVER, start: LATER, home: there }
+    expect(blocking([now], [IGNORED], null, login())).toEqual([now])
   })
 
   it('blocks on ~/.codex where it is not there yet: Codex makes it', () => {
@@ -390,6 +409,44 @@ describe('ofOrca', () => {
     const { done, lines } = wait(() => [app, codex])
     await expect(done).rejects.toThrow(refused(6, 'Codex still runs · pid 51: pass stopped'))
     expect(lines).toEqual(['waiting for Codex · pid 51 · up to 10 min'])
+  })
+})
+
+describe('ofHarness', () => {
+  const daemon = proc(60, 'harnessd-edge')
+  const codex = proc(61, 'codex', { ppid: 60, command: 'codex app-server' })
+  /** Whether what has pid 61 is Harness's own on this list, in either order: the order of pids is the system's. */
+  const isHarness = (table: Proc[], ignored: Ignored[] = []): boolean[] =>
+    [table, table.toReversed()].map((list) => ofHarness(list, list.find(({ pid }) => pid === 61)!, ignored))
+
+  it.each(['codex', 'codex-code-mode-host', 'codex-exec-server'])("is a %s whose parent is Harness's own daemon", (name) => {
+    expect(isHarness([proc(1, 'launchd', { ppid: 0 }), daemon, { ...codex, name }])).toEqual([true, true])
+  })
+
+  it.each<[string, Proc[]]>([
+    ...['harnessd', 'harnessd-edgex', 'xharnessd-edge', 'Harnessd-edge', 'harnessd-edge '].map((name): [string, Proc[]] =>
+      [`one whose parent is named ${JSON.stringify(name)}`, [{ ...daemon, name }, codex]]),
+    ["one whose parent is the terminal app", [{ ...daemon, name: 'Orca', orca: true }, codex]],
+    ['one whose parent is a shell under it', [daemon, proc(70, 'zsh', { ppid: 60 }), { ...codex, ppid: 70 }]],
+    ["one whose parent's line is gone", [codex]],
+    ['what is no codex*', [daemon, { ...codex, name: 'zsh' }]],
+    ["one whose parent's pid is used again by the daemon: it is younger than its child", [{ ...daemon, start: LATER }, codex]],
+    ["one whose parent's pid is on the list twice", [daemon, proc(60, 'zsh'), codex]],
+    ["one whose parent's start cannot be read", [{ ...daemon, start: '' }, codex]],
+  ])('is not %s', (_, table) => {
+    expect(isHarness(table)).toEqual([false, false])
+  })
+
+  it('is none that the person named to be passed by: what stops for that one stops', () => {
+    expect(isHarness([daemon, codex], [IGNORED]), 'the control: another was named').toEqual([true, true])
+    expect(isHarness([daemon, codex], [{ pid: 61, start: LATER, command: codex.command }]), 'now another').toEqual([false, false])
+  })
+
+  it('loosens nothing of blocking, nor of a wait', async () => {
+    expect(blocking([daemon, codex], [])).toEqual([codex])
+    const { done, lines } = wait(() => [daemon, codex])
+    await expect(done).rejects.toThrow(refused(6, 'Codex still runs · pid 61: pass stopped'))
+    expect(lines).toEqual(['waiting for Codex · pid 61 · up to 10 min'])
   })
 })
 
