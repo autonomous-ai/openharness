@@ -1100,6 +1100,33 @@ describe('an account removed', () => {
     expect([existsSync(account.home), listed('claude', account.home), added('claude')]).toEqual([false, false, []])
   }, SLOW)
 
+  // Its record is marked removed before its path leaves the list: whatever step fails after, the next start finds it.
+  describe('cut short as its record changes', () => {
+    const fails = async (): Promise<never> => { throw Object.assign(new Error('disk full'), { code: 'ENOSPC' }) }
+
+    it('forgotten once its folder is gone: the next start finishes it', async () => {
+      const account = await made()
+      expect(await folders({ store: { ...store, forget: fails } }).remove(account.id, NONE, STAYS)).toEqual({ error: 'FOLDER_NOT_REMOVED' })
+      expect(existsSync(account.home)).toBe(false)
+      logged = []
+      await folders().finishRemovals(NONE, STAYS)
+      expect([store.has(account.id), listed('claude', account.home), store.removedFolders()]).toEqual([false, false, []])
+      expect(logged).toEqual(['[accounts] claude old removals finished · 1 · kept 0'])
+    }, SLOW)
+
+    it('marked removed while its folder stays: it is listed still, and a second Remove finishes it', async () => {
+      const account = await made()
+      // As an earlier release left it: its own history, which stays.
+      rmSync(join(account.home, 'projects'))
+      mkdirSync(join(account.home, 'projects', 'p'), { recursive: true })
+      writeFileSync(join(account.home, 'projects', 'p', 's.jsonl'), '{"uuid":"1"}\n')
+      expect(await folders({ store: { ...store, remove: fails } }).remove(account.id, NONE, STAYS)).toEqual({ error: 'FOLDER_NOT_REMOVED' })
+      expect([listed('claude', account.home), added('claude').map(({ id }) => id)]).toEqual([true, [account.id]])
+      expect(await folders().remove(account.id, NONE, STAYS)).toEqual({ ok: true, stays: [] })
+      expect([listed('claude', account.home), store.removedFolders()]).toEqual([false, [expect.objectContaining({ id: account.id })]])
+    }, SLOW)
+  })
+
   it('past the bound of entries: the account stays listed, and a second Remove goes on', async () => {
     const account = await made(), most = REMOVAL_LIMITS.entries
     for (let n = 0; n < 8; n++) writeFileSync(join(account.home, `${n}.json`), '{}')
