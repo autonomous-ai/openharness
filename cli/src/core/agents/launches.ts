@@ -88,10 +88,10 @@ export interface LaunchRequestDeps {
   /** Whether a `claudeHome`, or the home a Claude Code restart names, is a Claude profile of this machine
    *  (lib/claudeHomes.ts claudeHomeListed); absent, any is. */
   claudeHomeListed?: (claudeHome: string) => boolean
-  /** Whether a `claudeHome` this machine does not list is a folder of Harness's own `claude-profiles` that is there
-   *  (lib/claudeHomes.ts unlistedHarnessFolder): a create into one is refused, never started on System default. Absent,
-   *  none is. */
-  unlistedHarnessFolder?: (claudeHome: string) => boolean
+  /** Whether a `claudeHome` this machine does not list names a folder of Harness's own `claude-profiles`, there or not
+   *  (lib/claudeHomes.ts underHarnessProfiles): a create into one is refused, never started on System default. Absent,
+   *  none does. */
+  underHarnessProfiles?: (claudeHome: string) => boolean
   /** The real folder of a `codexHome`, or of the home a Codex restart names, when this machine lists it (lib/codexHomes.ts):
    *  anyone but the owner's app is launched in that folder, never another; absent, none is listed. */
   listedCodexHome?: (codexHome: string) => string | null
@@ -112,7 +112,7 @@ export const WORKSPACES_WAIT_MS = 10 * 60_000
 const WORKSPACES_GONE = { state: 'failed' as const, error: 'SERVICE_UNAVAILABLE',
   detail: 'Could not make the project folder: Harness\'s workspaces service was not available for 10 minutes. Try again, or restart Harness.' }
 
-export function createLaunchRequests({ receipts, createAgent, prepareCreate, prepareEngine, forkAgent, resumeAgent, restartAgent, byAgent, stoppedAgent, toProject, modelTarget, guestCreate, claudeHomeListed, unlistedHarnessFolder, listedCodexHome, workspaces }: LaunchRequestDeps) {
+export function createLaunchRequests({ receipts, createAgent, prepareCreate, prepareEngine, forkAgent, resumeAgent, restartAgent, byAgent, stoppedAgent, toProject, modelTarget, guestCreate, claudeHomeListed, underHarnessProfiles, listedCodexHome, workspaces }: LaunchRequestDeps) {
   /** Since when each create has waited for workspaces, by its creation id: in memory, as its hold is retried in this
    *  core. An entry lasts only while its create waits: it goes when the create goes on, gives up or is cancelled. */
   const waitingSince = new Map<string, number>()
@@ -465,11 +465,11 @@ export function createLaunchRequests({ receipts, createAgent, prepareCreate, pre
       reply({ error: 'INVALID_CLAUDE_HOME', detail: 'claudeHome is only valid for claude, without a grid' })
       return
     }
-    // One this machine does not list starts on System default, whoever asks, as Codex's does. But for an unlisted folder of
-    // Harness's own that is there: an old Desktop's "Add Claude account" makes one and creates an agent in it to `/login`,
+    // One this machine does not list starts on System default, whoever asks, as Codex's does. But for one under Harness's own
+    // `claude-profiles`, there or not: an old Desktop's "Add Claude account" names one and creates an agent in it to `/login`,
     // which on System default would replace System default's sign-in.
     if (claudeHome && claudeHomeListed && !claudeHomeListed(claudeHome)) {
-      if (unlistedHarnessFolder?.(claudeHome)) { reply({ error: 'INVALID_CLAUDE_HOME', detail: 'claudeHome is not a Claude profile of this machine' }); return }
+      if (underHarnessProfiles?.(claudeHome)) { reply({ error: 'INVALID_CLAUDE_HOME', detail: 'claudeHome is not a Claude profile of this machine' }); return }
       console.log('[launch] claude home not listed · System default')
       claudeHome = null
     }

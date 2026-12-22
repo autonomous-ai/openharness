@@ -13,13 +13,14 @@
  */
 
 import { createHash } from 'crypto'
-import { lstatSync, readdirSync, realpathSync, statSync } from 'fs'
-import { basename, join, resolve, sep } from 'path'
+import { readdirSync, realpathSync, statSync } from 'fs'
+import { basename, join, posix, sep, win32 } from 'path'
 import { env } from '../config/env.js'
 import { harnessPath } from '../config/harnessHome.js'
 import { accountHome } from './accountHome.js'
 import { listedCodexHome } from './codexHomes.js'
 import { homeIsAbsolute } from '../engines/kit/homeAdoption.js'
+import { hostPlatform } from '../engines/kit/windowsFiles.js'
 import { hardenPrivateStateFileIfPresent, jsonArray, readState, requireState } from './secureState.js'
 
 export interface ClaudeProfile {
@@ -171,19 +172,17 @@ export function listedHomeOr(engine: 'claude' | 'codex', home: string | null, op
 }
 
 /**
- * Whether [claudeHome] is a folder under Harness's `claude-profiles` (harnessPath: `~/.harness`'s, or the XDG data root's on
- * Linux) that is not listed and is there. An old Desktop's "Add Claude account" makes one and creates an agent in it to
- * `/login` before it is linked; on System default that `/login` would replace System default's sign-in, so a create into
- * one is refused (core/agents/launches.ts), where one into any other unlisted home starts on System default (#5896). Found
- * by its text, which is what is launched, then one `lstat` of it alone. One that can't be looked at may be there: refused,
- * as every unlisted folder of Harness's was before.
+ * Whether [claudeHome], a home this machine does not list, names by its text a folder under Harness's `claude-profiles`
+ * (harnessPath: `~/.harness`'s, or the XDG data root's on Linux), there or not. An old Desktop's "Add Claude account" (before
+ * #5722) names one, creates an agent in it to `/login`, and Claude Code makes the folder at that `/login`: on System default
+ * that `/login` would replace System default's sign-in. So a create into one is refused (core/agents/launches.ts), where one
+ * into any other unlisted home starts on System default (#5896). Its caller asks it only of a home claudeHomeListed refused,
+ * so the list is read once. Its text alone, resolved, and on Windows in any letters: a Desktop there names
+ * `C:\Users\u/.harness/claude-profiles/1`.
  */
-export function unlistedHarnessFolder(claudeHome: string, options: { home?: string; environment?: NodeJS.ProcessEnv } = {}): boolean {
-  const home = options.home ?? accountHome()
-  if (resolve(claudeHome) !== claudeHome || !claudeHome.startsWith(harnessFolder(home)) || claudeHomeListed(claudeHome, options)) return false
-  try {
-    return lstatSync(claudeHome, { throwIfNoEntry: false }) !== undefined
-  } catch {
-    return true
-  }
+export function underHarnessProfiles(claudeHome: string, options: { home?: string } = {}): boolean {
+  const windows = hostPlatform() === 'win32', path = windows ? win32 : posix
+  const spelled = (text: string): string => windows ? text.toLowerCase() : text
+  const folder = path.resolve(harnessPath('claude-profiles', options.home ?? accountHome())) + path.sep
+  return spelled(path.resolve(claudeHome)).startsWith(spelled(folder))
 }

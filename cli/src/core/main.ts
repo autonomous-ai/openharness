@@ -58,7 +58,7 @@ import { enableOffThreadExec } from '../lib/offThreadExec.js'
 import { enableOffThreadSqlite } from '../lib/sqliteThread.js'
 import type { AppSwarms } from '../cable/cableSession.js'
 import type { UnreadNotification } from '../lib/notificationRead.js'
-import { claudeHomeListed, unlistedHarnessFolder } from '../lib/claudeHomes.js'
+import { claudeHomeListed, underHarnessProfiles } from '../lib/claudeHomes.js'
 import { listedCodexHome } from '../lib/codexHomes.js'
 import { registry, projectDisplayName, validTranscriptPath, type RegisteredSession } from '../lib/registry.js'
 import { engineSessionTitle } from '../lib/sessionTitle.js'
@@ -3243,7 +3243,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   // (core/agents/launches.ts). The orchestrator and the cable create and fork through the socket's slots.
   const launches = createLaunchRequests({
     claudeHomeListed,
-    unlistedHarnessFolder,
+    underHarnessProfiles,
     listedCodexHome,
     receipts,
     createAgent: () => backend.onCreateAgent, forkAgent: () => backend.onForkAgent,

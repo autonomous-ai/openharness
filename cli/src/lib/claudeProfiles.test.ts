@@ -9,8 +9,8 @@ import type * as ClaudeProfilesModule from './claudeProfiles.js'
 let dataDir = ''
 let home = ''
 const machineId = 'machine-1'
-// A read of this path fails, as EMFILE (too many open files) does for a moment; a look at that one, as EACCES does.
-const failing = vi.hoisted(() => ({ read: '', look: '' }))
+// A read of this path fails, as EMFILE (too many open files) does for a moment.
+const failing = vi.hoisted(() => ({ read: '' }))
 /** Each path looked at. */
 const looked = vi.hoisted(() => ({ at: [] as string[] }))
 vi.mock('node:fs', async original => {
@@ -23,10 +23,6 @@ vi.mock('node:fs', async original => {
     statSync: ((...args: Parameters<typeof actual.statSync>) => { looked.at.push(String(args[0])); return actual.statSync(...args) }) as typeof actual.statSync,
     realpathSync: Object.assign((...args: Parameters<typeof actual.realpathSync>) => { looked.at.push(String(args[0])); return actual.realpathSync(...args) },
       { native: actual.realpathSync.native }),
-    lstatSync: ((...args: Parameters<typeof actual.lstatSync>) => {
-      if (failing.look && args[0] === failing.look) throw Object.assign(new Error('EACCES: fixture'), { code: 'EACCES' })
-      return actual.lstatSync(...args)
-    }) as typeof actual.lstatSync,
   }
 })
 
@@ -418,52 +414,39 @@ describe('profileHome', () => {
 
   // An old Desktop's "Add Claude account" names one, then asks an agent there to `/login`, and Claude Code makes the folder at
   // that `/login`: on System default it would replace System default's sign-in, so a create into one is refused, there or
-  // not (#5896).
-  it('unlistedHarnessFolder is true for an unlisted Harness folder, there or not', async () => {
-    const { linkClaudeProfile, unlistedHarnessFolder } = await loadModule()
+  // not (#5896). Asked only of a home the list refused, by its text, with no look.
+  it('underHarnessProfiles is true for a folder under Harness\'s claude-profiles, there or not', async () => {
+    const { underHarnessProfiles } = await loadModule()
     const own = harnessPath('claude-profiles', home), options = { home, environment: {} }
-    const [empty, signed, linked, gone, elsewhere, beside] = [join(own, '1'), join(own, '2'), join(own, '3'), join(own, '4'),
-      join(home, '.claude-x'), join(`${own}x`, '1')]
-    for (const folder of [empty, linked, elsewhere, beside]) mkdirSync(folder, { recursive: true })
+    const [empty, signed, gone, elsewhere, beside] = [join(own, '1'), join(own, '2'), join(own, '4'), join(home, '.claude-x'),
+      join(`${own}x`, '1')]
+    for (const folder of [empty, elsewhere, beside]) mkdirSync(folder, { recursive: true })
     account(signed, {})
-    await linkClaudeProfile(linked, machineId)
     // Its text starts as one of Harness's folders, and names one beside them.
     const climbing = `${own}${sep}..${sep}x`
     mkdirSync(join(own, '..', 'x'))
-    for (const unlisted of [empty, signed, gone]) expect(unlistedHarnessFolder(unlisted, options), unlisted).toBe(true)
+    looked.at = []
+    for (const unlisted of [empty, signed, gone, `${own}${sep}${sep}5${sep}`]) expect(underHarnessProfiles(unlisted, options), unlisted).toBe(true)
     expect(existsSync(gone)).toBe(false)
-    for (const not of [linked, elsewhere, beside, climbing]) expect(unlistedHarnessFolder(not, options), not).toBe(false)
+    for (const not of [own, elsewhere, beside, climbing]) expect(underHarnessProfiles(not, options), not).toBe(false)
+    // Linux's rule may look for Harness's own marker beside it: never at a folder asked about.
+    expect(looked.at.filter((path) => path.startsWith(own) || path === elsewhere || path.startsWith(join(own, '..', 'x')))).toEqual([])
   })
 
   // A Desktop on Windows writes the folder its own way: `/` beside `\`, in other letters (#5896).
-  it('on Windows unlistedHarnessFolder takes Harness\'s folder in any letters and with either separator, and none beside it', async () => {
+  it('on Windows underHarnessProfiles takes Harness\'s folder in any letters and with either separator, and none beside it', async () => {
     host.win32 = true
     try {
-      const { unlistedHarnessFolder } = await loadModule()
+      const { underHarnessProfiles } = await loadModule()
       const winHome = 'C:\\Users\\u', options = { home: winHome, environment: {} }
       const own = win32.resolve(harnessPath('claude-profiles', winHome)), below = own.slice(winHome.length + 1)
-      expect(unlistedHarnessFolder(`${winHome.toLowerCase()}/${below.toUpperCase()}/1`, options)).toBe(true)
-      expect(unlistedHarnessFolder(`${winHome}\\${below}\\2`, options)).toBe(true)
+      expect(underHarnessProfiles(`${winHome.toLowerCase()}/${below.toUpperCase()}/1`, options)).toBe(true)
+      expect(underHarnessProfiles(`${winHome}\\${below}\\2`, options)).toBe(true)
       for (const not of [`${winHome}/${below}x/1`, `${winHome}\\.claude-x`, `${winHome}/${below}/../x`]) {
-        expect(unlistedHarnessFolder(not, options), not).toBe(false)
+        expect(underHarnessProfiles(not, options), not).toBe(false)
       }
     } finally {
       host.win32 = false
-    }
-  })
-
-  // One whose look fails may be there: refused, as every unlisted one of Harness's was before (#5896). Asked as the core
-  // asks it too, of its own home, where nothing is made.
-  it('unlistedHarnessFolder takes a Harness folder it cannot look at as there', async () => {
-    const { unlistedHarnessFolder } = await loadModule()
-    const asked = [[join(harnessPath('claude-profiles', home), '1'), { home, environment: {} }], [join(harnessPath('claude-profiles'), '1'), undefined]] as const
-    try {
-      for (const [folder, options] of asked) {
-        failing.look = folder
-        expect(unlistedHarnessFolder(folder, options), folder).toBe(true)
-      }
-    } finally {
-      failing.look = ''
     }
   })
 

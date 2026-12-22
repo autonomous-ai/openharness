@@ -368,20 +368,19 @@ describe.each(ENGINES)('%s: a harness brought back in another home', (engine) =>
     expect(resumesOf(m.d, m.sessionId)).toBe(0)
   })
 
-  // An old Desktop's "Add Claude account" makes one and creates an agent there to `/login` before it links it: on System
-  // default that `/login` would replace System default's sign-in. A removed account's, gone, is no such folder.
-  it.runIf(engine === 'claude')('is refused an unlisted claude-profiles folder that is there at a create, and one that is gone starts on System default', async () => {
+  // An old Desktop's "Add Claude account" names one and creates an agent there to `/login` before it links it, and Claude
+  // Code makes the folder at that `/login`: on System default that `/login` would replace System default's sign-in.
+  it.runIf(engine === 'claude')('is refused an unlisted claude-profiles folder at a create, there or not, and nothing is made', async () => {
     const m = await Moving.begin(engine, on, 'harness-folder')
     const profiles = harnessPath('claude-profiles', m.d.env.HOME!, process.platform, thisComputer(m.d.env))
-    const there = join(profiles, '3'), gone = join(profiles, '4')
+    const there = join(profiles, '3'), named = join(profiles, '4')
     mkdirSync(there, { recursive: true })
-    const created = await m.tool.request('agent_create', { engine, cwd: m.cwd, bypassPermission: true, claudeHome: there }, 90_000)
-    expect(created).toMatchObject({ error: 'INVALID_CLAUDE_HOME' })
+    for (const claudeHome of [there, named]) {
+      const created = await m.tool.request('agent_create', { engine, cwd: m.cwd, bypassPermission: true, claudeHome }, 90_000)
+      expect(created, claudeHome).toMatchObject({ error: 'INVALID_CLAUDE_HOME' })
+    }
     expect(readdirSync(there)).toEqual([])
-    const from = m.d.log().length
-    expect((await m.createdOn(gone)).claudeHome).toBeNull()
-    expect(m.d.log().slice(from)).toContain('[launch] claude home not listed · System default')
-    expect(existsSync(gone)).toBe(false)
+    expect(existsSync(named)).toBe(false)
   })
 
   it('comes back on its own home when the new one refuses it, and reads what was sent meanwhile there', async () => {

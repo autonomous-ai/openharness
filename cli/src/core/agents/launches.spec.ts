@@ -11,7 +11,7 @@ import type { NativeLaunchResult } from '../../engines/nativeLaunch.js'
 import { createNativeLaunchPreparer } from '../../engines/prepareNativeLaunch.js'
 import { AgentCreationReceiptError, AgentCreationReceipts, creationFingerprint, type AgentCreationOutcome } from '../../lib/agentCreationReceipt.js'
 import type { AgentFrame } from '../../lib/agentFrame.js'
-import { claudeHomeListed, unlistedHarnessFolder } from '../../lib/claudeHomes.js'
+import { claudeHomeListed, underHarnessProfiles } from '../../lib/claudeHomes.js'
 import { MAX_FIRST_PROMPT_CHARS, permissionModeApproves, permissionModeFlags, supportsFirstPrompt, supportsNamedAgent, unsupportedLaunchModelFlag } from '../../lib/engineLaunch.js'
 import { parseGridLaunchOverride } from '../../lib/gridLaunchWire.js'
 import { parseNewAgentModel } from '../../lib/newAgentModel.js'
@@ -301,7 +301,7 @@ describe('agent_create, refused before any pane exists', () => {
   // A home no longer listed (a removed account's) starts on System default, as at a resume (#5895, #5896), from anyone.
   it('a listed claudeHome is used, and any other starts on System default with a line that names no folder', async () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {})
-    const { ask, create } = setup({ claudeHomeListed: (home) => home === '/homes/listed', unlistedHarnessFolder: () => false })
+    const { ask, create } = setup({ claudeHomeListed: (home) => home === '/homes/listed', underHarnessProfiles: () => false })
     for (const ownerApp of [true, false]) expect(await ask({ engine: 'claude', cwd: '/w', claudeHome: '/homes/other' }, true, ownerApp)).toStrictEqual({ agent: { id: 'new-agent' } })
     await ask({ engine: 'claude', cwd: '/w', claudeHome: '/homes/listed' })
     expect(vi.mocked(create!).mock.calls.map(([input]) => input.claudeHome)).toEqual([undefined, undefined, '/homes/listed'])
@@ -313,7 +313,7 @@ describe('agent_create, refused before any pane exists', () => {
   // linked, and Claude Code makes the folder at that `/login`: on System default it would replace System default's sign-in.
   // With the deps as core/main.ts wires them.
   it('an unlisted folder under Harness\'s claude-profiles is refused, there or not, and nothing is made', async () => {
-    const { ask, create } = setup({ claudeHomeListed, unlistedHarnessFolder })
+    const { ask, create } = setup({ claudeHomeListed, underHarnessProfiles })
     const profiles = harnessPath('claude-profiles'), there = join(profiles, '3'), named = join(profiles, '4')
     mkdirSync(there, { recursive: true })
     writeFileSync(join(there, '.claude.json'), '{}')
