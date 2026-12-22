@@ -618,7 +618,9 @@ describe('the person\'s order and the Pause (#5904)', () => {
     await pause(C)
     await stopped('one')
     expect(choices.at('one')).not.toHaveProperty('elsewhere')
-    expect(state('one')).toMatchObject({ show: 'none' })
+    expect(state('one')).toMatchObject({ show: 'none', paused: true })
+    await again()
+    expect(allLimited).toEqual([])
   })
 
   it('nor waited on as one that may have room', async () => {
@@ -626,15 +628,31 @@ describe('the person\'s order and the Pause (#5904)', () => {
     people.b = { state: 'unknown' }
     await pause(B)
     await stopped('one')
-    expect(state('one')).toMatchObject({ show: 'none' })
-  })
-
-  it('with only paused ones left: none with paused: true, and allLimited is not called', async () => {
-    await pause(D); await pause(B)
-    await stopped('one')
-    expect(state('one')).toEqual({ show: 'none', stop: `one-${now}`, from: idOf('a'), to: idOf('a'), resetsAt: NOW + 3 * HOUR, paused: true })
+    expect(state('one')).toMatchObject({ show: 'none', paused: true })
     await again()
     expect(allLimited).toEqual([])
+  })
+
+  it('with only paused ones left: none with paused: true and its own reset, and allLimited is not called', async () => {
+    await pause(D); await pause(B)
+    await stopped('one')
+    expect(state('one')).toEqual({ show: 'none', stop: `one-${now}`, from: idOf('a'), resetsAt: NOW + 3 * HOUR, paused: true })
+    await again()
+    expect(allLimited).toEqual([])
+  })
+
+  it('names its own reset, not that of another at its limit that comes first: the line says the paused ones are the others', async () => {
+    await store.cool([cooling(D, { until: NOW + 2 * HOUR })], now)
+    readings = { [B]: [five(10)] }
+    await pause(B)
+    await stopped('one')
+    expect(state('one')).toEqual({ show: 'none', stop: `one-${now}`, from: idOf('a'), resetsAt: NOW + 3 * HOUR, paused: true })
+  })
+
+  it('names no reset where its stop names none', async () => {
+    await pause(D); await pause(B)
+    await stopped('one', { resetsAt: null })
+    expect(state('one')).toEqual({ show: 'none', stop: `one-${now}`, from: idOf('a'), paused: true })
   })
 
   it('Codex has room leaves out a paused Codex account', async () => {

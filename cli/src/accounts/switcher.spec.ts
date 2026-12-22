@@ -725,6 +725,15 @@ describe('the person\'s order and the Pause (#5904)', () => {
     expect(switcher.state('agent-1')).toMatchObject({ show: 'none', stop: STOP, from: id('default'), paused: true })
   })
 
+  it('with only paused ones with room, the row names its own reset and no account, not another\'s that comes first', async () => {
+    await start('b', 'c')
+    agent()
+    await store.cool([{ engine: 'claude', key: keyOf('b'), window: 'five_hour', until: NOW + 30 * MINUTE, hitAt: NOW }], now)
+    await pause('c')
+    expect(await switched({ by: 'auto' })).toBe('no_account')
+    expect(switcher.state('agent-1')).toEqual({ show: 'none', stop: STOP, from: id('default'), resetsAt: NOW + HOUR, paused: true })
+  })
+
   it('check of a paused account: paused for an agent, nothing for the person', async () => {
     await start('b')
     agent()
