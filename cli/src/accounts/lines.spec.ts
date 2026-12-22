@@ -37,6 +37,8 @@ describe("a dial's words for an agent at its account's limit (#5661)", () => {
   it('refused as an agent asked for a paused account: that one is paused (#5904)', () => {
     expect(words({ show: 'refused', why: 'paused' }).line).toBe('Work is paused')
     expect(words({ show: 'refused', why: 'paused', to: undefined }).line).toBe('The other account is paused')
+    // No press to it: the person keeps it out of every next.
+    expect(words({ show: 'refused', why: 'paused' }).opts).toEqual([{ key: 'wait', label: 'Not now' }])
   })
 
   it("says each time in the clock it is given, the dial's own computer's", () => {

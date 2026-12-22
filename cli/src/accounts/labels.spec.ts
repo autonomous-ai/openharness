@@ -184,6 +184,11 @@ describe('the list by label', () => {
     expect([first.label, 'paused' in first, work.label, work.paused]).toEqual(['System default', false, 'Work', true])
   })
 
+  it('one that is paused and signed out says paused, by whose it was, as the app\'s list does (#5904)', async () => {
+    const { claude } = world({ paused: new Set(['key-work']), identities: { 'id-default': signedIn('key-default'), 'id-work': { state: 'out' } } })
+    expect((await claude()).map(({ label, state, paused }) => [label, state, paused])).toEqual([['System default', 'ready', undefined], ['Work', 'signed_out', true]])
+  })
+
   it('one that is signed out is at no limit', async () => {
     const { claude } = world({ accounts: [standard()], cooldowns: [cooldown()], readings: { 'key-default': [five(100)] }, identities: { 'id-default': { state: 'out' } } })
     expect(await claude()).toMatchObject([{ state: 'signed_out', limited: null, fiveHour: null }])

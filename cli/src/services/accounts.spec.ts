@@ -676,6 +676,13 @@ describe('what the other computers hold', () => {
     }
   })
 
+  it('one the person paused says paused: true, and the field is left out otherwise (#5904)', async () => {
+    other.answer = holds([there(X), there(Y)], record(X, 'Work', { paused: { value: true, at: 200 } }), record(Y, null))
+    expect((await list(started())).notHere).toEqual([
+      { key: X, number: 1, name: 'Work', paused: true, computers: ['studio'] }, { key: Y, number: 2, name: null, computers: ['studio'] },
+    ])
+  })
+
   it('one that was never added anywhere has no name to ask for, so no row', async () => {
     other.answer = holds([there(W)])
     expect((await list(started())).notHere).toEqual([])
@@ -2505,6 +2512,21 @@ describe('an agent that stops at its limit', () => {
         turns.end('one')
         await isOver()
         expect([last(), restarts.length, said]).toEqual([undefined, 1, told])
+      })
+
+      it('one whose turn ends on its limit after the person paused the one it asked for: refused, and its row offers the next (#5904)', async () => {
+        link('third')
+        people.third = signedIn(W); usage.third = { key: W, windows: [room(10)] }
+        doing = WORKING
+        await named()
+        expect(await ask()).toEqual({ state: 'waiting', ...both })
+        await soon(() => expect(last()?.show).toBe('waiting'))
+        await service.ask('accounts_update', { engine: 'claude', action: 'pause', id: idOf('spare'), paused: true })
+        appendFileSync(path, refused(Date.now()))
+        doing = IDLE
+        turns.end('one')
+        await soon(() => expect(last()).toMatchObject({ show: 'choice', from: idOf('work'), to: idOf('third') }))
+        expect(restarts).toEqual([])
       })
 
       it('one that asks for itself waits, and is told to go on once it moved', async () => {
