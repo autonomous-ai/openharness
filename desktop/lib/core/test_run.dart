@@ -47,6 +47,14 @@ const personalFolderVariables = [
   'HARNESS_BIN_DIR',
   'HARNESS_DESKTOP_INSTALL_ROOT',
   'HARNESS_FLASHER_CACHE',
+  'HARNESS_SKILLS_DIR',
+  'TMUX_PASTE_DIR',
+  'CURSOR_HOME',
+  'HERMES_HOME',
+  'GROK_HOME',
+  'COMMANDCODE_HOME',
+  'PI_HOME',
+  'OPENCLAW_HOME',
 ];
 
 /// The person's folders [environment] names: the home (`HOME`, `USERPROFILE`)
