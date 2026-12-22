@@ -29,8 +29,8 @@
  * gpt-4o-transcribe through OpenRouter (lib/fallbackStt.ts), in any language: JEV_OPENROUTER_API_KEY is set and the
  * clip is within FALLBACK_MAX_MS and FALLBACK_MAX_BYTES. The daemon's one retry of a heard clip then sends
  * `fallback=1`, and that upload goes to the fallback as it came instead of Deepgram, paid on OpenRouter's key and
- * bounded by the same three checks. Its seconds are kept when the fallback answered, words or none. When it failed or
- * timed out, the same upload goes on to Deepgram as any other does.
+ * bounded by the same three checks. Its seconds are kept when the fallback answered, words or none; an answer in a
+ * script outside the clip's language is none (#5955). When it failed or timed out, the same upload goes on to Deepgram.
  *
  * WHAT IT COUNTS. Each transcribed clip adds to the day's voice totals (lib/voiceUsage.ts), the dial's apart: the
  * devices' upload alone sends DIAL_VOICE_SURFACE_HEADER. Counts only, under the account's sharing choice.
@@ -201,7 +201,9 @@ export async function voiceRoutes(app: FastifyInstance): Promise<void> {
         } finally {
           releaseVoice(copies)
         }
-        if (result.outcome === 'text' || result.outcome === 'empty') transcript = result.transcript
+        // An answer in another script is none: Deepgram, which already found no words in this clip, is not asked again.
+        const answered = result.outcome === 'text' || result.outcome === 'empty' || result.outcome === 'script'
+        if (answered) transcript = result.transcript
         logger.info('voice-stt fallback', {
           user: userId,
           model: FALLBACK_MODEL,
