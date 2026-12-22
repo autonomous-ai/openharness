@@ -603,6 +603,19 @@ describe('the person\'s order and the Pause (#5904)', () => {
     expect(state('one')).toMatchObject({ show: 'choice', to: idOf('b') })
   })
 
+  it('the row offers the one later in order whose week resets soonest', async () => {
+    const week = (resetsAt: number): UsageWindow => ({ window: 'seven_day', usedPercent: 10, resetsAt, at: now })
+    readings = { [D]: [five(10), week(NOW + DAY)], [B]: [five(10), week(NOW + 4 * DAY)] }
+    await stopped('one')
+    expect(state('one')).toMatchObject({ show: 'choice', to: idOf('default') })
+  })
+
+  it('the row skips one with 1% left', async () => {
+    readings = { [B]: [five(99)] }
+    await stopped('one')
+    expect(state('one')).toMatchObject({ show: 'choice', to: idOf('default') })
+  })
+
   it('a paused account is not offered', async () => {
     readings = { [B]: [five(10)] }
     await pause(B)

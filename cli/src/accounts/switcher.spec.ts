@@ -716,6 +716,32 @@ describe('the person\'s order and the Pause (#5904)', () => {
     expect(rowOf().transcriptPath).toContain(folder('d'))
   })
 
+  /** Room, and a week that resets [at]. */
+  const weekly = (at: number): UsageWindow[] => [window(10, { window: 'seven_day', resetsAt: at })]
+  const DAY = 24 * HOUR
+
+  it.each<[string, () => Partial<Want>]>([['an automatic move', () => ({ by: 'auto' })], ['a tap on it', () => ({ to: account('c') })]])(
+    '%s goes to the one later in order whose week resets soonest', async (_, how) => {
+      await start('b', 'c')
+      agent()
+      readings.set(keyOf('b'), weekly(NOW + 4 * DAY))
+      readings.set(keyOf('c'), weekly(NOW + DAY))
+      expect(await switched(how())).toBe('done')
+      expect(rowOf().transcriptPath).toContain(folder('c'))
+    })
+
+  it.each<[string, () => UsageWindow[]]>([['spent', () => [window(100, { resetsAt: NOW + 3 * HOUR })]], ['down to 1%', () => [window(99)]]])(
+    'choose reads the soonest again, and %s, goes on to the one whose week resets next', async (_, read) => {
+      await start('b', 'c', 'd')
+      agent()
+      readings.set(keyOf('b'), weekly(NOW + 4 * DAY))
+      readings.set(keyOf('c'), weekly(NOW + 2 * DAY))
+      readings.set(keyOf('d'), weekly(NOW + DAY))
+      usage.set('d', async () => read())
+      expect(await switched({ by: 'auto' })).toBe('done')
+      expect(rowOf().transcriptPath).toContain(folder('c'))
+    })
+
   it('with only paused ones left, an automatic move ends none, with paused: true on the row', async () => {
     await start('b')
     agent()

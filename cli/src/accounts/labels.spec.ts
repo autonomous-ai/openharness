@@ -413,6 +413,20 @@ describe('the next account by label', () => {
     reject(new Error('late'))
   })
 
+  it('is the one whose week resets soonest, asked afresh and from what is known (#5904)', async () => {
+    const readings = { 'key-spare': [five(7), week(10)], 'key-default': [five(7), week(10, { resetsAt: NOW + DAY })] }
+    const over = { accounts: three(), rows: [agent('one', 'work')], readings }
+    expect(await world(over).answer({ next: 'claude', agentId: 'one' })).toMatchObject({ after: 'Work', next: { label: 'System default' } })
+    let reject!: (error: Error) => void
+    const { answer } = world(over, { next: () => new Promise((_, fail) => { reject = fail }) })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const answered = answer({ next: 'claude', agentId: 'one' })
+    while (!reject) await new Promise((resolve) => setImmediate(resolve))
+    await vi.advanceTimersByTimeAsync(25_000)
+    expect(await answered).toMatchObject({ after: 'Work', next: { label: 'System default' } })
+    reject(new Error('late'))
+  })
+
   it('next with only paused ones left answers paused: true (#5904)', async () => {
     const { answer } = world({ accounts: three(), rows: [agent('one', 'work')], paused: new Set(['key-default', 'key-spare']) })
     expect(await answer({ next: 'claude', agentId: 'one' })).toEqual({ labels: true, after: 'Work', next: null, firstReset: null, paused: true })

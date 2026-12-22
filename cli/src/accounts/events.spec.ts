@@ -195,6 +195,15 @@ describe('a stop at a limit', () => {
     expect((await its()).limit!.next).toBe('System default')
   })
 
+  it('has a next whose week resets soonest, later in the person\'s order (#5904)', async () => {
+    events.row(row())
+    await stops()
+    const week = (resetsAt: number): UsageWindow => ({ window: 'seven_day', usedPercent: 10, resetsAt, at: NOW })
+    windows.default = [read(10), week(NOW + DAY)]
+    windows.spare = [read(10), week(NOW + 4 * DAY)]
+    expect((await its()).limit!.next).toBe('System default')
+  })
+
   it('has a next that skips a paused account (#5904)', async () => {
     events.row(row())
     await stops()
