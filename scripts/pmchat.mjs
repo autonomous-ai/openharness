@@ -58,6 +58,10 @@ const positionFile = (name) => join(home(), `since-${fileName(name)}`);
 // and every other one of its second come back on each new listen or read: the ids handled last are kept to skip them.
 const seenFile = (name) => join(home(), `seen-${fileName(name)}`);
 const SEEN_KEPT = 64;
+// The signed rings handled, by a hash of their signature, each a sender's own: a ring posted again, by anyone who sees
+// the topic, gets a new id but the same signature. Apart from the ids, so posts that are no such ring cannot push one out.
+const rungFile = (name) => join(home(), `rung-${fileName(name)}`);
+const RUNG_KEPT = 1024;
 const keyFile = (name) => join(home(), `id-${fileName(name)}`);
 
 // The calling harness, { id, name }, as `harness whoami` gives it; null for the person, or when it cannot be told. A key
@@ -104,8 +108,16 @@ const publicLine = (key) => 'pmk1-' + createPublicKey(key).export({ format: 'jwk
 // other spelling (a duplicate name, which JSON reads as the last; an escaped one) could hide which key a change makes.
 // Line ends and the last newline change no name or key: a Windows checkout may give CRLF.
 const rosterText = (roster) => JSON.stringify(Object.fromEntries(Object.entries(roster).sort(([a], [b]) => (a < b ? -1 : 1))), null, 2) + '\n';
+// The Ed25519 points of small order: a signature anyone can make checks against them, so none is a key.
+const SMALL_ORDER = new Set([
+  '0100000000000000000000000000000000000000000000000000000000000000', 'ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f',
+  '0000000000000000000000000000000000000000000000000000000000000000', '0000000000000000000000000000000000000000000000000000000000000080',
+  'c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a', 'c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac03fa',
+  '26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05', '26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc85',
+]);
 const publicX = (line) => typeof line === 'string' && PUBLIC.test(line)
-  && Buffer.from(line.slice(5), 'base64url').toString('base64url') === line.slice(5);
+  && Buffer.from(line.slice(5), 'base64url').toString('base64url') === line.slice(5)
+  && !SMALL_ORDER.has(Buffer.from(line.slice(5), 'base64url').toString('hex'));
 let rosterTold = false;
 
 // The roster's public key for a name; null when it lists none for it; false when the roster lists no one. Read at each
@@ -174,6 +186,14 @@ function readPosition(name) {
   }
 }
 const savePosition = (name, pos) => writePrivate(positionFile(name), pos + '\n');
+
+function readRung(name) {
+  try {
+    return readFileSync(rungFile(name), 'utf8').split('\n').filter((id) => POSITION.test(id));
+  } catch {
+    return [];
+  }
+}
 
 function readSeen(name) {
   try {
@@ -261,16 +281,16 @@ function open({ topic, key }, body, time) {
       msg = JSON.parse(sealed.m);
       if (typeof msg?.ts !== 'number' || !Number.isFinite(msg.ts)) return null;
       const from = typeof msg.from === 'string' && NAME.test(msg.from) ? rosterKey(msg.from) : null;
-      // Only the one spelling of a signature's 64 bytes: another (padding, +/, spare bits) would be a new ring to the
-      // replay check below, which knows a ring by its signature.
-      sig = Buffer.from(sealed.sig, 'base64url');
+      const bytes = Buffer.from(sealed.sig, 'base64url');
       if (from === false) unverified = 'the roster lists no one';
       else if (!from) unverified = `${msg.from} has no key in the roster`;
-      else if (sig.length !== 64 || sig.toString('base64url') !== sealed.sig || !verify(null, signed(topic, sealed.m), from, sig)) {
-        unverified = 'bad signature';
+      else if (!verify(null, signed(topic, sealed.m), from, bytes)) unverified = 'bad signature';
+      else {
+        // Its sender's own: known by these bytes (every spelling of them decodes to the same), whether it is new or old.
+        sig = bytes;
+        // The window is the server's word on when it took the message: an event with no time of its own has none.
+        if (!Number.isFinite(time) || Math.abs(time - msg.ts) > WINDOW) unverified = 'old';
       }
-      // The window is the server's word on when it took the message: an event with no time of its own has none.
-      else if (!Number.isFinite(time) || Math.abs(time - msg.ts) > WINDOW) unverified = 'old';
     } else {
       return null;
     }
@@ -278,8 +298,8 @@ function open({ topic, key }, body, time) {
     if (!NAME.test(msg.from) || !NAME.test(msg.to) || typeof msg.text !== 'string') return null;
     const text = clean(msg.text);
     if (!text || length(text) > MAX_TEXT) return null;
-    // The signature is kept only when it checked: a copy that fails cannot mark the real ring as one already rung.
-    return { from: msg.from, to: msg.to, text, unverified, sig: unverified === undefined ? sig : undefined };
+    // [sig]: only a signature that checked, so a copy that fails cannot mark the real ring as one already rung.
+    return { from: msg.from, to: msg.to, text, unverified, sig };
   } catch {
     return null;
   }
@@ -338,6 +358,9 @@ async function* lines(body, onChunk) {
 function reader(me, chan, onMine, history = false) {
   const kept = history ? [] : readSeen(me);
   const seen = new Set(kept);
+  // A --since read prints its window again, the rung ones too, and leaves what later reads remember as it was.
+  const rung = history ? [] : readRung(me);
+  const rang = new Set(rung);
   return (line) => {
     let ev;
     try {
@@ -346,19 +369,19 @@ function reader(me, chan, onMine, history = false) {
       return;
     }
     if (ev?.event !== 'message' || typeof ev.id !== 'string' || !POSITION.test(ev.id) || seen.has(ev.id)) return;
-    const remember = (id) => {
-      seen.add(id);
-      if (seen.size > SEEN_MAX) seen.delete(seen.values().next().value);
-      kept.push(id);
-      kept.splice(0, Math.max(0, kept.length - SEEN_KEPT));
-    };
     const msg = open(chan, ev.message, typeof ev.time === 'number' ? ev.time * 1000 : NaN);
-    // Only an event that opens is remembered: junk anyone who sees the topic can post would push out what is.
-    if (msg) remember(ev.id);
-    // A signed ring posted again, as anyone who sees the topic can, gets a new id: it is known by its signature.
     const sigId = msg?.sig && createHash('sha256').update(msg.sig).digest().subarray(0, 16).toString('base64url');
-    const again = Boolean(sigId && seen.has(sigId));
-    if (sigId && !again) remember(sigId);
+    const again = Boolean(sigId && rang.has(sigId));
+    if (sigId && !again) {
+      rang.add(sigId);
+      rung.push(sigId);
+      rung.splice(0, Math.max(0, rung.length - RUNG_KEPT));
+      if (!history) writePrivate(rungFile(me), rung.join('\n') + '\n');
+    }
+    seen.add(ev.id);
+    if (seen.size > SEEN_MAX) seen.delete(seen.values().next().value);
+    kept.push(ev.id);
+    kept.splice(0, Math.max(0, kept.length - SEEN_KEPT));
     writePrivate(seenFile(me), kept.join('\n') + '\n');
     const mine = Boolean(msg && !again && msg.from !== me && (msg.to === me || msg.to === 'all'));
     // An unverified ring still prints and wakes: it is acted on only through its GitHub link, never on its sender's word.
@@ -383,7 +406,7 @@ function cmdJoin(args) {
   if (!codeBytes(args[0])) throw new Exit(2, 'pmchat: not a pmchat code (pmc1- and 43 characters)');
   ensureHome();
   for (const f of readdirSync(home())) {
-    if (f.startsWith('since-') || f.startsWith('seen-')) rmSync(join(home(), f), { force: true });
+    if (f.startsWith('since-') || f.startsWith('seen-') || f.startsWith('rung-')) rmSync(join(home(), f), { force: true });
   }
   writePrivate(join(home(), 'code'), args[0] + '\n');
   process.stdout.write('joined\n');
@@ -400,8 +423,16 @@ function cmdKey(args) {
   try {
     id = readKey(name);
   } catch (err) {
-    // --new replaces a key file that cannot be read: it names no owner to keep it for.
     if (!values.new || !(err instanceof Exit)) throw err;
+    // --new replaces a key file that cannot be read, unless it still names another harness as its owner: that one is
+    // its owner's to replace, or the user's to delete.
+    let owner;
+    try {
+      owner = JSON.parse(readFileSync(keyFile(name), 'utf8'))?.owner;
+    } catch {}
+    if (typeof owner?.id === 'string' && owner.id !== me.id) {
+      throw new Exit(5, `pmchat: the key for ${name} belongs to another harness (${shown(owner)}), not this one (${shown(me)})`);
+    }
   }
   if (id && id.owner.id !== me.id) {
     throw new Exit(5, `pmchat: the key for ${name} belongs to another harness (${shown(id.owner)}), not this one (${shown(me)})`);

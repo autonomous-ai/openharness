@@ -128,7 +128,8 @@ and no step waits on a ring. Names: `pm`, and `leader:<tab id>` (the id of its t
   `pmchat key --as <me>` once, itself: the key stays in that machine's `~/.pmchat`, readable only by the OS user, and is
   that harness's alone, by its id (`send` refuses any other, exit 5). It prints only the public line, `pmk1-…`, the same
   each time: post it in a signed comment on an issue for the roster, `scripts/pmchat-roster.json` (only `pm` and
-  `leader:<tab id>`, sorted, as `JSON.stringify(roster, null, 2)` writes it; any other form lists no one, and
+  `leader:<tab id>`, names sorted, written as `JSON.stringify(sorted, null, 2)` and a newline; any other form lists
+  no one, and
   `node --test scripts/tests/pmchat.test.mjs` checks it). A roster pull request is a security change under `scripts/`:
   two security reviews and the PM's hand merge (`make merge-pr` does not refuse it), and before it merges each member
   it lists runs `pmchat key --as <me>` and confirms its line, since agents share a GitHub account and a comment does not
