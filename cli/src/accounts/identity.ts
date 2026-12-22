@@ -40,15 +40,18 @@ class Unknown extends Error {
   constructor(readonly why: string) { super(why) }
 }
 
+/** What a sign-in is read by: the folder of an account, also one a start is still to remove. */
+type Place = Pick<Account, 'engine' | 'home'>
+
 export function createIdentities({
   readText, run, codex = readCodexRateLimits, now = Date.now, env = launchEnv,
-}: IdentityDeps): { read(account: Account, fresh?: boolean): Promise<Identity> } {
+}: IdentityDeps): { read(account: Place, fresh?: boolean): Promise<Identity> } {
   const folders = new Map<string, Folder>()
   /** The last ask of each engine, which the next one waits for: a fifth status command at once is refused
    *  (lib/engineAccount.ts), and a list of many accounts would show some as unknown. */
   const last: Record<AccountEngine, Promise<unknown>> = { claude: Promise.resolve(), codex: Promise.resolve() }
 
-  async function ask(account: Account, fresh: boolean): Promise<Identity> {
+  async function ask(account: Place, fresh: boolean): Promise<Identity> {
     try {
       // The variable is named for an added account alone. Claude Code keeps a login by it as well as by the folder, so
       // under it System default would be another login.
@@ -110,7 +113,7 @@ export function createIdentities({
     }
   }
 
-  function start(folder: Folder, account: Account, fresh: boolean): Promise<Identity> {
+  function start(folder: Folder, account: Place, fresh: boolean): Promise<Identity> {
     const asked = last[account.engine].then(() => ask(account, fresh))
     last[account.engine] = asked
     return folder.running = asked.then((identity) => {

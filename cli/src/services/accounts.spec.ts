@@ -106,7 +106,7 @@ afterEach(() => {
   for (const file of [LINKED_FILE, CODEX_LINKED]) rmSync(file, { force: true })
 })
 
-const nameOf = (account: Account): string => account.home === null ? `${account.engine} default` : basename(account.home)
+const nameOf = (account: Pick<Account, 'engine' | 'home'>): string => account.home === null ? `${account.engine} default` : basename(account.home)
 const signedIn = (key: string, over: Partial<Extract<Identity, { state: 'in' }>> = {}): Identity =>
   ({ state: 'in', key, email: 'ada@example.invalid', organization: 'Example Org', plan: 'max', ...over })
 const read = (usedPercent: number, at = NOW, over: Partial<UsageWindow> = {}): UsageWindow =>

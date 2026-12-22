@@ -34,7 +34,7 @@ it.each(['claude', 'codex'] as const)('%s: a made folder is on the list before m
   const launch = { HOME: home, CODEX_HOME: join(home, '.codex') }
   const folders = createFolders({
     store, dataDir: data, home, env: async () => launch, shellAnswers: async () => true,
-    lists: createProfileLists({ machineId: () => MACHINE }),
+    lists: createProfileLists({ machineId: () => MACHINE, mayUnlink: () => true, accountHomes: store.homes }),
     // A make signs nobody in or out, and reads no identity.
     door: { endSignIn: () => Promise.reject(new Error('not asked')), signInStands: () => Promise.reject(new Error('not asked')) },
     identities: { read: () => Promise.reject(new Error('not asked')) },
