@@ -98,10 +98,15 @@
 #define NAME_FACE mx_sb_44
 #define CORNER_GAP 40      // between the name and what ends its row: the age, or the Working page's right column
 #define LINE_TOP 104       // settled: the question or the recap
-#define TEXT_FACE mx_rg_32
+#define TEXT_FACE mx_rg_32 // the question, the Failed and Resting recap, and Working's latest sentence
 #define TEXT_STEP 44
 #define TEXT_ROWS 6        // the sixth ends by y 368, above the hint row
-#define HINT_Y 404         // the notice or the reason: under the sixth row
+// The Done recap, larger to read (#5975, Diego's pick A of the mockup's section 14): Regular 38 in 54 px rows, the
+// fifth ending by y 374. The other pages keep Regular 32 in 44 px rows, so the recap has its own face, pitch and rows.
+#define RECAP_FACE mx_rg_38
+#define RECAP_STEP 54
+#define RECAP_ROWS 5
+#define HINT_Y 404         // the notice or the reason: under the text
 // Working, the stage (working.html A): the pet large on a lavender light at the left; at the right, big enough to read
 // across a desk, the spinner word, the turn's clock with the steps so far, the live step and the latest sentence; a
 // light sweeping along the foot. The strip's tap is still Back.
@@ -149,29 +154,31 @@
 #define SWEEP_TRACK 0x15121D
 
 // Talk (#5956, Diego's Variant B of the mockup's section 13): Working's stage, its light warm, the pet in Working's
-// place listening or sending; the header as Working's; the right column centred on its middle in warm ivory: the word,
-// the clock, the wave under it and "Tap to send"; the ✕ at the top right. No rail, no panel and no green: the word
-// and the wave say voice, quietly.
-#define IVORY 0xE9DCC9     // the word, the wave and the glint
+// place listening or sending; the header as Working's; the right column centred on its middle: the word in warm ivory,
+// the clock, the wave under it in mint (#5975) and "Tap to send"; the ✕ at the top right. No rail, no panel and no
+// green: the word and the wave say voice, quietly.
+#define IVORY 0xE9DCC9     // the word
+#define MINT 0x8AD6C4      // the wave's bars and the glint: the one mint thing on the glass (#5975)
 #define WARM 0xECD6BA      // the light's tint, (236, 214, 186)
 #define DOTS 0x3A3D44      // Sending's settled wave
-// The pet in Working's square, its body as wide as the Working chef's (151 px, the leader's review): each scene's art has
-// its own scale, so at Working's 1.75x the post box's body is 152 px but the listening one's 224. Listening draws at 9
-// eighths, 144 px: the zoom steps in eighths, and 10 would be 160.
-#define TALK_LISTEN_ZOOM8 9
+// The pet in Working's square, on its floor, its body half as wide again as the Working chef's (151 px; Diego, #5975):
+// each scene's art has its own scale, so at Working's 1.75x the post box's body is 152 px but the listening one's 224.
+// Listening draws at Working's 14 eighths (224 px; 13 would be 208, and 13.5 is no step), sending at 21 (228 px).
+#define TALK_LISTEN_ZOOM8 14
+#define TALK_SEND_ZOOM8 21
 #define TALK_MID (RIGHT_X + RIGHT_W / 2)   // x 1420
 #define WAVE_PITCH 10
 #define BAR_W 4            // round ends: radius 2
 #define BAR_MIN 4          // level 0
 #define BAR_MAX 64         // level 15
-#define WAVE_X (TALK_MID - ((MAX_TALK_WAVE - 1) * WAVE_PITCH + BAR_W) / 2)   // centred on x 1420: x 1223..1617
+#define WAVE_X (TALK_MID - ((MAX_TALK_WAVE - 1) * WAVE_PITCH + BAR_W) / 2)   // centred on x 1420: x 1023..1817
 #define WAVE_MID 300       // under the clock's digits (y 109..218): the wave never meets the clock, however wide
-#define WAVE_FADE 12       // the oldest bars fade in, from 25 % to full
+#define WAVE_FADE 24       // the oldest bars fade in, from 25 % to full: 30 % of the wave
 #define WAVE_FADE_FROM 25
 #define TAP_TO_SEND_Y 386
 #define GLINT_MS 2400      // Sending: a glint walks the dots once a pass, the head crossing in 1.44 s, then a rest
 #define GLINT_STEP (1440 / MAX_TALK_WAVE)
-#define GLINT_UP 170       // a dot rises to ivory, then falls back
+#define GLINT_UP 170       // a dot rises to mint, then falls back
 #define GLINT_DOWN 220
 #define CLOSE_X 1830       // the ✕'s 44 px disc on the word's row, its middle (1852, 60)
 #define CLOSE_Y 38
@@ -319,12 +326,13 @@
 _Static_assert(HT_NEEDS_PITCH == 48 && HT_NEEDS_WINDOW == 336 && HT_NEEDS_WINDOW_LINE == 288,
                "the Max's letter geometry");
 // max_feed_recap_drag scrolls the recap's box by the rows this view draws.
-_Static_assert(TEXT_STEP == MAX_RECAP_PITCH && TEXT_ROWS == MAX_RECAP_ROWS, "the Max's recap geometry");
+_Static_assert(RECAP_STEP == MAX_RECAP_PITCH && RECAP_ROWS == MAX_RECAP_ROWS, "the Max's recap geometry");
 // Talk's wave lies in the right column, and the glint ends its pass before the next one starts.
 _Static_assert(WAVE_X >= RIGHT_X && (MAX_TALK_WAVE - 1) * GLINT_STEP + GLINT_UP + GLINT_DOWN < GLINT_MS, "Talk's wave");
 // The page's hits and its swipe band meet at the strip's edge; the text ends above the hint row.
 _Static_assert(PAGE_X == MAX_BAND_PAGE_X0 && MAX_BAND_PAGE_X1 == HT_WIDTH, "the agent page's band");
-_Static_assert(LINE_TOP + TEXT_ROWS * TEXT_STEP <= HINT_Y, "the hint row");
+_Static_assert(LINE_TOP + TEXT_ROWS * TEXT_STEP <= HINT_Y && LINE_TOP + RECAP_ROWS * RECAP_STEP <= HINT_Y,
+               "the hint row");
 // The light's box reaches past the glass's foot (the image is cut there), and the floor lies inside it.
 _Static_assert(STAGE_Y + STAGE_BOX_H >= HT_HEIGHT && FLOOR_X >= STAGE_X && FLOOR_X + FLOOR_W <= STAGE_X + STAGE_W &&
                FLOOR_Y + FLOOR_H <= HT_HEIGHT, "the stage");
@@ -1018,34 +1026,35 @@ static uint32_t page_working(ht_scene_t *s, const max_screen_t *screen, const po
     return min_u32(next, pod_agent_timer_ms(a, now_ms));
 }
 
-// The paragraph's rows, walked a row at a time: rows first..first + TEXT_ROWS - 1 are kept in `kept`. Returns the rows.
-static int recap_rows(const char *text, int first, char kept[TEXT_ROWS][POD_ROW_MAX])
+// The paragraph's rows, walked a row at a time: rows first..first + RECAP_ROWS - 1 are kept in `kept`. Returns the
+// rows.
+static int recap_rows(const char *text, int first, char kept[RECAP_ROWS][POD_ROW_MAX])
 {
     char row[2][POD_ROW_MAX];
     int r = 0;
-    for (const char *p = text; next_row(&p, &TEXT_FACE, WIDE_W, row); r++)
-        if (r >= first && r < first + TEXT_ROWS) memcpy(kept[r - first], row[0], POD_ROW_MAX);
+    for (const char *p = text; next_row(&p, &RECAP_FACE, WIDE_W, row); r++)
+        if (r >= first && r < first + RECAP_ROWS) memcpy(kept[r - first], row[0], POD_ROW_MAX);
     return r;
 }
 
-// The Done recap's box (frame 07): the recap as one paragraph, its sentences joined with one space, TEXT_ROWS (six)
+// The Done recap's box (frame 07): the recap as one paragraph, its sentences joined with one space, RECAP_ROWS (five)
 // rows from the scroll, held so the box never runs past the last row; that row ends with dots when the model cut the
 // recap, and a row the box reaches by scrolling gets none. The page redraws every pet frame, so the rows are counted and
-// kept in one walk; a scroll past the end (a stale one, after a shorter recap) walks again for the last six. Returns
+// kept in one walk; a scroll past the end (a stale one, after a shorter recap) walks again for the last five. Returns
 // the rows.
 static int recap_box(ht_scene_t *s, const pod_agent_t *a, int scroll)
 {
     // A 2 KB recap's paragraph is too big for the render task's stack; only the render task draws, so one buffer.
     static char text[POD_RECAP_BYTES];
     pod_model_recap_joined(a, text, sizeof text);
-    char kept[TEXT_ROWS][POD_ROW_MAX];
+    char kept[RECAP_ROWS][POD_ROW_MAX];
     int first = scroll < 0 ? 0 : scroll;
-    const int total = recap_rows(text, first, kept), end = total > TEXT_ROWS ? total - TEXT_ROWS : 0;
+    const int total = recap_rows(text, first, kept), end = total > RECAP_ROWS ? total - RECAP_ROWS : 0;
     if (first > end) recap_rows(text, first = end, kept);
-    const int n = total - first < TEXT_ROWS ? total - first : TEXT_ROWS;
+    const int n = total - first < RECAP_ROWS ? total - first : RECAP_ROWS;
     if (n && first + n == total && a->recap_cut) ellipsis(kept[n - 1]);
     for (int r = 0; r < n; r++)
-        ht_pro_text(s, TEXT_X, LINE_TOP + r * TEXT_STEP, WIDE_W, &TEXT_FACE, ht_rgb(WORDS), kept[r]);
+        ht_pro_text(s, TEXT_X, LINE_TOP + r * RECAP_STEP, WIDE_W, &RECAP_FACE, ht_rgb(WORDS), kept[r]);
     return total;
 }
 
@@ -1167,11 +1176,11 @@ static void wave(ht_scene_t *s, const max_talk_t *t)
         const int h = BAR_MIN + (int)sum * (BAR_MAX - BAR_MIN) / (4 * (MAX_TALK_LEVELS - 1));
         const unsigned pct = k < WAVE_FADE ? WAVE_FADE_FROM + (100 - WAVE_FADE_FROM) * (unsigned)k / WAVE_FADE : 100;
         ht_pro_rect_aa(s, WAVE_X + k * WAVE_PITCH, WAVE_MID - h / 2, BAR_W, h, BAR_W / 2,
-                       ht_rgb(mix(IVORY, GROUND, pct)));
+                       ht_rgb(mix(MINT, GROUND, pct)));
     }
 }
 
-// Sending's wave, settled: a BAR_W dot in each bar's place, and a glint walking along them: each dot rises to ivory
+// Sending's wave, settled: a BAR_W dot in each bar's place, and a glint walking along them: each dot rises to mint
 // over GLINT_UP ms and falls back over GLINT_DOWN, GLINT_STEP after the one before, a pass every GLINT_MS. Returns the
 // ms until a dot next changes: the beat while the glint crosses, as Working's sweep moves, else the next pass.
 static uint32_t glint(ht_scene_t *s, uint32_t now_ms)
@@ -1183,7 +1192,7 @@ static uint32_t glint(ht_scene_t *s, uint32_t now_ms)
                              : p < GLINT_UP + GLINT_DOWN ? (GLINT_UP + GLINT_DOWN - p) * 100 / GLINT_DOWN
                                                          : 0;
         ht_pro_rect_aa(s, WAVE_X + k * WAVE_PITCH, WAVE_MID - BAR_W / 2, BAR_W, BAR_W, BAR_W / 2,
-                       ht_rgb(mix(IVORY, DOTS, pct)));
+                       ht_rgb(mix(MINT, DOTS, pct)));
     }
     return pass < (MAX_TALK_WAVE - 1) * GLINT_STEP + GLINT_UP + GLINT_DOWN ? POD_PH_ANIM_MS - now_ms % POD_PH_ANIM_MS
                                                                           : GLINT_MS - pass;
@@ -1199,7 +1208,7 @@ static uint32_t talk(ht_scene_t *s, const max_talk_t *t, uint32_t now_ms, max_hi
     const bool sending = t->phase == MAX_TALK_SENDING;
     stage_light(s, &TALK_LIGHT);
     uint32_t next = pet_at(s, t->engine, sending ? POD_SCENE_SEND : POD_SCENE_LISTEN, STAGE_PET_X, STAGE_FEET,
-                           STAGE_PET_SIDE, STAGE_PET_ROOM, sending ? STAGE_PET_ZOOM8 : TALK_LISTEN_ZOOM8, now_ms);
+                           STAGE_PET_SIDE, STAGE_PET_ROOM, sending ? TALK_SEND_ZOOM8 : TALK_LISTEN_ZOOM8, now_ms);
     header(s, t->host, t->name, RIGHT_X);
     centred(s, RIGHT_X, RIGHT_W, VERB_TOP, &mx_sb_30, IVORY, sending ? SENDING : LISTENING);
     char clock[16];
@@ -1732,8 +1741,8 @@ max_touch_t max_view_touch(const max_hits_t *hits, int x, int y)
     t.band_x1 = hits->band_x1;
     t.drag_ok = hits->kind == MAX_SCREEN_CARD && t.hit && t.hit->kind == MAX_HIT_NEED_OPEN;
     // A Done recap longer than its box scrolls by a drag on the box.
-    if (hits->kind == MAX_SCREEN_AGENT && hits->recap_rows > TEXT_ROWS && x >= TEXT_X && x < TEXT_X + WIDE_W &&
-        y >= LINE_TOP && y < LINE_TOP + TEXT_ROWS * TEXT_STEP)
+    if (hits->kind == MAX_SCREEN_AGENT && hits->recap_rows > RECAP_ROWS && x >= TEXT_X && x < TEXT_X + WIDE_W &&
+        y >= LINE_TOP && y < LINE_TOP + RECAP_ROWS * RECAP_STEP)
         t.drag_ok = true;
     return t;
 }
