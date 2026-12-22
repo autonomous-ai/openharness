@@ -1,6 +1,8 @@
 import 'package:collection/collection.dart' show compareNatural;
 import 'package:flutter/foundation.dart' show listEquals;
 
+import 'package:harness_mobile/accounts/account_lines.dart';
+import 'package:harness_mobile/accounts/accounts_models.dart';
 import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/state/app_state.dart';
 import 'package:harness_mobile/widgets/engine_identity.dart';
@@ -53,14 +55,15 @@ class PhoneSearchCatalogCache {
 
   static List<Object?> _presentationOf(AppNotifier notifier) => [
     for (final machine in notifier.machines) machine,
-    for (final machine in notifier.machineStates.values) ..._shapeOf(machine),
+    for (final machine in notifier.machineStates.values)
+      ..._shapeOf(notifier, machine),
     // Other accounts' machines are in no [AppNotifier.machineStates].
     for (final machine in notifier.sharedMachines)
       if (notifier.stateOf(machine.machineId) case final state?)
-        ..._shapeOf(state),
+        ..._shapeOf(notifier, state),
   ];
 
-  static List<Object?> _shapeOf(MachineState machine) => [
+  static List<Object?> _shapeOf(AppNotifier notifier, MachineState machine) => [
     machine.machine,
     machine.nodeOnline,
     machine.needsLink,
@@ -71,7 +74,82 @@ class PhoneSearchCatalogCache {
     // reassigns it.
     machine.agents,
     machine.agents.length,
+    ..._accountNames(notifier, machine.machine.machineId),
   ];
+}
+
+/// What harness rows say of [machineId]'s accounts, for the cache of those rows: a name, or one going, changes them. Empty
+/// until the phone has read that computer's list: nothing is said of its accounts before.
+Iterable<Object?> _accountNames(AppNotifier notifier, String machineId) => [
+  for (final engine in notifier.accounts.of(machineId)) ...[
+    engine.engine,
+    for (final account in engine.accounts) ...[
+      account.id,
+      accountName(account),
+    ],
+  ],
+];
+
+/// The engine whose account [agent]'s harness row may name, or null for none. One on a grid model runs on no account,
+/// as its page's menu says none (`AgentAccountLine`).
+AccountEngine? _accountEngine(Agent agent) =>
+    agent.gridModel == null ? AccountEngine.of(agent.engine) : null;
+
+/// The account lists of the person's computers whose harness rows may name an account, read for a screen of those rows
+/// while it is open (#5901): Find, and All harnesses. Each as the screen opens, unless read within the last minute, as a
+/// computer or its agents come, and again as one connects: never on a timer.
+class PhoneAccountLists {
+  PhoneAccountLists(this._notifier) {
+    _read();
+    _notifier.addListener(_read);
+  }
+
+  final AppNotifier _notifier;
+  final _asked = <String>{};
+
+  /// Each computer's agents as last looked through. The notifier ticks several times a second, and its agents are a new
+  /// list only when they changed (see [PhoneSearchCatalogCache]): only then are they looked through again.
+  final _looked = <String, List<Agent>>{};
+
+  void _read() {
+    for (final machine in _notifier.accountsMachines) {
+      final id = machine.machine.machineId;
+      if (_asked.contains(id) || identical(_looked[id], machine.agents)) {
+        continue;
+      }
+      _looked[id] = machine.agents;
+      if (!machine.agents.any((agent) => _accountEngine(agent) != null)) {
+        continue;
+      }
+      _asked.add(id);
+      _notifier.accounts.openForNames((this, id), id);
+    }
+  }
+
+  /// The screen went: nothing more is read for it.
+  void dispose() {
+    _notifier.removeListener(_read);
+    for (final id in _asked) {
+      _notifier.accounts.closeFor((this, id));
+    }
+  }
+}
+
+/// The account [agent] of [machineId] runs on, as its harness row names it, or null for none.
+String? _agentAccount(AppNotifier notifier, String machineId, Agent agent) {
+  final engine = _accountEngine(agent);
+  if (engine == null) return null;
+  return agentAccountLabel(
+    notifier.accounts
+            .of(machineId)
+            .where((each) => each.engine == engine)
+            .firstOrNull
+            ?.accounts ??
+        const [],
+    machineId,
+    engine,
+    engine == AccountEngine.claude ? agent.claudeHome : agent.codexHome,
+  );
 }
 
 /// Everything one query can reach: every agent, every machine, every project.
@@ -112,6 +190,7 @@ PhoneDestination _agent(AppNotifier notifier, AgentEntry entry, String label) {
   // searchable beside it, so typing what the terminal's title bar says still
   // finds the row.
   final renamed = agent.displayName != agent.name;
+  final account = _agentAccount(notifier, entry.machineId, agent);
   final detail = _harnessDetail(
     label,
     project,
@@ -133,11 +212,13 @@ PhoneDestination _agent(AppNotifier notifier, AgentEntry entry, String label) {
       project: project?.label,
       branch: project?.shownBranch,
       leading: offline ? 'Offline' : null,
+      account: account,
     ),
     machineId: entry.machineId,
     machineLabel: entry.machineName,
     agentId: agent.id,
     engine: agent.engine,
+    account: account,
     previewKey: notifier.previewKey(entry.machineId, agent),
     entry: entry,
     // The agent's own title is ranked like its name (see [titleFields]):
@@ -158,6 +239,7 @@ PhoneDestination _agent(AppNotifier notifier, AgentEntry entry, String label) {
       agent.gridModel,
       agent.selectedModel,
       agent.dshName,
+      account,
     ],
     titleFields: 1 + (agent.title == null ? 0 : 1) + (renamed ? 1 : 0),
   );

@@ -39,6 +39,9 @@ const CANDIDATES = 4
  *  add a probe to each call, about an hour a round. */
 const INTERLEAVE_CASES = 4
 
+/** A pass Codex stopped because the network was away (lib/codexExec.ts): it comes back in minutes, not a limit's hours. */
+const OFFLINE_PAUSE_MIN = 15
+
 /** The probe failures a skill's text decides (lib/probe.ts's probeFailure): how its listing came out. Any other, a
  *  timeout, an error, a hook's start line or a Codex home's layer, would fail every candidate and the best alike. */
 const LISTING_FAULT = /^(?:dial \S+, expected \S+|\d+ crowd skills? cut|listing over [\d,]+ characters)$/
@@ -488,7 +491,8 @@ async function passes(ctx: Ctx, variant: string, { split, ids, reps }: Call): Pr
     scrub(ctx)
     const action = exitAction(code)
     if (action === 'pause') {
-      await pause(ctx)
+      // The last error the pass wrote is what stopped it.
+      await (errors.at(-1)?.failure_class === 'offline' ? pause(ctx, OFFLINE_PAUSE_MIN / 60, 'The network was away') : pause(ctx))
       continue
     }
     // A candidate's train or gate call that its probe refused, or that went unlisted twice, finds the text at fault, not
@@ -603,10 +607,10 @@ function stop(ctx: Ctx, why: string): Outcome {
   return { at, why, waiting: false }
 }
 
-async function pause(ctx: Ctx): Promise<void> {
-  const until = resumeAfterLimit(ctx.deps.clock.now(), climbSettings(climbOf(ctx)).resumeHours)
+async function pause(ctx: Ctx, hours = climbSettings(climbOf(ctx)).resumeHours, why = 'The account limit is reached'): Promise<void> {
+  const until = resumeAfterLimit(ctx.deps.clock.now(), hours)
   update(ctx, (c) => ({ ...c, paused_until: until.toISOString() }))
-  ctx.deps.log(`The account limit is reached: paused until ${until.toISOString()}.`)
+  ctx.deps.log(`${why}: paused until ${until.toISOString()}.`)
   await waitOut(ctx, until)
 }
 

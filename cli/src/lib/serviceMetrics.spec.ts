@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { PRODUCT_USAGE_ACCOUNT_CHANGE_METRICS } from './productUsageContract.js'
 import { SERVICE_METRICS } from './serviceMetrics.js'
 
 describe('SERVICE_METRICS', () => {
@@ -24,6 +25,13 @@ describe('SERVICE_METRICS', () => {
       expect(SERVICE_METRICS.has(name), name).toBe(true)
     }
     expect(SERVICE_METRICS.has('account_switch_claude_tap_other')).toBe(false)
+  })
+
+  it('lets the accounts and engine probe services count adds, sign-ins and removals (#5944)', () => {
+    // Both count through core.count from their own process: a name outside the set is refused.
+    expect(PRODUCT_USAGE_ACCOUNT_CHANGE_METRICS).toHaveLength(26)
+    for (const name of PRODUCT_USAGE_ACCOUNT_CHANGE_METRICS) expect(SERVICE_METRICS.has(name), name).toBe(true)
+    expect(SERVICE_METRICS.has('account_sign_in_claude_other')).toBe(false)
   })
 
   it('a workspaces process may count its clones', () => {

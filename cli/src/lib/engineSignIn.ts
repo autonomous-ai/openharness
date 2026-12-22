@@ -349,6 +349,11 @@ interface Job {
   left?: true
   /** The redirect's replay failed or timed out: the login's own exit says whether it took all the same. */
   undelivered?: boolean
+  /** Why it was ended here, or asked to end (a cancel, Try again), the first reason only: what it is counted as, unless
+   *  it signs in all the same. */
+  end?: SignInEnd
+  /** Counted already, or never to be: its account was removed ([EngineSignIns.endAll]). */
+  counted?: true
 }
 
 const NOT_DELIVERED: Json = { error: 'NOT_DELIVERED', detail: 'The engine on this computer did not take the sign-in. Try again.' }
@@ -360,6 +365,8 @@ const ALREADY_ADDED: Json = { error: 'ALREADY_ADDED', detail: 'This account is a
 /** How the last sign-in into an account's folder stands. `running`: its process, or one it started, is there still.
  *  `ended`: not signed in, and somebody may try again; `left`: nobody will. */
 export type SignInStands = 'none' | 'running' | 'done' | 'ended' | 'left'
+/** How a sign-in ended, as it is counted (#5944): once a sign-in, never a poll, a read or a refusal before it started. */
+export type SignInEnd = 'done' | 'failed' | 'refused' | 'expired' | 'cancelled' | 'not_started' | 'already_added'
 /** Of so many folders it is kept how their last one ended: twice the accounts there can be. */
 const STOOD_MAX = 128
 
@@ -402,6 +409,8 @@ export class EngineSignIns {
     /** Codex's login server's ports in place of its pin's ([SIGN_IN_PINS]): set by a test alone, whose fake listens where
      *  nothing else on the computer does, as another login may hold Codex's own two. */
     private readonly codexPorts?: readonly number[],
+    /** Told once how each sign-in ended, by its engine alone (#5944). */
+    private readonly ended: (engine: SignInEngine, end: SignInEnd) => void = () => {},
   ) {}
 
   /** `engine_sign_in` {operationId, engine, callback?, code?, cancel?, folder?}: starts the sign-in of [engine] under a
@@ -460,6 +469,7 @@ export class EngineSignIns {
         // words name the program in the person's profile. The log names its kind (#5390).
         const { line, kind } = shownLine(error, lineOf(ENGINE_SIGN_IN_LINES, `${engine}NotStarted`))
         this.log(`[engine-sign-in] ${engine} · not started · ${kind}`)
+        this.ended(engine, 'not_started')
         return { error: error instanceof KnownLine ? 'ENGINE_UNAVAILABLE' : 'ENGINE_LAUNCH_REFUSED', detail: line }
       }
     }
@@ -503,6 +513,7 @@ export class EngineSignIns {
       job.rest = awake(() => this.end(job), BESIDE_MS)
       this.beside.set(job.id, job)
     } else if (job) this.end(job)
+    if (job) job.end ??= 'cancelled'
     this.job = null
     return true
   }
@@ -516,6 +527,7 @@ export class EngineSignIns {
     }
     if (!job.over && !beingTaken(job)) {
       job.result = CANCELLED
+      job.end ??= 'cancelled'
       // Its 60 s are awake time, and its 15 minutes are not: spent by a sleep, they would end it at the wake.
       clearTimeout(job.timer)
       if (!job.renews) this.end(job)
@@ -530,10 +542,11 @@ export class EngineSignIns {
   }
 
   /** [job] signed in: an account's folder is kept, whatever the replay of its redirect said on the way. */
-  private signedIn(job: Job, engine: SignInEngine, at: LoginAt | undefined): void {
+  private signedIn(job: Job, engine: SignInEngine, at: LoginAt | undefined, counts: (end: SignInEnd) => void): void {
     // Before anyone hears of it: what its engine says of the folder later may be wrong, as with a locked keychain (#5798).
     if (at) try { isAdded(at.home) } catch { /* `done` says it too, while this process lives */ }
     this.stoodAs(job, 'done')
+    counts('done')
     // The harness waiting on its first-run screens starts again past them (the phone restarts it).
     try { this.firstRun(engine, folderEnvironment(engine, at?.home)) } catch { /* its screens ask, as before */ }
     job.result = { ok: true, state: 'done' }
@@ -554,7 +567,12 @@ export class EngineSignIns {
     const jobs = [...this.unclosed].filter((job) => job.engine === engine && job.home === home && job.login.child.pid !== undefined)
     await Promise.all(jobs.map((job) => {
       const closed = new Promise<void>((resolve) => { job.login.child.once('close', () => resolve()) })
-      if (!job.over) job.result = CANCELLED
+      // Ended by the account's removal, it counts nothing: the person removed the account, not the sign-in. One they
+      // cancelled or tried again before, which runs on in its 60 s or beside, keeps that count (#5944).
+      if (!job.over) {
+        job.result = CANCELLED
+        if (!job.end) job.counted = true
+      }
       this.end(job)
       return closed
     }))
@@ -587,6 +605,7 @@ export class EngineSignIns {
     // Nothing was refused when no page came: the person is not sent looking for a wrong one (#5844).
     if (!local && job.opaque) {
       this.end(job)
+      job.end ??= 'refused'
       job.result = { error: 'SIGN_IN_FAILED', detail: lineOf(ENGINE_SIGN_IN_LINES, 'claudeNoPage') }
       this.log('[engine-sign-in] claude · no page from BROWSER')
       return
@@ -602,6 +621,7 @@ export class EngineSignIns {
    *  words (#5366). The log names the engine and the check that refused it alone (#5411). */
   private refuse(job: Job, reason: SignInRefusal): void {
     this.end(job)
+    job.end ??= 'refused'
     job.result = { error: 'SIGN_IN_FAILED', detail: lineOf(ENGINE_SIGN_IN_LINES, `${job.engine}PageRefused`) }
     this.log(`[engine-sign-in] ${job.engine} · page refused · ${reason}`)
   }
@@ -611,6 +631,7 @@ export class EngineSignIns {
     const { child } = login
     const expire = (): void => {
       this.end(job)
+      job.end ??= 'expired'
       job.result = { error: 'SIGN_IN_EXPIRED', detail: 'The sign-in took too long. Try again.' }
     }
     const job: Job = { id, engine, home: at?.home, login, output: '', codeUrl: null, codeAt: 0, opaque: false, result: { ok: true, state: 'starting' }, over: false,
@@ -631,6 +652,11 @@ export class EngineSignIns {
       // One beside answers under its id until its 5 minutes are over.
       if (!this.beside.has(id)) job.rest?.cancel()
       login.done()
+    }
+    const counts = (end: SignInEnd): void => {
+      if (job.counted) return
+      job.counted = true
+      this.ended(engine, end)
     }
     const read = (chunk: Buffer): void => {
       // Over, its output is let go: a one-time code is in there.
@@ -664,7 +690,10 @@ export class EngineSignIns {
     child.on('error', () => {
       ended()
       // Nothing was started, so nothing closes.
-      if (child.pid === undefined) this.stoodAs(job, job.left ? 'left' : 'ended')
+      if (child.pid === undefined) {
+        this.stoodAs(job, job.left ? 'left' : 'ended')
+        counts(job.end ?? 'not_started')
+      }
       if (cancelled(job)) return
       job.result = { error: 'ENGINE_UNAVAILABLE', detail: lineOf(ENGINE_SIGN_IN_LINES, `${engine}NotInstalled`) }
     })
@@ -679,15 +708,19 @@ export class EngineSignIns {
         job.result = { ok: true, state: 'checking' }
         void anothers(at.home).catch(() => false).then((refused) => {
           this.checking.delete(at.home)
-          if (!refused) return this.signedIn(job, engine, at)
+          if (!refused) return this.signedIn(job, engine, at, counts)
           job.result = ALREADY_ADDED
           this.stoodAs(job, 'ended')
+          counts('already_added')
           this.log(`[engine-sign-in] ${engine} · already added`)
         })
         return
       }
-      if (signedIn) return this.signedIn(job, engine, at)
+      // Signed in, whatever the replay of its redirect said on the way.
+      if (signedIn) return this.signedIn(job, engine, at, counts)
       this.stoodAs(job, job.left ? 'left' : 'ended')
+      // A non-zero exit, and a redirect not handed back, failed.
+      counts(job.end ?? 'failed')
       if (job.ending) return
       if (job.result.error || cancelled(job)) return
       if (job.undelivered) { job.result = NOT_DELIVERED; return }

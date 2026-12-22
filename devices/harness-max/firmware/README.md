@@ -16,18 +16,24 @@ the steps so far, the live step (its tool and target) with a spinner, and the la
 foot. A tap anywhere on the page starts Talk; no label says so. When the agent cannot talk, the page says why under the
 text, and a tap does nothing. A sideways swipe anywhere right of the strip moves to the next agent (finger left) or the
 previous one (finger right), in the Overview's order frozen when the page opened, wrapping. It opens that agent as a
-swipe, so its app is not brought forward. A tap on the strip returns to the Overview, on the page holding that agent;
-the page also returns by itself when its agent leaves.
+swipe, so its app is not brought forward. The Needs you card's `<` marks the strip's top on every agent page (#5956),
+and a tap anywhere on the strip returns to the Overview, on the page holding that agent; the page also returns by
+itself when its agent leaves.
 
-A tap on the page opens Talk: the agent's app's logo and name over a panel with `Listening`, the clock, the level wave,
-`Tap to send` and `Cancel` (#5921). A tap anywhere but `Cancel` sends; `Cancel` cancels, and stays while it sends. After a send it says `Sending` until the daemon replies: reached, the page; refused, the page with the
-daemon's words (`Voice failed` when it sent none). Nothing heard in the first 10 s closes the mic and sends nothing.
+A tap on the page opens Talk on Working's stage (#5956): the header as Working's, the pet listening at 1.75x on a faint
+warm light, and centred in the right column `Listening` in warm ivory, the clock (Regular 150), the level wave under it
+(40 fine bars, the oldest fading in) and `Tap to send`, with a ✕ at the top right. No green and no rail. A tap anywhere
+but the ✕'s corner (136 px square) sends; the ✕ cancels, and stays while it sends. After a send it says `Sending` over
+the clip's length, dim, with the posting pet and the wave settled to dots that a glint walks along every 2.4 s; a tap
+there does nothing. It stays until the daemon replies: reached, the page; refused, the page with the daemon's words
+(`Voice failed` when it sent none). Nothing heard in the first 10 s closes the mic and sends nothing.
 The ES8311 records 16 kHz mono through its ADC.
 
 M3 adds Needs you, on the Pro's card (`pod_card.c`) and the round dial's rules. A question that may take the glass
 opens its card once the bar is free: no finger on it, 2 s since the last touch, and no Talk. The card (#5921) shows a
-fine `<` at the top left, the agent's pet with its `?` under it, the app's logo and the agent's name, with `k/N` at the
-row's end when several wait (no age), the question over the full height in seven lines (six under the daemon's line)
+fine `<` at the top left, the agent's pet with its `?` under it, the app's logo and the agent's name, and at the row's
+end how long ago it was asked in the Pro's words (`now`, `4m`, `2h`, `3d`; #5973), then `· k/N` when several wait, the
+question over the full height in seven lines (six under the daemon's line)
 running to 40 px before the right column, and in that 300 px column Reply and Clarify at the top, Reply or Clarify
 alone, or `Answer in <app>` and `Tap to open` when the question has no buttons, and `Dismiss` alone at the foot. The
 question holds up to the Pro's 959 bytes and 48 lines; a vertical drag on it scrolls it. A sideways swipe turns to the
@@ -325,7 +331,7 @@ fw: no first frame: rolling back
   `*_send_max_us` is the longest send call since the last line on the touch, render and voice tasks and the cable's
   own sender (`tx`, one frame's write). Touch and render only queue, so theirs stay near 0; up to 200 ms is a full
   queue (the action then says "Not sent").
-- The five talk numbers count from boot, a card's Replies with the talks: `talk` talks started, `sent`, `cancel` (Cancel,
+- The five talk numbers count from boot, a card's Replies with the talks: `talk` talks started, `sent`, `cancel` (the ✕,
   or a tap before the mic opened), `silent` (closed by the 10 s rule) and `vfail` (a refused start, a voice error or a
   notice from the voice).
 - `ppa` is 1 while the PPA turns the strips and 0 once the CPU does: no PPA at boot, or a turn refused, late or lost.
@@ -438,13 +444,13 @@ cancelled or closed by silence.
   right of the pet's strip, the right edge too; the order wraps.
 - Back: a tap anywhere on the pet's strip (x 0..240) shows the Overview on the page holding that agent;
   an agent closed on the computer takes its page back by itself.
-- Talk: `Listening`, the clock and the wave moving with the voice; `Cancel` cancels and nothing reaches the agent. Each
+- Talk: `Listening`, the clock and the wave moving with the voice; the ✕ cancels and nothing reaches the agent. Each
   session whose mic was open 100 ms or more then logs one `max: talk levels n=<samples> min=<e> med=<e> max=<e>`, the mic's envelope
   (peak to peak of 16-bit PCM): a quiet room, speech and loud speech give the numbers that tune the wave's scale. A
   second line, `max: talk series <hex>`, gives up to its first 100 samples' wave levels (0-f), the 10 s the silence rule
   judges.
 - Silence: 10 s of silence closes the mic with no words on the glass; the next `alive` shows `silent=1`.
-- Ten talks, then Cancel: `talk=10`, `cancel=` as counted and `vfail=0`; the first and last `isr_rx` and `ring_drop`, with
+- Ten talks, then the ✕: `talk=10`, `cancel=` as counted and `vfail=0`; the first and last `isr_rx` and `ring_drop`, with
   no growth; `rx_overruns=0` on every clip and no `DMA dropped samples`; no brown-out reset.
 - Unplug in the middle of a talk: Not connected, and nothing reaches the agent. Replugged, the Overview.
 - The stack line after the first talk: `stack touch=` and `render=`.
