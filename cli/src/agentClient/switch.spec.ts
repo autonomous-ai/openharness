@@ -149,12 +149,12 @@ describe('what a switch comes to', () => {
 
   // One line for one state (#6005): an agent at work is told what the dial tells it, and the Desktop and the phone
   // hold their own to the same fixture.
-  it("says an agent at work in the dial's words", () => {
+  it("says an agent at work in the dial's words", async () => {
     const { cases } = JSON.parse(readFileSync(new URL('../accounts/__fixtures__/lines.json', import.meta.url), 'utf8')) as
       { cases: { parts: { why?: string }; line: string }[] }
     const dial = cases.find(({ parts }) => parts.why === 'busy')!.line
-    expect(`reviewer did not switch: ${dial.replace('The agent is ', '').replace(' · ', '. ')}.`)
-      .toBe("reviewer did not switch: still working. Try when it's done.")
+    expect((await run(other, stays('BUSY'))).err)
+      .toBe(`reviewer did not switch: ${dial.replace('The agent is ', '').replace(' · ', '. ')}.`)
   })
 
   it("names the agent's own engine, and the reset by a 24-hour clock where the computer has one", async () => {

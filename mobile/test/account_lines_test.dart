@@ -549,5 +549,13 @@ void main() {
         cases.firstWhere((each) => each['parts']['why'] == 'busy')['line']
             as String;
     expect(busyLine('The agent'), '${dial.replaceFirst(' · ', '. ')}.');
+    expect(
+      switchWhyLine(
+        SwitchWhy.busy,
+        engine: AccountEngine.claude,
+        computer: 'Mac Studio',
+      ),
+      busyLine('The agent'),
+    );
   });
 }
