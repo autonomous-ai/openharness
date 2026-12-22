@@ -263,6 +263,29 @@ void main() {
     await close(tester, rig);
   });
 
+  testWidgets('a screen reader reaches Sign in on its own, and it signs in', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    final rig = await phone(tester);
+    await openAccounts(tester, rig.app);
+    final button = tester.getSemantics(on('m', find.text('Sign in')));
+
+    tester.binding.pipelineOwner.semanticsOwner!.performAction(
+      button.id,
+      SemanticsAction.tap,
+    );
+    await frames(tester);
+    expect(find.text('Rename'), findsNothing);
+    expect(find.text('Sign in to Account 3 · Mac Studio'), findsOneWidget);
+    expect(starts(rig, 'm'), [
+      {'operationId': isA<String>(), 'account': 'third', 'start': true},
+    ]);
+    expect(button.getSemanticsData().label, 'Sign in');
+    semantics.dispose();
+    await close(tester, rig);
+  });
+
   testWidgets('Sign in again: Codex asks first, and Cancel there signs nothing '
       'in', (tester) async {
     final rig = await phone(tester);
