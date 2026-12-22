@@ -6,6 +6,8 @@
  * account's own and Codex's sessions, and the conversations of agents left on the account (stoppedToDefault.ts). The rest
  * goes, bottom up, and the folder itself once it is empty.
  *
+ * The walk stays on the folder's own disk: a folder on another, mounted in it, is kept as it is.
+ *
  * Another process may put a link in a folder's place meanwhile, as a setup's `replaceFolder` does: a path through it would
  * then lead into System default's. So before anything in a folder is removed, the folder is looked at again, and the walk
  * stops with `MOVED` when it is no longer the one that was read.
@@ -77,7 +79,8 @@ export async function removeFolder(engine: AccountEngine, folder: string, system
   io: RemovalIo = FILES, files: readonly string[] = []): Promise<Removal> {
   const removal: Removal = { unlinked: 0, kept: 0 }
   const left = await realPaths(files, io)
-  const top: Folder = { path: folder, id: idOf(await folderAt(folder, io)), names: null, next: 0, holds: false }
+  const found = await folderAt(folder, io)
+  const top: Folder = { path: folder, id: idOf(found), names: null, next: 0, holds: false }
   const stack = [top]
   let read = 0, adding = false
   const unchanged = async (at: Folder): Promise<void> => {
@@ -131,7 +134,8 @@ export async function removeFolder(engine: AccountEngine, folder: string, system
       item = await answeredAt(path, () => io.lstat(path, BIG))
       staying = at === top && !item.isSymbolicLink() && await stays(name, item)
     } finally { await unchanged(at) }
-    if (staying) keep(at)
+    // Another disk mounted in it, by the person or the system, is none of the account's: it is neither walked nor deleted.
+    if (staying || item.dev !== found.dev) keep(at)
     else if (item.isSymbolicLink()) {
       await removeLink(path)
       removal.unlinked++
@@ -160,7 +164,8 @@ async function realPaths(files: readonly string[], io: RemovalIo): Promise<Set<s
 }
 
 /** Whether [item] is System default's `history.jsonl` by a second name, the hard link Harness makes on Windows
- *  (claudeHistory.ts): by its file id alone, never its name or bytes. */
+ *  (claudeHistory.ts): by its file id alone, never its name or bytes. One with no number on its disk is no file id: every
+ *  file there would have it. */
 async function isSharedPrompts(item: BigIntStats, systemDefault: string | null, io: RemovalIo): Promise<boolean> {
   if (systemDefault === null) return false
   const shared = join(systemDefault, PROMPTS)
@@ -168,7 +173,7 @@ async function isSharedPrompts(item: BigIntStats, systemDefault: string | null, 
     if (codeOf(error) === 'ENOENT') return null
     throw error
   })
-  return there !== null && idOf(there) === idOf(item)
+  return there !== null && there.ino !== 0n && item.ino !== 0n && idOf(there) === idOf(item)
 }
 
 /** [path], a folder itself and no link. Anything else, or nothing there, is `MOVED`. */
