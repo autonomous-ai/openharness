@@ -23,8 +23,9 @@ abstract final class RuntimePlatform {
       kIsWeb ? const {} : environmentOverride ?? io.Platform.environment;
 
   /// What [environment] answers in a test instead of this process's own:
-  /// `test/flutter_test_config.dart` gives each test file a home of its own
-  /// through it, so no test reaches the person's sign-in and keys (#5923).
+  /// `useTestHome()` in `test/support/test_home.dart` gives each test file a
+  /// home of its own through it, so no test reaches the person's sign-in and
+  /// keys (#5923).
   @visibleForTesting
   static Map<String, String>? environmentOverride;
   static String get operatingSystem =>
