@@ -537,7 +537,7 @@ class _ComputerAccounts extends StatelessWidget {
         context,
         title: removeTitle(account),
         detail: _name,
-        message: kRemoveLine,
+        message: removeLine(account),
         confirmLabel: kRemove,
         icon: LucideIcons.trash2300,
         run: () => accounts.remove(_id, account),

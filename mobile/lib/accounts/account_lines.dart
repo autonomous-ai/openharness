@@ -36,9 +36,17 @@ const kTryAgain = 'Try again';
 const kAddAccount = 'Add account', kAdding = 'Adding…';
 const kRemove = 'Remove', kRemoving = 'Removing…';
 
-/// True of a folder Harness made and of one the person linked: a list doesn't tell them apart.
+/// Of a folder Harness made. Its conversations stay where they are: shared history in System default's folder, history
+/// kept apart in the account's folder, which Remove leaves.
 const kRemoveLine =
-    'Its conversations stay on disk, and a folder Harness made is signed out.';
+    'Its folder and sign-in are deleted. Its conversations stay.';
+
+/// Of a folder the person linked, which Remove neither signs out nor deletes: only Harness's links in it go.
+const kRemoveLinkedLine = 'Its files stay.';
+
+/// What Remove says goes of [account].
+String removeLine(EngineAccount account) =>
+    account.made ? kRemoveLine : kRemoveLinkedLine;
 
 const kAccountRemoved = 'That account was removed.';
 
