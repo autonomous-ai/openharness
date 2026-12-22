@@ -412,6 +412,37 @@ void main() {
     await close(tester, rig);
   });
 
+  testWidgets('a signed-out row reads whole on a small phone at the largest '
+      'text', (tester) async {
+    final rig = await phone(tester);
+    setPhone(tester, smallPhone);
+    await tester.pumpWidget(
+      phoneApp(
+        textScale: textScales.last,
+        Scaffold(body: SettingsPage(notifier: rig.app)),
+      ),
+    );
+    await frames(tester);
+    await tapInView(tester, find.text('Accounts'));
+    await frames(tester);
+    final third = on(
+      'm',
+      find.ancestor(
+        of: find.widgetWithText(OutlinedButton, 'Sign in'),
+        matching: find.byType(SettingsRow),
+      ),
+    );
+    await tester.ensureVisible(third);
+    await frames(tester);
+    expect(tester.widget<SettingsRow>(third).title, 'Account 3');
+    for (final line in tester.renderObjectList<RenderParagraph>(
+      find.descendant(of: third, matching: find.byType(RichText)),
+    )) {
+      expect(line.didExceedMaxLines, isFalse, reason: line.text.toPlainText());
+    }
+    await close(tester, rig);
+  });
+
   testWidgets('the footer is gone', (tester) async {
     final rig = await phone(tester);
     await openAccounts(tester, rig.app);
