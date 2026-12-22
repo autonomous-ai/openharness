@@ -41,10 +41,13 @@ The product owner's rule (2026-12-22): an agent whose account is gone goes back 
 
 - **The accounts service** (its own process) owns Remove, the checks, the switch and the Codex copy.
 - **The core** gains one narrow local request, `agent_saved_home`. It moves one stopped record from a named home to
-  System default and nothing else. It refuses:
-  - a running or resuming agent;
-  - another home or another engine;
-  - a path outside System default's folder;
+  System default and nothing else. It takes only the agent and the home it must be on, and works out the conversation's
+  place under System default itself, as resume does. It refuses, with codes the launch already has:
+  - any conversation path from the asker (`INVALID_REQUEST`);
+  - a running or resuming agent, also one resumed while its place is looked for (`AGENT_BUSY`);
+  - no stopped record (`AGENT_NOT_FOUND`), or one on another home (`INVALID_HOME`);
+  - a place outside System default's folder, missing, or behind a folder that doesn't answer (`CONVERSATION_NOT_COPIED`);
+  - a store it can't read or write now (`UNAVAILABLE`);
   - any agent while that agent is being deleted.
 - The record writer is `StoppedAgentStore.patch` (`lib/stoppedAgents.ts`), widened to the home and conversation path.
 - `inItsHome` (`core/agents/restartHome.ts`) calls `listedHomeOr`.
