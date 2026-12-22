@@ -394,4 +394,55 @@ void main() {
       await close(tester, app);
     });
   }
+  int folderReads(EdgeConn conn) =>
+      conn.payloads['codex_profiles_list']?.length ?? 0;
+
+  testWidgets('folders that did not load: the row names the account in use, '
+      'and Try again reads them again', (tester) async {
+    computer
+      ..newAgents = 'work'
+      ..foldersFail = true;
+    final (:app, :conn) = await openNew(tester);
+    expect(accountRow(tester).value, 'Work');
+    expect(find.text('Could not load accounts.'), findsOneWidget);
+    await openAccounts(tester);
+    expect(
+      [
+        for (final row in tester.widgetList<FindRow>(find.byType(FindRow)))
+          row.title,
+      ],
+      ['System default'],
+    );
+    await tester.tapAt(tester.getCenter(find.byType(ModalBarrier).last));
+    await frames(tester);
+    final reads = folderReads(conn);
+    computer.foldersFail = false;
+    await tapInView(tester, find.text('Try again'));
+    await frames(tester);
+    expect(folderReads(conn), reads + 1);
+    expect(find.text('Could not load accounts.'), findsNothing);
+    expect(find.text('Try again'), findsNothing);
+    await openAccounts(tester);
+    await tapInView(tester, find.text('Work', findRichText: true).last);
+    await frames(tester);
+    expect((await start(tester, conn))!['codexHome'], '/made/up/work');
+    await close(tester, app);
+  });
+
+  testWidgets('an account added while the page is open is offered, its '
+      'folder read once', (tester) async {
+    final (:app, :conn) = await openNew(tester);
+    final reads = folderReads(conn);
+    computer.personal = true;
+    await readAgain(tester, app);
+    expect(folderReads(conn), reads + 1);
+    await readAgain(tester, app);
+    expect(folderReads(conn), reads + 1);
+    await openAccounts(tester);
+    await tapInView(tester, find.text('Personal', findRichText: true).last);
+    await frames(tester);
+    expect(accountRow(tester).value, 'Personal');
+    expect((await start(tester, conn))!['codexHome'], '/made/up/personal');
+    await close(tester, app);
+  });
 }
