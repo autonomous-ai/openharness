@@ -43,6 +43,9 @@ class CodexAccountField extends StatefulWidget {
 
 class _CodexAccountFieldState extends State<CodexAccountField> {
   List<LocalCodexProfile> _folders = const [];
+
+  /// The accounts there were as [_folders] were asked for.
+  Set<String> _foldersFor = const {};
   bool _loading = true;
   late bool _hasChosen = widget.valueChosen;
   bool _failed = false;
@@ -51,12 +54,17 @@ class _CodexAccountFieldState extends State<CodexAccountField> {
   @override
   void initState() {
     super.initState();
+    widget.notifier.accounts.addListener(_accountsChanged);
     _load();
   }
 
   @override
   void didUpdateWidget(CodexAccountField oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.notifier != widget.notifier) {
+      oldWidget.notifier.accounts.removeListener(_accountsChanged);
+      widget.notifier.accounts.addListener(_accountsChanged);
+    }
     if (oldWidget.machineId != widget.machineId ||
         oldWidget.notifier != widget.notifier) {
       _folders = [];
@@ -66,6 +74,23 @@ class _CodexAccountFieldState extends State<CodexAccountField> {
       _load();
     }
   }
+
+  @override
+  void dispose() {
+    widget.notifier.accounts.removeListener(_accountsChanged);
+    super.dispose();
+  }
+
+  /// An account added since the folders were read, here or from another computer, has no folder here yet: they are
+  /// read again, once for each account the last read was not asked for.
+  void _accountsChanged() {
+    if (!_loading && !_failed && !_foldersFor.containsAll(_accountIds)) {
+      unawaited(_readFolders());
+    }
+  }
+
+  Set<String> get _accountIds =>
+      codexAccountIds(widget.notifier.accounts.of(widget.machineId));
 
   List<LocalCodexProfile> get _accounts => codexAccountFolders(
     widget.notifier.accounts.of(widget.machineId),
@@ -82,9 +107,14 @@ class _CodexAccountFieldState extends State<CodexAccountField> {
     return _accounts.where((each) => each.id == account?.id).firstOrNull;
   }
 
-  Future<void> _load() async {
-    final generation = ++_loadGeneration;
+  Future<void> _load() {
     unawaited(widget.notifier.accounts.refresh(widget.machineId));
+    return _readFolders();
+  }
+
+  Future<void> _readFolders() async {
+    final generation = ++_loadGeneration;
+    final accounts = _accountIds;
     setState(() {
       _loading = true;
       _failed = false;
@@ -110,6 +140,7 @@ class _CodexAccountFieldState extends State<CodexAccountField> {
                   Map<String, dynamic>.from(raw as Map),
                 ),
             ];
+      if (!failed) _foldersFor = accounts;
       _failed = failed;
       _loading = false;
     });

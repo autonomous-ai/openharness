@@ -1368,13 +1368,8 @@ class NewHarnessController extends ChangeNotifier {
     _refresh();
   }
 
-  /// The ids of the computer's added Codex accounts, as its accounts say them.
-  Set<String> get _codexAccountIds => {
-    for (final engine in app.accounts.of(_machineId))
-      if (engine.engine == AccountEngine.codex)
-        for (final account in engine.accounts)
-          if (!account.isDefault) account.id,
-  };
+  Set<String> get _codexAccountIds =>
+      codexAccountIds(app.accounts.of(_machineId));
 
   NewHarnessDraft get draft => NewHarnessDraft(
     machineId: _machineId,

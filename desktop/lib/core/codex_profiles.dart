@@ -51,6 +51,14 @@ List<LocalCodexProfile> codexAccountFolders(
   ];
 }
 
+/// The ids of the added Codex accounts of a computer ([engines], its accounts).
+Set<String> codexAccountIds(List<EngineAccounts> engines) => {
+  for (final engine in engines)
+    if (engine.engine == AccountEngine.codex)
+      for (final account in engine.accounts)
+        if (!account.isDefault) account.id,
+};
+
 /// Why [pick] would start no agent on [machineId] now, by that computer's [accounts] once read: it is no account there
 /// any more, or nobody can use it, here or from another computer. Null: it can, or its accounts can't say yet.
 String? codexPickProblem(
