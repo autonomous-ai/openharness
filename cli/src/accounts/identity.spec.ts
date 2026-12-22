@@ -357,6 +357,36 @@ describe('when the engine is asked', () => {
     await vi.waitFor(async () => expect(await read(added('claude', home))).toEqual(CLAUDE_IN))
   })
 
+  // An idle daemon logged an unplaceable Codex sign-in every 30 s all night, two engine processes each time: `codex login
+  // status` that gave no answer in time, as its log said (#5989).
+  it('again after an unknown only once its back-off is over, 1 min doubling, and it is said once', async () => {
+    const work = added('codex', folder('codex')), { read, runs, says } = signedIn({ codex: null })
+    const at: number[] = []
+    for (let look = 0; look <= 20; look++) {
+      const before = runs.length
+      expect(await read(work)).toEqual({ state: 'unknown' })
+      if (runs.length > before) at.push(look / 2)
+      says.now += 30_000
+    }
+    expect(at).toEqual([0, 1, 3, 7])
+    expect(logged).toEqual(['[accounts] codex identity unknown · no answer'])
+    expect(await read(work, true)).toEqual({ state: 'unknown' })
+    expect(runs).toHaveLength(5)
+    says.codex = 0
+    expect(await read(work, true)).toEqual(CODEX_IN)
+    says.codex = null
+    says.now += 60_000
+    expect(await read(work)).toEqual({ state: 'unknown' })
+    expect(logged).toHaveLength(2)
+    // A known answer starts the back-off over: a minute again, not the 16 the unknowns in a row had come to.
+    says.now += 59_999
+    await read(work)
+    expect(runs).toHaveLength(7)
+    says.now += 1
+    await read(work)
+    expect(runs).toHaveLength(8)
+  })
+
   it('an ask that fails is unknown, and the next one is asked', async () => {
     const work = added('claude', folder('work')), { read, run } = signedIn()
     run.mockRejectedValueOnce(new Error(`${SECRET} in ${root}`))
