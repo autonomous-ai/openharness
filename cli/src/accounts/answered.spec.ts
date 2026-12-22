@@ -16,6 +16,7 @@ const late = { status: 'rejected', reason: expect.objectContaining({ code: 'ETIM
 let dir = ''
 beforeEach(() => { dir = realpathSync(mkdtempSync(join(tmpdir(), 'accounts-answered-'))) })
 afterEach(async () => {
+  vi.restoreAllMocks()
   await answers()
   rmSync(dir, { recursive: true, force: true })
 })
@@ -106,5 +107,18 @@ it('an ask that throws at once lets its place be asked again', async () => {
   const place = folder('throws')
   const throws = (() => { throw new Error('bad') }) as () => Promise<string[]>
   await expect(answeredAt(place, throws)).rejects.toThrow('bad')
-  expect(await Promise.race([answeredAt(place, () => readdir(place)), delay(1_000, 'still waiting')])).toEqual([])
+  // Bounded well past a loaded machine's answer: only a place still held misses it.
+  expect(await Promise.race([answeredAt(place, () => readdir(place)), delay(10_000, 'still waiting')])).toEqual([])
+})
+
+it('an ask that throws at once is logged by its kind alone, and a rejection is not logged', async () => {
+  const logged: string[] = []
+  vi.spyOn(console, 'log').mockImplementation((...line) => { logged.push(line.map(String).join(' ')) })
+  const place = folder('logged')
+  const error = Object.assign(new Error(`${place}/private`), { code: 'EPERM' })
+  const throws = (() => { throw error }) as () => Promise<string[]>
+  await expect(answeredAt(place, () => readdir(join(place, 'gone')))).rejects.toMatchObject({ code: 'ENOENT' })
+  await expect(answeredAt(place, throws)).rejects.toBe(error)
+  expect(logged).toEqual([expect.stringContaining('EPERM')])
+  expect(logged.join('\n')).not.toContain(place)
 })
