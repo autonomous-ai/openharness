@@ -619,7 +619,7 @@ export function createSwitcher(deps: SwitchDeps): {
     const there = engine === 'codex' ? codexPlace(transcriptPath!, folderOf(from, launch), folderOf(to, launch))
       : join(folderOf(to, launch), 'projects', basename(dirname(transcriptPath!)), basename(transcriptPath!))
     // One file, the same at both ends: no line of it is looked at.
-    return { transcript: { from: transcriptPath!, to: there }, others: [], isTalk: () => true }
+    return { transcript: { from: transcriptPath!, to: there }, isTalk: () => true }
   }
 
   const isOpenElsewhere = (row: AgentView, { from, to, launch }: Way): Promise<boolean> =>
