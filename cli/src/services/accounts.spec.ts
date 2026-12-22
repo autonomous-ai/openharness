@@ -3104,6 +3104,15 @@ describe('an agent that stops at its limit', () => {
             expect(logged).toContain('[accounts] move all · claude · ended · 2 moved · 0 stayed')
           })
 
+          it('one its disk won\'t keep still goes, and the log says so', async () => {
+            await crew()
+            const state = join(root, 'data', 'accounts-state.json')
+            rmSync(state, { force: true })
+            mkdirSync(join(state, 'in-the-way'), { recursive: true })
+            expect(claude(await use()).moving).toMatchObject({ moveId: 'move-1', left: 2 })
+            await soon(() => expect(logged.filter((line) => line.startsWith('[accounts] move all not kept · '))).not.toEqual([]))
+          })
+
           it('asked twice, each moves once; Use moves none', async () => {
             await crew()
             await service.ask('accounts_update', { engine: 'claude', action: 'use', id: idOf('spare') })
