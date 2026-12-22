@@ -38,7 +38,7 @@ export interface FoldersDeps {
   door: Pick<CoreDoor, 'endSignIn' | 'signInStands'>
   /** Where a folder made is linked, and one removed is unlinked: the lists' one writer. */
   lists: Pick<ProfileLists, 'link' | 'unlink'>
-  identities: { read(account: Account, fresh?: boolean): Promise<Identity> }
+  identities: { read(account: Pick<Account, 'engine' | 'home'>, fresh?: boolean): Promise<Identity> }
   dataDir: string
   /** What a session launches with: System default is the folder it names. */
   env(): Promise<NodeJS.ProcessEnv>
@@ -134,6 +134,11 @@ export function createFolders({
   const profilesOf = (engine: AccountEngine): string => harnessPath(`${engine}-profiles`, home)
   const added = (engine: AccountEngine): Added[] => store.list(engine).filter((account): account is Added => account.home !== null)
   const find = (id: string): Added | undefined => ENGINES.flatMap(added).find((account) => account.id === id)
+  /** [find], or the folder of a record marked removed, which a start finishes. */
+  const placeOf = (id: string): Place | undefined => find(id) ?? store.removedFolders().find((place) => place.id === id)
+  /** Ends the sign-ins into [id]'s folder. One no list has, as a removed one, has none: no sign-in starts there, as only an
+   *  added account's folder is signed in to (services/engineProbe.ts), and its Remove ended those before it was marked. */
+  const endSignIns = async (id: string): Promise<void> => { if (find(id)) await door.endSignIn(id) }
   async function isFull(engine: AccountEngine): Promise<boolean> {
     await store.look()
     return added(engine).length >= ACCOUNTS_MAX
@@ -211,12 +216,12 @@ export function createFolders({
   async function signOut(id: string, engine: AccountEngine, real: string): Promise<boolean> {
     try {
       // One that waits at its page goes on for 15 minutes, and its browser would sign the folder in again.
-      await door.endSignIn(id)
+      await endSignIns(id)
       // This may read the shell again, and what it says then is part of that.
       const launch = await launchEnv()
       // Looked at again, as that took its time: what the path leads to now is what would be signed out.
       await store.look()
-      const account = find(id)
+      const account = placeOf(id)
       const [there, standard] = await Promise.all([account ? see(account.home) : null, see(defaultFolder(engine, launch))])
       if (!account?.made || !there || there.real !== real || standard && isOne(standard, there)) {
         throw Object.assign(new Error('another folder'), { code: 'FOLDER_CHANGED' })
@@ -231,7 +236,7 @@ export function createFolders({
         return false
       }
       // And one begun meanwhile, from another screen.
-      await door.endSignIn(id)
+      await endSignIns(id)
       return true
     } catch (error) {
       log(`[accounts] ${engine} sign-out failed · ${errorKind(error)}`)
@@ -400,9 +405,17 @@ export function createFolders({
     if (!('stays' in off)) throw Object.assign(new Error('in use'), { code: off.error })
     if (staysAtStart(place, off.stays)) return null
     return unlessLater(place, off.stays, async () => {
-      if (place.made) return deleteMade(place, await whereMade(place), off.stays)
-      await leaveLists(place)
-      return { unlinked: 0, kept: 0 }
+      if (!place.made) {
+        await leaveLists(place)
+        return { unlinked: 0, kept: 0 }
+      }
+      const at = await whereMade(place)
+      // Signed out as its Remove was asked, but an agent left on it for a start may have signed it in since: it is signed out
+      // again, as Remove does, before anything of it goes.
+      if (at.real && (await identities.read(place, true)).state !== 'out' && !await signedOut(place.id, place.engine, at.real)) {
+        throw Object.assign(new Error('still signed in'), { code: 'SIGN_OUT_FAILED' })
+      }
+      return deleteMade(place, at, off.stays)
     })
   }
 
@@ -528,7 +541,7 @@ const defaultFolder = (engine: AccountEngine, launch: NodeJS.ProcessEnv): string
 
 /** [launch] for an engine on [account], with nothing in it that signs Claude Code in some other way. Windows takes a name in
  *  any letter case. */
-function under({ engine, home }: Added, launch: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+function under({ engine, home }: { engine: AccountEngine; home: string }, launch: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const others = new Set([...CLAUDE_ENV, VARIABLE[engine]])
   return { ...Object.fromEntries(Object.entries(launch).filter(([name]) => !others.has(name.toUpperCase()))), [VARIABLE[engine]]: home }
 }
