@@ -467,7 +467,9 @@ class _ComputerAccounts extends StatelessWidget {
       title: accountTitle(account),
       detail: usageLine(account, accounts.usageOf(account), DateTime.now()),
       value: account.id == engine.newAgents ? kActive : null,
-      trailing: signsIn
+      // Under the words, as an account on another computer has it: at the row's right it cuts the name on a small
+      // phone at a large text size.
+      below: signsIn
           ? OutlinedButton(
               onPressed: idle
                   ? () => signIn(account.engine, AccountHere(account))
