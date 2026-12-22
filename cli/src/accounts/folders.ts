@@ -304,6 +304,8 @@ export function createFolders({
    *  only leaves the list. In turn with those made: the next one made is given the first free folder, which is this one once
    *  it is gone. */
   const deleteMade = (place: Place, at: Where, stays: readonly Stays[]): Promise<Removal> => inTurn(async () => {
+    // Taken away in the turn before this one ([takeUnused]), as the Remove of one being added signed it out: nothing is left.
+    if (!store.has(place.id)) return { unlinked: 0, kept: 0 }
     const removal = at.real ? await walk(place.engine, at.real, at.systemDefault, undefined, stays.flatMap(({ files }) => files)) : { unlinked: 0, kept: 0 }
     await offTheList(place, at.real ? removal.kept > 0 : at.there)
     return removal
@@ -395,6 +397,8 @@ export function createFolders({
     .catch((error) => log(`[accounts] ${engine} setup record not deleted · ${errorKind(error)}`))
 
   async function takeUnusedOne(id: string, rows: readonly AgentView[]): Promise<void> {
+    // A Remove of it under way takes it off itself: taken away meanwhile, that Remove would find no account to sign out.
+    if (removing.has(id)) return
     await store.look()
     const account = find(id)
     if (!account?.adding) return

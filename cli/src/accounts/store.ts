@@ -120,6 +120,8 @@ export interface AccountStore {
   /** Nothing is known any more of the folder [id], whatever its state, once it is gone or off its list. The account
    *  that was signed in there keeps its row: its name and number, by its login. */
   forget(id: string): Promise<void>
+  /** Whether a record of the folder [id] is kept, in any state: removed, gone or off its list too. */
+  has(id: string): boolean
   /** The folders marked removed whose record is kept, for what a removal left to finish. [linked]: whether the last look
    *  found its path on its engine's list. */
   removedFolders(): readonly { id: string; engine: AccountEngine; home: string; made: boolean; linked: boolean }[]
@@ -399,6 +401,7 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
       // System default's stays: every list starts with it.
       draft.folders = draft.folders.filter((each) => each.id !== id || each.home === null)
     }),
+    has: (id) => accounts.kept().folders.some((folder) => folder.id === id && folder.home !== null),
     removedFolders: () => accounts.kept().folders.flatMap(({ id, engine, home, made, linked, removed }) =>
       removed && home !== null ? [{ id, engine, home, made, linked }] : []),
     homes: (engine) => new Set(accounts.kept().folders.flatMap((folder) =>
