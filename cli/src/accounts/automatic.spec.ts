@@ -387,7 +387,7 @@ describe('the automatic setting', () => {
 describe('Move all', () => {
   const TO: Account = { id: 'acc-l', engine: 'claude', home: '/h/l', name: 'vinkent', made: true, key: L, number: 2 }
   const move = (moveId = 'm1', over: Partial<Parameters<typeof automatic.moveAll>[0]> = {}) =>
-    automatic.moveAll({ engine: 'claude', to: TO, moveId, at: NOW, ...over })
+    automatic.moveAll({ engine: 'claude', to: TO, moveId, at: NOW, now: false, ...over })
 
   it('asks for each agent on another account, as a tap to that account, one after another, whatever the automatic setting', async () => {
     agents = [on('a'), on('b', 'm'.repeat(16)), on('c', L)]
@@ -419,12 +419,12 @@ describe('Move all', () => {
   it('counts and moves none on that account, a guest\'s, one on an API key or a local model, nor a Codex agent', async () => {
     agents = [on('a', L), on('b', K, { guest: 'g' }), on('c', null), on('d', K, { grid: {} as AgentView['grid'] }), on('e', K, { engine: 'codex' })]
     expect(await move()).toBe(0)
-    expect(await automatic.moveAll({ engine: 'codex', to: { ...TO, engine: 'codex' }, moveId: 'm', at: NOW })).toBe(0)
+    expect(await automatic.moveAll({ engine: 'codex', to: { ...TO, engine: 'codex' }, moveId: 'm', at: NOW, now: false })).toBe(0)
     await settle()
     expect([asked, automatic.batch('claude'), automatic.batch('codex')]).toEqual([[], null, null])
   })
 
-  it('one the switch leaves stays, with the switch\'s own reason; none is forced', async () => {
+  it('one the switch leaves stays, with the switch\'s own reason: unsent text is never cleared', async () => {
     agents = [on('a'), on('b')]
     await move()
     await settle()
@@ -433,7 +433,27 @@ describe('Move all', () => {
     states.b = { show: 'refused', why: 'commands', commands: 2 }
     await done('refused')
     expect(automatic.batch('claude')).toMatchObject({ left: 0, moved: [], stayed: [{ agentId: 'a', why: 'draft' }, { agentId: 'b', why: 'commands' }] })
-    expect(asked.every(({ want }) => want.mayEnd === 0)).toBe(true)
+  })
+
+  it('goes past the background commands it read, as the person was told they stop', async () => {
+    agents = [on('a'), on('b')]
+    looks = { a: { ...IDLE, commands: 2 } }
+    await move()
+    await settle()
+    await done()
+    await done()
+    expect(asked.map(({ want }) => want.mayEnd)).toEqual([2, 0])
+  })
+
+  it('Now: a working one is not waited for; its turn is stopped and it moves at once', async () => {
+    agents = [on('a'), on('b')]
+    looks = { a: { ...WORKING, commands: 1 }, b: { ...IDLE, state: 'asks' } }
+    await move('m1', { now: true })
+    await settle()
+    expect(asked.map(({ want }) => want)).toEqual([{ row: row('a'), stop: null, to: TO, by: 'tap', mayEnd: 1, named: true, now: true }])
+    await done()
+    await done()
+    expect([ids(), automatic.batch('claude')?.moved]).toEqual([['a', 'b'], ['a', 'b']])
   })
 
   it('a working one goes when its turn ends, the idle ones meanwhile', async () => {
@@ -532,13 +552,15 @@ describe('Move all', () => {
     await move()
     await settle()
     await done()
-    expect(kept.at(-1)).toEqual({ engine: 'claude', moveId: 'm1', to: 'acc-l', at: NOW, waiting: [], asked: 'b', moved: ['a'], stayed: [] })
-    const saved: Batch = { engine: 'claude', moveId: 'm1', to: 'acc-l', at: NOW, waiting: [], asked: 'b', moved: ['a'], stayed: [] }
+    expect(kept.at(-1)).toEqual({ engine: 'claude', moveId: 'm1', to: 'acc-l', at: NOW, now: false, waiting: [], asked: 'b', moved: ['a'], stayed: [] })
+    const saved: Batch = { engine: 'claude', moveId: 'm1', to: 'acc-l', at: NOW, now: true, waiting: [], asked: 'b', moved: ['a'], stayed: [] }
+    looks = { b: WORKING }
     asked = []
     automatic = createAutomatic(parts())
     automatic.restore(saved, TO)
     await settle()
-    expect(ids()).toEqual(['b'])
+    // A Now batch goes on as Now.
+    expect([ids(), asked.at(-1)?.want.now]).toEqual([['b'], true])
     await done()
     expect(automatic.batch('claude')).toMatchObject({ left: 0, moved: ['a', 'b'] })
     expect(kept.at(-1)).toMatchObject({ waiting: [], asked: null, moved: ['a', 'b'] })

@@ -582,11 +582,11 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
 
   /** How many of the person's agents here run on each account, by its key, for Move all's count (#5820): only for an engine
    *  whose agents switch. Null: none to say, or they can't be read, and the list says nothing of it. */
-  async function runningOn(engine: AccountEngine): Promise<Map<string, number> | null> {
+  async function runningOn(engine: AccountEngine): Promise<Map<string, string[]> | null> {
     if (!switchesAgents(engine)) return null
     try {
-      const byKey = new Map<string, number>()
-      for (const { row, key } of await agentsOf(engine)) if (key !== null && isOnOne(row)) byKey.set(key, (byKey.get(key) ?? 0) + 1)
+      const byKey = new Map<string, string[]>()
+      for (const { row, key } of await agentsOf(engine)) if (key !== null && isOnOne(row)) byKey.set(key, [...byKey.get(key) ?? [], row.agentId])
       return byKey
     } catch (error) {
       log(`agents not counted · ${errorKind(error)}`)
@@ -614,7 +614,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
           ...(identity.state === 'in' && seen.get(id)?.read && !usage.some(({ window }) => window !== 'model') ? { usageUnavailable: true } : {}),
           ...(key !== null && first < i ? { sameAs: accounts[first].id } : {}),
           // A key two rows share is counted on its first.
-          ...(running ? { agents: key !== null && first === i ? running.get(key) ?? 0 : 0 } : {}),
+          ...(running ? { agents: key !== null && first === i ? running.get(key) ?? [] : [] } : {}),
         }
       }),
       newAgents, left: automatic.left(engine), ...movingOf(engine),
@@ -638,9 +638,17 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     })
   }
 
-  async function update({ engine, action, id, ids, name, move, moveId }: Record<string, unknown>): Promise<Record<string, unknown>> {
+  async function update({ engine, action, id, ids, name, moveId, now: hurried }: Record<string, unknown>): Promise<Record<string, unknown>> {
     if (!isEngine(engine)) return INVALID
-    // Move all's Stop: what has not begun stays (#5820).
+    // Move all (#5820): the agents running on the other accounts go to [id], as the person asked; [now] stops working ones' turns.
+    if (action === 'move') {
+      if (!isText(id) || !isText(moveId) || moveId.length > ID_MAX || hurried !== undefined && typeof hurried !== 'boolean') return INVALID
+      const to = store.list(engine).find((account) => account.id === id)
+      if (!to) return { error: 'NOT_FOUND' }
+      await automatic.moveAll({ engine, to, moveId, at: now(), now: hurried === true })
+      return list(false)
+    }
+    // Its Stop: what has not begun stays.
     if (action === 'stop') {
       automatic.stopAll(engine)
       return { ok: true }
@@ -653,11 +661,8 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
       if (!isText(id) || !(name === null || typeof name === 'string' && isName(name.trim()))) return INVALID
       changed = await store.rename(id, name)
     } else if (action === 'use') {
-      if (!isText(id) || move !== undefined && (move !== true || !isText(moveId) || moveId.length > ID_MAX)) return INVALID
+      if (!isText(id)) return INVALID
       if (!await store.use(engine, id)) changed = null
-      // And the agents running on the others go there too, as the person asked (#5820).
-      const to = store.list(engine).find((account) => account.id === id)
-      if (changed && move === true && to) await automatic.moveAll({ engine, to, moveId: moveId as string, at: now() })
     } else if (action === 'dismiss') await store.dismiss(engine)
     else return INVALID
     if (!changed) return { error: 'NOT_FOUND' }

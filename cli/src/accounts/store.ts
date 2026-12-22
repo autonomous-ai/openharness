@@ -737,11 +737,12 @@ const stateFrom = (value: Record<string, unknown>, now: number): State => ({
 
 /** A Move all, each of its lists to the queue's bound. A reason is a word: a later version may know another. */
 function moveFrom(entry: unknown): Batch | null {
-  const { engine, moveId, to, at, waiting, asked, moved, stayed } = fields(entry)
+  const { engine, moveId, to, at, now, waiting, asked, moved, stayed } = fields(entry)
   if (!isEngine(engine) || !isId(moveId) || !isId(to) || !isTime(at, ANY_TIME) || asked !== null && !isId(asked)) return null
+  if (typeof now !== 'boolean') return null
   const ids = (value: unknown): string[] => items(value).filter(isId).slice(0, AGENTS_MAX)
   return {
-    engine, moveId, to, at, waiting: ids(waiting), asked, moved: ids(moved),
+    engine, moveId, to, at, now, waiting: ids(waiting), asked, moved: ids(moved),
     stayed: items(stayed).flatMap((each) => {
       const { agentId, why } = fields(each)
       return isId(agentId) && typeof why === 'string' && /^[a-z_]{1,32}$/.test(why) ? [{ agentId, why: why as SwitchWhy }] : []

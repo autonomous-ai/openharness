@@ -79,7 +79,7 @@ export function createAutomatic(deps: AutomaticDeps): {
   left(engine: AccountEngine): number
   /** The person's Move all to [to]: how many agents it moves. The same [moveId] again is the same batch; another takes the place
    *  of what the last one has not begun. */
-  moveAll(asked: { engine: AccountEngine; to: Account; moveId: string; at: number }): Promise<number>
+  moveAll(asked: { engine: AccountEngine; to: Account; moveId: string; at: number; now: boolean }): Promise<number>
   /** The person's Stop: what has not begun stays. */
   stopAll(engine: AccountEngine): void
   /** Goes on with a batch kept before the process ended. */
@@ -255,11 +255,16 @@ export function createAutomatic(deps: AutomaticDeps): {
     if (!found || !isOnOne(found.row) || found.key === null || deps.pickedAt(agentId) > run.kept.at) return done(run, agentId, undefined)
     const look = await deps.look(found.row).catch(failed('agent not looked at'))
     if (!here()) return
-    if (!look || look.state === 'working' || look.state === 'asks') return wait(its)
+    if (!look) return wait(its)
+    // Now stops a working one's turn; otherwise it goes once that turn ended.
+    if (!run.kept.now && (look.state === 'working' || look.state === 'asks')) return wait(its)
     if (look.state === 'unknown') return done(run, agentId, undefined)
     waiting.delete(agentId)
     follow()
-    const taken = switcher.ask({ row: found.row, stop: null, to: run.to, by: 'tap', mayEnd: 0, named: true })
+    // The person was told its background commands stop: those read now end, and one started since keeps it where it is.
+    const taken = switcher.ask({
+      row: found.row, stop: null, to: run.to, by: 'tap', mayEnd: look.commands, named: true, ...(run.kept.now ? { now: true } : {}),
+    })
     // Another switch of it is under way, which the person or the agent asked for: that one is its own.
     if ('error' in taken) return done(run, agentId, undefined)
     run.kept.asked = agentId
@@ -355,7 +360,7 @@ export function createAutomatic(deps: AutomaticDeps): {
       sweep()
       return [...waiting.values(), ...moving.values()].filter((each) => each.engine === engine).length
     },
-    async moveAll({ engine, to, moveId, at }) {
+    async moveAll({ engine, to, moveId, at, now: hurried }) {
       const was = runs.get(engine)
       if (was?.kept.moveId === moveId) return count(was)
       if (asking.get(engine) === moveId || !switchesAgents(engine)) return 0
@@ -371,7 +376,7 @@ export function createAutomatic(deps: AutomaticDeps): {
         .map(({ row }) => row.agentId)
       if (!ids.length) return 0
       if (ids.length > QUEUE_MAX) log(`[accounts] move all · ${engine} · ${ids.length - QUEUE_MAX} agents left out`)
-      const run: Run = { kept: { engine, moveId, to: to.id, at, waiting: [], asked: null, moved: [], stayed: [] }, to }
+      const run: Run = { kept: { engine, moveId, to: to.id, at, now: hurried, waiting: [], asked: null, moved: [], stayed: [] }, to }
       start(run, ids)
       log(`[accounts] move all · ${engine} · started · ${inLine(run).length}`)
       return inLine(run).length

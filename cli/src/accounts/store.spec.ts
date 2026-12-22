@@ -1006,18 +1006,18 @@ describe('what the switch keeps', () => {
 
   // Move all (#5820): the batch each engine has under way, so that a daemon that restarts goes on with it.
   const batch = (over: Partial<Batch> = {}): Batch => ({
-    engine: 'claude', moveId: 'move-1', to: 'acc-l', at: NOW, waiting: ['agent-2', 'agent-3'], asked: 'agent-1', moved: [], stayed: [], ...over,
+    engine: 'claude', moveId: 'move-1', to: 'acc-l', at: NOW, now: false, waiting: ['agent-2', 'agent-3'], asked: 'agent-1', moved: [], stayed: [], ...over,
   })
 
   it('one Move all for each engine, over a restart too; one of more than a day ago is none, and an ended one is dropped', async () => {
     const store = await started()
     await store.keepMove('claude', batch())
     await store.keepMove('claude', batch({ waiting: ['agent-3'], asked: 'agent-2', moved: ['agent-1'] }))
-    await store.keepMove('codex', batch({ engine: 'codex', moveId: 'move-2', at: NOW + HOUR, stayed: [{ agentId: 'agent-9', why: 'draft' }] }))
+    await store.keepMove('codex', batch({ engine: 'codex', moveId: 'move-2', at: NOW + HOUR, now: true, stayed: [{ agentId: 'agent-9', why: 'draft' }] }))
     for (const each of [store, opened()]) {
       expect(each.moves(now)).toEqual([
         batch({ waiting: ['agent-3'], asked: 'agent-2', moved: ['agent-1'] }),
-        batch({ engine: 'codex', moveId: 'move-2', at: NOW + HOUR, stayed: [{ agentId: 'agent-9', why: 'draft' }] }),
+        batch({ engine: 'codex', moveId: 'move-2', at: NOW + HOUR, now: true, stayed: [{ agentId: 'agent-9', why: 'draft' }] }),
       ])
       expect(each.moves(NOW + 24.5 * HOUR).map((one) => one.engine)).toEqual(['codex'])
     }
@@ -1035,6 +1035,7 @@ describe('what the switch keeps', () => {
       { ...batch({ engine: 'codex' }), moveId: '' },
       { ...batch({ engine: 'codex' }), to: 7 },
       { ...batch({ engine: 'codex' }), asked: 3 },
+      { ...batch({ engine: 'codex' }), now: 'yes' },
       'nonsense',
     ]
     writeFileSync(file('accounts-state.json'), JSON.stringify(state), { mode: 0o600 })

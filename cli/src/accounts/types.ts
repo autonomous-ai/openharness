@@ -142,6 +142,7 @@ export type SwitchEnd = 'done' | 'went_back' | 'refused' | 'server_refused' | 'n
 /** A Move all as it is kept, so that a daemon that restarts goes on with it (store.ts, automatic.ts). [to]: the account's id.
  *  [waiting]: those not asked for yet, in order. [asked]: the one whose switch is under way. */
 export interface Batch {
-  engine: AccountEngine; moveId: string; to: string; at: number
+  /** [now]: the person said Now, and a working agent's turn is stopped rather than waited for. */
+  engine: AccountEngine; moveId: string; to: string; at: number; now: boolean
   waiting: string[]; asked: string | null; moved: string[]; stayed: { agentId: string; why: SwitchWhy }[]
 }
