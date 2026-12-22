@@ -1096,14 +1096,15 @@ static void check_page_hit(int i, max_hit_kind_t kind, int x, int w, const char 
 
 // The header and the strip on every agent page: the app's 44 px logo at (280, 32), the name from x 336 on y 24, no app
 // name and no 72 px icon (no logo: the name from x 280); the strip's hit Back (0, 0, 240, 480), the page's the rest. `icon` NULL: an app with no baked
-// icon, its name not shown either. Returns the name's run.
+// icon, its name not shown either. The one other image over the text's top is the < in the strip's top (#5956).
+// Returns the name's run.
 static const ht_run_t *check_header(const max_app_icon_t *icon, const char *app_name, const char *name, const char *id)
 {
     if (icon) check_icon(icon, TEXT_X, LOGO_Y);
     for (int i = 0; i < s.count; i++) {
         const ht_rect_t b = ht_run_bounds(&s.runs[i]);
         if (s.runs[i].bitmap.pixels && s.runs[i].pro_kind < POD_KIND_BASE && b.y < LINE_Y)
-            CHECK(icon && same_rect(b, TEXT_X, LOGO_Y, 44, 44));
+            CHECK((icon && same_rect(b, TEXT_X, LOGO_Y, 44, 44)) || (b.x + b.w <= STRIP && b.y + b.h <= 140));
         CHECK(strcmp(s.runs[i].text, app_name));
     }
     // With no logo the name starts where the logo would, no gap before it.
@@ -1193,9 +1194,9 @@ static int widest_digit(const ht_pro_font_t *f)
     return cell;
 }
 
-// A tabular clock in `f`, ink, from x at y: a run a character (none for a space), each digit centred in a cell as wide
-// as the face's widest digit. Returns the row's right edge.
-static int check_tabular_from(const ht_pro_font_t *f, const char *text, int x, int y, int min_x)
+// A tabular clock in `f` and `colour`, from x at y: a run a character (none for a space), each digit centred in a cell
+// as wide as the face's widest digit. Returns the row's right edge.
+static int check_tabular_from(const ht_pro_font_t *f, const char *text, int x, int y, int min_x, unsigned colour)
 {
     const int cell = widest_digit(f);
     const ht_run_t *r[16];
@@ -1213,7 +1214,7 @@ static int check_tabular_from(const ht_pro_font_t *f, const char *text, int x, i
         if (*p != ' ') {
             CHECK(k < n);
             CHECK(!strcmp(r[k]->text, t));
-            CHECK(r[k]->y == y && r[k]->fg == ht_rgb(INK));
+            CHECK(r[k]->y == y && r[k]->fg == ht_rgb(colour));
             CHECK(r[k]->x == (digit ? x + (cell - w) / 2 : x));
             k++;
         }
@@ -1223,10 +1224,8 @@ static int check_tabular_from(const ht_pro_font_t *f, const char *text, int x, i
     return x;
 }
 
-static int check_tabular(const ht_pro_font_t *f, const char *text, int x, int y) { return check_tabular_from(f, text, x, y, 0); }
-
 // The working clock: Regular 150 ink, tabular, from x 960 on y 68. Returns its right edge.
-static int check_clock(const char *text) { return check_tabular_from(&mx_rg_150, text, RIGHT_X, CLOCK_Y, 0); }
+static int check_clock(const char *text) { return check_tabular_from(&mx_rg_150, text, RIGHT_X, CLOCK_Y, 0, INK); }
 
 // The spinner word with its "…": SemiBold 30 lavender at the right column's top. Returns the run.
 static const ht_run_t *check_spinner_word(const char *text)
@@ -1251,6 +1250,15 @@ static void check_stroke(const int (*pt)[2], int n, unsigned colour, const int (
             CHECK(at(x, y) == ht_rgb(colour));
         }
     for (int i = 0; i < n_clear; i++) CHECK(at(clear[i][0], clear[i][1]) == ht_rgb(0x000000));
+}
+
+// The Needs you card's < (#5921): 3.5 px strokes in the header's dim through (88, 38), (72, 54), (88, 70), the ground
+// inside its angle and round it. Every agent page draws it at the strip's top too (#5956): the same mark, the same way
+// back.
+static void check_back_mark(void)
+{
+    static const int chevron[][2] = {{88, 38}, {72, 54}, {88, 70}}, clear[][2] = {{82, 54}, {66, 54}, {92, 54}};
+    check_stroke(chevron, 3, DIM, clear, 3);
 }
 
 // Runs inside the box.
@@ -1314,6 +1322,8 @@ static void test_page_strip_and_header(void)
         draw_page_at(NOW);
         check_header(max_app_icon_44("orca"), "Orca", "flaky-e2e", "flaky-e2e");
         check_no_tap_to_talk();
+        // The card's < marks the way back on every agent page (#5956); the whole strip stays Back's hit (check_header).
+        check_back_mark();
         if (states[k].max == MAX_STATE_WORKING) continue;   // the stage: test_stage_*
         check_strip();
         CHECK(runs_in(0, 0, STRIP, 480) >= (int)pod_pet_runs("claude", states[k].max == MAX_STATE_NEEDS ? POD_SCENE_ASK
@@ -2226,11 +2236,22 @@ static void test_page_redraw(void)
 
 // ---- Talk -----------------------------------------------------------------------------------------------------------
 
+// Talk on Working's stage (#5956, the mockup's section 13, Variant B): the light warm, the pet on it at 1.75x, the
+// header as Working's, and the right column centred on x 1420: the word, the clock, the wave under it and "Tap to send";
+// the ✕ at the top right. No green, no rail, no panel and no Back strip.
 #define VOICE 0x00FF2F
-#define BOX_FILL 0x061A0B
-#define BOX_BORDER 0x0E4A1C
 #define CARD 0x1C1E26
 #define RIM 0x3D3F47
+#define IVORY 0xE9DCC9
+#define DOTS 0x3A3D44
+#define TALK_MID 1420      // the right column's middle, x 960..1880
+#define WAVE_X0 1223       // 40 bars 4 px wide on a 10 px pitch: x 1223..1617, centred on x 1420
+#define WAVE_Y 300
+#define TAP_SEND_Y 386
+#define GLINT_MS 2400      // the glint's pass: each dot 36 ms after the one before, 1.44 s across, then a rest
+#define GLINT_STEP 36
+#define GLINT_UP 170
+#define GLINT_DOWN 220
 
 // Talk for `a`, through max_talk's own rules: started and begun, the mic opened at `mic`.
 static void listen_from(const pod_agent_t *a, uint32_t mic)
@@ -2269,91 +2290,181 @@ static void talk_screen(void)
     sc.talk = &talk;
 }
 
-// Bar k (0..39, the newest on the right): 12 px wide on a 17.5 px pitch from x 620, 16 px tall at level 0 and 200 at
-// level 15 in even steps (16 + 184 x level / 15), centred on y 280, the panel's middle, voice green, radius 3.
-static void check_bar(int k, unsigned level)
+// a's channels pct % of the way from b to a.
+static unsigned mix_of(unsigned a, unsigned b, unsigned pct)
 {
-    const int h = 16 + 184 * (int)level / 15;
-    const ht_run_t *r = find_rect(620 + k * 35 / 2, 280 - h / 2, 12, h);
-    if (!r) fprintf(stderr, "bar %d: no %d px rect\n", k, h);
-    CHECK(r != NULL && r->radius == 3 && r->fg == ht_rgb(VOICE));
+    unsigned r = 0;
+    for (int sh = 0; sh <= 16; sh += 8) r |= ((((a >> sh) & 0xff) * pct + ((b >> sh) & 0xff) * (100 - pct)) / 100) << sh;
+    return r;
 }
 
-// Talk's Cancel (#5921): drawn 200 x 84 at (1640, 238) in Clarify's style, a 2 px rim round the card colour, its word
-// in SemiBold 28 centred in it; no ✕ disc anywhere.
-static void check_cancel(void)
+// The wave over levels l[0..39] (the newest on the right): bar k 4 px wide with round ends on a 10 px pitch from
+// x 1223, centred on y 300, its height the 1-2-1 mean of its level and its neighbours' (an end bar counts itself for
+// the missing one), 4 px at level 0 and 64 at 15; ivory, the oldest 12 fading in from 25 % over the ground.
+static void check_wave(const unsigned l[40])
 {
-    const ht_run_t *rim = find_rect(1640, 238, 200, 84), *card = find_rect(1642, 240, 196, 80);
-    CHECK(rim != NULL && rim->radius == 20 && rim->fg == ht_rgb(RIM));
-    CHECK(card != NULL && card->radius == 18 && card->fg == ht_rgb(CARD) && index_of(rim) < index_of(card));
-    const int tw = ht_pro_width(&mx_sb_28, "Cancel");
-    const ht_run_t *t = text_at(&mx_sb_28, "Cancel", 1640 + (200 - tw) / 2, 238 + (84 - mx_sb_28.height) / 2);
-    CHECK(t != NULL && t->fg == ht_rgb(INK));
-    CHECK(find_rect(1800, 24, 96, 96) == NULL && find_rect(1834, 22, 68, 68) == NULL);
+    for (int k = 0; k < 40; k++) {
+        const unsigned sum = l[k ? k - 1 : 0] + 2 * l[k] + l[k < 39 ? k + 1 : 39];   // 0..60, a level 4 px of it
+        const int h = 4 + (int)sum * 60 / 60;
+        const unsigned colour = k < 12 ? mix_of(IVORY, 0x000000, 25 + 75 * (unsigned)k / 12) : IVORY;
+        const ht_run_t *r = find_rect(WAVE_X0 + 10 * k, WAVE_Y - h / 2, 4, h);
+        if (!r) fprintf(stderr, "bar %d: no %d px rect\n", k, h);
+        CHECK(r != NULL && r->radius == 2 && r->fg == ht_rgb(colour));
+    }
 }
 
-// The card's < (#5921): 3.5 px strokes in the header's dim through (88, 38), (72, 54), (88, 70); the ground inside its
-// angle; no ✕ disc.
+// Dot k's colour at `now`: the glint lifts it to ivory over 170 ms and lets it fall back over 220 ms.
+static unsigned glint_of(int k, uint32_t now)
+{
+    const uint32_t p = (now % GLINT_MS + GLINT_MS - (uint32_t)(k * GLINT_STEP) % GLINT_MS) % GLINT_MS;
+    const uint32_t pct = p < GLINT_UP                ? p * 100 / GLINT_UP
+                         : p < GLINT_UP + GLINT_DOWN ? (GLINT_UP + GLINT_DOWN - p) * 100 / GLINT_DOWN
+                                                     : 0;
+    return mix_of(IVORY, DOTS, pct);
+}
+
+// Sending's wave: 40 dots 4 x 4 (radius 2) on the bars' pitch, centred on y 300, each in its glint's colour.
+static void check_dots(uint32_t now)
+{
+    for (int k = 0; k < 40; k++) {
+        const ht_run_t *r = find_rect(WAVE_X0 + 10 * k, WAVE_Y - 2, 4, 4);
+        if (!r || r->fg != ht_rgb(glint_of(k, now))) fprintf(stderr, "dot %d at %u ms\n", k, now % GLINT_MS);
+        CHECK(r != NULL && r->radius == 2 && r->fg == ht_rgb(glint_of(k, now)));
+    }
+}
+
+// The text in `f` centred on x 1420 (in x 960..1880) from y, in `colour`.
+static void check_centred(const ht_pro_font_t *f, const char *text, int y, unsigned colour)
+{
+    const int w = ht_pro_width(f, text);
+    const ht_run_t *r = text_at(f, text, 960 + (920 - w) / 2, y);
+    if (!r) fprintf(stderr, "no \"%s\" centred on x 1420 at y %d\n", text, y);
+    CHECK(r != NULL && r->fg == ht_rgb(colour));
+}
+
+// No #00FF2F anywhere on Talk: in no run, on no pixel.
+static void check_no_green(void)
+{
+    for (int i = 0; i < s.count; i++) CHECK(s.runs[i].fg != ht_rgb(VOICE));
+    for (int i = 0; i < HT_WIDTH * HT_HEIGHT; i++) CHECK(px[i] != ht_rgb(VOICE));
+}
+
+// Talk's light: Working's boxes, one opaque image from (60, 120) to the glass's foot drawn before the pet, in a warm
+// white (236, 214, 186) at 9 % in its middle: its red over its blue, faint, and black at its edge.
+static void check_talk_light(void)
+{
+    const ht_run_t *light = NULL;
+    for (int i = 0; i < s.count; i++)
+        if (s.runs[i].bitmap.pixels && same_rect(ht_run_bounds(&s.runs[i]), 60, 120, 820, 360)) light = &s.runs[i];
+    CHECK(light != NULL && light->bitmap.alpha == NULL);
+    for (int i = 0; i < s.count; i++)
+        if (s.runs[i].pro_kind == POD_CELL) CHECK(index_of(light) < i);
+    const uint16_t *p = light->bitmap.pixels;
+    unsigned r = 0, b = 0, sum = 0;
+    for (int y = 186; y < 194; y++)   // 8 x 8 round the middle: the dither alternates levels pixel to pixel
+        for (int x = 406; x < 414; x++) {
+            const uint16_t c = p[y * 820 + x];
+            r += c >> 11;
+            b += c & 31;
+            sum += (unsigned)bright(c);
+        }
+    CHECK(r > b && b > 0);
+    CHECK(sum / 64 < (unsigned)bright(ht_rgb(IVORY)) / 8);   // 9 %, against Working's 30 %
+    CHECK(p[(130 - 120) * 820 + 20] == 0);
+}
+
+// The pet on the stage, as Working's: 1.75x, centred on x 448 with its feet on y 430, under the header; nothing but the
+// light left of x 240, where the page's strip was (Talk has no Back).
+static void check_talk_pet(const char *engine, pod_scene_t scene)
+{
+    int x0 = 1920, x1 = 0, y0 = 480, y1 = 0;
+    for (int i = 0; i < s.count; i++) {
+        const ht_rect_t b = ht_run_bounds(&s.runs[i]);
+        if (b.w <= 0) continue;
+        if (b.x < 240) CHECK(same_rect(b, 60, 120, 820, 360));
+        if (s.runs[i].pro_kind != POD_CELL) continue;
+        if (b.x < x0) x0 = b.x;
+        if (b.x + b.w > x1) x1 = b.x + b.w;
+        if (b.y < y0) y0 = b.y;
+        if (b.y + b.h > y1) y1 = b.y + b.h;
+    }
+    CHECK(runs_in(240, 120, 880, 474) >= (int)pod_pet_runs(engine, scene));
+    if (abs((x0 + x1) / 2 - 448) > 6 || abs(y1 - 430) > 6 || y0 < 127)
+        fprintf(stderr, "%s's pet at x %d..%d, y %d..%d\n", engine, x0, x1, y0, y1);
+    CHECK(abs((x0 + x1) / 2 - 448) <= 6 && abs(y1 - 430) <= 6 && y0 >= 127);
+}
+
+// The ✕: a 44 px disc at (1830, 38), a 2 px rim round the card colour, and a ✕ 14 px across through its middle
+// (1852, 60) in 3 px dim strokes with round ends.
+static void check_close(void)
+{
+    const ht_run_t *rim = find_rect(1830, 38, 44, 44), *fill = find_rect(1832, 40, 40, 40);
+    CHECK(rim != NULL && rim->radius == 22 && rim->fg == ht_rgb(RIM));
+    CHECK(fill != NULL && fill->radius == 20 && fill->fg == ht_rgb(CARD) && index_of(rim) < index_of(fill));
+    static const int arms[][2] = {{1846, 54}, {1849, 57}, {1852, 60}, {1855, 63}, {1858, 66},
+                                  {1858, 54}, {1855, 57}, {1849, 63}, {1846, 66}};
+    for (unsigned i = 0; i < sizeof arms / sizeof arms[0]; i++) CHECK(at(arms[i][0], arms[i][1]) == ht_rgb(DIM));
+    CHECK(at(1852, 50) == ht_rgb(CARD) && at(1842, 60) == ht_rgb(CARD) && at(1831, 60) == ht_rgb(RIM));
+}
+
+// The card's <, and no ✕ disc.
 static void check_card_back(void)
 {
-    static const int chevron[][2] = {{88, 38}, {72, 54}, {88, 70}}, clear[][2] = {{82, 54}, {66, 54}, {92, 54}};
-    check_stroke(chevron, 3, DIM, clear, 3);
+    check_back_mark();
     CHECK(find_rect(1834, 22, 68, 68) == NULL && find_rect(1800, 24, 96, 96) == NULL);
 }
 
-// What every Talk frame holds (#5921): the rail, the pet in `scene` on the 240 px strip's axis with its feet on y 316, the
-// name in the header, the 1600 x 352 panel, the dot, the state word, the clock and Cancel.
+// What every Talk frame holds (#5956): no green, no rail and no panel; the warm light and the pet in `scene` on the
+// stage; the name in the header, cut where Working cuts it; the word SemiBold 30 ivory and the clock Regular 150 (ink
+// listening, dim sending, the clip's length) centred on x 1420; "Tap to send" Regular 30 dim centred under the wave
+// while listening, the only Regular 30 (no quoted line under the name), and none while sending; no Cancel; the ✕.
 static void check_talk_frame(const char *engine, pod_scene_t scene, const char *name, const char *word, const char *clock)
 {
-    const ht_run_t *rail = find_rect(0, 0, 1920, 8);
-    CHECK(rail != NULL && rail->fg == ht_rgb(VOICE));
-
-    // Its 300 px square centred on the strip's x 120, short of the panel and the logo at x 280: a listening pet's waves
-    // may pass the strip's edge by a pixel.
-    CHECK(runs_in(120 - 150, 8, 120 + 150, 480) >= (int)pod_pet_runs(engine, scene));
-    bool feet = false;
-    for (int y = 8; y < 480; y++)
-        for (int x = 0; x < 280; x++) {
-            if (at(x, y) == ht_rgb(0x000000)) continue;
-            CHECK(y < 318);
-            if (y >= 296) feet = true;
-        }
-    CHECK(feet);
+    const bool sending = scene == POD_SCENE_SEND;
+    check_no_green();
+    CHECK(find_rect(0, 0, 1920, 8) == NULL && find_rect(280, 104, 1600, 352) == NULL);
+    check_talk_light();
+    check_talk_pet(engine, scene);
 
     // With no logo the name starts where the logo would, as on the agent page (#5920).
     const ht_run_t *n = text_at(&mx_sb_44, name, max_app_icon_44(talk.host) ? 336 : 280, 24);
-    CHECK(n != NULL && n->fg == ht_rgb(INK) && n->x + n->w <= 1880);
-    // The name and the voice only: no quoted line under the name.
-    const ht_run_t *quoted[1];
-    CHECK(runs_of(&mx_rg_30, quoted, 1) == 0);
+    CHECK(n != NULL && n->fg == ht_rgb(INK) && n->x + n->w <= 920);
 
-    const ht_run_t *border = find_rect(280, 104, 1600, 352), *fill = find_rect(282, 106, 1596, 348);
-    CHECK(border != NULL && border->radius == 28 && border->fg == ht_rgb(BOX_BORDER));
-    CHECK(fill != NULL && fill->radius == 26 && fill->fg == ht_rgb(BOX_FILL));
-    CHECK(index_of(border) < index_of(fill));
-    CHECK(at(280, 280) == ht_rgb(BOX_BORDER) && at(281, 280) == ht_rgb(BOX_BORDER) && at(282, 280) == ht_rgb(BOX_FILL));
+    check_centred(&mx_sb_30, word, 41, IVORY);
+    const int cell = widest_digit(&mx_rg_150);
+    int tw = 0;
+    for (const char *p = clock; *p; p++) {
+        const char t[2] = {*p, 0};
+        tw += *p >= '0' && *p <= '9' ? cell : ht_pro_width(&mx_rg_150, t);
+    }
+    check_tabular_from(&mx_rg_150, clock, TALK_MID - tw / 2, 68, 0, sending ? DIM : INK);
 
-    const ht_run_t *dot = find_rect(320, 154, 20, 20);
-    CHECK(dot != NULL && dot->radius == 10 && dot->fg == ht_rgb(VOICE));
-    const ht_run_t *w = text_at(&mx_sb_36, word, 356, 142);
-    CHECK(w != NULL && w->fg == ht_rgb(VOICE));
-    check_tabular(&mx_sb_80, clock, 320, 218);
-    check_cancel();
+    const ht_run_t *rg[2];
+    const int rgs = runs_of(&mx_rg_30, rg, 2);
+    CHECK(rgs == (sending ? 0 : 1));
+    if (!sending) check_centred(&mx_rg_30, "Tap to send", TAP_SEND_Y, DIM);
+    CHECK(text_run(&mx_sb_28, "Cancel") == NULL);
+    check_close();
 }
 
-// The hits, Cancel first: both carry the talk's agent, and nothing swipes. Cancel's box, x 1616..1880, y 214..346,
-// lies inside the send's; the rest of the glass sends.
-static void check_talk_hits(const char *id)
+// The hits: the ✕'s box at the glass's corner, x 1784..1920, y 0..136, first; while listening the rest of the glass
+// sends, and while sending nothing else takes a tap. Each carries the talk's agent, and nothing swipes.
+static void check_talk_hits(const char *id, bool sending)
 {
-    CHECK(hits.n == 2);
-    const max_hit_t *c = &hits.hit[0], *t = &hits.hit[1];
-    CHECK(c->kind == MAX_HIT_CLOSE && c->x == 1616 && c->y == 214 && c->w == 264 && c->h == 132 && !strcmp(c->agent, id));
-    CHECK(t->kind == MAX_HIT_SEND && t->x == 0 && t->y == 0 && t->w == 1920 && t->h == 480 && !strcmp(t->agent, id));
-    CHECK(max_view_hit(&hits, 1740, 280)->kind == MAX_HIT_CLOSE && max_view_hit(&hits, 1616, 214)->kind == MAX_HIT_CLOSE);
-    CHECK(max_view_hit(&hits, 1879, 345)->kind == MAX_HIT_CLOSE);
-    CHECK(max_view_hit(&hits, 1615, 280)->kind == MAX_HIT_SEND && max_view_hit(&hits, 1740, 346)->kind == MAX_HIT_SEND);
-    CHECK(max_view_hit(&hits, 1850, 50)->kind == MAX_HIT_SEND);   // where the ✕ was
-    CHECK(max_view_hit(&hits, 900, 300)->kind == MAX_HIT_SEND);
+    CHECK(hits.n == (sending ? 1 : 2));
+    const max_hit_t *c = &hits.hit[0];
+    CHECK(c->kind == MAX_HIT_CLOSE && c->x == 1784 && c->y == 0 && c->w == 136 && c->h == 136 && !strcmp(c->agent, id));
+    CHECK(max_view_hit(&hits, 1852, 60)->kind == MAX_HIT_CLOSE && max_view_hit(&hits, 1784, 0)->kind == MAX_HIT_CLOSE);
+    CHECK(max_view_hit(&hits, 1919, 135)->kind == MAX_HIT_CLOSE);
+    if (sending) {
+        CHECK(max_view_hit(&hits, 1783, 60) == NULL && max_view_hit(&hits, 1852, 136) == NULL);
+        CHECK(max_view_hit(&hits, 900, 300) == NULL && max_view_hit(&hits, 100, 240) == NULL);
+    } else {
+        const max_hit_t *t = &hits.hit[1];
+        CHECK(t->kind == MAX_HIT_SEND && t->x == 0 && t->y == 0 && t->w == 1920 && t->h == 480 && !strcmp(t->agent, id));
+        CHECK(max_view_hit(&hits, 1783, 60)->kind == MAX_HIT_SEND && max_view_hit(&hits, 1852, 136)->kind == MAX_HIT_SEND);
+        CHECK(max_view_hit(&hits, 900, 300)->kind == MAX_HIT_SEND && max_view_hit(&hits, 100, 240)->kind == MAX_HIT_SEND);
+    }
     CHECK(hits.band_x0 == 0 && hits.band_x1 == 0);
 }
 
@@ -2369,10 +2480,10 @@ static void test_talk_listening(void)
 
     // Every one of the 16 levels, the newest on the right.
     check_talk_frame("claude", POD_SCENE_LISTEN, "auth-refactor", "Listening", "0:07");
-    for (int k = 0; k < 40; k++) check_bar(k, k >= 24 ? (unsigned)(k - 24) : 0);
-    const ht_run_t *send = text_at(&mx_sb_34, "Tap to send", 1372, 257);
-    CHECK(send != NULL && send->fg == ht_rgb(VOICE) && send->x + send->w <= 1616);   // before Cancel's box
-    check_talk_hits("auth-refactor");
+    unsigned level[40];
+    for (int k = 0; k < 40; k++) level[k] = k >= 24 ? (unsigned)(k - 24) : 0;
+    check_wave(level);
+    check_talk_hits("auth-refactor", false);
     CHECK(next >= 1 && next <= 100);
     // With no pet, the wave alone: its next sample, 100 ms after the last.
     pod_copy_str(talk.engine, sizeof talk.engine, "cursor");
@@ -2393,6 +2504,8 @@ static void test_talk_listening(void)
     }
 }
 
+// Sending: the send pet, "Sending", the clip's length dim, and the wave settled to dots that a glint walks along: no
+// bars, no "Tap to send", and only the ✕ takes a tap.
 static void test_talk_sending(void)
 {
     fresh();
@@ -2402,18 +2515,34 @@ static void test_talk_sending(void)
     for (unsigned l = 0; l < MAX_TALK_LEVELS; l++) push(at_level(l), mic + 100 * (l + 1));
     CHECK(max_talk_tap(&talk, false, false, mic + 7400) == MAX_TALK_DO_SEND);
     talk_screen();
-    const uint32_t next = draw_page_at(NOW);
+    const uint32_t base = NOW - NOW % GLINT_MS;   // a pass's start
+    draw_page_at(base + 600);
 
     check_talk_frame("claude", POD_SCENE_SEND, "auth-refactor", "Sending", "0:07");
-    CHECK(text_run(&mx_sb_36, "Listening") == NULL);
-    for (int k = 0; k < 40; k++) check_bar(k, 0);
-    CHECK(text_run(&mx_sb_34, "Tap to send") == NULL);
-    check_talk_hits("auth-refactor");
-    // Only the pet's frames move: Claude's SEND beat, and nothing for an engine with no pet (Cursor's logo is still).
-    CHECK(next == pod_pet_next_beat_ms("claude", POD_SCENE_SEND, NOW, 0));
+    CHECK(text_run(&mx_sb_30, "Listening") == NULL);
+    check_dots(base + 600);
+    CHECK(glint_of(12, base + 600) != DOTS && glint_of(0, base + 600) == DOTS && glint_of(39, base + 600) == DOTS);
+    for (int i = 0; i < s.count; i++) CHECK(!(ht_run_bounds(&s.runs[i]).w == 4 && ht_run_bounds(&s.runs[i]).h > 4));
+    check_talk_hits("auth-refactor", true);
+
+    // The glint at its top on dot 0, on the way down and dark again; at rest all dots dark.
+    for (uint32_t t = 0; t < GLINT_MS; t += 97) {
+        draw_page_at(base + t);
+        check_dots(base + t);
+    }
+    // While it crosses (the last dot dark by 39 x 36 + 390 ms) the wake is the 66 ms beat; at rest, the next pass. With
+    // no pet (Cursor's logo is still) the glint alone sets it; with Claude's SEND frames, whichever comes first.
     pod_copy_str(talk.engine, sizeof talk.engine, "cursor");
     CHECK(pod_pet_ink_h("cursor", POD_SCENE_SEND, 150, 16) == 0);
-    CHECK(draw_page_at(NOW) > 100);
+    for (uint32_t t = 0; t < GLINT_MS; t += 13) {
+        const uint32_t now = base + t, crossing = t < 39 * GLINT_STEP + GLINT_UP + GLINT_DOWN;
+        pod_copy_str(talk.engine, sizeof talk.engine, "cursor");
+        const uint32_t glint = draw_page_at(now);
+        CHECK(glint == (crossing ? POD_PH_ANIM_MS - now % POD_PH_ANIM_MS : GLINT_MS - t));
+        pod_copy_str(talk.engine, sizeof talk.engine, "claude");
+        const uint32_t pet = pod_pet_next_beat_ms("claude", POD_SCENE_SEND, now, now & 0x80000000u);
+        CHECK(draw_page_at(now) == (pet < glint ? pet : glint));
+    }
 }
 
 // Before the mic opens, Talk draws as listening: the clock at 0:00 and a flat wave.
@@ -2428,9 +2557,9 @@ static void test_talk_starting(void)
     talk_screen();
     const uint32_t next = draw_page_at(NOW + 400);
     check_talk_frame("claude", POD_SCENE_LISTEN, "auth-refactor", "Listening", "0:00");
-    for (int k = 0; k < 40; k++) check_bar(k, 0);
-    CHECK(text_at(&mx_sb_34, "Tap to send", 1372, 257) != NULL);
-    check_talk_hits("auth-refactor");
+    static const unsigned flat[40];
+    check_wave(flat);
+    check_talk_hits("auth-refactor", false);
     CHECK(next >= 1 && next <= 100);
 }
 
@@ -2446,9 +2575,11 @@ static void test_talk_agent_gone(void)
     CHECK(sc.cells == 0 && sc.cell[0] == NULL && m.agent_count == 0);
     draw_page_at(NOW);
     check_talk_frame("codex", POD_SCENE_LISTEN, "Fix the login", "Listening", "0:03");
-    check_talk_hits("fix-login");
+    check_talk_hits("fix-login", false);
 }
 
+// The clock grows to 10:00 at the cap, still centred, and the wave stays under it: no digit reaches the wave's top
+// (y 268 at its tallest).
 static void test_talk_cap_clock(void)
 {
     fresh();
@@ -2456,6 +2587,11 @@ static void test_talk_cap_clock(void)
     talk_screen();
     draw_page_at(NOW);
     check_talk_frame("claude", POD_SCENE_LISTEN, "a", "Listening", "10:00");
+    for (int i = 0; i < s.count; i++)
+        if (s.runs[i].pro_font == &mx_rg_150) {
+            const ht_rect_t b = ht_run_bounds(&s.runs[i]);
+            CHECK(b.y + b.h <= WAVE_Y - 32 && b.x >= 960 && b.x + b.w <= 1880);
+        }
 }
 
 // Review Focus 5: 40 bars at the top level, Codex's tall pet and the clock at 10:00 keep within the scene's runs.
@@ -2469,8 +2605,10 @@ static void test_talk_run_budget(void)
     talk_screen();
     check_budget();
     draw_page_at(NOW);
-    for (int k = 0; k < 40; k++) check_bar(k, 15);
-    check_tabular(&mx_sb_80, "10:00", 320, 218);
+    unsigned top[40];
+    for (int k = 0; k < 40; k++) top[k] = 15;
+    check_wave(top);
+    check_talk_frame("codex", POD_SCENE_LISTEN, "a", "Listening", "10:00");
 }
 
 // A hit holds its own copy of the id; its box is half open.
@@ -3881,7 +4019,7 @@ static void test_toast_over_talk_has_no_hit(void)
     toast_on();
     draw_page_at(NOW);
     check_toast("rate-limiter", "Limit by user or by IP?", "codex");
-    check_talk_hits("auth-refactor");
+    check_talk_hits("auth-refactor", false);
     CHECK(max_view_hit(&hits, 1000, 400)->kind == MAX_HIT_SEND);
 }
 
@@ -4034,7 +4172,7 @@ static void test_talk_header(void)
     draw_page_at(NOW);
     check_talk_frame("claude", POD_SCENE_LISTEN, "fix-login", "Listening", "0:07");
     check_icon(max_app_icon_44("orca"), 280, 32);
-    check_talk_hits("fix-login");
+    check_talk_hits("fix-login", false);
 
     // Talk from the page, its agent's app unknown: the name alone, in its place.
     talk.reply[0] = 0;
