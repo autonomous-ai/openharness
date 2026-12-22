@@ -54,9 +54,15 @@ Future<void> maskOldLogs({
           dated.hasMatch(name.substring(0, name.length - _tempSuffix.length));
     }
 
+    // errors.log's by its type, not following a link: one to nothing does not
+    // exist as a file, and the copy would be written where it points.
+    final errorsTemp = '${errors.path}$_tempSuffix';
     final temps = [
       ...entries.where(isTemp),
-      File('${errors.path}$_tempSuffix'),
+      switch (FileSystemEntity.typeSync(errorsTemp, followLinks: false)) {
+        FileSystemEntityType.link => Link(errorsTemp),
+        _ => File(errorsTemp),
+      },
     ];
     var passed = 0, bytes = 0, rewritten = 0, removed = 0, left = 0;
     for (final temp in temps) {
