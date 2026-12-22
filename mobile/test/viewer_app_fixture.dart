@@ -154,6 +154,60 @@ class FakeApi extends ApiClient {
     return onMachines();
   }
 
+  /// The account's `switch_accounts` experiment, as GET and PATCH /api/experimental-settings answer it
+  /// (backend/src/routes/experimentalSettings.ts). [switchAccountsKnown] false: a backend from before it.
+  bool switchAccounts = false;
+  bool switchAccountsKnown = true;
+  bool switchAccountsAvailable = true;
+  int experimentsRevision = 0;
+
+  /// Thrown by each read, or each write, while set.
+  Object? experimentsReadFailure, experimentsWriteFailure;
+
+  /// Each write waits for it while set: a save still on its way.
+  Completer<void>? experimentsWriteGate;
+
+  /// What each read or write asked: null for a read, the body for a write.
+  final List<Map<String, dynamic>?> experimentAsks = [];
+
+  Map<String, dynamic> get _experiments => {
+    'accountId': 'u1',
+    'revision': experimentsRevision,
+    'features': {
+      'agent_messages': false,
+      if (switchAccountsKnown) 'switch_accounts': switchAccounts,
+    },
+    'available': {
+      'agent_messages': true,
+      if (switchAccountsKnown) 'switch_accounts': switchAccountsAvailable,
+    },
+  };
+
+  @override
+  Future<Map<String, dynamic>> experimentalSettings() async {
+    experimentAsks.add(null);
+    if (experimentsReadFailure case final failure?) throw failure;
+    return _experiments;
+  }
+
+  @override
+  Future<Map<String, dynamic>> setExperimentalSetting(
+    String accountId,
+    String feature,
+    bool enabled,
+  ) async {
+    experimentAsks.add({
+      'accountId': accountId,
+      'feature': feature,
+      'enabled': enabled,
+    });
+    await experimentsWriteGate?.future;
+    if (experimentsWriteFailure case final failure?) throw failure;
+    switchAccounts = enabled;
+    experimentsRevision++;
+    return _experiments;
+  }
+
   /// What `/api/harness-shares` answers: other accounts' machines and the harnesses on them shared
   /// with this one. None unless a test serves some: never the network.
   Future<List<Machine>> Function() onShares = () async => const [];

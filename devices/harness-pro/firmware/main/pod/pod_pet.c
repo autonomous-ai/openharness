@@ -286,10 +286,11 @@ static int rest_zoom(int side, int fw, int fh, unsigned zmax, bool hd)
     z = clampi(z, 4, (int)zmax);
     return !hd && z > 16 && z < 32 ? 16 : z;
 }
-// A scene's zoom: 2x when the square is the 2x one and it fits at 2x, 1x when it fits, else down to fit the room (3 px margin), never under 4/8 (4/16 for hd).
+// A scene's zoom: the square's own above 1x (2x, or the Max's 1.75x) when it fits at that zoom, 1x when it fits, else down to fit the room
+// (3 px margin), never under 4/8 (4/16 for hd).
 static unsigned fit_zoom(int big, int room, unsigned zmax, bool hd)
 {
-    if (zmax == 32 && big * 2 <= room) return 32;
+    if (zmax > 16 && big * (int)zmax <= room * 16) return zmax;
     if (big <= room) return 16;
     return hd ? (unsigned)imax(4, 16 * room / big) : 2u * (unsigned)imax(4, 8 * room / big);
 }
@@ -448,7 +449,7 @@ enum { DRAW_BEAT = 1, DRAW_FLAT = 2, DRAW_BLACK = 4 };   // DRAW_BLACK: the pet'
 static void draw(ht_scene_t *s, int x, int y, int side, const char *engine, pod_scene_t scene,
                  uint32_t clock_ms, uint32_t started_ms, uint32_t ground_rgb, unsigned zoom8, unsigned flags)
 {
-    unsigned zmax = zoom8 > 8 && zoom8 <= 16 ? zoom8 : 8u;   // 9..15 only grow the square
+    unsigned zmax = zoom8 > 8 && zoom8 <= 16 ? zoom8 : 8u;   // 9..15 grow the square and draw at that zoom (fit_zoom)
     if (zmax > 8) { int grown = side * (int)zmax / 8; x -= (grown - side) / 2; y -= (grown - side) / 2; side = grown; }   // the zoomed square, same centre
     const ht_pet_t *pet = pod_pet_for(engine);
     if (!pet) {   // the logo, big, on a pale box; a light mark (Cursor's) on a dark one, else it would vanish

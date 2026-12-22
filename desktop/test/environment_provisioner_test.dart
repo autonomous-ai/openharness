@@ -6,6 +6,7 @@ import 'package:harness/bootstrap/environment_provisioner.dart';
 import 'package:harness/core/harness_home.dart';
 
 import 'support/scratch_home_look.dart';
+import 'support/test_home.dart';
 
 ProcessResult result(int exitCode, {String stdout = '', String stderr = ''}) =>
     ProcessResult(1, exitCode, stdout, stderr);
@@ -147,6 +148,20 @@ void main() {
           exists: (path) => throw StateError('looked at $path off Linux'),
         ),
         platformEnvironment: const {'HOME': '/Users/me'},
+      ).harnessHome.path,
+      '/Users/me${Platform.pathSeparator}.harness',
+    );
+  });
+
+  test('with no environment handed in it reads the test home, never the real one (#5923)', () {
+    useEnvironment({'HOME': '/Users/me', 'USERPROFILE': '/Users/me'});
+    expect(
+      EnvironmentProvisioner(
+        look: HomeLook(
+          linux: false,
+          environment: const {},
+          exists: (path) => throw StateError('looked at $path off Linux'),
+        ),
       ).harnessHome.path,
       '/Users/me${Platform.pathSeparator}.harness',
     );
