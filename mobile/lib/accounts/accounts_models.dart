@@ -338,13 +338,11 @@ class AccountUsage {
   }
 }
 
-/// A profile (an engine account of a machine), as the CLI, the backend and
-/// this app all name it: the first 16 hex characters of
-/// sha256(`<machineId>:<engine>:<realpath>`), or `...:default` for the engine's
-/// default account. Same contract as the CLI's `profileId`, and the Desktop's.
-String swarmProfileId(String machineId, String engine, String pathOrDefault) =>
-    hexOf(sha256(utf8.encode('$machineId:$engine:$pathOrDefault')))
-        .substring(0, 16);
+/// An engine account's id, as the daemon makes it on every computer: the first 16 hex characters of
+/// sha256(`:<engine>:<folder>`), or `:<engine>:default` for System default. The CLI's `profileId` (claudeHomes.ts) and
+/// the Desktop's `accountId`, pinned by the shared vector (account-id-vectors.json).
+String accountId(String engine, String pathOrDefault) =>
+    hexOf(sha256(utf8.encode(':$engine:$pathOrDefault'))).substring(0, 16);
 
 /// One account folder of a computer. Its email, organization and plan are not read: the phone shows none.
 class EngineAccount {

@@ -425,9 +425,8 @@ void main() {
     // The CLI's profileId (claudeHomes.ts) and the Desktop's accountId read the same file.
     final vectors =
         jsonDecode(
-              File(
-                '../cli/src/engines/__fixtures__/account-id-vectors.json',
-              ).readAsStringSync(),
+              File('../cli/src/engines/__fixtures__/account-id-vectors.json')
+                  .readAsStringSync(),
             )['vectors']
             as List;
     expect(vectors, isNotEmpty);
