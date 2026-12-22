@@ -728,12 +728,20 @@ class _NewAgentPageState extends State<NewAgentPage> {
       ? codexPickProblem(widget.notifier.accounts, _machineId, _codexAccount)
       : null;
 
-  /// Codex can start in an account's folder; nothing else can, and the CLI has
-  /// to be new enough to be told.
-  bool get _showsAccount =>
-      _engine == 'codex' &&
-      _model == null &&
-      _machine?.engines['codex']?.supportsCodexHome == true;
+  /// Codex starts on an account; nothing else here does, and one on a model of its own starts on none.
+  bool get _showsAccount => _engine == 'codex' && _model == null;
+
+  /// The computer's CLI lists its Codex accounts and starts one in an account's folder: an account can be picked there.
+  bool get _canPickAccount =>
+      _machine?.engines['codex']?.supportsCodexHome == true &&
+      widget.notifier.accounts.statusOf(_machineId) !=
+          AccountsStatus.unsupported;
+
+  /// Why Account offers System default alone, once the computer has said what its CLI can do.
+  String? get _accountUpdate =>
+      _canPickAccount || _machine?.engines.loaded != true
+      ? null
+      : pickUpdateLine(_machine!.machine.displayName);
 
   MachineState? get _machine => widget.notifier.stateOf(_machineId);
 
@@ -1073,7 +1081,7 @@ class _NewAgentPageState extends State<NewAgentPage> {
       permissionMode: _permissionModes.isEmpty ? null : _permissionMode,
       // Only for Codex: the picked account's folder, none for System default. With no pick it starts on the account
       // new agents start on there.
-      codexHome: _showsAccount ? _codexAccount?.path : null,
+      codexHome: _showsAccount && _canPickAccount ? _codexAccount?.path : null,
       accountPicked: _showsAccount && _codexAccountPicked,
       model: _model,
       deskTabId: widget.deskTabId,
@@ -1473,6 +1481,7 @@ class _NewAgentPageState extends State<NewAgentPage> {
                                   TtyFormRow(
                                     label: 'account',
                                     value: _accountValue,
+                                    detail: _accountUpdate,
                                     valueColor: _accountProblem == null
                                         ? null
                                         : tty.red,
@@ -2126,7 +2135,9 @@ class _NewAgentPageState extends State<NewAgentPage> {
   /// Account: System default, then the computer's Codex accounts by name. One nobody can use is greyed with why, and
   /// takes no tap. Values are account ids, '' for System default: the sheet answers null when it is put away.
   Future<void> _chooseAccount() async {
-    final accounts = _codexAccounts;
+    final accounts = _canPickAccount
+        ? _codexAccounts
+        : const <LocalCodexProfile>[];
     final current = _currentAccount;
     final picked = await showNewAgentChooser<String>(
       context,

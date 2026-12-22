@@ -359,7 +359,10 @@ void main() {
         ],
         ['System default'],
       );
-      await tapInView(tester, find.text('System default', findRichText: true));
+      await tapInView(
+        tester,
+        find.text('System default', findRichText: true).last,
+      );
       await frames(tester);
       expect((await start(tester, conn))!.keys, isNot(contains('codexHome')));
       await close(tester, app);
