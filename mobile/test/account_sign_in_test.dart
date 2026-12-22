@@ -1004,7 +1004,9 @@ void main() {
       );
     }
 
-    _phone('sends what the page gave no more', followed: true, (phone) {
+    _phone('sends what the page gave for 2 minutes at most', followed: true, (
+      phone,
+    ) {
       phone.startsWith(_claude);
       phone.answers(_away);
       phone.ports.single.catches(_redirect);
@@ -1015,13 +1017,54 @@ void main() {
       phone.async.elapse(AccountSignIn.takesWithin);
       expect(phone.asked.length, greaterThan(before));
       expect(
-        phone.asked.skip(before).any((each) => each.containsKey('callback')),
-        isFalse,
+        phone.asked.skip(before).every((each) => each['callback'] == _redirect),
+        isTrue,
       );
+      expect(phone.signIn.failure, 'UNAVAILABLE');
       expect(phone.over, 1);
       expect(phone.cancels, isEmpty);
       phone.expectOver();
     });
+
+    // The redirect caught while the line was down still reaches the computer once it is back, with the sheet closed:
+    // a look without it would find the page still open there (#5897 review A2).
+    for (final systemDefault in [false, true]) {
+      _phone(
+        '${systemDefault ? 'System default' : 'an account'} closed while its redirect waits for the line: it is sent once the line is back',
+        systemDefault: systemDefault,
+        followed: true,
+        (phone) {
+          phone.startsWith(_claude);
+          phone.answers(_away);
+          phone.ports.single.catches(_redirect);
+          phone.async.flushMicrotasks();
+          expect(phone.signIn.step, SignInStep.finishing);
+          phone.leave();
+
+          var taken = false;
+          phone.computer = (payload) {
+            if (payload['callback'] == _redirect) {
+              taken = true;
+              return _checking;
+            }
+            return taken ? _done : _claude;
+          };
+          phone.look();
+          expect(taken, isTrue);
+          final answered = phone.asked.length;
+          phone.look();
+          expect(
+            phone.asked
+                .skip(answered)
+                .any((each) => each.containsKey('callback')),
+            isFalse,
+          );
+          expect(phone.overAt, SignInStep.done);
+          expect(phone.cancels, isEmpty);
+          phone.expectOver();
+        },
+      );
+    }
 
     _phone('one let go is looked at no more', followed: true, (phone) {
       phone.startsWith(_claude);
