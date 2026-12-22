@@ -173,7 +173,7 @@ describe('what a switch comes to', () => {
 describe('--now: its turn is stopped for the switch', () => {
   const NOW_ARGV = [...other, '--now']
   const STOPPED = 'reviewer: stopped its turn, now on Work · same conversation'
-  const WAITS = '  It waits; send it a message to go on.'
+  const WAITS = '  It is told to go on.'
   it.each<[string, Json, string[], Json]>([
     ['with no commands', {}, [STOPPED, WAITS], {}],
     ['with one command it stopped', { commands: 1 }, [`${STOPPED} · stopped 1 command`, WAITS], { commands: 1 }],
