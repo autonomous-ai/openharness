@@ -7595,10 +7595,9 @@ class AppNotifier extends ChangeNotifier {
   /// the choices it was first made with. The New form's Check status, the desktop's.
   ///
   /// ⚠️ **Not [createAgent] again with the form's rows as they read now.** An answer that lands
-  /// after the first press — a Git read, a machine's only Codex profile — changes the request the
-  /// form would build, and a changed request is refused ("Check the original request…") rather
-  /// than checked, so the form would be stuck saying so. The attempt holds what was asked; this
-  /// asks about exactly that.
+  /// after the first press — a Git read — changes the request the form would build, and a changed
+  /// request is refused ("Check the original request…") rather than checked, so the form would be
+  /// stuck saying so. The attempt holds what was asked; this asks about exactly that.
   ///
   /// Never a creation: an attempt that was not sent has nothing to check, and nothing is sent.
   Future<String?> checkAgentCreation(AgentCreationAttempt attempt) {
@@ -7810,11 +7809,11 @@ class AppNotifier extends ChangeNotifier {
       if (placementError() case final refusal?) return refusal;
       if (choices['codexHome'] != null) {
         if (choices['engine'] != 'codex') {
-          return 'Choose a Codex profile only for Codex';
+          return 'Choose a Codex account only for Codex';
         }
         if (!creation._codexHomeTrusted &&
             machine.engines['codex']?.supportsCodexHome != true) {
-          return 'Update the harness CLI on this machine to choose a Codex profile';
+          return pickUpdateLine(machineName);
         }
       }
     }
