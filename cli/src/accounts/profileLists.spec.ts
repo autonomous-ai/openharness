@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Asker } from '../core/api.js'
 import { LINKED_FILE as CLAUDE_LINKED, profileId } from '../lib/claudeHomes.js'
 import { linkClaudeProfile } from '../lib/claudeProfiles.js'
-import { LINKED_FILE as CODEX_LINKED } from '../lib/codexHomes.js'
+import { LINKED_FILE as CODEX_LINKED, MAX_LINKED } from '../lib/codexHomes.js'
 import { sourceFiles } from '../testing/sourceFiles.js'
 import { createProfileLists, type ProfileListFunctions, type ProfileLists } from './profileLists.js'
 import { linkedFolders } from './store.js'
@@ -142,7 +142,24 @@ describe('the requests the models service answered, here (#5896)', () => {
       { path: work, label: 'Codex', id: profileId(MACHINE, 'codex', work) },
       { path: standard, label: 'Codex', id: profileId(MACHINE, 'codex', 'default'), default: true },
     ] })
-    expect(listed).toHaveBeenLastCalledWith([work])
+    expect(listed).toHaveBeenLastCalledWith([work], undefined, expect.any(Number))
+  })
+
+  // What an app sends is bounded before anything is looked at: a Codex list looks at each folder it names, one at a time.
+  it('each list takes no more observed folders than a list holds, and a Codex list ends in its time', async () => {
+    const observed = Array.from({ length: MAX_LINKED + 1 }, (_, n) => join(root, `observed-${n}`))
+    const listClaude = vi.fn(async () => [])
+    const listCodex = vi.fn(async () => ({ profiles: [], complete: true }))
+    const service = lists({ listClaude, listCodex })
+    const asked = Date.now()
+    await ask(service, 'claude_profiles_list', { observedPaths: observed })
+    await ask(service, 'codex_profiles_list', { observedPaths: observed })
+    expect(listClaude.mock.calls[0]?.[0]).toEqual(observed.slice(0, MAX_LINKED))
+    const [paths, discovery, by] = listCodex.mock.calls[0] as unknown as [string[], unknown, number]
+    expect([paths, discovery]).toEqual([observed.slice(0, MAX_LINKED), undefined])
+    // Within the core's wait for a service's answer (core/serviceLinks.ts).
+    expect(by).toBeGreaterThan(asked)
+    expect(by).toBeLessThanOrEqual(Date.now() + 20_000)
   })
 
   it.each<[string, Partial<ProfileListFunctions>, string]>([
