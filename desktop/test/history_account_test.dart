@@ -1,0 +1,262 @@
+/// History names each Claude Code and Codex agent's account where its computer has two or more of that engine, as the
+/// account list names it: never by an email, and System default once its own account is gone (#5901).
+library;
+
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:harness/auth/auth_session.dart';
+import 'package:harness/core/config.dart';
+import 'package:harness/core/models.dart';
+import 'package:harness/screens/swarm_screen.dart';
+import 'package:harness/shared/theme/app_theme.dart' as grid;
+import 'package:harness/state/app_state.dart';
+import 'package:harness/state/swarm_navigation.dart';
+import 'package:harness/terminal/terminal_session.dart';
+import 'package:harness/usage/usage_account_key.dart';
+import 'package:harness/ws/local_cli_discovery.dart';
+import 'package:harness/ws/ws_conn.dart';
+
+typedef _Json = Map<String, dynamic>;
+
+const _channel = MethodChannel('harness/swarm_tabs');
+
+/// The folder of [name]'s account; System default has none.
+String _folder(String name) => '/made/up/$name';
+
+_Json _account(String on, String folder, {int? number, String? name}) => {
+  'id': swarmProfileId(
+    on,
+    'claude',
+    folder == 'default' ? folder : _folder(folder),
+  ),
+  'key': 'claude-$folder',
+  'number': number,
+  'name': name,
+  'email': '$folder@example.invalid',
+  'state': 'in',
+};
+
+/// A computer's accounts service and its agents.
+class _Computer extends WsConn {
+  _Computer(String id, this.claude)
+    : super(
+        wsBaseUrl: 'ws://fixture.invalid',
+        autonomousEnv: 'test',
+        machineId: id,
+        accessTokenProvider: (_, _) async => '',
+        onAuthFailure: (_) {},
+        onEvent: (_) {},
+        onStatus: (_) {},
+      );
+
+  final List<_Json> claude;
+  final agents = <String, _Json>{};
+
+  @override
+  bool get isReady => true;
+
+  @override
+  Future<void> waitUntilReady({required Duration timeout}) async {}
+
+  @override
+  Future<_Json> request(
+    String type, {
+    _Json payload = const {},
+    Duration timeout = const Duration(seconds: 20),
+  }) async {
+    if (type == 'agents_list') return {'agents': agents.values.toList()};
+    if (type == 'terminal_capabilities') {
+      return {
+        'protocolVersion': TerminalSession.protocolVersion,
+        'backend': 'tmux',
+        'available': true,
+      };
+    }
+    if (type != 'accounts_list' || payload.containsKey('agentId')) {
+      return const {};
+    }
+    return {
+      'engines': [
+        {
+          'engine': 'claude',
+          'newAgents': claude.first['id'],
+          'accounts': [
+            for (final each in claude) {...each, 'inUse': each == claude.first},
+          ],
+        },
+      ],
+    };
+  }
+}
+
+class _Window {
+  _Window(this.tester, this.computers) {
+    app = AppNotifier(
+      config: AppConfig.dev,
+      authSession: AuthSession(),
+      configStore: null,
+      connectionForTest: (id) =>
+          computers.firstWhere((each) => each.machineId == id),
+    )..hasNavigationRail = false;
+    addTearDown(app.dispose);
+    for (final computer in computers) {
+      final machine = Machine(
+        machineId: computer.machineId,
+        name: computer.machineId == 'studio' ? 'MacStudio' : 'MacBook',
+        authMode: MachineAuthMode.remote,
+        status: 'online',
+      );
+      app.machines.add(machine);
+      app.machineStates[computer.machineId] = MachineState(machine)
+        ..nodeOnline = true
+        ..localEndpoint = computer == computers.first
+            ? LocalCliEndpoint(
+                computerId: computer.machineId,
+                wsUri: Uri.parse('ws://fixture.invalid'),
+                protocolVersion: 1,
+                terminalProtocolVersion: 3,
+              )
+            : null
+        ..agentLoadStatus = AgentLoadStatus.loaded
+        ..connectionStatus = ConnectionStatus.connected;
+    }
+  }
+
+  final WidgetTester tester;
+  final List<_Computer> computers;
+  late final AppNotifier app;
+
+  /// A pane with the agent [id] of [on] in it, in the folder of [account] (none for System default).
+  Future<void> openAgent(_Computer on, String id, {String? account}) async {
+    final pane = app.adoptSessionForTest(
+      TerminalSession(
+          machineId: on.machineId,
+          agentId: id,
+          agentName: 'Builder $id',
+          engineId: 'claude',
+          send: (_, _) async => true,
+          sendBinary: (_) async => true,
+        )
+        ..status = TerminalSessionStatus.controlling
+        ..streamId = 'stream-$id',
+    );
+    final agent = on.agents[id] = {
+      'id': id,
+      'name': 'Builder $id',
+      'engine': 'claude',
+      'terminal': {'available': true},
+      if (account != null) 'claudeHome': _folder(account),
+    };
+    await app.handleEventForTest(on.machineId, {
+      'type': 'agent_synced',
+      'payload': {'agent': agent},
+    });
+    app.focusPane(pane.id);
+    await settle();
+  }
+
+  Future<void> show() async {
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = const Size(1280, 900);
+    addTearDown(tester.view.reset);
+    addTearDown(() => tester.pumpWidget(const SizedBox()));
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(_channel, (_) async => true);
+    addTearDown(() => messenger.setMockMethodCallHandler(_channel, null));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: grid.buildAppTheme(brightness: Brightness.dark),
+        home: SwarmScreen(notifier: app, nativeTabs: true),
+      ),
+    );
+    // As the app reads them when a computer connects.
+    unawaited(app.accounts.refreshAll());
+    await settle();
+  }
+
+  Future<void> settle() async {
+    for (var i = 0; i < 12; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+  }
+
+  /// Opens History as the Mac's menu does: its answer comes once History closes.
+  Future<void> openHistory() async {
+    unawaited(
+      tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+        _channel.name,
+        const StandardMethodCodec().encodeMethodCall(
+          const MethodCall('showHistory'),
+        ),
+        (_) {},
+      ),
+    );
+    await settle();
+  }
+
+  Future<void> closeHistory() async {
+    await tester.tap(find.byTooltip('Close'));
+    await settle();
+  }
+
+  /// The words of the History row of [id] on [on].
+  String row(_Computer on, String id) {
+    final line = find.byKey(
+      ValueKey('swarm-search-line:${agentDestinationId(on.machineId, id)}'),
+    );
+    expect(line, findsOneWidget);
+    return [
+      for (final text in tester.widgetList<RichText>(
+        find.descendant(of: line, matching: find.byType(RichText)),
+      ))
+        text.text.toPlainText(),
+    ].join('\n');
+  }
+}
+
+void main() {
+  testWidgets('History names each agent\'s account as the account list does', (
+    tester,
+  ) async {
+    final studio = _Computer('studio', [
+      _account('studio', 'default', name: 'Personal'),
+      _account('studio', 'work', number: 1, name: 'Work'),
+      _account('studio', 'mail', number: 2, name: 'me@example.invalid'),
+    ]);
+    final book = _Computer('book', [_account('book', 'default')]);
+    final window = _Window(tester, [studio, book]);
+    await window.show();
+    await window.openAgent(studio, 'work', account: 'work');
+    await window.openAgent(studio, 'own');
+    await window.openAgent(studio, 'mail', account: 'mail');
+    await window.openAgent(book, 'alone');
+
+    await window.openHistory();
+    expect(window.row(studio, 'work'), endsWith('MacStudio · Work'));
+    expect(window.row(studio, 'own'), endsWith('MacStudio · System default'));
+    // Never the email its name is.
+    expect(window.row(studio, 'mail'), endsWith('MacStudio · Account 2'));
+    expect(window.row(studio, 'mail'), isNot(contains('@')));
+    // One account of that engine there: no account at all.
+    expect(window.row(book, 'alone'), endsWith('MacBook'));
+    expect(window.row(book, 'alone'), isNot(contains('System default')));
+
+    // Searching the account's name finds the row.
+    await tester.enterText(find.byType(TextField).last, 'Work');
+    await window.settle();
+    expect(window.row(studio, 'work'), endsWith('MacStudio · Work'));
+    await window.closeHistory();
+
+    // Work is removed: its agent goes back to System default (#5895).
+    studio.claude.removeAt(1);
+    await window.app.accounts.refresh('studio');
+    await window.settle();
+    await window.openHistory();
+    expect(window.row(studio, 'work'), endsWith('MacStudio · System default'));
+    expect(tester.takeException(), isNull);
+  });
+}
