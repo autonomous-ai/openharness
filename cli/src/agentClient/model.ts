@@ -338,4 +338,5 @@ export function cloudTurn(messages: ReadonlyArray<{ from?: unknown; text?: unkno
   return { ask: text(messages[start].text) || null, answer, tools: 0, answered: !!answer }
 }
 
-export const clip = (value: string, max: number): string => (value.length > max ? `${value.slice(0, max - 1)}…` : value)
+/** [value] at most [max] long, its end an ellipsis when cut. The cut never splits a surrogate pair: half of one is no text. */
+export const clip = (value: string, max: number): string => (value.length > max ? `${value.slice(0, max - 1).replace(/[\uD800-\uDBFF]$/, '')}…` : value)

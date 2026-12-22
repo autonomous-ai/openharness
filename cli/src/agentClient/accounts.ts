@@ -12,6 +12,7 @@ import type { AccountEngine } from '../accounts/types.js'
 import { replyAge } from '../cable/noticeReply.js'
 import { QUOTA_LIMIT } from '../cable/quotaStop.js'
 import { AuthSessionError, readAuthSession } from '../lib/authSession.js'
+import { shownText } from '../lib/cleanText.js'
 import { resolveNewMachine, type NewMachine } from '../lib/newCommand.js'
 import { engineName } from '../messages/model.js'
 import { addressOf, EXIT, list, machineOf, named, opened, PS_MACHINES_MAX, run, target, UsageError, wantsJson, words, yoursOn, type Away, type ClientDeps, type Opened, type Setup, type Target } from './commands.js'
@@ -193,9 +194,9 @@ function windowIn(value: unknown): LabelledWindow | null {
 function accountIn(value: unknown, agentId?: string): LabelledAccount | null {
   const its = fields(value), label = labelIn(its.label), limited = fields(its.limited), ends = time(limited.until)
   if (label === null) return null
-  // Another machine's words: on one line, and no longer than a line its service writes. Cleaned before it is judged, so
-  // one of control characters alone leaves the plain words.
-  const unknownLine = its.state === 'unknown' && typeof its.unknownLine === 'string' ? its.unknownLine.replace(/\p{Cc}+/gu, ' ').trim() : ''
+  // Another machine's words: on one line (each break a space), shown as all such text is (`shownText`), and no longer
+  // than a line its service writes. Cleaned before it is judged, so one of unshown characters alone leaves the plain words.
+  const unknownLine = its.state === 'unknown' && typeof its.unknownLine === 'string' ? shownText(its.unknownLine.replace(/\s+/gu, ' ')).trim() : ''
   return {
     label, state: STATES.has(its.state) ? its.state as LabelledAccount['state'] : 'unknown',
     fiveHour: windowIn(its.fiveHour), week: windowIn(its.week), readAt: time(its.readAt),
