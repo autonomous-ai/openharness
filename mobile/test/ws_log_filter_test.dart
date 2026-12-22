@@ -53,6 +53,8 @@ void main() {
         },
       ),
       ('accounts_remove', {'id': 'id-acc'}),
+      // Read after each sign-in for the account just added.
+      ('accounts_list', {'agentId': 'a', 'refresh': 'id-acc'}),
       (
         'agent_created',
         {
