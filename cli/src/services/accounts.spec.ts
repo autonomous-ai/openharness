@@ -14,6 +14,7 @@ import { isAdded, signInOver } from '../lib/addingAccount.js'
 import type { SignInStands } from '../lib/engineSignIn.js'
 import { LINKED_FILE, profileId } from '../lib/claudeHomes.js'
 import { linkClaudeProfile } from '../lib/claudeProfiles.js'
+import { LINKED_FILE as CODEX_LINKED } from '../lib/codexHomes.js'
 import { createFrameParts } from '../core/frameParts.js'
 import { fakeCore } from '../testing/fakeCore.js'
 import { PRODUCT_USAGE_ACCOUNT_METRICS } from '../lib/productUsageContract.js'
@@ -93,7 +94,7 @@ afterEach(() => {
   vi.restoreAllMocks()
   // A choice still being made as its case ends may write once more.
   rmSync(root, { recursive: true, force: true, maxRetries: 5 })
-  rmSync(LINKED_FILE, { force: true })
+  for (const file of [LINKED_FILE, CODEX_LINKED]) rmSync(file, { force: true })
 })
 
 const nameOf = (account: Account): string => account.home === null ? `${account.engine} default` : basename(account.home)
@@ -235,7 +236,6 @@ function started(over: Partial<AccountsDeps> = {}, machineId = '', put?: CoreApi
         return people[nameOf(account)] ?? { state: 'out' }
       } },
       door: {
-        link: async (_engine, path) => { await linkClaudeProfile(path, machineId); return { path } },
         usage: async (_engine, id, asked) => {
           usageAsked.push([id, asked])
           return usage[Object.keys(usage).find((name) => idOf(name, machineId) === id) ?? ''] ?? null
@@ -383,7 +383,7 @@ describe('the list', () => {
 describe('an account whose usage was read and said nothing (#5819)', () => {
   const unavailable = (engine: Json) => Object.fromEntries(engine.accounts.map((row: Json) => [row.id, row.usageUnavailable]))
   const door = (usage: CoreDoor['usage']): Partial<AccountsDeps>['door'] =>
-    ({ ...CORE, link: async (_engine, path) => ({ path }), usage, endSignIn: async () => {}, signInStands: async () => 'none' })
+    ({ ...CORE, usage, endSignIn: async () => {}, signInStands: async () => 'none' })
 
   it('says so, and nothing of one with a reading, signed out, or of a model\'s week alone', async () => {
     await link('work'); await link('home')
@@ -632,7 +632,7 @@ describe('the account an agent is on', () => {
     await link('work')
     other.answer = holds([there(X)])
     const read = vi.fn(async () => null), look = vi.fn(CORE.look)
-    const service = started({ rows: async () => [agent({ claudeHome: join(places(), 'work') })], door: { ...CORE, look, usage: read, link: vi.fn(), endSignIn: vi.fn(), signInStands: vi.fn() } })
+    const service = started({ rows: async () => [agent({ claudeHome: join(places(), 'work') })], door: { ...CORE, look, usage: read, endSignIn: vi.fn(), signInStands: vi.fn() } })
     await isUp(service)
     read.mockClear(); other.sent = []; asked = []; real.status = 0; now += 2 * MINUTE
     expect(await on(service)).toEqual({ agentId: 'a1', account: idOf('work') })
@@ -931,7 +931,8 @@ describe('an account', () => {
 })
 
 describe("the account's own people alone", () => {
-  it.each(ACCOUNTS_REQUESTS.flatMap((type) => [
+  // The lists' requests keep the models service's rule, the owner's of this computer (accounts/profileLists.ts).
+  it.each(ACCOUNTS_REQUESTS.filter((type) => type.startsWith('accounts_')).flatMap((type) => [
     [type, 'a guest', { local: false, owner: false, guest: 'kim@example.invalid' }],
     [type, 'another account this computer is shared with', { local: false, owner: true }],
   ] as [string, string, Asker][]))('%s from %s is refused', async (type, _, asker) => {
@@ -941,6 +942,21 @@ describe("the account's own people alone", () => {
     expect(await service.ask(type, { engine: 'claude', action: 'dismiss', path: folder('x'), id: idOf('work') }, asker)).toEqual({ error: 'OWNER_REQUIRED' })
     expect(await service.ask(type, { newAgents: true }, asker)).toEqual({ error: 'OWNER_REQUIRED' })
     expect(asked).toEqual([])
+  })
+})
+
+describe('the lists of the folders linked by hand (#5896)', () => {
+  it('answers the four profile requests as the models service did', async () => {
+    const service = started({}, 'machine-1'), work = ofHome('work')
+    const profile = { id: profileId('machine-1', 'claude', work), path: work, label: 'work' }
+    expect(await service.ask('claude_profile_link', { path: work })).toEqual({ profile })
+    expect((await service.ask('claude_profiles_list', { observedPaths: [7] })).profiles).toContainEqual(profile)
+    expect(await service.ask('codex_profile_link', { path: work })).toEqual({ profile: { path: work, label: 'work' } })
+    expect((await service.ask('codex_profiles_list')).profiles).toContainEqual({ path: work, label: 'work', id: profileId('machine-1', 'codex', work) })
+    expect(await service.ask('claude_profile_link', { path: join(root, 'gone') })).toEqual({ error: 'NOT_FOUND' })
+    // The models service's rule: this computer's owner, which another account on a verified machine share is too.
+    expect(await service.ask('codex_profiles_list', {}, { local: false, owner: false })).toEqual({ error: 'OWNER_REQUIRED' })
+    expect(await service.ask('codex_profiles_list', {}, { local: false, owner: true })).toHaveProperty('profiles')
   })
 })
 
@@ -979,7 +995,7 @@ describe('an agent that stops at its limit', () => {
     service.tell({ kind: 'running', session: row(over) })
   }
   const door = (over: Partial<AccountsDeps['door']>): AccountsDeps['door'] =>
-    ({ ...CORE, link: async (_engine, path) => ({ path }), usage: async () => null, endSignIn: async () => {}, signInStands: async () => 'none', ...over })
+    ({ ...CORE, usage: async () => null, endSignIn: async () => {}, signInStands: async () => 'none', ...over })
   const choices = async (service: Service): Promise<Json[]> => (await service.ask('accounts_choices')).choices
   const offered = () => ({ show: 'choice', stop: expect.stringMatching(/^[0-9a-f]{16}$/), from: idOf('work'), to: idOf('spare'), resetsAt: resets() })
 
@@ -2075,9 +2091,7 @@ describe('an agent that stops at its limit', () => {
       let begun!: () => void, go!: () => void
       const leaving = new Promise<void>((resolve) => { begun = resolve }), gone = new Promise<void>((resolve) => { go = resolve })
       writeFileSync(path, '')
-      begin({ door: door({
-        link: async (_engine, path) => { await linkClaudeProfile(path, ''); return { path } }, endSignIn: async () => { begun(); await gone },
-      }) })
+      begin({ door: door({ endSignIn: async () => { begun(); await gone } }) })
       service.tell({ kind: 'running', session: agent })
       const { account } = await service.ask('accounts_add', { engine: 'claude', creationId: 'c1' })
       people[basename(account.home)] = signedIn('e'.repeat(64))
@@ -2967,7 +2981,7 @@ describe('the list by label, for the tools of the person\'s agents', () => {
     usage = { 'claude default': { key: W, windows: [read(10)] }, work: { key: X, windows: [read(40, NOW - MINUTE / 2)] } }
     other.answer = holds([there(X, read(61, NOW, { window: 'seven_day' }))], record(X, 'Work'))
     const asks = vi.fn(async (_engine: string, id: string) => usage[id === idOf('work') ? 'work' : 'claude default'])
-    const service = started({ door: { ...CORE, link: async (_engine, path) => ({ path }), usage: asks, endSignIn: async () => {}, signInStands: async () => 'none' } })
+    const service = started({ door: { ...CORE, usage: asks, endSignIn: async () => {}, signInStands: async () => 'none' } })
     const [accounts, away] = await Promise.all([labelled(service), service.ask('accounts_list', { labels: true }, AWAY)])
     expect(accounts).toMatchObject([
       { label: 'System default', state: 'ready', fiveHour: { usedPercent: 10 }, newAgents: true },
@@ -3222,7 +3236,7 @@ describe('a new agent on an account by its label', () => {
     let begun!: () => void, go!: () => void
     const leaving = new Promise<void>((resolve) => { begun = resolve }), gone = new Promise<void>((resolve) => { go = resolve })
     const service = started({ door: {
-      ...CORE, link: async (_engine, path) => { await linkClaudeProfile(path, ''); return { path } }, usage: async () => null, endSignIn: async () => { begun(); await gone }, signInStands: async () => 'none',
+      ...CORE, usage: async () => null, endSignIn: async () => { begun(); await gone }, signInStands: async () => 'none',
     } })
     const { account } = await service.ask('accounts_add', { engine: 'claude', creationId: 'c1' })
     people[basename(account.home)] = signedIn(X)
@@ -3255,7 +3269,7 @@ describe('a part that fails', () => {
   const lines = () => logged.filter((line) => line.includes('EMADEUP'))
 
   it.each<[string, Partial<AccountsDeps>]>([
-    ['door', { door: { ...CORE, link: failing, usage: failing, endSignIn: failing, signInStands: failing, moves: failing, look: failing } }],
+    ['door', { door: { ...CORE, usage: failing, endSignIn: failing, signInStands: failing, moves: failing, look: failing } }],
     ['identity', { identities: { read: failing } }],
     ['exchange', { machines: failing }],
   ])('%s: one line by its kind, and the list comes all the same', async (_, over) => {

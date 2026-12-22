@@ -856,6 +856,14 @@ describe('the models service', () => {
         expect(vi.mocked(apiTargetAnswer).mock.calls.at(-1)!.slice(1)).toEqual(['a', 'm'])
       })
 
+      it('answers none of the profile requests: the accounts service has the folders linked by hand (#5896)', () => {
+        const { requests } = setup()
+        for (const type of ['claude_profiles_list', 'claude_profile_link', 'codex_profiles_list', 'codex_profile_link']) {
+          expect(requests[type], type).toBeUndefined()
+          expect(MODELS_REQUESTS, type).not.toContain(type)
+        }
+      })
+
       it('codex_profiles_list: the folders this machine lists, with the ones the asker has seen; a failed scan is said', async () => {
         const { ask } = setup()
         const { core } = setup()

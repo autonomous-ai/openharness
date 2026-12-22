@@ -1,0 +1,140 @@
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import typescript from 'typescript'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Asker } from '../core/api.js'
+import { LINKED_FILE as CLAUDE_LINKED, profileId } from '../lib/claudeHomes.js'
+import { linkClaudeProfile } from '../lib/claudeProfiles.js'
+import { LINKED_FILE as CODEX_LINKED } from '../lib/codexHomes.js'
+import { sourceFiles } from '../testing/sourceFiles.js'
+import { createProfileLists, type ProfileListFunctions, type ProfileLists } from './profileLists.js'
+import { linkedFolders } from './store.js'
+
+// Read through the alias, the package's proxy runs once rather than at every read (architecture.failureLogs.spec.ts).
+import ts = typescript
+
+const MACHINE = 'machine-1'
+const OWNER: Asker = { local: true, owner: true }
+const GUEST: Asker = { local: false, owner: false, guest: 'kim@example.invalid' }
+const ENGINES = ['claude', 'codex'] as const
+
+let root = ''
+beforeEach(() => { root = realpathSync(mkdtempSync(join(tmpdir(), 'profile-lists-'))) })
+afterEach(() => {
+  vi.unstubAllEnvs()
+  rmSync(root, { recursive: true, force: true })
+  for (const file of [CLAUDE_LINKED, CODEX_LINKED]) rmSync(file, { force: true })
+})
+
+const folder = (name: string): string => { const path = join(root, name); mkdirSync(path, { recursive: true }); return path }
+const lists = (lib: Partial<ProfileListFunctions> = {}): ProfileLists => createProfileLists({ machineId: () => MACHINE, lib })
+const ask = async (on: ProfileLists, type: string, payload: Record<string, unknown> = {}, asker = OWNER) =>
+  await on.requests[type]!(payload, asker)
+
+describe('one writer of the lists', () => {
+  it('an unlink asked while a link of the same path looks leaves it off the list', async () => {
+    const work = folder('work')
+    let looked!: () => void
+    const looks = new Promise<void>((resolve) => { looked = resolve })
+    const service = lists({ linkClaude: async (path, machineId) => { await looks; return linkClaudeProfile(path, machineId) } })
+    const linking = service.link('claude', work)
+    const unlinking = service.unlink('claude', work)
+    looked()
+    expect(await linking).toEqual({ path: work })
+    await unlinking
+    expect(linkedFolders('claude').has(work)).toBe(false)
+  })
+
+  it.each(ENGINES)('%s: a link answers the path as it is listed, or why not', async (engine) => {
+    const work = folder('work')
+    const service = lists()
+    expect(await service.link(engine, work)).toEqual({ path: work })
+    expect(linkedFolders(engine).has(work)).toBe(true)
+    expect(await service.link(engine, join(root, 'gone'))).toEqual({ error: 'NOT_FOUND' })
+    expect(await service.link(engine, 'work')).toEqual({ error: 'INVALID_PATH' })
+  })
+
+  it('only profileLists.ts writes the list files', () => {
+    // The data folder's move rewrites both too (homeMove/rewriteInside.ts), and runs with the daemon stopped.
+    const writers = ['linkClaudeProfile', 'unlinkClaudeProfile', 'linkCodexProfile', 'unlinkCodexProfile']
+    const src = join(__dirname, '..')
+    const naming = sourceFiles(src).filter((file) => file.endsWith('.ts') && !/\.(spec|test)\.ts$/.test(file)).filter((file) => {
+      const code = readFileSync(join(src, file), 'utf8')
+      if (!writers.some((name) => code.includes(name))) return false
+      let named = false
+      const visit = (node: ts.Node): void => {
+        // Its own declaration is no call of it.
+        if (ts.isIdentifier(node) && writers.includes(node.text) && !(ts.isFunctionDeclaration(node.parent) && node.parent.name === node)) named = true
+        ts.forEachChild(node, visit)
+      }
+      visit(ts.createSourceFile(file, code, ts.ScriptTarget.Latest, true))
+      return named
+    })
+    expect(naming).toEqual(['accounts/profileLists.ts'])
+  })
+})
+
+describe('the requests the models service answered, here (#5896)', () => {
+  it.each(ENGINES)('%s_profile_unlink drops the path, is idempotent, and refuses a guest', async (engine) => {
+    const work = folder('work'), type = `${engine}_profile_unlink`
+    const service = lists()
+    await service.link(engine, work)
+    expect(await ask(service, type, { path: work }, GUEST)).toEqual({ error: 'OWNER_REQUIRED' })
+    expect(linkedFolders(engine).has(work)).toBe(true)
+    expect(await ask(service, type, { path: work })).toEqual({ ok: true })
+    expect(linkedFolders(engine).has(work)).toBe(false)
+    expect(await ask(service, type, { path: work })).toEqual({ ok: true })
+    expect(await ask(service, type, { path: 42 })).toEqual({ error: 'INVALID_PATH' })
+  })
+
+  it('claude_profile_link and claude_profiles_list answer as the models service did', async () => {
+    const work = folder('work')
+    const service = lists()
+    const profile = { id: profileId(MACHINE, 'claude', work), path: work, label: 'work' }
+    expect(await ask(service, 'claude_profile_link', { path: work })).toEqual({ profile })
+    expect(await ask(service, 'claude_profile_link', { path: 42 })).toEqual({ error: 'INVALID_PATH' })
+    const { profiles } = await ask(service, 'claude_profiles_list', { observedPaths: [7] }) as { profiles: unknown[] }
+    expect(profiles[0]).toMatchObject({ id: profileId(MACHINE, 'claude', 'default'), default: true })
+    expect(profiles).toContainEqual(profile)
+  })
+
+  it('codex_profile_link and codex_profiles_list answer as the models service did, the default marked by its real path', async () => {
+    const work = folder('work'), standard = folder('codex-default')
+    // Named by a link: a listed folder is named by its real path (lib/codexProfiles.ts), and the default is marked by its own.
+    symlinkSync(standard, join(root, 'codex'), 'junction')
+    vi.stubEnv('CODEX_HOME', join(root, 'codex'))
+    const listed = vi.fn(async (observed: readonly string[] = []) => ({ profiles: [...observed, standard].map((path) => ({ path, label: 'Codex' })), complete: true }))
+    const service = lists({ listCodex: listed })
+    expect(await ask(service, 'codex_profile_link', { path: work })).toEqual({ profile: { path: work, label: 'work' } })
+    expect(await ask(service, 'codex_profile_link', { path: 42 })).toEqual({ error: 'INVALID_PATH' })
+    expect(await ask(service, 'codex_profiles_list', { observedPaths: [work, 7] })).toEqual({ profiles: [
+      { path: work, label: 'Codex', id: profileId(MACHINE, 'codex', work) },
+      { path: standard, label: 'Codex', id: profileId(MACHINE, 'codex', 'default'), default: true },
+    ] })
+    expect(listed).toHaveBeenLastCalledWith([work])
+  })
+
+  it.each<[string, Partial<ProfileListFunctions>, string]>([
+    ['claude_profiles_list', { listClaude: async () => { throw new Error('unreadable') } }, 'CLAUDE_PROFILES_FAILED'],
+    ['codex_profiles_list', { listCodex: async () => { throw new Error('unreadable') } }, 'CODEX_PROFILES_FAILED'],
+  ])('%s says a list that failed', async (type, lib, error) => {
+    expect(await ask(lists(lib), type)).toEqual({ error })
+  })
+
+  it('a link that fails to save answers INTERNAL, as the socket did', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const service = lists({ linkCodex: async () => { throw new Error('disk full') } })
+    expect(await ask(service, 'codex_profile_link', { path: folder('work') })).toEqual({ error: 'INTERNAL' })
+    expect(log).toHaveBeenCalledWith('[backend] dispatch codex_profile_link failed:', 'Error')
+    log.mockRestore()
+  })
+
+  it('a guest gets none of them', async () => {
+    const service = lists()
+    expect(Object.keys(service.requests)).toEqual(['claude_profiles_list', 'claude_profile_link', 'claude_profile_unlink',
+      'codex_profiles_list', 'codex_profile_link', 'codex_profile_unlink'])
+    for (const type of Object.keys(service.requests)) expect(await ask(service, type, { path: folder('work') }, GUEST), type).toEqual({ error: 'OWNER_REQUIRED' })
+    expect([linkedFolders('claude').size, linkedFolders('codex').size]).toEqual([0, 0])
+  })
+})

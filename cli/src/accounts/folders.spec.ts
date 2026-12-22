@@ -102,7 +102,7 @@ function install(engine: AccountEngine, script: string): void {
 
 const newStore = (): AccountStore => createAccountStore(data, { machineId: MACHINE, now: Date.now, home, env: async () => ({}) })
 
-/** The core's answer to a link, by the code it links with. */
+/** The lists' answer to a link, by the code they link with. */
 async function link(engine: AccountEngine, path: string) {
   const linked = engine === 'claude' ? await linkClaudeProfile(path, MACHINE) : await linkCodexProfile(path)
   return 'error' in linked ? linked : { path: 'profile' in linked ? linked.profile.path : linked.path }
@@ -129,7 +129,7 @@ const identities = () => createIdentities({
 })
 /** The service as it starts, or starts again. */
 const folders = (over: Partial<FoldersDeps> = {}) => createFolders({
-  store, dataDir: data, home, env: async () => launch, identities: identities(), door: { link, endSignIn, signInStands },
+  store, dataDir: data, home, env: async () => launch, identities: identities(), door: { endSignIn, signInStands }, lists: { link },
   shellAnswers: async () => true,
   start: (asked) => { started.push(asked); const run = startEngine(asked); ran.push(run); return run },
   ...over,
@@ -238,7 +238,7 @@ describe('a folder made', () => {
   describe('by a service that went before it was done', () => {
     const never = () => new Promise<never>(() => {})
     it.each<[string, (reached: () => void) => Partial<FoldersDeps>]>([
-      ['before its link', (reached) => ({ door: { link: () => { reached(); return never() }, endSignIn, signInStands } })],
+      ['before its link', (reached) => ({ lists: { link: () => { reached(); return never() } } })],
       ['before its account', (reached) => ({ store: { ...store, add: () => { reached(); return never() } } })],
       ['before its setup', (reached) => ({ env: () => { reached(); return never() } })],
     ])('%s: asked again, the same folder is finished', async (_, over) => {
@@ -254,11 +254,11 @@ describe('a folder made', () => {
     })
   })
 
-  it.each<[string, () => ReturnType<FoldersDeps['door']['link']>, string]>([
+  it.each<[string, () => ReturnType<FoldersDeps['lists']['link']>, string]>([
     ['refused', async () => ({ error: 'NOT_FOUND' }), 'NOT_FOUND'],
     ['not answered', async () => { throw Object.assign(new Error('late'), { code: 'TIMEOUT' }) }, 'TIMEOUT'],
   ])('a link %s leaves no folder', async (_, answer, code) => {
-    expect(await folders({ door: { link: answer, endSignIn, signInStands } }).make('claude', 'one')).toEqual({ error: 'FAILED' })
+    expect(await folders({ lists: { link: answer } }).make('claude', 'one')).toEqual({ error: 'FAILED' })
     expect([there('claude'), added('claude')]).toEqual([[], []])
     expect(logged).toEqual([`[accounts] claude folder not made · ${code}`])
     // And the id is free for another try.
@@ -270,12 +270,12 @@ describe('a folder made', () => {
       writeFileSync(join(path, 'notes.md'), 'mine')
       throw new Error('gone')
     }
-    expect(await folders({ door: { link: put, endSignIn, signInStands } }).make('claude', 'one')).toEqual({ error: 'FAILED' })
+    expect(await folders({ lists: { link: put } }).make('claude', 'one')).toEqual({ error: 'FAILED' })
     expect(readFileSync(join(places('claude'), '1', 'notes.md'), 'utf8')).toBe('mine')
     // One made before, whose link fails as it is asked for again, keeps its id too.
     const before = await made()
     store = newStore()
-    expect(await folders({ door: { link: async () => ({ error: 'NOT_FOUND' }), endSignIn, signInStands } }).make('claude', 'made-1')).toEqual({ error: 'FAILED' })
+    expect(await folders({ lists: { link: async () => ({ error: 'NOT_FOUND' }) } }).make('claude', 'made-1')).toEqual({ error: 'FAILED' })
     expect(await folders().make('claude', 'made-1')).toMatchObject({ account: { id: before.id } })
     expect(signedIn(before.home)).toBe(true)
   })
@@ -529,7 +529,7 @@ describe('a folder made that nobody signed in to, taken away', () => {
 
     it('one that somebody signed in to while it was looked at', async () => {
       const account = await adding()
-      await take(account, [], { door: { link, signInStands, endSignIn: async () => { isAdded(account.home) } } })
+      await take(account, [], { door: { signInStands, endSignIn: async () => { isAdded(account.home) } } })
       await store.look()
       stays(account, false)
     }, SLOW)
@@ -673,7 +673,7 @@ describe('an account removed', () => {
   // The core gives a service 30 s to answer: past it the app would hear that the accounts don't answer at all.
   it('a sign-out that is not over in its time, whatever it waits for: answered as failed, and the account stays', async () => {
     const account = await made()
-    const waits = { link, signInStands, endSignIn: () => new Promise<never>(() => {}) }
+    const waits = { signInStands, endSignIn: () => new Promise<never>(() => {}) }
     expect(await folders({ door: waits, signOutMs: 50 }).remove(account.id, [])).toEqual({ error: 'SIGN_OUT_FAILED' })
     expect([added('claude').length, signedIn(account.home), started.length]).toEqual([1, true, 0])
     expect(logged).toEqual(['[accounts] claude sign-out failed · not over in its time'])
@@ -756,7 +756,7 @@ describe('an account removed', () => {
 
   describe('never signs out another folder', () => {
     /** What [account]'s folder is swapped for while its sign-ins are being ended. */
-    const swapped = (account: { home: string }, other: string) => folders({ door: { link, signInStands, endSignIn: async () => {
+    const swapped = (account: { home: string }, other: string) => folders({ door: { signInStands, endSignIn: async () => {
       renameSync(account.home, `${account.home}-was`)
       symlinkSync(other, account.home, 'junction')
     } } })
@@ -799,7 +799,7 @@ describe('an account removed', () => {
 
     it('is over before the logout starts', async () => {
       const account = await made(), over = held()
-      const service = folders({ door: { link, signInStands, endSignIn: () => over.promise } })
+      const service = folders({ door: { signInStands, endSignIn: () => over.promise } })
       const asked = service.remove(account.id, [])
       await new Promise((resolve) => { setTimeout(resolve, 200) })
       expect([started.length, added('claude').length]).toEqual([0, 1])
@@ -811,7 +811,7 @@ describe('an account removed', () => {
     it('not known to be over in time: nothing is signed out, and the account stays', async () => {
       const account = await made()
       const late = async (): Promise<never> => { throw Object.assign(new Error('late'), { code: 'TIMEOUT' }) }
-      expect(await folders({ door: { link, signInStands, endSignIn: late } }).remove(account.id, [])).toEqual({ error: 'SIGN_OUT_FAILED' })
+      expect(await folders({ door: { signInStands, endSignIn: late } }).remove(account.id, [])).toEqual({ error: 'SIGN_OUT_FAILED' })
       expect([started, signedIn(account.home), added('claude').length]).toEqual([[], true, 1])
       expect(logged).toEqual(['[accounts] claude sign-out failed · TIMEOUT'])
     })
