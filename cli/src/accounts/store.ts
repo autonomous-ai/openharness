@@ -53,6 +53,11 @@ const EVENTS_MS = 24 * 60 * 60_000
 /** Of one linked computer: accounts an engine, and readings of each. */
 const HEARD_ACCOUNTS_MAX = 32
 const HEARD_WINDOWS_MAX = 8
+/** The highest folder number taken as one Harness gave (`lastNumber`). Harness counts up by one an account made, so it gives
+ *  none past this; a folder named past it by hand, or a file written wrong, would have the count go on from there, to
+ *  where numbers are no longer told apart (Number.MAX_SAFE_INTEGER), and folders.ts `newFolder` would look for a free
+ *  number for ever, every make and Remove waiting behind it. */
+const NUMBER_MAX = 1_000_000_000
 /** For what this computer wrote itself: its clock may have been set back since, and no name goes for that. */
 const ANY_TIME = Number.MAX_SAFE_INTEGER
 
@@ -628,8 +633,10 @@ const newFolder = (engine: AccountEngine, home: string | null): Folder =>
 /** [folder]'s number, when Harness made it: its folder's name (folders.ts `newFolder`). */
 function raiseLastNumber(from: Accounts, { engine, made, real }: Folder): void {
   const name = basename(real)
-  if (made && /^\d+$/.test(name)) from.lastNumbers[engine] = Math.max(from.lastNumbers[engine], Number(name))
+  if (made && /^\d+$/.test(name) && isNumber(Number(name))) from.lastNumbers[engine] = Math.max(from.lastNumbers[engine], Number(name))
 }
+
+const isNumber = (value: unknown): value is number => isCount(value) && value <= NUMBER_MAX
 
 /** Somebody else is signed in to [folder] from [now] on, or nobody. */
 function becomes(folder: Folder, key: string | null, now: number): void {
@@ -828,7 +835,7 @@ const rowIn = ({ name, place, number }: SharedAccount): Row => ({ ...(name ? { n
 
 function lastNumbersFrom(value: unknown): Record<AccountEngine, number> {
   const kept = fields(value)
-  return Object.fromEntries(ENGINES.map((engine) => [engine, isCount(kept[engine]) ? kept[engine] : 0])) as Record<AccountEngine, number>
+  return Object.fromEntries(ENGINES.map((engine) => [engine, isNumber(kept[engine]) ? kept[engine] : 0])) as Record<AccountEngine, number>
 }
 
 function limitFrom(entry: unknown, latest: number): Limit | null {
