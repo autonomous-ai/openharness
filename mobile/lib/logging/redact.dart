@@ -28,7 +28,8 @@ final RegExp _secretKey = RegExp(
 /// redirect it returns with, its page and that page's `state`, the account it
 /// signs in, and Codex's one-time code and its page. No log file keeps one, at
 /// any depth, whatever its type: a frame shows `<redacted>` for it, and
-/// [maskLogText] masks it in any line a log file is written. The Desktop's
+/// [maskLogText] masks it in any line a log file is written. Only Harness's
+/// own error words under `code` are kept ([_harnessCodes]). The Desktop's
 /// `lib/logging/redact.dart` holds the same list.
 const Set<String> signInKeys = {
   'code',
@@ -75,7 +76,9 @@ String redactValue(Object? value) {
       final key = '${entry.key}';
       final words = entry.value;
       parts.add(
-        _secretKey.hasMatch(key) || signInKeys.contains(key)
+        key == 'code' && _harnessCodes.contains(words)
+            ? '$key: $words'
+            : _secretKey.hasMatch(key) || signInKeys.contains(key)
             ? '$key: <redacted>'
             : _wordsKey.hasMatch(key) && words is String
             ? '$key: <${words.length} chars>'
@@ -196,6 +199,64 @@ final Set<int> _keyStarts = {
   for (final key in _keysLongestFirst) key.codeUnitAt(0),
 };
 
+/// Harness's own error words, kept under `code` where every other value is
+/// masked: a log is read to see why something failed (a pane's Reconnect, a
+/// refused page), and these say why. Only a whole value spelled exactly so: a
+/// device's code can look like an identifier, so no shape is trusted. The
+/// terminal's codes, from the machine and from this app, the shares', the
+/// replies' common refusals, and the sign-in's refused page.
+const Set<String> _harnessCodes = {
+  'ACCESS_REMOVED',
+  'BAD_QUERY',
+  'CONTROL_LEASE_HELD',
+  'NOT_FOUND',
+  'OWNER_OFFLINE',
+  'OWNER_REQUIRED',
+  'PAGE_REFUSED',
+  'SHARING_ENDED',
+  'TERMINAL_AGENT_NOT_FOUND',
+  'TERMINAL_BACKPRESSURE_FAILED',
+  'TERMINAL_BINARY_DECODE_FAILED',
+  'TERMINAL_BINARY_REJECTED',
+  'TERMINAL_BINARY_REQUIRED',
+  'TERMINAL_CHUNKED_UPLOAD_INVALID',
+  'TERMINAL_DISCONNECTED',
+  'TERMINAL_ENGINE_UNSUPPORTED',
+  'TERMINAL_ERROR',
+  'TERMINAL_INPUT_FAILED',
+  'TERMINAL_INPUT_INVALID',
+  'TERMINAL_KEYFRAME_INVALID',
+  'TERMINAL_KEYFRAME_TIMEOUT',
+  'TERMINAL_OPEN_FAILED',
+  'TERMINAL_OPEN_INVALID',
+  'TERMINAL_OUTPUT_DECODE_FAILED',
+  'TERMINAL_OUTPUT_OVERFLOW',
+  'TERMINAL_PASTE_FAILED',
+  'TERMINAL_PASTE_FILE_FAILED',
+  'TERMINAL_PASTE_IMAGE_FAILED',
+  'TERMINAL_PASTE_INVALID',
+  'TERMINAL_PROTOCOL_UNSUPPORTED',
+  'TERMINAL_READY_INVALID',
+  'TERMINAL_RENDER_STALLED',
+  'TERMINAL_RENDERER_FAILED',
+  'TERMINAL_RESIZE_FAILED',
+  'TERMINAL_RESYNC_TIMEOUT',
+  'TERMINAL_RUNTIME_UNAVAILABLE',
+  'TERMINAL_SCROLL_FAILED',
+  'TERMINAL_SCROLL_INVALID',
+  'TERMINAL_SEQUENCE_GAP',
+  'TERMINAL_SNAPSHOT_FAILED',
+  'TERMINAL_SNAPSHOT_TOO_LARGE',
+  'TERMINAL_STREAM_NOT_FOUND',
+  'TERMINAL_STREAM_TIMEOUT',
+  'TERMINAL_TAKEN_OVER',
+  'TIMEOUT',
+  'UNREACHABLE',
+  'UNSUPPORTED',
+  'VIEW_ONLY',
+  'WRITE_REMOVED',
+};
+
 String _maskKeyed(String text) {
   StringBuffer? out;
   var at = 0, i = 0;
@@ -210,6 +271,10 @@ String _maskKeyed(String text) {
       i = key.value;
       continue;
     }
+    if (key.code && _harnessCodes.contains(text.substring(start, end))) {
+      i = end;
+      continue;
+    }
     (out ??= StringBuffer())
       ..write(text.substring(at, start))
       ..write('<redacted>');
@@ -222,11 +287,12 @@ String _maskKeyed(String text) {
 
 /// A listed key starting at [at], in any case, bare or quoted (a JSON string
 /// inside a string escapes its quotes), then `:` or `=`: where its value
-/// starts, and whether a query's `&` ends it. Not a key that only ends in one
-/// (`errorCode`, `redirect_url`), nor Dart's `Bad state: <message>`, which
-/// every StateError a log keeps begins with and which names no field: only
-/// those words as Dart writes them, so `bad code: <code>` is still a key.
-({int value, bool query})? _keyAt(String text, int at) {
+/// starts, whether a query's `&` ends it, and whether the key is `code`. Not
+/// a key that only ends in one (`errorCode`, `redirect_url`), nor Dart's
+/// `Bad state: <message>`, which every StateError a log keeps begins with and
+/// which names no field: only those words as Dart writes them, so
+/// `bad code: <code>` is still a key.
+({int value, bool query, bool code})? _keyAt(String text, int at) {
   if (!_keyStarts.contains(text.codeUnitAt(at) | 0x20)) return null;
   if (at > 0 && _isWordUnit(text.codeUnitAt(at - 1))) return null;
   if (at >= 4 && text.startsWith('Bad state:', at - 4)) return null;
@@ -242,7 +308,7 @@ String _maskKeyed(String text) {
       final separator = text[i];
       if (separator != ':' && separator != '=') continue;
       i = _skipBlanks(text, i + 1);
-      return (value: i, query: separator == '=');
+      return (value: i, query: separator == '=', code: key == 'code');
     }
   }
   return null;
