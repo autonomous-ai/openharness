@@ -704,10 +704,16 @@ class _NewAgentPageState extends State<NewAgentPage> {
   }
 
   /// An account added since the folders were read, here or from another computer, has no folder here yet: they are read
-  /// again, once for each account the last read was not asked for.
+  /// again, once for each account the last read was not asked for. Not after a read that failed: that one is read again
+  /// by Try again, and asked again at once it would ask on for as long as it fails.
   void _accountsChanged() {
     final known = _codexFoldersFor;
-    if (!mounted || known == null || _codexFoldersLoading) return;
+    if (!mounted ||
+        known == null ||
+        _codexFoldersLoading ||
+        _codexFoldersFailed) {
+      return;
+    }
     if (!known.containsAll(
       codexAccountIds(widget.notifier.accounts.of(_machineId)),
     )) {
