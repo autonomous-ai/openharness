@@ -497,18 +497,94 @@ describe('at a start, what an earlier release left (#5896)', () => {
     mkdirSync(join(standard, 'projects', 'p'), { recursive: true })
     writeFileSync(join(standard, 'projects', 'p', 's.jsonl'), '{}')
     const before = contents(standard)
-    const left = join(places(engine), '.removing-0123456789abcdef')
+    const left = join(places(engine), '.removing-5-0123456789abcdef')
     mkdirSync(join(left, 'plugins'), { recursive: true })
     writeFileSync(join(left, 'plugins', 'p.json'), '{}')
     symlinkSync(join(standard, 'projects'), join(left, 'projects'), 'junction')
-    const linked = join(places(engine), '.removing-fedcba9876543210')
+    const linked = join(places(engine), '.removing-6-fedcba9876543210')
     symlinkSync(standard, linked, 'junction')
+    // No walk named it: it is not Harness's to take.
+    const other = join(places(engine), '.removing-mine')
+    mkdirSync(other)
+    writeFileSync(join(other, 'n.md'), 'Mine.')
     logged = []
     await folders().finishRemovals(NONE, STAYS)
-    expect([existsSync(left), lstatSync(linked).isSymbolicLink(), contents(standard)]).toEqual([false, true, before])
+    expect([existsSync(left), lstatSync(linked).isSymbolicLink(), contents(standard), contents(other)]).toEqual([false, true, before, { 'n.md': 'Mine.' }])
     expect(logged).toEqual([`[accounts] ${engine} old removals finished · 1 · kept 0`])
     await folders().finishRemovals(NONE, STAYS)
     expect(logged).toHaveLength(1)
+  })
+
+  // A walk cut short leaves the folder under its private name, which carries its own (folderRemoval.ts). While a record or an
+  // agent names the path it had, it goes back there first: its agents are moved before anything of it goes, and what
+  // stays is kept, as Remove does (#5896).
+  describe('a folder a walk cut short left under its private name, whose path a record or an agent names', () => {
+    const transcript = '{"uuid":"1"}\n'
+    /** [folder]'s files, moved to the private name a walk gives it. */
+    function leftAside(folder: string): string {
+      const aside = join(dirname(folder), `.removing-${basename(folder)}-0123456789abcdef`)
+      renameSync(folder, aside)
+      return aside
+    }
+    const asides = (engine: AccountEngine): string[] => readdirSync(places(engine)).filter((name) => name.startsWith('.removing-'))
+
+    it('a removed record names it: back at its path, its stopped agent given to be moved first, and its conversation kept', async () => {
+      // In the folder's own files: its `projects` is a link to System default's.
+      const account = await made(), file = join(account.home, 'kept', 's.jsonl')
+      mkdirSync(dirname(file), { recursive: true })
+      writeFileSync(file, transcript)
+      await store.remove(account.id)
+      leftAside(account.home)
+      const all = [row({ agentId: 'stays', claudeHome: account.home, transcriptPath: file, active: false })]
+      const given: [string, string[], string | null][] = []
+      const leave = async (to: { home: string }, on: AgentView[]): Promise<{ stays: Stays[] }> => {
+        given.push([to.home, on.map(({ agentId }) => agentId), existsSync(file) ? readFileSync(file, 'utf8') : null])
+        return { stays: [{ agentId: 'stays', why: 'history_apart', files: [file] }] }
+      }
+      logged = []
+      await folders().finishRemovals(async () => all, leave)
+      expect(given).toEqual([[account.home, ['stays'], transcript]])
+      expect([contents(account.home), asides('claude'), listed('claude', account.home)]).toEqual([{ 'kept/s.jsonl': transcript }, [], false])
+      expect(logged).toEqual(['[accounts] claude old removals back at their path · 1', '[accounts] claude old removals finished · 1 · kept 1'])
+    }, SLOW)
+
+    it.each(ENGINES)('%s: only an agent names it: back at its path, and nothing of it goes', async (engine) => {
+      const path = join(places(engine), '9'), file = join(path, 'sessions', 's.jsonl')
+      mkdirSync(dirname(file), { recursive: true })
+      writeFileSync(file, transcript)
+      leftAside(path)
+      const all = [row({ agentId: 'a', engine, claudeHome: engine === 'claude' ? path : null, codexHome: engine === 'codex' ? path : null, transcriptPath: file, active: false })]
+      logged = []
+      await folders().finishRemovals(async () => all, STAYS)
+      expect([contents(path), asides(engine)]).toEqual([{ 'sessions/s.jsonl': transcript }, []])
+      expect(logged).toEqual([`[accounts] ${engine} old removals back at their path · 1`])
+    })
+
+    it('its path taken: it is left as it is, and so is what is at its path, said without a path', async () => {
+      const path = join(places('claude'), '9')
+      mkdirSync(join(path, 'sessions'), { recursive: true })
+      writeFileSync(join(path, 'sessions', 's.jsonl'), transcript)
+      const aside = leftAside(path)
+      mkdirSync(path)
+      writeFileSync(join(path, 'n.md'), 'Mine.')
+      const all = [row({ agentId: 'a', claudeHome: path, active: false })]
+      logged = []
+      await folders().finishRemovals(async () => all, STAYS)
+      expect([contents(aside), contents(path)]).toEqual([{ 'sessions/s.jsonl': transcript }, { 'n.md': 'Mine.' }])
+      expect(logged).toEqual(['[accounts] claude old removals left · path taken 1'])
+    })
+
+    it('with no answer from the core, it is left as it is for the next start', async () => {
+      const path = join(places('claude'), '9')
+      mkdirSync(path, { recursive: true })
+      writeFileSync(join(path, 's.jsonl'), transcript)
+      const aside = leftAside(path)
+      logged = []
+      const silent = async (): Promise<never> => { throw Object.assign(new Error('late'), { code: 'TIMEOUT' }) }
+      await folders().finishRemovals(silent, STAYS)
+      expect(contents(aside)).toEqual({ 's.jsonl': transcript })
+      expect(logged).toEqual(['[accounts] claude old removals not finished · TIMEOUT'])
+    })
   })
 
   // A removal left for a start was signed out as it was asked; an agent left on the folder may have signed it in since.

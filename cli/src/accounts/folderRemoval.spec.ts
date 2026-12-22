@@ -248,6 +248,15 @@ describe('removeFolder', () => {
     expect([swapped, walked, gone(home)]).toEqual([true, { unlinked: 0, kept: 0 }, true])
   })
 
+  // A start finds a walk cut short by that name, and the path the folder had by what it carries (folders.ts `finishRemovals`).
+  it("the private name carries the folder's own name", async () => {
+    put(join(home, '.claude.json'), '{}\n')
+    const names: string[] = []
+    const noting: RemovalIo = { ...io, rename: async (from, to) => { names.push(basename(to)); await rename(from, to) } }
+    expect(await removeFolder('claude', home, sd, noting)).toEqual({ unlinked: 0, kept: 0 })
+    expect(names).toEqual([expect.stringMatching(new RegExp(`^\\.removing-${basename(home)}-[0-9a-f]{16}$`))])
+  })
+
   // Moved to its private name first: a rename the system refuses stops the walk before anything goes.
   it('a folder that cannot take its private name stops with the reason, and nothing in it goes', async () => {
     put(join(home, '.claude.json'), '{}\n')
