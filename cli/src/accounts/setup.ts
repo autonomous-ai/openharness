@@ -17,7 +17,7 @@ import { atomicWriteFileAsync, atomicWriteJsonAsync, jsonObject, requireState } 
 import { answered, answeredAt } from './answered.js'
 import { shareHistory } from './claudeHistory.js'
 import { claudeSetup } from './claudeSetup.js'
-import { shareCodexHistory } from './codexHistory.js'
+import { CODEX_HISTORY_FOLDERS, shareCodexHistory } from './codexHistory.js'
 import { codexSetup } from './codexSetup.js'
 import { asideOf, COPIES_AT_ONCE, copyFile, hashOf, makeLink, readSettings, removePart } from './files.js'
 import type { Account, AccountEngine } from './types.js'
@@ -278,9 +278,14 @@ async function bringSetup(id: string, engine: AccountEngine, home: string, part:
       if (!there) await rename(aside, to)
       else if (there.isSymbolicLink() || !kept.isDirectory() || await isAsWritten(path, aside)) await forgetCopied(path)
     }
+    /** The copy set aside goes whole. An aside is only ever a folder this setup copied: one with a link it did not write,
+     *  or a folder of Codex's conversations or writer locks, at its top is something else, and stays, counted (#5900). */
     async function forgetCopied(path: string): Promise<void> {
-      for (const copied of below(path).keys()) record.files.delete(copied)
-      await rm(asideOf(join(home, path)), { recursive: true, force: true })
+      const copied = [...below(path).keys()]
+      const aside = asideOf(join(home, path)), wrote = new Set(copied.map((each) => each.slice(path.length + 1)))
+      for (const each of copied) record.files.delete(each)
+      if (await isNoCopy(aside, wrote)) return leave('not a copy')
+      await rm(aside, { recursive: true, force: true })
     }
 
     async function bringFile(file: ToCopy): Promise<void> {
@@ -384,6 +389,19 @@ async function bringSetup(id: string, engine: AccountEngine, home: string, part:
     console.log(`[accounts] ${engine} setup · changed ${changed}${why} · ${Math.round(performance.now() - started)} ms`)
   }
   return { changed, left: count }
+}
+
+/** Whether [aside] is a link, or holds at its top a link not among [wrote], the names the setup wrote there, or a folder of
+ *  Codex's conversations or writer locks. */
+async function isNoCopy(aside: string, wrote: ReadonlySet<string>): Promise<boolean> {
+  const there = await answered(aside, () => lstat(aside)).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return null
+    throw error
+  })
+  if (!there?.isDirectory()) return there !== null
+  const entries = await answered(aside, () => readdir(aside, { withFileTypes: true }))
+  return entries.some((entry) => entry.isSymbolicLink() ? !wrote.has(entry.name)
+    : entry.isDirectory() && (CODEX_HISTORY_FOLDERS as readonly string[]).includes(entry.name))
 }
 
 /**

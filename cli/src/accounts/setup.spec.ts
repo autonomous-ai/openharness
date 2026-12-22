@@ -527,6 +527,23 @@ describe('links in System default', () => {
       await prepare()
       expect([links('skills/a'), there('skills/a/SKILL.md')]).toEqual([null, 'Third.'])
     })
+
+    // An aside is only ever a folder the setup copied: one holding a link or conversations' folder is never removed (#5900).
+    it.each<[string, () => void]>([
+      ['a link', () => linkFolder(join(person, 'dotfiles'), join(home, 'skills/a.harness-aside/linked'))],
+      ...['sessions', 'archived_sessions', 'thread-writer-locks'].map((name): [string, () => void] => [name, () => put(`skills/a.harness-aside/${name}/r.jsonl`, '{}', home)]),
+    ])('aside, holding %s at its top, stays, counted', async (_, make) => {
+      const kept = JSON.parse(readFileSync(recordFile(), 'utf8'))
+      moves()
+      await prepare()
+      const { size, time } = JSON.parse(readFileSync(recordFile(), 'utf8')).files['skills/a']
+      kept.files['skills/a'] = { size, time, begun: true }
+      writeFileSync(recordFile(), JSON.stringify(kept))
+      put('skills/a.harness-aside/SKILL.md', 'First.', home)
+      make()
+      expect(await prepare()).toEqual({ changed: 0, left: 1 })
+      expect(readdirSync(join(home, 'skills')).sort()).toEqual(['a', 'a.harness-aside'])
+    })
   })
 
   it('one that can\'t be made is counted as left out, and the rest comes', async () => {
