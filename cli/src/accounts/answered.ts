@@ -9,6 +9,7 @@
 import { readlink, stat } from 'node:fs/promises'
 import { join, parse, resolve, sep } from 'node:path'
 import { folderRoot, SLOTS } from '../lib/folderCheck.js'
+import { errorKind } from '../lib/log.js'
 import { within } from '../lib/pathContainment.js'
 import { systemRoot } from '../lib/windows/powershell.js'
 
@@ -42,7 +43,7 @@ export async function answeredAt<T>(place: string, ask: () => Promise<T>, late?:
 }
 
 async function inTime<T>(question: Question, ask: () => Promise<T>, late?: (answer: T) => void): Promise<T> {
-  const asked = ask().finally(() => over(question))
+  const asked = started(ask).finally(() => over(question))
   const began = performance.now()
   let timer: NodeJS.Timeout | undefined
   const tooLong = new Promise<never>((_, reject) => {
@@ -60,6 +61,16 @@ async function inTime<T>(question: Question, ask: () => Promise<T>, late?: (answ
     wait()
   })
   try { return await Promise.race([asked, tooLong]) } finally { clearTimeout(timer) }
+}
+
+/** What [ask] answers, and a throw as it is called as a rejection: the turn is already held, and only the promise's end gives
+ *  it back. Started at once, as a disk question is. Such a throw is a bug in who asks, so it is logged; a rejection is the
+ *  disk's answer. Only its kind: the message may name a path. */
+function started<T>(ask: () => Promise<T>): Promise<T> {
+  try { return ask() } catch (error) {
+    console.log(`[accounts] disk question threw at once · ${errorKind(error)}`)
+    return Promise.reject(error)
+  }
 }
 
 /** Whether the process's file threads are all taken. They are given in turn, so once the computer's own disk, asked now,
