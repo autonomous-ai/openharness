@@ -1,0 +1,145 @@
+// The phone's log files written before the mask can hold a sign-in's code
+// (#5910): once, the next start passes them through the same mask, in place.
+// The Desktop's test/old_logs_test.dart, with the phone's one day log.
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:harness_mobile/logging/old_logs.dart';
+
+// Made up. Each is split so no line of source holds a whole token.
+const _code =
+    'Zq8vR2xK9mP4tL7wB3nY'
+    'e7Uk2Wq9F1hJ5gD0sAc6';
+const _state =
+    'pQ3sT8vW1xZ5bN7mK2cR'
+    '9dF4gH6jL0aEu8Yt';
+
+void main() {
+  late Directory dir, logs;
+  late File errors, marker;
+
+  setUp(() {
+    dir = Directory.systemTemp.createTempSync('harness-old-logs-');
+    logs = Directory('${dir.path}/logs')..createSync();
+    errors = File('${dir.path}/errors.log');
+    marker = File('${dir.path}/old-logs-masked');
+  });
+  tearDown(() => dir.deleteSync(recursive: true));
+
+  File log(String name, String text) =>
+      File('${logs.path}/$name')..writeAsStringSync(text);
+
+  Future<void> pass({
+    int mostFiles = 64,
+    int largestFile = 16 << 20,
+    int mostBytes = 256 << 20,
+  }) => maskOldLogs(
+    logs: logs,
+    bases: const ['app'],
+    errors: errors,
+    marker: marker,
+    mostFiles: mostFiles,
+    largestFile: largestFile,
+    mostBytes: mostBytes,
+  );
+
+  test('the app\'s old logs are masked in place, once', () async {
+    final app = log(
+      'app-20261220.log',
+      '[10:00:00] INFO  sign-in claude · pasted code=$_code\nnext line\n',
+    );
+    final older = log(
+      'app-20261221.log',
+      'ws ← x {"url": "https://sign-in.example/a?state=$_state"}\n',
+    );
+    final clean = log('app-20261219.log', 'nothing to mask\n');
+    // Not one of this app's day files: not its to rewrite.
+    final other = log('harness.log', 'code=$_code\n');
+    errors.writeAsStringSync('Bad state: no answer at /cb?code=$_code\n');
+    if (!Platform.isWindows) {
+      expect(Process.runSync('chmod', ['600', app.path]).exitCode, 0);
+    }
+    final cleanWritten = clean.lastModifiedSync();
+
+    await pass();
+
+    expect(
+      app.readAsStringSync(),
+      '[10:00:00] INFO  sign-in claude · pasted code=<redacted>\nnext line\n',
+    );
+    expect(older.readAsStringSync(), 'ws ← x {"url": "<redacted>"}\n');
+    expect(
+      errors.readAsStringSync(),
+      'Bad state: no answer at /cb?code=<redacted>\n',
+    );
+    expect(clean.lastModifiedSync(), cleanWritten);
+    expect(other.readAsStringSync(), 'code=$_code\n');
+    if (!Platform.isWindows) expect(app.statSync().mode & 0x1ff, 0x180);
+    expect(
+      logs.listSync().map((each) => each.uri.pathSegments.last),
+      unorderedEquals([
+        'app-20261220.log',
+        'app-20261221.log',
+        'app-20261219.log',
+        'harness.log',
+      ]),
+    );
+    expect(marker.existsSync(), isTrue);
+
+    // Once: what the writer wrote since is its own to mask.
+    app.writeAsStringSync('code=$_code\n');
+    await pass();
+    expect(app.readAsStringSync(), 'code=$_code\n');
+  });
+
+  test('a file past a cap is removed rather than left unmasked', () async {
+    final newest = log('app-20261222.log', 'code=$_code\n');
+    final big = log('app-20261221.log', 'x' * 200);
+    final kept = log('app-20261220.log', 'kept\n');
+    final past = log('app-20261219.log', 'code=$_code\n');
+
+    await pass(mostFiles: 2, largestFile: 100);
+
+    expect(newest.readAsStringSync(), 'code=<redacted>\n');
+    expect(big.existsSync(), isFalse);
+    expect(kept.readAsStringSync(), 'kept\n');
+    expect(past.existsSync(), isFalse);
+    expect(marker.existsSync(), isTrue);
+  });
+
+  test('past the bytes in all, the older files go', () async {
+    final newest = log('app-20261222.log', 'a' * 60);
+    final next = log('app-20261221.log', 'b' * 60);
+    final older = log('app-20261220.log', 'c' * 60);
+
+    await pass(mostBytes: 150);
+
+    expect(newest.existsSync(), isTrue);
+    expect(next.existsSync(), isTrue);
+    expect(older.existsSync(), isFalse);
+  });
+
+  test('a file longer than a read is masked across the cut', () async {
+    // The pass reads 1 MiB at a time: a code on the line the first read
+    // cuts, and a line longer than a read.
+    final head = '${'x' * 99}\n' * 10485;
+    final long = 'y' * (1 << 20);
+    final app = log(
+      'app-20261222.log',
+      '$head${'z' * 60} code=$_code\n$long state=$_state\nend\n',
+    );
+
+    await pass();
+
+    expect(
+      app.readAsStringSync(),
+      '$head${'z' * 60} code=<redacted>\n$long state=<redacted>\nend\n',
+    );
+  });
+
+  test('no logs at all: nothing to do, and done', () async {
+    logs.deleteSync();
+    await pass();
+    expect(marker.existsSync(), isTrue);
+  });
+}
