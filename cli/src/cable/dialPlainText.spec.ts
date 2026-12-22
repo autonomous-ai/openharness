@@ -203,8 +203,8 @@ describe('a dial\'s plain text (#5469)', () => {
 describe('the start of what a port that is no dial sent (#5905)', () => {
   const head = (text: string, more = false) => plainHead(Buffer.from(text, 'latin1'), more)
 
-  it('shows printable ASCII as itself and every other byte escaped, a backslash doubled', () => {
-    expect(head('rst:0x1 a\\b\t\x7f\x00\xff\r\n')).toBe('rst:0x1 a\\\\b\\x09\\x7f\\x00\\xff\\r\\n')
+  it('shows printable ASCII as itself and every control byte escaped, a backslash doubled', () => {
+    expect(head('rst:0x1 a\\b\t\x7f\x00\x01\r\n')).toBe('rst:0x1 a\\\\b\\x09\\x7f\\x00\\x01\\r\\n')
   })
 
   it('redacts as the plain lines are, never across an escaped byte', () => {
@@ -213,7 +213,7 @@ describe('the start of what a port that is no dial sent (#5905)', () => {
   })
 
   it('gives a line with a frame\'s JSON in it as <text>: a person\'s words can be there', () => {
-    expect(head('rst:0x1\r\n\x01\x02{"text":"h\xc3\xa9llo SECRET words"}\r\nrst:0x2')).toBe('rst:0x1\\r\\n<text>\\nrst:0x2')
+    expect(head('rst:0x1\r\n\x01\x02{"text":"h\xc3\xa9llo SECRET words"}\r\nrst:0x2')).toBe('rst:0x1\\r\\n<text>\\r\\nrst:0x2')
   })
 
   it('keeps the build\'s hash, as the plain lines do', () => {
@@ -223,7 +223,11 @@ describe('the start of what a port that is no dial sent (#5905)', () => {
 
   it('shows only lines that start as a device\'s own, as the plain lines: any other is <text>', () => {
     // The port opened in the middle of a frame's words; a board of someone's own printing its secrets.
-    expect(head('of a long reply, words of a person\r\nrst:0x1\r\nWiFi: MyHome pass hunter2\r\n')).toBe('<text>\\nrst:0x1\\r\\n<text>\\n')
+    expect(head('of a long reply, words of a person\r\nrst:0x1\r\nWiFi: MyHome pass hunter2\r\n')).toBe('<text>\\r\\nrst:0x1\\r\\n<text>\\r\\n')
+    // A CR ends a line as an LF does, as for the plain lines: what follows it is judged on its own.
+    expect(head('rst:0x1\rWiFi: MyHome pass hunter2\r\n')).toBe('rst:0x1\\r<text>\\r\\n')
+    // A letter past ASCII spoils its line, as for the plain lines: the ASCII beside it is a person's words.
+    expect(head('I (5) x: jos\xc3\xa9@example.com\r\n')).toBe('<text>\\r\\n')
     // A colour code, or a reset's stray bytes, before the line.
     expect(head('\x1b[0;32mI (5) boot: up\x1b[0m\r\n')).toBe('\\x1b[0;32mI (5) boot: up\\x1b[0m\\r\\n')
     expect(head('\x00\xffESP-ROM:esp32s3-20210327\r\n\nrst:0x1')).toBe('\\x00\\xffESP-ROM:esp32s3-20210327\\r\\n\\nrst:0x1')

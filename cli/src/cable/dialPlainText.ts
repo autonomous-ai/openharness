@@ -81,33 +81,40 @@ export function headOnce(dial: string): boolean {
  * The start of what a port sent, for its log (#5905): a board stuck in a boot loop or a panic that never greets says why.
  * Printable ASCII as itself, a backslash doubled, CR and LF as \r and \n, any other byte as \xNN. Each run of printable
  * bytes is redacted alone, as a plain line is, so a redaction never reaches across a byte it cannot read. As for the plain
- * lines, only a line that starts as the device's own is shown; any other is <text>, as is one with a frame's JSON in it: a
- * person's words can be there (the port may open in the middle of them), or a board of someone's own printing theirs.
+ * lines, a line ends at a CR or an LF, and only one that starts as the device's own is shown; any other is <text>, as is
+ * one with a frame's JSON or a letter past ASCII in it: a person's words can be there (the port may open in the middle
+ * of them), or a board of someone's own printing theirs.
  * [more]: the port sent more than [bytes], so the word under way at the cut is <cut> too: the start of a token or an
  * address is too short for its pattern to know it.
  */
 export function plainHead(bytes: Uint8Array, more: boolean): string {
   let end = bytes.length
   if (more) while (end > 0 && bytes[end - 1] > 0x20 && bytes[end - 1] < 0x7f) end--
-  const lines: string[] = []
+  let shown = ''
   let start = 0
-  for (let i = 0; i <= end && end > 0; i++) {
-    if (i < end && bytes[i] !== 0x0a) continue
-    lines.push(headLine(bytes.subarray(start, i)))
+  // A CR ends a line as an LF does, as for the plain lines: what follows it is judged on its own.
+  for (let i = 0; i <= end; i++) {
+    if (i < end && bytes[i] !== 0x0a && bytes[i] !== 0x0d) continue
+    shown += headLine(bytes.subarray(start, i))
+    if (i < end) shown += bytes[i] === 0x0a ? '\\n' : '\\r'
     start = i + 1
   }
-  return lines.join('\\n') + (more ? '<cut>' : '')
+  return shown + (more ? '<cut>' : '')
 }
 
-/** The line starts as one of the device's own, after any colour code or stray byte (a reset's) before it. */
-function deviceStart(line: Uint8Array): boolean {
-  const text = Buffer.from(line).toString('latin1').replace(/^(?:[^\x20-\x7e\x1b]|\x1b\[[0-9;]*m)*/, '')
-  return LOG_LINE.test(text) || DEVICE_PREFIXES.some((p) => text.startsWith(p))
+/** Where the device's own line starts, after any colour code or a reset's stray bytes before it; -1 when it is none. */
+function deviceStart(line: Uint8Array): number {
+  const text = Buffer.from(line).toString('latin1')
+  const at = /^(?:[^\x20-\x7e\x1b]|\x1b\[[0-9;]*m)*/.exec(text)![0].length
+  const rest = text.slice(at)
+  return LOG_LINE.test(rest) || DEVICE_PREFIXES.some((p) => rest.startsWith(p)) ? at : -1
 }
 
 function headLine(line: Uint8Array): string {
   if (!line.length) return ''
-  if (line.some((b) => b === 0x7b || b === 0x7d || b === 0x22) || !deviceStart(line)) return '<text>'
+  const at = deviceStart(line)
+  // A frame's JSON, or a letter past ASCII after the line's start, spoils it whole, as for the plain lines.
+  if (at < 0 || line.some((b, i) => b === 0x7b || b === 0x7d || b === 0x22 || (i >= at && b >= 0x80))) return '<text>'
   let shown = ''
   let run = ''
   const flush = () => {
@@ -120,7 +127,7 @@ function headLine(line: Uint8Array): string {
       continue
     }
     flush()
-    shown += b === 0x0d ? '\\r' : `\\x${b.toString(16).padStart(2, '0')}`
+    shown += `\\x${b.toString(16).padStart(2, '0')}`
   }
   flush()
   return shown

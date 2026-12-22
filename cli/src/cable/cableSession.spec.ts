@@ -9416,10 +9416,10 @@ describe('hello capabilities', () => {
     it('writes the first 256 B a port that is no dial sent, escaped, as it lets it go', async () => {
       const log = tmpLog()
       const logged = vi.fn()
-      const boot = 'ESP-ROM:esp32s3-20210327\r\nBuild:Mar 27 2021\r\nrst:0xc (RTC_SW_CPU_RST),boot:0x8 (SPI_FAST_FLASH_BOOT)\r\nE (5) x: a\\b\x00\xff'
+      const boot = 'ESP-ROM:esp32s3-20210327\r\nBuild:Mar 27 2021\r\nrst:0xc (RTC_SW_CPU_RST),boot:0x8 (SPI_FAST_FLASH_BOOT)\r\nE (5) x: a\\b\x00\x01'
       const sent = Buffer.concat([Buffer.from(boot, 'latin1'), Buffer.from('z'.repeat(300))])
       await letGo(log, sent, makeHost({ log: logged }))
-      const shown = 'ESP-ROM:esp32s3-20210327\\r\\nBuild:Mar 27 2021\\r\\nrst:0xc (RTC_SW_CPU_RST),boot:0x8 (SPI_FAST_FLASH_BOOT)\\r\\nE (5) x: a\\\\b\\x00\\xff'
+      const shown = 'ESP-ROM:esp32s3-20210327\\r\\nBuild:Mar 27 2021\\r\\nrst:0xc (RTC_SW_CPU_RST),boot:0x8 (SPI_FAST_FLASH_BOOT)\\r\\nE (5) x: a\\\\b\\x00\\x01'
       // Cut at 256 B, the word under way with it.
       expect(headLines(log)).toEqual([`start of what it sent (256 of ${sent.length} B): ${shown}<cut>`])
       // The dial's log alone, as its plain lines are.
@@ -9441,7 +9441,7 @@ describe('hello capabilities', () => {
       const sent = `E (2440) boot: see https://x.example/a by dev@example.com at /home/dev/fw.c\r\n${frame}\r\nI (2441) boot: ok`
       await letGo(log, Buffer.from(sent))
       expect(headLines(log)).toEqual([
-        `start of what it sent (${sent.length} of ${sent.length} B): E (2440) boot: see <url> by <email> at <path>\\r\\n<text>\\nI (2441) boot: ok`,
+        `start of what it sent (${sent.length} of ${sent.length} B): E (2440) boot: see <url> by <email> at <path>\\r\\n<text>\\r\\nI (2441) boot: ok`,
       ])
       expect(readFileSync(log.currentPath, 'utf8')).not.toContain('SECRET')
     })
