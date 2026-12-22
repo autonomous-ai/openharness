@@ -134,7 +134,8 @@ linked to the account so the switch works everywhere.
 ## The dial's counts
 
 The devices component counts the dial's day; the gateway sends it in its signed-in report, under the account's "Share
-product usage data". Voice is counted at the backend's transcription route (`/api/voice/stt`). The names live in
+product usage data". Voice is counted at the backend's transcription route (`/api/voice/stt`) and its streaming socket
+(`/api/voice-stream-ws`), where every dial's Talk turn and card Reply go since #5916. The names live in
 `cli/src/lib/dialUsageContract.ts`, which the core's process never loads, and its byte-identical backend copy
 (`backend/src/types/dialUsage.ts`). Every count is per UTC day; a computer count (`_installation_days`,
 `_installations`: at most 1 a computer a day) comes first, an event or agent count beside it.

@@ -49,9 +49,9 @@ existing keyboard contract.
 The next refinement makes project, machine, branch and approval choices a
 single line. Machines show their names; only the local machine has a muted **This machine**
 note. Folder paths and branch metadata remain searchable without being
-printed below every choice. Profile appears only for the selected agent when
-it uses Codex profiles; merely browsing other agents does not move the fields.
-Field navigation skips the hidden Profile row in both directions.
+printed below every choice. Account appears only when the selected agent is
+Codex; merely browsing other agents does not move the fields.
+Field navigation skips the hidden Account row in both directions.
 
 The latest review adds icons to Clone Repository, Open Folder, and New Project.
 Open Folder leads to the short Folder path prompt with a Browse Folder action.
