@@ -1202,7 +1202,8 @@ describe('an account removed, with agents on it', () => {
     writeFileSync(join(home, '.codex', ROLLOUT), `${rollout(CODEX_ID)}${JSON.stringify({ type: 'response_item', payload: { type: 'message', role: 'user' } })}\n`)
     all.push({ agentId: 'codex', engine: 'codex', sessionId: CODEX_ID, codexHome: cx, transcriptPath, registeredAt: 1, active: false } as AgentView)
     begin()
-    expect(await remove('cx')).toEqual(staying({ agentId: 'codex', why: 'other_copy' }))
+    // Stopped: no switch takes it.
+    expect(await remove('cx')).toEqual(staying({ agentId: 'codex', why: 'other_copy', stopped: true }))
     expect(toDefault).toEqual([])
   })
 

@@ -318,9 +318,11 @@ void main() {
           'agents': [
             {'agentId': 'a1', 'why': 'working'},
             {'agentId': 'a3', 'why': 'later'},
+            // A stopped one whose conversation couldn't be copied: no switch takes it.
+            {'agentId': 'a4', 'why': 'other_copy', 'stopped': true},
           ],
         }),
-        'Work is in use by Fix the login and 1 more.',
+        'Work is in use by Fix the login and 2 more.',
       );
       expect(accounts.held('studio', 'a'), [
         (
@@ -332,6 +334,11 @@ void main() {
           agentId: 'a3',
           line: "An agent can't go to System default now.",
           switches: true,
+        ),
+        (
+          agentId: 'a4',
+          line: 'An agent: System default already has another copy of this conversation.',
+          switches: false,
         ),
       ]);
       // The next try starts afresh.
