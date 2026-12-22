@@ -2671,6 +2671,23 @@ describe('an agent that stops at its limit', () => {
       await isMoved()
     })
 
+    // System default is no added account: its refusal is the person's answer, and no account's remove is counted.
+    it('System default, while an agent is on its way to it, is in use and counts no remove', async () => {
+      let go!: () => void
+      const open = new Promise<void>((resolve) => { go = resolve })
+      writeFileSync(path, '')
+      people = { 'claude default': signedIn(X), work: signedIn(X), spare: signedIn(Y) }
+      usage = { 'claude default': { key: X, windows: [room(20)] }, work: { key: X, windows: [room(20)] }, spare: { key: Y, windows: [room(20)] } }
+      instead = [async () => { await open; moves(null); return { ran: 'new', sessionId: SESSION } }]
+      begin().tell({ kind: 'running', session: agent })
+      void pick({ to: idOf('claude default') })
+      await soon(() => expect(restarts).toHaveLength(1))
+      expect(await service.ask('accounts_remove', { id: idOf('claude default') })).toEqual({ error: 'IN_USE', agents: ['one'] })
+      expect(counted.filter((metric) => metric.startsWith('account_remove_'))).toEqual([])
+      go()
+      await isMoved()
+    })
+
     it('an account is none to go to while it is being taken off', async () => {
       let begun!: () => void, go!: () => void
       const leaving = new Promise<void>((resolve) => { begun = resolve }), gone = new Promise<void>((resolve) => { go = resolve })
