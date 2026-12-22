@@ -92,12 +92,45 @@ Iterable<Object?> _accountNames(AppNotifier notifier, String machineId) => [
 
 /// The engine whose account [agent]'s harness row may name, or null for none. One on a grid model runs on no account,
 /// as its page's menu says none (`AgentAccountLine`).
-AccountEngine? phoneAccountEngine(Agent agent) =>
+AccountEngine? _accountEngine(Agent agent) =>
     agent.gridModel == null ? AccountEngine.of(agent.engine) : null;
+
+/// The account lists of the person's computers whose harness rows may name an account, read for a screen of those rows
+/// while it is open (#5901): Find, and All harnesses. Each as the screen opens, unless read within the last minute, as a
+/// computer or its agents come, and again as one connects: never on a timer.
+class PhoneAccountLists {
+  PhoneAccountLists(this._notifier) {
+    _read();
+    _notifier.addListener(_read);
+  }
+
+  final AppNotifier _notifier;
+  final _asked = <String>{};
+
+  void _read() {
+    for (final machine in _notifier.accountsMachines) {
+      final id = machine.machine.machineId;
+      if (_asked.contains(id) ||
+          !machine.agents.any((agent) => _accountEngine(agent) != null)) {
+        continue;
+      }
+      _asked.add(id);
+      _notifier.accounts.openForNames((this, id), id);
+    }
+  }
+
+  /// The screen went: nothing more is read for it.
+  void dispose() {
+    _notifier.removeListener(_read);
+    for (final id in _asked) {
+      _notifier.accounts.closeFor((this, id));
+    }
+  }
+}
 
 /// The account [agent] of [machineId] runs on, as its harness row names it, or null for none.
 String? _agentAccount(AppNotifier notifier, String machineId, Agent agent) {
-  final engine = phoneAccountEngine(agent);
+  final engine = _accountEngine(agent);
   if (engine == null) return null;
   return agentAccountLabel(
     notifier.accounts
@@ -172,6 +205,7 @@ PhoneDestination _agent(AppNotifier notifier, AgentEntry entry, String label) {
       project: project?.label,
       branch: project?.shownBranch,
       leading: offline ? 'Offline' : null,
+      account: account,
     ),
     machineId: entry.machineId,
     machineLabel: entry.machineName,

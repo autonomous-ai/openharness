@@ -268,6 +268,7 @@ void main() {
       'claude': [
         accountJson(_mDefault),
         accountJson(_workId, number: 1, name: 'Work'),
+        accountJson(_mailId, number: 2, name: 'Mail'),
       ],
     });
     final laptop = FakeAccounts({

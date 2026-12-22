@@ -45,7 +45,7 @@ class PhoneSearchController extends ChangeNotifier {
     this.history,
     this.commands,
     this.modes = true,
-  }) {
+  }) : _accountLists = PhoneAccountLists(notifier) {
     final built = kTypingTrace ? (Stopwatch()..start()) : null;
     _catalog = _cache.read(notifier);
     _content = SessionContentSearch(
@@ -54,7 +54,6 @@ class PhoneSearchController extends ChangeNotifier {
           notifier.searchSessions(machineId, words, when: when),
     )..addListener(_contentChanged);
     _filter();
-    _readAccounts();
     notifier.addListener(_rebuild);
     notifier.sessionPreviews.addListener(_previewChanged);
     if (built != null) {
@@ -84,21 +83,8 @@ class PhoneSearchController extends ChangeNotifier {
 
   PhoneSearchCatalogCache get _cache => PhoneSearchCatalogCache.of(notifier);
 
-  /// The person's computers whose harness rows may name an account (#5901). Their lists are read as this opens, unless
-  /// read within the last minute, and again as one connects while it is open: never on a timer.
-  final _accountsRead = <String>{};
-
-  void _readAccounts() {
-    for (final machine in notifier.accountsMachines) {
-      final id = machine.machine.machineId;
-      if (_accountsRead.contains(id) ||
-          !machine.agents.any((agent) => phoneAccountEngine(agent) != null)) {
-        continue;
-      }
-      _accountsRead.add(id);
-      notifier.accounts.openForNames((this, id), id);
-    }
-  }
+  /// The account lists its harness rows name (#5901).
+  final PhoneAccountLists _accountLists;
 
   /// What every machine's session index found for the query — see [contentHitFor].
   late final SessionContentSearch _content;
@@ -357,8 +343,6 @@ class PhoneSearchController extends ChangeNotifier {
     _catalog = next;
     _filter();
     _scheduleNotify();
-    // A computer, or its agents, came after this opened.
-    _readAccounts();
     if (took != null && took.elapsedMicroseconds >= 2000) {
       typingEvent(
         'listener find: catalog ${(catalogMs! / 1000).toStringAsFixed(1)}ms,'
@@ -594,9 +578,7 @@ class PhoneSearchController extends ChangeNotifier {
       ..dispose();
     notifier.removeListener(_rebuild);
     notifier.sessionPreviews.removeListener(_previewChanged);
-    for (final id in _accountsRead) {
-      notifier.accounts.closeFor((this, id));
-    }
+    _accountLists.dispose();
     super.dispose();
   }
 }
