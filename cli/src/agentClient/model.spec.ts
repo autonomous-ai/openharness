@@ -227,5 +227,6 @@ describe('a harness as the agent verbs show it', () => {
   it('clips long text with an ellipsis', () => {
     expect(clip('abcdef', 4)).toBe('abc…')
     expect(clip('abc', 4)).toBe('abc')
+    expect(clip('ab\u{1F600}cd', 4)).toBe('ab…')
   })
 })

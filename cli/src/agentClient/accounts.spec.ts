@@ -172,6 +172,9 @@ Next: harness switch reviewer --account Work  (it stands at its 5-hour limit)`)
     ['a line beside a state that is known: not said', account('Work', { unknownLine: KEYCHAIN }), '5h 7% used, resets 5:10 pm · week 12% used, resets Thu 8:00 am'],
     ['a line with control characters, on one line', bare('Work', 'unknown', { unknownLine: 'Codex\n\u0007waits\u0000' }), 'Codex waits · usage unknown'],
     ['a line of control characters alone: the plain words', bare('Work', 'unknown', { unknownLine: '\u0007 \u001b' }), 'sign-in unknown · usage unknown'],
+    ['a line with separators and format characters: no bidi turn or zero-width space, on one line', bare('Work', 'unknown', { unknownLine: 'Codex\u2028may\u202e wait\u200b' }), 'Codex may wait · usage unknown'],
+    ['a line of format characters alone: the plain words', bare('Work', 'unknown', { unknownLine: '\u202e\u200b' }), 'sign-in unknown · usage unknown'],
+    ['a line with an escape: what is left of it is inert text', bare('Work', 'unknown', { unknownLine: 'Codex \u001b[2Jwaits' }), 'Codex [2Jwaits · usage unknown'],
     ['signed out', bare('Work', 'signed_out'), 'signed out'],
     ['an API key', bare('Work', 'no_subscription'), 'no subscription'],
     ['its folder is gone, and new agents start there', bare('Work', 'missing', { newAgents: true }), 'folder not found · new agents'],
@@ -186,10 +189,12 @@ Next: harness switch reviewer --account Work  (it stands at its 5-hour limit)`)
   it('an unknown one has its line in --json, and the field is left out otherwise (#6006)', async () => {
     const here = new Machine('m', TEAM(), { list: listed([
       bare('Work', 'unknown', { unknownLine: KEYCHAIN }), bare('Spare', 'unknown'), account('Home', { unknownLine: KEYCHAIN }),
-      bare('Bell', 'unknown', { unknownLine: '\u0007' }),
+      bare('Bell', 'unknown', { unknownLine: '\u0007' }), bare('Turn', 'unknown', { unknownLine: '\u202e\u200b' }),
+      bare('Long', 'unknown', { unknownLine: `${'a'.repeat(158)}\u{1F600}${'b'.repeat(10)}` }),
     ]) })
-    const [work, spare, home, bell] = (await run(['--json'], here, PERSON)).json().machines[0].engines[0].accounts
-    expect([work.unknownLine, 'unknownLine' in spare, 'unknownLine' in home, 'unknownLine' in bell]).toEqual([KEYCHAIN, false, false, false])
+    const [work, spare, home, bell, turn, long] = (await run(['--json'], here, PERSON)).json().machines[0].engines[0].accounts
+    expect([work.unknownLine, 'unknownLine' in spare, 'unknownLine' in home, 'unknownLine' in bell, 'unknownLine' in turn, long.unknownLine])
+      .toEqual([KEYCHAIN, false, false, false, false, `${'a'.repeat(158)}…`])
   })
 
   it('a paused account has paused: true in --json, and the field is left out otherwise (#5904)', async () => {
