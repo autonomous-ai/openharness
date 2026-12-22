@@ -31,9 +31,12 @@ const plain = (path: string): string => win32.normalize(path.replace(/^\\\\\?\\/
 
 /** Whether [x] and [y] name one folder: as written, or else by Windows' own long name of each. A folder can have a short
  *  (8.3) name too, as a GitHub runner's home `C:\Users\RUNNER~1`, and the daemon's home, an agent's row and a junction's
- *  target each say whichever they were given. One not there is as written. */
+ *  target each say whichever they were given. One not there is as written. Only a drive's path is asked its name: one on
+ *  another computer (`\\server\…`, `\\?\UNC\…`) or a device (`\\.\…`) would hold the core's walk until Windows gives up,
+ *  and the walk refuses it anyway. */
 function isSame(x: string, y: string): boolean {
   if (plain(x) === plain(y)) return true
+  if (![x, y].every((path) => /^[a-z]:\\/.test(plain(path)))) return false
   const long = (path: string): string => { try { return realpathSync.native(path) } catch { return path } }
   return plain(long(x)) === plain(long(y))
 }
