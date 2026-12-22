@@ -927,9 +927,10 @@ describe('process-owned hook server', () => {
       const agent = bound()
       let release!: () => void
       const slow = new Promise<void>((resolve) => { release = resolve })
-      const asking = vi.fn()
+      let startAsking!: () => void
+      const asking = new Promise<void>((resolve) => { startAsking = resolve })
       const resolveHookAgent = vi.fn(async () => {
-        if (!asking.mock.calls.length) { asking(); await slow }
+        if (resolveHookAgent.mock.calls.length === 1) { startAsking(); await slow }
         return agent()
       })
       const peer = slowPeer()
@@ -937,8 +938,9 @@ describe('process-owned hook server', () => {
       const call = { ...headers, 'x-harness-hook-delivery-id': '1a8d4f62-7c3e-4b9a-9d21-5e6f7a8b9c0d' }
       const wait = fetch(`${base}/api/hook/wait`, { method: 'POST', headers: call,
         body: JSON.stringify({ engine: 'claude', sessionId: 'real-session', tmuxPane: '%1', callerPid: 123, hookEvent: 'PreToolUse', toolName: 'AskUserQuestion' }) })
-      let polls = 0
-      await vi.waitFor(() => { if (++polls > 20) peer.release(); expect(asking).toHaveBeenCalled() })
+      // Who sent it is answered only once the test waits on the handler itself, so no clock bounds that wait.
+      peer.release()
+      await asking
       // The question's body read whole by the route, and a turn of the loop for all it does next, before the wait goes on.
       const read = new Promise<void>((resolve) => server!.once('request', (req: import('http').IncomingMessage) => req.once('end', resolve)))
       const question = ask(base, call, asked)
@@ -1032,15 +1034,20 @@ describe('process-owned hook server', () => {
     })
 
     it('waits behind the session\'s hooks still running, as Claude\'s question post does', async () => {
-      const onQueuedQuestion = vi.fn(), onTurnStop = vi.fn()
+      let handOn!: () => void
+      const handedOn = new Promise<void>((resolve) => { handOn = resolve })
+      const onQueuedQuestion = vi.fn(() => handOn()), onTurnStop = vi.fn()
       // Unbound while its prompt is admitted, which waits on its process until the test lets it go.
       let boundNow: RegisteredSession | undefined
       vi.spyOn(registry, 'bySession').mockImplementation(() => boundNow)
       vi.spyOn(registry, 'byAgent').mockReturnValue(codex)
       let admit!: () => void
       const admitting = new Promise<void>((resolve) => { admit = resolve })
+      let startAdmitting!: () => void
+      const admissionAsked = new Promise<void>((resolve) => { startAdmitting = resolve })
       const resolveHookAgent = vi.fn(async ({ onWait }: { onWait?: () => void }) => {
         if (!onWait) return codex
+        startAdmitting()
         await admitting
         return null
       })
@@ -1048,9 +1055,11 @@ describe('process-owned hook server', () => {
       const { base, headers } = await start({ onQueuedQuestion, onTurnStop, resolveHookAgent }, { peerAccount: peer.peerAccount })
       const hook = { engine: 'codex', sessionId: 'codex-session', tmuxPane: '%1', callerPid: 123 }
       const prompt = fetch(`${base}/api/hook/session-start`, { method: 'POST', headers, body: JSON.stringify({ ...hook, hookEvent: 'UserPromptSubmit' }) })
+      // Who sent it is answered only once the test waits on the admission itself, so no clock bounds that wait.
+      peer.release()
       try {
-        let polls = 0
-        await vi.waitFor(() => { if (++polls > 20) peer.release(); expect(resolveHookAgent).toHaveBeenCalledOnce() })
+        await admissionAsked
+        expect(resolveHookAgent).toHaveBeenCalledOnce()
         // A Stop of the session waits behind that admission, and the question behind the Stop.
         const stop = await fetch(`${base}/api/hook/turn-stop`, { method: 'POST', headers, body: JSON.stringify(hook) })
         expect(await stop.json()).toEqual({ pending: true })
@@ -1061,11 +1070,11 @@ describe('process-owned hook server', () => {
         boundNow = codex
       } finally {
         // Let go on a failed step too: the server closes only once the prompt is answered.
-        peer.release()
         admit()
         await prompt
       }
-      await vi.waitFor(() => expect(onQueuedQuestion).toHaveBeenCalledExactlyOnceWith({ sessionId: 'codex-session', callId: 'c1', questions }))
+      await handedOn
+      expect(onQueuedQuestion).toHaveBeenCalledExactlyOnceWith({ sessionId: 'codex-session', callId: 'c1', questions })
       expect(onTurnStop).toHaveBeenCalledOnce()
       expect(onTurnStop.mock.invocationCallOrder[0]).toBeLessThan(onQueuedQuestion.mock.invocationCallOrder[0]!)
     })
