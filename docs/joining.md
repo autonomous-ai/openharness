@@ -216,6 +216,8 @@ Every session and subagent follows these. They are linked, not repeated here.
   should run it on GitHub, the final report proposes that workflow.
 - End-to-end checks never touch production: no production backend, database, secrets or real accounts, and never the
   services or apps the user is using.
+- **Accounts.** Only the leader moves a teammate to another account, at a usage limit (The
+  watcher in leader.md); no one else runs `harness switch`, even on itself.
 - Subagents at once: Claude Code allows 20 a session; Codex, its configured thread limit. A spawn refused for that limit
   is not retried: that work waits until one ends.
 - Tasks that share a file never run at the same time.
