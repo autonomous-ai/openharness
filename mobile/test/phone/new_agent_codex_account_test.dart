@@ -92,19 +92,44 @@ class _Computer {
   };
 }
 
+/// [EdgeConn] that holds each folder read, while [holding], until the test answers it.
+class _Conn extends EdgeConn {
+  _Conn(super.answers, super.respond);
+
+  bool holding = false;
+  final List<Completer<Map<String, dynamic>>> held = [];
+
+  @override
+  Future<Map<String, dynamic>> request(
+    String type, {
+    Map<String, dynamic> payload = const {},
+    Duration timeout = const Duration(seconds: 20),
+  }) {
+    if (!holding || type != 'codex_profiles_list') {
+      return super.request(type, payload: payload, timeout: timeout);
+    }
+    (payloads[type] ??= []).add(payload);
+    final answer = Completer<Map<String, dynamic>>();
+    held.add(answer);
+    return answer.future;
+  }
+}
+
 void main() {
   tearDown(() => newAgentDraft = null);
 
   late _Computer computer;
   setUp(() => computer = _Computer());
 
-  Future<({AppNotifier app, EdgeConn conn})> openNew(
+  Future<({AppNotifier app, _Conn conn})> openNew(
     WidgetTester tester, {
     bool supportsCodexHome = true,
     Machine? machine,
+    bool holding = false,
+    bool twoComputers = false,
   }) async {
     setPhone(tester, largePhone);
-    final conn = EdgeConn({
+    final conn = _Conn({
       'engines_probe': {
         'engines': [
           {'engine': 'claude', 'installed': true, 'signedIn': true},
@@ -116,10 +141,23 @@ void main() {
           },
         ],
       },
-    }, computer.respond);
+    }, computer.respond)..holding = holding;
     final app = edgeApp(conn: conn);
     app.stateOf('m')!.terminalCapabilityLoaded = true;
     if (machine != null) app.stateOf('m')!.machine = machine;
+    if (twoComputers) {
+      const mini = Machine(
+        machineId: 'mini',
+        authMode: MachineAuthMode.remote,
+        name: 'mini',
+      );
+      app.machines = [...app.machines, mini];
+      app.machineStates['mini'] = MachineState(mini)
+        ..nodeOnline = true
+        ..connectionStatus = ConnectionStatus.connected
+        ..agentLoadStatus = AgentLoadStatus.loaded
+        ..terminalCapabilityLoaded = true;
+    }
     await tester.pumpWidget(
       phoneApp(
         Scaffold(
@@ -483,6 +521,39 @@ void main() {
           row.title,
       ],
       ['System default', 'Work', 'Personal'],
+    );
+    await close(tester, app);
+  });
+
+  testWidgets('a read of the folders that lands after a later one, as the '
+      'form left the computer and came back, is dropped', (tester) async {
+    final (:app, :conn) = await openNew(
+      tester,
+      holding: true,
+      twoComputers: true,
+    );
+    Future<void> computerRow(String name) async {
+      await tapInView(tester, find.text('computer'));
+      await frames(tester);
+      await tapInView(tester, find.text(name, findRichText: true).last);
+      await frames(tester);
+    }
+
+    await computerRow('mini');
+    await computerRow('studio');
+    final [first, _, last] = conn.held;
+    last.complete(computer.respond('codex_profiles_list', const {})!);
+    await frames(tester);
+    first.complete({'error': 'UNREACHABLE'});
+    await frames(tester);
+    expect(find.text('Could not load accounts.'), findsNothing);
+    await openAccounts(tester);
+    expect(
+      [
+        for (final row in tester.widgetList<FindRow>(find.byType(FindRow)))
+          row.title,
+      ],
+      ['System default', 'Work'],
     );
     await close(tester, app);
   });
