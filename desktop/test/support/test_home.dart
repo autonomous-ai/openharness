@@ -26,10 +26,11 @@ void useTestHome() {
   tearDownAll(() => home.delete(recursive: true));
 }
 
-/// [environment] with its home moved to [home] (#5923), and every folder it names by
-/// [personalFolderVariables] moved into [home] too: one in the real home to the same place in
-/// [home], one kept elsewhere (an `XDG_DATA_HOME` off the home holds Harness's state) to [home]'s
-/// folder of its name. [useTestHome] gives it to each test file; a test that passes its own
+/// [environment] with its home moved to [home] (#5923), and every folder or file it names by
+/// [personalFolderVariables] or [personalFileVariables] moved into [home] too: one in the real home
+/// to the same place in [home], one kept elsewhere (an `XDG_DATA_HOME` off the home holds Harness's
+/// state) to [home]'s entry of its name, and without what points git elsewhere
+/// ([_pointsGitElsewhere]). [useTestHome] gives it to each test file; a test that passes its own
 /// environment map still gets exactly that.
 ///
 /// It answers as the process's own does, which the code reads in its place: unmodifiable, and on
@@ -40,19 +41,21 @@ Map<String, String> testHomeEnvironment(
   bool? isWindows,
 }) {
   final real = homeDir(environment: environment, isWindows: isWindows);
+  final windows = isWindows ?? Platform.isWindows;
   final moved = {
-    ...environment,
+    for (final MapEntry(:key, :value) in environment.entries)
+      if (!_pointsGitElsewhere(windows ? key.toUpperCase() : key)) key: value,
     'HOME': home,
     'USERPROFILE': home,
-    for (final name in personalFolderVariables)
-      if (environment[name] case final folder? when folder.isNotEmpty)
+    for (final name in [...personalFolderVariables, ...personalFileVariables])
+      if (environment[name] case final path? when path.isNotEmpty)
         name: p.join(
           home,
-          p.isWithin(real, folder) ? p.relative(folder, from: real) : name,
+          p.isWithin(real, path) ? p.relative(path, from: real) : name,
         ),
   };
   return UnmodifiableMapView(
-    isWindows ?? Platform.isWindows
+    windows
         ? CanonicalizedMap<String, String, String>.from(
             moved,
             (name) => name.toUpperCase(),
@@ -60,6 +63,21 @@ Map<String, String> testHomeEnvironment(
         : moved,
   );
 }
+
+/// Whether git reads [name] as another config or repository than a test's git child is given:
+/// config passed through the environment (`GIT_CONFIG_COUNT`, `GIT_CONFIG_PARAMETERS`) or a run
+/// from a git hook (`GIT_DIR`, `GIT_INDEX_FILE`) would bring the person's own (#5923).
+/// `GIT_CONFIG_GLOBAL` is moved into the test home instead, as a personal file.
+bool _pointsGitElsewhere(String name) =>
+    name.startsWith('GIT_CONFIG') ||
+    const {
+      'GIT_DIR',
+      'GIT_WORK_TREE',
+      'GIT_INDEX_FILE',
+      'GIT_OBJECT_DIRECTORY',
+      'GIT_COMMON_DIR',
+      'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+    }.contains(name);
 
 /// Has [RuntimePlatform.environment] answer [environment] for the rest of the running test, then
 /// the test home's again. `FLUTTER_TEST` stays: `kUnderTest` reads it once, on first use.
