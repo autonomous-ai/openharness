@@ -14,6 +14,7 @@ import type { SessionFiles } from './copy.js'
 import type { Look, Restarted } from './coreDoor.js'
 import { stopIn } from './stops.js'
 import { createAccountStore, type AccountStore } from './store.js'
+import { moveStoppedToDefault } from './stoppedToDefault.js'
 import { createSwitcher, type SwitchDeps } from './switcher.js'
 import type { Account, AccountEngine, Identity, Stop, SwitchBy, SwitchRecord, UsageWindow } from './types.js'
 
@@ -1317,6 +1318,175 @@ describe('the copy and the restart', () => {
     expect(rowOf()).toMatchObject({ codexHome: folder('b'), transcriptPath: join(folder('b'), path) })
     expect(said).toHaveLength(1)
     expect(ends).toEqual([['codex', 'tap', 'done']])
+  })
+})
+
+/** A stopped Codex agent on account `b`, its rollout there. */
+async function stoppedCodex(): Promise<{ row: AgentView; path: string }> {
+  await codex()
+  agents.clear()
+  const path = `sessions/2026/12/19/rollout-2026-12-19T10-00-00-${CODEX_ID}.jsonl`, transcriptPath = join(folder('b'), path)
+  mkdirSync(dirname(transcriptPath), { recursive: true })
+  writeFileSync(transcriptPath, codexTurn(NOW - MINUTE))
+  rmSync(join(folder('default', 'codex'), path))
+  const row = { agentId: 'agent-1', engine: 'codex', sessionId: CODEX_ID, transcriptPath, codexHome: folder('b'), registeredAt: 1, active: false } as unknown as AgentView
+  return { row, path }
+}
+
+// An account taken off takes its stopped agents to System default (services/accounts.ts `remove`, #5895).
+describe("a stopped agent's conversation, carried to another account", () => {
+  it('Codex: its rollout is copied into System default, and the copy is where it is', async () => {
+    const { row, path } = await stoppedCodex()
+    expect(await switcher.carry(row, account('b', 'codex'), account('default', 'codex'))).toEqual({ path: join(folder('default', 'codex'), path) })
+    expect(readFileSync(join(folder('default', 'codex'), path), 'utf8')).toBe(readFileSync(row.transcriptPath!, 'utf8'))
+    // Carried again, it is the same: nothing is written twice.
+    expect(await switcher.carry(row, account('b', 'codex'), account('default', 'codex'))).toEqual({ path: join(folder('default', 'codex'), path) })
+    expect([restarts, said]).toEqual([[], []])
+  })
+
+  it("Claude Code: its conversation is System default's already, under System default's own folder", async () => {
+    await start('a')
+    const row = { ...agent('agent-2', { on: 'a', n: 2 }), active: false }
+    agents.delete('agent-2')
+    const there = join(folder('default'), 'projects', '-work-app', `${idOf(2)}.jsonl`)
+    expect(await switcher.carry(row, account('a'), account('default'))).toEqual({ path: there })
+    expect(copies()).toBe(1)
+  })
+
+  // An engine writes a conversation's file at its first turn.
+  it('one whose conversation was never written: nothing is copied, and its place there is said', async () => {
+    const { row, path } = await stoppedCodex()
+    rmSync(row.transcriptPath!)
+    expect(await switcher.carry(row, account('b', 'codex'), account('default', 'codex'))).toEqual({ path: join(folder('default', 'codex'), path) })
+    expect(copies()).toBe(0)
+    expect(existsSync(join(folder('default', 'codex'), path))).toBe(false)
+  })
+
+  it('with no conversation has none to carry', async () => {
+    await start('a')
+    const row = { agentId: 'agent-3', engine: 'claude', sessionId: null, transcriptPath: null, claudeHome: folder('a'), active: false } as unknown as AgentView
+    expect(await switcher.carry(row, account('a'), account('default'))).toEqual({ path: null })
+    expect(copies()).toBe(0)
+  })
+
+  it("says why the copy wasn't made, in a switch's words", async () => {
+    const { row } = await stoppedCodex()
+    did.copying = () => ({ ok: false, why: 'disk' })
+    expect(await switcher.carry(row, account('b', 'codex'), account('default', 'codex'))).toEqual({ why: 'disk' })
+    did.copying = () => ({ ok: false, why: 'failed' })
+    expect(await switcher.carry(row, account('b', 'codex'), account('default', 'codex'))).toEqual({ why: 'unsure' })
+    // Its files can't be told, as when System default's folder is gone.
+    did.copying = () => undefined
+    rmSync(folder('default', 'codex'), { recursive: true })
+    expect(await switcher.carry(row, account('b', 'codex'), account('default', 'codex'))).toEqual({ why: 'unsure' })
+    expect(logged).toContain('[accounts] codex conversation not carried · ENOENT')
+  })
+
+  // Two copies at once can share a file, as two forks do their parent (copy.ts).
+  it("waits for a switch's copy under way", async () => {
+    const { row } = await stoppedCodex()
+    let go!: () => void
+    const held = new Promise<void>((resolve) => { go = resolve })
+    await start('a')
+    agent('agent-2', { on: 'default', n: 2 })
+    did.copying = async () => { did.copying = () => undefined; await held }
+    const ended = ask({ row: rowOf('agent-2'), to: account('a') })
+    if ('error' in ended) throw new Error(ended.error)
+    await until(() => copies() === 1)
+    const carried = switcher.carry(row, account('b', 'codex'), account('default', 'codex'))
+    for (let i = 0; i < 20; i++) await new Promise((resolve) => { setImmediate(resolve) })
+    expect(copies()).toBe(1)
+    go()
+    expect(await carried).toMatchObject({ path: expect.any(String) })
+    expect(await passing(ended.ended)).toBe('done')
+  })
+})
+
+// The one way a stopped agent's record goes to System default: an account's Remove, and #5896's walk before it deletes a
+// removed account's folder (stoppedToDefault.ts).
+describe("an account's stopped agents, to System default", () => {
+  /** What the core was asked, and the records as it keeps them: it moves one as `agent_saved_home` does. */
+  let asked: [agentId: string, home: string, path: string | null][], rows: AgentView[]
+  const toDefault = async (agentId: string, home: string, path: string | null) => {
+    asked.push([agentId, home, path])
+    rows = rows.map((row) => row.agentId === agentId ? { ...row, claudeHome: null, codexHome: null, transcriptPath: path } as AgentView : row)
+    return 'done' as const
+  }
+  const move = (on: Account) => moveStoppedToDefault({ carry: switcher.carry, toDefault, now: () => now, log: (line) => logged.push(line) }, on as Account & { home: string }, rows)
+  beforeEach(() => { asked = []; rows = [] })
+
+  it('Claude Code and Codex: each record on System default, in its own conversation; twice is once', async () => {
+    const { row: codexRow, path } = await stoppedCodex()
+    await start('a')
+    const claudeRow = { ...agent('agent-2', { on: 'a', n: 2 }), active: false }
+    agents.delete('agent-2')
+    rows = [claudeRow, codexRow]
+    expect(await move(account('a'))).toEqual({ moved: ['agent-2'], stays: [] })
+    expect(await move(account('b', 'codex'))).toEqual({ moved: ['agent-1'], stays: [] })
+    expect(asked).toEqual([
+      ['agent-2', folder('a'), join(folder('default'), 'projects', '-work-app', `${idOf(2)}.jsonl`)],
+      ['agent-1', folder('b', 'codex'), join(folder('default', 'codex'), path)],
+    ])
+    expect(readFileSync(join(folder('default', 'codex'), path), 'utf8')).toBe(readFileSync(codexRow.transcriptPath!, 'utf8'))
+    // Asked again, as #5896's walk may be after a Remove: nothing is on it any more.
+    expect([await move(account('a')), await move(account('b', 'codex'))]).toEqual([{ moved: [], stays: [] }, { moved: [], stays: [] }])
+    expect(asked).toHaveLength(2)
+    expect(logged).toContain('[accounts] claude stopped agents to System default · 1')
+  })
+
+  it('one whose conversation was never written: on System default, where it would be', async () => {
+    const { row, path } = await stoppedCodex()
+    rmSync(row.transcriptPath!)
+    rows = [row]
+    expect(await move(account('b', 'codex'))).toEqual({ moved: ['agent-1'], stays: [] })
+    expect(asked).toEqual([['agent-1', folder('b', 'codex'), join(folder('default', 'codex'), path)]])
+  })
+
+  it("one that can't be carried stays where it is, its record and files as they were, with why and what to keep", async () => {
+    const { row } = await stoppedCodex()
+    const before = readFileSync(row.transcriptPath!, 'utf8')
+    rows = [row]
+    did.copying = () => ({ ok: false, why: 'other_copy' })
+    expect(await move(account('b', 'codex'))).toEqual({ moved: [], stays: [{ agentId: 'agent-1', why: 'other_copy', files: [row.transcriptPath] }] })
+    expect([asked, rows, readFileSync(row.transcriptPath!, 'utf8')]).toEqual([[], [row], before])
+    expect(logged).toContain('[accounts] codex stopped agents to System default · 0 · 1 stays')
+  })
+
+  // #5896's walk deletes none of a folder that one runs in: it is named.
+  it('takes none that runs, is of another engine, or is on another home; one that runs on it stays', async () => {
+    const { row } = await stoppedCodex()
+    await start('a')
+    rows = [{ ...row, active: true }, { ...row, agentId: 'other', codexHome: folder('a'), transcriptPath: join(folder('a'), 'x.jsonl') }]
+    expect(await move(account('b', 'codex'))).toEqual({ moved: [], stays: [{ agentId: 'agent-1', why: 'running', files: [row.transcriptPath] }] })
+    expect(await move({ ...account('b', 'codex'), engine: 'claude' })).toEqual({ moved: [], stays: [] })
+    expect(asked).toEqual([])
+  })
+
+  // Stopped agents never hold Remove: a record the core doesn't move, or refuses to, stays where it is, its files kept.
+  it('one the core does not move, or refuses to, stays where it is, and the others go on', async () => {
+    const { row } = await stoppedCodex()
+    rmSync(row.transcriptPath!)
+    rows = [row, { ...row, agentId: 'refused' }, { ...row, agentId: 'agent-3' }]
+    const answers: Record<string, () => Promise<'done' | 'elsewhere'>> = {
+      'agent-1': async () => 'elsewhere', refused: async () => { throw new Error('NOT_SAVED') },
+    }
+    const moving = await moveStoppedToDefault({ carry: switcher.carry, now: () => now, log: (line) => logged.push(line),
+      toDefault: (agentId, ...rest) => answers[agentId]?.() ?? toDefault(agentId, ...rest) }, account('b', 'codex') as Account & { home: string }, rows)
+    expect(moving).toEqual({ moved: ['agent-3'], stays: [
+      { agentId: 'agent-1', why: 'unsure', files: [row.transcriptPath] }, { agentId: 'refused', why: 'unsure', files: [row.transcriptPath] },
+    ] })
+    expect(logged).toContain('[accounts] codex stopped agents to System default · 1 · 2 stays')
+  })
+
+  it('those past 64, or 2 minutes, stay where they are', async () => {
+    await start('a')
+    rows = Array.from({ length: 66 }, (_, i) => ({ agentId: `s${i}`, engine: 'claude', sessionId: null, transcriptPath: null, claudeHome: folder('a'), active: false }) as unknown as AgentView)
+    const moved = await move(account('a'))
+    expect([moved.moved.length, moved.stays]).toEqual([64, [{ agentId: 's64', why: 'later', files: [] }, { agentId: 's65', why: 'later', files: [] }]])
+    rows = rows.map((row) => row.claudeHome === null ? row : { ...row, transcriptPath: join(folder('a'), `${row.agentId}.jsonl`) } as AgentView)
+    const slow = await moveStoppedToDefault({ carry: switcher.carry, now: () => now, log: () => {},
+      toDefault: async (...args) => { now += 3 * MINUTE; return toDefault(...args) } }, account('a') as Account & { home: string }, rows)
+    expect(slow).toEqual({ moved: ['s64'], stays: [{ agentId: 's65', why: 'later', files: [join(folder('a'), 's65.jsonl')] }] })
   })
 })
 

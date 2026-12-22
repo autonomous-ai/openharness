@@ -1,9 +1,9 @@
 /**
  * The Claude Code homes this machine lists: CLAUDE_CONFIG_DIR folders a Claude agent can be pointed at. The core asks in line
  * whether one is listed as a launch is asked (claudeHomeListed, core/agents/launches.ts), so this module holds that check and
- * the rules it shares with the list, and loads no Codex profile code (#4147, part of #1016); the list itself, which looks at
- * every folder without waiting on any (#5896), linking a folder and a reported id's folder are lib/claudeProfiles.ts, which
- * the services that answer for profiles load.
+ * the rules it shares with the list, and loads no Codex profile code (#4147, part of #1016), only Codex's own check of a home
+ * (listedHomeOr); the list itself, which looks at every folder without waiting on any (#5896), linking a folder and a
+ * reported id's folder are lib/claudeProfiles.ts, which the services that answer for profiles load.
  *
  * The default account (no CLAUDE_CONFIG_DIR) is always first, marked `default`; its id is the one every component uses for
  * it, `profileId(machine, 'claude', 'default')`. A profile's `path` is the folder as it was given or linked, which is what
@@ -18,6 +18,7 @@ import { basename, join, resolve, sep } from 'path'
 import { env } from '../config/env.js'
 import { harnessPath } from '../config/harnessHome.js'
 import { accountHome } from './accountHome.js'
+import { listedCodexHome } from './codexHomes.js'
 import { homeIsAbsolute } from '../engines/kit/homeAdoption.js'
 import { hardenPrivateStateFileIfPresent, jsonArray, readState, requireState } from './secureState.js'
 
@@ -160,4 +161,15 @@ export function claudeHomeListed(claudeHome: string, options: { home?: string; e
     && !(named(home, options.environment ?? process.env).includes(claudeHome) && holdsProfile(claudeHome))) return false
   const real = resolveFolder(claudeHome)
   return typeof real === 'string' && real !== resolveFolder(home)
+}
+
+/**
+ * [home] when this machine lists it for [engine], else null: System default, which an agent on a home no longer listed goes
+ * back to (#5895). Null stays null. A listed home is also there: a folder of Harness's own is listed by its text before it
+ * holds a file, and a removed account's folder may be gone.
+ */
+export function listedHomeOr(engine: 'claude' | 'codex', home: string | null, options: { home?: string; environment?: NodeJS.ProcessEnv } = {}): string | null {
+  if (home === null) return null
+  if (engine === 'codex') return listedCodexHome(home) === null ? null : home
+  return claudeHomeListed(home, options) && typeof resolveFolder(home) === 'string' ? home : null
 }

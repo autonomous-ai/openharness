@@ -819,6 +819,9 @@ export const LONG_ANSWERS: Readonly<Record<string, Readonly<Record<string, numbe
   // those before it, and `harness browser` waits at most 75 s: the core waits longer, so the agent reads its own
   // `<command> timed out` rather than an unavailable service.
   agentBrowser: { agent_browser_run: 80_000 },
+  // A removal first moves the account's agents to System default: its running ones' switches, 2 minutes at most, then its
+  // stopped ones, 2 more, then its sign-out, 25 s (services/accounts.ts `leave`, #5895).
+  accounts: { accounts_remove: 5 * MINUTE },
 }
 
 /** The orchestrator (services/orchestrator.ts): its projects, for the apps and for the agents it runs. */

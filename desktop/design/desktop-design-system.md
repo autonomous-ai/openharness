@@ -648,6 +648,18 @@ and Codex agents, on a computer with two or more accounts of that engine. It
 is asked once as the menu opens (`accounts_list {agentId}`), never on a timer;
 with no answer, or one that names no account, there is no row.
 
+**Phone's automatic switch** (`mobile/lib/phone/accounts_page.dart`,
+`mobile/lib/accounts/automatic_setting.dart`, #5897): the Desktop's `Switch accounts
+automatically`, first on Settings ▸ Accounts, in its own group: a `SettingsRow` with
+the same line, the amber `Beta` tag and the platform's own switch at the right, and
+the warning under it in warning ink after a 14-point triangle mark. The same
+`switch_accounts` experiment, read straight from the backend as the page comes in
+front, on a pull, and at `desk_changed` while the page is open. A tap shows the new
+state at once; a refused write turns it back, with the Desktop's words in error ink
+and `Refresh`. Until it is read, and from a backend without it, nothing is drawn.
+Each engine's line over its accounts says `Moving 3 agents` at the right while its
+agents move on that computer, in secondary tabular figures, asked as on the Desktop.
+
 **Another account's harness** (`mobile/lib/phone/terminal_page.dart`, #5592)
 offers what the Desktop's shared pane offers its grant, with its words, and
 nothing else. Under the title, the shared bar's line: `<engine> · <owner>`;
@@ -1277,7 +1289,8 @@ refused write turns it back, with the reason in error ink and `Refresh`. Until t
 account's experiments are read, and from a backend without it, nothing is drawn.
 While agents move, an engine's heading says how many are left, `Moving 3 agents`, in
 secondary tabular figures; with none, nothing. While the page is open, each change of
-an agent's account on a computer asks that computer for the count alone.
+an agent's account on a computer asks that computer for the count alone. The phone's
+Accounts page has both, as under Phone.
 
 Under `This machine`, each engine has its heading with `Add account` at the right,
 which starts a sign-in at once (an account comes by a sign-in alone, never from a
@@ -1288,7 +1301,20 @@ be, `Rename`, `Sign in again`, `Move up` and `Move down`, which order as the dra
 does, each only where the account can go that way and neither in a search, and, in
 red, `Remove…`, which asks first (`AccountConfirm`; gallery `account-remove`): `Remove Work?`, the computer,
 `Its folder and sign-in are deleted. Its conversations stay.`, `Cancel`, focused, and `Remove` in red. A refusal
-says why in the dialog, which stays. System default's is `Use` alone, there also while
+says why in the dialog, which stays. Remove takes the account's agents to System default
+first, each in its own conversation: a stopped one by what was saved of it, a running
+one as a switch picked by name. Running ones that can't go now keep the account: the
+dialog says so in red under its text (`Work is in use by Docs and 1 more.`), and
+under it each of them on a row of its own, with why (`Docs is working. Try when it's
+done.`, `System default is signed out.`, or `Docs:` and the switch's own line, with
+when System default's limit resets as the account lines say it) and
+`Switch`, the pane's own switch to System default, which turns to `Switching…`; none
+while System default is signed out. Its background commands are never ended for it,
+and a turn that runs is waited for. The agent's row says the rest; `Remove` is
+pressed again once they are off it. A stopped one never keeps it: one whose
+conversation can't go stays in the account's folder, and once it is removed a quiet line
+under the engine's rows says so (`1 conversation stays in Work's folder.`, `2
+conversations stay…`) until the next Remove. System default's is `Use` alone, there also while
 it is signed out, and goes with it; it has no `Sign in`. After `Use` the row is `Active` at once, and goes back if
 it is refused, with why under the engine's rows. The other computers are folded
 under `Other machines`, their names beside it, with the same rows. `Add Claude

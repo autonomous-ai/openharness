@@ -23,6 +23,10 @@ const kMoveDown = 'Move down';
 const kSignInAgain = 'Sign in again';
 const kRemove = 'Remove';
 const kRemoving = 'Removing…';
+
+/// An agent that holds an account being removed: to System default.
+const kSwitch = 'Switch';
+const kSwitching = 'Switching…';
 const kRenameAccount = 'Rename Account';
 const kAccountName = 'Account name';
 const kNoAccountsMatch = 'No accounts match';
@@ -192,14 +196,67 @@ String removeError(
   String computer,
   String? Function(String agentId) agentName,
 ) {
-  final name = accountName(account);
+  final name = accountName(account), agents = answer['agents'];
   return switch (answer['error']) {
+    // Each that holds it is said on its own line under this one (`heldLine`).
+    'AGENT_STAYS' when agents is List && agents.isNotEmpty => _inUse(name, [
+      for (final each in agents) each is Map ? each['agentId'] : null,
+    ], agentName),
+    // An older Harness, which keeps an account its agents are on.
     'IN_USE' => _inUse(name, answer['agents'], agentName),
     'SIGN_OUT_FAILED' => '$name is still signed in, so it stays. Try again.',
     _ =>
       _computerError(answer, computer) ?? "Couldn't remove $name. Try again.",
   };
 }
+
+/// What a refusal says of one agent that holds [account] in its removal (#5895): [held], an entry of its `agents`, by name,
+/// with the switch's own reason, and when System default's limit ends, as [resetTime] says it at [now]. Its background
+/// commands are never ended for it, so the switch's line for them, which says they will stop, isn't this one.
+String heldLine(
+  Map<String, dynamic> held,
+  EngineAccount account,
+  String? Function(String agentId) agentName, {
+  required DateTime now,
+  required bool h24,
+}) {
+  final id = held['agentId'];
+  final agent = (id is String ? agentName(id) : null) ?? 'An agent';
+  final why = SwitchWhy.values
+      .where((each) => each.code == held['why'])
+      .firstOrNull;
+  final commands = held['commands'] is int ? held['commands'] as int : 0;
+  final resetsAt = held['resetsAt'];
+  final line = why == null
+      ? null
+      // Its own sign-in is told below: no computer is named.
+      : switchWhyLine(
+          why,
+          engine: account.engine,
+          computer: '',
+          from: accountName(account),
+          to: 'System default',
+          reset: resetsAt is int
+              ? resetTime(
+                  DateTime.fromMillisecondsSinceEpoch(resetsAt),
+                  now,
+                  h24: h24,
+                )
+              : null,
+        );
+  return switch (held['why']) {
+    'working' => "$agent is working. Try when it's done.",
+    'signed_out' => 'System default is signed out.',
+    'commands' => '$agent has $commands background ${_noun(commands)} running.',
+    _ when line != null => '$agent: ${line.endsWith('.') ? line : '$line.'}',
+    _ => "$agent can't go to System default now.",
+  };
+}
+
+/// What stays in [account]'s folder after its removal: [count] conversations of stopped agents that couldn't go to System
+/// default (#5895).
+String staysLine(int count, EngineAccount account) =>
+    '$count ${count == 1 ? 'conversation stays' : 'conversations stay'} in ${accountName(account)}\'s folder.';
 
 String _inUse(
   String name,

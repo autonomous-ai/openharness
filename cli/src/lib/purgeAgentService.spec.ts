@@ -16,6 +16,7 @@ import * as secureState from './secureState.js'
 import * as worktrees from './worktreeDeletion.js'
 import { WORKSPACES_OFF } from '../core/api.js'
 import { env } from '../config/env.js'
+import { createSavedHomeRequest } from '../core/agents/lifecycle.js'
 import { REGISTRY_WRITE_DEADLINE_MS } from './registryPersistence.js'
 
 // The clock a write checks its deadline on, held too (beforeEach holds the deadline's timer); a registry image sync
@@ -162,6 +163,20 @@ describe('selected session and worktree cleanup', () => {
     expect(plan).toMatchObject({ choices: { sessionData: { available: true, paths: [] }, worktreeData: { available: true } } })
     expect(await service.request({ ...target, mode: 'delete', reviewId: String(plan.reviewId), choices: choices(false, true), path: tree.path })).toMatchObject({ deleted: true, historyKept: true })
     expect(existsSync(originalPath)).toBe(true)
+  })
+  // A Delete that keeps the conversation leaves its record, which holds no account: an account removed takes it to System
+  // default like any other stopped one (#5895), and it comes back there in that conversation.
+  it('keeps the record of one whose conversation is kept, which an account removed moves to System default', async () => {
+    const tree = treeReview()
+    vi.spyOn(worktrees, 'inspectWorktree').mockResolvedValue(tree)
+    vi.spyOn(worktrees, 'removeReviewedWorktree').mockResolvedValue()
+    const plan = await service.request({ ...target, mode: 'inspect', includeWorktree: true })
+    expect(await service.request({ ...target, mode: 'delete', reviewId: String(plan.reviewId), choices: choices(false, true), path: tree.path })).toMatchObject({ deleted: true, historyKept: true })
+    expect(stopped.get(session.agentId)).toMatchObject({ codexHome: session.codexHome, transcriptPath: session.transcriptPath })
+    const copy = join(root, 'default', 'sessions', 'selected-session.jsonl')
+    const toDefault = createSavedHomeRequest({ live: (id) => registry.byAgent(id), stopped })
+    expect(toDefault({ agentId: session.agentId, home: session.codexHome, transcriptPath: copy })).toEqual({ ok: true })
+    expect(stopped.get(session.agentId)).toMatchObject({ codexHome: null, transcriptPath: copy })
   })
   // A worktree's removal is git's, in the workspaces service: asked again before the stop, the harness's first step that
   // cannot be undone, so a delete it cannot finish leaves the harness running and every file where it was.

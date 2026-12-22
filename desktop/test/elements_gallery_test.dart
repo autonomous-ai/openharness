@@ -7,7 +7,16 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/accounts/account_lines.dart'
-    show accountName, kRemove, kRemoveLine, kRemoving, removeTitle;
+    show
+        accountName,
+        heldLine,
+        kRemove,
+        kRemoveLine,
+        kRemoving,
+        kSwitch,
+        removeError,
+        removeTitle,
+        staysLine;
 import 'package:harness/accounts/account_note.dart';
 import 'package:harness/accounts/accounts_models.dart'
     show AccountEngine, EngineAccount;
@@ -66,6 +75,7 @@ import 'package:harness/widgets/close_children_dialog.dart';
 import 'package:harness/widgets/copied_chip.dart';
 import 'package:harness/widgets/desk_sync_snack_bar.dart';
 import 'package:harness/widgets/desktop_chrome.dart';
+import 'package:harness/widgets/desktop_prompt_surface.dart';
 import 'package:harness/widgets/engine_identity.dart' show kTerminalEngine;
 import 'package:harness/widgets/device_app_band.dart';
 import 'package:harness/widgets/layout_palette.dart';
@@ -507,7 +517,7 @@ Future<Future<void> Function()> _show(
   tester.view.devicePixelRatio = 1;
   await _decodePictures(tester, rootBundle);
   // Taller than the gallery needs: each section is its own image, so the page's height is in none of them.
-  tester.view.physicalSize = const Size(760, 18000);
+  tester.view.physicalSize = const Size(760, 18600);
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
     MaterialApp(
@@ -1547,7 +1557,9 @@ class _Gallery extends StatelessWidget {
                 'move; System default in use, one with its usage, one signed '
                 'out, one read with nothing said, one at its limit, one that is System default\'s too, and '
                 'one signed in on another computer only; an old figure; the sign-in panel\'s '
-                'steps; the status bar\'s subscriptions, each account\'s percent, and the menu a click '
+                'steps; Remove held by an agent that can\'t go to System default now, '
+                'and what a removal left in its folder; '
+                'the status bar\'s subscriptions, each account\'s percent, and the menu a click '
                 'opens; the account of the focused pane in its context, at '
                 'its limit, and narrow',
             [
@@ -1835,6 +1847,14 @@ class _AccountsElements extends StatelessWidget {
         ),
       ),
       const SizedBox(height: 16),
+      const SizedBox(width: 560, height: 360, child: _RemoveHeld()),
+      const SizedBox(height: 8),
+      // What a removal left in the account's folder, under the engine's rows (computer_accounts.dart).
+      Text(
+        staysLine(1, _RemoveHeld._work),
+        style: AppType.body(color: grid.AppPalette.textSecondary),
+      ),
+      const SizedBox(height: 16),
       ColoredBox(
         color: grid.AppTheme.palette.value.workspace,
         child: SizedBox(
@@ -1887,6 +1907,84 @@ class _AccountsElements extends StatelessWidget {
             onRefused: (_) {},
           ),
         ),
+      ),
+    ],
+  );
+}
+
+/// Remove… as it stays open after its agents couldn't all go to System default (account_menu.dart `showRemoveAccount`):
+/// its line in red under the text, each agent that holds it with a Switch, Cancel and Remove again.
+class _RemoveHeld extends StatelessWidget {
+  const _RemoveHeld();
+
+  static const List<Map<String, dynamic>> _held = [
+    {'agentId': 'a1', 'why': 'working'},
+    {'agentId': 'a2', 'why': 'commands', 'commands': 2},
+  ];
+
+  static String? _name(String id) =>
+      const {'a1': 'Docs', 'a2': 'Fix the login'}[id];
+
+  static const _work = EngineAccount(
+    id: 'work',
+    engine: AccountEngine.claude,
+    isDefault: false,
+    name: 'Work',
+  );
+
+  @override
+  Widget build(BuildContext context) => DesktopPromptSurface(
+    body: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(removeTitle(_work), style: DesktopChrome.heading()),
+        const SizedBox(height: 4),
+        Text('Mac Studio', style: DesktopChrome.metadata()),
+        const SizedBox(height: DesktopChrome.groupGap),
+        Text(kRemoveLine, style: DesktopChrome.text(size: 13)),
+      ],
+    ),
+    footer: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        DesktopPromptMessage(
+          removeError(
+            const {'error': 'AGENT_STAYS', 'agents': _held},
+            _work,
+            'Mac Studio',
+            _name,
+          ),
+          color: Theme.of(context).colorScheme.error,
+        ),
+        for (final each in _held)
+          Padding(
+            padding: const EdgeInsets.only(top: DesktopChrome.controlGap),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    heldLine(
+                      each,
+                      _work,
+                      _name,
+                      now: DateTime(2026, 12, 22),
+                      h24: true,
+                    ),
+                    style: DesktopChrome.text(size: 13),
+                  ),
+                ),
+                TextButton(onPressed: () {}, child: const Text(kSwitch)),
+              ],
+            ),
+          ),
+      ],
+    ),
+    actions: [
+      TextButton(onPressed: () {}, child: const Text('Cancel')),
+      FilledButton(
+        onPressed: () {},
+        style: grid.dangerButtonStyle(),
+        child: const Text(kRemove),
       ),
     ],
   );

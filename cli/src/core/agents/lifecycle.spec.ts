@@ -4,7 +4,7 @@ import type { RegisteredSession } from '../../lib/registry.js'
 import { createResumeAgentService } from '../../lib/resumeAgentService.js'
 import { AgentStopError, createStopAgentService } from '../../lib/stopAgentService.js'
 import { createRetainExitedSession } from '../../lib/retainExitedSession.js'
-import { createAgentLifecycle, createPurgeRequest, createStopRequest, TOLD_NOT_ERASED, type LifecycleDeps } from './lifecycle.js'
+import { createAgentLifecycle, createPurgeRequest, createSavedHomeRequest, createStopRequest, TOLD_NOT_ERASED, type LifecycleDeps } from './lifecycle.js'
 import { IdentityReadUnavailable } from '../../engines/kit/identityScan.js'
 import { GUEST_HARNESS_REFUSAL } from '../guestPolicy.js'
 import { WORKSPACES_OFF, type WorkspacesPort } from '../api.js'
@@ -366,6 +366,85 @@ describe('agent_delete', () => {
     expect(await run({ agentId: 'a1' })).toStrictEqual({ error: error.code, detail: error.message, held: true, retryable: true })
     expect(await run({ agentId: 'a1' })).toStrictEqual({ deleted: true })
     expect(stop.mock.calls).toEqual([['a1'], ['a1']])
+  })
+})
+
+// An account taken off takes its stopped agents to System default (#5895): the accounts service asks for each record.
+describe('agent_saved_home', () => {
+  const WORK = '/home/ada/.harness/claude-profiles/work'
+  const saved = (over: Partial<RegisteredSession> = {}) => ({
+    agentId: 'a1', engine: 'claude', sessionId: 's1', claudeHome: WORK, transcriptPath: `${WORK}/projects/p/s1.jsonl`, ...over,
+  }) as RegisteredSession
+  const to = '/home/ada/.claude/projects/p/s1.jsonl'
+  function setup(record: RegisteredSession | null, { running = false, resuming = false } = {}) {
+    const records = new Map(record ? [[record.agentId, record]] : [])
+    const patched: object[] = []
+    const request = createSavedHomeRequest({
+      live: (id) => running && records.has(id) ? records.get(id) : undefined,
+      stopped: {
+        get: (id) => records.get(id) ?? null,
+        patch: (id, patch) => { patched.push(patch); records.set(id, { ...records.get(id)!, ...patch }); return true },
+        resumeReservedAt: () => resuming ? 1 : null,
+      },
+    })
+    return { records, patched, request }
+  }
+  let logged: string[] = []
+  afterEach(() => { logged = [] })
+  const quiet = () => vi.spyOn(console, 'log').mockImplementation((...line) => { logged.push(line.join(' ')) })
+
+  it('puts a stopped record on System default in its own conversation, and says so with no id or path', () => {
+    quiet()
+    const { records, patched, request } = setup(saved())
+    expect(request({ agentId: 'a1', home: WORK, transcriptPath: to })).toStrictEqual({ ok: true })
+    expect(records.get('a1')).toMatchObject({ claudeHome: null, transcriptPath: to, sessionId: 's1' })
+    expect(patched).toEqual([{ claudeHome: null, transcriptPath: to }])
+    expect(logged).toEqual(['[agents] stopped claude · to System default'])
+  })
+
+  it("moves a Codex record's own home, and one started by hand that names none, by where its conversation is", () => {
+    quiet()
+    const codex = setup(saved({ engine: 'codex', claudeHome: undefined, codexHome: '/c/2', transcriptPath: '/c/2/sessions/r.jsonl' }))
+    expect(codex.request({ agentId: 'a1', home: '/c/2', transcriptPath: '/c/sessions/r.jsonl' })).toStrictEqual({ ok: true })
+    expect(codex.patched).toEqual([{ codexHome: null, transcriptPath: '/c/sessions/r.jsonl' }])
+    const byHand = setup(saved({ claudeHome: null }))
+    expect(byHand.request({ agentId: 'a1', home: WORK, transcriptPath: to })).toStrictEqual({ ok: true })
+    expect(byHand.patched).toEqual([{ claudeHome: null, transcriptPath: to }])
+  })
+
+  // A command that arrives twice does its work once.
+  it('asked twice, writes once and answers the same', () => {
+    quiet()
+    const { patched, request } = setup(saved())
+    const ask = { agentId: 'a1', home: WORK, transcriptPath: to }
+    expect([request(ask), request(ask)]).toStrictEqual([{ ok: true }, { ok: true }])
+    expect(patched).toHaveLength(1)
+    expect(logged).toHaveLength(1)
+  })
+
+  it('refuses a record that runs, or is being resumed, one on another home, one that is none, and a request that is none', () => {
+    const ask = { agentId: 'a1', home: WORK, transcriptPath: to }
+    expect(setup(saved(), { running: true }).request(ask)).toStrictEqual({ error: 'RUNNING' })
+    expect(setup(saved(), { resuming: true }).request(ask)).toStrictEqual({ error: 'RUNNING' })
+    expect(setup(saved({ claudeHome: '/elsewhere' })).request(ask)).toStrictEqual({ error: 'NOT_ON_HOME' })
+    expect(setup(saved({ claudeHome: null, transcriptPath: '/elsewhere/projects/p/s1.jsonl' })).request(ask)).toStrictEqual({ error: 'NOT_ON_HOME' })
+    expect(setup(saved({ engine: 'gemini' } as never)).request(ask)).toStrictEqual({ error: 'NOT_FOUND' })
+    expect(setup(null).request(ask)).toStrictEqual({ error: 'NOT_FOUND' })
+    for (const bad of [{ ...ask, agentId: 1 }, { ...ask, home: 'relative' }, { ...ask, home: `/${'x'.repeat(4096)}` }, { ...ask, transcriptPath: 'p.jsonl' }, { ...ask, transcriptPath: undefined }]) {
+      expect(setup(saved()).request(bad)).toStrictEqual({ error: 'INVALID_REQUEST' })
+    }
+    // One with no conversation keeps none.
+    const none = setup(saved({ transcriptPath: null }))
+    expect(none.request({ ...ask, transcriptPath: null })).toStrictEqual({ ok: true })
+    expect(none.patched).toEqual([{ claudeHome: null, transcriptPath: null }])
+  })
+
+  it('says a record it could not read or write was not moved', () => {
+    const request = createSavedHomeRequest({
+      live: () => undefined,
+      stopped: { get: () => { throw new Error('unreadable') }, patch: () => true, resumeReservedAt: () => null },
+    })
+    expect(request({ agentId: 'a1', home: WORK, transcriptPath: to })).toStrictEqual({ error: 'NOT_SAVED' })
   })
 })
 

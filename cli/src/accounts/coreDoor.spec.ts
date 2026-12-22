@@ -130,6 +130,30 @@ describe("the sign-ins into an account's folder, ended", () => {
   })
 })
 
+// An account taken off takes its stopped agents to System default (#5895).
+describe("a stopped agent's record, onto System default", () => {
+  it('asks for that record alone, and says it was done', async () => {
+    const { core, request, close } = door({ ok: true })
+    expect(await core.toDefault('a1', '/fixture/work', '/fixture/.claude/projects/p/s.jsonl')).toBe('done')
+    expect(request.mock.calls).toEqual([['agent_saved_home', { agentId: 'a1', home: '/fixture/work', transcriptPath: '/fixture/.claude/projects/p/s.jsonl' }]])
+    expect(close).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([['RUNNING', 'running'], ['DELETE_IN_PROGRESS', 'running'], ['NOT_FOUND', 'gone'], ['NOT_ON_HOME', 'elsewhere']])(
+    'says %s as %s', async (error, said) => {
+      expect(await door({ error }).core.toDefault('a1', '/fixture/work', null)).toBe(said)
+    })
+
+  it.each<[string, Record<string, unknown> | Error, string]>([
+    ['refused for any other reason', { error: 'NOT_SAVED' }, 'NOT_SAVED'],
+    ['not answered in time', new AgentClientError('TIMEOUT', 'late'), 'TIMEOUT'],
+  ])('rejects when %s, and leaves no line open', async (_, reply, code) => {
+    const { core, close } = door(reply)
+    await expect(core.toDefault('a1', '/fixture/work', null)).rejects.toMatchObject({ code })
+    expect(close).toHaveBeenCalledTimes(1)
+  })
+})
+
 type Answer = Record<string, unknown> | 'silent' | 'broken'
 /** One line as the daemon has it. `ended`: closed by the door, not by the daemon. */
 interface Line { ended: boolean; push(type: string, agentId?: string): void; breaks(): void }

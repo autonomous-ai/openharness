@@ -60,6 +60,10 @@ export interface CoreDoor {
   endSignIn(id: string): Promise<void>
   /** How the last sign-in into the account [id]'s folder stands. Rejects when that can't be told. */
   signInStands(id: string): Promise<SignInStands>
+  /** Puts the stopped agent [agentId]'s record on System default, off the account folder [home], in its conversation at
+   *  [transcriptPath], which is in System default's folder already. `running`: it runs, or is coming back, now. `gone`: there is
+   *  no such record. `elsewhere`: it isn't on [home]. Rejects when the daemon can't be asked, or refused for another reason. */
+  toDefault(agentId: string, home: string, transcriptPath: string | null): Promise<'done' | 'running' | 'gone' | 'elsewhere'>
 }
 
 /** How long after it was not up yet the usage service is asked again: at a start it is up a moment after this one. */
@@ -98,6 +102,10 @@ const NOT_TAKEN = new Set<unknown>(['INVALID_INPUT', 'LOCAL_ONLY', 'UNSUPPORTED'
 
 const wait = (ms: number): Promise<void> => new Promise((resolve) => { setTimeout(resolve, ms) })
 const STANDS: ReadonlySet<SignInStands> = new Set(['none', 'running', 'done', 'ended', 'left'])
+/** What the core answers of a record it didn't move (core/agents/lifecycle.ts `createSavedHomeRequest`). */
+const NOT_MOVED = new Map<unknown, 'running' | 'gone' | 'elsewhere'>([
+  ['RUNNING', 'running'], ['DELETE_IN_PROGRESS', 'running'], ['NOT_FOUND', 'gone'], ['NOT_ON_HOME', 'elsewhere'],
+])
 const refusal = (error: unknown, message: string) => new AgentClientError(typeof error === 'string' ? error : 'INVALID_REPLY', message)
 
 /** [work], or the end of [signal] if that comes first. Nothing is left on the signal. */
@@ -362,6 +370,13 @@ export function createCoreDoor(connect: (asked?: Asked) => Promise<Daemon> = (as
       if (error === 'ACCOUNT_NOT_FOUND') return 'none'
       if (!STANDS.has(state as SignInStands)) throw refusal(error, 'Harness did not say how the sign-in stands.')
       return state as SignInStands
+    },
+    async toDefault(agentId, home, transcriptPath) {
+      const { ok, error } = await ask('agent_saved_home', { agentId, home, transcriptPath })
+      if (ok === true) return 'done'
+      const not = NOT_MOVED.get(error)
+      if (!not) throw refusal(error, 'Harness did not move the stopped agent.')
+      return not
     },
   }
 }
