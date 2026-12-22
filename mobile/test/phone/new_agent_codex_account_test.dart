@@ -212,4 +212,46 @@ void main() {
       await close(tester, app);
     });
   }
+  Future<Json?> start(WidgetTester tester, EdgeConn conn) async {
+    await tapInView(tester, find.text('Start'));
+    await frames(tester, count: 20);
+    return conn.payloads['agent_create']?.single;
+  }
+
+  testWidgets('a named account starts in its folder', (tester) async {
+    final (:app, :conn) = await openNew(tester);
+    await openAccounts(tester);
+    await tapInView(tester, find.text('Work', findRichText: true).last);
+    await frames(tester);
+    expect((await start(tester, conn))!['codexHome'], '/made/up/work');
+    await close(tester, app);
+  });
+
+  testWidgets('System default picked starts on it, not on the account new '
+      'agents start on', (tester) async {
+    computer.newAgents = 'work';
+    final (:app, :conn) = await openNew(tester);
+    expect(accountRow(tester).value, 'Work');
+    await openAccounts(tester);
+    expect(choice(tester, 'Work').state, '✓');
+    await tapInView(tester, find.text('System default', findRichText: true));
+    await frames(tester);
+    expect(accountRow(tester).value, 'System default');
+    final created = await start(tester, conn);
+    expect(created!.keys, isNot(contains('codexHome')));
+    expect(
+      conn.payloads['accounts_list']!.where((p) => p['newAgents'] == true),
+      isEmpty,
+    );
+    await close(tester, app);
+  });
+
+  testWidgets('with no pick, the row names the account new agents start on, '
+      'and the agent starts on it', (tester) async {
+    computer.newAgents = 'work';
+    final (:app, :conn) = await openNew(tester);
+    expect(accountRow(tester).value, 'Work');
+    expect((await start(tester, conn))!['codexHome'], '/made/up/work');
+    await close(tester, app);
+  });
 }
