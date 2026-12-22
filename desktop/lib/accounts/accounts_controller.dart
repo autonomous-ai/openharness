@@ -837,6 +837,8 @@ class AccountsController extends ChangeNotifier {
   /// the list on its way is answered.
   void _readConnected(String machineId) {
     if (!hasListeners || !_canAsk(machineId)) return;
+    // Its Harness has no accounts, so nothing would be asked and no minute starts: [machineConnected] reads it anew.
+    if (_machines[machineId]?.status == AccountsStatus.unsupported) return;
     final connect = _connects.putIfAbsent(machineId, _Connect.new)
       ..waitsNoMore();
     if (_inSight?.value == false) {
@@ -868,9 +870,8 @@ class AccountsController extends ChangeNotifier {
     unawaited(
       reading.whenComplete(() {
         connect.reading = null;
-        if (connect.again && identical(_connects[machineId], connect)) {
-          _readConnected(machineId);
-        }
+        // [again] is cleared when the computer goes or is forgotten.
+        if (connect.again) _readConnected(machineId);
       }),
     );
   }

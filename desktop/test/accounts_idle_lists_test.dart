@@ -184,4 +184,23 @@ void main() {
     expect(idle.gaps, atMostOncePerMinute);
     expect(idle.plain.length, lessThanOrEqualTo(11));
   });
+
+  idle(
+    'back in front on a computer that cannot list accounts starts no minute: its update is read as it reconnects',
+    (idle) {
+      idle.reply = {'error': 'UNSUPPORTED'};
+      idle.connects();
+      idle.async.elapse(const Duration(minutes: 5));
+      idle.foreground.value = false;
+      idle.foreground.value = true;
+      idle.async.elapse(const Duration(seconds: 20));
+      idle.reply = _list();
+      idle.connects();
+      idle.async.elapse(const Duration(minutes: 2));
+      expect(idle.plain, [
+        Duration.zero,
+        const Duration(minutes: 5, seconds: 20),
+      ]);
+    },
+  );
 }
