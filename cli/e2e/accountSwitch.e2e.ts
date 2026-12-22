@@ -426,7 +426,8 @@ describe.each<HomeEngine>(['claude', 'codex'])('%s: an account removed, with an 
 })
 
 describe('claude: a home that is no longer listed (#5895)', () => {
-  it('its folder gone, as a removed account\'s is: a stopped agent resumes on System default in the same conversation', async () => {
+  // Remove keeps the folder: one is gone once it is taken away (#5896), or by hand.
+  it('its folder gone: a stopped agent resumes on System default in the same conversation', async () => {
     const standard = await on!.systemDefault('claude'), a = await on!.account('claude'), agent = await AccountAgent.begin(on!, a)
     const { client } = on!, from = on!.d.log().length
     expect((await client.request('agent_delete', { agentId: agent.id }, 60_000)).error).toBeUndefined()

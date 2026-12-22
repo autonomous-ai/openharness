@@ -682,7 +682,8 @@ describe('listedHomeOr', () => {
     expect([listedHomeOr('claude', null), listedHomeOr('codex', null)]).toEqual([null, null])
   })
 
-  it("is null for a folder of Harness's own that is gone, as a removed account's is", () => {
+  // Remove keeps the folder: one is gone once it is taken away (#5896), or by hand.
+  it("is null for a folder of Harness's own that is gone", () => {
     const made = join(harnessPath('claude-profiles', join(root, 'home')), 'gone')
     expect(listedHomeOr('claude', made, { home: join(root, 'home') })).toBeNull()
     mkdirSync(made, { recursive: true })
