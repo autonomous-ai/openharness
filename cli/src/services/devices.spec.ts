@@ -433,7 +433,20 @@ vi.mock('../cable/hosts/folderWatch.js', () => ({
   },
 }))
 
-const { startDevices } = await import('./devices.js')
+const { startDevices: startDevicesHere } = await import('./devices.js')
+/** The devices, stopped once the spec that started them ends, as the process stops them, however the spec started them.
+ *  Left running on the real clock, their timers fire in later specs: the 30 s look of an agent a hook told of read the
+ *  process table in the middle of another spec's count of it (#5938), and a dial left attached keeps its 60 s scan. The
+ *  spec's own stop and this one are one stop. */
+const startDevices: typeof startDevicesHere = (core, ports, deps) => {
+  const requests = startDevicesHere(core, ports, deps)
+  const port = ports.devices!
+  const stop = port.stop.bind(port)
+  let stopping: Promise<void> | undefined
+  port.stop = () => (stopping ??= stop())
+  onTestFinished(() => port.stop())
+  return requests
+}
 
 type ProcessRow = { pid: number; ppid: number; tty?: string; executable: string }
 /** The hook's caller (4242) in a shell on a pseudo-terminal that [maker] made, a process on no terminal: whose pane
@@ -965,9 +978,6 @@ function start(over: { core?: CoreApi; faults?: string[]; cableDisabled?: boolea
     dialogs: over.dialogs,
   })
   const port = ports.devices as DevicesPort
-  // Stopped once the spec ends, as the process stops them: a dial left attached on real timers keeps its 60 s scan, which
-  // would count in a later spec's scans.
-  onTestFinished(() => port.stop())
   return { core, ports, port, requests, onExit, gone, connected, orcaHomes }
 }
 

@@ -157,6 +157,8 @@ describe('where the next switch would go', () => {
   it.each<[string, Json | (() => Promise<Json>), unknown]>([
     ['an account', { labels: true, after: 'Work', next: { label: 'Personal', email: EMAIL }, firstReset: null }, { to: 'Personal', firstReset: null }],
     ['none, with the first reset', { labels: true, after: 'Work', next: null, firstReset: { label: 'Work', until: RESET } }, { to: null, firstReset: RESET }],
+    ['none, the others paused', { labels: true, after: 'Work', next: null, firstReset: null, paused: true }, { to: null, firstReset: null, paused: true }],
+    ['none, paused by what is not true', { labels: true, after: 'Work', next: null, firstReset: null, paused: 'yes' }, { to: null, firstReset: null }],
     ['an email, and a reset that is no time', { labels: true, next: { label: EMAIL }, firstReset: { label: 'Work', until: 'soon' } }, { to: null, firstReset: null }],
     ['an older Harness', { error: 'UNSUPPORTED' }, null],
     ['a line that closed', async () => { throw new Error(EMAIL) }, null],

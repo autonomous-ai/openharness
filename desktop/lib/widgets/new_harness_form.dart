@@ -2773,7 +2773,8 @@ class NewHarnessFormState extends State<NewHarnessForm> {
               : null
         : !option.enabled && !refused
         ? option.why
-        : null;
+        // An account the person paused is picked as any other, and says so where another says why it can't be (#5904).
+        : option.profile?.note;
     return Semantics(
       key: ValueKey('new-harness-option-${option.id}'),
       selected: highlighted,

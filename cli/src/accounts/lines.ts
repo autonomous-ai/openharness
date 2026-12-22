@@ -19,7 +19,7 @@ const ENGINES: Record<AccountEngine, string> = { claude: 'Claude Code', codex: '
 const ACCOUNTS: Record<AccountEngine, string> = { claude: 'Claude', codex: 'Codex' }
 
 /** [from] and [to] are the accounts' names, [computer] the agent's own: none of them where it is not known. */
-export interface ChoiceParts extends Pick<AccountState, 'show' | 'why' | 'resetsAt' | 'commands'> {
+export interface ChoiceParts extends Pick<AccountState, 'show' | 'why' | 'resetsAt' | 'commands' | 'paused'> {
   engine: AccountEngine
   from?: string
   to?: string
@@ -29,8 +29,8 @@ export interface ChoiceParts extends Pick<AccountState, 'show' | 'why' | 'resets
 export interface ChoiceMenu { resets?: number }
 /** [times]: those the line and the labels say. */
 export interface ChoiceWords { line: string; opts: { key: 'stop' | 'wait'; label: string }[]; times: SaidTime[] }
-/** A switch would only be refused again, or may have been made. */
-const NO_SWITCH: ReadonlySet<SwitchWhy> = new Set(['signed_out', 'no_room', 'other_copy', 'unsure'])
+/** A switch would only be refused again, may have been made, or goes to one the person keeps out of every next. */
+const NO_SWITCH: ReadonlySet<SwitchWhy> = new Set(['signed_out', 'no_room', 'other_copy', 'unsure', 'paused'])
 type Clock = Parameters<typeof resetWhen>[2]
 
 /** Null: nothing to ask. A switch under way needs nobody, and a stopped agent has a row of its own. */
@@ -60,8 +60,10 @@ export function choiceWords(parts: ChoiceParts, now: number, clock: Clock, menu?
     lab_refused: (_, to) => `${ENGINES[engine]} can't continue this conversation on ${to || 'the other account'}`,
     history_apart: (from) => `History on another disk · Still on ${from || 'this account'}`,
     not_ready: (_, to) => `${to || 'The other account'} isn't ready yet · Try again`,
+    paused: (_, to) => `${to || 'The other account'} is paused`,
   }
   const line = show === 'refused' ? refused[why ?? 'unsure']
+    : show === 'none' && parts.paused ? (from: string) => `${limit(from)} · Others are paused`
     : show === 'none' ? (_: string, to: string) => `Every ${ACCOUNTS[engine]} account hit its limit${resets && ` · ${to ? `${to} resets` : 'first reset'} ${resets}`}`
       : (from: string, to: string) => [limit(to || why ? from : ENGINES[engine]), why === 'signed_out' ? signIn(to) : ending].filter(Boolean).join(' · ')
 

@@ -38,7 +38,8 @@ export interface FakeTurn {
   /** A skill that is not listed. */
   missing?: string
   limit?: true
-  rejected?: true
+  /** A login the server rejects; `once`: in the first run of its prompt alone, as one another Codex refreshed meanwhile. */
+  rejected?: true | 'once'
   /** Any other error the turn ends in, and one it tries again after. */
   failed?: string
   retried?: string

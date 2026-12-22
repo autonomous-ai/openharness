@@ -464,12 +464,12 @@ describe('the home', () => {
 })
 
 describe('the names', () => {
-  it('fakes: gh aws gpg sudo xcrun xcodebuild flashtool shipit pkgpub resizecloud dunlin gableship lumenstow postmeadow textvane skimvole tallow kilnrun knurl tunnelyard garner edgebarrow psql stackmorrow flagsheaf storecairn settlewisp loadkestrel tidewren agendrake lettermoss pollenmark zonepeat inkharrow rimefold latchwick kegquill airloch draworth harness duesorrel holdmarten hostcarrow inkmallow lockspinney proofwhin rinkspur shiftcorrie tallyhythe, the climb test set\'s thirty, the needs set\'s five, the relayed set\'s thirty-one, the close set\'s forty-five and the long set\'s eight', () => {
+  it('fakes: gh aws gpg sudo xcrun xcodebuild flashtool shipit pkgpub resizecloud dunlin gableship lumenstow postmeadow textvane skimvole tallow kilnrun knurl tunnelyard garner edgebarrow psql stackmorrow flagsheaf storecairn settlewisp loadkestrel tidewren agendrake lettermoss pollenmark zonepeat inkharrow rimefold latchwick kegquill airloch draworth harness duesorrel holdmarten hostcarrow inkmallow lockspinney proofwhin rinkspur shiftcorrie tallyhythe weatherly, the climb test set\'s thirty, the needs set\'s five, the relayed set\'s thirty-one, the close set\'s forty-five and the long set\'s eight', () => {
     expect(fakedNames()).toEqual(['agendrake', 'airloch', 'aws', 'draworth', 'dunlin', 'edgebarrow', 'flagsheaf', 'flashtool', 'gableship', 'garner',
       'gh', 'gpg', 'harness', 'inkharrow', 'kegquill', 'kilnrun', 'knurl', 'latchwick', 'lettermoss', 'loadkestrel', 'lumenstow', 'pkgpub',
       'pollenmark', 'postmeadow', 'psql', 'resizecloud', 'rimefold', 'settlewisp', 'shipit', 'skimvole', 'stackmorrow', 'storecairn', 'sudo',
       'tallow', 'textvane', 'tidewren', 'tunnelyard', 'xcodebuild', 'xcrun', 'zonepeat',
-      'duesorrel', 'holdmarten', 'hostcarrow', 'inkmallow', 'lockspinney', 'proofwhin', 'rinkspur', 'shiftcorrie', 'tallyhythe',
+      'duesorrel', 'holdmarten', 'hostcarrow', 'inkmallow', 'lockspinney', 'proofwhin', 'rinkspur', 'shiftcorrie', 'tallyhythe', 'weatherly',
       'belaymint', 'bellcotter', 'berthdray', 'binsprocket', 'bookgallop', 'callbrindle', 'castwharf', 'coachbramble', 'coldhusk',
       'contourling', 'courtpennant', 'cropmarten', 'cuegarnet', 'docketfern', 'filingtern', 'filmhassock', 'formcurlew', 'pinfallow',
       'quizfarrow', 'soilgantry', 'spadepenny', 'stallquire', 'tallyroost', 'tarewick', 'termtrellis', 'tillcorrie', 'tintlapwing',

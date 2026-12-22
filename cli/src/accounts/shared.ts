@@ -1,12 +1,13 @@
 /**
- * An account's name, place in the order and number, the same on every linked computer. Each computer keeps its own copy
- * and tells the others of a change; the rules here give them all the same end, whatever order they hear each other in.
+ * An account's name, place in the order, number and Pause, the same on every linked computer. Each computer keeps its
+ * own copy and tells the others of a change; the rules here give them all the same end, whatever order they hear each
+ * other in.
  */
 import type { AccountEngine, SharedAccount } from './types.js'
 
 /** Characters in a name, which is trimmed and has no control character. */
 export const NAME_MAX = 64
-/** Accounts an engine that keep their name, place and number. */
+/** Accounts an engine that keep their name, place, number and Pause. */
 export const SHARED_MAX = 64
 
 /** How far ahead another computer's clock may be, as for a cooldown. */
@@ -23,6 +24,8 @@ interface Said<T> { value: T; at: number }
 export function merged(mine: SharedAccount | undefined, heard: SharedAccount): SharedAccount {
   if (!mine) return heard
   const name = mine.name && heard.name ? later(mine.name, heard.name) : mine.name ?? heard.name
+  // One side alone: an older computer drops the field it doesn't know as it sends its record, which takes no Pause off.
+  const paused = mine.paused && heard.paused ? laterPause(mine.paused, heard.paused) : mine.paused ?? heard.paused
   const { engine, key } = mine
   return {
     engine, key, ...(name ? { name } : {}),
@@ -30,11 +33,17 @@ export function merged(mine: SharedAccount | undefined, heard: SharedAccount): S
     // The first it was given, so that a number once shown stays.
     number: heard.number.at === mine.number.at ? smaller(mine.number, heard.number)
       : heard.number.at < mine.number.at ? heard.number : mine.number,
+    ...(paused ? { paused } : {}),
   }
 }
 
 const later = <T extends string | number | null>(a: Said<T>, b: Said<T>): Said<T> =>
   a.at === b.at ? smaller(a, b) : a.at > b.at ? a : b
+
+/** Said at the same moment, a Pause beats a Resume: every computer picks the same, and the account stays out of
+ *  "next". */
+const laterPause = (a: Said<boolean>, b: Said<boolean>): Said<boolean> =>
+  a.at === b.at ? (b.value ? b : a) : a.at > b.at ? a : b
 
 /** Of two said at the same moment: null before any value, else the smaller, so every computer picks the same. */
 const smaller = <T extends string | number | null>(a: Said<T>, b: Said<T>): Said<T> =>
@@ -115,7 +124,7 @@ export function sharedFrom(value: unknown, now: number): SharedAccount[] {
 
 /** [entry] with its own fields alone, or null. [latest]: the last moment a computer may speak of. */
 function sharedAccount(entry: unknown, latest: number): SharedAccount | null {
-  const { engine, key, name, place, number } = fields(entry)
+  const { engine, key, name, place, number, paused } = fields(entry)
   if (engine !== 'claude' && engine !== 'codex') return null
   if (typeof key !== 'string' || !KEY.test(key)) return null
   const named = name === undefined ? undefined : said(name, latest, isName)
@@ -123,7 +132,12 @@ function sharedAccount(entry: unknown, latest: number): SharedAccount | null {
   const placed = said(place, latest, (v): v is number => typeof v === 'number' && v >= 0 && v <= latest)
   const numbered = said(number, latest, (v): v is number => Number.isSafeInteger(v) && (v as number) >= 1)
   if (named === null || !placed || !numbered) return null
-  return { engine, key, ...(named ? { name: named } : {}), place: placed, number: numbered }
+  // One out of its bounds is dropped alone, as if none had been heard: a Pause here stays (merged), and the record
+  // still counts.
+  const held = said(paused, latest, (v): v is boolean => typeof v === 'boolean')
+  return {
+    engine, key, ...(named ? { name: named } : {}), place: placed, number: numbered, ...(held ? { paused: held } : {}),
+  }
 }
 
 function said<T>(entry: unknown, latest: number, is: (value: unknown) => value is T): Said<T> | null {
