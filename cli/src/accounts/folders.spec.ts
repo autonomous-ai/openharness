@@ -524,6 +524,55 @@ describe('at a start, what an earlier release left (#5896)', () => {
     })
   })
 
+  // Off the list, the core would resume a stopped agent whose conversation could not be carried on System default, where
+  // that conversation is not (#5896): at a start, which nobody asked for, the folder waits for it.
+  describe("a folder of the person's a stopped agent stays on, its conversation not carried, stays on the list as it is, and leaves it at a start once none stays", () => {
+    /** One stopped agent on [folder], whose conversation the first start can't carry and the second moves. */
+    function staysOnce(folder: string) {
+      let all = [row({ agentId: 'stays', claudeHome: folder, active: false })], starts = 0
+      const leave = async (): Promise<{ stays: Stays[] }> => {
+        if (starts++ === 0) return { stays: [{ agentId: 'stays', why: 'history_apart', files: [] }] }
+        all = []
+        return { stays: [] }
+      }
+      return { rows: async () => all, leave }
+    }
+    /** The lists, each unlink noted. */
+    function noted() {
+      const unlinked: string[] = []
+      return { unlinked, lists: { link, unlink: (engine: AccountEngine, path: string) => { unlinked.push(path); return unlink(engine, path) } } }
+    }
+
+    it('one on the list', async () => {
+      const { account, folder, left } = await linkedTheirs('claude'), before = contents(folder), records = store.list('claude')
+      const { rows, leave } = staysOnce(folder), { unlinked, lists } = noted()
+      logged = []
+      await folders({ lists }).finishRemovals(rows, leave)
+      expect([contents(folder), listed('claude', account.home), unlinked]).toEqual([before, true, []])
+      expect([store.list('claude'), store.removedFolders()]).toEqual([records, []])
+      expect(logged).toEqual(["[accounts] claude folder of the person's · still on the list · agents stay 1"])
+      logged = []
+      await folders({ lists }).finishRemovals(rows, leave)
+      expect([contents(folder), listed('claude', account.home), unlinked]).toEqual([left, false, [account.home]])
+      expect(logged).toEqual(["[accounts] claude folder of the person's · off the list"])
+    })
+
+    it('one removed, its path still listed', async () => {
+      const { account, folder, left } = await linkedTheirs('claude'), before = contents(folder)
+      await store.remove(account.id)
+      const removed = store.removedFolders()
+      const { rows, leave } = staysOnce(folder), { unlinked, lists } = noted()
+      logged = []
+      await folders({ lists }).finishRemovals(rows, leave)
+      expect([contents(folder), listed('claude', account.home), unlinked, store.removedFolders()]).toEqual([before, true, [], removed])
+      expect(logged).toEqual(["[accounts] claude folder of the person's · still on the list · agents stay 1"])
+      logged = []
+      await folders({ lists }).finishRemovals(rows, leave)
+      expect([contents(folder), listed('claude', account.home), unlinked]).toEqual([left, false, [account.home]])
+      expect(logged).toEqual(['[accounts] claude old removals finished · 1 · kept 0'])
+    })
+  })
+
   it("a folder of the person's whose links can't be taken stays on the list as it was, said by its kind", async () => {
     const { account, folder } = await linkedTheirs('claude'), before = contents(folder)
     logged = []
