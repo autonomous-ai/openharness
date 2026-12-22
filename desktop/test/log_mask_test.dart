@@ -7,7 +7,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/core/crash_log.dart';
 import 'package:harness/core/models.dart' show ConnectionStatus;
 import 'package:harness/logging/app_log.dart';
+import 'package:harness/logging/cli_log.dart';
+import 'package:harness/logging/cli_transcript.dart';
 import 'package:harness/logging/log_file.dart';
+import 'package:harness/logging/redact.dart' show summariseForLog;
 import 'package:harness/ws/ws_conn.dart';
 
 import 'ws_conn_test.dart' show FakeHub;
@@ -201,6 +204,26 @@ void main() {
       'token <redacted>\n'
       'key=<redacted> then\n'
       '${kept.join('\n')}\n',
+    );
+  });
+
+  // A frame's line and a CLI's output line are cut to a length before the file
+  // masks them, and a cut through a token keeps fewer characters than the
+  // token rule needs.
+  test('a token a clip cuts leaves none of itself', () async {
+    final previous = cliLog;
+    cliLog = FileCliLog(file);
+    addTearDown(() => cliLog = previous);
+
+    file.append('← x ${summariseForLog({'requestId': _code}, maxLength: 30)}');
+    await logProcessRun(
+      'harness x --json',
+      () async => ProcessResult(1, 0, '${'word ' * 96}$_code', ''),
+    );
+
+    expect(
+      file.currentFile.readAsStringSync(),
+      isNot(contains(_code.substring(0, 12))),
     );
   });
 

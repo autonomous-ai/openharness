@@ -198,6 +198,19 @@ void main() {
     );
   });
 
+  // A frame's line and each value in it are cut to a length before the file
+  // masks them, and a cut through a token keeps fewer characters than the
+  // token rule needs.
+  test('a token a clip cuts leaves none of itself', () {
+    file.append('← x ${summariseForLog({'error': '${'word ' * 20}$_code'})}');
+    file.append('← x ${summariseForLog({'requestId': _code}, maxLength: 30)}');
+
+    expect(
+      file.currentFile.readAsStringSync(),
+      isNot(contains(_code.substring(0, 12))),
+    );
+  });
+
   test('errors.log keeps no code either', () {
     final errors = File('${dir.path}/errors.log');
     CrashLog.testFile = errors;
