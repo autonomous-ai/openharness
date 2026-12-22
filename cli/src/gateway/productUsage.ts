@@ -117,8 +117,9 @@ export interface ProductUsageDeps {
   uuid?(): string
   /** In [0, 1): when reports go. A seam for tests. */
   random?(): number
-  /** Whether Claude Code or Codex has a credential here: true, false, or null when this computer cannot say. */
-  engineSignedIn?(engine: 'claude' | 'codex'): Promise<boolean | null>
+  /** Whether Claude Code or Codex has a credential here: true, false, or null when this computer cannot say.
+   *  [statusEndedByHarness] is told of its status run that Harness ended past its bound (lib/engineAccount.ts). */
+  engineSignedIn?(engine: 'claude' | 'codex', statusEndedByHarness: () => void): Promise<boolean | null>
   /** Test seam for a slow or unavailable disk; never called from an event observer. */
   write?(file: string, value: string): Promise<void>
   /** The devices' dial-usage.json, read at each tick once sharing is on; without it, nothing of the dial is read. */
@@ -128,8 +129,8 @@ export interface ProductUsageDeps {
 /** Presence only (lib/engineAccount.ts: a credential file stat'ed or parsed for a token, a Keychain item looked up
  *  without its secret), in this process's own environment: the gateway starts no login shell for it, so a key only
  *  a shell profile exports reads as signed out to a daemon launchd or systemd started. No folder is scanned. */
-const engineSignedIn = async (engine: 'claude' | 'codex'): Promise<boolean | null> =>
-  (await engineAccount(engine, { env: { ...loginShellEnvironment(), ...process.env }, lastUsed: false })).signedIn
+const engineSignedIn = async (engine: 'claude' | 'codex', statusEndedByHarness: () => void): Promise<boolean | null> =>
+  (await engineAccount(engine, { env: { ...loginShellEnvironment(), ...process.env }, lastUsed: false, statusEndedByHarness })).signedIn
 
 /** Another queue file in [file]'s folder, where start.ts keeps one per machine id, written since [file] (a missing one
  *  is the oldest). One set aside as unreadable counts, [file]'s own too: it read as missing, though it was there. */
@@ -530,7 +531,9 @@ export function createProductUsage(deps: ProductUsageDeps) {
       if (!enabled || stopped || state !== owner) return
       add(`first_launch_${name}_${signedIn === true ? 'signed_in' : signedIn === false ? 'signed_out' : 'unknown'}`, day)
     }
-    void Promise.resolve().then(() => (deps.engineSignedIn ?? engineSignedIn)(name)).then(counted, () => counted(null))
+    // A status run Harness ended (#5995) ends a minute after the answer at the earliest: counted on the day it ends.
+    const statusEnded = (): void => { if (enabled && !stopped) add('account_status_codex_ended_by_harness') }
+    void Promise.resolve().then(() => (deps.engineSignedIn ?? engineSignedIn)(name, statusEnded)).then(counted, () => counted(null))
   }
 
   return {
