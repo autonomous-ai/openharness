@@ -310,8 +310,8 @@ class AccountSignIn extends ChangeNotifier {
   Future<void> start(); Future<void> openPage(); Future<void> copyLink(); Future<void> submitCode(String code);
   Future<void> cancel(); void letGo(); @override void dispose();
 }
-/// What a Codex System default sign-in says when this phone can't catch its redirect (decision 2).
-const kNotCaughtHere = "Couldn't sign in to Codex from this phone. Try again.";
+/// How a Codex System default sign-in fails when this phone can't catch its redirect (decision 2).
+const kNotCaught = 'NOT_CAUGHT';
 ```
 
 What differs from the Desktop's, and only this:
@@ -326,7 +326,7 @@ What differs from the Desktop's, and only this:
    - no look is sent while the page is open (`browser`, `code`); looks resume once a callback or a code is sent;
    - a look answered `starting`, or a second `page`, after a page was shown ends it as `SIGN_IN_EXPIRED`, with one
      cancel (which ends the login the look started);
-   - a Codex page that can't be caught fails at once (`_giveUp('NOT_CAUGHT', line: kNotCaughtHere)`: one cancel), and
+   - a Codex page that can't be caught fails at once (`_giveUp(kNotCaught)`: one cancel), and
      `offersLink`/`copyLink` offer nothing for Codex; Claude Code takes the code way as an account does.
 4. **Operation id** `phone-<32 hex>` (`Random.secure`).
 5. **Logs** as the Desktop's, through `logToken`: `sign-in · <engine> · <step>`, `· page refused · <reason>`,
@@ -354,7 +354,7 @@ What differs from the Desktop's, and only this:
       payload with `cancel: true`.
     - `test('a second page after its page ends it as expired, with one cancel')`.
     - `test("Codex's page that can't be caught asks for no device")`: `listen` answers null → `step == failed`,
-      `failure == kNotCaughtHere`, no payload has `device`, one payload has `cancel: true`; with a catcher, `offersLink`
+      `failure == 'NOT_CAUGHT'`, no payload has `device`, one payload has `cancel: true`; with a catcher, `offersLink`
       is false in `browser`.
   - `test('a page that may come from a newer Harness fails as PAGE_NEWER')` (a Claude page with another `client_id`:
     `failure == 'PAGE_NEWER'`, nothing opened, one cancel).
@@ -470,7 +470,8 @@ A port of `desktop/lib/settings/sections/accounts/sign_in_panel.dart` on `phoneS
   | `UNAVAILABLE` | `Mac Studio isn't reachable.` |
   | `INVALID_REQUEST`, `UNSUPPORTED`, `UNKNOWN_TYPE`, `E2EE_REQUIRED` | `Update Harness on Mac Studio.` |
   | `PAGE_NEWER` | `Update Harness on this phone.` |
-  | a line with a space (the engine's own, a refused page's, `kNotCaughtHere`) | as it is |
+  | `NOT_CAUGHT` (Codex) | `Couldn't sign in to Codex from this phone. Sign in on Mac Studio.` |
+  | a line with a space (the engine's own, a refused page's) | as it is |
   | any other | `The sign-in ended on Mac Studio.` |
 
 - Leaving by the veil, a drag or Android's back is Cancel (the sheet's `dispose` disposes the sign-in, which cancels
@@ -486,7 +487,8 @@ A port of `desktop/lib/settings/sections/accounts/sign_in_panel.dart` on `phoneS
   `device: the code, its Copy, and Open page`;
   `a browser that does not open says so`;
   `finishing: Close leaves it to the computer` (no cancel sent);
-  `failed: each code's line, and Try again but for a removed account` (the table above);
+  `failed: each code's line, and Try again but where a second try ends the same` (the table above; none for
+  `ACCOUNT_NOT_FOUND`, `PAGE_NEWER`, `NOT_CAUGHT`);
   `done closes the sheet, answering true`;
   `the veil and back are Cancel, once` (Review Focus 4);
   `it holds at every text size on every phone` (Review Focus 5: `phones` × `textScales` of
@@ -808,6 +810,8 @@ The leader's answers on #5897 to the draft's questions, each the first option:
 1. System default's sign-in sends no look while its page is open; a look answering `starting`, or a second page, ends
    it as expired with one cancel (Task 4).
 2. Codex System default with no caught redirect: `Couldn't sign in to Codex from this phone. Try again.` (Task 4).
+   The PO's wording on #5942 replaced it: `Couldn't sign in to Codex from this phone. Sign in on <computer>.`, with
+   Close alone.
 3. The limit card's Sign in is the Desktop's: it opens Accounts at that computer, and starts a sign-in only for an
    account another computer has (Task 10).
 4. No measures in this pull request; recorded as found, not done, for both apps in its body.

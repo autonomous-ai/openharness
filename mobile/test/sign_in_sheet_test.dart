@@ -355,7 +355,7 @@ void main() {
   });
 
   testWidgets(
-    'failed: each code\'s line, and Try again but for a removed account',
+    'failed: each code\'s line, and Try again but where a second try ends the same',
     (tester) async {
       Future<void> fails(
         Map<String, dynamic> refusal,

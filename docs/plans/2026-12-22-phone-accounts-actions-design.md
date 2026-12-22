@@ -103,8 +103,8 @@ alone (System default has no account id), and everything else is the same. The o
 catch go. While its page is open the phone asks nothing (the daemon starts a new login when asked about one it no
 longer has); a look that answers `starting`, or a second page, ends it as expired with one cancel. Codex's one-time
 code needs an account, so when the phone can't catch the redirect for Codex's System default it says `Couldn't sign
-in to Codex from this phone. Sign in on <computer>.` with Close alone: a second try from the phone ends the same. The sheet is titled `Sign in to System default · <computer>`, as the
-Accounts row names it.
+in to Codex from this phone. Sign in on <computer>.` with Close alone: a second try from the phone ends the same. The
+sheet is titled `Sign in to System default · <computer>`, as the Accounts row names it.
 
 A pane's own browser sign-in (`browser_callback`) uses the same catcher, so its redirect too is taken only with the
 page's `state`.
