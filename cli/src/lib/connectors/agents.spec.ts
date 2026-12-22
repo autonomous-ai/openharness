@@ -2,7 +2,7 @@
  * The MCP shim agents run, written into the vault's private folder: in a throwaway home, never ~/.claude or ~/.codex.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { SYNC_WAIT_MS } from '../../core/connectorsLink.js'
@@ -24,15 +24,18 @@ vi.mock('node:fs', async original => {
   }
 })
 
-// Pass-through, recording each Codex listing and whether the vault's lock was held when it was taken.
-const listing = vi.hoisted(() => ({ calls: 0, underLock: [] as boolean[], root: '' }))
+// Pass-through, recording each Codex listing and whether the vault's lock was held when it was taken; [listed] runs as one
+// has been read.
+const listing = vi.hoisted(() => ({ calls: 0, underLock: [] as boolean[], root: '', listed: () => {} }))
 vi.mock('../codexProfiles.js', async original => {
   const actual = await original<typeof import('../codexProfiles.js')>()
   return { ...actual,
-    listCodexProfiles: (...args: Parameters<typeof actual.listCodexProfiles>) => {
+    listCodexProfiles: async (...args: Parameters<typeof actual.listCodexProfiles>) => {
       listing.calls++
       listing.underLock.push(existsSync(join(listing.root, '.lock')))
-      return actual.listCodexProfiles(...args)
+      const found = await actual.listCodexProfiles(...args)
+      listing.listed()
+      return found
     },
   }
 })
@@ -111,6 +114,7 @@ beforeEach(() => {
   listing.calls = 0
   listing.underLock = []
   listing.root = vault.root
+  listing.listed = () => {}
   resetProfileCache()
   resetDiscoveryForTests()
 })
@@ -264,6 +268,7 @@ describe('connections on a cut-off Codex listing', () => {
     fsGate.release()
     expect(await launched).toEqual(['linear'])
     expect(vi.mocked(locked).mock.calls.at(-1)![2]).toBe(2_500)
+    mkdirSync(join(home, '.claude-work'))
     await syncProfileHome(vault, 'claude', join(home, '.claude-work'), env)
     expect(vi.mocked(locked).mock.calls.at(-1)![2]).toBe(3_000)
   })
@@ -277,6 +282,32 @@ describe('connections on a cut-off Codex listing', () => {
     fsGate.hold = null
     fsGate.release()
     expect(await settled(syncProfileHome(vault, 'codex', profile, env))).toEqual(['linear'])
+  })
+})
+
+// A Remove deletes an account's folder (accounts/folders.ts): a launch's sync at the same time must not make it again, as
+// the folder of no account (#5896).
+describe('a profile home that is not there', () => {
+  const line = (engine: string) => `[connections] ${engine} profile home not there · nothing written`
+
+  it("claude: a launch's sync makes nothing, records nothing, and says so naming no path", async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const folder = join(home, '.claude-gone')
+    expect(await syncProfileHome(vault, 'claude', folder, env)).toEqual([])
+    expect([existsSync(folder), Object.keys(vault.file('projections.json'))]).toEqual([false, []])
+    expect(warn.mock.calls).toEqual([[line('claude')]])
+  })
+
+  it('codex: one deleted while its listing was read is not made again', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    // By its real path, as the listing names it: one that is gone has no other.
+    const folder = join(realpathSync(home), 'codex-going')
+    mkdirSync(folder)
+    writeFileSync(join(folder, 'config.toml'), '')
+    listing.listed = () => { rmSync(folder, { recursive: true }) }
+    expect(await syncProfileHome(vault, 'codex', folder, env)).toEqual([])
+    expect([existsSync(folder), Object.keys(vault.file('projections.json'))]).toEqual([false, []])
+    expect(warn.mock.calls).toEqual([[line('codex')]])
   })
 })
 
