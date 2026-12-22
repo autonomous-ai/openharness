@@ -1703,6 +1703,17 @@ describe("a sign-in into an account's folder", () => {
       expect(ends).toEqual(['claude already_added'])
     })
 
+    // Its folder is then taken away (accounts/folders.ts), and the person's sheet still reads how it ended.
+    it('says how it ended by its operation and folder alone, once it has: not while it is asked (#5899)', async () => {
+      let go!: (yes: boolean) => void
+      answer = () => new Promise((resolve) => { go = resolve })
+      await closes()
+      expect(signIns.endOf('op1', 'claude', home)).toBeNull()
+      go(true)
+      await vi.waitFor(() => expect(signIns.endOf('op1', 'claude', home)).toEqual({ error: 'ALREADY_ADDED', detail: 'This account is already added.' }))
+      expect([signIns.endOf('op2', 'claude', home), signIns.endOf('op1', 'codex', home)]).toEqual([null, null])
+    })
+
     it.each<[string, () => Promise<boolean>]>([
       ['nobody else has', async () => false],
       ['it cannot be told whose', async () => { throw new Error('EIO') }],

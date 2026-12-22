@@ -437,6 +437,13 @@ export class EngineSignIns {
     return answer
   }
 
+  /** How the sign-in [operationId] into [home] ended, once it has: what its sheet reads after its folder was taken away, as one
+   *  signed in as an account already added is (#5899). Null while it runs or is asked about, and for one not here. */
+  endOf(operationId: string, engine: SignInEngine, home: string): Json | null {
+    const id = `${operationId} ${engine} ${home}`, job = this.job?.id === id ? this.job : this.beside.get(id)
+    return job && !this.unclosed.has(job) && job.result.state !== 'checking' ? job.result : null
+  }
+
   private async answer(input: Json, engine: SignInEngine, home: string | undefined): Promise<Json> {
     // `firstRun`: the engine is signed in already, and a harness started before still waits on its first-run screens
     // (MSI, 2026-11-26: signed in from the phone, the app gone before it started the harness again). Recorded as

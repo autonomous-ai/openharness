@@ -13,6 +13,7 @@ import { LINKED_FILE as CODEX_LINKED } from '../lib/codexHomes.js'
 import { linkCodexProfile } from '../lib/codexProfiles.js'
 import { supportsFirstPrompt } from '../lib/engineLaunch.js'
 import type { EngineAvailability, probeEngines } from '../lib/engineProbe.js'
+import { whetherAnothers } from '../lib/addingAccount.js'
 import { EngineSignIns, SIGN_IN_PINS, type EngineLogin } from '../lib/engineSignIn.js'
 import { PRODUCT_USAGE_ACCOUNT_CHANGE_METRICS } from '../lib/productUsageContract.js'
 import { fakeCore } from '../testing/fakeCore.js'
@@ -196,6 +197,19 @@ describe('an added account signed in, named by its id', () => {
     expect(await asks({ account: idOf(join(root, 'work')), start: true })).toEqual({ ok: true, state: 'starting' })
   })
 
+  it('keeps the folders of its newest accounts alone, for how a sign-in into one taken away ended', async () => {
+    const endOf = vi.fn<EngineSignIns['endOf']>(() => ({ ok: true, state: 'done' }))
+    const signIn = requestsWith(() => ({ read, endOf })).engine_sign_in!
+    for (let n = 0; n <= 128; n++) {
+      vi.mocked(readAccountFolder).mockResolvedValueOnce({ engine: 'claude', home: `/accounts/${n}` })
+      await signIn({ operationId: 'op1', account: `a${n}` }, OWNER)
+    }
+    vi.mocked(readAccountFolder).mockResolvedValueOnce(null).mockResolvedValueOnce(null)
+    expect(await signIn({ operationId: 'op1', account: 'a0' }, OWNER)).toEqual(NOT_FOUND)
+    expect(await signIn({ operationId: 'op1', account: 'a1' }, OWNER)).toEqual({ ok: true, state: 'done' })
+    expect(endOf.mock.calls).toEqual([['op1', 'claude', '/accounts/1']])
+  })
+
   it('says that its folder does not answer, never that there is no such account', async () => {
     vi.mocked(readAccountFolder).mockRejectedValueOnce(Object.assign(new Error('ETIMEDOUT'), { code: 'ETIMEDOUT' }))
     expect(await asks({ account: idOf(join(root, 'work')), start: true }))
@@ -300,6 +314,23 @@ describe('an added account signed in, named by its id', () => {
       expect(start).toHaveBeenCalledTimes(2)
       expect(count.mock.calls).toEqual([['account_sign_in_codex_done'], ['account_sign_in_codex_done']])
       expect(PRODUCT_USAGE_ACCOUNT_CHANGE_METRICS).toContain('account_sign_in_codex_done')
+    })
+
+    // A login another added account has: its folder is taken away as it ends, and the sheet still reads that end (#5899).
+    it('one taken away as already added still says so, and takes nothing more', async () => {
+      const ALREADY = { error: 'ALREADY_ADDED', detail: 'This account is already added.' }
+      const stop = whetherAnothers(async () => true)
+      try {
+        const account = idOf(join(root, 'team'))
+        expect(await ask({ account, start: true })).toEqual({ ok: true, state: 'starting' })
+        login.emit('close', 0)
+        await vi.waitFor(async () => expect(await ask({ account })).toEqual(ALREADY))
+        await store.remove(account)
+        expect(await ask({ account })).toEqual(ALREADY)
+        for (const sent of [{ callback }, { code: 'c' }, { start: true }, { cancel: true }]) expect(await ask({ account, ...sent })).toEqual(NOT_FOUND)
+        expect(await ask({ account, operationId: 'op2' })).toEqual(NOT_FOUND)
+        expect(start).toHaveBeenCalledTimes(1)
+      } finally { stop() }
     })
 
     it('one removed while its page is open takes no redirect', async () => {
