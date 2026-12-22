@@ -770,7 +770,7 @@ describe('a folder made that nobody signed in to, taken away', () => {
     expect(await adding(engine)).toMatchObject({ number: account.number, name: null })
   }, SLOW)
 
-  // The next one is given the same folder name, and no sign-in into it has been begun.
+  // The next one is given another folder, and no sign-in into it has been begun.
   it('one that was left: nothing of that is said of the next', async () => {
     const account = await adding()
     await begins(account)
@@ -782,7 +782,7 @@ describe('a folder made that nobody signed in to, taken away', () => {
     await take(account)
     expect(there('claude')).toEqual([])
     const next = await adding()
-    expect([next.home, await signInStands(next.id)]).toEqual([account.home, 'none'])
+    expect([next.home, await signInStands(next.id)]).toEqual([join(places('claude'), '2'), 'none'])
   }, SLOW)
 
   it('while a Remove of it is under way: it is left to that Remove', async () => {
@@ -1095,11 +1095,21 @@ describe('an account removed', () => {
     expect(logged.at(-1)).toBe(`[accounts] ${engine} folder removed · unlinked ${links} · kept 0`)
   }, SLOW)
 
-  it('the next account made where a removed one was is a new one: being added, with nobody\'s sign-in', async () => {
-    const account = await made()
+  // A removed account's folder number is never given again: the account made next has another path, so another id, and a
+  // late request that names the removed one's id reaches no account.
+  it.each(ENGINES)('%s: the next account made is in a new folder, with a new id, and a Remove of the old id finds none', async (engine) => {
+    const account = await made(engine)
     await store.setKey(account.id, 'a'.repeat(16))
     expect(await folders().remove(account.id, NONE, STAYS)).toEqual({ ok: true, stays: [] })
-    expect(await folders().make('claude', 'made-2')).toMatchObject({ account: { home: account.home, adding: true, key: null } })
+    expect([existsSync(account.home), store.has(account.id)]).toEqual([false, false])
+    const next = await folders().make(engine, 'made-2') as { account: Account & { home: string } }
+    expect(next).toMatchObject({ account: { home: join(places(engine), '2'), adding: true, key: null } })
+    expect(next.account.id).not.toBe(account.id)
+    expect(await folders().remove(account.id, NONE, STAYS)).toEqual({ error: 'NOT_FOUND' })
+    expect([existsSync(next.account.home), added(engine).map(({ id }) => id)]).toEqual([true, [next.account.id]])
+    // Nor after a restart, its record gone and its folder too.
+    store = newStore()
+    expect(await folders().make(engine, 'made-3')).toMatchObject({ account: { home: join(places(engine), '3') } })
   }, SLOW)
 
   // As a Remove cut short between its path leaving the list and its record going leaves it: the record still names the
@@ -1228,8 +1238,8 @@ describe('an account removed', () => {
     expect([existsSync(account.home), listed('claude', account.home)]).toEqual([false, false])
   }, SLOW)
 
-  // Folder 1 is taken again by the next account made: not before its record is gone, else that one would have it.
-  it('a make while a Remove deletes its folder waits its turn, and is a new account there', async () => {
+  // Walks and makes go one at a time: a make never reads Harness's folders while a walk deletes in them.
+  it('a make while a Remove deletes its folder waits its turn, and is a new account in a new folder', async () => {
     const account = await made(), reached = held(), release = held()
     await store.setKey(account.id, 'a'.repeat(16))
     const service = folders({ removeFolder: async (...asked) => {
@@ -1247,7 +1257,7 @@ describe('an account removed', () => {
     await answers()
     release.settle()
     expect(await removing).toEqual({ ok: true, stays: [] })
-    expect(await making).toMatchObject({ account: { home: account.home, adding: true, key: null } })
+    expect(await making).toMatchObject({ account: { home: join(places('claude'), '2'), adding: true, key: null } })
   }, SLOW)
 
   it.each<[string, () => string]>([['elsewhere', () => join(root, 'moved')], ['beside it', () => join(places('claude'), 'moved')]])(

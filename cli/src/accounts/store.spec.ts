@@ -716,6 +716,25 @@ describe('a removed folder', () => {
     expect(readAccountKeys(data)[a]).toBeUndefined()
   })
 
+  // A removed account's folder number is never given again (folders.ts `newFolder`): its record may be forgotten, its
+  // number stays taken.
+  it('lastNumber is the highest number a folder Harness made has had, kept once its record goes, and read from the records of an older file', async () => {
+    await made('3')
+    await made('7')
+    await link('claude', folder('mine'))
+    const store = await started()
+    expect([store.lastNumber('claude'), store.lastNumber('codex')]).toEqual([7, 0])
+    const seven = id(store, '7')
+    await store.remove(seven)
+    await store.forget(seven)
+    for (const each of [store, opened()]) expect(each.lastNumber('claude')).toBe(7)
+    // An older release wrote no number: the highest of its records is read as it.
+    const { lastNumbers, ...older } = JSON.parse(readFileSync(file(), 'utf8')) as Record<string, unknown>
+    expect(lastNumbers).toEqual({ claude: 7, codex: 0 })
+    writeFileSync(file(), JSON.stringify(older))
+    expect(opened().lastNumber('claude')).toBe(3)
+  })
+
   it('removedFolders lists the records marked removed, and only those, with made and linked', async () => {
     const path = await made('1')
     await link('codex', folder('x'))
