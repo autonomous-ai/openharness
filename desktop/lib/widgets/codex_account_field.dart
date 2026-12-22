@@ -7,6 +7,7 @@ import 'package:harness/shared/theme/app_icons.dart';
 import 'package:harness/terminal/terminal_text.dart';
 
 import '../accounts/account_lines.dart';
+import '../accounts/accounts_models.dart';
 import '../core/codex_profiles.dart';
 import '../state/app_state.dart';
 import '../shared/theme/app_theme.dart' as grid;
@@ -97,14 +98,15 @@ class _CodexAccountFieldState extends State<CodexAccountField> {
     _folders,
   );
 
-  /// The account the harness starts on while nobody picks one, with its row here. Null for System default.
-  LocalCodexProfile? get _inUse {
+  /// The account the agent starts on while nobody picks one, Settings ▸ Accounts' for new agents, as the computer's
+  /// accounts say: named also when its folder did not load or is not listed. Null for System default.
+  EngineAccount? get _inUse {
     if (_hasChosen || widget.value != null) return null;
     final account = widget.notifier.accounts.forNewAgents(
       widget.machineId,
       'codex',
     );
-    return _accounts.where((each) => each.id == account?.id).firstOrNull;
+    return account == null || account.isDefault ? null : account;
   }
 
   Future<void> _load() {
@@ -170,6 +172,9 @@ class _CodexAccountFieldState extends State<CodexAccountField> {
       widget.value,
     );
     final inUse = _inUse;
+    final inUseRow = _accounts
+        .where((each) => each.id == inUse?.id)
+        .firstOrNull;
     final textStyle =
         widget.textStyle ??
         grid.AppType.body(color: grid.AppPalette.textPrimary);
@@ -193,7 +198,8 @@ class _CodexAccountFieldState extends State<CodexAccountField> {
             height: height,
             textStyle: widget.textStyle,
             radius: widget.textStyle == null ? null : 2,
-            value: widget.value?.path ?? inUse?.path ?? '',
+            // An account in use with no row here is none of the rows, System default neither.
+            value: widget.value?.path ?? inUseRow?.path ?? inUse?.id ?? '',
             options: [
               const SelectOption(value: '', label: kSystemDefault),
               for (final account in choices.values)
@@ -209,7 +215,11 @@ class _CodexAccountFieldState extends State<CodexAccountField> {
               children: [
                 Expanded(
                   child: Text(
-                    'Account: ${widget.value?.label ?? (_loading ? 'Loading…' : inUse?.label ?? kSystemDefault)}',
+                    'Account: ${widget.value?.label ?? (_loading
+                            ? 'Loading…'
+                            : inUse == null
+                            ? kSystemDefault
+                            : accountName(inUse))}',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: textStyle,
