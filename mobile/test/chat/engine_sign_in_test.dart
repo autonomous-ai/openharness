@@ -1,264 +1,375 @@
+// Chat UI's Sign in while an agent's engine is signed out on its computer (Pixel, 2026-11-26): System default signed in
+// on the checked sheet every account's sign-in uses (#5897), and the harness started again once it is. Fakes only: the
+// computer, the in-app browser and the clipboard are the test's own.
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness_mobile/chat/chat_view_store.dart';
 import 'package:harness_mobile/chat/engine_sign_in.dart';
+import 'package:harness_mobile/phone/terminal_page.dart';
+import 'package:harness_mobile/state/app_state.dart';
+import 'package:harness_mobile/ws/ws_conn.dart';
 
 import '../phone_edge/edge_fixture.dart';
+import '../voice_fakes.dart';
 
-const _localPage =
-    'https://claude.com/cai/oauth/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A57823%2Fcallback&state=s';
+const _client = '9d1c250a-e61b-44d9-88ed-5944d1962f5e';
+
+/// Claude's page that ends on a code, which returns to no port on the phone: nothing is listened on.
 const _codePage =
-    'https://claude.com/cai/oauth/authorize?redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback';
+    'https://claude.com/cai/oauth/authorize?client_id=$_client'
+    '&redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback&state=the-state';
+const _page = <String, dynamic>{
+  'ok': true,
+  'state': 'page',
+  'url': _codePage,
+  'codeUrl': _codePage,
+};
+const _starting = <String, dynamic>{'ok': true, 'state': 'starting'};
+const _checking = <String, dynamic>{'ok': true, 'state': 'checking'};
+const _done = <String, dynamic>{'ok': true, 'state': 'done'};
 
-/// A machine's sign-in, answering from [answers] in turn (the last one again once they run out).
-class _Machine {
-  _Machine(this.answers);
-  final List<Map<String, dynamic>> answers;
-  final asked = <Map<String, dynamic>>[];
-  int signedIn = 0;
-  String? opened;
-  Future<void> Function(String caught)? deliver;
+const _signedOut = "Claude Code isn't signed in on studio.";
+const _title = 'Sign in to System default · studio';
 
-  EngineSignIn signIn({String engine = 'claude', String? folder}) =>
-      EngineSignIn(
-        engine: engine,
-        folder: folder,
-        ask: (payload) async {
-          asked.add(payload);
-          return answers.length > 1 ? answers.removeAt(0) : answers.first;
-        },
-        open: (url, deliver) async {
-          opened = url;
-          this.deliver = deliver;
-        },
-        signedIn: () async => signedIn++,
-        pause: Duration.zero,
-      );
+/// One computer, `studio`, with a Claude agent in `/code/web` whose engine is signed out until [signedIn].
+class _Rig {
+  _Rig() {
+    conn = EdgeConn(const {}, (type, payload) {
+      switch (type) {
+        case 'engine_sign_in':
+          return computer(payload);
+        case 'engines_probe':
+          return {
+            'engines': [
+              {'engine': 'claude', 'installed': true, 'signedIn': signedIn},
+            ],
+          };
+      }
+      return null;
+    });
+    app = edgeApp(conn: conn);
+  }
+
+  late final EdgeConn conn;
+  late final AppNotifier app;
+  bool signedIn = false;
+
+  /// What the computer answers each `engine_sign_in`.
+  Map<String, dynamic> Function(Map<String, dynamic> payload) computer = (_) =>
+      _starting;
+
+  List<Map<String, dynamic>> get asked => conn.payloads['engine_sign_in'] ?? [];
+  int count(String type) => conn.requests.where((each) => each == type).length;
+
+  Future<void> showPage(WidgetTester tester) async {
+    setPhone(tester, largePhone);
+    await tester.pumpWidget(
+      phoneApp(
+        TerminalPage(
+          notifier: app,
+          machineId: 'm',
+          agentId: 'a',
+          voice: edgeVoice().voice,
+        ),
+      ),
+    );
+    await frames(tester);
+    expect(find.text(_signedOut), findsOneWidget);
+  }
+
+  Future<void> showPanel(
+    WidgetTester tester, {
+    bool setup = false,
+    bool checking = false,
+  }) async {
+    setPhone(tester, largePhone);
+    await tester.pumpWidget(
+      phoneApp(
+        Scaffold(
+          body: EngineSignInPanel(
+            notifier: app,
+            machineId: 'm',
+            agentId: 'a',
+            engine: 'claude',
+            engineName: 'Claude Code',
+            machineName: 'studio',
+            folder: '/code/web',
+            setup: setup,
+            checking: checking,
+          ),
+        ),
+      ),
+    );
+    await frames(tester);
+  }
+
+  /// From Sign in to the sheet's code field, with the code pasted and sent.
+  Future<void> sendCode(WidgetTester tester) async {
+    computer = (_) => _page;
+    await _tap(tester, find.text('Sign in'));
+    expect(find.text(_title), findsOneWidget);
+    await tester.enterText(
+      find.bySemanticsLabel('Paste the code from the page'),
+      'made-up-code',
+    );
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await frames(tester);
+  }
+
+  Future<void> end(WidgetTester tester) async {
+    await unmount(tester);
+    app.dispose();
+    await tester.pump(const Duration(seconds: 30));
+  }
+}
+
+Future<void> _tap(WidgetTester tester, Finder finder) async {
+  await tester.tap(finder);
+  await frames(tester);
 }
 
 void main() {
-  // Pixel, 2026-11-26: a Claude harness started signed out showed an empty chat over Claude Code's theme picker.
-  group('signing an engine in from Chat UI', () {
-    test('opens the page the machine answers, hands its redirect back, and starts the harness again once done', () async {
-      final machine = _Machine([
-        {'ok': true, 'state': 'starting'},
-        {'ok': true, 'state': 'page', 'url': _localPage, 'codeUrl': _codePage},
-        {'ok': true, 'state': 'checking'},
-        {'ok': true, 'state': 'done'},
-      ]);
-      final signIn = machine.signIn();
-      await signIn.start();
-      expect(machine.opened, _localPage);
-      expect(signIn.opened, isTrue);
-      expect(signIn.needsCode, isFalse);
-      expect(machine.asked.first['engine'], 'claude');
-      final id = machine.asked.first['operationId'];
-      expect(
-        machine.asked.every((asked) => asked['operationId'] == id),
-        isTrue,
-      );
+  const launcher = MethodChannel('plugins.flutter.io/url_launcher');
+  late List<MethodCall> browser, clipboard;
+  int launches() => browser.where((each) => each.method == 'launch').length;
 
-      await machine.deliver!('http://localhost:57823/callback?code=c&state=s');
-      expect(
-        machine.asked[2]['callback'],
-        'http://localhost:57823/callback?code=c&state=s',
-      );
-      expect(signIn.done, isTrue);
-      expect(machine.signedIn, 1);
-      expect(signIn.error, isNull);
+  setUp(() async {
+    chatViewStore.storageForTest = MemoryKeyValueStore();
+    await chatViewStore.setChatByDefault(true);
+    browser = [];
+    clipboard = [];
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(launcher, (call) async {
+      browser.add(call);
+      return call.method == 'launch' ? true : null;
     });
-
-    // MSI, 2026-11-26: Codex took the sign-in while the machine's answer to the redirect came after the phone gave up.
-    test('asks again when the redirect\'s answer did not come, and is signed in once the machine says so', () async {
-      final machine = _Machine([
-        {'ok': true, 'state': 'page', 'url': _localPage, 'codeUrl': null},
-        {'error': 'UNAVAILABLE'},
-        {'ok': true, 'state': 'done'},
-      ]);
-      final signIn = machine.signIn(engine: 'codex');
-      await signIn.start();
-      await machine.deliver!('http://localhost:57823/callback?code=c&state=s');
-      expect(signIn.error, isNull);
-      expect(signIn.done, isTrue);
-      expect(machine.signedIn, 1);
-      expect(
-        machine.asked.last['operationId'],
-        machine.asked.first['operationId'],
-      );
-    });
-
-    test('takes the code from Claude\'s page when the machine had no localhost page', () async {
-      final machine = _Machine([
-        {'ok': true, 'state': 'page', 'url': _codePage, 'codeUrl': _codePage},
-        {'ok': true, 'state': 'done'},
-      ]);
-      final signIn = machine.signIn();
-      await signIn.start();
-      expect(signIn.needsCode, isTrue);
-      await signIn.submitCode('  abc#def ');
-      expect(machine.asked.last['code'], 'abc#def');
-      expect(signIn.done, isTrue);
-    });
-
-    test('says why it could not, and asks to update a computer whose Harness has no such sign-in', () async {
-      final refused = _Machine([
-        {
-          'error': 'SIGN_IN_FAILED',
-          'detail': 'Claude did not take it: Invalid code',
-        },
-      ]).signIn();
-      await refused.start();
-      expect(refused.error, 'Claude did not take it: Invalid code');
-      expect(refused.opened, isFalse);
-
-      final older = _Machine([
-        {'error': 'E2EE_REQUIRED'},
-      ]).signIn(engine: 'codex');
-      await older.start();
-      expect(older.error, 'Update Harness on this computer, then try again.');
-      expect(older.done, isFalse);
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method.startsWith('Clipboard.')) clipboard.add(call);
+      return null;
     });
   });
+  tearDown(() async {
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger
+      ..setMockMethodCallHandler(launcher, null)
+      ..setMockMethodCallHandler(SystemChannels.platform, null);
+    await chatViewStore.setChatByDefault(false);
+  });
 
-  // Pixel, 2026-11-26: the page opened, nobody signed in there, and the button stayed on Signing in for good.
   testWidgets(
-    'Sign in can be pressed again once the page is open, and starts a new sign-in',
+    'Sign in opens the checked sheet, which signs System default in by its engine and folder',
     (tester) async {
-      setPhone(tester, largePhone);
-      final machine = _Machine([
-        {'ok': true, 'state': 'page', 'url': _localPage, 'codeUrl': _codePage},
-      ]);
-      final signIn = machine.signIn();
-      await tester.pumpWidget(
-        phoneApp(
-          Scaffold(
-            body: EngineSignInPanel(
-              signIn: signIn,
-              engineName: 'Claude Code',
-              machineName: 'Harness-BD19',
-            ),
-          ),
-        ),
-      );
-      await tester.tap(find.text('Sign in'));
-      await tester.pump();
-      await tester.pump();
-      expect(machine.opened, _localPage);
-      expect(
-        find.text('Finish signing in on the page that opened.'),
-        findsOneWidget,
-      );
-      final first = machine.asked.first['operationId'];
-      await tester.tap(find.text('Sign in'));
-      await tester.pump();
-      await tester.pump();
-      expect(machine.asked.last['operationId'], isNot(first));
-      await tester.pumpWidget(const SizedBox());
+      final rig = _Rig();
+      await rig.showPage(tester);
+      await _tap(tester, find.text('Sign in'));
+      expect(find.text(_title), findsOneWidget);
+      expect(find.text('Opening the sign-in page…'), findsOneWidget);
+      expect(rig.asked.first, {
+        'operationId': rig.asked.first['operationId'],
+        'engine': 'claude',
+        'folder': '/code/web',
+        'start': true,
+      });
+      for (final payload in rig.asked) {
+        expect(payload.containsKey('account'), isFalse);
+        expect(payload['engine'], 'claude');
+        expect(payload['folder'], '/code/web');
+      }
+
+      await _tap(tester, find.text('Cancel'));
+      expect(find.text(_title), findsNothing);
+      expect(rig.asked.last, containsPair('cancel', true));
+      expect(rig.asked.last, containsPair('left', true));
+      expect(find.text('Sign in'), findsOneWidget);
+      await rig.end(tester);
+    },
+  );
+
+  testWidgets("a page that is not Claude's is not opened", (tester) async {
+    final rig = _Rig()
+      ..computer = (_) => {
+        ..._page,
+        'url': _codePage.replaceFirst('https:', 'http:'),
+        'codeUrl': _codePage.replaceFirst('https:', 'http:'),
+      };
+    await rig.showPage(tester);
+    await _tap(tester, find.text('Sign in'));
+    expect(
+      find.text("That sign-in page isn't Claude's. Try again."),
+      findsOneWidget,
+    );
+    expect(launches(), 0);
+    await _tap(tester, find.text('Close'));
+
+    // The page the chat used to open as it came, which names no client: one a newer Harness may know.
+    rig.computer = (_) => {
+      ..._page,
+      'url': 'https://claude.com/cai/oauth/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A57823%2Fcallback&state=s',
+      'codeUrl': 'https://claude.com/cai/oauth/authorize?redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback',
+    };
+    await _tap(tester, find.text('Sign in'));
+    expect(find.text('Update Harness on this phone.'), findsOneWidget);
+    expect(launches(), 0);
+    await _tap(tester, find.text('Close'));
+    await rig.end(tester);
+  });
+
+  testWidgets('nothing is put on the clipboard as the page opens', (
+    tester,
+  ) async {
+    final rig = _Rig()..computer = (_) => _page;
+    await rig.showPage(tester);
+    await _tap(tester, find.text('Sign in'));
+    expect(launches(), 1);
+    expect(browser.single.arguments, containsPair('url', _codePage));
+    expect(
+      find.bySemanticsLabel('Paste the code from the page'),
+      findsOneWidget,
+    );
+    expect(clipboard, isEmpty);
+    await _tap(tester, find.text('Cancel'));
+    await rig.end(tester);
+  });
+
+  testWidgets(
+    'once signed in, the engines are read again and the harness starts again',
+    (tester) async {
+      final rig = _Rig();
+      await rig.showPage(tester);
+      rig.computer = (payload) {
+        if (payload['code'] != 'made-up-code') return _page;
+        rig.signedIn = true;
+        return _done;
+      };
+      final probes = rig.count('engines_probe');
+      await rig.sendCode(tester);
+      await frames(tester);
+
+      expect(find.text(_title), findsNothing);
+      expect(rig.count('engines_probe'), greaterThan(probes));
+      expect(rig.count('agent_restart'), 1);
+      expect(find.text(_signedOut), findsNothing);
+      await rig.end(tester);
+    },
+  );
+
+  testWidgets(
+    'a sign-in closed while finishing starts the harness again once done, and offers Sign in meanwhile',
+    (tester) async {
+      final rig = _Rig();
+      await rig.showPage(tester);
+      rig.computer = (payload) =>
+          payload['code'] == 'made-up-code' ? _checking : _page;
+      await rig.sendCode(tester);
+      expect(find.text('Finishing…'), findsOneWidget);
+
+      await _tap(tester, find.text('Close'));
+      expect(find.text(_title), findsNothing);
+      // Left to the computer: no cancel.
+      expect(rig.asked.where((each) => each['cancel'] == true), isEmpty);
+      expect(find.text('Sign in'), findsOneWidget);
+      expect(rig.count('agent_restart'), 0);
+
+      rig.computer = (payload) {
+        rig.signedIn = true;
+        return _done;
+      };
+      await tester.pump(const Duration(seconds: 2));
+      await frames(tester);
+      expect(rig.count('agent_restart'), 1);
+      expect(find.text(_signedOut), findsNothing);
+      await rig.end(tester);
+    },
+  );
+
+  // A sign-in its computer left is looked at no more, and never tells it is over (AccountsController.machineGone).
+  testWidgets(
+    'a sign-in let go as its computer leaves holds nothing: Sign in starts another',
+    (tester) async {
+      final rig = _Rig();
+      await rig.showPage(tester);
+      rig.computer = (payload) =>
+          payload['code'] == 'made-up-code' ? _checking : _page;
+      await rig.sendCode(tester);
+      await _tap(tester, find.text('Close'));
+
+      rig.app.accounts.machineGone('m');
+      final asked = rig.asked.length;
+      await tester.pump(const Duration(seconds: 10));
+      expect(rig.asked.length, asked);
+      expect(rig.count('agent_restart'), 0);
+
+      rig.computer = (_) => _starting;
+      await _tap(tester, find.text('Sign in'));
+      expect(find.text(_title), findsOneWidget);
+      expect(rig.asked.last, containsPair('start', true));
+      await _tap(tester, find.text('Cancel'));
+      await rig.end(tester);
     },
   );
 
   // MSI, 2026-11-26: signed in from the phone, the app gone before it started the harness again, which waited on
   // Claude Code's theme screen while the chat took words it dropped.
   testWidgets(
-    'Continue finishes the setup of an engine signed in already, and starts the harness again',
+    'Continue finishes the setup, then starts the harness again; a refusal says why',
     (tester) async {
-      setPhone(tester, largePhone);
-      final machine = _Machine([
-        {'ok': true, 'state': 'done'},
-      ]);
-      final signIn = machine.signIn(folder: '/home/me/projects/claude-1');
-      await tester.pumpWidget(
-        phoneApp(
-          Scaffold(
-            body: EngineSignInPanel(
-              signIn: signIn,
-              setup: true,
-              engineName: 'Claude Code',
-              machineName: 'Harness-BD19',
-            ),
-          ),
-        ),
+      final rig = _Rig()..signedIn = true;
+      rig.computer = (_) => throw const WsRequestFailure(
+        responseType: 'engine_sign_in_result',
+        code: 'SIGN_IN_FAILED',
+        detail: 'Claude Code stopped: made-up reason.',
+        payload: {
+          'error': 'SIGN_IN_FAILED',
+          'detail': 'Claude Code stopped: made-up reason.',
+        },
       );
+      await rig.showPanel(tester, setup: true);
       expect(
-        find.text('Claude Code needs to finish its setup on Harness-BD19.'),
+        find.text('Claude Code needs to finish its setup on studio.'),
         findsOneWidget,
       );
-      await tester.tap(find.text('Continue'));
-      await tester.pump();
-      await tester.pump();
-      // With the harness's folder, which the machine trusts where Harness made it.
-      expect(machine.asked.single, {
+      await _tap(tester, find.text('Continue'));
+      // With the harness's folder, which the computer trusts where Harness made it.
+      expect(rig.asked.single, {
         'engine': 'claude',
-        'folder': '/home/me/projects/claude-1',
+        'folder': '/code/web',
         'firstRun': true,
       });
-      expect(machine.signedIn, 1);
-      expect(signIn.done, isTrue);
-      await tester.pumpWidget(const SizedBox());
+      expect(find.text('Claude Code stopped: made-up reason.'), findsOneWidget);
+      expect(rig.count('agent_restart'), 0);
+
+      rig.computer = (_) => throw const WsRequestFailure(
+        responseType: 'unknown_result',
+        code: 'UNKNOWN_TYPE',
+        payload: {'error': 'UNKNOWN_TYPE'},
+      );
+      await _tap(tester, find.text('Continue'));
+      expect(find.text('Update Harness on studio.'), findsOneWidget);
+
+      rig.computer = (_) => _done;
+      await _tap(tester, find.text('Continue'));
+      expect(find.text('Update Harness on studio.'), findsNothing);
+      expect(rig.count('engines_probe'), greaterThan(0));
+      expect(rig.count('agent_restart'), 1);
+      await rig.end(tester);
     },
   );
 
   // Pixel, 2026-11-26: a new harness on a new computer showed Continue for ten seconds, then Sign in, while the
-  // machine was still being asked.
+  // computer was still being asked.
   testWidgets(
-    'offers neither Sign in nor Continue while the machine is still asked',
+    'offers neither Sign in nor Continue while the computer is still asked',
     (tester) async {
-      setPhone(tester, largePhone);
-      await tester.pumpWidget(
-        phoneApp(
-          Scaffold(
-            body: EngineSignInPanel(
-              signIn: _Machine([
-                {'ok': true, 'state': 'done'},
-              ]).signIn(),
-              setup: true,
-              checking: true,
-              engineName: 'Claude Code',
-              machineName: 'Harness-BD19',
-            ),
-          ),
-        ),
-      );
-      expect(
-        find.text('Checking Claude Code on Harness-BD19…'),
-        findsOneWidget,
-      );
+      final rig = _Rig();
+      await rig.showPanel(tester, setup: true, checking: true);
+      expect(find.text('Checking Claude Code on studio…'), findsOneWidget);
       expect(find.byType(FilledButton), findsNothing);
-      await tester.pumpWidget(const SizedBox());
-    },
-  );
-
-  testWidgets(
-    'Chat UI shows Sign in in the middle while the engine is signed out',
-    (tester) async {
-      setPhone(tester, largePhone);
-      final machine = _Machine([
-        {'error': 'UNAVAILABLE'},
-      ]);
-      await tester.pumpWidget(
-        phoneApp(
-          Scaffold(
-            body: EngineSignInPanel(
-              signIn: machine.signIn(),
-              engineName: 'Claude Code',
-              machineName: 'Harness-BD19',
-            ),
-          ),
-        ),
-      );
-      await tester.pump();
-      expect(
-        find.text("Claude Code isn't signed in on Harness-BD19."),
-        findsOneWidget,
-      );
-      await tester.tap(find.text('Sign in'));
-      await tester.pump();
-      await tester.pump();
-      expect(
-        find.text('The computer is not reachable. Try again.'),
-        findsOneWidget,
-      );
-      expect(machine.asked.single['engine'], 'claude');
-      await tester.pumpWidget(const SizedBox());
+      await rig.end(tester);
     },
   );
 }
