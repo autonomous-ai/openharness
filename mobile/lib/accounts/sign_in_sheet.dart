@@ -267,10 +267,15 @@ class _SignInSheetState extends State<SignInSheet> {
           send: _signIn.submitCode,
         ),
         ...notOpened,
-        if (_signIn.offersLink) ...[
-          gap,
-          _Buttons([copyLink]),
-        ],
+        gap,
+        // The way back to the page once the in-app browser is closed.
+        _Buttons([
+          OutlinedButton(
+            onPressed: () => unawaited(_signIn.openPage()),
+            child: const Text('Open page'),
+          ),
+          if (_signIn.offersLink) copyLink,
+        ]),
       ],
       SignInStep.device => [
         gap,
