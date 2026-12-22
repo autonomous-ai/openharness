@@ -147,7 +147,7 @@ max_talk_do_t max_talk_tick(max_talk_t *t, const max_voice_t *v, uint32_t now_ms
         t->phase = MAX_TALK_LISTENING;
         t->mic_ms = t->wave_ms = now_ms;
         // A session's numbers start with its mic: the last one's are gone, taken or not (max_talk_levels_take).
-        t->level_n = t->level_min = t->level_max = 0;
+        t->level_n = t->level_min = t->level_max = t->speech_n = t->speech_last = 0;
         memset(t->level_bins, 0, sizeof t->level_bins);
         t->levels_taken = false;
     }
@@ -168,7 +168,14 @@ max_talk_do_t max_talk_tick(max_talk_t *t, const max_voice_t *v, uint32_t now_ms
         t->wave_head = (t->wave_head + 1) % MAX_TALK_WAVE;
         t->wave[t->wave_head] = (uint8_t)max_talk_level_of(v->envelope);
         t->wave_ms = now_ms;
+        if (t->level_n < MAX_TALK_SERIES) t->series[t->level_n] = t->wave[t->wave_head];
         level_count(t, v->envelope);
+        // Speech by the envelope too, as the Max's quiet mic can leave the gate shut: a sound over the band at both
+        // ends of a sample and held, not a peak's fade (MAX_TALK_SPEECH_ENVELOPE). 16-bit envelopes: the products fit.
+        const bool held = t->speech_last >= MAX_TALK_SPEECH_ENVELOPE && v->envelope >= MAX_TALK_SPEECH_ENVELOPE &&
+                          v->envelope * MAX_TALK_SPEECH_HOLD_DEN > t->speech_last * MAX_TALK_SPEECH_HOLD_NUM;
+        t->speech_last = v->envelope;
+        if (!t->heard && held && ++t->speech_n >= MAX_TALK_SPEECH_SAMPLES) t->heard = true;
     }
     return MAX_TALK_DO_NOTHING;
 }
@@ -231,7 +238,10 @@ bool max_talk_levels_take(max_talk_t *t, max_talk_levels_t *out)
     uint32_t median = (edge + 5000) / 10000;
     if (median < t->level_min) median = t->level_min;
     if (median > t->level_max) median = t->level_max;
-    *out = (max_talk_levels_t){t->level_n, t->level_min, median, t->level_max};
+    *out = (max_talk_levels_t){t->level_n, t->level_min, median, t->level_max, ""};
+    const uint32_t n = t->level_n < MAX_TALK_SERIES ? t->level_n : MAX_TALK_SERIES;
+    for (uint32_t k = 0; k < n; k++) out->series[k] = "0123456789abcdef"[t->series[k]];
+    out->series[n] = '\0';
     return true;
 }
 
