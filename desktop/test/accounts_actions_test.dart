@@ -1303,7 +1303,10 @@ void main() {
           {'error': 'SIGN_OUT_FAILED'},
           'Work is still signed in, so it stays. Try again.',
         ),
-        ({'error': 'FOLDER_NOT_REMOVED'}, "Couldn't remove Work. Try again."),
+        (
+          {'error': 'FOLDER_NOT_REMOVED'},
+          "Couldn't delete Work's folder. Close any program using it, then try again.",
+        ),
         // Its agents go to System default first (#5895): one that can't now holds it, by name.
         (
           {

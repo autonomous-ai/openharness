@@ -353,6 +353,10 @@ void main() {
       remove({'error': 'SIGN_OUT_FAILED'}),
       'Work is still signed in, so it stays. Try again.',
     );
+    expect(
+      remove({'error': 'FOLDER_NOT_REMOVED'}),
+      "Couldn't delete Work's folder. Close any program using it, then try again.",
+    );
     expect(remove({'error': 'INTERNAL'}), "Couldn't remove Work. Try again.");
     expect(remove({'error': 'UNREACHABLE'}), "Mac Studio isn't reachable.");
     expect(remove({'error': 'UNSUPPORTED'}), 'Update Harness on Mac Studio.');
