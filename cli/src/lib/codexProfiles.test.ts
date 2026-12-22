@@ -173,6 +173,26 @@ describe('codexProfiles', () => {
     }
   })
 
+  // One on a volume that is gone would hold the accounts service, and every list after it, for as long as the system waits.
+  it('listCodexProfiles leaves out a linked folder that doesn\'t answer, and lists the rest', async () => {
+    const [live, dead] = [join(home, '.codex-live'), join(home, '.codex-dead')]
+    for (const folder of [live, dead]) mkdirSync(folder)
+    writeFileSync(join(dataDir, 'codex-profiles.json'), JSON.stringify([live, dead]), { mode: 0o600 })
+    vi.doMock('../accounts/answered.js', async original => {
+      const actual = await original<typeof import('../accounts/answered.js')>()
+      return { ...actual, answered: <T>(path: string, ask: () => Promise<T>): Promise<T> =>
+        path === dead ? Promise.reject(actual.noAnswer()) : actual.answered(path, ask) }
+    })
+    try {
+      const { listCodexProfiles } = await loadModule()
+      const began = performance.now()
+      expect((await listCodexProfiles([], emptyDiscovery)).profiles).toEqual([{ path: live, label: '.codex-live' }])
+      expect(performance.now() - began).toBeLessThan(2_000)
+    } finally {
+      vi.doUnmock('../accounts/answered.js')
+    }
+  })
+
   it('listCodexProfiles returns a previously linked folder', async () => {
     const { linkCodexProfile, listCodexProfiles } = await loadModule()
     const folder = join(home, '.codex-linked')

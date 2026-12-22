@@ -44,15 +44,12 @@ vi.mock('../accounts/store.js', async (original) => {
   const actual = await original<typeof import('../accounts/store.js')>()
   return { ...actual, readAccountFolder: vi.fn(actual.readAccountFolder) }
 })
-/** Each list made of the linked and the found folders: it looks at every one, and waits for a disk that does not answer. */
+/** Each look for a profile by its id, which makes a list of the linked and the found folders: it looks at every one, and
+ *  waits for a disk that does not answer. The list is profileHome's own (lib/claudeProfiles.ts), so its caller is watched. */
 const lists = vi.hoisted(() => ({ made: [] as string[] }))
-vi.mock('../lib/claudeHomes.js', async (original) => {
-  const actual = await original<typeof import('../lib/claudeHomes.js')>()
-  return { ...actual, listClaudeProfiles: (...given: Parameters<typeof actual.listClaudeProfiles>) => { lists.made.push('claude'); return actual.listClaudeProfiles(...given) } }
-})
-vi.mock('../lib/codexProfiles.js', async (original) => {
-  const actual = await original<typeof import('../lib/codexProfiles.js')>()
-  return { ...actual, listCodexProfiles: (...given: Parameters<typeof actual.listCodexProfiles>) => { lists.made.push('codex'); return actual.listCodexProfiles(...given) } }
+vi.mock('../lib/claudeProfiles.js', async (original) => {
+  const actual = await original<typeof import('../lib/claudeProfiles.js')>()
+  return { ...actual, profileHome: (...given: Parameters<typeof actual.profileHome>) => { lists.made.push(given[0]); return actual.profileHome(...given) } }
 })
 
 const ASKER = { local: false, owner: true }

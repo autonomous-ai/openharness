@@ -32,7 +32,8 @@ vi.mock('../engines/kit/windowsFiles.js', async original => {
   return { ...actual, hostPlatform: () => host.win32 ? 'win32' : actual.hostPlatform() }
 })
 
-/** The listing (claudeHomes.ts) and the rest (claudeProfiles.ts), loaded fresh for this test's data folder. */
+/** The core's check (claudeHomes.ts) and the list, the links and the rest (claudeProfiles.ts), loaded fresh for this test's
+ *  data folder. */
 async function loadModule(): Promise<typeof ClaudeHomesModule & typeof ClaudeProfilesModule> {
   vi.resetModules()
   process.env.ADAPTER_DATA_DIR = dataDir
@@ -64,7 +65,7 @@ describe('claudeProfiles', () => {
     expect(profileId('m', 'claude', 'default')).toBe('71dc90339553114c')
     account(home, { displayName: 'Me' })
     account(join(home, '.claude-work'), { displayName: 'Work' })
-    const profiles = listClaudeProfiles([], { home, environment: {}, machineId })
+    const profiles = await listClaudeProfiles([], { home, environment: {}, machineId })
     expect(profiles.map((p) => p.id)).toEqual([profileId(machineId, 'claude', 'default'), expect.stringMatching(/^[0-9a-f]{16}$/)])
     expect(profiles[0]).toMatchObject({ path: home, label: basename(home), default: true })
     expect(profiles[1]).not.toHaveProperty('default')
@@ -74,7 +75,7 @@ describe('claudeProfiles', () => {
   it('lists the default account even with no .claude.json, and folders without Claude files are not listed', async () => {
     const { listClaudeProfiles, profileId } = await loadModule()
     mkdirSync(join(home, '.claude-empty'))
-    const profiles = listClaudeProfiles([], { home, environment: {}, machineId })
+    const profiles = await listClaudeProfiles([], { home, environment: {}, machineId })
     expect(profiles).toEqual([{ id: profileId(machineId, 'claude', 'default'), default: true, path: home, label: expect.any(String) }])
   })
 
@@ -83,7 +84,7 @@ describe('claudeProfiles', () => {
     const inherited = join(home, 'elsewhere')
     mkdirSync(inherited)
     writeFileSync(join(inherited, 'settings.json'), '{}')
-    const profiles = listClaudeProfiles([], { home, environment: { CLAUDE_CONFIG_DIR: inherited }, machineId })
+    const profiles = await listClaudeProfiles([], { home, environment: { CLAUDE_CONFIG_DIR: inherited }, machineId })
     expect(profiles.map((p) => p.path)).toEqual([home, inherited])
   })
 
@@ -91,21 +92,21 @@ describe('claudeProfiles', () => {
     const { listClaudeProfiles } = await loadModule()
     const folder = join(home, 'Library/Application Support/orca/claude-profiles/ab12cd34-0000-4000-8000-000000000000/home')
     account(folder, { emailAddress: 'a@b.c' })
-    const orca = listClaudeProfiles([], { home, environment: {}, machineId })[1]
+    const orca = (await listClaudeProfiles([], { home, environment: {}, machineId }))[1]
     expect(orca).toMatchObject({ label: 'Orca ab12' })
   })
 
   it('names a profile by its folder, never by the account signed in to it', async () => {
     const { listClaudeProfiles } = await loadModule()
     account(join(home, '.claude-w'), { displayName: 'Work', emailAddress: 'w@x.y' })
-    expect(listClaudeProfiles([], { home, environment: {}, machineId })[1]).toMatchObject({ label: '.claude-w' })
+    expect((await listClaudeProfiles([], { home, environment: {}, machineId }))[1]).toMatchObject({ label: '.claude-w' })
   })
 
   it('never names a person: the label is the folder, Orca by its id, Harness-made as Claude <n>', async () => {
     const { listClaudeProfiles } = await loadModule()
     account(join(home, '.claude-w'), { displayName: 'Jane Doe', emailAddress: 'jane@x.y' })
     account(join(home, '.harness/claude-profiles/acct1'), { displayName: 'Jane Doe' })
-    const rows = listClaudeProfiles([], { home, environment: {}, machineId })
+    const rows = await listClaudeProfiles([], { home, environment: {}, machineId })
     expect(rows.map((p) => p.label)).toEqual(expect.arrayContaining(['.claude-w', 'Claude acct1']))
     expect(JSON.stringify(rows.map((p) => p.label))).not.toContain('Jane')
   })
@@ -114,7 +115,7 @@ describe('claudeProfiles', () => {
     const { listClaudeProfiles } = await loadModule()
     mkdirSync(join(home, '.claude-bad'))
     writeFileSync(join(home, '.claude-bad', '.claude.json'), 'not json')
-    expect(listClaudeProfiles([], { home, environment: {}, machineId })[1]).toMatchObject({ label: '.claude-bad' })
+    expect((await listClaudeProfiles([], { home, environment: {}, machineId }))[1]).toMatchObject({ label: '.claude-bad' })
   })
 
   it('links a folder and keeps it across reads', async () => {
@@ -124,8 +125,8 @@ describe('claudeProfiles', () => {
     const linked = await linkClaudeProfile(folder, machineId)
     expect(linked).toEqual({ profile: expect.objectContaining({ path: folder, label: 'custom' }) })
     const again = await loadModule()
-    expect(again.listClaudeProfiles([], { home, environment: {}, machineId }).map((p) => p.path)).toEqual([home, folder])
-    expect(listClaudeProfiles([folder, join(home, 'gone'), 'relative'], { home, environment: {}, machineId })).toHaveLength(2)
+    expect((await again.listClaudeProfiles([], { home, environment: {}, machineId })).map((p) => p.path)).toEqual([home, folder])
+    expect(await listClaudeProfiles([folder, join(home, 'gone'), 'relative'], { home, environment: {}, machineId })).toHaveLength(2)
   })
 
   it('a torn profile list is set aside, not written over', async () => {
@@ -247,6 +248,26 @@ describe('claudeProfiles', () => {
     }
   })
 
+  // One on a volume that is gone would hold the accounts service, and every list after it, for as long as the system waits.
+  it('listClaudeProfiles leaves out a linked folder that doesn\'t answer, and lists the rest', async () => {
+    const [live, dead] = [join(home, 'live'), join(home, 'dead')]
+    for (const folder of [live, dead]) mkdirSync(folder)
+    writeFileSync(join(dataDir, 'claude-profiles.json'), JSON.stringify([live, dead]), { mode: 0o600 })
+    vi.doMock('../accounts/answered.js', async original => {
+      const actual = await original<typeof import('../accounts/answered.js')>()
+      return { ...actual, answered: <T>(path: string, ask: () => Promise<T>): Promise<T> =>
+        path === dead ? Promise.reject(actual.noAnswer()) : actual.answered(path, ask) }
+    })
+    try {
+      const { listClaudeProfiles } = await loadModule()
+      const began = performance.now()
+      expect((await listClaudeProfiles([], { home, environment: {}, machineId })).map((p) => p.path)).toEqual([home, live])
+      expect(performance.now() - began).toBeLessThan(2_000)
+    } finally {
+      vi.doUnmock('../accounts/answered.js')
+    }
+  })
+
   it('profileId is stable, 16 hex and depends on machine, engine and path', async () => {
     const { profileId } = await loadModule()
     const id = profileId('m', 'claude', '/a')
@@ -264,7 +285,7 @@ describe('Desktop-added accounts', () => {
     const base = join(home, '.harness', 'claude-profiles')
     account(join(base, 'acct1'), { displayName: 'Desk' })
     mkdirSync(join(base, 'empty'), { recursive: true })
-    const labels = listClaudeProfiles([], { home, environment: {}, machineId }).map((p) => p.label)
+    const labels = (await listClaudeProfiles([], { home, environment: {}, machineId })).map((p) => p.label)
     expect(labels).toContain('Claude acct1')
     expect(labels).not.toContain('Desk')
     expect(labels).not.toContain('empty')
@@ -288,7 +309,7 @@ describe('profileHome', () => {
     const { listClaudeProfiles, profileHome, profileId } = await loadModule()
     account(join(home, '.claude-work'), { displayName: 'Work' })
     const options = { home, environment: {} }
-    const work = listClaudeProfiles([], { ...options, machineId })[1]
+    const work = (await listClaudeProfiles([], { ...options, machineId }))[1]
     expect(await profileHome('claude', work.id, machineId, options)).toBe(work.path)
     expect(await profileHome('claude', 'default', machineId, options)).toBe('default')
     expect(await profileHome('claude', profileId(machineId, 'claude', 'default'), machineId, options)).toBe('default')
@@ -315,7 +336,7 @@ describe('profileHome', () => {
     symlinkSync(real, given)
     const linked = await linkClaudeProfile(given, machineId)
     expect(linked).toMatchObject({ profile: { path: given, id: profileId(machineId, 'claude', real) } })
-    const listed = listClaudeProfiles([], { home, environment: {}, machineId })
+    const listed = await listClaudeProfiles([], { home, environment: {}, machineId })
     expect(listed.filter((p) => p.path === given)).toHaveLength(1)
     expect(await profileHome('claude', profileId(machineId, 'claude', real), machineId, { home, environment: {} })).toBe(given)
   })
