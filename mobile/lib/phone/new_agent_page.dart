@@ -6,6 +6,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'package:harness_mobile/accounts/account_lines.dart';
 import 'package:harness_mobile/accounts/accounts_controller.dart';
+import 'package:harness_mobile/accounts/accounts_models.dart';
 import 'package:harness_mobile/core/codex_profiles.dart';
 import 'package:harness_mobile/core/first_task.dart';
 import 'package:harness_mobile/core/first_engine.dart';
@@ -45,7 +46,7 @@ import 'voice_mic_action.dart' show voiceSwipeDown;
 /// browser, and rebuilt after it, loses the other choice on the way.
 ///
 /// Agent, computer and project are the default flow, the desktop header's three
-/// pills in its order. Model, approvals, Codex profile, branch and the
+/// pills in its order. Model, approvals, Codex account, branch and the
 /// independent worktree toggle live under Options, as on desktop.
 class NewAgentPage extends StatefulWidget {
   const NewAgentPage({
@@ -115,7 +116,7 @@ class _NewAgentPageState extends State<NewAgentPage> {
   /// ⚠️ **A terminal takes none of an agent's choices, so the form asks for none.** The machine opens
   /// it in a folder that exists, or at home with none (`cli/src/core/agents/launches.ts`): a project
   /// is optional, New Folder and Clone are refused (`INVALID_PROJECT_SOURCE`, it does not prepare
-  /// one), and a shell has no model, approvals, Codex profile, branch, worktree or first task. Each
+  /// one), and a shell has no model, approvals, Codex account, branch, worktree or first task. Each
   /// of those is left out of the request rather than sent and refused, and its row is not drawn.
   /// The choices themselves are kept, as the desktop keeps them, so picking an agent again finds
   /// the form as it was.
@@ -125,11 +126,15 @@ class _NewAgentPageState extends State<NewAgentPage> {
   bool _optionsOpen = false;
   GridModel? _model;
 
-  /// Codex state folders this machine reported, and the one chosen. Null is the
-  /// machine's own to say: the account its new agents start on.
-  List<LocalCodexProfile> _codexProfiles = const [];
-  LocalCodexProfile? _codexProfile;
-  bool _codexProfilesLoaded = false;
+  /// The folders of this machine's Codex accounts, as its CLI lists them (`codex_profiles_list`), matched to its
+  /// accounts by id ([_codexAccounts]). Never shown: a person picks an account by its name.
+  List<LocalCodexProfile> _codexFolders = const [];
+  bool _codexFoldersLoaded = false;
+
+  /// The Codex account picked for the agent, or System default where it is null and [_codexAccountPicked]. With none
+  /// picked, the agent starts on the account its computer starts new agents on (Settings ▸ Accounts).
+  LocalCodexProfile? _codexAccount;
+  bool _codexAccountPicked = false;
 
   /// How far the harness may go without asking — the desktop's Approvals row.
   ///
@@ -383,7 +388,8 @@ class _NewAgentPageState extends State<NewAgentPage> {
     _placeholder = draft.placeholder;
     _git = draft.git;
     _gitFolder = draft.gitFolder;
-    _codexProfile = draft.codexProfile;
+    _codexAccount = draft.codexProfile;
+    _codexAccountPicked = _codexAccount != null;
     _model = draft.model;
     _task.text = draft.task ?? '';
   }
@@ -418,13 +424,13 @@ class _NewAgentPageState extends State<NewAgentPage> {
       // Only an answer is kept. A read still out, or one that failed, comes back as no read at
       // all, so Start asks again instead of taking "not a repository" from it — see [_gitSettled].
       gitFolder: _gitLoading || _gitFailed ? null : _gitFolder,
-      codexProfile: _codexProfile,
+      codexProfile: _codexAccount,
       model: _model,
       task: _task.text,
     );
   }
 
-  /// What this form needs to hear from [_machineId]: its engines and its Codex profiles.
+  /// What this form needs to hear from [_machineId]: its engines, its accounts and their folders.
   void _askMachine() {
     // Which engines this machine actually has. Best effort: an unanswered probe
     // leaves the list to the engines its own agents are already running, and a
@@ -434,14 +440,13 @@ class _NewAgentPageState extends State<NewAgentPage> {
           .probeEngines(_machineId)
           .then((_) => _adoptDefaultEngine()),
     );
-    unawaited(
-      _loadCodexProfiles(widget.notifier.accounts.openFor(this, _machineId)),
-    );
+    unawaited(widget.notifier.accounts.openFor(this, _machineId));
+    unawaited(_loadCodexFolders());
   }
 
   /// Moves the form to another machine.
   ///
-  /// ⚠️ Every folder choice goes with the old machine — a path, a Recent entry and a Codex profile
+  /// ⚠️ Every folder choice goes with the old machine — a path, a Recent entry and a Codex account
   /// all name something on THAT computer, and carried over they would point at nothing, or at a
   /// different folder that happens to share the path. The engine stays: it names a program, not a
   /// place.
@@ -466,9 +471,10 @@ class _NewAgentPageState extends State<NewAgentPage> {
       _worktree = false;
       _branchRef = null;
       _branchName = null;
-      _codexProfiles = const [];
-      _codexProfile = null;
-      _codexProfilesLoaded = false;
+      _codexFolders = const [];
+      _codexFoldersLoaded = false;
+      _codexAccount = null;
+      _codexAccountPicked = false;
       _model = null;
       _error = null;
     });
@@ -657,55 +663,68 @@ class _NewAgentPageState extends State<NewAgentPage> {
     return named ?? ref.replaceFirst(RegExp(r'^refs/(heads|remotes)/'), '');
   }
 
-  /// Discovery runs on the MACHINE, never on this device — the phone has no
-  /// Codex config of its own and the agent will not run here anyway. [accountsRead]: the machine's accounts are known.
-  Future<void> _loadCodexProfiles(Future<void> accountsRead) async {
+  /// Reads the folders of [_machineId]'s accounts. Discovery runs on the MACHINE, never on this device: the phone has no
+  /// Codex config of its own, and the agent will not run here anyway.
+  Future<void> _loadCodexFolders() async {
     final machineId = _machineId;
     final result = await widget.notifier.listCodexProfiles(machineId);
     // A late answer from a machine the form has since moved off belongs to nobody.
     if (!mounted || machineId != _machineId) return;
-    final raw = result['profiles'] as List<dynamic>? ?? const [];
-    final loaded = raw.map(
-      (entry) =>
-          LocalCodexProfile.fromJson(Map<String, dynamic>.from(entry as Map)),
-    );
-    // Keyed by path: the machine can report one folder under two labels.
-    final profiles = {for (final p in loaded) p.path: p}.values.toList();
     setState(() {
-      _codexProfiles = profiles;
-      _codexProfilesLoaded = true;
+      _codexFolders = [
+        for (final raw in result['profiles'] as List<dynamic>? ?? const [])
+          LocalCodexProfile.fromJson(Map<String, dynamic>.from(raw as Map)),
+      ];
+      _codexFoldersLoaded = true;
     });
-    // Exactly one, and there is nothing to choose between. Not where the machine has accounts: that folder is one of them
-    // there, and another may be in use.
-    if (profiles.length != 1) return;
-    await accountsRead;
-    if (!mounted ||
-        machineId != _machineId ||
-        _locked ||
-        widget.notifier.accounts.startsOn(machineId, 'codex') != null) {
-      return;
-    }
-    setState(() => _codexProfile = profiles.single);
   }
+
+  /// [_machineId]'s Codex accounts that an agent can start on, by name, in the Accounts page's order: each one its folder
+  /// list has. The same list Settings ▸ Accounts shows, never one of the phone's own.
+  List<LocalCodexProfile> get _codexAccounts => accountFolders(
+    widget.notifier.accounts.of(_machineId),
+    AccountEngine.codex,
+    _codexFolders,
+  );
 
   String get _noAnswer =>
       'No answer from ${_machine?.machine.displayName ?? 'the computer'}';
 
-  /// What the agent starts on with no profile picked.
-  String get _noProfileLabel {
+  /// The account the agent starts on, by its name: the one picked, else the one its computer starts new agents on.
+  String get _accountValue {
+    if (_codexAccountPicked) {
+      final picked = _codexAccount;
+      if (picked == null) return kSystemDefault;
+      // Its name now: it may have been renamed since, here or on another computer.
+      return _codexAccounts
+              .where((each) => each.id == picked.id)
+              .firstOrNull
+              ?.label ??
+          picked.label;
+    }
     final accounts = widget.notifier.accounts;
     return switch (accounts.startsOn(_machineId, 'codex')) {
-      null => 'Default',
-      (account: final account?) => accountTitle(account),
+      null => kSystemDefault,
+      (account: final account?) => accountName(account),
       _ when accounts.statusOf(_machineId) == AccountsStatus.failed =>
         _noAnswer,
       _ => 'Reading…',
     };
   }
 
-  /// Codex can be pointed at a state folder; nothing else can, and the CLI has
+  /// The account Account shows as chosen: its id, '' for System default, or null where that isn't known yet.
+  String? get _currentAccount {
+    if (_codexAccountPicked) return _codexAccount?.id ?? '';
+    return switch (widget.notifier.accounts.startsOn(_machineId, 'codex')) {
+      null => '',
+      (account: final account?) => account.isDefault ? '' : account.id,
+      _ => null,
+    };
+  }
+
+  /// Codex can start in an account's folder; nothing else can, and the CLI has
   /// to be new enough to be told.
-  bool get _showsCodexProfile =>
+  bool get _showsAccount =>
       _engine == 'codex' &&
       _model == null &&
       _machine?.engines['codex']?.supportsCodexHome == true;
@@ -1048,7 +1067,7 @@ class _NewAgentPageState extends State<NewAgentPage> {
       permissionMode: _permissionModes.isEmpty ? null : _permissionMode,
       // Only for Codex, and only when chosen: omitted, it starts on the account
       // in use there.
-      codexHome: _showsCodexProfile ? _codexProfile?.path : null,
+      codexHome: _showsAccount ? _codexAccount?.path : null,
       model: _model,
       deskTabId: widget.deskTabId,
       newDeskTab: widget.newDeskTab,
@@ -1404,7 +1423,7 @@ class _NewAgentPageState extends State<NewAgentPage> {
                                       : () => unawaited(_chooseProject()),
                                 ),
                                 // The owner's default flow matches desktop: choose agent and project.
-                                // Worktree, approvals and profile stay behind Options. A terminal has
+                                // Worktree, approvals and account stay behind Options. A terminal has
                                 // none of them ([_terminal]), so it has no Options either: a row that
                                 // opened onto nothing, or onto rows that would be ignored, is noise.
                                 if (!_terminal)
@@ -1443,14 +1462,13 @@ class _NewAgentPageState extends State<NewAgentPage> {
                                         ? null
                                         : () => unawaited(_chooseApprovals()),
                                   ),
-                                if (_optionsOpen && _showsCodexProfile)
+                                if (_optionsOpen && _showsAccount)
                                   TtyFormRow(
-                                    label: 'profile',
-                                    value:
-                                        _codexProfile?.label ?? _noProfileLabel,
+                                    label: 'account',
+                                    value: _accountValue,
                                     onTap: _locked
                                         ? null
-                                        : () => unawaited(_chooseProfile()),
+                                        : () => unawaited(_chooseAccount()),
                                   ),
                                 if (_optionsOpen && !_terminal) ...[
                                   TtyFormRow(
@@ -1732,7 +1750,9 @@ class _NewAgentPageState extends State<NewAgentPage> {
       machineId: machineId,
       engine: engine,
       selected: _model,
-      profileLabel: engine == 'codex' ? _codexProfile?.label : null,
+      profileLabel: engine == 'codex' && _codexAccountPicked
+          ? _accountValue
+          : null,
     );
     if (choice == null ||
         !mounted ||
@@ -2065,32 +2085,41 @@ class _NewAgentPageState extends State<NewAgentPage> {
     setState(() => _permissionMode = picked);
   }
 
-  Future<void> _chooseProfile() async {
-    final picked = await showNewAgentChooser<_ProfileChoice>(
+  /// Account: System default, then the computer's Codex accounts by name. One nobody can use is greyed with why, and
+  /// takes no tap. Values are account ids, '' for System default: the sheet answers null when it is put away.
+  Future<void> _chooseAccount() async {
+    final accounts = _codexAccounts;
+    final current = _currentAccount;
+    final picked = await showNewAgentChooser<String>(
       context,
-      title: 'Profile',
-      hint: 'Search profiles',
+      title: 'Account',
+      hint: 'Search accounts',
       items: [
         ChooserItem(
-          value: const _ProfileChoice(null),
-          title: _noProfileLabel,
-          subtitle: _codexProfilesLoaded ? null : 'Looking for others…',
+          value: '',
+          title: kSystemDefault,
+          subtitle: _codexFoldersLoaded ? null : 'Looking for others…',
           icon: LucideIcons.user300,
-          selected: _codexProfile == null,
+          selected: current == '',
         ),
-        for (final profile in _codexProfiles)
+        for (final account in accounts)
           ChooserItem(
-            value: _ProfileChoice(profile),
-            title: profile.label,
-            subtitle: profile.path,
+            value: account.id!,
+            title: account.label,
+            subtitle: account.why,
             icon: LucideIcons.user300,
-            selected: _codexProfile == profile,
+            selected: current == account.id,
+            enabled: account.why == null,
           ),
       ],
     );
-    // Put away without a pick: the profile stays what it was. The first is a pick, of no profile.
+    // Put away without a pick: the account stays what it was.
     if (picked == null || !mounted) return;
-    setState(() => _codexProfile = picked.profile);
+    setState(() {
+      _codexAccountPicked = true;
+      _codexAccount = accounts.where((each) => each.id == picked).firstOrNull;
+      _error = null;
+    });
   }
 
   /// The branch row: the picker, and the name dialog behind its first entry.
@@ -2295,15 +2324,6 @@ class _ProjectChoice {
   final _ProjectChoiceKind kind;
   final String? machineId;
   final String? folder;
-}
-
-/// What the Profile chooser hands back: a profile, or none for Default. Wrapped because the sheet
-/// answers null when it is put away, and Default read that way reset a profile nobody unchose — the
-/// model sheet's [NewAgentModelChoice] for the same reason.
-class _ProfileChoice {
-  const _ProfileChoice(this.profile);
-
-  final LocalCodexProfile? profile;
 }
 
 /// A computer's project choice, held while the form is on another computer — see
