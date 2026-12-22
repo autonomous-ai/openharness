@@ -1308,7 +1308,8 @@ describe("the account's own people alone", () => {
 
 describe('the lists of the folders linked by hand (#5896)', () => {
   it('answers the four profile requests as the models service did', async () => {
-    const service = started({}, 'machine-1'), work = ofHome('work')
+    // The core never answers here: the start's walk, which takes a folder of the person's off the list, is not this case's.
+    const service = started({ connected: new Promise(() => {}) }, 'machine-1'), work = ofHome('work')
     const profile = { id: profileId('machine-1', 'claude', work), path: work, label: 'work' }
     expect(await service.ask('claude_profile_link', { path: work })).toEqual({ profile })
     expect((await service.ask('claude_profiles_list', { observedPaths: [7] })).profiles).toContainEqual(profile)

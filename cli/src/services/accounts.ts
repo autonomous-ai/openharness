@@ -704,10 +704,13 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
       return cancelled(asked.slice(i), row, was?.why ?? (was?.show === 'waiting' ? 'working' : 'unsure'))
     }
     // Stopped ones never hold it: one that can't go stays where it is, its conversation with it.
-    const { stays: left } = await moveStoppedToDefault(
-      { carry: switcher.carry, toDefault: door.toDefault, now, log: (line) => console.log(line) }, { engine: account.engine, home: account.home! }, stopped)
-    return { stays: left }
+    return { stays: (await stoppedToDefault({ engine: account.engine, home: account.home! }, stopped)).stays }
   }
+
+  /** The stopped agents of [on] that are on [account], each to System default in its own conversation (#5895): for a Remove,
+   *  and before a start finishes a removal (folders.ts `finishRemovals`). A running one stays, `running`. */
+  const stoppedToDefault = (account: { engine: AccountEngine; home: string }, on: readonly AgentView[]) => moveStoppedToDefault(
+    { carry: switcher.carry, toDefault: door.toDefault, now, log: (line) => console.log(line) }, account, on)
 
   /** Ends the switches [asked] that are still under way, as the removal stops for [row]. */
   function cancelled(asked: readonly [AgentView, unknown][], row: AgentView, why: SwitchWhy | 'working'): { error: string } {
@@ -820,6 +823,8 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     await store.look()
     void folders.setUpAll()
     await connected
+    // What an earlier release left, once the core says where the agents are: a folder they are on is theirs until they move.
+    void folders.finishRemovals(async () => eachOnce(await rows()), stoppedToDefault)
     void adding.look()
     if (ENGINES.some((engine) => store.list(engine).length > 1)) await askOthers()
   })().catch((error) => log(`folders not looked at · ${errorKind(error)}`))
