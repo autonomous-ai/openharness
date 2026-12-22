@@ -44,8 +44,8 @@ export interface EngineAccount {
 /** What a status command answered: what it printed, and its exit code, null while it still runs. Null: it could not start,
  *  a signal ended it, or it had not answered in time. */
 type EngineStatus = { code: number | null; stdout: string } | null
-/** Runs `claude` or `codex` with [args] under [env]; injected by specs. */
-/** [statusEndedByHarness]: told if Harness ends the run past its bound, as `EngineAccountDeps` has it. */
+/** Runs `claude` or `codex` with [args] under [env]; injected by specs. [statusEndedByHarness]: told if Harness ends the
+ *  run past its bound, as `EngineAccountDeps` has it. */
 export type EngineStatusRun = (engine: 'claude' | 'codex', args: readonly string[], env: NodeJS.ProcessEnv,
   statusEndedByHarness?: () => void) => Promise<EngineStatus>
 
