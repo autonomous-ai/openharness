@@ -534,8 +534,9 @@ class _PhoneSheetRoute<T> extends ModalBottomSheetRoute<T> {
 /// [run], when given, is the action, and the question stays open while it works, as the Desktop's
 /// account questions do: [working] in its place, the action gone and Cancel reading Close. A null
 /// from [run] closes it, answering true; a line from it stays under the message in the error colour,
-/// with the action back to press again. Close while it works answers false, and the work goes on: a
-/// request already sent to a computer is not called back.
+/// with the action back to press again, and [refused] under it (the agents that hold an account's
+/// Remove). Close while it works answers false, and the work goes on: a request already sent to a
+/// computer is not called back.
 ///
 /// [danger] false draws the mark and the action in the accent, for a question whose action ends
 /// nothing (Sign in again).
@@ -548,6 +549,7 @@ Future<bool> confirmPhoneAction(
   String? detail,
   Future<String?> Function()? run,
   String? working,
+  Widget? refused,
   bool danger = true,
 }) async {
   final confirmed = await showAppDialog<bool>(
@@ -560,6 +562,7 @@ Future<bool> confirmPhoneAction(
       detail: detail,
       run: run,
       working: working,
+      refused: refused,
       danger: danger,
     ),
   );
@@ -576,6 +579,7 @@ class _ConfirmDialog extends StatefulWidget {
     required this.detail,
     required this.run,
     required this.working,
+    required this.refused,
     required this.danger,
   });
 
@@ -586,6 +590,9 @@ class _ConfirmDialog extends StatefulWidget {
   final String? detail;
   final Future<String?> Function()? run;
   final String? working;
+
+  /// Drawn under a refusal of [run].
+  final Widget? refused;
   final bool danger;
 
   @override
@@ -717,6 +724,7 @@ class _ConfirmDialogState extends State<_ConfirmDialog> {
                       ),
                     ),
                   ),
+                  if (_error != null) ?widget.refused,
                 ],
                 const SizedBox(height: 22),
                 Row(

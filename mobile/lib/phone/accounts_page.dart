@@ -413,6 +413,9 @@ class _ComputerAccounts extends StatelessWidget {
                         MergeSemantics(child: _elsewhere(engine, account)),
                     ],
                   ),
+                  // What a removal left in the account's folder (#5895).
+                  if (accounts.staysNote(_id, engine.engine) case final note?)
+                    _Line(note),
                 ],
               ),
         ],
@@ -558,11 +561,12 @@ class _ComputerAccounts extends StatelessWidget {
         context,
         title: removeTitle(account),
         detail: _name,
-        message: kRemoveLine,
+        message: removeLine(account),
         confirmLabel: kRemove,
         icon: LucideIcons.trash2300,
         run: () => accounts.remove(_id, account),
         working: kRemoving,
+        refused: _Held(accounts: accounts, machineId: _id, account: account),
       ),
     );
   }
@@ -764,6 +768,90 @@ class _MoveLine extends StatelessWidget {
                 TextButton(onPressed: onStop, child: const Text(kStop)),
               ],
             ),
+    );
+  }
+}
+
+/// The agents that held [account] as its removal was refused (#5895), as the Desktop's Remove has them: each with what
+/// stands in the way and a Switch to System default, the agent's own: it ends no background command, and waits for a turn
+/// that runs. Remove is pressed again once they are off it.
+class _Held extends StatefulWidget {
+  const _Held({
+    required this.accounts,
+    required this.machineId,
+    required this.account,
+  });
+
+  final AccountsController accounts;
+  final String machineId;
+  final EngineAccount account;
+
+  @override
+  State<_Held> createState() => _HeldState();
+}
+
+class _HeldState extends State<_Held> {
+  /// What came of each Switch pressed: null while it is asked.
+  final _pressed = <String, HeldSwitch?>{};
+
+  Future<void> _switch(String agentId) async {
+    setState(() => _pressed[agentId] = null);
+    final came = await widget.accounts.switchHeld(
+      widget.machineId,
+      widget.account,
+      agentId,
+    );
+    if (mounted) setState(() => _pressed[agentId] = came);
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: widget.accounts,
+    builder: (context, _) {
+      final held = widget.accounts.held(widget.machineId, widget.account.id);
+      // A new refusal is a new list: what was pressed before says nothing of it.
+      _pressed.removeWhere((id, _) => !held.any((each) => each.agentId == id));
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [for (final agent in held) _row(context, agent)],
+      );
+    },
+  );
+
+  Widget _row(BuildContext context, HeldAgent agent) {
+    AppTheme.watch(context);
+    final style = TextStyle(
+      color: AppPalette.textSecondary,
+      fontSize: 13,
+      height: 1.4,
+    );
+    final pressed = _pressed.containsKey(agent.agentId);
+    final came = _pressed[agent.agentId];
+    // Asked, or on its way: its row says the rest.
+    final switching = pressed && came?.error == null && came?.said == null;
+    final line =
+        came?.error ??
+        heldLine(
+          came?.said ?? agent.said,
+          widget.account,
+          (id) => widget.accounts.agentNameOf(widget.machineId, id),
+          now: DateTime.now(),
+          h24: MediaQuery.alwaysUse24HourFormatOf(context),
+        );
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Row(
+        children: [
+          Expanded(child: Text(line, style: style)),
+          if (agent.switches)
+            switching
+                ? Text(kSwitching, style: style)
+                : TextButton(
+                    onPressed: () => unawaited(_switch(agent.agentId)),
+                    child: const Text(kSwitch),
+                  ),
+        ],
+      ),
     );
   }
 }
