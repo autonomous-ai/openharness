@@ -26,7 +26,8 @@ final RegExp _secretKey = RegExp(
 
 /// Keys whose values are a sign-in's (#5910): the code its page shows, the
 /// redirect it returns with, its page and that page's `state`, the account it
-/// signs in, and Codex's one-time code and its page. No log file keeps one, at
+/// signs in, Codex's one-time code and its page, and an OAuth device sign-in's
+/// codes as its reply names them. No log file keeps one, at
 /// any depth, whatever its type: a frame shows `<redacted>` for it, and
 /// [maskLogText] masks it in any line a log file is written. Only Harness's
 /// own error words under `code` are kept ([_harnessCodes]). The Desktop's
@@ -39,6 +40,8 @@ const Set<String> signInKeys = {
   'account',
   'userCode',
   'codeUrl',
+  'user_code',
+  'device_code',
 };
 
 /// Key names whose value is what the person wrote: a harness's first task
@@ -286,11 +289,11 @@ String _maskKeyed(String text) {
 }
 
 /// A listed key starting at [at], in any case, bare or quoted (a JSON string
-/// inside a string escapes its quotes), then `:` or `=`: where its value
-/// starts, whether a query's `&` ends it, and whether the key is `code`. Not
-/// a key that only ends in one (`errorCode`, `redirect_url`), nor Dart's
-/// `Bad state: <message>`, which every StateError a log keeps begins with and
-/// which names no field: only those words as Dart writes them, so
+/// inside a string escapes its quotes), then `:`, `=`, `=>` or `->`: where
+/// its value starts, whether a query's `&` ends it, and whether the key is
+/// `code`. Not a key that only ends in one (`errorCode`, `redirect_url`), nor
+/// Dart's `Bad state: <message>`, which every StateError a log keeps begins
+/// with and which names no field: only those words as Dart writes them, so
 /// `bad code: <code>` is still a key.
 ({int value, bool query, bool code})? _keyAt(String text, int at) {
   if (!_keyStarts.contains(text.codeUnitAt(at) | 0x20)) return null;
@@ -306,19 +309,21 @@ String _maskKeyed(String text) {
       var i = _skipBlanks(text, after + quote.length);
       if (i >= text.length) continue;
       final separator = text[i];
-      if (separator != ':' && separator != '=') continue;
-      i = _skipBlanks(text, i + 1);
-      return (value: i, query: separator == '=', code: key == 'code');
+      final arrow = text.startsWith('=>', i) || text.startsWith('->', i);
+      if (!arrow && separator != ':' && separator != '=') continue;
+      i = _skipBlanks(text, i + (arrow ? 2 : 1));
+      return (value: i, query: separator == '=' && !arrow, code: key == 'code');
     }
   }
   return null;
 }
 
 /// Whether [key], in lower case, is at [at] in any case: no copy of the text
-/// for each word that starts as a key does.
+/// for each word that starts as a key does. A `_` is itself in any case.
 bool _isKeyAt(String text, int at, String key) {
   for (var k = 0; k < key.length; k++) {
-    if (text.codeUnitAt(at + k) | 0x20 != key.codeUnitAt(k)) return false;
+    final unit = text.codeUnitAt(at + k), want = key.codeUnitAt(k);
+    if (unit != want && unit | 0x20 != want) return false;
   }
   return true;
 }
