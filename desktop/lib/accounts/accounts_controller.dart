@@ -52,6 +52,7 @@ class AccountsController extends ChangeNotifier {
     this._foreground,
     this._inSight,
     this._agentName,
+    this._agentWorking,
   }) : _request = ask {
     _foreground?.addListener(_foregroundChanged);
     _inSight?.addListener(_inSightChanged);
@@ -66,6 +67,7 @@ class AccountsController extends ChangeNotifier {
 
   /// What the window calls an agent, or null for one it doesn't list.
   final String? Function(String machineId, String agentId)? _agentName;
+  final bool Function(String machineId, String agentId)? _agentWorking;
 
   /// Before each further try of a request whose service did not answer: a list, an add, or where a new agent starts. It
   /// may have connected a moment after this app, or be copying a large setup for an add, for longer than the daemon waits
@@ -371,6 +373,32 @@ class AccountsController extends ChangeNotifier {
     (asked) => _Use(machineId, account, asked),
   );
 
+  /// The agents running on [machineId] on other accounts move to [account], one after another (#5820): each once its
+  /// turn ended, or with [now] at once, its turn stopped. The move's id makes one that is sent twice one move.
+  Future<String?> move(
+    String machineId,
+    EngineAccount account, {
+    bool now = false,
+  }) => _update(machineId, account.engine, {
+    'action': 'move',
+    'id': account.id,
+    'moveId': _newId(),
+    if (now) 'now': true,
+  });
+
+  /// What [machineId] calls its agent [agentId], or null when it has none of that id.
+  String? agentNameOf(String machineId, String agentId) =>
+      _agentName?.call(machineId, agentId);
+
+  /// How many of [agentIds] work on [machineId] now, as its windows are told.
+  int workingOf(String machineId, List<String> agentIds) => agentIds
+      .where((id) => _agentWorking?.call(machineId, id) ?? false)
+      .length;
+
+  /// Move all on [machineId] stops: the agents not asked for yet stay where they are.
+  Future<String?> stopMoving(String machineId, AccountEngine engine) =>
+      _update(machineId, engine, {'action': 'stop'});
+
   /// The person has read that an added account is System default's too.
   Future<String?> dismiss(String machineId, AccountEngine engine) =>
       _update(machineId, engine, {'action': 'dismiss'});
@@ -556,7 +584,7 @@ class AccountsController extends ChangeNotifier {
 
   static List<EngineAccounts> _withLeft(
     List<EngineAccounts> engines,
-    Map<AccountEngine, int> left,
+    Map<AccountEngine, EngineLeft> left,
   ) => [
     for (final each in engines)
       switch (left[each.engine]) {
@@ -1212,7 +1240,7 @@ class _Machine {
   bool leftReading = false, leftOwed = false;
 
   /// The last count read alone, by engine, and when it was asked for.
-  Map<AccountEngine, int> left = const {};
+  Map<AccountEngine, EngineLeft> left = const {};
   int leftAsked = 0;
 
   /// What it has read of an account, by whose it is, outside its lists.
