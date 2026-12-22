@@ -264,6 +264,20 @@ void main() {
     },
   );
 
+  // The page under the code field is the one way back to it once the in-app browser is closed.
+  testWidgets('code: Open page opens the page that ends on a code again', (
+    tester,
+  ) async {
+    final rig = _Rig(portTaken: true)..computer = (_) => _claude;
+    await rig.show(tester);
+    expect(find.text('Paste the code from the page'), findsOneWidget);
+    expect(rig.opened, [_claudeCodePage]);
+
+    await _tap(tester, find.text('Open page'));
+    expect(rig.opened, [_claudeCodePage, _claudeCodePage]);
+    await unmount(tester);
+  });
+
   testWidgets('device: the code, its Copy, and Open page', (tester) async {
     final rig = _Rig(engine: 'codex', portTaken: true)
       ..computer = (payload) => payload['device'] == true ? _device : _codex;
