@@ -1,6 +1,8 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest'
+import { createHash } from 'node:crypto'
 import {
-  existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync,
+  copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync,
+  unlinkSync, writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
@@ -1364,6 +1366,144 @@ describe('the two files', () => {
     writeFileSync(file(), '{"half')
     expect(readAccountKeys(data)).toEqual({})
     expect(readFileSync(file(), 'utf8')).toBe('{"half')
+  })
+})
+
+// Where the accounts ran in the core's process, as on Windows, each id was hashed with the core's machine id (#5962). A
+// store that reads those files gives each account the id it has now, and what named it by the old one follows it.
+describe('ids stored with a machine id', () => {
+  const STATE = 'accounts-state.json'
+  const RECORD = '{"files":{"CLAUDE.md":{"size":5,"time":1,"hash":"aa"}},"merged":{}}'
+  const OTHER = '{"files":{},"merged":{}}'
+  const LINE = '[accounts] account ids moved · 4'
+  /** An id as a store with the core's machine id gave it. It is stored data, so its formula lives here alone. */
+  const storedId = (engine: AccountEngine, pathOrDefault: string) =>
+    createHash('sha256').update(`machine-1:${engine}:${pathOrDefault}`).digest('hex').slice(0, 16)
+  const setups = () => join(data, 'accounts-setup')
+  const recordOf = (account: string) => join(setups(), `${account}.json`)
+  const records = () => Object.fromEntries(readdirSync(setups()).map((name) => [name, readFileSync(join(setups(), name), 'utf8')]))
+  const endState = () => ({
+    accounts: JSON.parse(readFileSync(file(), 'utf8')), state: JSON.parse(readFileSync(file(STATE), 'utf8')), records: records(),
+  })
+  /** Each id now, with the one stored for it. */
+  let ids: [string, string][] = []
+  const old = (account: string) => ids.find(([current]) => current === account)![1]
+  /** [name] with each id written as it was stored, or as it is now. */
+  const swap = (name: string, to: 'stored' | 'now') => {
+    let text = readFileSync(file(name), 'utf8')
+    for (const [current, stored] of ids) text = to === 'stored' ? text.replaceAll(current, stored) : text.replaceAll(stored, current)
+    writeFileSync(file(name), text, { mode: 0o600 })
+  }
+  let [a, b] = ['', '']
+  let switching: SwitchRecord
+  let events: NewEvent[] = []
+  /** What the files are once every id has moved: what the store wrote with the new ids, and a's record under its new one. */
+  let expected: ReturnType<typeof endState>
+  let logged: MockInstance<typeof console.log>
+
+  // System default and two linked Claude folders, a switch under way from System default to a, its event, a stop on a, and
+  // a's setup record, written by the store; then every id in them made the one stored with the machine id.
+  beforeEach(async () => {
+    logged = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const store = await started('a', 'b')
+    // Folders just linked had no id to move.
+    expect(logged).not.toHaveBeenCalled()
+    const def = store.list('claude')[0].id
+    ;[a, b] = [id(store, 'a'), id(store, 'b')]
+    switching = {
+      agentId: 'agent-1', engine: 'claude', stop: 'stop-1', from: def, to: a, by: 'auto', named: false, self: false,
+      mayEnd: 0, step: 'copying', said: false, creationId: 'creation', inputId: 'input', at: NOW,
+    }
+    events = [
+      { agentId: 'agent-1', at: NOW, account: a, kind: 'limit', limit: { window: '5h', resetsAt: NOW + HOUR } },
+      { agentId: 'agent-1', at: NOW + 5, account: a, kind: 'switched', by: 'auto', from: def, to: a },
+    ]
+    await store.saveSwitch(switching)
+    await store.happened(events)
+    mkdirSync(setups())
+    writeFileSync(recordOf(a), RECORD)
+    expected = endState()
+    ids = ([['claude', 'default'], ['codex', 'default'], ['claude', join(home, 'a')], ['claude', join(home, 'b')]] as const)
+      .map(([engine, path]): [string, string] => [profileId(engine, path), storedId(engine, path)])
+    for (const name of ['accounts.json', STATE]) swap(name, 'stored')
+    renameSync(recordOf(a), recordOf(old(a)))
+  })
+  afterEach(() => logged.mockRestore())
+
+  it('a store written with machine-id ids is read back with the new ones, and its setup record and state follow', async () => {
+    const store = opened()
+    await store.look()
+    expect(store.list('claude').map((each) => each.id)).toEqual([
+      profileId('claude', 'default'), profileId('claude', join(home, 'a')), profileId('claude', join(home, 'b')),
+    ])
+    expect(records()).toEqual({ [`${a}.json`]: RECORD })
+    expect(store.switches(now)).toEqual([switching])
+    expect(store.list('claude').map((each) => each.id)).toContain(store.switches(now)[0].to)
+    expect(store.events(now)).toEqual(events.map((each, i) => ({ seq: i + 1, ...each })))
+    expect(endState()).toEqual(expected)
+    // Both engines' System default, a and b: the count alone, with no id, path or name.
+    expect(logged.mock.calls).toEqual([[LINE]])
+  })
+
+  it('a record already under the new id is kept, and the old one is dropped', async () => {
+    writeFileSync(recordOf(a), OTHER)
+    await opened().look()
+    expect(records()).toEqual({ [`${a}.json`]: OTHER })
+  })
+
+  it('a second look finds nothing to do', async () => {
+    await opened().look()
+    expect(logged.mock.calls).toEqual([[LINE]])
+    const kept = () => [written(), written(STATE), ...readdirSync(setups()).map((name) => written(join('accounts-setup', name)))]
+    const before = kept()
+    await opened().look()
+    expect(logged.mock.calls).toEqual([[LINE]])
+    expect(kept()).toEqual(before)
+  })
+
+  // accounts.json is saved last, so each crash leaves it with the old ids, and the next look does what is left.
+  it.each([
+    ['the new record is written, the old one still there', 1],
+    ['the state names the new ids too', 2],
+    ['the old record is dropped as well', 3],
+  ])('a look cut short once %s ends as one that was not', async (_, steps) => {
+    copyFileSync(recordOf(old(a)), recordOf(a))
+    if (steps > 1) swap(STATE, 'now')
+    if (steps > 2) rmSync(recordOf(old(a)))
+    const store = opened()
+    await store.look()
+    expect(endState()).toEqual(expected)
+    expect(store.switches(now)).toEqual([switching])
+    expect(logged.mock.calls).toEqual([[LINE]])
+  })
+
+  it('two stores looking at once end in the same state', async () => {
+    await Promise.all([opened().look(), opened().look()])
+    expect(endState()).toEqual(expected)
+    expect(logged.mock.calls.length).toBeGreaterThan(0)
+    expect(logged.mock.calls.length).toBeLessThanOrEqual(2)
+    for (const call of logged.mock.calls) expect(call).toEqual([LINE])
+  })
+
+  it('a folder not there at the first look keeps its id, and the look that finds it moves its record', async () => {
+    writeFileSync(recordOf(old(b)), OTHER)
+    renameSync(join(home, 'b'), join(home, 'b-unplugged'))
+    const store = opened()
+    await store.look()
+    expect(id(store, 'b')).toBe(old(b))
+    expect(records()).toEqual({ [`${a}.json`]: RECORD, [`${old(b)}.json`]: OTHER })
+    renameSync(join(home, 'b-unplugged'), join(home, 'b'))
+    await store.look()
+    expect(id(store, 'b')).toBe(b)
+    expect(records()).toEqual({ [`${a}.json`]: RECORD, [`${b}.json`]: OTHER })
+    expect(logged.mock.calls).toEqual([['[accounts] account ids moved · 3'], ['[accounts] account ids moved · 1']])
+  })
+
+  it('store.add takes the same step', async () => {
+    const store = opened()
+    expect((await store.add('claude', join(home, 'a'))).id).toBe(a)
+    expect(records()).toEqual({ [`${a}.json`]: RECORD })
+    expect(store.switches(now)).toEqual([switching])
   })
 })
 
