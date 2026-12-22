@@ -946,6 +946,22 @@ describe('an account removed', () => {
       expect(await folders().make('claude', 'made-2')).toMatchObject({ account: { home: join(places('claude'), '2'), adding: true, key: null } })
     }, SLOW)
 
+  // Codex's list, and so its records, name a folder by its real path (lib/codexProfiles.ts): with Harness's data folder
+  // behind a link, the path the next folder is made at is another text for the same place.
+  it('codex, its data folder behind a link: a record left at a folder that is gone keeps that number taken', async () => {
+    const real = join(root, 'harness-data')
+    mkdirSync(real)
+    symlinkSync(real, join(home, '.harness'), 'junction')
+    const account = await made('codex')
+    expect(account.home).toBe(join(realpathSync(places('codex')), '1'))
+    await store.setKey(account.id, 'a'.repeat(16))
+    await unlink('codex', account.home)
+    rmSync(account.home, { recursive: true })
+    store = newStore()
+    await store.look()
+    expect(await folders().make('codex', 'made-2')).toMatchObject({ account: { home: join(realpathSync(places('codex')), '2'), adding: true, key: null } })
+  }, SLOW)
+
   it('a history kept apart stays, and the folder with it: off the list, its record marked removed', async () => {
     const account = await made()
     // As an earlier release left it: its own folder, not a link.
