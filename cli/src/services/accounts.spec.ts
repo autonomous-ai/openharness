@@ -2607,6 +2607,21 @@ describe('an agent that stops at its limit', () => {
       await isMoved()
     })
 
+    it('System default, while an agent is on its way to it, is in use and not counted: it is no added account', async () => {
+      let go!: () => void
+      const open = new Promise<void>((resolve) => { go = resolve })
+      people['claude default'] = signedIn(W)
+      await offeredOne()
+      instead = [async () => { await open; moves(null); return { ran: 'new', sessionId: SESSION } }]
+      const asked = pick({ to: idOf('claude default') })
+      await soon(() => expect(restarts).toHaveLength(1))
+      expect(await service.ask('accounts_remove', { id: idOf('claude default') })).toEqual({ error: 'IN_USE', agents: ['one'] })
+      expect(counted.filter((name) => name.startsWith('account_remove_'))).toEqual([])
+      go()
+      expect(await asked).toEqual({ state: 'moving' })
+      await isMoved()
+    })
+
     it('an account is none to go to while it is being taken off', async () => {
       let begun!: () => void, go!: () => void
       const leaving = new Promise<void>((resolve) => { begun = resolve }), gone = new Promise<void>((resolve) => { go = resolve })
