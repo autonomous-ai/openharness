@@ -2075,8 +2075,9 @@ describe('an agent that stops at its limit', () => {
       await isMoved()
       expect(restarts.map(({ home: to, sessionId }) => [to, sessionId])).toEqual([[null, SESSION]])
       expect(readFileSync(join(home, '.claude', 'projects', 'p', `${SESSION}.jsonl`), 'utf8')).toBe('hello\n')
-      // No agent holds it now: what is left is its sign-out, which the fake engine of accountSwitch.e2e.ts answers.
-      expect(await service.ask('accounts_remove', { id: idOf('work') })).not.toMatchObject({ error: 'IN_USE' })
+      // No agent holds it now. Its sign-out is folders.spec's: here its folder is gone, which wants none.
+      rmSync(join(places(), 'work'), { recursive: true })
+      expect(await service.ask('accounts_remove', { id: idOf('work') })).toEqual({ ok: true })
     })
 
     it('to another account of the same sign-in, at its limit, is refused: the limit is the login\'s', async () => {
