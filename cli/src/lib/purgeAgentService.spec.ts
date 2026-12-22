@@ -2,7 +2,7 @@ import { removeRegistryAgent } from '../testing/registryFixtures.js'
 import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { execFileSync } from 'node:child_process'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { registry, type RegisteredSession } from './registry.js'
 import { StoppedAgentStore } from './stoppedAgents.js'
@@ -16,7 +16,6 @@ import * as secureState from './secureState.js'
 import * as worktrees from './worktreeDeletion.js'
 import { WORKSPACES_OFF } from '../core/api.js'
 import { env } from '../config/env.js'
-import { createSavedHomeRequest } from '../core/agents/lifecycle.js'
 import { REGISTRY_WRITE_DEADLINE_MS } from './registryPersistence.js'
 
 // The clock a write checks its deadline on, held too (beforeEach holds the deadline's timer); a registry image sync
@@ -164,20 +163,16 @@ describe('selected session and worktree cleanup', () => {
     expect(await service.request({ ...target, mode: 'delete', reviewId: String(plan.reviewId), choices: choices(false, true), path: tree.path })).toMatchObject({ deleted: true, historyKept: true })
     expect(existsSync(originalPath)).toBe(true)
   })
-  // A Delete that keeps the conversation leaves its record, which holds no account: an account removed takes it to System
-  // default like any other stopped one (#5895), and it comes back there in that conversation.
-  it('keeps the record of one whose conversation is kept, which an account removed moves to System default', async () => {
+  // A Delete that keeps the conversation leaves its record, home and conversation as they were: an account removed takes it
+  // to System default like any other stopped one (#5895; lifecycle.spec.ts `agent_saved_home`, kept out of this spec, which
+  // windows.yml runs).
+  it('keeps the record of one whose conversation is kept, with its home and conversation', async () => {
     const tree = treeReview()
     vi.spyOn(worktrees, 'inspectWorktree').mockResolvedValue(tree)
     vi.spyOn(worktrees, 'removeReviewedWorktree').mockResolvedValue()
     const plan = await service.request({ ...target, mode: 'inspect', includeWorktree: true })
     expect(await service.request({ ...target, mode: 'delete', reviewId: String(plan.reviewId), choices: choices(false, true), path: tree.path })).toMatchObject({ deleted: true, historyKept: true })
     expect(stopped.get(session.agentId)).toMatchObject({ codexHome: session.codexHome, transcriptPath: session.transcriptPath })
-    const copy = join(root, 'default', 'sessions', 'selected-session.jsonl')
-    mkdirSync(dirname(copy), { recursive: true }); writeFileSync(copy, readFileSync(session.transcriptPath!))
-    const toDefault = createSavedHomeRequest({ live: (id) => registry.byAgent(id), stopped, standard: async () => join(root, 'default') })
-    expect(await toDefault({ agentId: session.agentId, home: session.codexHome })).toEqual({ ok: true })
-    expect(stopped.get(session.agentId)).toMatchObject({ codexHome: null, transcriptPath: copy })
   })
   // A worktree's removal is git's, in the workspaces service: asked again before the stop, the harness's first step that
   // cannot be undone, so a delete it cannot finish leaves the harness running and every file where it was.

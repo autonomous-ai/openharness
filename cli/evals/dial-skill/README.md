@@ -987,7 +987,7 @@ npx tsx evals/dial-skill/summarize.ts evals/dial-skill/flow-lead
 | 0 | every case that had to run has a row |
 | 1 | a case failed (`errors.jsonl`) and the pass went on, or the runner could not write a row |
 | 2 | refused before any Codex starts; the preflight, the version among it; a probe that does not show what it must, the network, the model and the sandbox among it; a start the door refuses (`error`) |
-| 3 | an account limit, Codex's or the judge's (`account_limited`), or a run that ended in an error that is not known, or with no word (`unknown_error`) |
+| 3 | an account limit, Codex's or the judge's (`account_limited`), a run that could not reach Codex's service (`offline`), or a run that ended in an error that is not known, or with no word (`unknown_error`) |
 | 4 | the spend cap or the exec cap |
 | 5 | after the probe, a run that was not given what its probe was (`unlisted`; where it failed too it has an error row and no row), that another model or sandbox served (`serving_substitution`), or whose network was not shown to be off (`network`) |
 | 6 | the login, the home or a Codex that lives: the table below |
@@ -1002,7 +1002,9 @@ command probes again first. The case that stopped a pass stays done, as any does
 error row again, `supersede` one with a row. One that another Codex cut (`other_codex`) is not done: the same command
 runs it again.
 
-At 3, report it and never switch accounts. An `unknown_error` may be the account's or the login's, so no other case
+At 3, report it and never switch accounts. An `offline` run ended in Codex's own words for a network that is away
+(`workspace routing discovery failed` or `timed out`): it spends no retry of its case, and the climb pauses 15 minutes,
+not `climb.resume_hours`, then runs it again. An `unknown_error` may be the account's or the login's, so no other case
 starts. It is one of two, and both print `pass stopped · unknown_error: Codex ended in an error that is not known`:
 
 - an error of Codex's in none of the words of a limit or a rejected login. `codex said · …` above that line is the error;

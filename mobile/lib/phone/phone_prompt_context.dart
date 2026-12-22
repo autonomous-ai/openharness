@@ -39,13 +39,17 @@ class PhonePromptContext {
     this.project,
     this.branch,
     this.leading,
+    this.account,
   });
 
   final String? harness, machine, project, branch, leading;
+
+  /// The account its agent runs on, last, as Find's row names it (`agentAccountLabel`). Null for none to name.
+  final String? account;
 }
 
 /// The compact identity line under a result's name: what engine, on what
-/// machine, in what folder, on what branch.
+/// machine, in what folder, on what branch, on what account.
 ///
 /// A port of the desktop's `PromptContextView`, which is what its picker
 /// actually draws — and the reason the two lists did not look alike even once
@@ -135,6 +139,14 @@ class PhonePromptContextView extends StatelessWidget {
               ascii: 'git:',
               icon: LucideIcons.gitBranch300,
               color: AppPalette.online,
+            ),
+          if (data.account?.isNotEmpty == true)
+            (
+              label: 'Account',
+              value: data.account!,
+              ascii: '·',
+              icon: null,
+              color: faint,
             ),
         ];
     if (segments.isEmpty) return const SizedBox.shrink();

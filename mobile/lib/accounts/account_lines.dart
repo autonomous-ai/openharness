@@ -84,6 +84,33 @@ String accountName(EngineAccount account) => account.isDefault
     ? kSystemDefault
     : _accountName(account.name, account.number);
 
+/// The account an agent of [engine] on [machineId] runs on, by its folder [home], as a row about the agent names it. Null
+/// where [accounts], that computer's of [engine], are fewer than two: nobody needs one named then. No folder, or one that
+/// is no listed account's (it was removed), is System default's: where such an agent goes back to (#5895).
+String? agentAccountLabel(
+  List<EngineAccount> accounts,
+  String machineId,
+  AccountEngine engine,
+  String? home,
+) {
+  if (accounts.length < 2) return null;
+  final id = home == null ? null : _folderId(machineId, engine, home);
+  final account = accounts.where((each) => each.id == id).firstOrNull;
+  return account == null ? kSystemDefault : accountName(account);
+}
+
+/// Each folder's account id, hashed once: a catalog of thousands of agents has a few folders among them, and a hash for
+/// each row tripled its rebuild. At most [_folderIdsKept].
+final _folderIds = <(String, AccountEngine, String), String>{};
+const _folderIdsKept = 256;
+
+String _folderId(String machineId, AccountEngine engine, String home) {
+  final key = (machineId, engine, home);
+  if (_folderIds[key] case final id?) return id;
+  if (_folderIds.length >= _folderIdsKept) _folderIds.clear();
+  return _folderIds[key] = swarmProfileId(machineId, engine.name, home);
+}
+
 String elsewhereName(AccountElsewhere account) =>
     _accountName(account.name, account.number);
 

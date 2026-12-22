@@ -325,7 +325,7 @@ void pro_app_note_update(void)
 // ---- the voice's callbacks -------------------------------------------------------------------------------------
 
 // The daemon's reply to a sent clip, on the cable_link task. Read before the close: a reply with no voice open is one
-// nobody waits for (Cancel, the 65 s notice or the link already ended it), and max_talk_result drops it. A card's Reply
+// nobody waits for (the ✕, the 65 s notice or the link already ended it), and max_talk_result drops it. A card's Reply
 // ends with it: reached, the agent's page; refused, the card with the daemon's words (max_feed_voice_result).
 void pro_app_voice_result(int kind, const char *text, const char *upload_id)
 {
@@ -711,7 +711,8 @@ static void reply(const char *row)
     if (todo == MAX_TALK_DO_BEGIN) begin_voice(agent, reply_id);
 }
 
-// A tap on Talk, a card's Reply's too: Cancel cancels; anywhere else sends, or cancels before the mic has opened.
+// A tap on Talk, a card's Reply's too: the ✕ cancels; anywhere else sends, or cancels before the mic has opened (once
+// sent, the view draws no Send hit).
 static void talk_tap(bool close)
 {
     lock();
