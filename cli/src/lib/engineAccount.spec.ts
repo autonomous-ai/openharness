@@ -701,4 +701,46 @@ describe('the status command', () => {
     await hung.end(null)
     expect(vi.getTimerCount()).toBe(0)
   })
+
+  describe('a run Harness ended is told to its caller, which counts it (#5995)', () => {
+    /** As [ask], with what the caller is told of a run Harness ended. */
+    async function askTelling(engine: 'claude' | 'codex', fake: Fake, ended: () => void): Promise<void> {
+      const asking = account(engine, { home: home(), env: { PATH: home() }, lastUsed: false, start: fake.start, statusEndedByHarness: ended })
+      await Promise.race([fake.started, asking])
+    }
+
+    it('Codex\'s ended past its bound: told once, at its end, not at its signals', async () => {
+      const codex = fakeStart(), ended = vi.fn()
+      await askTelling('codex', codex, ended)
+      await advance(5_000 + 65_000)
+      expect(kills.mock.calls).toEqual([[group(4242), 'SIGTERM'], [group(4242), 'SIGKILL']])
+      expect(ended).not.toHaveBeenCalled()
+      await codex.end(null)
+      expect(ended).toHaveBeenCalledOnce()
+      expect(ended.mock.calls[0]).toEqual([])
+      await advance(60 * 60_000)
+      expect(ended).toHaveBeenCalledOnce()
+    })
+
+    it.each<[string, 'claude' | 'codex', (fake: Fake) => Promise<void>]>([
+      ['Codex\'s that answers and ends', 'codex', async (codex) => { await codex.end(0) }],
+      ['Codex\'s that ends just before its bound', 'codex', async (codex) => { await advance(5_000 + 59_999); await codex.end(0) }],
+      ['Codex\'s that Harness may not signal, left and ended later', 'codex', async (codex) => {
+        kills.mockImplementation(() => { throw Object.assign(new Error('kill EPERM'), { code: 'EPERM' }) })
+        await advance(5_000 + 65_000)
+        await codex.end(0)
+      }],
+      ['Claude\'s, left and ended later', 'claude', async (claude) => {
+        await claude.say(YES)
+        await advance(60 * 60_000)
+        await claude.end(0)
+      }],
+    ])('%s: never told', async (_case, engine, runs) => {
+      const fake = fakeStart(), ended = vi.fn()
+      await askTelling(engine, fake, ended)
+      await runs(fake)
+      await advance(60 * 60_000)
+      expect(ended).not.toHaveBeenCalled()
+    })
+  })
 })

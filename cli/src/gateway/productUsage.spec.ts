@@ -662,6 +662,26 @@ it('counts an installation\'s first launch by its engine and, for Claude Code or
   expect(JSON.stringify(sent)).not.toContain('PRIVATE_CANARY')
 })
 
+it('counts a status run of the first launch\'s look that Harness ended, by name alone, and none once sharing is off (#5995)', async () => {
+  // A `codex login status` still running a minute after its answer is ended (lib/engineAccount.ts): its end comes after
+  // the answer, and is counted alone.
+  await usage.stop()
+  let ended: (() => void) | undefined
+  const check = vi.fn(async (_engine: 'claude' | 'codex', statusEndedByHarness: () => void) => { ended = statusEndedByHarness; return null })
+  usage = createProductUsage({ file, now: () => now, request, engineSignedIn: check })
+  await usage.sync(); usage.launch({ id: ID, phase: 'start', engine: 'codex' })
+  await vi.waitFor(() => expect(check).toHaveBeenCalledOnce())
+  expect(check.mock.calls[0]![0]).toBe('codex')
+  ended!()
+  await flush()
+  expect(totals()).toMatchObject({ first_launch_codex_unknown: 1, account_status_codex_ended_by_harness: 1 })
+  sent = []
+  enabled = false; await usage.sync()
+  ended!()
+  enabled = true; await flush()
+  expect(totals().account_status_codex_ended_by_harness).toBeUndefined()
+})
+
 it('drops a first launch\'s account answer that comes after the choice changed', async () => {
   await usage.stop()
   let answer!: (value: boolean) => void

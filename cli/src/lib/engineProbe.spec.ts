@@ -46,6 +46,13 @@ describe('account availability for pane engines', () => {
     expect(engineAccount).not.toHaveBeenCalled()
   })
 
+  it('hands each status read its caller\'s count of a run Harness ended (#5995)', async () => {
+    const ended = vi.fn()
+    await probeEngines(['claude', 'codex'], { accounts: true, statusEndedByHarness: ended })
+    expect(engineAccount).toHaveBeenCalledTimes(2)
+    for (const engine of ['claude', 'codex']) expect(engineAccount).toHaveBeenCalledWith(engine, { statusEndedByHarness: ended })
+  })
+
   it('keeps existing Claude and Codex account results', async () => {
     vi.mocked(engineAccount).mockResolvedValue({ signedIn: true, lastUsedAt: 123 })
     expect((await probeEngines(['claude', 'codex'], { accounts: true })).map(row => [row.engine, row.signedIn, row.lastUsedAt]))
