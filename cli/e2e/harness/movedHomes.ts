@@ -42,10 +42,16 @@ export function makeHome(d: IsolatedDaemon, engine: HomeEngine, name: string): H
   return made
 }
 
-/** [folder] joins the list the daemon keeps, as a person links one in a window. */
+/** [folder] joins the list the daemon keeps, as a person links one in a window. The list is the accounts service's, which
+ *  connects a moment after the core is up: until then the link is answered SERVICE_UNAVAILABLE, retryable, and asked again. */
 export async function linkHome(window: LocalClient, engine: HomeEngine, folder: string): Promise<void> {
-  const linked = await window.request(`${engine}_profile_link`, { path: folder })
-  if (linked.error) throw new Error(`${engine}_profile_link: ${JSON.stringify(linked)}`)
+  const type = `${engine}_profile_link`
+  const linked = await until('the accounts service to link the home', async () => {
+    const answer = await window.request(type, { path: folder })
+    if (answer.error === 'SERVICE_UNAVAILABLE' && answer.retryable) throw new Error(`${type}: ${JSON.stringify(answer)}`)
+    return answer
+  }, 30_000, 100)
+  if (linked.error) throw new Error(`${type}: ${JSON.stringify(linked)}`)
 }
 
 /** Who is signed in there, for the fake Claude Code; an engine started from now on reads it. */
