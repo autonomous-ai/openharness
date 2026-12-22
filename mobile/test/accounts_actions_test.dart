@@ -1,15 +1,17 @@
-/// Settings ▸ Accounts adds an account and signs one in, as the Desktop's page does (#5897), clicked through as a person
+/// Settings ▸ Accounts adds, signs in and removes an account, as the Desktop's page does (#5897), clicked through as a person
 /// does. Fakes only: each computer's accounts service, and the in-app browser, which opens nothing.
 library;
 
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/phone/settings_page.dart';
 import 'package:harness_mobile/state/app_state.dart';
+import 'package:harness_mobile/ws/ws_conn.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 import 'accounts_list_fixture.dart';
@@ -79,8 +81,12 @@ void main() {
     'claude': [accountJson('l-system', key: 'key-other', state: 'out')],
   });
 
-  /// A phone with `Mac Studio` and `Laptop` connected.
-  Future<ViewerRig> phone(WidgetTester tester, {FakeAccounts? first}) async {
+  /// A phone with `Mac Studio`, running [agents], and `Laptop` connected.
+  Future<ViewerRig> phone(
+    WidgetTester tester, {
+    FakeAccounts? first,
+    List<Json> agents = const [],
+  }) async {
     setPhone(tester, largePhone);
     return (await tester.runAsync(() async {
       final rig = viewerApp();
@@ -88,6 +94,7 @@ void main() {
         remoteMachine('m', name: 'Mac Studio'),
         remoteMachine('n', name: 'Laptop'),
       ];
+      rig.conn('m').answers['agents_list'] = (_) => {'agents': agents};
       (first ?? studio()).serve(rig.conn('m'));
       laptop().serve(rig.conn('n'));
       await rig.app.bootstrap();
@@ -305,6 +312,165 @@ void main() {
     await frames(tester);
     expect(on('n', find.text('Claude Code')), findsOneWidget);
     expect(find.text('Add, sign in or remove on a computer.'), findsNothing);
+    await close(tester, rig);
+  });
+
+  /// Mac Studio as [studio] has it, with Side added too.
+  FakeAccounts withSide({String name = 'Side'}) =>
+      studio()
+        ..engines['claude']!.add(accountJson('side', number: 2, name: name));
+
+  /// The question [title] asks, open.
+  Finder question(String title) =>
+      find.ancestor(of: find.text(title), matching: find.byType(Dialog));
+
+  Finder removeButton() => find.widgetWithText(FilledButton, 'Remove');
+
+  testWidgets('Remove… asks, says Removing… while it works, and the row goes', (
+    tester,
+  ) async {
+    final service = withSide();
+    final rig = await phone(tester, first: service);
+    final held = Completer<Json>();
+    rig.conn('m').answers['accounts_remove'] = (_) => held.future;
+    await openAccounts(tester, rig.app);
+
+    await tapAndWait(tester, row('m', 'Side'));
+    await tapAndWait(tester, find.text('Remove…'));
+    expect(question('Remove Side?'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: question('Remove Side?'),
+        matching: find.text('Mac Studio'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.text(
+        'Its conversations stay on disk, and a folder Harness made is signed '
+        'out.',
+      ),
+      findsOneWidget,
+    );
+    expect(rig.conn('m').payloadsOf('accounts_remove'), isEmpty);
+
+    await tapAndWait(tester, removeButton());
+    expect(find.text('Removing…'), findsOneWidget);
+    expect(find.text('Close'), findsOneWidget);
+    expect(removeButton(), findsNothing);
+    expect(rig.conn('m').payloadsOf('accounts_remove'), [
+      {'id': 'side'},
+    ]);
+
+    held.complete(
+      service.answerRemove(rig.conn('m').payloadsOf('accounts_remove').single),
+    );
+    await frames(tester);
+    expect(question('Remove Side?'), findsNothing);
+    expect(row('m', 'Side'), findsNothing);
+    expect(row('m', 'Work'), findsOneWidget);
+    expect(rig.conn('m').payloadsOf('accounts_remove'), hasLength(1));
+    await close(tester, rig);
+  });
+
+  testWidgets('one gone already is gone', (tester) async {
+    final service = withSide();
+    final rig = await phone(tester, first: service);
+    await openAccounts(tester, rig.app);
+    await tapAndWait(tester, row('m', 'Side'));
+    await tapAndWait(tester, find.text('Remove…'));
+
+    // Removed on the computer meanwhile: it refuses `NOT_FOUND`.
+    service.engines['claude']!.removeWhere((each) => each['id'] == 'side');
+    await tapAndWait(tester, removeButton());
+    expect(rig.conn('m').payloadsOf('accounts_remove'), [
+      {'id': 'side'},
+    ]);
+    expect(question('Remove Side?'), findsNothing);
+    expect(row('m', 'Side'), findsNothing);
+    await close(tester, rig);
+  });
+
+  testWidgets('a refusal stays in the question, naming the agent as the phone '
+      'does', (tester) async {
+    final service = withSide()
+      ..onRemove = const WsRequestFailure(
+        responseType: 'result',
+        code: 'IN_USE',
+        payload: {
+          'agents': ['a1', 'a2'],
+        },
+      );
+    final rig = await phone(
+      tester,
+      first: service,
+      agents: [agentJson('a1', name: 'Fix the login')],
+    );
+    await openAccounts(tester, rig.app);
+    await tapAndWait(tester, row('m', 'Side'));
+    await tapAndWait(tester, find.text('Remove…'));
+
+    await tapAndWait(tester, removeButton());
+    const inUse = 'Side is in use by Fix the login and 1 more.';
+    expect(
+      find.descendant(of: question('Remove Side?'), matching: find.text(inUse)),
+      findsOneWidget,
+    );
+    // The action is back, to press again.
+    expect(removeButton(), findsOneWidget);
+    expect(find.text('Removing…'), findsNothing);
+
+    service.onRemove = refusal('SIGN_OUT_FAILED');
+    await tapAndWait(tester, removeButton());
+    expect(
+      find.text('Side is still signed in, so it stays. Try again.'),
+      findsOneWidget,
+    );
+    expect(find.text(inUse), findsNothing);
+    expect(rig.conn('m').payloadsOf('accounts_remove'), hasLength(2));
+
+    await tapAndWait(tester, find.text('Cancel'));
+    expect(question('Remove Side?'), findsNothing);
+    expect(row('m', 'Side'), findsOneWidget);
+    await close(tester, rig);
+  });
+
+  testWidgets('the question holds a 64-character name at the largest text', (
+    tester,
+  ) async {
+    final name = longName.substring(0, 64);
+    final rig = await phone(tester, first: withSide(name: name));
+    for (final screen in phones.values) {
+      setPhone(tester, screen);
+      final errors = await collectErrors(() async {
+        await tester.pumpWidget(
+          phoneApp(
+            textScale: textScales.last,
+            Scaffold(body: SettingsPage(notifier: rig.app)),
+          ),
+        );
+        await frames(tester);
+        await tapInView(tester, find.text('Accounts'));
+        await frames(tester);
+        await tapInView(tester, row('m', name));
+        await frames(tester);
+        await tapInView(tester, find.text('Remove…'));
+        await frames(tester);
+      });
+      expect(errors, isEmpty, reason: '$screen');
+      final title = find.descendant(
+        of: find.byType(Dialog),
+        matching: find.text('Remove $name?'),
+      );
+      expect(title, findsOneWidget, reason: '$screen');
+      expect(
+        tester.renderObject<RenderParagraph>(title).didExceedMaxLines,
+        isFalse,
+        reason: '$screen',
+      );
+      await tester.pumpWidget(const SizedBox());
+      await frames(tester);
+    }
     await close(tester, rig);
   });
 }

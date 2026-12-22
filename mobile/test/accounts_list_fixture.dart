@@ -56,6 +56,9 @@ class FakeAccounts {
   /// In place of an add's own answer, or thrown.
   Object? onAdd;
 
+  /// In place of a removal's own answer, or thrown.
+  Object? onRemove;
+
   /// What `engine_sign_in` answers, in turn; the last again once they run out. A cancel takes no turn.
   List<Json> signIns = [];
 
@@ -113,6 +116,16 @@ class FakeAccounts {
     };
   });
 
+  /// Takes the account out of its engine's list; one that is in none is refused, as a computer does.
+  Json answerRemove(Json payload) => _orElse(onRemove, () {
+    for (final accounts in engines.values) {
+      final before = accounts.length;
+      accounts.removeWhere((each) => each['id'] == payload['id']);
+      if (accounts.length < before) return {'ok': true};
+    }
+    throw refusal('NOT_FOUND');
+  });
+
   /// Once one is done, a folder that was made is listed, signed in: a computer lists none before.
   Json answerSignIn(Json payload) {
     if (payload['cancel'] == true) return {'ok': true};
@@ -143,6 +156,7 @@ class FakeAccounts {
     conn.answers['accounts_list'] = answerList;
     conn.answers['accounts_update'] = answerUpdate;
     conn.answers['accounts_add'] = answerAdd;
+    conn.answers['accounts_remove'] = answerRemove;
     conn.answers['engine_sign_in'] = answerSignIn;
   }
 }

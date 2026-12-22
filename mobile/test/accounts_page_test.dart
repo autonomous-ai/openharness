@@ -339,6 +339,7 @@ void main() {
           'Sign in again',
           'Move up',
           'Move down',
+          'Remove…',
         ])
           if (find.text(label).evaluate().isNotEmpty) label,
       ];
@@ -355,19 +356,21 @@ void main() {
       'Rename',
       'Sign in again',
       'Move down',
+      'Remove…',
     ]);
     // Signed out, and the last.
     expect(await offered('m', 'Account 3'), [
       'Rename',
       'Sign in again',
       'Move up',
+      'Remove…',
     ]);
     // Nothing can be done with it.
     expect(await offered('m', 'System default'), isEmpty);
     expect(find.byType(BottomSheet), findsNothing);
     expect(await offered('n', 'System default'), isEmpty);
     // Its folder is gone: there is nowhere to sign in.
-    expect(await offered('n', 'Gone'), ['Rename', 'Move up']);
+    expect(await offered('n', 'Gone'), ['Rename', 'Move up', 'Remove…']);
     await close(tester, rig);
   });
 
