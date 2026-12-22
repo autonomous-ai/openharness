@@ -604,8 +604,15 @@ test('a message signed by its sender\'s roster key reads as it is; any other rea
     publishRaw(topic, signed(keyOf(pm, 'pm'), `{"from":"pm","to":"b7","text":"lone \ud800","ts":${now}}`));
     const fresh = signed(keyOf(pm, 'pm'), { from: 'pm', to: 'b7', text: 'fresh', ts: now });
     publishRaw(topic, fresh);
-    // The same signed ring again, as anyone who sees the topic can post it: it rings once.
+    // The same signed ring again, as anyone who sees the topic can post it: it rings once. Its signature spelled another
+    // way (the same 64 bytes), as a member can seal it, is no signature: never the same ring verified twice.
     publishRaw(topic, fresh);
+    const respelled = openSealed(fresh);
+    publishRaw(topic, seal(key, { ...respelled, sig: respelled.sig.replaceAll('-', '+').replaceAll('_', '/') + '==' }));
+    // A copy that fails, its signature over another message, posted before the real one cannot silence it.
+    const kept = signed(keyOf(pm, 'pm'), { from: 'pm', to: 'b7', text: 'kept', ts: now });
+    publishRaw(topic, seal(key, { ...openSealed(kept), m: JSON.stringify({ from: 'pm', to: 'b7', text: 'kept?', ts: now }) }));
+    publishRaw(topic, kept);
     publishRaw(topic, signed(keyOf(pm, 'pm'), { from: 'pm', to: 'b7', text: 'last', ts: now }));
     await l.waitLine('last');
     assert.deepEqual(l.lines, [
@@ -617,6 +624,9 @@ test('a message signed by its sender\'s roster key reads as it is; any other rea
       '[UNVERIFIED pm → b7] stale (old)',
       '[UNVERIFIED pm → b7] timeless (old)',
       '[pm → b7] fresh',
+      '[UNVERIFIED pm → b7] fresh (bad signature)',
+      '[UNVERIFIED pm → b7] kept? (bad signature)',
+      '[pm → b7] kept',
       '[pm → b7] last',
     ]);
   } finally { await l.stop(); }
@@ -627,17 +637,46 @@ test('a roster not in its one form lists no one: a duplicate or escaped name cou
   const me = await member();
   assert.equal((await run(pm, 'send', '--as', 'pm', '--to', 'b10', 'keyed')).code, 0);
   const good = rosterText(roster);
-  for (const bad of [JSON.stringify(roster), good.replace('"pm"', '"p\\u006d"'), good.replace('{\n', `{\n  "pm": "${roster.pm}",\n`)]) {
+  // Compact; an escaped name; a duplicate name; a name that only looks like the PM's, which the docs do not define.
+  for (const bad of [JSON.stringify(roster), good.replace('"pm"', '"p\\u006d"'), good.replace('{\n', `{\n  "pm": "${roster.pm}",\n`),
+    rosterText({ ...roster, prn: roster.pm })]) {
     saveRoster(bad);
     try {
       const r = await run(me, 'read', '--as', 'b10', '--since', '1m');
       assert.equal(r.code, 0, r.stderr);
-      assert.match(r.stdout, /\[UNVERIFIED pm → b10\] keyed \(pm has no key in the roster\)/);
+      assert.match(r.stdout, /\[UNVERIFIED pm → b10\] keyed \(the roster lists no one\)/);
       assert.match(r.stderr, /the roster is not in its one form/);
     } finally { saveRoster(good); }
   }
-  const r = await run(me, 'read', '--as', 'b10', '--since', '1m');
-  assert.match(r.stdout, /^\[pm → b10\] keyed$/m);
+  // Line ends a Windows checkout may give it, or no last newline, change no name or key: it still reads.
+  for (const same of [good.replaceAll('\n', '\r\n'), good.trimEnd()]) {
+    saveRoster(same);
+    try {
+      const r = await run(me, 'read', '--as', 'b10', '--since', '1m');
+      assert.match(r.stdout, /^\[pm → b10\] keyed$/m);
+    } finally { saveRoster(good); }
+  }
+});
+
+test('the roster committed beside pmchat is in its one form', () => {
+  const raw = readFileSync(fileURLToPath(new URL('../pmchat-roster.json', import.meta.url)), 'utf8');
+  assert.equal(raw, rosterText(JSON.parse(raw)));
+  for (const name of Object.keys(JSON.parse(raw))) assert.match(name, /^(pm|leader:[0-9a-f]{1,64})$/);
+});
+
+test('junk anyone can post does not push a signed ring out of what a reader remembers', async () => {
+  const pm = await member();
+  const me = await member();
+  await ensureKey(pm, 'pm');
+  assert.equal((await run(me, 'read', '--as', 'b11')).code, 0); // a first run: it starts here
+  const ring = signed(keyOf(pm, 'pm'), { from: 'pm', to: 'b11', text: 'once', ts: Date.now() });
+  publishRaw(topic, ring);
+  assert.equal((await run(me, 'read', '--as', 'b11')).stdout, '[pm → b11] once\n');
+  // Read in a run of its own, so only what is saved between runs (64 ids) remembers the ring.
+  for (let i = 0; i < 70; i++) publishRaw(topic, randomBytes(40).toString('base64url'));
+  assert.equal((await run(me, 'read', '--as', 'b11')).stdout, '');
+  publishRaw(topic, ring);
+  assert.equal((await run(me, 'read', '--as', 'b11')).stdout, '');
 });
 
 test('listen --once wakes on an unverified ring too: a ring is never lost', async () => {

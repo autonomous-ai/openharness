@@ -29,6 +29,7 @@ const BACKOFF_MAX = 30_000;
 const STABLE = 30_000; // a stream that stayed up this long resets the backoff
 const SEEN_MAX = 1024; // ids remembered across reconnects within one listen, to drop a message delivered twice
 const PUBLIC = /^pmk1-[A-Za-z0-9_-]{43}$/;
+const ROSTER_NAME = /^(pm|leader:[0-9a-f]{1,64})$/; // the names the docs define: none that only looks like another
 const WINDOW = 10 * 60_000; // a signed message's own time may be this far from the server's, or it is an old one sent again
 const ROSTER_MAX = 64 * 1024;
 
@@ -99,27 +100,29 @@ function readKey(name) {
 
 const publicLine = (key) => 'pmk1-' + createPublicKey(key).export({ format: 'jwk' }).x;
 
-// The roster in its one form: names sorted, two-space indent, each a valid name with a valid public line. Any other
-// spelling (a duplicate name, which JSON reads as the last; an escaped one) could hide which key a change makes.
+// The roster in its one form: names sorted, two-space indent, each a name the docs define with a valid public line. Any
+// other spelling (a duplicate name, which JSON reads as the last; an escaped one) could hide which key a change makes.
+// Line ends and the last newline change no name or key: a Windows checkout may give CRLF.
 const rosterText = (roster) => JSON.stringify(Object.fromEntries(Object.entries(roster).sort(([a], [b]) => (a < b ? -1 : 1))), null, 2) + '\n';
 const publicX = (line) => typeof line === 'string' && PUBLIC.test(line)
   && Buffer.from(line.slice(5), 'base64url').toString('base64url') === line.slice(5);
 let rosterTold = false;
 
-// The roster's public key for a name, or null. Read at each message, so a pulled change counts at once in a running
-// listen; a roster that cannot be read, or is not in its one form, lists no one, and every message reads unverified.
+// The roster's public key for a name; null when it lists none for it; false when the roster lists no one. Read at each
+// message, so a pulled change counts at once in a running listen; a roster that cannot be read, or is not in its one
+// form, lists no one, and every message reads unverified.
 function rosterKey(name) {
   let roster;
   try {
     if (statSync(rosterPath()).size > ROSTER_MAX) throw new Error('too large');
-    const raw = readFileSync(rosterPath(), 'utf8');
+    const raw = readFileSync(rosterPath(), 'utf8').replaceAll('\r\n', '\n');
     roster = JSON.parse(raw);
-    if (!roster || typeof roster !== 'object' || Array.isArray(roster) || raw !== rosterText(roster)
-        || !Object.entries(roster).every(([n, line]) => NAME.test(n) && publicX(line))) throw new Error('not its one form');
+    if (!roster || typeof roster !== 'object' || Array.isArray(roster) || raw.trimEnd() !== rosterText(roster).trimEnd()
+        || !Object.entries(roster).every(([n, line]) => ROSTER_NAME.test(n) && publicX(line))) throw new Error('not its one form');
   } catch {
     if (!rosterTold) process.stderr.write('pmchat: the roster is not in its one form, or cannot be read; it lists no one\n');
     rosterTold = true;
-    return null;
+    return false;
   }
   if (!Object.hasOwn(roster, name)) return null;
   return createPublicKey({ key: { kty: 'OKP', crv: 'Ed25519', x: roster[name].slice(5) }, format: 'jwk' });
@@ -247,6 +250,7 @@ function open({ topic, key }, body, time) {
     const sealed = JSON.parse(plain.toString('utf8'));
     let msg;
     let unverified;
+    let sig;
     if (sealed?.v === 1) {
       // The format before #5931, read until every copy sends signed messages.
       msg = sealed;
@@ -257,8 +261,14 @@ function open({ topic, key }, body, time) {
       msg = JSON.parse(sealed.m);
       if (typeof msg?.ts !== 'number' || !Number.isFinite(msg.ts)) return null;
       const from = typeof msg.from === 'string' && NAME.test(msg.from) ? rosterKey(msg.from) : null;
-      if (!from) unverified = `${msg.from} has no key in the roster`;
-      else if (!verify(null, signed(topic, sealed.m), from, Buffer.from(sealed.sig, 'base64url'))) unverified = 'bad signature';
+      // Only the one spelling of a signature's 64 bytes: another (padding, +/, spare bits) would be a new ring to the
+      // replay check below, which knows a ring by its signature.
+      sig = Buffer.from(sealed.sig, 'base64url');
+      if (from === false) unverified = 'the roster lists no one';
+      else if (!from) unverified = `${msg.from} has no key in the roster`;
+      else if (sig.length !== 64 || sig.toString('base64url') !== sealed.sig || !verify(null, signed(topic, sealed.m), from, sig)) {
+        unverified = 'bad signature';
+      }
       // The window is the server's word on when it took the message: an event with no time of its own has none.
       else if (!Number.isFinite(time) || Math.abs(time - msg.ts) > WINDOW) unverified = 'old';
     } else {
@@ -268,7 +278,8 @@ function open({ topic, key }, body, time) {
     if (!NAME.test(msg.from) || !NAME.test(msg.to) || typeof msg.text !== 'string') return null;
     const text = clean(msg.text);
     if (!text || length(text) > MAX_TEXT) return null;
-    return { from: msg.from, to: msg.to, text, unverified, sig: sealed.v === 2 ? sealed.sig : undefined };
+    // The signature is kept only when it checked: a copy that fails cannot mark the real ring as one already rung.
+    return { from: msg.from, to: msg.to, text, unverified, sig: unverified === undefined ? sig : undefined };
   } catch {
     return null;
   }
@@ -341,8 +352,9 @@ function reader(me, chan, onMine, history = false) {
       kept.push(id);
       kept.splice(0, Math.max(0, kept.length - SEEN_KEPT));
     };
-    remember(ev.id);
     const msg = open(chan, ev.message, typeof ev.time === 'number' ? ev.time * 1000 : NaN);
+    // Only an event that opens is remembered: junk anyone who sees the topic can post would push out what is.
+    if (msg) remember(ev.id);
     // A signed ring posted again, as anyone who sees the topic can, gets a new id: it is known by its signature.
     const sigId = msg?.sig && createHash('sha256').update(msg.sig).digest().subarray(0, 16).toString('base64url');
     const again = Boolean(sigId && seen.has(sigId));
