@@ -9,6 +9,7 @@ import 'package:harness_mobile/core/config.dart';
 import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/phone/find_row.dart';
 import 'package:harness_mobile/phone/terminal_search.dart';
+import 'package:harness_mobile/phone/tty.dart';
 import 'package:harness_mobile/state/app_state.dart';
 
 import 'accounts_list_fixture.dart';
@@ -64,8 +65,8 @@ Widget _find(AppNotifier app) => MaterialApp(
   ),
 );
 
-/// The line under the row named [title], as it reads.
-String _lineOf(WidgetTester tester, String title) => tester
+/// The line under the row named [title].
+InlineSpan _line(WidgetTester tester, String title) => tester
     .widgetList<RichText>(
       find.descendant(
         of: find.ancestor(
@@ -75,8 +76,23 @@ String _lineOf(WidgetTester tester, String title) => tester
         matching: find.byType(RichText),
       ),
     )
-    .map((each) => each.text.toPlainText())
-    .firstWhere((text) => text.contains(':site'));
+    .map((each) => each.text)
+    .firstWhere((text) => text.toPlainText().contains(':site'));
+
+/// The line under the row named [title], as it reads.
+String _lineOf(WidgetTester tester, String title) =>
+    _line(tester, title).toPlainText();
+
+/// The words lit in the line under the row named [title].
+List<String> _litIn(WidgetTester tester, String title) {
+  final green = Tty.of(tester.element(find.byType(FindRow).first)).green;
+  final lit = <String>[];
+  _line(tester, title).visitChildren((span) {
+    if (span is TextSpan && span.style?.color == green) lit.add(span.text!);
+    return true;
+  });
+  return lit;
+}
 
 void main() {
   testWidgets('Find names each harness account as the accounts list does', (
@@ -134,6 +150,8 @@ void main() {
     await tester.pump();
     expect(find.text('alpha', findRichText: true), findsOneWidget);
     expect(find.text('bravo', findRichText: true), findsNothing);
+    // Found by its account, lit as every word typed is.
+    expect(_litIn(tester, 'alpha'), ['Work']);
 
     await tester.enterText(find.byType(TextField), '');
     await tester.pump();
