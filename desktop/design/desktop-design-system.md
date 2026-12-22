@@ -670,7 +670,11 @@ for Codex's System default, which has no link to give; `Paste the code from
 the page` with `Open page`, and `Copy link` beside it when there is a link;
 `Open the page and enter this code`, the code on one line with `Copy` and
 `Open page`; `Finishing…`, whose `Close` leaves it to the
-computer; a failure's line with `Try again` and `Close`. The page opens in the
+computer; a failure's line with `Try again` and `Close`, or `Close` alone
+where a second try from the phone ends the same (a removed account, `Update
+Harness on this phone.`, and Codex's System default whose redirect the phone
+can't catch: `Couldn't sign in to Codex from this phone. Sign in on
+<computer>.`). The page opens in the
 in-app browser, and its redirect is caught on the phone, only with the page's
 own `state`, or the sign-in goes by a code. Leaving the sheet by its veil, a
 drag down or back is Cancel, except while it finishes. `Remove…` asks

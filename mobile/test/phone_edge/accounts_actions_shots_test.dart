@@ -144,12 +144,17 @@ class _Port implements RedirectCatcher {
   Future<void> close() async {}
 }
 
-/// One account's sign-in in its sheet, over a page, answered by [computer].
+/// One account's sign-in in its sheet, over a page, answered by [computer]; System default's with [systemDefault].
 class _Sheet {
-  _Sheet(this.computer, {String engine = 'claude', bool portTaken = false}) {
+  _Sheet(
+    this.computer, {
+    String engine = 'claude',
+    bool portTaken = false,
+    this.systemDefault = false,
+  }) {
     signIn = AccountSignIn(
       engine: engine,
-      accountId: 'account-b',
+      accountId: systemDefault ? null : 'account-b',
       ask: (payload) async => computer(payload),
       listen: (page) async => portTaken ? null : port = _Port(),
       open: (page) async => true,
@@ -159,6 +164,7 @@ class _Sheet {
   }
 
   Json Function(Json payload) computer;
+  final bool systemDefault;
   late final AccountSignIn signIn;
   _Port? port;
 
@@ -175,7 +181,7 @@ class _Sheet {
                     context,
                     signIn: signIn,
                     machineName: 'Mac Studio',
-                    accountName: 'Work',
+                    accountName: systemDefault ? 'System default' : 'Work',
                   ),
                 ),
                 child: const Text('Open'),
@@ -523,6 +529,14 @@ void main() {
       await _Sheet((_) => const {'error': 'SIGN_IN_EXPIRED'})
           .show(tester, brightness);
       await _shot(tester, 'sheet-failed', brightness);
+
+      await _Sheet(
+        (_) => _codex,
+        engine: 'codex',
+        portTaken: true,
+        systemDefault: true,
+      ).show(tester, brightness);
+      await _shot(tester, 'sheet-not-caught', brightness);
       await unmount(tester);
     }, skip: shots == null);
 
