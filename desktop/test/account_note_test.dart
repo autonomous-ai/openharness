@@ -804,6 +804,11 @@ void main() {
         ['Not now'],
       ),
       (
+        _refused('paused', stop: 'stop-1'),
+        'Work is paused',
+        ['Not now'],
+      ),
+      (
         _refused('lab_refused', stop: 'stop-1'),
         "Claude Code can't continue this conversation on Work",
         ['Go back to System default'],

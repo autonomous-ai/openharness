@@ -559,6 +559,7 @@ void main() {
           SwitchWhy.historyApart:
               'Work keeps its history on another disk. Still on Personal.',
           SwitchWhy.notReady: "Work isn't ready yet. Try again.",
+          SwitchWhy.paused: 'Work is paused',
         },
       );
       expect(
