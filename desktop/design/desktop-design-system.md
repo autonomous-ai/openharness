@@ -1410,8 +1410,9 @@ red, `Remove…`, which asks first (`AccountConfirm`; gallery `account-remove`):
 `Its folder and sign-in are deleted. Its conversations stay.` (for a folder the person linked, which is neither signed
 out nor deleted, `Its files stay.`), `Cancel`, focused, and `Remove` in red. Where agents run on the account, its line
 adds Move all's: `Background commands stop; each agent is told to start them again.` A refusal
-says why in the dialog, which stays. Remove takes the account's agents to System default
-first, each in its own conversation: a stopped one by what was saved of it, a running
+says why in the dialog, which stays; a folder it couldn't delete (gallery `account-remove`, last) says
+`Couldn't delete Work's folder. Close any program using it, then try again.`
+Remove takes the account's agents to System default first, each in its own conversation: a stopped one by what was saved of it, a running
 one as a switch picked by name, which ends its background commands as Move all does. Running ones that can't go now keep the account: the
 dialog says so in red under its text, with a count (`Work is in use by 2 agents.`), and
 under it each of them on a row of its own, with why (`Docs is working. Try when it's

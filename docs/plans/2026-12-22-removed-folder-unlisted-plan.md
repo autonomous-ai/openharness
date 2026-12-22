@@ -433,7 +433,7 @@ export function createProfileLists(deps: { machineId: () => string; lib?: Profil
 
 **Interfaces:**
 - `Folders.remove(...)` answers `{ ok: true } | { error: 'IN_USE'; agents } | { error: 'NOT_FOUND' | 'SIGN_OUT_FAILED' | 'FOLDER_NOT_REMOVED' }`.
-  The Desktop's default line, "Couldn't remove Work. Try again.", says the last.
+  The Desktop and the phone say the last as "Couldn't delete Work's folder. Close any program using it, then try again."
 - Produces, for Task 8: `leaveLists(account: Added): Promise<void>`, inside `createFolders`: a person's folder's steps
   (below). It throws on a failure, and each caller logs its own line.
 
@@ -689,7 +689,8 @@ after `folderNotAnswering` says the drive answers; a drive that doesn't answer s
 - [ ] **Write the failing tests:**
   - In `Remove… asks, removes, and says what stood in the way`, `said` becomes `Its folder and sign-in are deleted.
     Its conversations stay.`
-  - The refusals gain `({'error': 'FOLDER_NOT_REMOVED'}, "Couldn't remove Work. Try again.")`, and the row stays.
+  - The refusals gain `({'error': 'FOLDER_NOT_REMOVED'}, "Couldn't delete Work's folder. Close any program using it, then try again.")`,
+    and the row stays.
   - The gallery gains the section `account-remove` ("Remove an account: the confirm, in red").
 - [ ] **Run them and see them fail.** Run `cd desktop && flutter test --no-pub test/accounts_actions_test.dart`.
   Expected: FAIL, because the text isn't found.

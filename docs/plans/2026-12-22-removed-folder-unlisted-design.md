@@ -80,6 +80,7 @@ coherent).
   5. drop the record once the folder is gone, or keep it `removed` while something stays (see The record).
 
   A failure stops there. The account stays listed, the log says why with no path, and Remove may be asked again.
+  The Desktop and the phone say "Couldn't delete Work's folder. Close any program using it, then try again."
 - **A create into an unlisted Claude home** starts on System default and is not refused, but for an unlisted path
   under Harness's `claude-profiles`, there or not: that is refused as today (`INVALID_CLAUDE_HOME`), as only an old
   Desktop's "Add Claude account" names one, before Claude Code makes the folder at its `/login`.
