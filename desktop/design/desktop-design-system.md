@@ -654,11 +654,11 @@ per account of the engine there with its usage line, the one it runs on saying
 another sends `accounts_switch {agentId, to}`, as the Models picker's `Switch
 this pane`, once until it is answered; the agent page's account card then says
 the rest (`Switches to Work when this turn ends`, `Now`, `Cancel`). Those it
-can't go on with are dimmed with why (`Signed out`, `Limited · resets …`,
-`Uses an API key`), as the picker offers them no button. Where its background
-commands would stop, a dialog asks first (`2 background commands will stop.`,
-`Switch anyway`, which sends `mayEnd`); any other refusal is a snack bar with
-the Desktop's line.
+can't go on with are dimmed with the Accounts page's line
+(`Sign in to see usage`, `Limited · resets …`, `Uses an API key`), as the
+picker offers them no button. Where its background commands would stop, a
+dialog asks first (`2 background commands will stop.`, `Switch anyway`, which
+sends `mayEnd`); any other refusal is a snack bar with the Desktop's line.
 
 **Phone accounts** (`mobile/lib/phone/accounts_page.dart`,
 `mobile/lib/accounts/sign_in_sheet.dart`, #5897): Settings ▸ Accounts adds,

@@ -631,7 +631,7 @@ void main() {
         expect(find.text('In use'), findsOneWidget);
         expect(find.text('Work'), findsOneWidget);
         expect(find.text('37% used'), findsOneWidget);
-        expect(find.text('Signed out'), findsOneWidget);
+        expect(find.text('Sign in to see usage'), findsOneWidget);
         expect(find.textContaining('Limited'), findsOneWidget);
         expect(find.text('Uses an API key'), findsOneWidget);
         // None of those takes it, nor the one it is on: a tap asks nothing and leaves the list open.
