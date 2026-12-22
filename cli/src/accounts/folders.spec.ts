@@ -431,7 +431,8 @@ describe('at a start, what an earlier release left (#5896)', () => {
     writeFileSync(join(standard, 'projects', 'p', 's.jsonl'), '{}')
     symlinkSync(join(standard, 'projects'), join(account.home, 'linked-projects'), 'junction')
     const before = contents(standard)
-    // As an earlier release left it: marked removed, its folder there and on the list.
+    // As an earlier release left it: signed out, marked removed, its folder there and on the list.
+    rmSync(join(account.home, 'fake-account.json'))
     await store.remove(account.id)
     logged = []
     const walked = walks()
@@ -443,6 +444,16 @@ describe('at a start, what an earlier release left (#5896)', () => {
     const written = files()
     await folders({ removeFolder: walked.removeFolder }).finishRemovals(NONE, STAYS)
     expect([walked.calls.length, logged.length, files()]).toEqual([1, 1, written])
+  }, SLOW)
+
+  // A removal left for a start was signed out as it was asked; an agent left on the folder may have signed it in since.
+  it.each(ENGINES)('%s: a made folder signed in since it was removed is signed out before it is walked', async (engine) => {
+    const account = await made(engine)
+    await store.remove(account.id)
+    const walked = walks()
+    await folders({ removeFolder: walked.removeFolder }).finishRemovals(NONE, STAYS)
+    expect([walked.calls, started.map(({ args }) => args)]).toEqual([[1], [LOGOUT[engine]]])
+    expect([existsSync(account.home), listed(engine, account.home), store.removedFolders()]).toEqual([false, false, []])
   }, SLOW)
 
   it('a removed record whose folder is gone leaves the list and the store', async () => {
