@@ -5,17 +5,18 @@
  */
 import { join } from 'node:path'
 import { AtomicWriteUnconfirmed, atomicWriteFileAsync } from '../lib/secureState.js'
-import { drop, readSettings } from './files.js'
+import { drop, onceFree, readSettings } from './files.js'
 
 export const setupRecordFile = (dataDir: string, id: string): string => join(dataDir, 'accounts-setup', `${id}.json`)
 
 /** [from]'s record as [to]'s, whole or not at all. One [to] has is kept: another process copied it first, with the same
  *  bytes, or an older Harness wrote it under that id. With none for [from] there is nothing to do. */
-export async function copySetupRecord(dataDir: string, from: string, to: string): Promise<void> {
-  let text: string
+export async function copySetupRecord(dataDir: string, from: string, to: string, platform = process.platform): Promise<void> {
+  let text = ''
   try {
-    // A record is JSON, which the accounts read whole through readSettings alone (files.guard.spec.ts).
-    text = await readSettings(setupRecordFile(dataDir, from))
+    // A record is JSON, which the accounts read whole through readSettings alone (files.guard.spec.ts). Windows refuses
+    // the open for a moment while a scanner holds the file, or another process dropped it while one did.
+    await onceFree(platform, async () => { text = await readSettings(setupRecordFile(dataDir, from)) })
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
     throw error
