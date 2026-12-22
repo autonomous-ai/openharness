@@ -158,6 +158,8 @@ Future<void> _tap(WidgetTester tester, Finder finder) async {
 }
 
 void main() {
+  setUpAll(loadRealFontsIfAsked);
+
   testWidgets('opening: what it says, and Cancel sends one cancel with left', (
     tester,
   ) async {
@@ -466,13 +468,18 @@ void main() {
   });
 
   testWidgets('it holds at every text size on every phone', (tester) async {
-    await loadRealFontsIfAsked();
     final title = 'Sign in to $_longAccount · $_machine';
     expect(_longAccount.length, 64);
 
     void whole(String text) {
       final finder = find.text(text);
       expect(finder, findsOneWidget, reason: text);
+      // Not cut short.
+      expect(
+        tester.renderObject<RenderParagraph>(finder).didExceedMaxLines,
+        isFalse,
+        reason: text,
+      );
       final rect = tester.getRect(finder);
       final screen = tester.view.physicalSize / tester.view.devicePixelRatio;
       expect(rect.left, greaterThanOrEqualTo(0), reason: text);
@@ -486,7 +493,9 @@ void main() {
       expect(find.text('Copy link'), findsOneWidget);
 
       // The code field, with the keyboard up.
-      await _tap(tester, find.text('Copy link'));
+      // Below the fold on a small phone at a large text size: the sheet scrolls.
+      await tapInView(tester, find.text('Copy link'));
+      await frames(tester);
       raiseKeyboard(tester);
       await frames(tester);
       expect(find.byType(TextField), findsOneWidget);
