@@ -43,7 +43,11 @@ vi.mock('../agentClient/daemon.js', async (original) => ({
 // The computer's own processes say nothing of made-up agents.
 vi.mock('../accounts/holders.js', () => ({ isHeldElsewhere: () => real.elsewhere() }))
 // The automatic setting's own read is accounts/setting.spec.ts: here no daemon of anybody's is asked, only which port would be.
-vi.mock('../accounts/setting.js', () => ({ writeSwitchAccounts: () => async () => 'not here', readSwitchAccounts: ({ port, headers }: { port: number; headers(): Record<string, string> }) => async () => {
+vi.mock('../accounts/setting.js', () => ({ writeSwitchAccounts: ({ port, headers }: { port: number; headers(): Record<string, string> }) => async () => {
+  real.settingPorts.push(port)
+  expect(headers()).toEqual(expect.any(Object))
+  return 'not here'
+}, readSwitchAccounts: ({ port, headers }: { port: number; headers(): Record<string, string> }) => async () => {
   real.settingPorts.push(port)
   expect(headers()).toEqual(expect.any(Object))
   return false
@@ -823,6 +827,15 @@ describe('its own parts', () => {
     expect(answer.engines.map((engine: Json) => rows(engine, 'state').flat())).toEqual([['apiKey', 'apiKey', 'out'], ['apiKey']])
     expect(real.status).toBe(1)
     expect(real.asked).toContain('studio accounts_sync')
+  })
+
+  it("write the automatic setting through this computer's daemon, and say why it was not", async () => {
+    real.settingPorts = []
+    const requests = startAccounts(fakeCore({ dataDir: join(root, 'data'), daemon: { machineId: () => '' } }), {
+      home, now: () => now, identities: { read: async () => ({ state: 'out' }) },
+    })
+    expect(await requests.accounts_update!({ action: 'automatic', enabled: true }, HERE)).toEqual({ error: 'NOT_WRITTEN', message: 'not here' })
+    expect(real.settingPorts).toEqual([expect.any(Number)])
   })
 
   it("ask this computer's daemon for the automatic setting at a limit, and not before", async () => {
