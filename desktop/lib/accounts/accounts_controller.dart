@@ -96,7 +96,8 @@ class AccountsController extends ChangeNotifier {
   /// Back in front sooner than this after the last list, the app does not ask again.
   static const freshFor = Duration(minutes: 5);
 
-  /// A computer whose line comes and goes has its list read for it no more often than this, once it was answered.
+  /// A computer whose line comes and goes, or whose list fails, has its list read for it no more often than this,
+  /// counted from the ask, answered or not: each plain list has its daemon look at every engine's sign-in.
   static const connectEvery = Duration(minutes: 1);
 
   /// How long a computer may say what it did before a change made on another: they tell each other, and a list asks the
@@ -849,7 +850,6 @@ class AccountsController extends ChangeNotifier {
     if (machine?.status == AccountsStatus.unsupported) {
       machine!.status = AccountsStatus.reading;
     }
-    machine?.reading = null;
     _connects[machineId]?.failures = 0;
     _readConnected(machineId);
     _readingChoices.remove(machineId);
@@ -911,21 +911,29 @@ class AccountsController extends ChangeNotifier {
     _connects.clear();
   }
 
-  /// Reads [machineId], which connected: now, at the end of its [connectEvery], or once the window is in sight.
+  /// Reads [machineId], which connected: now, at the end of its [connectEvery], once the window is in sight, or once
+  /// the list on its way is answered.
   void _readConnected(String machineId) {
     if (!hasListeners || !_canAsk(machineId)) return;
+    // Its Harness has no accounts, so nothing would be asked and no minute starts: [machineConnected] reads it anew.
+    if (_machines[machineId]?.status == AccountsStatus.unsupported) return;
     final connect = _connects.putIfAbsent(machineId, _Connect.new)
       ..waitsNoMore();
     if (_inSight?.value == false) {
       connect.owed = true;
       return;
     }
-    final now = clock.now(), next = connect.readAt?.add(connectEvery);
-    if (next != null && now.isBefore(next)) {
+    final now = clock.now(), next = connect.askedAt?.add(connectEvery);
+    final waits = next != null && now.isBefore(next);
+    if (waits) {
       connect.timer = Timer(
         next.difference(now),
         () => _readConnected(machineId),
       );
+    }
+    // One list at a time: the one on its way is answered over a line that came back, or fails; the next comes after.
+    connect.again = connect.reading != null && !waits;
+    if (waits || connect.reading != null) {
       final last = connect.last;
       if (last == null) return;
       connect.last = null;
@@ -933,10 +941,17 @@ class AccountsController extends ChangeNotifier {
       _changed();
       return;
     }
+    final reading = connect.reading = refresh(machineId);
     connect
       ..askedAt = now
       ..last = null;
-    unawaited(refresh(machineId));
+    unawaited(
+      reading.whenComplete(() {
+        connect.reading = null;
+        // [again] is cleared when the computer goes or is forgotten.
+        if (connect.again) _readConnected(machineId);
+      }),
+    );
   }
 
   /// Reads [machineId], whose list failed, again after the Models menu's waits.
@@ -963,7 +978,8 @@ class AccountsController extends ChangeNotifier {
     for (final computer in computers.where((each) => each.here)) {
       final readAt = _machines[computer.id]?.readAt;
       if (readAt == null || clock.now().difference(readAt) >= freshFor) {
-        unawaited(refresh(computer.id));
+        // Within the same minute as a connect: a list that failed has no readAt, and would be read at each return.
+        _readConnected(computer.id);
       }
     }
   }
@@ -1330,8 +1346,12 @@ class _Machine {
 
 /// The lists that a computer's connecting has read.
 class _Connect {
-  /// When the last one that was answered was asked for, and the one on its way.
-  DateTime? readAt, askedAt;
+  /// When the last one was asked for.
+  DateTime? askedAt;
+
+  /// The one on its way, and whether another is to be read once it is answered.
+  Future<void>? reading;
+  bool again = false;
 
   /// The next one, at the end of its minute.
   Timer? timer;
@@ -1347,8 +1367,6 @@ class _Connect {
   _Machine? last;
 
   void isAnswered() {
-    readAt = askedAt ?? readAt;
-    askedAt = null;
     failures = 0;
     retriesNoMore();
   }
@@ -1363,6 +1381,7 @@ class _Connect {
     timer = null;
     retriesNoMore();
     owed = false;
+    again = false;
   }
 }
 
