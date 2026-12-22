@@ -13,7 +13,7 @@ import { linkCodexProfile } from '../lib/codexProfiles.js'
 import { LOOK_MS } from './answered.js'
 import { NAME_MAX, SHARED_MAX } from './shared.js'
 import { createAccountStore, readAccountFolder, readAccountKeys, type AccountStore, type NewEvent } from './store.js'
-import type { AccountEngine, Cooldown, Heard, SharedAccount, Stop, SwitchRecord, UsageWindow } from './types.js'
+import type { AccountEngine, Batch, Cooldown, Heard, SharedAccount, Stop, SwitchRecord, UsageWindow } from './types.js'
 
 /** A folder on a volume that does not answer: a look at it ends when [answer] is called. */
 const silent = vi.hoisted(() => ({ folder: '', looks: 0, answer: () => {} }))
@@ -1107,7 +1107,7 @@ describe('what happened to the agents', () => {
     expect([store.events(now), store.seq(), store.limits(now), store.pickedAt('agent-1')]).toEqual([[], 0, [cooldown(W)], NOW])
     await store.happened([happened()])
     // An older version finds all it had as it was, and leaves out what it doesn't know with its next change.
-    expect(JSON.parse(readFileSync(file(STATE), 'utf8'))).toEqual({ ...before, events: [{ seq: 1, ...happened() }], seq: 1 })
+    expect(JSON.parse(readFileSync(file(STATE), 'utf8'))).toEqual({ ...before, moves: [], events: [{ seq: 1, ...happened() }], seq: 1 })
     write(before)
     expect([opened().events(now), opened().seq()]).toEqual([[], 0])
   })
@@ -1192,6 +1192,46 @@ describe('what the switch keeps', () => {
     }
     await store.endSwitch('agent-1')
     expect(opened().switches(now).map((one) => one.agentId)).toEqual(['agent-2'])
+  })
+
+  // Move all (#5820): the batch each engine has under way, so that a daemon that restarts goes on with it.
+  const batch = (over: Partial<Batch> = {}): Batch => ({
+    engine: 'claude', moveId: 'move-1', to: 'acc-l', at: NOW, now: false, waiting: ['agent-2', 'agent-3'], asked: 'agent-1', moved: [], stayed: [], ...over,
+  })
+
+  it('one Move all for each engine, over a restart too; one of more than a day ago is none, and an ended one is dropped', async () => {
+    const store = await started()
+    await store.keepMove('claude', batch())
+    await store.keepMove('claude', batch({ waiting: ['agent-3'], asked: 'agent-2', moved: ['agent-1'] }))
+    await store.keepMove('codex', batch({ engine: 'codex', moveId: 'move-2', at: NOW + HOUR, now: true, stayed: [{ agentId: 'agent-9', why: 'draft' }] }))
+    for (const each of [store, opened()]) {
+      expect(each.moves(now)).toEqual([
+        batch({ waiting: ['agent-3'], asked: 'agent-2', moved: ['agent-1'] }),
+        batch({ engine: 'codex', moveId: 'move-2', at: NOW + HOUR, now: true, stayed: [{ agentId: 'agent-9', why: 'draft' }] }),
+      ])
+      expect(each.moves(NOW + 24.5 * HOUR).map((one) => one.engine)).toEqual(['codex'])
+    }
+    await store.keepMove('claude', null)
+    expect(opened().moves(now).map((one) => one.engine)).toEqual(['codex'])
+  })
+
+  it('reads a kept Move all within its bounds: a record out of them is dropped, and so is an agent past 256', async () => {
+    const store = await started()
+    await store.keepMove('claude', batch())
+    const many = Array.from({ length: 300 }, (_, i) => `agent-${i}`)
+    const state = kept()
+    state.moves = [
+      { ...batch(), waiting: many, moved: many, stayed: [...many.map((agentId) => ({ agentId, why: 'busy' })), { agentId: 'x', why: 'Not A Word' }] },
+      { ...batch({ engine: 'codex' }), moveId: '' },
+      { ...batch({ engine: 'codex' }), to: 7 },
+      { ...batch({ engine: 'codex' }), asked: 3 },
+      { ...batch({ engine: 'codex' }), now: 'yes' },
+      'nonsense',
+    ]
+    writeFileSync(file('accounts-state.json'), JSON.stringify(state), { mode: 0o600 })
+    const [read, ...rest] = opened().moves(now)
+    expect(rest).toEqual([])
+    expect([read.waiting.length, read.moved.length, read.stayed.length, read.stayed.at(-1)]).toEqual([256, 256, 256, { agentId: 'agent-255', why: 'busy' }])
   })
 
   it('a switch the person said Now to, and its Esc, over a restart too', async () => {

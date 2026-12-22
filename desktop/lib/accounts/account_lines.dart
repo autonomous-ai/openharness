@@ -200,6 +200,59 @@ String sameAccountLine(EngineAccount other) =>
 
 String accountsCount(int count) => count == 1 ? '1 account' : '$count accounts';
 
+// Move all (#5820): the running agents go to one account too.
+const kNewOnly = 'New only',
+    kMoveAll = 'Move all',
+    kMove = 'Move',
+    kStop = 'Stop';
+const kWhenIdle = 'When idle', kNow = 'Now';
+const kMoveAllHere = 'Move all agents here';
+
+/// An agent that stayed, whose name this window doesn't know: it has gone since.
+const kAnAgent = 'An agent';
+const kCommandsStop =
+    'Background commands stop; each agent is told to start them again.';
+
+String useOnTitle(EngineAccount account, String computer) =>
+    'Use ${accountName(account)} on $computer';
+
+/// What Move all costs, said on Use.
+String runningElsewhereLine(int count, EngineAccount to) => count == 1
+    ? "1 agent is running on another account. Moving it keeps its conversation, but uses some of ${accountName(to)}'s quota."
+    : "$count agents are running on other accounts. Moving them keeps their conversations, but uses some of ${accountName(to)}'s quota.";
+
+String moveAllTitle(int count, EngineAccount to) =>
+    'Move ${count == 1 ? '1 agent' : '$count agents'} to ${accountName(to)}?';
+
+String workingLine(int working) => switch (working) {
+  0 => kCommandsStop,
+  1 => '1 is working. $kCommandsStop',
+  _ => '$working are working. $kCommandsStop',
+};
+
+String movingLeft(int left) => 'Moving · $left left';
+
+String movedLine(int moved, int stayed) => '$moved moved · $stayed stayed';
+
+/// Why an agent stayed where it was, after its name. [to]: the account it was to go to.
+String stayedWhy(SwitchWhy? why, String to) => switch (why) {
+  SwitchWhy.draft => 'Unsent text',
+  SwitchWhy.commands => 'Background commands',
+  SwitchWhy.otherCopy => 'Another copy is there',
+  SwitchWhy.twoPanes => 'Open in two places',
+  SwitchWhy.signedOut => '$to is signed out',
+  SwitchWhy.busy || SwitchWhy.waited => 'Still working',
+  SwitchWhy.disk => 'Not enough disk space',
+  SwitchWhy.wentBack => "$to didn't start",
+  SwitchWhy.labRefused => "Can't continue on $to",
+  SwitchWhy.stopped => 'Stopped',
+  SwitchWhy.noRoom => '$to hit its limit',
+  SwitchWhy.historyApart => 'History on another disk',
+  SwitchWhy.notReady => "$to isn't ready yet",
+  SwitchWhy.paused => '$to is paused',
+  SwitchWhy.unsure || null => "Couldn't switch",
+};
+
 /// Agents still to move to another account by themselves, beside their engine's name: what they do, in the accounts' words.
 String movingAgents(int count) =>
     count == 1 ? 'Moving 1 agent' : 'Moving $count agents';
