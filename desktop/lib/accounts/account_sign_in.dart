@@ -389,8 +389,9 @@ class AccountSignIn extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Leaving the screen cancels it, but for one the machine is finishing: that one goes on there, and is looked at, by
-  /// its id alone, for the time it has left.
+  /// Leaving the screen cancels it, but for one the machine is finishing: that one goes on there, and is looked at for
+  /// the time it has left. What the page gave goes with each look until it is first answered, 2 minutes at most: caught
+  /// with the line down, it has not reached the machine yet (#5943).
   @override
   void dispose() {
     _disposed = true;
@@ -399,8 +400,6 @@ class AccountSignIn extends ChangeNotifier {
       _tellOver();
     } else if (!_followed) {
       unawaited(_stop());
-    } else {
-      _sending = const {};
     }
     super.dispose();
   }
