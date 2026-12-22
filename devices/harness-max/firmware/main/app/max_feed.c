@@ -799,7 +799,7 @@ void max_feed_talk_begun(max_feed_t *f, bool voice_open, uint32_t now_ms)
     if (f->card.replying && f->talk.phase == MAX_TALK_IDLE) reply_over(f, NULL, now_ms);
 }
 
-// A Reply's send is the card's too (its VOICE_END is this SEND); Cancel, or a tap before the mic opened, brings it
+// A Reply's send is the card's too (its VOICE_END is this SEND); the ✕, or a tap before the mic opened, brings it
 // back.
 max_talk_do_t max_feed_talk_tap(max_feed_t *f, bool on_close, bool start_pending, uint32_t now_ms)
 {
