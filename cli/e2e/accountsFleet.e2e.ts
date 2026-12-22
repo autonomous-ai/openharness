@@ -13,11 +13,13 @@ import { randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
+import { b64e, newIdentity } from '../src/lib/e2ee/core.js'
 import { sid } from '../src/lib/log.js'
 import { claudeReportPath } from '../src/lib/quotaReports.js'
 import { LocalClient } from './harness/client.js'
 import { CLI_ROOT, fakeEngineShim, until } from './harness/daemon.js'
-import { startFleet, type Fleet, type FleetMachine } from './harness/fleet.js'
+import { startFleet, writeE2ee, type Fleet, type FleetMachine } from './harness/fleet.js'
+import { RelayPhone } from './harness/relayPhone.js'
 
 type Json = Record<string, any>
 type Engine = 'claude' | 'codex'
@@ -144,12 +146,13 @@ function signIn(folder: string, account: Json): void {
 const linked = ({ daemon }: Computer): Json[] => JSON.parse(readFileSync(join(daemon.dataDir, 'e2e', 'machinePeers.json'), 'utf8'))
 const percents = (row: Json | undefined) => Object.fromEntries((row?.usage ?? []).map((read: Json) => [read.window, read.usedPercent]))
 
-/** `harness <args>` on [computer]. */
-const harness = (computer: Computer, args: string[]) => new Promise<{ code: number | null; out: string }>((done) => {
+/** `harness <args>` on [computer]. Its output and its errors apart, so that `--json` reads whole. */
+const harness = (computer: Computer, args: string[]) => new Promise<{ code: number | null; out: string; err: string }>((done) => {
   const child = spawn(process.execPath, ['--import', 'tsx', 'src/cli.ts', ...args], { cwd: CLI_ROOT, env: computer.daemon.env, stdio: ['ignore', 'pipe', 'pipe'] })
-  let out = ''
-  for (const stream of [child.stdout, child.stderr]) stream.on('data', (chunk) => { out += chunk })
-  child.on('close', (code) => done({ code, out }))
+  let out = '', err = ''
+  child.stdout.on('data', (chunk) => { out += chunk })
+  child.stderr.on('data', (chunk) => { err += chunk })
+  child.on('close', (code) => done({ code, out, err }))
 })
 
 describe('a person\'s accounts on two computers', () => {
@@ -394,7 +397,7 @@ describe('a person\'s accounts on two computers', () => {
     await b.asks('home'); await a.asks('home')
     expect((await b.list()).notHere).toEqual([expect.objectContaining({ key: other.key })])
     const unlinked = await harness(b, ['link', 'unlink', a.machine.machineId])
-    expect(unlinked.code, unlinked.out).toBe(0)
+    expect(unlinked.code, unlinked.out + unlinked.err).toBe(0)
     await until('A to have dropped B too', () => !linked(a).length, 30_000)
     // Each forgets what the other said as it next has something to tell, and tells nobody.
     expect([a, b].map((computer) => computer.kept('accounts.json').heard.length)).toEqual([1, 1])
@@ -405,6 +408,59 @@ describe('a person\'s accounts on two computers', () => {
     expect((await b.list()).notHere).toEqual([])
     expect(await b.of('home')).toMatchObject({ name: null, limitedUntil: null })
     expect(await a.of('work')).toMatchObject({ name: null })
+    for (const { daemon } of [a, b]) expect(daemon.log()).not.toMatch(PRIVATE)
+  }, 300_000)
+
+  it('a Pause on one is on both, and next skips it there; Resume takes it back', async () => {
+    const { backend } = await start()
+    // A phone of the account paired with B, as pairing leaves it (harness/fleet.ts `startPhoneMachine`): B reads who is
+    // paired as it starts. Its System default signed out meanwhile: that one comes first, and `--next` for a new agent
+    // starts at the top.
+    const phoneKey = newIdentity(), token = 'e2e-token-phone'
+    backend.addUser(token)
+    await b.off()
+    const paired = JSON.parse(readFileSync(join(b.daemon.dataDir, 'e2e', 'paired.json'), 'utf8'))
+    await writeE2ee(b.daemon, { 'paired.json': [...paired, { identityPub: b64e(phoneKey.pub), label: 'phone', pairedAt: Date.now(), role: 'web' }] })
+    rmSync(join(b.daemon.env.HOME!, '.claude', 'fake-account.json'))
+    await b.on()
+    const phone = new RelayPhone({ backend, machineId: b.machine.machineId, identity: phoneKey, machinePub: b.machine.identity.pub, token })
+    try {
+      // B's log holds its first start's lines too, so its accounts service is known to be back once it answers.
+      const { id: own } = (await until('B\'s accounts', () => b.list())).accounts[0]
+      await until('B\'s System default signed out', async () => (await b.list('claude', own)).accounts[0].state === 'out')
+      await a.add('work'); await a.rename('work', 'Work')
+      await b.add('work'); await b.add('home'); await b.rename('home', 'Home')
+      await until('A\'s name on B', async () => (await b.of('work'))?.name === 'Work')
+      expect((await b.added()).map(({ name }) => name)).toEqual(['Work', 'Home'])
+      const next = async (): Promise<string> => {
+        const { code, out, err } = await harness(b, ['accounts', '--next', 'claude', '--json'])
+        expect(code, err).toBe(0)
+        return JSON.parse(out).next.label
+      }
+      expect(await next()).toBe('Work')
+      // B's list over the relay, the request the phone's Accounts page sends (mobile accounts_controller.dart `_read`).
+      await until('the phone\'s session with B', async () => { await phone.open(10_000); return true }, 60_000, 500)
+      const onPhone = async (): Promise<Json> => {
+        const { engines } = await phone.request('accounts_list', {}, 60_000)
+        return engines.find((each: Json) => each.engine === 'claude').accounts.find(({ email }: Json) => email === claudeAccount('work').email)
+      }
+      expect(await onPhone()).not.toHaveProperty('paused')
+
+      const { id } = (await a.of('work'))!
+      await a.update('pause', { id, paused: true })
+      await until('B to hear the Pause', async () => (await b.of('work'))?.paused === true)
+      expect(await onPhone()).toMatchObject({ name: 'Work', paused: true })
+      expect(await next()).toBe('Home')
+      const listed = await harness(b, ['accounts', '--json'])
+      expect(listed.code, listed.err).toBe(0)
+      const { engines } = JSON.parse(listed.out).machines.find(({ current }: Json) => current)
+      expect(engines.find((each: Json) => each.engine === 'claude').accounts.find(({ label }: Json) => label === 'Work')).toMatchObject({ paused: true })
+
+      await a.update('pause', { id, paused: false })
+      await until('B to hear the Resume', async () => { const row = await b.of('work'); return row !== undefined && !('paused' in row) })
+      expect(await onPhone()).not.toHaveProperty('paused')
+      expect(await next()).toBe('Work')
+    } finally { phone.close() }
     for (const { daemon } of [a, b]) expect(daemon.log()).not.toMatch(PRIVATE)
   }, 300_000)
 })
