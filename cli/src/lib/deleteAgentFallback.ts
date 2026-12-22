@@ -1,5 +1,6 @@
 /** Stop the exact discovered engine process, and every process it started, while leaving the user's tmux pane and shell alive. */
 
+import { setTimeout as delay } from 'node:timers/promises'
 import type { RegisteredSession } from './registry.js'
 import { type RuntimeCheck } from './paneEngineProcess.js'
 import { processRows } from './processTable.js'
@@ -14,6 +15,26 @@ export const TERMINATE_CHECK_MS = 0
 export const FALLBACK_KILL_GRACE_MS = 3_000
 const POLL_MS = 250
 
+/** Reads of the table when one fails (a `ps` past its 3 s timeout under load, #5972), all within [PROCESS_TABLE_DEADLINE_MS]. */
+const PROCESS_TABLE_READS = 3
+/** From the first read: a restart's stop step (HOME_RESTART_MS.stop, 10 s) still has the 3 s grace after SIGTERM. */
+const PROCESS_TABLE_DEADLINE_MS = 7_000
+
+export interface PidRuntimeDeps {
+  /** `process.kill`, sent signal 0 only: it tests that the pid exists. */
+  kill: (pid: number, signal: 0) => void
+  /** A monotonic clock, in ms. */
+  now: () => number
+  /** Resolves after [ms], unless [signal] aborts it first. */
+  wait: (ms: number, signal: AbortSignal) => Promise<unknown>
+}
+
+const PID_RUNTIME: PidRuntimeDeps = {
+  kill: (pid, signal) => { process.kill(pid, signal) },
+  now: () => performance.now(),
+  wait: (ms, signal) => delay(ms, undefined, { signal }),
+}
+
 /**
  * Exact PID + start-marker + executable validation — the PID-reuse guard shared by delete and restart.
  * Deliberately PID-only, not pane-based (unlike paneEngineProcess.ts's `checkSessionRuntime`): by the time either
@@ -23,10 +44,27 @@ const POLL_MS = 250
  */
 export async function checkPidRuntime(
   session: Pick<RegisteredSession, 'engine' | 'processIdentity'>,
+  deps: PidRuntimeDeps = PID_RUNTIME,
 ): Promise<RuntimeCheck> {
   const expected = session.processIdentity
   if (!expected) return { state: 'gone', reason: 'agent has no saved process identity' }
-  const rows = await processRows()
+  // No process holds the saved pid: gone, with no table to read. A pid that exists may be another process's now, so only
+  // the table says alive. Windows too: Node's kill(pid, 0) there (libuv uv_kill) answers ESRCH when OpenProcess finds no
+  // such pid, or the process it opens has exited, and EPERM (to the table) for one it may not open.
+  try { deps.kill(expected.pid, 0) } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code === 'ESRCH') return { state: 'gone', reason: 'saved process identity is no longer running' }
+  }
+  // A failed read is read again at once: processRows shares the read in flight, so the next one starts after it ends.
+  const started = deps.now()
+  let rows = await processRows()
+  for (let reads = 1; !rows && reads < PROCESS_TABLE_READS; reads++) {
+    const left = PROCESS_TABLE_DEADLINE_MS - (deps.now() - started)
+    if (left <= 0) break
+    const timer = new AbortController()
+    try {
+      rows = await Promise.race([processRows(), deps.wait(left, timer.signal).then(() => null, () => null)])
+    } finally { timer.abort() }
+  }
   if (!rows) return { state: 'unknown', reason: 'process table is unavailable' }
   const live = rows.find((row) => row.pid === expected.pid)
   return live && sameProcessIdentity(live, expected) && live.executable === expected.executable
