@@ -656,9 +656,10 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
 
   async function remove({ id }: Record<string, unknown>): Promise<Record<string, unknown>> {
     if (!isText(id)) return INVALID
-    // The ends answered before folders.remove, which counts its own. None for an id no account has, as there.
+    // The ends answered before folders.remove, which counts its own. None for an id no added account has, as there:
+    // System default is none.
     const ended = (end: 'in_use' | 'failed'): void => {
-      const engine = all().find(({ id: its }) => its === id)?.engine
+      const engine = all().find(({ id: its, home }) => its === id && home !== null)?.engine
       if (engine) core.count?.(`account_remove_${engine}_${end}`)
     }
     let agentRows: AgentView[]
