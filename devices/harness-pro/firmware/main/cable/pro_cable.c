@@ -35,17 +35,13 @@
 #include "esp_task_wdt.h"
 #include "task_stacks.h"
 
-// The hello's board, whether it offers the update path and whether the daemon may stream its Talk turns and card
-// replies (voiceStream, #5666, #5804); another device that builds this file sets them (Harness Max: CABLE_BOARD="max",
-// CABLE_HELLO_OTA=1, CABLE_HELLO_VOICE_STREAM=0, as its turns stay on the batch path). The Pro's build sets none.
+// The hello's board and whether it offers the update path; another device that builds this file sets them (Harness
+// Max: CABLE_BOARD="max", CABLE_HELLO_OTA=1). The Pro's build sets neither.
 #ifndef CABLE_BOARD
 #define CABLE_BOARD "pro"
 #endif
 #ifndef CABLE_HELLO_OTA
 #define CABLE_HELLO_OTA 1
-#endif
-#ifndef CABLE_HELLO_VOICE_STREAM
-#define CABLE_HELLO_VOICE_STREAM 1
 #endif
 
 static const char *TAG = "pro_cable";
@@ -289,9 +285,6 @@ static void send_hello(void)
     msg_string(&root, "clock", "v1");
     msg_string(&root, "wake", "v1");
     msg_string(&root, "glass", "v1");   // dark only after `sleep`, the button's hold or the locked minute (#5553)
-    // The daemon may stream a Talk turn's or a card reply's audio to its transcriber (#5666, #5804); the Pro draws
-    // nothing from it (#5804).
-    if (CABLE_HELLO_VOICE_STREAM) msg_string(&root, "voiceStream", "v1");
     send_json(root);
 }
 

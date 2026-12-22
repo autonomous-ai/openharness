@@ -35,12 +35,9 @@
 #include "sys/config_store.h"
 #include "sys/fw_update.h"
 
-// run.sh builds this test twice: as the Pro builds pro_cable.c, and as the Max does (CABLE_BOARD "max", no voice stream).
+// run.sh builds this test twice: as the Pro builds pro_cable.c, and as the Max does (CABLE_BOARD "max").
 #ifndef CABLE_BOARD
 #define CABLE_BOARD "pro"
-#endif
-#ifndef CABLE_HELLO_VOICE_STREAM
-#define CABLE_HELLO_VOICE_STREAM 1
 #endif
 
 static int checks;
@@ -2849,19 +2846,6 @@ static void sleep_in(void)
     CHECK(nev == 0 && nsent == 0);
 }
 
-// Both boards build this file (#5320): the hello names the board it was built for and offers the update path.
-// The voice stream (#5666): the Pro's hello offers it (the daemon may stream its Talk turns), the Max's build
-// (CABLE_HELLO_VOICE_STREAM 0) never does.
-static void hello_offers_the_voice_stream(void)
-{
-    cJSON *hello = a_hello();
-    const cJSON *stream = cJSON_GetObjectItemCaseSensitive(hello, "voiceStream");
-    if (CABLE_HELLO_VOICE_STREAM) CHECK(cJSON_IsString(stream) && !strcmp(stream->valuestring, "v1"));
-    else CHECK(stream == NULL && !strstr(sent[0], "voiceStream"));
-    cJSON_Delete(hello);
-    end_session();
-}
-
 // A discarded upload is the open one no more (#5666): its late replies are dropped. A cancel of an older upload leaves
 // the open one.
 static void voice_reply_of_a_discarded_upload(void)
@@ -2907,6 +2891,7 @@ static void voice_partial_of_an_old_daemon(void)
     end_session();
 }
 
+// Both boards build this file (#5320): the hello names the board it was built for and offers the update path.
 static void hello_names_its_board(void)
 {
     cJSON *hello = a_hello();
@@ -3332,7 +3317,6 @@ int main(void)
     clock_frame_reaches_the_model();
     clock_drop_names_the_field();
     hello_names_its_board();
-    hello_offers_the_voice_stream();
     voice_reply_of_a_discarded_upload();
     voice_partial_of_an_old_daemon();
     hello_says_wake();
