@@ -22,8 +22,8 @@ final RegExp _secretKey = RegExp(
   caseSensitive: false,
 );
 
-/// Keys whose values are a sign-in's (#5910): the code its page shows, the
-/// redirect it returns with, Codex's one-time code and its page, and an OAuth
+/// Keys whose values are a sign-in's (#5910): the code Claude's page shows and
+/// that page, the redirect it returns with, Codex's one-time code, and an OAuth
 /// device sign-in's codes as its reply names them. No log file keeps one, at
 /// any depth, whatever its type: a frame shows `<redacted>` for it, and
 /// [maskLogText] masks it in any line a log file is written. Only Harness's
