@@ -202,6 +202,8 @@ Next: harness switch reviewer --account Work  (it stands at its 5-hour limit)`)
     expect(await on(['spare\u202Eexe.doc', 'sp\u200Ba\u200Dr\u2060e\uFEFF'])).toBe('spareexe.doc, spare')
     expect(await on([`${'a'.repeat(30)}😀b`])).toBe(`${'a'.repeat(30)}…`)
     expect(await on(['one\ntwo'])).toBe('one two')
+    // A name with nothing left to show is counted, not shown as an empty slot.
+    expect(await on(['\u200B\u202E', 'lead'])).toBe('lead and 1 more')
   })
 
   it('in a plain terminal nothing is you and nothing is next; an agent outside Harness is no harness on an account', async () => {

@@ -1320,6 +1320,39 @@ describe('a harness starting, or whose launch failed here', () => {
     expect(text.out[0]).toMatch(new RegExp(`Z kid: failed: ${inUse.detail.replace(/\./g, '\\.')}$`))
   })
 
+  it('ps, show, wait and watch say its name, folder, branch, maker and why it failed as they are, and --json keeps them as sent (#6008)', async () => {
+    const hidden = { state: 'failed', error: 'ENGINE_DID_NOT_START', detail: 'It did\u202E not\u200B start.\nClose it.' } as const
+    const name = 'sp\u202Eare\u200B'
+    const d = new FakeDaemon()
+    d.frames = [{ ...failed('kid', hidden), name, project: { cwd: '/work/\u202Ekid', branch: 'ma\u2060in' } }, { ...failed('ghost'), name: '\u200B\u202E' }]
+    const said = () => {
+      const h = harness(d, { pane: undefined })
+      h.ledger.append({ at: NOW, depth: 1, by: { machineId: 'm', agentId: 'lead', name: 'le\u202Ead', engine: 'claude' }, child: { machineId: 'm', agentId: 'kid', name } })
+      return h
+    }
+    const ps = said()
+    expect(await psCommand(['--all'], ps.deps)).toBe(EXIT.ok)
+    const out = ps.out.join('\n')
+    expect(out).toMatch(/^spare +OpenClaw +failed +lead +.*\/work\/kid \(main\)\n  failed: It did not start\. Close it\.$/m)
+    // A name with nothing left to show is said by its id's start, as one with no name.
+    expect(out).toMatch(/^ghost +OpenClaw/m)
+    const show = said()
+    expect(await showCommand([name], show.deps)).toBe(EXIT.ok)
+    expect(show.out[0]).toMatch(/^spare on studio: .* · started by lead$/)
+    expect(show.out).toContain('folder: /work/kid (main)')
+    expect(show.out).toContain('failed: It did not start. Close it.')
+    const wait = said()
+    expect(await waitCommand([name], wait.deps)).toBe(EXIT.failed)
+    expect(wait.out[0]).toBe('spare: failed · It did not start. Close it.')
+    const watch = said()
+    expect(await watchCommand([name, '--timeout', '10s'], watch.deps)).toBe(EXIT.timeout)
+    expect(watch.out[0]).toMatch(/Z spare: failed: It did not start\. Close it\.$/)
+    for (const text of [ps, show, wait, watch].flatMap((h) => h.out)) expect(text).not.toMatch(/[\u200B\u202E\u2060]/)
+    const json = said()
+    expect(await watchCommand([name, '--json', '--timeout', '10s'], json.deps)).toBe(EXIT.timeout)
+    expect(lines(json.out)[0]).toMatchObject({ name, failure: { detail: hidden.detail } })
+  })
+
   it('wait and watch read back past a page of heartbeat runs to the last turn', async () => {
     const d = new FakeDaemon()
     // Just started: with no turn found, wait would take it for one whose task is not typed yet.
