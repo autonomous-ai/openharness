@@ -1,6 +1,12 @@
+import { EventEmitter } from 'node:events'
+import { readdirSync, readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { describe, expect, it, vi } from 'vitest'
+import WebSocket from 'ws'
 import { TAB_KEY_OFF, TAB_RELAY_OFF } from '../core/api.js'
 import type { RegisteredSession } from '../lib/registry.js'
+import { runServiceProcess } from './process.js'
 import { agentsIn, daemonIn, isSession, processCoreApi, UNASKED, type ShownAgent } from './processCoreApi.js'
 import { turnsLink } from './turnsLink.js'
 
@@ -12,7 +18,73 @@ it('asks the core to count a service\'s counters, never waiting on it nor throwi
   ask.mockRejectedValueOnce(new Error('Disconnected'))
   expect(() => api.count!('agent_messages_sent_across_tabs')).not.toThrow()
   await Promise.resolve()
-  expect(() => processCoreApi('/data', 'messages').count!('agent_messages_sent_across_tabs')).not.toThrow()
+})
+
+/** The core's end of a service's link: what the service sent, and the core's word that it took the link. */
+class LinkSocket extends EventEmitter {
+  readyState: number = WebSocket.CONNECTING
+  readonly sent: Array<{ type: string; payload: Record<string, unknown> }> = []
+  send(data: string): void { this.sent.push(JSON.parse(data)) }
+  close(): void {}
+  open(): void { this.readyState = WebSocket.OPEN; this.emit('open') }
+  say(frame: unknown): void { this.emit('message', Buffer.from(JSON.stringify(frame))) }
+  drop(): void { this.readyState = WebSocket.CLOSED; this.emit('close', 1006) }
+  counts(): unknown[] { return this.sent.filter((frame) => frame.type === 'service_query' && frame.payload.query === 'count').map((frame) => frame.payload.metric) }
+}
+
+it('counts over the service\'s own link while the core holds it, from any copy of its API, and drops a count before and after (#5944)', async () => {
+  const socket = new LinkSocket()
+  const service = runServiceProcess({
+    name: 'accounts', socketPath: '/s', machineId: 'm', token: 't', requests: {}, env: {}, log: () => {},
+    connect: () => socket as unknown as WebSocket,
+  })
+  // A copy, as a service's handlers get it (framePublisher.ts `scope`): counts are looked up as they are made.
+  const api = { ...processCoreApi('/data', 'accounts') }
+  expect(() => api.count!('account_add_claude_ok')).not.toThrow()
+  socket.open()
+  api.count!('account_add_codex_ok')
+  socket.say({ type: 'connected' })
+  api.count!('account_switch_claude_tap_done')
+  expect(socket.counts()).toEqual(['account_switch_claude_tap_done'])
+  socket.drop()
+  expect(() => api.count!('account_remove_codex_in_use')).not.toThrow()
+  expect(socket.counts()).toEqual(['account_switch_claude_tap_done'])
+  service.stop()
+  await Promise.resolve()
+})
+
+it('counts over the new link once the core takes the service back, and an older link closing leaves a newer one (#5944)', async () => {
+  const link = { name: 'accounts', socketPath: '/s', machineId: 'm', token: 't', requests: {}, env: {}, log: () => {}, initialBackoffMs: 0 }
+  const first = new LinkSocket(), back = new LinkSocket(), other = new LinkSocket()
+  let redialled!: () => void
+  const dialledAgain = new Promise<void>((resolve) => { redialled = resolve })
+  const sockets = [first, back]
+  const service = runServiceProcess({ ...link, connect: () => { const socket = sockets.shift()!; if (socket === back) redialled(); return socket as unknown as WebSocket } })
+  const api = processCoreApi('/data', 'accounts')
+  first.open(); first.say({ type: 'connected' })
+  first.drop()
+  await dialledAgain
+  back.open(); back.say({ type: 'connected' })
+  api.count!('account_add_claude_ok')
+  expect(back.counts()).toEqual(['account_add_claude_ok'])
+  // A second link under the same name (a test's, or a host's mistake): whichever closes, the one still open counts.
+  const second = runServiceProcess({ ...link, connect: () => other as unknown as WebSocket })
+  other.open(); other.say({ type: 'connected' })
+  service.stop(); back.drop()
+  api.count!('account_remove_codex_in_use')
+  expect(other.counts()).toEqual(['account_remove_codex_in_use'])
+  expect(back.counts()).toEqual(['account_add_claude_ok'])
+  second.stop(); other.drop()
+})
+
+it('builds each service\'s core API under the name it runs as, so its counts go over its own link', () => {
+  const dir = dirname(fileURLToPath(import.meta.url))
+  const built = readdirSync(dir).filter((file) => file.endsWith('Process.ts')).map((file) => {
+    const source = readFileSync(join(dir, file), 'utf8')
+    return { file, api: [...new Set([...source.matchAll(/processCoreApi\([^,]+,\s*'(\w+)'/g)].map((m) => m[1]))], runs: [...source.matchAll(/\bname: '(\w+)'/g)].map((m) => m[1]) }
+  }).filter((service) => service.api.length > 0)
+  expect(built.length).toBeGreaterThan(20)
+  for (const service of built) expect(service.api, service.file).toEqual(service.runs)
 })
 
 import { usageTarget } from '../lib/agentUsageWire.js'
