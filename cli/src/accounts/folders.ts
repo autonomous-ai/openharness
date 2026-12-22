@@ -120,6 +120,10 @@ export function createFolders({
   const making = new Map<string, Promise<Made>>()
   /** The removals under way, by account: [atStart], the start's own. */
   const removing = new Map<string, { atStart: boolean; run: Promise<object> }>()
+  /** The paths of the accounts those found, until each is over. A take-away under way may forget such a record meanwhile
+   *  ([takeUnusedOne]): a folder made then at its path would have its id (store.ts `look`), and that Remove would sign it
+   *  out and delete it. None is made at one. */
+  const leaving = new Set<string>()
   /** The setups on their way, by account. */
   const settingUp = new Map<string, Promise<void>>()
   let last: Promise<unknown> = Promise.resolve()
@@ -152,7 +156,7 @@ export function createFolders({
       const account = await inTurn(async () => {
         const before = await markedBy(folders, mark)
         if (!before && await isFull(engine)) return null
-        const folder = before ?? (made = await newFolder(folders, store.homes(engine)))
+        const folder = before ?? (made = await newFolder(folders, new Set([...store.homes(engine), ...leaving])))
         if (made) for (const name of [mark, ADDING]) await writeFile(join(made, name), '', { flag: 'wx', mode: 0o600 })
         const linked = await lists.link(engine, folder)
         if ('error' in linked) throw Object.assign(new Error('not linked'), { code: linked.error })
@@ -260,6 +264,12 @@ export function createFolders({
     await store.look()
     const account = find(id)
     if (!account) return { error: 'NOT_FOUND' }
+    leaving.add(account.home)
+    try { return await removeFound(account, rows, leave, atStart) } finally { leaving.delete(account.home) }
+  }
+
+  async function removeFound<L extends { error: string }>(account: Added, rows: () => Promise<readonly AgentView[]>,
+    leave: Leave<Added, L>, atStart: boolean): Promise<Removed | L> {
     const off = await agentsOff(account, rows, leave)
     if (!('stays' in off)) return off
     const { stays } = off
