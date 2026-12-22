@@ -242,6 +242,21 @@ describe.each(['here', 'on another machine'])('a harness %s', (where) => {
     expect(its.out.at(-1)).toBe(NEXT(p.option))
   })
 
+  it.each<[string, (ask: Json) => boolean]>([
+    ['its own ask', (ask) => ask.after === undefined],
+    ['the first ask, and every one after it', () => true],
+  ])('whose machine does not answer %s for its account: that is said, on stderr, and exit 1, not idle and done (#5964)', async (_, silent) => {
+    // No answer is not "no limit": the wait can't tell whether it stopped at one, and says so.
+    const p = place(where), { bob } = p
+    bob.service.instead = (ask) => silent(ask) ? new Promise(() => {}) : null
+    const its = await wait(p, { 10_000: () => { bob.idles('bob') } })
+    expect([its.code, its.out[0], its.err]).toEqual([EXIT.failed, `bob: idle · read it: harness show${p.option} bob`,
+      [`bob: its machine did not say in 10 s whether it is at a usage limit; read it: harness show${p.option} bob`]])
+    const q = place(where)
+    q.bob.service.instead = bob.service.instead
+    expect(waited(await wait(q, { 10_000: () => { q.bob.idles('bob') } }, '--json'))).toMatchObject({ state: 'idle', accountUnknown: true })
+  })
+
   it('ends a wait for any while another still works', async () => {
     const p = place(where, 'zed'), its = await ran(waitCommand, [...p.at, 'bob,zed', '--any'], p.here, { office: p.office, then: { 10_000: stops(p) } })
     expect([its.code, its.out[0]]).toEqual([EXIT.needsInput, 'bob: needs the person · at its 5-hour limit on Personal, resets 3:45 pm'])
