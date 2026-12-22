@@ -321,13 +321,14 @@ void main() {
     'Continue finishes the setup, then starts the harness again; a refusal says why',
     (tester) async {
       final rig = _Rig()..signedIn = true;
+      // The computer's own words say `this computer`, which reads as the phone here.
       rig.computer = (_) => throw const WsRequestFailure(
         responseType: 'engine_sign_in_result',
-        code: 'SIGN_IN_FAILED',
-        detail: 'Claude Code stopped: made-up reason.',
+        code: 'FIRST_RUN_UNRECORDED',
+        detail: 'Could not finish the setup on this computer.',
         payload: {
-          'error': 'SIGN_IN_FAILED',
-          'detail': 'Claude Code stopped: made-up reason.',
+          'error': 'FIRST_RUN_UNRECORDED',
+          'detail': 'Could not finish the setup on this computer.',
         },
       );
       await rig.showPanel(tester, setup: true);
@@ -342,8 +343,24 @@ void main() {
         'folder': '/code/web',
         'firstRun': true,
       });
-      expect(find.text('Claude Code stopped: made-up reason.'), findsOneWidget);
+      expect(
+        find.text("Couldn't finish the setup on studio. Try again."),
+        findsOneWidget,
+      );
+      expect(find.textContaining('this computer'), findsNothing);
       expect(rig.count('agent_restart'), 0);
+
+      // No sign-in was under way: none ended.
+      rig.computer = (_) => throw const WsRequestFailure(
+        responseType: 'engine_sign_in_result',
+        code: 'SERVICE_UNAVAILABLE',
+        payload: {'error': 'SERVICE_UNAVAILABLE'},
+      );
+      await _tap(tester, find.text('Continue'));
+      expect(
+        find.text("Couldn't finish the setup on studio. Try again."),
+        findsOneWidget,
+      );
 
       rig.computer = (_) => throw const WsRequestFailure(
         responseType: 'unknown_result',
