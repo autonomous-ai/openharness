@@ -128,7 +128,8 @@ export interface Leftovers extends Removal { folders: number; back: number; take
  *  during it. Its Remove's files to keep, of the agents left on the account, were in memory: so while a record or an
  *  agent still names the path it had ([named]), it goes back there, for the start to finish as Remove does, its agents
  *  moved first and their files kept; with something at that path, it is left as it is. One nothing names is walked where
- *  it is, by [ownFolder]'s checks, so one that is a link is not, and only what holds conversations stays. [systemDefault]
+ *  it is, by [ownFolder]'s checks, so one that is a link is not, and only what holds conversations stays, back at that
+ *  path when nothing is there. [systemDefault]
  *  is asked once there is one. In turn with the makes (folders.ts `inTurn`): none makes a folder at that path meanwhile. */
 export async function removeLeftovers(engine: AccountEngine, profiles: string, systemDefault: () => Promise<string | null>,
   named: (path: string) => Promise<boolean>, io: RemovalIo = FILES): Promise<Leftovers> {
@@ -149,6 +150,8 @@ export async function removeLeftovers(engine: AccountEngine, profiles: string, s
     const real = await ownFolder({ engine, home: join(profiles, name), made: true }, { profiles, systemDefault: standard })
     if (!real) continue
     const removal = await walk(engine, real, await folderAt(real, io), standard, io, new Set())
+    // What stays is back at its path, as a Remove's is: under its private name every start would walk it again.
+    if (removal.kept && !await isAt(path, io)) await move(real, path, io)
     done.folders++
     done.unlinked += removal.unlinked
     done.kept += removal.kept
