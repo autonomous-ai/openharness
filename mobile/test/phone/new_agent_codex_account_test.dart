@@ -394,6 +394,8 @@ void main() {
         ') offers no account', (tester) async {
       final (:app, :conn) = await openNew(tester, machine: theirs);
       expect(find.text('account'), findsNothing);
+      // Nor are its folders asked for: they are the owner's.
+      expect(conn.payloads['codex_profiles_list'], isNull);
       // The model sheet names it as Account would.
       await tapInView(tester, find.text('model'));
       await frames(tester);
