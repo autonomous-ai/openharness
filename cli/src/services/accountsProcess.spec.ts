@@ -81,6 +81,20 @@ describe('the accounts in their own process', () => {
     expect(query).toHaveBeenCalledTimes(asked)
   })
 
+  it('count through the core: an add, a remove and a switch reach it as a count, and one no core takes is lost (#5944)', async () => {
+    const { options, core } = started()
+    expect(() => core().count!('account_add_claude_ok')).not.toThrow()
+    const query = vi.fn(async (): Promise<Record<string, unknown>> => ({ ok: true }))
+    options.onConnected!({ query } as never)
+    core().count!('account_remove_codex_in_use')
+    expect(query).toHaveBeenCalledWith('count', { metric: 'account_remove_codex_in_use' })
+    expect(query).not.toHaveBeenCalledWith('count', { metric: 'account_add_claude_ok' })
+    query.mockRejectedValueOnce(new Error('gone'))
+    expect(() => core().count!('account_switch_claude_tap_done')).not.toThrow()
+    expect(query).toHaveBeenCalledWith('count', { metric: 'account_switch_claude_tap_done' })
+    await new Promise((resolve) => setImmediate(resolve))
+  })
+
   it('run as a real service by default, answering every request the core routes to them', () => {
     const dataDir = realpathSync(mkdtempSync(join(tmpdir(), 'accounts-process-')))
     try {
