@@ -764,24 +764,26 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   /** Takes the agents [on] the account off it, to System default, each in its own conversation (#5895): a running one by the
    *  switch a person picks by name, a stopped one by its record (stoppedToDefault.ts). `stays`: done, with the stopped ones that
    *  stay where they are, which never hold it. Else why it stops, with nothing more done; nothing at all where a running one
-   *  can't go now. Its background commands are never ended for it. */
+   *  can't go now. The background commands read now end with its switch, as Move all's do (#5820), and its switch's own message
+   *  tells the agent to start them again: one started since holds it, named. */
   async function leave(account: Account, on: AgentView[]): Promise<{ error: string } | { stays: Stays[] }> {
     const standard = store.list(account.engine).find(({ home: folder }) => folder === null)!
     const running = on.filter(({ active }) => active), stopped = on.filter(({ active }) => !active)
     // Every one that can't go now is named, so that the person sees them all at once.
-    const kept: Held[] = []
+    const kept: Held[] = [], going: [AgentView, number][] = []
     for (const row of running) {
       if (kept.length === HELD_MOST) break
-      const { state } = await door.look(row)
+      const { state, commands } = await door.look(row)
       if (state === 'working' || state === 'asks') { kept.push(held(row, 'working')); continue }
-      const may = await mayPick(row, standard.id, 0)
+      going.push([row, commands])
+      const may = await mayPick(row, standard.id, commands)
       if ('error' in may && may.error === 'UNSUPPORTED') return { error: 'UNSUPPORTED' }
       if ('error' in may) kept.push(held(row, may.error === 'REFUSED' ? may.why as SwitchWhy : 'busy', may))
     }
     if (kept.length) return stays(kept)
     const asked: [AgentView, Promise<SwitchEnd>][] = []
-    for (const row of running) {
-      const taken = switcher.ask({ row, stop: null, to: standard, by: 'tap', mayEnd: 0, named: true })
+    for (const [row, mayEnd] of going) {
+      const taken = switcher.ask({ row, stop: null, to: standard, by: 'tap', mayEnd, named: true })
       if ('error' in taken) return cancelled(asked, row, 'busy')
       asked.push([row, taken.ended])
     }
@@ -789,7 +791,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     for (const [i, [row, ended]] of asked.entries()) {
       if (await inTime(Math.max(0, until - now()), () => ended) === 'done') continue
       const was = switcher.state(row.agentId)
-      return cancelled(asked.slice(i), row, was?.why ?? (was?.show === 'waiting' ? 'working' : 'unsure'))
+      return cancelled(asked.slice(i), row, was?.why ?? (was?.show === 'waiting' ? 'working' : 'unsure'), { ...was })
     }
     // Stopped ones never hold it: one that can't go stays where it is, its conversation with it.
     return { stays: (await stoppedToDefault({ engine: account.engine, home: account.home! }, stopped)).stays }
@@ -800,10 +802,11 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   const stoppedToDefault = (account: { engine: AccountEngine; home: string }, on: readonly AgentView[]) => moveStoppedToDefault(
     { carry: switcher.carry, toDefault: door.toDefault, now, log: (line) => console.log(line) }, account, on)
 
-  /** Ends the switches [asked] that are still under way, as the removal stops for [row]. */
-  function cancelled(asked: readonly [AgentView, unknown][], row: AgentView, why: SwitchWhy | 'working'): { error: string } {
+  /** Ends the switches [asked] that are still under way, as the removal stops for [row], with what its switch said of it. */
+  function cancelled(asked: readonly [AgentView, unknown][], row: AgentView, why: SwitchWhy | 'working',
+    { resetsAt, commands }: Pick<AccountState, 'resetsAt' | 'commands'> = {}): { error: string } {
     for (const [each] of asked) switcher.cancel(each.agentId)
-    return stays([held(row, why)])
+    return stays([held(row, why, { resetsAt, commands })])
   }
 
   /** Whether the core can bring an agent back on another account. One that doesn't say may be able to: the switch asks again. */

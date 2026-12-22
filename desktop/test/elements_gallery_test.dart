@@ -11,7 +11,6 @@ import 'package:harness/accounts/account_lines.dart'
         accountName,
         heldLine,
         kRemove,
-        kRemoveLine,
         kRemoving,
         kSwitch,
         removeError,
@@ -1973,7 +1972,7 @@ class _AccountsElements extends StatelessWidget {
         ),
       ),
       const SizedBox(height: 16),
-      const SizedBox(width: 560, height: 360, child: _RemoveHeld()),
+      const SizedBox(width: 560, height: 380, child: _RemoveHeld()),
       const SizedBox(height: 8),
       // What a removal left in the account's folder, under the engine's rows (computer_accounts.dart).
       Text(
@@ -2045,17 +2044,19 @@ class _RemoveHeld extends StatelessWidget {
 
   static const List<Map<String, dynamic>> _held = [
     {'agentId': 'a1', 'why': 'working'},
-    {'agentId': 'a2', 'why': 'commands', 'commands': 2},
+    {'agentId': 'a2', 'why': 'draft'},
   ];
 
   static String? _name(String id) =>
       const {'a1': 'Docs', 'a2': 'Fix the login'}[id];
 
+  // Agents run on it: its Remove says their background commands stop.
   static const _work = EngineAccount(
     id: 'work',
     engine: AccountEngine.claude,
     isDefault: false,
     name: 'Work',
+    agents: ['a1', 'a2'],
   );
 
   @override
@@ -2067,7 +2068,7 @@ class _RemoveHeld extends StatelessWidget {
         const SizedBox(height: 4),
         Text('Mac Studio', style: DesktopChrome.metadata()),
         const SizedBox(height: DesktopChrome.groupGap),
-        Text(kRemoveLine, style: DesktopChrome.text(size: 13)),
+        Text(removeLine(_work), style: DesktopChrome.text(size: 13)),
       ],
     ),
     footer: Column(
@@ -2078,7 +2079,6 @@ class _RemoveHeld extends StatelessWidget {
             const {'error': 'AGENT_STAYS', 'agents': _held},
             _work,
             'Mac Studio',
-            _name,
           ),
           color: Theme.of(context).colorScheme.error,
         ),

@@ -48,9 +48,12 @@ const kRemoveLine =
 /// Of a folder the person linked, which Remove neither signs out nor deletes: only Harness's links in it go.
 const kRemoveLinkedLine = 'Its files stay.';
 
-/// What Remove says goes of [account].
-String removeLine(EngineAccount account) =>
-    account.made ? kRemoveLine : kRemoveLinkedLine;
+/// What Remove says goes of [account], and where the phone knows agents run on it, that their background commands stop
+/// as with Move all as they move to System default (#5895).
+String removeLine(EngineAccount account) {
+  final line = account.made ? kRemoveLine : kRemoveLinkedLine;
+  return (account.agents ?? const []).isEmpty ? line : '$line $kCommandsStop';
+}
 
 const kAccountRemoved = 'That account was removed.';
 
@@ -186,6 +189,7 @@ const kNewOnly = 'New only',
     kMove = 'Move',
     kStop = 'Stop';
 const kWhenIdle = 'When idle', kNow = 'Now', kCancel = 'Cancel';
+const kSwitch = 'Switch', kSwitching = 'Switching…';
 const kMoveAllHere = 'Move all agents here';
 const kCommandsStop =
     'Background commands stop; each agent is told to start them again.';
@@ -477,30 +481,77 @@ String removeError(
   Map<String, dynamic> answer,
   EngineAccount account,
   String computer,
-  String? Function(String agentId) agentName,
 ) {
-  final name = accountName(account), error = answer['error'];
+  final name = accountName(account),
+      error = answer['error'],
+      agents = answer['agents'];
   return switch (error) {
-    'IN_USE' => _inUse(name, answer['agents'], agentName),
+    // Each that holds it is said on its own line under this one (`heldLine`, #5895).
+    'AGENT_STAYS' when agents is List && agents.isNotEmpty => _inUse(
+      name,
+      agents.length,
+    ),
+    // An older Harness, which keeps an account its agents are on.
+    'IN_USE' => _inUse(name, agents is List ? agents.length : 0),
     'SIGN_OUT_FAILED' => '$name is still signed in, so it stays. Try again.',
     _ => _computerError(error, computer) ?? "Couldn't remove $name. Try again.",
   };
 }
 
-String _inUse(
-  String name,
-  Object? agents,
-  String? Function(String agentId) agentName,
-) {
-  final ids = agents is List ? agents : const [];
-  final named = ids.whereType<String>().map(agentName).nonNulls.firstOrNull;
-  final others = ids.length - 1;
-  if (ids.isEmpty) return '$name is in use.';
-  if (named == null) {
-    return '$name is in use by ${ids.length} ${ids.length == 1 ? 'agent' : 'agents'}.';
-  }
-  return '$name is in use by $named${others == 0 ? '' : ' and $others more'}.';
+/// What a refusal says of one agent that holds [account] in its removal (#5895), as the Desktop says it: [held], an entry
+/// of its `agents`, by name, with the switch's own reason, and when System default's limit ends, as [resetTime] says it at
+/// [now]. `commands`: one started after Remove read them, which it would not end unasked; the switch's own line for them
+/// would ask to end them.
+String heldLine(
+  Map<String, dynamic> held,
+  EngineAccount account,
+  String? Function(String agentId) agentName, {
+  required DateTime now,
+  required bool h24,
+}) {
+  final id = held['agentId'];
+  final agent = (id is String ? agentName(id) : null) ?? kAnAgent;
+  final why = SwitchWhy.values
+      .where((each) => each.code == held['why'])
+      .firstOrNull;
+  final commands = held['commands'] is int ? held['commands'] as int : 0;
+  final resetsAt = held['resetsAt'];
+  final line = why == null
+      ? null
+      // Its own sign-in is told below: no computer is named.
+      : switchWhyLine(
+          why,
+          engine: account.engine,
+          computer: '',
+          from: accountName(account),
+          to: kSystemDefault,
+          reset: resetsAt is int
+              ? resetTime(
+                  DateTime.fromMillisecondsSinceEpoch(resetsAt),
+                  now,
+                  h24: h24,
+                )
+              : null,
+        );
+  return switch (held['why']) {
+    'working' => "$agent is working. Try when it's done.",
+    'signed_out' => '$kSystemDefault is signed out.',
+    'commands' => '$agent has $commands background ${_noun(commands)} running.',
+    _ when line != null => '$agent: ${line.endsWith('.') ? line : '$line.'}',
+    _ => "$agent can't go to $kSystemDefault now.",
+  };
 }
+
+/// What stays in [account]'s folder after its removal: [count] conversations of stopped agents that couldn't go to System
+/// default (#5895).
+String staysLine(int count, EngineAccount account) =>
+    '$count ${count == 1 ? 'conversation stays' : 'conversations stay'} in ${accountName(account)}\'s folder.';
+
+String _inUse(String name, int count) => switch (count) {
+  0 => '$name is in use.',
+  1 => '$name is in use by 1 agent.',
+  _ => '$name is in use by $count agents.',
+};
 
 String updateLine(String computer) => 'Update Harness on $computer.';
 

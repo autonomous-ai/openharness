@@ -1237,6 +1237,33 @@ void main() {
       expect(find.text('Rename Account'), findsOneWidget);
     });
 
+    // Its running agents move to System default, and their background commands stop as with Move all (#5895).
+    both(
+      'Remove… of an account agents run on says their background commands stop',
+      (tester, here) async {
+        const stop =
+            'Background commands stop; each agent is told to start them again.';
+        final service = _Service(
+          claude: [
+            _default(),
+            {
+              ..._work(),
+              'agents': ['a1'],
+            },
+            _account('spare', key: 's', number: 2, name: 'Spare'),
+          ],
+        );
+        final desk = _Desk(tester, service, here: here);
+        await desk.show();
+        await desk.choose('work', 'Work', 'Remove…');
+        expect(find.textContaining(stop), findsOneWidget);
+        await desk.tap(find.text('Cancel'));
+        await desk.choose('spare', 'Spare', 'Remove…');
+        expect(find.text('Remove Spare?'), findsOneWidget);
+        expect(find.textContaining(stop), findsNothing);
+      },
+    );
+
     both('Remove… asks, removes, and says what stood in the way', (
       tester,
       here,
@@ -1270,7 +1297,7 @@ void main() {
             'error': 'IN_USE',
             'agents': ['a1', 'a2', 'a3'],
           },
-          'Work is in use by Fix the login and 2 more.',
+          'Work is in use by 3 agents.',
         ),
         (
           {'error': 'SIGN_OUT_FAILED'},
@@ -1285,7 +1312,7 @@ void main() {
               {'agentId': 'a1', 'why': 'working'},
             ],
           },
-          'Work is in use by Fix the login.',
+          'Work is in use by 1 agent.',
         ),
       ]) {
         service.refuse['accounts_remove'] = refusal;
@@ -1358,10 +1385,7 @@ void main() {
           ],
         };
         await desk.tap(desk.button('Remove'));
-        expect(
-          find.text('Work is in use by Fix the login and 2 more.'),
-          findsOneWidget,
-        );
+        expect(find.text('Work is in use by 3 agents.'), findsOneWidget);
         expect(
           find.text("Fix the login is working. Try when it's done."),
           findsOneWidget,

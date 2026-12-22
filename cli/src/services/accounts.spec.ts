@@ -1164,8 +1164,11 @@ describe('an account removed, with agents on it', () => {
   /** The agents as the core lists them, and what the core was asked and did. */
   let all: AgentView[], toDefault: [agentId: string, home: string, path: string | null][], restarts: [agentId: string, home: string | null][]
   let doing: Map<string, Look>
+  /** How many background commands each restart was let end. */
+  let ending: number[]
   let service: Service
   beforeEach(async () => {
+    ending = []
     await link('work')
     mkdirSync(join(home, '.codex'))
     people = { work: signedIn(X), 'claude default': signedIn(Y), cx: signedIn(W), 'codex default': signedIn(Y) }
@@ -1180,8 +1183,8 @@ describe('an account removed, with agents on it', () => {
       endSignIn: async () => { for (const name of ['work', 'cx']) people[name] = { state: 'out' } },
       look: async ({ agentId }) => doing.get(agentId) ?? IDLE, settled: async ({ agentId }) => doing.get(agentId) ?? IDLE,
       // As the core does: the engine closed, and started again in that home, in the conversation that was copied there.
-      restart: async ({ row, home: to, sessionId }) => {
-        restarts.push([row.agentId, to])
+      restart: async ({ row, home: to, sessionId, commandsMayEnd }) => {
+        restarts.push([row.agentId, to]); ending.push(commandsMayEnd)
         const was = all.find(({ agentId }) => agentId === row.agentId)!, moved = { ...was, claudeHome: to, transcriptPath: join(to ?? join(home, '.claude'), 'projects', 'p', basename(was.transcriptPath!)) }
         all = all.map((each) => each.agentId === row.agentId ? moved : each)
         service.tell({ kind: 'running', session: moved })
@@ -1271,8 +1274,6 @@ describe('an account removed, with agents on it', () => {
     ['mid-turn', { state: 'working', dialog: null, commands: 0 }, { why: 'working' }],
     ['at a question', { state: 'asks', dialog: null, commands: 0 }, { why: 'working' }],
     ['with unsent text', { state: 'draft', dialog: null, commands: 0 }, { why: 'draft' }],
-    // Background commands are never ended without the person.
-    ['with background commands', { ...IDLE, commands: 2 }, { why: 'commands', commands: 2 }],
   ])('a running one %s stops it, named, and nothing changes: not the stopped ones either', async (_, look, said) => {
     const row = onWork('one', { active: true })
     onWork('two')
@@ -1285,15 +1286,41 @@ describe('an account removed, with agents on it', () => {
     expect(people.work).toEqual(signedIn(X))
   })
 
+  // Background commands never hold Remove: the switch ends those read now, as Move all's does (#5820), and the agent is told to
+  // start them again by the switch's own message.
+  it('a running one, idle, with 2 background commands: switched to System default with them ending, then the account goes', async () => {
+    const row = onWork('one', { active: true })
+    doing.set('one', { ...IDLE, commands: 2 })
+    begin()
+    service.tell({ kind: 'running', session: row })
+    expect(await remove()).toEqual({ ok: true })
+    expect([restarts, ending]).toEqual([[['one', null]], [2]])
+    expect(all[0]).toMatchObject({ claudeHome: null })
+    expect(await listed()).not.toContain(idOf('work'))
+  })
+
+  // Seen by the check, or by the switch as it is about to close the agent.
+  it.each([1, 2])('one that starts another background command after %i reads stops it, named with them all, and the account stays', async (before) => {
+    const row = onWork('one', { active: true })
+    let reads = 0
+    begin({ look: async () => ({ ...IDLE, commands: reads++ < before ? 2 : 3 }), settled: async () => ({ ...IDLE, commands: 3 }) })
+    service.tell({ kind: 'running', session: row })
+    expect(await remove()).toEqual(staying({ agentId: 'one', why: 'commands', commands: 3 }))
+    expect(restarts).toEqual([])
+    expect(await listed()).toContain(idOf('work'))
+  })
+
   it('every running one that can\'t go now is named, each with its reason, up to 16, and nothing changes', async () => {
-    const rows = Array.from({ length: 18 }, (_, i) => onWork(`r${i}`, { active: true }))
+    // One more than are named: the 16th ends the look.
+    const rows = Array.from({ length: 19 }, (_, i) => onWork(`r${i}`, { active: true }))
     doing.set('r0', { state: 'working', dialog: null, commands: 0 })
     doing.set('r2', { ...IDLE, commands: 1 })
-    for (let i = 3; i < 18; i++) doing.set(`r${i}`, { state: 'draft', dialog: null, commands: 0 })
+    for (let i = 3; i < 19; i++) doing.set(`r${i}`, { state: 'draft', dialog: null, commands: 0 })
     begin()
     for (const row of rows) service.tell({ kind: 'running', session: row })
-    expect(await remove()).toEqual(staying({ agentId: 'r0', why: 'working' }, { agentId: 'r2', why: 'commands', commands: 1 },
-      ...Array.from({ length: 14 }, (_, i) => ({ agentId: `r${i + 3}`, why: 'draft' }))))
+    // r2's background command holds it no more.
+    expect(await remove()).toEqual(staying({ agentId: 'r0', why: 'working' },
+      ...Array.from({ length: 15 }, (_, i) => ({ agentId: `r${i + 3}`, why: 'draft' }))))
     expect([restarts, toDefault]).toEqual([[], []])
   })
 

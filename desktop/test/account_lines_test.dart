@@ -261,13 +261,10 @@ void main() {
 
       Future<String?> inUse(List<Object?> agents) =>
           line({'error': 'IN_USE', 'agents': agents});
-      expect(await inUse(['a1']), 'Work is in use by Fix the login.');
-      expect(
-        await inUse(['a1', 'a2', 'a3']),
-        'Work is in use by Fix the login and 2 more.',
-      );
-      // One this window has no name for is counted, and not the one that is named.
-      expect(await inUse(['a3', 'a2']), 'Work is in use by Docs and 1 more.');
+      // A count: each is named on its own line under it.
+      expect(await inUse(['a1']), 'Work is in use by 1 agent.');
+      expect(await inUse(['a1', 'a2', 'a3']), 'Work is in use by 3 agents.');
+      expect(await inUse(['a3', 'a2']), 'Work is in use by 2 agents.');
       expect(await inUse(['a3']), 'Work is in use by 1 agent.');
       expect(await inUse(['a3', 7]), 'Work is in use by 2 agents.');
       expect(await inUse(const []), 'Work is in use.');
@@ -285,7 +282,7 @@ void main() {
             {'agentId': 'a2', 'why': 'signed_out'},
           ],
         }),
-        'Work is in use by Fix the login and 2 more.',
+        'Work is in use by 3 agents.',
       );
       expect(
         [
