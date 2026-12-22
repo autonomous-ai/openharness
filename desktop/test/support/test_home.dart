@@ -6,7 +6,7 @@ import 'package:harness/core/home_dir.dart';
 import 'package:harness/core/runtime_platform.dart';
 import 'package:path/path.dart' as p;
 
-/// The variables a home folder is found by.
+/// The variables a home folder is found by, and those that point Harness at a folder of its own.
 const _homeFolders = [
   'XDG_CONFIG_HOME',
   'XDG_DATA_HOME',
@@ -15,6 +15,9 @@ const _homeFolders = [
   'CODEX_HOME',
   'APPDATA',
   'LOCALAPPDATA',
+  'ADAPTER_DATA_DIR',
+  'HARNESS_DESKTOP_INSTALL_ROOT',
+  'HARNESS_FLASHER_CACHE',
 ];
 
 /// [environment] with its home moved to [home] (#5923), and every folder it names by
