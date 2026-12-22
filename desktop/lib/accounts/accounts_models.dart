@@ -111,11 +111,16 @@ class AgentAccountState {
     if (value is! Map) return null;
     final show = AgentAccountShow.values.asNameMap()[value['show']];
     final said = value['why'];
-    final why = said == null
-        ? null
-        : SwitchWhy.values.where((each) => each.code == said).firstOrNull ??
-              SwitchWhy.newer;
-    if (show == null) return null;
+    final known = SwitchWhy.values
+        .where((each) => each.code == said)
+        .firstOrNull;
+    // Of a refused row it is still a switch that was not made. Of any other it may have gone through.
+    final why = said == null || known != null
+        ? known
+        : show == AgentAccountShow.refused
+        ? SwitchWhy.newer
+        : null;
+    if (show == null || said != null && why == null) return null;
     // A switch that went through asks nothing, and its line stayed until the agent's next turn ended (#5852). This
     // release's daemon sends none; an older one's is none here too, wherever it runs.
     // One a Now made stays: the agent rests at its prompt, as its turn was stopped (#5869).

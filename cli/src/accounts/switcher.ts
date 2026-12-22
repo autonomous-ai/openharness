@@ -533,8 +533,9 @@ export function createSwitcher(deps: SwitchDeps): {
       if (identity.state === 'out' || identity.state === 'missing' || !store.list(engine).some(({ id }) => id === to.id) || deps.leaving(to.id)) {
         throw refused(job, 'signed_out')
       }
-      // Another login there, or a key, is not the one it was to go to. One that can't be read just now may be on another try.
-      if (identity.state !== 'in' || identity.key !== key) throw refused(job, identity.state === 'unknown' ? 'not_ready' : 'signed_out')
+      // A key there takes no agent. Another login, or one that can't be read just now, is the account's as it is by now: another
+      // try goes there.
+      if (identity.state !== 'in' || identity.key !== key) throw refused(job, identity.state === 'apiKey' ? 'signed_out' : 'not_ready')
       await save(job, 'restarting', { creationId: randomUUID(), at: now() })
       job.closing = true
       const noted = job.record.now ? await background(job.row) : null
@@ -598,11 +599,14 @@ export function createSwitcher(deps: SwitchDeps): {
 
   /** The one of [accounts] that the agent of [row] runs on. `home_unknown`: none of them, which another try won't change.
    *  `not_ready`: it can't be told just now, as while a folder doesn't answer. Neither is ever taken for another account. */
-  const placeOf = (accounts: readonly Account[], row: AgentView, launch: NodeJS.ProcessEnv): Promise<Account | 'home_unknown' | 'not_ready'> =>
-    accountOf(row, accounts, { home, env: async () => launch }).then((account) => account ?? 'home_unknown', (error: unknown) => {
+  async function placeOf(accounts: readonly Account[], row: AgentView, launch: NodeJS.ProcessEnv): Promise<Account | 'home_unknown' | 'not_ready'> {
+    // A new agent has neither a folder nor a conversation yet (services/accounts.ts `accountOn`): its account is told once it has.
+    if (((row.engine === 'codex' ? row.codexHome : row.claudeHome) ?? null) === null && !row.transcriptPath) return 'not_ready'
+    return accountOf(row, accounts, { home, env: async () => launch }).then((account) => account ?? 'home_unknown', (error: unknown) => {
       log(`[accounts] ${row.engine} agent's account not found · ${errorKind(error)}`)
       return 'not_ready' as const
     })
+  }
   /** The same, null where it is none or can't be told. */
   const whichOf = async (accounts: readonly Account[], row: AgentView, launch: NodeJS.ProcessEnv): Promise<Account | null> => {
     const account = await placeOf(accounts, row, launch)
@@ -860,7 +864,10 @@ export function createSwitcher(deps: SwitchDeps): {
       // It doesn't come to rest, or it is no longer the agent of that row. At work it is busy; one whose screen can't be told
       // is not, and another try may read it (#5993).
       await here(job)
-      const last = look ?? await door.look(row).catch(() => null)
+      const last = look ?? await door.look(job.row).catch((error: unknown) => {
+        log(`[accounts] ${job.record.engine} switch · not looked at · ${errorKind(error)}`)
+        return null
+      })
       throw refused(job, last?.state === 'working' || last?.state === 'asks' ? 'busy' : 'not_ready')
     }
     job.rested = now()
@@ -945,8 +952,17 @@ export function createSwitcher(deps: SwitchDeps): {
   /** [account]'s key as it is signed in now, else the last one that was read: the agent runs on it still. Null: nobody's that
    *  is known, and then no account can be told from it. */
   async function keyOf(account: Account): Promise<string | null> {
+    const login = await loginOf(account)
+    return 'key' in login ? login.key : null
+  }
+
+  /** Who is signed in to [account]: the last one read there while it can't be read now. With nobody ever read there, `not_ready`
+   *  where the read failed just now, which another try may not; `home_unknown` where it says nobody is signed in (#5993). */
+  async function loginOf(account: Account): Promise<{ key: string } | { why: 'home_unknown' | 'not_ready' }> {
     const identity = await who(account)
-    return identity.state === 'in' ? identity.key : account.key
+    if (identity.state === 'in') return { key: identity.key }
+    if (account.key) return { key: account.key }
+    return { why: identity.state === 'unknown' ? 'not_ready' : 'home_unknown' }
   }
 
   const who = (account: Account, fresh?: boolean): Promise<Identity> => identities.read(account, fresh).catch((error: unknown) => {
@@ -957,9 +973,9 @@ export function createSwitcher(deps: SwitchDeps): {
   /** Where the agent goes: the one that was picked by name, or the next one, which for a tap has to be the one it named. Its last
    *  turn may have ended at the limit since it was asked for. */
   async function destination(job: Job, from: Account): Promise<Account> {
-    const { engine } = from, key = await keyOf(from)
-    // Nobody was ever read signed in there, so which login it runs on can't be told.
-    if (!key) throw refused(job, 'home_unknown')
+    const { engine } = from, login = await loginOf(from)
+    if ('why' in login) throw refused(job, login.why)
+    const { key } = login
     const last = await lastTurn(job.row), stop = standsAt(last)
     // Back on an account at its limit there is nothing to go on with.
     if (!job.back && !job.stop && stop) {
@@ -1063,8 +1079,9 @@ export function createSwitcher(deps: SwitchDeps): {
         await store.look()
         const launch = await deps.env(), from = await placeOf(store.list(to.engine), row, launch)
         if (typeof from === 'string') return { why: from }
-        const key = await keyOf(from)
-        if (!key) return { why: 'home_unknown' }
+        const login = await loginOf(from)
+        if ('why' in login) return login
+        const { key } = login
         if (await isOpenElsewhere(row, { from, to, launch })) return { why: 'two_panes' }
         return (await fits(to.id, { key, model: modelOf(row, await lastTurn(row)) }, to.engine, isBack(row.agentId, to.id), by)).no
       } catch (error) {

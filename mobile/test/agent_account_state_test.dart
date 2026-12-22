@@ -1,6 +1,8 @@
 /// What an agent's frame says of its account (#5661, cli/src/accounts/types.ts `AccountState`), as the phone reads it.
 library;
 
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/accounts/accounts_models.dart';
 import 'package:harness_mobile/core/models.dart';
@@ -101,6 +103,22 @@ void main() {
     for (final show in const ['moved', 'choice', 'waiting']) {
       expect(_agent({'show': show, 'why': 'full_moon'}).accountState, isNull);
     }
+  });
+
+  // One list: every why the daemon sends (cli/src/lib/productUsageContract.ts `ACCOUNT_SWITCH_WHYS`) is one this app names (#5993).
+  test('names every why the daemon sends, from its one list', () {
+    final contract = File('../cli/src/lib/productUsageContract.ts')
+        .readAsStringSync();
+    final list = RegExp(r'ACCOUNT_SWITCH_WHYS = \[([^\]]*)\]')
+        .firstMatch(contract)!
+        .group(1)!;
+    expect(
+      {for (final each in RegExp(r"'([a-z_]+)'").allMatches(list)) each[1]},
+      {
+        for (final why in SwitchWhy.values)
+          if (why != SwitchWhy.newer) why.code,
+      },
+    );
   });
 
   test('an older Harness sends none, and a state a newer one adds is none', () {
