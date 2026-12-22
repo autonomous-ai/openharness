@@ -7,7 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { canLinkFiles } from '../testing/canLinkFiles.js'
 import { answers, silentDisk, VOLUME } from '../testing/silentDisk.js'
-import { answered, LOOK_MS } from './answered.js'
+import { answered, answeredAt, LOOK_MS } from './answered.js'
 
 vi.mock('node:fs/promises', async (real) => (await import('../testing/silentDisk.js')).withSilentDisk(await real()))
 
@@ -100,3 +100,11 @@ it('with several that do not answer, a healthy folder is missed until one has', 
   answers()
   await vi.waitFor(async () => expect((await answered(join(dir, 'c'), () => stat(join(dir, 'c')))).isDirectory()).toBe(true))
 }, 10_000)
+
+// Last: before the fix the place stays held, which leaves one turn fewer to the tests after it.
+it('an ask that throws at once lets its place be asked again', async () => {
+  const place = folder('throws')
+  const throws = (() => { throw new Error('bad') }) as () => Promise<string[]>
+  await expect(answeredAt(place, throws)).rejects.toThrow('bad')
+  expect(await Promise.race([answeredAt(place, () => readdir(place)), delay(1_000, 'still waiting')])).toEqual([])
+})
