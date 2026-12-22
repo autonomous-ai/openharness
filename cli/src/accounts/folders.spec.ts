@@ -696,6 +696,21 @@ describe('an account removed', () => {
     expect(await folders().make('claude', 'made-2')).toMatchObject({ account: { home: account.home, adding: true, key: null } })
   }, SLOW)
 
+  // As a Remove cut short between its path leaving the list and its record going leaves it: the record still names the
+  // folder, with its login. One marked removed whose folder is gone is the same.
+  it.each<[string, (id: string) => Promise<void>]>([['left as it was', async () => {}], ['marked removed', (id) => store.remove(id)]])(
+    'a record %s at a folder that is gone: the next account made is in another folder, with no login', async (_, leave) => {
+      const account = await made()
+      await store.setKey(account.id, 'a'.repeat(16))
+      await leave(account.id)
+      await unlink('claude', account.home)
+      rmSync(account.home, { recursive: true })
+      store = newStore()
+      await store.look()
+      expect(added('claude')).toEqual([])
+      expect(await folders().make('claude', 'made-2')).toMatchObject({ account: { home: join(places('claude'), '2'), adding: true, key: null } })
+    }, SLOW)
+
   it('a history kept apart stays, and the folder with it: off the list, its record marked removed', async () => {
     const account = await made()
     // As an earlier release left it: its own folder, not a link.
