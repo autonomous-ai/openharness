@@ -129,6 +129,21 @@ it.skipIf(windows)('a relative link text is made absolute against the folder', a
   expect(files(sd)).toEqual(behind)
 })
 
+// The system follows a relative text from where the link really is: from the named path it would lead elsewhere.
+it.skipIf(windows)("a relative link of the person's in a folder reached through a link is read from the real folder, and stays", async () => {
+  const deep = join(root, 'elsewhere', 'deep')
+  mkdirSync(join(deep, 'mine'), { recursive: true })
+  put(join(root, 'elsewhere'), 'sd/projects/own.jsonl', 'mine')
+  symlinkSync(deep, join(root, 'named'), 'dir')
+  // From root/named/mine it would be System default's projects; from where it is, it is root/elsewhere/sd/projects.
+  symlinkSync(join('..', '..', 'sd', 'projects'), join(deep, 'mine', 'projects'), 'dir')
+  const before = { links: links(join(deep, 'mine')), sd: files(sd) }
+
+  expect(await unlinkHarnessLinks(join(root, 'named', 'mine'), sd)).toEqual({ unlinked: 0 })
+
+  expect({ links: links(join(deep, 'mine')), sd: files(sd) }).toEqual(before)
+})
+
 it("System default's own folder is refused, and nothing is touched", async () => {
   const via = join(root, 'via')
   linkFolder(sd, via)
