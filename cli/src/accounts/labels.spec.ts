@@ -85,19 +85,19 @@ const signedIn = (key: string): Identity => ({ state: 'in', key, email: MAIL, or
 /** What the service knows, and what of it is asked for anew. */
 interface World {
   accounts: Account[]; identities: Record<string, Identity>; readings: Record<string, UsageWindow[]>; cooldowns: Cooldown[]
-  inUse: string; rows: AgentView[]; asked: string[]; logged: string[]
+  inUse: string; rows: AgentView[]; asked: string[]; logged: string[]; paused: ReadonlySet<string>
 }
 function world(over: Partial<World> = {}, deps: Partial<LabelDeps> = {}) {
   const accounts = over.accounts ?? [standard(), added('work', { name: 'Work' })]
   const its: World = {
     identities: Object.fromEntries(accounts.map(({ id, key }) => [id, signedIn(key!)])), readings: {}, cooldowns: [], inUse: 'id-default', rows: [],
-    asked: [], logged: [], ...over, accounts,
+    asked: [], logged: [], paused: new Set(), ...over, accounts,
   }
   const list = (engine: AccountEngine): Account[] => its.accounts.filter((each) => each.engine === engine)
   const labels = createLabels({
     home, env: async () => ({}), now: () => NOW,
     store: {
-      look: async () => {}, list, cooldowns: () => its.cooldowns,
+      look: async () => {}, list, cooldowns: () => its.cooldowns, paused: () => its.paused,
       picked: (engine) => ({ account: list(engine).find(({ id }) => id === its.inUse) ?? standard({ engine, id: '' }), there: true }),
     },
     rows: async () => its.rows, nameOf: (row) => row.title ?? '', leaving: () => false, renew: async () => {},
@@ -109,7 +109,7 @@ function world(over: Partial<World> = {}, deps: Partial<LabelDeps> = {}) {
       its.asked.push(`next ${from.key} ${from.model}`)
       return nextAccount(from, list(engine).map((account) => ({
         account, identity: its.identities[account.id] ?? { state: 'unknown' }, windows: its.readings[account.key!] ?? null,
-      })), its.cooldowns, NOW)
+      })), its.cooldowns, NOW, its.paused)
     },
     log: (line) => { its.logged.push(line) },
     ...deps,
@@ -387,6 +387,19 @@ describe('the next account by label', () => {
       const { came } = await late({ identities: { 'id-default': { state: 'out' }, 'id-work': signedIn('key-work'), 'id-spare': signedIn('key-spare') } }, {}, (id) => id === 'id-spare')
       expect(came).toEqual({ labels: true, after: 'Work', next: null, firstReset: null })
     })
+  })
+
+  it('skips a paused account, asked afresh and from what is known (#5904)', async () => {
+    const over = { accounts: three(), rows: [agent('one', 'work')], readings: { 'key-spare': [five(7)] }, paused: new Set(['key-spare']) }
+    expect(await world(over).answer({ next: 'claude', agentId: 'one' })).toMatchObject({ after: 'Work', next: { label: 'System default' } })
+    let reject!: (error: Error) => void
+    const { answer } = world(over, { next: () => new Promise((_, fail) => { reject = fail }) })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const answered = answer({ next: 'claude', agentId: 'one' })
+    while (!reject) await new Promise((resolve) => setImmediate(resolve))
+    await vi.advanceTimersByTimeAsync(25_000)
+    expect(await answered).toMatchObject({ after: 'Work', next: { label: 'System default' } })
+    reject(new Error('late'))
   })
 
   it('fails as the accounts do, when they can\'t be read', async () => {

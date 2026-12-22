@@ -689,6 +689,43 @@ describe('the account an automatic switch goes to', () => {
   })
 })
 
+describe('the person\'s order and the Pause (#5904)', () => {
+  const pause = (name: string) => store.pause('claude', keyOf(name), true)
+
+  it('an automatic move goes to the one after its own, skipping a paused one', async () => {
+    await start('b', 'c', 'd')
+    agent('agent-1', { on: 'b' })
+    await pause('c')
+    expect(await switched({ by: 'auto' })).toBe('done')
+    expect(rowOf().transcriptPath).toContain(folder('d'))
+  })
+
+  it('so does a tap', async () => {
+    await start('b', 'c', 'd')
+    agent('agent-1', { on: 'b' })
+    await pause('c')
+    expect(await switched({ to: account('d') })).toBe('done')
+    expect(rowOf().transcriptPath).toContain(folder('d'))
+  })
+
+  it('choose goes on in order when the one chosen reads spent', async () => {
+    await start('b', 'c', 'd')
+    agent('agent-1', { on: 'b' })
+    usage.set('c', async () => [window(100, { resetsAt: NOW + 3 * HOUR })])
+    expect(await switched({ by: 'auto' })).toBe('done')
+    expect(rowOf().transcriptPath).toContain(folder('d'))
+  })
+
+  it('with only paused ones left, an automatic move ends none, with paused: true on the row', async () => {
+    await start('b')
+    agent()
+    await pause('b')
+    expect(await switched({ by: 'auto' })).toBe('no_account')
+    untouched()
+    expect(switcher.state('agent-1')).toMatchObject({ show: 'none', stop: STOP, from: id('default'), paused: true })
+  })
+})
+
 describe('a tap goes to the account its button named, or nowhere', () => {
   const reset = NOW + 3 * HOUR
   const nowhere = (): void => {

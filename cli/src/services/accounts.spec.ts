@@ -521,6 +521,17 @@ describe('where new agents start', () => {
       expect((await list(service)).newAgents).toBe(idOf('work'))
     })
 
+    it('on: new agents start on the next unpaused account when the one in use is at its limit (#5904)', async () => {
+      link('work'); link('spare'); link('third')
+      people = { work: signedIn(X), spare: signedIn(Y), third: signedIn(W) }
+      switchOn = true
+      const service = started()
+      await service.ask('accounts_update', { engine: 'claude', action: 'use', id: idOf('work') })
+      await service.ask('accounts_update', { engine: 'claude', action: 'pause', id: idOf('spare'), paused: true })
+      await service.ask('accounts_sync', { at: now, cooldowns: [limit(X)] }, AWAY)
+      expect(claude(await start(service))).toEqual({ engine: 'claude', newAgents: idOf('third'), newAgentsHome: join(places(), 'third') })
+    })
+
     it('on, with every account at its limit: the account in use', async () => {
       const service = await two(true)
       await service.ask('accounts_sync', { at: now, cooldowns: [limit(X), limit(Y)] }, AWAY)
@@ -1584,6 +1595,16 @@ describe('an agent that stops at its limit', () => {
         restart: async (ask) => { restarts.push(ask); moves(ask.home); return { ran: 'new', sessionId: ask.sessionId } },
         usage: async (_engine, id) => usage[Object.keys(usage).find((name) => idOf(name) === id) ?? ''] ?? null,
       }) })
+
+      it('the offered one was paused before the tap: its line offers the next one, and a tap on the old is STALE_OFFER (#5904)', async () => {
+        const id = await offeredOne(reads())
+        expect(last()).toEqual(offered())
+        await service.ask('accounts_update', { engine: 'claude', action: 'pause', id: idOf('spare'), paused: true })
+        expect(await tap(id)).toEqual({ error: 'STALE_OFFER' })
+        await settled()
+        stays()
+        expect(last()).toEqual(THIRD())
+      })
 
       it.each([['here', HERE], ['another computer of the person\'s', AWAY]])('the order was changed before the tap, from %s: its line offers the new one, which a tap takes', async (_, asker) => {
         const id = await offeredOne(reads())

@@ -599,6 +599,77 @@ describe('no account is left', () => {
   })
 })
 
+describe('the person\'s order and the Pause (#5904)', () => {
+  beforeEach(async () => { await signIn('default', D); await signIn('a', A); await signIn('b', B) })
+  const pause = (key: string, engine: AccountEngine = 'claude') => store.pause(engine, key, true)
+
+  it('the row offers the one after the agent\'s own, not the one with a fresh reading', async () => {
+    readings = { [D]: [five(10)] }
+    await stopped('one')
+    expect(state('one')).toMatchObject({ show: 'choice', to: idOf('b') })
+  })
+
+  it('a paused account is not offered', async () => {
+    readings = { [B]: [five(10)] }
+    await pause(B)
+    await stopped('one')
+    expect(state('one')).toMatchObject({ show: 'choice', to: idOf('default') })
+  })
+
+  it('nor offered to sign in to, in a folder here or on another computer', async () => {
+    await store.cool([cooling(D)], now)
+    people.b = { state: 'out' }
+    await pause(B)
+    await elsewhere(C, 100)
+    await pause(C)
+    await stopped('one')
+    expect(choices.at('one')).not.toHaveProperty('elsewhere')
+    expect(state('one')).toMatchObject({ show: 'none' })
+  })
+
+  it('nor waited on as one that may have room', async () => {
+    await store.cool([cooling(D)], now)
+    people.b = { state: 'unknown' }
+    await pause(B)
+    await stopped('one')
+    expect(state('one')).toMatchObject({ show: 'none' })
+  })
+
+  it('with only paused ones left: none with paused: true, and allLimited is not called', async () => {
+    await pause(D); await pause(B)
+    await stopped('one')
+    expect(state('one')).toEqual({ show: 'none', stop: `one-${now}`, from: idOf('a'), to: idOf('a'), resetsAt: NOW + 3 * HOUR, paused: true })
+    await again()
+    expect(allLimited).toEqual([])
+  })
+
+  it('Codex has room leaves out a paused Codex account', async () => {
+    await store.cool([cooling(D), cooling(B)], now)
+    await signIn('codex default', C)
+    readings[C] = [five(10)]
+    await pause(C, 'codex')
+    await stopped('one')
+    expect(choices.at('one')).toMatchObject({ codex: false, state: { show: 'none' } })
+  })
+
+  it('Codex has room by any free account, not only the first', async () => {
+    await store.cool([cooling(D), cooling(B)], now)
+    await signIn('codex default', C); await signIn('codex work', E)
+    readings[E] = [five(10)]
+    await stopped('one')
+    expect(choices.at('one')).toMatchObject({ codex: true, state: { show: 'none' } })
+  })
+
+  it('pausing the offered account offers the next one at again()', async () => {
+    readings = { [B]: [five(10)] }
+    await stopped('one')
+    expect(state('one')).toMatchObject({ show: 'choice', to: idOf('b') })
+    await pause(B)
+    await again()
+    expect(state('one')).toMatchObject({ show: 'choice', to: idOf('default') })
+  })
+})
+
 describe('an account that is not signed in here', () => {
   beforeEach(async () => { await signIn('default', D); await signIn('a', A); await store.cool([cooling(D)], now) })
 

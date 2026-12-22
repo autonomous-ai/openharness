@@ -195,6 +195,14 @@ describe('a stop at a limit', () => {
     expect((await its()).limit!.next).toBe('System default')
   })
 
+  it('has a next that skips a paused account (#5904)', async () => {
+    events.row(row())
+    await stops()
+    windows.default = []
+    await store.pause('claude', Y, true)
+    expect((await its()).limit!.next).toBe('System default')
+  })
+
   it.each<[string, () => string[]]>([
     ['the person wrote', () => [line('user', NOW + 1)]],
     ['the agent answered', () => ['{"type":"assi', 'null', line('assistant', NOW + 1)]],
