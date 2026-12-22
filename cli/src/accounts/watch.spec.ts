@@ -501,7 +501,7 @@ describe('a refusal written while the read of its message is still going', () =>
     clock(at - MINUTE)
     const watches = fakeWatches(), file = join(home, ...engine === 'codex' ? ['.codex', 'sessions'] : ['.claude', 'projects', 'p'], 'a.jsonl')
     mkdirSync(dirname(file), { recursive: true }); mkdirSync(data, { mode: 0o700 })
-    const env = async () => ({}), store = createAccountStore(data, { machineId: 'machine-1', now: Date.now, home, env }), key = 'a'.repeat(16)
+    const env = async () => ({}), store = createAccountStore(data, { now: Date.now, home, env }), key = 'a'.repeat(16)
     await store.look()
     await store.setKey(store.list(engine)[0].id, key)
     const told: (number | null)[] = [], made: Promise<void>[] = []

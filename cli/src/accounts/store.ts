@@ -75,7 +75,6 @@ type Unnumbered<T> = T extends unknown ? Omit<T, 'seq'> : never
 export type NewEvent = Unnumbered<KeptEvent>
 
 export interface StoreDeps extends DefaultsDeps {
-  machineId: string
   now(): number
 }
 
@@ -262,7 +261,7 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
       if (!draft.folders.includes(folder)) draft.folders.push(folder)
       const way = ways.find((each) => each.home === folder.home) ?? ways[0]
       Object.assign(folder, {
-        id: profileId(deps.machineId, engine, way.path), home: way.home, real, linked: true, there: true,
+        id: profileId(engine, way.path), home: way.home, real, linked: true, there: true,
         made: harness !== null && isInside(harness.real, real),
       })
       if (adding !== undefined && ways.some((each) => each.home === adding)) delete folder.removed
@@ -274,7 +273,7 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
     // A path that leads to another account's folder, or to System default's, is no account of its own.
     for (const { home: path } of seen) paths.delete(path)
     for (const folder of left) Object.assign(folder, { linked: paths.has(folder.home!), there: folder.there && silent.has(folder.home!) })
-    standard(draft, engine).id = profileId(deps.machineId, engine, 'default')
+    standard(draft, engine).id = profileId(engine, 'default')
     const added = seen.find((each) => each.home === adding)
     return added && (draft.folders.find((folder) => folder.engine === engine && folder.there && folder.real === added.real)
       ?? standard(draft, engine))
@@ -725,7 +724,7 @@ function accountsFrom(value: Record<string, unknown>, deps: StoreDeps): Accounts
   const from: Accounts = {
     folders: [
       ...ENGINES.map((engine) => folders.find((folder) => folder.engine === engine && folder.home === null)
-        ?? { ...newFolder(engine, null), id: profileId(deps.machineId, engine, 'default') }),
+        ?? { ...newFolder(engine, null), id: profileId(engine, 'default') }),
       ...folders.filter((folder) => folder.home !== null),
     ],
     accounts: sharedFrom(value.accounts, ANY_TIME),

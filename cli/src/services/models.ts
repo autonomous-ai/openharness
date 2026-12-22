@@ -420,10 +420,10 @@ export function launchTargetRequests(core: CoreApi): ServiceRequests {
         : []
       try {
         const { profiles } = await listCodexProfiles(observed)
-        const machineId = core.daemon.machineId(), defaultHome = defaultCodexHome()
+        const defaultHome = defaultCodexHome()
         // Each account's one id (the default's is shared with the machine report); the default is marked, as Claude's is.
         return { profiles: profiles.map((p) => p.path === defaultHome
-          ? { ...p, id: profileId(machineId, 'codex', 'default'), default: true } : { ...p, id: profileId(machineId, 'codex', p.path) }) }
+          ? { ...p, id: profileId('codex', 'default'), default: true } : { ...p, id: profileId('codex', p.path) }) }
       } catch {
         return { error: 'CODEX_PROFILES_FAILED' }
       }
@@ -445,7 +445,7 @@ export function launchTargetRequests(core: CoreApi): ServiceRequests {
         ? payload.observedPaths.filter((p): p is string => typeof p === 'string')
         : []
       try {
-        return { profiles: listClaudeProfiles(observed, { machineId: core.daemon.machineId() }) }
+        return { profiles: listClaudeProfiles(observed) }
       } catch {
         return { error: 'CLAUDE_PROFILES_FAILED' }
       }
@@ -453,7 +453,7 @@ export function launchTargetRequests(core: CoreApi): ServiceRequests {
 
     claude_profile_link: internalOnThrow('claude_profile_link', (payload, asker) => {
       if (!asker.owner) return { error: 'OWNER_REQUIRED' }
-      return linkClaudeProfile(typeof payload.path === 'string' ? payload.path : '', core.daemon.machineId())
+      return linkClaudeProfile(typeof payload.path === 'string' ? payload.path : '')
     }),
 
   }

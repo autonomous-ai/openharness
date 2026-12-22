@@ -98,7 +98,7 @@ async function readerOf(core: CoreApi, engine: unknown, id: unknown, { profiles,
     const account = await readAccountFolder(core.dataDir, id, { home: profiles.home, env })
     return account?.engine === engine ? account : null
   }
-  const home = await profileHome(engine, id, core.daemon.machineId(), profiles)
+  const home = await profileHome(engine, id, profiles)
   if (home === null) return null
   return home === 'default' ? { engine } : { engine, home }
 }
@@ -143,7 +143,7 @@ export function startUsage(core: CoreApi, deps: UsageDeps = DEPS): ServiceReques
       const home = (engine: UsageProviderId) => only.engine === engine ? only.home : undefined
       const keys = readAccountKeys(core.dataDir)
       const signedIn = (engine: UsageProviderId) =>
-        keys[home(engine) === undefined ? profileId(core.daemon.machineId(), engine, 'default') : String(wanted!.id)]
+        keys[home(engine) === undefined ? profileId(engine, 'default') : String(wanted!.id)]
       // Asked by account (the accounts' list, its Refresh, a switch's pick), with no recent report, Claude Code itself is
       // asked: never on the plain read, which the models menu and the phone ask often, nor by what is `known` (a stop at a
       // limit, whose offer must not wait for it).

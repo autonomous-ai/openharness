@@ -154,7 +154,7 @@ function row(engine: Engine, folder: string | null, over: Partial<RegisteredSess
 const ask = (to: string | null, over: Partial<HomeAsk> = {}): HomeAsk => ({ home: to, sessionId: ID, transcriptBytes: BYTES, ...over })
 
 /** [folder] as one of the homes the person added. */
-const listed = (folder: string): string => { linkClaudeProfile(folder, 'machine-1'); return folder }
+const listed = (folder: string): string => { linkClaudeProfile(folder); return folder }
 /** A Claude Code the person started by hand, its home [typed] before its name: its row names none, and its conversation does. */
 const byHand = (typed: string): RegisteredSession => row('claude', null, { transcriptPath: join(typed, PLACE.claude) })
 /** The ways to write [folder]: the first is another path to it, which every disk has. */

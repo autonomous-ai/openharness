@@ -5,7 +5,7 @@
  * id's folder are lib/claudeProfiles.ts, which the services that answer for profiles load.
  *
  * The default account (no CLAUDE_CONFIG_DIR) is always first, marked `default`; its id is the one every component uses for
- * it, `profileId(machine, 'claude', 'default')`. A profile's `path` is the folder as it was given or linked, which is what
+ * it, `profileId('claude', 'default')`. A profile's `path` is the folder as it was given or linked, which is what
  * Claude Code hashes for its Keychain item and what CLAUDE_CONFIG_DIR must hold; its id is of the real path.
  *
  * Its `label` is the folder's name, for the machine's owner alone: no profile leaves the machine.
@@ -37,9 +37,13 @@ const MAX_ENTRIES = 512
 const CONTROL_CHARS_RE = /[\x00-\x1f\x7f]/
 const ORCA_HOME_RE = /\/claude-profiles\/([0-9a-f][0-9a-f-]*)\/home$/i
 
-/** Opaque, stable per machine: no path or account name leaves the machine through it. */
-export function profileId(machineId: string, engine: 'claude' | 'codex', realpath: string): string {
-  return createHash('sha256').update(`${machineId}:${engine}:${realpath}`).digest('hex').slice(0, 16)
+/**
+ * Opaque: no path or account name leaves the computer through it. The Desktop and the phone compute the same from a folder an
+ * agent reports, with no machine id (engines/__fixtures__/account-id-vectors.json), so it is scoped by its computer wherever
+ * it is used (#5962).
+ */
+export function profileId(engine: 'claude' | 'codex', pathOrDefault: string): string {
+  return createHash('sha256').update(`:${engine}:${pathOrDefault}`).digest('hex').slice(0, 16)
 }
 
 function harnessFolder(home: string): string {
@@ -52,9 +56,9 @@ function folderLabel(path: string, home: string): string {
   return orca ? `Orca ${orca[1].slice(0, 4)}` : path.startsWith(harnessFolder(home)) ? `Claude ${basename(path)}` : basename(path)
 }
 
-export function profileFor(machineId: string, path: string, real: string, home: string, isDefault = false): ClaudeProfile {
+export function profileFor(path: string, real: string, home: string, isDefault = false): ClaudeProfile {
   return {
-    id: profileId(machineId, 'claude', isDefault ? 'default' : real),
+    id: profileId('claude', isDefault ? 'default' : real),
     ...(isDefault ? { default: true as const } : {}),
     path,
     label: folderLabel(path, home),
@@ -132,19 +136,19 @@ function named(home: string, environment: NodeJS.ProcessEnv): string[] {
  */
 export function listClaudeProfiles(
   observedPaths: readonly string[] = [],
-  options: { home?: string; environment?: NodeJS.ProcessEnv; machineId: string },
+  options: { home?: string; environment?: NodeJS.ProcessEnv } = {},
 ): ClaudeProfile[] {
   const home = options.home ?? accountHome()
   const linkedPaths = readLinkedPaths()
   const candidates = new Set<string>([...linkedPaths, ...observedPaths, ...named(home, options.environment ?? process.env).filter(holdsProfile)])
   const defaultPath = resolveFolder(home)
-  const defaultProfile = profileFor(options.machineId, home, typeof defaultPath === 'string' ? defaultPath : home, home, true)
+  const defaultProfile = profileFor(home, typeof defaultPath === 'string' ? defaultPath : home, home, true)
   const profiles = new Map<string, ClaudeProfile>()
   for (const candidate of candidates) {
     const resolved = resolveFolder(candidate)
     // De-duplicated by the real folder; the path kept is the first one given.
     if (typeof resolved === 'string' && resolved !== (typeof defaultPath === 'string' ? defaultPath : home) && !profiles.has(resolved)) {
-      profiles.set(resolved, profileFor(options.machineId, candidate, resolved, home))
+      profiles.set(resolved, profileFor(candidate, resolved, home))
     }
   }
   const others = [...profiles.values()].sort((a, b) => a.label.toLowerCase().localeCompare(b.label.toLowerCase()) || a.path.localeCompare(b.path))
