@@ -90,8 +90,8 @@ Iterable<Object?> _accountNames(AppNotifier notifier, String machineId) => [
   ],
 ];
 
-/// The engine of the accounts [agent]'s harness row may name one of, or null for none. One on a grid model runs on no
-/// account, as its page's menu says none (`AgentAccountLine`).
+/// The engine whose account [agent]'s harness row may name, or null for none. One on a grid model runs on no account,
+/// as its page's menu says none (`AgentAccountLine`).
 AccountEngine? phoneAccountEngine(Agent agent) =>
     agent.gridModel == null ? AccountEngine.of(agent.engine) : null;
 
