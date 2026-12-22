@@ -175,12 +175,14 @@ class _AccountsScreenState extends State<AccountsScreen> {
     EngineAccount account,
     AccountMoves moves,
     VoidCallback? onUse,
+    MoveAllRow? moveAll,
     VoidCallback? onPause,
-  ) => account.isDefault && onUse == null && onPause == null
+  ) => account.isDefault && onUse == null && moveAll == null && onPause == null
       ? null
       : AccountMenu(
           account: account,
           moves: moves,
+          moveAll: moveAll,
           enabled: _adding == null,
           onUse: onUse,
           onPause: onPause,

@@ -18,7 +18,12 @@ import 'other_machines.dart';
 import 'switch_toggle.dart';
 
 export 'computer_accounts.dart'
-    show AccountMenuSlot, AccountMoves, AccountSignInSlot, AddAccountSlot;
+    show
+        AccountMenuSlot,
+        AccountMoves,
+        AccountSignInSlot,
+        AddAccountSlot,
+        MoveAllRow;
 
 class AccountsSection extends StatefulWidget {
   const AccountsSection({

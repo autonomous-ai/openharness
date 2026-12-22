@@ -590,6 +590,12 @@ a login there would take the place of the person's. A folder whose disk doesn't 
 never gone: its account reads as unknown, the account in use stays so, and a request for it answers `NOT_ANSWERING`. The
 same holds for all of an engine's added accounts while its list of linked folders can't be read.
 
+`harness settings switch-accounts on|off` (`harness_settings`) turns the automatic switch on or off: agents at a usage
+limit move to the account whose limit resets soonest. It is the same account setting as Settings ▸ Accounts, written
+through the accounts service. As for the other settings, an agent turns it on only after asking the person, and the
+question says the labs may treat it as avoiding their limits and lock the account; with `--person-said-yes` the service
+logs that an agent did. Turning it off needs no one's yes (#5953).
+
 | In Harness's data folder | What it holds |
 |---|---|
 | `claude-profiles/<n>`, `codex-profiles/<n>` | The folders Harness made. The engine keeps the account's settings and conversations there |

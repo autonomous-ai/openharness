@@ -12349,6 +12349,8 @@ class AppNotifier extends ChangeNotifier {
             .where((agent) => agent.id == agentId)
             .firstOrNull
             ?.displayName,
+    agentWorking: (machineId, agentId) =>
+        stateOf(machineId)?.processingAgentIds.contains(agentId) ?? false,
   );
 
   List<AccountsComputer> get _accountsComputers {

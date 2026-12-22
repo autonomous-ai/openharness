@@ -71,6 +71,7 @@ import '../widgets/in_window_menu_bar.dart'
         appMenuButtonWidth,
         linuxTitleBarActions;
 import '../widgets/account_menu.dart';
+import '../settings/sections/accounts/account_menu.dart' show MoveWay, askUse;
 import '../widgets/account_profile_sheet.dart';
 import '../widgets/notification_inbox.dart';
 import '../widgets/workspace_notifications_button.dart';
@@ -6843,6 +6844,18 @@ class _SwarmScreenState extends State<SwarmScreen> {
     final (:done, :said) = await search.pickAccount(
       row,
       h24: MediaQuery.alwaysUse24HourFormatOf(context),
+      askMove: (to, count) async {
+        final machineId = search.models?.accountsMachineId;
+        final way = await askUse(
+          context,
+          widget.notifier.accounts,
+          widget.notifier.stateOf(machineId ?? '')?.machine.displayName ??
+              'that computer',
+          to,
+          count,
+        );
+        return way == null ? null : way != MoveWay.newOnly;
+      },
     );
     if (!mounted) return;
     if (!identical(_search, search)) {

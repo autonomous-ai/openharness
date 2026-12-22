@@ -150,9 +150,7 @@ String? usageLine(EngineAccount account, AccountUsage? usage, DateTime now) {
       return "Couldn't check the sign-in";
     case AccountState.signedIn:
   }
-  if (account.limitedUntil?.isAfter(now) ?? false) {
-    return withReset('Limited', account.limitedUntil, now);
-  }
+  if (limitLine(account, now) case final limit?) return limit;
   final shown = usage?.shown(now);
   if (shown == null) {
     return (usage?.isOfAccount ?? false) || account.usageUnavailable
@@ -167,6 +165,65 @@ String? usageLine(EngineAccount account, AccountUsage? usage, DateTime now) {
 }
 
 String useOnLabel(String computer) => 'Use on $computer';
+
+/// `Limited · resets in 3h` while [account] is at its limit; null otherwise.
+String? limitLine(EngineAccount account, DateTime now) =>
+    account.limitedUntil?.isAfter(now) ?? false
+    ? withReset('Limited', account.limitedUntil, now)
+    : null;
+
+// Move all (#5820): the running agents go to one account too. The Desktop's words.
+const kNewOnly = 'New only',
+    kMoveAll = 'Move all',
+    kMove = 'Move',
+    kStop = 'Stop';
+const kWhenIdle = 'When idle', kNow = 'Now', kCancel = 'Cancel';
+const kMoveAllHere = 'Move all agents here';
+const kCommandsStop =
+    'Background commands stop; each agent is told to start them again.';
+
+/// An agent that stayed, whose name this phone doesn't know: it has gone since.
+const kAnAgent = 'An agent';
+
+String useOnTitle(EngineAccount account, String computer) =>
+    'Use ${accountName(account)} on $computer';
+
+/// What Move all costs, said on Use.
+String runningElsewhereLine(int count, EngineAccount to) => count == 1
+    ? "1 agent is running on another account. Moving it keeps its conversation, but uses some of ${accountName(to)}'s quota."
+    : "$count agents are running on other accounts. Moving them keeps their conversations, but uses some of ${accountName(to)}'s quota.";
+
+String moveAllTitle(int count, EngineAccount to) =>
+    'Move ${count == 1 ? '1 agent' : '$count agents'} to ${accountName(to)}?';
+
+String workingLine(int working) => switch (working) {
+  0 => kCommandsStop,
+  1 => '1 is working. $kCommandsStop',
+  _ => '$working are working. $kCommandsStop',
+};
+
+String movingLeft(int left) => 'Moving · $left left';
+
+String movedLine(int moved, int stayed) => '$moved moved · $stayed stayed';
+
+/// Why an agent stayed where it was, after its name. [to]: the account it was to go to.
+String stayedWhy(SwitchWhy? why, String to) => switch (why) {
+  SwitchWhy.draft => 'Unsent text',
+  SwitchWhy.commands => 'Background commands',
+  SwitchWhy.otherCopy => 'Another copy is there',
+  SwitchWhy.twoPanes => 'Open in two places',
+  SwitchWhy.signedOut => '$to is signed out',
+  SwitchWhy.busy || SwitchWhy.waited => 'Still working',
+  SwitchWhy.disk => 'Not enough disk space',
+  SwitchWhy.wentBack => "$to didn't start",
+  SwitchWhy.labRefused => "Can't continue on $to",
+  SwitchWhy.stopped => 'Stopped',
+  SwitchWhy.noRoom => '$to hit its limit',
+  SwitchWhy.historyApart => 'History on another disk',
+  SwitchWhy.notReady => "$to isn't ready yet",
+  SwitchWhy.paused => '$to is paused',
+  SwitchWhy.unsure || null => "Couldn't switch",
+};
 
 /// Why a rename, a Pause, a move or a pick was not kept.
 String changeError(String computer) =>

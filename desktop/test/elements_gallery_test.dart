@@ -27,6 +27,11 @@ import 'package:harness/core/models.dart';
 import 'package:harness/models/model_search_catalog.dart';
 import 'package:harness/notify/alert_sounds.dart';
 import 'package:harness/settings/experimental_features.dart';
+import 'package:harness/accounts/accounts_models.dart' show MoveAll, SwitchWhy;
+import 'package:harness/settings/sections/accounts/account_menu.dart'
+    show MoveAllPrompt, MoveWay;
+import 'package:harness/settings/sections/accounts/account_row.dart'
+    show MoveProgress;
 import 'package:harness/settings/sections/accounts/accounts_screen.dart';
 import 'package:harness/settings/sections/accounts/sign_in_panel.dart';
 import 'package:harness/settings/sections/connectors_section.dart';
@@ -530,7 +535,7 @@ Future<Future<void> Function()> _show(
   tester.view.devicePixelRatio = 1;
   await _decodePictures(tester, rootBundle);
   // Taller than the gallery needs: each section is its own image, so the page's height is in none of them.
-  tester.view.physicalSize = const Size(760, 17700);
+  tester.view.physicalSize = const Size(760, 18500);
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
     MaterialApp(
@@ -1853,7 +1858,58 @@ class _AccountsElements extends StatelessWidget {
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      SizedBox(width: 720, height: 1100, child: AccountsScreen(notifier: app)),
+      SizedBox(width: 720, height: 1200, child: AccountsScreen(notifier: app)),
+      // Use's question, Move all's with agents working and with none, and what a Move all came to (#5820).
+      ExcludeFocus(
+        child: Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final (title, lines, line, choices) in [
+              (
+                'Use Work on Mac Studio',
+                ['61% used · resets in 3h 11m'],
+                "11 agents are running on other accounts. Moving them keeps their conversations, but uses some of Work's quota.",
+                [('New only', MoveWay.newOnly), ('Move all', MoveWay.whenIdle)],
+              ),
+              (
+                'Move 6 agents to Work?',
+                ['Mac Studio'],
+                '2 are working. Background commands stop; each agent is told to start them again.',
+                [('When idle', MoveWay.whenIdle), ('Now', MoveWay.now)],
+              ),
+            ])
+              SizedBox(
+                width: 420,
+                height: 270,
+                child: MoveAllPrompt(
+                  title: title,
+                  lines: lines,
+                  line: line,
+                  choices: choices,
+                ),
+              ),
+            for (final moving in const [
+              MoveAll(moveId: 'g', to: 'work', left: 7),
+              MoveAll(
+                moveId: 'g',
+                to: 'work',
+                moved: ['b1', 'b2'],
+                stayed: [(agentId: 'b3', why: SwitchWhy.draft)],
+              ),
+            ])
+              SizedBox(
+                width: 300,
+                child: MoveProgress(
+                  moving: moving,
+                  to: 'Work',
+                  nameOf: (_) => 'Builder03',
+                  onStop: () {},
+                ),
+              ),
+          ],
+        ),
+      ),
       // Nothing here takes the focus: the page has one, and the Close warning's Cancel is drawn with it.
       ExcludeFocus(
         child: Wrap(
@@ -2129,6 +2185,14 @@ class _AccountsDaemon extends WsConn {
           'newAgents': _ownAccount,
           'sameAsDefault': 'same',
           'left': 2,
+          // Move all to Work, under way (#5820).
+          'moving': {
+            'moveId': 'g',
+            'to': 'work',
+            'left': 2,
+            'moved': ['b3'],
+            'stayed': <Object?>[],
+          },
           'accounts': [
             _account(_ownAccount, name: 'Personal', email: 'ada', used: 4),
             _account('work', number: 1, name: 'Work', email: 'grace', used: 61),

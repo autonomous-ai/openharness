@@ -15,7 +15,7 @@
  */
 import { createAdding } from '../accounts/adding.js'
 import { createAutomatic } from '../accounts/automatic.js'
-import { readSwitchAccounts } from '../accounts/setting.js'
+import { readSwitchAccounts, writeSwitchAccounts as writeSetting } from '../accounts/setting.js'
 import { env as config } from '../config/env.js'
 import { savedDaemonPort } from '../lib/daemonRecord.js'
 import { localCredentialHeaders } from '../lib/localCredential.js'
@@ -29,9 +29,9 @@ import { createExchange, type ExchangeDeps } from '../accounts/exchange.js'
 import { readSettings } from '../accounts/files.js'
 import { createFolders, type FoldersDeps } from '../accounts/folders.js'
 import { createIdentities } from '../accounts/identity.js'
-import { agentsOn, createLabels } from '../accounts/labels.js'
+import { agentsOn, createLabels, isOnOne } from '../accounts/labels.js'
 import { blocked, newest, nextAccount, untilOf } from '../accounts/rules.js'
-import { isName, nameOf } from '../accounts/shared.js'
+import { isName, nameOf, switchesAgents } from '../accounts/shared.js'
 import { endedInError, type FoundStop } from '../accounts/stops.js'
 import { createAccountStore, isCount, launchEnv, readAccountKeys } from '../accounts/store.js'
 import { isHeldElsewhere } from '../accounts/holders.js'
@@ -86,6 +86,8 @@ export interface AccountsDeps extends Pick<ExchangeDeps, 'machines' | 'linked' |
   now(): number
   /** Whether the automatic setting is on, as the account says now (accounts/setting.ts). Never rejects. */
   switchAccounts(): Promise<boolean>
+  /** Writes it to the account (accounts/setting.ts): null once written, else why not. */
+  writeSwitchAccounts(enabled: boolean): Promise<string | null>
 }
 
 /** What is known of one account since the service started: who is signed in, and the last reading taken here of it. */
@@ -105,6 +107,10 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     switchAccounts = () => {
       const port = savedDaemonPort(core.dataDir, config.PORT)
       return readSwitchAccounts({ fetch: daemonFetch(core.dataDir, port), port, headers: () => localCredentialHeaders(core.dataDir) })()
+    },
+    writeSwitchAccounts = (enabled: boolean) => {
+      const port = savedDaemonPort(core.dataDir, config.PORT)
+      return writeSetting({ fetch: daemonFetch(core.dataDir, port), port, headers: () => localCredentialHeaders(core.dataDir) })(enabled)
     },
   } = deps
   // The core's own id, as the usage service has it: an account by another id is one that usage_read doesn't know.
@@ -226,8 +232,10 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   const automatic = createAutomatic({
     switcher, now, log: (line) => { console.log(line) },
     agents: agentsOf, look: (row) => door.look(row), cooldowns: (at) => store.cooldowns(at), pickedAt: (agentId) => store.pickedAt(agentId),
+    isThere: async (agentId) => (await rows()).some((row) => row.agentId === agentId),
     turns: (hear) => movesTurns = createTurnWatch({ open: local, log: (line) => { console.log(line) }, ...hear }),
     stillOn: () => settingNow(),
+    kept: (batch, engine) => { void store.keepMove(engine, batch).catch((error: unknown) => { log(`move all not kept · ${errorKind(error)}`) }) },
   })
   const watch = createStopWatch({
     onRead: events.read, onStop: (found, row) => events.stopped(found, row, () => stopped(found, row)), onAsked: choices.asked, log,
@@ -584,11 +592,25 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
 
   async function shown(failures: Failures): Promise<Record<string, unknown>> {
     failures.log()
-    const starts = await Promise.all(ENGINES.map(startsOn))
-    return { engines: ENGINES.map((engine, i) => engineShown(engine, starts[i].id)) }
+    const [starts, running] = await Promise.all([Promise.all(ENGINES.map(startsOn)), Promise.all(ENGINES.map(runningOn))])
+    return { engines: ENGINES.map((engine, i) => engineShown(engine, starts[i].id, running[i])) }
   }
 
-  function engineShown(engine: AccountEngine, newAgents: string): Record<string, unknown> {
+  /** How many of the person's agents here run on each account, by its key, for Move all's count (#5820): only for an engine
+   *  whose agents switch. Null: none to say, or they can't be read, and the list says nothing of it. */
+  async function runningOn(engine: AccountEngine): Promise<Map<string, string[]> | null> {
+    if (!switchesAgents(engine)) return null
+    try {
+      const byKey = new Map<string, string[]>()
+      for (const { row, key } of await agentsOf(engine)) if (key !== null && isOnOne(row)) byKey.set(key, [...byKey.get(key) ?? [], row.agentId])
+      return byKey
+    } catch (error) {
+      log(`agents not counted · ${errorKind(error)}`)
+      return null
+    }
+  }
+
+  function engineShown(engine: AccountEngine, newAgents: string, running: Awaited<ReturnType<typeof runningOn>>): Record<string, unknown> {
     const accounts = store.list(engine).filter((account) => !account.adding), keys = accounts.map(whose), inUse = store.picked(engine).account.id
     const paused = store.paused(engine)
     const heard = elsewhere(engine), read = [...signedIn(engine), ...heard]
@@ -610,12 +632,20 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
           // Asked, and nothing said of either of its limits: the Desktop says so, where a row not read yet is blank (#5819).
           ...(identity.state === 'in' && seen.get(id)?.read && !usage.some(({ window }) => window !== 'model') ? { usageUnavailable: true } : {}),
           ...(key !== null && first < i ? { sameAs: accounts[first].id } : {}),
+          // A key two rows share is counted on its first.
+          ...(running ? { agents: key !== null && first === i ? running.get(key) ?? [] : [] } : {}),
         }
       }),
-      newAgents, left: automatic.left(engine),
+      newAgents, left: automatic.left(engine), ...movingOf(engine),
       ...(same && !store.isDismissed(engine) ? { sameAsDefault: same.id } : {}),
       notHere: notHere(engine, heard, new Set(accounts.flatMap((account) => [account.key, whose(account)]))),
     }
+  }
+
+  /** Move all's progress, and once it ended what it came to: the windows name each agent that stayed (#5820). */
+  function movingOf(engine: AccountEngine): { moving?: ReturnType<typeof automatic.batch> } {
+    const moving = automatic.batch(engine)
+    return moving ? { moving } : {}
   }
 
   /** The accounts signed in on another computer and on no folder here. One that was never added on any has no name and no
@@ -631,8 +661,22 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     })
   }
 
-  async function update({ engine, action, id, ids, name, paused }: Record<string, unknown>): Promise<Record<string, unknown>> {
+  async function update({ engine, action, id, ids, name, paused, moveId, now: hurried, enabled, byAgent }: Record<string, unknown>): Promise<Record<string, unknown>> {
+    if (action === 'automatic') return setAutomatic(enabled, byAgent)
     if (!isEngine(engine)) return INVALID
+    // Move all (#5820): the agents running on the other accounts go to [id], as the person asked; [now] stops working ones' turns.
+    if (action === 'move') {
+      if (!isText(id) || !isText(moveId) || moveId.length > ID_MAX || hurried !== undefined && typeof hurried !== 'boolean') return INVALID
+      const to = store.list(engine).find((account) => account.id === id)
+      if (!to) return { error: 'NOT_FOUND' }
+      await automatic.moveAll({ engine, to, moveId, at: now(), now: hurried === true })
+      return list(false)
+    }
+    // Its Stop: what has not begun stays.
+    if (action === 'stop') {
+      automatic.stopAll(engine)
+      return list(false)
+    }
     let changed: Awaited<ReturnType<typeof store.rename>> = []
     if (action === 'order') {
       if (!Array.isArray(ids) || !ids.every(isText) || new Set(ids).size < ids.length) return INVALID
@@ -666,6 +710,19 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     return shown(failures)
   }
 
+  /** `harness settings switch-accounts on|off` (agentClient/settings.ts): the automatic setting, written to the account as
+   *  Settings ▸ Accounts writes it, and known here at once. Turned on by an agent on the person's yes: Harness has only its
+   *  word for that yes, so the log says an agent did, and not its name, which is the person's words. */
+  async function setAutomatic(enabled: unknown, byAgent: unknown): Promise<Record<string, unknown>> {
+    if (typeof enabled !== 'boolean') return INVALID
+    const why = await writeSwitchAccounts(enabled)
+    if (why) return { error: 'NOT_WRITTEN', message: why }
+    switching = enabled
+    automatic.on(enabled)
+    if (enabled && typeof byAgent === 'string' && byAgent.trim()) log('automatic switch on by an agent, which says the person said yes')
+    return { automatic: enabled }
+  }
+
   async function add({ engine, creationId, path }: Record<string, unknown>): Promise<Record<string, unknown>> {
     if (!isEngine(engine)) return INVALID
     // An account is added by a sign-in in a folder Harness makes (#5844). An older Desktop's folder is refused, by name.
@@ -695,11 +752,14 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
       ended('in_use')
       return { error: 'IN_USE', agents }
     }
+    const engine = ENGINES.find((each) => store.list(each).some((account) => account.id === id))
     const answer = await folders.remove(id, agentRows)
     // Added again, it is read again.
     if ('ok' in answer) {
       seen.delete(id)
       choices.again()
+      // A Move all there ends: those still in line stay where they are.
+      if (engine && automatic.batch(engine)?.to === id) automatic.stopAll(engine)
     }
     return answer
   }
@@ -809,6 +869,11 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     const there = await rows()
     await store.onlyAgents(there.map(({ agentId }) => agentId))
     await switcher.resume(there)
+    // A Move all that was under way as the process ended goes on, to its account while that is still there.
+    for (const batch of store.moves(now())) {
+      const to = store.list(batch.engine).find(({ id }) => id === batch.to)
+      if (to) automatic.restore(batch, to)
+    }
   }).catch((error) => log(`agents not looked at · ${errorKind(error)}`))
   reconnected(() => {
     turns.again()
@@ -827,7 +892,8 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
         : payload.agents === undefined ? labels.answer(payload) : events.answer(payload, closed)
       : payload.agentId !== undefined ? accountOn(payload.agentId) : payload.newAgents === true ? newAgents()
         // How many the automatic setting still moves, for a window that shows it as they go: from memory, no engine asked.
-        : payload.left === true ? { engines: ENGINES.map((engine) => ({ engine, left: automatic.left(engine) })) } : list(payload.refresh)),
+        : payload.left === true ? { engines: ENGINES.map((engine) => ({ engine, left: automatic.left(engine), ...movingOf(engine) })) }
+          : list(payload.refresh)),
     ...own('accounts_update', update),
     ...own('accounts_add', add),
     ...own('accounts_remove', remove),
@@ -857,6 +923,8 @@ const isUnderWay = ({ show }: AccountState): boolean => show === 'moving' || sho
 const isDone = ({ show, why, stoppedTurn }: AccountState): boolean => show === 'moved' && why === undefined && !stoppedTurn
 const isEngine = (value: unknown): value is AccountEngine => ENGINES.includes(value as AccountEngine)
 const isText = (value: unknown): value is string => typeof value === 'string' && value !== ''
+/** How long a Move all's id may be: the Desktop's is a UUID. */
+const ID_MAX = 64
 
 /** One row an agent. The core lists the running ones, then every saved record, and from an agent's first conversation it has
  *  one of a running agent too (core/agents/bind.ts): the running row says where it is now. Not of a pane that is a shell by
